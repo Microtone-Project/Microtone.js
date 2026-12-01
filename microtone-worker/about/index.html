@@ -69,7 +69,7 @@
           "music written in hexadecimal", "tracker music", "chiptune", "64-row patterns",
           "music made one cell at a time", "music made in a browser tab", "eight-bit audio, on purpose",
           "ProTracker’s Funk Repeat", "game soundtracks", "chopping breakbeats", "synthesisers that sing",
-          "the effect column", "music in a tuning you drew yourself",
+          "the effect column", "music in a tuning you drew yourself", "motorised faders that write hexadecimal",
         ];
         var last = -1;
         try { last = Number(localStorage.getItem("microtone-about:industry") ?? -1); } catch (e) {}
@@ -388,12 +388,29 @@
   </figure>
 </section>
 
+<section class="ab-section ab-grid ab-feature ab-feature-text">
+  <header class="ab-sec-head">
+    <p class="ab-sec-no">12</p>
+    <h2 class="ab-h2">Motorised faders.<br>In a hexadecimal tracker.<a class="ab-ref" href="#fine-8">8</a></h2>
+  </header>
+  <div class="ab-feature-copy">
+    <p class="ab-lead">Plug in a MIDI keyboard, or several, and it plays the current instrument, chords and all; in record mode each key writes its note into the cursor’s cell, as a typed key does. Every key is a step of the song’s tuning, all thirty-one of them in 31-TET, or whichever step a Scala keyboard mapping gives it.</p>
+    <p>A Mackie Control surface works on the lane the cursor is in. The fader writes the lane’s volume and moves by itself to show it, the knob writes its position, the transport plays and records, the jog wheel walks the rows and scrubs through them by ear, and the lamps and the display follow the song. The protocol was drawn up for banks of eight mixer strips. We have one lane under the cursor, so every strip is that one.</p>
+  </div>
+  <dl class="ab-spec">
+    <div><dt>Keyboards</dt><dd>Any number, in any tuning</dd></div>
+    <div><dt>Control surfaces</dt><dd>Mackie Control · X-Touch One</dd></div>
+    <div><dt>Works in</dt><dd>Chromium · Firefox · Desktop</dd></div>
+    <div><dt>Piano roll included</dt><dd>No. The keys write cells</dd></div>
+  </dl>
+</section>
+
 </div>
 
 <!-- ── the AI section ────────────────────────────────────────────────── -->
 <section class="ab-section ab-ai ab-grid" id="intelligence">
   <header class="ab-sec-head">
-    <p class="ab-sec-no">12</p>
+    <p class="ab-sec-no">13</p>
     <p class="ab-label">New</p>
   </header>
   <div class="ab-ai-body">
@@ -415,7 +432,7 @@
 <!-- ── plans ─────────────────────────────────────────────────────────── -->
 <section class="ab-section ab-grid" id="plans">
   <header class="ab-sec-head">
-    <p class="ab-sec-no">13</p>
+    <p class="ab-sec-no">14</p>
     <h2 class="ab-h2">Plans &amp; pricing.<br>Find the one that is free.</h2>
   </header>
   <div class="ab-plans">
@@ -540,7 +557,7 @@
 <!-- ── the FAQ (why_microtone.md) ────────────────────────────────────── -->
 <section class="ab-section ab-grid" id="why">
   <header class="ab-sec-head">
-    <p class="ab-sec-no">14</p>
+    <p class="ab-sec-no">15</p>
     <h2 class="ab-h2">Why Microtone?</h2>
   </header>
   <div class="ab-faq">
@@ -548,6 +565,8 @@
       <p>You don’t. Existing products like <i>Renoise</i> offer a much more modernised workflow. Microtone’s workflow is stuck firmly in the <i>Impulse Tracker</i> era, and we see no compelling reason to fix what wasn’t broken in 1995.</p></details>
     <details open><summary>Does Microtone have a piano roll?</summary>
       <p>No. We believe in the freedom to make your own mistakes, one cell at a time.</p></details>
+    <details open><summary>Can I play it from a MIDI keyboard?</summary>
+      <p>Yes, from as many as you can plug in, in any tuning the song is in, and from a Mackie Control surface besides. Its motorised fader will write volume commands into the effect column for you. Our position on piano rolls is unchanged.</p></details>
     <details open><summary>Does Microtone support modern audio effects?</summary>
       <p>Yes. You can build mixing chains, tweak your instruments, and route audio in all sorts of interesting ways. We even support ambisonics, in case you want your music to be weird in three dimensions.</p></details>
     <details open><summary>Can I import my existing tracker modules?</summary>
@@ -600,6 +619,7 @@
     <li id="fine-5">The proprietary licence is offered beside the GNU GPL and LGPL, never instead of them: it covers only versions already published under them, so everything stays free for everyone else, and there is no proprietary-only edition. It covers the code and its English text only. Translations, demo songs, the Motif fonts (their own licence already lets you ship them) and third-party components keep their own terms and are not included.</li>
     <li id="fine-6">The files were not paid for their testimonials. The songs belong to their composers and are not included with Microtone: bring your own copy and open it. GeneralUser GS ships with the app, under its author’s licence.</li>
     <li id="fine-7">The films play from YouTube’s no-cookie address, and only once you press Play; until then, nothing on this page comes from anyone but us. Running times exclude the time spent deciding whether to press Play.</li>
+    <li id="fine-8">Faders motorised only if your surface came that way. MIDI in a browser needs one that has it: Chromium-based browsers ask once, Firefox installs a site permission, and Safari has none, so use the desktop app there. Tested on a Behringer X-Touch One; other Mackie Control surfaces speak the same protocol, in their own accents.</li>
   </ol>
 </section>
 

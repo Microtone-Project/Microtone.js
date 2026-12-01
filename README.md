@@ -53,6 +53,14 @@ to date.
 - **Your keyboard becomes the instrument.** Forty keys laid out as an isomorphic
   lattice — Bosanquet–Wilson, Wicki–Hayden, Harmonic Table and more — fitted to
   whatever tuning the song is in.
+- **Or plug in real ones.** Any number of MIDI keyboards play the current
+  instrument and, in record mode, write their notes into the grid, in any
+  tuning: a Scala `.kbm` mapping says which step each key plays. A Mackie
+  Control surface such as the X-Touch One works on the lane the cursor is in —
+  the motorised fader and the knob write its volume and position, the
+  transport plays and records, the jog wheel walks and scrubs the rows, and the
+  lamps and display follow the song. Chromium-based browsers, Firefox and the
+  desktop app all speak MIDI.
 
 ### It plays what people actually wrote
 
