@@ -343,3 +343,81 @@ test("a wish's keyboards: each once, never the surface's input", () => {
   assert.deepEqual(keyboardWish(["A", "B", "A", "", null, "S"], "S"), ["A", "B"]);
   assert.deepEqual(keyboardWish(undefined, null), []);
 });
+
+test("item 385: each keyboard plays through its own mapping", () => {
+  const host = fakeHost();
+  const kb = new MasterKeyboard(host);
+  kb.kbms = new Map([["White", parseKbm(KBM_WHITE)]]);
+  kb.receive([0x90, 62, 100], "White"); // a white key: degree 1
+  kb.receive([0x90, 62, 100], "Plain"); // no mapping of its own: a key a degree
+  kb.receive([0x90, 61, 100], "White"); // a black key: silent here
+  assert.deepEqual(host.log.map((e) => [e[0], e[1]]), [
+    ["audition", "midi:White:0:62"], ["audition", "midi:Plain:0:62"],
+  ]);
+  assert.equal(host.log[0][2], noteForDegree(4, 1, T12));
+  assert.equal(host.log[1][2], noteForDegree(4, 2, T12));
+  // a keyboard without one of its own falls back to the shared one
+  kb.kbm = parseKbm(KBM_WHITE);
+  kb.receive([0x90, 64, 100], "Plain");
+  assert.equal(host.log.at(-1)[2], noteForDegree(4, 2, T12));
+});
+
+test("item 385: Reconnect closes the ports named and opens them afresh on a new access", async () => {
+  const accesses = [];
+  const make = () => {
+    const a = fakeAccess(["X-Touch One", "Keys"]);
+    for (const map of [a.inputs, a.outputs]) {
+      for (const p of map.values()) {
+        p.log = [];
+        p.close = async function () { this.log.push("close"); };
+        p.open = async function () { this.log.push("open"); };
+      }
+    }
+    accesses.push(a);
+    return a;
+  };
+  const ports = new MidiPorts({ native: null, access: async () => make() });
+  const heard = [];
+  ports.onSurface = (b) => heard.push(["surface", [...b]]);
+  ports.onKeyboard = (b, name) => heard.push([name, [...b]]);
+  let changes = 0;
+  ports.onChange = () => changes++;
+  await ports.start();
+  ports.open("X-Touch One", "X-Touch One", ["Keys"]);
+  const first = accesses[0];
+  const epoch = ports.epoch;
+  await ports.reconnect(["Keys"]);
+  assert.equal(accesses.length, 2, "the access is asked for again");
+  assert.deepEqual(port(first, "Keys").log, ["close"]);
+  assert.equal(port(first, "Keys").onmidimessage, null);
+  const fresh = accesses[1];
+  assert.deepEqual(port(fresh, "Keys").log, ["open"]);
+  assert.deepEqual(ports.keyboardNames, ["Keys"]);
+  assert.equal(ports.epoch, epoch + 1);
+  port(fresh, "Keys").onmidimessage({ data: [0x90, 60, 1] });
+  port(fresh, "X-Touch One").onmidimessage({ data: [0x90, 0x18, 0x7f] });
+  assert.deepEqual(heard, [["Keys", [0x90, 60, 1]], ["surface", [0x90, 0x18, 0x7f]]]);
+  // the surface: input and output both
+  await ports.reconnect(["X-Touch One"]);
+  assert.deepEqual(port(accesses[1], "X-Touch One").log, ["close"]);
+  assert.deepEqual([...accesses[1].outputs.values()][0].log, ["close"]);
+  assert.deepEqual(port(accesses[2], "X-Touch One").log, ["open"]);
+  assert.deepEqual([...accesses[2].outputs.values()][0].log, ["open"]);
+  assert.deepEqual(port(accesses[2], "Keys").log, [], "a keyboard not named is left as it is");
+  assert.equal(ports.inputName, "X-Touch One");
+  assert.equal(ports.outputName, "X-Touch One");
+  assert.ok(changes > 0);
+});
+
+test("item 385: the desktop's Reconnect is a message to the shell, and its answer moves the epoch", () => {
+  const ports = new MidiPorts({ native: null });
+  const sent = [];
+  ports._ws = { send: (m) => sent.push(m) };
+  ports.reconnect(["Keys", "", "Keys"]);
+  assert.deepEqual(sent.map((m) => JSON.parse(m)), [{ reconnect: ["Keys"] }]);
+  const epoch = ports.epoch;
+  ports._nativeState({ ports: { inputs: ["Keys"], outputs: [] } });
+  assert.equal(ports.epoch, epoch, "a list alone is not the answer");
+  ports._nativeState({ open: { input: null, output: null, keyboards: [{ name: "Keys", id: 2 }] } });
+  assert.equal(ports.epoch, epoch + 1);
+});

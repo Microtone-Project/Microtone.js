@@ -20,6 +20,11 @@
 //   two coordinate systems the two grids actually have; a scope selector would
 //   only offer the user a way to pick the wrong one.
 //
+// · On the Cues view (item 386) it searches the cue sheet instead: a pattern
+//   number in the lanes (one, a range, an empty or a filled slot) or an
+//   instruction in the Cmd words, cue by cue (doc/cuefind.js). Criteria… there
+//   becomes Change…, the cue sheet's own Find & Change.
+//
 // The match list is computed once per search and thrown away on any edit, which
 // is what makes stepping instant on a long song. It is deliberately NOT kept
 // live across edits: a list that silently re-ordered itself under Next would be
@@ -33,6 +38,10 @@ import {
   parseFieldValue, formatFieldValue, defaultTerm,
 } from "../doc/patternquery.js";
 import { noteToStr } from "./notenames.js";
+import {
+  CUE_FIND_FIELDS, CUE_PATTERN_OPS, CUE_COMMAND_KINDS, cueOpArgs, compileCueQuery, cueMatches,
+  cueCursorCmp, parsePatternNumber,
+} from "../doc/cuefind.js";
 import { FX_INFO, fxName, fxArg } from "./palette.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
@@ -66,6 +75,8 @@ export class FindBar {
     // One term, unfinished — the same shape defaultQuery() starts from, so the
     // bar and the dialog are always looking at the same kind of thing.
     this.predicate = [[defaultTerm("note")]];
+    // …and on the Cues view, its own query (cuefind.js), kept beside it
+    this.cueQuery = { field: "pattern", op: "eq", a: "", b: "", kind: "any" };
     this.matches = null;   // null = not computed for the current predicate/scope
     this.index = -1;
     this.scopeKey = "";
@@ -92,17 +103,19 @@ export class FindBar {
   /** Is the current view one a match can be pointed at? */
   canFind() {
     const v = this.deps.view();
-    return v === "timeline" || v === "pattern";
+    return v === "timeline" || v === "pattern" || v === "cues";
   }
 
   /** Which coordinate system this view searches in. */
   scope() {
-    return this.deps.view() === "pattern" ? "patterns" : "song";
+    const v = this.deps.view();
+    return v === "pattern" ? "patterns" : v === "cues" ? "cues" : "song";
   }
 
   /** A key that changes whenever the match list would have to be rebuilt. */
   fingerprint() {
-    return `${this.scope()}:${this.store.songIndex}:${JSON.stringify(this.predicate)}`;
+    const q = this.scope() === "cues" ? this.cueQuery : this.predicate;
+    return `${this.scope()}:${this.store.songIndex}:${JSON.stringify(q)}`;
   }
 
   invalidate() {
@@ -169,6 +182,7 @@ export class FindBar {
     stepBtn("\u2191", t("fb.prevTitle"), -1);
     stepBtn("\u2193", t("fb.nextTitle"), 1);
     btn("fb-crit", t("fb.criteria"), t("fb.criteriaTitle"), () => this.editCriteria());
+    btn("fb-change", t("fb.cueChange"), t("fb.cueChangeTitle"), () => this.deps.cueChange?.(this.cueQuery));
     btn("fb-close", "", t("fb.closeTitle"), () => this.hide()).innerHTML = icon("close");
 
     // The bar is a text field with buttons beside it, and it claims only the
@@ -198,6 +212,10 @@ export class FindBar {
     const summary = this.host.querySelector(".fb-summary");
     const wide = this.store.doc?.wideCells === true;
     quick.replaceChildren();
+    const cues = this.scope() === "cues";
+    this.host.querySelector(".fb-crit").hidden = cues;
+    this.host.querySelector(".fb-change").hidden = !cues;
+    if (cues) { this.renderCues(quick, summary); return; }
     if (!isQuick(this.predicate)) {
       // Written by the full editor: say what it holds rather than showing a
       // control that could only misrepresent it.
@@ -259,6 +277,56 @@ export class FindBar {
       const key = i === 0 ? "a" : "b";
       if (i === 1) quick.append(el("span", "fb-and", t(term.op === "mod" ? "find.modIs" : "find.to")));
       quick.append(this.operand(term, field, key, wide));
+    }
+    this.paintCount();
+  }
+
+  /** The Cues view's controls (item 386): what to look for, and its operands. */
+  renderCues(quick, summary) {
+    quick.hidden = false;
+    summary.hidden = true;
+    const q = this.cueQuery;
+    const sel = (cls, values, current, label, onChange) => {
+      const s = el("select", cls);
+      for (const v of values) {
+        const o = el("option", null, label(v));
+        o.value = v;
+        o.selected = v === current;
+        s.append(o);
+      }
+      s.addEventListener("change", () => onChange(s.value));
+      return s;
+    };
+    quick.append(sel("fb-field", CUE_FIND_FIELDS, q.field, (v) => t(`cuefind.f.${v}`), (v) => {
+      q.field = v;
+      this.changed();
+      this.render();
+    }));
+    if (q.field === "command") {
+      quick.append(sel("fb-op", CUE_COMMAND_KINDS, q.kind, (v) => t(`cuefind.kind.${v}`), (v) => {
+        q.kind = v;
+        this.changed();
+      }));
+      this.paintCount();
+      return;
+    }
+    quick.append(sel("fb-op", CUE_PATTERN_OPS, q.op, (v) => t(`cuefind.op.${v}`), (v) => {
+      q.op = v;
+      this.changed();
+      this.render();
+      this.host.querySelector(".fb-val")?.focus();
+    }));
+    const n = cueOpArgs(q.op);
+    for (let i = 0; i < n; i++) {
+      const key = i === 0 ? "a" : "b";
+      if (i === 1) quick.append(el("span", "fb-and", t("find.to")));
+      const input = el("input", "fb-val");
+      input.type = "text";
+      input.value = q[key] ?? "";
+      input.placeholder = "$0000";
+      input.title = t("cuefind.valTitle");
+      input.addEventListener("input", () => { q[key] = input.value; this.changed(); });
+      quick.append(input);
     }
     this.paintCount();
   }
@@ -333,6 +401,12 @@ export class FindBar {
     const print = this.fingerprint();
     if (this.matches !== null && print === this.scopeKey) return this.matches;
     const doc = this.store.doc;
+    if (this.scope() === "cues") {
+      const song = doc?.songs[this.store.songIndex];
+      this.matches = song ? cueMatches(song, doc.channelCount, this.cueQuery) : [];
+      this.scopeKey = print;
+      return this.matches;
+    }
     const predicate = this.compiled();
     // An EMPTY predicate matches every cell in patternquery's world, which is
     // right for "change everything here" and useless as a search — nothing is
@@ -348,6 +422,10 @@ export class FindBar {
 
   /** Where the cursor sits, in the scope's own coordinates. */
   cursorCmp() {
+    if (this.scope() === "cues") {
+      const c = this.deps.cuesCursor?.() ?? { cue: 0, col: 0 };
+      return cueCursorCmp(c.cue, c.col);
+    }
     if (this.scope() === "patterns") {
       const pane = this.deps.patternCursor?.();
       return patternCursorCmp(pane?.pat ?? 0, pane?.row ?? 0);
@@ -365,6 +443,7 @@ export class FindBar {
     this.index = i;
     const m = list[i];
     if (this.scope() === "patterns") this.deps.goPattern(m);
+    else if (this.scope() === "cues") this.deps.goCue?.(m);
     else this.deps.goSong(m);
     this.paintCount();
   }
@@ -374,8 +453,8 @@ export class FindBar {
     const countEl = this.host.querySelector(".fb-count");
     if (!countEl) return;
     this.paintRead();
-    const compiled = this.compiled();
-    if (compiled.length === 0) {
+    const none = this.scope() === "cues" ? compileCueQuery(this.cueQuery) === null : this.compiled().length === 0;
+    if (none) {
       countEl.textContent = t("fb.noCriteria");
       countEl.classList.remove("fb-none");
       return;
@@ -397,6 +476,19 @@ export class FindBar {
   paintRead() {
     const readEl = this.host.querySelector(".fb-read");
     if (!readEl) return;
+    if (this.scope() === "cues") {
+      const q = this.cueQuery;
+      const parts = [];
+      if (q.field === "pattern") {
+        for (const key of ["a", "b"].slice(0, cueOpArgs(q.op))) {
+          if (q[key] === undefined || q[key] === "") continue;
+          const v = parsePatternNumber(q[key]);
+          parts.push(v === null ? t("find.badValue") : `$${v.toString(16).toUpperCase().padStart(4, "0")} (${v})`);
+        }
+      }
+      readEl.textContent = parts.join(" · ");
+      return;
+    }
     if (!isQuick(this.predicate)) { readEl.textContent = ""; return; }
     const term = this.predicate[0][0];
     const f = fieldById(term.field);

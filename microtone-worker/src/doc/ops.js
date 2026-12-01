@@ -1353,7 +1353,7 @@ export function setTuningOp(song, baseNote, freq, gestureId = null) {
  *  patterns array + rewritten cue words + reordered pNam, all in one invertible
  *  step (snapshot swap, like importBankOp). `newPNam` is a payload or null.
  *  The dirty tag triggers a full song re-sync (every pattern + cue changed). */
-export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId = null, tickRate = undefined) {
+export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId = null, tickRate = undefined, editor = undefined) {
   return {
     type: "remapPatterns",
     song, gestureId,
@@ -1369,12 +1369,23 @@ export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId =
       // Shorten song's tempo-keeping speed (×factor) goes in the same step.
       const oldTickRate = tickRate !== undefined ? s.tickRate : undefined;
       if (tickRate !== undefined) s.tickRate = tickRate;
+      // A plan that moves cues (`cueFrom`, output cue → the cue it came
+      // from) carries the cues' own row highlights with them (sEdt, item
+      // 388); the inverse puts the section's bytes back.
+      let oldEditor;
+      if (editor) {
+        oldEditor = { payload: doc.songEditorPayload() };
+        if (editor.cueFrom) doc.remapSongEditorCues(song, editor.cueFrom);
+        else doc.restoreSongEditorPayload(editor.payload ?? null);
+      }
       doc.dirty = true;
-      return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId, oldTickRate);
+      return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId, oldTickRate, oldEditor);
     },
-    dirty: () => tickRate !== undefined
-      ? [{ kind: "resync", song }, { kind: "scalar", song, key: "tickRate" }]
-      : [{ kind: "resync", song }],
+    dirty: () => [
+      { kind: "resync", song },
+      ...(tickRate !== undefined ? [{ kind: "scalar", song, key: "tickRate" }] : []),
+      ...(editor ? [{ kind: "songEditor", song }] : []),
+    ],
   };
 }
 

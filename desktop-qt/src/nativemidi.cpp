@@ -136,6 +136,15 @@ void NativeMidi::onText(const QString &text) {
     reconcile();
     sendState();
   }
+  // Reconnect (item 385): the ports named are closed and opened afresh, on
+  // new RtMidi objects (a client that lost its device across a sleep or a
+  // replug can hold on to a port the system has replaced).
+  if (msg.contains(QStringLiteral("reconnect"))) {
+    QStringList names;
+    for (const QJsonValue &v : msg.value(QStringLiteral("reconnect")).toArray())
+      if (!v.toString().isEmpty()) names.append(v.toString());
+    reconnect(names);
+  }
   // Text and binary messages keep their order on the socket, so every byte
   // the page sent before this has been handed to the port already.
   if (msg.value(QStringLiteral("flush")).toBool()) flushed();
@@ -296,6 +305,38 @@ void NativeMidi::reconcileKeyboards() {
   std::stable_sort(keyboards_.begin(), keyboards_.end(), [this](const auto &a, const auto &b) {
     return wantKeyboards_.indexOf(a->name) < wantKeyboards_.indexOf(b->name);
   });
+}
+
+/** Close the ports named — the surface's pair and any keyboard — and open
+ *  them again from the page's wish. The surface's RtMidi objects are made
+ *  afresh (they are also what lists the ports), so the lists are read anew. */
+void NativeMidi::reconnect(const QStringList &names) {
+  if (names.isEmpty()) return;
+  const bool surface = (!openIn_.isEmpty() && names.contains(openIn_)) ||
+                       (!openOut_.isEmpty() && names.contains(openOut_)) ||
+                       names.contains(wantIn_) || names.contains(wantOut_);
+  try {
+    if (surface) {
+      if (in_ && in_->isPortOpen()) in_->closePort();
+      if (out_ && out_->isPortOpen()) out_->closePort();
+      openIn_.clear();
+      openOut_.clear();
+      in_.reset();
+      out_.reset();
+      apisFailed_ = false;
+    }
+  } catch (const RtMidiError &e) {
+    error_ = QString::fromStdString(e.getMessage());
+  }
+  // each RtMidiIn closes its port and joins its thread as it goes
+  keyboards_.erase(std::remove_if(keyboards_.begin(), keyboards_.end(),
+                                  [&names](const auto &k) { return names.contains(k->name); }),
+                   keyboards_.end());
+  error_.clear();
+  ensureApis();
+  readLists();
+  reconcile();
+  sendState();
 }
 
 void NativeMidi::closeAll() {

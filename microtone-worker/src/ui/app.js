@@ -70,7 +70,7 @@ import { withSaveProgress, saveInProgress } from "./saveprogress.js";
 import { loadCanvasFonts, refreshCanvasFont } from "./fonts.js";
 import { startControlEnhancer } from "./components/spinner.js";
 import { lampButton } from "./components/lampbutton.js";
-import { ControlSurface, nextPanels } from "./surface.js";
+import { ControlSurface, nextPanels, barsBefore, barsBeats } from "./surface.js";
 import { startMidiLink } from "./midilink.js";
 import { MasterKeyboard, velocityVolume } from "./masterkeyboard.js";
 import { LaneChase } from "./lanechase.js";
@@ -423,7 +423,6 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   store.folder = folder;
   store.songIndex = 0;
   store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
-  store.marker = null; // the session's marker (item 379) is a row of this song
   store.pitchPreset = presetForNotation(store.doc.meta.songMeta[0]?.notation ?? 120, store.doc);
   keymapLib.applyForPreset(store.pitchPreset, store.doc.meta.songMeta[0]?.notation ?? 120);
   store.undo = new UndoStack(store.doc, (dirty) => {
@@ -648,7 +647,6 @@ async function newProject({ fromBank = null, bankName = null } = {}) {
   store.folder = "";
   store.songIndex = 0;
   store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
-  store.marker = null; // the session's marker (item 379) is a row of this song
   store.pitchPreset = presetForNotation(result.notation, store.doc);
   keymapLib.applyForPreset(store.pitchPreset, result.notation);
   store.undo = new UndoStack(store.doc, (dirty) => {
@@ -877,7 +875,6 @@ function selectSong(index) {
   store.clearMutes(); // per-song state (taut finishLoadCommon)
   store.clearFx2();
   store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
-  store.marker = null; // the session's marker (item 379) is a row of this song
   store.pitchPreset = presetForNotation(store.doc.meta.songMeta[store.songIndex]?.notation ?? 120, store.doc);
   keymapLib.applyForPreset(store.pitchPreset,
     store.doc.meta.songMeta[store.songIndex]?.notation ?? 120);
@@ -1337,6 +1334,7 @@ function applyViews({ focusOnly = false } = {}) {
 // ── transport ──
 async function playFrom(cue, row) {
   if (!store.doc) return;
+  scrubbing = false; // a play is a play: scrub mode's stop leaves it alone (item 389)
   await ensureAudio(); // guarantees store.sync exists for the loaded doc
   store.sync.flushPatterns();
   // The song's own starting tempo, speed and volumes — where the chase sets
@@ -1754,6 +1752,57 @@ function setSelMode(on) {
   $("selModeBadge").hidden = !store.selMode;
 }
 store.on("view", () => { if (store.selMode && !selView()) setSelMode(false); });
+
+// Scrub mode (item 389): the Timeline's cursor moves are LISTENED to — every
+// row the up and down keys (held, they repeat) or a control surface's jog
+// wheel take the cursor onto is played, so turning the wheel walks through the
+// song by ear. Each step plays on from that row for about a row's time and
+// stops when nothing follows; a step onto the row playback has just reached
+// lets it run on, so a steady turn plays the song through. A song already
+// playing (Enter, Play) is left alone. Ctrl+` or the surface's Scrub button
+// switches it; the session's, not the song's.
+store.scrub = false;
+let scrubbing = false;  // the playing is the scrub's own
+let scrubUntil = 0;     // …and it stops at this time (performance.now)
+function setScrub(on) {
+  store.scrub = !!on;
+  $("scrubBadge").hidden = !store.scrub;
+  if (!store.scrub) endScrub();
+}
+function endScrub() {
+  // Unconditionally: a play just asked for may not have reported itself yet
+  // (the engine's playing flag arrives with its next snapshot).
+  if (scrubbing) store.audio?.stop(0);
+  scrubbing = false;
+}
+/** Hear the song at absolute row `row` (scrub mode). */
+function scrubRow(row) {
+  const audio = store.audio;
+  if (!store.scrub || !store.doc) return;
+  if (audio?.isPlaying() && !scrubbing) return; // a song playing is not scrubbed
+  const loc = viewNamed("timeline")?.locate(row);
+  if (!loc) return;
+  const song = store.song;
+  const speed = audio?.getTickRate() || song.tickRate || 6;
+  const bpm = audio?.getBPM() || song.bpm || 125;
+  // A row lasts `speed` ticks of 2.5 / BPM seconds; the next step is waited
+  // for a little longer than that before the sound stops.
+  const rowMs = (speed * 2500) / bpm;
+  scrubUntil = performance.now() + Math.max(rowMs * 1.5, 250);
+  // Playback that has just reached this row (or the one before it) runs on.
+  if (scrubbing && audio?.isPlaying()) {
+    const at = audio.getCuePosition(), r = audio.getTrackerRow();
+    if (at === loc.entry.cue && (r === loc.rowInCue || r + 1 === loc.rowInCue)) return;
+  }
+  playFrom(loc.entry.cue, loc.rowInCue); // (which forgets any scrub, synchronously)
+  scrubbing = true;
+}
+/** Per frame: the scrub's sound stops when no step came in time. */
+function scrubFrame() {
+  if (!scrubbing) return;
+  if (performance.now() > scrubUntil) endScrub();
+}
+$("scrubBadge").addEventListener("click", () => setScrub(false));
 const NAV_CODES = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "PageUp", "PageDown", "Home", "End"]);
 
@@ -1929,6 +1978,20 @@ const findBar = new FindBar($("findBar"), store, {
     const pat = viewNamed("pattern");
     return pat ? { pat: pat.patIdx, row: pat.cursor.row } : null;
   },
+  // The Cues view (item 386): its cursor, a step onto a match, and the cue
+  // sheet's Find & Change from the bar's Change…
+  cuesCursor: () => {
+    const c = viewNamed("cues")?.cursor;
+    return c ? { cue: c.cue, col: c.col } : null;
+  },
+  goCue: (m) => {
+    viewNamed("cues")?.goTo(m.cue, m.col);
+    updateStatus();
+  },
+  cueChange: async (query) => {
+    const cues = viewNamed("cues");
+    if (cues && await cues.openFindChange(query)) cues.invalidate();
+  },
   // The bar is a text field: while it has focus the grid sees no keys at all,
   // so closing it has to give them back.
   focusGrid: () => document.activeElement?.blur?.(),
@@ -2060,11 +2123,21 @@ function onKeyDown(e) {
     openGoto();
     return;
   }
+  // Ctrl/Cmd+B sets the song's marker on the cursor's row, or clears it there;
+  // Ctrl/Cmd+J goes to it — a control surface's Marker and Nudge, for whoever
+  // has no surface (item 388). Before the grids' own keys, like Goto.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyB" || e.code === "KeyJ")) {
+    e.preventDefault();
+    if (e.code === "KeyB") toggleMarker();
+    else gotoMarker();
+    updateStatus();
+    return;
+  }
   // Ctrl/Cmd+F — the find bar (item 177). Only the two grids have somewhere to
   // go, so elsewhere the key is left to the browser's own find, which is the
   // right tool for a DOM view's text.
   if ((e.ctrlKey || e.metaKey) && e.key === "f") {
-    if (store.view === "timeline" || store.view === "pattern") {
+    if (store.view === "timeline" || store.view === "pattern" || store.view === "cues") {
       e.preventDefault();
       findBar.show();
       return;
@@ -2126,6 +2199,12 @@ function onKeyDown(e) {
   if (e.code === "Backquote" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && selView()) {
     e.preventDefault();
     setSelMode(!store.selMode);
+    return;
+  }
+  // Ctrl+` — scrub mode on / off (item 389).
+  if (e.code === "Backquote" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    setScrub(!store.scrub);
     return;
   }
   // Escape clears a block selection and ends selection mode; Delete/Backspace
@@ -2341,8 +2420,9 @@ window.addEventListener("keydown", onKeyDown);
 function timelineNavKey(timeline, e) {
   const ext = e.shiftKey;
   switch (e.code) {
-    case "ArrowUp": ext ? timeline.extendSelection(-1, 0) : timeline.moveCursor(-1, 0); return true;
-    case "ArrowDown": ext ? timeline.extendSelection(1, 0) : timeline.moveCursor(1, 0); return true;
+    // in scrub mode (item 389) a row the cursor moves onto is heard
+    case "ArrowUp": ext ? timeline.extendSelection(-1, 0) : timeline.moveCursor(-1, 0); if (!ext) scrubRow(store.cursor.row); return true;
+    case "ArrowDown": ext ? timeline.extendSelection(1, 0) : timeline.moveCursor(1, 0); if (!ext) scrubRow(store.cursor.row); return true;
     case "ArrowLeft": ext ? timeline.extendSelectionSub(-1) : timeline.moveSubCursor(-1); return true;
     case "ArrowRight": ext ? timeline.extendSelectionSub(1) : timeline.moveSubCursor(1); return true;
     case "PageUp": ext ? timeline.extendSelection(-16, 0) : timeline.moveCursor(-16, 0); return true;
@@ -2558,15 +2638,43 @@ function surfacePosition() {
     cue = loc?.entry.cue ?? 0;
     row = loc?.rowInCue ?? 0;
   }
-  const { pri, sec } = store.beats();
-  let barsBefore = 0;
-  for (let c = 0; c < cue && c < map.entries.length; c++) barsBefore += Math.ceil(map.entries[c].rowLimit / sec);
+  const { pri, sec } = store.beatsAt(cue);
   return {
-    cue, row, pri, sec, barsBefore,
+    cue, row, pri, sec, barsBefore: barsBeforeCue(map, cue),
     speed: audio?.getTickRate() || song.tickRate || 6,
     bpm: audio?.getBPM() || song.bpm,
   };
 }
+
+/** Whole bars before cue `cue` (surface.js barsBefore, each cue by its own
+ *  row highlights), cached until anything is announced (store.gen). */
+let barsCache = { gen: -1, map: null, at: new Map() };
+function barsBeforeCue(map, cue) {
+  if (barsCache.gen !== store.gen || barsCache.map !== map) barsCache = { gen: store.gen, map, at: new Map() };
+  let n = barsCache.at.get(cue);
+  if (n === undefined) {
+    n = barsBefore(map.entries, cue, (c) => store.beatsAt(c).sec);
+    barsCache.at.set(cue, n);
+  }
+  return n;
+}
+
+/** Set the song's marker on the cursor's row, or clear it when it is there
+ *  already (a surface's Marker, Ctrl+B). */
+function toggleMarker() {
+  if (!store.doc) return;
+  const row = store.cursor.row;
+  store.marker = store.marker === row ? null : row;
+}
+
+/** Go to the song's marker (a surface's Nudge, Ctrl+J). */
+function gotoMarker() {
+  const m = store.marker;
+  if (m !== null) surfaceGoTo(m);
+}
+store.on("marker", () => eachView("timeline", (v) => v.invalidate()));
+// The top bar's readout switches the song's transport reading (item 388).
+$("posWhere").addEventListener("click", () => { store.transportBeats = !store.transportBeats; });
 
 /** Move the cursor to an absolute song row; when playing, play from there. */
 function surfaceGoTo(row) {
@@ -2730,6 +2838,9 @@ const surfaceHost = {
     if (out) out.click();
     else dlg.dispatchEvent(new Event("cancel", { cancelable: true }));
   },
+  /** Scrub mode (item 389): the surface's Scrub button and its lamp. */
+  scrub: () => store.scrub,
+  setScrub: (on) => setScrub(on),
   selMode: () => store.selMode,
   setSelMode: (on) => { if (selView()) setSelMode(on); },
   undo() { store.undo?.undo(); },
@@ -2743,12 +2854,12 @@ const surfaceHost = {
     return null;
   },
   marker: () => store.marker ?? null,
-  setMarker(row) {
-    store.marker = row;
-    store.emit("marker");
-    eachView("timeline", (v) => v.invalidate());
-  },
-  gotoMarker() { if (store.marker !== null && store.marker !== undefined) surfaceGoTo(store.marker); },
+  setMarker(row) { store.marker = row; },
+  gotoMarker,
+  /** The transport's reading (item 388): bars and beats, or cues and rows —
+   *  the song's own, which the top bar's readout shows too. */
+  beatsMode: () => store.transportBeats,
+  setBeatsMode(on) { store.transportBeats = on; },
   position: surfacePosition,
 };
 const surface = new ControlSurface(surfaceHost);
@@ -2798,9 +2909,23 @@ function showText(id, text) {
 function frame() {
   const audio = store.audio;
   if (audio && store.doc) {
-    // Cue/row shown in hex (matches the grid gutters + note-fx B/C hex args).
-    showText("posCue", "$" + audio.getCuePosition().toString(16).toUpperCase());
-    showText("posRow", "$" + audio.getTrackerRow().toString(16).toUpperCase().padStart(2, "0"));
+    const cue = audio.getCuePosition(), row = audio.getTrackerRow();
+    const map = store.transportBeats ? viewNamed("timeline")?.getMap() : null;
+    if (map) {
+      // Bars, beats and rows (item 388), counted as the grid bands them.
+      const { pri, sec } = store.beatsAt(cue);
+      const bb = barsBeats({ row, pri, sec, barsBefore: barsBeforeCue(map, cue) });
+      showText("posCueLabel", t("topbar.posBar"));
+      showText("posRowLabel", t("topbar.posBeat"));
+      showText("posCue", String(bb.bar));
+      showText("posRow", `${bb.beat}.${bb.sub}`);
+    } else {
+      // Cue/row shown in hex (matches the grid gutters + note-fx B/C hex args).
+      showText("posCueLabel", t("topbar.posCue"));
+      showText("posRowLabel", t("topbar.posRow"));
+      showText("posCue", "$" + cue.toString(16).toUpperCase());
+      showText("posRow", "$" + row.toString(16).toUpperCase().padStart(2, "0"));
+    }
     showText("posBpm", String(audio.getBPM() || "–"));
     showText("posSpd", String(audio.getTickRate() || "–"));
   }
@@ -2820,6 +2945,7 @@ function frame() {
   if (store.viewOpen("timeline")) masterStrip.frame();
   instLookup.frame(); // play-indicator lamps (item 169); no-ops while hidden
   midiLink.frame(); // the control surface's lamps, motor fader and displays (item 379)
+  scrubFrame();     // scrub mode's sound stops when the cursor does (item 389)
   keymapBar.frame();  // held-key highlight (item 187); no-ops while hidden
   requestAnimationFrame(frame);
 }

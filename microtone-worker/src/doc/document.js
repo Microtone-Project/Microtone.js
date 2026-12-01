@@ -36,6 +36,10 @@ import {
   laneEntryFor,
 } from "../../core/format/lane-section.js";
 import {
+  SONG_EDITOR_FOURCC, parseSongEditorSection, buildSongEditorSection, songEditorCopy,
+  editorMarker, setEditorMarker, remapEditorCues, EDITOR_FLAG_BEATS,
+} from "../../core/format/song-editor-section.js";
+import {
   INTN_FOURCC, INTN_FOLLOW, parseInstNotationSection, buildInstNotationSection, instNotationGuard,
 } from "../../core/format/inst-notation-section.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
@@ -770,6 +774,109 @@ export class Document {
     this._setLaneMap(next);
   }
 
+  // ── per-song editor state: `sEdt` (file format §9.21, item 388) ──
+  // The marker, what the transport counts in, and per-cue row highlights.
+  // Saved with the song and written straight, without an undo step, as the
+  // song's own row highlights are; read through a cache keyed by the
+  // payload's identity, as sLan is (the grids ask on every paint).
+
+  /** Map<songIndex, entry> of the section as it stands (song-editor-section.js). */
+  _editorMap() {
+    const payload = this.projSections.find((s) => s.fourcc === SONG_EDITOR_FOURCC)?.payload ?? null;
+    if (this._editorCache?.payload !== payload) {
+      this._editorCache = { payload, map: parseSongEditorSection(payload) };
+    }
+    return this._editorCache.map;
+  }
+
+  /** Rewrite song `song`'s entry with `edit(entry)` (a copy). True when the
+   *  section's bytes changed. */
+  _editSongEditor(song, edit) {
+    const map = this._editorMap();
+    const e = songEditorCopy(map.get(song));
+    edit(e);
+    const next = new Map(map);
+    next.set(song, e);
+    const payload = buildSongEditorSection(next);
+    const old = this.projSections.find((s) => s.fourcc === SONG_EDITOR_FOURCC)?.payload ?? null;
+    if (bytesEqual(old, payload)) return false;
+    this.setSection(SONG_EDITOR_FOURCC, payload);
+    this.dirty = true;
+    return true;
+  }
+
+  /** Song `song`'s marker (an absolute song row), or null. */
+  songMarker(song) {
+    return editorMarker(this._editorMap().get(song));
+  }
+  setSongMarker(song, row) {
+    return this._editSongEditor(song, (e) => setEditorMarker(e, row));
+  }
+
+  /** Does song `song`'s transport count bars and beats (else cues and rows)? */
+  transportBeats(song) {
+    return ((this._editorMap().get(song)?.fixed[0] ?? 0) & EDITOR_FLAG_BEATS) !== 0;
+  }
+  setTransportBeats(song, on) {
+    return this._editSongEditor(song, (e) => {
+      if (on) e.fixed[0] |= EDITOR_FLAG_BEATS;
+      else e.fixed[0] &= ~EDITOR_FLAG_BEATS;
+    });
+  }
+
+  /** Cue `cue`'s own row highlights {pri, sec} (0 = the song's), or null. */
+  cueBeats(song, cue) {
+    const r = this._editorMap().get(song)?.cues.get(cue);
+    return r && (r.pri || r.sec) ? { pri: r.pri, sec: r.sec } : null;
+  }
+  /** Every cue of song `song` with highlights of its own: Map<cue, {pri, sec}>. */
+  cueBeatsMap(song) {
+    const out = new Map();
+    for (const [cue, r] of this._editorMap().get(song)?.cues ?? []) {
+      if (r.pri || r.sec) out.set(cue, { pri: r.pri, sec: r.sec });
+    }
+    return out;
+  }
+  /** Give cues `cues` highlights of their own (0 or null: the song's). */
+  setCueBeats(song, cues, pri, sec) {
+    const p = Math.max(0, Math.min(255, Math.round(pri || 0)));
+    const q = Math.max(0, Math.min(255, Math.round(sec || 0)));
+    return this._editSongEditor(song, (e) => {
+      for (const cue of cues) {
+        const r = e.cues.get(cue);
+        if (p === 0 && q === 0 && !r?.rest?.some((b) => b !== 0)) e.cues.delete(cue);
+        else e.cues.set(cue, { pri: p, sec: q, rest: r?.rest ?? new Uint8Array(0) });
+      }
+    });
+  }
+
+  /** The section's payload as it stands (an op captures it for its inverse). */
+  songEditorPayload() {
+    return this.projSections.find((s) => s.fourcc === SONG_EDITOR_FOURCC)?.payload ?? null;
+  }
+  restoreSongEditorPayload(payload) {
+    this.setSection(SONG_EDITOR_FOURCC, payload);
+  }
+
+  /** Song `song`'s cue records carried through a structural edit
+   *  (remapPatternsOp): `cueFrom[k]` the cue output cue k came from. */
+  remapSongEditorCues(song, cueFrom) {
+    const map = this._editorMap();
+    if (!map.has(song)) return;
+    const next = new Map(map);
+    next.set(song, remapEditorCues(map.get(song), cueFrom));
+    this.setSection(SONG_EDITOR_FOURCC, buildSongEditorSection(next));
+  }
+
+  /** Song `idx` was removed: its editor state goes, and later songs' move down. */
+  removeSongEditor(idx) {
+    const map = this._editorMap();
+    if (map.size === 0) return;
+    const next = new Map();
+    for (const [k, e] of map) if (k !== idx) next.set(k > idx ? k - 1 : k, e);
+    this.setSection(SONG_EDITOR_FOURCC, buildSongEditorSection(next));
+  }
+
   /** 0x1E-separated name-table lookup (INam / SNam / pNam / IMcn). */
   _nameTable(fourcc) {
     const sec = this.projSections.find((s) => s.fourcc === fourcc);
@@ -1465,4 +1572,12 @@ export class Document {
     }
     return bytes;
   }
+}
+
+/** Two payloads (Uint8Array or null) hold the same bytes. */
+function bytesEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }

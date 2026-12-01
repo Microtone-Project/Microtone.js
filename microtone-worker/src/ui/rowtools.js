@@ -80,7 +80,10 @@ export function canSplitAt(song, row) {
  *  the same two numbers; this is the one that is where you are looking when you
  *  notice the banding is wrong — beside songItems() below. */
 export function beatItems() {
-  return [{ id: "beats", label: t("ctx.beats"), icon: ICON.beats, title: t("ctx.beatsTitle") }];
+  return [
+    { id: "beats", label: t("ctx.beats"), icon: ICON.beats, title: t("ctx.beatsTitle") },
+    { id: "cueBeats", label: t("ctx.cueBeats"), icon: ICON.cueBeats, title: t("ctx.cueBeatsTitle") },
+  ];
 }
 
 /** The whole song at once — the Patterns view's Lengthen and Shorten, run on
@@ -97,7 +100,7 @@ export function songItems() {
 }
 
 const ROW_TOOLS = ["rowsAbove", "rowsBelow", "rowsDelete",
-  "patsAbove", "patsBelow", "patsSplit", "patsCut", "beats", "songLengthen", "songShorten"];
+  "patsAbove", "patsBelow", "patsSplit", "patsCut", "beats", "cueBeats", "songLengthen", "songShorten"];
 
 /** True when `id` came from one of the rows above. */
 export function isRowTool(id) { return ROW_TOOLS.includes(id); }
@@ -116,6 +119,7 @@ export async function runRowTool(id, ctx) {
     case "patsSplit": return splitCue(ctx);
     case "patsCut": return cutCue(ctx);
     case "beats": return beatsDialog(ctx.store);
+    case "cueBeats": return cueBeatsDialog(ctx.store, cuesOfRows(ctx.store, ctx.row0, ctx.row1));
     case "songLengthen": return resizeSong(ctx, "lengthen");
     case "songShorten": return resizeSong(ctx, "shorten");
   }
@@ -139,7 +143,8 @@ function applyPlan(store, plan, failKey) {
   if (!plan) { showAlert(t(failKey)); return false; }
   if (!plan.changed) return false;
   store.undo.apply(remapPatternsOp(
-    store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null, plan.tickRate));
+    store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null, plan.tickRate,
+    plan.cueFrom ? { cueFrom: plan.cueFrom } : undefined));
   // Shorten folds rows into the second effect column (a key-off turned into
   // `S $D0ny` beside the note's own effect): show it on those lanes, as the
   // song's own setting, or the key-offs are there but out of sight.
@@ -246,6 +251,48 @@ async function resizeSong(ctx, kind) {
     ? planLengthenSong(store.song, n, planOpts(store))
     : planShortenSong(store.song, n, { ...planOpts(store), keepTempo: result.keepTempo !== false });
   return applyPlan(store, plan, "rows.noRoom");
+}
+
+/** The cues absolute song rows `row0`…`row1` lie in, each once, in order. */
+export function cuesOfRows(store, row0, row1) {
+  const map = store.song?.songMap();
+  if (!map) return [];
+  const out = [];
+  for (const e of map.entries) {
+    if (e.startRow + e.rowLimit <= row0 || e.startRow > row1) continue;
+    if (!out.includes(e.cue)) out.push(e.cue);
+  }
+  return out;
+}
+
+/**
+ * A cue's own row highlights (item 388): a part in another metre — a bar of
+ * 3/4 in a song in 4/4, a cue written in triplets — banded as it is written.
+ * Kept with the song (sEdt), applied to every cue given; unticked, the cues
+ * follow the song's two numbers again. Display only, as the song's are.
+ */
+export async function cueBeatsDialog(store, cues) {
+  if (!store.doc || cues.length === 0) return false;
+  const own = store.doc.cueBeats(store.songIndex, cues[0]);
+  const cur = store.beatsAt(cues[0]);
+  const hex = (c) => c.toString(16).toUpperCase().padStart(4, "0");
+  const which = cues.length === 1 ? hex(cues[0]) : `${hex(cues[0])}–${hex(cues[cues.length - 1])}`;
+  const result = await showModal({
+    title: t("rows.cueBeatsTitle", { cues: which }),
+    body: t("rows.cueBeatsBody"),
+    fields: [
+      { name: "own", label: t("rows.cueBeatsOwn"), type: "checkbox", value: own !== null },
+      { name: "pri", label: t("rows.beatPri"), type: "number", value: cur.pri, min: 1, max: 255,
+        enabledWhen: { field: "own", is: true } },
+      { name: "sec", label: t("rows.beatSec"), type: "number", value: cur.sec, min: 1, max: 255,
+        enabledWhen: { field: "own", is: true } },
+    ],
+    okLabel: t("common.apply"),
+  });
+  if (!result) return false;
+  if (!result.own) return store.setCueBeats(cues, 0, 0);
+  const clamp = (v) => Math.min(255, Math.max(1, parseInt(v || "0", 10) || 1));
+  return store.setCueBeats(cues, clamp(result.pri), clamp(result.sec));
 }
 
 /**

@@ -20,6 +20,8 @@ import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { showModal, showAlert } from "../components/modal.js";
 import { addSoundfontFiles } from "../sflibrary.js";
+import { renderInstrumentPreview } from "../../../core/audio/offline-render.js";
+import { SamplePreview } from "../samplepreview.js";
 
 const hex3 = (n) => "$" + n.toString(16).toUpperCase().padStart(3, "0");
 
@@ -56,9 +58,9 @@ export async function showImportInstruments(store) {
 export async function importFromBank(store, fileName, fileBytes) {
   if (!store.doc) return null;
   const file = { name: fileName };
-  let src;
+  let src, parsed;
   try {
-    const parsed = parseTaud(fileBytes);
+    parsed = parseTaud(fileBytes);
     if (parsed.kind === "tpif") throw new Error("a .tpif carries patterns only — no instruments");
     src = new Document(parsed);
   } catch (err) {
@@ -101,6 +103,21 @@ export async function importFromBank(store, fileName, fileBytes) {
     const list = document.createElement("div");
     list.className = "import-list";
     const boxes = [];
+    // ▶ (item 387): hear an instrument before importing it — a note rendered
+    // offline by an engine of its own, at the destination song's tuning.
+    const preview = new SamplePreview(() => store.audio?.context ?? null);
+    const playBtn = (slot) => {
+      const b = el("button", "import-play", "\u25B6");
+      b.type = "button";
+      b.title = t("import.previewTitle");
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const r = renderInstrumentPreview(parsed, slot, { song: store.song });
+        if (r) preview.play([r.left, r.right], r.rate);
+      });
+      return b;
+    };
     for (const e of inventory) {
       const row = document.createElement("label");
       row.className = "import-row";
@@ -113,7 +130,7 @@ export async function importFromBank(store, fileName, fileBytes) {
         : e.isMeta ? "META" : e.patchCount > 0 ? `IXMP·${e.patchCount}` : "";
       const note = e.layerOf.length > 0 ? `layer of ${e.layerOf.map(hex3).join(" ")}` :
         e.sampleBytes > 0 ? fmtBytes(e.sampleBytes) : "";
-      row.append(box, el("span", "idx", hex3(e.slot)),
+      row.append(box, playBtn(e.slot), el("span", "idx", hex3(e.slot)),
         el("span", "name", e.name || "(unnamed)"),
         ...(e.stereo ? [stereoTag()] : []),
         el("span", "badge-sm", badge),
@@ -150,7 +167,7 @@ export async function importFromBank(store, fileName, fileBytes) {
     noneBtn.addEventListener("click", () => { boxes.forEach((b) => { b.checked = false; }); updateTally(); });
     updateTally();
 
-    const finish = (result) => { dlg.close(); dlg.remove(); resolve(result); };
+    const finish = (result) => { preview.dispose(); dlg.close(); dlg.remove(); resolve(result); };
     cancelBtn.addEventListener("click", (e) => { e.preventDefault(); finish(null); });
     dlg.addEventListener("cancel", () => finish(null));
     dlg.addEventListener("keydown", (e) => e.stopPropagation());
@@ -168,6 +185,40 @@ export async function importFromBank(store, fileName, fileBytes) {
     });
     dlg.showModal();
   });
+}
+
+/**
+ * A ▶ for a row of a converted source (item 387): `build()` resolves the
+ * one-entry .tsii bytes for it (an .sf2 preset or a .bnk patch, converted on
+ * the first click and kept), and its instrument is heard as the bank-file
+ * rows' are. `onError(err)` hears a conversion that failed.
+ */
+function convertedPlayButton(store, preview, build, onError) {
+  const b = el("button", "import-play", "\u25B6");
+  b.type = "button";
+  b.title = t("import.previewTitle");
+  let bank = null;
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (b.disabled) return;
+    try {
+      if (!bank) {
+        b.disabled = true;
+        b.textContent = "\u2026";
+        bank = parseTaud(await build());
+      }
+      const slot = new Document(bank).usedInstrumentSlots().find((x) => x <= 255);
+      const r = slot ? renderInstrumentPreview(bank, slot, { song: store.song }) : null;
+      if (r) preview.play([r.left, r.right], r.rate);
+    } catch (err) {
+      onError(err);
+    } finally {
+      b.disabled = false;
+      b.textContent = "\u25B6";
+    }
+  });
+  return b;
 }
 
 function el(tag, cls, text) {
@@ -263,11 +314,13 @@ export function importFromSf2(store, fileName, sf2Bytes,
 
     dlg.append(h, ...(choices ? [source] : []), bar, list, stereoLab, statusEl, errEl, btnRow);
     document.body.appendChild(dlg);
-    const finish = (result) => { dlg.close(); dlg.remove(); resolve(result); };
+    const preview = new SamplePreview(() => store.audio?.context ?? null);
+    const finish = (result) => { preview.dispose(); dlg.close(); dlg.remove(); resolve(result); };
     cancelBtn.addEventListener("click", (e) => { e.preventDefault(); finish(null); });
     dlg.addEventListener("cancel", () => finish(null));
     dlg.addEventListener("keydown", (e) => e.stopPropagation());
     dlg.showModal();
+    const showErr = (err) => { errEl.textContent = `preview failed: ${err.message}`; errEl.hidden = false; };
 
     const rows = []; // {box, row, preset}
     const picked = () => rows.filter((r) => r.box.checked).map((r) => [r.preset.bank, r.preset.program]);
@@ -309,7 +362,13 @@ export function importFromSf2(store, fileName, sf2Bytes,
           row.className = "import-row";
           const box = document.createElement("input");
           box.type = "checkbox";
-          row.append(box,
+          // ▶ builds this preset alone (item 387), from the soundfont that
+          // listed it, at the song's tempo and the stereo choice of the moment
+          const bytes = sf2Bytes;
+          const play = convertedPlayButton(store, preview, () => buildSf2Bank(bytes, [[p.bank, p.program]], {
+            bpm: store.doc.songs[store.songIndex ?? 0]?.bpm ?? 125, stereo: stereoBox.checked, onStatus: status,
+          }), showErr);
+          row.append(box, play,
             el("span", "idx", `${p.bank}:${String(p.program).padStart(3, "0")}`),
             el("span", "name", p.name),
             ...(p.stereo ? [stereoTag()] : []),
@@ -427,11 +486,13 @@ export function importFromBnk(store, fileName, bnkBytes) {
 
     dlg.append(h, bar, list, statusEl, errEl, btnRow);
     document.body.appendChild(dlg);
-    const finish = (result) => { dlg.close(); dlg.remove(); resolve(result); };
+    const preview = new SamplePreview(() => store.audio?.context ?? null);
+    const finish = (result) => { preview.dispose(); dlg.close(); dlg.remove(); resolve(result); };
     cancelBtn.addEventListener("click", (e) => { e.preventDefault(); finish(null); });
     dlg.addEventListener("cancel", () => finish(null));
     dlg.addEventListener("keydown", (e) => e.stopPropagation());
     dlg.showModal();
+    const showErr = (err) => { errEl.textContent = `preview failed: ${err.message}`; errEl.hidden = false; };
 
     const rows = []; // {box, row, patch}
     const picked = () => rows.filter((r) => r.box.checked).map((r) => r.patch.index);
@@ -465,7 +526,9 @@ export function importFromBnk(store, fileName, bnkBytes) {
         row.className = "import-row";
         const box = document.createElement("input");
         box.type = "checkbox";
-        row.append(box, el("span", "idx", String(p.index)), el("span", "name", p.name || "(unnamed)"));
+        const play = convertedPlayButton(store, preview,
+          () => buildBnkBank(bnkBytes, [p.index], { onStatus: status }), showErr);
+        row.append(box, play, el("span", "idx", String(p.index)), el("span", "name", p.name || "(unnamed)"));
         list.appendChild(row);
         rows.push({ box, row, patch: p });
       }

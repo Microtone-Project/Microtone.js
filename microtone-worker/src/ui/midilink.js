@@ -39,22 +39,35 @@ function loadSurfacePref() {
   return v && typeof v.input === "string" ? { input: v.input, output: typeof v.output === "string" ? v.output : null } : null;
 }
 
-/** The keyboards' settings: the inputs chosen, the mapping (its file's name
- *  and text, read again at every start) and whether velocity is written. */
+/** A remembered mapping {name, text} read again, or null. */
+function readKbm(v) {
+  if (!v || typeof v.name !== "string" || typeof v.text !== "string") return null;
+  try { return { name: v.name, text: v.text, map: parseKbm(v.text) }; } catch { return null; }
+}
+
+/** The keyboards' settings: the inputs chosen, each keyboard's mapping (its
+ *  file's name and text, read again at every start; item 385) and whether
+ *  velocity is written. The one mapping every keyboard shared before is
+ *  given to each keyboard that was chosen then. */
 function loadKeyboardPref() {
   const v = read(KEYBOARD_KEY) ?? {};
   const inputs = Array.isArray(v.inputs) ? v.inputs.filter((n) => typeof n === "string" && n !== "") : [];
-  let kbm = null;
-  if (v.kbm && typeof v.kbm.name === "string" && typeof v.kbm.text === "string") {
-    try { kbm = { name: v.kbm.name, text: v.kbm.text, map: parseKbm(v.kbm.text) }; } catch { kbm = null; }
+  const kbms = new Map();
+  if (v.kbms && typeof v.kbms === "object") {
+    for (const [device, m] of Object.entries(v.kbms)) {
+      const k = readKbm(m);
+      if (k) kbms.set(device, k);
+    }
+  } else {
+    const shared = readKbm(v.kbm);
+    if (shared) for (const n of inputs) kbms.set(n, shared);
   }
-  return { inputs: [...new Set(inputs)], kbm, velocity: v.velocity === true };
+  return { inputs: [...new Set(inputs)], kbms, velocity: v.velocity === true };
 }
 function saveKeyboardPref(p) {
-  write(KEYBOARD_KEY, {
-    inputs: p.inputs, velocity: p.velocity,
-    kbm: p.kbm ? { name: p.kbm.name, text: p.kbm.text } : null,
-  });
+  const kbms = {};
+  for (const [device, k] of p.kbms) kbms[device] = { name: k.name, text: k.text };
+  write(KEYBOARD_KEY, { inputs: p.inputs, velocity: p.velocity, kbms });
 }
 
 /**
@@ -71,9 +84,13 @@ export function startMidiLink({ surface, keyboard, badge }) {
   let openKeyboards = [];  // the keyboards open when the ports last changed
   let surfacePref = loadSurfacePref();
   const keyPref = loadKeyboardPref();
-  keyboard.kbm = keyPref.kbm?.map ?? null;
+  const applyKbms = () => {
+    keyboard.kbms = new Map([...keyPref.kbms].map(([device, k]) => [device, k.map]));
+  };
+  applyKbms();
   keyboard.velocity = keyPref.velocity;
   const listeners = new Set();
+  const reconnecting = new Set(); // "surface" or keyboard names, while it goes on
 
   function refresh() {
     const kb = ports?.keyboardNames ?? [];
@@ -98,8 +115,9 @@ export function startMidiLink({ surface, keyboard, badge }) {
 
   function portsChanged() {
     const out = ports?.outputName ?? null;
-    if (out !== attachedTo) {
-      attachedTo = out;
+    const key = out === null ? null : `${ports.epoch}:${out}`;
+    if (key !== attachedTo) {
+      attachedTo = key;
       surface.attach(out ? (bytes) => ports.send(bytes) : null);
     }
     // A keyboard that went (unplugged, or no longer chosen) lets go of its keys.
@@ -166,20 +184,47 @@ export function startMidiLink({ surface, keyboard, badge }) {
       if (ports) openWish(); else changed();
     },
 
-    /** The mapping in use: {name, map}, or null (a key a degree). */
-    kbm: () => (keyPref.kbm ? { name: keyPref.kbm.name, map: keyPref.kbm.map } : null),
-    /** Use the mapping in `text` (a .kbm file called `name`), or none with
-     *  null. Throws, keeping the one in use, when the text is not one. */
-    setKbm(name, text) {
-      if (text === null) {
-        keyPref.kbm = null;
-      } else {
-        keyPref.kbm = { name, text, map: parseKbm(text) };
-      }
-      keyboard.kbm = keyPref.kbm?.map ?? null;
+    /** Keyboard `device`'s mapping: {name, map}, or null (a key a degree). */
+    kbm(device) {
+      const k = keyPref.kbms.get(device);
+      return k ? { name: k.name, map: k.map } : null;
+    },
+    /** Give keyboard `device` the mapping in `text` (a .kbm file called
+     *  `name`), or none with null. Throws, keeping the one in use, when the
+     *  text is not one. Each keyboard has its own (item 385). */
+    setKbm(device, name, text) {
+      if (text === null) keyPref.kbms.delete(device);
+      else keyPref.kbms.set(device, { name, text, map: parseKbm(text) });
+      applyKbms();
       saveKeyboardPref(keyPref);
       changed();
     },
+
+    /** Close the device's ports and open them afresh (item 385): `which` is
+     *  "surface" (its input and output) or a keyboard's name. Everything the
+     *  surface shows is sent again once it is back. */
+    async reconnect(which) {
+      if (!ports) return;
+      let names;
+      if (which === "surface") {
+        if (!surfacePref) return;
+        const w = ports.wish;
+        names = [w.input, w.output].filter(Boolean);
+      } else {
+        names = [which];
+        keyboard.forget(which);
+      }
+      reconnecting.add(which);
+      changed();
+      try {
+        await ports.reconnect(names);
+      } finally {
+        reconnecting.delete(which);
+        portsChanged();
+      }
+    },
+    /** Is `which` being reconnected now? */
+    reconnecting: (which) => reconnecting.has(which),
 
     velocity: () => keyPref.velocity,
     setVelocity(on) {

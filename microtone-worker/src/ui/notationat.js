@@ -57,23 +57,36 @@ const laneOfPat = new WeakMap();
  * with no lane around it, and spells it in that lane's notation.
  */
 export function patternLane(store, pat) {
+  return patternPlace(store, pat).lane;
+}
+
+/** The first cue that places pattern `pat` in the song, or −1: whose row
+ *  highlights the Patterns view bands it by (item 388). */
+export function patternCue(store, pat) {
+  return patternPlace(store, pat).cue;
+}
+
+/** Where pattern `pat` first stands: {cue, lane}, −1 each for nowhere. */
+function patternPlace(store, pat) {
   const song = store.song;
   if (!song) return -1;
   let c = laneOfPat.get(song);
   if (!c || c.gen !== store.gen) {
     const lanes = new Map();
     const chans = store.doc?.channelCount ?? 0;
-    for (const words of song.cues ?? []) {
+    const cues = song.cues ?? [];
+    for (let cue = 0; cue < cues.length; cue++) {
+      const words = cues[cue];
       if (!words) continue;
       for (let ch = 0; ch < chans; ch++) {
         const p = (words[ch] ?? 0x7fff) & 0x7fff;
-        if (p !== 0x7fff && !lanes.has(p)) lanes.set(p, ch);
+        if (p !== 0x7fff && !lanes.has(p)) lanes.set(p, { cue, lane: ch });
       }
     }
     c = { gen: store.gen, lanes };
     laneOfPat.set(song, c);
   }
-  return c.lanes.get(pat) ?? -1;
+  return c.lanes.get(pat) ?? { cue: -1, lane: -1 };
 }
 
 /**

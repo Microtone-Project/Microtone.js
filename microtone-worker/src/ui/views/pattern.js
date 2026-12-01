@@ -48,7 +48,7 @@ import {
 } from "../pitchplot.js";
 import { t } from "../i18n.js";
 import { lyricContinues } from "../../doc/lyrics.js";
-import { cellNotation, entryNotation, patternLane, transposeNotations } from "../notationat.js";
+import { cellNotation, entryNotation, patternLane, patternCue, transposeNotations } from "../notationat.js";
 import { setIconLabel } from "../icons.js";
 import { uiDpr, localPoint } from "../zoom.js";
 
@@ -917,7 +917,7 @@ class PatternPane {
    *  selection mode: grow the block to it). */
   jumpBeat(dir, extend = false) {
     const to = gridStepRow([{ startRow: 0, rowLimit: 64 }], this.cursor.row, dir,
-      this.store.beats().pri);
+      this.store.beatsAt(patternCue(this.store, this.patIdx)).pri);
     if (extend) this.extendSelection(to - this.cursor.row);
     else this.moveCursor(to - this.cursor.row);
   }
@@ -1116,7 +1116,9 @@ class PatternPane {
     }), store.pitchPreset)) : null;
     const fxPal = { op: C.fxOp, a1: C.fxA1, a2: C.fxA2, a3: C.fxA3, dim: C.dim, ext: C.fxExt };
     const sb = this.selRowBounds(); // row-range selection (or null)
-    const beats = store.beats(); // primary/secondary divisions from sMet
+    // primary/secondary divisions: those of the cue that first places this
+    // pattern (its own, item 388), else the song's sMet
+    const beats = store.beatsAt(patternCue(store, this.patIdx));
     const paneLane = patternLane(store, this.patIdx); // whose notation (item 374)
     for (let r = 0; r < vis; r++) {
       const row = this.scrollRow + r;

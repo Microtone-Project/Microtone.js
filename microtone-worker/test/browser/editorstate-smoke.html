@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Editor state, cue find and scrub smoke</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <iframe id="app" src="../../index.html?load=assets/demo_projects/Daisy_bell.taud" style="width:1200px;height:700px"></iframe>
+  <script>
+    // Items 386, 388, 389 in the real app: the marker's keys and its save
+    // (sEdt), the top bar's Cue/Row ↔ Bar/Beat readout, a cue's own row
+    // highlights, Ctrl+F and Find & Change on the Cues view, and scrub mode.
+    const out = [];
+    let failures = 0;
+    const log = (line) => {
+      out.push(line);
+      console.log("SMOKE: " + line);
+      document.getElementById("out").textContent = out.join("\n");
+    };
+    const check = (ok, what) => { if (!ok) failures++; log(`${ok ? "ok  " : "FAIL"} ${what}`); };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    (async () => {
+      try {
+        const frame = document.getElementById("app");
+        const win = await new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const w = frame.contentWindow;
+            if (w && w.__microtone?.store.doc) { clearInterval(poll); resolve(w); }
+          }, 100);
+        });
+        const doc = frame.contentDocument;
+        const { store, timeline, findBar } = win.__microtone;
+        const key = (code, opts = {}) => doc.body.dispatchEvent(new win.KeyboardEvent("keydown", {
+          code, key: opts.key ?? code, ctrlKey: !!opts.ctrl, shiftKey: !!opts.shift, bubbles: true, cancelable: true,
+        }));
+        const keyup = (code) => doc.body.dispatchEvent(new win.KeyboardEvent("keyup", { code, key: code, bubbles: true }));
+
+        // ── the marker (item 388) ──
+        store.cursor.row = 9;
+        key("KeyB", { ctrl: true, key: "b" });
+        check(store.marker === 9, `Ctrl+B marks row ${store.marker}`);
+        check(store.doc.dirty, "and the project is unsaved");
+        store.cursor.row = 30;
+        key("KeyJ", { ctrl: true, key: "j" });
+        check(store.cursor.row === 9, `Ctrl+J goes back to it: row ${store.cursor.row}`);
+        key("KeyB", { ctrl: true, key: "b" });
+        check(store.marker === null, "Ctrl+B on the marked row clears it");
+        key("KeyB", { ctrl: true, key: "b" });
+
+        // ── a cue's own highlights, and the readout ──
+        store.setCueBeats([1], 3, 12);
+        check(store.beatsAt(1).sec === 12 && store.beatsAt(0).sec === store.beats().sec, "cue 1 bands its own way");
+        await win.__microtoneEnsureAudio?.();
+        await sleep(300);
+        doc.getElementById("posWhere").click();
+        await sleep(100);
+        check(store.transportBeats === true, "the readout click switches the song to bars and beats");
+        check(doc.getElementById("posCueLabel").textContent === "Bar", `label: ${doc.getElementById("posCueLabel").textContent}`);
+        check(/^\d+\.\d+$/.test(doc.getElementById("posRow").textContent), `beat reads ${doc.getElementById("posRow").textContent}`);
+
+        // the song keeps all of it through a save and a reload
+        const bytes = await store.doc.toBytes();
+        store.doc.dirty = false; // no "discard changes?" in the way
+        await win.__microtone.loadBytes("editorstate.taud", bytes);
+        await sleep(300);
+        check(store.marker === 9, `after a reload the marker is on row ${store.marker}`);
+        check(store.transportBeats === true, "and the transport still counts bars");
+        check(store.beatsAt(1).sec === 12, "and cue 1 keeps its highlights");
+        doc.getElementById("posWhere").click();
+        await sleep(100);
+        check(doc.getElementById("posCueLabel").textContent === "Cue", "a second click: cues and rows");
+
+        // ── Find on the Cues view (item 386) ──
+        win.__microtone.split; // (focus stays on the one pane)
+        doc.body.dispatchEvent(new win.KeyboardEvent("keydown", { code: "F2", key: "F2", bubbles: true }));
+        await sleep(200);
+        check(store.view === "cues", `F2 shows ${store.view}`);
+        const cues = win.__microtone.cuesView;
+        const first = store.song.cues[0][0] & 0x7fff;
+        key("KeyF", { ctrl: true, key: "f" });
+        await sleep(100);
+        check(findBar.open && findBar.scope() === "cues", "Ctrl+F opens the bar on the cue sheet");
+        const box = doc.querySelector("#findBar .fb-val");
+        box.value = first.toString(16);
+        box.dispatchEvent(new win.Event("input"));
+        cues.cursor = { cue: 0, col: 0, nib: 0 };
+        findBar.step(1);
+        check(cues.cursor.cue === 0 && cues.cursor.col === 2, `Next lands on cue ${cues.cursor.cue} col ${cues.cursor.col}`);
+        check(/1/.test(doc.querySelector("#findBar .fb-count").textContent), `count: ${doc.querySelector("#findBar .fb-count").textContent}`);
+        check(!doc.querySelector("#findBar .fb-change").hidden && doc.querySelector("#findBar .fb-crit").hidden,
+          "Change… stands where Criteria… does");
+
+        // Find & Change: move every slot of that pattern up by $7000
+        doc.querySelector("#findBar .fb-change").click();
+        await sleep(300);
+        const dlg = doc.querySelector("dialog.cue-find-change");
+        check(!!dlg, "Change… opens the cue sheet's Find & Change");
+        const sels = dlg.querySelectorAll("select");
+        const changeSel = sels[sels.length - 1];
+        changeSel.value = "add";
+        changeSel.dispatchEvent(new win.Event("change"));
+        const val = [...dlg.querySelectorAll("input")].at(-1);
+        val.value = "$7000";
+        val.dispatchEvent(new win.Event("input"));
+        check(/found/.test(dlg.querySelector(".cue-find-readout").textContent), dlg.querySelector(".cue-find-readout").textContent);
+        const before = [...store.song.cues].filter((w) => (w[0] & 0x7fff) === first).length;
+        dlg.querySelector(".modal-buttons .proceed").click();
+        await sleep(100);
+        check((store.song.cues[0][0] & 0x7fff) === first + 0x7000, `cue 0 lane 0 is now $${(store.song.cues[0][0] & 0x7fff).toString(16)}`);
+        store.undo.undo();
+        check((store.song.cues[0][0] & 0x7fff) === first, `one undo puts it back (${before} slots moved)`);
+        findBar.hide();
+
+        // ── scrub (item 389) ──
+        doc.body.dispatchEvent(new win.KeyboardEvent("keydown", { code: "F1", key: "F1", bubbles: true }));
+        await sleep(200);
+        store.audio?.stop(0);
+        store.cursor.row = 0;
+        key("Backquote", { ctrl: true, key: "`" });
+        check(store.scrub && !doc.getElementById("scrubBadge").hidden, "Ctrl+` switches scrub mode on, and the chip shows");
+        key("ArrowDown");
+        let heard = false;
+        for (let i = 0; i < 20 && !heard; i++) { await sleep(20); heard = store.audio.isPlaying(); }
+        check(heard, "a step down plays");
+        await sleep(1500);
+        check(!store.audio.isPlaying(), "and it stops when the cursor does");
+        doc.getElementById("scrubBadge").click();
+        check(!store.scrub, "a click on the chip ends it");
+        key("ArrowDown");
+        await sleep(150);
+        check(!store.audio.isPlaying(), "out of scrub mode a step plays nothing");
+      } catch (err) {
+        failures++;
+        log("FAIL " + (err?.stack ?? err));
+      }
+      log(`FAILURES: ${failures}`);
+    })();
+  </script>
+  <img src="/hang" alt="" hidden />
+</body>
+</html>

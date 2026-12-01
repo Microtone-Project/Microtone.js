@@ -4,7 +4,29 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.2.1 (2026-12-01)
+## Version 5.3.0 (2026-12-02)
+
+**Scrub through the song, and a marker, bars and beats that stay with it**: scrub mode plays the rows the cursor moves onto, and the song now keeps its marker, its transport reading and the row highlights of each cue.
+
+- Scrub mode (**Ctrl+`**, or a control surface's **Scrub**): while it is on, every row the ↑ and ↓ keys or the jog wheel move the Timeline's cursor onto is played, so holding a key or turning the wheel walks through the song by ear. A *scrub* chip in the top bar says it is on.
+- A control surface's jog wheel now lands on every row, as the arrow keys do, still going further the faster it turns. Its **Scrub** button is scrub mode; **Undo** is on a surface's own Undo button.
+- The marker without a control surface: **Ctrl+B** sets it on the cursor's row (or clears it there), **Ctrl+J** goes to it. It is saved with the song instead of being forgotten when a project opens.
+- Click the top bar's **Cue** and **Row** to count where the song is in **Bar** and **Beat** (`Bar 12 Beat 3.2`). The choice is saved with the song, and a control surface's display switches with it either way.
+- **Cue highlights**: a cue in another metre can band its rows its own way — on the Timeline's row menu and the Cues view's command columns. Bars and beats are counted by them.
+
+**Find and Find & Change on the cue sheet**: **Ctrl+F** on the Cues view finds pattern numbers and commands, and Find & Change sets, moves or clears pattern numbers in one step.
+
+- Find a pattern number, a range of them, every empty or filled slot, or a command (any, or one kind), cue by cue.
+- **Find & Change** (on a lane cell's right-click menu, and **Change…** on the find bar) sets the slots it finds to a number, moves them by an offset or clears them, everywhere or in the selected block. A lane's command is kept, and a slot an offset would take out of range is left alone and counted.
+
+**Hear an instrument before you import it**: the import picker has a ▶ beside every instrument, soundfont preset and AdLib patch.
+
+- ▶ plays a C-4, held and let go, in the open song's tuning, without touching the project. A soundfont preset or `.bnk` patch is converted the first time it is played.
+
+**MIDI devices: a key mapping per keyboard, and Reconnect**: each MIDI keyboard can have its own Scala mapping, and a device that stops answering can be opened again without unplugging it.
+
+- Every ticked keyboard has its own **Key mapping**. A mapping chosen before this version is given to each keyboard that was ticked then.
+- **Reconnect**, under each keyboard and the control surface, closes the device's ports and opens them afresh; a control surface then shows everything again.
 
 **Fixes for Shorten, one-shot samples, Retune's undo and stale patterns in playback**: Shorten no longer throws away what lies between the rows it keeps and can keep the song's tempo, a one-shot sample plays to its end through a key-off, and undoing a Retune gives the song its tuning system back.
 

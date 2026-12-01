@@ -8,6 +8,7 @@ import { cueInstructionWords } from "../../../core/format/taud-parse.js";
 import { cueInfo } from "../../doc/document.js";
 import { INST_NOP, INST_GOBACK, INST_SKIP, INST_JUMP, INST_PATLEN, INST_HALTAT, INST_HALT } from "../../../core/engine/state.js";
 import { setCuesOp } from "../../doc/ops.js";
+import { beatItems, cueBeatsDialog } from "../rowtools.js";
 import { planNewPatternNumbers } from "../../doc/cleanup.js";
 import {
   lookahead, subIsEmpty, isClearKey, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX2_OP,
@@ -647,6 +648,10 @@ export class CuesView {
       ...channelItems(ch, chans),
     ];
     if (emptySlot) items.push(newPatternItem());
+    // Find & Change over the pattern numbers (item 386), seeded with this
+    // slot's number, over the block when there is one.
+    items.push({ id: "cueFindChange", label: t("ctx.cueFindChange"), icon: ICON.findchange,
+      title: t("ctx.cueFindChangeTitle") });
     // …and a slot that HAS one can send it sideways or unshare it (item 103.1),
     // which here is the same cue-word arithmetic the Timeline does.
     items.push(...patternSlotItems(store, slots));
@@ -669,7 +674,36 @@ export class CuesView {
       case "insLeft": this.insertChannel(ch); break;
       case "insRight": this.insertChannel(ch + 1); break;
       case "newPat": this.createPattern(cue, ch, emptySlots); break;
+      case "cueFindChange": {
+        const pat = this.wordAt(cue, ch) & 0x7fff;
+        const query = pat === CUE_EMPTY ? { field: "pattern", op: "empty" }
+          : { field: "pattern", op: "eq", a: "$" + pat.toString(16).toUpperCase().padStart(4, "0") };
+        if (await this.openFindChange(query)) this.invalidate();
+        break;
+      }
     }
+  }
+
+  /** The lane block as Find & Change's scope {cue0, cue1, lane0, lane1}, or
+   *  null without one. */
+  laneBlock() {
+    const b = this.selBounds();
+    return b && !b.cmd ? { cue0: b.r0, cue1: b.r1, lane0: b.c0, lane1: b.c1 } : null;
+  }
+
+  /** Find & Change on the pattern numbers (item 386). */
+  async openFindChange(query = null) {
+    const { showCueFindChange } = await import("../popups/cuefindchange.js");
+    return showCueFindChange(this.store, { query, block: this.laneBlock() });
+  }
+
+  /** The find bar's step: the cursor onto `cue`, column `col` (0/1 the Cmd
+   *  words, 2+ a lane), in view. */
+  goTo(cue, col) {
+    this.sel = null;
+    this.cursor = { cue, col, nib: 0 };
+    this.keepCursorVisible();
+    this.invalidate();
   }
 
   /**
@@ -693,6 +727,8 @@ export class CuesView {
       { id: "cmdFill", label: t(hasSel ? "ctx.cmdFill" : "ctx.cmdSet"),
         icon: ICON.cmdFill,
         title: t(hasSel ? "ctx.cmdFillTitle" : "ctx.cmdSetTitle") },
+      // a cue's own row highlights (item 388), the block's cues or this one
+      ...beatItems().filter((it) => it.id === "cueBeats"),
     ];
     const pick = await showContextMenu(e.clientX, e.clientY, [items],
       { keyboard: e.fromKeyboard === true });
@@ -707,6 +743,14 @@ export class CuesView {
       case "paste": this.paste(); break;
       case "pastePorous": this.paste(true); break;
       case "cmdFill": this.openCmdEditor(); break;
+      case "cueBeats": {
+        const lo = hasSel ? Math.min(this.sel.aCue, this.sel.cue) : cue;
+        const hi = hasSel ? Math.max(this.sel.aCue, this.sel.cue) : cue;
+        const cues = [];
+        for (let c = lo; c <= hi; c++) cues.push(c);
+        if (await cueBeatsDialog(store, cues)) this.invalidate();
+        break;
+      }
     }
   }
 

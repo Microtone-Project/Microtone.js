@@ -12,7 +12,7 @@ import {
 } from "../../src/midi/mackie.js";
 import {
   ControlSurface, HOME_STRIP, effectFields, cellArg, panStart, panTurn, panRing, positionText,
-  nextPanels, faderLevel, levelFader, jogGain, jogRows, JOG_ROWS, meterSegment, meterDeflection, METER_CLIP,
+  nextPanels, faderLevel, levelFader, jogGain, jogRows, JOG_ROWS, barsBefore, barsBeats, meterSegment, meterDeflection, METER_CLIP,
 } from "../../src/ui/surface.js";
 import { partnerOutput, looksLikeSurface } from "../../src/midi/ports.js";
 import { EffectOp } from "../../core/engine/tables.js";
@@ -210,6 +210,8 @@ function fakeHost(over = {}) {
     selMode: () => host.sel,
     setSelMode: (on) => { host.sel = on; calls.push(["sel", on]); },
     undo: () => calls.push(["undo"]),
+    scrub: () => host.scrubOn === true,
+    setScrub: (on) => { host.scrubOn = on; calls.push(["scrub", on]); },
     cursorRow: () => 40,
     row: 40,
     gridRow: () => host.row,
@@ -247,7 +249,7 @@ test("the transport and the function keys", () => {
   }
   assert.deepEqual(h.calls, [
     ["view", 2], ["seek", -1], ["seek", 1], ["clear"], ["play"], ["rec", false], ["toggle"],
-    ["cells", 1], ["raw"], ["panels"], ["pane", 1], ["split"], ["sel", true], ["undo"],
+    ["cells", 1], ["raw"], ["panels"], ["pane", 1], ["split"], ["sel", true], ["scrub", true],
     ["mini"], ["goto"],
   ]);
   // Play while playing does nothing
@@ -496,23 +498,23 @@ test("a one-fader surface's Channel ◀ ▶ arrive as the next strip's Select", 
   assert.deepEqual(h.calls, [["dkey", "ArrowLeft"]]);
 });
 
-test("the jog: a unit a slow step, more the faster, on a grid of every other row", () => {
-  assert.equal(JOG_ROWS, 2);
+test("the jog: a unit a slow step, more the faster, on every row", () => {
+  assert.equal(JOG_ROWS, 1); // item 389: every row, as the arrow keys
   assert.equal(jogGain(1000), 1);
   assert.equal(jogGain(400), 1);
   assert.ok(jogGain(51) > 3.5 && jogGain(51) < 4.1);
   assert.equal(jogGain(1), jogGain(50)); // two messages a millisecond apart are one tick
-  // onto the grid: from row 41, down lands on 42, up on 40
+  // a row a unit
   assert.equal(jogRows(41, 1), 1);
   assert.equal(jogRows(41, -1), -1);
-  assert.equal(jogRows(40, 2), 4);
-  assert.equal(jogRows(null, -1), -2);
+  assert.equal(jogRows(40, 2), 2);
+  assert.equal(jogRows(null, -1), -1);
 
   let now = 0;
   const h = fakeHost();
   const s = new ControlSurface(h, () => now);
   const moved = () => h.calls.reduce((n, c) => n + (c[1] === "ArrowDown" ? 1 : c[1] === "ArrowUp" ? -1 : 0), 0);
-  // slow: one unit (two rows) a step
+  // slow: one unit (a row) a step
   for (let i = 0; i < 4; i++) { now += 900; s.receive([0xb0, 60, 1]); }
   assert.equal(moved(), 4 * JOG_ROWS);
   // fast: at the device's ~51 ms the steps grow toward four units
@@ -639,4 +641,44 @@ test("Stop: stops; stopped, clears the playback position; again, goes to the top
   h.playingNow = false;
   s.receive(noteOn(BUTTON.stop));
   assert.deepEqual(h.calls, [["clear"]]);
+});
+
+test("item 389: Scrub switches scrub mode and is lit while it is on; Undo is the Undo button", () => {
+  const h = fakeHost();
+  const s = new ControlSurface(h, () => 0);
+  const sent = [];
+  s.attach((m) => sent.push(m));
+  s.receive(noteOn(BUTTON.scrub));
+  assert.deepEqual(h.calls.filter((c) => c[0] === "scrub"), [["scrub", true]]);
+  s.frame();
+  assert.ok(sent.some((m) => m[0] === 0x90 && m[1] === BUTTON.scrub && m[2] === 0x7f), "the Scrub lamp lights");
+  s.receive(noteOn(BUTTON.scrub));
+  assert.equal(h.scrubOn, false);
+  h.calls.length = 0;
+  s.receive(noteOn(BUTTON.undo));
+  assert.deepEqual(h.calls, [["undo"]]);
+});
+
+test("item 388: SMPTE/Beats is the host's reading, which the display follows", () => {
+  const h = fakeHost();
+  let beats = false;
+  h.beatsMode = () => beats;
+  h.setBeatsMode = (on) => { beats = on; };
+  const s = new ControlSurface(h, () => 0);
+  s.attach(() => {});
+  s.receive(noteOn(BUTTON.timecodeBeats));
+  assert.equal(beats, true);
+  assert.equal(s.beatsMode(), true);
+  beats = false; // the top bar switched it back
+  assert.equal(s.beatsMode(), false);
+});
+
+test("item 388: bars and beats count each cue by its own highlights", () => {
+  const entries = [{ cue: 0, rowLimit: 64 }, { cue: 1, rowLimit: 48 }, { cue: 2, rowLimit: 64 }];
+  // cue 1 in 3/4: twelve rows to a bar
+  const sec = (c) => (c === 1 ? 12 : 16);
+  assert.equal(barsBefore(entries, 0, sec), 0);
+  assert.equal(barsBefore(entries, 1, sec), 4);
+  assert.equal(barsBefore(entries, 2, sec), 8);
+  assert.deepEqual(barsBeats({ row: 13, pri: 4, sec: 12, barsBefore: 4 }), { bar: 6, beat: 1, sub: 2 });
 });

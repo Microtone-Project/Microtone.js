@@ -28,7 +28,11 @@
     const near = (a, b) => Math.abs(a - b) <= 1 / 16;
 
     function fakeAccess() {
-      const input = (name) => ({ name, state: "connected", onmidimessage: null });
+      const input = (name) => ({
+        name, state: "connected", onmidimessage: null, log: [],
+        close() { this.log.push("close"); return Promise.resolve(); },
+        open() { this.log.push("open"); return Promise.resolve(); },
+      });
       const inputs = new Map([["a", input("Keys A")], ["b", input("Keys B")], ["s", input("X-Touch One")]]);
       const outputs = new Map([["o", { name: "X-Touch One", state: "connected", send() {} }]]);
       return { inputs, outputs, onstatechange: null };
@@ -116,7 +120,8 @@
         send("Keys A", [0x80, 62, 0]);
 
         // A mapping: white keys only, key 61 silent.
-        midiLink.setKbm("white.kbm", "12\n0\n127\n60\n69\n440\n7\n0\nx\n1\nx\n2\n3\nx\n4\nx\n5\nx\n6\n");
+        midiLink.setKbm("Keys A", "white.kbm", "12\n0\n127\n60\n69\n440\n7\n0\nx\n1\nx\n2\n3\nx\n4\nx\n5\nx\n6\n");
+        check(midiLink.kbm("Keys B") === null, "the mapping is Keys A's alone");
         const row = store.cursor.row;
         send("Keys A", [0x90, 61, 100]);
         check(store.cursor.row === row, "a key the mapping leaves silent enters nothing");
@@ -142,6 +147,19 @@
         await sleep(200);
         const again = doc.querySelector("dialog.midi-dialog");
         check(again.textContent.includes("white.kbm"), "the dialog names the mapping");
+        check(!!again.querySelector('[data-key="kbm-load:Keys A"]') && !again.querySelector('[data-key="kbm-load:Keys B"]'),
+          "a mapping row under the chosen keyboard only");
+        check(JSON.parse(win.localStorage.getItem("microtone-midi-keyboards")).kbms["Keys A"]?.name === "white.kbm",
+          "the mapping is remembered as the keyboard's");
+        // Reconnect: the port closed and opened afresh, and heard again.
+        const reBtn = again.querySelector('[data-key="reconnect:Keys A"]');
+        check(!!reBtn, "a Reconnect under the chosen keyboard");
+        const oldPort = keys("Keys A");
+        reBtn.click();
+        await sleep(100);
+        check(oldPort.log.includes("close") && oldPort.log.includes("open"), `Reconnect closed and opened the port: ${oldPort.log.join()}`);
+        check(midiLink.ports.keyboardNames.join() === "Keys A" && typeof keys("Keys A").onmidimessage === "function",
+          "and it is listened to again");
         check(again.querySelector("input[data-key=velocity]").checked, "and shows velocity on");
         const opts = [...again.querySelector("select[data-key=surface-in]").options].map((o) => o.value);
         check(!opts.includes("Keys A") && opts.includes("X-Touch One"), `surface inputs offered: ${opts.join(" | ")}`);

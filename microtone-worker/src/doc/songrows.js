@@ -530,7 +530,7 @@ function layOntoCues(head, srcRows) {
 }
 
 /**
- * Turn an outline into `{patterns, cues, pNam, changed}` for remapPatternsOp,
+ * Turn an outline into `{patterns, cues, pNam, changed, cueFrom}` for remapPatternsOp,
  * or null when it cannot be done (more cues than the format addresses, or the
  * pattern number space exhausted). Pure — `song` is not touched.
  */
@@ -728,7 +728,10 @@ export function planRowOutline(song, outline, {
     cues.some((w, i) => w.some((v, ch) => v !== song.cues[i][ch]));
   const fx2Lanes = new Set();
   for (const m of slotKeys) for (const [ch, key] of m) if (fx2Keys.has(key)) fx2Lanes.add(ch);
-  return { patterns, cues, pNam: names, changed, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
+  // Which cue each output cue came from, for what is kept per cue beside the
+  // cue list (its own row highlights, sEdt; item 388): −1 for a new one.
+  const cueFrom = outline.map((o) => (o.inherit === null || o.inherit === undefined ? -1 : o.inherit));
+  return { patterns, cues, pNam: names, changed, cueFrom, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
 }
 
 /**

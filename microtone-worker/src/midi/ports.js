@@ -9,6 +9,8 @@
 //     (`__MICROTONE_NATIVE__.midi`, desktop-qt/src/nativemidi.cpp):
 //       page → shell  text    {"open": {"input": name|null, "output": name|null,
 //                                       "keyboards": [name, ...]}}
+//                             {"reconnect": [name, ...]}  close those ports
+//                                       and open them afresh (item 385)
 //                     binary  one whole MIDI message, for the surface's output
 //       shell → page  text    {"ports": {"inputs": [...], "outputs": [...]},
 //                              "open": {"input", "output",
@@ -73,6 +75,10 @@ export class MidiPorts {
     this.outputName = null;
     /** The keyboards open now, in the order they were asked for. */
     this.keyboardNames = [];
+    /** Counts the reconnects whose ports are back: what the surface was
+     *  attached to is attached afresh when it moves (item 385). */
+    this.epoch = 0;
+    this._reconnectPending = false;
     this._native = typeof native === "string" ? native : null;
     this._requestAccess = access; // tests: a stand-in for requestMIDIAccess
     this._access = null; // Web MIDI
@@ -147,6 +153,8 @@ export class MidiPorts {
         names.push(k.name);
       }
       this.keyboardNames = names;
+      // The first state after a reconnect is the ports opened afresh.
+      if (this._reconnectPending) { this._reconnectPending = false; this.epoch++; }
     }
   }
 
@@ -188,6 +196,66 @@ export class MidiPorts {
   /** What was last asked for. */
   get wish() {
     return { input: this._want.input, output: this._want.output, keyboards: this._want.keyboards.slice() };
+  }
+
+  /**
+   * Close the ports named and open them afresh (item 385): a device that
+   * stopped answering — a driver that lost it across a sleep, a hub that
+   * dropped it for a moment — without unplugging it or choosing it again.
+   * In a browser the MIDI access is asked for again too, so the port list is
+   * the system's as it stands now; the desktop's shell does the same with
+   * its own ports. Resolves once the ports are back (or are not there).
+   */
+  async reconnect(names) {
+    const which = new Set((names ?? []).filter((n) => typeof n === "string" && n !== ""));
+    if (which.size === 0) return;
+    if (this._ws) {
+      this._reconnectPending = true;
+      this._ws.send(JSON.stringify({ reconnect: [...which] }));
+      return;
+    }
+    if (!this._access) return;
+    // Let go of every port of those names, the surface's included, and close
+    // it: the next listener opens it again.
+    const closing = [];
+    const drop = (p) => {
+      if (!p || !which.has(p.name)) return;
+      p.onmidimessage = null;
+      if (typeof p.close === "function") closing.push(Promise.resolve(p.close()).catch(() => {}));
+    };
+    drop(this._in);
+    drop(this._out);
+    for (const p of this._keyIns.values()) drop(p);
+    if (this._in && which.has(this._in.name)) this._in = null;
+    if (this._out && which.has(this._out.name)) this._out = null;
+    for (const [name, p] of [...this._keyIns]) if (which.has(name)) { p.onmidimessage = null; this._keyIns.delete(name); }
+    this.inputName = this._in?.name ?? null;
+    this.outputName = this._out?.name ?? null;
+    this.keyboardNames = [...this._keyIns.keys()];
+    this.onChange?.();
+    await Promise.all(closing);
+    if (this._closed) return;
+    // A fresh access: the old one can hold on to a port the system has
+    // replaced (Chromium keeps a disconnected port's object).
+    const request = this._requestAccess ?? ((o) => navigator.requestMIDIAccess(o));
+    try {
+      const fresh = await request({ sysex: this.sysex });
+      if (fresh && !this._closed) {
+        if (this._access) this._access.onstatechange = null;
+        this._access = fresh;
+        fresh.onstatechange = () => this._webChanged();
+      }
+    } catch { /* keep the access there was */ }
+    if (this._closed) return;
+    for (const map of [this._access.inputs, this._access.outputs]) {
+      for (const p of map.values()) {
+        if (which.has(p.name) && p.state !== "disconnected" && typeof p.open === "function") {
+          try { await p.open(); } catch { /* opened by its listener, or not there */ }
+        }
+      }
+    }
+    this.epoch++;
+    this._webChanged();
   }
 
   /** Send one message to the surface's output (dropped when there is none,

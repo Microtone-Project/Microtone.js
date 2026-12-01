@@ -5,9 +5,9 @@
 // entered, it auditions on the jam bank, chording; in record mode on the
 // Timeline or the Patterns view it enters a note into the cursor's cell, with
 // the current instrument, and steps the cursor down by the input step — one
-// note at a time, as typing does. Which degree a key plays is the Scala
-// keyboard mapping's (src/midi/kbm.js; a key a degree from key 60 without
-// one), in the note's own notation, from the keyboard's octave (Oct on the
+// note at a time, as typing does. Which degree a key plays is its own
+// keyboard's Scala keyboard mapping's (src/midi/kbm.js; each keyboard has its
+// own, item 385; a key a degree from key 60 without one), in the note's own notation, from the keyboard's octave (Oct on the
 // top bar; not its transposition, whose unit is the typing layout's): key 60
 // is degree 0 of octave 4 by default, C-4 in 12-TET.
 //
@@ -56,7 +56,10 @@ export class MasterKeyboard {
    */
   constructor(host) {
     this.host = host;
-    /** The keyboard mapping (parseKbm), or null: a key a degree. */
+    /** Each keyboard's mapping (parseKbm), by its port's name (item 385). */
+    this.kbms = new Map();
+    /** The mapping of a keyboard without one of its own, or null: a key a
+     *  degree. */
     this.kbm = null;
     /** Write velocity into the volume column. */
     this.velocity = false;
@@ -93,7 +96,7 @@ export class MasterKeyboard {
       this.sustained.delete(id);
       this.host.release(id);
     }
-    const degree = kbmDegree(this.kbm, key, this.host.period?.() ?? 0);
+    const degree = kbmDegree(this.kbms.get(source) ?? this.kbm, key, this.host.period?.() ?? 0);
     if (degree === null) return; // a key the mapping leaves silent
     const octave = this.host.octave();
     const noteFor = (preset) => noteForDegree(octave, degree, preset);

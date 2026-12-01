@@ -70,9 +70,11 @@ export const HOME_STRIP = 3;
  * the CC capture). So a step is worth more the closer it follows the last:
  * `jogGain` units of JOG_ROWS rows, kept as a fraction, and the cursor moves
  * only by whole units, onto every JOG_ROWS-th row — so a turn back and forth
- * comes back to where it began rather than drifting.
+ * comes back to where it began rather than drifting. A unit is one row (item
+ * 389): a slow turn lands on every row, as the arrow keys do, which is what
+ * scrubbing needs.
  */
-export const JOG_ROWS = 2;
+export const JOG_ROWS = 1;
 const JOG_TICK_MS = 50;   // the device's fastest message rate (~51 ms apart)
 const JOG_SLOW_MS = 400;  // at least this far apart: one unit a step
 const JOG_RESET_MS = 600; // a pause this long starts the speed afresh
@@ -221,6 +223,25 @@ export function panRing(model, p, axis) {
 export const faderLevel = (v) => Math.round((v * 255) / FADER_MAX);
 export const levelFader = (l) => Math.round((l * FADER_MAX) / 255);
 
+/** Where a row stands in bars and beats: `pos` is {row (in its cue), pri,
+ *  sec (that cue's row highlights), barsBefore (whole bars of the cues
+ *  before)}. A bar is `sec` rows, a beat `pri`, a subdivision one row —
+ *  restarting with every cue as the grid's banding does, so a bar is counted
+ *  the way the grid draws it. All counted from 1. */
+export function barsBeats(pos) {
+  const bar = pos.barsBefore + Math.floor(pos.row / pos.sec) + 1;
+  const inBar = pos.row % pos.sec;
+  return { bar, beat: Math.floor(inBar / pos.pri) + 1, sub: (inBar % pos.pri) + 1 };
+}
+
+/** Whole bars in the cues before `cue`: each cue's rows over its own bar
+ *  (`secOf(cue)`, its row highlights, item 388), a part bar counting whole. */
+export function barsBefore(entries, cue, secOf) {
+  let n = 0;
+  for (let c = 0; c < cue && c < entries.length; c++) n += Math.ceil(entries[c].rowLimit / secOf(entries[c].cue));
+  return n;
+}
+
 /** The two readings of the timecode display, ten characters each (3-2-2-3).
  *  `pos` is {cue, row (in the cue), speed, bpm, barsBefore (whole bars of the
  *  cues before), pri, sec}. */
@@ -230,15 +251,7 @@ export function positionText(pos, beats) {
     return s.length > n ? s.slice(-n) : s.padStart(n, " ");
   };
   if (beats) {
-    // bars / beats / subdivision, from the row highlights: a bar is `sec`
-    // rows, a beat `pri`, a subdivision one row. All counted from 1.
-    // rows per bar, `pri` per beat, a subdivision one row — restarting with
-    // every cue as the grid's banding does, so a bar is counted the way the
-    // grid draws it. All counted from 1.
-    const bar = pos.barsBefore + Math.floor(pos.row / pos.sec) + 1;
-    const inBar = pos.row % pos.sec;
-    const beat = Math.floor(inBar / pos.pri) + 1;
-    const sub = (inBar % pos.pri) + 1;
+    const { bar, beat, sub } = barsBeats(pos);
     return pad(bar, 3) + pad(beat, 2) + pad(sub, 2) + "   ";
   }
   // cue / row / speed in hex, as the grids and A / B / C write them; BPM in
@@ -264,7 +277,8 @@ export class ControlSurface {
     this.host = host;
     this.now = now;
     this.send = null;
-    /** The timecode display: false cue/row/speed/BPM, true bars/beats. */
+    /** The timecode display where the host keeps no reading of its own:
+     *  false cue/row/speed/BPM, true bars/beats. */
     this.beats = false;
     /** The knob's axis in a spatial song. */
     this.axis = "azimuth";
@@ -323,6 +337,14 @@ export class ControlSurface {
     }
   }
 
+  /** The timecode display's reading: the host's (the song's, item 388), or
+   *  the surface's own. */
+  beatsMode() { return this.host.beatsMode ? !!this.host.beatsMode() : this.beats; }
+  setBeats(on) {
+    if (this.host.setBeatsMode) this.host.setBeatsMode(on);
+    else this.beats = on;
+  }
+
   say(text) {
     this.status = text;
     this.statusUntil = this.now() + STATUS_MS;
@@ -370,7 +392,8 @@ export class ControlSurface {
         }
         return;
       // display
-      case "timecodeBeats": this.beats = !this.beats; return;
+      // the song's own transport reading, which the top bar shows too (item 388)
+      case "timecodeBeats": this.setBeats(!this.beatsMode()); return;
       // the Timeline's cells: Cycle walks the widths as the Cells button
       // does, Global View goes to mini and back, Drop is Raw
       case "cycle": h.stepCells(1); return;
@@ -413,7 +436,10 @@ export class ControlSurface {
         return;
       }
       case "zoom": h.setSelMode(!h.selMode()); return;
-      case "scrub": h.undo(); return;
+      // Scrub: scrub mode (item 389), the jog and the arrows heard row by
+      // row; Undo is the surface's own Undo button where it has one
+      case "scrub": h.setScrub?.(!h.scrub?.()); return;
+      case "undo": h.undo(); return;
       case "f8": h.splitToggle(); return;
     }
     const f = F_KEYS.indexOf(ev.name);
@@ -572,10 +598,12 @@ export class ControlSurface {
     this.led(BUTTON.stop, on(ready && !playing));
     this.led(BUTTON.record, on(h.record()));
     this.led(BUTTON.zoom, on(h.selMode()));
+    this.led(BUTTON.scrub, on(!!h.scrub?.()));
     this.led(BUTTON.marker, on(ready && h.marker() !== null));
     this.led(BUTTON.transportSolo, on(h.isSplit()));
-    this.led(LED.smpte, on(!this.beats));
-    this.led(LED.beats, on(this.beats));
+    const beats = ready && this.beatsMode();
+    this.led(LED.smpte, on(!beats));
+    this.led(LED.beats, on(beats));
     const viewIndex = h.viewIndex();
     F_KEYS.forEach((k, i) => this.led(BUTTON[k], on(i === viewIndex)));
 
@@ -624,7 +652,7 @@ export class ControlSurface {
     let text = " ".repeat(TIMECODE_DIGITS);
     if (ready) {
       const pos = h.position();
-      if (pos) text = positionText(pos, this.beats);
+      if (pos) text = positionText(pos, beats);
     }
     const cells = segmentCells(text, TIMECODE_DIGITS);
     const msgs = timecodeMessages(cells, this.prevCells);

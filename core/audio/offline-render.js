@@ -223,3 +223,62 @@ export async function renderToWavAsync(docLike, songIndex, maxSeconds,
     bytes: encodeWav(r.f32, outRate, quality), seconds: r.frames / SAMPLING_RATE, halted: r.halted, aborted: false,
   };
 }
+
+/**
+ * Hear one instrument of a bank that is not in the project yet (item 387: the
+ * import dialogs' ▶): load the bank's image, patches, chains, lyrics and pitch
+ * extensions into an engine of its own, strike `note` (a note word, C-4 =
+ * $5000) on instrument `slot` in the jam bank, hold it `holdSeconds`, let it go
+ * and render the release for at most `tailSeconds`, stopping early once
+ * nothing sounds. `song` gives the tuning and levels it is heard at — the
+ * destination song's, so a preview sounds as the import will:
+ * {tuningBaseNote, tuningFreq, globalVolume, mixingVolume}. `bank` is a
+ * parsed .taud/.tsii (taud-parse.js). Returns {left, right, rate} (Float32,
+ * the mix bus), or null when the slot holds nothing.
+ */
+export function renderInstrumentPreview(bank, slot, {
+  note = 0x5000, holdSeconds = 1.2, tailSeconds = 1.5, song = null, makeEngine = null,
+} = {}) {
+  if (!bank?.sampleInstImage) return null;
+  const eng = makeEngine !== null ? makeEngine() : new TaudEngine();
+  if (renderPolyphony > 0) eng.setPolyphony(renderPolyphony);
+  eng.set64ChannelMode(!!bank.is64Channel);
+  eng.uploadSampleInstBlob(bank.sampleInstImage);
+  const s = song ?? bank.songs?.[0] ?? null;
+  if (s) {
+    eng.setTuning(0, s.tuningBaseNote, s.tuningFreq);
+    eng.setSongGlobalVolume(0, s.globalVolume);
+    eng.setSongMixingVolume(0, s.mixingVolume);
+  }
+  eng.setMasterVolume(0, 255);
+  eng.setImix(bank.imix ?? []);
+  eng.setLyrics(bank.lyrics ?? []);
+  for (const entry of bank.ixmp ?? []) eng.uploadInstrumentPatches(entry.instId, entry.blob);
+  eng.setPitchExt(bank.pitchExt ?? null);
+
+  const vi = eng.jamVoice(0);
+  eng.jamNote(0, vi, note, slot);
+  const hold = Math.ceil((holdSeconds * SAMPLING_RATE) / TRACKER_CHUNK);
+  const tail = Math.ceil((tailSeconds * SAMPLING_RATE) / TRACKER_CHUNK);
+  const left = new Float32Array((hold + tail) * TRACKER_CHUNK);
+  const right = new Float32Array((hold + tail) * TRACKER_CHUNK);
+  const chunk = new Uint8Array(TRACKER_CHUNK * 2);
+  let n = 0;
+  let quiet = 0;
+  for (let c = 0; c < hold + tail; c++) {
+    if (c === hold) eng.jamKeyOff(0, vi);
+    if (eng.renderChunk(0, chunk) === null) break;
+    const ts = eng.playheads[0].trackerState; // afresh: the views are on the memory
+    let peak = 0;
+    for (let i = 0; i < TRACKER_CHUNK; i++) {
+      left[n + i] = ts.mixLeft[i];
+      right[n + i] = ts.mixRight[i];
+      peak = Math.max(peak, Math.abs(ts.mixLeft[i]), Math.abs(ts.mixRight[i]));
+    }
+    n += TRACKER_CHUNK;
+    // released and silent for a tenth of a second: done
+    quiet = c >= hold && peak < 1e-4 ? quiet + 1 : 0;
+    if (quiet * TRACKER_CHUNK >= SAMPLING_RATE / 10) break;
+  }
+  return { left: left.subarray(0, n), right: right.subarray(0, n), rate: SAMPLING_RATE };
+}

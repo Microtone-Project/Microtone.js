@@ -1828,7 +1828,7 @@ export class TimelineView {
   jumpGrid(dir, cue, extend = false) {
     const map = this.getMap();
     if (!map) return;
-    const every = cue ? Infinity : this.store.beats().pri;
+    const every = cue ? Infinity : (c) => this.store.beatsAt(c).pri; // each cue's own (item 388)
     const d = gridStepRow(map.entries, this.store.cursor.row, dir, every) - this.store.cursor.row;
     if (extend) this.extendSelection(d, 0);
     else this.moveCursor(d, 0);
@@ -2153,7 +2153,13 @@ export class TimelineView {
     const dittoPal = monoPalette(C.ditto); // ghost cells (pattern ditto)
     const sb = this.selBounds(); // block selection bounds (or null)
     const rowBand = this.isRowBand(); // …and whether it spans every lane
-    const beats = store.beats(); // primary/secondary divisions from sMet
+    // primary/secondary divisions: the cue's own (sEdt, item 388), else sMet's
+    const songBeats = store.beats();
+    const ownBeats = store.doc.cueBeatsMap(store.songIndex);
+    const beatsOf = (cue) => {
+      const o = ownBeats.get(cue);
+      return o ? { pri: o.pri || songBeats.pri, sec: o.sec || songBeats.sec } : songBeats;
+    };
     const miniCues = []; // Mini Mode's cue labels, painted once the rows are down
     // Which visible rows exist at all, for the register-tab pass at the foot
     // of the frame: it must cover exactly the rows this loop drew, and asking
@@ -2166,8 +2172,9 @@ export class TimelineView {
       if (!loc) continue;
       shownRows?.push(r);
       const { entry, rowInCue } = loc;
+      const beats = beatsOf(entry.cue);
 
-      // row background banding from the song's beat divisions
+      // row background banding from the cue's beat divisions
       if (absRow === playRow) {
         ctx.fillStyle = C.playhead;
         ctx.fillRect(0, y, W, RH);

@@ -9,6 +9,8 @@
 //
 //   page → shell  text    {"open": {"input": name|null, "output": name|null,
 //                                   "keyboards": [name, ...]}}
+//                         {"reconnect": [name, ...]}: those ports closed and
+//                                   opened afresh (the page's Reconnect)
 //                 binary  one whole MIDI message, for the surface's output
 //   shell → page  text    {"ports": {"inputs": [...], "outputs": [...]},
 //                          "open": {"input", "output",
@@ -86,6 +88,7 @@ class NativeMidi : public QObject {
   static QStringList pageNames(rt::midi::RtMidi &api);
   bool readLists();
   void reconcile();
+  void reconnect(const QStringList &names);
   void closeAll();
   void sendState();
   void flushed();

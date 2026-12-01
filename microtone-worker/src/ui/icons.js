@@ -159,6 +159,13 @@ export const ICON = {
     '<rect x="2.5" y="15.5" width="19" height="2.5" rx="1" fill="currentColor" stroke="none"/>' +
     '<path d="M4 21h16"/>'),
 
+  /** A cue's own row highlights (item 388): the banding, held in a cue's bracket. */
+  cueBeats: SVG(
+    '<path d="M5.5 2.5h-3v19h3"/>' +
+    '<rect x="7.5" y="3.5" width="14" height="3.5" rx="1" fill="currentColor" stroke="none"/>' +
+    '<path d="M8.5 10.5h12M8.5 14h12"/>' +
+    '<rect x="7.5" y="17" width="14" height="3.5" rx="1" fill="currentColor" stroke="none"/>'),
+
   /** Copy the block selection: the usual two stacked sheets. */
   copy: SVG(
     '<rect x="8.5" y="2.5" width="13" height="15" rx="2"/>' +

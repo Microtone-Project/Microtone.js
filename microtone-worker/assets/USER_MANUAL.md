@@ -386,6 +386,8 @@ into a cell. Step **Cells** on to a wider cell to edit there.
 | **PageUp / PageDown** | ±16 rows |
 | **Home / End** | Start / end of the song |
 | **Ctrl+G** | Go to a `cue:row` (cue in hex) |
+| **Ctrl+B** / **Ctrl+J** | Set or clear the marker on the cursor's row / go to it ([below](#the-marker)) |
+| **Ctrl+`** | Scrub mode: the rows ↑ ↓ move onto are played ([below](#scrub-mode)) |
 | **Ctrl+F** | Find cells by what they contain ([below](#find-ctrl-f)) |
 | **wheel / Shift+wheel** | Scroll rows / lanes |
 
@@ -507,6 +509,7 @@ lane (**Shift+click** extends one); right-click it for the row commands:
 | **Split here** | Cut the cue in two at the clicked row, without moving a note of the song |
 | **Cut here** | The same cut, with the whole song below it re-barred to follow |
 | **Row highlights** | How many rows to a beat and to a bar |
+| **Cue highlights** | The same two numbers for the cues the band covers alone |
 
 Insert and delete act on the **whole song**, every lane at once, in one
 **Ctrl+Z**.
@@ -579,6 +582,39 @@ when you only want one section to end early.
 4 and 16 unless the file says otherwise. They only decide how the Timeline and
 Patterns grids are banded; nothing about playback reads them. The same two
 numbers are on the [Project](#project-f7) tab.
+
+A cue in another metre — a bar of 3/4 in a song in 4/4, a passage in triplets —
+can have highlights of its own: **Cue highlights** on the row menu, or on the
+command columns' right-click menu in the [Cues](#cues-f2) view, sets them for
+every cue the band or block covers, and unticking **Highlights of its own**
+gives them the song's again. Leave one of the two numbers as the song's and only
+the other changes. The Patterns view bands a pattern by the first cue that
+places it. They are saved with the song.
+
+### The marker
+
+**Ctrl+B** puts the song's marker on the cursor's row — a notch at the edge of
+the row trough — and on the marked row takes it away; **Ctrl+J** takes the
+cursor back to it (and playback with it, if the song is playing). A control
+surface's **Marker** and **Nudge** do the same. The marker is saved with the song.
+
+### Where the song is: cues and rows, or bars and beats
+
+The top bar's **Cue** and **Row** readout shows where playback stands. Click it
+and it counts in **Bar** and **Beat** instead, the beat written as *beat.row* —
+`Bar 12 Beat 3.2` is the second row of the third beat of bar 12. Bars and beats
+are counted from the row highlights, each cue by its own, and start afresh at
+every cue as the grids' banding does. The choice is the song's, saved with it,
+and a control surface's display and its **BPM/Time** (Timecode/Beats) button follow it.
+
+### Scrub mode
+
+**Ctrl+`** switches **scrub mode**, and a *scrub* chip in the top bar says it is
+on (click it to switch it off). While it is on, every row the **↑** and **↓**
+keys move the Timeline's cursor onto is played: hold the key and the song plays
+past under the cursor, a row at a time, and stops when the cursor stops. On a
+control surface, **Scrub** switches the mode and the **jog wheel** scrubs. A song
+already playing is left alone.
 
 ### Picking up an instrument
 
@@ -1132,6 +1168,16 @@ that cue.
 | **BAK** | Go back N cues |
 | **FWD** | Skip forward N cues |
 | **JMP** | Jump to cue N |
+
+**Ctrl+F** on the Cues view finds things on the cue sheet: a **pattern** number
+(one, a range, or every empty or filled slot) in the lanes, or a **command** (any,
+or one kind) in the command columns, cue by cue from left to right. Its
+**Change…** button opens **Find & Change** for the cue sheet, which is also on a
+lane cell's right-click menu, set to the number under the pointer: every slot it
+finds — everywhere, or in the selected block — is **set to** a number, **moved
+by** an offset (`-$10` moves down) or **cleared**, in one **Ctrl+Z**. A lane's
+command bit is kept, and a slot an offset would take past `$7FFE` is left alone
+(the dialog counts them). Numbers are hex, with `#` for decimal.
 
 The grid **scrolls the whole cue address space** (up to 8192 cues, 4096 in
 64-lane mode), like a spreadsheet — you can move to any row even if it is
@@ -1776,7 +1822,7 @@ Two rows of three: the top row fills a slot from outside the project, the bottom
 
 - **New…** — pick presets from the bundled GeneralUser-GS SoundFont and merge them in. Once your [soundfont library](#soundfonts) holds any, a **Soundfont** dropdown at the top of the picker offers them beside the bundled one, with the note you left on each, and New… opens on the one you used last.
 - **Sample…** — build instruments from any audio file (`.wav`, `.mp3`, `.ogg`, `.flac`, …). The audio is decoded to mono and opens in the [Sample Lab](#the-sample-lab) for cropping, EQ and chopping before it is committed to the engine's 8-bit format.
-- **Import…** — merge instruments (with their samples and patches) from a `.taud`, `.tsii`, `.sf2` or `.bnk` file. A checkbox picker lets you choose which; SF2 drum kits are the bank-128 presets. An instrument or preset with a stereo sample wears an **ST** chip; a soundfont preset comes in stereo only with **Import stereo instruments in stereo** ticked, and is mixed to mono otherwise. The instruments a metainstrument is built from come along with it and land in `$100`–`$3FF`, out of the note column's way, whether or not you tick them; one ticked on its own, without its metainstrument, arrives as an ordinary instrument in `$01`–`$FF`. An AdLib `.bnk` needs no song alongside it — each patch you pick becomes an [OPL instrument](#opl-instruments), playable across the whole keyboard.
+- **Import…** — merge instruments (with their samples and patches) from a `.taud`, `.tsii`, `.sf2` or `.bnk` file. A checkbox picker lets you choose which; SF2 drum kits are the bank-128 presets. An instrument or preset with a stereo sample wears an **ST** chip; a soundfont preset comes in stereo only with **Import stereo instruments in stereo** ticked, and is mixed to mono otherwise. The instruments a metainstrument is built from come along with it and land in `$100`–`$3FF`, out of the note column's way, whether or not you tick them; one ticked on its own, without its metainstrument, arrives as an ordinary instrument in `$01`–`$FF`. An AdLib `.bnk` needs no song alongside it — each patch you pick becomes an [OPL instrument](#opl-instruments), playable across the whole keyboard. The **▶** beside an instrument, preset or patch plays it — a C-4 held and let go, in this song's tuning — before anything is imported; a soundfont preset or a `.bnk` patch is converted the first time it is played, which takes a moment.
 - **Record…** — record from the microphone; the take opens in the Sample Lab.
 - **Paint…** — draw a waveform by hand and add it as an instrument.
 - **Meta…** — build a **metainstrument**: one instrument made out of several of the project's instruments — or an **OPL** or **PSG instrument**, made out of nothing, or a **formant instrument**, made out of the pool's samples or sung from an OPL or PSG instrument. A chooser asks which first — **Layered**, where every child is heard and the mixer sums them, **FM Rack**, where the children modulate each other and only operator 0 is heard, **OPL instrument**, one channel of the sound chip that played AdLib and Sound Blaster music, **PSG instrument**, two 8-bit-style oscillators, **Formant instrument**, which sings a syllable, or **Lyric instrument**, a formant instrument that sings words, a syllable a note. All six are described below.
@@ -3755,12 +3801,13 @@ A MIDI keyboard plays the notes the computer keyboard's piano keys play. Click t
 - **The sustain pedal** writes `S $7200` into the cursor's cell when it goes down and `S $7100` when it comes up (in record mode, into a free effect column, or over the pedal's own command), and holds the notes you were auditioning until it comes up.
 - **Record velocity**, when ticked, writes how hard each key was struck into the volume column as a volume set: the hardest, 127, is 255. Untick it and no volume is written, as typing writes none.
 - A keyboard's All Notes Off lets go of every key it holds, and so does unplugging it.
+- **Reconnect**, under a ticked keyboard (and under the control surface), closes the device's ports and opens them again — for a device that has stopped answering, without unplugging it.
 
 ### Which note a key plays
 
 Without a mapping, every key is one step of the note's notation, and key 60 (middle C) plays the first step of the octave shown as **Oct** in the top bar: in 12-TET at **Oct 4**, key 60 is C-4 and the keyboard plays as a piano does; in 31-TET each key is the next of the 31 steps. **Alt+↑** and **Alt+↓** move a MIDI keyboard's octave with the computer keyboard's; the transposition (**Shift+Alt+←** / **→**) is the computer keyboard's alone. The steps are counted in the note's own notation — its instrument's, else its lane's, else the song's.
 
-A **key mapping** says which step each key plays: press **Load .kbm…** beside **Key mapping** and choose a Scala keyboard mapping. The mapping is a pattern of keys that repeats up and down the keyboard. Each entry names the step its key plays, or `x` for a key that stays silent, and each repeat of the pattern moves by the mapping's *formal octave*, a number of steps. Its *middle key* plays the pattern's first entry, in the top bar's octave, and only the keys from its first to its last sound. A mapping counts steps, so it works with any notation: a twelve-key pattern of seven entries and five `x`s plays a seven-step notation from the white keys alone. The mapping's reference key and frequency are not used — a song's pitch comes from its own tuning. **Use none** goes back to a key a step.
+A **key mapping** says which step each key plays, and each keyboard has its own: under a ticked keyboard, press **Load .kbm…** beside **Key mapping** and choose a Scala keyboard mapping. The mapping is a pattern of keys that repeats up and down the keyboard. Each entry names the step its key plays, or `x` for a key that stays silent, and each repeat of the pattern moves by the mapping's *formal octave*, a number of steps. Its *middle key* plays the pattern's first entry, in the top bar's octave, and only the keys from its first to its last sound. A mapping counts steps, so it works with any notation: a twelve-key pattern of seven entries and five `x`s plays a seven-step notation from the white keys alone. The mapping's reference key and frequency are not used — a song's pitch comes from its own tuning. **Use none** goes back to a key a step.
 
 ## Control surface (Mackie Control)
 
@@ -3778,13 +3825,13 @@ Mackie Control groups its faders in banks of eight strips. Microtone does not: *
 | Select | The lane's menu, as a right-click on its header opens it. While a menu (or any dialog) is open, the knob and the jog wheel walk it, the knob's push takes the highlighted item, and Select closes it. |
 | Mute, Solo | Mute or solo the lane. |
 | Rec | Show or hide the lane's second effect column. |
-| BPM/Time | The display reads cue · row · speed · BPM (cue, row and speed in hex, as the grids write them), or bar · beat · subdivision, counted from the row highlights. |
+| BPM/Time | The display reads cue · row · speed · BPM (cue, row and speed in hex, as the grids write them), or bar · beat · subdivision, counted from the row highlights. The top bar's readout switches with it, and it with the top bar's. |
 | Cycle | Steps the Timeline's cell width, as the toolbox's **Cells** button: full → two slots → one slot → mini → full. |
 | Global View | Switches the Timeline to mini cells, and back to the width it had before. |
 | Replace | Walks the side panels: none → the instrument list → both → the master strip → none. |
 | Drop | The toolbox's **Raw** toggle: notes as hex pitches, or in the notation. |
 | F1–F7, F8 | The tabs, as the F1–F7 keys; F8 splits the view. |
-| Marker | Marks the cursor's row, shown as a notch in the Timeline's trough; on the marked row, clears it. There is one marker, and opening a project clears it. |
+| Marker | Marks the cursor's row, shown as a notch in the Timeline's trough; on the marked row, clears it, as **Ctrl+B** does. There is one marker per song, saved with it. |
 | Nudge | To the marker (and plays from there if playing). |
 | Click | Moves to the next pane, round and round. |
 | Solo (transport) | Splits the view, or closes the pane you are in. |
@@ -3796,12 +3843,13 @@ Mackie Control groups its faders in banks of eight strips. Microtone does not: *
 | Channel ◀ ▶ | One lane; in Patterns, the next column. |
 | Arrows | The arrow keys; held, they repeat. |
 | Zoom | Selection mode, as the backtick key. |
-| Scrub | Undo. |
-| Jog wheel | Moves the cursor by every other row: two rows a step when it turns slowly, further the faster it turns. As the arrow keys, it grows a block in selection mode. |
+| Scrub | [Scrub mode](#scrub-mode) on or off, lit while it is on: the jog wheel plays the rows it moves through. |
+| Undo | Undo (on a surface that has the button). |
+| Jog wheel | Moves the cursor a row a step when it turns slowly, further the faster it turns. As the arrow keys, it grows a block in selection mode, and in scrub mode it plays the rows it passes. |
 
-The lamps follow the app: Play and Stop, Record, Zoom while selection mode is on, Marker while there is one, the transport's Solo while the view is split, the F key of the tab in front, and each strip's Mute, Solo and Rec for the lane. The display shows the position, the two-digit display the lane's number, and a scribble strip, where the surface has one, the lane and the last value written.
+The lamps follow the app: Play and Stop, Record, Zoom while selection mode is on, Scrub while scrub mode is, Marker while there is one, the transport's Solo while the view is split, the F key of the tab in front, and each strip's Mute, Solo and Rec for the lane. The display shows the position, the two-digit display the lane's number, and a scribble strip, where the surface has one, the lane and the last value written.
 
-A one-fader surface such as the X-Touch One steps through the eight strips by itself when its Channel ◀ ▶ are pressed, and says so with the next strip's Select. Microtone keeps it on the fourth strip (its Select lamp stays lit) and takes each step as a lane. The X-Touch One's jog wheel sends only a few steps per turn and at most about twenty a second, so Microtone reads how quickly the steps come and moves further for a quick turn; the cursor still lands on every other row, and turning back brings it back to where it began.
+A one-fader surface such as the X-Touch One steps through the eight strips by itself when its Channel ◀ ▶ are pressed, and says so with the next strip's Select. Microtone keeps it on the fourth strip (its Select lamp stays lit) and takes each step as a lane. The X-Touch One's jog wheel sends only a few steps per turn and at most about twenty a second, so Microtone reads how quickly the steps come and moves further for a quick turn; turning back brings the cursor back to where it began.
 
 ## Keyboard reference
 
@@ -3826,6 +3874,8 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+S | Save to browser storage |
 | Ctrl+G | Go to cue:row |
+| Ctrl+B · Ctrl+J | Set or clear the marker on the cursor's row · go to the marker |
+| Ctrl+` | Scrub mode on / off |
 | Ctrl+A | Select the whole column (Timeline / Cues: one lane, or one command word; Patterns: the pattern) |
 | Ctrl+← / Ctrl+→ | Cues: widen (or narrow) that column selection by one lane — on a command column, to the other command word |
 | Shift+arrows · drag | Extend a block selection |

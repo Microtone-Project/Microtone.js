@@ -80,10 +80,6 @@ export class Store {
      *  cell. Shared by both panes' Timelines, as the cursor is. */
     this.cellSeat = null;
     this.cursor = { row: 0, ch: 0 }; // absolute song row + lane
-    /** The session's one marker (item 379): an absolute song row, or null. A
-     *  control surface's Marker sets and clears it and Nudge goes to it; it
-     *  is never saved, and a project or song switch drops it. */
-    this.marker = null;
     this.voiceMutes = new Array(64).fill(false); // per-lane mute (UI + engine)
     // Format v3's SECOND effect column (§5.5), exposed per lane (Timeline)
     // and per pane (Patterns). Hidden by default: most songs never use it, and
@@ -342,6 +338,52 @@ export class Store {
       this.doc.dirty = true;
       this.emit("notation");
     }
+  }
+
+  /** The song's marker (item 379): an absolute song row, or null. A control
+   *  surface's Marker and the keyboard's Ctrl+M set and clear it, Nudge and
+   *  Ctrl+J go to it; saved with the song (sEdt, item 388), no undo step. */
+  get marker() {
+    return this.doc && this.song ? this.doc.songMarker(this.songIndex) : null;
+  }
+  set marker(row) {
+    if (!this.doc || !this.song) return;
+    if (this.doc.setSongMarker(this.songIndex, row)) {
+      this.emit("marker");
+      this.emit("status"); // the file is now unsaved
+    }
+  }
+
+  /** Does the transport count bars and beats (else cues and rows)? Saved with
+   *  the song (sEdt, item 388); the control surface's SMPTE/Beats follows it. */
+  get transportBeats() {
+    return !!(this.doc && this.song && this.doc.transportBeats(this.songIndex));
+  }
+  set transportBeats(on) {
+    if (!this.doc || !this.song) return;
+    if (this.doc.setTransportBeats(this.songIndex, !!on)) {
+      this.emit("transport");
+      this.emit("status");
+    }
+  }
+
+  /** Cue `cue`'s row highlights: its own (item 388) where it has them, the
+   *  song's elsewhere — each division on its own, 0 meaning the song's. */
+  beatsAt(cue) {
+    const song = this.beats();
+    const own = cue === null || cue === undefined || !this.doc ? null : this.doc.cueBeats(this.songIndex, cue);
+    if (!own) return song;
+    return { pri: own.pri || song.pri, sec: own.sec || song.sec };
+  }
+
+  /** Give cues `cues` row highlights of their own (0: the song's). Saved with
+   *  the song, no undo step, as the song's own are. True when it changed. */
+  setCueBeats(cues, pri, sec) {
+    if (!this.doc) return false;
+    if (!this.doc.setCueBeats(this.songIndex, cues, pri, sec)) return false;
+    this.emit("edit");
+    this.emit("status");
+    return true;
   }
 
   /** Row-highlight divisions from the song's sMet (defaults 4/16). */

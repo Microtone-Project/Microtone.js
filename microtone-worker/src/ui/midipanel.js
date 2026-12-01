@@ -4,9 +4,10 @@
 // link (midilink.js), so the dialog round it has nothing to commit and one
 // Close; the panel redraws itself when a device comes or goes.
 //
-//   Keyboards        one option per input (any number at once), the key
-//                    mapping (a Scala .kbm) and whether velocity is written
-//   Control surface  its input and output (one surface)
+//   Keyboards        one option per input (any number at once); under each
+//                    one chosen, its own key mapping (a Scala .kbm) and
+//                    Reconnect (item 385); whether velocity is written
+//   Control surface  its input and output (one surface), and Reconnect
 
 import { t } from "./i18n.js";
 import { looksLikeSurface } from "../midi/ports.js";
@@ -38,6 +39,48 @@ export function kbmSummary(map) {
  */
 export function buildMidiPanel(link) {
   const root = el("div", "midi-panel");
+
+  /** Reconnect for `which` ("surface" or a keyboard's name). */
+  function reconnectButton(which, key) {
+    const b = el("button", "", link.reconnecting(which) ? t("midiSetup.reconnecting") : t("midiSetup.reconnect"));
+    b.type = "button";
+    b.dataset.key = key;
+    b.title = t("midiSetup.reconnectTitle");
+    b.disabled = !link.ports || link.reconnecting(which);
+    b.addEventListener("click", () => link.reconnect(which));
+    return b;
+  }
+
+  /** Under a chosen keyboard: its own mapping (item 385), what it does, and
+   *  Reconnect. */
+  function keyboardRows(name, present) {
+    const kbm = link.kbm(name);
+    const mapCell = el("div", "set-inline");
+    const load = el("button", "", t("midiSetup.mappingLoad"));
+    load.type = "button";
+    load.dataset.key = `kbm-load:${name}`;
+    load.addEventListener("click", async () => {
+      const file = await pickFile(".kbm", t("dialog.kbm"));
+      if (!file) return;
+      try {
+        link.setKbm(name, file.name, await file.text());
+      } catch (err) {
+        showAlert(t("midiSetup.mappingBad", { name: file.name, err: err?.message ?? String(err) }));
+      }
+    });
+    mapCell.append(el("span", "set-value", kbm ? kbm.name : t("midiSetup.mappingNone")), load);
+    if (kbm) {
+      const none = el("button", "", t("midiSetup.mappingClear"));
+      none.type = "button";
+      none.dataset.key = `kbm-clear:${name}`;
+      none.addEventListener("click", () => link.setKbm(name, null, null));
+      mapCell.append(none);
+    }
+    if (present) mapCell.append(reconnectButton(name, `reconnect:${name}`));
+    const mapRow = el("div", "set-row midi-keyboard-map");
+    mapRow.append(el("span", "set-label", t("midiSetup.mapping")), mapCell);
+    return [mapRow, el("p", "set-note set-indent", kbmSummary(kbm?.map ?? null))];
+  }
 
   function render() {
     // Keep the focus where it was across a redraw (a device plugged in while
@@ -72,36 +115,9 @@ export function buildMidiPanel(link) {
       if (box.checked && present && !open.includes(name)) caption.textContent = t("midiSetup.notOpen", { name });
       label.append(box, caption);
       kb.append(label);
+      if (box.checked) kb.append(...keyboardRows(name, present));
     }
-
-    // The mapping: a Scala .kbm, or a key a step.
-    const kbm = link.kbm();
-    const mapCell = el("div", "set-inline");
-    const load = el("button", "", t("midiSetup.mappingLoad"));
-    load.type = "button";
-    load.dataset.key = "kbm-load";
-    load.addEventListener("click", async () => {
-      const file = await pickFile(".kbm", t("dialog.kbm"));
-      if (!file) return;
-      try {
-        link.setKbm(file.name, await file.text());
-      } catch (err) {
-        showAlert(t("midiSetup.mappingBad", { name: file.name, err: err?.message ?? String(err) }));
-      }
-    });
-    mapCell.append(el("span", "set-value", kbm ? kbm.name : t("midiSetup.mappingNone")), load);
-    if (kbm) {
-      const none = el("button", "", t("midiSetup.mappingClear"));
-      none.type = "button";
-      none.dataset.key = "kbm-clear";
-      none.addEventListener("click", () => link.setKbm(null, null));
-      mapCell.append(none);
-    }
-    const mapRow = el("div", "set-row");
-    mapRow.append(el("span", "set-label", t("midiSetup.mapping")), mapCell);
-    kb.append(mapRow);
-    kb.append(el("p", "set-note set-indent", kbmSummary(kbm?.map ?? null)));
-    kb.append(el("p", "set-note set-indent", t("midiSetup.mappingNote")));
+    if (chosen.length) kb.append(el("p", "set-note set-indent", t("midiSetup.mappingNote")));
 
     const vel = el("label", "modal-field modal-check");
     const velBox = el("input");
@@ -146,6 +162,12 @@ export function buildMidiPanel(link) {
       return r;
     };
     sf.append(row(t("surface.input"), inSel), row(t("surface.output"), outSel));
+    if (surface) {
+      const again = reconnectButton("surface", "surface-reconnect");
+      const cell = el("div", "set-inline");
+      cell.append(again);
+      sf.append(row("", cell));
+    }
     root.append(sf);
 
     if (!ports) root.prepend(el("p", "set-note", t("midiSetup.notStarted")));

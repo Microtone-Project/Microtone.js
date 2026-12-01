@@ -645,10 +645,15 @@ export function gridStepRow(entries, row, dir, every) {
   if (!entries.length) return row;
   const last = entries[entries.length - 1];
   const total = last.startRow + last.rowLimit;
-  const step = Number.isFinite(every) && every > 0 ? every : total + 1;
+  // `every` may be a function of the cue (each cue's own beat, item 388)
+  const stepOf = (e) => {
+    const v = typeof every === "function" ? every(e.cue) : every;
+    return Number.isFinite(v) && v > 0 ? v : total + 1;
+  };
   let i = entries.findIndex((e) => row >= e.startRow && row < e.startRow + e.rowLimit);
   if (i < 0) return row < 0 ? 0 : total - 1;
   const e = entries[i];
+  const step = stepOf(e);
   const at = row - e.startRow;
   if (dir > 0) {
     const next = (Math.floor(at / step) + 1) * step;
@@ -658,7 +663,7 @@ export function gridStepRow(entries, row, dir, every) {
   if (at > 0) return e.startRow + Math.floor((at - 1) / step) * step;
   if (i === 0) return 0;
   const p = entries[i - 1];
-  return p.startRow + Math.floor((p.rowLimit - 1) / step) * step;
+  return p.startRow + Math.floor((p.rowLimit - 1) / stepOf(p)) * stepOf(p);
 }
 
 function hexDigit(key) {

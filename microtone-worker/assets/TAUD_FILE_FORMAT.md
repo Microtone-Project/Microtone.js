@@ -1319,7 +1319,7 @@ Nothing in Project Data is required to play a song correctly, with six exception
 - `ILyr`, because it is which syllable a lyric instrument's note sings ([§9.17](#9-17-ilyr-lyric-instruments)).
 - `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is.
 
-Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
+Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
 
 ### 9.9 `SRgn` — sample-pool regions
 
@@ -1885,6 +1885,42 @@ A custom notation (65520…65535) names a slot of the file's own `nota` section 
 
 An entry with a reserved bit set has a meaning a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. Two entries naming one instrument are **INVALID**.
 
+### 9.21 `sEdt` — song editor state
+
+Per-song state of the editor: where its marker is, what its transport readout counts in, and the row highlights of cues that band their rows their own way. Like `sLan` ([§9.19](#9-19-slan-lane-settings)) it never changes how the song plays, and a player **MUST** ignore it. Repetition of:
+
+| Type | Field |
+|---|---|
+| `U8` | Song index |
+| `U32` | Size of the remainder of this entry |
+| `U16` | Fixed-block size *f* |
+| `Byte[f]` | The fixed block (below) |
+| `U16` | Cue record count *n* |
+| `U16` | Cue record size *s*, at least 4 |
+| `Byte[n × s]` | Cue records, by cue index ascending |
+
+The fixed block:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `U8` | Flags: bit 0 = a **marker** is set, at offset 4; bit 1 = the transport counts **bars and beats** (else cues and rows); bits 2…7 **RESERVED** |
+| 1 | `U8` | **RESERVED** |
+| 2 | `U16` | **RESERVED** |
+| 4 | `U32` | The marker: an absolute row of the song, counted from the first row of cue 0 down the cues in order; read only while flags bit 0 is set |
+
+A cue record:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `U16` | Cue index |
+| 2 | `U8` | Primary row highlight of this cue — rows to a beat; 0 = the song's ([§9.6](#9-6-smet-song-metadata-table)) |
+| 3 | `U8` | Secondary row highlight of this cue — rows to a bar; 0 = the song's |
+| 4 | `Byte[s − 4]` | **RESERVED** |
+
+A cue's highlights band its rows in place of the song's, each division on its own, and a count of bars and beats counts that cue's rows by them. They are display only, as the song's are.
+
+The fixed block's size and the record size are the room to grow. A reader **MUST** read a field beyond *f* or *s* as zero, **MUST** skip an entry whose parts do not fit in its size, and **MUST** take the first of two records naming one cue. An editor that rewrites an entry **SHOULD** keep the bytes it does not know, and one that inserts, removes or moves cues **SHOULD** move their records with them. A writer **SHOULD** write *f* = 8 and *s* = 4, **SHOULD** leave out a record whose fields are all zero, and **SHOULD** omit an entry that says nothing, and the section when every entry does.
+
 ## 10. Validity checklist
 
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
@@ -1957,3 +1993,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-11-17 | `sLan` — lane settings ([§9.19](#9-19-slan-lane-settings)): per-song, per-lane editor settings in self-sized records (a lane count up to 256 and a record size), the first field whether a lane shows its second effect column. A player ignores it |
 | 2026-11-20 | `ILyr`: the editor's part's bit 1 and its **seed**, from which an editor draws the parts of the lyrics written to be drawn (`*`, `(`, `)`); players are unaffected |
 | 2026-11-25 | Notations of a lane and an instrument: `sLan`'s flags bit 1 and the notation index at offset 2 ([§9.19](#9-19-slan-lane-settings)); `INtn` — instrument notations ([§9.20](#9-20-intn-instrument-notations)), guarded by the instrument's name; notation 10128, the General MIDI drum names; `nota`'s **spelled** bit, each degree of an interval-less definition named in up to five ASCII characters. Players are unaffected |
+| 2026-12-02 | `sEdt` — song editor state ([§9.21](#9-21-sedt-song-editor-state)): a song's marker, whether its transport counts bars and beats, and per-cue row highlights, in a self-sized fixed block and self-sized cue records. Players are unaffected |

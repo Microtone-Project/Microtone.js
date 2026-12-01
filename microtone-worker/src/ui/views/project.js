@@ -818,6 +818,7 @@ export class ProjectView {
     doc.meta.songMeta = newMeta;
     doc.smetEdited = true;
     doc.removeSongLanes(idx); // …and so is sLan (lane settings, §9.19)
+    doc.removeSongEditor(idx); // …and sEdt (the marker, cue highlights, §9.21)
     doc.dirty = true;
     // Keep the viewer on the same song where possible.
     const select = idx === cur ? Math.min(idx, doc.songs.length - 1)
