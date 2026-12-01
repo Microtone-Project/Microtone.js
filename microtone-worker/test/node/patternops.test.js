@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
-  emptyPatternBytes, expandPatternBytes, shrinkPatternBytes,
+  emptyPatternBytes, expandPatternBytes, shrinkPatternBytes, foldCellBytes,
   scaleVolumeBytes, transformPanBytes, changeInstrumentBytes,
 } from "../../src/doc/patterntools.js";
 import { setPatternBytesOp, appendPatternOp, bulkNotesOp, setCellOp } from "../../src/doc/ops.js";
@@ -522,4 +522,152 @@ test("transposeUnitKeys: the unit labels follow the song's tuning", () => {
   assert.deepEqual(transposeUnitKeys(pitchTablePresets[0]),
     { fine: "pat.unitNoteUnits", coarse: "pat.unitOctaves" });
   assert.equal(transposeUnitKeys(null).fine, "pat.unitNoteUnits");
+});
+
+// ── Shorten folds the rows it drops into the row kept above (item 390) ──
+
+/** A blank wide cell with the given fields set. */
+function wideCell({ note, inst, vol, volSel = 0, az, el = 0, fx1, fx2 } = {}) {
+  const b = emptyPatternBytes(true).slice(0, 16);
+  if (note !== undefined) { b[0] = note & 0xff; b[1] = note >>> 8; }
+  if (inst !== undefined) b[2] = inst;
+  if (vol !== undefined) { b[3] = vol; b[8] = (b[8] & 0x8f) | (volSel << 4); }
+  if (az !== undefined) { b[4] = az & 0xff; b[8] = (b[8] & 0x70) | ((az >>> 8) << 7); b[9] = el & 0xff; }
+  if (fx1) { b[5] = fx1[0]; b[6] = fx1[1] & 0xff; b[7] = fx1[1] >>> 8; }
+  if (fx2) { b[10] = fx2[0]; b[11] = fx2[1] & 0xff; b[12] = fx2[1] >>> 8; }
+  return b;
+}
+const M = 0x16, S = 0x1c, J = 0x13, COLON = 0xba;
+
+test("fold: a note, its volume and its effects move into an empty kept row", () => {
+  const kept = wideCell();
+  const src = wideCell({ note: 0x5000, inst: 4, vol: 200, az: 300, fx1: [M, 0x2100], fx2: [S, 0xd100] });
+  src[13] = 0x50; // the fine nibble goes with the note
+  assert.deepEqual(foldCellBytes(kept, 0, src, 0, true), { moved: true, left: false });
+  assert.deepEqual([...kept], [...src]);
+});
+
+test("fold: the kept row's own contents always win", () => {
+  const kept = wideCell({ note: 0x4000, inst: 1, vol: 10, fx1: [M, 0x1000] });
+  const was = kept.slice();
+  // Note, volume and both effects all lost: the row's note event collides, and
+  // two effects do not fit the one free slot.
+  foldCellBytes(kept, 0, wideCell({ note: 0x5000, inst: 2, vol: 99, fx1: [J, 0x0037], fx2: [COLON, 0x1234] }), 0, true);
+  assert.deepEqual([...kept], [...was]);
+});
+
+test("fold: a lost note takes its own volume, panning and note delay with it", () => {
+  const kept = wideCell({ note: 0x4000, inst: 1 });
+  const r = foldCellBytes(kept, 0, wideCell({ note: 0x0001, vol: 50, az: 20, fx1: [S, 0xd200] }), 0, true);
+  assert.deepEqual([...kept], [...wideCell({ note: 0x4000, inst: 1 })], "key-off row: nothing");
+  assert.equal(r.left, true, "…and the key-off is handed back, for the next kept row");
+  // …but a lane-wide effect from that row is still state the song needs.
+  foldCellBytes(kept, 0, wideCell({ note: 0x0001, fx1: [M, 0x3000] }), 0, true);
+  assert.deepEqual([kept[5], kept[6], kept[7]], [M, 0x00, 0x30], "M lands in the first free slot");
+});
+
+test("fold: a row with no note gives its columns to a note-only kept row", () => {
+  const kept = wideCell({ note: 0x4000, inst: 1 });
+  foldCellBytes(kept, 0, wideCell({ vol: 7, volSel: 2, az: 0x1a0, el: -5 }), 0, true);
+  assert.equal(kept[3], 7);
+  assert.equal((kept[8] >>> 4) & 7, 2, "the volume selector comes along");
+  assert.equal(kept[4] | ((kept[8] & 0x80) << 1), 0x1a0, "…the whole azimuth");
+  assert.equal(kept[8] & 0x0f, 0, "…the panning selector (SET)");
+  assert.equal(kept[9], 0xfb, "…and the elevation");
+});
+
+test("fold: an argument extension stays with its effect — both or neither", () => {
+  const kept = wideCell({ fx1: [M, 0x1000] });
+  foldCellBytes(kept, 0, wideCell({ fx1: [J, 0x0037], fx2: [COLON, 0x1234] }), 0, true);
+  assert.deepEqual([kept[10], kept[11], kept[12]], [0, 0, 0]);
+  const free = wideCell();
+  foldCellBytes(free, 0, wideCell({ fx1: [J, 0x0037], fx2: [COLON, 0x1234] }), 0, true);
+  assert.deepEqual([free[5], free[10]], [J, COLON]);
+});
+
+test("shrinkPatternBytes folds a row off the factor's grid into the one kept above", () => {
+  const src = emptyPatternBytes(true);
+  src.set(wideCell({ note: 0x5000, inst: 2 }), 0);
+  src.set(wideCell({ note: 0x0001 }), 3 * 16);          // key-off on row 3 → row 1
+  src.set(wideCell({ fx1: [M, 0x2000] }), 5 * 16);       // lane volume on row 5 → row 2
+  const sh = shrinkPatternBytes(src, 2, true);
+  assert.deepEqual([sh[16], sh[17]], [0x01, 0x00], "the key-off survives, a row early");
+  assert.deepEqual([sh[32 + 5], sh[32 + 7]], [M, 0x20], "…and so does the M");
+});
+
+test("shrinkPatternBytes carries a key-off the kept row has no room for on to the next", () => {
+  const src = emptyPatternBytes(true);
+  src.set(wideCell({ note: 0x5000, inst: 2 }), 0);        // row 0: a note…
+  src.set(wideCell({ note: 0x0001 }), 16);                // …row 1: its key-off, no room on row 0
+  src.set(wideCell({ note: 0x0002 }), 5 * 16);            // row 5: a cut onto a FREE row 2
+  src.set(wideCell({ note: 0x5000, inst: 2 }), 6 * 16);   // row 6: a note on row 3…
+  src.set(wideCell({ note: 0x0001 }), 7 * 16);            // …row 7's key-off: row 4 is taken
+  src.set(wideCell({ note: 0x5000, inst: 2 }), 8 * 16);
+  const sh = shrinkPatternBytes(src, 2, true);
+  assert.deepEqual([sh[16], sh[17]], [0x01, 0x00], "row 1's key-off lands on row 1, a row late");
+  assert.deepEqual([sh[32], sh[33]], [0x02, 0x00], "the cut keeps to its own row 2");
+  assert.deepEqual([sh[64], sh[65]], [0x00, 0x50], "a note in the way: the key-off is dropped, the note kept");
+});
+
+// ── timed folds: what Shorten song does with the speed multiplied ──
+
+test("fold, timed: a dropped row's note is delayed to its own tick", () => {
+  const kept = wideCell();
+  const r = foldCellBytes(kept, 0, wideCell({ note: 0x5000, inst: 2 }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.equal(r.moved, true);
+  assert.deepEqual([kept[0], kept[1], kept[2]], [0x00, 0x50, 2]);
+  assert.deepEqual([kept[5], kept[6], kept[7]], [S, 0x00, 0xd3], "S $D300");
+  // A note already delayed adds its own delay; an S $Cx cut moves with it.
+  const k2 = wideCell();
+  foldCellBytes(k2, 0, wideCell({ note: 0x5000, inst: 2, fx1: [S, 0xd100], fx2: [S, 0xc200] }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.deepEqual([k2[5], k2[7], k2[10], k2[12]], [S, 0xd4, S, 0xc5], "S $D400 and S $C500");
+});
+
+test("fold, timed: a key-off meeting a note becomes that note's action on the key-off's tick", () => {
+  const kept = wideCell({ note: 0x5000, inst: 2 });
+  const r = foldCellBytes(kept, 0, wideCell({ note: 0x0001, fx2: [S, 0xd200] }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.deepEqual(r, { moved: true, left: false });
+  assert.deepEqual([kept[5], kept[6], kept[7]], [S, 0x05, 0xd0], "S $D005: key-off 5 ticks in");
+  // A cut is action 1, a fade 3; against a note that is itself delayed, the
+  // action counts from the trigger.
+  const k2 = wideCell({ note: 0x5000, inst: 2, fx1: [S, 0xd100] });
+  foldCellBytes(k2, 0, wideCell({ note: 0x0002 }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.deepEqual([k2[5], k2[6], k2[7]], [S, 0x12, 0xd1], "S $D112: delayed 1, cut 2 later");
+  const k3 = wideCell({ inst: 2 }); // an instrument alone: the engine schedules the action there too
+  foldCellBytes(k3, 0, wideCell({ note: 0x0003 }), 0, true, { tick: 2, rowTicks: 6 });
+  assert.deepEqual([k3[5], k3[6], k3[7]], [S, 0x32, 0xd0], "S $D032: fade 2 ticks in");
+});
+
+test("fold, timed: no slot, or an action already there — the key-off is handed back", () => {
+  const full = wideCell({ note: 0x5000, inst: 2, fx1: [M, 0x1000], fx2: [J, 0x0037] });
+  assert.equal(foldCellBytes(full, 0, wideCell({ note: 0x0001 }), 0, true, { tick: 3, rowTicks: 6 }).left, true);
+  const busy = wideCell({ note: 0x5000, inst: 2, fx1: [S, 0xd012] });
+  assert.equal(foldCellBytes(busy, 0, wideCell({ note: 0x0001 }), 0, true, { tick: 3, rowTicks: 6 }).left, true);
+  assert.deepEqual([busy[6], busy[7]], [0x12, 0xd0], "the action it had is kept");
+  const fastFade = wideCell({ note: 0x5000, inst: 2 }); // $0004 has no action to become
+  assert.equal(foldCellBytes(fastFade, 0, wideCell({ note: 0x0004 }), 0, true, { tick: 3, rowTicks: 6 }).left, true);
+});
+
+test("fold, timed: a tick past what S $Dxny holds, or the row, is clamped inside it", () => {
+  const kept = wideCell();
+  foldCellBytes(kept, 0, wideCell({ note: 0x5000, inst: 2 }), 0, true, { tick: 20, rowTicks: 24 });
+  assert.equal(kept[7], 0xdf, "four bits: $F");
+  const k2 = wideCell({ note: 0x5000, inst: 2 });
+  foldCellBytes(k2, 0, wideCell({ note: 0x0001 }), 0, true, { tick: 9, rowTicks: 6 });
+  assert.equal(k2[6] & 0x0f, 5, "inside the row: tick 5 of 6");
+});
+
+
+test("fold: a lost note's glide and sample offset go with it", () => {
+  const G = 0x10, O = 0x18;
+  const kept = wideCell({ note: 0x5000, inst: 2 });
+  foldCellBytes(kept, 0, wideCell({ note: 0x5200, fx1: [G, 0x0026] }), 0, true);
+  assert.deepEqual([kept[5], kept[10]], [0, 0], "G towards a note that is not there: dropped");
+  foldCellBytes(kept, 0, wideCell({ note: 0x5200, inst: 2, fx1: [O, 0x0100] }), 0, true);
+  assert.equal(kept[5], 0, "O into a note that is not there: dropped");
+  foldCellBytes(kept, 0, wideCell({ note: 0x5200, fx1: [M, 0x2000] }), 0, true);
+  assert.equal(kept[5], M, "…but a lane volume is the lane's, and moves");
+  const free = wideCell();
+  foldCellBytes(free, 0, wideCell({ note: 0x5200, fx1: [G, 0x0026] }), 0, true);
+  assert.deepEqual([free[1], free[5]], [0x52, G], "a note that moves takes its glide along");
 });

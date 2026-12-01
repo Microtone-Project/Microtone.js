@@ -1935,6 +1935,8 @@ double te_advance_elev_ramp(const TaudEngine *e, TaudVoice *v, double target);
 /* envelope.c */
 void te_apply_key_lift(TaudVoice *v, const TaudInst *inst);
 void te_force_key_lift(TaudVoice *v);
+bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v);
+bool te_key_off(TaudEngine *e, TaudVoice *v, bool force);
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec);
 double te_seed_pf_role(const TaudEnvPoint *env, int loopWord, int susWord, int *idxOut, double *timeOut);
 void te_advance_pitch_envelope(TaudVoice *v, double tickSec);

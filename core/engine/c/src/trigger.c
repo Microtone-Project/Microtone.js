@@ -227,7 +227,7 @@ static void release_layer_children(TaudEngine *e, int vi)
         switch (nna) {
         case 0:
         case 4:
-            if (!bg->keyOff) { bg->keyOff = true; te_apply_key_lift(bg, &e->instruments[bg->instrumentId]); }
+            if (!bg->keyOff) te_key_off(e, bg, false);
             break;
         case 1: te_start_cut_ramp(e, bg); break; /* ramped out, as layer 0's ghost is */
         case 3: bg->noteFading = true; break;
@@ -981,8 +981,7 @@ static void release_ghost(TaudEngine *e, TaudVoice *bg, int nna)
     if (nna == 1) {
         te_start_cut_ramp(e, bg);
     } else if (nna == 0 || nna == 4) {
-        bg->keyOff = true;
-        te_apply_key_lift(bg, &e->instruments[bg->instrumentId]);
+        te_key_off(e, bg, false);
     } else if (nna == 3) {
         bg->noteFading = true;
     }
@@ -1070,10 +1069,7 @@ void te_apply_past_note_action(TaudEngine *e, int channel, int action)
     case 1:
         for (i = 0; i < e->bgCount; i++) {
             TaudVoice *bg = e->bg[i];
-            if (bg->sourceChannel == channel) {
-                bg->keyOff = true;
-                te_apply_key_lift(bg, &e->instruments[bg->instrumentId]);
-            }
+            if (bg->sourceChannel == channel) te_key_off(e, bg, false);
         }
         break;
     case 2:

@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
-import { setCellOp, setCueWordOp, setSongScalarOp, setInstBytesOp } from "../../src/doc/ops.js";
+import { setCellOp, setCueWordOp, setSongScalarOp, setInstBytesOp, remapPatternsOp } from "../../src/doc/ops.js";
+import { emptyPatternBytes } from "../../src/doc/patterntools.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { DocSync } from "../../src/doc/sync.js";
 
@@ -146,4 +147,32 @@ test("DocSync: cues eager, patterns lazy until flush, scalars immediate", () => 
   assert.deepEqual([...calls].sort(), ["bpm:150", "cue:3", "pat:5", "pat:7"].sort());
   sync.flushPatterns();
   assert.equal(calls.filter((c) => c.startsWith("pat:")).length, 2, "flush is once");
+});
+
+test("DocSync: a remap that shortens the pattern list blanks the engine's stale tail (item 391)", () => {
+  // The engine keeps every pattern it was given. A remap (cleanup, a row
+  // delete, Shorten song) can drop the last patterns off the list; a cue that
+  // later names one of those numbers must play the blank pattern the editor
+  // shows, not the music the engine still held there.
+  const doc = new Document(parseTaud(whenBytes));
+  const uploads = new Map();
+  let highWater = 0;
+  const audioMock = {
+    uploadCue: () => {},
+    uploadPattern: (slot, bytes) => { uploads.set(slot, bytes); highWater = Math.max(highWater, slot + 1); },
+    get patternHighWater() { return highWater; },
+  };
+  const sync = new DocSync(audioMock, doc, 0);
+  const undo = new UndoStack(doc, (dirty) => sync.onDirty(dirty));
+  const song = doc.songs[0];
+  const n = song.patterns.length;
+  for (let p = 0; p < n; p++) audioMock.uploadPattern(p, doc.patternBytes(0, p)); // as loadDocument
+  uploads.clear();
+  undo.apply(remapPatternsOp(0, song.patterns.slice(0, n - 2), song.cues, null));
+  sync.flushPatterns();
+  const empty = emptyPatternBytes(doc.wideCells);
+  for (const p of [n - 2, n - 1]) {
+    assert.ok(uploads.has(p), `pattern ${p} re-sent`);
+    assert.deepEqual([...uploads.get(p)], [...empty], `pattern ${p} blanked`);
+  }
 });

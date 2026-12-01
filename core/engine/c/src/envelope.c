@@ -58,6 +58,32 @@ void te_apply_key_lift(TaudVoice *v, const TaudInst *inst)
 
 void te_force_key_lift(TaudVoice *v) { jump_to_sustain_end(v); }
 
+/* A ONE-SHOT sample (loop mode 3) plays to its end whatever the key does
+ * (engine spec §8.2): a key-off — the pattern's, a delayed one, S $Dxny's
+ * key-off and release actions, a New Note Action's note-off, a layer
+ * parent's, an audition's — passes it by, so neither its envelopes nor its
+ * fadeout release. A note cut, a note fade and a duplicate check still end it.
+ * Only a voice playing a sample of its own: a chip or formant voice, an FM
+ * rack and a layered parent take their key-offs as before. */
+bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v)
+{
+    return (v->activeLoopMode & 3) == 3 && v->opl == NULL && v->psg == NULL &&
+           v->formant == NULL && v->fmRig == NULL && !v->fmOperator &&
+           !inst_is_meta(&e->instruments[v->instrumentId]);
+}
+
+/* A key-off reaching voice v: released (and the sustain lifted as its
+ * instrument's NNA byte says, or always when `force`), unless it plays
+ * through. Returns whether it was released. */
+bool te_key_off(TaudEngine *e, TaudVoice *v, bool force)
+{
+    if (te_plays_through_key_off(e, v)) return false;
+    v->keyOff = true;
+    if (force) te_force_key_lift(v);
+    else te_apply_key_lift(v, &e->instruments[v->instrumentId]);
+    return true;
+}
+
 /* Volume + pan envelope advance (once per tick). */
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
 {

@@ -146,10 +146,19 @@ export class DocSync {
    * keeps one persistent cueSheet — so this runs past the end of the new list,
    * up to the highest cue the engine has ever been given. cueBytes() serves the
    * all-empty image for those, which is what blanks them.
+   *
+   * The pattern list can shrink the same way — a remap drops the patterns
+   * nothing plays any more, and the trailing ones go off the end of the list —
+   * and the engine's pattern store is just as persistent. So the patterns run
+   * up to the highest slot the engine has been given, and patternBytes()
+   * serves the empty image past the end: a cue that later names one of those
+   * numbers plays the blank pattern the editor shows, not the music the slot
+   * held before (item 391).
    */
   resyncSong() {
     const s = this.doc.songs[this.songIndex];
-    for (let p = 0; p < s.patterns.length; p++) this.dirtyPatterns.add(p);
+    const pats = Math.max(s.patterns.length, this.audio.patternHighWater ?? 0);
+    for (let p = 0; p < pats; p++) this.dirtyPatterns.add(p);
     const end = Math.max(s.cues.length, this.audio.cueHighWater ?? 0);
     for (let c = 0; c < end; c++) {
       this.audio.uploadCue(c, this.doc.cueBytes(this.songIndex, c));

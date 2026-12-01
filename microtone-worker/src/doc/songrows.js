@@ -61,7 +61,7 @@ import {
 import { CUE_EMPTY, MAX_VOICES, NUM_CUES } from "../../core/format/taud-const.js";
 import { cueInfo } from "./document.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
-import { emptyPatternBytes, cellStride } from "./patterntools.js";
+import { emptyPatternBytes, cellStride, foldRowInto } from "./patterntools.js";
 
 const PAT_MASK = 0x7fff;
 /** Rows in a pattern — the hard ceiling on any cue's length. */
@@ -85,6 +85,38 @@ function cloneCell(src, wide) {
     else cell.setByte(b, src.getByte(b));
   }
   return cell;
+}
+
+/** One cell's bytes, in the document's layout. */
+function cellBytes(cell, wide) {
+  const n = cellStride(wide);
+  const b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = wide ? cell.getByteWide(i) : cell.getByte(i);
+  return b;
+}
+
+const EFFECT_A = 0x0a; // set speed, `A $xx00`
+/** Speed is a byte in `A`; the song's starting speed has seven bits (§4). */
+const MAX_ROW_SPEED = 255;
+const MAX_SONG_SPEED = 127;
+
+/** The speed an `A` in either effect slot of this cell sets, or 0. */
+function speedSetBy(cell, wide) {
+  const slots = wide ? [5, 10] : [5];
+  let v = 0;
+  for (const s of slots) {
+    const op = wide ? cell.getByteWide(s) : cell.getByte(s);
+    const hi = wide ? cell.getByteWide(s + 2) : cell.getByte(s + 2);
+    if (op === EFFECT_A && hi !== 0 && v === 0) v = hi;
+  }
+  return v;
+}
+
+/** Multiply every `A` speed in a cell image by `k`, clamped to a byte. */
+function scaleSpeedBytes(b, wide, k) {
+  for (const s of wide ? [5, 10] : [5]) {
+    if (b[s] === EFFECT_A && b[s + 2] !== 0) b[s + 2] = Math.min(MAX_ROW_SPEED, b[s + 2] * k);
+  }
 }
 
 /** A blank cell — read off the converter's empty-pattern image so "empty" keeps
@@ -349,9 +381,27 @@ export function planLengthenSong(song, factor, opts = {}) {
  * merged run. A cue a jump lands on always starts a run, and one that ends with
  * a HALT or a flow instruction always ends one, so where the song goes is
  * unchanged.
+ *
+ * The rows between are not thrown away: each is FOLDED into the row kept above
+ * it (patterntools.js foldCellBytes — a note, a volume, a panning, effects,
+ * wherever the kept row has room), so a lane volume or a key-off written off
+ * the factor's grid still happens (item 390), and a key-off, cut or fade that
+ * finds no room goes on to the next kept row rather than being lost.
+ *
+ * `keepTempo` multiplies the speed by the factor — the song's starting speed
+ * and every `A` — so a tick lasts as long as it did and the song plays at the
+ * tempo it had, each merged row holding the ticks of the rows it absorbed.
+ * Then what a dropped row held happens on its own tick: a note delayed there
+ * (`S $Dx`), a key-off meeting a note turned into that note's action
+ * (`S $D0ny`). Without it the speed is left alone, and the ticks are the
+ * merged row's share of them. The outline entry carries `folds` (per kept row,
+ * the dropped rows as {abs, tick}), `rowTicks` and `speedScale`; the plan
+ * carries the song's new `tickRate`.
  */
 export function planShortenSong(song, factor, opts = {}) {
   const n = clampInt(factor | 0, 1, PATTERN_ROWS);
+  const keepTempo = opts.keepTempo === true;
+  const wide = opts.wide === true;
   const { tail, map } = baseOutline(song);
   const entries = map.entries;
   if (n < 2 || entries.length === 0) return null;
@@ -376,6 +426,23 @@ export function planShortenSong(song, factor, opts = {}) {
     }
     return true;
   };
+  // The speed every row of the song plays at, read top to bottom (an `A` on a
+  // row takes effect on that row). Flow is not followed: the speed a row is
+  // reached at by a jump is the speed above it, as it reads.
+  const rowSpeed = new Array(map.totalRows);
+  let speed = song.tickRate > 0 ? song.tickRate : 6;
+  for (const e of entries) {
+    for (let r = 0; r < e.rowLimit; r++) {
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        const p = song.cues[e.cue][ch] & PAT_MASK;
+        const cell = p === PAT_MASK ? null : song.patterns[p]?.[r];
+        const v = cell ? speedSetBy(cell, wide) : 0;
+        if (v) speed = v;
+      }
+      rowSpeed[e.startRow + r] = speed;
+    }
+  }
+  const scale = keepTempo ? n : 1;
   const out = [];
   for (let i = 0; i < entries.length;) {
     let k = n;
@@ -383,21 +450,41 @@ export function planShortenSong(song, factor, opts = {}) {
     const group = entries.slice(i, i + k);
     const j = i + k;
     const rows = [];
+    const folds = [];
+    const rowTicks = [];
     let x = 0;
+    let since = 0; // ticks from the kept row's start to this row's, at the old speed
     for (const e of group) {
-      for (let r = 0; r < e.rowLimit; r++, x++) if (x % n === 0) rows.push(e.startRow + r);
+      for (let r = 0; r < e.rowLimit; r++, x++) {
+        const abs = e.startRow + r;
+        if (x % n === 0) {
+          rows.push(abs);
+          folds.push([]);
+          rowTicks.push(Math.min(MAX_ROW_SPEED, rowSpeed[abs] * scale));
+          since = 0;
+        } else {
+          folds[folds.length - 1].push({ abs, tick: keepTempo ? since : Math.round(since / n) });
+        }
+        since += rowSpeed[abs];
+      }
     }
     const last = group[group.length - 1];
     out.push({
       // The LAST cue's place: its end is the group's end, and a jump aimed at
       // any of the others resolves down to it (planRowOutline's newOf).
       inherit: last.cue, limit: rows.length, srcLimit: last.rowLimit,
-      start: group[0].startRow, rows,
+      start: group[0].startRow, rows, folds, rowTicks, speedScale: scale,
       absorbs: group.slice(0, -1).map((e) => e.cue),
     });
     i = j;
   }
-  return planRowOutline(song, [...out, ...tail], opts);
+  const plan = planRowOutline(song, [...out, ...tail], opts);
+  if (plan && keepTempo) {
+    const start = song.tickRate > 0 ? song.tickRate : 6;
+    plan.tickRate = Math.min(MAX_SONG_SPEED, start * n);
+    if (plan.tickRate !== song.tickRate) plan.changed = true;
+  }
+  return plan;
 }
 
 /**
@@ -482,7 +569,14 @@ export function planRowOutline(song, outline, {
     const pat = song.cues[e.cue][ch] & PAT_MASK;
     return pat === PAT_MASK ? null : { pat, row: abs - e.startRow };
   };
-  const keyOf = (refs) => refs.map((r) => (r ? `${r.pat}:${r.row}` : "-")).join(",");
+  const refKey = (r) => (r ? `${r.pat}:${r.row}` : "-");
+  const keyOf = (refs, folds, o) => {
+    const body = refs.map((r, j) => {
+      const f = folds?.[j];
+      return f && f.some((x) => x.ref) ? `${refKey(r)}+${f.map((x) => `${refKey(x.ref)}@${x.tick}`).join("+")}` : refKey(r);
+    }).join(",");
+    return o.speedScale > 1 || o.rowTicks ? `${body}|x${o.speedScale ?? 1}|${(o.rowTicks ?? []).join(".")}` : body;
+  };
 
   // ── which patterns are still spoken for, and which are now free ──
   // A pattern an UNCHANGED cue plays has to keep its content. One that only the
@@ -510,15 +604,25 @@ export function planRowOutline(song, outline, {
 
   // ── the distinct sequences the rebuilt cues need, in play order ──
   const seqs = new Map();               // key → refs
+  const seqFolds = new Map();           // key → {folds, rowTicks, speedScale} (Shorten)
   const order = [];                     // keys, first-seen order
   const slotKeys = outline.map(() => new Map()); // output cue → ch → key
   outline.forEach((o, i) => {
     if (o.rows === null) return;
     for (let ch = 0; ch < MAX_VOICES; ch++) {
       const refs = o.rows.map((abs) => cellRef(abs, ch));
-      if (refs.every((r) => r === null)) continue; // this lane plays nothing here
-      const key = keyOf(refs);
-      if (!seqs.has(key)) { seqs.set(key, refs); order.push(key); }
+      const folds = o.folds
+        ? o.folds.map((list) => list.map((f) => ({ ref: cellRef(f.abs, ch), tick: f.tick })))
+        : null;
+      if (refs.every((r) => r === null) && !(folds && folds.some((f) => f.some((x) => x.ref)))) {
+        continue; // this lane plays nothing here
+      }
+      const key = keyOf(refs, folds, o);
+      if (!seqs.has(key)) {
+        seqs.set(key, refs);
+        seqFolds.set(key, { folds, rowTicks: o.rowTicks ?? null, speedScale: o.speedScale ?? 1 });
+        order.push(key);
+      }
       slotKeys[i].set(ch, key);
     }
   });
@@ -548,22 +652,43 @@ export function planRowOutline(song, outline, {
   });
 
   // ── build them ──
+  // Sequences whose second effect slot a fold filled on some row: the page
+  // shows that column on their lanes, or what moved there is out of sight.
+  const fx2Keys = new Set();
   const patterns = song.patterns.slice();
   const names = patternNames.slice();
   const blank = blankCell(wide);
   for (const [key, idx] of alloc) {
     const refs = seqs.get(key);
+    const { folds = null, rowTicks = null, speedScale = 1 } = seqFolds.get(key) ?? {};
     const built = new Array(PATTERN_ROWS);
+    let pending = null; // a sentinel the row above could not keep (foldRowInto)
     for (let r = 0; r < PATTERN_ROWS; r++) {
       // Sources come off the ORIGINAL arrays, which nothing here mutates, so a
       // recycled number can be written before another sequence reads from it.
       const ref = r < refs.length ? refs[r] : null;
       const cell = ref ? song.patterns[ref.pat]?.[ref.row] : null;
       built[r] = cloneCell(cell ?? blank, wide);
+      if (r >= refs.length || !(folds || speedScale > 1)) continue;
+      const fold = (folds?.[r] ?? []).filter((f) => f.ref && song.patterns[f.ref.pat]?.[f.ref.row]);
+      const bytes = cellBytes(built[r], wide);
+      const was = bytes.slice();
+      pending = foldRowInto(bytes, 0, fold.map((f) => ({
+        src: cellBytes(song.patterns[f.ref.pat][f.ref.row], wide), off: 0,
+        timing: rowTicks ? { tick: f.tick, rowTicks: rowTicks[r] } : null,
+      })), wide, pending);
+      if (speedScale > 1) scaleSpeedBytes(bytes, wide, speedScale);
+      if (wide && !(was[10] || was[11] || was[12]) && (bytes[10] || bytes[11] || bytes[12])) fx2Keys.add(key);
+      if (bytes.some((v, b) => v !== was[b])) {
+        for (let b = 0; b < bytes.length; b++) {
+          if (wide) built[r].setByteWide(b, bytes[b]);
+          else built[r].setByte(b, bytes[b]);
+        }
+      }
     }
     for (let i = patterns.length; i < idx; i++) patterns[i] = null; // item 48 gaps
     patterns[idx] = built;
-    const from = refs.find((r) => r !== null)?.pat;
+    const from = (refs.find((r) => r !== null) ?? folds?.flat().find((f) => f.ref)?.ref)?.pat;
     if (from !== undefined && from !== idx) {
       // The music mostly came from one pattern; the copy carries its name.
       while (names.length < idx) names.push("");
@@ -601,7 +726,9 @@ export function planRowOutline(song, outline, {
 
   const changed = alloc.size > 0 || cues.length !== oldCount ||
     cues.some((w, i) => w.some((v, ch) => v !== song.cues[i][ch]));
-  return { patterns, cues, pNam: names, changed };
+  const fx2Lanes = new Set();
+  for (const m of slotKeys) for (const [ch, key] of m) if (fx2Keys.has(key)) fx2Lanes.add(ch);
+  return { patterns, cues, pNam: names, changed, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
 }
 
 /**

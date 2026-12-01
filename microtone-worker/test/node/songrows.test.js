@@ -916,12 +916,201 @@ for (const name of ["town.taud", "WHEN.taud", "flourish.taud"]) {
   }
 }
 
-test("Shorten song keeps every nth row of the song and closes up behind it", () => {
+/** Every lane's cell bytes at every absolute row (a blank cell where a lane
+ *  has no pattern) — the song read top to bottom, as bytes to fold. */
+function rowBytes(song, wide = false) {
+  const n = wide ? 16 : 8;
+  const blank = emptyPatternBytes(wide).subarray(0, n);
+  const out = [];
+  for (const e of song.songMap().entries) {
+    for (let r = 0; r < e.rowLimit; r++) {
+      const row = [];
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        const p = song.cues[e.cue][ch] & 0x7fff;
+        const cell = p === CUE_EMPTY ? null : song.patterns[p]?.[r];
+        const b = new Uint8Array(n);
+        for (let i = 0; i < n; i++) b[i] = cell ? (wide ? cell.getByteWide(i) : cell.getByte(i)) : blank[i];
+        row.push(b);
+      }
+      out.push(row);
+    }
+  }
+  return out;
+}
+const rowKey = (row, wide) => {
+  const empty = emptyKey(wide);
+  return row.map((b) => {
+    const k = [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
+    return k === empty ? "." : k;
+  }).join("|");
+};
+
+test("Shorten song keeps every nth row's own content, and folds the rows between into it", () => {
   const doc = load("town.taud");
-  const before = linear(doc.songs[0]);
+  const rows = rowBytes(doc.songs[0]);
   const song = applyPlan(doc, planShortenSong(doc.songs[0], 2, {}));
-  // town's cues are all even-length, so the phase never shifts across a merge.
-  assert.deepEqual(linear(song), before.filter((_, r) => r % 2 === 0));
+  const out = rowBytes(song);
+  // town's cues are all even-length, so the phase never shifts across a merge:
+  // output row r is kept row 2r. What the kept row held is never changed.
+  assert.equal(out.length, rows.length / 2);
+  let folded = 0;
+  out.forEach((row, r) => row.forEach((b, ch) => {
+    const k = rows[2 * r][ch];
+    if (k[0] || k[1] || k[2]) {
+      for (const i of [0, 1, 2]) assert.equal(b[i], k[i], `row ${r} lane ${ch}: the kept note`);
+    }
+    if (k[3] !== 0xc0) assert.equal(b[3], k[3], `row ${r} lane ${ch}: the kept volume`);
+    if (k[5] || k[6] || k[7]) assert.deepEqual([b[5], b[6], b[7]], [k[5], k[6], k[7]], "the kept effect");
+    if (b.some((v, i) => v !== k[i])) folded++;
+  }));
+  assert.ok(folded > 0, "…and something really was folded, or this proves nothing");
+});
+
+/** Key-offs, cuts and fades in the song — in the note column, or as an
+ *  `S $D` action (`$n` 0, 1 or 3 with `$y` set) — counted over every lane. */
+function sentinelCount(song, wide) {
+  let n = 0;
+  for (const e of song.songMap().entries) {
+    for (let r = 0; r < e.rowLimit; r++) {
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        const p = song.cues[e.cue][ch] & 0x7fff;
+        const c = p === CUE_EMPTY ? null : song.patterns[p]?.[r];
+        if (!c) continue;
+        const get = (b) => (wide ? c.getByteWide(b) : c.getByte(b));
+        const word = get(0) | (get(1) << 8);
+        if (word >= 1 && word <= 3) n++;
+        for (const o of wide ? [5, 10] : [5]) {
+          if (get(o) === 0x1c && (get(o + 2) >> 4) === 0xd && (get(o + 1) & 15) && [0, 1, 3].includes(get(o + 1) >> 4)) n++;
+        }
+      }
+    }
+  }
+  return n;
+}
+
+test("Shorten song keeps every key-off, cut and fade (town ÷2, either way)", () => {
+  for (const keepTempo of [false, true]) {
+    const doc = load("town.taud");
+    doc.upgradeToWideCells();
+    const before = sentinelCount(doc.songs[0], true);
+    const song = applyPlan(doc, planShortenSong(doc.songs[0], 2, { wide: true, keepTempo }));
+    assert.ok(before > 1000);
+    assert.equal(sentinelCount(song, true), before, `keepTempo ${keepTempo}`);
+  }
+});
+
+test("Shorten song names the lanes whose second effect column it wrote into", () => {
+  // A key-off meeting a note whose first slot is taken becomes S $D0ny in the
+  // SECOND: the page shows that column there, or the key-off is out of sight.
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song0 = doc.songs[0];
+  const e0 = song0.songMap().entries[0];
+  const pat = song0.cues[e0.cue][2] & 0x7fff;
+  const rows = song0.patterns[pat];
+  const blank = emptyPatternBytes(true);
+  for (const r of [0, 1]) for (let b = 0; b < 16; b++) rows[r].setByteWide(b, blank[b]);
+  rows[0].setByteWide(1, 0x50); rows[0].setByteWide(2, 1);            // C-4, instrument 1…
+  rows[0].setByteWide(5, 0x16); rows[0].setByteWide(7, 0x20);         // …with an M in slot 1
+  rows[1].setByteWide(0, 0x01);                                       // row 1: its key-off
+  const plan = planShortenSong(song0, 2, { wide: true, keepTempo: true });
+  const lanes = Array.from(song0.cues[e0.cue]).map((w, ch) => ((w & 0x7fff) === pat ? ch : -1)).filter((ch) => ch >= 0);
+  assert.ok(lanes.every((ch) => plan.fx2Lanes.includes(ch)), `lanes ${lanes} in ${plan.fx2Lanes}`);
+  const s = applyPlan(doc, plan);
+  const out = s.patterns[s.cues[s.songMap().entries[0].cue][2] & 0x7fff][0];
+  assert.deepEqual([out.getByteWide(10), out.getByteWide(11), out.getByteWide(12)], [0x1c, 0x03, 0xd0], "S $D003 in slot 2");
+});
+
+test("Shorten song with Keep the tempo multiplies the speed, in one undo step", () => {
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song0 = doc.songs[0];
+  const speed = song0.tickRate;
+  // An A $0400 on the first row of lane 3, to see it scaled.
+  const pat = song0.cues[song0.songMap().entries[0].cue][3] & 0x7fff;
+  const c = song0.patterns[pat][0];
+  c.setByteWide(10, 0x0a); c.setByteWide(11, 0x00); c.setByteWide(12, 0x04);
+  const plan = planShortenSong(song0, 3, { wide: true, keepTempo: true });
+  assert.equal(plan.tickRate, speed * 3);
+  const undo = new UndoStack(doc);
+  undo.apply(remapPatternsOp(0, plan.patterns, plan.cues, null, null, plan.tickRate));
+  const s = doc.songs[0];
+  assert.equal(s.tickRate, speed * 3);
+  const out = s.patterns[s.cues[s.songMap().entries[0].cue][3] & 0x7fff][0];
+  assert.deepEqual([out.getByteWide(10), out.getByteWide(12)], [0x0a, 12], "A $0400 → A $0C00");
+  undo.undo();
+  assert.equal(doc.songs[0].tickRate, speed, "undo gives the speed back");
+  assert.equal(planShortenSong(doc.songs[0], 2, { wide: true }).tickRate, undefined, "…and without it, the speed is left alone");
+});
+
+test("Shorten song with Keep the tempo plays what lay between the kept rows on its own tick", async () => {
+  // One lane of town, rewritten with the note events Shorten has to keep off
+  // the grid: notes on odd rows, a delayed one, key-offs and cuts after notes
+  // (some delayed), a fade. ÷2 with the speed doubled must RENDER the same,
+  // sample for sample — every tick of the original is a tick of the result.
+  // (Only note events can be delayed: an effect from a dropped row, an M say,
+  // happens at the merged row's tick 0, so this one sits on a kept row.)
+  const { TaudEngine } = await import("../../core/engine/engine.js");
+  const { loadIntoEngine, renderSong } = await import("../../core/audio/offline-render.js");
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song = doc.songs[0];
+  const first = song.songMap().entries[0];
+  let inst = 0;
+  for (const p of song.patterns) for (const cell of p ?? []) if (!inst && cell.note >= 0x20) inst = cell.instrment;
+  const pat = song.cues[first.cue][0] & 0x7fff;
+  const blank = emptyPatternBytes(true);
+  const rows = song.patterns[pat];
+  rows.forEach((cell) => { for (let b = 0; b < 16; b++) cell.setByteWide(b, blank[b]); });
+  const put = (r, note, fx = null, fx2 = null) => {
+    rows[r].setByteWide(0, note & 0xff); rows[r].setByteWide(1, note >> 8);
+    if (note >= 0x20) rows[r].setByteWide(2, inst);
+    if (fx) { rows[r].setByteWide(5, fx[0]); rows[r].setByteWide(6, fx[1] & 0xff); rows[r].setByteWide(7, fx[1] >> 8); }
+    if (fx2) { rows[r].setByteWide(10, fx2[0]); rows[r].setByteWide(11, fx2[1] & 0xff); rows[r].setByteWide(12, fx2[1] >> 8); }
+  };
+  put(0, 0x5000);
+  put(1, 0x0001);                          // key-off right after: an action
+  put(3, 0x5400);                          // a note on an odd row
+  put(4, 0, [0x16, 0x2000]);               // a lane volume, on a kept row
+  put(6, 0x5700);
+  put(7, 0x0002, [0x1c, 0xd100]);          // a delayed cut: an action a tick later
+  put(9, 0x5000, null, [0x1c, 0xd200]);    // a delayed note on an odd row
+  put(12, 0x5400);
+  put(15, 0x0003);                         // a fade onto a free row
+  put(16, 0x5700);
+  put(17, 0x0001);
+  song.cues = [song.cues[first.cue].map((w, ch) => (ch === 0 ? w : (w & 0x8000) | CUE_EMPTY))];
+  const render = (d) => {
+    const eng = new TaudEngine();
+    loadIntoEngine(eng, d.toRenderable(0), 0);
+    return renderSong(eng, 3).f32;
+  };
+  const before = render(doc);
+  const plan = planShortenSong(song, 2, { wide: true, keepTempo: true });
+  remapPatternsOp(0, plan.patterns, plan.cues, null, null, plan.tickRate).apply(doc);
+  const after = render(doc);
+  let diff = 0;
+  for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) diff++;
+  assert.ok(before.some((v) => v !== 0), "the lane sounds");
+  assert.equal(diff, 0, "bit for bit");
+});
+
+test("Shorten song keeps state written between the kept rows (item 390)", () => {
+  // A converted song sets a lane volume and plays its first note on row 1:
+  // dropping row 1 left the lane at full volume and silent until its next note.
+  const doc = load("town.taud");
+  const wide = doc.wideCells;
+  const song0 = doc.songs[0];
+  const pat = song0.cues[song0.songMap().entries[0].cue][0] & 0x7fff;
+  const p = song0.patterns[pat];
+  const blank = emptyPatternBytes(wide);
+  for (const r of [0, 1]) for (let b = 0; b < 8; b++) p[r].setByte(b, blank[b]);
+  p[1].setByte(0, 0x00); p[1].setByte(1, 0x50); p[1].setByte(2, 3); // C-4, instrument 3
+  p[1].setByte(5, 0x16); p[1].setByte(6, 0x00); p[1].setByte(7, 0x20); // M $2000
+  const song = applyPlan(doc, planShortenSong(song0, 2, { wide }));
+  const outPat = song.cues[song.songMap().entries[0].cue][0] & 0x7fff;
+  const c = song.patterns[outPat][0];
+  assert.deepEqual([0, 1, 2, 5, 6, 7].map((b) => c.getByte(b)), [0x00, 0x50, 3, 0x16, 0x00, 0x20]);
 });
 
 test("Lengthen and Shorten song keep a jump pointing at the same music", () => {

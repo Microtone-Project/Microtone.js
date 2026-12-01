@@ -332,8 +332,7 @@ static void fire_note_action(TaudEngine *e, TaudVoice *voice, int vi)
     int i;
     switch (voice->delayedAction) {
     case 0:
-        voice->keyOff = true;
-        te_apply_key_lift(voice, &e->instruments[voice->instrumentId]);
+        te_key_off(e, voice, false);
         break;
     case 1:
         te_start_cut_ramp(e, voice);
@@ -345,11 +344,10 @@ static void fire_note_action(TaudEngine *e, TaudVoice *voice, int vi)
         voice->noteFading = true;
         break;
     case 4:
-        voice->keyOff = true;
-        te_force_key_lift(voice);
+        te_key_off(e, voice, true);
         for (i = 0; i < e->bgCount; i++) {
             TaudVoice *bg = e->bg[i];
-            if (te_is_sounding_child(e, bg, vi)) { bg->keyOff = true; te_force_key_lift(bg); }
+            if (te_is_sounding_child(e, bg, vi)) te_key_off(e, bg, true);
         }
         break;
     default:
@@ -435,8 +433,7 @@ void te_apply_tick_events(TaudEngine *e)
              * sixteenths — falls through to the trigger. */
             switch (voice->delayedNote < 0x20 ? (int)voice->delayedNote : -1) {
             case 0x0001:
-                voice->keyOff = true;
-                te_apply_key_lift(voice, &e->instruments[voice->instrumentId]);
+                te_key_off(e, voice, false);
                 break;
             case 0x0002:
                 te_start_cut_ramp(e, voice);
@@ -787,8 +784,7 @@ void te_apply_tracker_tick(TaudEngine *e)
             if (parent == NULL || !parent->active) {
                 if (parent != NULL && !bg->keyOff && !bg->noteFading) {
                     if (parent->keyOff) {
-                        bg->keyOff = true;
-                        te_apply_key_lift(bg, &e->instruments[bg->instrumentId]);
+                        te_key_off(e, bg, false);
                     } else if (parent->noteFading) {
                         bg->noteFading = true;
                     }
@@ -813,10 +809,7 @@ void te_apply_tracker_tick(TaudEngine *e)
                 bg->basePitch = bg->noteVal;
                 bg->amigaPeriod = -1.0;
                 bg->linearFreq = -1.0;
-                if (parent->keyOff && !bg->keyOff) {
-                    bg->keyOff = true;
-                    te_apply_key_lift(bg, &e->instruments[bg->instrumentId]);
-                }
+                if (parent->keyOff && !bg->keyOff) te_key_off(e, bg, false);
                 if (parent->noteFading && !bg->noteFading) bg->noteFading = true;
                 bg->channelVolume = parent->channelVolume;
                 bg->channelVolumeSet = parent->channelVolumeSet;

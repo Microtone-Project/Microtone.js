@@ -119,6 +119,7 @@ const clickDismiss = (dlg) => dlg.querySelector(".modal-buttons .act-dismiss").c
         same.length === snapshot.length && same.every((b, i) => b === snapshot[i]));
 
   // ── 4. …and "Retune anyway" goes through ──
+  const notaBefore = store.doc.meta.songMeta[store.songIndex]?.notation ?? 120;
   dlg = await openRetune(doc, M);
   setField(dlg, "preset", "190");
   setField(dlg, "method", "pitch");
@@ -145,6 +146,20 @@ const clickDismiss = (dlg) => dlg.querySelector(".modal-buttons .act-dismiss").c
   }
   check("…and the notes keep their sixteenths", fractional > 0, `fractional=${fractional}`);
   check("the song's preset is the fine view", store.pitchPreset?.fine === true && store.pitchPreset.index === 190);
+
+  // ── 6. Undo gives the notation back with the notes, and redo takes it again
+  //       (item 393): the song's sMet and the page's preset both follow ──
+  store.undo.undo();
+  await sleep(150);
+  check("undo restores the song's notation",
+        (store.doc.meta.songMeta[store.songIndex]?.notation ?? 120) === notaBefore,
+        `notation=${store.doc.meta.songMeta[store.songIndex]?.notation}, was ${notaBefore}`);
+  check("…and the page's preset follows it", store.pitchPreset?.index === notaBefore,
+        `preset=${store.pitchPreset?.index}`);
+  store.undo.redo();
+  await sleep(150);
+  check("redo retunes to 19-TET again",
+        store.doc.meta.songMeta[store.songIndex].notation === 190 && store.pitchPreset?.index === 190);
 
   log(ok ? "\nRESULT: ALL PASS" : "\nRESULT: FAIL");
  } catch (e) { log("THREW: " + e.message + "\n" + e.stack); log("RESULT: FAIL"); }

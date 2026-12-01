@@ -205,3 +205,23 @@ test("retuneOp on a real document: undo/redo byte-exact", () => {
   undo.redo();
   assert.ok(Buffer.from(doc.toBytes()).equals(after), "redo byte-exact");
 });
+
+test("retuneOp makes the new tuning the song's notation, and undo gives the old one back (item 393)", () => {
+  const doc = new Document(parseTaud(readFileSync(corpusDir + "WHEN.taud")));
+  const was = doc.meta.songMeta[0]?.notation ?? 120;
+  assert.notEqual(was, p19.index);
+  const tags = [];
+  const undo = new UndoStack(doc, (dirty) => tags.push(...dirty));
+  const cur = presetForNotation(was);
+  undo.apply(retuneOp(0, p19, null, (song, np, ps) => retuneAllPatterns(song, np, cur, ps, "delta")));
+  assert.equal(doc.meta.songMeta[0].notation, p19.index);
+  assert.ok(tags.some((tg) => tg.kind === "songNotation" && tg.song === 0), "the page is told");
+  assert.equal(new Document(parseTaud(doc.toBytes())).meta.songMeta[0].notation, p19.index, "…and it is saved");
+  tags.length = 0;
+  undo.undo();
+  assert.equal(doc.meta.songMeta[0]?.notation ?? 120, was, "undo restores the notation");
+  assert.ok(tags.some((tg) => tg.kind === "songNotation"), "…and tells the page");
+  assert.equal(new Document(parseTaud(doc.toBytes())).meta.songMeta[0]?.notation ?? 120, was, "…in the saved file too");
+  undo.redo();
+  assert.equal(doc.meta.songMeta[0].notation, p19.index, "redo retunes it again");
+});

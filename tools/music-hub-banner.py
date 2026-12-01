@@ -26,14 +26,14 @@ W, H = 88, 31
 def rgb(h):
     return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
 
-BG = rgb("#16181d")        # --bg
-BORDER = rgb("#404655")    # --border
-FG = rgb("#e2e5eb")        # --fg
-AMBER = rgb("#ffc043")     # --accent
-BLUE = rgb("#78dce7")      # --accent-2
-GREEN = rgb("#8be400")     # --meter
-TROUGH = rgb("#2a2f3a")    # --meter-bg
-BRAND = rgb("#ff4362")     # --brand
+BG = rgb("#FAFBFD")        # --bg
+BORDER = rgb("#C2C7D1")    # --border
+FG = rgb("#24272E")        # --fg
+AMBER = rgb("#a44500")     # --accent
+BLUE = rgb("#1d66b8")      # --accent-2
+GREEN = rgb("#1C9450")     # --meter
+TROUGH = rgb("#CFD4DD")    # --meter-bg
+BRAND = rgb("#F20046")     # --brand
 
 # ── the captions' font: 5 rows; lowercase x-height 4 (rows 1-4) ──
 GLYPHS = {
@@ -96,7 +96,7 @@ def blank():
 WORDMARK_ROWS = (3, 16)   # microtone.gif's wordmark: rows 4-14, a row of ground round it
 
 def wordmark():
-    src = Image.open(BANNERS / "microtone.gif")
+    src = Image.open(BANNERS / "microtonewhite.gif")
     src.seek(src.n_frames - 1)
     src = src.convert("RGB")
     return src.crop((1, WORDMARK_ROWS[0], W - 1, WORDMARK_ROWS[1]))

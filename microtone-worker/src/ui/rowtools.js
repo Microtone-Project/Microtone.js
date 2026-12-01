@@ -139,7 +139,11 @@ function applyPlan(store, plan, failKey) {
   if (!plan) { showAlert(t(failKey)); return false; }
   if (!plan.changed) return false;
   store.undo.apply(remapPatternsOp(
-    store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam)));
+    store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null, plan.tickRate));
+  // Shorten folds rows into the second effect column (a key-off turned into
+  // `S $D0ny` beside the note's own effect): show it on those lanes, as the
+  // song's own setting, or the key-offs are there but out of sight.
+  for (const ch of plan.fx2Lanes ?? []) if (!store.fx2Chan(ch)) store.toggleFx2Chan(ch);
   return true;
 }
 
@@ -226,13 +230,22 @@ async function resizeSong(ctx, kind) {
   const result = await showModal({
     title: t(`rows.${kind}Title`),
     body: t(`rows.${kind}Body`),
-    fields: [{ name: "factor", label: t("pat.factor"), type: "number", value: 2, min: 2, max: 16 }],
+    fields: [
+      { name: "factor", label: t("pat.factor"), type: "number", value: 2, min: 2, max: 16 },
+      // Shorten only: speed × Factor, so the song keeps its tempo and what lay
+      // between the kept rows happens on its own tick (songrows.js).
+      ...(kind === "shorten"
+        ? [{ name: "keepTempo", label: t("rows.keepTempo"), type: "checkbox", value: true }]
+        : []),
+    ],
     okLabel: t("common.apply"),
   });
   if (!result) return false;
   const n = Math.min(16, Math.max(2, parseInt(result.factor || "2", 10) | 0));
-  const plan = kind === "lengthen" ? planLengthenSong : planShortenSong;
-  return applyPlan(store, plan(store.song, n, planOpts(store)), "rows.noRoom");
+  const plan = kind === "lengthen"
+    ? planLengthenSong(store.song, n, planOpts(store))
+    : planShortenSong(store.song, n, { ...planOpts(store), keepTempo: result.keepTempo !== false });
+  return applyPlan(store, plan, "rows.noRoom");
 }
 
 /**

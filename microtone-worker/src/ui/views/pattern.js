@@ -644,8 +644,9 @@ class PatternPane {
   }
 
   /** Prompt for an integer factor, then lengthen (space rows out) or shorten
-   *  (keep every nth row) the whole pattern. Rows pushed past the end are
-   *  dropped — the IT Alt-F/Alt-G behaviour, generalised past the fixed ×2. */
+   *  (keep every nth row, folding the rows between into it) the whole
+   *  pattern. Rows pushed past the end are dropped — the IT Alt-F/Alt-G
+   *  behaviour, generalised past the fixed ×2. */
   async _resizeOp(kind) {
     if (!this.pattern()) return;
     const result = await showModal({
@@ -659,7 +660,11 @@ class PatternPane {
     if (!result) return;
     const n = clampInt(parseInt(result.factor || "2", 10) | 0, 2, 63);
     const fn = kind === "lengthen" ? expandPatternBytes : shrinkPatternBytes;
+    const hadFx2 = this.patternHasFx2();
     this.applyPatternBytes((src) => fn(src, n, this.wide()));
+    // Shorten folds rows into the second effect column: show it, or what
+    // moved there is out of sight.
+    if (!hadFx2 && this.patternHasFx2() && !this.fx2()) this.store.toggleFx2Pane(this.fx2Slot());
   }
 
   lengthenOp() { return this._resizeOp("lengthen"); }

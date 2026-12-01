@@ -6,6 +6,7 @@
 // Dirty tags: {kind:"pattern", song, pat} | {kind:"cue", song, cue}
 //           | {kind:"scalar", song, key} | {kind:"inst", slot} | {kind:"bank"}
 //           | {kind:"ixmp", slot} | {kind:"section", fourcc} | {kind:"resync", song}
+//           | {kind:"songNotation", song} (the song's sMet notation)
 //           | {kind:"mastering", song} | {kind:"imix"} | {kind:"lyrics"}
 //           | {kind:"pitchExt"}
 
@@ -848,8 +849,38 @@ export function bulkNotesOp(song, fn, gestureId = null) {
   };
 }
 
-/** Bulk note restore (the inverse of a retune): sets each {pat,row} note back. */
-export function restoreNotesOp(song, changes, gestureId = null) {
+/** Everything a song-notation change touches, captured so the change can be
+ *  undone to the byte: the song's sMet entry (absent stays absent), whether sMet
+ *  was due a rebuild, and the section as it stands. */
+function captureSongMeta(doc, song) {
+  const entry = doc.meta.songMeta[song];
+  const sec = doc.projSections.find((x) => x.fourcc === "sMet");
+  return {
+    entry: entry ? { ...entry } : undefined,
+    smetEdited: doc.smetEdited,
+    section: sec ? sec.payload : null,
+  };
+}
+
+function restoreSongMeta(doc, song, st) {
+  if (st.entry) doc.meta.songMeta[song] = { ...st.entry };
+  else delete doc.meta.songMeta[song];
+  doc.setSection("sMet", st.section);
+  doc.smetEdited = st.smetEdited;
+}
+
+/** Make `notation` the song's (sMet), creating its entry if need be. */
+function setSongNotation(doc, song, notation) {
+  const sm = doc.meta.songMeta[song] ??
+    (doc.meta.songMeta[song] = { notation: 120, beatPri: 4, beatSec: 16, name: "", composer: "", copyright: "" });
+  sm.notation = notation;
+  doc.smetEdited = true;
+}
+
+/** Bulk note restore (the inverse of a retune): sets each {pat,row} note back,
+ *  and — the inverse of a retune — the song's sMet state with them, when
+ *  `meta` (captureSongMeta) is given. */
+export function restoreNotesOp(song, changes, gestureId = null, meta = undefined) {
   return {
     type: "restoreNotes",
     song, changes, gestureId,
@@ -862,17 +893,27 @@ export function restoreNotesOp(song, changes, gestureId = null) {
         inverse.push({ pat: c.pat, row: c.row, prev: cell.note });
         cell.note = c.prev;
       }
+      let was;
+      if (meta !== undefined) {
+        was = captureSongMeta(doc, song);
+        restoreSongMeta(doc, song, meta);
+      }
       doc.dirty = true;
-      return restoreNotesOp(song, inverse, gestureId);
+      return restoreNotesOp(song, inverse, gestureId, was);
     },
     dirty(doc) {
       const pats = new Set(changes.map((c) => c.pat));
-      return [...pats].map((pat) => ({ kind: "pattern", song, pat }));
+      const tags = [...pats].map((pat) => ({ kind: "pattern", song, pat }));
+      if (meta !== undefined) tags.push({ kind: "songNotation", song });
+      return tags;
     },
   };
 }
 
-/** Retune every pattern note to a new pitch table (nearest-pitch snap). */
+/** Retune every pattern note to a new pitch table (nearest-pitch snap), and
+ *  make it the song's notation — in the one step, so an undo gives back the
+ *  notation with the notes (item 393). Dirty: the patterns it changed, and
+ *  `songNotation`, on which the page re-reads the song's preset. */
 export function retuneOp(song, newPreset, percSlots, retuneFn, gestureId = null) {
   return {
     type: "retune",
@@ -881,12 +922,14 @@ export function retuneOp(song, newPreset, percSlots, retuneFn, gestureId = null)
     apply(doc) {
       const changes = retuneFn(doc.songs[song], newPreset, percSlots);
       this._changes = changes;
+      const was = captureSongMeta(doc, song);
+      setSongNotation(doc, song, newPreset.index);
       doc.dirty = true;
-      return restoreNotesOp(song, changes, gestureId);
+      return restoreNotesOp(song, changes, gestureId, was);
     },
     dirty(doc) {
       const pats = new Set((this._changes ?? []).map((c) => c.pat));
-      return [...pats].map((pat) => ({ kind: "pattern", song, pat }));
+      return [...[...pats].map((pat) => ({ kind: "pattern", song, pat })), { kind: "songNotation", song }];
     },
   };
 }
@@ -1310,7 +1353,7 @@ export function setTuningOp(song, baseNote, freq, gestureId = null) {
  *  patterns array + rewritten cue words + reordered pNam, all in one invertible
  *  step (snapshot swap, like importBankOp). `newPNam` is a payload or null.
  *  The dirty tag triggers a full song re-sync (every pattern + cue changed). */
-export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId = null) {
+export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId = null, tickRate = undefined) {
   return {
     type: "remapPatterns",
     song, gestureId,
@@ -1323,10 +1366,15 @@ export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId =
       s.patterns = newPatterns;
       s.cues = newCues;
       doc.setSection("pNam", newPNam);
+      // Shorten song's tempo-keeping speed (×factor) goes in the same step.
+      const oldTickRate = tickRate !== undefined ? s.tickRate : undefined;
+      if (tickRate !== undefined) s.tickRate = tickRate;
       doc.dirty = true;
-      return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId);
+      return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId, oldTickRate);
     },
-    dirty: () => [{ kind: "resync", song }],
+    dirty: () => tickRate !== undefined
+      ? [{ kind: "resync", song }, { kind: "scalar", song, key: "tickRate" }]
+      : [{ kind: "resync", song }],
   };
 }
 

@@ -181,8 +181,7 @@ void te_jam_key_off(TaudEngine *e, int vi)
 {
     TaudVoice *voice = &e->voices[iclamp(vi, 0, TOTAL_VOICES - 1)];
     if (!voice->active || voice->keyOff) return;
-    voice->keyOff = true;
-    te_apply_key_lift(voice, &e->instruments[voice->instrumentId]);
+    te_key_off(e, voice, false);
 }
 
 /* Whether a key-off alone ends a formant syllable: it has a coda to speak

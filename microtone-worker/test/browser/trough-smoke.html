@@ -206,6 +206,36 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   await sleep(300);
   check(cues() === wasCues && limits()[1] === 64, "undo puts the grid back");
 
+  // ── Shorten song… keeps the tempo: speed × Factor, one undo step ──
+  const speed0 = store.song.tickRate, rows0 = totalRows();
+  /** Lanes holding a second effect anywhere in the song as it reads. */
+  const fx2Lanes = () => {
+    const out = new Set(), song = store.song;
+    for (const e of song.songMap().entries) {
+      for (let ch = 0; ch < song.cues[e.cue].length; ch++) {
+        const p = song.cues[e.cue][ch] & 0x7fff;
+        if (song.patterns[p]?.slice(0, e.rowLimit).some((c) => c.effect2 || c.effectArg2)) out.add(ch);
+      }
+    }
+    return out;
+  };
+  const fx2Before = fx2Lanes();
+  dlg = await menuAt(TROUGH_X, rowY(2));
+  cell(dlg, "songShorten").click();
+  let sdlg = null;
+  for (let i = 0; i < 80 && !sdlg; i++) { sdlg = doc.querySelector("dialog.modal"); await sleep(20); }
+  const keep = sdlg?.querySelector('[name="keepTempo"]');
+  check(keep?.type === "checkbox" && keep.checked, "Shorten song asks to keep the tempo, ticked");
+  check(await modal({ factor: 2 }), "…and applies");
+  check(store.song.tickRate === speed0 * 2, "the speed doubles", `${speed0} → ${store.song.tickRate}`);
+  check(totalRows() <= Math.ceil(rows0 / 2) + 1, "…over half the rows", `${rows0} → ${totalRows()}`);
+  const gained = [...fx2Lanes()].filter((ch) => !fx2Before.has(ch));
+  check(gained.every((ch) => store.fx2Chan(ch)),
+    "every lane Shorten wrote a second effect into shows that column", `gained ${gained.join(" ")}; hidden ${gained.filter((ch) => !store.fx2Chan(ch)).join(" ")}`);
+  win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true }));
+  await sleep(300);
+  check(store.song.tickRate === speed0 && totalRows() === rows0, "undo gives both back");
+
   // ── row highlights (item 136.1) ──
   const was = store.beats();
   dlg = await menuAt(TROUGH_X, rowY(2));

@@ -109,15 +109,229 @@ export function expandPatternBytes(src, factor = 2, wide = false) {
   return out;
 }
 
-/** Shorten ÷n: row n·r → row r, the rows between dropped, the tail left blank
- *  (the Impulse Tracker Alt-G "shrink pattern" behaviour, generalised from the
- *  fixed ÷2 to any integer factor ≥ 1). */
+/** Shorten ÷n: row n·r → row r, the tail left blank — the Impulse Tracker
+ *  Alt-G "shrink pattern", generalised from the fixed ÷2 to any integer factor
+ *  ≥ 1, except that the rows between are FOLDED into the row kept above them
+ *  (foldCellBytes) rather than thrown away: a lane volume, a key-off or a note
+ *  written off the factor's grid survives wherever the kept row has room, and
+ *  a key-off, cut or fade with no room there goes on to the next kept row
+ *  (foldRowInto). One pattern alone cannot change the song's speed, so nothing
+ *  here is timed within the row; Shorten song is (songrows.js). */
 export function shrinkPatternBytes(src, factor = 2, wide = false) {
   const n = Math.max(1, factor | 0);
   const w = cellStride(wide);
   const out = emptyPatternBytes(wide);
-  for (let r = 0; r * n <= 63; r++) out.set(src.subarray(r * n * w, r * n * w + w), r * w);
+  let pending = null;
+  for (let r = 0; r * n <= 63; r++) {
+    out.set(src.subarray(r * n * w, r * n * w + w), r * w);
+    const folds = [];
+    for (let k = 1; k < n && r * n + k <= 63; k++) folds.push({ src, off: (r * n + k) * w });
+    pending = foldRowInto(out, r * w, folds, wide, pending);
+  }
   return out;
+}
+
+// ── folding a dropped row into the row kept above it (Shorten) ──
+// Shortening keeps every nth row. A row in between used to vanish whole, and
+// with it whatever STATE it set: a converted song writes lane volumes, key-offs
+// and notes on any row it likes, and a song that lost them came out louder,
+// longer or silent (item 390). So a dropped row hands its contents to the kept
+// row above it — but only into room that row has, so the kept row itself is
+// never changed, and a song with nothing between its kept rows (Lengthen's
+// output, a song written on the grid) shortens exactly as it always did.
+//
+//   note event  (note word, fine nibble, instrument) moves when the kept row has
+//               none; otherwise a NOTE is lost, and its volume and panning
+//               columns with it — they were that note's.
+//   sentinel    a key-off, cut or fade that finds the kept row's note column
+//               taken becomes that row's action, `S $D0ny` (when the fold is timed, and
+//               the row has a slot for it); failing that the row passes it on
+//               to the NEXT kept row, if that one's note column is still free
+//               — a note held longer than written, rather than never let go.
+//   vol / pan   each moves into a column the kept row leaves empty, unless it
+//               belonged to a note that was lost.
+//   effects     a dropped row's effects move together or not at all (a `:`
+//               argument extension stays with the effect it extends), into
+//               the kept row's free slots, first slot first. What belongs to
+//               the row's note stays with it — a note delay (`S $Dx`), a tone
+//               portamento towards it (`G`, `L`), a sample offset into it
+//               (`O`): if the note was lost, so are they.
+//
+// TIMED folds (Shorten song, which multiplies the speed so that a tick lasts as
+// long as it did): `tick` is when the dropped row began, in ticks from the
+// start of the kept row, and `rowTicks` the merged row's length. A note that
+// moves is delayed to its own tick (`S $Dx`, its own delay added), an
+// `S $Cx` cut on that row likewise, and a sentinel's action fires on its tick —
+// to the tick wherever the four bits of `S $Dxny` reach.
+
+const EFFECT_S = 0x1c; // base-36 'S'
+/** `S $Dxny`'s action nibble for each sentinel it can express. */
+const SENTINEL_ACTION = { 1: 0, 2: 1, 3: 3 }; // key-off, note cut, note fade
+
+function noteEventAt(b, o) { return b[o] !== 0 || b[o + 1] !== 0 || b[o + 2] !== 0; }
+/** The sentinel word in this cell's note column, or 0 when it holds none. */
+function sentinelAt(b, o) {
+  const word = b[o] | (b[o + 1] << 8);
+  return word >= 1 && word < 0x20 ? word : 0;
+}
+
+function volEmpty(b, o, wide) {
+  const { value, sel } = readVol(b, o, wide);
+  return sel === SEL_FINE && value === 0;
+}
+
+function panEmpty(b, o, wide) {
+  const { value, sel } = readPan(b, o, wide);
+  return sel === SEL_FINE && value === 0 && (!wide || b[o + 9] === 0);
+}
+
+/** Offsets of the cell's effect slots (opcode byte; the U16 argument follows). */
+const effectSlots = (wide) => (wide ? [5, 10] : [5]);
+const effectEmpty = (b, o) => b[o] === 0 && b[o + 1] === 0 && b[o + 2] === 0;
+const isNoteDelay = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xd;
+const isNoteCut = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xc;
+/** `G` and `L` glide to the row's note, `O` starts it part-way in: meaningless
+ *  without that note (base-36 opcodes). */
+const NOTE_BOUND = new Set([0x10, 0x15, 0x18]);
+/** The slot holding the row's note delay — the first, as the engine reads it — or -1. */
+const delaySlot = (b, o, wide) => effectSlots(wide).find((s) => isNoteDelay(b, o + s)) ?? -1;
+
+/**
+ * Fold the cell at `src[sOff]` (a row Shorten drops) into the cell at
+ * `dst[dOff]` (the row kept above it), filling only what the kept cell leaves
+ * empty — the rules above. `timing` ({tick, rowTicks}) times what moves; without
+ * it nothing is. Mutates `dst`; returns `{moved, left}`: whether anything moved,
+ * and whether the row's key-off, cut or fade found no place (its caller may
+ * carry it to the next kept row).
+ */
+export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
+  let moved = false;
+  let left = false;
+  const slots = effectSlots(wide);
+  const tick = timing ? Math.max(0, timing.tick | 0) : 0;
+  const maxTick = timing ? Math.min(15, (timing.rowTicks | 0) - 1) : 0;
+  const srcNote = noteEventAt(src, sOff);
+  const dstNote = noteEventAt(dst, dOff);
+  const noteMoves = srcNote && !dstNote;
+  const srcSentinel = sentinelAt(src, sOff);
+  // The src row's own delay: where in it its note sounded.
+  const srcDelay = delaySlot(src, sOff, wide);
+  const srcX = srcDelay >= 0 ? src[sOff + srcDelay + 2] & 0x0f : 0;
+
+  if (noteMoves) {
+    dst[dOff] = src[sOff];
+    dst[dOff + 1] = src[sOff + 1];
+    dst[dOff + 2] = src[sOff + 2];
+    if (wide) dst[dOff + 13] = (dst[dOff + 13] & 0x0f) | (src[sOff + 13] & 0xf0);
+    moved = true;
+  }
+
+  // A sentinel meeting a note: that note's own action, on the sentinel's tick.
+  let actionPlaced = false;
+  const freeSlots = () => slots.filter((s) => effectEmpty(dst, dOff + s));
+  if (srcSentinel && dstNote && timing) {
+    const action = SENTINEL_ACTION[srcSentinel];
+    // The engine schedules the action on any row — a note, an instrument
+    // alone, a key-off — but not on an interrupt marker's (engine spec §5.2).
+    const word = dst[dOff] | (dst[dOff + 1] << 8);
+    const dstIsNote = word < 0x05 || word >= 0x20;
+    const ds = delaySlot(dst, dOff, wide);
+    const x = ds >= 0 ? dst[dOff + ds + 2] & 0x0f : 0;
+    const busy = ds >= 0 && (dst[dOff + ds + 1] & 0x0f) !== 0; // already has an action
+    const y = Math.min(tick + srcX - x, maxTick - x, 15);
+    if (action !== undefined && dstIsNote && !busy && y >= 1) {
+      const at = ds >= 0 ? ds : freeSlots()[0];
+      if (at !== undefined) {
+        dst[dOff + at] = EFFECT_S;
+        dst[dOff + at + 1] = (action << 4) | y;
+        dst[dOff + at + 2] = 0xd0 | x;
+        actionPlaced = true;
+        moved = true;
+      }
+    }
+  }
+  if (srcSentinel && !noteMoves && !actionPlaced) left = true;
+
+  const columnsMove = !srcNote || noteMoves;
+  if (columnsMove && !volEmpty(src, sOff, wide) && volEmpty(dst, dOff, wide)) {
+    if (wide) {
+      dst[dOff + 3] = src[sOff + 3];
+      dst[dOff + 8] = (dst[dOff + 8] & 0x8f) | (src[sOff + 8] & 0x70);
+    } else {
+      dst[dOff + 3] = src[sOff + 3];
+    }
+    moved = true;
+  }
+  if (columnsMove && !panEmpty(src, sOff, wide) && panEmpty(dst, dOff, wide)) {
+    if (wide) {
+      dst[dOff + 4] = src[sOff + 4];
+      dst[dOff + 8] = (dst[dOff + 8] & 0x70) | (src[sOff + 8] & 0x8f);
+      dst[dOff + 9] = src[sOff + 9];
+    } else {
+      dst[dOff + 4] = src[sOff + 4];
+    }
+    moved = true;
+  }
+
+  // The effects that go with the row, as 3-byte images, retimed. A note delay
+  // stays with its note — and goes with a sentinel turned into an action.
+  const noteLost = srcNote && !noteMoves;
+  const carried = slots
+    .filter((s) => !effectEmpty(src, sOff + s) &&
+      !(noteLost && (isNoteDelay(src, sOff + s) ||
+        (!srcSentinel && NOTE_BOUND.has(src[sOff + s])))))
+    .map((s) => {
+      const e = [src[sOff + s], src[sOff + s + 1], src[sOff + s + 2]];
+      if (timing && noteMoves && isNoteDelay(src, sOff + s)) {
+        e[2] = 0xd0 | Math.min(srcX + tick, maxTick);       // delayed to its tick
+      } else if (timing && isNoteCut(src, sOff + s)) {
+        e[2] = 0xc0 | Math.min((e[2] & 0x0f) + tick, maxTick); // cut on its tick
+      }
+      return e;
+    });
+  // A moved note without a delay of its own needs one to sound on its tick.
+  const delay = timing && noteMoves && srcDelay < 0 && tick > 0
+    ? [EFFECT_S, 0x00, 0xd0 | Math.min(tick, maxTick)] : null;
+  // A delay slot the kept row already has (with nothing to delay) takes the time.
+  const dstDelay = noteMoves ? delaySlot(dst, dOff, wide) : -1;
+  const place = (list) => {
+    const free = freeSlots();
+    if (list.length > free.length) return false;
+    list.forEach((e, i) => { for (let k = 0; k < 3; k++) dst[dOff + free[i] + k] = e[k]; });
+    if (list.length) moved = true;
+    return true;
+  };
+  if (dstDelay >= 0 && (delay || srcDelay >= 0)) {
+    const x = delay ? delay[2] & 0x0f : Math.min(srcX + tick, maxTick);
+    dst[dOff + dstDelay + 2] = 0xd0 | (timing ? x : srcX);
+    place(carried.filter((e) => !(e[0] === EFFECT_S && (e[2] >>> 4) === 0xd)));
+  } else if (!(delay && place([...carried, delay]))) {
+    if (!place(carried) && delay) place([delay]);
+  }
+  return { moved, left };
+}
+
+/**
+ * Fold the dropped rows `folds` ([{src, off, timing?}], in time order) into the
+ * kept cell at `dst[dOff]`, after placing `pending` — a key-off, cut or fade the
+ * row above could not keep — when this row's note column stays free. Returns
+ * the sentinel cell (a copy) this row could not keep, for the next, or null.
+ */
+export function foldRowInto(dst, dOff, folds, wide, pending = null) {
+  let left = null;
+  for (const f of folds) {
+    if (foldCellBytes(dst, dOff, f.src, f.off, wide, f.timing ?? null).left) {
+      left = f.src.slice(f.off, f.off + cellStride(wide));
+    }
+  }
+  // Only after this row's own: its own notes come first. The sentinel was
+  // earlier than any of them, so a note there makes it moot or unplaceable.
+  if (pending && !noteEventAt(dst, dOff)) {
+    dst[dOff] = pending[0];
+    dst[dOff + 1] = pending[1];
+    dst[dOff + 2] = pending[2];
+  }
+  return left;
 }
 
 const clampInt = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);

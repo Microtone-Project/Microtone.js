@@ -236,7 +236,7 @@ Everything else — note volume, lane volume, pan, envelope positions, LFO phase
 | Note word | Action |
 |---|---|
 | `$0000` | No note event; see the special cases below |
-| `$0001` | **Key off** — set the note off state, and apply key lift if the instrument asks for it |
+| `$0001` | **Key off** — set the note off state, and apply key lift if the instrument asks for it; a one-shot sample ignores it ([§8.2](#one-shot-samples)) |
 | `$0002` | **Note cut** — deactivate the voice at once, and cut its layer children |
 | `$0003` | **Note fade** — begin the fadeout without releasing sustain |
 | `$0004` | **Fast fade** — begin a ≈ 0.3 s fadeout (below) |
@@ -1396,11 +1396,15 @@ After each output sample the position advances by the playback rate, then:
 | 0 — none | Clamp to the last sample and start the ramp-out |
 | 1 — forward | Subtract the loop length (at least 1) from the position |
 | 2 — ping-pong | Clamp to the loop end and reverse direction |
-| 3 — one-shot | As mode 0 |
+| 3 — one-shot | As mode 0, and a key-off passes it by ([below](#one-shot-samples)) |
 
 While playing backwards, the position decreases; on falling below the loop start it clamps there and reverses forward again.
 
 A **sustain loop** (loop-mode bit 2) is a loop only while the key is held: once key-off arrives, the effective loop mode becomes 0 and the voice plays out to the sample end. This is how a sustain-looped instrument releases naturally.
+
+#### One-shot samples
+
+A **one-shot** sample (mode 3) plays to its end whatever the key does. A key-off reaching its voice **MUST** be ignored — the pattern's `$0001`, a delayed one, `S $Dxny`'s key-off and release actions, a New Note Action's or a past-note command's note-off, a layer parent's key-off passed down, an audition's release — so the voice is never in key-off: its envelopes stay in their sustain, and its fadeout never starts. A note cut, a note fade (`$0003`, which starts the fadeout without releasing), a fast fade and a duplicate check still end it, and so does the sample's own end. The rule is the SAMPLE's: it holds for a voice that plays a sample of its own — an instrument record's or an Ixmp patch's, a layer of a layered instrument — and not for an OPL, PSG or formant voice, an FM rack, or a layered instrument's own voice, which take their key-offs whatever their loop-mode bits say.
 
 ### 8.3 Interpolation
 

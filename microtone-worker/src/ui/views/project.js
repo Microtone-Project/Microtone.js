@@ -902,16 +902,9 @@ export class ProjectView {
 
     store.undo.apply(retuneOp(store.songIndex, newPreset, percSlots,
       (song, np, ps) => retuneAllPatterns(song, np, currentPreset, ps, method, skipPattern)));
-    // Record the new tuning in the song metadata (drives display + next retune).
-    if (!store.doc.meta.songMeta[store.songIndex]) {
-      store.doc.meta.songMeta[store.songIndex] =
-        { notation: newPreset.index, beatPri: 4, beatSec: 16, name: "", composer: "", copyright: "" };
-    } else {
-      store.doc.meta.songMeta[store.songIndex].notation = newPreset.index;
-    }
-    store.doc.smetEdited = true;
-    store.pitchPreset = newPreset;
-    store.emit("doc"); // full redraw — many patterns changed
+    // The op records the new tuning as the song's notation (drives display +
+    // next retune); the page's preset follows its songNotation tag, with a
+    // full redraw (app.js followSongNotation).
     this.refresh();
   }
 

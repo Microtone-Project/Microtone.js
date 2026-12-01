@@ -4,6 +4,18 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.2.1 (2026-12-01)
+
+**Fixes for Shorten, one-shot samples, Retune's undo and stale patterns in playback**: Shorten no longer throws away what lies between the rows it keeps and can keep the song's tempo, a one-shot sample plays to its end through a key-off, and undoing a Retune gives the song its tuning system back.
+
+- Fixed: **Shorten song…** (and the Patterns view's **Shorten…**) could leave a lane silent or far too loud — a song with notes, key-offs or lane volumes (`M`) on the rows in between lost them with those rows. Each dropped row is now folded into the row kept above it wherever that row has room: a note when it has none, a volume or panning into an empty column, effects into free effect slots. A key-off, note cut or fade with no room there goes on to the next kept row instead of being lost. A song with nothing between its kept rows, such as one lengthened by the same factor, shortens exactly as before.
+- **Shorten song…** has a new option, **Keep the tempo**, on by default: the speed (and every `A`) is multiplied by the factor, so the song plays at the tempo it had, and what lay between the kept rows happens on its own tick — a note through a note delay (`S $Dx`), a key-off, cut or fade meeting a note as that note's own action (`S $D0ny`). Where that lands in the second effect column, the column is shown on that lane, so nothing Shorten keeps is out of sight.
+- Fixed: a note with `S $D0ny` — no delay, an action after *y* ticks — never played; ProTracker's `ED0` and FastTracker's `Kxx`, converted to it, silenced the note on their row.
+- Fixed: `S $Dxny`'s action (a key-off, cut or fade after *y* ticks) did nothing on a row that glides with `G` or `L`.
+- Fixed: a **One-shot** sample stopped at a key-off like any other; it now plays to its end whatever the key does. A note cut, a note fade and the sample's own end still stop it.
+- Fixed: undoing **Retune…** put the notes back but left the song in the tuning system it had been retuned to; the notation now comes back with them, and Redo takes it again.
+- Fixed: after an edit that drops patterns (Cleanup patterns, Renumber patterns, deleting rows, Shorten song…), a cue that later used one of those pattern numbers played the music the pattern used to hold, although the editor showed it empty, until the project was saved and opened again.
+
 ## Version 5.2.0 (2026-11-26)
 
 **A new player, and the Music Hub to share songs on**: the player page is rebuilt for listening — the song's own title, author, tuning and message, its rows marching past the playhead — and the File view can send a song to the Microtone Music Hub, [music.microtone.cc](https://music.microtone.cc).

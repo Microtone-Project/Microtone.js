@@ -264,10 +264,7 @@ void te_apply_tracker_row(TaudEngine *e)
             schedule_dxny_action(voice, sArg, sDelayTick);
         } else if (note == 0x0001) {
             if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0001);
-            else {
-                voice->keyOff = true;
-                te_apply_key_lift(voice, &e->instruments[voice->instrumentId]);
-            }
+            else te_key_off(e, voice, false);
             schedule_dxny_action(voice, sArg, sDelayTick);
         } else if (note == 0x0002) {
             if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0002);
@@ -309,7 +306,13 @@ void te_apply_tracker_row(TaudEngine *e)
                     newPatch = te_inst_resolve_patch(newInst, voice->noteVal, te_narrow_vol_axis(e, voice->noteVolume));
                     apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
                 }
-            } else if (sArg >= 0) {
+                /* A glide triggers nothing, but its row's S $Dxny action is
+                 * still the row's: $n, $y ticks after tick $x. */
+                schedule_dxny_action(voice, sArg, sDelayTick);
+            } else if (sDelayTick > 0) {
+                /* Only a delay defers: S $D0ny triggers now, as a sentinel's
+                 * does, and its action is scheduled below — deferred to tick 0
+                 * it was never triggered, the tick events running from tick 1. */
                 voice->noteDelayTick = sDelayTick;
                 voice->delayedNote = note;
                 voice->delayedInst = row->instrment;

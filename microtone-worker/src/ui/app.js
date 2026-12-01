@@ -433,6 +433,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
     // "format" tag re-pushes the whole document, which resets the engine (item
     // 125) — the mutes are the desk's, so they go back down after it.
     if (dirty.some((tg) => tg.kind === "voices" || tg.kind === "format")) store.syncVoiceMutes();
+    followSongNotation(dirty);
     store.emit("edit", dirty);
     updateStatus();
   });
@@ -657,6 +658,7 @@ async function newProject({ fromBank = null, bankName = null } = {}) {
     // "format" tag re-pushes the whole document, which resets the engine (item
     // 125) — the mutes are the desk's, so they go back down after it.
     if (dirty.some((tg) => tg.kind === "voices" || tg.kind === "format")) store.syncVoiceMutes();
+    followSongNotation(dirty);
     store.emit("edit", dirty);
     updateStatus();
   });
@@ -857,6 +859,16 @@ function rebuildSongList() {
   // A project of one song has nothing to choose between (item 323): the
   // picker appears once a second song is added, and goes with it.
   $("songCtl").hidden = store.doc.songs.length < 2;
+}
+
+/** An op moved a song's notation (a Retune, its undo or its redo, item 393):
+ *  the page's preset and the keyboard's layout follow the current song's. */
+function followSongNotation(dirty) {
+  if (!dirty.some((tg) => tg.kind === "songNotation" && tg.song === store.songIndex)) return;
+  const notation = store.doc.meta.songMeta[store.songIndex]?.notation ?? 120;
+  store.pitchPreset = presetForNotation(notation, store.doc);
+  keymapLib.applyForPreset(store.pitchPreset, notation);
+  store.emit("doc"); // every note is spelled anew, and the Project view's selector moved
 }
 
 function selectSong(index) {
