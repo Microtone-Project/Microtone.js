@@ -1,9 +1,10 @@
 // Timbres that make a tuning consonant — the Timbre designer's maths.
 //
-// Give it an equal tuning (N equal steps to a period: 8-EDO, 31-EDO, or
-// Bohlen–Pierce's 13 steps to a 3:1) and it designs an ADDITIVE spectrum —
-// sine partials — whose roughness curve has its valleys ON the tuning's
-// steps, at the register the instrument plays in. It also measures any
+// Give it a tuning — N steps to a period, equal (8-EDO, 31-EDO, Bohlen–Pierce's
+// 13 steps to a 3:1) or not (a just scale, a well temperament, a gamelan's) —
+// and it designs an ADDITIVE spectrum — sine partials — whose roughness curve
+// has its valleys ON the tuning's steps, at the register the instrument plays
+// in. It also measures any
 // spectrum against a tuning, ranks the chords a spectrum makes smooth, and
 // gives each partial a decay. Pure: no DOM, no state.
 //
@@ -21,7 +22,17 @@
 // THE MODEL is consonance.js's roughness (Plomp–Levelt as Sethares has it).
 //
 // A grid is { n, periodCents }: n equal steps to a period of periodCents
-// (1200 for an octave). gridOf() reads one from a pitch-table preset.
+// (1200 for an octave) — or { n, periodCents, cents }, n steps that are NOT
+// all alike, `cents` the place of each above step 0 (cents[0] = 0, rising,
+// below the period). gridOf() reads one from a pitch-table preset. Steps are
+// numbered from step 0 up through the periods, so step n is the period and
+// step n + 1 the period plus cents[1]; in an equal grid that is every step,
+// in an unequal one the partials sit on the tuning's intervals ABOVE STEP 0,
+// which is how Sethares fits a spectrum to a gamelan's scale: the design is
+// for chords on that note, and on another degree the same steps are other
+// intervals. Every function below takes either kind; an equal grid is computed
+// exactly as it always was (its own formulas, not the general ones), so a
+// design for one does not move by a bit.
 //
 // Everything is deterministic: the search's randomness is a seeded Mulberry32.
 //
@@ -39,31 +50,79 @@ const UNITS_PER_OCTAVE = 0x1000;
 // ── grids ───────────────────────────────────────────────────────────────────
 
 /**
- * The equal grid a pitch-table preset is, or null: a preset whose degrees
- * stand equally apart (within a unit of the 4096-TET grid each) and repeat at
- * a period. ProTracker's absolute table, a just scale or a well temperament
- * are not grids — a partial a fixed number of degrees above one note would be
- * a different interval above another.
+ * The grid a pitch-table preset is, or null. A preset whose degrees stand
+ * equally apart (within a unit of the 4096-TET grid each) is an EQUAL grid,
+ * { n, periodCents }. One whose degrees repeat at a period but are not equal
+ * — Pythagorean, a just scale, a well temperament, a custom notation — is an
+ * unequal one, { n, periodCents, cents }, its degrees taken above degree 0
+ * (sorted, any repeated or outside the period folded in). A preset with no
+ * period — ProTracker's absolute table, General MIDI drums, Raw — is null:
+ * there is no step k above a note that is the same interval everywhere.
  */
 export function gridOf(preset) {
   const table = preset?.table;
   const period = preset?.interval;
   if (!table || !period || table.length < 1) return null;
   const n = table.length;
+  let equal = true;
   for (let k = 0; k < n; k++) {
-    if (Math.abs(table[k] - table[0] - (k * period) / n) > 1.01) return null;
+    if (Math.abs(table[k] - table[0] - (k * period) / n) > 1.01) { equal = false; break; }
   }
-  return { n, periodCents: (period * 1200) / UNITS_PER_OCTAVE };
+  const periodCents = (period * 1200) / UNITS_PER_OCTAVE;
+  if (equal) return { n, periodCents };
+  const fold = (u) => ((u % period) + period) % period;
+  const degrees = [...new Set(table.map((u) => fold(u - table[0])))].sort((a, b) => a - b);
+  return { n: degrees.length, periodCents, cents: degrees.map((u) => (u * 1200) / UNITS_PER_OCTAVE) };
+}
+
+/** True for a grid whose steps are not all alike. */
+export const isUnequal = (grid) => Array.isArray(grid?.cents);
+
+/** Cents of step `k` (any whole number) above step 0. */
+export function stepAt(grid, k) {
+  if (!isUnequal(grid)) return k * stepCents(grid); // as the reports always measured it
+  const q = Math.floor(k / grid.n);
+  return grid.cents[k - q * grid.n] + q * grid.periodCents;
 }
 
 /** The ratio `step` steps of `grid` make. */
-export const stepRatio = (grid, step) => 2 ** ((step * grid.periodCents) / (grid.n * 1200));
+export const stepRatio = (grid, step) => (isUnequal(grid)
+  ? 2 ** (stepAt(grid, step) / 1200)
+  : 2 ** ((step * grid.periodCents) / (grid.n * 1200)));
 
-/** The step of `grid` nearest a ratio (fractional; round it for a step). */
-export const ratioStep = (grid, ratio) => (grid.n * 1200 * Math.log2(ratio)) / grid.periodCents;
+/** The step of `grid` nearest a ratio, fractional — in an unequal grid, the
+ *  fraction of the way to the next step, so ROUNDING it gives the nearest
+ *  step in cents either way. */
+export function ratioStep(grid, ratio) {
+  if (!isUnequal(grid)) return (grid.n * 1200 * Math.log2(ratio)) / grid.periodCents;
+  const c = 1200 * Math.log2(ratio);
+  const q = Math.floor(c / grid.periodCents);
+  const rem = c - q * grid.periodCents;
+  let j = grid.n - 1;
+  while (j > 0 && grid.cents[j] > rem) j--;
+  const lo = grid.cents[j];
+  const hi = j + 1 < grid.n ? grid.cents[j + 1] : grid.periodCents;
+  return q * grid.n + j + (rem - lo) / (hi - lo);
+}
 
-/** Cents of one step. */
+/** Cents of one step — of an equal grid's; an unequal grid's average. */
 export const stepCents = (grid) => grid.periodCents / grid.n;
+
+/** How far step `k` is from the step below it and from the one above: both
+ *  stepCents in an equal grid. */
+export function stepGaps(grid, k) {
+  if (!isUnequal(grid)) { const sc = stepCents(grid); return [sc, sc]; }
+  const c = stepAt(grid, k);
+  return [c - stepAt(grid, k - 1), stepAt(grid, k + 1) - c];
+}
+
+/** The smallest step a grid has. */
+export function smallestStep(grid) {
+  if (!isUnequal(grid)) return stepCents(grid);
+  let m = Infinity;
+  for (let k = 0; k < grid.n; k++) m = Math.min(m, stepAt(grid, k + 1) - stepAt(grid, k));
+  return m;
+}
 
 // ── spectra ─────────────────────────────────────────────────────────────────
 
@@ -137,18 +196,23 @@ export function curveMinima(curve) {
  * the step is a valley floor — and the nearest local minimum (`minAt`, cents).
  */
 export function gridReport(partials, grid, { f0 = 261.63, steps = null } = {}) {
-  const sc = stepCents(grid);
+  const sc = smallestStep(grid);
   const ks = steps ?? Array.from({ length: grid.n }, (_, i) => i + 1);
   const res = Math.max(0.25, Math.min(1, sc / 24));
-  const curve = dyadCurve(partials, { f0, from: 0, to: Math.max(...ks) * sc + sc / 2, res });
+  const top = Math.max(...ks);
+  const curve = dyadCurve(partials, { f0, from: 0, to: stepAt(grid, top) + stepGaps(grid, top)[1] / 2, res });
   const at = (c) => curve.d[Math.max(0, Math.min(curve.d.length - 1, Math.round(c / res)))];
   const minima = curveMinima(curve);
   return ks.map((k) => {
-    const c = k * sc;
+    const c = stepAt(grid, k);
+    // "Off the step" is measured in the step's own neighbourhood: half the
+    // way to the step below on one side, to the step above on the other.
+    const [below, above] = stepGaps(grid, k);
     let near = Infinity;
     for (let i = 0; i < curve.cents.length; i++) {
-      const dc = Math.abs(curve.cents[i] - c);
-      if (dc > sc / 8 && dc <= sc / 2) near = Math.min(near, curve.d[i]);
+      const dc = curve.cents[i] - c;
+      const gap = dc < 0 ? below : above;
+      if (Math.abs(dc) > gap / 8 && Math.abs(dc) <= gap / 2) near = Math.min(near, curve.d[i]);
     }
     let minAt = null;
     for (const m of minima) if (minAt === null || Math.abs(m.cents - c) < Math.abs(minAt - c)) minAt = m.cents;
@@ -191,7 +255,6 @@ export function defaultTargets(grid) {
  * plus the tone's own roughness. Probed at k·s and k·s ± {¼, ½}·s only.
  */
 export function objective(partials, grid, { f0, targets, valley = 1, notMin = 8, ownWeight = 1 }) {
-  const sc = stepCents(grid);
   const a = spectrumAt(partials, f0);
   const dAt = (c) => {
     const r = 2 ** (c / 1200);
@@ -199,9 +262,10 @@ export function objective(partials, grid, { f0, targets, valley = 1, notMin = 8,
   };
   let score = ownWeight * intrinsicRoughness(a);
   for (const [k, w] of targets) {
-    const c = k * sc;
+    const c = stepAt(grid, k);
+    const [below, above] = stepGaps(grid, k);
     const on = dAt(c);
-    const off = Math.min(dAt(c - sc / 4), dAt(c + sc / 4), dAt(c - sc / 2), dAt(c + sc / 2));
+    const off = Math.min(dAt(c - below / 4), dAt(c + above / 4), dAt(c - below / 2), dAt(c + above / 2));
     const margin = off - on;
     score += w * (on - valley * Math.min(margin, 0.3) + (margin < 0 ? notMin * -margin : 0));
   }

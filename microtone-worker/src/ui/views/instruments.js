@@ -2626,25 +2626,27 @@ export class InstrumentsView {
       { n: inst.metaLayers?.length ?? 0 }) + ` · ${t("meta.optsByte", { byte: annHex2(raw) })}`;
     this.panel.appendChild(head);
 
-    // field   the metaFlags key the checkbox writes
-    // fm      whether the flag means anything in a type-4 rack (§7.4: the
-    //         strict bit is the Layered kind's, the percussion bit the
-    //         family's) — a flag that does not apply is shown greyed rather
-    //         than hidden, so its absence is never a puzzle
+    // field    the metaFlags key the checkbox writes
+    // fm       whether the flag means anything in a type-4 rack (§7.4: the
+    //          strict bit is the Layered kind's, the percussion bit the
+    //          family's) — a flag that does not apply is shown greyed rather
+    //          than hidden, so its absence is never a puzzle
+    // layered  …and in a Layered record (random phase is a rack's, §7.7)
     const FLAGS = [
-      { field: "percussion", label: "inst.percussion", hint: "meta.percussionHint", fm: true },
-      { field: "strict", label: "meta.strict", hint: "meta.strictHint", fm: false },
+      { field: "percussion", label: "inst.percussion", hint: "meta.percussionHint", fm: true, layered: true },
+      { field: "strict", label: "meta.strict", hint: "meta.strictHint", fm: false, layered: true },
+      { field: "randomPhase", label: "meta.randomPhase", hint: "meta.randomPhaseHint", fm: true, layered: false },
     ];
     const setFlag = (field, on) => {
       this.store.undo.apply(setMetaRecordOp(slot, metaRecordWithFlags(inst, { [field]: on })));
       this.refresh();
     };
     this.group(t("meta.optsFlags"), ...FLAGS.map((f) => {
-      const off = inst.isFm && !f.fm;
+      const off = inst.isFm ? !f.fm : !f.layered;
       return this.checkRow(t(f.label), flags[f.field], (on) => setFlag(f.field, on), {
         hint: t(f.hint),
         disabled: off,
-        title: off ? t("meta.optsLayeredOnly") : "",
+        title: off ? t(inst.isFm ? "meta.optsLayeredOnly" : "meta.optsFmOnly") : "",
       });
     }));
     // Easy Mode (item 247) is a flag too — the same bit as strict layering,

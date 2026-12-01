@@ -140,6 +140,12 @@ void tw_part_fm_referenced_operators(const uint16_t *program, int len, int count
     te_fm_referenced_operators(program, len, count, used);
 }
 
+TW_EXPORT(tw_part_fm_summed_candidates)
+uint32_t tw_part_fm_summed_candidates(const uint16_t *program, int len, int count)
+{
+    return te_fm_summed_candidates(program, len, count);
+}
+
 /* ── jsmath.c ── */
 
 /* The engine's own pow and exp (V8's fdlibm ports): what a test's reference

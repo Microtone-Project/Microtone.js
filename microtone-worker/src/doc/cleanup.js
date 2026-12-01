@@ -1554,6 +1554,7 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
         strict: oi.metaStrict,
         easy: fm && (oi.metaRaw[0] & 0x01) !== 0,
         percussion: (oi.metaRaw[0] & 0x02) !== 0,
+        randomPhase: fm && (oi.metaRaw[0] & 0x04) !== 0,
         type: oi.metaType,
         program: oi.fmProgram,
         imixId: oi.imixId,

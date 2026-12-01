@@ -599,7 +599,7 @@ export default {
   "settings.polyphony": "Polyphony",
   "settings.polyphonyLimit": "Sounding at once",
   "settings.voicesUnit": "voices beyond the lanes",
-  "settings.polyphonyNote": "How many voices may sound besides each lane\u2019s own: the notes a New Note Action leaves ringing, the further layers of a layered instrument and the operators of an FM rack. Past the limit the oldest is faded out. More costs more only while they sound; exports use the same limit. The website plays 64.",
+  "settings.polyphonyNote": "How many voices may sound besides each lane\u2019s own: the notes a New Note Action leaves ringing and the further layers of a layered instrument. An FM rack counts as one, however many operators it has. Past the limit the oldest is faded out. More costs more only while they sound; exports use the same limit. The website plays 64.",
 
   // ── files view ──
   "files.save": "Save",
@@ -2065,6 +2065,9 @@ export default {
   "meta.percussionHint": "Transpose and retune leave this instrument's notes alone, and it exports to a stem of its own. Playback is unaffected \u2014 the engine ignores the flag.",
   "meta.strict": "Strict layering",
   "meta.strictHint": "Drop a layer whose own zones do not cover the note, instead of letting it fall through to that instrument's base sample \u2014 which is what sounds a closed hi-hat under an open one.",
+  "meta.randomPhase": "Random phase",
+  "meta.randomPhaseHint": "Every note starts a random fraction of a period into the rack's sound instead of at the same point, so its notes do not reinforce or cancel each other, or other instruments, the same way every time. The whole patch moves together, so its timbre is unchanged. Operators that read a loop move; one-shot samples and OPL or PSG operators start as they always do.",
+  "meta.optsFmOnly": "FM racks only \u2014 a layered record's layers each start their own sample",
 
   // ── instrument editor: envelope-tab header text ──
   // {label} is the tab name (Vol env / Pitch env / …); {state} is a <b> tag
@@ -2387,14 +2390,15 @@ export default {
   "easy.why.pool": "the sample pool is full",
   "easy.why.slots": "there are no free sub-instrument slots left",
   "timbre.open": "Design timbre…",
-  "timbre.openTitle": "Design this rack's sound from sine partials, and fit them to the song's tuning system when its steps are equal",
+  "timbre.openTitle": "Design this rack's sound from sine partials, and fit them to the song's tuning system",
   "timbre.title": "Timbre designer",
   "timbre.introGrid": "{tuning} divides its period into {n} equal steps, so the partials can sit on those steps. Then this sound's overtones agree with the tuning, and its chords stop beating.",
-  "timbre.introNoGrid": "{tuning} does not have equal steps, so the partials stay where the harmonic series puts them.",
+  "timbre.introScale": "{tuning} divides its period into {n} steps that are not all one size, so the partials can sit on its steps above the root you design for. Then this sound's overtones agree with the tuning's intervals from that note, and chords on it stop beating; on other degrees the same steps are other intervals.",
+  "timbre.introNoGrid": "{tuning} has no steps that repeat at a period, so the partials stay where the harmonic series puts them.",
   "timbre.replaceEasy": "Applying replaces this rack's operators; its shared DSP stays. Undo brings the old ones back.",
   "timbre.replaceRaw": "Applying turns this rack into Easy Mode and replaces its operators. Undo brings the old rack back.",
   "timbre.partials": "Partials",
-  "timbre.partialsTitle": "How many sine partials the sound is made of. Each is an operator, and takes one of the engine's 64 background voices while a note sounds",
+  "timbre.partialsTitle": "How many sine partials the sound is made of. Each is an operator: more of them cost more to compute, but a note is one note against the polyphony limit however many it has",
   "timbre.spectrum": "Spectrum",
   "timbre.spectrum.bright": "Bright",
   "timbre.spectrum.soft": "Soft",
@@ -2440,7 +2444,7 @@ export default {
   "timbre.legendNoGrid": "How rough two notes of this sound are, by the interval between them, across one octave.",
   "timbre.valleys": "Valleys on {n} of the {steps} steps it aims at",
   "timbre.chord": "smoothest triad",
-  "timbre.voices": "{n} background voices a note",
+  "timbre.voices": "{n} operators a note",
   "timbre.colHarmonic": "Harmonic",
   "timbre.colStep": "Step",
   "timbre.colCents": "Off the harmonic (¢)",

@@ -172,6 +172,23 @@ hit(a, 0, 'C4', 40)`, host);
     /fixed-frequency operator has no ratio or detune/);
 });
 
+test("an FM rack asks for random phase with random_phase; off unless asked (item 393)", async () => {
+  const { doc, score } = await buildProject(`tml 2
+song { bars: 1, tuning: "12-TET" }
+instrument SINE { wave: "sine" }
+instrument A { fm: { operators: [{ inst: SINE }, { inst: SINE, ratio: 2 }], algorithm: "0[1]" }, random_phase: true }
+instrument B { fm: { operators: [{ inst: SINE }, { inst: SINE, ratio: 2 }], algorithm: "0[1]" } }
+lane a { inst: A }
+lane b { inst: B }
+hit(a, 0, 'C4', 40)
+hit(b, 0, 'C4', 40)`, host);
+  const at = (id) => doc.instruments[score.instruments.find((i) => i.id === id).slot];
+  assert.equal(at("A").metaRaw[0] & 0x04, 0x04);
+  assert.equal(at("B").metaRaw[0] & 0x04, 0, "a program builds the bytes it always did");
+  assert.throws(() => interpret(`tml 2\nsong { bars: 1 }\ninstrument S { wave: "sine", random_phase: true }`),
+    /random_phase is for an fm instrument/);
+});
+
 test("a metainstrument cannot be an FM operator", async () => {
   await assert.rejects(buildProject(`tml 1
 song { bars: 1 }

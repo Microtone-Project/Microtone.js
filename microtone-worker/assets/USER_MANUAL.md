@@ -178,7 +178,7 @@ A few things differ from the browser:
 - **Closing the window asks first** when the open project has unsaved changes, as closing a browser tab does.
 - **It updates itself.** A few seconds after it starts, a note in the corner says when a new version is out. **Download** fetches it; then **Restart now** installs it at once, and **When I quit** leaves it until you close Microtone.
 - **The manual opens beside it** in a window of its own, and links to websites open in your browser.
-- **It can sound more at once.** Settings → Performance → **Polyphony** sets how many voices may sound besides each lane's own — the notes a New Note Action leaves ringing, a layered instrument's further layers, an FM rack's operators: 64 to 2048, starting at 256 (the website plays 64). Past the limit the oldest is faded out. Exports from the app use the same limit.
+- **It can sound more at once.** Settings → Performance → **Polyphony** sets how many voices may sound besides each lane's own — the notes a New Note Action leaves ringing, a layered instrument's further layers (an FM rack counts as one, however many operators it has): 64 to 2048, starting at 256 (the website plays 64). Past the limit the oldest is faded out. Exports from the app use the same limit.
 - **Online projects sign in through your browser.** **Sign in with SceneID** on the File tab opens your usual browser at microtone.cc; sign in there (if you already are, there is nothing to do) and it hands you back to Microtone — the browser may ask whether to open it. The app then stays signed in until you sign out, separately from the browser.
 
 ### Microtone Touch
@@ -1923,6 +1923,16 @@ of its oscillators are bent (its noises, which are not read by phase, are not). 
 are not offered as picks: an operator is a source, and they are made out of
 one.
 
+**Random phase**, on the rack's **Options** tab, starts every note a random
+fraction of a period into the rack's sound instead of at the same point each
+time. Notes that start identically reinforce or cancel each other the same way
+wherever two of them, or the rack and another instrument, overlap at one pitch;
+starting each somewhere else in its cycle evens that out, as a synthesiser's
+random oscillator phase does. The whole patch moves together, so its timbre is
+the same. Operators reading a loop move; a one-shot sample, or an OPL or PSG
+operator, starts as it always does. A new rack has it on; a rack from an
+earlier version keeps starting where it did until you switch it on.
+
 ### FM Easy Mode
 
 An FM Rack can be worked in **Easy Mode**: the same rack, shown in the shape a
@@ -1976,9 +1986,18 @@ tuning apart, then have overtones that meet instead of beating, and the tuning's
 intervals become the smooth ones. That is how an 8-TET chord, rough on any
 ordinary instrument, can be made to sound settled.
 
-- **Partials**: 2 to 14. Each is an operator, and a sounding note takes one of the engine's 64 background voices for each, so a chord of a 14-partial sound is expensive.
+A tuning whose steps are **not** all one size — Pythagorean, the twelve lü, a just
+scale or a temperament of your own from the Notation maker — works too, and so
+does one whose period is not an octave. Its intervals are not the same from every
+note, so the partials are put on its steps **above the root you design for** (the
+note under **Best around**): chords on that note come out smooth, and on another
+degree of the scale the same steps are other intervals. Only a notation with no
+period at all — ProTracker's table of notes, raw pitches — leaves the partials
+harmonic.
+
+- **Partials**: 2 to 14. Each is an operator: a note of a 14-partial sound costs more to compute than one of 4, though either is one note against the polyphony limit.
 - **Spectrum**: *Bright* (every harmonic, falling off as a sawtooth's do), *Soft*, *Mellow*, *Hollow* (odd harmonics only, as a clarinet's) and *Bell* (free to choose its partials and to move them further: glassy).
-- **Placement**: *Harmonic* is the harmonic series as it is, what an ordinary instrument has. *On the grid* moves every harmonic to the nearest step of the tuning. *Smoothest* then moves a partial a step further wherever that makes the tuning's simple intervals smoother — but only where the gain is worth bending the sound for. The two are offered only when the tuning has equal steps.
+- **Placement**: *Harmonic* is the harmonic series as it is, what an ordinary instrument has. *On the grid* moves every harmonic to the nearest step of the tuning. *Smoothest* then moves a partial a step further wherever that makes the tuning's simple intervals smoother — but only where the gain is worth bending the sound for. The two are offered whenever the tuning has steps that repeat at a period.
 - **Best around**: roughness depends on pitch, so a sound meant for the bass is designed with its partials further apart than one meant for a melody.
 - **Shape**: *Held* rises over the attack and holds while the key is down; *Struck* dies away from the start, its upper partials faster by the **Brightness fall**; *Plucked* falls to its **Sustain** level and holds it. **Release** is how long the note fades for after the key is let go, at 125 BPM (it follows the tempo).
 - **Attack bite** adds a real FM modulator on the fundamental for the first few milliseconds of every note, for a click or a bark.

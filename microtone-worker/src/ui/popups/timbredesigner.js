@@ -2,9 +2,10 @@
 // rack, opened from the FM tab and the FM Easy tab. It writes the rack as
 // Easy Mode — a principal carrying the note's shape, every partial a sine
 // operator summed into the output, each with its own decay — and, when the
-// song's notation is an equal grid, can put every partial ON the grid so the
-// instrument's overtones agree with the tuning (doc/timbredesign.js,
-// core/tuning/timbre.js).
+// song's notation has steps that repeat at a period (equal or not, an octave
+// or not), can put every partial ON those steps so the instrument's overtones
+// agree with the tuning (doc/timbredesign.js, core/tuning/timbre.js). On an
+// unequal tuning the steps are counted from the register's root, degree 0.
 //
 // The picture is the sound's roughness against itself, interval by interval
 // across one period: the designed timbre's curve over the plain harmonic one,
@@ -17,7 +18,7 @@ import {
   TIMBRE_SPECTRA, TIMBRE_PLACEMENTS, TIMBRE_SHAPES, TIMBRE_BITES,
   TIMBRE_MIN_PARTIALS, TIMBRE_MAX_PARTIALS,
 } from "../../doc/timbredesign.js";
-import { gridOf, dyadCurve } from "../../../core/tuning/timbre.js";
+import { gridOf, dyadCurve, stepAt, isUnequal } from "../../../core/tuning/timbre.js";
 import { ANCHOR_NOTE } from "../../../core/tuning/pitchtables.js";
 import { planTimbreFm } from "../../doc/bankmerge.js";
 import { importBankOp } from "../../doc/ops.js";
@@ -112,7 +113,7 @@ export function showTimbreDesigner(view, slot) {
     dlg.className = "modal timbre-modal";
     dlg.append(el("h3", "", t("timbre.title")));
     dlg.append(el("p", "dim", grid
-      ? t("timbre.introGrid", { tuning: preset.name, n: grid.n })
+      ? t(isUnequal(grid) ? "timbre.introScale" : "timbre.introGrid", { tuning: preset.name, n: grid.n })
       : t("timbre.introNoGrid", { tuning: preset.name })));
     dlg.append(el("p", "modal-hint", t(metaFlags(inst).easy ? "timbre.replaceEasy" : "timbre.replaceRaw")));
 
@@ -232,7 +233,7 @@ export function showTimbreDesigner(view, slot) {
       if (grid) {
         g.strokeStyle = C.border; g.lineWidth = 1;
         for (let k = 1; k <= grid.n; k++) {
-          const px = Math.round(x((k * span) / grid.n)) + 0.5;
+          const px = Math.round(x(stepAt(grid, k))) + 0.5;
           g.beginPath(); g.moveTo(px, top); g.lineTo(px, bottom); g.stroke();
         }
       }
@@ -282,11 +283,20 @@ export function showTimbreDesigner(view, slot) {
     function chordGlyphs(steps) {
       const span = el("span", "timbre-chord");
       steps.forEach((k, i) => {
-        const word = s.register + Math.round((k * preset.interval) / grid.n);
+        const word = stepWord(k);
         if (i > 0) span.append(" ");
         span.append(noteGlyph(word, preset));
       });
       return span;
+    }
+
+    /** The note `k` steps above the register's root: an equal grid's step as
+     *  it always was, an unequal one's degree (4096-TET units, rounded — the
+     *  audition voices take a whole note word). */
+    function stepWord(k) {
+      return s.register + Math.round(isUnequal(grid)
+        ? (stepAt(grid, k) * 0x1000) / 1200
+        : (k * preset.interval) / grid.n);
     }
 
     // ── listen, apply, cancel ──
@@ -325,7 +335,7 @@ export function showTimbreDesigner(view, slot) {
       const report = designReport(design);
       const steps = report?.chord ?? null;
       const notes = steps
-        ? steps.map((k) => s.register + Math.round((k * preset.interval) / grid.n))
+        ? steps.map(stepWord)
         : [s.register];
       // the root alone, then the chord on top of it
       store.audio.jamNote(0, voices[0], notes[0], slot, true);

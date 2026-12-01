@@ -22,6 +22,7 @@ import {
 } from "../../src/doc/fmeasy.js";
 import { fmValidate, fmOperators, fmProgramOf, fmFormula } from "../../src/doc/fmedit.js";
 import { fmTreeGraph } from "../../src/doc/fmlayout.js";
+import { metaFlags, metaRecordWithFlags } from "../../src/doc/metaedit.js";
 import { planEasyFm, planEasyConvert, planCreateFm } from "../../src/doc/bankmerge.js";
 import { importBankOp, setInstBytesOp, setMetaRecordOp, compositeOp } from "../../src/doc/ops.js";
 import { Document } from "../../src/doc/document.js";
@@ -268,12 +269,18 @@ test("turning Easy Mode on wraps an ordinary rack in a principal, and it sounds 
   const cands = doc.selectableInstrumentSlots().filter(sampled);
   const p = planCreateFm(doc, [{ slot: cands[0], count: 2 }], "Plain"); // 0[1]
   importBankOp(p).apply(doc);
+  // A new rack starts each note at a random phase (item 393), which two renders
+  // would each draw for themselves: what is compared here is the wrap, so the
+  // rack is made an old one first — and the wrap must keep the bit as it is.
+  assert.equal(metaFlags(doc.instruments[p.metaSlot]).randomPhase, true);
+  setMetaRecordOp(p.metaSlot, metaRecordWithFlags(doc.instruments[p.metaSlot], { randomPhase: false })).apply(doc);
   const before = renderNote(doc, p.metaSlot, 24).out;
 
   const cv = planEasyConvert(doc, p.metaSlot);
   assert.equal(cv.kind, "wrap");
   importBankOp(cv.plan).apply(doc);
   const inst = doc.instruments[p.metaSlot];
+  assert.equal(metaFlags(inst).randomPhase, false, "the wrap kept the rack's start");
   assert.equal(fmFormula([...inst.fmProgram], inst.metaLayers.length), "1[2] × 0");
   assert.ok(easyDecode(fmOperators(inst), fmProgramOf(inst)).ok);
   const after = renderNote(doc, p.metaSlot, 24).out;

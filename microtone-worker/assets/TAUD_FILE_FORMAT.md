@@ -630,7 +630,7 @@ Types 1, 8 and 9 are the kinds with no table. Everything this section says about
 | 3 | `U8` | Sentinel — **MUST** be `$FF` |
 | 4 | — | Entry records, 10 bytes each |
 
-Bytes 0…3 alias the base record's sample pointer, and the two `$FF` sentinels are what put `$FFFF` in its high half. In byte 0: `t` is the **type**, `P` marks the instrument as percussion, and `s` selects **strict layering** (a type-0 rule, [§7.5](#7-5-metainstrument-type-0-layered-instruments)); in a type-4 rack the same bit is the **Easy Mode** mark, an editor's note that players ignore ([§7.7](#7-7-metainstrument-type-4-fm-operator-racks)). Legacy files leave byte 0 as `$00`, which is why type 0 is the Layered kind.
+Bytes 0…3 alias the base record's sample pointer, and the two `$FF` sentinels are what put `$FFFF` in its high half. In byte 0: `t` is the **type**, `P` marks the instrument as percussion, and `s` selects **strict layering** (a type-0 rule, [§7.5](#7-5-metainstrument-type-0-layered-instruments)); in a type-4 rack the same bit is the **Easy Mode** mark, an editor's note that players ignore, and a rack gives bit 2 a meaning of its own, **random phase** ([§7.7](#7-7-metainstrument-type-4-fm-operator-racks)). Bits 2 and 3 are otherwise clear. Legacy files leave byte 0 as `$00`, which is why type 0 is the Layered kind.
 
 Each entry — a *layer* in a type-0 record, an *operator* in a type-4 one:
 
@@ -866,7 +866,7 @@ A type-4 Metainstrument is an **FM Rack**: the third kind of the family defined 
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | `U8` | `0b 0100_00PE` — type 4, `P` = percussion, `E` = **Easy Mode** (below) |
+| 0 | `U8` | `0b 0100_0RPE` — type 4, `R` = **random phase** (below), `P` = percussion, `E` = **Easy Mode** (below) |
 | 1 | `U8` | Operator count, 1…16 |
 | 2…3 | `U8`×2 | Sentinels, `$FF $FF` |
 | 4 | — | Operator records, 10 bytes each — the [§7.4](#7-4-metainstrument-records) entry layout, field for field |
@@ -877,6 +877,12 @@ An operator is an ordinary instrument, an OPL instrument ([§7.8](#7-8-metainstr
 An operator whose entry sets **fixed pitch** (byte +9, bit 6, [§7.4](#7-4-metainstrument-records)) is a **fixed-frequency** operator — the FIXED mode of the Yamaha DX7 and its kin. It runs at one pitch whatever key is struck, and its detune field is that pitch, an unsigned note word, rather than a ratio. The rectangle still gates it on the trigger, as it gates a fixed-pitch layer, and the operator instrument's own patch resolution is done at the pitch it plays. A fixed modulator puts a formant, a resonance or a noise band in the same place on every key; operator 0 may be fixed too, and then the whole note sounds at its pitch.
 
 Both halves live in the **250 bytes** the record has between its header and its last two bytes — bytes 4…253, 10 an operator, 2 a word, 2 for the terminator. Byte 255 is the instrument's IMix id, as in every record ([§7.1](#7-1-byte-map)), and byte 254 stays clear so no word straddles it. More operators means less room for the algorithm, and an editor **SHOULD** show that as one figure rather than two limits.
+
+#### Random phase
+
+Byte 0's bit 2 — `R` — asks for every note of the rack to start a **random fraction of a period** into its sound rather than at the same point of it every time. A sound that starts identically on every note reinforces or cancels itself the same way wherever two of its notes, or it and another instrument, overlap at the same pitch; starting each note somewhere else in its cycle spreads that out, as the random oscillator phase of a synthesiser does.
+
+The shift is in **time**, for the patch as a whole: every operator moves by as much of its own waveform as it would have played in that time, so the operators keep their places against each other and the rack's timbre is the one it has without the bit. How far, and which operators move, is the engine's business ([Engine Specification §5.5.1](TAUD_ENGINE_SPEC.md)). An editor **SHOULD** set the bit on a rack it creates, and **SHOULD NOT** set it on an existing rack the person did not ask about: it changes how that rack's notes start.
 
 #### Words
 

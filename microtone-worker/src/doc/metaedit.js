@@ -34,6 +34,8 @@ export function metaFlags(inst) {
     strict: type !== META_TYPE_FM && (b0 & 0x01) !== 0,
     easy: type === META_TYPE_FM && (b0 & 0x01) !== 0,
     percussion: (b0 & 0x02) !== 0,
+    // Bit 2, a rack's alone: every trigger starts at a random phase (§7.7).
+    randomPhase: type === META_TYPE_FM && (b0 & 0x04) !== 0,
     type,
     // Not a flag, but the one other byte a repack must carry over: the
     // instrument's mixing chain (item 217, byte 255).

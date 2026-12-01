@@ -334,6 +334,7 @@ Every instrument also takes:
 | `envelope` | — | (A waveform, an OPL, a PSG or a formant instrument.) Its volume envelope: up to 25 `[seconds, volume]` points, the last held; at most 15.75 s between two points. The volumes are the song's: 0–255 (0–63 in a legacy-format song) |
 | `sustain` | — | (One with an envelope.) The point it holds while the key is down (`sustain: 1`), or a range of points it loops through (`sustain: 1..3`) |
 | `percussion` | `false` | (Layers, an FM rack, an OPL, a PSG or a formant instrument.) Marks the instrument as percussion |
+| `random_phase` | `false` | (An FM rack.) Every note starts a random fraction of a period into the rack's sound rather than at the same point, so repeated and overlapping notes do not reinforce or cancel each other the same way every time; the rack's timbre is unchanged (TAUD_FILE_FORMAT.md §7.7). Off unless asked for, so a program builds the song it always did |
 | `strict` | `false` | (Layers.) Strict layering: a layer whose own zones do not cover a note stays silent for it, rather than falling back to its base sample (TAUD_FILE_FORMAT.md §7.5) |
 | `chain` | none | Its mixing chain (§7.7): a chain declared with `chain NAME { … }`, which instruments share, or a record of the same pieces, a chain of its own |
 

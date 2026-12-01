@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 
 import { pairRoughness, crossRoughness, setharesDissonance } from "../../core/tuning/consonance.js";
 import {
-  gridOf, stepRatio, designTimbre, gridReport, rankChords, decayPoints, extraDecayRate,
+  gridOf, stepRatio, ratioStep, stepAt, isUnequal, designTimbre, gridReport, rankChords, decayPoints, extraDecayRate,
   harmonicPartials, defaultTargets,
 } from "../../core/tuning/timbre.js";
 import { pitchTablePresets } from "../../core/tuning/pitchtables.js";
@@ -21,6 +21,7 @@ import { planTimbreFm, planEasyFm, planCreateFm } from "../../src/doc/bankmerge.
 import { easyDecode, easyNewModel } from "../../src/doc/fmeasy.js";
 import { fmOperators, fmProgramOf } from "../../src/doc/fmedit.js";
 import { importBankOp } from "../../src/doc/ops.js";
+import { volEnvMaxOf } from "../../src/doc/volenv.js";
 import { Document } from "../../src/doc/document.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { TaudEngine } from "../../core/engine/engine.js";
@@ -49,7 +50,7 @@ test("roughness is Sethares' dissmeasure: his constants, and the MIN of the two 
 
 // ── grids ───────────────────────────────────────────────────────────────────
 
-test("an equal notation is a grid; ProTracker's table and an unequal one are not", () => {
+test("an equal notation is an equal grid; ProTracker's table is no grid", () => {
   assert.deepEqual(gridOf(pitchTablePresets[80]), { n: 8, periodCents: 1200 });
   assert.deepEqual(gridOf(pitchTablePresets[120]), { n: 12, periodCents: 1200 });
   assert.equal(gridOf(pitchTablePresets[310]).n, 31, "31-TET's table rounds to the 4096 grid, within a unit");
@@ -57,8 +58,65 @@ test("an equal notation is a grid; ProTracker's table and an unequal one are not
   assert.equal(bp.n, 13);
   assert.ok(Math.abs(bp.periodCents - 1200 * Math.log2(3)) < 0.5, "Bohlen–Pierce's period is a 3:1");
   assert.equal(gridOf(pitchTablePresets[1]), null, "ProTracker pitch is a table of notes");
-  assert.equal(gridOf({ table: [0, 0x200, 0x500], interval: 0x1000 }), null, "unequal steps");
   assert.equal(stepRatio(EDO8, 8), 2);
+});
+
+// ── tunings whose steps are not alike (item 394) ───────────────────────────
+
+/** A just major scale, as a notation would hold it: 4096-TET units. */
+const JUST = { table: [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8].map((r) => Math.round(4096 * Math.log2(r))), interval: 0x1000 };
+
+test("an unequal notation is a grid of its own degrees, above degree 0", () => {
+  const g = gridOf(JUST);
+  assert.ok(isUnequal(g));
+  assert.equal(g.n, 7);
+  assert.equal(g.periodCents, 1200);
+  assert.equal(g.cents[0], 0);
+  assert.ok(Math.abs(stepRatio(g, 4) - 1.5) < 2e-4, "step 4 is the fifth");
+  assert.ok(Math.abs(stepRatio(g, 7 + 2) - 2.5) < 2e-4, "step 9 a major tenth: the next period's third");
+  for (let k = -7; k <= 30; k++) assert.equal(Math.round(ratioStep(g, stepRatio(g, k))), k, `step ${k} round-trips`);
+  // A ratio between two steps rounds to the nearer IN CENTS, however unequal
+  // the two gaps beside it are.
+  const mid = (stepAt(g, 2) + stepAt(g, 3)) / 2;
+  assert.equal(Math.round(ratioStep(g, 2 ** ((mid - 1) / 1200))), 2);
+  assert.equal(Math.round(ratioStep(g, 2 ** ((mid + 1) / 1200))), 3);
+  // The built-in unequal ones: Pythagorean, the twelve lü.
+  for (const id of [10121, 10122, 10123]) {
+    const p = gridOf(pitchTablePresets[id]);
+    assert.ok(isUnequal(p) && p.n === 12, pitchTablePresets[id].name);
+  }
+  // A period that is not an octave, its degrees out of order and repeated.
+  const odd = gridOf({ table: [0, 0xb00, 0x400, 0x400], interval: 0x1800 });
+  assert.equal(odd.n, 3);
+  assert.equal(odd.periodCents, 1800);
+  assert.deepEqual(odd.cents, [0, 300, 825]);
+  assert.equal(stepAt(odd, 3), 1800);
+});
+
+test("a just scale holds the harmonic series on its own degrees", () => {
+  const g = gridOf(JUST);
+  const d = designTimbre({ grid: g, partials: 6, shape: "bright", freedom: 0 });
+  // 1, 2, 3, 4, 5, 6 are all degrees of a just major scale above its tonic.
+  for (const p of d.partials) {
+    assert.ok(Math.abs(1200 * Math.log2(p.ratio / p.h)) < 0.5, `harmonic ${p.h} within half a cent (${p.ratio})`);
+    assert.equal(p.ratio, stepRatio(g, p.step), "on a degree");
+  }
+  // …so on that tonic its fifth and its major third are valleys.
+  const rep = gridReport(d.partials, g, { steps: [2, 4] });
+  for (const r of rep) assert.ok(r.margin > 0, `step ${r.step} a valley`);
+});
+
+test("on an unequal tuning the search works step by step, and the chords are built on degree 0", () => {
+  const g = gridOf(pitchTablePresets[10123]); // the twelve lü: Pythagorean, not equal
+  const opts = { grid: g, partials: 6, shape: "bright", freedom: 1, seed: 3, restarts: 3, iterations: 400 };
+  const a = designTimbre(opts);
+  assert.deepEqual(a.partials, designTimbre(opts).partials, "deterministic");
+  assert.ok(a.score <= a.start.score);
+  for (const p of a.partials) assert.equal(p.ratio, stepRatio(g, p.step));
+  const targets = defaultTargets(g).map(([k]) => k);
+  assert.ok(targets.includes(7) && targets.includes(12), "the fifth and the period are aimed at");
+  const best = rankChords(a.partials, g, { size: 3 })[0];
+  assert.equal(best.chord[0], 0);
 });
 
 test("a fine grid aims at the steps nearest simple ratios, a coarse one at every step", () => {
@@ -212,7 +270,7 @@ test("a designed timbre is written as an Easy rack: the partials summed, each on
   assert.equal(m.principal.instIdx, principalBefore, "an Easy rack keeps its principal…");
   const pr = doc.instruments[principalBefore];
   assert.equal(pr.volEnvSustainWord, 0, "…with the struck shape written into it");
-  assert.equal(pr.volEnvelopes[0].value, 63);
+  assert.equal(pr.volEnvelopes[0].value, volEnvMaxOf(doc.instRecordBytes(principalBefore)[14]), "…full at the start, in its own units");
   const upper = doc.instruments[m.ops[5].instIdx & 0x3ff];
   assert.equal(upper.volEnvLoop & 0x2000, 0x2000, "an upper partial carries its own decay");
   assert.ok(peakOf(doc, slot, 30) > 8, "it sounds");

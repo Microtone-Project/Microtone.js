@@ -563,6 +563,8 @@ export const META_TYPE_LAYERED = 0;
  * the rest are read by the program.
  */
 export const META_TYPE_FM = 4;
+/** Byte 0, bit 2 of a type-4 record: random phase (TAUD_FILE_FORMAT §7.7). */
+export const META_FM_RANDOM_PHASE = 0x04;
 /**
  * Type 8 — OPL (item 209): an ordinary instrument record with a YM3812 /
  * YMF262 channel in place of its sample (§7.8). No table: bytes 0…3 are the
@@ -740,7 +742,7 @@ export function fmRecordBytes(n, words) {
  */
 export function buildMetaRecord(layers, {
   strict = false, percussion = false, type = META_TYPE_LAYERED, program = null, imixId = 0,
-  easy = false,
+  easy = false, randomPhase = false,
 } = {}) {
   const fm = type === META_TYPE_FM;
   const use = layers.slice(0, fm ? FM_MAX_OPERATORS : META_MAX_LAYERS);
@@ -748,7 +750,10 @@ export function buildMetaRecord(layers, {
   // samplePtr high 16 bits = 0xFFFF is the Metainstrument sentinel; the low
   // bytes carry the flags (byte 0) and the layer count (byte 1) instead.
   // Bit 0: strict layering (type 0) or Easy Mode (type 4) — one bit, two kinds.
-  b[0] = ((type & 0x0f) << 4) | ((fm ? easy : strict) ? 0x01 : 0) | (percussion ? 0x02 : 0);
+  // Bit 2, in a rack only: random phase (§7.7) — every trigger starts the
+  // patch a random fraction of a period into its sound.
+  b[0] = ((type & 0x0f) << 4) | ((fm ? easy : strict) ? 0x01 : 0) | (percussion ? 0x02 : 0) |
+    (fm && randomPhase ? META_FM_RANDOM_PHASE : 0);
   b[1] = use.length & 0xff;
   b[2] = 0xff;
   b[3] = 0xff;

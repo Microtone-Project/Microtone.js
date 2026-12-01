@@ -238,6 +238,9 @@ typedef struct {
 #define META_MAX_LAYERS 25
 #define META_TYPE_LAYERED 0
 #define META_TYPE_FM 4
+/* Byte 0, bit 2 of a type-4 record: every trigger starts the rack a random
+ * fraction of a period into its sound (File Format §7.7; spec §5.5.1). */
+#define META_FM_RANDOM_PHASE 0x04
 #define META_LAYER_FIXED_PITCH 0x40
 #define FM_MAX_OPERATORS 16
 /* Bytes 4…253 hold an FM rack and its program; byte 255 is every record's
@@ -251,6 +254,11 @@ typedef struct {
 #define FM_OVERSAMPLE_RATE 192000
 #define FM_OVERSAMPLE_MAX 8
 #define FM_DEC_SECTIONS 4
+/* A summed operator's highest component, in cycles per output frame, must
+ * be below this at its trigger (spec §5.5.1 "Summed operators"). */
+#define FM_SUMMED_LIMIT 0.4
+/* A loop longer than this is not a cycle: its operator stays at the rack's rate. */
+#define FM_BAND_SCAN_MAX 16384
 #define FM_DEC_CUTOFF 0.45
 #define FM_WORD_OSC 0x0000
 #define FM_WORD_MOD 0x0400
@@ -762,6 +770,16 @@ typedef struct {
     double opGain[FM_MAX_OPERATORS];
     double held[FM_MAX_OPERATORS];
     double dec[FM_DEC_SECTIONS * 2];
+    /* Summed operators (spec §5.5.1): read at the engine's rate and added
+     * after the low-pass; the shared principal both halves read; whether that
+ * leaves nothing at the rack's rate; the summed half's value, held a
+ * frame; and each
+     * summed operator's band, in cycles per sample of its own. */
+    uint32_t summed;
+    uint32_t shared;
+    bool allSummed;
+    double summedHeld;
+    double band[FM_MAX_OPERATORS];
 } TaudFmRig;
 
 /* Renderer gains for a voice's (at most two) sample channels. */
@@ -1918,6 +1936,8 @@ double te_compute_playback_rate(const TaudEngine *e, const TaudVoice *v, double 
 double te_fetch_tracker_sample(TaudEngine *e, TaudVoice *v, TaudInst *inst, int interpMode, double posOffset);
 double te_fetch_tracker_sample_sub(TaudEngine *e, TaudVoice *v, TaudInst *inst, int interpMode, double posOffset,
                                    int n, bool last);
+double te_fetch_operator_sub(TaudEngine *e, TaudVoice *v, TaudInst *inst, int interpMode, double posOffset,
+                             int n, bool last);
 double te_bessel_i0(double x);
 double te_fm_decimate(const TaudEngine *e, double *state, double x);
 void te_fetch_tracker_sample_stereo(TaudEngine *e, TaudVoice *v, TaudInst *inst, int interpMode, double out[2]);
@@ -1956,6 +1976,10 @@ double te_apply_taud_voice_fx(const TaudVoice *v, double sample, int *bitcrusher
 void te_fm_rig_init(TaudFmRig *rig, int count);
 void te_fm_rig_clone(TaudFmRig *dst, const TaudFmRig *src);
 void te_fm_referenced_operators(const uint16_t *program, int len, int count, uint8_t *used);
+void te_fm_random_phase(TaudEngine *e, TaudFmRig *rig, double noteVal);
+uint32_t te_fm_summed_candidates(const uint16_t *program, int len, int count);
+void te_fm_choose_summed(TaudEngine *e, TaudFmRig *rig);
+double te_fm_operator_band(const TaudEngine *e, const TaudVoice *v, const TaudInst *inst);
 void te_fm_seed_gains(TaudFmRig *rig, const TaudMeta *meta);
 double te_render_fm_voice(TaudEngine *e, TaudVoice *v, int interpMode, double spt, int64_t frame);
 void te_drop_fm_operators(TaudEngine *e, int vi);

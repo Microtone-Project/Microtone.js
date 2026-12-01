@@ -284,7 +284,10 @@ export async function buildProject(source, host) {
         if (!l) throw new MotifError(`instrument ${i.id} has layers 0–${inst.metaLayers.length - 1}; there is no layer ${k}`);
         return l;
       });
-      const record = buildMetaRecord(keep, { strict: inst.metaStrict, percussion: inst.isPercussion, type: inst.metaType, imixId: inst.imixId });
+      const record = buildMetaRecord(keep, {
+        strict: inst.metaStrict, percussion: inst.isPercussion, type: inst.metaType, imixId: inst.imixId,
+        randomPhase: ((inst.metaRaw?.[0] ?? 0) & 0x04) !== 0,
+      });
       // The layers kept keep their pitch extensions (§9.18).
       const ipit = doc.pitchExtPayloadAfter([{ slot: i.slot, record, groups: { table: pitchTableOf(keep) } }]);
       doc.sampleInstImage.set(record, SAMPLEBIN_SIZE + i.slot * 256);
@@ -768,7 +771,10 @@ function rackRecord(work, i, fine = false) {
       op.fixed === true, fine);
   });
   return {
-    record: buildMetaRecord(ops, { type: META_TYPE_FM, percussion: i.percussion, program: i.program === null ? null : Uint16Array.from(i.program) }),
+    record: buildMetaRecord(ops, {
+      type: META_TYPE_FM, percussion: i.percussion, randomPhase: i.randomPhase === true,
+      program: i.program === null ? null : Uint16Array.from(i.program),
+    }),
     entries: ops,
   };
 }

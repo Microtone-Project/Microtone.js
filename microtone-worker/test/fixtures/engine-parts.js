@@ -153,6 +153,17 @@ export function engineParts(eng = new TaudEngine()) {
       x.free(p);
       return out;
     },
+    /** The operators a program lets run at the engine's rate as SUMMED
+     *  operators (spec §5.5.1): a mask, bit k operator k. */
+    fmSummedCandidates(program, count) {
+      const n = program.length;
+      const p = x.malloc(n * 2 + 2) >>> 0;
+      const at = p + ((p & 1) ? 1 : 0);
+      new Uint16Array(x.memory.buffer, at, n).set(program);
+      const mask = x.tw_part_fm_summed_candidates(at, n, count) >>> 0;
+      x.free(p);
+      return mask;
+    },
 
     // ── jsmath.c ──
     /** The engine's own pow and exp: a reference formula written with these

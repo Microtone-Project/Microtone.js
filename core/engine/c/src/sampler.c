@@ -233,24 +233,58 @@ static void begin_ramp_out(TaudVoice *v, int samples)
 void te_start_ramp_out(TaudEngine *e, TaudVoice *v) { begin_ramp_out(v, e->rampOutSamples); }
 void te_start_cut_ramp(TaudEngine *e, TaudVoice *v) { begin_ramp_out(v, e->attackRampSamples); }
 
+/* advance_sample_pos where there is no funk window and no extended funk: the
+ * loop is the sample's own, and this is the arithmetic below with the
+ * windows' bookkeeping left out — the path nearly every fetch takes (an FM
+ * rack's operators take it several times an output sample). */
+static inline void advance_plain(TaudEngine *e, TaudVoice *v, int sampleLen, double step)
+{
+    double start = v->activeSampleLoopStart;
+    double end = dmax(v->activeSampleLoopEnd, 1.0);
+    if (v->forward) {
+        int mode;
+        v->samplePos += step;
+        mode = ((v->activeLoopMode & 0x04) != 0 && v->keyOff) ? 0 : v->activeLoopMode & 3;
+        if (mode == 1) {
+            if (v->samplePos >= end) v->samplePos -= dmax(end - start, 1.0);
+        } else if (mode == 2) {
+            if (v->samplePos >= end) { v->samplePos = end; v->forward = false; }
+        } else if (v->samplePos >= sampleLen) {
+            v->samplePos = dmax(sampleLen - 1, 0.0);
+            te_start_ramp_out(e, v);
+        }
+    } else {
+        v->samplePos -= step;
+        if (v->samplePos < start) { v->samplePos = start; v->forward = true; }
+    }
+}
+
 /* Step samplePos by `step` — the playback rate, or its share of one of an
  * oversampled rack's sub-steps — and apply the loop/end rules. */
 static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int sampleLen, double step)
 {
-    bool zWindowed = v->funkPos >= 0 || v->funkWindow >= 0;
-    double zLoopStart = v->funkWindow >= 0 ? v->funkWindow : v->activeSampleLoopStart;
-    double zLoopEnd = zWindowed
+    bool zWindowed, extFunkLive, extWindowed;
+    double zLoopStart, zLoopEnd, extLoopStart, extLoopEnd, loopStart, loopEnd;
+
+    if (v->funkPos < 0 && v->funkWindow < 0 && !te_is_ext_funk_op(inst->modOpExt)) {
+        advance_plain(e, v, sampleLen, step);
+        return;
+    }
+
+    zWindowed = v->funkPos >= 0 || v->funkWindow >= 0;
+    zLoopStart = v->funkWindow >= 0 ? v->funkWindow : v->activeSampleLoopStart;
+    zLoopEnd = zWindowed
         ? zLoopStart + dmax(v->activeSampleLoopEnd - v->activeSampleLoopStart, 1.0)
         : dmax(v->activeSampleLoopEnd, 1.0);
 
-    bool extFunkLive = te_is_ext_funk_op(inst->modOpExt);
-    bool extWindowed = extFunkLive && (inst->modFunkPos >= 0 || v->modFunkWindow >= 0);
-    double extLoopStart = extWindowed && v->modFunkWindow >= 0
+    extFunkLive = te_is_ext_funk_op(inst->modOpExt);
+    extWindowed = extFunkLive && (inst->modFunkPos >= 0 || v->modFunkWindow >= 0);
+    extLoopStart = extWindowed && v->modFunkWindow >= 0
         ? v->modFunkWindow : v->activeSampleLoopStart;
-    double extLoopEnd = extWindowed ? extLoopStart + dmax(inst->modFunkLen, 1.0) : zLoopEnd;
+    extLoopEnd = extWindowed ? extLoopStart + dmax(inst->modFunkLen, 1.0) : zLoopEnd;
 
-    double loopStart = extWindowed ? extLoopStart : zLoopStart;
-    double loopEnd = extWindowed ? extLoopEnd : zLoopEnd;
+    loopStart = extWindowed ? extLoopStart : zLoopStart;
+    loopEnd = extWindowed ? extLoopEnd : zLoopEnd;
 
     if (v->forward) {
         int effectiveLoopMode;
@@ -412,6 +446,74 @@ double te_fetch_tracker_sample_sub(TaudEngine *e, TaudVoice *v, TaudInst *inst, 
     if (v->rampOutSamples > 0) return sample;
     advance_sample_pos(e, v, inst, sampleLen, v->currentPlaybackRate / n);
     return sample;
+}
+
+/* One sub-step of an FM operator (fm.c), the common case written out: the
+ * windowed sinc over a plain sample, every tap inside it, no crossfade under
+ * way, no funk window, not ramping out. It is te_fetch_tracker_sample_sub
+ * with the branches that case never takes left out — the same arithmetic in
+ * the same order, so the same bits — and anything else goes to that. A rack
+ * reads several operators several times an output sample, and the generic
+ * fetch spent most of its time deciding it was in this case. */
+double te_fetch_operator_sub(TaudEngine *e, TaudVoice *v, TaudInst *inst, int interpMode, double posOffset,
+                             int n, bool last)
+{
+    if (interpMode == INTERP_DEFAULT && inst->index != 0 && v->rampOutSamples <= 0 &&
+        v->funkXfade == 0 && v->modFunkXfade == 0 && v->modXfade == 0 &&
+        v->funkPos < 0 && v->funkWindow < 0 && !te_is_ext_funk_op(inst->modOpExt) && plain_fetch_only(v, inst)) {
+        int sampleLen = imax(v->activeSampleLength, 1);
+        double pos = posOffset != 0 ? wrap_read_pos(v, v->samplePos + posOffset, sampleLen) : v->samplePos;
+        int i0 = iclamp((int)trunc(dclamp(pos, -2147483648.0, 2147483647.0)), 0, sampleLen - 1);
+        int64_t base = (int64_t)v->activeSamplePtr + i0;
+        if (i0 >= SINC_WIDTH && i0 + SINC_WIDTH <= sampleLen - 1 && base + SINC_WIDTH <= SAMPLE_BIN_TOTAL - 1 &&
+            (uint64_t)(base + SINC_WIDTH) < e->samplePoolLen) {
+            const uint8_t *bin = e->sampleBin + base;
+            const double *pcm = e->pcmU8;
+            const double *k = e->sincPhase + SINC_TAPS * (int)((pos - i0) * SINC_PRECISION);
+            double acc = 0.0;
+            acc += pcm[bin[-2]] * k[0];
+            acc += pcm[bin[-1]] * k[1];
+            acc += pcm[bin[0]] * k[2];
+            acc += pcm[bin[1]] * k[3];
+            acc += pcm[bin[2]] * k[4];
+            acc += pcm[bin[3]] * k[5];
+            advance_plain(e, v, sampleLen, v->currentPlaybackRate / n);
+            return acc;
+        }
+    }
+    return te_fetch_tracker_sample_sub(e, v, inst, interpMode, posOffset, n, last);
+}
+
+/* How high an FM operator's sound reaches, in cycles per sample of its own:
+ * its loop's steepest step over 2π times its half-range — a sine's own
+ * frequency, and more for anything with a corner or noise in it. Negative
+ * when the operator is not a plainly read cycle and must stay at its rack's
+ * rate: no loop, or a loop too long to be one cycle, a lead-in before it, a
+ * sample modulation or funk window, a chip. The bytes are read now, at the
+ * trigger, so a sample changed under a sounding note keeps its note's band. */
+double te_fm_operator_band(const TaudEngine *e, const TaudVoice *v, const TaudInst *inst)
+{
+    int mode = v->activeLoopMode & 3, ls = v->activeSampleLoopStart, le = v->activeSampleLoopEnd, i;
+    int64_t base = (int64_t)v->activeSamplePtr;
+    double lo, hi, prev, step = 0.0;
+    if (inst->index == 0 || v->opl != NULL || v->psg != NULL || v->formant != NULL) return -1.0;
+    if (!plain_fetch_only(v, inst) || v->funkPos >= 0 || v->funkWindow >= 0 || te_is_ext_funk_op(inst->modOpExt)) return -1.0;
+    if ((mode != 1 && mode != 2) || ls < 0 || le - ls < 2 || le - ls > FM_BAND_SCAN_MAX) return -1.0;
+    if (le > v->activeSampleLength || v->samplePos < ls) return -1.0;
+    /* A forward loop turns from its last byte to its first; a ping-pong one
+     * turns back on itself, with no step across. */
+    prev = e->pcmU8[te_pool_at(e, base + (mode == 1 ? le - 1 : ls))];
+    lo = hi = prev;
+    for (i = ls; i < le; i++) {
+        double x = e->pcmU8[te_pool_at(e, base + i)];
+        double d = fabs(x - prev);
+        if (d > step) step = d;
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+        prev = x;
+    }
+    if (!(hi > lo)) return 0.0;
+    return step / (3.141592653589793 * (hi - lo));
 }
 
 void te_start_fast_fade(TaudEngine *e, TaudVoice *v)

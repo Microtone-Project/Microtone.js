@@ -1411,7 +1411,8 @@ export function planCreateFm(destDoc, picks, name = "") {
     srcSlot: -1,
     destSlot: metaSlot,
     topLevel: true,
-    record: buildMetaRecord(ops, { type: META_TYPE_FM, program: defaultFmProgram(ops.length) }),
+    // A new rack starts each note at a random phase (§7.7, item 393).
+    record: buildMetaRecord(ops, { type: META_TYPE_FM, program: defaultFmProgram(ops.length), randomPhase: true }),
     ixmpBlob: null,
     ixmpCount: 0,
   });
@@ -1539,14 +1540,16 @@ export function planEasyFm(destDoc, metaSlot, model, name = "") {
     return { error: verdict.error === "budget" || ops.length > FM_MAX_OPERATORS
       ? "This wiring does not fit in an FM rack's record." : "This wiring does not make a valid algorithm." };
   }
-  const flags = inst ? metaFlags(inst) : { percussion: false, imixId: 0 };
+  // A new rack starts each note at a random phase (§7.7, item 393); a
+  // rewritten one keeps what it had.
+  const flags = inst ? metaFlags(inst) : { percussion: false, imixId: 0, randomPhase: true };
   insts.push({
     srcSlot: -1000,
     destSlot: slot,
     topLevel: true,
     record: buildMetaRecord(ops, {
       type: META_TYPE_FM, program, easy: true,
-      percussion: flags.percussion, imixId: flags.imixId,
+      percussion: flags.percussion, imixId: flags.imixId, randomPhase: flags.randomPhase,
     }),
     ixmpBlob: null,
     ixmpCount: 0,
@@ -1711,7 +1714,10 @@ export function planTimbreFm(destDoc, metaSlot, spec) {
   const flags = metaFlags(inst);
   insts.push({
     srcSlot: -1000, destSlot: metaSlot, topLevel: true,
-    record: buildMetaRecord(ops, { type: META_TYPE_FM, program, easy: true, percussion: flags.percussion, imixId: flags.imixId }),
+    record: buildMetaRecord(ops, {
+      type: META_TYPE_FM, program, easy: true, percussion: flags.percussion, imixId: flags.imixId,
+      randomPhase: flags.randomPhase,
+    }),
     ixmpBlob: null, ixmpCount: 0,
     pitchExt: { table: pitchTableOf(ops) },
   });
@@ -1812,7 +1818,7 @@ export function planEasyConvert(destDoc, metaSlot) {
     { srcSlot: -1000, destSlot: metaSlot, topLevel: true, ixmpBlob: null, ixmpCount: 0,
       record: buildMetaRecord(wrappedOps, {
         type: META_TYPE_FM, program: wrappedProg, easy: true,
-        percussion: flags.percussion, imixId: flags.imixId,
+        percussion: flags.percussion, imixId: flags.imixId, randomPhase: flags.randomPhase,
       }),
       pitchExt: { table: pitchTableOf(wrappedOps) } },
   ];
@@ -1994,6 +2000,7 @@ export function planOplFm(destDoc, slot) {
     srcSlot: -1000, destSlot: slot, topLevel: true, ixmpBlob: null, ixmpCount: 0,
     record: buildMetaRecord(ops, {
       type: META_TYPE_FM, program, easy: true, percussion: (old[14] & 0x10) !== 0, imixId: old[255],
+      randomPhase: true, // a new rack (§7.7, item 393)
     }),
     pitchExt: { table: pitchTableOf(ops) },
   });

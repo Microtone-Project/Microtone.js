@@ -173,43 +173,37 @@ static inline bool bg_leaving(const TaudVoice *v)
         (v->fmOperator && v->fmParent != NULL && v->fmParent->rampOutSamples > 0);
 }
 
-/* Cap the pool at e->bgLimit SOUNDING voices (the polyphony limit,
- * MAX_BG_VOICES unless the host set another): the evicted voice is ramped
- * out, not dropped; a hard drop only past twice the cap. */
+/* Cap the pool at e->bgLimit sounding NOTES (the polyphony limit,
+ * MAX_BG_VOICES unless the host set another): a ghost, a layer child — and an
+ * FM rack, which is one note however many operators it has. An operator is an
+ * operand of the note it shapes, not a note (spec §5.5.1, "Cost"): it does not
+ * count, and it goes when its rack goes. The evicted voice is ramped out, not
+ * dropped; a hard drop only past twice the cap. */
 void te_cap_background_voices(TaudEngine *e)
 {
-    int live = 0, i;
-    for (i = 0; i < e->bgCount; i++) if (!bg_leaving(e->bg[i])) live++;
+    int live = 0, held = 0, i;
+    for (i = 0; i < e->bgCount; i++) {
+        if (e->bg[i]->fmOperator) continue;
+        held++;
+        if (!bg_leaving(e->bg[i])) live++;
+    }
     while (live > e->bgLimit) {
         int idx = -1;
-        TaudVoice *culled;
         for (i = 0; i < e->bgCount; i++) {
             const TaudVoice *v = e->bg[i];
             if (!bg_leaving(v) && !v->isLayerChild && !v->fmOperator) { idx = i; break; }
         }
         if (idx < 0) for (i = 0; i < e->bgCount; i++) if (!bg_leaving(e->bg[i]) && !e->bg[i]->fmOperator) { idx = i; break; }
-        if (idx < 0) for (i = 0; i < e->bgCount; i++) if (!bg_leaving(e->bg[i])) { idx = i; break; }
-        culled = e->bg[idx];
-        if (culled->fmOperator) {
-            drop_background_voice(e, idx);
-            live--;
-            continue;
-        }
-        te_start_cut_ramp(e, culled);
+        /* A ghosted rack's operands follow its carrier's ramp (bg_leaving). */
+        te_start_cut_ramp(e, e->bg[idx]);
         live--;
-        if (culled->fmRig != NULL) {
-            for (i = 0; i < e->bgCount; i++) {
-                const TaudVoice *bg = e->bg[i];
-                if (bg->fmOperator && bg->fmParent == culled && bg->active) live--;
-            }
-        }
     }
-    while (e->bgCount > 2 * e->bgLimit) {
+    while (held > 2 * e->bgLimit) {
         int idx = -1;
         for (i = 0; i < e->bgCount; i++) if (!e->bg[i]->isLayerChild && !e->bg[i]->fmOperator) { idx = i; break; }
         if (idx < 0) for (i = 0; i < e->bgCount; i++) if (!e->bg[i]->fmOperator) { idx = i; break; }
-        if (idx < 0) idx = 0;
         drop_background_voice(e, idx);
+        held--;
     }
 }
 
@@ -502,6 +496,8 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
         rig->voices[k] = op;
         te_bg_push(e, op);
     }
+    if ((meta->flags & META_FM_RANDOM_PHASE) != 0) te_fm_random_phase(e, rig, noteVal);
+    te_fm_choose_summed(e, rig);
     te_cap_background_voices(e);
 }
 

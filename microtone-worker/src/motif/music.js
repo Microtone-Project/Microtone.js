@@ -89,7 +89,7 @@ const INSTRUMENT = {
   // what it is called and how it plays
   name: str, retune: bool, layer_gain: num(-86, 24), min_fadeout: int(0, 4095), fadeout: int(0, 4095),
   nna: oneOf({ off: 0, cut: 1, continue: 2, fade: 3 }), keep_layers: any,
-  envelope: any, sustain: any, strict: bool, percussion: bool,
+  envelope: any, sustain: any, strict: bool, percussion: bool, random_phase: bool,
   chain: any,                                      // its mixing chain
 };
 const LAYER = { inst: any, gain: num(-86, 24), detune: num(-9600, 9600), notes: any, vols: any, fixed: any };
@@ -289,6 +289,7 @@ export class Score {
     only("layer_gain", ["sf2", "pack"], "a layered preset from a soundfont or a pack (a layers instrument gives each layer its own gain)");
     only("strict", ["layers"], "a layers instrument");
     only("percussion", ["layers", "fm", "opl", "psg", "formant"], "a layers, fm, OPL, PSG or formant instrument");
+    only("random_phase", ["fm"], "an fm instrument");
     if (kind === "formant" && o.retune === true) throw fail(`${what}: a formant instrument sings at the note's own pitch, so there is nothing to retune`);
     const inst = {
       // provisional — the build gives each instrument its real slot (the same
@@ -297,7 +298,7 @@ export class Score {
       retune: o.retune ?? (kind === "sf2" || kind === "layers"),
       layerGain: o.layer_gain ?? null, minFadeout: o.min_fadeout ?? null,
       fadeout: o.fadeout ?? null, nna: o.nna ?? null, keepLayers: null,
-      strict: o.strict ?? false, percussion: o.percussion ?? false,
+      strict: o.strict ?? false, percussion: o.percussion ?? false, randomPhase: o.random_phase ?? false,
       chain: has("chain") ? this.chainFor(o.chain, `${what}'s chain`) : null,
     };
     if (kind === "sf2") {

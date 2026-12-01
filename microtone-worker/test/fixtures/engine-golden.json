@@ -138,8 +138,8 @@
     "Eighth": {
       "file": "assets/demo_projects/Eighth.taud",
       "frames": 960000,
-      "u8": "cbbb6d904692e532aebc87a2dbe17554801200c991f4299587c2b7666591f979",
-      "f32": "53860340c7c72496f8751a2193d5120f3c3658bdfef18464e29618cfc16ed53f"
+      "u8": "cd0aa9cf659c2a4779ed7ad55730aea5e4aa41421e7efe4da8bbe00e4b8175e5",
+      "f32": "f44538aba3d23cca53ad14e98aa6695fc4d616f570299309ec7d1766b2f70fc4"
     },
     "adlib": {
       "file": "test/corpus/adlib.taud",

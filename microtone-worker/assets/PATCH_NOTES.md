@@ -38,6 +38,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: undoing **Retune…** put the notes back but left the song in the tuning system it had been retuned to; the notation now comes back with them, and Redo takes it again.
 - Fixed: after an edit that drops patterns (Cleanup patterns, Renumber patterns, deleting rows, Shorten song…), a cue that later used one of those pattern numbers played the music the pattern used to hold, although the editor showed it empty, until the project was saved and opened again.
 
+**FM racks: a random start for every note, one note against the polyphony, and timbres for any tuning**: a rack no longer starts every note at the same point of its sound, no longer uses up the polyphony one operator at a time, and the Timbre designer fits its partials to tunings whose steps are unequal.
+
+- **Random phase**, on an FM rack's Options tab, starts each note a random fraction of a period into the rack's sound, so repeated and overlapping notes stop reinforcing or cancelling each other the same way every time; the timbre is unchanged. New racks have it on; a rack from an earlier version keeps its old start until you switch it on. Motif's `fm` instruments take `random_phase: true`.
+- An FM rack now counts as one note against the polyphony limit, however many operators it has: a chord of many-partial sounds no longer cuts off earlier notes long before the limit is reached.
+- FM racks are much cheaper to play: a partial that is only added into a rack (every partial of a Timbre designer sound) is now worked out once per output sample instead of four times, so the Eighth demo, made all of such racks, now plays about 1.7× faster in the browser. What you hear is the same — the difference is far below what the output can carry.
+- The Timbre designer puts partials on the steps of a tuning whose steps are not all one size — Pythagorean, the twelve lü, a just scale, a notation of your own, any period — designed for chords on the root it is set to.
+
 ## Version 5.2.0 (2026-11-26)
 
 **A new player, and the Music Hub to share songs on**: the player page is rebuilt for listening — the song's own title, author, tuning and message, its rows marching past the playhead — and the File view can send a song to the Microtone Music Hub, [music.microtone.cc](https://music.microtone.cc).

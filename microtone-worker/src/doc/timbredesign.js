@@ -4,10 +4,11 @@
 // pick how many partials, how bright, how it is struck or held, and where it
 // should sound best, and it writes an Easy Mode FM rack — every partial a sine
 // operator summed into the output, each with its own decay. When the song's
-// notation is an equal grid (8-EDO, 31-EDO, Bohlen–Pierce…), the partials can
-// be put ON that grid, so the instrument's own overtones agree with the
-// tuning's steps and its chords stop beating (core/tuning/timbre.js has the
-// maths and the reasons).
+// notation has steps that repeat at a period — equal (8-EDO, 31-EDO,
+// Bohlen–Pierce…) or not (Pythagorean, a just scale) — the partials can be
+// put ON those steps, so the instrument's own overtones agree with the
+// tuning's intervals and its chords stop beating (core/tuning/timbre.js has
+// the maths and the reasons).
 //
 // Pure: settings in, a design and a rack spec out. bankmerge.js planTimbreFm
 // turns the spec into instruments; src/ui/popups/timbredesigner.js is the
@@ -72,8 +73,8 @@ function recipe(spectrum) {
 }
 
 /**
- * The design for `settings` on `grid` (null: the notation is not an equal
- * grid, and the partials stay harmonic). Returns
+ * The design for `settings` on `grid` (timbre.js gridOf; null: the notation
+ * has no period, and the partials stay harmonic). Returns
  *   { partials: [{ h, ratio, amp, step? }], plain, placement, grid, f0,
  *     report?, chord?, score?, startScore? }
  * — `plain` the same recipe on the untouched harmonic series, for comparison;
@@ -169,8 +170,9 @@ export function timbreSpec(design, settings) {
   return { ops, bite, principal: { env: principal, fadeout: releaseFadeout(rel) } };
 }
 
-/** Background voices a note of the design takes: every operator but the
- *  principal (the engine has 64 for every sounding note and ghost). */
+/** Operators a note of the design sounds beside the principal: what it costs
+ *  to compute. A rack is one note against the polyphony limit, however many
+ *  (engine spec §5.5.1, "Cost"). */
 export function timbreVoices(settings) {
   const P = Math.max(TIMBRE_MIN_PARTIALS, Math.min(TIMBRE_MAX_PARTIALS, Math.round(settings.partials)));
   return P + (settings.bite !== "none" ? 1 : 0);

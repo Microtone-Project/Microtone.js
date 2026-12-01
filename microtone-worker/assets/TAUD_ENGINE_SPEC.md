@@ -29,9 +29,11 @@ Beyond the foreground voices, each playhead keeps a mixer-private pool of **back
 - **NNA ghosts.** When a fresh note displaces a still-sounding voice, the old voice is copied into the pool and keeps ringing under the instrument's New Note Action.
 - **Metainstrument layer children.** A Metainstrument trigger sounds its first matching layer on the foreground voice and every further layer as a background voice bound to that lane.
 
+An FM rack's operators past the first are background voices too ([§5.5.1](#5-5-1-type-4-fm-racks)), but they are not notes, and the limit does not count them: a rack is one note, on the foreground voice while it is the lane's and as one ghost when it is released, however many operators it has.
+
 When the pool overflows, the implementation **MUST** evict the **oldest non-layer ghost**; only if every entry is a layer child does it evict the outright oldest. Layer children are protected because dropping one silences part of a chord that is still being played, whereas dropping a ghost only shortens a tail.
 
-An evicted voice is **ramped out** over the cut ramp ([§8.7](#8-7-the-attack-ramp)), as every cut is — dropping it mid-waveform is a click each time a dense song overflows the pool. A voice already ramping out, and an FM operand of one, no longer counts towards the 64 and leaves the pool when it falls silent, so the pool may hold more than 64 voices for the length of a ramp. At 128 the oldest are dropped outright, by the same preference, so it stays bounded. An FM operand that has to be evicted is still dropped outright: it is never heard by itself.
+An evicted voice is **ramped out** over the cut ramp ([§8.7](#8-7-the-attack-ramp)), as every cut is — dropping it mid-waveform is a click each time a dense song overflows the pool. A voice already ramping out no longer counts towards the 64 and leaves the pool when it falls silent, so the pool may hold more than 64 voices for the length of a ramp. At 128 held — ramping or not, operators still left out of the count — the oldest are dropped outright, by the same preference, so it stays bounded. An evicted rack takes its operators with it, ramped out under its carrier or dropped beside it; an operator is never evicted on its own.
 
 Background voices are not addressable from the pattern. They receive no row events; they run envelopes, fadeout, auto-vibrato and filters, and layer children additionally re-synchronise to their parent every tick ([§5.5](#5-5-metainstruments)).
 
@@ -397,6 +399,10 @@ An operator's **oscillator is an ordinary instrument** — sample, loop, envelop
 
 An operator voice is **not** a layer child in two respects. It carries no position of its own: a rack is one signal, sitting where the lane sits, so an operator's own default pan is not read and nothing pulls the rack sideways. And it is never mixed: the mixer **MUST** skip it, because the rack that owns it already read it.
 
+**Random phase.** When the rack's record sets random phase ([File Format §7.7](TAUD_FILE_FORMAT.md#random-phase)), the engine draws one number *u*, uniform in [0, 1), from the random source volume and pan swing draw from ([§4.3](#4-3-instrument-scope-scalars)) after every operator has triggered, and starts the rack *u* × one period of the **struck note** into its sound — the period at the song's tuning, `rate ÷ (261.6255653 Hz × 2^((note − $5000) ÷ 4096) × tuning ratio)` output samples, the note being the trigger's own and not any operator's. Every sample operator that reads a **loop** (forward or ping-pong) and whose position lies inside it then moves by that many output samples' worth of its own playback rate — the rate its trigger gave it, pitch excess included — folded into the loop as playing it would fold it: a forward loop wraps, a ping-pong loop runs out to its end and back, leaving the operator heading backwards when that is where it lands. Nothing else moves: an operator reading a one-shot sample, or still before its loop, starts where it always does (a sound with a beginning is not a cycle to start partway round); a chip operator ([below](#an-opl-operator)) starts as its chip keys on; an operator at rate 0 has nowhere to go. No number is drawn when the bit is clear, so a rack without it sounds, and leaves the random stream, exactly as before.
+
+Because every operator moves by the same span of **time**, a rack whose operators are at whole-number ratios sounds the timbre it always had, from a different point of its cycle; at other ratios it is a different point of the same evolving sound. The anti-click ramps ([§8.7](#8-7-the-attack-ramp)) apply to the note's start as to any.
+
 **Reading an operator.** Each sounding operator is evaluated **at most once per run of the algorithm** — which is several times an output sample ([below](#the-rack-s-own-rate)) — in the order the algorithm reaches it, through the ordinary sampler ([§8](#8-the-sampler)) — loops, interpolation, invert loop, funk repeat and the sample modifications included. Its value is that sample times its own mix gain and, for every operator except 0, its own volume envelope, fadeout, instrument global volume, initial attenuation and anti-click ramps, with its own filter applied. That list is exhaustive, and what it leaves out is the point: the note and lane volume are **NOT** applied to an operator. A rack is one voice, the mixer applies those to the finished patch through operator 0, and an operator's level is a modulation INDEX — applying the volume column to a modulator as well would make a patch played quietly also play duller. **Operator 0's envelope, fadeout, instrument global volume, filter and voice effects are applied by the mixer to the finished patch instead** — it is the lane's own voice, and that is what makes it the principal: its envelope is the note's shape and its sample ending is the note's end.
 
 **Phase modulation.** A `$04xx` word pops a value *m* and reads its operator at
@@ -456,7 +462,42 @@ z2 = b2 × x − a2 × y
 
 The state is zero at a trigger and travels with a ghosted rig. The filter is minimum-phase on purpose — its delay is under two output samples in the pass band — so that the rack's output stays in step with what the mixer does to it: operator 0's envelope and anti-click ramps are applied to the sample they were computed for, and an Easy Mode rack sounds as the plain rack it wraps.
 
-**Cost.** A rack costs one voice against the lane plus one background voice per sounding operator beyond the first, and `N` sample fetches per sounding operator per output sample. A released rack keeps that whole cost for as long as it rings, because what rings is the rack and not a snapshot of it. Unlike a layered metainstrument, none of it reaches the mix as a separate source: however many operators a rack has, it is one note in one place.
+##### Summed operators
+
+The rack's own rate is there for what modulation makes. An operator that is only **added** into the rack makes no partial its sample does not already hold, and when that sample stays below the engine's Nyquist frequency, reading it `N` times an output sample buys nothing. Such an operator is a **summed operator**: it is read once an output sample, at the engine's rate, and added to the rack's output after the low-pass instead of going through it. Everything in this subsection applies only when `N > 1` and under the default interpolation ([§8.3](#8-3-interpolation)); under any other, every operator runs at the rack's rate.
+
+**Which operators a program allows** is decided from the program alone, by a pass that follows what each value on the stack is made of: **summed** candidates, terms of the **shared principal** alone, and anything else.
+
+- The candidates are the operators that some operand word names, except operator 0 when it is a DSP-only principal (described below). That operator is the **shared principal**.
+- An operand word that pushes a candidate pushes that candidate. One that pushes the shared principal pushes a principal term, and every other operator or z⁻¹ tap pushes "anything else". Words past the rack's operator count, and words that would overflow the stack, are skipped as playback skips them.
+- **A modulated word** (`$04xx`) takes its operator out of the candidates, together with every candidate in the value it pops. **A z⁻¹ tap** (`$08xx`) takes its operator out of the candidates.
+- **Add** joins what its two values are made of. **Invert**, **Duplicate** and **Swap** carry it unchanged.
+- **Ring-modulate** keeps candidates that are multiplied only by principal terms. A candidate in a value multiplied by anything with a candidate or "anything else" in it is taken out.
+- When a pass takes out a candidate, the pass runs again without it, until a pass takes none out.
+- If the value the program leaves on top of the stack holds a principal term on its own, no operator is summed.
+
+These are the conditions under which the rack splits exactly: its value equals the program run with the summed operators read as 0, plus the program run with every other operator and tap read as 0 and the principal read in both.
+
+**Which of them a note sums** is decided once, at the trigger, after random phase. A candidate is summed only when all of the following hold:
+
+- it is a sample operator read plainly: no sample modification, no invert-loop or funk-repeat window, and not a chip;
+- it is positioned inside a forward or ping-pong loop of 2 to 16384 frames;
+- its **band** times its playback rate at the trigger is below **0.4**.
+
+The band is the largest difference between neighbouring values of the loop, divided by π × (its highest value − its lowest), with values decoded as the sampler decodes them. For a forward loop the step from its last frame to its first counts too. A silent loop has band 0. The band is in cycles per frame of the sample, and it bounds the loop's content from above: it is a sine's own frequency, and higher for anything with a corner or noise in it.
+
+The choice holds for the note and travels with its ghost. A summed operator past the first has its filter coefficients computed for the engine's rate.
+
+**Per output sample:**
+
+1. The `N` sub-steps run as above. Every summed operator reads 0 and is neither read nor moved. When every operator the rack has sounding is summed or is the shared principal, the sub-steps and the low-pass are skipped altogether.
+2. The algorithm runs once more as a rack with `N = 1` would run it, with these values:
+   - Every operator that is not summed reads 0, and every z⁻¹ tap reads 0.
+   - The shared principal reads the value its last sub-step produced. Where there were no sub-steps, it is read itself.
+   - A summed operator is read and moved at its whole `current_playback_rate`, with its level chain and pitch glide run once, as at `N = 1`. When *f* = band × `current_playback_rate` exceeds 0.45, its value is scaled by `clamp((0.5 − f) × 20, 0, 1)`, standing in for the low-pass it skips.
+3. That run's value is added to the output sample **one output sample late**: it is held for a frame, and the value held before is added. The low-pass delays what goes through it by almost exactly one output sample (0.987 of one at 0 Hz at `N = 4`), so the two halves of a rack stay in step. The held value is zero at a trigger and travels with a ghosted rig.
+
+**Cost.** A rack takes the lane's voice plus one background voice per sounding operator beyond the first, and costs `N` sample fetches per sounding operator per output sample, or one for a summed operator ([above](#summed-operators)). A released rack keeps that whole cost for as long as it rings, because what rings is the rack and not a snapshot of it. Unlike a layered metainstrument, none of it reaches the mix as a separate source: however many operators a rack has, it is one note in one place — and it is **one note against the polyphony limit** ([§1.2](#1-2-lanes-and-voices)): the limit counts ghosts and layer children, and a ghosted rack is one of them, but an operator is an operand of the note it shapes and **MUST NOT** be counted. Its operator voices come with the rack and go with it: a rack the limit evicts is ramped out whole, and an operator is never evicted on its own.
 
 **A DSP-only principal.** Operator 0 is **DSP-only** when the program's last two words are `$0000 $FF01` and no other word names operator 0, in any class: the whole patch is multiplied by it and it is read nowhere else. Its instrument is then the instrument's shared processing and not one of its oscillators — a constant (an editor's Easy Mode writes a looped sample of `$FF`, at rate 0 so the read never leaves its first frame and the interpolator returns exactly 1.0), whose envelope, filter and pan the mixer applies to the finished patch as it applies any principal's. Nothing in playback changes for it: the rule exists for **`S $Apsd`** ([Note Effects](TAUD_NOTE_EFFECTS.md), Instrument Sound Control), which on a live rack sets operator *k*'s active auto-vibrato speed to `s × 17` and depth to `d × 17` for the note, *k* = *p* + 1 when the principal is DSP-only and *k* = *p* otherwise; an operator that is not sounding, or *k* past the rack's end, takes nothing. On a rack the command is the rack's alone, so a PSG operator in it takes no register write from it.
 
