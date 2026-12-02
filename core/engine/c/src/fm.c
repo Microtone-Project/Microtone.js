@@ -384,8 +384,11 @@ static double fm_run_program(TaudEngine *e, TaudFmRig *rig, int interpMode, doub
                 val = 0.0;
             } else {
                 /* Above 0.45 of the engine's rate it fades out by 0.5, where
-                 * the rack's own low-pass would have taken it. */
-                double f = rig->band[k] * rig->voices[k]->currentPlaybackRate;
+                 * the rack's own low-pass would have taken it. A ghost's
+                 * rack keeps the mask but not an operator that had already
+                 * stopped (ghost_rig): that one reads 0. */
+                const TaudVoice *ov = rig->voices[k];
+                double f = ov != NULL ? rig->band[k] * ov->currentPlaybackRate : 0.0;
                 val = fm_eval_operator(e, rig, k, interpMode, spt, 0.0, frame, 0, 1);
                 if (f > 0.45) val *= f >= 0.5 ? 0.0 : (0.5 - f) * 20.0;
             }
