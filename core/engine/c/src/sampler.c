@@ -93,9 +93,26 @@ static int pcm_to_15bit(double x)
 #define READ(ix) (plain ? pool_point(e, sampleLen, binMax, basePtr, (ix)) \
                         : read_sample_point(e, v, inst, (ix), sampleLen, binMax, basePtr))
 
-#if SINC_WIDTH != 3
-#error "interpolate_channel's sinc path is written out for a kernel of width 3"
-#endif
+/* The 4-point cubic Hermite of spec §8.3 (Catmull-Rom; Niemitalo's x-form):
+ * the segment's coefficients from the four bytes around it, the cubic
+ * evaluated term by term. The order of every operation is part of the result. */
+static inline double hermite4(double ym1, double y0, double y1, double y2, double x)
+{
+    double c1 = 0.5 * (y1 - ym1);
+    double c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+    double c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
+    return y0 + c1 * x + c2 * (x * x) + c3 * (x * x * x);
+}
+
+/* The Hermite's impulse response t samples from its centre: what one byte
+ * weighs at a position outside [i0, i0 + 1). */
+static double hermite_kernel(double t)
+{
+    double a = fabs(t);
+    if (a < 1.0) return (1.5 * a - 2.5) * (a * a) + 1.0;
+    if (a < 2.0) return ((-0.5 * a + 2.5) * a - 4.0) * a + 2.0;
+    return 0.0;
+}
 
 /* Interpolate ONE channel at the voice's current position WITHOUT advancing it. */
 static double interpolate_channel(TaudEngine *e, TaudVoice *v, TaudInst *inst, int interpMode,
@@ -107,48 +124,36 @@ static double interpolate_channel(TaudEngine *e, TaudVoice *v, TaudInst *inst, i
 
     switch (interpMode) {
     case INTERP_DEFAULT: {
-        /* The windowed sinc of spec §8.3: the position's fraction picks one
-         * of SINC_PRECISION phases (downwards — the kernel is not
-         * interpolated between them), and the phase's coefficients weigh the
-         * bytes around the position. */
-        double acc = 0.0;
-        double qd;
-        int q, j;
+        /* The 4-point Hermite of spec §8.3, over the bytes i0 − 1 … i0 + 2. */
+        double acc;
+        int j;
         if (plain) {
             int64_t base = (int64_t)basePtr + i0;
-            /* The JS guard is `base + SINC_WIDTH <= binMax`; a trimmed pool
-             * also needs every tap inside it, and when one is not the
-             * clamped path below reads the same zeros the full pool holds. */
-            if (i0 >= SINC_WIDTH && i0 + SINC_WIDTH <= sampleLen - 1 && base + SINC_WIDTH <= binMax &&
-                (uint64_t)(base + SINC_WIDTH) < e->samplePoolLen) {
-                /* The interior, which is nearly always: every tap is inside
-                 * the sample and the pool, and i0 was not clamped, so frac is
-                 * in [0, 1) and the phase is a row of the table. */
+            /* The interior, which is nearly always: every tap is inside the
+             * sample and the pool, and i0 was not clamped, so frac is in
+             * [0, 1). Otherwise the paths below read the same bytes. */
+            if (i0 >= HERMITE_BEHIND && i0 + HERMITE_AHEAD <= sampleLen - 1 && base + HERMITE_AHEAD <= binMax &&
+                (uint64_t)(base + HERMITE_AHEAD) < e->samplePoolLen) {
                 const uint8_t *bin = e->sampleBin + base;
                 const double *pcm = e->pcmU8;
-                const double *k = e->sincPhase + SINC_TAPS * (int)(frac * SINC_PRECISION);
-                acc += pcm[bin[-2]] * k[0];
-                acc += pcm[bin[-1]] * k[1];
-                acc += pcm[bin[0]] * k[2];
-                acc += pcm[bin[1]] * k[3];
-                acc += pcm[bin[2]] * k[4];
-                acc += pcm[bin[3]] * k[5];
-                return acc;
+                return hermite4(pcm[bin[-1]], pcm[bin[0]], pcm[bin[1]], pcm[bin[2]], frac);
             }
         }
-        /* The same sum where a tap may fall off the sample (it reads the
-         * nearest byte the sample has), where the position itself has left
-         * it (frac is then outside [0, 1), and the taps it still reaches are
-         * the ones within SINC_WIDTH of it), or where the instrument's bytes
-         * are being modified as they are read. */
-        qd = floor(frac * SINC_PRECISION);
-        if (!(qd >= -2.0 * SINC_TABLE_SIZE && qd <= 2.0 * SINC_TABLE_SIZE)) return 0.0; /* out of every tap's reach */
-        q = (int)qd;
-        for (j = -SINC_WIDTH; j <= SINC_WIDTH; j++) {
-            int idx = abs(j * SINC_PRECISION - q);
-            if (idx >= SINC_TABLE_SIZE) continue;
-            acc += (plain ? pool_point(e, sampleLen, binMax, basePtr, i0 + j)
-                          : read_sample_point(e, v, inst, i0 + j, sampleLen, binMax, basePtr)) * e->sincTable[idx];
+        /* A tap off the sample reads the nearest byte it has; the
+         * instrument's bytes may be modified as they are read. */
+        if (frac >= 0.0 && frac < 1.0) {
+            return hermite4(READ(i0 - 1), READ(i0), READ(i0 + 1), READ(i0 + 2), frac);
+        }
+        /* The position itself has left the sample (a funk-repeat window may
+         * reach past its end): frac is outside [0, 1), and the bytes still
+         * within the kernel's two samples of it are summed by their weight.
+         * Past those the voice is silent. */
+        if (!(frac > -4.0 && frac < 5.0)) return 0.0; /* out of every tap's reach */
+        acc = 0.0;
+        for (j = -2; j <= 3; j++) {
+            double w = hermite_kernel(frac - j);
+            if (w == 0.0) continue;
+            acc += READ(i0 + j) * w;
         }
         return acc;
     }
@@ -449,7 +454,7 @@ double te_fetch_tracker_sample_sub(TaudEngine *e, TaudVoice *v, TaudInst *inst, 
 }
 
 /* One sub-step of an FM operator (fm.c), the common case written out: the
- * windowed sinc over a plain sample, every tap inside it, no crossfade under
+ * Hermite over a plain sample, every tap inside it, no crossfade under
  * way, no funk window, not ramping out. It is te_fetch_tracker_sample_sub
  * with the branches that case never takes left out — the same arithmetic in
  * the same order, so the same bits — and anything else goes to that. A rack
@@ -465,18 +470,11 @@ double te_fetch_operator_sub(TaudEngine *e, TaudVoice *v, TaudInst *inst, int in
         double pos = posOffset != 0 ? wrap_read_pos(v, v->samplePos + posOffset, sampleLen) : v->samplePos;
         int i0 = iclamp((int)trunc(dclamp(pos, -2147483648.0, 2147483647.0)), 0, sampleLen - 1);
         int64_t base = (int64_t)v->activeSamplePtr + i0;
-        if (i0 >= SINC_WIDTH && i0 + SINC_WIDTH <= sampleLen - 1 && base + SINC_WIDTH <= SAMPLE_BIN_TOTAL - 1 &&
-            (uint64_t)(base + SINC_WIDTH) < e->samplePoolLen) {
+        if (i0 >= HERMITE_BEHIND && i0 + HERMITE_AHEAD <= sampleLen - 1 &&
+            base + HERMITE_AHEAD <= SAMPLE_BIN_TOTAL - 1 && (uint64_t)(base + HERMITE_AHEAD) < e->samplePoolLen) {
             const uint8_t *bin = e->sampleBin + base;
             const double *pcm = e->pcmU8;
-            const double *k = e->sincPhase + SINC_TAPS * (int)((pos - i0) * SINC_PRECISION);
-            double acc = 0.0;
-            acc += pcm[bin[-2]] * k[0];
-            acc += pcm[bin[-1]] * k[1];
-            acc += pcm[bin[0]] * k[2];
-            acc += pcm[bin[1]] * k[3];
-            acc += pcm[bin[2]] * k[4];
-            acc += pcm[bin[3]] * k[5];
+            double acc = hermite4(pcm[bin[-1]], pcm[bin[0]], pcm[bin[1]], pcm[bin[2]], pos - i0);
             advance_plain(e, v, sampleLen, v->currentPlaybackRate / n);
             return acc;
         }

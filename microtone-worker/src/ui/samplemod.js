@@ -85,7 +85,7 @@ export const MOD_MAX = MOD_RND8;
 /**
  * Integer avalanche (the murmur3 finaliser's shape): (seed, i) → a uint32 with
  * no visible structure. It has to be a pure FUNCTION of the byte's index, not a
- * stream — one output sample reads the same position through every sinc tap and
+ * stream — one output sample reads the same position through every interpolator tap and
  * every channel, and a fresh draw per read would smear the whole sample into
  * white noise regardless of the reach. This IS the per-byte randomness.
  */

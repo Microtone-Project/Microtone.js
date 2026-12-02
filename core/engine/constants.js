@@ -1,6 +1,6 @@
 // Taud engine constants — port of AudioAdapter.kt companion object (scalar part).
 // Source: tsvm_core/src/net/torvald/tsvm/peripheral/AudioAdapter.kt:149-250
-// Lookup tables (sinc, SNES gauss, Amiga filter coefficients) live in tables.js.
+// Lookup tables (SNES gauss, Amiga filter coefficients) live in the C engine's tables.c.
 
 // ── Output sampling rate (web item 108) ───────────────────────────────────
 // DELIBERATE web divergence from Kotlin's fixed 32000. Browsers run their
@@ -212,11 +212,6 @@ export const INTERP_A500 = 2;
 export const INTERP_A1200 = 3;
 export const INTERP_SNES = 4;
 export const INTERP_NES_DPCM = 5;
-
-// Fast Sinc kernel geometry (table itself is generated in tables.js).
-export const SINC_WIDTH = 3;
-export const SINC_PRECISION_SHIFT = 10;
-export const SINC_PRECISION = 1 << SINC_PRECISION_SHIFT; // 1024
 
 // Note-word sentinels (terranmon.txt:3040-3049).
 export const NOTE_NOP = 0x0000;

@@ -353,7 +353,7 @@ export class ProjectView {
         [0, t("proj.toneLinear")], [1, t("proj.toneAmiga")], [2, t("proj.toneLinearHz")],
       ], (v) => this.op("globalFlags", (song.globalFlags & ~3) | v)),
       sel(t("proj.interpolation"), (song.globalFlags >> 2) & 7, [
-        [0, t("proj.interpFastSinc")], [1, t("proj.interpNone")], [2, t("proj.interpAmiga500")],
+        [0, t("proj.interpHermite")], [1, t("proj.interpNone")], [2, t("proj.interpAmiga500")],
         [3, t("proj.interpAmiga1200")], [4, t("proj.interpSnes")], [5, t("proj.interpNes")],
       ], (v) => this.op("globalFlags", (song.globalFlags & ~0x1c) | (v << 2))),
       // Surround model (#998) — the song's own `ss` flag, not a playback option:

@@ -159,7 +159,7 @@ This byte is the file-level form of effect `1` and is applied before the first r
 | Bits | Field | Values |
 |---|---|---|
 | `ff` (0…1) | Tone mode | 0 = linear pitch slides (in note-word units), 1 = Amiga period slides, 2 = linear-frequency (Hz) slides, 3 = **RESERVED** |
-| `rrr` (2…4) | Interpolation | 0 = default (windowed sinc), 1 = none, 2 = Amiga 500, 3 = Amiga 1200, 4 = SNES 4-tap Gaussian, 5 = NES DPCM simulation |
+| `rrr` (2…4) | Interpolation | 0 = default (4-point Hermite), 1 = none, 2 = Amiga 500, 3 = Amiga 1200, 4 = SNES 4-tap Gaussian, 5 = NES DPCM simulation |
 | 5…7 | — | **RESERVED** |
 
 Effect `1` may change these at runtime, but the change does not persist: starting a song re-applies the file's byte.

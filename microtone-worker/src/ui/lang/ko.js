@@ -2910,7 +2910,7 @@ export default {
   "proj.toneAmiga": "Amiga 주기",
   "proj.toneLinearHz": "선형 주파수 (Hz)",
   "proj.interpolation": "보간",
-  "proj.interpFastSinc": "고속 sinc",
+  "proj.interpHermite": "에르미트",
   "proj.interpNone": "없음 (ZOH)",
   "proj.interpAmiga500": "Amiga 500",
   "proj.interpAmiga1200": "Amiga 1200",

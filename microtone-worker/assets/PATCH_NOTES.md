@@ -14,6 +14,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Click the top bar's **Cue** and **Row** to count where the song is in **Bar** and **Beat** (`Bar 12 Beat 3.2`). The choice is saved with the song, and a control surface's display switches with it either way.
 - **Cue highlights**: a cue in another metre can band its rows its own way — on the Timeline's row menu and the Cues view's command columns. Bars and beats are counted by them.
 
+**The default interpolation is now Hermite, closer to the old trackers' sound**: samples are read through a 4-point cubic Hermite instead of a windowed sinc, which keeps a little more of the bright edge a low-rate 8-bit sample has.
+
+- Every song that uses the default interpolation sounds slightly different at the very top: the faint high shimmer of a sample played below its own rate is a few dB louder, and the body of the sound is unchanged. On a typical drum lane the difference is about 40 dB below the music.
+- The Project view's **Interpolation** menu calls it **Hermite** (it was *Fast sinc*). Songs keep their setting, and the other modes (None, Amiga 500, Amiga 1200, SNES, NES DPCM) sound as they did.
+- It is also a little cheaper to play: 2–8 % less engine time, the most on FM racks.
+
 **Find and Find & Change on the cue sheet**: **Ctrl+F** on the Cues view finds pattern numbers and commands, and Find & Change sets, moves or clears pattern numbers in one step.
 
 - Find a pattern number, a range of them, every empty or filled slot, or a command (any, or one kind), cue by cue.

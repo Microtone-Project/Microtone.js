@@ -1453,7 +1453,7 @@ The interpolation mode comes from the global behaviour flags and applies to ever
 
 | Mode | Algorithm |
 |---|---|
-| 0 — default | Windowed sinc: a Hann-windowed sinc kernel three samples wide each way, tabulated at 1024 sub-sample phases and read at the phase the position falls in ([below](#the-windowed-sinc)) |
+| 0 — default | 4-point cubic Hermite (Catmull-Rom): a cubic through the two bytes around the position, its slopes taken from the bytes either side of them ([below](#the-4-point-hermite)) |
 | 1 — none | Zero-order hold — take the sample under the integer position |
 | 2 — Amiga 500 | Zero-order hold, plus a post-mix one-pole low-pass at 4420.971 Hz and the optional LED filter |
 | 3 — Amiga 1200 | Zero-order hold, plus the optional LED filter only: the A1200's own one-pole sits at ~34 kHz, above Nyquist at any rate the engine runs at, and is bypassed |
@@ -1464,26 +1464,37 @@ The Amiga LED filter is a second-order section at 3090.533 Hz with Q = 0.660225,
 
 SNES and NES DPCM modes carry per-voice state (the DPCM counter), and a stereo voice keeps a separate counter per channel.
 
-#### The windowed sinc
+#### The 4-point Hermite
 
-The kernel is a table, and a voice reads it **without interpolating between its entries**. `T(i)` is the kernel `i ÷ 1024` samples from its centre:
+The default interpolation is the 4-point, third-order Hermite — Olli Niemitalo's *Polynomial Interpolators for High-Quality Resampling of Oversampled Audio* (2001), §6.4, in his x-form. It was chosen over a windowed sinc for its SOUND: it lets through more of the images an upsampled 8-bit sample carries, a little of the brightness of the old trackers' plain interpolators, and it is cheaper.
 
-```
-T(0) = 1
-T(i) = sin(π i ÷ 1024) ÷ (π i ÷ 1024) × (0.5 + 0.5 cos(π i ÷ 3072)),   i = 1…3071
-T(i) = 0,                                                             i ≥ 3072
-```
+A voice at sample position `pos` takes `i0 = trunc(pos)` clamped to the sample (`0`…`length − 1`) and `x = pos − i0`. `s(n)` is the sample's byte `n` as a number, `(byte − 127.5) ÷ 127.5`; an `n` outside the sample reads the nearest byte it has.
 
-A voice at sample position `pos` takes `i0 = trunc(pos)` clamped to the sample (`0`…`length − 1`) and the **phase** `q = floor((pos − i0) × 1024)`, and sounds
+While `0 ≤ x < 1` — always, inside a sample — the voice sounds the cubic through `s(i0)` and `s(i0 + 1)`:
 
 ```
-out = Σ s(i0 + j) × T(|1024 j − q|),   j = −3, −2, … +3
+y₋₁ = s(i0 − 1),  y₀ = s(i0),  y₁ = s(i0 + 1),  y₂ = s(i0 + 2)
+c1  = 0.5 × (y₁ − y₋₁)
+c2  = y₋₁ − 2.5 × y₀ + 2 × y₁ − 0.5 × y₂
+c3  = 0.5 × (y₂ − y₋₁) + 1.5 × (y₀ − y₁)
+out = y₀ + c1 × x + c2 × (x × x) + c3 × (x × x × x)
 ```
 
-- `s(n)` is the sample's byte `n` as a number, `(byte − 127.5) ÷ 127.5`; an `n` outside the sample reads the nearest byte it has.
-- The terms are added in ascending `j`, starting from zero — the order is part of the result ([§13](#13-determinism)).
-- Inside a sample `q` is 0…1023 and tap −3 lies where the kernel is zero, so six bytes are read, with the six coefficients of that phase. A position past the sample's end (a funk-repeat window may reach there) has a larger `q` and reaches only the taps still within three samples of it; past those the voice is silent.
-- The phase is taken **downwards**: not rounded, and not blended with the next one. What that costs is a timing error of under 1⁄1024 of a sample, some 70 dB below the signal — beneath the noise an 8-bit sample carries — and what it buys is a kernel of six table reads.
+Every line is evaluated left to right as written, the parenthesised products first; the order is part of the result ([§13](#13-determinism)).
+
+A position that has left the sample (one before its start, or past its end, where a funk-repeat window may reach) has `x` outside `[0, 1)`. There the voice sums the bytes the kernel still reaches, by their weight:
+
+```
+out = Σ s(i0 + j) × h(x − j),   j = −2, −1, … +3, in ascending j from zero, skipping terms with h = 0
+
+h(t) = (1.5 a − 2.5) × (a × a) + 1,          a = |t| < 1
+h(t) = ((−0.5 a + 2.5) × a − 4) × a + 2,     1 ≤ a < 2
+h(t) = 0,                                    a ≥ 2
+```
+
+`h` is the same interpolator written as an impulse response, so the two forms meet where they could both apply; past the taps' reach (`x ≤ −4` or `x ≥ 5`) the voice is silent.
+
+The cubic overshoots between bytes: beside an edge into a flat run by 4⁄54 of the step, and at most, for a full-scale sample, to ±1.25 (bytes −1, +1, +1, −1 read halfway). The interpolator does not clamp it.
 
 ### 8.4 Invert loop and funk repeat
 

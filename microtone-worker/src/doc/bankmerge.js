@@ -1449,9 +1449,10 @@ function easyCycleRecord(ptr, frames) {
 
 /**
  * A constant's record: 1.0 for ever, and nothing else about it. Its rate is
- * 0, so it never moves off its first frame: the interpolator reads a constant
- * exactly only where it reads no fraction, and a sinc read BETWEEN frames
- * comes out a few tenths of a percent low, rippling with the note's pitch.
+ * 0, so it never moves off its first frame and reads no fraction: an
+ * interpolator need not reproduce a constant between frames (the windowed sinc
+ * the engine once used came out a few tenths of a percent low there, rippling
+ * with the note's pitch).
  */
 function easyConstRecord(ptr) {
   return buildFreshInstRecord({

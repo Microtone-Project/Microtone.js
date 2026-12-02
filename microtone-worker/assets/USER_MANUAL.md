@@ -2780,7 +2780,7 @@ Then the per-song properties, applied live to playback:
 - **Rows per beat** and **Rows per bar** — the row highlighting the grids are banded with (display only). Also on the Timeline trough's right-click menu, see [The row trough](#the-row-trough).
 - **Global volume** and **Mixing volume** (0–255).
 - **Tone-slide mode** — Linear pitch (slides in note words), Amiga period, or Linear frequency.
-- **Interpolation** — Fast sinc, None (ZOH), Amiga 500, Amiga 1200, SNES gaussian, NES DPCM.
+- **Interpolation** — Hermite (smooth, a little bright, the default), None (ZOH), Amiga 500, Amiga 1200, SNES gaussian, NES DPCM.
 - **Panning model** — Stereo, Planar (360°) or Spatial (sphere); see [Surround panning](#surround-panning).
 - **Notation** — the display pitch table. Changing it only relabels notes; use **Retune…** to actually move them (see [Microtonality in depth](#microtonality-in-depth)).
 - **Tuning** — the concert pitch the whole song is played at (see below).

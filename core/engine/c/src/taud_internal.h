@@ -85,10 +85,10 @@
 #define INTERP_SNES 4
 #define INTERP_NES_DPCM 5
 
-#define SINC_WIDTH 3
-#define SINC_PRECISION 1024
-#define SINC_TABLE_SIZE (SINC_PRECISION * SINC_WIDTH)
-#define SINC_TAPS (SINC_WIDTH * 2)   /* the taps a phase in [0, 1) reaches: −2…+3 */
+/* The default interpolation's reach (engine spec §8.3): the 4-point cubic
+ * Hermite reads the bytes i0 − 1 … i0 + 2 around a position in [i0, i0 + 1). */
+#define HERMITE_BEHIND 1
+#define HERMITE_AHEAD 2
 
 #define NUM_INTERRUPTS 16
 #define AUDITION_SLOT 1024
@@ -1644,13 +1644,6 @@ typedef struct TaudEngine {
     uint32_t mulberry;
 
     /* Tables. */
-    /* The sinc kernel (engine spec §8.3): sincTable[i] is the Hann-windowed
-     * sinc at i ÷ SINC_PRECISION samples from the centre, and 0 at the last
-     * entry, where the window ends. sincPhase is the same numbers laid out
-     * for the sampler: row p holds the six coefficients of sub-sample phase
-     * p, for the taps −2…+3. */
-    double sincTable[SINC_TABLE_SIZE + 1];
-    double sincPhase[SINC_PRECISION * SINC_TAPS];
     /* The FM racks' oversampling factor at this rate, and their low-pass:
      * b0, b1, b2, a1, a2 of each section (a0 = 1), in the order they run. */
     int fmOversample;

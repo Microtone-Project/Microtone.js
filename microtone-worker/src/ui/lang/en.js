@@ -2933,7 +2933,7 @@ export default {
   "proj.toneAmiga": "Amiga period",
   "proj.toneLinearHz": "Linear frequency (Hz)",
   "proj.interpolation": "Interpolation",
-  "proj.interpFastSinc": "Fast sinc",
+  "proj.interpHermite": "Hermite",
   "proj.interpNone": "None (ZOH)",
   "proj.interpAmiga500": "Amiga 500",
   "proj.interpAmiga1200": "Amiga 1200",

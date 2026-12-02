@@ -1,7 +1,7 @@
 // The tables and pitch arithmetic the page computes with — FINETUNE_OFFSET,
 // the effect opcodes, META_MIX_GAIN, the pitch conversions and slides (port of
 // AudioAdapter.kt 1406-1513, 1632-1690). The engine's own, and the tables only
-// it reads (the sinc kernel, SNES_GAUSS, MOD_SIN_TABLE, the Amiga filters, the
+// it reads (SNES_GAUSS, MOD_SIN_TABLE, the Amiga filters, the
 // FM decimator), are C: core/engine/c/src/tables.c.
 
 import {

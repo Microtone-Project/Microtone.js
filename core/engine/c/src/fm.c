@@ -410,7 +410,7 @@ double te_render_fm_voice(TaudEngine *e, TaudVoice *voice, int interpMode, doubl
     if (rig->program == NULL) return 0.0;
     if (n <= 1) return fm_run_program(e, rig, interpMode, spt, frame, 0, 1, 0, false);
     /* Summed operators are read once a frame and added after the low-pass…
-     * only the sinc reads them (another interpolation runs the whole rack
+     * only the default interpolation reads them (another runs the whole rack
      * at its own rate). */
     summed = interpMode == INTERP_DEFAULT ? rig->summed : 0;
     if (summed == 0 || !rig->allSummed) {
