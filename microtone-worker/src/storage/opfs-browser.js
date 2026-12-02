@@ -187,6 +187,10 @@ export async function soundfontFile(name) {
   return (await dir.getFileHandle(name)).getFile();
 }
 
+/** The stored file as an archive reads it, in parts (core/format/tsar.js
+ *  openTsar): here the File itself, which slices. */
+export const soundfontSource = soundfontFile;
+
 export async function removeSoundfont(name) {
   try {
     const dir = await projectsDir(false, SOUNDFONT_DIR);

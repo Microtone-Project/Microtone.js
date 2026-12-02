@@ -19,12 +19,13 @@ import {
   loadConverterRuntime, runConverter, tsarArgv, taudifyArgv, sfzArgv, buildArgv, progressOf,
 } from "../../src/convert/convert-core.js";
 import {
-  openTsar, readProgram, readSample, programBank, fadeStored, isTsar, programAt,
+  openTsar, readProgram, readSample, programBank, fadeStored, isTsar, programAt, bankParsed,
   TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
 } from "../../core/format/tsar.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif } from "../../src/doc/document.js";
-import { tsarBank, tsarPoolNeed } from "../../src/doc/tsarbank.js";
+import { tsarBank, tsarPoolNeed, tsarSelection } from "../../src/doc/tsarbank.js";
+import { SAMPLEINST_SIZE } from "../../core/format/taud-const.js";
 import { makeStereoSf2 } from "../fixtures/sf2.js";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { parsePatchesBlob } from "../../core/engine/inst.js";
@@ -351,7 +352,8 @@ const folder = (name, sfz, samples) => [
   ...Object.entries(sfz).map(([f, body]) => ({ path: `/sfz/${name}/${f}.sfz`, bytes: text(body) })),
 ];
 
-function archiveOf(name, inputs) {
+/** The archive sfz2sf2 --tsar makes of a folder, open; its bytes as `bytes`. */
+async function archiveOf(name, inputs) {
   const made = runConverter(py, {
     script: SFZ2SF2_SOURCE, argv: sfzArgv(`/sfz/${name}`, "/out.tsar", "/out.json", name, name),
     inputs, output: "/out.json", onLog: quiet,
@@ -361,7 +363,7 @@ function archiveOf(name, inputs) {
       return bytes;
     }),
   });
-  return openTsar(made[0]);
+  return Object.assign(await openTsar(made[0]), { bytes: made[0] });
 }
 
 /** Program `i` in an engine of its own, and a striker: the sample each of
@@ -472,4 +474,98 @@ test("sfz2sf2 --tsar: uneven random ranges keep their chances through the engine
   const once = ptrs.find((p) => lists.filter((q) => q.samplePtr === p).length === 1);
   const share = got.filter((x) => x === once).length / got.length;
   assert.ok(share > 0.18 && share < 0.32, `the quarter's sample about a quarter of the time: ${share}`);
+});
+
+// ── Trimmed to the song: what Trim asks for, and what a full pool gets ──
+
+test("tsarBank trim: only the patches the song can strike come in, every alternative of a struck key kept", async () => {
+  const arc = await archiveOf("Zones", folder("Zones", {
+    keys: `<region> lokey=0 hikey=59 pitch_keycenter=48 sample=a.wav
+<group> lokey=60 hikey=71 pitch_keycenter=64 seq_length=2
+<region> seq_position=1 sample=b.wav
+<region> seq_position=2 sample=c.wav
+<group>
+<region> lokey=72 hikey=127 pitch_keycenter=84 sample=d.wav
+`,
+  }, ["a", "b", "c", "d"]));
+  const play = smf([[0, 0]], [[0, 64, 100, 0, 96], [0, 66, 80, 96, 96]]);
+  const { tpif, programs } = runConverter(py, {
+    script: "midi2taud.py",
+    argv: buildArgv({ isMidi: true, inPath: "/in.mid", rpb: null, sf2Path: "/z.tsar", tsar: true, outPath: "/out.tpif" }),
+    inputs: [{ path: "/in.mid", bytes: play }, { path: "/z.tsar", bytes: arc.bytes }],
+    output: "/out.tpif", cleanup: ["/out.tpif.json"], onLog: quiet,
+    read: (p) => ({ tpif: p.FS.readFile("/out.tpif"),
+                    programs: JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.tpif.json"))).programs }),
+  });
+  assert.deepEqual(programs, [0]);
+  const song = parseTaud(tpif);
+  const songDoc = new Document(combineTpif(bankParsed(new Uint8Array(SAMPLEINST_SIZE)), song));
+  const whole = (await tsarBank(arc, programs, { bpm: song.songs[0].bpm, fold: true })).doc;
+  const cut = (await tsarBank(arc, programs, { bpm: song.songs[0].bpm, fold: true, trim: songDoc })).doc;
+  const zones = (doc) => doc.instruments[1].extraPatches.map((p) => `${p.pitchStart}-${p.pitchEnd}`);
+  const at = (k) => 0x5000 + ((k - 60) * 4096) / 12;
+  const covering = (doc, k) => doc.instruments[1].extraPatches.filter((p) => p.pitchStart <= at(k) && at(k) <= p.pitchEnd).length;
+  assert.equal(covering(whole, 30) + covering(whole, 100) > 0, true, `the whole program has the far zones: ${zones(whole)}`);
+  assert.equal(covering(cut, 30) + covering(cut, 100), 0, `trimmed, they are gone: ${zones(cut)}`);
+  assert.equal(covering(cut, 64), covering(whole, 64), "the struck key keeps both turns");
+  assert.equal(covering(cut, 64), 2);
+  assert.equal(cut.instruments[1].patchMode, 1, "still a round robin");
+  const bytes = (doc) => doc.sampleList().reduce((n, e) => n + e.len, 0);
+  assert.ok(bytes(cut) < bytes(whole), `${bytes(cut)} < ${bytes(whole)} pool bytes`);
+});
+
+test("tsarSelection: a MIDI address finds its program as sf2bank finds a preset", () => {
+  const arc = { info: { INAM: "T" }, programs: [
+    { index: 0, bank: 0, program: 5 }, { index: 1, bank: 8, program: 5 }, { index: 2, bank: 128, program: 0 },
+    { index: 3, bank: 3, program: 9 }, { index: 4, bank: 1, program: 9 }, { index: 5, bank: 128, program: 16 },
+  ] };
+  assert.deepEqual(tsarSelection(arc, [[8, 5], [7, 5], [128, 16], [128, 25], [2, 9]]), [1, 0, 5, 2, 4],
+    "the address; else bank 0 (a kit: kit 0); else the lowest bank with the program");
+  assert.throws(() => tsarSelection(arc, [[0, 77]]), /no preset 0:77/);
+});
+
+// ── Motif's bank from an archive ──
+
+test("Motif through an archive builds the song it builds through the .sf2's bank", async () => {
+  const { buildProject } = await import("../../src/motif/build.js");
+  const src = `tml 2
+song { title: "Arc", bars: 2, bar_rows: 16, beat_rows: 4, tempo: 140, retune: true }
+instrument MONO { bank: 0, program: 3 }
+instrument SPLIT { bank: 0, program: 0 }
+lane m { inst: MONO }
+lane s { inst: SPLIT }
+section "all" 1..2
+melody(m, 0, "C4:4@50 E4:4@40 G4:8@60")
+melody(s, 0, "C3:8@45 G3:8@30")
+`;
+  const arc = await openTsar(archive);
+  const viaSf2 = await buildProject(src, {
+    sf2Bank: async (selection, { bpm }) => runConverter(py, {
+      script: SF2BANK_SOURCE, argv: ["build", "/in.sf2", "/sel.json", "/out.tsii", "--bpm", String(bpm)],
+      inputs: [{ path: "/in.sf2", bytes: taudified },
+               { path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify(selection)) }],
+      output: "/out.tsii", onLog: quiet,
+    }),
+  });
+  const viaArc = await buildProject(src, {
+    sf2Bank: async (selection, { bpm }) => {
+      const { doc } = await tsarBank(arc, tsarSelection(arc, selection), { bpm, fold: true });
+      return { sampleInstImage: doc.sampleInstImage, ixmp: doc.ixmp, projSections: doc.projSections };
+    },
+  });
+  const a = viaSf2.doc, b = viaArc.doc;
+  const cells = (doc) => doc.songs[0].patterns.map((rows) => rows?.map((c) => `${c.note}:${c.instrment}:${c.volume}:${c.effect}`).join(" "));
+  assert.ok(cells(a).join("").includes(":1:") && cells(a).join("").includes(":2:"), "both instruments play");
+  assert.deepEqual(cells(b), cells(a));
+  // the instruments the song plays, by what they are (where they sit differs)
+  const pcm = (doc, ptr, len) => Buffer.from(doc.sampleInstImage.subarray(ptr, ptr + len)).toString("base64");
+  const what = (doc, slot) => {
+    const inst = doc.instruments[slot];
+    if (inst.isMeta) return { layers: inst.metaLayers.map((l) => what(doc, l.instIdx & 0x3ff)) };
+    return { base: pcm(doc, inst.samplePtr, inst.sampleLength), fade: inst.fadeout, mode: inst.patchMode,
+             patches: (inst.extraPatches ?? []).map((p) => ({ ...p, samplePtr: 0, pcm: pcm(doc, p.samplePtr, p.sampleLength) })) };
+  };
+  for (const slot of [1, 2]) assert.deepEqual(what(b, slot), what(a, slot), `slot ${slot}`);
+  assert.ok(viaSf2.report.retunedGroups > 0, "the zones were measured and re-tuned");
+  assert.equal(viaArc.report.retunedGroups, viaSf2.report.retunedGroups);
 });

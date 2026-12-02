@@ -5,6 +5,8 @@
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif, BANK_SECTIONS } from "../doc/document.js";
 import { tsarBank } from "../doc/tsarbank.js";
+import { bankParsed } from "../../core/format/tsar.js";
+import { SAMPLEINST_SIZE } from "../../core/format/taud-const.js";
 import { DocSync } from "../doc/sync.js";
 import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
@@ -233,12 +235,24 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
       // the archive as they are, fades fitted to the song's tempo, and the
       // song laid over them — already parsed, for loadBytes.
       const { tpif, programs } = await convertToTaud(name, bytes,
-        { tsar: { name: sf2.name, blob: sf2.blob }, rpb, keepDuplicatePatterns,
+        { tsar: { name: sf2.name, blob: sf2.blob ?? await sf2.fetchBlob() }, rpb, keepDuplicatePatterns,
           realign, quantise, quantiseStrength, onStatus: progress.log });
       const song = parseTaud(tpif);
       progress.log(t("midi.tsarPrograms", { count: programs.length, name: sf2.name }));
-      const { doc: bankDoc, roots } = await tsarBank(sf2.arc, programs,
-        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples });
+      // Trimmed, every program keeps only the patches the song strikes: what
+      // the Trim box asks for, and what a song too big for the pool gets anyway.
+      const songDoc = new Document(combineTpif(bankParsed(new Uint8Array(SAMPLEINST_SIZE)), song));
+      const build = (trim) => tsarBank(sf2.arc, programs,
+        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples, trim: trim ? songDoc : null });
+      const fitted = (trim) => build(trim).catch((err) => { if (err.pool) return null; throw err; });
+      let made = await fitted(trimPatches);
+      if (!made && !trimPatches) {
+        progress.log(t("midi.tsarTrimmed"));
+        made = await fitted(true);
+      }
+      // Even trimmed, too much: the .sf2 path shrinks samples to fit; this one does not.
+      if (!made) throw new Error(t("midi.tsarTooBig", { count: programs.length, name: sf2.name }));
+      const { doc: bankDoc, roots } = made;
       if (roots.some((slot, k) => slot !== k + 1)) throw new Error("the archive's programs did not take $01 onwards");
       progress.done();
       return { parsed: combineTpif(bankDoc, song) };
@@ -784,8 +798,6 @@ async function importMidiInteractive({ toOpfs = false, folder = "" } = {}) {
       // untrimmed pool would overflow 8 MB (that path resamples EVERYTHING down).
       name: "trim", label: t("midi.trimPatches"), type: "checkbox", value: false,
       hint: t("midi.trimPatchesHint"),
-      // an archive's programs come whole: there is nothing to trim them by
-      enabledWhen: { field: "sf", not: archives },
     }, {
       // Item 90.1: SoundFont instruments built from a stereo sample pair are
       // mixed to mono by default — stereo doubles their pool cost, and pool

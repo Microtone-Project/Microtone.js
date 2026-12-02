@@ -262,7 +262,7 @@ Folded, a patch loses its `s` block and points at the folded span — or goes, w
 
 ### 9.4 Playing MIDI through an archive
 
-A MIDI file converted through an archive takes its instruments from the archive's programs, found by MIDI address: a bank and program change finds the program with that address, else the program at bank 0 with the same program number, else the first with that program number in any bank; a note on the percussion channel finds bank 128's program, else bank 128 program 0. Each program a song plays is imported whole, as an import from the archive would import it ([§9](#9-importing)), at the song's tempo — never trimmed to the notes the song plays, since a person goes on writing with it. Its `IMid` section gives the notes their volumes and their chokes.
+A MIDI file converted through an archive takes its instruments from the archive's programs, found by MIDI address: a bank and program change finds the program with that address, else the program at bank 0 with the same program number, else the first with that program number in any bank; a note on the percussion channel finds bank 128's program, else bank 128 program 0. Each program a song plays is imported whole, as an import from the archive would import it ([§9](#9-importing)), at the song's tempo, since a person goes on writing with it — unless asked to keep only what the song plays, or the programs whole do not fit the pool: then each program first loses the Ixmp patches no note of the song can strike (every alternative of a struck note stays), as a cleanup of unreachable patches would remove them after the import. Its `IMid` section gives the notes their volumes and their chokes.
 
 ## 10. Producing an archive
 

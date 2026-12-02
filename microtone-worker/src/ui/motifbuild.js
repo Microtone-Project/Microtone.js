@@ -1,9 +1,11 @@
 // Running a Motif build from the page. The work happens in the Motif worker
 // (src/motif/motif.worker.js); this side answers its one question — the
-// soundfont bank, which only the converter worker (Pyodide) can make — and
-// hands back the built project's bytes.
+// soundfont bank: an archive's programs read as they are (tsarbank.js, the
+// bundled GeneralUser GS among them), an .sf2's built by the converter worker
+// (Pyodide) — and hands back the built project's bytes.
 
 import { buildSf2Bank } from "../convert/convert.js";
+import { tsarBank, tsarSelection } from "../doc/tsarbank.js";
 import { MotifError } from "../motif/lexer.js";
 import { appSignature } from "../../core/format/taud-const.js";
 
@@ -35,8 +37,8 @@ export class MotifCancelled extends Error {
  * {bytes, report} (an uncompressed .taud, ready for parseTaud) and rejects
  * with a MotifError (line and column in `pos`), a MotifCancelled, or an Error.
  *
- * @param opts.resolveSoundfont  async (name) → {name, bytes}, or null when the
- *        person declines. `name` is the song's `soundfont`, null for the
+ * @param opts.resolveSoundfont  async (name) → {name, bytes} (an .sf2) or
+ *        {kind: "tsar", name, arc} (an archive), or null when the person declines. `name` is the song's `soundfont`, null for the
  *        bundled GeneralUser GS.
  * @param opts.resolvePack  async (name) → Uint8Array, or null when the person
  *        declines: the instrument pack an instrument's `pack` names
@@ -65,6 +67,13 @@ export function startMotifBuild(source, { resolveSoundfont, resolvePack, onProgr
               finish();
               reject(new MotifCancelled());
               return;
+            }
+            if (sf2.kind === "tsar") {
+              const { doc } = await tsarBank(sf2.arc, tsarSelection(sf2.arc, m.selection), { bpm: m.bpm, fold: true });
+              if (settled) return;
+              const bank = { sampleInstImage: doc.sampleInstImage, ixmp: doc.ixmp, projSections: doc.projSections };
+              worker.postMessage({ t: "bank", bank }, [bank.sampleInstImage.buffer]);
+              break;
             }
             const tsii = await buildSf2Bank(sf2.bytes, m.selection, { bpm: m.bpm, onStatus: (line) => onLog?.(line) });
             if (settled) return;

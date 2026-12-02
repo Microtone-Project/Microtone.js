@@ -13,7 +13,7 @@
 
 import {
   librarySoundfonts, libraryJobs, addSoundfontFiles, addSfzFolder, cancelJob, setSoundfontNote,
-  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails,
+  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails, convertLegacySoundfont,
 } from "../sflibrary.js";
 import * as opfs from "../../storage/opfs.js";
 import { pickFiles, pickFolder } from "../../storage/import-export.js";
@@ -74,7 +74,8 @@ export class SoundfontSection {
       const body = table.createTBody();
       const jobs = libraryJobs();
       for (const job of jobs) body.append(this._jobRow(job));
-      for (const sf of fonts) body.append(this._fontRow(sf));
+      const converting = new Set(jobs.map((j) => j.file));
+      for (const sf of fonts) body.append(this._fontRow(sf, converting));
       if (jobs.length === 0 && fonts.length === 0) {
         const tr = document.createElement("tr");
         const td = el("td", "dim", t("sf.none"));
@@ -124,7 +125,7 @@ export class SoundfontSection {
     await addSfzFolder(files, { confirmReplace });
   }
 
-  _fontRow(sf) {
+  _fontRow(sf, converting = new Set()) {
     const tr = document.createElement("tr");
     const name = el("td", "sf-name", sf.title);
     if (sf.source) name.title = t("sf.madeFrom", { name: sf.source });
@@ -150,6 +151,12 @@ export class SoundfontSection {
       const info = button(t("sf.detailsButton"), () => this.details(sf));
       info.title = t("sf.details", { name: sf.title });
       actions.append(info);
+    } else {
+      // an older soundfont works as it is; this makes it an archive like the rest
+      const conv = button(t("sf.convertLegacy"), () => convertLegacySoundfont(sf.file));
+      conv.title = t("sf.convertLegacyTitle", { name: sf.title });
+      conv.disabled = converting.has(`${sf.title}.tsar`);
+      actions.append(conv);
     }
     const dl = iconButton("download", () => downloadSoundfont(sf.file));
     dl.title = sf.kind === "tsar" ? t("sf.download") : t("sf.downloadLegacy");

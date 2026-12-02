@@ -940,11 +940,16 @@ json.dumps({"len": u16(4), "rate": u16(6), "ls": u16(10), "le": u16(12), "ratio"
   assert.equal(r.ratio, (r.le - r.ls) / 13, "O offsets follow the ratio actually applied");
 });
 
-test("the bundled soundfont keeps every looped zone's period (skips without the SF2)",
-  { skip: !existsSync(sf2Path) && "GeneralUser-GS.sf2 not present in repo root" },
+// sf2taudify's GeneralUser GS — what the bundled archive is built from
+// (tools/make-bundled-archive.js) — as a local copy, which git ignores.
+const taudifiedGu = [root + "assets/GeneralUser-GS.taud.sf2", root + "assets/GeneralUser-GS.taud.sf2.gz"].find(existsSync);
+
+test("sf2taudify keeps every looped zone's period of GeneralUser GS (skips without the SF2s)",
+  { skip: (!existsSync(sf2Path) || !taudifiedGu) && "GeneralUser-GS.sf2 or its sf2taudify build not present" },
   () => {
     py.FS.writeFile("/gu.sf2", readFileSync(sf2Path));
-    py.FS.writeFile("/gu.taud.sf2", gunzipSync(readFileSync(root + "assets/GeneralUser-GS.taud.sf2.gz")));
+    const taudified = readFileSync(taudifiedGu);
+    py.FS.writeFile("/gu.taud.sf2", taudifiedGu.endsWith(".gz") ? gunzipSync(taudified) : taudified);
     try {
       const r = JSON.parse(py.runPython(`
 import json, math

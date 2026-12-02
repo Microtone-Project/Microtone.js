@@ -1840,7 +1840,7 @@ instrument plays. Above it:
 
 Two rows of three: the top row fills a slot from outside the project, the bottom row makes something new inside it.
 
-- **New…** — pick presets from the bundled GeneralUser-GS SoundFont and merge them in. Once your [soundfont library](#soundfonts) holds any, a **Soundfont** dropdown at the top of the picker offers them beside the bundled one, with the note you left on each, and New… opens on the one you used last. A soundfont from the library is already converted, so its instruments come in at once, whole — each listed with the pool space it takes — and its round robins and random layers with them.
+- **New…** — pick presets from the bundled GeneralUser-GS SoundFont and merge them in. Once your [soundfont library](#soundfonts) holds any, a **Soundfont** dropdown at the top of the picker offers them beside the bundled one, with the note you left on each, and New… opens on the one you used last. The bundled soundfont and the library's are already converted, so their instruments come in at once, whole — each listed with the pool space it takes — and a library soundfont's round robins and random layers with them.
 - **Sample…** — build instruments from any audio file (`.wav`, `.mp3`, `.ogg`, `.flac`, …). The audio is decoded to mono and opens in the [Sample Lab](#the-sample-lab) for cropping, EQ and chopping before it is committed to the engine's 8-bit format.
 - **Import…** — merge instruments (with their samples and patches) from a `.taud`, `.tsii`, `.sf2`, `.tsar` or `.bnk` file. A checkbox picker lets you choose which; SF2 drum kits are the bank-128 presets. An instrument or preset with a stereo sample wears an **ST** chip; a soundfont preset comes in stereo only with **Import stereo instruments in stereo** ticked, and is mixed to mono otherwise. The instruments a metainstrument is built from come along with it and land in `$100`–`$3FF`, out of the note column's way, whether or not you tick them; one ticked on its own, without its metainstrument, arrives as an ordinary instrument in `$01`–`$FF`. An AdLib `.bnk` needs no song alongside it — each patch you pick becomes an [OPL instrument](#opl-instruments), playable across the whole keyboard. The **▶** beside an instrument, preset or patch plays it — a C-4 held and let go, in this song's tuning — before anything is imported; a soundfont preset or a `.bnk` patch is converted the first time it is played, which takes a moment.
 - **Record…** — record from the microphone; the take opens in the Sample Lab.
@@ -3133,7 +3133,7 @@ while one is running.
 - Each soundfont has a **note** of your own — what it is good for, where it came from. Click the field, type, and press **Enter** or click away to keep it (**Esc** puts it back). The note shows in **New…** when you pick that soundfont.
 - **About** shows what the archive was made from — the file or folder it was converted from — with the copyright and licence notes that came with it, as they came: the read-me and licence files of an SFZ library, a SoundFont's own copyright and comments.
 - **⬇** downloads the archive (`.tsar`), and **✕** deletes it. A downloaded archive can be added again — in another browser, say — and goes straight in without converting again.
-- A soundfont added before archives is marked *(older format)*. It still works everywhere it did; adding its `.sf2` again makes it an archive and replaces it.
+- A soundfont added before archives is marked *(older format)*. It still works everywhere it did; **Convert** beside it makes it an archive in the background, keeping its name and note (adding its `.sf2` again does the same).
 - **Add SFZ folder…** takes a folder of **SFZ instruments** — `.sfz` files and the samples they name — and makes it one sound archive, named after the folder: each `.sfz` in it becomes a preset named by its path there (`Brass/trumpet-SOLO-sustain`), and a sample several instruments share is kept once. Pick the folder the library unpacked into — the whole of it, not one section: many libraries keep their samples in a folder of their own beside the instruments (Virtual Playing Orchestra's `libs`), and a section picked alone has none of them, which the notice then says. Its samples must be WAV files.
   - An instrument holds one articulation: a keyswitched instrument becomes one for each switch (`Piano (Soft)`, `Piano (Loud)`), and release samples and anything a controller switches on are left out. **Round robins** and **random layers** are kept: the instrument takes its samples in turn, or at random, as the SFZ asked (the overlap modes of [Advanced Edit](#advanced-edit-ixmp-patches)) — a turn with no sample stays silent, and a random layer's wider ranges come up more often, the sample listed several times over. Crossfades between velocity layers are kept, cut into steps.
   - A whole orchestra goes into one archive, however large; the licence and read-me files in the folder go with it, and **About** shows them.
@@ -3429,7 +3429,7 @@ A mistake stops the build and is listed under the editor with its line and colum
 
 An `instrument` comes from one of eight places:
 
-- **A soundfont preset**, by bank and program number, built into the project by the same converter **Import MIDI…** uses. A song plays from the bundled GeneralUser GS unless it names another `soundfont`; then the app asks for that file the first time it is needed in a session.
+- **A soundfont preset**, by bank and program number, built into the project by the same converter **Import MIDI…** uses. A song plays from the bundled GeneralUser GS unless it names another `soundfont` (an `.sf2` or a `.tsar`); then the app asks for that file the first time it is needed in a session.
 - **An instrument pack** — a `.tsii` bank, or a whole project — by its slot number there or its name. The app asks for the file the first time a build needs it. This is how a song plays instruments a program cannot make: samples you processed yourself, presets from several soundfonts, anything you built in the Instruments view.
 - **A waveform**: one cycle of a sine, a triangle, a saw, a square, noise or one of OPL's eight, looped and tuned, with an envelope if you give it one.
 - **An OPL chip**: one channel of the YM3812 / YMF262, written field for field as the Instruments view's OPL tab shows it — the kind (two or four operators, or one of the chip's five drums), the connection, the feedback, and each operator's multiple, level, envelope and waveform.
@@ -3454,12 +3454,16 @@ MIDI needs a SoundFont for its instruments. Use **Import MIDI…** and choose
 the **bundled GeneralUser-GS** bank, one from your [soundfont library](#soundfonts),
 or pick your own `.sf2` or `.tsar`. The result loads as an unsaved project.
 
-Through a soundfont from the library (a sound archive) the song takes each
-instrument it plays whole, built as **New…** builds it, at the song's tempo: the
-conversion is quick, and the instruments stay playable across the keyboard as
-you go on writing. The song can sound a shade different from a conversion
-through the `.sf2` itself, which shapes each instrument around the notes the
-song plays. **Trim unused patches** does not apply to an archive.
+The bundled bank and the library's soundfonts are sound archives: the song
+takes each instrument it plays whole, built as **New…** builds it, at the
+song's tempo. The conversion is quick, and the instruments stay playable across
+the keyboard as you go on writing. The song can sound a shade different from a
+conversion through an `.sf2` itself, which shapes each instrument around the
+notes the song plays. With **Trim unused patches** each instrument keeps only
+the zones the song plays — and that happens by itself, with a line in the log,
+when the instruments whole would not fit the 8 MB pool. A song whose
+instruments do not fit even then (forty or so of them, say) has to come in
+through an `.sf2`, which shrinks the samples to fit.
 
 A few options shape the conversion:
 
@@ -3470,7 +3474,7 @@ A few options shape the conversion:
 - **Import stereo instruments in stereo** (off by default) — SoundFont instruments built from a stereo sample pair normally arrive mixed down to mono. Tick this to keep both channels as a [stereo sample](#stereo-samples); it doubles what each such instrument costs in the 8 MB pool, so a big bank may end up resampled harder to fit. The same option appears on the **Import MIDI…** dialog and on the SoundFont preset picker (Instruments → Import…).
 - **Trim unused patches** (off by default) — each SoundFont preset is imported with its **whole** key/velocity zone map, so an imported instrument stays playable across the entire keyboard, not just at the notes this particular song happens to use. The extra zones are inert: the song sounds exactly the same either way. Tick the box to keep only the zones the song triggers, which makes the bank considerably smaller. You can always trim later with **Project → Housekeeping → Cleanup instrument patches**.
 
-  One caveat worth knowing: the converter's sample pool is capped at 8 MB, and
+  One caveat worth knowing, through an `.sf2`: the converter's sample pool is capped at 8 MB, and
   when a bank overflows it, *every* sample is resampled down to fit — costing
   audio quality across the whole song. Most MIDIs stay well under the cap
   untrimmed, but a preset-heavy one (say 30+ distinct instruments) may not.

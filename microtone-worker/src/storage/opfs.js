@@ -21,7 +21,7 @@ export const {
   available,
   writeAutosave, listAutosaves, readAutosave, removeAutosave,
   writeKeymap, listKeymaps, readKeymap, removeKeymap,
-  writeSoundfont, readSoundfontIndex, writeSoundfontIndex, listSoundfonts, soundfontFile, removeSoundfont,
+  writeSoundfont, readSoundfontIndex, writeSoundfontIndex, listSoundfonts, soundfontFile, soundfontSource, removeSoundfont,
   writeInstrumentPack, readInstrumentIndex, writeInstrumentIndex, listInstrumentPacks, instrumentPackFile,
   removeInstrumentPack,
   tree, list, exists, read, write, remove, rename, makeFolder, removeFolder, renameFolder,

@@ -380,7 +380,7 @@ Format reference: `tsvm/terranmon.txt` §"Taud serialisation format";
 effect semantics: `tsvm/TAUD_NOTE_EFFECTS.md`.
 
 Two banks ship with the app so an import can sound without the user hunting for
-one: `assets/GeneralUser-GS.taud.sf2.gz` (GeneralUser GS, for MIDI) and
+one: `assets/GeneralUser-GS.tsar.gz` (GeneralUser GS as a sound archive, for New…, MIDI and Motif) and
 `assets/STANDARD.BNK.gz` (the general AdLib instrument bank the Iyagi Music
 Sound corpus resolves its patch names against, for `.ims`). Neither is used
 unless an import asks for it.

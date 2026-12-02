@@ -6,16 +6,11 @@ beside it. This tool reads one .sfz, or every .sfz under a folder, and writes
 ONE SoundFont 2 file: each .sfz is a preset (named by its path under the
 folder), and a sample several instruments share is stored once.
 
-  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--taud] [--gz-only]
-                     [--tsar] [--progress] [-v]
+  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar] [--progress] [-v]
 
-INPUT is an .sfz file or a folder. OUT defaults to <input>.sf2. With --taud the
-soundfont goes straight through sf2taudify.py's transform in the same run and
-OUT defaults to <input>.taud.sf2 (+ .gz, as sf2taudify writes it) — what
-Microtone's soundfont library kept until it took Taud Sound Archives: each
-sample is read from its own file only when it is transformed, so a library of
-several hundred megabytes never sits in memory whole. --gz-only writes only
-the .gz. Needs numpy.
+INPUT is an .sfz file or a folder. OUT defaults to <input>.sf2. Each sample is
+read from its own file only when it is written, so a library of several
+hundred megabytes never sits in memory whole. Needs numpy.
 
 With --tsar the folder becomes ONE Taud Sound Archive (OUT defaults to
 <input>.tsar; TAUD_SOUND_ARCHIVE.md), what Microtone's soundfont library keeps
@@ -1473,8 +1468,7 @@ def split_parts(name, presets, recs):
     return parts
 
 
-def write_part(out, part_name, presets, prefix, nfiles, summary, args, progress,
-               span):
+def write_part(out, part_name, presets, prefix, nfiles, summary, progress, span):
     """One soundfont: its own samples, laid out in the order they were
     first met, its presets numbered from bank 0. -> (path written, report)"""
     used = sorted({z.sample.gid for p in presets for z in p.zones})
@@ -1499,17 +1493,6 @@ def write_part(out, part_name, presets, prefix, nfiles, summary, args, progress,
 
     def sub(f):
         progress(lo + (hi - lo) * f)
-    if args.taud:
-        import sf2taudify
-        sf2taudify.VERBOSE = VERBOSE
-        res = sf2taudify.taudify(info, pdta, pool, progress=sub)
-        total = sf2taudify.write_outputs(out, res, gz=True, raw=not args.gz_only)
-        written = out + '.gz' if args.gz_only else out
-        print(f"  -> {written}: {total/1048576:.2f} MiB before gzip, "
-              f"{res.frames_out} frames")
-        sf2taudify.report(res)
-        return written
-
     def pieces():
         pad = bytes(92)
         for i, r in enumerate(recs):
@@ -1626,14 +1609,10 @@ def main():
     ap = argparse.ArgumentParser(description="SFZ instruments as SoundFont 2.")
     ap.add_argument('input', help="an .sfz file, or a folder of them")
     ap.add_argument('-o', '--output', default=None,
-                    help="output path (default <input>.sf2, or .taud.sf2 with "
-                         "--taud); a folder too large for one soundfont is "
+                    help="output path (default <input>.sf2, or .tsar with "
+                         "--tsar); a folder too large for one soundfont is "
                          "written as several, named after their subfolders")
     ap.add_argument('--name', default=None, help="the soundfont's name (INAM)")
-    ap.add_argument('--taud', action='store_true',
-                    help="write sf2taudify.py's .taud.sf2 in the same run")
-    ap.add_argument('--gz-only', action='store_true',
-                    help="with --taud: write only the .gz")
     ap.add_argument('--tsar', action='store_true',
                     help="write ONE Taud Sound Archive (.tsar), round robins and "
                          "random layers kept")
@@ -1656,19 +1635,18 @@ def main():
             shown[0] = int(f * 100)
             print(f"progress {f:.2f}", flush=True)
 
-    if args.taud or args.tsar:
+    if args.tsar:
         here = os.path.dirname(os.path.abspath(__file__))
         for d in (here, os.path.join(here, 'src', 'convert'),
                   os.path.join(here, 'vendor', 'converters')):
             if os.path.isdir(d) and d not in sys.path:
                 sys.path.insert(0, d)
         import sf2taudify  # noqa: F401 — fail before the work, not after
-        if args.tsar:
-            import sf2tsar  # noqa: F401
+        import sf2tsar  # noqa: F401
     inp = args.input.rstrip('/') if len(args.input) > 1 else args.input
     stem = inp[:-4] if inp.lower().endswith('.sfz') else inp
     name = args.name or os.path.basename(stem) or 'SFZ'
-    ext = '.tsar' if args.tsar else '.taud.sf2' if args.taud else '.sf2'
+    ext = '.tsar' if args.tsar else '.sf2'
     out = args.output or stem + ext
 
     presets, recs, gone, wavs, nfiles = collect(inp, progress, turns=args.tsar)
@@ -1743,7 +1721,7 @@ def main():
     for (part_name, ps, prefix), wt in zip(parts, weights):
         path = out if len(parts) == 1 else base + part_name[len(name):] + ext
         span = (0.05 + 0.9 * done_w / total_w, 0.05 + 0.9 * (done_w + wt) / total_w)
-        written = write_part(path, part_name, ps, prefix, nfiles, summary, args,
+        written = write_part(path, part_name, ps, prefix, nfiles, summary,
                              progress, span)
         made.append({'name': part_name, 'file': written})
         done_w += wt

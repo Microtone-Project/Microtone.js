@@ -186,9 +186,11 @@ function songMeta(score) {
 /**
  * Build a whole project from TML source.
  *
- * @param host.sf2Bank   async (selection, {bpm, soundfont}) → .tsii bytes. The
+ * @param host.sf2Bank   async (selection, {bpm, soundfont}) → .tsii bytes, or
+ *                       the bank already parsed ({sampleInstImage, ixmp,
+ *                       projSections}: an archive's, tsarbank.js). The
  *                       soundfont is the song's `soundfont` (null = the bundled
- *                       GeneralUser GS).
+ *                       GeneralUser GS). Either way preset k takes slot k + 1.
  * @param host.pack      async (name) → the bytes of the instrument pack (.tsii
  *                       or .taud) an instrument's `pack` names
  * @param host.log       build log lines (print() and the stages)
@@ -443,7 +445,8 @@ async function assembleBank(score, { sf2Bank, pack, log, fine = false }) {
   let bank = null;
   if (sf2s.length) {
     if (!sf2Bank) throw new MotifError("this build cannot make soundfont instruments");
-    bank = parseTaud(await sf2Bank(bankSelection(score), { bpm: song.tempo, soundfont: song.soundfont }));
+    const got = await sf2Bank(bankSelection(score), { bpm: song.tempo, soundfont: song.soundfont });
+    bank = got instanceof Uint8Array ? parseTaud(got) : got;
     if (!bank.sampleInstImage) throw new MotifError("the soundfont bank came back empty");
     sf2s.forEach((inst, k) => { inst.slot = k + 1; });
   }

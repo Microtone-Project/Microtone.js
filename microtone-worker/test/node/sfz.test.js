@@ -8,7 +8,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
@@ -173,11 +172,11 @@ test("sfz2sf2: a 24-bit stereo sample is a linked pair; width, pan, a boost, one
   assert.equal(side(l).gens[G.release], 8000, "one_shot: the longest release, so a note-off barely touches it");
 });
 
-test("sfz2sf2 --taud --gz-only: the .taud.sf2.gz alone, a manifest, progress (the library makes an archive now: tsar.test.js)", () => {
+test("sfz2sf2: the .sf2, a manifest, progress (the library makes an archive: tsar.test.js)", () => {
   const progress = [];
   const out = runConverter(py, {
     script: SFZ2SF2_SOURCE,
-    argv: ["/sfz/Lib", "--taud", "--gz-only", "-o", "/out.taud.sf2", "--manifest", "/out.json", "--name", "Lib", "--progress"],
+    argv: ["/sfz/Lib", "-o", "/out.sf2", "--manifest", "/out.json", "--name", "Lib", "--progress"],
     inputs: library(), output: "/out.json",
     onLog: (line) => { const f = progressOf(line); if (f !== null) progress.push(f); },
     read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => {
@@ -188,10 +187,9 @@ test("sfz2sf2 --taud --gz-only: the .taud.sf2.gz alone, a manifest, progress (th
   });
   assert.equal(out.length, 1);
   assert.equal(out[0].name, "Lib");
-  assert.throws(() => py.FS.stat("/out.taud.sf2"), "--gz-only");
-  const sf2 = gunzipSync(out[0].bytes);
-  assert.ok(Buffer.from(sf2).includes("sf2taudify:"), "taudified: the library stores it as it is");
-  assert.ok(Buffer.from(sf2).includes("mtpn"), "the long names ride through sf2taudify");
+  const sf2 = out[0].bytes;
+  assert.equal(Buffer.from(sf2.subarray(8, 12)).toString(), "sfbk");
+  assert.ok(Buffer.from(sf2).includes("mtpn"), "the long names ride in INFO");
   assert.ok(progress.length >= 2 && progress.every((f, i) => i === 0 || f >= progress[i - 1]), `${progress}`);
   assert.equal(progress.at(-1), 1);
 
@@ -242,8 +240,8 @@ test("sfz2sf2: samples beyond the picked folder — the exit names where they ar
   const tone = Array.from({ length: 2000 }, (_, i) => Math.round(8000 * Math.sin(i / 10)));
   const libs = [{ path: "/orch/libs/Horn/c4.wav", bytes: wav([tone]) }];
   const run = (inputs, dir) => runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv(dir, "/o.taud.sf2", "/o.json", "x"),
-    inputs, output: "/o.json", onLog: () => {}, cleanup: ["/o.taud.sf2.gz"],
+    script: SFZ2SF2_SOURCE, argv: sfzArgv(dir, "/o.tsar", "/o.json", "x"),
+    inputs, output: "/o.json", onLog: () => {}, cleanup: ["/o.tsar"],
   });
   assert.throws(() => run(brass, "/orch/Brass"),
     (err) => err.message === "error: samples outside the folder: ../libs", "the converter's own line, no traceback");

@@ -86,7 +86,7 @@ export async function librarySoundfonts() {
 export async function soundfontDetails(file) {
   if (!file.endsWith(EXT)) return null;
   try {
-    const arc = await openTsar(await opfs.soundfontFile(file));
+    const arc = await openTsar(await opfs.soundfontSource(file));
     return { source: arc.source, copyright: arc.copyright, notes: arc.notes,
              name: arc.info?.INAM ?? null, programs: arc.programs.length, samples: arc.samples.length };
   } catch {
@@ -121,12 +121,17 @@ export async function downloadSoundfont(file) {
 }
 
 /** A stored soundfont as its reader takes it: an archive OPEN (read where it
- *  lies) — { kind: "tsar", name, blob, arc } — or an older soundfont unzipped
- *  for the bank build — { kind: "sf2", name, bytes }. */
+ *  lies, in parts) — { kind: "tsar", name, blob, arc, fetchBlob } — or an
+ *  older soundfont unzipped for the bank build — { kind: "sf2", name, bytes }.
+ *  An archive's `blob` (the whole file, for the MIDI converter) is null where
+ *  the store reads in parts (the desktop): `fetchBlob()` gets it then. */
 export async function loadSoundfont(file) {
-  const blob = await opfs.soundfontFile(file);
-  if (file.endsWith(EXT)) return { kind: "tsar", name: file, blob, arc: await openTsar(blob) };
-  return { kind: "sf2", name: file.replace(/\.gz$/, ""), bytes: await gunzipBlob(blob) };
+  if (file.endsWith(EXT)) {
+    const src = await opfs.soundfontSource(file);
+    return { kind: "tsar", name: file, blob: src instanceof Blob ? src : null, arc: await openTsar(src),
+             fetchBlob: () => opfs.soundfontFile(file) };
+  }
+  return { kind: "sf2", name: file.replace(/\.gz$/, ""), bytes: await gunzipBlob(await opfs.soundfontFile(file)) };
 }
 
 /** Cancel a waiting or running conversion. */
@@ -186,9 +191,35 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
 async function retireLegacy(title, parts = false) {
   for (const s of await librarySoundfonts()) {
     if (s.kind === "sf2" && (s.title === title || (parts && s.title.startsWith(`${title} – `)))) {
+      if (s.note && !carriedNotes.has(title)) carriedNotes.set(title, s.note);  // the archive keeps it
       await removeSoundfont(s.file);
     }
   }
+}
+
+/** The notes of older soundfonts an archive has replaced, by title, until
+ *  the archive is stored. */
+const carriedNotes = new Map();
+
+/**
+ * Convert a soundfont the library kept before archives (.taud.sf2.gz) into
+ * one, in the background, as an added .sf2 is: the archive takes its title,
+ * its note and the file it was made from, and the older file goes. False when
+ * it is not one, or is being converted already.
+ */
+export async function convertLegacySoundfont(file) {
+  if (!file.endsWith(LEGACY_EXT)) return false;
+  const title = soundfontTitle(file);
+  if (jobs.some((j) => j.file === title + EXT)) return false;
+  const index = await opfs.readSoundfontIndex();
+  const source = index[file]?.source ?? `${title}.sf2`;
+  enqueue(title + EXT, title, source, async (opts) => {
+    let bytes = await gunzipBlob(await opfs.soundfontFile(file));
+    const arc = await tsarSoundfont(bytes, source, opts);
+    bytes = null;
+    return [{ name: title, bytes: arc }];
+  });
+  return true;
 }
 
 /**
@@ -273,7 +304,10 @@ function notice(title, body) {
 async function store(file, bytes, source) {
   await opfs.writeSoundfont(file, bytes);
   const index = await opfs.readSoundfontIndex();
-  index[file] = { ...(index[file] ?? {}), source };
+  const title = soundfontTitle(file);
+  const note = carriedNotes.get(title);
+  carriedNotes.delete(title);
+  index[file] = { ...(index[file] ?? {}), source, ...(note && !index[file]?.note ? { note } : {}) };
   await opfs.writeSoundfontIndex(index);
   changed();
 }

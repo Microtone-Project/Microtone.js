@@ -57,14 +57,15 @@
         const itOk = store.fileName === "TUTE.taud" && store.doc.usedInstrumentSlots().length > 0;
         log(`it import (runtime reuse): ${store.fileName}, insts: ${store.doc.usedInstrumentSlots().length} → ${itOk ? "ok" : "FAIL"}`);
 
-        // MIDI with the bundled GeneralUser-GS.sf2 (fetched from the app root)
+        // MIDI with the bundled GeneralUser GS — an archive: its programs
+        // imported as they are under the converter's song
         store.doc.dirty = false;
         const midBytes = new Uint8Array(await (await fetch("../corpus/import/M_E1M1.mid")).arrayBuffer());
         await loadBytes("M_E1M1.mid", midBytes);
         const used = store.doc.usedInstrumentSlots();
         const hasMeta = used.some((s) => store.doc.instruments[s].isMeta);
         const midOk = store.fileName === "M_E1M1.taud" && used.length > 0 && hasMeta;
-        log(`mid import (bundled sf2): ${store.fileName}, insts: ${used.length}, meta: ${hasMeta} → ${midOk ? "ok" : "FAIL"}`);
+        log(`mid import (bundled archive): ${store.fileName}, insts: ${used.length}, meta: ${hasMeta} → ${midOk ? "ok" : "FAIL"}`);
 
         // SF2 instrument import (1.1): drive the IFRAME's own modules so the
         // already-booted conversion worker is reused, exactly like the picker.
@@ -73,21 +74,20 @@
         const docm = await win.eval('import("/src/doc/document.js")');
         const bm = await win.eval('import("/src/doc/bankmerge.js")');
         const ops = await win.eval('import("/src/doc/ops.js")');
-        // the bundled bank via the app's own resolution (the .taud.sf2.gz
-        // build first) — already fetched and cached by the MIDI leg above,
-        // and present on trees without Git LFS objects
-        const sfm = await win.eval('import("/src/ui/soundfont.js")');
-        const sf2Bytes = (await sfm.getBundledSoundfont()).bytes;
+        // an .sf2 of the person's own (the bundle is an archive now): the
+        // test fixture's, built in the page
+        const { makeStereoSf2 } = await import("../fixtures/sf2.js");
+        const sf2Bytes = makeStereoSf2();
         const presets = await conv.listSf2Presets(sf2Bytes);
         log(`sf2 presets listed: ${presets.length} (${presets[0]?.name})`);
-        const tsii = await conv.buildSf2Bank(sf2Bytes, [[0, 0]], { bpm: store.doc.songs[0].bpm });
+        const tsii = await conv.buildSf2Bank(sf2Bytes, [[0, 3]], { bpm: store.doc.songs[0].bpm });
         const src = new docm.Document(fmt.parseTaud(tsii));
         const top = src.usedInstrumentSlots().filter((s) => s <= 255);
         const plan = bm.planImport(store.doc, src, top);
         if (plan.error) throw new Error("sf2 plan: " + plan.error);
         store.undo.apply(ops.importBankOp(plan));
         const gpSlot = plan.slotMap.get(top[0]);
-        const sf2Ok = store.doc.instrumentName(gpSlot) === "Grand Piano";
+        const sf2Ok = store.doc.instrumentName(gpSlot) === "mono";
         log(`sf2 import: "${store.doc.instrumentName(gpSlot)}" at $${gpSlot.toString(16)} → ${sf2Ok ? "ok" : "FAIL"}`);
 
         // AdLib .BNK instrument import: same worker, opl2taud this time. Uses
@@ -111,8 +111,8 @@
 
         // .tpif leg: serialise the loaded doc's song domain as a .tpif (kind
         // flip through toBytes), then reload it via loadBytes — exercises the
-        // combine-with-resident-bank branch. Grand Piano (imported above)
-        // must survive because the bank is carried over.
+        // combine-with-resident-bank branch. The SF2 leg's "mono" must
+        // survive because the bank is carried over.
         const patsBefore = store.doc.songs[0].patterns.length;
         store.doc.kind = "tpif";
         const tpifBytes = store.doc.toBytes();
@@ -121,7 +121,7 @@
         await loadBytes("roundtrip.tpif", tpifBytes);
         const tpOk = store.fileName === "roundtrip.taud" &&
           store.doc.songs[0].patterns.length === patsBefore &&
-          store.doc.instrumentName(gpSlot) === "Grand Piano" &&
+          store.doc.instrumentName(gpSlot) === "mono" &&
           store.doc.dirty === true;
         log(`tpif reload over resident bank: ${store.fileName}, pats ${store.doc.songs[0].patterns.length}/${patsBefore}, ` +
             `gp: "${store.doc.instrumentName(gpSlot)}" → ${tpOk ? "ok" : "FAIL"}`);

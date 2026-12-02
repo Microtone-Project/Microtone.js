@@ -58,6 +58,31 @@ test("listings come back sorted, soundfonts without their index", async () => {
   answer = () => new Response(null, { status: 204 });
 });
 
+test("a sound archive is read in parts: one Range request a read, and a store that sends it whole still works", async () => {
+  const file = Uint8Array.from({ length: 1000 }, (_, i) => (i * 7) & 255);
+  const ranges = [];
+  let honour = true;
+  answer = (url, init) => {
+    if (url.endsWith("?stat")) return Response.json({ kind: "file", size: file.length, mtime: 0 });
+    const range = init.headers?.Range;
+    ranges.push(range);
+    const m = /^bytes=(\d+)-(\d+)$/.exec(range ?? "");
+    if (!honour || !m) return new Response(file, { status: 200 });
+    return new Response(file.slice(Number(m[1]), Number(m[2]) + 1), { status: 206 });
+  };
+  const src = await opfs.soundfontSource("My lib.tsar");
+  assert.equal(src.size, 1000);
+  assert.deepEqual([...await src.read(10, 4)], [...file.slice(10, 14)]);
+  assert.deepEqual([...await src.read(995, 50)], [...file.slice(995)], "held to the end");
+  assert.equal((await src.read(1000, 8)).length, 0, "past the end: nothing, and no request");
+  assert.deepEqual(ranges, ["bytes=10-13", "bytes=995-999"]);
+  honour = false;
+  assert.deepEqual([...await src.read(20, 3)], [...file.slice(20, 23)]);
+  answer = () => new Response("not found", { status: 404 });
+  await assert.rejects(opfs.soundfontSource("gone.tsar"), (err) => err.name === "NotFoundError");
+  answer = () => new Response(null, { status: 204 });
+});
+
 test("instrument packs: their own store, listed without their index", async () => {
   sent.length = 0;
   answer = (url) => url.includes("/instruments?list")

@@ -6,12 +6,12 @@
 #
 # A Motif program cannot choose its file's signature — the signature says what
 # wrote the file, not what the song is — so this is where the demos are signed.
-# Needs node and python3 (the soundfont bank is made by the app's own
-# converter, run locally).
+# Needs node (the bundled soundfont is an archive, read in JavaScript; a song
+# naming an .sf2 of its own would need python3 for its bank).
 
 MOTIF   := node ../../tools/motif.js
 SIGN    := --signature "Microtone Demo"
-FONT    := ../GeneralUser-GS.taud.sf2.gz
+FONT    := ../GeneralUser-GS.tsar.gz
 DEMOS   := Huygens_clock.taud Troll_Chord.taud Zeta_valley.taud Eighth.taud
 
 all: $(DEMOS)

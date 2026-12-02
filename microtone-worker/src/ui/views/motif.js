@@ -804,12 +804,12 @@ export class MotifView {
       const b = await getBundledSoundfont();
       if (b) return b;
       const ok = await showModal({ title: t("motif.sfTitle"), body: t("motif.sfNoBundled"), okLabel: t("motif.sfPick") });
-      return ok ? pickUserSoundfont() : null;
+      return ok ? pickUserSoundfont({ archives: true }) : null;
     }
     const last = lastUserSoundfont();
     if (last && last.name.toLowerCase() === name.toLowerCase()) return last;
     const ok = await showModal({ title: t("motif.sfTitle"), body: t("motif.sfAsk", { name }), okLabel: t("motif.sfPick") });
-    return ok ? pickUserSoundfont() : null;
+    return ok ? pickUserSoundfont({ archives: true }) : null;
   }
 
   /** The instrument pack a program names: picked once a session, then kept. */

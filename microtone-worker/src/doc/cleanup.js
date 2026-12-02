@@ -924,6 +924,12 @@ function newDemand() {
   return { pairs: new Set(), wildVolNotes: new Set(), wildNoteVols: new Set(), wildBoth: false };
 }
 
+/** A demand with sets of its own (expandMetaDemands adds to what it is given). */
+export function copyDemand(d) {
+  return { pairs: new Set(d.pairs), wildVolNotes: new Set(d.wildVolNotes),
+           wildNoteVols: new Set(d.wildNoteVols), wildBoth: d.wildBoth };
+}
+
 /** Record that `slot` can be triggered at (note, vol); either may be WILD. */
 function addDemand(demands, slot, note, vol) {
   let d = demands.get(slot);
@@ -939,7 +945,7 @@ function addDemand(demands, slot, note, vol) {
  * Mirrors row.c's note branches one for one; anything the row leaves to the
  * lane becomes WILD.
  */
-function collectCellDemands(doc) {
+export function collectCellDemands(doc) {
   const ts = { wideCells: doc.wideCells };
   const demands = new Map();
   // Which instrument a note-with-no-instrument-byte row sounds depends on what
@@ -1087,8 +1093,7 @@ function resolveDemand(doc, slot, demand) {
  * Every slot carrying patches gets an entry (an empty Set means nothing in the
  * document reaches it). See the block comment above for what makes this sound.
  */
-export function reachablePatchSets(doc) {
-  const demands = collectCellDemands(doc);
+export function reachablePatchSets(doc, demands = collectCellDemands(doc)) {
   expandMetaDemands(doc, demands);
   const out = new Map();
   for (const e of doc.ixmp) {
@@ -1114,11 +1119,11 @@ export function reachablePatchSets(doc) {
  * maps each touched slot to its surviving patch list, which is what
  * doc.sampleList()/censusForSlots need to see the post-prune census.
  */
-function planPatchPrune(doc, keepSlots = null) {
+function planPatchPrune(doc, keepSlots = null, demands = undefined) {
   const instRegion = doc.sampleInstImage.subarray(SAMPLEBIN_SIZE);
   const hasRecord = (slot) =>
     !instRegion.subarray(slot * 256, (slot + 1) * 256).every((b) => b === 0);
-  const reachableBySlot = reachablePatchSets(doc);
+  const reachableBySlot = reachablePatchSets(doc, demands);
 
   const ixmp = [];
   const report = [];
@@ -1182,11 +1187,15 @@ function planPatchPrune(doc, keepSlots = null) {
  * untouched instrument is correctly kept.
  * Returns {noop:true, …} when nothing is unreachable, else a cleanupBankOp plan
  * (INam passes through unchanged) with a per-slot report.
+ *
+ * `demands` (collectCellDemands' shape, slot → triggers) stands in for the
+ * document's own cells: a bank about to receive a song is trimmed to what
+ * that song plays before it is imported (tsarbank.js).
  */
-export function planIxmpCleanup(doc) {
+export function planIxmpCleanup(doc, { demands = undefined } = {}) {
   if (!doc.sampleInstImage) return { noop: true, removedPatches: 0, removedBlobs: 0 };
   doc._rebuildInstRegion();
-  const { ixmp, report, overrides, removedPatches, removedBlobs } = planPatchPrune(doc);
+  const { ixmp, report, overrides, removedPatches, removedBlobs } = planPatchPrune(doc, null, demands);
   if (removedPatches === 0) {
     return { noop: true, removedPatches: 0, removedBlobs: 0, report: [] };
   }

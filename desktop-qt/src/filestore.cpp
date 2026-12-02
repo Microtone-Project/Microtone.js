@@ -34,6 +34,30 @@ void say(QHttpServerResponder &r, Status status, const QString &why) {
   r.write(why.toUtf8(), h, status);
 }
 
+enum class RangeAsk { None, Part, Unsatisfiable };
+
+/** One `Range: bytes=…` of a file `size` long → [first, last]. A header this
+ *  store does not serve (several ranges, another unit) is None: the whole
+ *  file is the answer (RFC 9110 §14.2). Suffix ranges ("-500") and open ones
+ *  ("100-") are both read. */
+RangeAsk byteRange(const QByteArray &header, qint64 size, qint64 *first, qint64 *last) {
+  static const QRegularExpression re(QStringLiteral("^\\s*bytes\\s*=\\s*(\\d*)\\s*-\\s*(\\d*)\\s*$"));
+  const QRegularExpressionMatch m = re.match(QString::fromLatin1(header));
+  if (!m.hasMatch()) return RangeAsk::None;
+  const QString a = m.captured(1), b = m.captured(2);
+  if (a.isEmpty() && b.isEmpty()) return RangeAsk::None;
+  if (a.isEmpty()) {  // the last N bytes
+    const qint64 n = b.toLongLong();
+    if (n <= 0 || size <= 0) return RangeAsk::Unsatisfiable;
+    *first = qMax<qint64>(0, size - n);
+    *last = size - 1;
+    return RangeAsk::Part;
+  }
+  *first = a.toLongLong();
+  *last = b.isEmpty() ? size - 1 : qMin(b.toLongLong(), size - 1);
+  return *first < size && *first <= *last ? RangeAsk::Part : RangeAsk::Unsatisfiable;
+}
+
 void json(QHttpServerResponder &r, const QJsonObject &o) {
   QHttpHeaders h = appHeaders();
   h.append(QHttpHeaders::WellKnownHeader::ContentType, "application/json");
@@ -283,6 +307,34 @@ void FileStore::handle(const QHttpServerRequest &request, QHttpServerResponder &
     h.append(QHttpHeaders::WellKnownHeader::ContentType, "application/octet-stream");
     h.append(QHttpHeaders::WellKnownHeader::LastModified,
              QLocale::c().toString(info.lastModified().toUTC(), QStringLiteral("ddd, dd MMM yyyy hh:mm:ss 'GMT'")).toUtf8());
+    h.append(QHttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
+    // A part of the file (RFC 9110 §14): a sound archive is read where it
+    // lies, a program at a time, however large the archive is.
+    const QByteArray range = request.headers().value(QHttpHeaders::WellKnownHeader::Range).toByteArray();
+    qint64 first = 0, last = 0;
+    const RangeAsk ask = method == Method::Get && !range.isEmpty()
+                             ? byteRange(range, file->size(), &first, &last) : RangeAsk::None;
+    if (ask != RangeAsk::None) {
+      const qint64 size = file->size();
+      if (ask == RangeAsk::Unsatisfiable) {
+        delete file;
+        QHttpHeaders bad = appHeaders();
+        bad.append(QHttpHeaders::WellKnownHeader::ContentRange, "bytes */" + QByteArray::number(size));
+        responder.write(bad, Status::RequestRangeNotSatisfiable);
+        return;
+      }
+      QByteArray part;
+      if (file->seek(first)) part = file->read(last - first + 1);
+      delete file;
+      if (part.size() != last - first + 1) {
+        say(responder, Status::InternalServerError, QStringLiteral("cannot read it"));
+        return;
+      }
+      h.append(QHttpHeaders::WellKnownHeader::ContentRange,
+               "bytes " + QByteArray::number(first) + '-' + QByteArray::number(last) + '/' + QByteArray::number(size));
+      responder.write(part, h, Status::PartialContent);
+      return;
+    }
     if (method == Method::Head) {
       h.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(file->size()));
       delete file;

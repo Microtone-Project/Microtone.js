@@ -53,12 +53,15 @@ function byteSource(src) {
       read: async (off, len) => new Uint8Array(await src.slice(off, Math.min(src.size, off + len)).arrayBuffer()),
     };
   }
-  throw new Error("tsar: a Uint8Array or a Blob is needed");
+  // a range source of the host's own: { size, read(offset, length) → Uint8Array }
+  if (src && typeof src.size === "number" && typeof src.read === "function") return src;
+  throw new Error("tsar: a Uint8Array, a Blob or a range source is needed");
 }
 
 /**
  * Open an archive: its header, provenance, strings and both indexes.
- * @param src Uint8Array | Blob
+ * @param src Uint8Array | Blob | {size, read(offset, length) → Promise<Uint8Array>}
+ *        (a file read in parts by its host — the desktop's file store)
  * @returns {{ version, refBpm, source, copyright, notes, info: {INAM?, ICMT?, ISFT?},
  *             programs: [{index, offset, poolSize, bank, program, flags, records, name,
  *                         drum, multichannel}],

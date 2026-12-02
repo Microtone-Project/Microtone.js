@@ -12,11 +12,13 @@
 // signature, which a program cannot (it says what wrote the file); the demo
 // songs' Makefile is what passes "Microtone Demo".
 //
-// The soundfont bank is made by the app's own SF2 driver (src/convert/
-// sf2bank.py) run with the local python3, exactly as the app runs it under
-// Pyodide. A song that names no soundfont plays the one the app bundles,
-// assets/GeneralUser-GS.taud.sf2.gz; one that names a file finds it next to
-// the .tml — as does an instrument pack (`pack: "file.tsii"`).
+// A song that names no soundfont plays the one the app bundles,
+// assets/GeneralUser-GS.tsar.gz, whose programs are read as they are
+// (src/doc/tsarbank.js, as the app reads them). One that names a file finds it
+// next to the .tml — as does an instrument pack (`pack: "file.tsii"`): a
+// .tsar is read the same way, an .sf2's bank is made by the app's own SF2
+// driver (src/convert/sf2bank.py) run with the local python3, exactly as the
+// app runs it under Pyodide.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -26,6 +28,8 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
 import { ZSTD_LEVEL_SAVE } from "../core/format/zstd.js";
+import { openTsar, isTsar } from "../core/format/tsar.js";
+import { tsarBank, tsarSelection } from "../src/doc/tsarbank.js";
 import { buildProject, evaluate, BUNDLED_SOUNDFONT } from "../src/motif/build.js";
 import { compileScore } from "../src/motif/compile.js";
 import { MotifError } from "../src/motif/lexer.js";
@@ -57,14 +61,15 @@ function report(err) {
   process.exit(1);
 }
 
-/** The soundfont a song asks for, as bytes. */
+/** The soundfont a song asks for, as bytes (an archive unzipped). */
 function soundfontBytes(name) {
   if (name === null || name === BUNDLED_SOUNDFONT) {
-    return gunzipSync(readFileSync(join(APP, "assets/GeneralUser-GS.taud.sf2.gz")));
+    return new Uint8Array(gunzipSync(readFileSync(join(APP, "assets/GeneralUser-GS.tsar.gz"))));
   }
   const path = resolve(dirname(inPath), name);
   if (!existsSync(path)) throw new MotifError(`the soundfont "${name}" is not next to the source (${path})`);
-  return readFileSync(path);
+  const bytes = new Uint8Array(readFileSync(path));
+  return /\.gz$/i.test(name) ? new Uint8Array(gunzipSync(bytes)) : bytes;
 }
 
 async function packBytes(name) {
@@ -74,10 +79,21 @@ async function packBytes(name) {
 }
 
 async function sf2Bank(selection, { bpm, soundfont }) {
+  const bytes = soundfontBytes(soundfont);
+  if (isTsar(bytes)) {
+    // an archive's programs, mono, fades fitted to the song: what the app does
+    try {
+      const arc = await openTsar(bytes);
+      const { doc } = await tsarBank(arc, tsarSelection(arc, selection), { bpm, fold: true });
+      return { sampleInstImage: doc.sampleInstImage, ixmp: doc.ixmp, projSections: doc.projSections };
+    } catch (err) {
+      throw new MotifError(err.message);
+    }
+  }
   const tmp = mkdtempSync(join(tmpdir(), "motif-"));
   try {
     const sf2 = join(tmp, "font.sf2");
-    writeFileSync(sf2, soundfontBytes(soundfont));
+    writeFileSync(sf2, bytes);
     writeFileSync(join(tmp, "presets.json"), JSON.stringify(selection));
     // --bpm: the SF2 release times become per-tick fadeouts at the song's tempo.
     execFileSync("python3", [join(APP, "src/convert/sf2bank.py"), "build", sf2,

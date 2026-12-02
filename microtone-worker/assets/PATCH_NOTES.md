@@ -14,13 +14,15 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Click the top bar's **Cue** and **Row** to count where the song is in **Bar** and **Beat** (`Bar 12 Beat 3.2`). The choice is saved with the song, and a control surface's display switches with it either way.
 - **Cue highlights**: a cue in another metre can band its rows its own way — on the Timeline's row menu and the Cues view's command columns. Bars and beats are counted by them.
 
-**Sound archives: the soundfont library keeps instruments ready to play**: a soundfont added in File → Soundfonts is now converted once into a sound archive (`.tsar`), and Instruments → New… and Import MIDI… take its instruments straight from it.
+**Sound archives: the soundfont library keeps instruments ready to play**: a soundfont added in File → Soundfonts is now converted once into a sound archive (`.tsar`), and Instruments → New…, Import MIDI… and Motif take its instruments straight from it — the bundled GeneralUser GS included.
 
 - New… lists every instrument of a library soundfont with the pool space it takes, and brings the picked ones in at once, with no conversion to wait for; Import… opens `.tsar` files too.
 - Import MIDI… offers the library's soundfonts: the song is converted in moments and each instrument it plays comes in whole, playable across the keyboard.
+- The bundled GeneralUser GS is an archive too, so New… and Motif builds with it no longer start the converter, and a MIDI imported with it comes in the same quick way. **Trim unused patches** keeps only the zones the song plays, and does so by itself when a song's instruments would not fit the sample pool whole.
 - **Add SFZ folder…** turns a folder of SFZ instruments and their samples into one archive, a whole orchestra included. Each `.sfz` becomes an instrument named by its path, a keyswitched one an instrument per articulation; velocity crossfades, envelopes, filters, stereo samples and loops come along, and **round robins and random layers** play as the SFZ asked — a turn with no sample stays silent, cycles of different lengths keep their own counts, and a random layer's wider ranges come up more often. Release samples are left out.
 - **About** beside each archive shows what it was made from and the copyright and licence notes that came with its source.
-- Soundfonts added before keep working, marked *(older format)*; adding the `.sf2` again replaces one with an archive. An archive can be downloaded and added again elsewhere as it is.
+- Soundfonts added before keep working, marked *(older format)*; **Convert** beside one makes it an archive, keeping its name and note. An archive can be downloaded and added again elsewhere as it is.
+- In the desktop app a large archive is read a piece at a time from its file, so an orchestral library opens as quickly as a small one.
 - Picking an sfArk file explains how to unpack it into an `.sf2` first; picking a lone `.sfz` points to Add SFZ folder…, which brings its samples along.
 
 **Round robin and random zones**: an instrument's zones may now overlap and take turns, so a drum hit or a plucked note can cycle through several recordings instead of repeating one.

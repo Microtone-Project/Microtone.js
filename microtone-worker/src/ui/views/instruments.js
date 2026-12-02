@@ -287,7 +287,8 @@ export class InstrumentsView {
         return;
       }
       const sf2 = await getSoundfont();
-      if (sf2) adopt(await importFromSf2(this.store, sf2.name, sf2.bytes));
+      if (sf2?.kind === "tsar") adopt(await importFromSf2(this.store, sf2.name, null, { tsar: sf2.arc }));
+      else if (sf2) adopt(await importFromSf2(this.store, sf2.name, sf2.bytes));
     });
     const importBtn = document.createElement("button");
     importBtn.textContent = t("inst.import");

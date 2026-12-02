@@ -1,9 +1,11 @@
 // The Motif build, off the page. A program runs here on its step budget, so a
 // slow or endless one can never freeze the app, and Cancel is simply
-// terminate(). The one step a worker cannot do is the soundfont bank — that
-// is the converter worker's (Pyodide) — so it asks the page for it and waits.
+// terminate(). The one step it leaves to the page is the soundfont bank — the
+// page holds the soundfont, and an .sf2's bank is the converter worker's
+// (Pyodide) — so it asks for it and waits.
 //
-// in : {t:"build", source, steps?, signature?} · {t:"bank", bytes} · {t:"bankError", message}
+// in : {t:"build", source, steps?, signature?} · {t:"bank", bytes} (a .tsii)
+//    · {t:"bank", bank} (a parsed bank, from an archive) · {t:"bankError", message}
 //    · {t:"pack", bytes} · {t:"packError", message}
 // out: {t:"log", line} · {t:"progress", stage, frac} · {t:"bank", selection, bpm, soundfont}
 //    · {t:"pack", name}  (the page answers with the pack's bytes)
@@ -21,7 +23,7 @@ let pendingPack = null;
 self.onmessage = async (e) => {
   const m = e.data;
   if (m.t === "bank") {
-    pendingBank?.resolve(new Uint8Array(m.bytes));
+    pendingBank?.resolve(m.bank ?? new Uint8Array(m.bytes));
     pendingBank = null;
     return;
   }

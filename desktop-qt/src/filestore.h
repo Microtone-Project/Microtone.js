@@ -3,7 +3,7 @@
 // can be seen, backed up and synced like any other —
 //
 //   ~/Microtone/Projects     the File view's projects, folders and all
-//   ~/Microtone/Soundfonts   converted soundfonts (*.taud.sf2.gz), index.json
+//   ~/Microtone/Soundfonts   sound archives (*.tsar; older *.taud.sf2.gz), index.json
 //   ~/Microtone/Keymaps      jam layouts (*.taudkey)
 //   ~/Microtone/Instruments  exported instrument packs (*.tsii), index.json
 //

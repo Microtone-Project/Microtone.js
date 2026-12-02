@@ -162,6 +162,31 @@ export async function soundfontFile(name) {
   return new File([await res.blob()], name, Number.isFinite(modified) ? { lastModified: modified } : {});
 }
 
+/** The stored file as an archive reads it, in parts (core/format/tsar.js
+ *  openTsar): { size, read(offset, length) }, each read one Range request
+ *  to the shell's store — a program is read without the rest of the archive. */
+export async function soundfontSource(name) {
+  const info = await stat("soundfonts", name);
+  if (!info) {
+    const err = new Error(`reading ${name}: not found`);
+    err.name = "NotFoundError";
+    throw err;
+  }
+  const size = info.size;
+  return {
+    size,
+    async read(offset, length) {
+      const end = Math.min(size, offset + length);
+      if (end <= offset) return new Uint8Array(0);
+      const res = await check(await fetch(url("soundfonts", name), { headers: { Range: `bytes=${offset}-${end - 1}` } }),
+        `reading ${name}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      // A store that ignores Range sends the whole file (200): take the part.
+      return res.status === 206 ? bytes : bytes.subarray(offset, end);
+    },
+  };
+}
+
 export async function removeSoundfont(name) {
   try { await removePath("soundfonts", name); } catch { /* absent is fine */ }
 }
