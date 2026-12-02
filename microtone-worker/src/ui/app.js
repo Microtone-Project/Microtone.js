@@ -4,6 +4,7 @@
 
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif, BANK_SECTIONS } from "../doc/document.js";
+import { tsarBank } from "../doc/tsarbank.js";
 import { DocSync } from "../doc/sync.js";
 import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
@@ -50,7 +51,7 @@ import { showImportProgress } from "./popups/importlog.js";
 import { showProgress } from "./popups/progress.js";
 import { fetchDemo } from "./demos.js";
 import { getSoundfont, getBundledSoundfont, pickUserSoundfont } from "./soundfont.js";
-import { setShowLibrary, librarySoundfonts, loadSoundfont, libraryChangedElsewhere } from "./sflibrary.js";
+import { setShowLibrary, librarySoundfonts, loadSoundfont, libraryChangedElsewhere, addSoundfontFiles } from "./sflibrary.js";
 import { setShowInstrumentLibrary } from "./instlibrary.js";
 import { resolveBanks, rememberBank } from "./adlibbank.js";
 import { decodeHandoff, handoffArmed } from "./handoff.js";
@@ -226,6 +227,22 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
   }
   const progress = showImportProgress(`Importing ${name}`);
   try {
+    if (conv.isMidi && sf2.kind === "tsar") {
+      // Through a Taud Sound Archive from the library: the converter writes
+      // the song alone and names the programs it plays; those are read from
+      // the archive as they are, fades fitted to the song's tempo, and the
+      // song laid over them — already parsed, for loadBytes.
+      const { tpif, programs } = await convertToTaud(name, bytes,
+        { tsar: { name: sf2.name, blob: sf2.blob }, rpb, keepDuplicatePatterns,
+          realign, quantise, quantiseStrength, onStatus: progress.log });
+      const song = parseTaud(tpif);
+      progress.log(t("midi.tsarPrograms", { count: programs.length, name: sf2.name }));
+      const { doc: bankDoc, roots } = await tsarBank(sf2.arc, programs,
+        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples });
+      if (roots.some((slot, k) => slot !== k + 1)) throw new Error("the archive's programs did not take $01 onwards");
+      progress.done();
+      return { parsed: combineTpif(bankDoc, song) };
+    }
     const out = await convertToTaud(name, bytes,
       { sf2, banks, rpb, trimPatches, stereoSamples, keepDuplicatePatterns,
         realign, quantise, quantiseStrength, onStatus: progress.log });
@@ -308,6 +325,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
         keepDuplicatePatterns, realign, quantise, quantiseStrength, folder });
   }
   let converted = false;
+  let preParsed = null;
   // Only a Taud file the user opens is told it was widened (below): a sketch,
   // a module or MIDI conversion and a Motif build are new projects anyway.
   let foreign = fromMotif || quietUpgrade;
@@ -325,18 +343,20 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
     converted = true;
     foreign = true;
   } else if (converterFor(name)) {
-    bytes = await convertImport(name, bytes,
+    const out = await convertImport(name, bytes,
       { sf2, bank, rpb, trimPatches, stereoSamples, keepDuplicatePatterns,
         realign, quantise, quantiseStrength });
-    if (bytes === null) return;
+    if (out === null) return;
+    if (out instanceof Uint8Array) bytes = out;
+    else preParsed = out.parsed;   // a MIDI through an archive, laid over its programs
     name = name.replace(/\.[^.]+$/, "") + ".taud";
     converted = true;
     foreign = true;
   }
 
-  let parsed;
+  let parsed = preParsed;
   try {
-    parsed = parseTaud(bytes);
+    parsed ??= parseTaud(bytes);
   } catch (err) {
     $("stFile").textContent = t("status.parseError", { err: err.message });
     return;
@@ -350,7 +370,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
       if (!(await showConfirm(t("confirm.replaceBank", { name })))) return;
       store.audio?.stop(0);
       store.doc.sampleInstImage = parsed.sampleInstImage;
-      store.doc.ixmp = parsed.ixmp.map((e) => ({ instId: e.instId, count: e.count, blob: Uint8Array.from(e.blob) }));
+      store.doc.ixmp = parsed.ixmp.map((e) => ({ instId: e.instId, count: e.count, blob: Uint8Array.from(e.blob), mode: e.mode ?? 0 }));
       store.doc._instruments = null; // re-decode from the new image
       store.doc._instrumentsEdited = false;
       // Carry the bank's name tables + Ixmp/SRgn/IMix sections over; keep song
@@ -677,7 +697,7 @@ $("newBtn").addEventListener("click", () => newProject());
 // ?load= still accept .mid via the automatic bundled-else-picker path.
 // `.bnk` is here so an AdLib song and its bank can be picked TOGETHER; a bank
 // on its own is not a project and loadFileSet ignores it.
-const OPEN_ACCEPT = ".taud,.tsii,.tpif,.bnk,.tml," +
+const OPEN_ACCEPT = ".taud,.tsii,.tpif,.bnk,.tml,.tsar," +
   CONVERT_ACCEPT.split(",").filter((e) => !e.startsWith(".mid")).join(",");
 $("fileInput").accept = OPEN_ACCEPT;
 $("fileInput").multiple = true;
@@ -695,6 +715,7 @@ async function importMidiInteractive({ toOpfs = false, folder = "" } = {}) {
   // each is stored already converted, so a MIDI imports through one as it
   // would through the bundled GeneralUser GS.
   const library = await librarySoundfonts().catch(() => []);
+  const archives = library.filter((sf) => sf.kind === "tsar").map((sf) => `lib:${sf.file}`);
   const choice = await showModal({
     title: t("midi.title", { name: file.name }),
     body: t("midi.body"),
@@ -763,6 +784,8 @@ async function importMidiInteractive({ toOpfs = false, folder = "" } = {}) {
       // untrimmed pool would overflow 8 MB (that path resamples EVERYTHING down).
       name: "trim", label: t("midi.trimPatches"), type: "checkbox", value: false,
       hint: t("midi.trimPatchesHint"),
+      // an archive's programs come whole: there is nothing to trim them by
+      enabledWhen: { field: "sf", not: archives },
     }, {
       // Item 90.1: SoundFont instruments built from a stereo sample pair are
       // mixed to mono by default — stereo doubles their pool cost, and pool
@@ -796,7 +819,10 @@ async function importMidiInteractive({ toOpfs = false, folder = "" } = {}) {
   }
   const sf2 = choice.sf === "bundled" ? await getBundledSoundfont()
     : choice.sf.startsWith("lib:") ? await loadSoundfont(choice.sf.slice(4)).catch(() => null)
-    : await pickUserSoundfont();
+    : await pickUserSoundfont({ archives: true }).catch((err) => {
+      $("stFile").textContent = t("status.importFailed", { name: file.name, err: err.message });
+      return null;
+    });
   if (!sf2) { $("stFile").textContent = t("midi.cancelled"); return; }
   await loadBytes(file.name, new Uint8Array(await file.arrayBuffer()),
     {
@@ -813,7 +839,21 @@ $("importMidiBtn").addEventListener("click", () => importMidiInteractive());
  *  .BNK dropped alongside it — the two halves of one .ims arrive together far
  *  more often than not, and the bank is what makes the song audible. */
 async function loadFileSet(files) {
-  const list = [...files];
+  let list = [...files];
+  // A sound archive is no project but a soundfont ready to play: it goes into
+  // the soundfont library as it is, and the library is shown.
+  const archives = list.filter((f) => /\.tsar(\.gz)?$/i.test(f.name));
+  if (archives.length) {
+    list = list.filter((f) => !archives.includes(f));
+    const taken = await addSoundfontFiles(archives, {
+      confirmReplace: (title) => showModal({ title: t("sf.replaceAsk", { name: title }), okLabel: t("sf.replace") }),
+    });
+    if (taken) {
+      showView("files");
+      viewNamed("files")?.setTab("soundfonts");
+    }
+    if (list.length === 0) return;
+  }
   const bnk = list.find((f) => /\.bnk$/i.test(f.name));
   const bank = bnk
     ? { name: bnk.name, bytes: new Uint8Array(await bnk.arrayBuffer()) }

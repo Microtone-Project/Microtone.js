@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>SFZ folder → soundfont library smoke</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <!-- Real time only (Pyodide in a worker): node tools/browser-smoke.js
+       test/browser/sfz-smoke.html 180. The /hang image keeps load pending. -->
+  <img src="/hang" hidden>
+  <script type="module">
+    // The File view's Add SFZ folder… without the picker: test/fixtures/sfz.js's
+    // library as Files carrying the webkitRelativePath the folder picker gives
+    // them, through sflibrary.js addSfzFolder → convert.js sfzSoundfonts → the
+    // worker (sfz2sf2.py over WORKERFS: the Files are read where they are) →
+    // OPFS as one sound archive, then listed, opened and imported as
+    // Instruments → New… does.
+    import { makeSfzLibrary } from "../fixtures/sfz.js";
+    import {
+      addSfzFolder, addSoundfontFiles, librarySoundfonts, libraryJobs, onLibraryChange,
+      loadSoundfont, removeSoundfont, onJobProgress,
+    } from "../../src/ui/sflibrary.js";
+
+    const out = [];
+    let failures = 0;
+    const log = (line) => { out.push(line); document.getElementById("out").textContent = out.join("\n"); };
+    const check = (ok, what) => { if (!ok) failures++; log(`${ok ? "ok  " : "FAIL"} ${what}`); };
+
+    (async () => {
+      try {
+        for (const s of await librarySoundfonts()) await removeSoundfont(s.file);
+        const files = makeSfzLibrary().map(({ path, bytes }) => {
+          const f = new File([bytes], path.split("/").pop());
+          Object.defineProperty(f, "webkitRelativePath", { value: path });
+          return f;
+        });
+        const progress = [];
+        onJobProgress((job) => progress.push(job.progress));
+        const idle = () => new Promise((resolve) => {
+          const off = onLibraryChange(() => { if (libraryJobs().length === 0) { off(); resolve(); } });
+        });
+        const done = idle();
+        const t0 = performance.now();
+        const queued = await addSfzFolder(files, { confirmReplace: async () => true });
+        check(queued === true, "queued");
+        check(libraryJobs().length === 1 && libraryJobs()[0].title === "Lib", "one job, named after the folder");
+        await done;
+        log(`converted in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+        const lib = await librarySoundfonts();
+        check(lib.length === 1 && lib[0].file === "Lib.tsar" && lib[0].kind === "tsar", `stored: ${lib.map((s) => s.file)}`);
+        check(lib[0]?.source === "Lib", "made from the folder");
+        check(progress.length > 0 && progress.at(-1) > 0.5, `progress reported: ${progress.length} steps, last ${progress.at(-1)}`);
+        const sf = await loadSoundfont("Lib.tsar");
+        check(sf.kind === "tsar" && sf.arc.source === "Lib", "a sound archive, made from the folder");
+        check(sf.arc.programs.map((p) => p.name).join() === "Keys/piano,Keys/switch (Loud),Keys/switch (Soft),Pads/pad",
+          `a program per instrument, by path: ${sf.arc.programs.map((p) => p.name)}`);
+        // …which New… imports from where it lies
+        const { tsarBank } = await import("../../src/doc/tsarbank.js");
+        const { roots } = await tsarBank(sf.arc, [0, 3], { bpm: 125 });
+        check(roots.join() === "1,2", "its programs import");
+
+        // an .sf2 goes in as an archive too (sf2tsar.py in the job's worker)…
+        const { makeStereoSf2 } = await import("../fixtures/sf2.js");
+        const done2 = idle();
+        await addSoundfontFiles([new File([makeStereoSf2()], "Stereo.sf2")], { confirmReplace: async () => true });
+        await done2;
+        const st = await loadSoundfont("Stereo.tsar");
+        check(st.kind === "tsar" && st.arc.source === "Stereo.sf2" && st.arc.programs.length === 4,
+          `an .sf2 becomes an archive: ${st.arc?.source}, ${st.arc?.programs.length} programs`);
+        // …and a MIDI converts through it as Import MIDI… runs it: the archive
+        // mounted where it lies, the song alone back with the programs it plays
+        const { convertToTaud } = await import("../../src/convert/convert.js");
+        const vlq = (n) => { const o = [n & 0x7f]; while ((n >>= 7)) o.unshift(0x80 | (n & 0x7f)); return o; };
+        const ev = [[0, [0xc0, 3]], [0, [0xc1, 0]], [0, [0x90, 60, 100]], [0, [0x91, 48, 90]],
+                    [96, [0x80, 60, 0]], [192, [0x81, 48, 0]]];
+        const body = [0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20];
+        let at = 0;
+        for (const [t, b] of ev) { body.push(...vlq(t - at), ...b); at = t; }
+        body.push(0x00, 0xff, 0x2f, 0x00);
+        const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+        const midi = Uint8Array.from([0x4d, 0x54, 0x68, 0x64, ...u32(6), 0, 0, 0, 1, 0, 96,
+                                      0x4d, 0x54, 0x72, 0x6b, ...u32(body.length), ...body]);
+        const out = await convertToTaud("song.mid", midi, { tsar: { name: st.name, blob: st.blob } });
+        check(out?.tpif?.length > 0 && out.programs.join() === "3,0",
+          `a MIDI through the archive: ${out?.tpif?.length} bytes, programs ${out?.programs}`);
+        const { parseTaud } = await import("../../core/format/taud-parse.js");
+        const { Document, combineTpif } = await import("../../src/doc/document.js");
+        const song = parseTaud(out.tpif);
+        const bank = await tsarBank(st.arc, out.programs, { bpm: song.songs[0].bpm, fold: true });
+        const doc = new Document(combineTpif(bank.doc, song));
+        check(doc.usedInstrumentSlots().filter((x) => x <= 255).join() === "1,2", "…laid over its programs");
+
+        // picking an .sfArk or a lone .sfz says why, and takes nothing
+        const before = (await librarySoundfonts()).length;
+        const answer = (title) => new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const dlg = document.querySelector("dialog[open]");
+            if (!dlg) return;
+            clearInterval(poll);
+            const said = dlg.textContent;
+            dlg.querySelector(".act-dismiss, .proceed, button")?.click();
+            resolve(said);
+          }, 50);
+        });
+        let said = answer();
+        const taken = addSoundfontFiles([new File([new Uint8Array(64)], "Big.sfArk")], { confirmReplace: async () => true });
+        check(/sfArk/.test(await said), "an .sfArk: a notice says how to unpack it");
+        check((await taken) === 0, "…and nothing is taken");
+        said = answer();
+        await addSoundfontFiles([new File([new Uint8Array(8)], "piano.sfz")], { confirmReplace: async () => true });
+        check(/Add SFZ folder/.test(await said), "a lone .sfz: a notice points at Add SFZ folder…");
+        check((await librarySoundfonts()).length === before, "the library is unchanged");
+
+        for (const s of await librarySoundfonts()) await removeSoundfont(s.file);
+      } catch (err) {
+        failures++;
+        log("FAIL " + (err?.stack ?? err));
+      }
+      log(`FAILURES: ${failures}`);
+    })();
+  </script>
+</body>
+</html>

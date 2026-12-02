@@ -71,9 +71,17 @@ export function makeInstPatch(fields) {
     extraCutoff: 0xff, extraResonance: 0xff, extraInitialAttenOctet: 0,
     hasChanBlock: false, chanCount: 1, chanMode: CHAN_MODE_DISCRETE,
     chanFlags: 0, chanPtrs: [],
+    // Version byte bit 6 (§9.11): reached only when no ordinary patch is.
+    fallback: false,
     ...fields,
   };
 }
+
+/** The Ixmp entry header's mode (§9.10, byte 3 bits 2…3): what a trigger
+ *  does when several patches contain it. 3 is reserved and plays as 0. */
+export const PATCH_MODE_FIRST = 0;
+export const PATCH_MODE_ROUND_ROBIN = 1;
+export const PATCH_MODE_RANDOM = 2;
 
 /** 's' block channel modes (low nibble of the count/mode byte). */
 /** Byte 14 bit 6: the volume envelopes (the record's and its Ixmp patches')
@@ -233,6 +241,7 @@ export function parsePatchesBlob(bytes) {
       hasExtra, fadeoutStep, filterSfMode,
       extraCutoff, extraResonance, extraInitialAttenOctet: extraAttenOctet,
       hasChanBlock, chanCount, chanMode, chanFlags, chanPtrs,
+      fallback: (ver & 0x40) !== 0,
     }));
     o = p;
   }
@@ -262,6 +271,7 @@ export function writePatchesBlob(patches) {
     if (p.filterEnv !== null) ver |= 0x08;
     if (p.pitchEnv !== null) ver |= 0x10;
     if (p.hasChanBlock) ver |= 0x20;
+    if (p.fallback) ver |= 0x40;
     w8(ver);
     w16(p.pitchStart); w16(p.pitchEnd);
     w8(p.volumeStart); w8(p.volumeEnd);
@@ -964,8 +974,9 @@ export class TaudInst {
     this.cutoffOverride = -1;
     this.resonanceOverride = -1;
 
-    // Ixmp patches (null when none uploaded).
+    // Ixmp patches (null when none uploaded), and their entry's mode (§9.10).
     this.extraPatches = null;
+    this.patchMode = PATCH_MODE_FIRST;
 
     // Metainstrument state.
     this.metaLayers = null;
@@ -1183,17 +1194,33 @@ export class TaudInst {
       : this.defaultResonance;
   }
 
-  /** First Ixmp patch whose pitch+volume rectangle contains the trigger, else null. */
+  /** The patch a trigger sounds on its FIRST turn (§9.11): the first ordinary
+   *  patch whose pitch+volume rectangle contains it, else the first fallback
+   *  patch that does, else null. In first-match mode it is the only one; in
+   *  round robin or random it is one of `resolvePatches`. */
   resolvePatch(noteVal, rowVolume) {
+    return this.resolvePatches(noteVal, rowVolume)[0] ?? null;
+  }
+
+  /** Every patch a trigger may sound (§9.11): its alternatives — the ordinary
+   *  patches that contain it, in list order; only the first in first-match
+   *  mode — or, with none, the first fallback patch that contains it. The C
+   *  engine's rule (inst.c `alternatives`). */
+  resolvePatches(noteVal, rowVolume) {
     const patches = this.extraPatches;
     // An OPL instrument and a formant instrument have no keyboard map (§7.8, §7.6):
     // a list a project carries for either is ignored on every path.
-    if (patches === null || this.opl !== null || this.psg !== null || this.formant !== null) return null;
+    if (patches === null || this.opl !== null || this.psg !== null || this.formant !== null) return [];
+    const out = [];
+    let fallback = null;
     for (const p of patches) {
-      if (pitchInRange(noteVal, p.pitchStart, p.dLo, p.pitchEnd, p.dHi) &&
-          rowVolume >= p.volumeStart && rowVolume <= p.volumeEnd) return p;
+      if (!(pitchInRange(noteVal, p.pitchStart, p.dLo, p.pitchEnd, p.dHi) &&
+          rowVolume >= p.volumeStart && rowVolume <= p.volumeEnd)) continue;
+      if (p.fallback) { fallback ??= p; continue; }
+      out.push(p);
+      if (this.patchMode === PATCH_MODE_FIRST) break;
     }
-    return null;
+    return out.length > 0 ? out : fallback !== null ? [fallback] : [];
   }
 
   /** All meta layers whose rectangle contains the trigger, in record order. */

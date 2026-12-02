@@ -11,7 +11,7 @@ export function buildIxmpSection(entries) {
     out[o] = e.instId & 0xff;
     out[o + 1] = e.count & 0xff;
     out[o + 2] = (e.count >>> 8) & 0xff;
-    out[o + 3] = (e.instId >>> 8) & 0x03;
+    out[o + 3] = ((e.instId >>> 8) & 0x03) | (((e.mode ?? 0) & 0x03) << 2);
     out.set(e.blob, o + 4);
     o += 4 + e.blob.length;
   }

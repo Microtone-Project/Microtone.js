@@ -23,7 +23,11 @@ function ensureWorker() {
     const p = pending.get(m.id);
     if (!p) return;
     if (m.t === "status") p.onStatus?.(m.line);
-    else if (m.t === "done") { pending.delete(m.id); p.resolve(new Uint8Array(m.bytes)); }
+    else if (m.t === "done") {
+      pending.delete(m.id);
+      // a MIDI through an archive: the song alone, and the programs it plays
+      p.resolve(m.programs ? { tpif: new Uint8Array(m.bytes), programs: m.programs } : new Uint8Array(m.bytes));
+    }
     else if (m.t === "error") { pending.delete(m.id); p.reject(new Error(m.message)); }
   };
   worker.onerror = (e) => {
@@ -40,7 +44,12 @@ function ensureWorker() {
  * Convert a tracker/MIDI file to .taud bytes.
  * @param fileName  original name (extension selects the converter)
  * @param bytes     Uint8Array of the file
- * @param opts.sf2  {name, bytes} soundfont (required for .mid/.midi)
+ * @param opts.sf2  {name, bytes} soundfont (.mid/.midi need it or `tsar`)
+ * @param opts.tsar  {name, blob}: a Taud Sound Archive instead of `sf2`, read
+ *                  where it lies. The promise then resolves with {tpif,
+ *                  programs}: the song alone and the archive's programs it
+ *                  plays, slot by slot — src/doc/tsarbank.js lays the song
+ *                  over them (songOverArchive).
  * @param opts.banks  [{name, bytes}] AdLib .BNK banks, most specific first
  *                    (required for .ims — the song only names its patches;
  *                    a .sop needs none, it carries its own instruments)
@@ -60,7 +69,7 @@ function ensureWorker() {
  * @param opts.onStatus  (line) => void progress stream
  */
 export function convertToTaud(fileName, bytes,
-                              { sf2 = null, banks = null, rpb = null, trimPatches = false,
+                              { sf2 = null, tsar = null, banks = null, rpb = null, trimPatches = false,
                                 stereoSamples = false, keepDuplicatePatterns = false,
                                 realign = null, quantise = null, quantiseStrength = 100,
                                 onStatus = null } = {}) {
@@ -77,6 +86,7 @@ export function convertToTaud(fileName, bytes,
       msg.sf2 = { name: sf2.name, bytes: sfBuf };
       transfer.push(sfBuf);
     }
+    if (tsar) msg.tsar = { name: tsar.name, blob: tsar.blob };
     if (banks?.length) {
       msg.banks = banks.map((b) => {
         const buf = b.bytes.slice().buffer;
@@ -134,6 +144,20 @@ export function buildBnkBank(bnkBytes, selection, { onStatus = null } = {}) {
 }
 
 /**
+ * Convert an .sf2 with sf2tsar.py → the bytes of its Taud Sound Archive (the
+ * File view's Soundfonts tab): sf2taudify's transform, then every preset a
+ * program. `source` is the file name the soundfont came as (the archive's
+ * provenance). A worker of its own, as taudifySoundfont below; `bytes`' buffer
+ * is TRANSFERRED when the view spans it whole.
+ */
+export function tsarSoundfont(bytes, source, { onStatus = null, onProgress = null, signal = null } = {}) {
+  const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+  const buf = whole ? bytes.buffer : bytes.slice().buffer;
+  return soundfontJob({ t: "tsar", id: 1, bytes: buf, source }, [buf], { onStatus, onProgress, signal })
+    .then((m) => new Uint8Array(m.bytes));
+}
+
+/**
  * Convert an .sf2 with sf2taudify.py → the bytes of its .taud.sf2.gz (the File
  * view's Soundfonts tab). Each job gets a worker of its OWN, ended when the job
  * is: a big soundfont takes the best part of a minute, and the shared worker
@@ -143,6 +167,27 @@ export function buildBnkBank(bnkBytes, selection, { onStatus = null } = {}) {
  * view spans it whole — the caller gives it up.
  */
 export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, signal = null } = {}) {
+  const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+  const buf = whole ? bytes.buffer : bytes.slice().buffer;
+  return soundfontJob({ t: "taudify", id: 1, bytes: buf }, [buf], { onStatus, onProgress, signal })
+    .then((m) => new Uint8Array(m.bytes));
+}
+
+/**
+ * Convert a folder of SFZ instruments with sfz2sf2.py --tsar → [{name, bytes}]:
+ * ONE Taud Sound Archive, named `name`, holding every instrument of the folder
+ * with its round robins and random layers. `files`
+ * are [{path, file}]: every file of the folder, `path` under `root` as the
+ * folder picker gives it (root/sub/x.sfz). The Files are not read here: the
+ * worker reads each sample from its File as it gets to it. A worker of its
+ * own, as taudifySoundfont.
+ */
+export function sfzSoundfonts(files, root, name, { onStatus = null, onProgress = null, signal = null } = {}) {
+  return soundfontJob({ t: "sfz", id: 1, root, name, files }, [], { onStatus, onProgress, signal })
+    .then((m) => m.parts.map((p) => ({ name: p.name, bytes: new Uint8Array(p.bytes) })));
+}
+
+function soundfontJob(message, transfer, { onStatus, onProgress, signal }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException("cancelled", "AbortError")); return; }
     const w = new Worker(new URL("./convert.worker.js", import.meta.url), { type: "module" });
@@ -153,12 +198,10 @@ export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, si
       const m = e.data;
       if (m.t === "status") onStatus?.(m.line);
       else if (m.t === "progress") onProgress?.(m.value);
-      else if (m.t === "done") { end(); resolve(new Uint8Array(m.bytes)); }
+      else if (m.t === "done") { end(); resolve(m); }
       else if (m.t === "error") { end(); reject(new Error(m.message)); }
     };
     w.onerror = (e) => { end(); reject(new Error(e.message || "conversion worker failed")); };
-    const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-    const buf = whole ? bytes.buffer : bytes.slice().buffer;
-    w.postMessage({ t: "taudify", id: 1, bytes: buf }, [buf]);
+    w.postMessage(message, transfer);
   });
 }

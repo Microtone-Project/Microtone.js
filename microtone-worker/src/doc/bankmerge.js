@@ -209,7 +209,8 @@ function remapMetaLayerSlots(rec, slotMap) {
  * everything applyPlan will write. Returns {error} on any budget/validity
  * failure, else:
  * {
- *   insts: [{srcSlot, destSlot, topLevel, record, ixmpBlob|null, ixmpCount}],
+ *   insts: [{srcSlot, destSlot, topLevel, record, ixmpBlob|null, ixmpCount, ixmpMode?}],
+ *     (ixmpMode: the Ixmp entry's mode, §9.10 — 0 first match when absent)
  *   samples: [{ptr, bytes, srcKeys}],       // new pool writes
  *   inamPayload: Uint8Array|null,           // null = leave INam alone
  *   snamNames: Map<"ptr:len", Uint8Array>,  // identity → name (post-apply rebuild)
@@ -326,7 +327,7 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
   for (const srcSlot of ordered) {
     const inst = srcDoc.instruments[srcSlot];
     const rec = srcDoc.instRecordBytes(srcSlot);
-    let ixmpBlob = null, ixmpCount = 0;
+    let ixmpBlob = null, ixmpCount = 0, ixmpMode = 0;
 
     if (inst.isMeta) {
       remapMetaLayerSlots(rec, slotMap);
@@ -349,6 +350,7 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
       if (entry && entry.blob.length > 0) {
         ixmpBlob = Uint8Array.from(entry.blob);
         ixmpCount = entry.count;
+        ixmpMode = entry.mode ?? 0;
         let o = 0;
         const remapPtrAt = (at, pLen) => {
           const pPtr = (ixmpBlob[at] | (ixmpBlob[at + 1] << 8) | (ixmpBlob[at + 2] << 16)) +
@@ -377,7 +379,7 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
       }
     }
     insts.push({
-      srcSlot, destSlot: slotMap.get(srcSlot), topLevel: topLevel.has(srcSlot), record: rec, ixmpBlob, ixmpCount,
+      srcSlot, destSlot: slotMap.get(srcSlot), topLevel: topLevel.has(srcSlot), record: rec, ixmpBlob, ixmpCount, ixmpMode,
       // …and its pitch extensions (§9.18): nothing a remap moves is guarded.
       pitchExt: typeof srcDoc.pitchExtGroupsNow === "function" ? srcDoc.pitchExtGroupsNow(srcSlot) : undefined,
     });
@@ -1051,6 +1053,7 @@ export function planReplaceSample(destDoc, sample, { pcm, pcmR = null, rate, nam
     const entry = [...destDoc.ixmp].reverse().find((e) => (e.instId & 0x3ff) === slot);
     let ixmpBlob = entry ? Uint8Array.from(entry.blob) : null;
     let ixmpCount = entry?.count ?? 0;
+    const ixmpMode = entry?.mode ?? 0;
     if (patchHits.length > 0) {
       const next = patches.map((p) => ({ ...p, chanPtrs: [...p.chanPtrs] }));
       for (const p of next) {
@@ -1074,7 +1077,7 @@ export function planReplaceSample(destDoc, sample, { pcm, pcmR = null, rate, nam
       ixmpBlob = writePatchesBlob(next);
       ixmpCount = next.length;
     }
-    insts.push({ srcSlot: -(insts.length + 1), destSlot: slot, topLevel: true, record, ixmpBlob, ixmpCount });
+    insts.push({ srcSlot: -(insts.length + 1), destSlot: slot, topLevel: true, record, ixmpBlob, ixmpCount, ixmpMode });
   }
 
   // ── SNam: the census keys by (ptr:len), so a moved or resized sample carries
@@ -1163,6 +1166,7 @@ function copyEntry(doc, src, dest, topLevel = false) {
     record: doc.instRecordBytes(src),
     ixmpBlob: blob ? blob.blob : null,
     ixmpCount: blob ? blob.count : 0,
+    ixmpMode: blob?.mode ?? 0,
     pitchExt: doc.pitchExtGroupsNow(src), // a copy is pitched as its original (§9.18)
   };
 }
@@ -1657,7 +1661,7 @@ export function planTimbreFm(destDoc, metaSlot, spec) {
   const write = (slot, record, label, ixmp = null) => {
     insts.push({
       srcSlot: -(insts.length + 1), destSlot: slot, topLevel: false, record,
-      ixmpBlob: ixmp ? ixmp.blob : null, ixmpCount: ixmp ? ixmp.count : 0,
+      ixmpBlob: ixmp ? ixmp.blob : null, ixmpCount: ixmp ? ixmp.count : 0, ixmpMode: ixmp?.mode ?? 0,
     });
     if (label) names.push([slot, label]);
     return slot;
@@ -1815,7 +1819,7 @@ export function planEasyConvert(destDoc, metaSlot) {
     { srcSlot: -1, destSlot: pSlot, topLevel: false, record: principal, ixmpBlob: null, ixmpCount: 0,
       pitchExt: { base: panExt !== 0 ? [0, panExt, 0] : null } },
     { srcSlot: -2, destSlot: oSlot, topLevel: false, record: op,
-      ixmpBlob: blob ? blob.blob : null, ixmpCount: blob ? blob.count : 0, pitchExt: srcExt },
+      ixmpBlob: blob ? blob.blob : null, ixmpCount: blob ? blob.count : 0, ixmpMode: blob?.mode ?? 0, pitchExt: srcExt },
     { srcSlot: -1000, destSlot: metaSlot, topLevel: true, ixmpBlob: null, ixmpCount: 0,
       record: buildMetaRecord(wrappedOps, {
         type: META_TYPE_FM, program: wrappedProg, easy: true,
@@ -2391,10 +2395,11 @@ export function applyPlan(doc, plan) {
     // patches (census, zones view, jam) — loadRecord alone leaves them stale.
     const patches = blob !== null ? parsePatchesBlob(blob) : [];
     inst.extraPatches = patches.length > 0 ? patches : null;
+    inst.patchMode = blob !== null ? it.ixmpMode ?? 0 : 0;
     doc.markInstUsed(it.destSlot);
     doc.ixmp = doc.ixmp.filter((e) => (e.instId & 0x3ff) !== it.destSlot);
     if (blob !== null) {
-      doc.ixmp.push({ instId: it.destSlot, count: it.ixmpCount, blob });
+      doc.ixmp.push({ instId: it.destSlot, count: it.ixmpCount, blob, mode: it.ixmpMode ?? 0 });
     }
   }
   if (plan.insts.some((it) => it.ixmpBlob !== null) || sectionPayload(doc, "Ixmp") !== null) {

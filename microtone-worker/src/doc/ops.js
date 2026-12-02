@@ -1159,6 +1159,7 @@ function refreshLivePatches(doc, slot) {
   const entry = [...doc.ixmp].reverse().find((e) => (e.instId & 0x3ff) === s);
   const patches = entry ? parsePatchesBlob(entry.blob) : [];
   doc.instruments[s].extraPatches = patches.length > 0 ? patches : null;
+  doc.instruments[s].patchMode = entry?.mode ?? 0;
   if (patches.length > 0) doc._usedSlots.add(s);
   // The patches came fresh from their bytes: their extensions are the entry's
   // to give again — or not, when the list no longer fits it (§9.18).
@@ -1177,17 +1178,20 @@ function refreshLivePatches(doc, slot) {
  * section ORDER byte-exact, like captureBankState). Dirty {kind:"ixmp"} →
  * DocSync re-uploads the slot's patch blob.
  */
-export function setInstPatchesOp(slot, blob, snam = undefined, gestureId = null) {
+export function setInstPatchesOp(slot, blob, snam = undefined, gestureId = null, mode = undefined) {
   return {
     type: "setInstPatches",
-    slot, blob, snam, gestureId,
+    slot, blob, snam, gestureId, mode,
     coalesceKey: `ixmp:${slot & 0x3ff}`,
     apply(doc) {
       const s = slot & 0x3ff;
       const prev = captureIxmpState(doc);
       const patches = blob !== null && blob.length >= 31 ? parsePatchesBlob(blob) : [];
+      // The entry's mode (§9.10) stays what it was unless the op says.
+      const was = [...doc.ixmp].reverse().find((e) => (e.instId & 0x3ff) === s);
+      const m = mode !== undefined ? mode : (was?.mode ?? 0);
       doc.ixmp = doc.ixmp.filter((e) => (e.instId & 0x3ff) !== s);
-      if (patches.length > 0) doc.ixmp.push({ instId: s, count: patches.length, blob });
+      if (patches.length > 0) doc.ixmp.push({ instId: s, count: patches.length, blob, mode: m });
       doc.setSection("Ixmp", doc.ixmp.length > 0 ? buildIxmpSection(doc.ixmp) : null);
       if (snam !== undefined) doc.setSection("SNam", snam);
       refreshLivePatches(doc, s);
@@ -1266,6 +1270,10 @@ export function rebindBaseStereoPatchOp(doc, slot, fields, chanPtrs, chanMode = 
     const mirrored = {
       ...fields, hasChanBlock: true, chanCount: 1 + chanPtrs.length,
       chanMode, chanPtrs: [...chanPtrs],
+      // It stands in for the base record, which cannot carry a second
+      // channel: reached only where no zone is (§9.11), and never one of a
+      // round robin's alternatives.
+      fallback: true,
       ...("sampleDetune" in fields ? { dDetune: inst.dSampleDetune || 0 } : {}),
     };
     const patches = idx >= 0

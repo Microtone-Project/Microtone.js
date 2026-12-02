@@ -155,7 +155,7 @@ class InstView extends viewClass("TaudInst") {
    *  shape (makeInstPatch), which are uploaded as a blob. */
   set extraPatches(patches) {
     if (patches === null) this.$engine.clearInstrumentPatches(this.index);
-    else this.$engine.uploadInstrumentPatches(this.index, writePatchesBlob(patches));
+    else this.$engine.uploadInstrumentPatches(this.index, writePatchesBlob(patches), this.patchMode | 0);
   }
 
   /** The Ixmp patches, or null. */
@@ -241,15 +241,21 @@ class InstView extends viewClass("TaudInst") {
   clearModState() { this.$engine._x.tw_inst_clear_mod_state(this.$engine._e, this.index); }
   resetMod() { this.$engine._x.tw_inst_reset_mod(this.$engine._e, this.index); }
 
-  /** The Ixmp patch a note of this instrument plays, or null (inst.js). */
+  /** The Ixmp patch a note of this instrument plays on its first turn, or
+   *  null (inst.js): the first ordinary patch containing it, else the first
+   *  fallback patch that does (§9.11). */
   resolvePatch(noteVal, rowVolume) {
     const patches = this.extraPatches;
     if (patches === null || this.opl !== null || this.psg !== null || this.formant !== null) return null;
+    let fallback = null;
     for (const p of patches) {
       if (pitchInRange(noteVal, p.pitchStart, p.dLo, p.pitchEnd, p.dHi) &&
-          rowVolume >= p.volumeStart && rowVolume <= p.volumeEnd) return p;
+          rowVolume >= p.volumeStart && rowVolume <= p.volumeEnd) {
+        if (!p.fallback) return p;
+        fallback ??= p;
+      }
     }
-    return null;
+    return fallback;
   }
 
   /** The layers a note of this metainstrument sounds (inst.js). */

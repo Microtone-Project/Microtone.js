@@ -106,6 +106,7 @@ int te_parse_patches_blob(const uint8_t *bytes, size_t len, TaudPatch **out)
         size_t p = o + 31;
         TaudPatch t;
         make_patch(&t);
+        t.fallback = (ver & 0x40) != 0;
         if ((ver & 0x80) != 0) { /* 'x' block (15 bytes) */
             if (p + 15 > len) break;
             t.filterSfMode = (U8(p) & 0x01) != 0;
@@ -185,18 +186,91 @@ done:
     return n;
 }
 
-const TaudPatch *te_inst_resolve_patch(const TaudInst *inst, double noteVal, int rowVolume)
+static bool patch_contains(const TaudPatch *p, double noteVal, int rowVolume)
 {
-    int i;
+    return te_pitch_in_range(noteVal, p->pitchStart, p->dLo, p->pitchEnd, p->dHi) &&
+        rowVolume >= p->volumeStart && rowVolume <= p->volumeEnd;
+}
+
+/* A trigger's ALTERNATIVES (§9.11): the ordinary patches that contain it, in
+ * list order. Returns their count and the first in *first, the patch that
+ * keeps their turn; with none, *first is the first FALLBACK patch that
+ * contains it (or NULL) and the count is 0. */
+static int alternatives(const TaudInst *inst, double noteVal, int rowVolume, TaudPatch **first)
+{
+    TaudPatch *fb = NULL;
+    int i, n = 0;
+    *first = NULL;
     /* An OPL, PSG or formant instrument has no keyboard map (§7.8, §7.9,
      * §7.6): a list a project carries for one is ignored on every path. */
-    if (inst->extraPatches == NULL || inst->opl != NULL || inst->psg != NULL || inst->formant != NULL) return NULL;
+    if (inst->extraPatches == NULL || inst->opl != NULL || inst->psg != NULL || inst->formant != NULL) return 0;
     for (i = 0; i < inst->patchCount; i++) {
-        const TaudPatch *p = &inst->extraPatches[i];
-        if (te_pitch_in_range(noteVal, p->pitchStart, p->dLo, p->pitchEnd, p->dHi) &&
-            rowVolume >= p->volumeStart && rowVolume <= p->volumeEnd) return p;
+        TaudPatch *p = &inst->extraPatches[i];
+        if (!patch_contains(p, noteVal, rowVolume)) continue;
+        if (p->fallback) { if (fb == NULL) fb = p; continue; }
+        if (n == 0) {
+            *first = p;
+            /* First match needs no count: the first is the answer. */
+            if (inst->patchMode == PATCH_MODE_FIRST) return 1;
+        }
+        n++;
     }
-    return NULL;
+    if (n == 0) *first = fb;
+    return n;
+}
+
+/* Alternative number k (0-based) of a trigger whose first is `first`. */
+static TaudPatch *alternative_at(const TaudInst *inst, TaudPatch *first, double noteVal, int rowVolume, int k)
+{
+    int i;
+    for (i = (int)(first - inst->extraPatches); i < inst->patchCount; i++) {
+        TaudPatch *p = &inst->extraPatches[i];
+        if (!p->fallback && patch_contains(p, noteVal, rowVolume) && k-- == 0) return p;
+    }
+    return first;   /* not reached */
+}
+
+/* The patch a trigger at (noteVal, rowVolume) would sound NOW, without taking
+ * its turn: what every probe asks (the duplicate check, strict layers, an
+ * instrument re-bound under a sounding note). The trigger itself is
+ * te_inst_take_patch. */
+const TaudPatch *te_inst_resolve_patch(const TaudInst *inst, double noteVal, int rowVolume)
+{
+    TaudPatch *first;
+    int n = alternatives(inst, noteVal, rowVolume, &first);
+    if (n <= 1) return first;
+    return alternative_at(inst, first, noteVal, rowVolume, (int)(first->turn % (uint32_t)n));
+}
+
+/* The patch a trigger sounds, taking its turn (§9.11): round robin moves the
+ * turn on to the next alternative; random draws the next turn from the
+ * engine's own source, among the alternatives other than this one. */
+const TaudPatch *te_inst_take_patch(TaudEngine *e, TaudInst *inst, double noteVal, int rowVolume)
+{
+    TaudPatch *first;
+    int n = alternatives(inst, noteVal, rowVolume, &first), k;
+    if (n <= 1) return first;
+    k = (int)(first->turn % (uint32_t)n);
+    if (inst->patchMode == PATCH_MODE_ROUND_ROBIN) {
+        first->turn = (uint32_t)((k + 1) % n);
+    } else {
+        int r = (int)floor(te_random(e) * (n - 1));
+        if (r > n - 2) r = n - 2;
+        first->turn = (uint32_t)(r < k ? r : r + 1);
+    }
+    return alternative_at(inst, first, noteVal, rowVolume, k);
+}
+
+/* Every turn back to its start (§9.11): the first alternative in round robin,
+ * a fresh draw in random — so the first note of a playback is random too. */
+void te_reset_patch_turns(TaudEngine *e, TaudInst *inst)
+{
+    int i;
+    if (inst->extraPatches == NULL) return;
+    for (i = 0; i < inst->patchCount; i++) {
+        inst->extraPatches[i].turn = inst->patchMode == PATCH_MODE_RANDOM
+            ? (uint32_t)floor(te_random(e) * 4294967296.0) : 0;
+    }
 }
 
 /* All meta layers whose rectangle contains the trigger, in record order.

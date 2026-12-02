@@ -50,6 +50,19 @@ export function pickFiles(accept, title = "") {
   });
 }
 
+/** Ask for a folder: resolves with every file in it (and its subfolders),
+ *  each with its webkitRelativePath — "folder/sub/name". Never resolves if the
+ *  picker is cancelled, as pickFiles. */
+export function pickFolder(title = "") {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.webkitdirectory = true;
+    input.onchange = () => resolve([...input.files]);
+    withDialogTitle("open", title, () => input.click());
+  });
+}
+
 export function download(bytes, name) {
   downloadBlob(new Blob([bytes], { type: "application/octet-stream" }), name);
 }

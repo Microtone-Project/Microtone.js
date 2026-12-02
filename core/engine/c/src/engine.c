@@ -573,7 +573,7 @@ void te_upload_sample_inst_blob(TaudEngine *e, const uint8_t *pool, size_t poolL
     e->imixGen++;   /* byte 255 of every record may have moved */
 }
 
-void te_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, size_t len)
+void te_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, size_t len, int mode)
 {
     TaudInst *inst = &e->instruments[slot & 0x3ff];
     TaudPatch *patches = NULL;
@@ -581,8 +581,11 @@ void te_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes,
     te_retire(e, inst->extraPatches, sizeof(TaudPatch) * (size_t)inst->patchCount);
     inst->extraPatches = n > 0 ? patches : NULL;
     inst->patchCount = n > 0 ? n : 0;
+    /* Mode 3 is reserved (§9.10) and plays as first match. */
+    inst->patchMode = mode == PATCH_MODE_ROUND_ROBIN || mode == PATCH_MODE_RANDOM ? mode : PATCH_MODE_FIRST;
     if (n < 0) e->oom = true;
     te_apply_pitch_ext(e, inst);
+    te_reset_patch_turns(e, inst);
 }
 
 void te_set_cell_format(TaudEngine *e, bool wide)
@@ -788,6 +791,11 @@ void te_reset_play_state(TaudEngine *e)
     e->mvolGlide.cur = NAN;
     e->masterGlide.cur = NAN;
     e->bgCount = 0;
+    /* …and every keyboard map's turns (§9.11): a playback from one place
+     * chooses the same alternatives every time it is played. */
+    for (i = 0; i < NUM_INST_SLOTS; i++) {
+        if (e->instruments[i].patchMode != PATCH_MODE_FIRST) te_reset_patch_turns(e, &e->instruments[i]);
+    }
     if (e->mastering != NULL) te_master_chain_reset(e->mastering);
     /* …and the instruments' chains (item 217) for the same reason: a reverb
      * tail or a delay line still holding the previous take is that take. */

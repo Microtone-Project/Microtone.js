@@ -659,7 +659,7 @@ Two rules hold for **every** kind:
 
 A type-0 Metainstrument is a **Layered** instrument: the first kind of the family defined in [§7.4](#7-4-metainstrument-records), and the kind every legacy Metainstrument is. Its record is the [§7.4](#7-4-metainstrument-records) header and table and nothing more. The table is a list of layers, and every layer whose rectangle contains the trigger sounds **at the same time**, each on its own voice.
 
-- Layer rectangles **MAY** overlap; that is the entire point. (Overlap within a single ordinary instrument's Ixmp patch list remains **INVALID** — layering lives here instead.)
+- Layer rectangles **MAY** overlap; that is the entire point. (Overlapping patches of one ordinary instrument's Ixmp list are **alternatives** — one sounds per trigger, [§9.11](#round-robin-and-random) — so layering lives here instead.)
 - The same ordinary instrument **MAY** be listed several times at different detune and mix level, which reproduces SoundFont detune stacks without spending extra instrument slots.
 - Mix volume **scales** the layer's output; it multiplies with the trigger's velocity rather than replacing it. Sample detune is **added** to the trigger note and to the layer instrument's own detune.
 - A single Layered trigger costs up to *layer count* voices against the mixer's pool.
@@ -1367,13 +1367,22 @@ The payload is a repetition of per-instrument entries:
 |---|---|
 | `U8` | Instrument ID, low 8 bits |
 | `U16` | Number of patch records that follow |
-| `U8` | bits 0…1 = instrument ID bits 8…9; bits 2…7 **RESERVED** (0) |
+| `U8` | bits 0…1 = instrument ID bits 8…9; bits 2…3 = the entry's **mode**; bits 4…7 **RESERVED** (0) |
 
 The two ID fields together give a 10-bit instrument ID, 0…1023 (256…1023 is the auxiliary bin). The high-ID byte was formerly the top byte of a `U24` patch count, which was always 0 for realistic counts — so a pre-2026-06-30 reader still parses legacy entries unchanged.
 
+The **mode** says what a trigger does when several of the instrument's patches contain it ([§9.11](#round-robin-and-random)):
+
+| Mode | Name | A trigger that several patches contain sounds… |
+|---|---|---|
+| 0 | **First match** | the first of them in the list — the only behaviour before modes existed, and every file written before them is mode 0 |
+| 1 | **Round robin** | each of them in turn, in list order |
+| 2 | **Random** | one of them at random, never the one it sounded last |
+| 3 | — | **RESERVED**; a reader **MUST** play it as mode 0 |
+
 Two rules bound the whole section:
 
-- Overlapping rectangles within one instrument's patch list are **INVALID**. Layered samples **MUST** use a Metainstrument instead.
+- Patches of one instrument **MAY** overlap. Patches that overlap are **alternatives** — one of them sounds per trigger, chosen by the mode — and never layers: samples that are to sound **together** **MUST** use a Metainstrument ([§7.5](#7-5-metainstrument-type-0-layered-instruments)). In mode 0 a patch that earlier patches cover entirely can never sound.
 - Two `Ixmp` entries naming the same instrument are **INVALID**.
 
 ### 9.11 Ixmp patch records
@@ -1381,7 +1390,7 @@ Two rules bound the whole section:
 Patch records are **variable length**. Each begins with a version byte that is really a set of feature flags, followed by 30 common bytes, followed by whichever optional blocks the flags select.
 
 ```
-0b x0s Pfpvi
+0b xFs Pfpvi
 ```
 
 | Bit | Flag | Selects |
@@ -1392,7 +1401,7 @@ Patch records are **variable length**. Each begins with a version byte that is r
 | `f` (3) | filter envelopes | an `f` block |
 | `P` (4) | pitch envelopes | a `P` block |
 | `s` (5) | stereo / surround data | an `s` block |
-| — (6) | **RESERVED** | |
+| `F` (6) | **fallback** | no block: the patch is a fallback ([below](#fallback-patches)) |
 | `x` (7) | extra base info | an `x` block |
 
 **Common fields** (offsets relative to the record start):
@@ -1420,7 +1429,23 @@ Patch records are **variable length**. Each begins with a version byte that is r
 | 29 | `U8` | Auto-vibrato rate |
 | 30 | `U8` | Auto-vibrato waveform, bits 0…2; **`$FF` = no override** |
 
-The first four fields define a rectangle over pitch × volume space. **Patch selection walks the list in order and the first patch whose rectangle contains the trigger wins**; when nothing matches, the base record's sample fields are used unchanged.
+The first four fields define a rectangle over pitch × volume space. A trigger's **alternatives** are the patches whose rectangles contain it, other than fallback patches, in list order. **The trigger sounds one of its alternatives**: in mode 0 the first, in modes 1 and 2 the one whose turn it is ([below](#round-robin-and-random)). With no alternative it sounds the first fallback patch that contains it, and with none of those either, the base record's sample fields unchanged.
+
+#### Round robin and random
+
+A sampler plays a drum hit, a plucked string or a bowed note from several recordings of the same sound so that repeated notes do not repeat one recording exactly. Modes 1 and 2 are that: the recordings are overlapping patches, and each trigger takes a **turn** among the alternatives that contain it.
+
+- **The turn is kept by the first alternative.** A set of alternatives is known by its first patch in list order, which keeps the set's turn; two keys with their own recordings therefore rotate independently, however their notes interleave. A trigger whose alternatives differ only in what follows the first — patches that overlap partly — shares that first patch's turn.
+- **Round robin** sounds alternative *k* = turn mod *n*, of the trigger's *n*, then makes the turn *k* + 1 mod *n*.
+- **Random** sounds alternative *k* = turn mod *n*, then draws the next turn at random among the other *n* − 1 alternatives, so that no alternative sounds twice in a row while a set has two or more. The engine's own seeded random source draws it ([Engine Spec §5.4](TAUD_ENGINE_SPEC.md#5-4-patch-resolution)), so a render is reproducible.
+- **Only a trigger takes a turn.** An instrument byte that re-binds a sounding note, a duplicate check, or any other lookup reads the patch without moving the turn.
+- **Every playback starts the turns again**: in round robin from each set's first alternative, in random from a fresh draw.
+
+A player that knows nothing of modes plays every file as mode 0. A mode-0 file never has overlapping patches that sound differently from before, and a mode-1 or mode-2 file played as mode 0 sounds its first alternatives only.
+
+#### Fallback patches
+
+A patch whose version byte has bit 6 set is a **fallback**: it sounds only where no ordinary patch contains the trigger, and it is never an alternative. Its use is the **stereo base**: the base record cannot carry a second channel, so an instrument whose own sample is stereo carries a full-range patch over that sample with its `s` block, standing in for the base record. As a fallback it keeps that meaning wherever it sits in the list and whatever the mode, where an ordinary patch covering the whole keyboard would win every trigger in mode 0 and take turns with every zone in modes 1 and 2. A fallback that ordinary patches cover entirely can never sound.
 
 **A pitch range runs through the whole of its last unit.** A trigger's pitch may lie between two note words — a cell's note carries four more bits ([§5.1](#note-words)) — so the inclusive end `E` of a range means every pitch below `E + 1`: a trigger at pitch `p` is inside `S`…`E` when `S ≤ p < E + 1`. Two zones written `…$4FFF` and `$5000…` therefore meet, with no pitch between them that belongs to neither. The same holds for a layer's and an operator's range ([§7.4](#7-4-metainstrument-records)), and a range whose bounds are extended ([§9.18](#9-18-ipit-pitch-extensions)) is tested the same way one step finer. The "no override" sentinels let a converter that has no per-sample data for one axis defer to the base record.
 
@@ -1938,7 +1963,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - Each song's pattern bin decompresses to exactly `numPatterns × 512` bytes.
 - Each song's cue sheet decompresses to a whole number of cues at the stride implied by `xHDR`.
 - No pattern number in a cue exceeds `$7FFE` except the `$7FFF` sentinel.
-- Every `Ixmp` entry names a distinct instrument, and no two patches of one instrument have overlapping rectangles.
+- Every `Ixmp` entry names a distinct instrument, and no entry's mode is the reserved 3.
 - Every `sMst` entry names a distinct song, and its parameter block is at least as long as the record version it declares.
 - Every Metainstrument layer or operator index resolves to an ordinary instrument in `$001`…`$3FF` or to a type-8 or type-9 one, or, in a type-0 record, to a type-1 one.
 - Every type-4 rack holds 1…16 operators, its algorithm verifies ([§7.7](#7-7-metainstrument-type-4-fm-operator-racks)), and the two together fit 250 bytes (bytes 4…253).

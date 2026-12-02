@@ -1291,6 +1291,7 @@ IXMP_VER_P = 0x04            # has panning envelope block
 IXMP_VER_F = 0x08            # has filter envelope block
 IXMP_VER_PITCH = 0x10        # has pitch envelope block ('P')
 IXMP_VER_S = 0x20            # has stereo/surround channel block ('s')
+IXMP_VER_FALLBACK = 0x40     # a fallback patch: sounds only where no ordinary one does
 IXMP_VER_X = 0x80            # has extra-base-info block
 
 # 's' block channel modes (low nibble of the count/mode byte).
@@ -1534,6 +1535,7 @@ def encode_ixmp_patch(p: dict) -> bytes:
     if filt_e is not None: ver |= IXMP_VER_F
     if pit_e  is not None: ver |= IXMP_VER_PITCH
     if chans  is not None: ver |= IXMP_VER_S
+    if p.get('fallback'):  ver |= IXMP_VER_FALLBACK
 
     common = struct.pack(
         '<BHHBBIHHHHHhBBBBBBBB',
@@ -1579,16 +1581,26 @@ def encode_ixmp_patch(p: dict) -> bytes:
     return bytes(out)
 
 
+IXMP_MODE_FIRST, IXMP_MODE_ROUND_ROBIN, IXMP_MODE_RANDOM = 0, 1, 2
+
+
 def encode_ixmp_payload(patches_by_inst: dict) -> bytes:
     """Encode a dict {instrument_id: [patch_dict, ...]} as one Ixmp section payload
     (the body that follows the FourCC + length header). Instruments are written in
-    ascending id order. Overlapping pitch+volume rectangles within one instrument
-    are INVALID per spec and the caller is responsible for keeping them disjoint."""
+    ascending id order. A value may instead be {'mode': m, 'patches': [...]}: the
+    entry's MODE (header byte 3 bits 2-3, TAUD_FILE_FORMAT §9.10) — 0 first match,
+    1 round robin, 2 random. In mode 0 overlapping patches shadow each other, so the
+    caller keeps them disjoint; in modes 1 and 2 overlapping patches are the
+    alternatives a trigger takes turns among."""
     if not patches_by_inst:
         return b''
     out = bytearray()
     for inst_id in sorted(patches_by_inst):
         patches = patches_by_inst[inst_id]
+        mode = 0
+        if isinstance(patches, dict):
+            mode = int(patches.get('mode', 0)) & 0x03
+            patches = patches.get('patches') or []
         if not patches:
             continue
         iid = int(inst_id) & 0x3FF                                # 10-bit: 0..1023
@@ -1598,7 +1610,7 @@ def encode_ixmp_payload(patches_by_inst: dict) -> bytes:
         # so a pre-2026-06-30 reader still parses legacy $00..$FF entries correctly.
         out.append(iid & 0xFF)
         cnt = len(patches)
-        out += bytes([cnt & 0xFF, (cnt >> 8) & 0xFF, (iid >> 8) & 0x03])
+        out += bytes([cnt & 0xFF, (cnt >> 8) & 0xFF, ((iid >> 8) & 0x03) | (mode << 2)])
         for patch in patches:
             out += encode_ixmp_patch(patch)
     return bytes(out)

@@ -72,8 +72,8 @@ export function lowerCommand(m) {
   switch (m.t) {
     case CMD.INIT: return low([engineSeed() | 0, (m.snapshotIntervalMs ?? 16) | 0]);
     case CMD.UPLOAD_SAMPLE_INST_BLOB: return low([], [], [bytesOf(m.image)]);
+    case CMD.UPLOAD_INSTRUMENT_PATCHES: return low([m.slot | 0, m.mode | 0], [], [bytesOf(m.bytes)]);
     case CMD.UPLOAD_INSTRUMENT:
-    case CMD.UPLOAD_INSTRUMENT_PATCHES:
     case CMD.UPLOAD_PATTERN: return low([m.slot | 0], [], [bytesOf(m.bytes)]);
     case CMD.CLEAR_INSTRUMENT_PATCHES:
     case CMD.CLEAR_PATTERN: return low([m.slot | 0]);

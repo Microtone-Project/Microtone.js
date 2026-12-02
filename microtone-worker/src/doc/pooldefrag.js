@@ -246,7 +246,7 @@ export function planPoolDefrag(doc) {
     if (baseMoves) putU32(record, 0, map(inst.samplePtr));
     insts.push({
       srcSlot: -(insts.length + 1), destSlot: slot, topLevel: true,
-      record, ixmpBlob, ixmpCount: entry?.count ?? 0,
+      record, ixmpBlob, ixmpCount: entry?.count ?? 0, ixmpMode: entry?.mode ?? 0,
     });
   }
 

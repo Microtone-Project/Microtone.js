@@ -16,7 +16,7 @@ export const CMD = Object.freeze({
   INIT: "init",
   UPLOAD_SAMPLE_INST_BLOB: "uploadSampleInstBlob", // {image: ArrayBuffer} (decompressed)
   UPLOAD_INSTRUMENT: "uploadInstrument",           // {slot, bytes: ArrayBuffer}
-  UPLOAD_INSTRUMENT_PATCHES: "uploadInstrumentPatches", // {slot, bytes: ArrayBuffer}
+  UPLOAD_INSTRUMENT_PATCHES: "uploadInstrumentPatches", // {slot, bytes: ArrayBuffer, mode} (mode: Ixmp header bits 2…3)
   CLEAR_INSTRUMENT_PATCHES: "clearInstrumentPatches",   // {slot}
   UPLOAD_PATTERN: "uploadPattern",                 // {slot, bytes: ArrayBuffer}
   UPLOAD_PATTERNS: "uploadPatterns",               // {slots: int[], blob: ArrayBuffer} (bulk, 512 B each)

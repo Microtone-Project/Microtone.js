@@ -73,14 +73,17 @@ function parseXHDR64(payload) {
   return payload.length >= 1 && (payload[0] & 0x01) !== 0;
 }
 
-// Ixmp section payload → [{instId, count, blob}] with the blob kept verbatim
-// (taud.mjs:354-381; 4-byte entry header carries a 10-bit inst id).
+// Ixmp section payload → [{instId, count, blob, mode}] with the blob kept
+// verbatim (taud.mjs:354-381; 4-byte entry header carries a 10-bit inst id,
+// and in byte 3's bits 2…3 the MODE, §9.10: 0 first match, 1 round robin,
+// 2 random).
 export function parseIxmpSection(payload) {
   const entries = [];
   let q = 0;
   const qEnd = payload.length;
   while (q + 4 <= qEnd) {
     const instId = payload[q] | ((payload[q + 3] & 0x03) << 8);
+    const mode = (payload[q + 3] >> 2) & 0x03;
     const patchCnt = payload[q + 1] | (payload[q + 2] << 8);
     q += 4;
     let blobLen = 0, scan = q, ok = true;
@@ -92,7 +95,7 @@ export function parseIxmpSection(payload) {
       blobLen += len;
     }
     if (!ok) break;
-    entries.push({ instId, count: patchCnt, blob: payload.subarray(q, q + blobLen) });
+    entries.push({ instId, count: patchCnt, blob: payload.subarray(q, q + blobLen), mode });
     q += blobLen;
   }
   return entries;
@@ -137,7 +140,7 @@ export function parseSMetSection(payload) {
  *             patterns: Uint8Array(512)[],       // raw pattern images
  *             cues: Uint16Array(64)[] }],        // raw u16 lane words (pattern | sign bit)
  *   projSections: [{fourcc, payload: Uint8Array}],  // verbatim, in file order
- *   ixmp: [{instId, count, blob}],               // decoded view of the Ixmp section
+ *   ixmp: [{instId, count, blob, mode}],         // decoded view of the Ixmp section
  *   meta: { projectName, songMeta: {idx: {...}},  // decoded views of PNam / sMet
  *           mastering: {idx: {...}} },            // …and of sMst (§9.12)
  *   imix: [block], imixProblems: [{kind, id, detail}],  // …and of IMix (§9.15)

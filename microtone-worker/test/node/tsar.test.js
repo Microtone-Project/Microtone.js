@@ -1,0 +1,475 @@
+// The Taud Sound Archive (assets/TAUD_SOUND_ARCHIVE.md) end to end, under
+// Pyodide as the app runs its converters: sf2tsar.py makes an archive of
+// test/fixtures/sf2.js's soundfont, core/format/tsar.js reads it, and a
+// program imported at a tempo is the bank sf2bank.py builds of that preset at
+// that tempo — the archive's promise (§10). Then the archive-only sections,
+// a MIDI converted through an archive (midi2taud's .tpif + programs, laid over
+// src/doc/tsarbank.js's bank), and an SFZ folder's round robins and random
+// layers as Ixmp modes.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+
+import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
+import {
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SF2TSAR_SOURCE,
+  loadConverterRuntime, runConverter, tsarArgv, taudifyArgv, sfzArgv, buildArgv, progressOf,
+} from "../../src/convert/convert-core.js";
+import {
+  openTsar, readProgram, readSample, programBank, fadeStored, isTsar, programAt,
+  TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
+} from "../../core/format/tsar.js";
+import { parseTaud } from "../../core/format/taud-parse.js";
+import { Document, combineTpif } from "../../src/doc/document.js";
+import { tsarBank, tsarPoolNeed } from "../../src/doc/tsarbank.js";
+import { makeStereoSf2 } from "../fixtures/sf2.js";
+import { TaudEngine } from "../../core/engine/engine.js";
+import { parsePatchesBlob } from "../../core/engine/inst.js";
+import { wav } from "../fixtures/sfz.js";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const sources = {};
+for (const name of CONVERTER_SOURCES) sources[name] = await readFile(root + "vendor/converters/" + name);
+sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE);
+sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
+sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
+sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
+const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
+await py.loadPackage("numpy", { messageCallback: () => {} });
+
+const sf2 = makeStereoSf2();
+const quiet = () => {};
+
+// The soundfont as the library takes it in: one archive, progress as it goes.
+const progress = [];
+const archive = runConverter(py, {
+  script: SF2TSAR_SOURCE, argv: tsarArgv("/sf.sf2", "/out.tsar", "Stereo test.sf2"),
+  inputs: [{ path: "/sf.sf2", bytes: sf2 }], output: "/out.tsar",
+  onLog: (line) => { const f = progressOf(line); if (f !== null) progress.push(f); },
+  cleanup: ["/out.tsar.taud.sf2.tmp"],
+});
+// …and the same soundfont taudified, which sf2bank builds the reference banks from
+const taudified = gunzipSync(runConverter(py, {
+  script: SF2TAUDIFY_SOURCE, argv: taudifyArgv("/sf.sf2", "/t.taud.sf2"),
+  inputs: [{ path: "/sf.sf2", bytes: sf2 }], output: "/t.taud.sf2.gz", onLog: quiet, cleanup: ["/t.taud.sf2"],
+}));
+
+/** sf2bank.py build of one preset at `bpm`, as Instruments → New… makes it. */
+function sf2bank(bank, program, bpm, stereo) {
+  return parseTaud(runConverter(py, {
+    script: SF2BANK_SOURCE,
+    argv: ["build", "/in.sf2", "/sel.json", "/out.tsii", "--bpm", String(bpm), ...(stereo ? ["--stereo"] : [])],
+    inputs: [{ path: "/in.sf2", bytes: taudified },
+             { path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify([[bank, program]])) }],
+    output: "/out.tsii", onLog: quiet,
+  }));
+}
+
+/** Where two parsed banks differ: image bytes and sections. */
+function bankDiff(a, b) {
+  const out = [];
+  for (let k = 0; k < a.sampleInstImage.length; k++) {
+    if (a.sampleInstImage[k] !== b.sampleInstImage[k]) { out.push(`image @${k}`); break; }
+  }
+  const secs = (x) => new Map(x.projSections.map((s) => [s.fourcc, Buffer.from(s.payload).toString("hex")]));
+  const sa = secs(a), sb = secs(b);
+  for (const k of new Set([...sa.keys(), ...sb.keys()])) if (sa.get(k) !== sb.get(k)) out.push(`section ${k}`);
+  return out;
+}
+
+test("sf2tsar: the soundfont as an archive — provenance, a program per preset, samples as 8-bit WAVs", async () => {
+  assert.ok(isTsar(archive));
+  assert.ok(progress.length >= 2 && progress.at(-1) === 1, `progress ${progress}`);
+  assert.ok(progress.every((f, i) => i === 0 || f >= progress[i - 1]), "progress only goes forward");
+  const arc = await openTsar(archive);
+  assert.equal(arc.version, 1);
+  assert.equal(arc.refBpm, 125);
+  assert.equal(arc.source, "Stereo test.sf2", "the file name it was added as");
+  assert.match(arc.info.ISFT, /^sf2tsar /);
+  assert.deepEqual(arc.programs.map((p) => [p.bank, p.program, p.name]),
+    [[0, 0, "split"], [0, 1, "oneshot"], [0, 2, "panned"], [0, 3, "mono"]]);
+  assert.deepEqual(arc.programs.map((p) => (p.flags & TSAR_FLAG_MULTICHANNEL) !== 0), [true, true, true, false],
+    "every kind of pair the bank build keeps together is a stereo sample, the hard-panned monos included");
+  assert.ok(arc.programs.every((p) => (p.flags & TSAR_FLAG_DRUM_KIT) === 0));
+  assert.equal(programAt(arc, 0, 3)?.index, 3);
+  assert.equal(programAt(arc, 128, 0), undefined);
+  for (const s of arc.samples) {
+    const got = await readSample(arc, s.index);
+    assert.equal(got.channels, s.channels);
+    assert.equal(got.frames, s.frames);
+    assert.equal(got.data.length, s.frames * s.channels);
+    assert.equal(s.fold, 0xffffffff, "a SoundFont's archive stores no folds (§10)");
+  }
+  // every program's slot 1, map in ascending order, pool size its end
+  for (const p of arc.programs) {
+    const prog = await readProgram(arc, p.index);
+    assert.equal(prog.records[0].slot, 1);
+    let end = 0;
+    for (const m of prog.map) {
+      assert.ok(m.addr >= end, "map entries ascend without overlap");
+      const s = arc.samples[m.sample];
+      end = m.addr + s.frames * s.channels;
+    }
+    assert.equal(end, p.poolSize);
+    const fourccs = prog.sections.map((s) => s.fourcc);
+    assert.ok(fourccs.includes("IFdt"), `${p.name}: its fades as times`);
+    assert.ok(fourccs.includes("IMid"), `${p.name}: its velocity curves`);
+  }
+});
+
+test("a program imported at a tempo is sf2bank's build of the preset at that tempo — stereo and folded", async () => {
+  const arc = await openTsar(archive);
+  for (const bpm of [125, 90]) {
+    for (const fold of [false, true]) {
+      for (const p of arc.programs) {
+        const got = await programBank(arc, p.index, { bpm, fold });
+        const want = sf2bank(p.bank, p.program, bpm, !fold);
+        assert.deepEqual(bankDiff(want, got), [], `${p.name} at ${bpm} BPM${fold ? ", folded" : ""}`);
+        assert.ok(!got.projSections.some((s) => TSAR_ONLY_SECTIONS.includes(s.fourcc)),
+          "the archive-only sections stay behind (§7.3)");
+      }
+    }
+  }
+});
+
+test("…except where a conversion folds a sub-tick attack: only that preset, only past the reference tempo's tick", async () => {
+  // "mono" has a 15 ms attack: under a tick at 125 BPM (20 ms) it is folded
+  // into the note's start, over one at 300 (8.3 ms) a converter keeps it —
+  // and the archive, built at 125, keeps the fold (§7.4).
+  const arc = await openTsar(archive);
+  const differ = [];
+  for (const p of arc.programs) {
+    if (bankDiff(sf2bank(p.bank, p.program, 300, true), await programBank(arc, p.index, { bpm: 300 })).length) {
+      differ.push(p.name);
+    }
+  }
+  assert.deepEqual(differ, ["mono"]);
+});
+
+test("fades: the stored fadeout is the formula's, ties to even, and the writer's and reader's agree", () => {
+  const cases = [];
+  for (const sec of [0.02, 0.1, 0.25, 0.5, 1, 1.6, 2.048, 4, 10, 40]) {
+    for (const bpm of [32, 90, 120, 125, 200, 255, 999]) cases.push([sec, bpm]);
+  }
+  const fromPy = JSON.parse(py.runPython(`
+import json, struct, tsar
+json.dumps([tsar.fade_stored(tsar.f32(s), b) for s, b in ${JSON.stringify(cases)}])`));
+  const f32 = (x) => Math.fround(x);
+  assert.deepEqual(cases.map(([s, b]) => fadeStored(f32(s), b)), fromPy);
+  // 2560 ÷ (1.6 × 125) = 12.8 → 13; an exact tie (2560 ÷ 1024 = 2.5, and
+  // 2560 ÷ 5120 = ½ before the floor of 1) rounds to the even neighbour
+  assert.equal(fadeStored(f32(1.6), 125), 13);
+  assert.equal(fadeStored(4, 256), 2);
+  assert.equal(fadeStored(1, 1024), 2);
+  assert.equal(fadeStored(2, 2048), 1);
+  assert.equal(fadeStored(1e-6, 125), 4095);
+  assert.equal(fadeStored(1e6, 125), 1);
+});
+
+test("tsarBank: programs as one bank — roots from $01, every sample once, the pool the index promises", async () => {
+  const arc = await openTsar(archive);
+  const order = [3, 0, 2];
+  const { doc, roots } = await tsarBank(arc, order, { bpm: 125 });
+  assert.deepEqual(roots, [1, 2, 3]);
+  const used = doc.sampleList().reduce((n, e) => n + e.len, 0);
+  assert.ok(used > 0 && used <= tsarPoolNeed(arc, order), `${used} ≤ ${tsarPoolNeed(arc, order)}`);
+  // the same program twice: its samples land once
+  const twice = await tsarBank(arc, [3, 3], { bpm: 125 });
+  assert.deepEqual(twice.roots, [1, 2]);
+  const one = (await tsarBank(arc, [3], { bpm: 125 })).doc.sampleList().reduce((n, e) => n + e.len, 0);
+  assert.equal(twice.doc.sampleList().reduce((n, e) => n + e.len, 0), one);
+});
+
+// ── MIDI through an archive ──
+
+/** A format-0 MIDI: program changes, then notes [channel, key, velocity, start, length] in ticks. */
+function smf(programs, notes, ppq = 96) {
+  const ev = [];
+  for (const [ch, prog] of programs) ev.push([0, [0xc0 | ch, prog]]);
+  for (const [ch, key, vel, at, len] of notes) {
+    ev.push([at, [0x90 | ch, key, vel]], [at + len, [0x80 | ch, key, 0]]);
+  }
+  ev.sort((a, b) => a[0] - b[0]);
+  const body = [0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20]; // 120 BPM
+  let t = 0;
+  const vlq = (n) => {
+    const out = [n & 0x7f];
+    while ((n >>= 7)) out.unshift(0x80 | (n & 0x7f));
+    return out;
+  };
+  for (const [at, bytes] of ev) { body.push(...vlq(at - t), ...bytes); t = at; }
+  body.push(0x00, 0xff, 0x2f, 0x00);
+  const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  return Uint8Array.from([
+    ...[0x4d, 0x54, 0x68, 0x64], ...u32(6), 0, 0, 0, 1, ppq >> 8, ppq & 255,
+    ...[0x4d, 0x54, 0x72, 0x6b], ...u32(body.length), ...body,
+  ]);
+}
+
+const song = smf([[0, 3], [1, 0]], [
+  [0, 60, 100, 0, 96], [0, 64, 60, 96, 96], [0, 67, 127, 192, 192],
+  [1, 48, 90, 0, 192], [1, 55, 40, 192, 192], [0, 72, 20, 384, 48],
+]);
+
+test("midi2taud through an archive: the song alone and the programs it plays, the same patterns as through the .sf2", async () => {
+  const opts = { isMidi: true, inPath: "/in.mid", rpb: null };
+  const direct = parseTaud(runConverter(py, {
+    script: "midi2taud.py", argv: buildArgv({ ...opts, sf2Path: "/sf.sf2", outPath: "/out.taud" }),
+    inputs: [{ path: "/in.mid", bytes: song }, { path: "/sf.sf2", bytes: taudified }],
+    output: "/out.taud", onLog: quiet,
+  }));
+  const argv = buildArgv({ ...opts, sf2Path: "/tsar/library.tsar", tsar: true, outPath: "/out.tpif",
+                           trimPatches: true, stereoSamples: true });
+  assert.ok(!argv.includes("--trim-unused-patches") && !argv.includes("--stereo-samples"),
+    "an archive's programs come whole, and the import folds or keeps stereo itself");
+  // (the app mounts the archive with WORKERFS, which needs a worker's
+  // FileReaderSync: here it is a plain file at the same path)
+  const { tpif, programs } = runConverter(py, {
+    script: "midi2taud.py", argv,
+    inputs: [{ path: "/in.mid", bytes: song }, { path: "/tsar/library.tsar", bytes: archive }],
+    output: "/out.tpif", cleanup: ["/out.tpif.json"], onLog: quiet,
+    read: (p) => ({
+      tpif: p.FS.readFile("/out.tpif"),
+      programs: JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.tpif.json"))).programs,
+    }),
+  });
+  assert.deepEqual(programs, [3, 0], "first-use order: lane 1's mono, lane 2's split");
+  const tp = parseTaud(tpif);
+  assert.equal(tp.kind, "tpif");
+  const a = direct.songs[0], b = tp.songs[0];
+  assert.equal(b.bpm, a.bpm);
+  assert.equal(b.numPats, a.numPats);
+  for (let p = 0; p < a.numPats; p++) {
+    assert.deepEqual(Buffer.from(b.patterns[p]), Buffer.from(a.patterns[p]), `pattern ${p}: notes, volumes, slots`);
+  }
+  assert.deepEqual(b.cues, a.cues);
+
+  // …laid over the programs as the app does
+  const arc = await openTsar(new Blob([archive]));
+  const { doc: bank, roots } = await tsarBank(arc, programs, { bpm: b.bpm, fold: true });
+  assert.deepEqual(roots, [1, 2]);
+  const doc = new Document(combineTpif(bank, tp));
+  assert.equal(doc.songs.length, 1);
+  assert.deepEqual(doc.usedInstrumentSlots().filter((s) => s <= 255), [1, 2]);
+});
+
+test("midi2taud through an archive: note volumes from IMid are the soundfont's", () => {
+  py.FS.writeFile("/v.tsar", archive);
+  const vols = JSON.parse(py.runPython(`
+import json, sys
+sys.argv = ['midi2taud.py']
+import midi2taud as M
+from types import SimpleNamespace
+src = M.TsarSoundfont('/v.tsar')
+notes = [SimpleNamespace(inst_key=('m', 0, 3), key=k, vel=v, drum=False, ch=0, start_ft=0)
+         for k in (40, 60, 80) for v in (1, 20, 64, 100, 127)]
+src.assign_note_volumes(SimpleNamespace(notes=notes), None)
+json.dumps([n.vol8 for n in notes])`));
+  assert.equal(vols.length, 15);
+  assert.ok(vols.every((v, i) => i % 5 === 0 || v >= vols[i - 1]), `rising with velocity: ${vols}`);
+  assert.equal(vols[4], 255, "full velocity, full volume");
+});
+
+// ── SFZ round robins and random layers ──
+
+function noise(n, seed) {
+  const out = new Float64Array(n);
+  let s = seed;
+  for (let i = 0; i < n; i++) {
+    s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff;
+    out[i] = 12000 * ((s / 0x7fffffff) * 2 - 1) * Math.exp(-i / 2000);
+  }
+  return out;
+}
+
+const text = (s) => new TextEncoder().encode(s);
+const kit = () => [
+  ...[["kick", 1], ["sn1", 2], ["sn2", 3], ["sn3", 4], ["hh1", 5], ["hh2", 6]]
+    .map(([n, seed]) => ({ path: `/sfz/Kit/${n}.wav`, bytes: wav([noise(8000, seed)], { rate: 32000 }) })),
+  { path: "/sfz/Kit/kit.sfz", bytes: text(`<group> pitch_keytrack=0
+<region> key=36 sample=kick.wav
+<group> pitch_keytrack=0 key=38 seq_length=3
+<region> seq_position=1 sample=sn1.wav
+<region> seq_position=2 sample=sn2.wav
+<region> seq_position=3 sample=sn3.wav
+<group> pitch_keytrack=0 key=42
+<region> lorand=0 hirand=0.5 sample=hh1.wav
+<region> lorand=0.5 hirand=1 sample=hh2.wav
+`) },
+  { path: "/sfz/Kit/hats.sfz", bytes: text(`<group> key=42 pitch_keytrack=0
+<region> lorand=0 hirand=0.25 sample=hh1.wav
+<region> lorand=0.25 hirand=1 sample=hh2.wav
+`) },
+  { path: "/sfz/Kit/LICENSE.txt", bytes: text("Free for all.\r\nNo warranty.\r\n") },
+];
+
+test("sfz2sf2 --tsar: round robins and random layers become turns — Ixmp round robin and random", async () => {
+  const made = runConverter(py, {
+    script: SFZ2SF2_SOURCE, argv: sfzArgv("/sfz/Kit", "/out.tsar", "/out.json", "Kit", "Kit"),
+    inputs: kit(), output: "/out.json", onLog: quiet,
+    read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => {
+      const bytes = p.FS.readFile(part.file);
+      p.FS.unlink(part.file);
+      return { ...part, bytes };
+    }),
+  });
+  assert.equal(made.length, 1, "one archive for the folder");
+  const arc = await openTsar(made[0].bytes);
+  assert.equal(arc.source, "Kit");
+  assert.equal(arc.notes, "== LICENSE.txt ==\nFree for all.\nNo warranty.", "the licence travels, as it came");
+  assert.deepEqual(arc.programs.map((p) => [p.name, p.bank, p.program]), [["hats", 0, 0], ["kit", 0, 1]]);
+  assert.equal(arc.programs[0].flags & TSAR_FLAG_DRUM_KIT, 0, "one key is no kit");
+  assert.equal(arc.samples.length, 6, "a sample both instruments play is stored once");
+
+  const modeOf = async (i) => {
+    const bank = await programBank(arc, i);
+    const e = bank.ixmp.find((x) => (x.instId & 0x3ff) === 1);
+    return { mode: e?.mode ?? 0, count: e?.count ?? 0 };
+  };
+  // hats: random over [0, .25) and [.25, 1) — hh1 listed once, hh2 three
+  // times, so the even draw gives them their 1 : 3 chances
+  assert.deepEqual(await modeOf(0), { mode: 2, count: 4 });
+  // kit: the snare's three turns in order, the kick in each, the random
+  // hi-hat inside a round robin left out but for its first
+  const k = await modeOf(1);
+  assert.equal(k.mode, 1);
+  assert.ok(k.count >= 4, `kick + three snares at least: ${k.count}`);
+  // and they import: one undo step's bank
+  const { doc, roots } = await tsarBank(arc, [0, 1], { bpm: 125 });
+  assert.deepEqual(roots, [1, 2]);
+  assert.deepEqual(doc.ixmp.map((e) => [e.instId & 0x3ff, e.mode]), [[1, 2], [2, 1]], "the modes survive the import");
+});
+
+// ── Turns the first turn does not shape: rests, cells, cycles, chances ──
+
+/** A folder of SFZ instruments, one sample each name (distinct noise). */
+const folder = (name, sfz, samples) => [
+  ...samples.map((n, k) => ({ path: `/sfz/${name}/${n}.wav`, bytes: wav([noise(6000, 20 + k)], { rate: 32000 }) })),
+  ...Object.entries(sfz).map(([f, body]) => ({ path: `/sfz/${name}/${f}.sfz`, bytes: text(body) })),
+];
+
+function archiveOf(name, inputs) {
+  const made = runConverter(py, {
+    script: SFZ2SF2_SOURCE, argv: sfzArgv(`/sfz/${name}`, "/out.tsar", "/out.json", name, name),
+    inputs, output: "/out.json", onLog: quiet,
+    read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => {
+      const bytes = p.FS.readFile(part.file);
+      p.FS.unlink(part.file);
+      return bytes;
+    }),
+  });
+  return openTsar(made[0]);
+}
+
+/** Program `i` in an engine of its own, and a striker: the sample each of
+ *  `notes` (note words) sounds through the engine's own trigger path — its
+ *  pool address, or "rest" for the silent frame. */
+async function striker(arc, i, seed = 1) {
+  const bank = await programBank(arc, i, { bpm: 125 });
+  const eng = new TaudEngine();
+  eng._x.tw_seed(eng._e, seed);
+  eng.uploadSampleInstBlob(bank.sampleInstImage);
+  for (const e of bank.ixmp) eng.uploadInstrumentPatches(e.instId & 0x3ff, e.blob, e.mode);
+  const vi = eng.jamVoice(0);
+  const patches = new Map(bank.ixmp.map((e) => [e.instId & 0x3ff, parsePatchesBlob(e.blob)]));
+  const strike = (notes) => notes.map((n) => {
+    eng.jamNote(0, vi, n, 1);
+    const v = eng.playheads[0].trackerState.voices[vi];
+    return v.activeSampleLength === 1 ? "rest" : v.activeSamplePtr;
+  });
+  return { bank, patches, strike, voice: () => eng.playheads[0].trackerState.voices[vi] };
+}
+
+/** MIDI key `k`'s pitch in note words (midi2taud key_to_noteval), checked
+ *  to lie inside one of the program's patches. */
+const keyOf = (patches, k) => {
+  const at = 0x5000 + ((k - 60) * 4096) / 12;
+  const p = [...patches.values()].flat().find((q) => q.pitchStart <= at && at <= q.pitchEnd);
+  assert.ok(p, `a patch at key ${k}`);
+  return at;
+};
+
+const TURNS = {
+  // a two-turn cycle with its second turn empty: a rest, never the first again
+  rest: `<region> key=60 seq_length=2 seq_position=1 pitch_keytrack=0 sample=a.wav
+`,
+  // the second turn split where the first is not, and reaching a key the
+  // first never plays (which once fell out of the program)
+  split: `<group> seq_length=2 pitch_keytrack=0
+<region> seq_position=1 lokey=60 hikey=64 sample=a.wav
+<region> seq_position=2 lokey=60 hikey=62 sample=b.wav
+<region> seq_position=2 lokey=63 hikey=66 sample=c.wav
+`,
+  // cycles of two and of three on one key: six turns, both layers in step
+  cycles: `<group> key=60 pitch_keytrack=0
+<region> seq_length=2 seq_position=1 sample=a.wav
+<region> seq_length=2 seq_position=2 sample=b.wav
+<region> seq_length=3 seq_position=1 sample=c.wav
+`,
+};
+
+test("sfz2sf2 --tsar: a turn that plays nothing is a rest, and the engine hears silence", async () => {
+  const arc = await archiveOf("Turns", folder("Turns", TURNS, ["a", "b", "c"]));
+  const i = arc.programs.findIndex((p) => p.name === "rest");
+  const { patches, strike, voice } = await striker(arc, i);
+  const C4 = keyOf(patches, 60);
+  const got = strike(Array(6).fill(C4));
+  assert.equal(got[1], "rest");
+  assert.deepEqual(got, [got[0], "rest", got[0], "rest", got[0], "rest"], `a, rest, a, …: ${got}`);
+  const rest = [...patches.values()].flat().find((q) => q.sampleLength === 1);
+  assert.ok(rest && (rest.volEnvLoop >> 13) & 1, "the rest has a volume envelope of its own");
+  assert.equal(voice().envVolume, 0, "…which holds the rest's voice at zero");
+  strike([C4]);
+  assert.ok(voice().envVolume > 0, "and the sounding turn is heard");
+  assert.ok(arc.samples.some((s) => s.frames === 1 && s.name === "(rest)"), "one silent frame, stored once");
+});
+
+test("sfz2sf2 --tsar: turns split differently are cut into cells — nothing a turn plays is left out", async () => {
+  const arc = await archiveOf("Turns", folder("Turns", TURNS, ["a", "b", "c"]));
+  const i = arc.programs.findIndex((p) => p.name === "split");
+  const { patches, strike } = await striker(arc, i);
+  const [k61, k64, k65] = [61, 64, 65].map((k) => keyOf(patches, k));
+  const lo = strike([k61, k61, k61]);
+  const mid = strike([k64, k64, k64]);
+  const hi = strike([k65, k65, k65]);
+  assert.equal(lo[0], mid[0], "the first turn's sample on both sides of the second turn's split");
+  assert.notEqual(lo[0], lo[1]);
+  assert.notEqual(mid[1], lo[1], "…and the second turn's two samples either side of it");
+  assert.deepEqual(lo, [lo[0], lo[1], lo[0]]);
+  assert.deepEqual(mid, [mid[0], mid[1], mid[0]]);
+  assert.deepEqual(hi, ["rest", mid[1], "rest"], "a key only the second turn plays: rest, then its sample");
+  const all = [...patches.values()].flat();
+  assert.equal(all.length, 6, `three cells of two turns: ${all.length}`);
+});
+
+test("sfz2sf2 --tsar: round robins of different lengths turn on their common cycle", async () => {
+  const arc = await archiveOf("Turns", folder("Turns", TURNS, ["a", "b", "c"]));
+  const i = arc.programs.findIndex((p) => p.name === "cycles");
+  const bank = await programBank(arc, i, { bpm: 125 });
+  // two layers (a or b, and c alongside), each a cycle whose period divides six
+  const lists = bank.ixmp.filter((e) => (e.instId & 0x3ff) >= 0x100)
+    .map((e) => parsePatchesBlob(e.blob).map((q) => (q.sampleLength === 1 ? "rest" : q.samplePtr)));
+  assert.equal(lists.length, 2, "a layer for each region a note can sound with another");
+  const turn = (t) => lists.map((l) => l[t % l.length]).filter((x) => x !== "rest").sort();
+  const sets = [0, 1, 2, 3, 4, 5].map(turn);
+  const [a, c] = sets[0];
+  const b = sets[1][0];
+  const expect = [[a, c], [b], [a], [b, c], [a], [b]].map((x) => x.slice().sort());
+  assert.deepEqual(sets, expect, "a+c, b, a, b+c, a, b — then again");
+  assert.equal(new Set([a, b, c]).size, 3);
+});
+
+test("sfz2sf2 --tsar: uneven random ranges keep their chances through the engine's draw", async () => {
+  const arc = await archiveOf("Kit", kit());
+  const { patches, strike } = await striker(arc, 0, 7);
+  const got = strike(Array(800).fill(keyOf(patches, 42)));
+  const ptrs = [...new Set(got)];
+  assert.equal(ptrs.length, 2);
+  const lists = [...patches.values()].flat();
+  const once = ptrs.find((p) => lists.filter((q) => q.samplePtr === p).length === 1);
+  const share = got.filter((x) => x === once).length / got.length;
+  assert.ok(share > 0.18 && share < 0.32, `the quarter's sample about a quarter of the time: ${share}`);
+});

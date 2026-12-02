@@ -2003,7 +2003,7 @@ test("sop2taud: a PCM instrument in a version-0.1 file is still refused", () => 
   // every record after it — refusing is the only safe reading, as the library's.
   const v01 = Uint8Array.from(SOP_SONG_V02);
   v01[8] = 1;
-  assert.throws(() => convert("v01.sop", { bytes: v01 }), /converter exited/);
+  assert.throws(() => convert("v01.sop", { bytes: v01 }), /: error: SOP instrument 1: unknown instType 11$/);
 });
 
 test("ims2taud: a patch's feedback is the chip register's own", () => {

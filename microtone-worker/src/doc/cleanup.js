@@ -648,7 +648,7 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
 
   const ixmp = doc.ixmp
     .filter((e) => keep.has(e.instId & 0x3ff))
-    .map((e) => ({ instId: e.instId, count: e.count, blob: Uint8Array.from(e.blob) }));
+    .map((e) => ({ instId: e.instId, count: e.count, blob: Uint8Array.from(e.blob), mode: e.mode ?? 0 }));
 
   // Only the bank's own sections (§8: a .tsii carries I- and S-scoped data).
   const rebuilt = {
@@ -803,7 +803,7 @@ export function planRenumberInstruments(doc, moves, { remapPatterns = false } = 
   while (inamArr.length && inamArr[inamArr.length - 1] === "") inamArr.pop();
 
   const ixmp = doc.ixmp.map((e) =>
-    map.has(e.instId & 0x3ff) ? { instId: map.get(e.instId & 0x3ff), count: e.count, blob: e.blob } : e);
+    map.has(e.instId & 0x3ff) ? { instId: map.get(e.instId & 0x3ff), count: e.count, blob: e.blob, mode: e.mode ?? 0 } : e);
 
   // Every cell is read from the document as it is NOW, so a note moved onto a
   // number another move vacates is never moved twice.
@@ -1065,9 +1065,10 @@ function resolveDemand(doc, slot, demand) {
   const reachable = new Set();
   if (patches.length === 0 || demand === undefined) return reachable;
   const dnv = rowVolumeFromDefault(inst, null);
+  // Every alternative a trigger may sound is in use (§9.11): one patch in
+  // first-match mode, all that contain it in round robin and random.
   const hit = (note, vol) => {
-    const p = inst.resolvePatch(note, vol >= 0 ? vol : dnv);
-    if (p !== null) reachable.add(p);
+    for (const p of inst.resolvePatches(note, vol >= 0 ? vol : dnv)) reachable.add(p);
   };
   for (const k of demand.pairs) hit(pairNote(k), pairVol(k));
   if (demand.wildVolNotes.size > 0) {
@@ -1137,8 +1138,17 @@ function planPatchPrune(doc, keepSlots = null) {
     }
     const geomKeep = [];
     let geomDropped = 0;
+    // What can hide a patch (§9.11): in first-match mode the ordinary patches
+    // before it; in round robin and random nothing hides an ordinary patch —
+    // the patches around it are its alternatives. A fallback patch is hidden
+    // by ordinary patches anywhere in the list, and by fallbacks before it.
+    const ordinary = patches.filter((p) => !p.fallback && !patchIsDegenerate(p));
+    const firstMatch = (doc.instruments[slot].patchMode ?? 0) === 0;
     for (const p of patches) {
-      if (patchIsDegenerate(p) || patchIsShadowed(p, geomKeep)) { geomDropped++; continue; }
+      const hiders = p.fallback
+        ? [...ordinary, ...geomKeep.filter((q) => q.fallback)]
+        : firstMatch ? geomKeep.filter((q) => !q.fallback) : [];
+      if (patchIsDegenerate(p) || patchIsShadowed(p, hiders)) { geomDropped++; continue; }
       geomKeep.push(p);
     }
     // Usage pass: among the geometrically-reachable survivors, drop any patch no
@@ -1151,7 +1161,7 @@ function planPatchPrune(doc, keepSlots = null) {
     overrides.set(slot, keep);
     report.push({ slot, reason: "unreachable", dropped, kept: keep.length, keep });
     if (keep.length === 0) { removedBlobs++; continue; }
-    ixmp.push({ instId: e.instId, count: keep.length, blob: writePatchesBlob(keep) });
+    ixmp.push({ instId: e.instId, count: keep.length, blob: writePatchesBlob(keep), mode: e.mode ?? 0 });
   }
   return { ixmp, report, overrides, removedPatches, removedBlobs };
 }
@@ -1293,7 +1303,7 @@ export function planDeleteSample(doc, sample) {
     removedPatches += patches.length - keep.length;
     patchedInsts.push({ slot, dropped: patches.length - keep.length, kept: keep.length, keep });
     if (keep.length === 0) { removedBlobs++; continue; }
-    ixmp.push({ instId: e.instId, count: keep.length, blob: writePatchesBlob(keep) });
+    ixmp.push({ instId: e.instId, count: keep.length, blob: writePatchesBlob(keep), mode: e.mode ?? 0 });
   }
 
   // Base records: null the pointer, the length and the loop markers. The rest of

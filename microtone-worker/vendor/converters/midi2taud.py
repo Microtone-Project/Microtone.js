@@ -10,6 +10,18 @@ Usage:
                          [--realign-tempo BPM] [--quantise GRID]
                          [-v] [--no-project-data]
 
+    # Through a Taud Sound Archive (.tsar) instead of a SoundFont:
+    python3 midi2taud.py song.mid library.tsar out.tpif [--programs-json P.json]
+
+  With a .tsar the instruments are the archive's ready-made programs, found by
+  their MIDI bank and program (TAUD_SOUND_ARCHIVE.md §5) and read for the song's
+  note volumes and exclusive classes (their IMid sections, §7.5): the output is
+  the song alone as a Pattern Image (.tpif), its instruments numbered $01, $02, …
+  in first-use order, and P.json lists the archive's program for each
+  ({"programs": [n, …]}) — whoever lays the song over the archive's bank (the
+  app: src/doc/tsarbank.js + combineTpif) imports those programs in that order.
+  No zone is trimmed by the song: a program is the whole preset.
+
     # Batch / directory mode (terranmon.txt:3342-3401):
     python3 midi2taud.py midi_dir/ soundfont.sf2 [out_dir/]
 
@@ -152,6 +164,7 @@ import array
 import bisect
 import cmath
 import copy
+import json
 import math
 import os
 import struct
@@ -179,6 +192,8 @@ from taud_common import (
     TAUD_BPM_MIN, TAUD_BPM_MAX, tempo_effect_arg,
     renumber_patterns_lane_major,
 )
+
+import tsar
 
 SIGNATURE = b'midi2taud/TSVM'   # 14 bytes
 
@@ -1929,6 +1944,7 @@ def parse_sf2(path: str) -> SF2:
 
     pdta = {}
     smpl_off = smpl_size = 0
+    long_names = None
     pos = 12
     while pos + 8 <= riff_end:
         f.seek(pos)
@@ -1948,6 +1964,12 @@ def parse_sf2(path: str) -> SF2:
                 ssz  = struct.unpack_from('<I', shdr_, 4)[0]
                 if ltype == b'pdta':
                     pdta[scid.decode('latin-1')] = f.read(ssz)
+                elif ltype == b'INFO' and scid == b'mtpn':
+                    # Microtone's long preset names (sfz2sf2.py): UTF-8, one
+                    # per phdr record, 0x1E between. SF2 keeps 19 characters,
+                    # and an SFZ library names its instruments by their paths.
+                    long_names = f.read(ssz).rstrip(b'\x00').decode(
+                        'utf-8', errors='replace').split('\x1e')
                 elif ltype == b'sdta' and scid == b'smpl':
                     smpl_off, smpl_size = inner + 8, ssz
                 inner += 8 + ssz + (ssz & 1)
@@ -2003,6 +2025,8 @@ def parse_sf2(path: str) -> SF2:
         off = i * 38
         pname = phdr[off:off+20].split(b'\x00')[0].decode('latin-1',
                                                           errors='replace')
+        if long_names and len(long_names) == n_pre and long_names[i]:
+            pname = long_names[i]
         preset, bank, bag0 = struct.unpack_from('<HHH', phdr, off+20)
         bag1 = struct.unpack_from('<H', phdr, (i+1)*38 + 24)[0]
         pglob, pglob_m, pzones = _parse_bags(pbag, pgen, pmod, bag0, bag1, GEN_INSTRUMENT)
@@ -4618,7 +4642,11 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('input',     help='Input .mid file, OR a directory of MIDIs '
                                       '(batch mode → shared .tsii + per-file .tpif)')
-    ap.add_argument('soundfont', help='SoundFont 2 (.sf2) sample library')
+    ap.add_argument('soundfont', help='SoundFont 2 (.sf2) sample library, or a Taud '
+                                      'Sound Archive (.tsar): then the output is a .tpif')
+    ap.add_argument('--programs-json', default=None, dest='programs_json',
+                    help='With a .tsar: where to list the programs the song plays '
+                         '(default: output + .json)')
     ap.add_argument('output', nargs='?', default=None,
                     help='Output .taud (default: input stem + .taud). In directory '
                          'mode: output directory (default: the input directory)')
@@ -4775,6 +4803,8 @@ def main():
               "flattening it.", file=sys.stderr)
 
     if os.path.isdir(args.input):
+        if tsar.is_tsar(args.soundfont):
+            sys.exit("error: a directory of MIDIs is converted against a SoundFont, not an archive")
         run_directory(args)
     else:
         run_single(args)
@@ -4833,8 +4863,12 @@ def load_midi_song(path: str, sf: SF2, args):
                    f"same key")
 
     # SF2 exclusiveClass percussion choking (closed hi-hat silences open hi-hat, etc.).
-    apply_exclusive_class(song, sf, args.perc_force_mapping)
-    assign_note_volumes(song, sf, args.perc_force_mapping)
+    if isinstance(sf, TsarSoundfont):
+        sf.apply_exclusive_class(song, args.perc_force_mapping)
+        sf.assign_note_volumes(song, args.perc_force_mapping)
+    else:
+        apply_exclusive_class(song, sf, args.perc_force_mapping)
+        assign_note_volumes(song, sf, args.perc_force_mapping)
     return song, rpb, speed
 
 
@@ -4951,8 +4985,124 @@ def find_midi_files(dir_path: str) -> list:
 
 # ── Conversion entry points ────────────────────────────────────────────────────
 
+class TsarSoundfont:
+    """A Taud Sound Archive standing where the SoundFont stands: its programs
+    found by MIDI address with resolve_preset's candidates, and each one's IMid
+    section (TAUD_SOUND_ARCHIVE.md §7.5) — the velocity curves and exclusive
+    classes the SoundFont conversion that made it read from the preset — used
+    as assign_note_volumes and apply_exclusive_class use the preset's zones."""
+
+    def __init__(self, path: str):
+        self.arc = tsar.TsarReader(path)
+        self.by_addr = {}
+        for p in self.arc.programs:
+            if p.bank != tsar.NO_BANK and p.program != tsar.NO_PROGRAM:
+                self.by_addr.setdefault((p.bank, p.program), p.index)
+        self._midi = {}
+        self._default = _vel_axis(_DEFAULT_VEL2ATT_MODS).fwd8
+
+    def resolve(self, inst_key, perc_force):
+        """resolve_preset's candidates, over the archive's MIDI addresses.
+        -> program number, or None."""
+        if inst_key[0] == 'd':
+            prog = inst_key[1]
+            cands = ([tuple(perc_force)] if perc_force is not None else []) + [(128, prog), (128, 0)]
+        else:
+            _, bank, prog = inst_key
+            cands = [(bank, prog), (0, prog)]
+        for c in cands:
+            if c in self.by_addr:
+                return self.by_addr[c]
+        prog = inst_key[1] if inst_key[0] == 'd' else inst_key[2]
+        for (b, p) in sorted(self.by_addr):
+            if p == prog:
+                return self.by_addr[(b, p)]
+        return None
+
+    def midi(self, idx):
+        m = self._midi.get(idx)
+        if m is None:
+            m = self._midi[idx] = self.arc.midi_map(idx) or ([self._default], [0] * 128, [])
+        return m
+
+    def assign_note_volumes(self, song, perc_force) -> None:
+        for n in song.notes:
+            idx = self.resolve(n.inst_key, perc_force)
+            curves, key_curve, _ = self.midi(idx) if idx is not None else ([self._default], [0] * 128, [])
+            curve = curves[key_curve[max(0, min(127, n.key))]]
+            n.vol8 = curve[max(1, min(127, n.vel))]
+            n.vol6 = n.vol8 >> 2
+
+    def apply_exclusive_class(self, song, perc_force) -> None:
+        def excl_of(n):
+            if not n.drum:
+                return 0
+            idx = self.resolve(n.inst_key, perc_force)
+            if idx is None:
+                return 0
+            for kl, kh, vl, vh, cls in self.midi(idx)[2]:
+                if kl <= n.key <= kh and vl <= n.vel <= vh:
+                    return cls
+            return 0
+        groups = {}
+        for n in song.notes:
+            c = excl_of(n)
+            if c:
+                groups.setdefault((n.ch, n.inst_key, c), []).append(n)
+        for notes in groups.values():      # as apply_exclusive_class serialises them
+            notes.sort(key=lambda n: n.start_ft)
+            for i, n in enumerate(notes):
+                for j in range(i + 1, len(notes)):
+                    if notes[j].start_ft > n.start_ft:
+                        n.excl_cut_ft = notes[j].start_ft
+                        break
+
+
+def run_single_tsar(args) -> None:
+    """Single MIDI through a .tsar → the song as a .tpif + the programs it
+    plays, in slot order (see the module docstring)."""
+    if args.output is None:
+        args.output = os.path.splitext(args.input)[0] + '.tpif'
+    vprint(f"reading archive '{args.soundfont}'…")
+    src = TsarSoundfont(args.soundfont)
+    vprint(f"  {len(src.arc.programs)} program(s), {len(src.arc.samples)} sample(s)")
+    loaded = load_midi_song(args.input, src, args)
+    if loaded is None:
+        sys.exit("error: MIDI contains no playable notes")
+    song, args.rpb, args.speed = loaded
+    programs, note_slot, slot_name = [], {}, {}
+    for n in song.notes:
+        if n.inst_key in note_slot:
+            continue
+        idx = src.resolve(n.inst_key, args.perc_force_mapping)
+        if idx is None:
+            vprint(f"  warning: no program for {n.inst_key!r} — its notes are dropped")
+            note_slot[n.inst_key] = 0
+            continue
+        if idx not in programs:
+            if len(programs) >= 255:
+                vprint(f"  warning: $01..$FF budget exhausted — {src.arc.programs[idx].name} dropped")
+                note_slot[n.inst_key] = 0
+                continue
+            programs.append(idx)
+            slot_name[len(programs)] = src.arc.programs[idx].name
+        note_slot[n.inst_key] = programs.index(idx) + 1
+    vprint(f"  {len(programs)} program(s) in use")
+    if not tag_notes(song, note_slot):
+        sys.exit("error: no notes survived preset resolution")
+    section = build_song_section(song, args.speed, args.rpb, args.input, args, slot_name)
+    tpif = assemble_tpif([section], args)
+    with open(args.output, 'wb') as f:
+        f.write(tpif)
+    with open(args.programs_json or args.output + '.json', 'w') as f:
+        json.dump({'programs': programs, 'bpm': section['bpm0']}, f)
+    print(f"wrote {len(tpif)} bytes to '{args.output}' ({len(programs)} programs)")
+
+
 def run_single(args) -> None:
     """Single MIDI → one self-contained .taud."""
+    if tsar.is_tsar(args.soundfont):
+        return run_single_tsar(args)
     if args.output is None:
         args.output = os.path.splitext(args.input)[0] + '.taud'
 

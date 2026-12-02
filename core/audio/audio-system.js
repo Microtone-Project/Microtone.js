@@ -524,7 +524,7 @@ export class AudioSystem {
 
     for (const entry of doc.ixmp) {
       const bytes = entry.blob.slice().buffer;
-      this._post({ t: CMD.UPLOAD_INSTRUMENT_PATCHES, slot: entry.instId, bytes }, [bytes]);
+      this._post({ t: CMD.UPLOAD_INSTRUMENT_PATCHES, slot: entry.instId, bytes, mode: entry.mode | 0 }, [bytes]);
     }
   }
 
@@ -699,9 +699,9 @@ export class AudioSystem {
     const buf = image.slice().buffer;
     this._post({ t: CMD.UPLOAD_SAMPLE_INST_BLOB, image: buf }, [buf]);
   }
-  uploadInstrumentPatches(slot, blob) {
+  uploadInstrumentPatches(slot, blob, mode = 0) {
     const buf = blob.slice().buffer;
-    this._post({ t: CMD.UPLOAD_INSTRUMENT_PATCHES, slot, bytes: buf }, [buf]);
+    this._post({ t: CMD.UPLOAD_INSTRUMENT_PATCHES, slot, bytes: buf, mode: mode | 0 }, [buf]);
   }
   set64ChannelMode(on) { this._post({ t: CMD.SET_64CH, on }); }
 

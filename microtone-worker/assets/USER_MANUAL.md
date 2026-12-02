@@ -1840,9 +1840,9 @@ instrument plays. Above it:
 
 Two rows of three: the top row fills a slot from outside the project, the bottom row makes something new inside it.
 
-- **New…** — pick presets from the bundled GeneralUser-GS SoundFont and merge them in. Once your [soundfont library](#soundfonts) holds any, a **Soundfont** dropdown at the top of the picker offers them beside the bundled one, with the note you left on each, and New… opens on the one you used last.
+- **New…** — pick presets from the bundled GeneralUser-GS SoundFont and merge them in. Once your [soundfont library](#soundfonts) holds any, a **Soundfont** dropdown at the top of the picker offers them beside the bundled one, with the note you left on each, and New… opens on the one you used last. A soundfont from the library is already converted, so its instruments come in at once, whole — each listed with the pool space it takes — and its round robins and random layers with them.
 - **Sample…** — build instruments from any audio file (`.wav`, `.mp3`, `.ogg`, `.flac`, …). The audio is decoded to mono and opens in the [Sample Lab](#the-sample-lab) for cropping, EQ and chopping before it is committed to the engine's 8-bit format.
-- **Import…** — merge instruments (with their samples and patches) from a `.taud`, `.tsii`, `.sf2` or `.bnk` file. A checkbox picker lets you choose which; SF2 drum kits are the bank-128 presets. An instrument or preset with a stereo sample wears an **ST** chip; a soundfont preset comes in stereo only with **Import stereo instruments in stereo** ticked, and is mixed to mono otherwise. The instruments a metainstrument is built from come along with it and land in `$100`–`$3FF`, out of the note column's way, whether or not you tick them; one ticked on its own, without its metainstrument, arrives as an ordinary instrument in `$01`–`$FF`. An AdLib `.bnk` needs no song alongside it — each patch you pick becomes an [OPL instrument](#opl-instruments), playable across the whole keyboard. The **▶** beside an instrument, preset or patch plays it — a C-4 held and let go, in this song's tuning — before anything is imported; a soundfont preset or a `.bnk` patch is converted the first time it is played, which takes a moment.
+- **Import…** — merge instruments (with their samples and patches) from a `.taud`, `.tsii`, `.sf2`, `.tsar` or `.bnk` file. A checkbox picker lets you choose which; SF2 drum kits are the bank-128 presets. An instrument or preset with a stereo sample wears an **ST** chip; a soundfont preset comes in stereo only with **Import stereo instruments in stereo** ticked, and is mixed to mono otherwise. The instruments a metainstrument is built from come along with it and land in `$100`–`$3FF`, out of the note column's way, whether or not you tick them; one ticked on its own, without its metainstrument, arrives as an ordinary instrument in `$01`–`$FF`. An AdLib `.bnk` needs no song alongside it — each patch you pick becomes an [OPL instrument](#opl-instruments), playable across the whole keyboard. The **▶** beside an instrument, preset or patch plays it — a C-4 held and let go, in this song's tuning — before anything is imported; a soundfont preset or a `.bnk` patch is converted the first time it is played, which takes a moment.
 - **Record…** — record from the microphone; the take opens in the Sample Lab.
 - **Paint…** — draw a waveform by hand and add it as an instrument.
 - **Meta…** — build a **metainstrument**: one instrument made out of several of the project's instruments — or an **OPL** or **PSG instrument**, made out of nothing, or a **formant instrument**, made out of the pool's samples or sung from an OPL or PSG instrument. A chooser asks which first — **Layered**, where every child is heard and the mixer sums them, **FM Rack**, where the children modulate each other and only operator 0 is heard, **OPL instrument**, one channel of the sound chip that played AdLib and Sound Blaster music, **PSG instrument**, two 8-bit-style oscillators, **Formant instrument**, which sings a syllable, or **Lyric instrument**, a formant instrument that sings words, a syllable a note. All six are described below.
@@ -2533,9 +2533,14 @@ Each of the three is one undo step, however many instruments it moves.
 
 ### Advanced Edit (Ixmp patches)
 
-An instrument may carry a list of **Ixmp patches**: per-zone sample bindings over a pitch × velocity rectangle, each optionally overriding envelopes, fadeout, filter and more. At trigger time the engine walks the list in order and the **first** patch whose rectangle contains the note wins; when none matches, the base instrument's sample plays. Advanced Edit is a whole-panel editor for this list:
+An instrument may carry a list of **Ixmp patches**: per-zone sample bindings over a pitch × velocity rectangle, each optionally overriding envelopes, fadeout, filter and more. A note plays a patch whose rectangle contains it — which one, where several do, is the instrument's **Overlapping zones** setting — and when none does, the base instrument's sample plays. Advanced Edit is a whole-panel editor for this list:
 
-- **Patch list** (left) — one row per patch plus the *base* fallback row. A ⚠ marks a patch whose rectangle overlaps an earlier one (**INVALID** per the format — use a Layered metainstrument for layering). **＋ Add**, **Duplicate**, **Delete** and **▲/▼** (match-order reorder) sit in the header; every action is one undo step.
+- **Overlapping zones** (above the list) — what a note does where several patches contain it:
+  - **First match** (where every instrument starts) — the first of them in the list plays, every time; a patch that earlier ones cover entirely is never heard.
+  - **Round robin** — they take turns in list order: the first snare hit plays the first sample, the second hit the second, and so on round. Each key keeps its own turn however the notes interleave, and every playback starts again from the first.
+  - **Random** — they take turns at random, never the same one twice in a row.
+  - Round robin and Random are for several recordings of one sound — the hits of a drum, the bows of a string — so that repeated notes do not repeat one recording exactly. Patches that overlap are always *alternatives*, one sounding per note; to sound samples **together**, use a Layered metainstrument. A stereo instrument's own sample, kept as a hidden patch covering the whole keyboard, plays only where no zone does, in every mode.
+- **Patch list** (left) — one row per patch plus the *base* fallback row. In First match a ⚠ marks a patch whose rectangle overlaps an earlier one, so it is not heard where they overlap; in Round robin and Random a ⇄ marks the patches that take turns. **＋ Add**, **Duplicate**, **Delete** and **▲/▼** (match-order reorder) sit in the header; every action is one undo step.
 - **Zone map** — the patches as rectangles over pitch (x) × velocity (y), with live blobs at each sounding note's pitch/velocity and lit rectangles for zones currently playing. Click a rectangle to select its patch.
 - **Detail form** — the selected patch's rectangle, sample binding (pick any pooled sample — rate and loop follow), play/loop points, rate, detune, loop mode/sustain; pan / note-volume / auto-vibrato overrides (unchecked = inherit from the base instrument, and *Auto-vibrato override* covers all five of its fields at once — a zone with the box clear plays the instrument's own vibrato); and the *extra block*: per-patch fadeout, filter cutoff/resonance (IT or SF2 units) and SF2 initial attenuation.
   - **Pan** — the override is a *note* pan, so a bank whose zones pan apart keeps its spread wherever the lane is pointed, and `S $80xx` rotates the lot ([note vs lane panning](#note-volume-vs-lane-volume-note-pan-vs-lane-pan)).
@@ -3116,15 +3121,26 @@ your account remains active.
 
 The **Soundfonts** tab is a library of soundfonts kept in this browser, beside
 your projects. **Add soundfont…** takes one or more `.sf2` files and converts
-each one for the tracker — the 32 kHz, 8-bit samples its instruments will play,
-stereo pairs kept together — **in the background**: carry on working, and a
-notice at the bottom right says when it is done (**Show** comes back here) or
-why it could not be. A row with a bar stands for a conversion still going; its
-**✕** stops it, and leaving the page asks first while one is running.
+each one, **in the background**, into a **sound archive** (`.tsar`): every
+instrument of the soundfont built as the tracker plays it — the 32 kHz, 8-bit
+samples, stereo pairs kept together — so that **New…** and **Import MIDI…**
+take the instruments they need from it at once, without converting anything.
+Carry on working meanwhile: a notice at the bottom right says when it is done
+(**Show** comes back here) or why it could not be. A row with a bar stands for
+a conversion still going; its **✕** stops it, and leaving the page asks first
+while one is running.
 
 - Each soundfont has a **note** of your own — what it is good for, where it came from. Click the field, type, and press **Enter** or click away to keep it (**Esc** puts it back). The note shows in **New…** when you pick that soundfont.
-- **⬇** downloads the converted file (`.taud.sf2.gz`), and **✕** deletes it. A downloaded file can be added again — in another browser, say — and goes straight in without converting again.
-- Very large soundfonts (around a gigabyte) are more than a browser can convert. `sf2taudify.py`, linked under the table, does the same conversion on a computer (it needs Python 3 and numpy); add the `.taud.sf2.gz` it makes here.
+- **About** shows what the archive was made from — the file or folder it was converted from — with the copyright and licence notes that came with it, as they came: the read-me and licence files of an SFZ library, a SoundFont's own copyright and comments.
+- **⬇** downloads the archive (`.tsar`), and **✕** deletes it. A downloaded archive can be added again — in another browser, say — and goes straight in without converting again.
+- A soundfont added before archives is marked *(older format)*. It still works everywhere it did; adding its `.sf2` again makes it an archive and replaces it.
+- **Add SFZ folder…** takes a folder of **SFZ instruments** — `.sfz` files and the samples they name — and makes it one sound archive, named after the folder: each `.sfz` in it becomes a preset named by its path there (`Brass/trumpet-SOLO-sustain`), and a sample several instruments share is kept once. Pick the folder the library unpacked into — the whole of it, not one section: many libraries keep their samples in a folder of their own beside the instruments (Virtual Playing Orchestra's `libs`), and a section picked alone has none of them, which the notice then says. Its samples must be WAV files.
+  - An instrument holds one articulation: a keyswitched instrument becomes one for each switch (`Piano (Soft)`, `Piano (Loud)`), and release samples and anything a controller switches on are left out. **Round robins** and **random layers** are kept: the instrument takes its samples in turn, or at random, as the SFZ asked (the overlap modes of [Advanced Edit](#advanced-edit-ixmp-patches)) — a turn with no sample stays silent, and a random layer's wider ranges come up more often, the sample listed several times over. Crossfades between velocity layers are kept, cut into steps.
+  - A whole orchestra goes into one archive, however large; the licence and read-me files in the folder go with it, and **About** shows them.
+  - Picking a single `.sfz` with **Add soundfont…** points you here instead: its samples are separate files, and only the folder brings them along.
+- **sfArk** files (`.sfArk`) are compressed soundfonts Microtone cannot unpack. Unpack one into an `.sf2` with an sfArk extractor (such as `sfarkxtc`) first, and add that.
+- **Add soundfont…** also takes a `.tsar` file as it is — one downloaded from here, or made on a computer — and so does dropping one onto the window or opening it with **Open…**: it goes into the library, and this tab opens.
+- Very large soundfonts (around a gigabyte) are more than a browser can convert. `sf2taudify.py`, linked under the table, does the heavy part of the conversion on a computer (it needs Python 3 and numpy); add the `.taud.sf2.gz` it makes here, and the browser builds the archive from it.
 - Like your projects, the library lives in this browser only: clearing the browser's data takes it with it, notes and all.
 
 ### Instrument packs
@@ -3435,8 +3451,17 @@ runtime (a few seconds); a progress popup streams the converter's log.
 ### MIDI
 
 MIDI needs a SoundFont for its instruments. Use **Import MIDI…** and choose
-the **bundled GeneralUser-GS** bank or pick your own `.sf2`. The result loads
-as an unsaved project. A few options shape the conversion:
+the **bundled GeneralUser-GS** bank, one from your [soundfont library](#soundfonts),
+or pick your own `.sf2` or `.tsar`. The result loads as an unsaved project.
+
+Through a soundfont from the library (a sound archive) the song takes each
+instrument it plays whole, built as **New…** builds it, at the song's tempo: the
+conversion is quick, and the instruments stay playable across the keyboard as
+you go on writing. The song can sound a shade different from a conversion
+through the `.sf2` itself, which shapes each instrument around the notes the
+song plays. **Trim unused patches** does not apply to an archive.
+
+A few options shape the conversion:
 
 - **Rows/beat** — pins the pattern grid. *Auto* picks it from the time signatures and note onsets.
 - **Realign tempo grid** (*Off* by default) — for a MIDI whose declared tempo has nothing to do with the music inside it. These files play at the right speed but are written on the wrong grid: a beat comes out 1.2 or 1.35 quarter notes long, so bar lines land mid-phrase, the row highlighting bands against nothing, and no rows-per-beat setting can rescue it. Turning this on rescales the whole timeline onto the real tempo. Nothing plays faster or slower and no note moves against another — only the grid underneath them changes, so the imported song ends up with bars and beats where the music has bars and beats. *Detect it from the note timing* works the beat out from where the notes actually fall, and the import log says which tempo it settled on and what the other readings of the same grid were; a file already on its own grid is left completely untouched, and one whose notes sit on no grid at all is refused rather than guessed at. **…or the real tempo** takes a number instead and wins over the detector — that is the box to use when you know what the piece is really at, and it is the only thing that helps when the timing is fine and the tempo *number* alone is wrong, since that mistake leaves no trace in the notes for anything to find. If the grid is right but the playing is sloppy, that is **Quantise timing** below; the two work together, in that order.

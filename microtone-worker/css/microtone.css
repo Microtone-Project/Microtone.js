@@ -2314,6 +2314,18 @@ button.nota-assign { font-size: 0.85rem; }
 .sf-table .sf-note:focus { border-color: var(--accent); background: var(--panel-2); outline: none; }
 .sf-table .sf-job progress { width: 10rem; vertical-align: middle; margin-right: 0.6rem; }
 .sf-table .sf-job-state { color: var(--dim); }
+/* An archive's provenance (filessoundfonts.js details): its fields as a
+   two-column list, the source's notes as they came — licences keep their
+   line breaks, and a long one scrolls inside the dialog. */
+.sf-details dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 0.8rem; margin: 0 0 0.6rem; }
+.sf-details dt { color: var(--dim); }
+.sf-details dd { margin: 0; overflow-wrap: anywhere; }
+.sf-details h4 { margin: 0.6rem 0 0.3rem; font-size: inherit; color: var(--dim); font-weight: normal; }
+.sf-details .sf-notes {
+  font-family: var(--mono-font); font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: calc(40vh / var(--ui-zoom, 1)); overflow: auto; margin: 0; padding: 0.5rem;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
 @media (max-width: 600px) {
   .sf-table th:nth-child(3), .sf-table td:nth-child(3),
   .sf-table th:nth-child(4), .sf-table tr:not(.sf-job) td:nth-child(4) { display: none; }
@@ -2894,6 +2906,9 @@ button.nota-assign { font-size: 0.85rem; }
 .adv-row { font-size: 0.85rem; }
 .adv-row .adv-range { color: var(--dim); font-size: 0.78rem; white-space: nowrap; }
 .adv-row .adv-warn { color: var(--accent-2); }
+.adv-row .adv-alt { color: var(--accent); }
+.adv-mode { margin-bottom: 0.6rem; }
+.adv-mode .mst-seg { flex-wrap: wrap; }
 .adv-main { flex: 1; min-width: 0; }
 .adv-map { display: block; width: 100%; margin-bottom: 0.7rem; border: 1px solid var(--border); }
 .adv-detail { margin-bottom: 0.5rem; }

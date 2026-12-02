@@ -29,6 +29,9 @@ export const BANK_EXTS = new Set(["ims"]);
 export const CONVERTER_SOURCES = [
   "taud_common.py", "mod2taud.py", "s3m2taud.py", "it2taud.py",
   "xm2taud.py", "mon2taud.py", "midi2taud.py",
+  // the Taud Sound Archive's reader and writer: midi2taud converts through an
+  // archive, sf2tsar.py and sfz2sf2.py --tsar make one
+  "tsar.py",
   // ims2taud imports opl2taud (the OPL→FM-rack instrument compiler) and the
   // Johab decoder its titles are written in; all three are plain stdlib.
   "ims2taud.py", "opl2taud.py", "johab2unicode.py", "johab_symbols.py",
@@ -48,10 +51,35 @@ export const SF2BANK_SOURCE = "sf2bank.py";
  *  loaded only for this job. */
 export const SF2TAUDIFY_SOURCE = "sf2taudify.py";
 
+/** Microtone.js's own SF2 → Taud Sound Archive driver (src/convert/sf2tsar.py):
+ *  sf2taudify's transform, then every preset built by midi2taud's machinery
+ *  into a program of one .tsar — what the soundfont library keeps. Needs
+ *  numpy and sf2taudify.py, as the taudify job does. */
+export const SF2TSAR_SOURCE = "sf2tsar.py";
+
+/** argv for sf2tsar: the archive at `outPath`, `source` its provenance's
+ *  source (the file name it was added as), "progress F" lines. */
+export function tsarArgv(inPath, outPath, source) {
+  return [inPath, "-o", outPath, "--source", source, "--progress"];
+}
+
 /** argv for sf2taudify: the .gz lands beside `outPath` (outPath + ".gz"),
  *  and --progress streams "progress F" lines (see progressOf). */
 export function taudifyArgv(inPath, outPath) {
   return [inPath, "-o", outPath, "--progress"];
+}
+
+/** The SFZ reader (sfz2sf2.py, at the app's root, also a command-line tool):
+ *  a folder of .sfz instruments and their samples → soundfonts, through
+ *  sf2taudify's transform in the same run (it imports it). */
+export const SFZ2SF2_SOURCE = "sfz2sf2.py";
+
+/** argv for sfz2sf2 as the library runs it: ONE Taud Sound Archive of the
+ *  whole folder (round robins and random layers kept), a manifest naming it,
+ *  and "progress F" lines. `source` is the folder's name as it was picked. */
+export function sfzArgv(inPath, outPath, manifestPath, name, source = name) {
+  return [inPath, "--tsar", "-o", outPath, "--manifest", manifestPath,
+          "--name", name, "--source", source, "--progress"];
 }
 
 /** The fraction in one of sf2taudify's "progress F" lines, or null. */
@@ -113,12 +141,23 @@ export async function loadConverterRuntime({ loadPyodide, indexURL, sources, onS
  * @param release  drop each input's bytes from its object once it is on MEMFS
  *                 (the worker's: a 250 MB soundfont would otherwise be held
  *                 three times over — JS, MEMFS, Python — while it converts)
- * @returns Uint8Array of the produced file
+ * @param mount    {path, blobs: [{name, data: Blob}]}: files the converter
+ *                 reads where they are (Emscripten's WORKERFS — a worker
+ *                 only; `name` may hold folders), unmounted afterwards
+ * @param read     (py) => result, instead of reading `output` (before cleanup)
+ * @returns Uint8Array of the produced file, or what `read` returned
  */
-export function runConverter(py, { script, argv, inputs, output, onLog, cleanup = [], release = false }) {
+export function runConverter(py, { script, argv, inputs, output, onLog, cleanup = [], release = false,
+                                   mount = null, read = null }) {
   for (const f of inputs) {
+    const dir = f.path.slice(0, f.path.lastIndexOf("/"));
+    if (dir) py.FS.mkdirTree(dir);
     py.FS.writeFile(f.path, f.bytes);
     if (release) f.bytes = null;
+  }
+  if (mount) {
+    py.FS.mkdirTree(mount.path);
+    py.FS.mount(py.FS.filesystems.WORKERFS, { blobs: mount.blobs }, mount.path);
   }
   const log = (line) => { if (line.trim() !== "") onLog?.(line); };
   py.setStdout({ batched: log });
@@ -127,19 +166,32 @@ export function runConverter(py, { script, argv, inputs, output, onLog, cleanup 
     // argv as a JSON literal — a JSON string is a valid Python string literal,
     // so no globals/PyProxy lifetime to manage.
     const argvJson = JSON.stringify(JSON.stringify([script, ...argv]));
-    py.runPython(`
+    try {
+      py.runPython(`
 import sys, runpy, json
 sys.argv = json.loads(${argvJson})
 try:
     runpy.run_path("/converters/" + sys.argv[0], run_name="__main__")
 except SystemExit as e:
+    if isinstance(e.code, str):
+        raise RuntimeError(e.code) from None
     if e.code not in (0, None):
         raise RuntimeError(f"converter exited with code {e.code}") from None
 `);
-    return py.FS.readFile(output);
+    } catch (err) {
+      // A converter's own exit ("error: …") is its message, not Pyodide's
+      // traceback through runpy: the banner shows err.message.
+      const exit = /\nRuntimeError: (.+?)\s*$/s.exec(String(err?.message ?? ""));
+      if (exit) throw new Error(exit[1], { cause: err });
+      throw err;
+    }
+    return read ? read(py) : py.FS.readFile(output);
   } finally {
     py.setStdout();
     py.setStderr();
+    if (mount) {
+      try { py.FS.unmount(mount.path); } catch { /* never mounted */ }
+    }
     for (const f of inputs) {
       try { py.FS.unlink(f.path); } catch { /* not created */ }
     }
@@ -181,7 +233,7 @@ except SystemExit as e:
  *  tightens sloppy playing without flattening deliberate off-grid timing.
  *  `bankPaths` (AdLib .ims only) are the .BNK files patch names resolve
  *  against, most specific first. */
-export function buildArgv({ isMidi, needsBank = false, inPath, sf2Path,
+export function buildArgv({ isMidi, needsBank = false, inPath, sf2Path, tsar = false,
                             bankPaths = [], outPath, rpb = null,
                             trimPatches = false, stereoSamples = false,
                             keepDuplicatePatterns = false, realign = null,
@@ -194,10 +246,15 @@ export function buildArgv({ isMidi, needsBank = false, inPath, sf2Path,
     return argv;
   }
   if (!isMidi) return [inPath, outPath, "-v"];
+  // Through a Taud Sound Archive (`tsar`, at sf2Path) the converter writes the
+  // song alone, as a .tpif, and the programs it plays beside it (outPath +
+  // ".json"): the instruments are the archive's whole programs, laid under the
+  // song by the page (src/doc/tsarbank.js) — so trimming and stereo are not
+  // the converter's to do.
   const argv = [inPath, sf2Path, outPath, "-v"];
   if (rpb != null && rpb !== "auto") argv.push("--rpb", String(rpb));
-  if (trimPatches) argv.push("--trim-unused-patches");
-  if (stereoSamples) argv.push("--stereo-samples");
+  if (trimPatches && !tsar) argv.push("--trim-unused-patches");
+  if (stereoSamples && !tsar) argv.push("--stereo-samples");
   if (keepDuplicatePatterns) argv.push("--no-dedup-patterns");
   // Realignment before quantisation on the command line as in the pipeline:
   // the grid has to be right before anything is snapped to it.

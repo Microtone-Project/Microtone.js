@@ -6,6 +6,13 @@ import { actionRow } from "./actions.js";
 import { mapSpinner } from "./spinner.js";
 import { t } from "../i18n.js";
 
+/** A field's `enabledWhen`/`shownWhen` condition on the other field's value:
+ *  `is` (a value, or a list of values it may be), else `not` (likewise). */
+function holds(on, v) {
+  const among = (w) => (Array.isArray(w) ? w.includes(v) : v === w);
+  return on.is !== undefined ? among(on.is) : !among(on.not);
+}
+
 export function showModal({ title, fields = [], okLabel = "OK", body = null }) {
   return new Promise((resolve) => {
     const dlg = document.createElement("dialog");
@@ -141,7 +148,7 @@ export function showModal({ title, fields = [], okLabel = "OK", body = null }) {
       if (!src) continue;
       const sync = () => {
         const v = src.type === "checkbox" ? src.checked : src.value;
-        const on = d.on.is !== undefined ? v === d.on.is : v !== d.on.not;
+        const on = holds(d.on, v);
         d.input.disabled = !on;
         d.label.classList.toggle("modal-disabled", !on);
       };
@@ -153,7 +160,7 @@ export function showModal({ title, fields = [], okLabel = "OK", body = null }) {
       if (!src) continue;
       const sync = () => {
         const v = src.type === "checkbox" ? src.checked : src.value;
-        const on = d.on.is !== undefined ? v === d.on.is : v !== d.on.not;
+        const on = holds(d.on, v);
         d.label.hidden = !on;
         if (d.hint) d.hint.hidden = !on;
       };
@@ -211,7 +218,9 @@ export function showNotice({ title, body = null, okLabel = "OK", clickAnywhere =
       h.textContent = title;
       dlg.appendChild(h);
     }
-    if (body) {
+    if (body instanceof Node) {
+      dlg.appendChild(body);         // a notice laid out by its caller (an archive's provenance)
+    } else if (body) {
       const p = document.createElement("p");
       // Under a heading the body is its gloss, dim; alone it is the message.
       if (title != null) p.className = "dim";

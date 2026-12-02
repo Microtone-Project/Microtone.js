@@ -10,6 +10,7 @@
 
 import { pickFile } from "../storage/import-export.js";
 import { t } from "./i18n.js";
+import { openTsar } from "../../core/format/tsar.js";
 import { gunzipSync } from "../../core/vendor/fflate.esm.js";
 
 let bundled;        // undefined = not tried, null = unavailable, else {name, bytes}
@@ -44,9 +45,15 @@ export async function getBundledSoundfont() {
 }
 
 /** Ask the user for an .sf2; null on cancel. The pick is cached for reuse. */
-export async function pickUserSoundfont() {
-  const file = await pickFile(".sf2", t("dialog.soundfont"));
+export async function pickUserSoundfont({ archives = false } = {}) {
+  const file = await pickFile(archives ? ".sf2,.tsar" : ".sf2", t("dialog.soundfont"));
   if (!file) return null;
+  // With `archives` (Import MIDI…) a Taud Sound Archive may be picked too: it
+  // comes back open, read where it lies, and is not remembered as the
+  // session's soundfont (what Motif and New… take it for is an .sf2).
+  if (archives && /\.tsar$/i.test(file.name)) {
+    return { kind: "tsar", name: file.name, blob: file, arc: await openTsar(file) };
+  }
   userSf2 = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
   return userSf2;
 }

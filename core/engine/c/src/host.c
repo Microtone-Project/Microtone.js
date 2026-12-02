@@ -120,6 +120,7 @@ void te_jam_sample(TaudEngine *e, int vi, int note, uint32_t ptr, int len, int r
     te_retire(e, inst->extraPatches, sizeof(TaudPatch) * (size_t)inst->patchCount);
     inst->extraPatches = NULL;
     inst->patchCount = 0;
+    inst->patchMode = PATCH_MODE_FIRST;
     if (chanPtr2 != 0) {
         TaudPatch *p = (TaudPatch *)calloc(1, sizeof *p);
         if (p == NULL) {

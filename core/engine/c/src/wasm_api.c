@@ -87,9 +87,9 @@ void tw_upload_instrument(TaudEngine *e, int slot, const uint8_t *bytes, uint32_
 }
 
 TW_EXPORT(tw_upload_instrument_patches)
-void tw_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len)
+void tw_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len, int mode)
 {
-    te_upload_instrument_patches(e, slot, bytes, len);
+    te_upload_instrument_patches(e, slot, bytes, len, mode);
 }
 
 TW_EXPORT(tw_clear_instrument_patches)

@@ -1,7 +1,10 @@
 // The File view's Soundfonts tab — the soundfont library (sflibrary.js):
-// soundfonts added here are converted in the background and kept in this
-// browser, each with a note its owner can leave on it, and Instruments → New…
-// offers them beside the bundled GeneralUser GS.
+// soundfonts added here (.sf2 files, a folder of SFZ instruments, or a Taud
+// Sound Archive as it is) are converted in the background into archives and
+// kept in this browser, each with a note its owner can leave on it; New… and
+// Import MIDI… offer them beside the bundled GeneralUser GS. An archive's
+// provenance — what it was made from, its copyright, the notes that came with
+// its source — is a button's dialog away.
 //
 // One section per File view copy; all of them draw the same library. A change
 // to the list redraws the table; a running conversion's progress only moves its
@@ -9,14 +12,17 @@
 // it), focus, caret and all.
 
 import {
-  librarySoundfonts, libraryJobs, addSoundfontFiles, cancelJob, setSoundfontNote,
-  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress,
+  librarySoundfonts, libraryJobs, addSoundfontFiles, addSfzFolder, cancelJob, setSoundfontNote,
+  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails,
 } from "../sflibrary.js";
 import * as opfs from "../../storage/opfs.js";
-import { pickFiles } from "../../storage/import-export.js";
-import { showModal } from "../components/modal.js";
+import { pickFiles, pickFolder } from "../../storage/import-export.js";
+import { showModal, showNotice } from "../components/modal.js";
 import { setIconLabel } from "../icons.js";
 import { t } from "../i18n.js";
+
+const confirmReplace = (title) =>
+  showModal({ title: t("sf.replaceAsk", { name: title }), okLabel: t("sf.replace") });
 
 export class SoundfontSection {
   constructor() {
@@ -44,7 +50,10 @@ export class SoundfontSection {
     const add = button(t("sf.add"), () => this.add());
     add.title = where ? t("sf.addTitleNative", { folder: where }) : t("sf.addTitle");
     add.disabled = !ok;
-    bar.append(add);
+    const addSfz = button(t("sf.addSfz"), () => this.addSfz());
+    addSfz.title = where ? t("sf.addSfzTitleNative", { folder: where }) : t("sf.addSfzTitle");
+    addSfz.disabled = !ok;
+    bar.append(add, addSfz);
     if (where) {
       const show = button(t("files.showFolder"), () => opfs.reveal("soundfonts"));
       show.title = where;
@@ -76,10 +85,13 @@ export class SoundfontSection {
       parts.push(table);
     }
     const cli = el("p", "files-disclaimer", t("sf.cliHint") + " ");
-    const link = el("a", "", t("sf.cliLink"));
-    link.href = new URL("../../../sf2taudify.py", import.meta.url).href;
-    link.download = "sf2taudify.py";
-    cli.append(link);
+    const script = (name, label) => {
+      const a = el("a", "", label);
+      a.href = new URL(`../../../${name}`, import.meta.url).href;
+      a.download = name;
+      return a;
+    };
+    cli.append(script("sf2taudify.py", t("sf.cliLink")), " · ", script("sfz2sf2.py", t("sf.cliLinkSfz")));
     parts.push(cli, el("p", "files-disclaimer", where ? t("sf.disclaimerNative", { folder: where }) : t("sf.disclaimer")));
 
     // Keep a note that is being typed: the table is rebuilt under it.
@@ -99,17 +111,24 @@ export class SoundfontSection {
   }
 
   async add() {
-    const files = await pickFiles(".sf2,.gz", t("dialog.addSoundfonts"));
+    // .sfArk and .sfz are offered only to say what to do with them instead
+    // const files = await pickFiles(".sf2,.gz,.sfark,.sfz", t("dialog.addSoundfonts"));
+    const files = await pickFiles(".sf2,.gz,.sfz,.tsar", t("dialog.addSoundfonts"));
     if (files.length === 0) return;
-    await addSoundfontFiles(files, {
-      confirmReplace: (title) => showModal({ title: t("sf.replaceAsk", { name: title }), okLabel: t("sf.replace") }),
-    });
+    await addSoundfontFiles(files, { confirmReplace });
+  }
+
+  async addSfz() {
+    const files = await pickFolder(t("dialog.addSfzFolder"));
+    if (files.length === 0) return;
+    await addSfzFolder(files, { confirmReplace });
   }
 
   _fontRow(sf) {
     const tr = document.createElement("tr");
     const name = el("td", "sf-name", sf.title);
     if (sf.source) name.title = t("sf.madeFrom", { name: sf.source });
+    if (sf.kind === "sf2") name.append(" ", el("span", "dim", t("sf.legacy")));
     const noteTd = document.createElement("td");
     const note = document.createElement("input");
     note.type = "text";
@@ -127,8 +146,13 @@ export class SoundfontSection {
     });
     noteTd.append(note);
     const actions = document.createElement("td");
+    if (sf.kind === "tsar") {
+      const info = button(t("sf.detailsButton"), () => this.details(sf));
+      info.title = t("sf.details", { name: sf.title });
+      actions.append(info);
+    }
     const dl = iconButton("download", () => downloadSoundfont(sf.file));
-    dl.title = t("sf.download");
+    dl.title = sf.kind === "tsar" ? t("sf.download") : t("sf.downloadLegacy");
     const del = iconButton("close", async () => {
       if (await showModal({ title: t("files.deleteAsk", { name: sf.title }), okLabel: t("common.delete") })) {
         await removeSoundfont(sf.file);
@@ -138,6 +162,29 @@ export class SoundfontSection {
     actions.append(dl, del);
     tr.append(name, noteTd, el("td", "", mib(sf.size)), el("td", "", new Date(sf.mtime).toLocaleString()), actions);
     return tr;
+  }
+
+  /** An archive's provenance and size, as its file states them. */
+  async details(sf) {
+    const d = await soundfontDetails(sf.file);
+    const body = document.createElement("div");
+    body.className = "sf-details";
+    if (!d) {
+      body.append(el("p", "", t("sf.detailsUnread")));
+    } else {
+      const dl = document.createElement("dl");
+      const row = (key, value) => { if (value) dl.append(el("dt", "", t(key)), el("dd", "", value)); };
+      row("sf.dSource", d.source);
+      row("sf.dName", d.name);
+      row("sf.dCopyright", d.copyright);
+      row("sf.dContents", t("sf.dCounts", { programs: d.programs, samples: d.samples }));
+      body.append(dl);
+      if (d.notes) {
+        body.append(el("h4", "", t("sf.dNotes")));
+        body.append(el("pre", "sf-notes", d.notes));
+      }
+    }
+    await showNotice({ title: sf.title, body, okLabel: t("common.ok") });
   }
 
   _jobRow(job) {

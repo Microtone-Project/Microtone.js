@@ -528,9 +528,10 @@ export class WasmTaudEngine {
     this._x.tw_upload_instrument(this._e, slot, this._put(b), b.length);
   }
 
-  /** Upload an Ixmp "extra samples" block for instrument slot. */
-  uploadInstrumentPatches(slot, bytes) {
-    this._x.tw_upload_instrument_patches(this._e, slot, this._put(bytes), bytes.length);
+  /** Upload an Ixmp "extra samples" block for instrument slot; `mode` is
+   *  its entry header's (§9.10: 0 first match, 1 round robin, 2 random). */
+  uploadInstrumentPatches(slot, bytes, mode = 0) {
+    this._x.tw_upload_instrument_patches(this._e, slot, this._put(bytes), bytes.length, mode | 0);
   }
 
   getInstrumentPatchCount(slot) { return this._x.tw_instrument_patch_count(this._e, slot); }

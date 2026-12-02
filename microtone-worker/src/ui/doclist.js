@@ -50,6 +50,10 @@ export const DOCS = [
     description: "How MOD, S3M, XM, IT, MIDI with SoundFont and other music formats become Taud songs: what maps cleanly, what has to be approximated, and the traps.",
   },
   {
+    id: "archive", title: "Sound Archive", file: "TAUD_SOUND_ARCHIVE.md",
+    description: "The Taud Sound Archive (.tsar): a library of ready-made Taud instruments and their samples, what a SoundFont or a folder of SFZ instruments becomes, and how an editor imports from it.",
+  },
+  {
     id: "sketch", title: "Sketch Format", file: "MICROTONE_SKETCH_FORMAT.md",
     description: "The .mtsk sketch file of Microtone Touch, the phone sketchpad that sends its ideas on to Microtone: its layout and its instrument pack.",
   },

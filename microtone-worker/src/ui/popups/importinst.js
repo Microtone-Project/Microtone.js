@@ -6,7 +6,10 @@
 // (src/convert/sf2bank.py, src/convert/bnkbank.py, under Pyodide) — an .sf2 at
 // the destination song's BPM — then merged through the same pipeline. A .bnk
 // patch becomes a two-operator OPL instrument (Metainstrument type 8) — there is no
-// song here to say which of them, if any, were rhythm-mode drums.
+// song here to say which of them, if any, were rhythm-mode drums. A Taud Sound
+// Archive (.tsar — the soundfont library keeps them) needs no converter: its
+// programs are already built, read where the file lies and imported as they are
+// (src/doc/tsarbank.js), the fades fitted to the song's tempo.
 
 import { parseTaud } from "../../../core/format/taud-parse.js";
 import { SAMPLEBIN_SIZE } from "../../../core/format/taud-const.js";
@@ -20,6 +23,9 @@ import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { showModal, showAlert } from "../components/modal.js";
 import { addSoundfontFiles } from "../sflibrary.js";
+import { openTsar, programBank, TSAR_NO_BANK, TSAR_NO_PROGRAM, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT }
+  from "../../../core/format/tsar.js";
+import { tsarBank } from "../../doc/tsarbank.js";
 import { renderInstrumentPreview } from "../../../core/audio/offline-render.js";
 import { SamplePreview } from "../samplepreview.js";
 
@@ -37,10 +43,21 @@ function fmtBytes(n) {
  */
 export async function showImportInstruments(store) {
   if (!store.doc) return null;
-  const file = await pickFile(".taud,.tsii,.sf2,.bnk", t("dialog.instruments"));
+  const file = await pickFile(".taud,.tsii,.sf2,.bnk,.tsar", t("dialog.instruments"));
   if (!file) return null;
-  const fileBytes = new Uint8Array(await file.arrayBuffer());
   const lower = file.name.toLowerCase();
+  if (lower.endsWith(".tsar")) {
+    // read where it lies: only the programs picked are ever read whole
+    let arc;
+    try {
+      arc = await openTsar(file);
+    } catch (err) {
+      showAlert(t("import.cantRead", { name: file.name, err: err.message }));
+      return null;
+    }
+    return importFromSf2(store, file.name, null, { tsar: arc, libraryFile: file });
+  }
+  const fileBytes = new Uint8Array(await file.arrayBuffer());
   if (lower.endsWith(".sf2")) {
     return importFromSf2(store, file.name, fileBytes, { libraryFile: file });
   }
@@ -206,7 +223,8 @@ function convertedPlayButton(store, preview, build, onError) {
       if (!bank) {
         b.disabled = true;
         b.textContent = "\u2026";
-        bank = parseTaud(await build());
+        const built = await build();     // a .tsii's bytes, or (an archive's program) parsed
+        bank = built instanceof Uint8Array ? parseTaud(built) : built;
       }
       const slot = new Document(bank).usedInstrumentSlots().find((x) => x <= 255);
       const r = slot ? renderInstrumentPreview(bank, slot, { song: store.song }) : null;
@@ -241,15 +259,20 @@ function stereoTag() {
  * annotated) → build a .tsii from the selection at the destination song's BPM
  * → merge every top-level slot of that bank. Resolves like the main popup.
  * Exported for the Instruments-view New… shortcut. With `choices`
- * ([{ id, label, note?, load() → {name, bytes} }]: the bundled soundfont and
- * the soundfont library) the dialog opens on `initial` and offers the others
- * in a dropdown, showing each one's note; `onChoose(id)` hears every pick.
- * With `libraryFile` (the File it was picked as) a Save to library button
- * also keeps the soundfont in the File view's library — converted in the
- * background, whether or not anything is imported now.
+ * ([{ id, label, note?, load() → {name, bytes} | {kind: "tsar", name, arc} }]:
+ * the bundled soundfont and the soundfont library) the dialog opens on
+ * `initial` and offers the others in a dropdown, showing each one's note;
+ * `onChoose(id)` hears every pick. With `tsar` (an open archive) in place of
+ * `sf2Bytes` the list is the archive's programs and nothing is converted: the
+ * picked programs are imported as they are (tsarBank). With `libraryFile`
+ * (the File it was picked as) a Save to library button also keeps the
+ * soundfont in the File view's library — converted in the background, whether
+ * or not anything is imported now.
  */
 export function importFromSf2(store, fileName, sf2Bytes,
-                              { choices = null, initial = null, onChoose = null, libraryFile = null } = {}) {
+                              { choices = null, initial = null, onChoose = null, libraryFile = null,
+                                tsar = null } = {}) {
+  let arc = tsar;                  // the archive up, when the source is one
   return new Promise((resolve) => {
     const dlg = document.createElement("dialog");
     dlg.className = "modal import-modal";
@@ -323,7 +346,9 @@ export function importFromSf2(store, fileName, sf2Bytes,
     const showErr = (err) => { errEl.textContent = `preview failed: ${err.message}`; errEl.hidden = false; };
 
     const rows = []; // {box, row, preset}
-    const picked = () => rows.filter((r) => r.box.checked).map((r) => [r.preset.bank, r.preset.program]);
+    // an .sf2's presets are picked by MIDI address, an archive's programs by number
+    const picked = () => rows.filter((r) => r.box.checked).map((r) => r.preset.key ?? [r.preset.bank, r.preset.program]);
+    const bpmNow = () => store.doc.songs[store.songIndex ?? 0]?.bpm ?? 125;
     const updateTally = () => {
       const n = picked().length;
       tally.textContent = `${n} selected`;
@@ -354,6 +379,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
       list.replaceChildren(el("div", "import-row dim", "reading presets…"));
       updateTally();
       errEl.hidden = true;
+      if (arc) return listPrograms(seq);
       return listSf2Presets(sf2Bytes, { onStatus: status }).then((presets) => {
         if (seq !== listing) return;
         list.innerHTML = "";
@@ -386,8 +412,35 @@ export function importFromSf2(store, fileName, sf2Bytes,
         errEl.hidden = false;
       });
     };
-    // A pick loads its soundfont (a library one is unzipped from storage) and
-    // lists its presets; the bank is built from whichever is up at Import.
+    // An archive's programs: what each is, and the pool it takes at most.
+    const listPrograms = (seq) => {
+      if (seq !== listing) return;
+      const a = arc;
+      list.innerHTML = "";
+      for (const p of a.programs) {
+        const row = document.createElement("label");
+        row.className = "import-row";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        const play = convertedPlayButton(store, preview,
+          () => programBank(a, p.index, { bpm: bpmNow(), fold: !stereoBox.checked }), showErr);
+        const addr = p.bank !== TSAR_NO_BANK && p.program !== TSAR_NO_PROGRAM
+          ? `${p.bank}:${String(p.program).padStart(3, "0")}` : `#${p.index}`;
+        const drum = (p.flags & TSAR_FLAG_DRUM_KIT) !== 0;
+        row.append(box, play, el("span", "idx", addr), el("span", "name", p.name),
+          ...((p.flags & TSAR_FLAG_MULTICHANNEL) ? [stereoTag()] : []),
+          el("span", "note", (drum ? "drum kit · " : "") + fmtBytes(p.poolSize)));
+        list.appendChild(row);
+        rows.push({ box, row, preset: { name: p.name, key: p.index } });
+      }
+      applyFilter();
+      status(t("import.tsarStatus", { count: a.programs.length, source: a.source, bpm: bpmNow() }));
+      updateTally();
+      filter.focus();
+    };
+    // A pick loads its soundfont (a library one is unzipped from storage, an
+    // archive opened where it lies) and lists its presets; the bank is built
+    // from whichever is up at Import.
     const choose = async () => {
       const c = choices.find((x) => x.id === pick.value);
       sourceNote.textContent = c.note ?? "";
@@ -395,6 +448,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
       onChoose?.(c.id);
       const seq = ++listing;
       sf2Bytes = null;
+      arc = null;
       list.replaceChildren(el("div", "import-row dim", "loading the soundfont…"));
       rows.length = 0;
       updateTally();
@@ -403,7 +457,8 @@ export function importFromSf2(store, fileName, sf2Bytes,
         if (seq !== listing) return;
         if (!sf) throw new Error("not available");
         fileName = sf.name;
-        sf2Bytes = sf.bytes;
+        if (sf.kind === "tsar") arc = sf.arc;
+        else sf2Bytes = sf.bytes;
         heading();
         listPresets();
       } catch (err) {
@@ -422,15 +477,22 @@ export function importFromSf2(store, fileName, sf2Bytes,
     okBtn.addEventListener("click", async (e) => {
       e.preventDefault();
       const selection = picked();
-      if (selection.length === 0 || !sf2Bytes) return;
+      if (selection.length === 0 || (!sf2Bytes && !arc)) return;
       okBtn.disabled = true;
       errEl.hidden = true;
       try {
-        const bpm = store.doc.songs[store.songIndex ?? 0]?.bpm ?? 125;
-        const tsii = await buildSf2Bank(sf2Bytes, selection,
-          { bpm, stereo: stereoBox.checked, onStatus: status });
-        const src = new Document(parseTaud(tsii));
-        const topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
+        const bpm = bpmNow();
+        let src, topLevel;
+        if (arc) {
+          // the programs as they are, one bank, in the order listed
+          ({ doc: src, roots: topLevel } = await tsarBank(arc, selection,
+            { bpm, fold: !stereoBox.checked, onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
+        } else {
+          const tsii = await buildSf2Bank(sf2Bytes, selection,
+            { bpm, stereo: stereoBox.checked, onStatus: status });
+          src = new Document(parseTaud(tsii));
+          topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
+        }
         const plan = planImport(store.doc, src, topLevel);
         if (plan.error) {
           errEl.textContent = plan.error;

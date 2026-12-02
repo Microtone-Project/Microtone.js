@@ -265,6 +265,7 @@ export class Document {
       instId: e.instId,
       count: e.count,
       blob: Uint8Array.from(e.blob),
+      mode: e.mode ?? 0,    // §9.10: what overlapping patches do
     }));
     this.meta = {
       projectName: parsed.meta.projectName,
@@ -313,6 +314,7 @@ export class Document {
         const patches = parsePatchesBlob(e.blob);
         if (patches.length > 0) {
           insts[e.instId & 0x3ff].extraPatches = patches;
+          insts[e.instId & 0x3ff].patchMode = e.mode ?? 0;
           usedSlots.add(e.instId & 0x3ff);
         }
       }

@@ -544,12 +544,47 @@ def main():
 
     data = open(args.input, 'rb').read()
     info, (smpl_off, smpl_size), pdta = parse_riff(data)
+    smpl16 = np.frombuffer(data, dtype='<i2', count=smpl_size // 2,
+                           offset=smpl_off)
+    res = taudify(info, pdta, smpl16, tail_thresh=args.tail_thresh,
+                  quantise=not args.keep_16bit, progress=progress)
+    out_len = write_outputs(out_path, res, gz=not args.no_gz, raw=True,
+                            progress=progress)
+    print(f"{args.input}: {len(data)/1048576:.2f} MiB, "
+          f"{res.frames_in} frames -> {out_path}: {out_len/1048576:.2f} MiB, "
+          f"{res.frames_out} frames")
+    report(res)
+    if not args.no_gz:
+        gz_path = out_path + '.gz'
+        print(f"  {gz_path}: {os.path.getsize(gz_path)/1048576:.2f} MiB")
+
+
+class Taudified:
+    """What taudify() made: the new INFO and pdta sub-chunks, the samples
+    (each s.data its transformed int16 frames, in pool order) and the figures
+    the report prints."""
+    __slots__ = ('info', 'pdta', 'samples', 'frames_in', 'frames_out',
+                 'n_resamp', 'n_synth', 'n_decay', 'splits', 'n_stereo')
+
+
+def report(res):
+    print(f"  {res.n_resamp} resampled to <= {RATE_FLOOR} Hz, {res.n_synth} synth "
+          f"loops ({res.n_decay} with baked decay), {res.splits} offset zones split, "
+          f"{res.n_stereo} stereo groups kept aligned")
+
+
+def taudify(info, pdta, smpl16, tail_thresh=TAIL_THRESH, quantise=True,
+            progress=lambda f: None):
+    """The whole transform over a parsed soundfont: `info` and `pdta` are
+    ordered [(id, bytes)] as parse_riff gives them; `smpl16` is the sample
+    pool, anything that slices to int16 frames (`smpl16[a:b]`) — an array
+    over the file, or sfz2sf2's pool, which reads each sample from its own
+    file only when it is asked for. `progress(f)` hears 0 … 0.9 as the
+    samples are done. -> Taudified."""
     pd = dict(pdta)
     for need in ('phdr', 'pbag', 'pgen', 'inst', 'ibag', 'igen', 'shdr'):
         if need.encode() not in pd:
             sys.exit(f"error: missing pdta sub-chunk '{need}'")
-    smpl16 = np.frombuffer(data, dtype='<i2', count=smpl_size // 2,
-                           offset=smpl_off)
 
     shdr = pd[b'shdr']
     samples = [Sample(shdr[i*46:(i+1)*46]) for i in range(len(shdr)//46 - 1)]
@@ -710,8 +745,8 @@ def main():
         if not todo:
             break
         for g in todo:
-            transform_group([samples[i] for i in g], smpl16, args.tail_thresh,
-                            not args.keep_16bit)
+            transform_group([samples[i] for i in g], smpl16, tail_thresh,
+                            quantise)
             for i in g:
                 done[i] = g
             frames_done += sum(samples[i].frames for i in g)
@@ -803,16 +838,12 @@ def main():
                 if o in ADDR_GENS:
                     glob[gi2] = (o, 0)
 
-    # --- layout the new smpl chunk
+    # --- layout the new smpl chunk (written by write_outputs, sample by
+    # sample: a whole orchestra's pool is never held twice)
     pos = 0
-    parts = []
-    pad = np.zeros(SMPL_PAD, np.int16)
     for s in samples:
         s.new_start = pos
-        parts.append(s.data)
-        parts.append(pad)
         pos += len(s.data) + SMPL_PAD
-    new_smpl = np.concatenate(parts) if parts else np.zeros(0, np.int16)
 
     # --- rebuild shdr
     out_shdr = bytearray()
@@ -853,15 +884,6 @@ def main():
     if not had_icmt:
         new_info.append((b'ICMT', note.encode('latin-1') + b'\x00'))
 
-    # --- serialise
-    def chunk(cid, body):
-        b = bytes(body)
-        return cid + struct.pack('<I', len(b)) + b + (b'\x00' if len(b) & 1 else b'')
-
-    def list_chunk(ltype, items):
-        body = ltype + b''.join(chunk(cid, b) for cid, b in items)
-        return b'LIST' + struct.pack('<I', len(body)) + body
-
     new_pdta = []
     for cid, body in pdta:
         if cid == b'shdr':
@@ -872,29 +894,68 @@ def main():
             body = out_ibag
         new_pdta.append((cid, body))
 
-    payload = (b'sfbk'
-               + list_chunk(b'INFO', new_info)
-               + list_chunk(b'sdta', [(b'smpl', new_smpl.tobytes())])
-               + list_chunk(b'pdta', new_pdta))
-    out = b'RIFF' + struct.pack('<I', len(payload)) + payload
-    with open(out_path, 'wb') as fh:
-        fh.write(out)
+    res = Taudified()
+    res.info, res.pdta, res.samples = new_info, new_pdta, samples
+    res.frames_in, res.frames_out = frames_in, frames_out
+    res.n_resamp, res.n_synth, res.n_decay = n_resamp, n_synth, n_decay
+    res.splits, res.n_stereo = splits, len(stereo)
+    return res
 
-    print(f"{args.input}: {len(data)/1048576:.2f} MiB, "
-          f"{frames_in} frames -> {out_path}: {len(out)/1048576:.2f} MiB, "
-          f"{frames_out} frames")
-    print(f"  {n_resamp} resampled to <= {RATE_FLOOR} Hz, {n_synth} synth "
-          f"loops ({n_decay} with baked decay), {splits} offset zones split, "
-          f"{len(stereo)} stereo groups kept aligned")
 
-    if not args.no_gz:
+def riff_pieces(res):
+    """The output file as a sequence of byte strings, the samples one at a
+    time. -> (total length, iterator)."""
+    def chunk(cid, body):
+        b = bytes(body)
+        return cid + struct.pack('<I', len(b)) + b + (b'\x00' if len(b) & 1 else b'')
+
+    def list_chunk(ltype, items):
+        body = ltype + b''.join(chunk(cid, b) for cid, b in items)
+        return b'LIST' + struct.pack('<I', len(body)) + body
+
+    info_list = list_chunk(b'INFO', res.info)
+    pdta_list = list_chunk(b'pdta', res.pdta)
+    smpl_len = 2 * sum(len(s.data) + SMPL_PAD for s in res.samples)
+    sdta_len = 4 + 8 + smpl_len                  # 'sdta' + the smpl chunk (even)
+    payload_len = 4 + len(info_list) + 8 + sdta_len + len(pdta_list)
+    pad = bytes(2 * SMPL_PAD)
+
+    def pieces():
+        yield (b'RIFF' + struct.pack('<I', payload_len) + b'sfbk' + info_list
+               + b'LIST' + struct.pack('<I', sdta_len) + b'sdta'
+               + b'smpl' + struct.pack('<I', smpl_len))
+        for s in res.samples:
+            yield s.data.astype('<i2', copy=False).tobytes()
+            yield pad
+        yield pdta_list
+    return 8 + payload_len, pieces()
+
+
+def write_outputs(out_path, res, gz=True, raw=True, progress=lambda f: None):
+    """Write OUT (raw) and/or OUT.gz (gz) from a Taudified. The .gz is
+    deterministic — mtime 0, no embedded name — so it is byte-stable.
+    -> the uncompressed length."""
+    total, pieces = riff_pieces(res)
+    fh = open(out_path, 'wb') if raw else None
+    gzf = gz_raw = None
+    if gz:
         progress(0.95)
-        gz_path = out_path + '.gz'
-        with open(gz_path, 'wb') as fh:      # mtime 0 + no embedded filename:
-            with gzip.GzipFile(filename='', fileobj=fh, mode='wb',
-                               compresslevel=9, mtime=0) as gz:  # byte-stable
-                gz.write(out)
-        print(f"  {gz_path}: {os.path.getsize(gz_path)/1048576:.2f} MiB")
+        gz_raw = open(out_path + '.gz', 'wb')    # mtime 0 + no embedded filename:
+        gzf = gzip.GzipFile(filename='', fileobj=gz_raw, mode='wb',
+                            compresslevel=9, mtime=0)  # byte-stable
+    try:
+        for piece in pieces:
+            if fh:
+                fh.write(piece)
+            if gzf:
+                gzf.write(piece)
+    finally:
+        if fh:
+            fh.close()
+        if gzf:
+            gzf.close()
+            gz_raw.close()
+    return total
 
 
 if __name__ == '__main__':

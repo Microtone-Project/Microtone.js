@@ -113,7 +113,7 @@ export class AdvancedZoneEditor {
    * — the caller repaints what it needs (a full render() after discrete edits;
    * canvas-only during drags).
    */
-  _commit(mutate, { gestureId = null, census = false } = {}) {
+  _commit(mutate, { gestureId = null, census = false, mode = undefined } = {}) {
     const doc = this.doc;
     const patches = this.patches().map(clonePatch);
     mutate(patches);
@@ -133,7 +133,7 @@ export class AdvancedZoneEditor {
     // The patches carry their pitch extensions (dLo / dHi / dDetune, file
     // format §9.18) through the clone, so the patch group goes with the list
     // in the same step — a reorder or a removal takes each zone's with it.
-    this.iv.applyQuiet(withPitchExtOp(setInstPatchesOp(this.slot, blob, snam, gestureId), this.slot,
+    this.iv.applyQuiet(withPitchExtOp(setInstPatchesOp(this.slot, blob, snam, gestureId, mode), this.slot,
       { patches: pitchPatchesOf(patches) }, gestureId));
     this.iv.refreshListBadge(this.slot);
   }
@@ -142,6 +142,17 @@ export class AdvancedZoneEditor {
   _edit(mutate, opts = {}) {
     this._commit(mutate, opts);
     this.render();
+  }
+
+  /** What a trigger does when several patches contain it (§9.10): 0 first
+   *  match, 1 round robin, 2 random. In the last two the hidden base stereo
+   *  patch is marked a FALLBACK first, so it never joins the rotation. */
+  setPatchMode(mode) {
+    if (mode === (this.inst.patchMode ?? 0)) return;
+    const shadow = this.shadowIdx;
+    this._edit((ps) => {
+      if (mode !== 0 && shadow >= 0 && ps[shadow]) ps[shadow].fallback = true;
+    }, { mode });
   }
 
   /** Mutate one field of the selected patch. */
@@ -273,7 +284,7 @@ export class AdvancedZoneEditor {
   overlapsEarlier(patches, i) {
     const p = patches[i];
     for (let j = 0; j < i; j++) {
-      if (j === this.shadowIdx) continue;
+      if (j === this.shadowIdx || patches[j].fallback) continue;
       const q = patches[j];
       // Pitch by value (§9.18): two zones meeting inside a unit do not overlap.
       if (patchLow(p) <= patchHigh(q) && patchLow(q) <= patchHigh(p) &&
@@ -283,6 +294,34 @@ export class AdvancedZoneEditor {
   }
 
   buildList(host, patches, inst) {
+    // What overlapping zones do (§9.10): a segmented row, flipped while
+    // listening. The mode lives in the instrument's patch list, so it waits
+    // for a first patch.
+    const mode = inst.patchMode ?? 0;
+    const modeRow = document.createElement("div");
+    modeRow.className = "adv-mode";
+    const modeLabel = document.createElement("div");
+    modeLabel.className = "adv-list-head";
+    modeLabel.textContent = t("adv.modeHead");
+    const seg = document.createElement("div");
+    seg.className = "mst-seg";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", t("adv.modeHead"));
+    [["adv.modeFirst", "adv.modeFirstTitle"], ["adv.modeRoundRobin", "adv.modeRoundRobinTitle"],
+      ["adv.modeRandom", "adv.modeRandomTitle"]].forEach(([label, title], m) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = t(label);
+      b.title = t(title);
+      b.disabled = patches.length === 0;
+      b.classList.toggle("active", m === mode);
+      b.setAttribute("aria-pressed", String(m === mode));
+      b.addEventListener("click", () => this.setPatchMode(m));
+      seg.appendChild(b);
+    });
+    modeRow.append(modeLabel, seg);
+    host.appendChild(modeRow);
+
     const head = document.createElement("div");
     head.className = "adv-list-head";
     head.textContent = t("adv.listHead");
@@ -294,7 +333,9 @@ export class AdvancedZoneEditor {
       row.innerHTML =
         `<span class="dot"></span>` +
         `<span class="idx">${i < patches.length ? i.toString(16).toUpperCase().padStart(2, "0") : t("adv.baseRow")}</span>` +
-        (warn ? `<span class="adv-warn" title="${escape(t("adv.overlapWarn"))}">⚠</span>` : "") +
+        (warn ? (mode === 0
+          ? `<span class="adv-warn" title="${escape(t("adv.overlapWarn"))}">⚠</span>`
+          : `<span class="adv-alt" title="${escape(t("adv.alternativeMark"))}">⇄</span>`) : "") +
         `<span class="name">${escape(label)}</span>` +
         `<span class="adv-range">${escape(rangeTxt)}</span>`;
       row.addEventListener("click", () => { this.selIdx = i; this.selNode = 0; this.render(); });

@@ -19,7 +19,7 @@ void tw_seed(TaudEngine *e, uint32_t seed);
 int tw_oom(const TaudEngine *e);
 void tw_upload_sample_inst(TaudEngine *e, uint8_t *pool, uint32_t poolLen, const uint8_t *inst, int instCount);
 void tw_upload_instrument(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len);
-void tw_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len);
+void tw_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len, int mode);
 void tw_clear_instrument_patches(TaudEngine *e, int slot);
 void tw_upload_pattern(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len);
 void tw_clear_pattern(TaudEngine *e, int slot);
@@ -291,7 +291,7 @@ int mt_host_apply(MtHost *h, const MtCommand *c, uint8_t **reply, size_t *replyL
     /* content upload */
     if (is(c, "UPLOAD_SAMPLE_INST_BLOB")) { if (b0) upload_sample_inst(e, b0, l0); return MT_APPLIED; }
     if (is(c, "UPLOAD_INSTRUMENT")) { tw_upload_instrument(e, arg_int(c, 0), b0, l0 > 256 ? 256 : l0); return MT_APPLIED; }
-    if (is(c, "UPLOAD_INSTRUMENT_PATCHES")) { tw_upload_instrument_patches(e, arg_int(c, 0), b0, l0); return MT_APPLIED; }
+    if (is(c, "UPLOAD_INSTRUMENT_PATCHES")) { tw_upload_instrument_patches(e, arg_int(c, 0), b0, l0, arg_int(c, 1)); return MT_APPLIED; }
     if (is(c, "CLEAR_INSTRUMENT_PATCHES")) { tw_clear_instrument_patches(e, arg_int(c, 0)); return MT_APPLIED; }
     if (is(c, "UPLOAD_PATTERN")) { tw_upload_pattern(e, arg_int(c, 0), b0, l0); return MT_APPLIED; }
     if (is(c, "UPLOAD_PATTERNS")) {

@@ -97,7 +97,7 @@ export class DocSync {
           // patch blob — an empty blob clears the engine's patch state.
           const e = [...this.doc.ixmp].reverse()
             .find((x) => (x.instId & 0x3ff) === tag.slot);
-          this.audio.uploadInstrumentPatches(tag.slot, e ? e.blob : new Uint8Array(0));
+          this.audio.uploadInstrumentPatches(tag.slot, e ? e.blob : new Uint8Array(0), e ? e.mode | 0 : 0);
           break;
         }
         case "bank":
@@ -109,7 +109,7 @@ export class DocSync {
           if (this.doc.sampleInstImage) {
             this.audio.uploadSampleInstImage(this.doc.sampleInstImage);
             for (const e of this.doc.ixmp) {
-              this.audio.uploadInstrumentPatches(e.instId, e.blob);
+              this.audio.uploadInstrumentPatches(e.instId, e.blob, e.mode | 0);
             }
           }
           // A bank import can bring chains with it (item 217), and lyrics (item 280).

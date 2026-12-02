@@ -538,7 +538,8 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     if (volOverride >= 0) seedVolForLookup = te_narrow_vol_axis(e, volOverride);
     else if (instId != 0) seedVolForLookup = te_row_volume_from_default(inst, NULL, 0x3f);
     else seedVolForLookup = te_narrow_vol_axis(e, voice->noteVolume);
-    patch = te_inst_resolve_patch(inst, noteVal, seedVolForLookup);
+    /* The trigger takes its turn among the patches that contain it (§9.11). */
+    patch = te_inst_take_patch(e, &e->instruments[voice->instrumentId], noteVal, seedVolForLookup);
     te_apply_active_sample(voice, inst, patch);
     /* A formant instrument sung from a chip instrument (§7.6) takes the
      * chip's C2SPD where its sample's rate would be: the pitch is the chip's. */

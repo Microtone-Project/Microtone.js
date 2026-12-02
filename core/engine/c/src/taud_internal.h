@@ -233,7 +233,20 @@ typedef struct {
     bool hasChanBlock;
     int chanCount, chanMode, chanFlags, chanPtrCount;
     uint32_t chanPtrs[15];
+    /* Version byte bit 6 (§9.11): a FALLBACK patch, which a trigger reaches
+     * only when no ordinary patch contains it. */
+    bool fallback;
+    /* Whose turn it is among the alternatives this patch heads (§9.11 "Round
+     * robin and random"): kept by the FIRST of a trigger's alternatives.
+     * Engine state, not file data: te_reset_patch_turns sets it. */
+    uint32_t turn;
 } TaudPatch;
+
+/* The Ixmp entry header's mode (§9.10, header byte 3 bits 2…3): what a
+ * trigger does when several patches contain it. */
+#define PATCH_MODE_FIRST 0
+#define PATCH_MODE_ROUND_ROBIN 1
+#define PATCH_MODE_RANDOM 2
 
 #define META_MAX_LAYERS 25
 #define META_TYPE_LAYERED 0
@@ -595,6 +608,7 @@ typedef struct TaudInst {
 
     TaudPatch *extraPatches;    /* NULL when none */
     int patchCount;
+    int patchMode;              /* PATCH_MODE_*, from the Ixmp entry header */
 
     TaudMeta *meta;             /* NULL unless a metainstrument */
     TaudOplPatch *opl;          /* NULL unless a type-8 OPL instrument */
@@ -1744,7 +1758,7 @@ void te_upload_sample_inst_blob(TaudEngine *e, const uint8_t *pool, size_t poolL
 void te_upload_pattern(TaudEngine *e, int slot, const uint8_t *bytes, size_t len);
 void te_clear_pattern(TaudEngine *e, int slot);
 void te_upload_cue(TaudEngine *e, int idx, const uint8_t *bytes, size_t len);
-void te_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, size_t len);
+void te_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes, size_t len, int mode);
 void te_set_cell_format(TaudEngine *e, bool wide);
 void te_set_tuning(TaudEngine *e, int baseNote, double freq);
 void te_set_tracker_mixer_flags(TaudEngine *e, int flags);
@@ -1823,6 +1837,8 @@ void te_inst_load_record(TaudInst *inst, const uint8_t *b);
 void te_inst_set_lyric(TaudInst *inst, const TaudLyricEntry *entry);
 int te_parse_patches_blob(const uint8_t *bytes, size_t len, TaudPatch **out);
 const TaudPatch *te_inst_resolve_patch(const TaudInst *inst, double noteVal, int rowVolume);
+const TaudPatch *te_inst_take_patch(struct TaudEngine *e, TaudInst *inst, double noteVal, int rowVolume);
+void te_reset_patch_turns(struct TaudEngine *e, TaudInst *inst);
 const TaudPatch *te_patch_at(const TaudInst *inst, int patchIndex);
 int te_inst_resolve_meta_layers(const TaudInst *inst, double noteVal, int rowVolume, const TaudMetaLayer **out);
 bool te_patch_is_stereo(const TaudPatch *p);
@@ -2179,6 +2195,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames);
 
 typedef struct {
     int instId;
+    int mode;                   /* header byte 3 bits 2…3: PATCH_MODE_* */
     const uint8_t *blob;
     size_t len;
 } TaudIxmpEntry;

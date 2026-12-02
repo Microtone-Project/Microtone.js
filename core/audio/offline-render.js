@@ -69,7 +69,7 @@ export function loadIntoEngine(eng, doc, songIndex = 0) {
   // …and the lyric instruments' lyrics (item 280): which syllable a note sings.
   eng.setLyrics(doc.lyrics ?? []);
 
-  for (const entry of doc.ixmp) eng.uploadInstrumentPatches(entry.instId, entry.blob);
+  for (const entry of doc.ixmp) eng.uploadInstrumentPatches(entry.instId, entry.blob, entry.mode | 0);
   // …and the instruments' pitch extensions (§9.18): what the records and the
   // patches above could not hold of their pitches.
   eng.setPitchExt(doc.pitchExt ?? null);
@@ -253,7 +253,7 @@ export function renderInstrumentPreview(bank, slot, {
   eng.setMasterVolume(0, 255);
   eng.setImix(bank.imix ?? []);
   eng.setLyrics(bank.lyrics ?? []);
-  for (const entry of bank.ixmp ?? []) eng.uploadInstrumentPatches(entry.instId, entry.blob);
+  for (const entry of bank.ixmp ?? []) eng.uploadInstrumentPatches(entry.instId, entry.blob, entry.mode | 0);
   eng.setPitchExt(bank.pitchExt ?? null);
 
   const vi = eng.jamVoice(0);

@@ -352,6 +352,7 @@ TaudError te_parse_taud(const uint8_t *file, size_t len, TaudDoc *doc)
         int cap = 0;
         while (q + 4 <= qEnd) {
             int instId = pl[q] | ((pl[q + 3] & 0x03) << 8);
+            int mode = (pl[q + 3] >> 2) & 0x03;
             int patchCnt = pl[q + 1] | (pl[q + 2] << 8), k;
             size_t blobLen = 0, scan;
             bool ok = true;
@@ -374,6 +375,7 @@ TaudError te_parse_taud(const uint8_t *file, size_t len, TaudDoc *doc)
                 cap = nc;
             }
             doc->ixmp[doc->numIxmp].instId = instId;
+            doc->ixmp[doc->numIxmp].mode = mode;
             doc->ixmp[doc->numIxmp].blob = pl + q;
             doc->ixmp[doc->numIxmp].len = blobLen;
             doc->numIxmp++;
@@ -494,7 +496,7 @@ void te_load_into_engine(TaudEngine *e, const TaudDoc *doc, int songIndex)
     te_set_lyrics(e, doc->lyrics, doc->numLyrics);
 
     for (p = 0; p < doc->numIxmp; p++) {
-        te_upload_instrument_patches(e, doc->ixmp[p].instId, doc->ixmp[p].blob, doc->ixmp[p].len);
+        te_upload_instrument_patches(e, doc->ixmp[p].instId, doc->ixmp[p].blob, doc->ixmp[p].len, doc->ixmp[p].mode);
     }
     /* …and the pitch extensions of the records and patches just loaded. */
     te_set_pitch_ext(e, doc->pitchExtLen > 0 ? doc->projData + doc->pitchExtOff : NULL, doc->pitchExtLen);

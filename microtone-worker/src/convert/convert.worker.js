@@ -1,23 +1,35 @@
 // Conversion worker — owns the Pyodide runtime (13 MB wasm; loaded once on
 // the first conversion, kept for the session) so the UI thread never blocks.
 //
-// in : {t:"convert", id, fileName, bytes, sf2?: {name, bytes}, banks?: [{name, bytes}]}
+// in : {t:"convert", id, fileName, bytes, sf2?: {name, bytes}, tsar?: {name, blob},
+//        banks?: [{name, bytes}]}
+//                                 (a MIDI through a Taud Sound Archive — `tsar`, read
+//                                  where it lies — comes back as the song alone, a
+//                                  .tpif, and `programs`: the archive's programs it
+//                                  plays, slot by slot)
 //    | {t:"sf2", id, mode:"list"|"build", bytes, selection?, bpm?, stereo?}
 //    | {t:"bnk", id, mode:"list"|"build", bytes, selection?}
 //    | {t:"taudify", id, bytes}   (sf2taudify.py: an .sf2 in, its .taud.sf2.gz out)
+//    | {t:"tsar", id, bytes, source}  (sf2tsar.py: an .sf2 in, its .tsar out)
+//    | {t:"sfz", id, root, name, files: [{path, file}]}
+//                                 (sfz2sf2.py --tsar: a folder of SFZ instruments in,
+//                                  ONE .tsar out)
 // out: {t:"status", id, line} / {t:"progress", id, value} stream, then
-//      {t:"done", id, bytes} | {t:"error", id, message}
+//      {t:"done", id, bytes, programs?} | {t:"done", id, parts: [{name, bytes}]} (sfz)
+//      | {t:"error", id, message}
 
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, converterFor,
-  loadConverterRuntime, runConverter, buildArgv, taudifyArgv, progressOf,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE,
+  SF2TSAR_SOURCE,
+  converterFor, loadConverterRuntime, runConverter, buildArgv, taudifyArgv, sfzArgv, tsarArgv,
+  progressOf,
 } from "./convert-core.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url);
 
 let runtimePromise = null; // single-flight boot
 let queue = Promise.resolve(); // one conversion at a time
-let taudifyReady = null;       // numpy + sf2taudify.py, on the first taudify job
+let taudifyReady = null;       // numpy + sf2taudify.py + sfz2sf2.py + sf2tsar.py, on the first such job
 
 function ensureRuntime(onStatus) {
   if (!runtimePromise) {
@@ -46,16 +58,21 @@ function ensureRuntime(onStatus) {
   return runtimePromise;
 }
 
-/** numpy and sf2taudify.py, installed once into a booted runtime. The script
- *  sits at the app's root (it is also the command-line tool). */
+/** numpy, sf2taudify.py, sfz2sf2.py and sf2tsar.py, installed once into a
+ *  booted runtime. The first two sit at the app's root (they are also the
+ *  command-line tools), sf2tsar.py beside this worker. */
 function ensureTaudify(py, onStatus) {
   if (!taudifyReady) {
     taudifyReady = (async () => {
       onStatus("loading numpy…");
       await py.loadPackage("numpy", { messageCallback: () => {}, errorCallback: onStatus });
-      const res = await fetch(new URL(`../../${SF2TAUDIFY_SOURCE}`, import.meta.url));
-      if (!res.ok) throw new Error(`fetch ${SF2TAUDIFY_SOURCE}: HTTP ${res.status}`);
-      py.FS.writeFile(`/converters/${SF2TAUDIFY_SOURCE}`, new Uint8Array(await res.arrayBuffer()));
+      for (const [name, url] of [[SF2TAUDIFY_SOURCE, `../../${SF2TAUDIFY_SOURCE}`],
+                                 [SFZ2SF2_SOURCE, `../../${SFZ2SF2_SOURCE}`],
+                                 [SF2TSAR_SOURCE, SF2TSAR_SOURCE]]) {
+        const res = await fetch(new URL(url, import.meta.url));
+        if (!res.ok) throw new Error(`fetch ${name}: HTTP ${res.status}`);
+        py.FS.writeFile(`/converters/${name}`, new Uint8Array(await res.arrayBuffer()));
+      }
     })();
     taudifyReady.catch(() => { taudifyReady = null; });
   }
@@ -64,6 +81,33 @@ function ensureTaudify(py, onStatus) {
 
 /** Build the runConverter spec for one incoming message. */
 function jobSpec(m) {
+  if (m.t === "sfz") {
+    // The picked folder's files stay Blobs, read by Python only as it needs
+    // each one (WORKERFS): an orchestra's samples never sit in memory whole.
+    return {
+      label: `converting ${m.name}…`,
+      script: SFZ2SF2_SOURCE,
+      argv: sfzArgv(`/sfz/${m.root}`, "/out.tsar", "/out.json", m.name, m.root),
+      inputs: [],
+      mount: { path: "/sfz", blobs: m.files.map((f) => ({ name: f.path, data: f.file })) },
+      output: "/out.json",
+      read: (py) => JSON.parse(new TextDecoder().decode(py.FS.readFile("/out.json"))).map((part) => {
+        const bytes = py.FS.readFile(part.file);
+        py.FS.unlink(part.file);
+        return { name: part.name, bytes };
+      }),
+    };
+  }
+  if (m.t === "tsar") {
+    return {
+      label: "converting the soundfont…",
+      script: SF2TSAR_SOURCE,
+      argv: tsarArgv("/sf.sf2", "/out.tsar", m.source || "soundfont.sf2"),
+      inputs: [{ path: "/sf.sf2", bytes: new Uint8Array(m.bytes) }],
+      output: "/out.tsar",
+      cleanup: ["/out.tsar.taud.sf2.tmp"],
+    };
+  }
   if (m.t === "taudify") {
     return {
       label: "converting the soundfont…",
@@ -77,13 +121,36 @@ function jobSpec(m) {
   if (m.t === "convert") {
     const conv = converterFor(m.fileName);
     if (!conv) throw new Error(`no converter for ${m.fileName}`);
-    if (conv.isMidi && !m.sf2) throw new Error("MIDI conversion needs a soundfont");
+    if (conv.isMidi && !m.sf2 && !m.tsar) throw new Error("MIDI conversion needs a soundfont");
     if (conv.needsBank && !(m.banks?.length)) {
       throw new Error("AdLib conversion needs an instrument bank (.bnk)");
     }
     const inPath = "/in." + m.fileName.toLowerCase().split(".").pop();
     const inputs = [{ path: inPath, bytes: new Uint8Array(m.bytes) }];
-    if (conv.isMidi) inputs.push({ path: "/sf.sf2", bytes: new Uint8Array(m.sf2.bytes) });
+    if (conv.isMidi && m.sf2) inputs.push({ path: "/sf.sf2", bytes: new Uint8Array(m.sf2.bytes) });
+    if (conv.isMidi && m.tsar) {
+      // The archive is read where it lies (WORKERFS): the converter reads its
+      // indexes and its programs' IMid sections, never a sample.
+      return {
+        label: `converting ${m.fileName}…`,
+        script: conv.script,
+        argv: buildArgv({
+          isMidi: true, inPath, sf2Path: "/tsar/library.tsar", tsar: true, outPath: "/out.tpif",
+          rpb: m.rpb ?? null,
+          keepDuplicatePatterns: m.keepDuplicatePatterns === true,
+          realign: m.realign ?? null,
+          quantise: m.quantise ?? null, quantiseStrength: m.quantiseStrength ?? 100,
+        }),
+        inputs,
+        mount: { path: "/tsar", blobs: [{ name: "library.tsar", data: m.tsar.blob }] },
+        output: "/out.tpif",
+        cleanup: ["/out.tpif.json"],
+        read: (py) => ({
+          bytes: py.FS.readFile("/out.tpif"),
+          programs: JSON.parse(new TextDecoder().decode(py.FS.readFile("/out.tpif.json"))).programs,
+        }),
+      };
+    }
     const bankPaths = (m.banks ?? []).map((b, i) => `/bank${i}.bnk`);
     bankPaths.forEach((path, i) => {
       inputs.push({ path, bytes: new Uint8Array(m.banks[i].bytes) });
@@ -149,7 +216,7 @@ function jobSpec(m) {
 
 self.onmessage = (e) => {
   const m = e.data;
-  if (m.t !== "convert" && m.t !== "sf2" && m.t !== "bnk" && m.t !== "taudify") return;
+  if (!["convert", "sf2", "bnk", "taudify", "tsar", "sfz"].includes(m.t)) return;
   const status = (line) => self.postMessage({ t: "status", id: m.id, line });
   // sf2taudify's "progress F" lines become progress messages.
   const log = (line) => {
@@ -162,9 +229,19 @@ self.onmessage = (e) => {
       const spec = jobSpec(m); // validate the request before paying for boot
       m.bytes = null;          // the spec holds the input; runConverter lets it go once on MEMFS
       const py = await ensureRuntime(status);
-      if (m.t === "taudify") await ensureTaudify(py, status);
+      if (m.t === "taudify" || m.t === "tsar" || m.t === "sfz") await ensureTaudify(py, status);
       status(spec.label);
       const out = runConverter(py, { ...spec, onLog: log, release: true });
+      if (m.t === "sfz") {
+        const parts = out.map((p) => ({ name: p.name, bytes: p.bytes.slice().buffer }));
+        self.postMessage({ t: "done", id: m.id, parts }, parts.map((p) => p.bytes));
+        return;
+      }
+      if (out.programs) {
+        const buf = out.bytes.slice().buffer;
+        self.postMessage({ t: "done", id: m.id, bytes: buf, programs: out.programs }, [buf]);
+        return;
+      }
       const buf = out.slice().buffer;
       self.postMessage({ t: "done", id: m.id, bytes: buf }, [buf]);
     } catch (err) {
