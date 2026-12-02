@@ -1,0 +1,98 @@
+<!doctype html><meta charset="utf-8"><title>Control surface: Save, Enter, Cancel (item 371)</title>
+<pre id="out">running…</pre>
+<img src="/hang" hidden>
+<iframe id="app" src="../../index.html?load=assets/demo_projects/Daisy_bell.taud" style="width:1200px;height:700px"></iframe>
+<script type="module">
+// Drives the REAL app's control surface with raw Mackie Control bytes, as a
+// port would deliver them: Save saves (through Save As… for an untitled
+// project, which the surface's Enter then proceeds with from its name field),
+// and the lane menu Select opens is taken by Enter and dismissed by Cancel.
+const out = document.getElementById("out");
+const log = (s) => { out.textContent += "\n" + s; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
+
+const SAVE = 0x50, CANCEL = 0x52, ENTER = 0x53, SELECT_HOME = 0x18 + 3;
+
+(async () => {
+  const app = document.getElementById("app");
+  await new Promise((r) => app.addEventListener("load", r));
+  const win = app.contentWindow;
+  for (let i = 0; i < 200 && !win.__microtone; i++) await sleep(50);
+  const M = win.__microtone;
+  if (!M) { log("no __microtone"); log("FAILURES: 1"); return; }
+  for (let i = 0; i < 200 && !M.store.song; i++) await sleep(50);
+  const doc = win.document;
+  const { store, surface } = M;
+  const press = async (note) => {
+    surface.receive([0x90, note, 127]);
+    surface.receive([0x80, note, 0]);
+    await sleep(60);
+  };
+  const waitFor = async (f, ms = 3000) => {
+    for (let t = 0; t < ms; t += 20) { const v = f(); if (v) return v; await sleep(20); }
+    return f();
+  };
+  const modal = () => doc.querySelector("dialog:modal");
+
+  // ── Save, untitled: Save As…, then the surface's Enter from the name field ──
+  store.fileName = null;
+  store.doc.dirty = true;
+  await press(SAVE);
+  const asDlg = await waitFor(() => modal());
+  check(!!asDlg && !!asDlg.querySelector("input"), "Save on an untitled project asks for a name");
+  const input = asDlg?.querySelector("input");
+  check(doc.activeElement === input, "…with the caret in the name field");
+  if (input) input.value = "surface-save-smoke.taud";
+  await press(ENTER);
+  await waitFor(() => !modal() && store.fileName);
+  check(!modal(), "Enter from the name field proceeds");
+  check(store.fileName === "surface-save-smoke.taud", "…and saves under that name", String(store.fileName));
+  await waitFor(() => store.doc.dirty === false);
+  check(store.doc.dirty === false, "the project is saved (no longer dirty)");
+
+  // ── Save, named: saves in place, no dialog ──
+  let saved = 0;
+  store.on("saved", () => saved++);
+  store.doc.dirty = true;
+  await press(SAVE);
+  await waitFor(() => saved > 0);
+  check(!modal(), "Save on a named project opens no dialog");
+  check(saved === 1 && store.doc.dirty === false, "…and saves it", `saved=${saved} dirty=${store.doc.dirty}`);
+
+  // ── Select's lane menu: Cancel dismisses it ──
+  const ch = store.cursor.ch;
+  const muted = () => store.voiceMutes[ch] === true;
+  await press(SELECT_HOME);
+  let menu = await waitFor(() => doc.querySelector("dialog.ctxmenu"));
+  check(!!menu, "Select opens the lane menu");
+  const before = muted();
+  await press(CANCEL);
+  check(!doc.querySelector("dialog.ctxmenu"), "Cancel dismisses it");
+  check(muted() === before, "…doing nothing");
+
+  // ── …and Enter takes the highlighted item ──
+  await press(SELECT_HOME);
+  menu = await waitFor(() => doc.querySelector("dialog.ctxmenu"));
+  const lit = menu?.querySelector(".ctx-cell.here");
+  check(!!lit, "the menu has a highlighted item", lit?.dataset.id);
+  let clicked = null;
+  lit?.addEventListener("click", () => { clicked = lit.dataset.id; });
+  await press(ENTER);
+  check(clicked === lit?.dataset.id, "Enter takes the highlighted item", String(clicked));
+  check(!doc.querySelector("dialog.ctxmenu"), "…and the menu closes");
+
+  // ── a notice (one dismiss button, focused): Enter closes it ──
+  let closed = false;
+  // the app's own copy of the module: the iframe's document is where it shows
+  const { showNotice: appNotice } = await win.eval(`import(${JSON.stringify(new URL("src/ui/components/modal.js", win.location.href).href)})`);
+  appNotice({ title: "Hello" }).then(() => { closed = true; });
+  await waitFor(() => modal());
+  await press(ENTER);
+  await waitFor(() => closed);
+  check(closed && !modal(), "Enter dismisses a notice");
+
+  log(`FAILURES: ${fails}`);
+})().catch((e) => { log("ERROR " + (e?.stack ?? e)); log("FAILURES: 1"); });
+</script>

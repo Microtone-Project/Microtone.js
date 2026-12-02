@@ -36,10 +36,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - ▶ plays a C-4, held and let go, in the open song's tuning, without touching the project. A soundfont preset or `.bnk` patch is converted the first time it is played.
 
-**MIDI devices: a key mapping per keyboard, and Reconnect**: each MIDI keyboard can have its own Scala mapping, and a device that stops answering can be opened again without unplugging it.
+**MIDI devices: a key mapping per keyboard, Reconnect, and Save on a control surface**: each MIDI keyboard can have its own Scala mapping, a device that stops answering can be opened again without unplugging it, and a control surface's Save, Enter and Cancel buttons work.
 
 - Every ticked keyboard has its own **Key mapping**. A mapping chosen before this version is given to each keyboard that was ticked then.
 - **Reconnect**, under each keyboard and the control surface, closes the device's ports and opens them afresh; a control surface then shows everything again.
+- A control surface's **Save** saves the project, as **Ctrl+S**. Its **Enter** takes the highlighted item of the menu **Select** opens (or of any dialog, where from a text field it is the dialog's main button), and **Cancel** closes it.
 
 **Fixes for Shorten, one-shot samples, Retune's undo and stale patterns in playback**: Shorten no longer throws away what lies between the rows it keeps and can keep the song's tempo, a one-shot sample plays to its end through a key-off, and undoing a Retune gives the song its tuning system back.
 

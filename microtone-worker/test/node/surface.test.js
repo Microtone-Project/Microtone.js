@@ -210,6 +210,7 @@ function fakeHost(over = {}) {
     selMode: () => host.sel,
     setSelMode: (on) => { host.sel = on; calls.push(["sel", on]); },
     undo: () => calls.push(["undo"]),
+    save: () => calls.push(["save"]),
     scrub: () => host.scrubOn === true,
     setScrub: (on) => { host.scrubOn = on; calls.push(["scrub", on]); },
     cursorRow: () => 40,
@@ -449,6 +450,20 @@ test("with a dialog or menu open, the surface walks it", () => {
   s.receive(noteOn(BUTTON.stop)); // the transport still works
   assert.deepEqual(h.calls, [["dkey", "ArrowRight"], ["dkey", "ArrowDown"], ["dkey", "ArrowLeft"],
     ["take"], ["cancel"], ["clear"]]); // stopped already: Stop clears
+});
+
+test("Save saves; Enter and Cancel answer the menu Select opened (item 371)", () => {
+  const h = fakeHost();
+  const s = new ControlSurface(h);
+  s.receive(noteOn(BUTTON.enter));  // nothing open: nothing to take
+  s.receive(noteOn(BUTTON.cancel)); // …or to dismiss
+  s.receive(noteOn(BUTTON.save));
+  s.receive(noteOn(0x18 + 3));      // Select: the lane's menu
+  h.dialog = true;
+  s.receive(noteOn(BUTTON.enter));  // takes the highlighted item
+  s.receive(noteOn(BUTTON.cancel)); // dismisses
+  s.receive(noteOn(BUTTON.save));   // as Ctrl+S: a dialog does not stop it
+  assert.deepEqual(h.calls, [["save"], ["menu"], ["take"], ["cancel"], ["save"]]);
 });
 
 test("a touch that bounces, or follows its own movement, is one undo step", () => {

@@ -2846,10 +2846,21 @@ const surfaceHost = {
     const at = dlg.contains(document.activeElement) ? document.activeElement : dlg;
     at.dispatchEvent(new KeyboardEvent("keydown", { code, key: code, bubbles: true, cancelable: true }));
   },
+  /** The surface's Enter: the focused button (a menu's highlighted cell), as
+   *  Enter takes it; from a text field or anything else, the dialog's Proceed,
+   *  as Enter there submits it (Save As… after Save). */
   dialogTake() {
     const dlg = document.querySelector("dialog:modal");
+    if (!dlg) return;
     const at = document.activeElement;
-    if (dlg && at && at !== dlg && dlg.contains(at)) at.click();
+    const focused = at && at !== dlg && dlg.contains(at) ? at : null;
+    if (focused && (focused.tagName === "BUTTON" || focused.getAttribute("role") === "switch")) {
+      focused.click();
+      return;
+    }
+    const proceed = dlg.querySelector(".modal-buttons .proceed");
+    if (proceed && !proceed.disabled) proceed.click();
+    else focused?.click();
   },
   dialogCancel() {
     const dlg = document.querySelector("dialog:modal");
@@ -2864,6 +2875,8 @@ const surfaceHost = {
   selMode: () => store.selMode,
   setSelMode: (on) => { if (selView()) setSelMode(on); },
   undo() { store.undo?.undo(); },
+  /** Save, as Ctrl+S: anywhere, any time (Save As… for an untitled project). */
+  save() { if (store.doc) viewNamed("files").save(); },
   cursorRow: () => (store.doc ? store.cursor.row : null),
   /** The focused grid's cursor row (the jog's grid), or null where rows are
    *  not the grid's (the Cues view, the other views). */

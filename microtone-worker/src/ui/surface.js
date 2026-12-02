@@ -366,15 +366,16 @@ export class ControlSurface {
       return;
     }
     // An open dialog or menu has the keyboard, and so has the surface: the
-    // arrows walk it, the knob's push (Enter, Zoom) takes what is highlighted,
-    // Select (or Cancel) closes it. The transport carries on.
+    // arrows walk it, Enter (or Zoom, on a surface without one) takes what is
+    // highlighted, Select (or Cancel) closes it. The transport carries on, and
+    // so does Save, as Ctrl+S does (item 47.4).
     if (h.dialogOpen()) {
       switch (ev.name) {
         case "up": case "down": case "left": case "right": h.dialogKey(ARROW_CODE[ev.name]); return;
-        // Zoom is the Enter: it takes what is highlighted
         case "enter": case "zoom": h.dialogTake(); return;
         case "select": case "cancel": h.dialogCancel(); return;
-        case "stop": case "play": case "record": case "userA": case "userB": case "timecodeBeats": break;
+        case "stop": case "play": case "record": case "userA": case "userB": case "timecodeBeats":
+        case "save": break;
         default: return;
       }
     }
@@ -440,6 +441,7 @@ export class ControlSurface {
       // row; Undo is the surface's own Undo button where it has one
       case "scrub": h.setScrub?.(!h.scrub?.()); return;
       case "undo": h.undo(); return;
+      case "save": h.save(); return;
       case "f8": h.splitToggle(); return;
     }
     const f = F_KEYS.indexOf(ev.name);

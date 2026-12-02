@@ -3861,7 +3861,7 @@ Mackie Control groups its faders in banks of eight strips. Microtone does not: *
 | Level meter | The lane's level as it reaches the mix, in decibels of full scale: about −60 dB at the bottom, 0 dB at the top. The top light means the lane went over full scale, and stays on for a second so you see it. |
 | Fader | The lane's volume, `M $xx00`. One touch, from the moment you put a finger on it to the moment you let go, is one undo step. While nothing is under your hand the motor shows the lane's volume as it plays; stopped, the volume at the cursor's row — the cell's own `M $xx00` if it has one, else what the song has left the lane at by then — and it brings the fader back there after you let go of it. The knob's ring does the same for the lane's position. |
 | Master fader | In record mode, `V $xx00` into the cursor's cell; otherwise the project's own global volume, as the master strip's fader sets it. Either way one touch is one undo step. On the X-Touch One the **Master** button switches its one fader between the lane and the master. |
-| Select | The lane's menu, as a right-click on its header opens it. While a menu (or any dialog) is open, the knob and the jog wheel walk it, the knob's push takes the highlighted item, and Select closes it. |
+| Select | The lane's menu, as a right-click on its header opens it. While a menu (or any dialog) is open, the knob and the jog wheel walk it, **Enter** (or **Zoom**) takes the highlighted item, and Select or **Cancel** closes it. |
 | Mute, Solo | Mute or solo the lane. |
 | Rec | Show or hide the lane's second effect column. |
 | BPM/Time | The display reads cue · row · speed · BPM (cue, row and speed in hex, as the grids write them), or bar · beat · subdivision, counted from the row highlights. The top bar's readout switches with it, and it with the top bar's. |
@@ -3884,6 +3884,8 @@ Mackie Control groups its faders in banks of eight strips. Microtone does not: *
 | Zoom | Selection mode, as the backtick key. |
 | Scrub | [Scrub mode](#scrub-mode) on or off, lit while it is on: the jog wheel plays the rows it moves through. |
 | Undo | Undo (on a surface that has the button). |
+| Save | Saves the project, as **Ctrl+S**: a project with no name yet asks for one, and Enter then saves it under the name typed. It works with a menu or dialog open, as Ctrl+S does. |
+| Enter, Cancel | In an open menu or dialog, Enter takes the highlighted item (from a text field, the dialog's main button) and Cancel closes it. With nothing open they do nothing. |
 | Jog wheel | Moves the cursor a row a step when it turns slowly, further the faster it turns. As the arrow keys, it grows a block in selection mode, and in scrub mode it plays the rows it passes. |
 
 The lamps follow the app: Play and Stop, Record, Zoom while selection mode is on, Scrub while scrub mode is, Marker while there is one, the transport's Solo while the view is split, the F key of the tab in front, and each strip's Mute, Solo and Rec for the lane. The display shows the position, the two-digit display the lane's number, and a scribble strip, where the surface has one, the lane and the last value written.
