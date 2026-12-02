@@ -25,6 +25,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Find a pattern number, a range of them, every empty or filled slot, or a command (any, or one kind), cue by cue.
 - **Find & Change** (on a lane cell's right-click menu, and **Change…** on the find bar) sets the slots it finds to a number, moves them by an offset or clears them, everywhere or in the selected block. A lane's command is kept, and a slot an offset would take out of range is left alone and counted.
 
+**A picture of the song on the Cues view**: the Cues view now draws every cue as a block one pixel per row, with each pattern drawn inside it.
+
+- Each cue is a band as tall as the rows it plays, so a cue shortened with **LEN** or **HALT** is that much shorter. The switch in the corner of the Cues view's header goes back to the pattern numbers, a line per cue, and the browser remembers it.
+- Each pattern is drawn in its block as a small piano roll — a tick where a note starts, a thin line while it holds — with a mark at the right edge for each volume, panning and effect, and its number on top.
+- Blocks are coloured by their pattern's content: the same pattern is the same colour everywhere, its instruments set the colour family in both hue and lightness, and patterns that are alike are alike in colour.
+- While the song plays, a thin line walks down the playing cue row by row. Typing, selecting and the menus work as on the text sheet.
+
 **Hear an instrument before you import it**: the import picker has a ▶ beside every instrument, soundfont preset and AdLib patch.
 
 - ▶ plays a C-4, held and let go, in the open song's tuning, without touching the project. A soundfont preset or `.bnk` patch is converted the first time it is played.

@@ -109,10 +109,22 @@
         store.follow = true;
         cv.scrollCue = 0;
         await playAt(target, 0);
-        const vis = cv.visibleRows();
-        const want = Math.max(0, Math.min(target - Math.floor(vis / 2), cv.maxScrollCue()));
-        check(`Cues + Follow: playing cue ${target} is centred (scroll ${cv.scrollCue}, want ${want})`,
-          cv.scrollCue === want && target - cv.scrollCue >= 0 && target - cv.scrollCue < vis);
+        if (cv.visualMode) {
+          // The visual cue sheet (item 397, the default) centres by height:
+          // the playing cue's block whole on screen, its middle within one
+          // half a block of the grid's.
+          const top = cv.cueY(target), h = cv.bandH(target);
+          const gridTop = cv.cueY(cv.scrollCue), mid = gridTop + cv.gridH() / 2;
+          const off = Math.abs(top + h / 2 - mid);
+          check(`Cues + Follow (visual): playing cue ${target} is centred (scroll ${cv.scrollCue}, ` +
+            `${off.toFixed(0)} px off the middle)`,
+            top >= gridTop && top + h <= gridTop + cv.gridH() && off <= cv.bandH(Math.max(0, target - 1)) / 2);
+        } else {
+          const vis = cv.visibleRows();
+          const want = Math.max(0, Math.min(target - Math.floor(vis / 2), cv.maxScrollCue()));
+          check(`Cues + Follow: playing cue ${target} is centred (scroll ${cv.scrollCue}, want ${want})`,
+            cv.scrollCue === want && target - cv.scrollCue >= 0 && target - cv.scrollCue < vis);
+        }
         audio.stop(0);
         await sleep(150);
         store.follow = false;

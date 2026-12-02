@@ -1169,6 +1169,26 @@ that cue.
 | **FWD** | Skip forward N cues |
 | **JMP** | Jump to cue N |
 
+**Picture or text.** The Cues view shows the cue sheet as a **picture of the
+song** (the blocks), or, with the two-way switch in the header's corner over
+the cue numbers, as pattern numbers (the lines, a line per cue). In the picture every cue is a band
+one pixel high for each row it plays — 64 for a whole pattern, fewer under
+**LEN** or **HALT**, so a shortened cue is that much shorter — and each filled
+lane slot is a block with its pattern drawn in it as a small piano roll: a
+bright tick where a note starts and a thin line while it holds (until a key-off,
+cut or fade), spread across the range the pattern spans (an octave at least),
+and at the block's right edge a mark on every row that writes a volume, a
+panning or an effect. A block tall enough to carry it is headed by its pattern
+number. Each block is **coloured by what is in its pattern**, so a pattern is the
+same colour wherever it is placed (and so is an identical copy under another
+number): the instruments it plays decide the colour family — every instrument
+has a hue and a lightness of its own — a higher register stands a little further
+from the page, and two patterns that differ only in a note or two are near in
+colour but, nearly always, a visible step apart. While the song plays, a thin line walks down the playing cue row by
+row. Clicking, typing, selecting and the menus work as they do on the text
+sheet; **Page Up**/**Page Down** move by a screenful of blocks. The browser
+remembers which one you chose; the picture is where it starts.
+
 **Ctrl+F** on the Cues view finds things on the cue sheet: a **pattern** number
 (one, a range, or every empty or filled slot) in the lanes, or a **command** (any,
 or one kind) in the command columns, cue by cue from left to right. Its

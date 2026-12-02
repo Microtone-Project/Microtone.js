@@ -38,6 +38,7 @@ const VAR_KEYS = {
   // DOM palette (also used by canvas for text/accents)
   bg: "--bg", panel: "--panel", panel2: "--panel-2", fg: "--fg", fg2: "--fg2", dim: "--dim",
   accent: "--accent", accent2: "--accent-2", meter: "--meter",
+  proceedFg: "--proceed-fg", // ink on an accent fill (the Cues sheet switch)
   meterBg: "--meter-bg", border: "--border",
   gonio: "--cv-gonio", // the Mixing tab's goniometer dots (item 217)
   // Status inks, for canvases that have to shout: the Mastering view's clip

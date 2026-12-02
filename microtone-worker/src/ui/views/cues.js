@@ -24,11 +24,14 @@ import {
   patternSlotItems, isPatternSlotItem, moveSlots, duplicateSlots, deleteSlots,
   openMenuAtCursor,
 } from "../gridmenu.js";
-import { themeColors } from "../theme.js";
+import { themeColors, isDarkTheme } from "../theme.js";
+import { hexToOklch, oklabToOklch, oklchToHex } from "../oklch.js";
 import { canvasFont } from "../fonts.js";
 import { unescapeName } from "../../../core/format/names.js";
 import { t } from "../i18n.js";
 import { uiDpr, localPoint } from "../zoom.js";
+import { patternPicture, paintPatternPicture } from "../cuepicture.js";
+import { patternTraits, registerRange, patternLab } from "../patterncolour.js";
 
 const FONT_PX = 13; // family comes from --cv-font via fonts.js
 const CHAR_W = 7.9;
@@ -50,6 +53,17 @@ const LAMP_CATCH_UP = 8;
 const GUTTER_W = 52;             // cue index (4-digit hex)
 const CMD_W = Math.ceil(9 * CHAR_W); // "HALT·40 " per word
 const COL_W = Math.ceil(4 * CHAR_W) + 8; // 4 hex digits per lane (0000..7FFE)
+// The visual cue sheet (item 397): a cue is a block ONE PIXEL PER ROW it
+// plays — 64 for a whole pattern, fewer under LEN or HALT — with this much
+// ground between one cue's blocks and the next's.
+const VIS_GAP = 2;
+/** A visual block's pattern number: its size, and the least block height it
+ *  is written in (a shorter one is too short to carry it). */
+const VIS_LABEL_PX = 10;
+const VIS_LABEL_MIN_H = 14;
+/** The text/visual switch in the header's corner, over the cue numbers: two
+ *  halves, lines and blocks, the one in force filled. */
+const SHEET_SWITCH = { x: 5, y: LAMP_BAND_H + 3, w: 40, h: NAME_BAND_H - 6 };
 
 // HALT and "halt at x" are ONE command to whoever reads the grid (item 258):
 // HALT with a row count is the second, without one the first.
@@ -81,8 +95,11 @@ function encodeInstWord(kind, arg) {
 }
 
 export class CuesView {
-  constructor(store, canvas) {
+  /** `opts.onVisual(on)`: the header switch was pressed — the app sets every
+   *  copy (and remembers it); without one this view switches alone. */
+  constructor(store, canvas, opts = {}) {
     this.store = store;
+    this.onVisual = opts.onVisual ?? null;
     this.followsPlayback = true; // its pane's own Follow (item 381), set by the shell
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
@@ -90,6 +107,13 @@ export class CuesView {
     this._followCue = -1; // the cue Follow last centred (followPlayhead)
     this.scrollCh = 0;
     this.cursor = { cue: 0, col: 0, nib: 0 }; // col: 0/1 = cmd words, 2+ = lane-2
+    // Text (pattern numbers, a line per cue) or visual (a block per cue, a
+    // pixel per row: item 397, the default). The header's corner switch sets
+    // every copy, through app.js.
+    this.visualMode = store.cueSheetVisual !== false;
+    this._pics = new Map(); // `${pattern}:${rows}` → its picture, drawn (cuepicture.js)
+    this._picKey = null;    // the theme colours and zoom those pictures were drawn in
+    this._colours = null;   // pattern number → its block's fill (patterncolour.js), until an edit
     // Block selection {aCue, aCh, cue, ch, cmd}. The grid has TWO spaces and a
     // block lives in exactly one of them: `cmd` true makes aCh/ch the Cmd word
     // SLOT (0 = Cmd1, 1 = Cmd2), false makes them lane indices. Nothing
@@ -108,9 +132,12 @@ export class CuesView {
     store.on("doc", () => {
       this.cursor = { cue: 0, col: 0, nib: 0 }; this.sel = null; this.scrollCue = 0;
       this._lampAt.fill(-Infinity); this._lampPos = null; this._lampDitto.clear();
+      this._pics.clear(); this._colours = null;
       this.invalidate();
     });
-    store.on("edit", () => { this._lampDitto.clear(); this.invalidate(); });
+    store.on("edit", () => {
+      this._lampDitto.clear(); this._pics.clear(); this._colours = null; this.invalidate();
+    });
 
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -120,7 +147,9 @@ export class CuesView {
       const horiz = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
       const d = horiz ? (e.deltaX !== 0 ? e.deltaX : e.deltaY) : e.deltaY;
       if (horiz) this.scrollCh = Math.max(0, this.scrollCh + Math.sign(d) * 2);
-      else this.scrollCue = clampInt(this.scrollCue + Math.sign(d) * 3, 0, this.maxScrollCue());
+      // A visual cue is a block several text lines tall: one a notch.
+      else this.scrollCue = clampInt(this.scrollCue + Math.sign(d) * (this.visualMode ? 1 : 3),
+        0, this.maxScrollCue());
       this.invalidate();
     }, { passive: false });
 
@@ -184,7 +213,106 @@ export class CuesView {
     this.invalidate();
   }
 
-  visibleRows() { return Math.floor((this.canvas.height / this.dpr - HEADER_H) / ROW_H); }
+  /** Which half of the header's text/visual switch is at (x, y): 0 text,
+   *  1 visual, null neither. */
+  sheetSwitchAt(x, y) {
+    const b = SHEET_SWITCH;
+    if (x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h) return null;
+    return x < b.x + b.w / 2 ? 0 : 1;
+  }
+
+  /** The switch: a pill of two halves, three lines (text) and two stacked
+   *  blocks (visual), the one in force filled with the accent. */
+  paintSheetSwitch(ctx, C) {
+    const b = SHEET_SWITCH;
+    const hw = b.w / 2;
+    for (let half = 0; half < 2; half++) {
+      const on = (half === 1) === this.visualMode;
+      const x = b.x + half * hw;
+      ctx.fillStyle = on ? C.accent : C.panel2;
+      ctx.fillRect(x, b.y, hw, b.h);
+      // The ink each theme made for its accent fill: --proceed-fg (dark on
+      // the dim theme's amber, where the ground's luminance would pick light).
+      ctx.fillStyle = on ? C.proceedFg : C.dim;
+      const ix = Math.round(x + hw / 2 - 5), iy = b.y + Math.round(b.h / 2) - 5;
+      if (half === 0) {
+        for (let i = 0; i < 3; i++) ctx.fillRect(ix, iy + 1 + i * 3.5, 10, 1.5);
+      } else {
+        ctx.fillRect(ix, iy, 10, 6);
+        ctx.fillRect(ix, iy + 7, 10, 3);
+      }
+    }
+    ctx.strokeStyle = C.border;
+    ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+  }
+
+  /** Height of the grid under the header, in CSS pixels. */
+  gridH() { return this.canvas.height / (this.dpr || 1) - HEADER_H; }
+
+  /** Whole cues the grid shows from the top one: a line each in text mode;
+   *  in visual mode as many blocks as fit (at least one, which may run off
+   *  the foot). */
+  visibleRows() {
+    if (!this.visualMode) return Math.floor(this.gridH() / ROW_H);
+    const end = this.editRows(), room = this.gridH();
+    let n = 0, h = 0;
+    for (let c = this.scrollCue; c < end; c++) {
+      h += this.bandH(c);
+      if (h > room) break;
+      n++;
+    }
+    return Math.max(1, n);
+  }
+
+  /** Switch between the text and the visual cue sheet (item 397). The top cue
+   *  stays where it was, and the cursor is brought into view in the new one. */
+  setVisual(on) {
+    if (this.visualMode === on) return;
+    this.visualMode = on;
+    this.scrollCue = clampInt(this.scrollCue, 0, this.maxScrollCue());
+    if (this.dpr) this.keepCursorVisible();
+    this.invalidate();
+  }
+
+  /** Rows cue `cue` plays: what its LEN or HALT leaves of 64, and the whole
+   *  64 on a row past the cue list. */
+  rowsOfCue(cue) {
+    const words = this.store.song?.cues[cue];
+    return words ? cueInfo(words).rowLimit : 64;
+  }
+
+  /** A cue's height on the grid: a line of text, or in visual mode its block
+   *  (a pixel a row) and the ground under it. */
+  bandH(cue) { return this.visualMode ? this.rowsOfCue(cue) + VIS_GAP : ROW_H; }
+
+  /** Canvas y where cue `cue` begins (above the grid for one scrolled past),
+   *  given up once it passes `cap` — a cue that far down is off the canvas
+   *  whatever the exact figure. */
+  cueY(cue, cap = Infinity) {
+    if (!this.visualMode) return HEADER_H + (cue - this.scrollCue) * ROW_H;
+    let y = HEADER_H;
+    if (cue < this.scrollCue) {
+      for (let c = this.scrollCue - 1; c >= cue && y > -cap; c--) y -= this.bandH(c);
+      return y;
+    }
+    for (let c = this.scrollCue; c < cue && y < cap; c++) y += this.bandH(c);
+    return y;
+  }
+
+  /** The cue at canvas y (counted from the top cue, so one past the address
+   *  space is possible: the caller checks editRows). Above the grid it is the
+   *  cue before the top one, which a drag clamps. */
+  cueAtY(y) {
+    if (!this.visualMode) return this.scrollCue + Math.floor((y - HEADER_H) / ROW_H);
+    if (y < HEADER_H) return this.scrollCue - 1;
+    const end = this.editRows();
+    let top = HEADER_H, cue = this.scrollCue;
+    for (; cue < end; cue++) {
+      top += this.bandH(cue);
+      if (y < top) return cue;
+    }
+    return cue;
+  }
   chanX(i) { return GUTTER_W + 2 * CMD_W + i * COL_W; }
   numCues() { return this.store.song?.cues.length ?? 0; }
   /** Scrollable/editable row count = the WHOLE cue address space (8192 / 4096),
@@ -194,7 +322,13 @@ export class CuesView {
    *  (the accepted "cue 0 and 8191 ⇒ serialise 0..8191" caveat). */
   editRows() { return this.cueLimit(); }
   /** Top scroll position that still shows the last row (no scrolling into void). */
-  maxScrollCue() { return Math.max(0, this.editRows() - this.visibleRows()); }
+  maxScrollCue() {
+    if (!this.visualMode) return Math.max(0, this.editRows() - this.visibleRows());
+    const room = this.gridH();
+    let c = this.editRows(), h = 0;
+    while (c > 0 && h + this.bandH(c - 1) <= room) h += this.bandH(--c);
+    return Math.min(c, this.editRows() - 1);
+  }
   /** Word for cue/ch, or CUE_EMPTY for an unmaterialised row past the cue list. */
   wordAt(cue, ch) {
     const words = this.store.song?.cues[cue];
@@ -236,9 +370,17 @@ export class CuesView {
     // not move the cursor or drop the selection the menu is about to act on.
     if (e.button !== 0) return;
     const { x, y } = localPoint(this.canvas, e);
+    const half = this.sheetSwitchAt(x, y);
+    if (half !== null) {
+      const on = half === 1;
+      if (on !== this.visualMode) {
+        if (this.onVisual) this.onVisual(on); else this.setVisual(on);
+      }
+      return;
+    }
     if (longPressable(e)) this.hold.start(e, x, y, this.holdRect(x, y));
     if (y < HEADER_H) return;
-    const cue = this.scrollCue + Math.floor((y - HEADER_H) / ROW_H);
+    const cue = this.cueAtY(y);
     if (cue >= this.editRows()) return;
     const col = this.hitCol(x);
     if (col < 0) return;
@@ -265,13 +407,21 @@ export class CuesView {
   }
 
   onPointerMove(e) {
+    // The switch's halves say what they are on hover (a canvas has no other
+    // way to); written only when it changes, like any DOM write per move.
+    if (!this._drag) {
+      const p = localPoint(this.canvas, e);
+      const half = this.sheetSwitchAt(p.x, p.y);
+      const title = half === null ? "" : t(half ? "cue.sheetVisualTitle" : "cue.sheetTextTitle");
+      if (this.canvas.title !== title) this.canvas.title = title;
+    }
     if (this.hold.active) {
       const p = localPoint(this.canvas, e);
       this.hold.moved(e, p.x, p.y);
     }
     if (!this._drag) return;
     const { x, y } = localPoint(this.canvas, e);
-    const cue = clampInt(this.scrollCue + Math.floor((y - HEADER_H) / ROW_H), 0, this.editRows() - 1);
+    const cue = clampInt(this.cueAtY(y), 0, this.editRows() - 1);
     const col = this.hitCol(x);
     const d = this._drag;
     // The drag keeps the space it started in: dragging a command block off the
@@ -301,7 +451,7 @@ export class CuesView {
    *  else the single slot under it. Canvas coordinates, or null off-grid. */
   holdRect(x, y) {
     if (y < HEADER_H) return null;
-    const cue = this.scrollCue + Math.floor((y - HEADER_H) / ROW_H);
+    const cue = this.cueAtY(y);
     const col = this.hitCol(x);
     if (cue >= this.editRows() || col < 0) return null;
     const sb = this.selBounds();
@@ -329,6 +479,13 @@ export class CuesView {
   /** The canvas rectangle cues r0…r1 occupy over [x, x+w), clipped to what is
    *  actually on screen. */
   slotRect(r0, r1, x, w) {
+    if (this.visualMode) {
+      const bottom = HEADER_H + this.gridH();
+      const y0 = r0 <= this.scrollCue ? HEADER_H : Math.min(this.cueY(r0, bottom), bottom);
+      // The last cue's block, without the ground under it.
+      const y1 = Math.min(this.cueY(r1, bottom) + this.bandH(r1) - VIS_GAP, bottom);
+      return y1 <= y0 ? null : { x, y: y0, w, h: y1 - y0 };
+    }
     const y0 = HEADER_H + Math.max(0, r0 - this.scrollCue) * ROW_H;
     const y1 = HEADER_H + Math.min(this.visibleRows(), r1 - this.scrollCue + 1) * ROW_H;
     return y1 <= y0 ? null : { x, y: y0, w, h: y1 - y0 };
@@ -347,7 +504,7 @@ export class CuesView {
     const x = c.col < 2
       ? GUTTER_W + c.col * CMD_W + CMD_W / 2
       : this.chanX(c.col - 2 - this.scrollCh) + COL_W / 2;
-    return { x, y: HEADER_H + (c.cue - this.scrollCue) * ROW_H + ROW_H / 2 };
+    return { x, y: this.cueY(c.cue) + Math.min(ROW_H, this.bandH(c.cue)) / 2 };
   }
 
   moveCursor(dRow, dCol) {
@@ -366,11 +523,25 @@ export class CuesView {
   // the cursor across lanes, and a block growing into lanes nobody can see
   // is a block nobody can judge.
   keepCursorVisible() {
-    this.scrollCue = lookahead(this.cursor.cue, this.scrollCue, this.visibleRows(), this.maxScrollCue());
+    if (this.visualMode) this.scrollCue = this.visualLookahead(this.cursor.cue);
+    else this.scrollCue = lookahead(this.cursor.cue, this.scrollCue, this.visibleRows(), this.maxScrollCue());
     if (this.cursor.col >= 2) {
       this.scrollCh = lookahead(this.cursor.col - 2, this.scrollCh, this.visibleChans(),
         this.maxScrollCh());
     }
+  }
+
+  /** The visual cue sheet's lookahead: the cursor's block in view with a cue
+   *  of context above and below it wherever the canvas has room for them. */
+  visualLookahead(cue) {
+    const max = this.maxScrollCue();
+    if (cue <= this.scrollCue) return clampInt(cue - 1, 0, max);
+    // The highest top cue that still shows everything down to the cue after
+    // the cursor's — and never past the cursor's own, however tall it is.
+    const want = Math.min(cue + 2, this.editRows());
+    let top = want, h = 0;
+    while (top > 0 && h + this.bandH(top - 1) <= this.gridH()) h += this.bandH(--top);
+    return clampInt(Math.min(Math.max(this.scrollCue, top), cue), 0, max);
   }
 
   /** Whole lane columns the canvas shows, and the leftmost lane that
@@ -622,7 +793,7 @@ export class CuesView {
     if (y < HEADER_H) return;
     const col = this.hitCol(x);
     if (col < 0) return; // the gutter
-    const cue = this.scrollCue + Math.floor((y - HEADER_H) / ROW_H);
+    const cue = this.cueAtY(y);
     if (cue >= this.editRows()) return;
     if (col < 2) { await this.cmdContextMenu(e, cue, col); return; }
     const chans = store.doc.channelCount;
@@ -824,8 +995,13 @@ export class CuesView {
       case "ArrowDown": e.shiftKey ? this.extendSelection(1, 0) : this.moveCursor(1, 0); return true;
       case "ArrowLeft": e.shiftKey ? this.extendSelection(0, -1) : this.moveCursor(0, -1); return true;
       case "ArrowRight": e.shiftKey ? this.extendSelection(0, 1) : this.moveCursor(0, 1); return true;
-      case "PageUp": e.shiftKey ? this.extendSelection(-16, 0) : this.moveCursor(-16, 0); return true;
-      case "PageDown": e.shiftKey ? this.extendSelection(16, 0) : this.moveCursor(16, 0); return true;
+      case "PageUp": case "PageDown": {
+        // Sixteen lines of text; a visual sheet's page is the blocks on screen.
+        const page = (e.code === "PageUp" ? -1 : 1) *
+          (this.visualMode ? Math.max(1, this.visibleRows() - 1) : 16);
+        e.shiftKey ? this.extendSelection(page, 0) : this.moveCursor(page, 0);
+        return true;
+      }
       case "Enter": this.openCmdEditor(); return true;
     }
     if (!store.record) return false;
@@ -956,6 +1132,15 @@ export class CuesView {
     if (cue === this._followCue) return;
     this._followCue = cue;
     if (cue >= this.numCues()) return;
+    if (this.visualMode) {
+      // Centred by height: the blocks above it are as tall as their cues. One
+      // more goes above while it brings the cue's middle nearer the grid's —
+      // while half of it still fits in the top half.
+      let top = cue, h = this.bandH(cue) / 2;
+      while (top > 0 && h + this.bandH(top - 1) / 2 <= this.gridH() / 2) h += this.bandH(--top);
+      this.scrollCue = clampInt(top, 0, this.maxScrollCue());
+      return;
+    }
     this.scrollCue = clampInt(cue - Math.floor(this.visibleRows() / 2), 0, this.maxScrollCue());
   }
 
@@ -1059,9 +1244,8 @@ export class CuesView {
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
 
-    // header
-    ctx.fillStyle = C.dim;
-    ctx.fillText("cue", 6, NAME_MID);
+    // header: the corner over the cue numbers is the text/visual switch
+    this.paintSheetSwitch(ctx, C);
     // The Cmd headers light up with the cursor the same way the lane headers
     // do below — they are columns you can select now, so they read as columns.
     for (let slot = 0; slot < 2; slot++) {
@@ -1095,7 +1279,8 @@ export class CuesView {
     const editRows = this.editRows();
     const sb = this.selBounds();
     const vis = this.visibleRows() + 1;
-    for (let r = 0; r < vis; r++) {
+    if (this.visualMode) this.drawVisual(ctx, C, W, H, visCh, { hiPat, link, playCue, sb });
+    else for (let r = 0; r < vis; r++) {
       const cueIdx = this.scrollCue + r;
       if (cueIdx >= editRows) break;
       const y = HEADER_H + r * ROW_H;
@@ -1187,14 +1372,16 @@ export class CuesView {
     if (this.cursor.col >= 2) {
       const ch = this.cursor.col - 2;
       const vOff = ch - this.scrollCh;
-      const rOff = this.cursor.cue - this.scrollCue;
       const words = song.cues[this.cursor.cue];
       const pat = words ? (words[ch] & 0x7fff) : CUE_EMPTY;
       const nm = pat !== CUE_EMPTY ? unescapeName(store.doc.patternName(pat)) : "";
-      if (nm && vOff >= 0 && vOff < visCh && rOff >= 0 && rOff < vis) {
+      const rowY = this.cursor.cue >= this.scrollCue ? this.cueY(this.cursor.cue, H) : -Infinity;
+      if (nm && vOff >= 0 && vOff < visCh && rowY >= HEADER_H && rowY < H) {
         const cellX = this.chanX(vOff);
-        let ty = HEADER_H + rOff * ROW_H + ROW_H;         // below the cursor row
-        if (ty + ROW_H > H) ty = HEADER_H + rOff * ROW_H - ROW_H; // flip up near bottom
+        // Below the cursor's line — in visual mode its whole block, which
+        // the tag must not cover: the block is what is being looked at.
+        let ty = rowY + (this.visualMode ? this.bandH(this.cursor.cue) - VIS_GAP : ROW_H);
+        if (ty + ROW_H > H) ty = rowY - ROW_H; // flip up near bottom
         const label = pat.toString(16).toUpperCase().padStart(4, "0") + "  " + nm;
         const tw = ctx.measureText(label).width + 12;
         ctx.fillStyle = C.panel;
@@ -1209,6 +1396,182 @@ export class CuesView {
     // The press-and-hold gauge, last of all, so nothing is drawn over it.
     paintPerimeterGauge(ctx, this.hold.press?.rect ?? null, this.hold.progress(),
       C.accent, C.dim);
+  }
+
+  /**
+   * The visual cue sheet (item 397): every cue a band as tall as the rows it
+   * plays, a pixel each, and in it a block per filled lane slot carrying its
+   * pattern's picture (cuepicture.js) under the pattern number. The cue's
+   * number and its commands head the band on the left; the playing cue's
+   * playhead is a line one pixel high that walks down its blocks row by row.
+   * The cursor, the selection and the linked pattern are marked as in text
+   * mode, on whole blocks.
+   */
+  drawVisual(ctx, C, W, H, visCh, { hiPat, link, playCue, sb }) {
+    const { store } = this;
+    const song = store.song;
+    const dpr = this.dpr ?? 1;
+    if (this._picKey !== C || this._picDpr !== dpr) {
+      this._pics.clear(); this._colours = null; this._picKey = C; this._picDpr = dpr;
+    }
+    const c = this.cursor;
+    const editRows = this.editRows();
+    const lanesX = this.chanX(0) - 2;
+    const blockW = COL_W - 2;
+    const playRow = playCue >= 0 ? store.audio.getTrackerRow() : 0;
+    let playY = -1;
+    const labelFont = canvasFont(VIS_LABEL_PX);
+    const rowFont = ctx.font;
+    for (let cue = this.scrollCue, y = HEADER_H; cue < editRows && y < H; cue++) {
+      const words = song.cues[cue]; // undefined on a row past the cue list
+      const info = words ? cueInfo(words) : null;
+      const rows = info ? info.rowLimit : 64;
+      const next = y + rows + VIS_GAP;
+
+      // ── the cue's own columns: its number and its two commands ──
+      if (cue === playCue) {
+        ctx.fillStyle = C.playhead;
+        ctx.fillRect(0, y, lanesX, rows);
+        playY = y + Math.min(Math.max(playRow, 0), rows - 1);
+      } else if (cue % 4 === 0) {
+        ctx.fillStyle = C.panel;
+        ctx.fillRect(0, y, lanesX, rows);
+      }
+      if (c.cue === cue) {
+        ctx.fillStyle = C.cursor;
+        ctx.fillRect(0, y, GUTTER_W - 2, rows);
+      }
+      for (let slot = 0; slot < 2; slot++) {
+        const here = c.cue === cue && c.col === slot;
+        const inSel = sb?.cmd && cue >= sb.r0 && cue <= sb.r1 && slot >= sb.c0 && slot <= sb.c1;
+        if (!here && !inSel) continue;
+        ctx.fillStyle = here ? C.cursor : C.sel;
+        ctx.fillRect(GUTTER_W + slot * CMD_W, y, CMD_W - 2, rows);
+      }
+      // A block under ten pixels has no room for a line of text: its number
+      // and commands are read off the text sheet, or from the cursor.
+      if (rows >= 10) {
+        const ty = y + Math.min(ROW_H, rows) / 2;
+        ctx.font = rowFont;
+        ctx.fillStyle = cue % 4 === 0 ? C.accent : C.fg;
+        ctx.fillText(cue.toString(16).toUpperCase().padStart(4, "0"), 6, ty);
+        if (info) {
+          for (let slot = 0; slot < 2; slot++) {
+            const inst = slot === 0 ? info.inst0 : info.inst1;
+            if (inst.type === INST_NOP) continue;
+            ctx.fillStyle = C.accent2;
+            ctx.fillText(instToStr(inst), GUTTER_W + slot * CMD_W + 4, ty);
+          }
+        }
+      }
+
+      // ── the lanes: a block per filled slot ──
+      ctx.font = labelFont;
+      for (let i = 0; i < visCh; i++) {
+        const ch = this.scrollCh + i;
+        const pat = (words ? words[ch] : CUE_EMPTY) & 0x7fff;
+        const bx = this.chanX(i) - 2;
+        const own = c.cue === cue && c.col === ch + 2;
+        const plainOwn = own && !link;
+        const inSel = sb && !sb.cmd && cue >= sb.r0 && cue <= sb.r1 && ch >= sb.c0 && ch <= sb.c1;
+        const fill = own ? C.cursor : inSel ? C.sel
+          : pat !== CUE_EMPTY ? this.blockColour(pat, C) : null;
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(bx, y, blockW, rows);
+        }
+        if (pat !== CUE_EMPTY) {
+          const img = this.pictureFor(pat, rows, C, dpr);
+          // In device pixels, on whole ones, so a row stays one sharp line.
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(img, Math.round(bx * dpr), Math.round(y * dpr));
+          ctx.restore();
+        }
+        if ((pat !== CUE_EMPTY || own) && rows >= VIS_LABEL_MIN_H) {
+          const label = pat === CUE_EMPTY ? "····" : pat.toString(16).toUpperCase().padStart(4, "0");
+          const cw = ctx.measureText("0").width;
+          ctx.fillStyle = fill ?? C.bg;
+          ctx.fillRect(bx, y, 4 * cw + 5, VIS_LABEL_PX + 2);
+          if (own && store.record) {
+            ctx.fillStyle = C.caret;
+            ctx.fillRect(bx + 2 + c.nib * cw, y, cw + 1, VIS_LABEL_PX + 2);
+          }
+          // The cursor's own block keeps the plain ink its caret is drawn for.
+          ctx.fillStyle = pat === CUE_EMPTY ? C.dim : pat === hiPat && !plainOwn ? C.accent2 : C.fg;
+          ctx.fillText(label, bx + 2.5, y + (VIS_LABEL_PX + 2) / 2);
+        }
+        // Every other placement of the selected pattern is framed; the slot the
+        // other pane's cursor is in, doubly.
+        if (pat !== CUE_EMPTY && pat === hiPat && !plainOwn) {
+          const thick = link && cue === link.cue && ch === link.ch;
+          ctx.strokeStyle = C.accent2;
+          ctx.lineWidth = thick ? 2 : 1;
+          const inset = thick ? 1 : 0.5;
+          ctx.strokeRect(bx + inset, y + inset, blockW - 2 * inset, Math.max(rows - 2 * inset, 0));
+          ctx.lineWidth = 1;
+        }
+      }
+      y = next;
+    }
+    ctx.font = rowFont;
+
+    if (playY >= 0) {
+      ctx.fillStyle = C.playCursor;
+      ctx.fillRect(0, playY, W, 1);
+    }
+  }
+
+  /** The fill of pattern `pat`'s blocks: its own colour (patterncolour.js),
+   *  worked out for every pattern the song places at once — the register is
+   *  measured against the song's range — and kept until an edit. */
+  blockColour(pat, C) {
+    if (this._colours === null) this._colours = this.buildColours(C);
+    return this._colours.get(pat) ?? C.rowBar;
+  }
+
+  buildColours(C) {
+    const { store } = this;
+    const song = store.song;
+    const chans = store.doc.channelCount;
+    const wide = store.doc.wideCells === true;
+    const traits = new Map();
+    for (const words of song.cues) {
+      for (let ch = 0; ch < chans; ch++) {
+        const pat = words[ch] & 0x7fff;
+        if (pat === CUE_EMPTY || traits.has(pat)) continue;
+        traits.set(pat, patternTraits(store.doc.patternAt(store.songIndex, pat), wide));
+      }
+    }
+    const range = registerRange(traits.values());
+    // Built round the plain block's lightness, leading away from the page:
+    // lighter on a dark ground, darker on a light one.
+    const dark = isDarkTheme();
+    const scheme = { baseL: hexToOklch(C.rowBar)[0], away: dark ? 1 : -1, chroma: dark ? 0.07 : 0.06 };
+    const out = new Map();
+    for (const [pat, tr] of traits) {
+      out.set(pat, oklchToHex(oklabToOklch(patternLab(tr, range, scheme))));
+    }
+    return out;
+  }
+
+  /** Pattern `pat`'s picture under a cue of `rows` rows, drawn once (in the
+   *  theme's colours, at the zoom) and kept until an edit. */
+  pictureFor(pat, rows, C, dpr) {
+    const key = `${pat}:${rows}`;
+    let img = this._pics.get(key);
+    if (img !== undefined) return img;
+    const { store } = this;
+    const w = COL_W - 2;
+    img = document.createElement("canvas");
+    img.width = Math.max(1, Math.round(w * dpr));
+    img.height = Math.max(1, Math.round(rows * dpr));
+    const pattern = store.doc.patternAt(store.songIndex, pat);
+    paintPatternPicture(img.getContext("2d"),
+      patternPicture(pattern, rows, store.doc.wideCells === true), w, dpr, C);
+    if (this._pics.size >= 1024) this._pics.clear(); // a song's worth, and then some
+    this._pics.set(key, img);
+    return img;
   }
 }
 

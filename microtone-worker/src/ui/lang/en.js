@@ -3415,6 +3415,8 @@ export default {
   "cue.none": "(none)",
   "cue.len": "LEN — pattern length",
   "cue.halt": "HALT — stop after the pattern, or after N rows",
+  "cue.sheetTextTitle": "Text: the cue sheet as pattern numbers, a line per cue",
+  "cue.sheetVisualTitle": "Visual: the cue sheet as a picture of the song \u2014 every cue a block one pixel high per row it plays (so a cue shortened with LEN or HALT is that much shorter), each pattern drawn in it as its notes\u2019 pitches with a mark for each volume, panning and effect, and a thin line walking down the playing cue. Typing and selecting work as in text",
   "cue.bak": "BAK — go back N cues",
   "cue.fwd": "FWD — skip N cues",
   "cue.jmp": "JMP — jump to cue",

@@ -998,7 +998,7 @@ const VIEW_SPEC = {
   },
   cues: {
     host: { id: "cuesCanvas", tag: "canvas", cls: "view-canvas" },
-    make: (el) => new CuesView(store, el),
+    make: (el) => new CuesView(store, el, { onVisual: (on) => setCueSheetVisual(on) }),
   },
   pattern: {
     host: { id: "patternHost" },
@@ -1611,6 +1611,26 @@ $("tbCells").addEventListener("contextmenu", (e) => {
   stepCells(-1);
 });
 refreshCellsBtn();
+// The visual cue sheet (item 397): the Cues view as blocks a pixel per row
+// rather than lines of pattern numbers, switched in the view's own header
+// corner (the toolbox is not there with the Cues view alone). Remembered per
+// browser like the Timeline's cells, never part of a song, and one setting
+// for every Cues copy. Visual is the default, so only "text" is stored (a
+// "visual" left by an earlier build reads as what it says).
+const CUE_SHEET_KEY = "microtone-cuesheet";
+store.cueSheetVisual = true;
+try {
+  store.cueSheetVisual = localStorage.getItem(CUE_SHEET_KEY) !== "text";
+} catch { /* private mode — visual, as anyway */ }
+eachView("cues", (v) => v.setVisual(store.cueSheetVisual)); // any built before this ran
+function setCueSheetVisual(on) {
+  store.cueSheetVisual = on;
+  try {
+    if (on) localStorage.removeItem(CUE_SHEET_KEY); // the default: store nothing
+    else localStorage.setItem(CUE_SHEET_KEY, "text");
+  } catch { /* private mode */ }
+  eachView("cues", (v) => v.setVisual(on));
+}
 // Second effect column (§5.5) — hidden by default, because most songs never
 // write one and it costs six characters of the widest column on screen. This
 // button is the ALL-lanes switch: on when anything is showing it, and one

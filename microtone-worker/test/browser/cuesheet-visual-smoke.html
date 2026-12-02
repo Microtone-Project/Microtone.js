@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>cues: the visual cue sheet (item 397)</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1200px;height:700px"></iframe>
+  <script type="module">
+    // The Cues view's visual mode: a cue is a block a pixel per row it plays
+    // (LEN shortens it), a click lands on the cue and lane under it, the
+    // toolbox's Cues button switches every copy and is remembered, and the
+    // playhead walks down the playing cue. Run with tools/browser-smoke.js.
+    const out = [];
+    let failures = 0;
+    const log = (line) => {
+      out.push(line);
+      console.log("SMOKE: " + line);
+      document.getElementById("out").textContent = out.join("\n");
+    };
+    const check = (name, ok, extra = "") => {
+      if (!ok) failures++;
+      log(`${ok ? "PASS" : "FAIL"} ${name}${extra ? " — " + extra : ""}`);
+    };
+    const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+    const frames = (n = 2) => new Promise((r) => {
+      const step = () => (n-- <= 0 ? r() : requestAnimationFrame(step));
+      step();
+    });
+
+    (async () => {
+      try {
+        const frame = document.getElementById("app");
+        const win = await new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const w = frame.contentWindow;
+            if (w && w.__microtone?.store.doc) { clearInterval(poll); resolve(w); }
+          }, 100);
+        });
+        const { store, cuesView } = win.__microtone;
+        const { setCuesOp } = await import("../../src/doc/ops.js");
+        const stored = () => win.localStorage.getItem("microtone-cuesheet");
+        check("a fresh browser stores nothing", stored() === null);
+        const fkey = (code) => {
+          win.dispatchEvent(new win.KeyboardEvent("keydown", { code, key: code, bubbles: true }));
+          win.dispatchEvent(new win.KeyboardEvent("keyup", { code, key: code, bubbles: true }));
+        };
+        fkey("F2"); // the Cues view
+        await frames(3);
+        const canvas = cuesView.canvas;
+        // The header corner's switch: its left half is text, its right visual.
+        const press = (x, y) => {
+          const r = canvas.getBoundingClientRect();
+          const ev = (type) => new win.PointerEvent(type, {
+            clientX: r.left + x, clientY: r.top + y, button: 0, bubbles: true, pointerId: 1,
+          });
+          canvas.dispatchEvent(ev("pointerdown"));
+          canvas.dispatchEvent(ev("pointerup"));
+        };
+        const VIS_HALF = [35, 20], TEXT_HALF = [15, 20];
+        check("it starts visual: the default", cuesView.visualMode === true);
+        const r0 = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new win.PointerEvent("pointermove", {
+          clientX: r0.left + VIS_HALF[0], clientY: r0.top + VIS_HALF[1], bubbles: true, pointerId: 1,
+        }));
+        check("the switch's visual half names itself on hover", /^Visual/.test(canvas.title), canvas.title.slice(0, 30));
+
+        // A LEN 16 on cue 1, so the block can be measured shorter.
+        store.undo.apply(setCuesOp(store.songIndex, cuesView.cmdWrites(1, 0, 0x0200 | 15)));
+        cuesView.scrollCue = 0;
+        press(...VIS_HALF);
+        check("the visual half while visual does nothing", cuesView.visualMode === true && stored() === null);
+        press(...TEXT_HALF);
+        await frames(2);
+        check("the text half: text, remembered", cuesView.visualMode === false && stored() === "text");
+        check("text mode is lines of ROW_H", cuesView.bandH(1) === 16);
+        press(...VIS_HALF);
+        await frames(3);
+        check("the visual half: visual again, nothing stored", cuesView.visualMode === true && stored() === null);
+
+        const b0 = cuesView.bandH(0), b1 = cuesView.bandH(1);
+        check("a whole cue is 64 pixels and the gap", b0 === 66, `band 0 = ${b0}`);
+        check("LEN 16 makes a 16-pixel block", b1 === 18, `band 1 = ${b1}`);
+        const y0 = cuesView.cueY(0), y1 = cuesView.cueY(1), y2 = cuesView.cueY(2);
+        check("bands stack", y1 - y0 === 66 && y2 - y1 === 18, `${y0} ${y1} ${y2}`);
+        let roundTrip = true;
+        for (let c = 0; c < 6; c++) {
+          const y = cuesView.cueY(c);
+          if (cuesView.cueAtY(y) !== c || cuesView.cueAtY(y + cuesView.bandH(c) - 1) !== c) roundTrip = false;
+        }
+        check("cueAtY is cueY's inverse over each band", roundTrip);
+
+        // A click in the middle of cue 2's block, lane 3.
+        press(cuesView.chanX(3) + 10, cuesView.cueY(2) + 30);
+        check("a click lands on the cue and lane under it",
+          cuesView.cursor.cue === 2 && cuesView.cursor.col === 2 + 3,
+          JSON.stringify(cuesView.cursor));
+
+        // The cursor far down is scrolled into view, with its block whole.
+        cuesView.goTo(40, 2);
+        const top = cuesView.cueY(40), bot = top + cuesView.bandH(40);
+        const gridBottom = canvas.height / cuesView.dpr;
+        check("goTo scrolls the cursor's block into view", top >= 31 && bot <= gridBottom,
+          `scrollCue ${cuesView.scrollCue}, block ${top}…${bot} of ${gridBottom}`);
+        const max = cuesView.maxScrollCue();
+        cuesView.scrollCue = max;
+        const lastBottom = cuesView.cueY(cuesView.editRows());
+        check("the last scroll position shows the last cue whole", lastBottom <= gridBottom,
+          `max ${max}, last block ends at ${lastBottom} of ${gridBottom}`);
+
+        // PageDown moves a screenful of blocks.
+        cuesView.goTo(0, 2);
+        const page = cuesView.visibleRows() - 1;
+        win.dispatchEvent(new win.KeyboardEvent("keydown", { code: "PageDown", key: "PageDown", bubbles: true }));
+        check("PageDown moves a screen of blocks", cuesView.cursor.cue === Math.max(1, page),
+          `cursor ${cuesView.cursor.cue}, page ${page}`);
+
+        // Playback: the playhead is drawn in the playing cue.
+        cuesView.goTo(0, 2);
+        cuesView.scrollCue = 0;
+        await win.__microtoneEnsureAudio();
+        for (let i = 0; i < 50 && !store.audio?.running; i++) await tick(50);
+        store.sync.flushPatterns();
+        store.audio.chaseTrackerRow(0, 0, 8);
+        store.audio.play(0);
+        for (let i = 0; i < 60 && !store.audio.isPlaying(); i++) await tick(50);
+        await tick(300);
+        const playing = store.audio?.isPlaying() === true;
+        check("playback started", playing);
+        log(`playing: ${playing}, cue ${store.audio?.getCuePosition()} row ${store.audio?.getTrackerRow()}`);
+        if (playing) {
+          await frames(2);
+          const cue = store.audio.getCuePosition(), row = store.audio.getTrackerRow();
+          const y = cuesView.cueY(cue) + row;
+          const dpr = cuesView.dpr;
+          const ctx = canvas.getContext("2d");
+          const xs = [cuesView.chanX(0) + 20, cuesView.chanX(1) + 5];
+          // the playhead is one pixel, and may have moved by a row since: look ±2
+          let seen = false;
+          for (let dy = -2; dy <= 2 && !seen; dy++) {
+            for (const x of xs) {
+              const d = ctx.getImageData(Math.round(x * dpr), Math.round((y + dy) * dpr), 1, 1).data;
+              if (d[0] > 150 && d[1] > 60 && d[2] < 90) seen = true; // the orange play cursor
+            }
+          }
+          check("the playhead line sits at the playing row", seen, `cue ${cue} row ${row} y ${y}`);
+          store.audio.stop?.();
+        }
+
+      } catch (err) {
+        failures++;
+        log("ERROR " + (err.stack || err));
+      }
+      log(`FAILURES: ${failures}`);
+    })();
+  </script>
+  <img src="/hang" style="display:none" alt="" />
+</body>
+</html>
