@@ -25,10 +25,10 @@ import {
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif } from "../../src/doc/document.js";
 import { tsarBank, tsarPoolNeed, tsarSelection } from "../../src/doc/tsarbank.js";
-import { SAMPLEINST_SIZE } from "../../core/format/taud-const.js";
+import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { makeStereoSf2 } from "../fixtures/sf2.js";
 import { TaudEngine } from "../../core/engine/engine.js";
-import { parsePatchesBlob } from "../../core/engine/inst.js";
+import { parsePatchesBlob, patchVibratoInherits } from "../../core/engine/inst.js";
 import { wav } from "../fixtures/sfz.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -568,4 +568,72 @@ melody(s, 0, "C3:8@45 G3:8@30")
   for (const slot of [1, 2]) assert.deepEqual(what(b, slot), what(a, slot), `slot ${slot}`);
   assert.ok(viaSf2.report.retunedGroups > 0, "the zones were measured and re-tuned");
   assert.equal(viaArc.report.retunedGroups, viaSf2.report.retunedGroups);
+});
+
+// ── A SoundFont's pitch LFO: auto-vibrato, fitted to the tempo like a fade ──
+
+test("a SoundFont's pitch LFO becomes auto-vibrato, and an archive fits it to the song's tempo", async () => {
+  const vsf2 = makeStereoSf2({ vibrato: true });
+  const varc = await openTsar(runConverter(py, {
+    script: SF2TSAR_SOURCE, argv: tsarArgv("/v.sf2", "/v.tsar", "vibrato.sf2"),
+    inputs: [{ path: "/v.sf2", bytes: vsf2 }], output: "/v.tsar", onLog: quiet,
+    cleanup: ["/v.tsar.taud.sf2.tmp"],
+  }));
+  const vtaudified = gunzipSync(runConverter(py, {
+    script: SF2TAUDIFY_SOURCE, argv: taudifyArgv("/v.sf2", "/vt.taud.sf2"),
+    inputs: [{ path: "/v.sf2", bytes: vsf2 }], output: "/vt.taud.sf2.gz", onLog: quiet, cleanup: ["/vt.taud.sf2"],
+  }));
+  const built = (bpm) => parseTaud(runConverter(py, {
+    script: SF2BANK_SOURCE, argv: ["build", "/in.sf2", "/sel.json", "/out.tsii", "--bpm", String(bpm)],
+    inputs: [{ path: "/in.sf2", bytes: vtaudified },
+             { path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify([[0, 4]])) }],
+    output: "/out.tsii", onLog: quiet,
+  }));
+  const i = varc.programs.findIndex((p) => p.name === "vibrato");
+  const prog = await readProgram(varc, i);
+  assert.ok(prog.sections.some((s) => s.fourcc === "IVbt"), "the rates and delays are kept as times");
+
+  /** The auto-vibrato a MIDI key plays with: its patch's, else the record's. */
+  const vibAt = (bank, key) => {
+    const at = 0x5000 + ((key - 60) * 4096) / 12;
+    const rec = (k) => bank.sampleInstImage[SAMPLEBIN_SIZE + 256 + k];
+    const ix = bank.ixmp.find((e) => (e.instId & 0x3ff) === 1);
+    const patches = ix ? parsePatchesBlob(ix.blob) : [];
+    const p = patches.find((q) => q.pitchStart <= at && at <= q.pitchEnd);
+    if (p && !patchVibratoInherits(p)) return [p.vibratoSpeed, p.vibratoSweep, p.vibratoDepth];
+    return [rec(175), rec(176), rec(187)];
+  };
+  for (const bpm of [125, 150, 90]) {
+    const fromArc = await programBank(varc, i, { bpm, fold: true });
+    // speed = Hz × 2560 ÷ BPM, sweep = delay × BPM ÷ 2.5, depth = cents × 2.55
+    const sp = (hz) => Math.min(255, Math.round((hz * 2560) / bpm));
+    assert.deepEqual(vibAt(fromArc, 30), [sp(5), Math.round((0.5 * bpm) / 2.5), 51], `${bpm} BPM: the vibrato LFO`);
+    assert.deepEqual(vibAt(fromArc, 60), [sp(3), 0, 102], `${bpm} BPM: the modulation LFO, where the vibrato one is unset`);
+    assert.equal(vibAt(fromArc, 100)[2], 0, `${bpm} BPM: deeper than a semitone is left out`);
+    assert.deepEqual(bankDiff(fromArc, built(bpm)), [], `${bpm} BPM: the archive's program equals the preset built at that tempo`);
+  }
+});
+
+test("SFZ: amp_random and pan_random become the program's swing, pitchlfo its auto-vibrato", async () => {
+  const arc = await archiveOf("Rand", folder("Rand", {
+    rand: `<region> lokey=0 hikey=63 pitch_keycenter=48 amp_random=6 pan_random=-40 sample=a.wav
+<region> lokey=64 hikey=127 pitch_keycenter=72 amp_random=6 pan_random=40 sample=b.wav
+`,
+    wobble: `<region> pitch_keycenter=60 pitchlfo_depth=25 pitchlfo_freq=5 pitchlfo_delay=0.4 sample=a.wav
+`,
+    plain: `<region> pitch_keycenter=60 sample=a.wav
+`,
+  }, ["a", "b"]));
+  const byName = (n) => arc.programs.findIndex((p) => p.name === n);
+  const rec = async (n, k, bpm = 125) => {
+    const bank = await programBank(arc, byName(n), { bpm, fold: true });
+    return k.map((b) => bank.sampleInstImage[SAMPLEBIN_SIZE + 256 + b]);
+  };
+  // ±3 dB about a level raised 3 dB: 1 + 105/255 is +3.0 dB; ±40 % of a side
+  assert.deepEqual(await rec("rand", [174, 181]), [105, 51]);
+  assert.deepEqual(await rec("plain", [174, 181]), [0, 0], "no random, no swing");
+  // 5 Hz, 0.4 s in, 25 cents: speed 102, sweep 20, depth 64 at 125 BPM; at 100, 128 and 16
+  assert.deepEqual(await rec("wobble", [175, 176, 187]), [102, 20, 64]);
+  assert.deepEqual(await rec("wobble", [175, 176, 187], 100), [128, 16, 64]);
+  assert.deepEqual(await rec("plain", [175, 176, 187]), [0, 0, 0]);
 });

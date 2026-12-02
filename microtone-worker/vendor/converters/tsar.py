@@ -62,6 +62,38 @@ def decode_ifdt(payload: bytes):
             struct.iter_unpack('<HHf', payload[:len(payload) // 8 * 8])]
 
 
+# ── vibrato times (IVbt, spec §7.7) ─────────────────────────────────────────
+#
+# Auto-vibrato's speed and sweep count ticks (File Format §7.1), so a vibrato
+# converted from a rate in Hz and a delay in seconds — a SoundFont's vibrato
+# LFO — is right at one tempo only, as a fade is. A tick lasts 2.5/bpm s, and
+# a speed of n runs a cycle every 1024/n ticks.
+
+def vib_speed_stored(hz: float, bpm: float) -> int:
+    """The auto-vibrato speed byte whose cycle lasts 1/`hz` s at `bpm`:
+    round(hz × 2560 ÷ bpm), ties to even, held to 1…255."""
+    return min(255, max(1, round(hz * 2560.0 / bpm)))
+
+
+def vib_sweep_stored(seconds: float, bpm: float) -> int:
+    """The auto-vibrato sweep byte (ticks to full depth) that lasts `seconds`
+    at `bpm`: round(seconds × bpm ÷ 2.5), ties to even, held to 0…255."""
+    return min(255, max(0, round(seconds * bpm / 2.5)))
+
+
+def encode_ivbt(entries) -> bytes:
+    """[(slot, patch or FADE_RECORD, hz, delay seconds)] → the IVbt payload."""
+    out = bytearray()
+    for slot, patch, hz, sec in entries:
+        out += struct.pack('<HHff', slot & 0x3FF, patch & 0xFFFF, hz, sec)
+    return bytes(out)
+
+
+def decode_ivbt(payload: bytes):
+    return [((s & 0x3FF), p, hz, sec) for s, p, hz, sec in
+            struct.iter_unpack('<HHff', payload[:len(payload) // 12 * 12])]
+
+
 # ── MIDI performance map (IMid, spec §7.5) ──────────────────────────────────
 
 def encode_ifld(entries) -> bytes:

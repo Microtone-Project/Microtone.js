@@ -1404,6 +1404,8 @@ GEN_END_OFF          = 1
 GEN_STARTLOOP_OFF    = 2
 GEN_ENDLOOP_OFF      = 3
 GEN_START_COARSE     = 4
+GEN_MODLFO2PITCH     = 5      # modLfoToPitch (signed cents at full LFO excursion)
+GEN_VIBLFO2PITCH     = 6      # vibLfoToPitch (signed cents at full LFO excursion)
 GEN_MODENV2PITCH     = 7      # modEnvToPitch (signed cents at full mod-env)
 GEN_FILTERFC         = 8      # initialFilterFc (absolute cents; default 13500 = open)
 GEN_FILTERQ          = 9      # initialFilterQ (cB of resonance; default 0)
@@ -1411,6 +1413,10 @@ GEN_MODENV2FILT      = 11     # modEnvToFilterFc (signed cents at full mod-env)
 GEN_END_COARSE       = 12
 GEN_EXCLUSIVECLASS   = 57     # drum mutual-exclusion group (instrument-level; 0 = none)
 GEN_PAN              = 17
+GEN_DELAY_MODLFO     = 21     # delayModLFO (timecents; -12000 = none)
+GEN_FREQ_MODLFO      = 22     # freqModLFO (absolute cents; 0 = 8.176 Hz)
+GEN_DELAY_VIBLFO     = 23     # delayVibLFO
+GEN_FREQ_VIBLFO      = 24     # freqVibLFO
 GEN_DELAY_MODENV     = 25
 GEN_ATTACK_MODENV    = 26
 GEN_HOLD_MODENV      = 27
@@ -1453,6 +1459,9 @@ _SIGNED_GENS = frozenset({GEN_START_OFF, GEN_END_OFF, GEN_STARTLOOP_OFF,
                           GEN_MODENV2PITCH, GEN_MODENV2FILT,
                           GEN_DELAY_MODENV, GEN_ATTACK_MODENV, GEN_HOLD_MODENV,
                           GEN_DECAY_MODENV, GEN_RELEASE_MODENV,
+                          # the two LFOs' pitch depths, rates and delays (all signed)
+                          GEN_MODLFO2PITCH, GEN_VIBLFO2PITCH, GEN_DELAY_MODLFO,
+                          GEN_FREQ_MODLFO, GEN_DELAY_VIBLFO, GEN_FREQ_VIBLFO,
                           # cB/cents value-generators that are ADDITIVE (and so may be
                           # NEGATIVE) at the preset level. Their instrument-level absolutes
                           # all sit well under 0x8000 (atten≤1440, filterFc≤13500, Q≤960,
@@ -1468,6 +1477,51 @@ _SIGNED_GENS = frozenset({GEN_START_OFF, GEN_END_OFF, GEN_STARTLOOP_OFF,
 def _timecents_to_sec(tc: int) -> float:
     """SF2 timecents → seconds (2^(tc/1200)); default -12000 ≈ 1 ms."""
     return 2.0 ** (max(-12000, min(8000, tc)) / 1200.0)
+
+
+def _zone_lfo_pitch(z, iz, pz):
+    """The LFO that moves the zone's pitch, from its generators (instrument
+    zone + preset zone, every one of them additive: SF2.04 §8.1.2 #5, #6, #21–24,
+    §8.5): the vibrato LFO when vibLfoToPitch is set, else the modulation LFO
+    when modLfoToPitch is. The depth is held to the spec's ±12000 cents, the
+    rate to its −16000…4500 absolute cents (0 = 8.176 Hz), the delay to its
+    −12000…5000 timecents, where −12000 is the "<1 ms" default and taken as none.
+    The modulators that scale a depth by a controller (the default ones: channel
+    pressure and CC1 → the vibrato depth, §8.4.3–§8.4.4) are not read — a note
+    plays with the wheel and the pressure at rest."""
+    def gen(g, d):
+        return iz.get(g, d) + pz.get(g, 0)
+    cents = gen(GEN_VIBLFO2PITCH, 0)
+    freq_g, delay_g = GEN_FREQ_VIBLFO, GEN_DELAY_VIBLFO
+    if cents == 0:
+        cents = gen(GEN_MODLFO2PITCH, 0)
+        freq_g, delay_g = GEN_FREQ_MODLFO, GEN_DELAY_MODLFO
+    z.vib_cents = max(-12000, min(12000, cents))
+    z.vib_hz = 8.176 * 2.0 ** (max(-16000, min(4500, gen(freq_g, 0))) / 1200.0)
+    tc = max(-12000, min(5000, gen(delay_g, -12000)))
+    z.vib_delay = 0.0 if tc <= -12000 else 2.0 ** (tc / 1200.0)
+
+
+def _zone_vibrato(z, bpm0):
+    """The zone's pitch LFO as auto-vibrato at `bpm0` (Engine Spec §6.1):
+    (speed, sweep, depth), or None when it has none. Depth 255 is ±1 semitone,
+    linear below it; the waveform is the sine, the nearest to SF2's triangle
+    (§9.1.6: from zero, upward first) — the depth's sign only says which way the
+    first swing goes, and is dropped. An LFO deeper than a semitone is a sound
+    effect rather than a vibrato (GeneralUser GS's 808 Tom drops an octave on its
+    first slow swing), which a ±1 semitone wobble the other way would only
+    misrepresent: it is left out.
+    The speed and the sweep count ticks: a cycle every 1024/speed ticks, a tick
+    2.5/bpm0 s. SF2's delay holds the LFO at zero and then starts it; the sweep
+    ramps the depth in over the same time instead (FT2's convention, the one
+    Taud has). The rate and the delay are taken as the F32s an archive keeps
+    (tsar.py IVbt), so a program fitted at any tempo equals this."""
+    cents = abs(getattr(z, 'vib_cents', 0))
+    depth = round(cents * 255 / 100)
+    if depth == 0 or cents > 100:
+        return None
+    return (tsar.vib_speed_stored(tsar.f32(z.vib_hz), bpm0),
+            tsar.vib_sweep_stored(tsar.f32(z.vib_delay), bpm0), depth)
 
 
 class SFSampleHdr:
@@ -1496,7 +1550,10 @@ class SFZone:
                  # _zone_velocity_atten_mods), and the static initialAttenuation BEFORE
                  # its [0, 1440] clamp — the SUM of the two is what is held in
                  # range (SF2 §10.5).
-                 'vel_atten_mods', 'atten_raw_cb')
+                 'vel_atten_mods', 'atten_raw_cb',
+                 # the LFO that moves the pitch: depth in cents (0 = none), rate in Hz,
+                 # delay in seconds (see _zone_vibrato)
+                 'vib_cents', 'vib_hz', 'vib_delay')
 
 
 class SF2:
@@ -2123,6 +2180,7 @@ def parse_sf2(path: str) -> SF2:
                                                 + pz.get(GEN_RELEASE_MODENV, 0))
                 z.me2pitch  = iz.get(GEN_MODENV2PITCH, 0) + pz.get(GEN_MODENV2PITCH, 0)
                 z.me2filt   = iz.get(GEN_MODENV2FILT,  0) + pz.get(GEN_MODENV2FILT,  0)
+                _zone_lfo_pitch(z, iz, pz)
                 # SF2 velocity→filter modulators (bare generators do not carry them).
                 # Folded per-velocity in _split_velocity_filter so each velocity band gets
                 # the cutoff / mod-env-to-filter its modulators give it (the GeneralUser-GS
@@ -2478,6 +2536,14 @@ class Patch:
             'vibrato_rate':        0,
             'vibrato_waveform':    0xFF,         # no override
         }
+        # Auto-vibrato: the base record carries the canonical zone's; a patch whose
+        # zone differs overrides all five fields (one sentinel governs them, File
+        # Format §9.10) — with depth 0 where the zone has none.
+        vib_s = _zone_vibrato(self.zone, bpm0)
+        if vib_s != _zone_vibrato(canonical.zone, bpm0):
+            sp, sw, dp = vib_s or (0, 0, 0)
+            d.update(vibrato_speed=sp, vibrato_sweep=sw, vibrato_depth=dp,
+                     vibrato_rate=0, vibrato_waveform=0)
         # Stereo pair (item 90): channel 2 is its own pool span, same length and
         # geometry — only an Ixmp patch can say so, which is why a stereo
         # canonical is emitted as a patch too (see build_ixmp).
@@ -3495,7 +3561,10 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
         # ghosts it and starts the same fadeout, so released/displaced notes always
         # die over their own release time. (Supersedes the old melodic Key-Lift /
         # drum Continue split — the release now lives in the fadeout, not env nodes.)
-        inst_bin[base + 186] = 0b11
+        inst_bin[base + 186] = 0b11                              # + auto-vibrato sine (bits 2-4 = 0)
+        vib = _zone_vibrato(c.zone, bpm0)
+        if vib is not None:                                      # the zone's pitch LFO
+            inst_bin[base + 175], inst_bin[base + 176], inst_bin[base + 187] = vib
         inst_bin[base + 196] = 255                               # default note vol
         # initialAttenuation (byte 251, dB-table octet) — the canonical zone's static gain,
         # applied per-voice by the mixer (no longer folded into the vol-env). Per-patch zones

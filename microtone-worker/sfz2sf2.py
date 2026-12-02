@@ -35,6 +35,11 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
     legato regions, CC-triggered regions and regions held off by a controller
     are left out. Controllers stand where <control>'s set_ccN puts them (0
     otherwise), and every *_ccN / *_onccN modulation is evaluated there.
+  * amp_random and pan_random (with --tsar; SF2 has nothing of the kind)
+    become the program's volume and pan swing: a level drawn at each note. ARIA
+    reads amp_random as 0…+x dB, so the region is raised x/2 dB and swung
+    ±x/2 dB; pan_random is taken as ±x around the region's pan. An
+    instrument whose regions differ takes the largest (reported).
   * Crossfades (xfin_/xfout_ by velocity or key), amp_velcurve_N, amp_keytrack
     and the ampeg_vel2* modulations are cut into velocity and key BANDS — a
     zone each, at the band's middle — since a zone's gain cannot vary inside
@@ -143,6 +148,8 @@ fileg_depth fileg_delay fileg_attack fileg_hold fileg_decay fileg_sustain
 fileg_release pitcheg_depth pitcheg_delay pitcheg_attack pitcheg_hold
 pitcheg_decay pitcheg_sustain pitcheg_release label_cc sw_label
 group_label master_label global_label region_label""".split())
+# Read only into an archive (--tsar): the program's swing. Reported otherwise.
+TSAR_READ = frozenset({'amp_random', 'pan_random'})
 # Read, and with nothing SoundFont 2 could do with them: not reported.
 QUIET = set("""polyphony note_polyphony off_mode off_time label_cc group_label
 master_label global_label region_label sw_label key_label hint_ image
@@ -713,13 +720,16 @@ def _bands(lo, hi, sig, tol):
 
 class Zone:
     __slots__ = ('gens', 'mods', 'sample', 'gain_db', 'stereo_side',
-                 'group_key')
+                 'group_key', 'amp_random', 'pan_random')
 
 
-def region_zones(region, wavs, recs, rec_of, gone, excl_of):
+def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     """A region as SF2 instrument zones (a band each; two per band for a
     stereo sample). Levels are carried as gain_db, made into
-    initialAttenuation once the preset's loudest zone is known."""
+    initialAttenuation once the preset's loudest zone is known. With
+    `randoms` (--tsar) each zone keeps the region's amp_random (dB) and
+    pan_random (%) for the program's swing, and the level is raised by half
+    the amp_random, which ARIA draws as 0…+x dB (sfzformat.com amp_random)."""
     cx = Ctx(region)
     op = cx.op
     sample = op.get('sample', '').strip()
@@ -778,6 +788,9 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of):
     if amp <= 0:
         return []
     gain_db += 20 * math.log10(amp / 100.0)
+    amp_random = max(0.0, min(24.0, cx.f('amp_random'))) if randoms else 0.0
+    pan_random = max(0.0, min(100.0, abs(cx.f('pan_random')))) if randoms else 0.0
+    gain_db += amp_random / 2
     veltrack = cx.f('amp_veltrack', 100.0)
     curve = velcurve(cx)
     keytrack = cx.f('amp_keytrack')
@@ -984,6 +997,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of):
             for side, r in enumerate(side_recs):
                 z = Zone()
                 z.sample, z.mods, z.group_key = r, mods, region.group_key
+                z.amp_random, z.pan_random = amp_random, pan_random
                 gens = {G['keyRange']: ka | (kb_ << 8),
                         G['velRange']: va | (vb_ << 8)}
                 if start:
@@ -1111,7 +1125,8 @@ def alternatives(regions, gone):
 
 
 class Preset:
-    __slots__ = ('name', 'zones', 'bank', 'program', 'inst', 'alts', 'mode', 'midi', 'weights')
+    __slots__ = ('name', 'zones', 'bank', 'program', 'inst', 'alts', 'mode', 'midi', 'weights',
+                 'swing')
 
 
 def collect(input_path, progress, turns=False):
@@ -1153,7 +1168,7 @@ def collect(input_path, progress, turns=False):
                 fam, cc = opcode_family(k)
                 if fam in QUIET or fam.startswith(('hint_', 'label_')):
                     continue
-                if fam not in READ:
+                if fam not in READ and not (turns and fam in TSAR_READ):
                     gone.opcode(fam + ('_ccN' if cc else ''))
         # group/off_by → exclusive classes: a group and the groups it turns
         # off are one class (SF2's is symmetric)
@@ -1208,12 +1223,13 @@ def collect(input_path, progress, turns=False):
             for k, rs in enumerate(groups):
                 zones = []
                 for r in rs:
-                    zones += region_zones(r, wavs, recs, rec_of, gone, excl_of)
+                    zones += region_zones(r, wavs, recs, rec_of, gone, excl_of, turns)
                 p = None
                 if zones:
                     p = Preset()
                     p.name = f"{ptitle} \u27f3{k + 1}"
                     p.zones, p.alts, p.mode, p.midi, p.weights = zones, [], 0, None, None
+                    p.swing = None
                 made.append(p)
             lead = next((k for k, p in enumerate(made) if p is not None), None)
             if lead is None:
@@ -1227,6 +1243,8 @@ def collect(input_path, progress, turns=False):
             head.name = ptitle
             if len(made) > 1:
                 head.alts, head.mode, head.weights = made[1:], mode, weights
+            if turns:
+                head.swing = swing_of(head, gone)
             presets.append(head)
     return presets, recs, gone, wavs, len(files)
 
@@ -1554,13 +1572,40 @@ def write_part_tsar(writer, tmp, part_name, presets, nfiles, summary, progress, 
     specs = [sf2tsar.ProgramSpec(p.name, [(q.bank, q.program) if q is not None else None
                                           for q in [p] + p.alts],
                                  mode=p.mode, midi=p.midi, drum=drum_kit(p),
-                                 label=p.name.rsplit('/', 1)[-1], weights=p.weights)
+                                 label=p.name.rsplit('/', 1)[-1], weights=p.weights,
+                                 swing=p.swing)
              for p in presets]
     try:
         return sf2tsar.add_programs(writer, tmp, specs,
                                     progress=lambda f: progress(mid + (hi - mid) * f))
     finally:
         os.unlink(tmp)
+
+
+def swing_of(p, gone):
+    """(volume swing, pan swing) for preset `p` and its turns, from its
+    zones' amp_random and pan_random — None when it has neither.
+
+    The engine draws a bias b in −s…s at each note and scales the voice by
+    1 + b/255 (Engine Spec §4.3), so a swing of 255·(10^(x/40) − 1) reaches
+    +x/2 dB, the top of ARIA's 0…+x dB once the region is raised by x/2; the
+    bottom comes out a little lower than −x/2 dB, the swing being linear in
+    amplitude. 255 is the most there is (x ≈ 12 dB); beyond it the swing is
+    held. A pan bias is added to the pan (0…255, 127.5 a full side), so
+    pan_random x% (taken as ±x, around the region's pan) is x × 1.275."""
+    zones = [z for q in [p] + (p.alts or []) if q is not None for z in q.zones]
+    amps = {round(z.amp_random, 3) for z in zones}
+    pans = {round(z.pan_random, 3) for z in zones}
+    if len(amps) > 1:
+        gone.note('instruments whose regions differ in amp_random (the largest is the swing)')
+    if len(pans) > 1:
+        gone.note('instruments whose regions differ in pan_random (the largest is the swing)')
+    amp, pan = max(amps, default=0.0), max(pans, default=0.0)
+    if amp > 20 * math.log10(2) * 2 + 1e-9:
+        gone.note('amp_random over 12 dB (the swing is held at its largest)')
+    vol = min(255, round(255 * (10 ** (amp / 40) - 1)))
+    pan8 = min(255, round(pan * 1.275))
+    return (vol, pan8) if vol or pan8 else None
 
 
 def drum_kit(p):

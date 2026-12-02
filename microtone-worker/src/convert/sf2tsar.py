@@ -20,7 +20,9 @@ the mean a reader takes IS the mix the build would make (no fold sample).
 The fades are written for the reference tempo (REF_BPM) and carried as times
 in each program's IFdt section, and each program's IMid section holds what a
 MIDI conversion reads from the preset: its velocity → note-volume curves and
-its exclusive classes. A patch whose release differs from its instrument's
+its exclusive classes. A pitch LFO, which the build writes as auto-vibrato in
+ticks, is carried the same way as a fade: its rate and delay in the IVbt
+section, so an import at any tempo runs it as the preset does. A patch whose release differs from its instrument's
 gets an 'x' block even where the two round to one fadeout at REF_BPM, so an
 import at any tempo fades it as the preset does.
 
@@ -46,7 +48,7 @@ for d in (os.path.join(HERE, '..', '..', 'vendor', 'converters'), os.path.join(H
 import midi2taud  # noqa: E402
 from midi2taud import (  # noqa: E402
     parse_sf2, key_to_noteval, build_presets, allocate_slots, build_sample_inst_bin,
-    build_inst_names, resolve_preset, _preset_vel_axes, _zone_filter_sf,
+    build_inst_names, resolve_preset, _preset_vel_axes, _zone_filter_sf, _zone_vibrato,
     _RELEASE_PERCEPTUAL_SCALE, SAMPLEBIN_SIZE,
 )
 from taud_common import build_project_data, atten_cb_to_octet  # noqa: E402
@@ -71,12 +73,16 @@ class ProgramSpec:
     `name`, at the MIDI address `midi` ((bank, program) or None). `weights`
     (random mode) the turns' chances, in any unit; None = equal. `label`
     names its instrument (slot 1) where that is not the name: an SFZ program
-    named by its path is labelled by its last part (§7.3)."""
-    __slots__ = ('name', 'alts', 'mode', 'midi', 'drum', 'label', 'weights')
+    named by its path is labelled by its last part (§7.3). `swing` is
+    (volume swing, pan swing) for every instrument the program sounds through
+    (record bytes 174 and 181) — what an SFZ's amp_random and pan_random
+    become; None leaves them 0, as a SoundFont has nothing of the kind."""
+    __slots__ = ('name', 'alts', 'mode', 'midi', 'drum', 'label', 'weights', 'swing')
 
-    def __init__(self, name, alts, mode=0, midi=None, drum=None, label=None, weights=None):
+    def __init__(self, name, alts, mode=0, midi=None, drum=None, label=None, weights=None,
+                 swing=None):
         self.name, self.alts, self.mode, self.midi, self.drum = name, alts, mode, midi, drum
-        self.label, self.weights = label, weights
+        self.label, self.weights, self.swing = label, weights, swing
 
 
 def preset_key(bank, prog):
@@ -334,8 +340,9 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
         return rest_ptr
 
     def patch_dict(q, canon, csec, rect=None):
-        """Patch `q` as Ixmp writes it under `canon`, its fade carried for any
-        tempo. -> (dict, its release in seconds or None)."""
+        """Patch `q` as Ixmp writes it under `canon`, its fade and its vibrato
+        carried for any tempo. -> (dict, its release in seconds or None, its
+        vibrato's (Hz, delay) or None)."""
         d = q.to_ixmp_dict(canon, REF_BPM, None)
         if rect is not None:
             d['pitch_start'], d['pitch_end'], d['volume_start'], d['volume_end'] = rect
@@ -344,9 +351,18 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
             d['extra']['fadeout'] = tsar.fade_stored(sec, REF_BPM)
         elif sec != csec:
             d['extra'] = _extra_of(q.zone, tsar.fade_stored(sec, REF_BPM))
-        return d, (sec if 'extra' in d else None)
+        return d, (sec if 'extra' in d else None), vib_times(q.zone, d)
 
-    ixmp, ifdt, ifld, records = {}, [], [], {}
+    def vib_times(z, d=None):
+        """The (Hz, delay) an IVbt entry keeps for zone `z`'s auto-vibrato —
+        for a patch `d`, only where it overrides the record's."""
+        if _zone_vibrato(z, REF_BPM) is None:
+            return None
+        if d is not None and d.get('vibrato_waveform', 0xFF) == 0xFF:
+            return None
+        return tsar.f32(z.vib_hz), tsar.f32(z.vib_delay)
+
+    ixmp, ifdt, ifld, ivbt, records = {}, [], [], [], {}
     for ti in layer_insts:
         if not ti.usable:
             continue
@@ -357,11 +373,16 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
         image[base + 172] = fo & 0xFF
         image[base + 173] = (image[base + 173] & 0xF0) | ((fo >> 8) & 0x0F)
         ifdt.append((ti.slot, tsar.FADE_RECORD, csec))
+        vt = vib_times(canon.zone)
+        if vt is not None:
+            ivbt.append((ti.slot, tsar.FADE_RECORD) + vt)
+        if spec.swing is not None:
+            image[base + 174], image[base + 181] = spec.swing
         out = []
         if turned:
             # Each cell's turns as patch dicts, the cells merged where they
             # agree, each cell's alternatives listed together (§9.11).
-            secs = {}
+            secs, vibs = {}, {}
             listed = []
             for rect, turn in cells.get(id(ti), []):
                 ds = []
@@ -369,8 +390,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
                     if q is None:
                         ds.append(None)
                     else:
-                        d, sec = patch_dict(q, canon, csec, rect)
-                        secs[id(d)] = sec
+                        d, sec, vt = patch_dict(q, canon, csec, rect)
+                        secs[id(d)], vibs[id(d)] = sec, vt
                         ds.append(d)
                 listed.append((rect, cell_alternatives(ds, mode, spec.weights)))
             for rect, alts in merged_runs([c for c in listed if c[1]]):
@@ -378,11 +399,13 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
                     if d is None:
                         d = rest_patch(rect, rest_at())
                     else:
-                        sec = secs[id(d)]
+                        sec, vt = secs[id(d)], vibs[id(d)]
                         d = dict(d)
                         d['pitch_start'], d['pitch_end'], d['volume_start'], d['volume_end'] = rect
                         if sec is not None:
                             ifdt.append((ti.slot, len(out), sec))
+                        if vt is not None:
+                            ivbt.append((ti.slot, len(out)) + vt)
                     out.append(d)
             turns = any(len(alts) > 1 for _, alts in listed)
         else:
@@ -397,9 +420,11 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
             # own sound again, and IFld (spec §7.6) tells an import to drop it.
             stereo_only = not ti.is_meta_layer
             for p in emitted:
-                d, sec = patch_dict(p, canon, csec)
+                d, sec, vt = patch_dict(p, canon, csec)
                 if sec is not None:
                     ifdt.append((ti.slot, len(out), sec))
+                if vt is not None:
+                    ivbt.append((ti.slot, len(out)) + vt)
                 if stereo_only and p is canon:
                     ifld.append((ti.slot, len(out)))
                 out.append(d)
@@ -419,6 +444,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS):
                                             sample_names=smp_names,
                                             ixmp_patches=ixmp or None))
     sections += [(b'IFdt', tsar.encode_ifdt(ifdt)), (b'IMid', imid)]
+    if ivbt:
+        sections.append((b'IVbt', tsar.encode_ivbt(ivbt)))
     if ifld:
         sections.append((b'IFld', tsar.encode_ifld(ifld)))
     bank, program = spec.midi if spec.midi is not None else (tsar.NO_BANK, tsar.NO_PROGRAM)

@@ -28,7 +28,7 @@ export const TSAR_FLAG_MULTICHANNEL = 0x01;
 export const TSAR_FLAG_DRUM_KIT = 0x02;
 /** The archive-only sections (§7.4, §7.5): an import reads them and does not
  *  carry them into a project. */
-export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld"]);
+export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld", "IVbt"]);
 
 const RECORD_SIZE = 256;
 const FADE_RECORD = 0xffff;
@@ -236,11 +236,37 @@ export function foldFrames(data, channels) {
 /** The fadeout that completes in `seconds` at `bpm` (§7.4): round to the
  *  nearest, ties to even, held to 1…4095. */
 export function fadeStored(seconds, bpm) {
-  const x = 2560 / (seconds * bpm);
+  return Math.min(4095, Math.max(1, roundEven(2560 / (seconds * bpm))));
+}
+
+/** To the nearest whole number, ties to even (Python's round). */
+function roundEven(x) {
   const f = Math.floor(x);
   const d = x - f;
-  const r = d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
-  return Math.min(4095, Math.max(1, r));
+  return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
+}
+
+/** The auto-vibrato speed byte whose cycle lasts 1/`hz` s at `bpm` (§7.7):
+ *  a cycle every 1024/speed ticks, a tick 2.5/bpm s. */
+export function vibSpeedStored(hz, bpm) {
+  return Math.min(255, Math.max(1, roundEven((hz * 2560) / bpm)));
+}
+
+/** The auto-vibrato sweep byte (ticks to full depth) lasting `seconds` at `bpm` (§7.7). */
+export function vibSweepStored(seconds, bpm) {
+  return Math.min(255, Math.max(0, roundEven((seconds * bpm) / 2.5)));
+}
+
+/** IVbt payload → [{slot, patch (null = the record's own), hz, delay}]. */
+export function parseVibratoTimes(payload) {
+  const out = [];
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  for (let p = 0; p + 12 <= payload.length; p += 12) {
+    const patch = dv.getUint16(p + 2, true);
+    out.push({ slot: dv.getUint16(p, true) & 0x3ff, patch: patch === FADE_RECORD ? null : patch,
+               hz: dv.getFloat32(p + 4, true), delay: dv.getFloat32(p + 8, true) });
+  }
+  return out;
 }
 
 /** IFdt payload → [{slot, patch (null = the record's own), seconds}]. */
@@ -296,7 +322,7 @@ function joinIxmp(entries) {
 
 /**
  * The bank a program describes (§9): its pool laid out from the map, its
- * fades fitted to `bpm` from its IFdt section, and — with `fold` — its
+ * fades and vibratos fitted to `bpm` from its IFdt and IVbt sections, and — with `fold` — its
  * multi-channel samples played as mono (§9.3: the index's fold sample where
  * there is one, else the mean of the channels; every patch's `s` block
  * dropped, and the patches IFld names with it). The result is the shape parseTaud gives a .tsii, ready for
@@ -355,16 +381,35 @@ export async function programBank(arc, i, { bpm = null, fold = false } = {}) {
       patchFades.get(f.slot).set(f.patch, f.seconds);
     }
   }
+  // Vibratos the same way: speed and sweep count ticks (§7.7).
+  const vibs = [];
+  for (const s of prog.sections) if (s.fourcc === "IVbt") vibs.push(...parseVibratoTimes(s.payload));
+  const vibFitted = new Set();
+  const patchVibs = new Map(); // slot → Map(patch → {hz, delay})
+  for (const v of vibs) {
+    const key = `${v.slot}:${v.patch}`;
+    if (vibFitted.has(key) || !(v.hz > 0) || !(v.delay >= 0)) continue; // the first entry wins
+    vibFitted.add(key);
+    if (v.patch === null) {
+      const at = SAMPLEBIN_SIZE + v.slot * RECORD_SIZE;
+      image[at + 175] = vibSpeedStored(v.hz, tempo);
+      image[at + 176] = vibSweepStored(v.delay, tempo);
+    } else {
+      if (!patchVibs.has(v.slot)) patchVibs.set(v.slot, new Map());
+      patchVibs.get(v.slot).set(v.patch, v);
+    }
+  }
   // …and into the patches, which a fold also rewrites.
   const projSections = [];
   for (const s of prog.sections) {
     if (TSAR_ONLY_SECTIONS.includes(s.fourcc)) continue;
     let payload = Uint8Array.from(s.payload);
-    if (s.fourcc === "Ixmp" && (patchFades.size > 0 || fold)) {
+    if (s.fourcc === "Ixmp" && (patchFades.size > 0 || patchVibs.size > 0 || fold)) {
       const entries = splitIxmp(payload);
       for (const e of entries) {
         const slot = e.header[0] | ((e.header[3] & 0x03) << 8);
         const times = patchFades.get(slot);
+        const vibTimes = patchVibs.get(slot);
         e.patches = e.patches.map((p, k) => {
           if (drops.has(`${slot}:${k}`)) return null;   // only ever there for channel 2
           const sec = times?.get(k);
@@ -372,6 +417,11 @@ export async function programBank(arc, i, { bpm = null, fold = false } = {}) {
             const stored = fadeStored(sec, tempo);
             p[31 + 8] = stored & 0xff;
             p[31 + 9] = (stored >> 8) & 0xff;
+          }
+          const vib = vibTimes?.get(k);
+          if (vib !== undefined && p[30] !== 0xff) {   // only a patch that overrides the record's
+            p[26] = vibSpeedStored(vib.hz, tempo);
+            p[27] = vibSweepStored(vib.delay, tempo);
           }
           const so = fold ? ixmpChanByteOffset(p[0]) : -1;
           if (so >= 0) {

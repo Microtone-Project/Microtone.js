@@ -10,6 +10,12 @@
 //   preset 3  "mono"     one plain mono sample, for contrast, with a 15 ms
 //                        volume attack (attackVolEnv −7271 timecents): shorter
 //                        than a tick at 125 BPM (20 ms), longer at 300 (8.3 ms)
+// and, with { vibrato: true }, after them:
+//   preset 4  "vibrato"  three mono zones on one sample, each with its own LFO
+//                        on the pitch: keys 0–42 the vibrato LFO (20 cents,
+//                        5 Hz, 0.5 s delay), 43–85 the modulation LFO (40
+//                        cents, 3 Hz, no delay), 86–127 the vibrato LFO 300
+//                        cents deep (a sound effect, not a vibrato)
 // Deterministic: the noise is an LCG, not Math.random.
 
 const FULL_RANGE = 0x7f00;
@@ -28,7 +34,7 @@ function tone(n, freq, rate, envEnd, seed) {
 }
 
 /** The SoundFont's bytes. */
-export function makeStereoSf2() {
+export function makeStereoSf2({ vibrato = false } = {}) {
   const samples = [ // name, data, rate, link, type (1 mono, 2 right, 4 left)
     ["A(L)", tone(100000, 440, 44100, 110000, 1), 44100, 1, 4],
     ["A(R)", tone(100000, 443, 44100, 90000, 2), 44100, 0, 2],
@@ -58,6 +64,15 @@ export function makeStereoSf2() {
     ["panned", [z(4, [17, -500]), z(5, [17, 500])]],
     ["mono", [z(6, [34, -7271])]],
   ];
+  if (vibrato) {
+    const keys = (lo, hi) => [43, lo | (hi << 8)];
+    const cents = (hz) => Math.round(1200 * Math.log2(hz / 8.176));
+    insts.push(["vibrato", [
+      [keys(0, 42), [6, 20], [24, cents(5)], [23, -1200], [53, 6]],
+      [keys(43, 85), [5, 40], [22, cents(3)], [53, 6]],
+      [keys(86, 127), [6, 300], [24, cents(5)], [53, 6]],
+    ]]);
+  }
   const inst = [], ibag = [], igen = [];
   let gi = 0, bi = 0;
   for (const [name, zones] of insts) {
