@@ -22,7 +22,7 @@ export const CMD = {
   SET_MONITOR: "monitor",  // {mode} 0 = fold, 1 = binaural (surround songs)
   SET_TEMPO: "tempo",      // {scale, glideSec} — the host's tempo scale (item 373)
   SET_FADER: "fader",      // {voice, value, samples} — value 0..255, ramped over `samples`
-  STOP_AT_BAR: "stopAtBar", // {rowsPerBar} — halt at the next bar line (0 = don't)
+  STOP_AT_BAR: "stopAtBar", // {rowsPerBar, bars, fade} — halt at the bars-th bar line, faded out (0 = don't)
   SNAPSHOT_RETURN: "snapRet", // {buffer} — hand a snapshot buffer back for reuse
 };
 

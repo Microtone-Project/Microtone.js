@@ -36,6 +36,8 @@ const RING_FRAMES = 4096; // power of two
 /** While a bar-line halt is pending, the engine renders in spans this short,
  *  so the line is found within 1.3 ms and not a whole 10.7 ms chunk late. */
 const BAR_STOP_SPAN = 64;
+/** A called-off fade comes back to full gain over this many seconds. */
+const FADE_RETURN_SEC = 0.25;
 
 class TaudPlayProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -54,8 +56,11 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
     this.rs = this.step === 1.0 ? null : kaiserKernel(SAMPLING_RATE, sampleRate);
 
     this.faders = new FaderBank();
-    /** A pending halt at the next bar line: {rpb, cue, bar}, or null. */
+    /** A pending halt at a bar line: {rpb, cue, bar, left, fade}, or null. */
     this.barStop = null;
+    /** The radio's fade (item 405): the gain on everything rendered, 1 but
+     *  while a fading halt is pending or a called-off one comes back up. */
+    this.outGain = 1;
     /** The ring holds a bar-line halt's eased-out tail and then silence:
      *  nothing in it is stale, so a flush (the next song's load, its play)
      *  leaves it to finish rather than cut it off with a click. */
@@ -78,8 +83,12 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
   onCommand(m) {
     const eng = this.engine;
     // Anything that moves the transport by hand calls off a bar-line halt.
+    // They flush the ring too, so the fade's gain can go straight back to 1.
     if (m.t === CMD.LOAD || m.t === CMD.SELECT_SONG || m.t === CMD.PLAY ||
-        m.t === CMD.STOP || m.t === CMD.SEEK_CUE) this.barStop = null;
+        m.t === CMD.STOP || m.t === CMD.SEEK_CUE) {
+      this.barStop = null;
+      this.outGain = 1;
+    }
     switch (m.t) {
       case CMD.LOAD:
         this.doc = m.doc;
@@ -118,11 +127,15 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
         this.faders.writeInto(eng.playheads[0].trackerState);
         break;
       case CMD.STOP_AT_BAR: {
-        // The radio's seam (item 373): play to the next bar line — a new cue,
-        // or a new group of `rowsPerBar` rows — and halt exactly there.
+        // The radio's seam (items 373, 405): play to the `bars`th bar line
+        // from here — a bar line is a new cue, or a new group of `rowsPerBar`
+        // rows — and halt exactly there; with `fade`, fading the song out
+        // linearly to nothing on that line.
         const rpb = m.rowsPerBar | 0;
         const ts = eng.playheads[0].trackerState;
-        this.barStop = rpb > 0 ? { rpb, cue: ts.cuePos, bar: Math.floor(ts.rowIndex / rpb) } : null;
+        this.barStop = rpb > 0
+          ? { rpb, cue: ts.cuePos, bar: Math.floor(ts.rowIndex / rpb), left: Math.max(1, m.bars | 0 || 1), fade: !!m.fade }
+          : null;
         break;
       }
       case CMD.SNAPSHOT_RETURN:
@@ -155,8 +168,24 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
     this.ringFloor = this.ringWrite;
   }
 
+  /** Song time from where the engine is to the bar line `b` halts on, at
+   *  the tempo it plays now: the bars still to come, the rows left in this
+   *  one, less the ticks of this row played and the samples of this tick. */
+  secondsToLine(b) {
+    const eng = this.engine;
+    const ts = eng.playheads[0].trackerState;
+    const speed = eng.getTickRate(0);
+    const tickSec = 2.5 / (eng.getBPM(0) * eng.getTempoScale());
+    if (!(speed > 0) || !(tickSec > 0) || !Number.isFinite(tickSec)) return 0;
+    const rows = (b.left - 1) * b.rpb + (b.rpb - (ts.rowIndex % b.rpb));
+    const ticks = rows * speed - ts.tickInRow - ts.samplesIntoTick / (SAMPLING_RATE * tickSec);
+    return Math.max(0, ticks * tickSec);
+  }
+
   renderIntoRing() {
-    const span = this.barStop ? BAR_STOP_SPAN : TRACKER_CHUNK;
+    // Short spans only in the bar that ends on the halt: the line is then
+    // found within 1.3 ms, and a fade's earlier bars render as usual.
+    const span = this.barStop && this.barStop.left === 1 ? BAR_STOP_SPAN : TRACKER_CHUNK;
     this.faders.advance(span);
     this.faders.writeInto(this.engine.playheads[0].trackerState);
     const out = span === TRACKER_CHUNK
@@ -185,7 +214,38 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
       this.ringR[w] = mR[n];
     }
     const b = this.barStop;
+    let halt = false;
     if (b !== null && (ts.cuePos !== b.cue || Math.floor(ts.rowIndex / b.rpb) !== b.bar)) {
+      b.cue = ts.cuePos;
+      b.bar = Math.floor(ts.rowIndex / b.rpb);
+      halt = --b.left === 0;
+    }
+    // The fade: each span takes the gain down by its share of the time that
+    // was left to the line — g × dt ÷ (left now + dt), the time left
+    // measured afresh at the tempo then playing. While the bars run as
+    // written that IS the straight line to nothing on the line; a bar cut
+    // short (a cue that ends mid-bar) or a tempo change only bends it, never
+    // steps it. A called-off fade comes back up; ramped within the span
+    // either way.
+    const g0 = this.outGain;
+    let g1 = g0;
+    if (b !== null && b.fade) {
+      const dt = frames / SAMPLING_RATE;
+      const rem = halt ? 0 : this.secondsToLine(b);
+      g1 = g0 * rem / (rem + dt);
+    } else if (g0 < 1) {
+      g1 = Math.min(1, g0 + frames / (FADE_RETURN_SEC * SAMPLING_RATE));
+    }
+    if (g0 !== 1 || g1 !== 1) {
+      for (let n = 0; n < frames; n++) {
+        const w = (this.ringWrite + n) & mask;
+        const g = g0 + (g1 - g0) * (n + 1) / frames;
+        this.ringL[w] *= g;
+        this.ringR[w] *= g;
+      }
+    }
+    this.outGain = g1;
+    if (halt) {
       // The bar line fell inside this span: ease the span out, and halt.
       for (let n = 0; n < frames; n++) {
         const w = (this.ringWrite + n) & mask;

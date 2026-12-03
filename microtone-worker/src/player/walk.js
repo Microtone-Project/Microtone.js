@@ -1,8 +1,9 @@
 // The song walk (item 373): play a song through the real engine, as fast as
 // it renders, the way the Microtone Player's radio would play it — until the
-// RadioWatch's seam (a looping song: 170 s and on to a 4-bar line), its
-// fade-out, or the song's own end — and report what it heard: how long that
-// took, and its tempo.
+// RadioWatch's seam (a looping song: the first time it comes round after
+// 170 s, and four bars of fading out from there), its own fade-out, or the
+// song's own end — and report what it heard: how long that took, and its
+// tempo.
 //
 // The tempo is BPM ÷ speed (songfacts.js `tempoOf`), and a song whose tempo
 // moves is given the TIME-weighted average of it: every chunk counts for the
@@ -24,7 +25,7 @@ export const WALK_LIMIT_SEC = 20 * 60;
 /**
  * Walk song `songIndex` of a parsed file (`parseTaud`'s result).
  * Returns `{ seconds, tempo, minTempo, maxTempo, ending }`, `ending` one of
- * "seam" (looped, then the radio moved on at a 4-bar line), "fade" (it faded
+ * "seam" (looped, then the radio faded it out over 4 bars), "fade" (it faded
  * out, then looped or stopped), "end" (the song stopped itself) or "limit"
  * (none of them, within WALK_LIMIT_SEC).
  */

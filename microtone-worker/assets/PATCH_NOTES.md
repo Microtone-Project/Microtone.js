@@ -27,7 +27,6 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Instruments from a SoundFont now keep the vibrato its presets build in — GeneralUser GS's saxophones, brass, flutes and organs among them — fading in after the delay the preset asks for, at the speed it asks for whatever the song's tempo. Re-add a library soundfont to give it the vibrato too.
 - Soundfonts added before keep working, marked *(older format)*; **Convert** beside one makes it an archive, keeping its name and note. An archive can be downloaded and added again elsewhere as it is.
 - In the desktop app a large archive is read a piece at a time from its file, so an orchestral library opens as quickly as a small one.
-- Picking an sfArk file explains how to unpack it into an `.sf2` first; picking a lone `.sfz` points to Add SFZ folder…, which brings its samples along.
 
 **Round robin and random zones**: an instrument's zones may now overlap and take turns, so a drum hit or a plucked note can cycle through several recordings instead of repeating one.
 

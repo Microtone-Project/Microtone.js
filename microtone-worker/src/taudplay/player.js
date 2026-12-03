@@ -196,8 +196,13 @@ export class TaudPlayer {
   seekCue(cue) { this._post({ t: CMD.SEEK_CUE, cue }); }
   /** Play on to the next bar line — a new cue, or a new group of
    *  `rowsPerBar` rows — and halt exactly there (within 1.3 ms, eased out).
-   *  0 calls it off; so does any play, stop, seek or load. */
-  stopAtBarLine(rowsPerBar) { this._post({ t: CMD.STOP_AT_BAR, rowsPerBar: rowsPerBar | 0 }); }
+   *  With `bars`, to the `bars`th bar line from here instead; with `fade`,
+   *  fading the whole mix out linearly in time, to nothing on that line.
+   *  0 calls it off (a fade under way comes back up in a quarter of a
+   *  second); so does any play, stop, seek or load. */
+  stopAtBarLine(rowsPerBar, { bars = 1, fade = false } = {}) {
+    this._post({ t: CMD.STOP_AT_BAR, rowsPerBar: rowsPerBar | 0, bars: Math.max(1, bars | 0), fade: !!fade });
+  }
 
   /** The tempo scale (song-level, not per-lane): every tick lasts 1/scale of
    *  what the song's BPM says, so its own tempo changes still apply, scaled —

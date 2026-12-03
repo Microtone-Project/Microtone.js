@@ -346,3 +346,106 @@ test("the single-file worklet bundle is loadable and complete", async () => {
   assert.equal(proc.faders.now.length, 64, "…and it built its fader bank");
   assert.equal(proc.engine.channelCount(), 32, "…and an engine");
 });
+
+// ── the worklet's bar-line halt, and the radio's fade-out (item 405) ──
+
+/** The single-file worklet under stubs: a processor playing `bytes`. */
+async function workletPlaying(bytes) {
+  const src = await readFile(fileURLToPath(new URL("../../src/taudplay/worklet.bundle.js", import.meta.url)), "utf8");
+  let cls = null;
+  const stubs = {
+    AudioWorkletProcessor: class { constructor() { this.port = { postMessage() {}, onmessage: null }; } },
+    registerProcessor: (_name, c) => { cls = c; },
+    sampleRate: SAMPLING_RATE,
+    currentTime: 0,
+  };
+  // eslint-disable-next-line no-new-func
+  new Function(...Object.keys(stubs), src)(...Object.values(stubs));
+  const proc = new cls({ processorOptions: {} });
+  proc.onCommand({ t: "load", doc: parseTaud(bytes), songIndex: 0 });
+  proc.onCommand({ t: "play" });
+  return proc;
+}
+
+/** Pull `seconds` of output (left channel) through `process`, 128 at a time. */
+function pull(proc, seconds) {
+  const out = [];
+  for (let i = 0; i < Math.round((seconds * SAMPLING_RATE) / 128); i++) {
+    const l = new Float32Array(128), r = new Float32Array(128);
+    proc.process([], [[l, r]]);
+    out.push(...l);
+  }
+  return out;
+}
+
+/** The gain `b` is of `a`, window by window (RMS over 0.1 s). */
+function gains(a, b, win = SAMPLING_RATE / 10) {
+  const g = [];
+  for (let w = 0; w + win <= a.length; w += win) {
+    let sa = 0, sb = 0;
+    for (let n = w; n < w + win; n++) { sa += a[n] * a[n]; sb += b[n] * b[n]; }
+    g.push(sa > 0 ? Math.sqrt(sb / sa) : NaN);
+  }
+  return g;
+}
+
+test("a bar-line halt can fade the mix out over several bars, linearly, to nothing on the line", async () => {
+  const ref = await workletPlaying(WHEN), fad = await workletPlaying(WHEN);
+  pull(ref, 3); pull(fad, 3);
+  const ts = fad.engine.playheads[0].trackerState;
+  const bpm = fad.engine.getBPM(0), speed = fad.engine.getTickRate(0);
+  // WHEN at 3 s: cue 0, row 20 of a 52-row cue, 134 BPM, speed 8 — so the
+  // bar lines ahead are rows 32 and 48, then cue 1's rows 0 and 16 (the
+  // third bar is only four rows long: the cue ends mid-bar)
+  assert.deepEqual([ts.cuePos, ts.rowIndex, bpm, speed], [0, 20, 134, 8]);
+  const lines = [];
+  fad.onCommand({ t: "stopAtBar", rowsPerBar: 16, bars: 4, fade: true });
+  const a = [], b = [];
+  for (let i = 0; i < 100 && fad.engine.playheads[0].isPlaying; i++) {
+    a.push(...pull(ref, 0.1));
+    b.push(...pull(fad, 0.1));
+    const bs = fad.barStop;
+    const at = bs ? [bs.cue, bs.bar] : [ts.cuePos, Math.floor(ts.rowIndex / 16)];
+    if (!lines.length || String(lines.at(-1)) !== String(at)) lines.push(at);
+  }
+  assert.equal(fad.engine.playheads[0].isPlaying, false, "it halted");
+  assert.deepEqual(lines, [[0, 1], [0, 2], [0, 3], [1, 0], [1, 1]], "from bar 1, on the fourth bar line");
+  assert.equal(ts.rowIndex, 16);
+  assert.equal(fad.outGain, 0);
+  const g = gains(a, b);
+  // a straight line from 1 while the bars run as written: the time left to
+  // the line was 60 rows less a tick and a bit, 8.93 s
+  const rowSec = (2.5 / bpm) * speed;
+  const total = (60 - 1) * rowSec - (2.5 / bpm) * 0.2;
+  for (let k = 0; k < 40; k++) {
+    const t = (k + 0.5) / 10;
+    assert.ok(Math.abs(g[k] - (1 - t / total)) < 0.01, `${t} s: ${g[k]} against ${1 - t / total}`);
+  }
+  // …never rising, never stepping (the short bar only bends it), and silent after the line
+  for (let k = 1; k < g.length; k++) {
+    if (Number.isNaN(g[k])) continue;
+    assert.ok(g[k] <= g[k - 1] + 1e-3, `rose at ${k / 10} s`);
+    assert.ok(g[k - 1] - g[k] < 0.03, `stepped at ${k / 10} s: ${g[k - 1]} → ${g[k]}`);
+  }
+  assert.ok(g.at(-1) < 0.03, `${g.at(-1)} in the last tenth of a second`);
+  // what the ring still held is the faded tail, and then silence
+  pull(fad, 0.1);
+  assert.ok(pull(fad, 0.2).every((x) => x === 0));
+});
+
+test("a halt without a fade leaves the mix alone up to the line, and a called-off fade comes back up", async () => {
+  const ref = await workletPlaying(WHEN), cut = await workletPlaying(WHEN), back = await workletPlaying(WHEN);
+  pull(ref, 3); pull(cut, 3); pull(back, 3);
+  cut.onCommand({ t: "stopAtBar", rowsPerBar: 16, bars: 4 });
+  back.onCommand({ t: "stopAtBar", rowsPerBar: 16, bars: 4, fade: true });
+  const a = pull(ref, 2), c = pull(cut, 2), d = pull(back, 2);
+  assert.deepEqual(c, a, "two bars in, the plain halt has not touched a sample");
+  assert.ok(d.at(-1) !== a.at(-1) || d.at(-2) !== a.at(-2), "…the fading one has");
+  back.onCommand({ t: "stopAtBar", rowsPerBar: 0 });
+  const a2 = pull(ref, 1), d2 = pull(back, 1);
+  const g = gains(a2, d2);
+  assert.ok(g[0] < 0.95, `${g[0]}`);
+  for (let k = 3; k < g.length; k++) assert.ok(Math.abs(g[k] - 1) < 1e-6, `${k / 10} s: ${g[k]}`);
+  assert.equal(back.outGain, 1);
+  assert.ok(back.engine.playheads[0].isPlaying, "…and plays on");
+});

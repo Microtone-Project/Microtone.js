@@ -1,42 +1,48 @@
-// The radio (item 373): when a song is over, the next one — and "over" for a
-// tracker song is a decision, because most of them never end: their last cue
-// jumps back and they play forever.
+// The radio (items 373, 405): when a song is over, the next one — and "over"
+// for a tracker song is a decision, because most of them never end: their
+// last cue jumps back and they play forever.
 //
 // RadioWatch decides it from what a playhead passes through. A jump BACK
 // across a stretch of the song it has already played (at least `minSpan`
-// cues, or back to the song's first cue) is the loop. A song that has looped
-// plays on — round again if it must — until it has played `minSeconds`
-// (170 s), and then to the next 4-bar line: that line is the SEAM where the
-// next song begins, beat-matched. Bars are counted as they are played, from
-// the song's first row (a bar is `rowsPerBar` rows, sMet's secondary beat;
-// a new cue starts a new one), so the outgoing song always leaves at the
-// start of its (4n)th bar, n > 0, and the incoming one starts at its first —
-// both on the same 4-bar grid. The loop's own jump is never the seam: the
-// listener hears the song come round.
+// cues, or back to the song's first cue) is the loop, and every time the
+// song comes round the watch looks at the clock (`minSeconds`, T = 170 s):
 //
-// A song that FADES OUT is over where it fades: if it has faded when it loops
-// or stops, the watch says "fade", and the next song starts from its
-// beginning at its own tempo, not matched to a silence. The fade is read off
-// the song's written level (taudplay level.js — global volume × the loudest
-// lane's note and lane volume, i.e. V/W, the volume column and D, M and N),
-// as it was just BEFORE the loop or the stop: under FADE_RATIO of the
+//   - under T, the song plays its loop again ("loop");
+//   - at or past T, it plays its loop for `mixBars` (4) bars, faded out
+//     linearly over them ("out"), and the bar line that ends them is the SEAM
+//     where the next song begins, at full volume.
+//
+// Bars are counted as they are played (a bar is `rowsPerBar` rows, sMet's
+// secondary beat, and a new cue starts a new one), so the fade begins on the
+// loop's own jump and the seam is the 4th bar line after it. The host does
+// the fade and the halt (taudplay `stopAtBarLine(rpb, {bars, fade})`), and
+// the watch reads the halt as the seam.
+//
+// A song that FADES OUT by itself is over where it fades: if it has faded
+// when it loops or stops, the watch says "fade", and the next song starts
+// from its beginning at its own tempo, not matched to a silence. The fade is
+// read off the song's written level (taudplay level.js — global volume × the
+// loudest lane's note and lane volume, i.e. V/W, the volume column and D, M
+// and N), as it was just BEFORE the loop or the stop: under FADE_RATIO of the
 // loudest the song has been. Envelopes are not in that level, so a note
-// decaying into a rest is not a fade. A song that stops by itself without
-// fading is an "end", and the next one is matched to it.
+// decaying into a rest is not a fade; neither is the radio's own fade, which
+// the host applies after the engine. A song that stops by itself without
+// fading is an "end".
 //
 // The same watch drives the Microtone Player's radio and the Music Hub's
 // catalogue walk (how long a song plays before the radio moves on), so the
 // length the Hub lists is the length the player plays.
 //
-// The radio mix is beat-matched and NOT crossfaded: the next song starts at
-// the outgoing song's tempo — folded by octaves, so a song twice as fast is
-// already matched at half time — and glides to its own over a few bars, by
-// the engine's tempo scale (taudplay `setTempoScale`). Pure: no DOM, no audio.
+// The next song plays at its own tempo. The tempo match below (matchScale,
+// glideSeconds: start at the outgoing song's tempo, folded by octaves, and
+// glide to its own by taudplay `setTempoScale`) is kept, but the player's
+// use of it is commented out for now (item 405). Pure: no DOM, no audio.
 
 export const LOOP_MIN_SPAN = 4;
-/** A looping song plays at least this long before the radio moves on. */
+/** A looping song plays at least this long before the radio moves on: the
+ *  first time it comes round after this, it fades out. */
 export const RADIO_MIN_SECONDS = 170;
-/** The grid the radio mixes on, in bars. */
+/** How many bars the radio's fade-out lasts, from the loop's jump. */
 export const MIX_BARS = 4;
 /** Faded: the written level just before the end is under this share of the
  *  loudest it has been (1/8, −18 dB). */
@@ -59,15 +65,19 @@ export class RadioWatch {
     this.lastCue = -1;
     this.lastRow = 0;
     this.started = false;
-    this.looped = false;
+    this.looped = false; // it has come round at least once
+    this.loops = 0;      // how many times
     this.loopFrom = -1;
     this.loopTo = -1;
-    this.seconds = 0;   // song time played since the start
-    this.bar = 0;       // bars begun since the start, the first one is 0
-    this.armed = false; // the next bar line is the seam
-    this.level = -1;    // the written level last seen while a lane sounded
-    this.peak = 0;      // the loudest it has been
+    this.seconds = 0;    // song time played since the start
+    this.bar = 0;        // bars begun since the start, the first one is 0
+    this.outro = 0;      // bar lines left until the seam, while fading out
+    this.level = -1;     // the written level last seen while a lane sounded
+    this.peak = 0;       // the loudest it has been
   }
+
+  /** The radio's fade-out is on: the next song begins at its end. */
+  get armed() { return this.outro > 0; }
 
   /** The song has faded out, by what it was last heard at. */
   get faded() {
@@ -78,19 +88,20 @@ export class RadioWatch {
    * Feed one observation of the playhead: where it is (`cue`, `row`),
    * whether it plays, the song time `dt` (seconds) since the previous
    * observation, and the written `level` now (−1 while no lane sounds).
-   * Returns null while the song goes on, "loop" the moment the loop is
-   * recognised, "seam" at the bar line where the beat-matched next song
-   * begins, "fade" when a song that has faded out loops or stops (the next
-   * one starts as written), and "end" when it stopped by itself unfaded.
+   * Returns null while the song goes on; "loop" each time it comes round
+   * before `minSeconds`; "out" when it comes round after them — the host
+   * fades it out over the `mixBars` bars from here; "seam" at the bar line
+   * that ends them, where the next song begins; "fade" when a song that has
+   * faded out by itself loops or stops (the next one starts as written); and
+   * "end" when it stopped by itself unfaded.
    *
-   * `armed` turns true while the bar BEFORE the seam plays: a host that
-   * halts its engine at the next bar line then (taudplay `stopAtBarLine`)
-   * cuts exactly on it, and the halt is read as the seam.
+   * A host that halts its engine at the seam's bar line (taudplay
+   * `stopAtBarLine`) cuts exactly on it, and the halt is read as the seam.
    */
   observe({ cue, row = 0, playing, dt = 0, level = -1 }) {
     if (!playing) {
       if (!this.started) return null;
-      return this.faded ? "fade" : this.armed ? "seam" : "end";
+      return this.armed ? "seam" : this.faded ? "fade" : "end";
     }
     if (!this.started) {
       this.started = true;
@@ -101,34 +112,39 @@ export class RadioWatch {
       return null;
     }
     this.seconds += dt;
-    let ev = null;
     const rpb = this.rowsPerBar;
     const crossed = cue !== this.lastCue || Math.floor(row / rpb) !== Math.floor(this.lastRow / rpb);
-    if (cue !== this.lastCue && !this.looped) {
+    if (crossed) {
+      this.bar++;
+      if (this.armed && --this.outro === 0) {
+        this.lastCue = cue;
+        this.lastRow = row;
+        return "seam";
+      }
+    }
+    let ev = null;
+    if (cue !== this.lastCue && !this.armed) {
       const from = this.lastCue;
       if (cue < from && this.visited.has(cue) &&
           (from - cue + 1 >= this.minSpan || cue <= this.firstCue)) {
         this.looped = true;
+        this.loops++;
         this.loopFrom = from;
         this.loopTo = cue;
         // Judged on the level BEFORE this observation: the jump has already
         // struck the song's first notes again.
-        ev = this.faded ? "fade" : "loop";
+        if (this.faded) ev = "fade";
+        else if (this.seconds >= this.minSeconds) {
+          ev = "out";
+          this.outro = this.mixBars; // this jump begins the first of them
+        } else ev = "loop";
       } else {
         this.visited.add(cue);
       }
     }
     this.lastCue = cue;
     this.lastRow = row;
-    if (crossed) {
-      this.bar++;
-      if (this.armed) return "seam";
-    }
     this._hear(level);
-    if (!this.armed && this.looped && ev !== "fade" && this.seconds >= this.minSeconds &&
-        (this.bar + 1) % this.mixBars === 0) {
-      this.armed = true;
-    }
     return ev;
   }
 

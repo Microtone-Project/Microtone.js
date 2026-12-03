@@ -1,4 +1,5 @@
-// The Microtone Player's radio (item 373): when a looping song is over, how
+// The Microtone Player's radio (items 373, 405): when a looping song is over
+// (the first time it comes round after 170 s, faded out over four bars), how
 // the next one is matched to it, and the song walk the Music Hub lists songs
 // by (the same RadioWatch, so the length it lists is the length that plays).
 
@@ -28,12 +29,14 @@ function playSong(watch, { cues, loopTo = 0, bars = 1, rowsPerBar = 16, rowSec =
   let t = 0;
   watch.observe({ cue: cues[0], row: 0, playing: true, level: level(cues[0], 0, t) });
   let i = 0, row = 1;
+  const events = [];
   for (let step = 0; step < limit; step++) {
     if (row >= bars * rowsPerBar) { row = 0; i = i + 1 < cues.length ? i + 1 : cues.indexOf(loopTo); }
     t += rowSec;
     const cue = cues[i];
     const ev = watch.observe({ cue, row, playing: true, dt: rowSec, level: level(cue, row, t) });
-    if (ev && ev !== "loop") return { ev, t, bar: watch.bar, cue, row };
+    if (ev === "out") events.push({ t, bar: watch.bar, cue, row });
+    if (ev && ev !== "loop" && ev !== "out") return { ev, t, bar: watch.bar, cue, row, out: events[0] ?? null, outs: events.length };
     row++;
   }
   return null;
@@ -65,18 +68,54 @@ test("a song that stops by itself ends; one that never started does not", () => 
   assert.equal(w.observe({ cue: 1, playing: false }), "end");
 });
 
-test("a looping song plays its 170 s, then leaves on the next 4-bar line", () => {
-  // 7 one-bar cues of 2 s a bar (16 rows × 0.125 s), looping to the top:
-  // 14 s a pass, so it goes round thirteen times before 170 s are up
+test("every time a song comes round it is a loop, and it plays on until 170 s", () => {
+  // 7 one-bar cues of 2 s a bar (16 rows × 0.125 s), looping to the top
+  const w = new RadioWatch();
+  w.reset(0, 16);
+  const evs = [];
+  let t = 0;
+  w.observe({ cue: 0, row: 0, playing: true, level: 0.5 });
+  for (let step = 1; t < 160; step++) {
+    t += 0.125;
+    const ev = w.observe({ cue: Math.floor(step / 16) % 7, row: step % 16, playing: true, dt: 0.125, level: 0.5 });
+    if (ev) evs.push([ev, t]);
+  }
+  // round at 14, 28, … 154 s: eleven loops, nothing else
+  assert.deepEqual(evs.map((e) => e[0]), Array(11).fill("loop"));
+  assert.deepEqual(evs.map((e) => e[1]), Array.from({ length: 11 }, (_, k) => 14 * (k + 1)));
+  assert.equal(w.loops, 11);
+  assert.equal(w.armed, false);
+});
+
+test("the first time it comes round after 170 s it fades out over four bars, then the next song", () => {
+  // 14 s a pass: round at 168 s (under T: once more), then at 182 s
   const w = new RadioWatch();
   const r = playSong(w, { cues: [0, 1, 2, 3, 4, 5, 6] });
+  assert.equal(r.outs, 1);
+  assert.equal(r.out.t, 182);
+  assert.equal(r.out.cue, 0);
+  assert.equal(r.out.row, 0);
+  assert.ok(r.out.t >= RADIO_MIN_SECONDS);
+  assert.equal(w.loops, 13);
+  // …and the seam is the fourth bar line after the jump: 8 s later, on cue 4
   assert.equal(r.ev, "seam");
-  assert.ok(r.t >= RADIO_MIN_SECONDS, `${r.t} s`);
-  assert.equal(r.bar % 4, 0, `left at bar ${r.bar}`);
+  assert.equal(r.t, 182 + 4 * 2);
+  assert.equal(r.bar - r.out.bar, 4);
+  assert.equal(r.cue, 4);
   assert.equal(r.row, 0, "on a bar line");
-  // …and the first 4-bar line after the 170 s: 85 bars are 170 s, 88 is next
-  assert.equal(r.bar, 88);
-  assert.ok(r.t - RADIO_MIN_SECONDS < 4 * 2 + 1e-9);
+});
+
+test("a song whose first pass is longer than 170 s fades out the first time it comes round", () => {
+  // a 92-bar intro and a 4-bar body: the first jump back, to cue 88 at
+  // 184 s, starts the fade, and the body is heard once through it
+  const cues = Array.from({ length: 92 }, (_, i) => i);
+  const w = new RadioWatch();
+  const r = playSong(w, { cues, loopTo: 88 });
+  assert.equal(r.out.t, 184);
+  assert.equal(w.loopTo, 88);
+  assert.equal(r.ev, "seam");
+  assert.equal(r.bar, 96);
+  assert.equal(r.cue, 88, "the body has come round again: its first bar is the line");
 });
 
 test("bars are counted in the song's own rows, a new cue starting a new one", () => {
@@ -84,25 +123,18 @@ test("bars are counted in the song's own rows, a new cue starting a new one", ()
   const w = new RadioWatch();
   const r = playSong(w, { cues: [0, 1, 2], bars: 2, rowsPerBar: 32, rowSec: 2 / 32 });
   assert.equal(r.ev, "seam");
-  assert.equal(r.bar % 4, 0);
-  assert.ok(r.row === 0 || r.row === 32, `row ${r.row}`);
-  assert.ok(r.t >= RADIO_MIN_SECONDS);
+  assert.equal(r.bar - r.out.bar, 4);
+  assert.equal(r.t - r.out.t, 8);
+  assert.equal(r.cue, 2, "two cues of two bars past the jump");
+  assert.equal(r.row, 0);
+  // …and a cue shorter than a bar is a bar
+  const short = playSong(new RadioWatch(), { cues: [0, 1, 2, 3, 4], bars: 0.5, rowsPerBar: 16, rowSec: 0.25 });
+  assert.equal(short.ev, "seam");
+  assert.equal(short.cue, 4);
+  assert.equal(short.t - short.out.t, 4 * 2);
 });
 
-test("the loop's own jump is never the seam: the song is heard coming round", () => {
-  // an 88-bar intro and a 4-bar body looping: the first jump back, at
-  // 184 s, is itself the start of bar 92, a 4-bar line past 170 s
-  const cues = Array.from({ length: 92 }, (_, i) => i);
-  const w = new RadioWatch();
-  const r = playSong(w, { cues, loopTo: 88 });
-  assert.equal(r.ev, "seam");
-  assert.equal(w.loopTo, 88);
-  // …so the seam is the next line, once the body has been heard again
-  assert.equal(r.bar, 96);
-  assert.equal(r.cue, 88);
-});
-
-test("the watch arms for the bar before the seam, and a halt there is the seam", () => {
+test("the watch arms for the fade, and a halt at its end is the seam", () => {
   const w = new RadioWatch();
   w.reset(0, 16);
   let t = 0, armedAt = -1;
@@ -111,11 +143,12 @@ test("the watch arms for the bar before the seam, and a halt there is the seam",
     const cue = Math.floor(step / 16) % 7, row = step % 16;
     t += 0.125;
     w.observe({ cue, row, playing: true, dt: 0.125, level: 0.5 });
-    if (w.armed) armedAt = w.bar;
+    if (w.armed) armedAt = step;
   }
-  assert.equal((armedAt + 1) % 4, 0, `armed in bar ${armedAt}`);
+  assert.equal(armedAt % (7 * 16), 0, "armed on the jump back");
+  assert.equal(w.outro, 4, "four bars to go: the host's stopAtBarLine bars");
   // the host halted its engine on the line (taudplay stopAtBarLine)
-  assert.equal(w.observe({ cue: 0, row: 0, playing: false, dt: 0.01, level: 0.5 }), "seam");
+  assert.equal(w.observe({ cue: 4, row: 0, playing: false, dt: 0.01, level: 0.5 }), "seam");
 });
 
 test("a song that fades out is over where it fades, and is not matched", () => {
@@ -128,6 +161,7 @@ test("a song that fades out is over where it fades, and is not matched", () => {
   assert.equal(r.ev, "fade");
   assert.equal(r.cue, 0, "at the jump back");
   assert.ok(r.t < 40);
+  assert.equal(r.outs, 0);
   // …and one that fades then stops by itself
   const s = new RadioWatch();
   feed(s, [0, 1, 2, 3]);

@@ -20,7 +20,10 @@ import { startControlEnhancer } from "./components/spinner.js";
 import { holdBrowserZoom } from "./zoom.js";
 import { loadCanvasFonts } from "./fonts.js";
 import { songFacts, displayTempo, tempoOf } from "../player/songfacts.js";
-import { RadioWatch, matchScale, glideSeconds, pickNext } from "../player/radio.js";
+import { RadioWatch, pickNext } from "../player/radio.js";
+// Tempo matching is off for now (item 405, the user: after the fade-out the
+// next song plays at its own tempo). With openEntry's block below, restore:
+// import { matchScale, glideSeconds } from "../player/radio.js";
 import { RowMarch } from "../player/marching.js";
 import { LaneBars } from "../player/lanebars.js";
 
@@ -113,20 +116,21 @@ function makeEntry(name, bytes, extra = {}) {
 
 const watch = new RadioWatch();
 let watchArmed = false;   // false between a load and the worklet's LOADED
-let barStopSent = false;  // the worklet was asked to halt on the seam's bar line
+let barStopSent = false;  // the worklet was asked to fade out and halt on the seam's bar line
 let pendingPlay = null;   // what to do once the worklet says it has the song
 let startedId = null;     // the entry a "started" was reported for
 
 /**
  * Put `entry` on the player. `how` is "manual" (the listener chose it, or
- * the last song faded out: the song as written) or "radio" (the seam of a
- * radio mix: it starts at the outgoing song's tempo and glides to its own).
- * `play` starts it.
+ * the last song faded out: the song as written) or "radio" (the radio moved
+ * on after a seam or an end). Both play the song at its own tempo for now:
+ * the radio's tempo match (the outgoing song's tempo, gliding to its own) is
+ * commented out below. `play` starts it.
  */
 async function openEntry(entry, { how = "manual", play = false, back = false } = {}) {
-  const outTempo = how === "radio" && current
-    ? tempoOf(player.bpm || current.facts.bpm, player.speed || current.facts.speed) * (player.tempoScale || 1)
-    : 0;
+  // const outTempo = how === "radio" && current
+  //   ? tempoOf(player.bpm || current.facts.bpm, player.speed || current.facts.speed) * (player.tempoScale || 1)
+  //   : 0;
   // Previous goes back through what was played; going back is not itself played.
   if (!back && current && current !== entry) {
     history.push(current);
@@ -137,13 +141,13 @@ async function openEntry(entry, { how = "manual", play = false, back = false } =
   watchArmed = false;
   if (audioReady) player.stop();
   const songs = await player.load(entry.bytes);
-  if (how === "radio" && outTempo > 0) {
-    const f = entry.facts;
-    player.setTempoScale(matchScale(outTempo, f.tempo));
-    player.setTempoScale(1, glideSeconds(f.bpm, f.speed, f.rowsPerBar));
-  } else {
-    player.setTempoScale(1);
-  }
+  // if (how === "radio" && outTempo > 0) {
+  //   const f = entry.facts;
+  //   player.setTempoScale(matchScale(outTempo, f.tempo));
+  //   player.setTempoScale(1, glideSeconds(f.bpm, f.speed, f.rowsPerBar));
+  // } else {
+  player.setTempoScale(1);
+  // }
   pendingPlay = play;
   showSong(entry, songs);
   remember(entry.id);
@@ -189,24 +193,25 @@ function onSnapshot() {
   const ev = watch.observe({
     cue: player.cue, row: player.row, playing: player.playing, dt: player.span, level: player.level,
   });
-  if ((ev === "loop" || ev === "fade") && player.playing && !$("radio").checked) {
+  if ((ev === "loop" || ev === "out" || ev === "fade") && player.playing && !$("radio").checked) {
     // Radio off: the song plays as it was written — round and round.
     rewatch(player.cue);
   } else {
     if (watch.armed && !barStopSent) {
-      // The bar now playing ends on the seam: the worklet halts on its line,
-      // to the sample, and the watch reads the halt as the seam.
+      // The song has come round after its 170 s: the worklet fades it out
+      // over the bars from here and halts on the last one's line, to the
+      // sample, and the watch reads the halt as the seam.
       barStopSent = true;
-      player.stopAtBarLine(watch.rowsPerBar);
+      player.stopAtBarLine(watch.rowsPerBar, { bars: watch.outro, fade: true });
     }
     if (ev === "seam" || ev === "fade" || ev === "end") seam(ev);
   }
   if (ev) embed.post("state", { playing: player.playing, event: ev });
 }
 
-/** The song is over: it looped, played its 170 s and reached a 4-bar line
- *  ("seam"), it faded out ("fade": the next song is not matched to a
- *  silence), or it stopped ("end"). */
+/** The song is over: it came round after its 170 s and the radio faded it
+ *  out over four bars ("seam"), it faded out by itself ("fade": the next
+ *  song is not matched to a silence), or it stopped ("end"). */
 function seam(ev) {
   const next = nextEntry();
   watchArmed = false;
@@ -433,7 +438,7 @@ $("stopBtn").addEventListener("click", () => { player.stop(); watchArmed = false
 // A seek is the listener's move, not the song's: watch afresh from there.
 $("prevCue").addEventListener("click", () => { player.seekCue(Math.max(0, player.cue - 1)); rewatch(Math.max(0, player.cue - 1)); });
 $("nextCue").addEventListener("click", () => { player.seekCue(player.cue + 1); rewatch(player.cue + 1); });
-// Radio off: the song goes on round, as written — even if its seam was near.
+// Radio off: the song goes on round, as written — even if it was fading out.
 $("radio").addEventListener("change", () => {
   if ($("radio").checked || !current) return;
   if (barStopSent) player.stopAtBarLine(0);
