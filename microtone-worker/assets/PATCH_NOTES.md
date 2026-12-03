@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.3.0 (2026-12-02)
+## Version 5.3.0 (2026-12-03)
 
 **Scrub through the song, and a marker, bars and beats that stay with it**: scrub mode plays the rows the cursor moves onto, and the song now keeps its marker, its transport reading and the row highlights of each cue.
 

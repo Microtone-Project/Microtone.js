@@ -34,10 +34,16 @@ to date.
   Notation Maker, and the editor snaps entry, display and stepping to its
   degrees. Retune a whole song between tunings without rewriting it.
 - **Opens what you already have.** `.taud` is the native project; `.mod`,
-  `.s3m`, `.xm`, `.it`, `.mon` and AdLib `.ims` are converted on the fly, and
-  **Import MIDI…** renders a `.mid` through a SoundFont. A General MIDI bank and
-  an AdLib bank ship with the app, so an import sounds without you hunting for
-  one first.
+  `.s3m`, `.xm`, `.it`, `.mon` and AdLib `.ims` and `.sop` are converted on the
+  fly, and **Import MIDI…** renders a `.mid` through any soundfont in your
+  library. A General MIDI bank and an AdLib bank ship with the app, so an import
+  sounds without you hunting for one first.
+- **Bring your sample libraries.** SoundFont 2 files and whole folders of SFZ
+  instruments go into a library once, as sound archives (`.tsar`) that keep
+  every sample at full length and rate — an SFZ instrument's round robins and
+  random layers included, played as zones that take turns. Instruments → New…,
+  Import MIDI… and Motif take instruments straight from it, each fitted into
+  the eight-bit sample pool only as it comes into a project.
 - **Space, not merely width.** A song chooses stereo, planar 360° or the full
   sphere, and the pan column carries a real angle. Export stereo, quadraphonic,
   5.1, 7.1 or ambisonic B-format (first to third order, AmbiX with ADM
@@ -373,11 +379,14 @@ Paths in `microtone-worker/`, and the `core/` beside it:
 
 ## Provenance
 
-Engine port keeps the Kotlin function/field names (`applyTrackerRow`,
-`triggerNote`, `resolveActiveEnvelopes`, …) so future syncs against
-`tsvm/tsvm_core/src/net/torvald/tsvm/peripheral/AudioAdapter.kt` diff cleanly.
-Format reference: `tsvm/terranmon.txt` §"Taud serialisation format";
-effect semantics: `tsvm/TAUD_NOTE_EFFECTS.md`.
+The engine began as a port of TSVM's Audio Adapter and is now the reference
+implementation of the Taud engine, written in C (`core/engine/c/`) and run as
+WebAssembly; it keeps the Kotlin-era function and field names (`applyTrackerRow`,
+`triggerNote`, `resolveActiveEnvelopes`, …) so backports to
+`tsvm/tsvm_core/src/net/torvald/tsvm/peripheral/AudioAdapter.kt` stay readable.
+The specifications live in `microtone-worker/assets/`: `TAUD_FILE_FORMAT.md`,
+`TAUD_ENGINE_SPEC.md`, `TAUD_NOTE_EFFECTS.md`, `TAUD_CONVERSION_NOTES.md` and,
+for the soundfont library, `TAUD_SOUND_ARCHIVE.md`.
 
 Two banks ship with the app so an import can sound without the user hunting for
 one: `assets/GeneralUser-GS.tsar.gz` (GeneralUser GS as a sound archive, for New…, MIDI and Motif) and

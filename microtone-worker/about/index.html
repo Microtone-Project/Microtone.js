@@ -70,6 +70,7 @@
           "music made one cell at a time", "music made in a browser tab", "eight-bit audio, on purpose",
           "ProTracker’s Funk Repeat", "game soundtracks", "chopping breakbeats", "synthesisers that sing",
           "the effect column", "music in a tuning you drew yourself", "motorised faders that write hexadecimal",
+          "symphony orchestras in eight bits",
         ];
         var last = -1;
         try { last = Number(localStorage.getItem("microtone-about:industry") ?? -1); } catch (e) {}
@@ -211,12 +212,13 @@
   </header>
   <div class="ab-feature-copy">
     <p class="ab-lead">Not every instrument needs a sample. Wire FM operators into one another in a rack, or play an FM sound chip of the AdLib era and the sound generators of 8-bit consoles, set field for field.</p>
-    <p>Formant instruments sing through a model of the vocal tract; lyric instruments sing actual words, one syllable a note. Layer instruments side by side, and bring in SoundFonts with every zone they came with — a General MIDI bank ships with the app, so it makes a sound before you go looking for one.</p>
+    <p>Formant instruments sing through a model of the vocal tract; lyric instruments sing actual words, one syllable a note. Layer instruments side by side, and let zones that overlap take turns, in order or at random, so the fourth snare hit in a row is not the first one again.</p>
+    <p>SoundFonts and whole folders of SFZ instruments go into a library once, as sound archives that keep every sample at full length; an instrument is squeezed into eight bits only when you pick it. A General MIDI bank ships with the app, so it makes a sound before you go looking for one.</p>
   </div>
   <dl class="ab-spec">
     <div><dt>Without samples</dt><dd>FM racks · OPL · PSG</dd></div>
     <div><dt>Singing</dt><dd>Formant · lyrics</dd></div>
-    <div><dt>Banks</dt><dd>SoundFont 2, converted in your browser</dd></div>
+    <div><dt>Libraries</dt><dd>SoundFont 2 · SFZ, converted in your browser</dd></div>
     <div><dt>Sound card required</dt><dd>No. We brought one</dd></div>
   </dl>
 </section>
@@ -257,7 +259,7 @@
     <h2 class="ab-h2">Seamless interoper­ability<br>with 1997.</h2>
   </header>
   <div class="ab-feature-copy">
-    <p class="ab-lead">MOD, S3M, XM and IT open as projects, down to minute details; so do AdLib’s .ims and .mon. Import MIDI renders a .mid through a SoundFont, and the song goes back out as a ProTracker or Impulse Tracker module when you are done.</p>
+    <p class="ab-lead">MOD, S3M, XM and IT open as projects, down to minute details; so do AdLib’s .ims and .mon. Import MIDI renders a .mid through any soundfont in your library, and the song goes back out as a ProTracker or Impulse Tracker module when you are done.</p>
     <p>If your module uses an obscure feature from an obscure tracker released by three people in 1997, please consider preserving that tracker as a virtual machine. Invert Loop and Funk Repeat, however, work exactly as they do in ProTracker, so there’s that.</p>
   </div>
   <dl class="ab-spec">
