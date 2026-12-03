@@ -164,6 +164,14 @@ function freeExtents(census, regions = [], exempt = []) {
   return mergeExtents([...free, ...back]);
 }
 
+/** The bytes of `doc`'s pool no sample, channel or region holds: what an
+ *  import into it may take (a Taud Sound Archive's fit, TAUD_SOUND_ARCHIVE.md
+ *  §9.4, is given it as its budget). */
+export function poolFreeBytes(doc) {
+  if (!doc.sampleInstImage) return SAMPLEBIN_SIZE;
+  return freeExtents(doc.sampleList(), doc.sampleRegions()).reduce((n, e) => n + e.len, 0);
+}
+
 /** Merge {ptr,len} extents into ascending, non-touching ones. */
 function mergeExtents(list) {
   const iv = list.filter((e) => e.len > 0)

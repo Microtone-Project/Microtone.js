@@ -522,8 +522,10 @@ def _windowed_sinc_table(cutoff: float, half_width: int, phases: int):
     `2*half_width` taps, DC-normalised to unity gain so a constant signal
     (e.g. the u8 128 silence bias, or any DC offset) passes through unchanged.
     Cached: the same (cutoff, width, phases) recurs across a whole sample pool.
+    Keyed by the exact cutoff, so a table depends on its arguments alone and
+    not on which sample came first (core/format/samplefit.js builds the same).
     """
-    key = (round(cutoff, 6), half_width, phases)
+    key = (cutoff, half_width, phases)
     cached = _SINC_TABLE_CACHE.get(key)
     if cached is not None:
         return cached

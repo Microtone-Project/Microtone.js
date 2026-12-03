@@ -1325,7 +1325,7 @@ Nothing in Project Data is required to play a song correctly, with six exception
 - `ILyr`, because it is which syllable a lyric instrument's note sings ([§9.17](#9-17-ilyr-lyric-instruments)).
 - `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is.
 
-Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
+Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from. `IRel` ([§9.22](#9-22-irel-release-triggers)) is reserved: no player acts on it yet, and one that does will add it to the list above.
 
 ### 9.9 `SRgn` — sample-pool regions
 
@@ -1952,6 +1952,35 @@ A cue's highlights band its rows in place of the song's, each division on its ow
 
 The fixed block's size and the record size are the room to grow. A reader **MUST** read a field beyond *f* or *s* as zero, **MUST** skip an entry whose parts do not fit in its size, and **MUST** take the first of two records naming one cue. An editor that rewrites an entry **SHOULD** keep the bytes it does not know, and one that inserts, removes or moves cues **SHOULD** move their records with them. A writer **SHOULD** write *f* = 8 and *s* = 4, **SHOULD** leave out a record whose fields are all zero, and **SHOULD** omit an entry that says nothing, and the section when every entry does.
 
+### 9.22 `IRel` — release triggers
+
+**Reserved for a coming version of the engine: today's players and editors do not act on it** — a player ignores it, and an editor carries it along as it carries a section it does not know. It is defined now so that a converter or an archive can say what its source says, and so that nothing else takes its meaning.
+
+A **release trigger** sounds a second instrument when a note is let go: a piano's damper falling, a guitar string's fret noise, the breath after a brass note. The note's own instrument names its **release instrument**; at the note's release the engine starts that instrument on the note's lane, as a voice of its own beside whatever the lane plays next, at the note's pitch and its volume. The release instrument is an ordinary instrument, sampled or not, with its own keyboard map ([§9.10](#9-10-ixmp-instrument-extra-samples)), and **SHOULD** live in the auxiliary bin (`$100`…`$3FF`): a note never names it directly. Instrument-scoped, so a `.tsii` bank carries it with its instruments. A repetition of twelve-byte entries, one per instrument that has a release instrument:
+
+| Type | Field |
+|---|---|
+| `U16` | Instrument ID: bits 0…9; bits 10…15 **RESERVED** (0) |
+| `U16` | Release instrument ID: bits 0…9; bits 10…15 **RESERVED** (0) |
+| `U16` | Flags (below) |
+| `U16` | **Decay**: how much quieter the release sounds for each second the note was held, in sixteenths of a decibel per second; 0 for none |
+| `U16` | **Guard** (below) |
+| `U16` | **RESERVED** (0) |
+
+The flags:
+
+| Bit | Meaning |
+|---|---|
+| 0 | **On the key**: the release sounds when the note's key is let go, even while a sustain pedal holds the note on; clear, it sounds when the note is released, the pedal included |
+| 1 | **Only while sounding**: no release when the note has already fallen silent by then |
+| 2…15 | **RESERVED** (0) |
+
+The decay is how a release after a long note comes quieter than after a short one, as the string it imitates has rung down: held *t* seconds, the release starts *t* × decay ÷ 16 dB below its own level.
+
+**The guard** is what makes it safe for an editor that does not know this section to carry it along, as `INtn`'s does ([§9.20](#9-20-intn-instrument-notations)): a CRC-16 — the [§9.18](#9-18-ipit-pitch-extensions) guard's CRC-16/CCITT-FALSE — over the instrument's `INam` entry ([§9.3](#9-3-inam-instrument-name-table)), the byte `$1E`, and the release instrument's `INam` entry, as their bytes stand in the file, no terminators; an instrument with no entry there has the empty name. A writer **SHOULD** give a release instrument a name, so that the guard can tell it from another. A reader **MUST** ignore an entry whose guard differs, or that names an instrument the file does not have: the note then has no release. An editor that renames either instrument rewrites the guard; one that moves either moves the entry with it.
+
+An entry with a reserved bit set has a meaning a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. Two entries naming one instrument are **INVALID**, and so is a release instrument that has a release instrument of its own.
+
 ## 10. Validity checklist
 
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
@@ -1976,6 +2005,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - The two pitch/filter slots of one record do not claim the same role.
 - Every `IPit` entry names a distinct instrument, has no reserved flag bit set and no all-zero group, carries only the groups its instrument's kind has, counts its instrument's entries and patches exactly, and carries the guard of the fields it extends ([§9.18](#9-18-ipit-pitch-extensions)).
 - Every `INtn` entry names a distinct instrument and has no reserved bit set ([§9.20](#9-20-intn-instrument-notations)).
+- Every `IRel` entry names a distinct instrument and has no reserved bit set, and no release instrument has a release instrument of its own ([§9.22](#9-22-irel-release-triggers)).
 - No `nota` definition with an interval system sets the spelled bit ([§9.7](#9-7-nota-custom-notation-definitions)).
 
 ## 11. Version history
@@ -2025,3 +2055,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-11-20 | `ILyr`: the editor's part's bit 1 and its **seed**, from which an editor draws the parts of the lyrics written to be drawn (`*`, `(`, `)`); players are unaffected |
 | 2026-11-25 | Notations of a lane and an instrument: `sLan`'s flags bit 1 and the notation index at offset 2 ([§9.19](#9-19-slan-lane-settings)); `INtn` — instrument notations ([§9.20](#9-20-intn-instrument-notations)), guarded by the instrument's name; notation 10128, the General MIDI drum names; `nota`'s **spelled** bit, each degree of an interval-less definition named in up to five ASCII characters. Players are unaffected |
 | 2026-12-02 | `sEdt` — song editor state ([§9.21](#9-21-sedt-song-editor-state)): a song's marker, whether its transport counts bars and beats, and per-cue row highlights, in a self-sized fixed block and self-sized cue records. Players are unaffected |
+| 2026-12-03 | `IRel` — release triggers ([§9.22](#9-22-irel-release-triggers)), RESERVED: an instrument's release instrument, sounded when a note is let go, with its flags, decay and a guard over both names. No player acts on it yet |

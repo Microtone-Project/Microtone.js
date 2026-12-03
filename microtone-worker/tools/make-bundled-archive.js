@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Build the soundfont the app bundles, assets/GeneralUser-GS.tsar.gz: GeneralUser
 // GS as a Taud Sound Archive (TAUD_SOUND_ARCHIVE.md), made by the library's own
-// converter (src/convert/sf2tsar.py, numpy) from the original SoundFont, then
-// gzipped for the download.
+// converter (src/convert/sf2tsar.py; samples kept whole, 8-bit, §10) from the
+// original SoundFont, then gzipped for the download.
 //
 //   node tools/make-bundled-archive.js [GeneralUser-GS.sf2]
 //

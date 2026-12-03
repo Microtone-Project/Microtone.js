@@ -145,8 +145,7 @@ export function buildBnkBank(bnkBytes, selection, { onStatus = null } = {}) {
 
 /**
  * Convert an .sf2 with sf2tsar.py → the bytes of its Taud Sound Archive (the
- * File view's Soundfonts tab): sf2taudify's transform, then every preset a
- * program. `source` is the file name the soundfont came as (the archive's
+ * File view's Soundfonts tab): every preset a program, every sample whole. `source` is the file name the soundfont came as (the archive's
  * provenance). A worker of its own, as taudifySoundfont below; `bytes`' buffer
  * is TRANSFERRED when the view spans it whole.
  */

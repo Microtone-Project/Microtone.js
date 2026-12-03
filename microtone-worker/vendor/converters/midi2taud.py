@@ -1553,7 +1553,21 @@ class SFZone:
                  'vel_atten_mods', 'atten_raw_cb',
                  # the LFO that moves the pitch: depth in cents (0 = none), rate in Hz,
                  # delay in seconds (see _zone_vibrato)
-                 'vib_cents', 'vib_hz', 'vib_delay')
+                 'vib_cents', 'vib_hz', 'vib_delay',
+                 # the zone as the SoundFont has it, for a Taud Sound Archive's ISrc
+                 # section (tsar.encode_isrc): instrument- and preset-level generators
+                 # (global zone, then the zone's own), their modulators (a local one
+                 # supersedes an identical global one, SF2.04 §9.5.1), and the sample
+                 # header's original key and pitch correction
+                 'src')
+
+
+def _zone_mods(glob, local):
+    """A level's modulators as SF2.04 §9.5.1 has them: the global zone's, but
+    where the zone has one with the same source, destination and amount source,
+    the zone's (§9.5.1: "identical" modulators)."""
+    same = {(m[0], m[1], m[3]) for m in local}
+    return [m for m in glob if (m[0], m[1], m[3]) not in same] + list(local)
 
 
 class SF2:
@@ -2206,6 +2220,9 @@ def parse_sf2(path: str) -> SF2:
                 z.stereo = False
                 z.rate = s.rate
                 z.name = s.name
+                z.src = {'igen': iz, 'pgen': pz,
+                         'imod': _zone_mods(iglob_m, iz_mods), 'pmod': _zone_mods(pglob_m, pz_mods),
+                         'key': s.origkey, 'correction': s.correction}
                 zones.append(z)
         if zones:
             sf.presets[(bank, preset)] = (pname, zones)
@@ -2412,7 +2429,8 @@ class MonoSample:
     `data`, and that the Ixmp patch names through its 's' block."""
     __slots__ = ('pair', 'stereo', 'a_start', 'frames', 'rate', 'name',
                  'data', 'data_r', 'offset', 'offset_r',
-                 'ratio', 'loop_native', 'synth_loop', 'synth_decay')
+                 'ratio', 'loop_native', 'synth_loop', 'synth_decay',
+                 'pcm', 'pcm_r', 'sidx')
     def __init__(self, z: SFZone):
         self.pair    = z.pair                    # None or (idxL, idxR, b_start)
         self.stereo  = bool(getattr(z, 'stereo', False)) and z.pair is not None
@@ -2441,6 +2459,8 @@ class MonoSample:
         # and vol-envelope of EVERY record/patch using this sample are overridden.
         self.synth_loop  = None
         self.synth_decay = None
+        self.pcm = self.pcm_r = None   # the 16-bit frames, kept only for an archive
+        self.sidx    = z.sample                  # its sample header (an archive pools it whole)
 
     def key(self):
         # The stereo flag is part of the identity: the same pair rendered as one
@@ -2448,8 +2468,10 @@ class MonoSample:
         return (self.pair[0], self.pair[1], self.a_start, self.frames, self.stereo) \
             if self.pair else (-1, -1, self.a_start, self.frames, False)
 
-    def render(self, sf: SF2):
-        if self.data is not None:
+    def render(self, sf: SF2, keep16: bool = False):
+        """The 8-bit data (and with `keep16` the 16-bit frames it is the top
+        byte of: a 16-bit archive keeps those)."""
+        if self.data is not None and (self.pcm is not None or not keep16):
             return
         n = min(self.frames, 1 << 24)            # hard sanity cap (16M frames)
         if self.pair:
@@ -2459,12 +2481,18 @@ class MonoSample:
             if self.stereo:
                 self.data   = bytes(((la[i] >> 8) + 128) & 0xFF for i in range(m))
                 self.data_r = bytes(((ra[i] >> 8) + 128) & 0xFF for i in range(m))
+                if keep16:
+                    self.pcm, self.pcm_r = la[:m], ra[:m]
             else:
-                self.data = bytes((((la[i] + ra[i]) >> 1) >> 8) + 128 & 0xFF
-                                  for i in range(m))
+                mix = array.array('h', ((la[i] + ra[i]) >> 1 for i in range(m)))
+                self.data = bytes(((s >> 8) + 128) & 0xFF for s in mix)
+                if keep16:
+                    self.pcm = mix
         else:
             la = sf.read_frames(self.a_start, n)
             self.data = bytes(((s >> 8) + 128) & 0xFF for s in la)
+            if keep16:
+                self.pcm = la
         self.frames = len(self.data)
 
 
@@ -3166,93 +3194,14 @@ def _zone_pf_envs(z: SFZone):
 #           loop near the end so held notes keep sounding, plus a peak->0 decay
 #           vol-envelope (see _synth_decay_vol_env) that retires the voice
 #           ~SF2_SYNTH_DECAY_SEC after the note fires.
-SF2_RESAMPLE_FLOOR_HZ = 32000        # TSVM native audio rate (= full-bandwidth floor)
-# Min fraction of a far loop that must survive the 65535-frame cap for the keep-32 kHz
-# (clamp the loop end) path to be taken instead of downsampling the whole sample below
-# 32 kHz. Keeps brightness when the loop barely overflows (open hi-hat), still downsamples
-# a genuinely far loop so its sustain timbre is not gutted.
-LOOP_KEEP_MIN         = 0.5
-SF2_SYNTH_DECAY_SEC   = 10.0         # looped-note fade-to-silence span (from note-on)
-SF2_LOOP_HINT         = 8192         # spec's "last 8192 samples" → MAX loop period searched
-SF2_LOOP_MIN_PERIOD   = 512          # min loop period (avoid buzzy ultra-short loops)
-SF2_LOOP_MATCH_WIN    = 256          # forward-window length used to score a loop seam
-SF2_LOOP_MATCH_STEP   = 2            # stride within the match window (speed/quality trade)
-SF2_LOOP_COARSE_STEP  = 32           # period stride for the coarse search pass
-
-
-def _synth_sustain_loop(data: bytes, cap: int, hint: int):
-    """Pick a near-seamless forward loop near the end of a resampled, originally
-    UN-looped sample, and truncate it to <= `cap` frames. Returns
-    (body, loop_start, loop_end) with the loop region [loop_start, loop_end)
-    (loop_end exclusive — matches the engine's mode-1 wrap, AudioAdapter.kt:2126).
-
-    The loop is chosen by minimising the sum-of-squared-difference between the
-    W-frame windows that FOLLOW loop_start and loop_end. Forward playback wraps
-    loop_end -> loop_start, so matching data[loop_start+k] ~= data[loop_end+k]
-    makes the post-wrap texture continue the pre-wrap texture seamlessly (the k=0
-    term also matches the immediate seam value). `hint` (the spec's "last 8192
-    samples") is the MAXIMUM loop period searched, NOT taken at face value: the
-    analysis settles on the smoothest-looping period in [SF2_LOOP_MIN_PERIOD, hint]
-    via a coarse sweep refined locally."""
-    keep = min(len(data), cap)
-    W    = SF2_LOOP_MATCH_WIN
-    # loop_end sits W frames before the kept end so the forward match window
-    # [loop_end, loop_end + W) stays within the data.
-    loop_end = keep - W
-    p_max = min(hint, loop_end)
-    p_min = min(SF2_LOOP_MIN_PERIOD, p_max)
-    if loop_end <= p_min:                      # too short to loop (not expected in case 3)
-        return data[:keep], max(0, keep - 2), keep
-
-    def seam_err(ls: int) -> int:
-        s  = 0
-        le = loop_end
-        for k in range(0, W, SF2_LOOP_MATCH_STEP):
-            d = data[ls + k] - data[le + k]
-            s += d * d
-        return s
-
-    best_p = p_min
-    best_e = seam_err(loop_end - best_p)
-    p = p_min + SF2_LOOP_COARSE_STEP
-    while p <= p_max:
-        e = seam_err(loop_end - p)
-        if e < best_e:
-            best_e, best_p = e, p
-        p += SF2_LOOP_COARSE_STEP
-    lo = max(p_min, best_p - SF2_LOOP_COARSE_STEP)
-    hi = min(p_max, best_p + SF2_LOOP_COARSE_STEP)
-    for p in range(lo, hi + 1):
-        e = seam_err(loop_end - p)
-        if e < best_e:
-            best_e, best_p = e, p
-
-    loop_start = max(0, min(loop_end - 2, loop_end - best_p))
-    return data[:keep], loop_start, loop_end
-
-
-def _synth_decay_vol_env(decay_sec: float) -> dict:
-    """Volume-envelope block for a synthesized-loop sample: an immediate peak that
-    decays exponentially (linear-dB) to silence over `decay_sec`, with NO sustain
-    or loop wrap. The looped sample would otherwise sound forever; this envelope
-    fades it from the instant the note fires and — because there is no wrap
-    (resolveEnvWrap returns range (-1,-1)) — the engine's fall-through
-    'envelope ends at 0 => cut' rule (AudioAdapter.kt:1693/1701) retires the voice
-    once it reaches the terminal 0 node, ~decay_sec after firing, regardless of
-    key state. The drop spans the representable 63->1 range (~36 dB); the final
-    node is a true 0 terminator."""
-    DROP_CB = 360.0                            # the ~36 dB the 6-bit 63 -> 1 spanned
-    n   = _env_seg_count(decay_sec)
-    seg = decay_sec / n
-    pts = [(ENV_FULL, seg)]                    # peak, held one segment then decays
-    for i in range(1, n):
-        v = round(ENV_FULL * 10.0 ** (-(DROP_CB * (i / n)) / 200.0))
-        pts.append((max(1, min(ENV_FULL, v)), seg))
-    pts.append((0, 0.0))                       # terminal 0 node => fall-through cut
-    nodes = [(v, nearest_minifloat(d)) for v, d in pts[:25]]
-    while len(nodes) < 25:
-        nodes.append((0, 0))
-    return {'loop': ENV_PRESENT_BIT, 'sustain': 0, 'nodes': nodes}
+# The rules, their constants and the synthesized loop and decay live in
+# samplefit.py, shared with the archive import (core/format/samplefit.js).
+from samplefit import (  # noqa: E402
+    SF2_RESAMPLE_FLOOR_HZ, LOOP_KEEP_MIN, SF2_SYNTH_DECAY_SEC, SF2_LOOP_HINT,
+    SF2_LOOP_MIN_PERIOD, SF2_LOOP_MATCH_WIN, SF2_LOOP_MATCH_STEP, SF2_LOOP_COARSE_STEP,
+    synth_sustain_loop as _synth_sustain_loop, synth_decay_vol_env as _synth_decay_vol_env,
+    fit_samples,
+)
 
 
 def _effective_vol_env(z: SFZone, ms: 'MonoSample', bpm0: int = None) -> dict:
@@ -3266,11 +3215,19 @@ def _effective_vol_env(z: SFZone, ms: 'MonoSample', bpm0: int = None) -> dict:
 
 
 def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: list,
-                          fadeout_override, bpm0: int, force_synth_loop: bool = False):
+                          fadeout_override, bpm0: int, force_synth_loop: bool = False,
+                          fit: bool = True, bits: int = 8):
     """Render & pool every used MonoSample (with the 65535-byte per-sample
     and 8 MB global caps), write the 256-byte normal-instrument records for every
     layer instrument, then the Metainstrument records. Returns the raw
     SAMPLEINST_SIZE image.
+
+    `fit` False (a Taud Sound Archive's build, TAUD_SOUND_ARCHIVE.md §10): the
+    samples are pooled as the SoundFont has them — every frame, at their own
+    rate, 8-bit or with `bits` 16 their own 16 bits — in a pool of any size,
+    counted in frames, and the records' 16-bit fields hold their geometry
+    clamped (the archive's IGeo section holds it whole). Returns (pool, the
+    INSTBIN_SIZE record image): the pool an array('B') or array('h').
 
     `force_synth_loop`: when a looped sample's loop sits past the 65535-frame cap
     even at 32 kHz (case 3c), replace its real loop with a synthesized one at the
@@ -3278,7 +3235,7 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
     Trades the genuine sustain loop for full bandwidth + a 10 s decay — useful for
     banks of multi-second far-loop instruments (e.g. Timbres of Heaven)."""
     for ms in pool:
-        ms.render(sf)
+        ms.render(sf, keep16=not fit and bits == 16)
 
     # Every loop a zone plays out of each pooled sample, in native frames. A
     # resample picks the ratio that keeps the SHORTEST of them a whole number of
@@ -3290,150 +3247,84 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
             if p.loop_mode and p.loop_end - p.loop_start >= 2:
                 zone_loops.setdefault(id(p.ms), set()).add((p.loop_start, p.loop_end))
 
-    def _loops(ms):
-        """The loops `ms` will be written with, in its CURRENT frames."""
-        if ms.synth_loop is not None:
-            return [ms.synth_loop]
-        return [(b * ms.ratio, e * ms.ratio) for b, e in zone_loops.get(id(ms), ())]
+    if fit:
+        # The per-sample 65535-frame cap and the 8 MB pool (samplefit.py).
+        fit_samples(pool, lambda ms: zone_loops.get(id(ms), ()), SAMPLEBIN_SIZE,
+                    force_synth_loop, vprint)
+        sample_bin = _fitted_pool(pool)
+    else:
+        sample_bin, spans = _whole_pool(sf, pool, bits)
+    inst_bin = _instrument_records(sf, layer_insts, meta_records, fadeout_override, bpm0)
+    if not fit:
+        return sample_bin, inst_bin, spans
+    return bytes(sample_bin) + bytes(inst_bin)
 
-    def _rescale_right(ms, transform):
-        """Apply the same length-changing transform to a stereo sample's right
-        channel and clamp it to the left channel's length — the two spans share
-        one set of loop points and one sample_length, so they must stay exactly
-        frame-aligned however the fitting below reshapes them."""
-        if not ms.data_r:
-            return
-        r = transform(ms.data_r)
-        n = len(ms.data)
-        ms.data_r = r[:n] if len(r) >= n else r + bytes([0x80]) * (n - len(r))
 
-    # Per-sample u16 cap. A sample over the 65535-frame limit is shrunk one of two
-    # ways (see the SF2 long-sample section above): downsample the whole thing when
-    # that keeps the rate >= 32 kHz; otherwise resample to the 32 kHz floor, keep the
-    # first 65535 frames and synthesize a sustain loop + decay (only when the sample
-    # has no loop of its own — a sample with an SF2 loop is left to fall-through, as
-    # its loop already lets it sustain within whatever frames fit).
+def _whole_pool(sf: SF2, pool: list, bits: int):
+    """The SoundFont's samples that `pool` plays, each whole and once, laid end
+    to end in a pool of any size whose addresses count frames (the archive's
+    virtual pool, TAUD_SOUND_ARCHIVE.md §7.2): a pooled sample is a WINDOW of
+    one, its offsets set to where the window lies. A stereo pair is one
+    two-channel sample (channel by channel); a window outside its sample
+    header, and a pair mixed to mono, is laid out as itself.
+    -> (pool, [(address, frames, channels, rate, name)])"""
+    out = array.array('h' if bits == 16 else 'B')
+    spans, at = [], {}
+    silence = 0 if bits == 16 else 0x80
+
+    def conv(a):
+        return a if bits == 16 else array.array('B', (((x >> 8) + 128) & 0xFF for x in a))
+
+    def put(chans, rate, name):
+        off = len(out)
+        for c in chans:
+            out.extend(c)
+        spans.append((off, len(chans[0]), len(chans), rate, name))
+        return off
+
+    def whole(idx, frames):
+        """Sample header `idx` read whole, padded with silence to `frames`."""
+        h = sf.shdrs[idx]
+        a = conv(sf.read_frames(h.start, max(0, h.end - h.start)))
+        a.extend([silence] * (frames - len(a)))
+        return a
+
     for ms in pool:
-        native_len = len(ms.data)
-        if native_len <= SAMPLE_LEN_LIMIT:
-            continue
-        r_fit    = SAMPLE_LEN_LIMIT / native_len
-        rate_fit = ms.rate * r_fit
-        r32      = SF2_RESAMPLE_FLOOR_HZ / ms.rate
-        # loop start/end in 32 kHz frames (0 when unlooped) decide whether a 32 kHz render
-        # still contains the loop within the 65535-frame cap.
-        ls32 = round(ms.loop_native[0] * r32) if ms.loop_native else 0
-        le32 = round(ms.loop_native[1] * r32) if ms.loop_native else 0
+        n = len(ms.data)
+        if ms.pair and ms.stereo and ms.data_r:
+            hl, hr = sf.shdrs[ms.pair[0]], sf.shdrs[ms.pair[1]]
+            frames = max(hl.end - hl.start, hr.end - hr.start)
+            ol, orr = ms.a_start - hl.start, ms.pair[2] - hr.start
+            if 0 <= ol and ol + n <= frames and 0 <= orr and orr + n <= frames:
+                key = ('s', ms.pair[0], ms.pair[1])
+                if key not in at:
+                    at[key] = put([whole(ms.pair[0], frames), whole(ms.pair[1], frames)],
+                                  hl.rate, hl.name)
+                ms.offset, ms.offset_r = at[key] + ol, at[key] + frames + orr
+                continue
+        elif not ms.pair:
+            h = sf.shdrs[ms.sidx]
+            frames = h.end - h.start
+            o = ms.a_start - h.start
+            if 0 <= o and o + n <= frames:
+                key = ('m', ms.sidx)
+                if key not in at:
+                    at[key] = put([whole(ms.sidx, frames)], h.rate, h.name)
+                ms.offset = at[key] + o
+                continue
+        chans = [ms.pcm if bits == 16 else array.array('B', ms.data)]
+        if ms.data_r:
+            chans.append(ms.pcm_r if bits == 16 else array.array('B', ms.data_r))
+        ms.offset = put(chans, ms.rate, ms.name)
+        if ms.data_r:
+            ms.offset_r = ms.offset + n
+    return out, spans
 
-        def _fit_whole():
-            """(1)/(2) downsample the WHOLE sample to <= 65535 frames. Used when the
-            fitted rate stays >= 32 kHz, or as the fall-back for a looped sample whose
-            loop sits past the cap at 32 kHz (only fit-to-cap keeps that far loop)."""
-            # The ratio that keeps the SF2 loop a whole number of frames, and
-            # the ratio itself — not len(out)/len(in) — is what the rate follows.
-            r = loop_resample_ratio(r_fit, _loops(ms))
-            ms.data   = resample_linear(ms.data, r)
-            _rescale_right(ms, lambda d: resample_linear(d, r))
-            ms.ratio *= r
 
-        def _synth_path(decay=True):
-            """(3) resample to the 32 kHz floor (full bandwidth), keep the first 65535
-            frames and synthesize a near-seamless sustain loop near the end. With
-            `decay` (the default) also install a peak->0 vol-envelope that fades the
-            looped note to silence from note-on — needed for UNLOOPED samples, which have
-            no natural ending. A sample that ALREADY had a loop keeps its own vol-env
-            (`decay=False`): its sustain is genuine, so a held note must NOT droop — the
-            SF2 ADSR + key-off fadeout end it. synth_loop takes precedence over any real
-            loop_native in the record/patch writers."""
-            resampled = resample_linear(ms.data, r32)
-            ms.ratio *= r32                            # effective rate -> 32 kHz
-            ms.data   = resampled
-            body, ls, le = _synth_sustain_loop(ms.data, SAMPLE_LEN_LIMIT, SF2_LOOP_HINT)
-            ms.data        = body
-            # The synth loop only truncates and picks loop points, so the right
-            # channel takes the same resample and the same cut.
-            _rescale_right(ms, lambda d: resample_linear(d, r32))
-            ms.synth_loop  = (ls, le)
-            ms.synth_decay = SF2_SYNTH_DECAY_SEC if decay else None
-            return ls, le, len(body)
-
-        if rate_fit >= SF2_RESAMPLE_FLOOR_HZ:
-            _fit_whole()
-            vprint(f"  info: '{ms.name}' {native_len} frames > 64K cap; "
-                   f"resampling by {r_fit:.4f} (rate {rate_fit:.0f} Hz)")
-        elif ms.loop_native is None:
-            # (3) No loop: synthesize one at the 32 kHz floor.
-            ls, le, n = _synth_path()
-            vprint(f"  info: '{ms.name}' {native_len} frames > 64K cap, long & unlooped; "
-                   f"32 kHz, kept {n} frames, synth loop [{ls}..{le}] "
-                   f"+ {SF2_SYNTH_DECAY_SEC:.0f}s decay")
-        elif le32 <= SAMPLE_LEN_LIMIT - 2:
-            # (3) Looped, and the loop fits at the 32 kHz floor: resample to 32 kHz and
-            # keep the first 65535 frames. The per-patch loop points (native * ratio)
-            # land within the kept data, so the SF2 loop + ADSR are preserved at full
-            # bandwidth (a sustain-loop release tail past loop_end is truncated to fit).
-            r = loop_resample_ratio(r32, _loops(ms))   # loops stay whole frames
-            resampled = resample_linear(ms.data, r)
-            ms.ratio *= r
-            ms.data   = resampled[:SAMPLE_LEN_LIMIT]
-            _rescale_right(ms, lambda d: resample_linear(d, r)[:SAMPLE_LEN_LIMIT])
-            vprint(f"  info: '{ms.name}' {native_len} frames > 64K cap, long & looped; "
-                   f"32 kHz, kept first {len(ms.data)} frames (loop_end {le32})")
-        elif force_synth_loop:
-            # (3c, forced) Looped, far loop, but --force-synth-loop: drop the genuine
-            # loop and synthesize one at the 32 kHz floor rather than muffling the whole
-            # sample. Full bandwidth + a 10 s decay, at the cost of the real sustain.
-            ls, le, n = _synth_path()
-            vprint(f"  info: '{ms.name}' {native_len} frames > 64K cap, long, looped, far "
-                   f"loop; FORCED synth: 32 kHz, kept {n} frames, synth loop [{ls}..{le}] "
-                   f"+ {SF2_SYNTH_DECAY_SEC:.0f}s decay")
-        elif le32 - ls32 > 0 and (SAMPLE_LEN_LIMIT - ls32) >= LOOP_KEEP_MIN * (le32 - ls32):
-            # (3b′) Loop END sits past the cap at 32 kHz but the loop START fits and MOST of
-            # the loop is retained — i.e. the sustained region lives in the first 65535 frames.
-            # Keep the 32 kHz floor (full hardware rate) and SYNTHESIZE a seamless sustain loop
-            # in the kept data, rather than downsampling the WHOLE sample below 32 kHz. A
-            # sub-32 kHz sample plays back at a rate the engine must re-stretch to 32 kHz — a
-            # SECOND linear-resample pass on top of this fit one, compounding the rolloff and
-            # audibly dulling bright percussion (the GeneralUser-GS open hi-hat: 2.15 s sample,
-            # loop at 1.65 s never reached before its exclusiveClass choke; the double resample
-            # cost it ~11% spectral centroid vs a single 32 kHz pass). The synth loop is
-            # SSD-seam-matched so it does not click on tonal samples (Grand Piano / Brass that
-            # also land here) the way a hard loop-end clamp to the data boundary would, and its
-            # peak→0 decay roughly tracks their natural decay. A genuinely FAR loop (retained
-            # fraction < LOOP_KEEP_MIN — the sustain timbre lives past the cap) still falls
-            # through to fit-to-cap below, preserving that real far loop at a muffled rate.
-            # decay=False: the sample had a genuine loop, so keep its own vol-env (a held
-            # note sustains via the synth loop and ends on key-off — no 10 s droop).
-            ls, le, n = _synth_path(decay=False)
-            vprint(f"  info: '{ms.name}' {native_len} frames > 64K cap, long & looped, loop "
-                   f"end just past cap ({100*(SAMPLE_LEN_LIMIT-ls32)//(le32-ls32)}% in cap); "
-                   f"kept 32 kHz, synth loop [{ls}..{le}] (natural vol-env kept)")
-        else:
-            # (3) Looped but the loop sits past the 65535-frame cap at 32 kHz (a far-end
-            # sustain loop on a multi-second sample): the floor rate can't hold it, so
-            # downsample the whole sample to fit — the ratio-scaled loop stays valid,
-            # at a sub-32 kHz rate. (This is the pre-existing fit-to-cap behaviour;
-            # --force-synth-loop swaps it for the synth path above.)
-            _fit_whole()
-            vprint(f"  info: '{ms.name}' {native_len} frames > 64K cap, long, looped, "
-                   f"far loop; fit-to-cap by {r_fit:.4f} (rate {ms.rate * r_fit:.0f} Hz)")
-
-    # Global 8 MB pool cap. Resamples every sample down equally; synthesized loop
-    # points ride the same ratio so the loop stays valid in the shrunken data.
-    total = sum(len(ms.data) + len(ms.data_r or b'') for ms in pool)
-    if total > SAMPLEBIN_SIZE:
-        g = SAMPLEBIN_SIZE / total
-        vprint(f"  info: sample pool overflow ({total} bytes); "
-               f"resampling all by {g:.4f}")
-        for ms in pool:
-            r = loop_resample_ratio(g, _loops(ms))
-            ms.data = resample_linear(ms.data, r)
-            _rescale_right(ms, lambda d: resample_linear(d, r))
-            ms.ratio *= r
-            if ms.synth_loop is not None:
-                ms.synth_loop = scale_loop(ms.synth_loop[0], ms.synth_loop[1], r,
-                                           len(ms.data) - 1)
-
+def _fitted_pool(pool: list) -> bytearray:
+    """The 8 MB pool of the fitted samples, laid end to end. Sets each
+    sample's offsets; a sample that does not fit is cut (or loses its second
+    channel)."""
     sample_bin = bytearray(SAMPLEBIN_SIZE)
     pos = 0
     for ms in pool:
@@ -3461,7 +3352,13 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
             ms.offset_r = pos
             pos += n
     vprint(f"  sample pool: {len(pool)} sample(s), {pos} bytes")
+    return sample_bin
 
+
+def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
+                        fadeout_override, bpm0: int) -> bytearray:
+    """The INSTBIN_SIZE image of every layer instrument's record and every
+    Metainstrument record, over the pooled samples' offsets."""
     inst_bin = bytearray(INSTBIN_SIZE)
     # Slots of the drum-kit layer instruments, so a Metainstrument built from them can be
     # flagged percussion on its own byte-0 P bit (its byte 14 is layer-table data).
@@ -3602,7 +3499,7 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
             inst_bin[o + 9] = vhi & 0x3F
             o += 10
 
-    return bytes(sample_bin) + bytes(inst_bin)
+    return inst_bin
 
 
 # ── Cell grid (voices × rows) ────────────────────────────────────────────────

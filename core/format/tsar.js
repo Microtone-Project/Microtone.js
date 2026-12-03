@@ -1,12 +1,15 @@
 // The Taud Sound Archive (.tsar) — reader (TAUD_SOUND_ARCHIVE.md).
 //
 // An archive is a library of ready-made Taud instruments ("programs") and the
-// 8-bit WAV samples they play, unbounded by the 8 MiB pool. A program is a
-// .tsii bank with its pool left out: records at local slots (its own
-// instrument in slot 1), its I/S sections verbatim, and a SAMPLE MAP saying
-// where each archive sample lies in the program's VIRTUAL pool. Laying the
-// samples out as the map says rebuilds the pool, so a program becomes the
-// bank it describes (programBank) and is imported as any bank is.
+// WAV samples they play — 8- or 16-bit, as long and as fast as their source
+// had them, unbounded by the 8 MiB pool. A program is a .tsii bank with its
+// pool left out: records at local slots (its own instrument in slot 1), its
+// I/S sections verbatim, a SAMPLE MAP saying where each archive sample lies in
+// the program's VIRTUAL pool (counted in frames), and an IGeo section for any
+// sample its records' 16-bit fields cannot describe. An import FITS the
+// program (samplefit.js — midi2taud's rules for a .sf2, the same arithmetic)
+// and lays its samples out in a Taud pool, so it becomes the bank it describes
+// at that tempo (programBanks) and is imported as any bank is.
 //
 // The reader works on a Uint8Array or a Blob (a File from storage): the
 // indexes come from the first chunks, a program and its samples by offset,
@@ -19,8 +22,11 @@ import {
   ixmpPatchLen, ixmpChanByteOffset,
 } from "./taud-const.js";
 import { parseIxmpSection } from "./taud-parse.js";
+import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven } from "./samplefit.js";
 
-export const TSAR_VERSION = 1;
+export const TSAR_VERSION = 2;
+/** The versions this reader takes: a version 1 program is already fitted (§11). */
+export const TSAR_VERSIONS = Object.freeze([1, 2]);
 export const TSAR_NO_BANK = 0xffff;
 export const TSAR_NO_PROGRAM = 0xff;
 export const TSAR_NO_FOLD = 0xffffffff;
@@ -28,7 +34,7 @@ export const TSAR_FLAG_MULTICHANNEL = 0x01;
 export const TSAR_FLAG_DRUM_KIT = 0x02;
 /** The archive-only sections (§7.4, §7.5): an import reads them and does not
  *  carry them into a project. */
-export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld", "IVbt"]);
+export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld", "IVbt", "IGeo", "ISrc"]);
 
 const RECORD_SIZE = 256;
 const FADE_RECORD = 0xffff;
@@ -96,7 +102,7 @@ export async function openTsar(src) {
     pos += 8 + n + (n & 1);
   }
   if (arc.version === null) throw new Error("tsar: no header");
-  if (arc.version !== TSAR_VERSION) throw new Error(`tsar: version ${arc.version} is not one this reader knows`);
+  if (!TSAR_VERSIONS.includes(arc.version)) throw new Error(`tsar: version ${arc.version} is not one this reader knows`);
   if (!seenPv || arc.source === "") throw new Error("tsar: the archive does not say what it was made from");
   return arc;
 }
@@ -184,8 +190,9 @@ export async function readProgram(arc, i) {
   return { records, map, sections };
 }
 
-/** A sample's PCM: { channels, frames, rate, data } — `data` interleaved, as
- *  the WAV keeps it (unsigned, $80 = zero). */
+/** A sample's PCM: { channels, frames, rate, bits, data } — `data`
+ *  interleaved, as the WAV keeps it: 8-bit unsigned ($80 = zero) in a
+ *  Uint8Array, or 16-bit signed in an Int16Array. */
 export async function readSample(arc, n) {
   const e = arc.samples[n];
   if (!e) throw new Error(`tsar: no sample ${n}`);
@@ -194,11 +201,11 @@ export async function readSample(arc, n) {
   return wavPcm(await arc.io.read(e.offset + 8, u32(ch, 4)), e.name);
 }
 
-/** An 8-bit PCM WAV's { channels, frames, rate, data }. */
+/** An 8- or 16-bit PCM WAV's { channels, frames, rate, bits, data }. */
 export function wavPcm(w, name = "") {
   if (fourcc(w, 0) !== "RIFF" || fourcc(w, 8) !== "WAVE") throw new Error(`tsar: sample ${name} is not a WAV file`);
   const end = Math.min(w.length, 8 + u32(w, 4));
-  let channels = 0, rate = 0;
+  let channels = 0, rate = 0, bits = 0;
   for (let p = 12; p + 8 <= end;) {
     const id = fourcc(w, p);
     const n = u32(w, p + 4);
@@ -206,13 +213,18 @@ export function wavPcm(w, name = "") {
       let tag = u16(w, p + 8);
       channels = u16(w, p + 10);
       rate = u32(w, p + 12);
-      const bits = u16(w, p + 22);
+      bits = u16(w, p + 22);
       if (tag === 0xfffe && n >= 40) tag = u16(w, p + 8 + 24);
-      if (tag !== 1 || bits !== 8) throw new Error(`tsar: sample ${name} is not 8-bit PCM`);
+      if (tag !== 1 || (bits !== 8 && bits !== 16)) throw new Error(`tsar: sample ${name} is not 8- or 16-bit PCM`);
     } else if (id === "data") {
       if (!channels) throw new Error(`tsar: sample ${name} has its data before its format`);
-      const data = w.subarray(p + 8, Math.min(w.length, p + 8 + n));
-      return { channels, frames: Math.floor(data.length / channels), rate, data };
+      const raw = w.subarray(p + 8, Math.min(w.length, p + 8 + n));
+      if (bits === 8) return { channels, frames: Math.floor(raw.length / channels), rate, bits, data: raw };
+      const frames = Math.floor(raw.length / (2 * channels));
+      const data = new Int16Array(frames * channels);
+      const dv = new DataView(raw.buffer, raw.byteOffset, frames * channels * 2);
+      for (let k = 0; k < data.length; k++) data[k] = dv.getInt16(2 * k, true);
+      return { channels, frames, rate, bits, data };
     }
     p += 8 + n + (n & 1);
   }
@@ -239,12 +251,6 @@ export function fadeStored(seconds, bpm) {
   return Math.min(4095, Math.max(1, roundEven(2560 / (seconds * bpm))));
 }
 
-/** To the nearest whole number, ties to even (Python's round). */
-function roundEven(x) {
-  const f = Math.floor(x);
-  const d = x - f;
-  return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
-}
 
 /** The auto-vibrato speed byte whose cycle lasts 1/`hz` s at `bpm` (§7.7):
  *  a cycle every 1024/speed ticks, a tick 2.5/bpm s. */
@@ -321,15 +327,71 @@ function joinIxmp(entries) {
 }
 
 /**
- * The bank a program describes (§9): its pool laid out from the map, its
- * fades and vibratos fitted to `bpm` from its IFdt and IVbt sections, and — with `fold` — its
- * multi-channel samples played as mono (§9.3: the index's fold sample where
- * there is one, else the mean of the channels; every patch's `s` block
- * dropped, and the patches IFld names with it). The result is the shape parseTaud gives a .tsii, ready for
- * `new Document()` and a bank import. The archive-only sections are left out.
- * @param {{bpm?: number, fold?: boolean}} opts  bpm defaults to the archive's reference tempo
+ * The bank a program describes (§9), as programBanks makes it for one
+ * program alone.
+ * @param {{bpm?: number, fold?: boolean, budget?: number}} opts
  */
-export async function programBank(arc, i, { bpm = null, fold = false } = {}) {
+export async function programBank(arc, i, opts = {}) {
+  return (await programBanks(arc, [i], opts))[0];
+}
+
+/**
+ * The banks `programs` describe, imported together (§9): each program's
+ * fades and vibratos fitted to `bpm` from its IFdt and IVbt sections; with
+ * `fold` its multi-channel samples played as mono (§9.3) and every patch's
+ * `s` block dropped, with the patches IFld names; then — a version 2 archive —
+ * every sample its records and patches play FITTED (§9.4: samplefit.js, the
+ * rules a .sf2 conversion fits a bank with): each to 65535 frames, then all
+ * of them, every program's, together into `budget` bytes. Each result is the
+ * shape parseTaud gives a .tsii, ready for `new Document()` and a bank
+ * import; the archive-only sections are left out.
+ * @param {{bpm?: number, fold?: boolean, budget?: number, onProgress?: (f: number) => void,
+ *          trim?: (k: number, program: object) => void, log?: (msg: string) => void}} opts
+ *   `bpm` defaults to the archive's reference tempo; `budget` to a whole pool.
+ *   `trim(k, program)` may drop patches from the k-th program before it is
+ *   fitted (`program.entries[…].patches`, a version 2 archive only; looseBank
+ *   gives it as a bank without samples to decide with).
+ */
+export async function programBanks(arc, programs, { bpm = null, fold = false, budget = SAMPLEBIN_SIZE, trim = null, log = null, onProgress = null } = {}) {
+  const tempo = bpm ?? arc.refBpm;
+  if (arc.version === 1) {
+    const out = [];
+    for (const [k, i] of programs.entries()) {
+      onProgress?.(k / programs.length);
+      out.push(await programBankV1(arc, i, tempo, fold));
+    }
+    onProgress?.(1);
+    return out;
+  }
+  const loose = [];
+  for (const [k, i] of programs.entries()) {
+    onProgress?.(0.1 * k / programs.length);
+    const lp = await looseProgram(arc, i, tempo, fold);
+    trim?.(k, lp);
+    loose.push(lp);
+  }
+  const out = await fitPrograms(arc, loose, { budget, log, onProgress: (f) => onProgress?.(0.1 + 0.9 * f) });
+  onProgress?.(1);
+  return out;
+}
+
+/** A loose program (programBanks' `trim`) as a bank with its records and
+ *  patches but no samples: enough to decide which patches a song reaches. */
+export function looseBank(lp) {
+  const image = new Uint8Array(SAMPLEINST_SIZE);
+  for (const [slot, r] of lp.records) image.set(r, SAMPLEBIN_SIZE + slot * RECORD_SIZE);
+  const kept = lp.entries.filter((e) => e.patches.length > 0)
+    .map((e) => ({ header: Uint8Array.from(e.header), patches: e.patches.map((p) => p.bytes) }));
+  const sections = [];
+  for (const s of lp.other) {
+    if (s.payload !== null) sections.push(s);
+    else if (kept.length > 0) sections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
+  }
+  return bankParsed(image, sections);
+}
+
+/** A version 1 program (§11): its pool laid out from the map as it is. */
+async function programBankV1(arc, i, tempo, fold) {
   const prog = await readProgram(arc, i);
   const image = new Uint8Array(SAMPLEINST_SIZE);
   for (const { addr, sample } of prog.map) {
@@ -359,7 +421,6 @@ export async function programBank(arc, i, { bpm = null, fold = false } = {}) {
   }
   for (const { slot, bytes } of prog.records) image.set(bytes, SAMPLEBIN_SIZE + slot * RECORD_SIZE);
 
-  const tempo = bpm ?? arc.refBpm;
   const fades = [];
   for (const s of prog.sections) if (s.fourcc === "IFdt") fades.push(...parseFadeTimes(s.payload));
   const drops = new Set();
@@ -438,6 +499,452 @@ export async function programBank(arc, i, { bpm = null, fold = false } = {}) {
       payload = joinIxmp(kept);
     }
     projSections.push({ fourcc: s.fourcc, payload });
+  }
+  return bankParsed(image, projSections);
+}
+
+/** IGeo payload (§7.8) → Map("slot:patch" → {length, playStart, loopStart,
+ *  loopEnd, rate}), patch "r" for the record's own. The first entry wins. */
+export function parseGeometry(payload) {
+  const out = new Map();
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  for (let p = 0; p + 24 <= payload.length; p += 24) {
+    const slot = dv.getUint16(p, true) & 0x3ff;
+    const patch = dv.getUint16(p + 2, true);
+    const key = `${slot}:${patch === FADE_RECORD ? "r" : patch}`;
+    if (out.has(key)) continue;
+    out.set(key, {
+      length: dv.getUint32(p + 4, true), playStart: dv.getUint32(p + 8, true),
+      loopStart: dv.getUint32(p + 12, true), loopEnd: dv.getUint32(p + 16, true), rate: dv.getUint32(p + 20, true),
+    });
+  }
+  return out;
+}
+
+/** ISrc payload (§7.9) → [{slot, patch (null = the record's own), zone}]: a
+ *  SoundFont zone as { igen: Map(oper → word), pgen, imod: [[src, dest,
+ *  amount, amtSrc, trans]], pmod, key, correction }, null for a kind this
+ *  reader does not know. Nothing imports these: they are kept for a later engine. */
+export function parseSourceZones(payload) {
+  if (payload.length < 2) return [];
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const nz = dv.getUint16(0, true);
+  let p = 2;
+  const zones = [];
+  for (let z = 0; z < nz; z++) {
+    if (p + 12 > payload.length) return [];
+    const kind = payload[p], key = payload[p + 1], correction = dv.getInt8(p + 2);
+    const gi = dv.getUint16(p + 4, true), gp = dv.getUint16(p + 6, true);
+    const mi = dv.getUint16(p + 8, true), mp = dv.getUint16(p + 10, true);
+    p += 12;
+    const gens = [];
+    for (let k = 0; k < gi + gp; k++, p += 4) gens.push([dv.getUint16(p, true), dv.getUint16(p + 2, true)]);
+    const mods = [];
+    for (let k = 0; k < mi + mp; k++, p += 10) {
+      mods.push([dv.getUint16(p, true), dv.getUint16(p + 2, true), dv.getInt16(p + 4, true),
+                 dv.getUint16(p + 6, true), dv.getUint16(p + 8, true)]);
+    }
+    zones.push(kind === 1 ? { igen: new Map(gens.slice(0, gi)), pgen: new Map(gens.slice(gi)),
+                              imod: mods.slice(0, mi), pmod: mods.slice(mi), key, correction } : null);
+  }
+  const out = [];
+  for (; p + 6 <= payload.length; p += 6) {
+    const patch = dv.getUint16(p + 2, true);
+    out.push({ slot: dv.getUint16(p, true) & 0x3ff, patch: patch === FADE_RECORD ? null : patch,
+               zone: zones[dv.getUint16(p + 4, true)] ?? null });
+  }
+  return out;
+}
+
+// ── version 2: a program read loose, fitted, laid out (§9.4) ─────────────────
+
+const VOL_ENV_BLOCK = 54;
+
+/** The fades and vibratos of a program's IFdt and IVbt at `tempo`: the
+ *  first entry for each record or patch wins (§7.4, §7.7). */
+function archiveTimes(sections, tempo) {
+  const t = { recFade: new Map(), patchFade: new Map(), recVib: new Map(), patchVib: new Map() };
+  for (const s of sections) {
+    if (s.fourcc === "IFdt") {
+      for (const f of parseFadeTimes(s.payload)) {
+        if (!(f.seconds > 0)) continue;
+        const key = `${f.slot}:${f.patch}`;
+        if (f.patch === null) { if (!t.recFade.has(f.slot)) t.recFade.set(f.slot, fadeStored(f.seconds, tempo)); }
+        else if (!t.patchFade.has(key)) t.patchFade.set(key, fadeStored(f.seconds, tempo));
+      }
+    } else if (s.fourcc === "IVbt") {
+      for (const v of parseVibratoTimes(s.payload)) {
+        if (!(v.hz > 0) || !(v.delay >= 0)) continue;
+        const key = `${v.slot}:${v.patch}`;
+        const val = [vibSpeedStored(v.hz, tempo), vibSweepStored(v.delay, tempo)];
+        if (v.patch === null) { if (!t.recVib.has(v.slot)) t.recVib.set(v.slot, val); }
+        else if (!t.patchVib.has(key)) t.patchVib.set(key, val);
+      }
+    }
+  }
+  return t;
+}
+
+/** A program as its parts, its fades and vibratos already at `tempo`:
+ *  { name, map, records: Map(slot → 256 bytes), geo (parseGeometry),
+ *    entries: [{header, slot, patches: [{k, bytes, sptr}]}], other: sections
+ *    to carry, stereoOf: Map("ptr:length" → its second channel's pointer) }.
+ *  `k` is a patch's place in the archive (what IFdt, IVbt, IFld and IGeo name),
+ *  `sptr` its second channel (null: none, or folded away). */
+async function looseProgram(arc, i, tempo, fold) {
+  const prog = await readProgram(arc, i);
+  const t = archiveTimes(prog.sections, tempo);
+  const records = new Map();
+  for (const { slot, bytes } of prog.records) {
+    const r = Uint8Array.from(bytes);
+    const fo = t.recFade.get(slot);
+    if (fo !== undefined) { r[172] = fo & 0xff; r[173] = (r[173] & 0xf0) | ((fo >> 8) & 0x0f); }
+    const vib = t.recVib.get(slot);
+    if (vib) { r[175] = vib[0]; r[176] = vib[1]; }
+    records.set(slot, r);
+  }
+  // The import fits what a record's and a patch's pointers name (§9.4); a
+  // program whose samples are also reached some other way — a formant
+  // instrument's slots, a lyric recipe, a pool region — is not imported yet,
+  // rather than imported with pointers into nothing.
+  const formant = [...records.values()].some((r) => u16(r, 2) === 0xffff && (r[0] >> 4) === 1);
+  const other24 = prog.sections.find((s) => s.fourcc === "ILyr" || s.fourcc === "SRgn");
+  if (formant || other24) {
+    throw new Error(`tsar: program ${arc.programs[i].name} plays samples through ${formant ? "a formant instrument" : other24.fourcc}, which this version cannot import from an archive yet`);
+  }
+  let geo = new Map();
+  const drops = new Set();
+  for (const s of prog.sections) {
+    if (s.fourcc === "IGeo") geo = parseGeometry(s.payload);
+    else if (s.fourcc === "IFld" && fold) for (const k of parseFoldDrops(s.payload)) drops.add(k);
+  }
+  const entries = [], other = [], stereoOf = new Map();
+  for (const s of prog.sections) {
+    if (s.fourcc !== "Ixmp") {
+      if (!TSAR_ONLY_SECTIONS.includes(s.fourcc)) other.push({ fourcc: s.fourcc, payload: Uint8Array.from(s.payload) });
+      continue;
+    }
+    if (!other.some((o) => o.fourcc === "Ixmp")) other.push({ fourcc: "Ixmp", payload: null });   // its place
+    for (const e of splitIxmp(s.payload)) {
+      const slot = e.header[0] | ((e.header[3] & 0x03) << 8);
+      const patches = [];
+      e.patches.forEach((p, k) => {
+        const fo = t.patchFade.get(`${slot}:${k}`);
+        if (fo !== undefined && (p[0] & 0x80)) { p[31 + 8] = fo & 0xff; p[31 + 9] = (fo >> 8) & 0xff; }
+        const vib = t.patchVib.get(`${slot}:${k}`);
+        if (vib && p[30] !== 0xff) { p[26] = vib[0]; p[27] = vib[1]; }
+        const so = ixmpChanByteOffset(p[0]);
+        let sptr = null;
+        if (so >= 0) {
+          const nch = (p[so] >>> 4) + 1;
+          if (nch > 2) throw new Error(`tsar: program ${arc.programs[i].name} plays a sample of ${nch} channels, which an import cannot fit yet`);
+          if (nch === 2) {
+            sptr = u32(p, so + 4);
+            const g = geo.get(`${slot}:${k}`);
+            stereoOf.set(`${u32(p, 7)}:${g ? g.length : u16(p, 11)}`, sptr);
+          }
+        }
+        if (fold && drops.has(`${slot}:${k}`)) return;   // only ever there for channel 2
+        let bytes = p;
+        if (fold && so >= 0) {
+          bytes = p.slice(0, so);
+          bytes[0] &= ~0x20;
+          sptr = null;
+        }
+        patches.push({ k, bytes, sptr });
+      });
+      entries.push({ header: e.header, slot, patches });
+    }
+  }
+  return { name: arc.programs[i].name, map: prog.map, records, geo, entries, other, stereoOf, fold };
+}
+
+/** Every sample a loose program's records and patches play, in the order
+ *  that lays them out (§9.4): slot by slot; slot 1 its record, then its
+ *  patches in their order; any other slot its patches, then its record —
+ *  where a conversion's zone order put the zone the record plays. */
+function programUsers(lp) {
+  const users = [];
+  const bySlot = new Map();
+  for (const e of lp.entries) {
+    if (!bySlot.has(e.slot)) bySlot.set(e.slot, []);
+    bySlot.get(e.slot).push(e);
+  }
+  const slots = [...new Set([...lp.records.keys(), ...bySlot.keys()])].sort((a, b) => a - b);
+  for (const slot of slots) {
+    const own = [];
+    const r = lp.records.get(slot);
+    const g = r && u16(r, 2) !== 0xffff ? lp.geo.get(`${slot}:r`) : null;   // not a metainstrument
+    const len = !r || u16(r, 2) === 0xffff ? 0 : g ? g.length : u16(r, 4);
+    if (len > 0) own.push({
+      slot, patch: null, ptr: u32(r, 0), len, ps: g ? g.playStart : u16(r, 8),
+      ls: g ? g.loopStart : u16(r, 10), le: g ? g.loopEnd : u16(r, 12),
+      rate: g ? g.rate : u16(r, 6), mode: r[14] & 0x03, sptr: null,
+    });
+    const players = [];
+    for (const e of bySlot.get(slot) ?? []) {
+      for (const p of e.patches) {
+        const b = p.bytes;
+        const g = lp.geo.get(`${slot}:${p.k}`);
+        players.push({
+          slot, patch: p, ptr: u32(b, 7),
+          len: g ? g.length : u16(b, 11), ps: g ? g.playStart : u16(b, 13),
+          ls: g ? g.loopStart : u16(b, 15), le: g ? g.loopEnd : u16(b, 17),
+          rate: g ? g.rate : u16(b, 19), mode: b[23] & 0x03, sptr: p.sptr,
+        });
+      }
+    }
+    // the program's own instrument plays its canonical zone first; a layer
+    // or an operator plays it among its patches, where its Ixmp list has it
+    users.push(...(slot === 1 ? [...own, ...players] : [...players, ...own]));
+  }
+  return users.filter((u) => u.len > 0);
+}
+
+/** Where a span of the virtual pool lies: { n (sample), c (channel), off }. */
+function locate(arc, lp, ptr, len) {
+  const map = lp.map;
+  let lo = 0, hi = map.length - 1, at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (map[mid].addr <= ptr) { at = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  const e = at >= 0 ? map[at] : null;
+  const info = e ? arc.samples[e.sample] : null;
+  if (info && info.frames > 0) {
+    const rel = ptr - e.addr;
+    const c = Math.floor(rel / info.frames);
+    const off = rel - c * info.frames;
+    if (c < info.channels && off + len <= info.frames) return { n: e.sample, c, off };
+  }
+  throw new Error(`tsar: program ${lp.name} plays a span (${ptr}, ${len} frames) that no sample of its map holds`);
+}
+
+/** The 8-bit frames of a located span (the top byte of a 16-bit one, as a
+ *  conversion takes it), or with `r` the mono mix of it and `r` (§9.3). */
+function spanFrames(pcm, at, len, r = null, pcmR = null) {
+  const out = new Uint8Array(len);
+  const ch = pcm.channels, d = pcm.data;
+  if (!r) {
+    for (let f = 0; f < len; f++) {
+      const v = d[(at.off + f) * ch + at.c];
+      out[f] = pcm.bits === 16 ? ((v >> 8) + 128) & 0xff : v;
+    }
+    return out;
+  }
+  const chR = pcmR.channels, dR = pcmR.data;
+  for (let f = 0; f < len; f++) {
+    const a = d[(at.off + f) * ch + at.c], b = dR[(r.off + f) * chR + r.c];
+    out[f] = pcm.bits === 16 ? ((((a + b) >> 1) >> 8) + 128) & 0xff
+      : (((a - 128) + (b - 128)) >> 1) + 128;
+  }
+  return out;
+}
+
+/** A patch's bytes with its volume-envelope block set to `block` (54 bytes)
+ *  or taken out (null). */
+function withPatchVolEnv(p, block) {
+  const at = 31 + ((p[0] & 0x80) ? 15 : 0);
+  const has = (p[0] & 0x02) !== 0;
+  const tail = p.subarray(at + (has ? VOL_ENV_BLOCK : 0));
+  const out = new Uint8Array(at + (block ? VOL_ENV_BLOCK : 0) + tail.length);
+  out.set(p.subarray(0, at), 0);
+  if (block) out.set(block, at);
+  out.set(tail, at + (block ? VOL_ENV_BLOCK : 0));
+  out[0] = block ? (out[0] | 0x02) : (out[0] & ~0x02);
+  return out;
+}
+
+function patchVolEnv(p) {
+  if (!(p[0] & 0x02)) return null;
+  const at = 31 + ((p[0] & 0x80) ? 15 : 0);
+  return p.slice(at, at + VOL_ENV_BLOCK);
+}
+
+/** A record's volume envelope as a patch's block: LOOP, SUSTAIN, the nodes. */
+function recordVolEnv(r) {
+  const b = new Uint8Array(VOL_ENV_BLOCK);
+  b[0] = r[15]; b[1] = r[16]; b[2] = r[189]; b[3] = r[190];
+  b.set(r.subarray(21, 71), 4);
+  return b;
+}
+
+function setRecordVolEnv(r, b) {
+  r[15] = b[0]; r[16] = b[1]; r[189] = b[2]; r[190] = b[3];
+  r.set(b.subarray(4, 54), 21);
+}
+
+let decayBlockCache = null;
+/** The synthesized loop's decay envelope (samplefit synthDecayVolEnv) as a block. */
+function decayBlock() {
+  if (decayBlockCache) return decayBlockCache;
+  const env = synthDecayVolEnv(10.0);
+  const b = new Uint8Array(VOL_ENV_BLOCK);
+  b[0] = env.loop & 0xff; b[1] = env.loop >> 8; b[2] = env.sustain & 0xff; b[3] = env.sustain >> 8;
+  env.nodes.forEach(([v, o], k) => { b[4 + 2 * k] = v; b[5 + 2 * k] = o; });
+  return (decayBlockCache = b);
+}
+
+const sameBytes = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
+const w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = (v >> 8) & 0xff; };
+const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0x10000) & 0xffff); };
+
+/** Loose programs → their banks: every sample they play fitted together
+ *  (§9.4), then each program's laid out in a pool of its own and its
+ *  records and patches pointed at it. */
+async function fitPrograms(arc, loose, { budget, log, onProgress }) {
+  const pcmCache = new Map();
+  const pcmOf = async (n) => {
+    let p = pcmCache.get(n);
+    if (!p) pcmCache.set(n, (p = await readSample(arc, n)));
+    return p;
+  };
+  // The windows: one per span of the archive's samples (and second channel,
+  // or fold), however many records, patches and programs play it.
+  const windows = new Map();
+  const perProgram = [];
+  for (const [k, lp] of loose.entries()) {
+    onProgress?.(0.8 * k / loose.length);
+    const users = programUsers(lp);
+    const own = new Map();                // window key → [users]
+    for (const u of users) {
+      const at = locate(arc, lp, u.ptr, u.len);
+      u.base = u.ptr - at.c * arc.samples[at.n].frames - at.off;   // its sample's place
+      const info = arc.samples[at.n];
+      let r = null, mix = null;
+      if (!lp.fold) {
+        // a record plays the left channel of the stereo sample a patch of the
+        // same span plays, as a conversion points it there
+        const second = u.patch ? u.sptr : lp.stereoOf.get(`${u.ptr}:${u.len}`) ?? null;
+        if (second !== null) r = locate(arc, lp, second, u.len);
+      } else {
+        // a fold plays a span mixed with its second channel (§9.3): the one a
+        // patch of the same span names, else the next channel at the same place
+        const second = lp.stereoOf.get(`${u.ptr}:${u.len}`) ?? null;
+        if (second !== null) mix = locate(arc, lp, second, u.len);
+        else if (info.channels > 1 && at.c === 0) mix = { n: at.n, c: 1, off: at.off };
+      }
+      const key = `${at.n}/${at.c}/${at.off}/${u.len}` + (r ? `|${r.n}/${r.c}/${r.off}` : "") + (mix ? `+${mix.n}/${mix.c}/${mix.off}` : "");
+      let w = windows.get(key);
+      if (!w) {
+        const pcm = await pcmOf(at.n);
+        const data = mix ? spanFrames(pcm, at, u.len, mix, await pcmOf(mix.n)) : spanFrames(pcm, at, u.len);
+        const dataR = r ? spanFrames(await pcmOf(r.n), r, u.len) : null;
+        w = {
+          name: info.name, data, dataR, rate: u.rate,
+          loopNative: (u.mode !== 0 && u.le - u.ls >= 2) ? [u.ls, u.le] : null,
+          loops: new Map(),
+        };
+        windows.set(key, w);
+      }
+      if (u.mode !== 0 && u.le - u.ls >= 2) w.loops.set(`${u.ls}:${u.le}`, [u.ls, u.le]);
+      if (!own.has(key)) own.set(key, []);
+      own.get(key).push(u);
+    }
+    perProgram.push(own);
+  }
+  onProgress?.(0.8);
+  fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log });
+  return loose.map((lp, k) => layOut(lp, perProgram[k], windows));
+}
+
+/** One program's bank: its windows laid out from 0 in the order of their
+ *  first place in the virtual pool, its records and patches rewritten. */
+function layOut(lp, own, windows) {
+  const image = new Uint8Array(SAMPLEINST_SIZE);
+  // First met, in programUsers' order; a window only a record plays goes
+  // where its sample lies in the virtual pool, which keeps a conversion's
+  // order (§9.4) — before the first window of a sample that lies after it.
+  const order = [];
+  const base = (key) => own.get(key)[0].base;
+  for (const key of own.keys()) {
+    if (own.get(key).some((u) => u.patch)) { order.push(key); continue; }
+    const at = order.findIndex((k) => base(k) > base(key));
+    if (at < 0) order.push(key); else order.splice(at, 0, key);
+  }
+  let pos = 0;
+  const placed = new Map();
+  for (const key of order) {
+    const w = windows.get(key);
+    let dataR = w.dataR;
+    if (dataR && pos + 2 * w.data.length > SAMPLEBIN_SIZE) dataR = null;   // falls back to mono
+    const n = Math.min(w.data.length, SAMPLEBIN_SIZE - pos);
+    let synth = w.synthLoop;
+    if (synth && n < w.data.length) {
+      const le = Math.min(n - 1, synth[1]);
+      synth = [Math.max(0, Math.min(le - 2, synth[0])), le];
+    }
+    image.set(w.data.subarray(0, n), pos);
+    const at = { offset: pos, offsetR: null, length: n, synth, w };
+    pos += n;
+    if (dataR) {
+      image.set(dataR.subarray(0, n), pos);
+      at.offsetR = pos;
+      pos += n;
+    }
+    placed.set(key, at);
+  }
+
+  // Each slot's volume envelope before anything changes, and the records'
+  // own windows (a synthesized loop's decay replaces the envelope).
+  const origEnv = new Map();
+  for (const [slot, r] of lp.records) origEnv.set(slot, recordVolEnv(r));
+  const decayed = new Map();               // slot → the record's window decays
+  const patchDecay = new Map();            // patch object → its window decays
+  for (const [key, us] of own) {
+    const at = placed.get(key);
+    for (const u of us) {
+      const ratio = at.w.ratio;
+      const rate = Math.max(1, Math.min(0xffff, roundEven(u.rate * ratio)));
+      let ls, le, mode;
+      if (at.synth) [ls, le, mode] = [at.synth[0], at.synth[1], 1];
+      else { [ls, le] = scaleLoop(u.ls, u.le, ratio, at.length); mode = null; }
+      const ps = u.ps === 0 ? 0 : Math.min(0xffff, Math.max(0, Math.min(at.length - 1, roundEven(u.ps * ratio))));
+      const len = Math.min(at.length, 0xffff);
+      if (u.patch) {
+        let b = u.patch.bytes;
+        w32(b, 7, at.offset); w16(b, 11, len); w16(b, 13, ps);
+        w16(b, 15, Math.min(0xffff, ls)); w16(b, 17, Math.min(0xffff, le)); w16(b, 19, rate);
+        if (mode !== null) b[23] = (b[23] & ~0x07) | mode;
+        const so = ixmpChanByteOffset(b[0]);
+        if (so >= 0) {
+          if (at.offsetR !== null) w32(b, so + 4, at.offsetR);
+          else { b = b.slice(0, so); b[0] &= ~0x20; }       // no room for its second channel
+        }
+        u.patch.bytes = b;
+        patchDecay.set(u.patch, at.w.synthDecay !== null);
+      } else {
+        const r = lp.records.get(u.slot);
+        w32(r, 0, at.offset); w16(r, 4, len); w16(r, 6, rate); w16(r, 8, ps);
+        w16(r, 10, Math.min(0xffff, ls)); w16(r, 12, Math.min(0xffff, le));
+        if (mode !== null) r[14] = (r[14] & ~0x07) | mode;
+        decayed.set(u.slot, at.w.synthDecay !== null);
+      }
+    }
+  }
+  // A synthesized loop fades under the decay envelope (samplefit); a patch
+  // carries an envelope of its own exactly where it differs from its record's,
+  // as a conversion writes it.
+  for (const e of lp.entries) {
+    const recDecays = decayed.get(e.slot) === true;
+    if (!recDecays && !e.patches.some((p) => patchDecay.get(p))) continue;
+    const orig = origEnv.get(e.slot) ?? new Uint8Array(VOL_ENV_BLOCK);
+    const effRec = recDecays ? decayBlock() : orig;
+    for (const p of e.patches) {
+      const effPatch = patchDecay.get(p) ? decayBlock() : (patchVolEnv(p.bytes) ?? orig);
+      p.bytes = withPatchVolEnv(p.bytes, sameBytes(effPatch, effRec) ? null : effPatch);
+    }
+  }
+  for (const [slot, d] of decayed) if (d) setRecordVolEnv(lp.records.get(slot), decayBlock());
+
+  for (const [slot, r] of lp.records) image.set(r, SAMPLEBIN_SIZE + slot * RECORD_SIZE);
+  // an instrument left with no patch has no entry, and a bank with none no section
+  const kept = lp.entries.filter((e) => e.patches.length > 0)
+    .map((e) => ({ header: e.header, patches: e.patches.map((p) => p.bytes) }));
+  const projSections = [];
+  for (const s of lp.other) {
+    if (s.payload !== null) projSections.push(s);
+    else if (kept.length > 0) projSections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
   }
   return bankParsed(image, projSections);
 }

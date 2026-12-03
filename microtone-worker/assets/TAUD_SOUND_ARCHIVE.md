@@ -2,7 +2,9 @@
 
 This document defines the **Taud Sound Archive** (TSAR, `.tsar`): a library of ready-made Taud instruments and the samples they play, from which an editor imports any instrument without reading the rest. It is what a soundfont becomes when Microtone takes it into its library, and what a folder of SFZ instruments becomes; it holds everything a Taud instrument can be — sampled, layered, FM, OPL, PSG, formant and lyric instruments, keyboard maps with round robin and random zones, mixing chains, notations — which a SoundFont cannot.
 
-An archive stores **instruments and samples, never a song**. Its instruments are Taud's own records and sections, byte for byte as the [Taud File Format](TAUD_FILE_FORMAT.md) defines them; its samples are 8-bit WAV files, stored whole. What makes it a format of its own is that its samples are **not in a sample pool**: an archive may hold any number of them, far beyond the 8 MiB a project's pool holds, and an instrument's samples are laid into a project's pool only when that instrument is imported.
+An archive stores **instruments and samples, never a song**. Its instruments are Taud's own records and sections, byte for byte as the [Taud File Format](TAUD_FILE_FORMAT.md) defines them; its samples are 8- or 16-bit WAV files, stored **whole and as they were recorded** — never cut to a length, resampled or shaped to fit a pool. What makes it a format of its own is that its samples are **not in a sample pool**: an archive may hold any number of them, of any length, far beyond the 8 MiB a project's pool holds, and an instrument's samples are fitted and laid into a project's pool only when that instrument is imported ([§9.4](#9-4-fitting-the-samples)).
+
+An archive is written for engines that do not exist yet as much as for the one that does. What today's Taud cannot play — a sample longer than 65535 frames, a rate above 65535 Hz, 16 bits a sample, the source's own synthesis parameters ([§7.9](#7-9-isrc-source-zones)) — an archive keeps rather than drops, and an import makes of it what the engine it imports for can play.
 
 - **Created** by CuriousTorvald, 2026-12-03.
 - **Endianness** — little, everywhere, as in every RIFF file.
@@ -21,11 +23,12 @@ A **program** is one instrument as a person picks it — *Acoustic Grand Piano*,
 
 - its instruments are 256-byte records ([File Format §7](TAUD_FILE_FORMAT.md#7-instrument-records)) in slots numbered as a bank numbers them, its own instrument in slot 1;
 - its keyboard maps, pitch extensions, mixing chains, lyrics, notations and names are the sections a `.tsii` carries — `Ixmp`, `IPit`, `IMix`, `ILyr`, `INtn`, `INam` and the rest — unchanged;
-- every pointer into the pool, in a record or in a section, is an address in a pool of the program's own, its **virtual pool**, which no file stores.
+- every pointer into the pool, in a record or in a section, is an address in a pool of the program's own, its **virtual pool**, which no file stores; its addresses count **frames** of one channel, whatever a sample's resolution;
+- where a sample's length, loop points or rate do not fit a record's or a patch's 16-bit fields, the fields hold them clamped and `IGeo` holds them whole ([§7.8](#7-8-igeo-sample-geometry)).
 
-What the program has in place of the pool is a **sample map**: where in its virtual pool each of the archive's samples it plays would lie. Laying the samples out as the map says rebuilds the pool, and the program becomes the `.tsii` it describes — so importing a program is importing a bank, and every rule a bank import follows, an archive import follows.
+What the program has in place of the pool is a **sample map**: where in its virtual pool each of the archive's samples it plays would lie. Laying the samples out as the map says — fitted, where a sample is too long or the pool too small ([§9.4](#9-4-fitting-the-samples)) — rebuilds the pool, and the program becomes the `.tsii` it describes — so importing a program is importing a bank, and every rule a bank import follows, an archive import follows.
 
-A **sample** is a recording: a WAV file of unsigned 8-bit PCM, any length, one to eight channels, stored in the archive as it would be on disk. Its bytes are already what a Taud pool holds — WAV's 8-bit PCM is unsigned with `$80` as zero, as the pool is — so a mono sample goes into a pool unchanged, and a stereo one is only split into its channels. Many programs may play one sample, and an archive stores it once.
+A **sample** is a recording: a WAV file of unsigned 8-bit or signed 16-bit PCM, any length, one to eight channels, at its own rate, stored in the archive as it would be on disk. An 8-bit sample's bytes are already what a Taud pool holds — WAV's 8-bit PCM is unsigned with `$80` as zero, as the pool is — and a 16-bit one comes to them by its top byte ([§9.4](#9-4-fitting-the-samples)). Many programs may play one sample, and an archive stores it once, whole: a program that plays only part of it names a **window** of it.
 
 Why a virtual pool and not a sample number in every pointer field: the fields are of three widths — 32 bits in a record and an `Ixmp` patch, 24 bits in a formant instrument's slots and in a lyric recipe — and several are not even pointers to a sample's start but windows into a long recording. A virtual pool keeps every field exactly as Taud writes it, so a program needs no relocation rules of its own, and a field Taud adds later needs none either.
 
@@ -58,7 +61,7 @@ An archive is not compressed as a whole. Its layout is made for reading a part o
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | `U16` | Format version — 1 |
+| 0 | `U16` | Format version — 2 ([§12](#12-version-history) for version 1) |
 | 2 | `U16` | Flags — **RESERVED** (0) |
 | 4 | `U32` | Number of programs |
 | 8 | `U32` | Number of samples |
@@ -94,7 +97,7 @@ The **source notes** are what the source's authors asked to travel with their wo
 
 ### 4.2 `LIST 'INFO'` — archive strings
 
-OPTIONAL. Strings of the archive's own, as sub-chunks of a RIFF `INFO` list, each a NUL-terminated UTF-8 string: `INAM` the archive's name, as a library shows it; `ICMT` a comment; `ISFT` the program that wrote it (`sf2tsar 1`). Other `INFO` ids **MAY** appear and are **IGNORED** — `ICOP` among them: the archive's copyright is its provenance's ([§4.1](#4-1-tspv-provenance)). An archive with no `INAM` is shown by its source.
+OPTIONAL. Strings of the archive's own, as sub-chunks of a RIFF `INFO` list, each a NUL-terminated UTF-8 string: `INAM` the archive's name, as a library shows it; `ICMT` a comment; `ISFT` the program that wrote it (`sf2tsar 2`). Other `INFO` ids **MAY** appear and are **IGNORED** — `ICOP` among them: the archive's copyright is its provenance's ([§4.1](#4-1-tspv-provenance)). An archive with no `INAM` is shown by its source.
 
 ## 5. `tsPI` — program index
 
@@ -103,7 +106,7 @@ One entry per program, in program order, each:
 | Type | Field |
 |---|---|
 | `U32` | Offset of the program's `tsPR` chunk |
-| `U32` | **Pool size**: bytes of the program's virtual pool its map fills ([§7.2](#7-2-the-sample-map)) — the pool it needs when imported alone, before any fold ([§9](#9-importing)) |
+| `U32` | **Pool size**: the pool bytes the program takes when imported alone, its samples fitted to a sample's length limit but not to a pool ([§9.4](#9-4-fitting-the-samples)), before any fold — what it costs, and so whether it fits as it is ([§9.2](#9-2-what-a-program-needs)) |
 | `U16` | MIDI bank — the SoundFont's bank number (128 for its percussion), or `$FFFF` for none |
 | `U8` | MIDI program, 0…127, or `$FF` for none |
 | `U8` | Flags: bit 0 = it plays a sample of more than one channel; bit 1 = it is a **drum kit**; bits 2…7 **RESERVED** |
@@ -131,7 +134,7 @@ One entry per sample, in sample order — a sample's **number** is its place her
 | `U16` | `n`, the name's length in bytes |
 | `Byte[n]` | The sample's name, UTF-8 |
 
-The number of entries is the header's. Frames and channels **MUST** be the WAV's own ([§8](#8-wav-samples)), and frames × channels **MUST NOT** exceed 8 388 608 — a pool's whole size, which no instrument can play more of. A fold names a sample of one channel and as many frames; it is a sample like any other and **MAY** be played by a program in its own right.
+The number of entries is the header's. Frames and channels **MUST** be the WAV's own ([§8](#8-wav-samples)). There is no limit on a sample's length but the file's: fitting it to what an engine plays is an import's work ([§9.4](#9-4-fitting-the-samples)). A fold names a sample of one channel and as many frames; it is a sample like any other and **MAY** be played by a program in its own right.
 
 ## 7. `tsPR` — programs
 
@@ -160,11 +163,11 @@ Each entry:
 | `U32` | **Address** in the program's virtual pool |
 | `U32` | Sample number ([§6](#6-tssi-sample-index)) |
 
-The entry says where that sample lies in the virtual pool. A sample of `c` channels and `f` frames takes `c × f` bytes there, **channel by channel**: channel *k* begins at `address + k × f`, as a pool region's channels do ([File Format §9.9](TAUD_FILE_FORMAT.md#9-9-srgn-sample-pool-regions)) — so the WAV's interleaved frames are laid out split, and a stereo patch's two pointers name the two halves ([File Format §9.11](TAUD_FILE_FORMAT.md#9-11-ixmp-patch-records)).
+The entry says where that sample lies in the virtual pool. A sample of `c` channels and `f` frames takes `c × f` addresses there — one a frame of one channel, at 8 bits or 16 — **channel by channel**: channel *k* begins at `address + k × f`, as a pool region's channels do ([File Format §9.9](TAUD_FILE_FORMAT.md#9-9-srgn-sample-pool-regions)) — so the WAV's interleaved frames are laid out split, and a stereo patch's two pointers name the two halves ([File Format §9.11](TAUD_FILE_FORMAT.md#9-11-ixmp-patch-records)).
 
-Entries are in ascending address order, and no two **MAY** overlap. Every span **MUST** end at or below `$800000`, the end of a pool; the program's **pool size** in the index is the end of its last entry. A producer **SHOULD** lay them out from 0 with no gaps, so that the pool size is what the program costs.
+Entries are in ascending address order, and no two **MAY** overlap; the last **MUST** end at or below `$FFFFFFFF`. A producer **SHOULD** lay them out from 0 with no gaps, **in the order a conversion of the source would have pooled them** — the order its records and patches first play them in — since an import lays the windows out in that order ([§9.4](#9-4-fitting-the-samples)). In a program with a formant instrument, no entry **MAY** cover the address `$800000`, the instrument's empty pool range.
 
-**Every pool pointer in the program is an address in this pool**, and every span a pointer names **MUST** lie inside one channel of one map entry — the base record's sample, a formant instrument's source and consonant slots and its pool range ([File Format §7.6](TAUD_FILE_FORMAT.md#7-6-metainstrument-type-1-formant-instruments)), an `Ixmp` patch's pointer and its `s` block's ([File Format §9.11](TAUD_FILE_FORMAT.md#9-11-ixmp-patch-records)), a lyric recipe ([File Format §9.17](TAUD_FILE_FORMAT.md#9-17-ilyr-lyric-instruments)), a pool region ([File Format §9.9](TAUD_FILE_FORMAT.md#9-9-srgn-sample-pool-regions)). A pointer may name any window of a sample — a long recording cut into instruments keeps its windows. A field that names no sample keeps the value Taud gives it: a length of 0, and a formant instrument's empty pool range, `$800000`, which no map entry can reach. A span that lies outside every entry, or across two, is **INVALID**.
+**Every pool pointer in the program is an address in this pool**, and every span a pointer names **MUST** lie inside one channel of one map entry — the base record's sample, a formant instrument's source and consonant slots and its pool range ([File Format §7.6](TAUD_FILE_FORMAT.md#7-6-metainstrument-type-1-formant-instruments)), an `Ixmp` patch's pointer and its `s` block's ([File Format §9.11](TAUD_FILE_FORMAT.md#9-11-ixmp-patch-records)), a lyric recipe ([File Format §9.17](TAUD_FILE_FORMAT.md#9-17-ilyr-lyric-instruments)), a pool region ([File Format §9.9](TAUD_FILE_FORMAT.md#9-9-srgn-sample-pool-regions)). A pointer may name any window of a sample — a long recording cut into instruments keeps its windows. A field that names no sample keeps the value Taud gives it: a length of 0, and a formant instrument's empty pool range, `$800000`. A span that lies outside every entry, or across two, is **INVALID**.
 
 The virtual pool is the program's alone. Two programs **MAY** place one sample at different addresses, and a sample **MAY** appear in a program's map more than once — never at overlapping addresses.
 
@@ -172,7 +175,7 @@ The virtual pool is the program's alone. Two programs **MAY** place one sample a
 
 After the map, to the end of the payload, the program's sections, framed as Project Data sections are — `Byte[4]` FourCC, `U32` length, the payload, no padding ([File Format §9](TAUD_FILE_FORMAT.md#9-project-data)) — but with no Project Data magic before them.
 
-A program **MAY** carry the sections a `.tsii` carries — the instrument- and sample-scoped ones, whose FourCCs begin with `I` or `S` ([File Format §8](TAUD_FILE_FORMAT.md#8-tsii-and-tpif)) — and the sections only an archive has: `IFdt` ([§7.4](#7-4-ifdt-fade-times)), `IMid` ([§7.5](#7-5-imid-midi-playing)), `IFld` ([§7.6](#7-6-ifld-patches-a-fold-drops)) and `IVbt` ([§7.7](#7-7-ivbt-vibrato-times)). Those are **archive-only**: they say how to import a program and how to play it from MIDI, not what the instrument is, and an import **MUST NOT** carry them into the project. Every other section means what it means in a `.tsii`, of the program's slots and its virtual pool: `INam` names the slots, `SNam` the census of spans the program's records claim, `Ixmp` maps the slots' keyboards, `IMix` holds the chains the records' byte 255 names, numbered within the program. A section of any other scope is **IGNORED**, and a reader **MUST** skip a FourCC it does not know.
+A program **MAY** carry the sections a `.tsii` carries — the instrument- and sample-scoped ones, whose FourCCs begin with `I` or `S` ([File Format §8](TAUD_FILE_FORMAT.md#8-tsii-and-tpif)) — and the sections only an archive has: `IFdt` ([§7.4](#7-4-ifdt-fade-times)), `IMid` ([§7.5](#7-5-imid-midi-playing)), `IFld` ([§7.6](#7-6-ifld-patches-a-fold-drops)), `IVbt` ([§7.7](#7-7-ivbt-vibrato-times)), `IGeo` ([§7.8](#7-8-igeo-sample-geometry)) and `ISrc` ([§7.9](#7-9-isrc-source-zones)). Those are **archive-only**: they say how to import a program, how to play it from MIDI and what it was made from, not what the instrument is in a project, and an import **MUST NOT** carry them into the project. Every other section means what it means in a `.tsii`, of the program's slots and its virtual pool: `INam` names the slots, `SNam` the census of spans the program's records claim, `Ixmp` maps the slots' keyboards, `IMix` holds the chains the records' byte 255 names, numbered within the program. A section of any other scope is **IGNORED**, and a reader **MUST** skip a FourCC it does not know.
 
 Slot 1's name in `INam` **SHOULD** be the program's name in the index, or its last part when the name is a path.
 
@@ -202,7 +205,7 @@ Besides the fades, only an auto-vibrato converted from a rate and a delay needs 
 
 ### 7.5 `IMid` — MIDI playing
 
-OPTIONAL, archive-only. What a MIDI conversion needs to play the program that its records do not say: the **volume** each MIDI velocity sounds at, and the **exclusive classes** that cut one note short when another starts (a closed hi-hat choking an open one). A SoundFont says both through its zones, which a program no longer has; a converter that writes a song through an archive ([§9.4](#9-4-playing-midi-through-an-archive)) reads them here.
+OPTIONAL, archive-only. What a MIDI conversion needs to play the program that its records do not say: the **volume** each MIDI velocity sounds at, and the **exclusive classes** that cut one note short when another starts (a closed hi-hat choking an open one). A SoundFont says both through its zones, which a program no longer has; a converter that writes a song through an archive ([§9.5](#9-5-playing-midi-through-an-archive)) reads them here.
 
 | Type | Field |
 |---|---|
@@ -244,6 +247,53 @@ with `round` to the nearest whole number, **ties to even**: the speed runs a cyc
 
 An auto-vibrato no entry names is **tick-bound**, and an import takes it as it stands. An entry naming a slot or a patch the program does not have, or a patch that does not override the record's auto-vibrato, is **IGNORED**, as is every entry after the first for one auto-vibrato.
 
+### 7.8 `IGeo` — sample geometry
+
+OPTIONAL, archive-only. A record's and a patch's sample fields are 16 bits wide — length, play start, loop start and end, rate ([File Format §7.1](TAUD_FILE_FORMAT.md#7-1-byte-map), [§9.11](TAUD_FILE_FORMAT.md#9-11-ixmp-patch-records)) — and a sample an archive keeps whole may need more. Where one of them does not fit, the field holds it clamped to `$FFFF`, and this section holds all five as they are.
+
+The payload is a repetition of 24-byte entries:
+
+| Type | Field |
+|---|---|
+| `U16` | Bits 0…9 the slot; bits 10…15 **RESERVED** (0) |
+| `U16` | `$FFFF` for the record's own sample; otherwise the number of a patch in the slot's `Ixmp` list, counting from 0, as `IFdt` counts |
+| `U32` | Length, frames |
+| `U32` | Play start, frames |
+| `U32` | Loop start, frames |
+| `U32` | Loop end, frames |
+| `U32` | Rate, Hz: the sample's rate at C4, as the record's or patch's field |
+
+A producer **SHOULD** write an entry only where a value exceeds `$FFFF`; where there is none, the 16-bit fields say it. A reader takes the entry's values in place of the fields' — every one of the five, as the entry has them. An entry naming a slot or a patch the program does not have, or one with no sample, is **IGNORED**, as is every entry after the first for one record or patch.
+
+### 7.9 `ISrc` — source zones
+
+OPTIONAL, archive-only. The **source's own parameters** for each record and patch it made: what the source said, as it said it, for an engine or an editor that can make more of them than a conversion did. Today's import reads none of it. A producer **SHOULD** write it, and **MUST NOT** write anything into it that the source did not say.
+
+The payload is a table of zones, then entries naming them:
+
+| Type | Field |
+|---|---|
+| `U16` | `z`, the number of zones |
+| `z` × zone | The zones, each as below |
+| `Byte[*]` | To the end: 6-byte entries — `U16` bits 0…9 the slot, bits 10…15 **RESERVED** (0); `U16` `$FFFF` for the record, else the number of a patch in the slot's `Ixmp` list, as `IFdt` counts; `U16` the number of a zone in the table |
+
+A zone:
+
+| Type | Field |
+|---|---|
+| `U8` | **Kind**: 1 = a SoundFont 2 zone. A reader **MUST** skip a zone of a kind it does not know (its lengths below still frame it) |
+| `U8` | The sample's original key, 0…127, or 255 for none |
+| `S8` | The sample's pitch correction, cents |
+| `U8` | **RESERVED** (0) |
+| `U16` | `gi`, the number of the instrument level's generators |
+| `U16` | `gp`, the number of the preset level's generators |
+| `U16` | `mi`, the number of the instrument level's modulators |
+| `U16` | `mp`, the number of the preset level's modulators |
+| (`gi` + `gp`) × 4 bytes | The generators, the instrument level's first: `U16` the generator, `U16` its amount as the SoundFont stores it (a signed amount two's-complement, a range low \| high × 256) |
+| (`mi` + `mp`) × 10 bytes | The modulators, the instrument level's first: `U16` source, `U16` destination, `S16` amount, `U16` amount source, `U16` transform — the SoundFont's own words |
+
+For a SoundFont, a level's generators are its zone's merged over its global zone (the zone's own value where it has one, SoundFont 2.04 §9.4), less `instrument` (41) and `sampleID` (53), which name the font's own records and are the archive's map's to say. A level's modulators are its global zone's, but where the zone has one with the same source, destination and amount source, the zone's (SoundFont 2.04 §9.5.1). Generators are in ascending order. Zones with the same bytes are stored once.
+
 ## 8. WAV samples
 
 Each `wav ` chunk's payload **is a WAV file**, from its `RIFF` to its last byte, as it would be written to disk: cutting the payload out gives a file any audio program opens. Its own RIFF size plus 8 **MUST** be the payload's length.
@@ -253,10 +303,10 @@ The archive wraps the file in a chunk of its own rather than placing its `RIFF` 
 The WAV **MUST** be:
 
 - **PCM**: format tag 1, or `$FFFE` (extensible) with the PCM sub-format;
-- **8 bits** per sample — unsigned, `$80` the zero level, which is WAV's own rule for 8-bit PCM and the pool's;
+- **8 bits** per sample — unsigned, `$80` the zero level, which is WAV's own rule for 8-bit PCM and the pool's — or **16 bits**, signed, as WAV has them;
 - of the channels and frames the sample index gives; its `data` chunk `frames × channels` bytes.
 
-Its sample rate is the rate the recording was made or converted at. It is what a program other than an editor plays the file at; **what an instrument plays it at is the instrument's** — a record's or a patch's rate at C4 — and a reader **MUST NOT** take the WAV's rate for it. Any other chunk the WAV carries — `smpl` loop points, a `LIST 'INFO'` with its name, `cue ` points — is for other programs, and an archive reader **MUST** ignore it: the records' loop points and the index's names are the archive's.
+Its sample rate is the rate the recording was made at — an archive does not resample. It is what a program other than an editor plays the file at; **what an instrument plays it at is the instrument's** — a record's or a patch's rate at C4 — and a reader **MUST NOT** take the WAV's rate for it. Any other chunk the WAV carries — `smpl` loop points, a `LIST 'INFO'` with its name, `cue ` points — is for other programs, and an archive reader **MUST** ignore it: the records' loop points and the index's names are the archive's.
 
 A sample is stored **once**, however many programs play it. A producer **SHOULD NOT** store two samples with the same bytes.
 
@@ -264,8 +314,8 @@ A sample is stored **once**, however many programs play it. A producer **SHOULD 
 
 To import a program is to import the `.tsii` it describes:
 
-1. **Build its pool.** For each map entry, read the sample's `data` and lay it at the entry's address, channel by channel ([§7.2](#7-2-the-sample-map)). The pool is the program's pool size long.
-2. **Fit its fades and vibratos** to the destination's tempo from its `IFdt` and `IVbt` sections ([§7.4](#7-4-ifdt-fade-times), [§7.7](#7-7-ivbt-vibrato-times)), in the records and the patches as a bank holds them, and leave the archive-only sections behind.
+1. **Fit its fades and vibratos** to the destination's tempo from its `IFdt` and `IVbt` sections ([§7.4](#7-4-ifdt-fade-times), [§7.7](#7-7-ivbt-vibrato-times)), in the records and the patches as a bank holds them, and leave the archive-only sections behind.
+2. **Build its pool.** Read each window its records and patches play out of the samples the map lays out, fit them ([§9.4](#9-4-fitting-the-samples)), and lay them into a pool of the program's own, every pointer and sample field rewritten to match.
 3. **Import the bank**: records into free slots — slot 1 into a slot a pattern can name, `$01`…`$FF` — with every reference between them rewritten, the samples into the project's pool with every pointer rewritten, the sections merged as a bank's are.
 
 How an editor places a bank — which slots, where in its pool, what it does when the pool is full — is the editor's, and an import from an archive follows the same rules.
@@ -276,23 +326,34 @@ An editor importing several programs **MAY** import them as one bank, their slot
 
 ### 9.2 What a program needs
 
-A program's pool size is what it takes when imported alone. An editor **SHOULD** say so before it imports one that does not fit the free pool, and **MAY** use the index's pool sizes to say which programs would.
+A program's pool size is what it takes when imported alone, its samples as long as an engine plays. Programs whose pool sizes together exceed the room the destination has left are shrunk to fit it ([§9.4](#9-4-fitting-the-samples)); an editor **SHOULD** say so before it imports them, and **MAY** use the index's pool sizes to say which programs would fit as they are.
 
 ### 9.3 Folding a multi-channel sample
 
-An editor **MAY** import a multi-channel sample as mono — a project that cannot spare the pool bytes, a player without stereo. It then plays the sample's **fold** where the sample index names one ([§6](#6-tssi-sample-index)): a mono rendition its producer made from the source at full resolution, which no editor could make again from the 8-bit channels. With no fold named, it folds the sample itself, each frame the mean of its channels' signed values (byte − 128), rounded toward negative infinity, plus 128.
+An editor **MAY** import a multi-channel sample as mono — a project that cannot spare the pool bytes, a player without stereo. It then plays the sample's **fold** where the sample index names one ([§6](#6-tssi-sample-index)): a mono rendition its producer made from the source at full resolution. With no fold named, it folds the window itself, before it is fitted: of a 16-bit sample, each frame the mean of its two channels' values rounded toward negative infinity, then its top byte plus 128 — what a conversion of the source does; of an 8-bit one, the mean of the channels' signed values (byte − 128), rounded toward negative infinity, plus 128, which is at most one step from the conversion's. A loop synthesized over a fold ([§9.4](#9-4-fitting-the-samples)) is searched for in the folded frames.
 
 Folded, a patch loses its `s` block and points at the folded span — or goes, when the program's `IFld` names it ([§7.6](#7-6-ifld-patches-a-fold-drops)) — and its own pan stays as the program has it: a producer that turned a stereo pair into one patch has already dropped the pair's pans, since the pair carries the image itself.
 
-### 9.4 Playing MIDI through an archive
+### 9.4 Fitting the samples
 
-A MIDI file converted through an archive takes its instruments from the archive's programs, found by MIDI address: a bank and program change finds the program with that address, else the program at bank 0 with the same program number, else the first with that program number in any bank; a note on the percussion channel finds bank 128's program, else bank 128 program 0. Each program a song plays is imported whole, as an import from the archive would import it ([§9](#9-importing)), at the song's tempo, since a person goes on writing with it — unless asked to keep only what the song plays, or the programs whole do not fit the pool: then each program first loses the Ixmp patches no note of the song can strike (every alternative of a struck note stays), as a cleanup of unreachable patches would remove them after the import. Its `IMid` section gives the notes their volumes and their chokes.
+A project's pool holds 8-bit samples, at most 65535 frames each and 8 388 608 bytes in all; an archive's samples are any length and any resolution. An import **fits** what it lays out, by the same rules a SoundFont conversion fits its samples ([Conversion Notes §7.4](TAUD_CONVERSION_NOTES.md#7-4-soundfont-presets-to-taud-instruments)), so that a program imported from an archive is the instrument converting its source directly would have made:
+
+1. **Windows.** Each record and patch plays a **window**: a span of one channel of one sample (a patch's `s` block adds its second channel's), its geometry from `IGeo` where an entry names it, else from its fields. Two that play the same span play one window, in every program the import takes in — fitted once, laid out in each program's pool. A window's loop and rate are its first player's, in the order of step 4; every loop its players play out of it is kept in mind for the resample. A 16-bit window is taken by its top byte (`(v >> 8) + 128`) before anything else, as a conversion quantises.
+2. **The length limit.** A window longer than 65535 frames is brought within it: resampled whole when its rate × 65535 ÷ length stays at or above 32 kHz; else, unlooped, resampled to 32 kHz and cut, with a sustain loop synthesized near its end and a ten-second decay volume envelope; else, looped inside the cut, resampled to 32 kHz and cut after its loop; else, its loop beyond the cut, given a synthesized loop and the decay as an unlooped one is. A resample picks the ratio that keeps the shortest loop played out of the window a whole number of frames.
+3. **The pool.** When the fitted windows still exceed the room the import has — a pool's whole size, or the space the destination project has left — every one is resampled by the one ratio that brings their total within it.
+4. **Laying out.** Each program's windows are laid out from 0 in the order its records and patches first play them — slot by slot ascending; slot 1 its record, then its patches in their order; any other slot its patches, then its record (a conversion's zone order: the program's own instrument plays its first zone from its record, a layer lists every zone as a patch) — except that a window only a record plays goes where its sample lies in the virtual pool: before the first window whose sample lies after it. Every player's pointer, length, play start, loop and rate are rewritten for the fitted window; a synthesized loop sets the loop mode to forward; a player whose window decays takes the decay envelope, and a patch carries a volume envelope of its own exactly where it differs from its record's.
+
+The rules are those of the reference implementation's sample fit, written twice — once for conversions, once for imports — and pinned to give the same bytes. An import of an archive made at the reference tempo from a SoundFont gives what converting that preset at the destination's tempo gives — the same records, patches and sample bytes, though where a conversion chose an instrument's representative zone by other means the windows may lie in the pool in another order — but for the folds of 8-bit samples and the attack-click guard ([§7.4](#7-4-ifdt-fade-times)).
+
+### 9.5 Playing MIDI through an archive
+
+A MIDI file converted through an archive takes its instruments from the archive's programs, found by MIDI address: a bank and program change finds the program with that address, else the program at bank 0 with the same program number, else the first with that program number in any bank; a note on the percussion channel finds bank 128's program, else bank 128 program 0. Each program a song plays is imported whole, as an import from the archive would import it ([§9](#9-importing)), at the song's tempo, since a person goes on writing with it — unless asked to keep only what the song plays, or the programs whole do not fit the pool: then each program first loses the Ixmp patches no note of the song can strike (every alternative of a struck note stays), as a cleanup of unreachable patches would remove them after the import, before its samples are fitted — so the fit shrinks nothing for samples the song does not play. Its `IMid` section gives the notes their volumes and their chokes.
 
 ## 10. Producing an archive
 
 *This section is informative.*
 
-**From a SoundFont 2.** Each preset becomes a program, named by the preset, at its bank and program: the instrument a SoundFont conversion makes of that preset alone — a bank of it, as the bank build makes for an import — with its pool laid out as the program's virtual pool. Every sample it plays, already in the shape a conversion gives it (the 32 kHz floor, the 65535-frame length, the tail trim and the 8-bit quantisation of [Conversion Notes §7.4](TAUD_CONVERSION_NOTES.md#7-4-soundfont-presets-to-taud-instruments)), becomes an archive sample, and a stereo pair one sample of two channels with its mono mix as its fold. Its release times become `IFdt` entries, an LFO on its pitch an auto-vibrato with an `IVbt` entry, and its zones' velocity curves and exclusive classes an `IMid` section. An import of a program then gives what converting the preset into the project directly would have given, at the project's tempo. A preset whose own sound is a stereo pair carries it through a patch the record cannot, which `IFld` names. A stereo pair needs no fold of its own: a conversion quantises each channel to 8 bits on its own before it mixes the two, so the fold an editor makes from the channels ([§9.3](#9-3-folding-a-multi-channel-sample)) is that mix to the bit. The source is the `.sf2`'s file name; its `INFO` list's `ICOP` and `ICMT`, and its `IENG` and `ICRD` where it has them, become the source notes.
+**From a SoundFont 2.** Each preset becomes a program, named by the preset, at its bank and program: the instrument a SoundFont conversion makes of that preset alone — a bank of it, as the bank build makes for an import — with its samples left as the font has them. Every sample header it plays becomes an archive sample, whole, at its own rate, 8-bit (its top byte, as a conversion quantises) or 16-bit, and a stereo pair one sample of two channels; a zone that starts or ends inside a sample plays a window of it. The records' and patches' sample fields hold the geometry clamped, `IGeo` the rest, and `ISrc` each zone's generators and modulators. The index's pool size is what the program's windows take once each is fitted to the length limit. Its release times become `IFdt` entries, an LFO on its pitch an auto-vibrato with an `IVbt` entry, and its zones' velocity curves and exclusive classes an `IMid` section. An import of a program then gives what converting the preset into the project directly would have given, at the project's tempo ([§9.4](#9-4-fitting-the-samples)). A preset whose own sound is a stereo pair carries it through a patch the record cannot, which `IFld` names. The source is the `.sf2`'s file name; its `INFO` list's `ICOP` and `ICMT`, and its `IENG` and `ICRD` where it has them, become the source notes.
 
 **From SFZ instruments.** Each instrument, or each articulation of a keyswitched one, becomes a program, named by its path in the library ([Conversion Notes §7.9](TAUD_CONVERSION_NOTES.md#7-9-sfz-instruments)). Unlike a SoundFont, an archive can carry an SFZ instrument's round robins and random layers: they become overlapping patches of one instrument, in round robin or random mode ([File Format §9.10](TAUD_FILE_FORMAT.md#9-10-ixmp-instrument-extra-samples)). Each turn is built as an instrument of its own, and the turns are merged layer by layer: a layer's key × volume plane is cut at every turn's zone boundaries, and each cell lists one patch per turn, in turn order — so turns whose zones are split differently, or that reach keys the first turn does not, lose nothing. A turn that plays nothing in a cell is a **rest**: a patch over one silent frame (`$80`) under a volume envelope held at zero, so the note takes its turn and is not heard; every rest of an archive shares that one sample. A cell's list is shortened to its turns' shortest period (a region every turn plays is one patch, heard every time), and cells with the same list are merged into one rectangle, which shares one turn. Round robins of different lengths turn on their common cycle (lengths 2 and 3: six turns). Random turns keep their chances by repetition, since the engine draws evenly among the listed patches: a stretch of the random range three times as wide as another is listed three times (at most sixteen entries a cell, the nearest whole counts). An instrument's random volume and pan (`amp_random`, `pan_random`), which a SoundFont has no way to say, become its records' volume and pan swing. A library has no MIDI addresses of its own; its programs are given them in order, 128 to a bank, as one SoundFont would number them, and an instrument none of whose zones follows the keyboard's pitch and which has zones on eight keys or more is a drum kit. The source is the folder's name, and the text files the library keeps beside its instruments — `License.txt`, `readme.txt` — the source notes.
 
@@ -303,19 +364,22 @@ A MIDI file converted through an archive takes its instruments from the archive'
 A conforming archive satisfies all of the following.
 
 - The file is a RIFF form of type `TSAR`, its chunks in the order of [§2](#2-file-structure), every offset naming the chunk a walk finds there.
-- The header's version is 1, and its counts are the numbers of programs and samples, of index entries and of chunks.
+- The header's version is 2, and its counts are the numbers of programs and samples, of index entries and of chunks.
 - The provenance chunk follows the header, its three lengths account for its payload, and its source is not empty.
-- Every sample's WAV is 8-bit PCM of the channels and frames its index entry gives, its RIFF size and its chunk's length agree, and its frames × channels is at most 8 388 608.
+- Every sample's WAV is 8- or 16-bit PCM of the channels and frames its index entry gives, and its RIFF size and its chunk's length agree.
 - Every fold names a mono sample of as many frames.
 - Every program has a record in slot 1, its slots ascending and distinct, every reference in its records and sections to one of its slots.
-- Every program's map entries ascend, do not overlap and end at or below `$800000`, and the index's pool size is the end of the last.
+- Every program's map entries ascend and do not overlap, and none covers `$800000` in a program with a formant instrument.
 - Every pool pointer in a program names a span inside one channel of one map entry, or no sample at all.
 - Every `IFdt` time is greater than 0.
 - Every `IVbt` rate is greater than 0, and every delay 0 or greater.
 - Every `IMid` section has at least one curve and is as long as its counts say.
+- Every `IGeo` entry's loop lies inside its length, and its rate is greater than 0.
+- Every `ISrc` entry names a zone of its table, and every zone is as long as its counts say.
 
 ## 12. Version history
 
 | Version | Date | Changes |
 |---|---|---|
-| 1 | 2026-12-03 | First version (draft for review). |
+| 1 | 2026-12-03 | First version (draft for review). Its samples were already fitted, as a conversion fits them: 8-bit, at most 65535 frames each, the pool size the end of the map, which ended at or below `$800000`; an import laid them out as the map said. A reader of version 2 **MAY** read it so. |
+| 2 | 2026-12-03 | Samples whole, at their own rate, 8- or 16-bit; the virtual pool counts frames and has no bound but 32 bits; the import fits ([§9.4](#9-4-fitting-the-samples)); `IGeo` and `ISrc`; the pool size is the fitted cost. |

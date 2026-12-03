@@ -1,12 +1,15 @@
 """tsar.py — the Taud Sound Archive (.tsar): writer and reader.
 
-A TSAR is a library of ready-made Taud instruments ("programs") and the 8-bit
-WAV samples they play, unbounded by the 8 MiB sample pool
+A TSAR is a library of ready-made Taud instruments ("programs") and the WAV
+samples they play — 8-bit, or 16-bit, at their own rate and length, unbounded
+by the 8 MiB sample pool and the 65535-frame sample
 (microtone-worker/assets/TAUD_SOUND_ARCHIVE.md). A program is a `.tsii` bank
 with its pool left out: its records at local slots (its own instrument in
 slot 1), its I/S sections verbatim, and a SAMPLE MAP saying where each archive
-sample lies in the program's VIRTUAL pool — so every pointer stays as Taud
-writes it, and importing a program is importing the bank it describes.
+sample lies in the program's VIRTUAL pool, counted in frames. A sample longer
+or faster than a record's 16-bit fields hold has its full geometry in the
+program's IGeo section; an import fits it (samplefit.py's rules, which the
+app runs as core/format/samplefit.js) and imports the bank it then describes.
 
     w = TsarWriter(ref_bpm=125)
     w.add_program(name, records, pool, spans, sections, bank=0, program=0)
@@ -19,18 +22,22 @@ Pure stdlib. Authored in Microtone (microtone-worker/vendor/converters/), like
 the *2taud.py converters it serves (midi2taud reads an archive's programs).
 """
 
+import array
 import hashlib
 import os
 import struct
+import sys
 import tempfile
 
-TSAR_VERSION = 1
+TSAR_VERSION = 2
+TSAR_VERSIONS = (1, 2)      # what the reader takes: a version 1 program is already fitted
 NO_BANK = 0xFFFF
 NO_PROGRAM = 0xFF
 NO_FOLD = 0xFFFFFFFF
 FLAG_MULTICHANNEL = 0x01
 FLAG_DRUM_KIT = 0x02
-POOL_SIZE = 0x800000
+POOL_SIZE = 0x800000          # a Taud pool (version 1 maps stay inside one)
+U32_MAX = 0xFFFFFFFF
 RECORD_SIZE = 256
 FADE_RECORD = 0xFFFF            # IFdt patch field: the record's own fadeout
 
@@ -92,6 +99,103 @@ def encode_ivbt(entries) -> bytes:
 def decode_ivbt(payload: bytes):
     return [((s & 0x3FF), p, hz, sec) for s, p, hz, sec in
             struct.iter_unpack('<HHff', payload[:len(payload) // 12 * 12])]
+
+
+# ── sample geometry (IGeo, spec §7.8) ───────────────────────────────────────
+#
+# A record's and a patch's length, play start and loop points are 16-bit and
+# its rate is 16-bit Hz; an archive keeps a sample as its source had it, so
+# where any of them does not fit, an entry gives all five in 32 bits and the
+# 16-bit fields hold them clamped (an import reads the entry, then fits).
+
+def encode_igeo(entries) -> bytes:
+    """[(slot, patch or FADE_RECORD, length, play start, loop start, loop end,
+    rate)] → the IGeo payload."""
+    out = bytearray()
+    for slot, patch, ln, ps, ls, le, rate in entries:
+        out += struct.pack('<HHIIIII', slot & 0x3FF, patch & 0xFFFF, ln, ps, ls, le, rate)
+    return bytes(out)
+
+
+def decode_igeo(payload: bytes):
+    return [((s & 0x3FF),) + rest for s, *rest in
+            struct.iter_unpack('<HHIIIII', payload[:len(payload) // 24 * 24])]
+
+
+def needs_geometry(length, play_start, loop_start, loop_end, rate) -> bool:
+    """True when the 16-bit fields cannot say what the sample is."""
+    return max(length, play_start, loop_start, loop_end, rate) > 0xFFFF
+
+
+# ── the source's own parameters (ISrc, spec §7.9) ───────────────────────────
+#
+# What the instrument was made from, kept whole for a reader that can do more
+# with it than today's engine: a SoundFont zone's generators and modulators
+# (SoundFont 2.04 §8.1.2, §8.2), at the instrument level and the preset level
+# as the font had them, and its sample header's original key and correction.
+
+ISRC_SF2 = 1                    # the only kind there is: a SoundFont 2 zone
+
+
+def _isrc_zone(z) -> bytes:
+    igen, pgen = sorted(z['igen'].items()), sorted(z['pgen'].items())
+    imod, pmod = list(z['imod']), list(z['pmod'])
+    out = bytearray(struct.pack('<BBbBHHHH', ISRC_SF2, z.get('key', 255) & 0xFF,
+                                max(-128, min(127, z.get('correction', 0))), 0,
+                                len(igen), len(pgen), len(imod), len(pmod)))
+    for oper, word in igen + pgen:
+        out += struct.pack('<HH', oper & 0xFFFF, word & 0xFFFF)
+    for src, dest, amount, amtsrc, trans in imod + pmod:
+        out += struct.pack('<HHhHH', src & 0xFFFF, dest & 0xFFFF,
+                           max(-32768, min(32767, amount)), amtsrc & 0xFFFF, trans & 0xFFFF)
+    return bytes(out)
+
+
+def encode_isrc(entries) -> bytes:
+    """[(slot, patch or FADE_RECORD, zone)] → the ISrc payload: a table of the
+    distinct zones, then an entry per record or patch naming one. A zone is
+    {'igen': {oper: word}, 'pgen': {...}, 'imod': [(src, dest, amount, amtsrc,
+    trans)], 'pmod': [...], 'key': 0..127 or 255, 'correction': -128..127}; a
+    generator's word is its raw 16 bits (a signed amount two's-complement, a
+    range lo | hi << 8)."""
+    zones, index, ents = [], {}, bytearray()
+    for slot, patch, z in entries:
+        b = _isrc_zone(z)
+        k = index.get(b)
+        if k is None:
+            k = index[b] = len(zones)
+            zones.append(b)
+        ents += struct.pack('<HHH', slot & 0x3FF, patch & 0xFFFF, k)
+    if len(zones) > 0xFFFF:
+        raise ValueError("ISrc: more than 65535 zones in one program")
+    return struct.pack('<H', len(zones)) + b''.join(zones) + bytes(ents)
+
+
+def decode_isrc(payload: bytes):
+    """-> [(slot, patch, zone)] (zone as encode_isrc takes it, or None for a
+    kind this reader does not know)."""
+    if len(payload) < 2:
+        return []
+    (nz,) = struct.unpack_from('<H', payload, 0)
+    p, zones = 2, []
+    for _ in range(nz):
+        if p + 12 > len(payload):
+            return []
+        kind, key, corr, _, gi, gp, mi, mp = struct.unpack_from('<BBbBHHHH', payload, p)
+        p += 12
+        gens = [struct.unpack_from('<HH', payload, p + 4 * k) for k in range(gi + gp)]
+        p += 4 * (gi + gp)
+        mods = [struct.unpack_from('<HHhHH', payload, p + 10 * k) for k in range(mi + mp)]
+        p += 10 * (mi + mp)
+        zones.append({'igen': dict(gens[:gi]), 'pgen': dict(gens[gi:]), 'imod': mods[:mi],
+                      'pmod': mods[mi:], 'key': key, 'correction': corr}
+                     if kind == ISRC_SF2 else None)
+    out = []
+    while p + 6 <= len(payload):
+        slot, patch, k = struct.unpack_from('<HHH', payload, p)
+        p += 6
+        out.append((slot & 0x3FF, patch, zones[k] if k < nz else None))
+    return out
 
 
 # ── MIDI performance map (IMid, spec §7.5) ──────────────────────────────────
@@ -157,12 +261,26 @@ def _str16(s: str) -> bytes:
     return struct.pack('<H', len(b)) + b
 
 
+def sample_bits(channel) -> int:
+    """16 for a channel of signed 16-bit frames (an array('h')), else 8."""
+    return 16 if getattr(channel, 'typecode', None) == 'h' else 8
+
+
 def wav_file(channels, rate: int) -> bytes:
-    """A complete 8-bit PCM WAV of `channels` (equal-length unsigned byte
-    strings, $80 = zero), interleaved as WAV keeps them."""
+    """A complete PCM WAV of `channels`, interleaved as WAV keeps them:
+    equal-length unsigned byte strings ($80 = zero), or arrays of signed
+    16-bit frames (array('h'))."""
     nch = len(channels)
     frames = len(channels[0])
-    if nch == 1:
+    bits = sample_bits(channels[0])
+    if bits == 16:
+        buf = array.array('h', bytes(2 * frames * nch))
+        for k, c in enumerate(channels):
+            buf[k::nch] = array.array('h', c)
+        if sys.byteorder == 'big':
+            buf.byteswap()
+        data = buf.tobytes()
+    elif nch == 1:
         data = bytes(channels[0])
     else:
         buf = bytearray(frames * nch)
@@ -170,13 +288,15 @@ def wav_file(channels, rate: int) -> bytes:
             buf[k::nch] = c
         data = bytes(buf)
     rate = max(1, min(0xFFFFFFFF, int(rate)))
-    fmt = struct.pack('<HHIIHH', 1, nch, rate, rate * nch, nch, 8)
+    align = nch * bits // 8
+    fmt = struct.pack('<HHIIHH', 1, nch, rate, rate * align, align, bits)
     body = b'WAVE' + _chunk(b'fmt ', fmt) + _chunk(b'data', data)
     return b'RIFF' + struct.pack('<I', len(body)) + body
 
 
 def wav_data(wav: bytes):
-    """(channels, frames, interleaved data) of an 8-bit PCM WAV, or raises."""
+    """(channels, frames, interleaved data, bits) of an 8- or 16-bit PCM WAV
+    (16-bit data as little-endian bytes), or raises."""
     if wav[:4] != b'RIFF' or wav[8:12] != b'WAVE':
         raise ValueError("not a WAV file")
     p, end = 12, min(len(wav), 8 + struct.unpack_from('<I', wav, 4)[0])
@@ -188,13 +308,13 @@ def wav_data(wav: bytes):
             tag, nch, _rate, _br, _ba, bits = struct.unpack_from('<HHIIHH', wav, p + 8)
             if tag == 0xFFFE and n >= 40:
                 tag = struct.unpack_from('<H', wav, p + 8 + 24)[0]
-            if tag != 1 or bits != 8:
-                raise ValueError("not 8-bit PCM")
+            if tag != 1 or bits not in (8, 16):
+                raise ValueError("not 8- or 16-bit PCM")
         elif cid == b'data':
             if nch is None:
                 raise ValueError("WAV data before its format")
             data = wav[p + 8:p + 8 + n]
-            return nch, len(data) // nch, data
+            return nch, len(data) // (nch * bits // 8), data, bits
         p += 8 + n + (n & 1)
     raise ValueError("WAV without data")
 
@@ -215,39 +335,44 @@ class TsarWriter:
     def __init__(self, ref_bpm: int = 125, tmp_dir: str = None):
         self.ref_bpm = int(ref_bpm)
         self.programs = []
-        self.samples = []          # [(frames, channels, fold, name, wav length)]
+        self.samples = []          # [(frames, channels, fold, name, wav length, bits)]
         self._by_hash = {}
         self._tmp = tempfile.TemporaryFile(dir=tmp_dir)
 
     def add_sample(self, channels, rate: int, name: str = '') -> int:
-        """A sample of `channels` (unsigned byte strings of one length) → its
-        number; the same bytes added again give the same number."""
+        """A sample of `channels` (unsigned byte strings of one length, or
+        arrays of signed 16-bit frames) → its number; the same frames added
+        again give the same number."""
         frames, nch = len(channels[0]), len(channels)
+        bits = sample_bits(channels[0])
         if not 1 <= nch <= 8:
             raise ValueError(f"sample '{name}': {nch} channels (1..8)")
-        if frames * nch > POOL_SIZE:
-            raise ValueError(f"sample '{name}': {frames * nch} bytes, more than a pool")
+        if frames * nch * bits // 8 > U32_MAX - 64:
+            raise ValueError(f"sample '{name}': larger than a WAV can hold")
         h = hashlib.sha256()
         for c in channels:
-            h.update(c)
-        key = (nch, frames, h.digest())
+            h.update(bytes(c))
+        key = (nch, frames, bits, h.digest())
         n = self._by_hash.get(key)
         if n is not None:
             return n
         wav = wav_file(channels, rate)
         self._tmp.write(_chunk(b'wav ', wav))
         n = len(self.samples)
-        self.samples.append((frames, nch, NO_FOLD, name, len(wav)))
+        self.samples.append((frames, nch, NO_FOLD, name, len(wav), bits))
         self._by_hash[key] = n
         return n
 
     def add_program(self, name: str, records: dict, pool, spans, sections=(),
-                    bank: int = NO_BANK, program: int = NO_PROGRAM, flags: int = 0) -> int:
+                    bank: int = NO_BANK, program: int = NO_PROGRAM, flags: int = 0,
+                    pool_size: int = None) -> int:
         """One program: `records` {slot: 256 bytes} with slot 1 present; `pool`
-        its virtual pool (bytes-like, as the records' pointers see it);
-        `spans` [(address, frames, channels, rate, name)] — every sample it
-        plays, channel by channel at its address; `sections` [(fourcc, payload)].
-        -> the program's number."""
+        its virtual pool as the records' pointers see it, one item a frame
+        (bytes-like, or an array('h') of 16-bit frames); `spans` [(address,
+        frames, channels, rate, name)] — every sample it plays, channel by
+        channel at its address; `sections` [(fourcc, payload)]; `pool_size`
+        the bytes it takes in a Taud pool once fitted (spec §4.1; default the
+        virtual pool's end). -> the program's number."""
         if 1 not in records:
             raise ValueError(f"program '{name}': no record in slot 1")
         mp = []
@@ -255,18 +380,21 @@ class TsarWriter:
         for addr, frames, nch, rate, sname in sorted(spans):
             if frames <= 0:
                 continue
-            chans = [bytes(pool[addr + k * frames:addr + (k + 1) * frames]) for k in range(nch)]
+            chans = [pool[addr + k * frames:addr + (k + 1) * frames] for k in range(nch)]
+            if sample_bits(pool) == 8:
+                chans = [bytes(c) for c in chans]
             mp.append((addr, self.add_sample(chans, rate, sname), frames * nch))
             multi = multi or nch > 1
         for (a0, _, n0), (a1, _, _) in zip(mp, mp[1:]):
             if a0 + n0 > a1:
                 raise ValueError(f"program '{name}': map entries overlap at ${a1:06X}")
-        if mp and mp[-1][0] + mp[-1][2] > POOL_SIZE:
-            raise ValueError(f"program '{name}': map runs past the pool")
+        if mp and mp[-1][0] + mp[-1][2] > U32_MAX:
+            raise ValueError(f"program '{name}': map runs past 2^32 frames")
         p = _Program()
         p.name, p.bank, p.program = name, bank, program
         p.flags = flags | (FLAG_MULTICHANNEL if multi else 0)
-        p.pool_size = mp[-1][0] + mp[-1][2] if mp else 0
+        end = mp[-1][0] + mp[-1][2] if mp else 0
+        p.pool_size = min(U32_MAX, end if pool_size is None else pool_size)
         body = bytearray(struct.pack('<H', len(records)))
         for slot in sorted(records):
             rec = bytes(records[slot])
@@ -325,7 +453,7 @@ class TsarWriter:
             pi += struct.pack('<IIHBBH', off, p.pool_size, p.bank & 0xFFFF, p.program & 0xFF,
                               p.flags, p.records) + _str16(p.name)
         si = bytearray()
-        for (frames, nch, fold, sname, _), off in zip(self.samples, wav_offsets):
+        for (frames, nch, fold, sname, _, _bits), off in zip(self.samples, wav_offsets):
             si += struct.pack('<IIBBI', off, frames, nch, 0, fold) + _str16(sname)
         assert len(pi) == pi_len and len(si) == si_len
         with open(path, 'wb') as fh:
@@ -381,7 +509,7 @@ class TsarReader:
             pos += 8 + n + (n & 1)
         if self.version is None:
             raise ValueError("TSAR without a header")
-        if self.version != TSAR_VERSION:
+        if self.version not in TSAR_VERSIONS:
             raise ValueError(f"TSAR version {self.version} is not one this reader knows")
 
     def _tsHD(self, b):

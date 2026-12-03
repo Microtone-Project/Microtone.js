@@ -6,7 +6,7 @@ beside it. This tool reads one .sfz, or every .sfz under a folder, and writes
 ONE SoundFont 2 file: each .sfz is a preset (named by its path under the
 folder), and a sample several instruments share is stored once.
 
-  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar] [--progress] [-v]
+  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar [--16bit]] [--progress] [-v]
 
 INPUT is an .sfz file or a folder. OUT defaults to <input>.sf2. Each sample is
 read from its own file only when it is written, so a library of several
@@ -15,9 +15,9 @@ hundred megabytes never sits in memory whole. Needs numpy.
 With --tsar the folder becomes ONE Taud Sound Archive (OUT defaults to
 <input>.tsar; TAUD_SOUND_ARCHIVE.md), what Microtone's soundfont library keeps
 and how its File view runs this script: the soundfont is only a step on the
-way (sf2taudify's transform, then src/convert/sf2tsar.py builds each preset
-into a program), a folder SoundFont 2 cannot hold whole goes through it in
-parts, and the archive takes what SoundFont 2 cannot say — an instrument's
+way (src/convert/sf2tsar.py builds each preset into a program, every sample
+kept whole at its own rate — 8-bit, or 16-bit with --16bit — for the import
+to fit), a folder SoundFont 2 cannot hold whole goes through it in parts, and the archive takes what SoundFont 2 cannot say — an instrument's
 ROUND ROBINS (seq_length/seq_position) and RANDOM LAYERS (lorand/hirand) become
 alternatives that take turns (Ixmp round-robin or random mode), each built as a
 preset of its own and merged into its program. The licence and read-me files
@@ -1506,6 +1506,14 @@ def write_part(out, part_name, presets, prefix, nfiles, summary, progress, span)
     info = info_items(part_name, presets, nfiles, summary)
     print(f"{part_name}: {len(presets)} presets, {plan.nbag} instrument zones, "
           f"{len(recs)} samples, {plan.ngen} instrument generators")
+    write_sf2(out, info, pdta, recs, pos, progress, span)
+    print(f"  -> {out}: {os.path.getsize(out)/1048576:.2f} MiB")
+    return out
+
+
+def write_sf2(out, info, pdta, recs, pos, progress, span):
+    """The soundfont file: INFO, the samples of `recs` (laid out from 0, `pos`
+    frames with the 46 zero frames after each) and `pdta`."""
     pool = Pool(recs)
     lo, hi = span
 
@@ -1535,17 +1543,14 @@ def write_part(out, part_name, presets, prefix, nfiles, summary, progress, span)
         for piece in pieces():
             fh.write(piece)
         fh.write(pdta_l)
-    print(f"  -> {out}: {(8 + payload)/1048576:.2f} MiB")
-    return out
 
 
-def write_part_tsar(writer, tmp, part_name, presets, nfiles, summary, progress, span):
+def write_part_tsar(writer, tmp, part_name, presets, nfiles, summary, progress, span, bits=8):
     """One part of the folder into the archive: its presets and their
-    alternatives as a soundfont (`tmp`, sf2taudify's shape, deleted after),
-    each preset built into a program with its turns (sf2tsar.py)."""
-    import sf2taudify
+    alternatives as a soundfont (`tmp`, deleted after), each preset built
+    into a program with its turns (sf2tsar.py), its samples as they are."""
     import sf2tsar
-    sf2taudify.VERBOSE = sf2tsar.VERBOSE = VERBOSE
+    sf2tsar.VERBOSE = VERBOSE
     every = expand(presets)
     used = sorted({z.sample.gid for p in every for z in p.zones})
     recs = [REC_TABLE[i] for i in used]
@@ -1564,11 +1569,8 @@ def write_part_tsar(writer, tmp, part_name, presets, nfiles, summary, progress, 
     print(f"{part_name}: {len(presets)} instruments" + (f" (+{turns} turns)" if turns else "")
           + f", {plan.nbag} zones, {len(recs)} samples")
     lo, hi = span
-    mid = lo + 0.6 * (hi - lo)
-    res = sf2taudify.taudify(info, pdta, Pool(recs), progress=lambda f: progress(lo + (mid - lo) * f))
-    sf2taudify.write_outputs(tmp, res, gz=False, raw=True)
-    sf2taudify.report(res)
-    del res
+    mid = lo + 0.3 * (hi - lo)
+    write_sf2(tmp, info, pdta, recs, pos, progress, (lo, mid))
     specs = [sf2tsar.ProgramSpec(p.name, [(q.bank, q.program) if q is not None else None
                                           for q in [p] + p.alts],
                                  mode=p.mode, midi=p.midi, drum=drum_kit(p),
@@ -1577,7 +1579,7 @@ def write_part_tsar(writer, tmp, part_name, presets, nfiles, summary, progress, 
              for p in presets]
     try:
         return sf2tsar.add_programs(writer, tmp, specs,
-                                    progress=lambda f: progress(mid + (hi - mid) * f))
+                                    progress=lambda f: progress(mid + (hi - mid) * f), bits=bits)
     finally:
         os.unlink(tmp)
 
@@ -1661,6 +1663,8 @@ def main():
     ap.add_argument('--tsar', action='store_true',
                     help="write ONE Taud Sound Archive (.tsar), round robins and "
                          "random layers kept")
+    ap.add_argument('--16bit', dest='bits16', action='store_true',
+                    help="with --tsar: keep the samples at 16 bits (8 by default)")
     ap.add_argument('--source', default=None,
                     help="with --tsar: the source's name in the provenance "
                          "(default the input's name)")
@@ -1686,8 +1690,7 @@ def main():
                   os.path.join(here, 'vendor', 'converters')):
             if os.path.isdir(d) and d not in sys.path:
                 sys.path.insert(0, d)
-        import sf2taudify  # noqa: F401 — fail before the work, not after
-        import sf2tsar  # noqa: F401
+        import sf2tsar  # noqa: F401 — fail before the work, not after
     inp = args.input.rstrip('/') if len(args.input) > 1 else args.input
     stem = inp[:-4] if inp.lower().endswith('.sfz') else inp
     name = args.name or os.path.basename(stem) or 'SFZ'
@@ -1737,7 +1740,7 @@ def main():
         for (part_name, ps, _prefix), wt in zip(parts, weights):
             span = (0.05 + 0.9 * done_w / total_w, 0.05 + 0.9 * (done_w + wt) / total_w)
             made += write_part_tsar(writer, out + '.part.sf2', part_name, ps, nfiles, summary,
-                                    progress, span)
+                                    progress, span, bits=16 if args.bits16 else 8)
             done_w += wt
         if not made:
             sys.exit("error: no instrument in it could be converted")
@@ -1745,7 +1748,7 @@ def main():
         total = writer.write(out, source=args.source or os.path.basename(inp) or name,
                              notes=notes, name=name,
                              comment=("Left out: " + "; ".join(report) + ".") if report else '',
-                             software='sfz2sf2 1')
+                             software='sfz2sf2 2')
         print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
               f"{total / 1048576:.2f} MiB")
         progress(1.0)

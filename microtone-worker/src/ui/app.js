@@ -4,9 +4,9 @@
 
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif, BANK_SECTIONS } from "../doc/document.js";
-import { tsarBank } from "../doc/tsarbank.js";
+import { tsarBank, tsarPoolNeed } from "../doc/tsarbank.js";
 import { bankParsed } from "../../core/format/tsar.js";
-import { SAMPLEINST_SIZE } from "../../core/format/taud-const.js";
+import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { DocSync } from "../doc/sync.js";
 import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
@@ -240,18 +240,19 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
       const song = parseTaud(tpif);
       progress.log(t("midi.tsarPrograms", { count: programs.length, name: sf2.name }));
       // Trimmed, every program keeps only the patches the song strikes: what
-      // the Trim box asks for, and what a song too big for the pool gets anyway.
+      // the Trim box asks for, and what a song too big for the pool gets
+      // anyway — then whatever is still too big is shrunk to fit, as the .sf2
+      // path does (TAUD_SOUND_ARCHIVE.md §9.4).
       const songDoc = new Document(combineTpif(bankParsed(new Uint8Array(SAMPLEINST_SIZE)), song));
-      const build = (trim) => tsarBank(sf2.arc, programs,
-        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples, trim: trim ? songDoc : null });
-      const fitted = (trim) => build(trim).catch((err) => { if (err.pool) return null; throw err; });
-      let made = await fitted(trimPatches);
-      if (!made && !trimPatches) {
-        progress.log(t("midi.tsarTrimmed"));
-        made = await fitted(true);
-      }
-      // Even trimmed, too much: the .sf2 path shrinks samples to fit; this one does not.
-      if (!made) throw new Error(t("midi.tsarTooBig", { count: programs.length, name: sf2.name }));
+      const trim = trimPatches || tsarPoolNeed(sf2.arc, programs) > SAMPLEBIN_SIZE;
+      if (trim && !trimPatches) progress.log(t("midi.tsarTrimmed"));
+      const made = await tsarBank(sf2.arc, programs,
+        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples, trim: trim ? songDoc : null })
+        .catch((err) => {
+          // only an archive of an earlier version cannot shrink its samples
+          if (err.pool) throw new Error(t("midi.tsarTooBig", { count: programs.length, name: sf2.name }));
+          throw err;
+        });
       const { doc: bankDoc, roots } = made;
       if (roots.some((slot, k) => slot !== k + 1)) throw new Error("the archive's programs did not take $01 onwards");
       progress.done();

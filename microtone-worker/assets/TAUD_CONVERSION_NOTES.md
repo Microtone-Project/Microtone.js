@@ -493,6 +493,8 @@ SoundFont's **`keynum`** generator — a zone that overrides the played key, so 
 
 **Far-loop samples** get special treatment. A looped sample whose loop point sits past the 65 535-frame cap even at 32 kHz — multi-second sustain instruments in large banks — would otherwise force the whole sample to be resampled down until it fits, muffling it. By default such a sample instead gets a *synthesised* loop at 32 kHz plus a 10-second decay: the genuine sustain loop is traded for full bandwidth. An option restores the real loop and accepts the muffling.
 
+**A sound archive fits at import, by the same rules.** A [Taud Sound Archive](TAUD_SOUND_ARCHIVE.md) keeps a soundfont's samples whole — every frame, at their own rate, 8- or 16-bit — and an instrument imported from it is fitted then: the 65 535-frame cap per sample, the far-loop treatment above (always the synthesised loop), and the pool pass over everything imported at once, into the room the project has left ([Sound Archive §9.4](TAUD_SOUND_ARCHIVE.md#9-4-fitting-the-samples)). The fit is one set of rules written twice, once for a conversion and once for an import, and the two give the same bytes; a program imported at a tempo is the preset converted at that tempo.
+
 ### 7.5 The ADSR mapping
 
 This is the part most likely to be got wrong, because SoundFont's release is not a tracker envelope stage.

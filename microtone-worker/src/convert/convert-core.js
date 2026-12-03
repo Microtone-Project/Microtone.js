@@ -32,6 +32,9 @@ export const CONVERTER_SOURCES = [
   // the Taud Sound Archive's reader and writer: midi2taud converts through an
   // archive, sf2tsar.py and sfz2sf2.py --tsar make one
   "tsar.py",
+  // the sample fit (cap at 65535 frames, then the pool): midi2taud's, and
+  // core/format/samplefit.js's twin, which an archive import runs
+  "samplefit.py",
   // ims2taud imports opl2taud (the OPL→FM-rack instrument compiler) and the
   // Johab decoder its titles are written in; all three are plain stdlib.
   "ims2taud.py", "opl2taud.py", "johab2unicode.py", "johab_symbols.py",
@@ -52,9 +55,9 @@ export const SF2BANK_SOURCE = "sf2bank.py";
 export const SF2TAUDIFY_SOURCE = "sf2taudify.py";
 
 /** Microtone.js's own SF2 → Taud Sound Archive driver (src/convert/sf2tsar.py):
- *  sf2taudify's transform, then every preset built by midi2taud's machinery
- *  into a program of one .tsar — what the soundfont library keeps. Needs
- *  numpy and sf2taudify.py, as the taudify job does. */
+ *  every preset built by midi2taud's machinery into a program of one .tsar,
+ *  its samples kept whole (TAUD_SOUND_ARCHIVE.md §10) — what the soundfont
+ *  library keeps. Installed with the taudify job's files. */
 export const SF2TSAR_SOURCE = "sf2tsar.py";
 
 /** argv for sf2tsar: the archive at `outPath`, `source` its provenance's

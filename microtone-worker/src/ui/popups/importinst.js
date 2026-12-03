@@ -15,7 +15,7 @@ import { parseTaud } from "../../../core/format/taud-parse.js";
 import { SAMPLEBIN_SIZE } from "../../../core/format/taud-const.js";
 import { sampleSpans } from "../../doc/document.js";
 import { Document } from "../../doc/document.js";
-import { bankInventory, planImport } from "../../doc/bankmerge.js";
+import { bankInventory, planImport, poolFreeBytes } from "../../doc/bankmerge.js";
 import { importBankOp } from "../../doc/ops.js";
 import { pickFile } from "../../storage/import-export.js";
 import { listSf2Presets, buildSf2Bank, listBnkPresets, buildBnkBank } from "../../convert/convert.js";
@@ -485,8 +485,10 @@ export function importFromSf2(store, fileName, sf2Bytes,
         let src, topLevel;
         if (arc) {
           // the programs as they are, one bank, in the order listed
+          // fitted into the room the project's pool has left (§9.4)
           ({ doc: src, roots: topLevel } = await tsarBank(arc, selection,
-            { bpm, fold: !stereoBox.checked, onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
+            { bpm, fold: !stereoBox.checked, budget: poolFreeBytes(store.doc),
+              onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
         } else {
           const tsii = await buildSf2Bank(sf2Bytes, selection,
             { bpm, stereo: stereoBox.checked, onStatus: status });
