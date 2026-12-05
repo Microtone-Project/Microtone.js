@@ -13,7 +13,7 @@
 
 import {
   librarySoundfonts, libraryJobs, addSoundfontFiles, addSfzFolder, cancelJob, setSoundfontNote,
-  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails, convertLegacySoundfont,
+  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails,
 } from "../sflibrary.js";
 import * as opfs from "../../storage/opfs.js";
 import { pickFiles, pickFolder } from "../../storage/import-export.js";
@@ -151,12 +151,6 @@ export class SoundfontSection {
       const info = button(t("sf.detailsButton"), () => this.details(sf));
       info.title = t("sf.details", { name: sf.title });
       actions.append(info);
-    } else {
-      // an older soundfont works as it is; this makes it an archive like the rest
-      const conv = button(t("sf.convertLegacy"), () => convertLegacySoundfont(sf.file));
-      conv.title = t("sf.convertLegacyTitle", { name: sf.title });
-      conv.disabled = converting.has(`${sf.title}.tsar`);
-      actions.append(conv);
     }
     const dl = iconButton("download", () => downloadSoundfont(sf.file));
     dl.title = sf.kind === "tsar" ? t("sf.download") : t("sf.downloadLegacy");
