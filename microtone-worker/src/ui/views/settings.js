@@ -1,7 +1,9 @@
-// The desktop app's Settings tab (item 336): the native audio host's output
-// and how the audio thread is keeping up. It exists only where the Qt shell
-// runs the engine natively (window.__MICROTONE_NATIVE__); the website has no
-// such tab, since the browser owns its audio.
+// The Settings tab (items 336, 412): the person's own choices, kept per
+// computer and never in a song (prefs.js: the browser's storage on the
+// website, ~/Microtone/config.toml on the desktop), and the desktop's native
+// audio host. The website and the desktop show the same categories; where a
+// thing is the browser's to choose, the category says so and shows what the
+// browser chose.
 //
 // Laid out as the Samples and Instruments views are: categories down the left
 // (the side list), the chosen one's controls on the right. A change applies at
@@ -9,24 +11,37 @@
 // playing — so there is nothing to commit and no Apply button. A setting the
 // device refuses puts the previous one back, and the tab says why.
 //
+//   User interface  the theme; narrow arguments in the grids, with a preview;
+//                   what a project opens with (second effect, wavescopes); the
+//                   Cues view's look; the Sample Lab in the Samples view; a
+//                   layered instrument's layers laid open (item 412)
 //   Audio        the audio system (API), the device, WASAPI's mode, the sample
 //                rate, the buffer (ASIO: the driver's own size, and its
-//                settings window; JACK: the server's rate and size, shown)
-//   Performance  the polyphony limit (item 355); the device callback's load,
-//                the engine's, dropouts, and the real-time scheduling the
-//                thread was granted
+//                settings window; JACK: the server's rate and size, shown);
+//                in a browser, what the browser opened
+//   Performance  the polyphony limit (item 355); the audio thread's load,
+//                the engine's, dropouts, and (desktop) the real-time
+//                scheduling the thread was granted
 //   MIDI         the keyboards and the control surface (item 379): the same
 //                panel as the top bar's MIDI badge opens (midipanel.js)
+//   Soundfonts   minify every soundfont added to the library (item 412)
 //
-// A category is an entry in CATEGORIES with a builder: updates and the rest
-// join as they are made.
+// A category is an entry in CATEGORIES with a builder.
 
 import { t } from "../i18n.js";
 import { profileVerdict } from "../profileoverlay.js";
 import { nativeApiName } from "../../../core/audio/native-engine.js";
 import { POLYPHONY_CHOICES } from "../../../core/engine/constants.js";
-import { polyphonySetting, choosePolyphony } from "../polyphony.js";
+import { polyphonySetting, choosePolyphony, polyphonyChoosable } from "../polyphony.js";
 import { buildMidiPanel } from "../midipanel.js";
+import { pref, setPref, onPrefChange, prefsWhere } from "../prefs.js";
+import { lampButton } from "../components/lampbutton.js";
+import { cellGeom } from "../edit.js";
+import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs } from "../cellpaint.js";
+import { presetForNotation } from "../../../core/tuning/pitchtables.js";
+import { themeColors, onThemeChange } from "../theme.js";
+import { canvasFont } from "../fonts.js";
+import { uiDpr } from "../zoom.js";
 
 const CATEGORY_KEY = "microtone-settings-category";
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
@@ -34,9 +49,11 @@ const BUFFERS = [64, 128, 256, 512, 1024, 2048];
 const RATES = [44100, 48000, 88200, 96000, 176400, 192000];
 
 const CATEGORIES = [
+  { key: "interface", label: "settings.cat.interface" },
   { key: "audio", label: "settings.cat.audio" },
   { key: "performance", label: "settings.cat.performance" },
   { key: "midi", label: "settings.cat.midi" },
+  { key: "soundfonts", label: "settings.cat.soundfonts" },
 ];
 
 // WASAPI's three ways to play (desktop-qt/src/wasapi.h), in the host's words.
@@ -80,7 +97,7 @@ export class SettingsView {
     this.visible = false;
     let saved = null;
     try { saved = localStorage.getItem(CATEGORY_KEY); } catch { /* private window */ }
-    this.category = CATEGORIES.some((c) => c.key === saved) ? saved : "audio";
+    this.category = CATEGORIES.some((c) => c.key === saved) ? saved : "interface";
     this._devicesDrawn = null;  // the link's device list the tab last drew
     this.busy = false;       // a HOST_CONFIGURE in flight
     this.error = "";         // why the last setting would not open
@@ -92,11 +109,21 @@ export class SettingsView {
     this._lastReport = null;
     this._midiPanel = null;  // the MIDI category's panel, while it is shown
 
+    this._preview = null;    // the narrow arguments' preview canvas, while shown
+
     this.root = el("div", "split-view settings-view");
     this.list = el("div", "side-list settings-list");
     this.detail = el("div", "side-detail settings-detail");
     this.root.append(this.list, this.detail);
     host.appendChild(this.root);
+    // A setting changed elsewhere (the ◐ button, the Cues view's own switch,
+    // another window): show it as it is now.
+    onPrefChange(() => {
+      if (this.visible && (this.category === "interface" || this.category === "soundfonts")) this.refresh();
+    });
+    // The preview is a canvas, painted from the theme's colours: a new theme
+    // (from here, the ◐ button or anywhere) repaints it the moment it lands.
+    onThemeChange(() => { if (this.visible) this._drawPreview(); });
   }
 
   /** The native host's link, once audio has started (the first click). */
@@ -169,8 +196,12 @@ export class SettingsView {
     this._status = this._link?.hello ?? null;
     this._perf = null;
     this._dropMidi();
+    this._preview = null;
     this.detail.replaceChildren();
-    this._setProfiling(this.category === "performance" && this._link !== null);
+    this._setProfiling(this.category === "performance" && !!this.store.audio);
+    // The person's own choices: no audio needed.
+    if (this.category === "interface") { this._renderInterface(); return; }
+    if (this.category === "soundfonts") { this._renderSoundfonts(); return; }
     // MIDI is the page's (the shell only opens the ports), so it needs no
     // audio at all.
     if (this.category === "midi") {
@@ -184,12 +215,165 @@ export class SettingsView {
       this.detail.append(el("p", "set-note", t("profiler.waiting")));
       return;
     }
-    if (this._link === null) {
-      this.detail.append(el("p", "set-note", t("settings.noNative")));
-      return;
+    if (this.category === "audio") {
+      if (this._link !== null) this._renderAudio();
+      else this._renderBrowserAudio();
+    } else {
+      this._renderPerformance();
     }
-    if (this.category === "audio") this._renderAudio();
-    else this._renderPerformance();
+  }
+
+  // ── the person's settings (item 412) ──
+
+  /** A yes/no setting: a lamp pushbutton saying On or Off (design system:
+   *  an on/off on a panel is never a checkbox). */
+  _switchRow(label, id, note = null) {
+    const lamp = lampButton({
+      label: [t("settings.off"), t("settings.on")], on: pref(id),
+      onChange: (on) => setPref(id, on),
+    });
+    lamp.button.dataset.pref = id;
+    const out = [this._row(label, lamp.button)];
+    if (note) out.push(el("p", "set-note set-indent", note));
+    return out;
+  }
+
+  /** One of a few choices: a segmented row. */
+  _choiceRow(label, id, choices) {
+    const seg = el("div", "mst-seg");
+    seg.dataset.pref = id;
+    const now = pref(id);
+    for (const [value, text] of choices) {
+      const b = el("button", value === now ? "active" : "", text);
+      b.type = "button";
+      b.dataset.value = String(value);
+      b.addEventListener("click", () => setPref(id, value));
+      seg.append(b);
+    }
+    return this._row(label, seg);
+  }
+
+  /** Where the settings are kept, at the foot of the person's categories. */
+  _whereNote() {
+    const w = prefsWhere();
+    return el("p", "set-note set-where", w.kind === "file"
+      ? t("settings.whereFile", { path: w.path }) : t("settings.whereBrowser"));
+  }
+
+  _renderInterface() {
+    const look = el("div", "set-section");
+    look.append(el("h3", "set-head", t("settings.look")));
+    look.append(this._choiceRow(t("settings.theme"), "interface.theme",
+      [["dark", t("settings.theme.dark")], ["dim", t("settings.theme.dim")], ["light", t("settings.theme.light")]]));
+    look.append(el("p", "set-note set-indent", t("settings.themeNote")));
+
+    const grid = el("div", "set-section");
+    grid.append(el("h3", "set-head", t("settings.grids")));
+    grid.append(...this._switchRow(t("settings.narrowArgs"), "interface.narrow_arguments", t("settings.narrowArgsNote")));
+    grid.append(...this._switchRow(t("settings.secondEffect"), "interface.second_effect", t("settings.secondEffectNote")));
+    // The preview: a few rows of a cell as the grids will draw it, with the
+    // second effect when a project opens with it.
+    const canvas = el("canvas", "set-preview");
+    const wrap = el("div", "set-preview-wrap");
+    const width = el("p", "set-note");
+    wrap.append(canvas, width);
+    grid.append(this._row(t("settings.preview"), wrap));
+    this._preview = { canvas, width };
+    grid.append(...this._switchRow(t("settings.wavescopes"), "interface.wavescopes", t("settings.wavescopesNote")));
+    grid.append(this._choiceRow(t("settings.cueSheet"), "interface.cue_sheet",
+      [["visual", t("settings.cueSheet.visual")], ["hex", t("settings.cueSheet.hex")]]));
+
+    const edit = el("div", "set-section");
+    edit.append(el("h3", "set-head", t("settings.editors")));
+    edit.append(...this._switchRow(t("settings.sampleLab"), "interface.sample_lab", t("settings.sampleLabNote")));
+    edit.append(...this._switchRow(t("settings.flatLayers"), "interface.flat_layers", t("settings.flatLayersNote")));
+
+    this.detail.append(look, grid, edit, this._whereNote());
+    this._drawPreview();
+  }
+
+  /** Paint the preview: three rows of one lane's cell (a note with an
+   *  instrument, a volume and a panning, two effects; a slide; an empty row)
+   *  in the grids' own painters, at the width the settings give. */
+  _drawPreview() {
+    const p = this._preview;
+    if (!p) return;
+    const fx2 = pref("interface.second_effect");
+    const g = cellGeom(true, fx2, 0, pref("interface.narrow_arguments"));
+    const whole = cellGeom(true, fx2, 0, false);
+    const CHAR_W = 8.5, ROW_H = 17, PAD = 6, FONT_PX = 14;
+    const cssW = Math.ceil(whole.chars * CHAR_W) + 2 * PAD, cssH = 3 * ROW_H + 2 * PAD;
+    const dpr = uiDpr();
+    p.canvas.width = Math.round(cssW * dpr);
+    p.canvas.height = Math.round(cssH * dpr);
+    p.canvas.style.width = `${cssW}px`;
+    p.canvas.style.height = `${cssH}px`;
+    const ctx = p.canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const C = themeColors();
+    ctx.fillStyle = C.cvBg;
+    ctx.fillRect(0, 0, cssW, cssH);
+    ctx.font = canvasFont(FONT_PX);
+    ctx.textBaseline = "middle";
+    const preset = this.store.pitchPreset ?? presetForNotation(120);
+    const fxPal = { op: C.fxOp, a1: C.fxA1, a2: C.fxA2, a3: C.fxA3, dim: C.dim, ext: C.fxExt };
+    // [note word, instrument, [volume, selector], [azimuth, selector], fx, fx2]
+    const rows = [
+      [0x5000, 1, [0xe0, 0], [0xc0, 0], [0x11, 0x2277], [0x0d, 0x4000]],   // H $2277, D $4000
+      [0, 0, [0x08, 1], [0, 3], [0x0d, 0x0400], [0, 0]],                 // a slide, D $0400
+      [0, 0, [0, 3], [0, 3], [0, 0], [0, 0]],
+    ];
+    rows.forEach(([note, inst, vol, pan, fx, fx2Cell], i) => {
+      const x0 = PAD, y = PAD + i * ROW_H;
+      paintNoteCell(ctx, note, preset, x0, y, CHAR_W, ROW_H,
+        { note: C.fg, sentinel: C.fg2, dim: C.dim, offGrid: C.accent }, false, true);
+      ctx.fillStyle = inst ? C.accent2 : C.dim;
+      if (!inst) ctx.globalAlpha = 0.4;
+      paintArgs(ctx, inst ? "01" : "··", x0 + g.inst * CHAR_W, y + ROW_H / 2, CHAR_W, g.arg);
+      ctx.globalAlpha = 1;
+      paintVolPanCell(ctx, vol[0], vol[1], false, x0 + g.vol * CHAR_W, y, CHAR_W, ROW_H,
+        { ink: C.meter, dim: C.dim, wide: true, arg: g.arg });
+      paintVolPanCell(ctx, pan[0], pan[1], true, x0 + g.pan * CHAR_W, y, CHAR_W, ROW_H,
+        { ink: C.colPan, dim: C.dim, wide: true, panChars: g.panChars, arg: g.arg });
+      paintFxCell(ctx, fx[0], fx[1], x0 + g.fx * CHAR_W, y, CHAR_W, ROW_H, fxPal, false, fx2Cell[0], false, g.arg);
+      if (fx2) paintFxCell(ctx, fx2Cell[0], fx2Cell[1], x0 + g.fx2At * CHAR_W, y, CHAR_W, ROW_H, fxPal, false, fx[0], false, g.arg);
+    });
+    const fmt = (n) => (Math.round(n * 100) / 100).toLocaleString();
+    setText(p.width, g.arg === 1
+      ? t("settings.previewWhole", { chars: fmt(g.chars) })
+      : t("settings.previewNarrow", { chars: fmt(g.chars), whole: fmt(whole.chars) }));
+  }
+
+  _renderSoundfonts() {
+    const section = el("div", "set-section");
+    section.append(el("h3", "set-head", t("settings.library")));
+    section.append(...this._switchRow(t("settings.minifyOnImport"), "soundfonts.minify_on_import"));
+    const warn = el("p", "set-note set-indent set-warn", t("settings.minifyOnImportWarn"));
+    section.append(warn);
+    this.detail.append(section, this._whereNote());
+  }
+
+  // ── Audio in a browser ──
+
+  /** What the browser opened: its rate, its latency, and which way the
+   *  engine reaches it. The device is the system's default, the browser's to
+   *  choose. */
+  _renderBrowserAudio() {
+    const audio = this.store.audio;
+    const ctx = audio.context;
+    const section = el("div", "set-section");
+    section.append(el("h3", "set-head", t("settings.output")));
+    section.append(el("p", "set-note", t(globalThis.__MICROTONE_NATIVE__ ? "settings.noNative" : "settings.browserOwns")));
+    const value = (s) => el("span", "set-value", s);
+    section.append(this._row(t("settings.rate"), value(ctx ? `${ctx.sampleRate} Hz` : "–")));
+    const lat = [ctx?.baseLatency, ctx?.outputLatency].map((s) => (Number.isFinite(s) && s > 0 ? s * 1000 : NaN));
+    section.append(this._row(t("settings.latency"), value(Number.isFinite(lat[1])
+      ? t("settings.latencyValue", { base: ms(lat[0], 1), out: ms(lat[1], 1) })
+      : Number.isFinite(lat[0]) ? t("settings.latencyBase", { base: ms(lat[0], 1) }) : "–")));
+    const path = audio.usingSab ? "ring" : audio.usingPort ? "port" : "worklet";
+    section.append(this._row(t("settings.enginePath"), value(t(`settings.enginePath.${path}`))));
+    section.append(el("p", "set-note set-indent", t(`settings.enginePathNote.${path}`)));
+    this.detail.append(section);
   }
 
   // ── Audio ──
@@ -413,7 +597,7 @@ export class SettingsView {
   _renderPerformance() {
     const section = el("div", "set-section");
     section.append(el("h3", "set-head", t("settings.cat.performance")));
-    section.append(el("p", "set-note", t("settings.perfNote")));
+    section.append(el("p", "set-note", t(this._link !== null ? "settings.perfNote" : "settings.perfNoteBrowser")));
     const value = () => el("span", "set-value");
     const p = {
       verdict: el("p", "set-verdict"),
@@ -427,7 +611,8 @@ export class SettingsView {
     section.append(this._row(t("settings.callback"), p.callback));
     section.append(this._row(t("settings.engine"), p.engine));
     section.append(this._row(t("profiler.dropouts"), p.dropouts));
-    section.append(this._row(t("settings.realtime"), p.realtime));
+    // the thread's scheduling is the shell's to ask for; a browser's is its own
+    if (this._link !== null) section.append(this._row(t("settings.realtime"), p.realtime));
     const again = el("button", "", t("settings.resetCounts"));
     again.type = "button";
     again.addEventListener("click", () => { this._dropouts = 0; this._updatePerformance(true); });
@@ -444,6 +629,16 @@ export class SettingsView {
     const section = el("div", "set-section");
     section.append(el("h3", "set-head", t("settings.polyphony")));
     const now = polyphonySetting();
+    // The website plays the engine's default: a browser's audio thread has
+    // the budget it has (item 355).
+    if (!polyphonyChoosable()) {
+      const cell = el("div", "set-inline");
+      cell.append(el("span", "set-value", String(now)), el("span", "set-unit", t("settings.voicesUnit")));
+      section.append(this._row(t("settings.polyphonyLimit"), cell));
+      section.append(el("p", "set-note set-indent", t("settings.polyphonyNoteBrowser")));
+      this.detail.append(section);
+      return;
+    }
     const seg = el("div", "mst-seg");
     for (const n of POLYPHONY_CHOICES) {
       const b = el("button", n === now ? "active" : "", String(n));
@@ -476,8 +671,10 @@ export class SettingsView {
     }
     if (!force) return;
     const status = this._link?.hello;
-    setText(p.realtime, status?.realtime || t("settings.realtimeNone"));
-    p.realtime.classList.toggle("warn", !status?.realtime);
+    if (status) {
+      setText(p.realtime, status.realtime || t("settings.realtimeNone"));
+      p.realtime.classList.toggle("warn", !status.realtime);
+    }
     setText(p.dropouts, this._dropouts > 0 ? t("settings.dropoutsValue", { n: this._dropouts }) : t("profiler.none"));
     p.dropouts.classList.toggle("warn", this._dropouts > 0);
     if (!r) return;

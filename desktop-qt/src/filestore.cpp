@@ -223,12 +223,45 @@ void FileStore::handleOldApp(const QHttpServerRequest &request, QHttpServerRespo
   say(responder, Status::MethodNotAllowed, QStringLiteral("not something the store does"));
 }
 
+/** The Settings tab's choices (item 412): one text file at the top of the
+ *  user's folder, beside the stores, so it is found, read and backed up with
+ *  them. The page reads it once as it starts and writes it whole on every
+ *  change (microtone-worker/src/ui/prefs.js); the shell never reads it. */
+void FileStore::handleConfig(const QHttpServerRequest &request, QHttpServerResponder &responder) const {
+  const QString path = root_ + QStringLiteral("/config.toml");
+  const auto method = request.method();
+  if (method == QHttpServerRequest::Method::Get || method == QHttpServerRequest::Method::Head) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+      say(responder, Status::NotFound, QStringLiteral("no settings yet"));
+      return;
+    }
+    QHttpHeaders h = appHeaders();
+    h.append(QHttpHeaders::WellKnownHeader::ContentType, "text/plain; charset=utf-8");
+    responder.write(method == QHttpServerRequest::Method::Head ? QByteArray() : file.readAll(), h, Status::Ok);
+    return;
+  }
+  if (method == QHttpServerRequest::Method::Put) {
+    QDir().mkpath(root_);
+    QSaveFile out(path);  // never half a file, whatever happens mid-write
+    const QByteArray body = request.body();
+    if (!out.open(QIODevice::WriteOnly) || out.write(body) != body.size() || !out.commit()) {
+      say(responder, Status::InternalServerError, QStringLiteral("cannot write it: %1").arg(out.errorString()));
+      return;
+    }
+    responder.write(appHeaders(), Status::NoContent);
+    return;
+  }
+  say(responder, Status::MethodNotAllowed, QStringLiteral("not something the store does"));
+}
+
 bool FileStore::handles(const QUrl &url) { return url.path().startsWith(kPrefix); }
 
 QJsonObject FileStore::describe() const {
   return QJsonObject{
       {QStringLiteral("base"), QStringLiteral("/api/files")},
       {QStringLiteral("root"), shown(root_)},
+      {QStringLiteral("config"), shown(root_ + QStringLiteral("/config.toml"))},
       {QStringLiteral("projects"), shown(stores_.value(QStringLiteral("projects")))},
       {QStringLiteral("soundfonts"), shown(stores_.value(QStringLiteral("soundfonts")))},
       {QStringLiteral("keymaps"), shown(stores_.value(QStringLiteral("keymaps")))},
@@ -253,6 +286,10 @@ void FileStore::handle(const QHttpServerRequest &request, QHttpServerResponder &
   const QString storeName = slash < 0 ? rest : rest.left(slash);
   if (storeName == u"oldapp" && slash < 0) {
     handleOldApp(request, responder);
+    return;
+  }
+  if (storeName == u"config" && slash < 0) {
+    handleConfig(request, responder);
     return;
   }
   const QString top = stores_.value(storeName);

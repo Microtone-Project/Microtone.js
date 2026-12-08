@@ -165,6 +165,29 @@ crisp at 175% as at 100% — and clicking still lands on the cell you aimed at.
 It is independent of the browser's own zoom (Ctrl+ +/−), which also works and
 which this does not touch.
 
+### Settings
+
+The **Settings** tab (**Ctrl+,**) holds your own choices: how Microtone looks
+and what it opens with. They belong to the computer, never to a song, and take
+effect the moment you make them. In a browser they are kept by that browser for
+the site; the desktop app keeps them in a file, `config.toml`, in your
+Microtone folder (`~/Microtone`, or `%USERPROFILE%\Microtone` on Windows),
+beside your projects, so they are backed up and copied with them. Edit that file
+only while Microtone is closed.
+
+- **User interface**
+  - **Theme** — dark, dim or light: the theme Microtone starts in. The theme button in the top bar sets it too, and the manual follows it.
+  - **Narrow arguments** — the instrument, the volume and the panning — their slide and fine-step symbols included — and the digits of both effects are set closer together, the digits in Motif Transport, as Impulse Tracker narrowed its track views, so more lanes fit across the Timeline and more panes across Patterns. The command letters and the notes keep their width. The preview below it shows a lane as it will look, the second effect included when that is on, and how many characters a lane takes.
+  - **Second effect at the start** — every lane and pattern pane shows the second effect column when a project opens. The **2nd FX** button still switches it for the project in hand.
+  - **Wavescopes at the start** — the Timeline starts with a wavescope in every lane header. The **Scope** button still switches them.
+  - **Cues view** — whether the [Cues view](#cues-f2) starts as the picture of the song or as text (pattern numbers); the switch in its header's corner still changes it, and Settings follows.
+  - **Sample Lab in the Samples view** — the selected sample is shown in the whole [Sample Lab](#the-sample-lab) instead of a waveform, ready to edit, and **Edit…** goes.
+  - **Lay layered instruments open** — a layered instrument's **Layers** tab shows every layer's own editor below the layer list, instead of an **Edit…** button on each row.
+- **Audio** — the desktop app chooses its output here (see below). In a browser, the browser plays through the system's default output: the tab shows the rate and latency it opened, and how the engine reaches it.
+- **Performance** — how the audio thread keeps up; on the desktop, the polyphony limit too (see below). The website plays 64.
+- **MIDI** — the keyboards and the control surface, as the top bar's **MIDI** badge opens them.
+- **Soundfonts** — **Minify every soundfont added**: every soundfont added to the [library](#soundfonts) from then on is minified as it comes in, exactly as **Minify…** would. That cannot be undone, so switch it off before adding a soundfont you want whole.
+
 ### The desktop app
 
 Microtone also comes as an application for Linux, Windows and macOS, from the
@@ -178,6 +201,7 @@ A few things differ from the browser:
 - **Closing the window asks first** when the open project has unsaved changes, as closing a browser tab does.
 - **It updates itself.** A few seconds after it starts, a note in the corner says when a new version is out. **Download** fetches it; then **Restart now** installs it at once, and **When I quit** leaves it until you close Microtone.
 - **The manual opens beside it** in a window of its own, and links to websites open in your browser.
+- **Audio and settings.** Settings → **Audio** chooses the output: the audio system, the device, the sample rate and the buffer. The rest of the [Settings](#settings) are the website's, kept in `config.toml` in your Microtone folder.
 - **It can sound more at once.** Settings → Performance → **Polyphony** sets how many voices may sound besides each lane's own — the notes a New Note Action leaves ringing, a layered instrument's further layers (an FM rack counts as one, however many operators it has): 64 to 2048, starting at 256 (the website plays 64). Past the limit the oldest is faded out. Exports from the app use the same limit.
 - **Online projects sign in through your browser.** **Sign in with SceneID** on the File tab opens your usual browser at microtone.cc; sign in there (if you already are, there is nothing to do) and it hands you back to Microtone — the browser may ask whether to open it. The app then stays signed in until you sign out, separately from the browser.
 
@@ -1780,6 +1804,7 @@ resampling are still reversible.
 - **Chord…** opens the [chord maker](#the-chord-maker) on the take.
 - **Mono / Stereo** — a stereo file or recording opens as a stereo take: two lanes, and every tool applies to both channels (Normalise uses one shared factor, so the image survives; transient detection listens to the mono fold). The **→ Mono** button folds the take down to one channel, halving what it will cost in the pool; **→ Stereo** splits a mono take back into a pair. Both are ordinary Lab edits — Ctrl+Z undoes them.
 - **Rate and the frame budget** — the info line always shows what will land in the pool: each chunk is resampled to the target rate (32 kHz ceiling — the pool is 8 MB and a sample can hold 65535 frames, and 32 kHz is also the rate the TSVM device plays the file back at) with a band-limited Kaiser-sinc resampler (the same kernel the converters use), and anything still longer than 65535 frames is squeezed to fit with the rate following, preserving pitch. Both steps are irreversible once imported, which is exactly why the Lab shows them first — crop or chop until the numbers read the way you want.
+- **In the Samples view itself** — with Settings → User interface → **Sample Lab in the Samples view** on, the Lab IS the Samples view's picture of the selected sample, with no dialog around it. Its **Revert** drops the edits made there and puts the sample back as it is; **Replace** and **Import as new** commit as below, and the Lab starts again on what is there now.
 - **Committing** — **Import as new** always mints new samples and instruments. **Replace** appears when the Lab was opened on a sample already in the project and writes the edit back over it, carrying every instrument bound to it along; see [Samples](#samples-f4) for what it will and will not do in place. When the Lab opened on a pooled sample, its loop region is shaded on the waveform and moves with your edits, so you can see where Replace will leave it.
 
 ### The chord maker
@@ -1853,6 +1878,8 @@ Below the list, **Export…** saves instruments as a `.tsii` pack — a file of 
 
 The pack goes into the File view's [Instruments](#instrument-packs) tab under the **File** name you give it, and can be downloaded from there. It can also carry a **Pack name**, **Copyright** and **Message** of its own: they belong to the pack, not to this project, start empty, and never replace the strings of a project the pack is later loaded into. Fill them in when the pack is meant to be passed around.
 
+**Format** chooses what the instruments go out as. **Sound archive (.tsar)** saves them into the File view's [Soundfonts](#soundfonts) library instead, as one archive under the **File** name you give it: each ticked instrument becomes one of its instruments, with the instruments it is layered from and its samples whole, and **New…** then offers them to any project, numbered from `$01`. Only sampled instruments, and layered ones built of them, can go into an archive; FM racks, OPL, PSG, formant and lyric instruments are greyed out. The archive's **Archive name**, **Copyright** and **Comment** are its own, and the song's composer and copyright go with it as the notes on what it was made from, which **About** shows.
+
 ### Metainstruments: the family, and its two kinds
 
 A **metainstrument** is an instrument whose record holds a **table of other
@@ -1898,7 +1925,11 @@ picker reads both limits that matter — the 25-layer table and how many voices 
 note will now cost.
 
 Every layer starts at unity mix (159 = 0 dB) across the whole note and velocity
-range; spread and narrow them on the new instrument's **Layers** tab.
+range; spread and narrow them on the new instrument's **Layers** tab. A layer's
+own editor — its General, envelope and Zones tabs — opens with **Edit…** on its
+row; with Settings → User interface → **Lay layered instruments open**, every
+layer's editor is laid out below the list instead, one after another, each
+under its name (its **Mixing…** opens the layer on its Mixing tab).
 Metainstruments of either kind are not offered as picks — the engine resolves a
 layer directly to a sample, so metainstruments cannot be nested. OPL, PSG and
 formant instruments are: they layer like any other.
@@ -3133,6 +3164,9 @@ while one is running.
 - Each soundfont has a **note** of your own — what it is good for, where it came from. Click the field, type, and press **Enter** or click away to keep it (**Esc** puts it back). The note shows in **New…** when you pick that soundfont.
 - **About** shows what the archive was made from — the file or folder it was converted from — with the copyright and licence notes that came with it, as they came: the read-me and licence files of an SFZ library, a SoundFont's own copyright and comments.
 - **⬇** downloads the archive (`.tsar`), and **✕** deletes it. A downloaded archive can be added again — in another browser, say — and goes straight in without converting again.
+- **Minify…** makes an archive much smaller, for a library that takes too much room: every sample becomes 8-bit — what an instrument plays once it is in a project anyway — and a sample longer than 65535 frames (about a second and a half at 44.1 kHz) is cut there, after its loop if the loop lies close enough, else with a loop made near the cut that fades out over ten seconds, as bringing it into a project would. The instruments, their settings and the notes that came with the archive stay. The archive in the library is **replaced**, and what was cut cannot be got back, so the dialog asks first — download the archive beforehand to keep the original. An archive that minifying would not make smaller (one already 8-bit, such as a converted `.sf2`) is left as it was.
+- Instruments from your projects can go into the library too: **Export…** in the Instruments view saves them as a sound archive when you choose that format ([Instruments](#instruments-f5)).
+- Every archive Microtone writes carries the specifications of its format inside it, so that whoever finds the file can read how it is made.
 - A soundfont added before archives is marked *(older format)*. It still works everywhere it did.
 - **Add SFZ folder…** takes a folder of **SFZ instruments** — `.sfz` files and the samples they name — and makes it one sound archive, named after the folder: each `.sfz` in it becomes a preset named by its path there (`Brass/trumpet-SOLO-sustain`), and a sample several instruments share is kept once. Pick the folder the library unpacked into — the whole of it, not one section: many libraries keep their samples in a folder of their own beside the instruments (Virtual Playing Orchestra's `libs`), and a section picked alone has none of them, which the notice then says. Its samples must be WAV files.
   - An instrument holds one articulation: a keyswitched instrument becomes one for each switch (`Piano (Soft)`, `Piano (Loud)`), and release samples and anything a controller switches on are left out. **Round robins** and **random layers** are kept: the instrument takes its samples in turn, or at random, as the SFZ asked (the overlap modes of [Advanced Edit](#advanced-edit-ixmp-patches)) — a turn with no sample stays silent, and a random layer's wider ranges come up more often, the sample listed several times over. Crossfades between velocity layers are kept, cut into steps. A random volume or pan (`amp_random`, `pan_random`) becomes the instrument's volume and pan swing, and a vibrato (`pitchlfo_*`) its auto-vibrato.

@@ -4,6 +4,27 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.4.0 (2026-12-08)
+
+**Sound archives: minify them, save your own instruments as one, and archives past 4 GB**: an archive in the soundfont library can now be made much smaller, a project's instruments can be saved into the library as an archive, and an archive may now be larger than 4 GB.
+
+- **Minify…** beside an archive in File → Soundfonts makes it much smaller: every sample becomes 8-bit, as an instrument plays it in a project anyway, and a sample longer than 65535 frames is cut there, with a loop made near the cut that fades out, exactly as bringing it into a project would. The instruments and their settings stay; the dialog warns first, since the cut cannot be undone.
+- Instruments → **Export…** has a **Format** choice: **Sound archive (.tsar)** saves the ticked instruments into the soundfont library as one archive, and **New…** then brings them into any project. Sampled and layered instruments can go this way.
+- An archive can now be larger than 4 GB, so a whole orchestral library fits in one even with its 16-bit samples. Archives made before keep working.
+- Every archive Microtone makes now carries the specification of its format inside it, so the file explains itself to whoever finds it.
+
+**Settings on the website too, with a new User interface page**: the Settings tab (**Ctrl+,**) is now in the browser as well as the desktop app, and chooses how Microtone looks and what it starts with.
+
+- **Theme**: the theme Microtone starts in — dark, dim or light. The theme button in the top bar still switches it, and now remembers the choice in Settings.
+- **Narrow arguments**: the instrument, the volume and the panning columns and the effects' digits are drawn in a narrower face and set closer together, as Impulse Tracker did, so more lanes fit across the Timeline and more panes across Patterns. A preview shows a lane as it will look.
+- **Second effect** and **Wavescopes** can be on from the start; the 2nd FX and Scope buttons still switch them for the session.
+- **Cues view** starts as the picture of the song or as text, as you choose.
+- **Sample Lab in the Samples view**: the selected sample is shown in the whole Sample Lab instead of a waveform, ready to edit, with Revert to put it back.
+- **Lay layered instruments open**: every layer's own editor sits below the layer list on the Layers tab, each under its name, instead of behind an Edit… button.
+- **Soundfonts → Minify every soundfont added**: minifies each soundfont as it comes into the library. It cannot be undone, and the page says so.
+- In a browser, Audio shows the rate and latency the browser opened and how the engine reaches it; Performance says how the audio thread keeps up.
+- The desktop app keeps its settings in `config.toml` in your Microtone folder, beside your projects; the website keeps them in the browser. Your theme, cues view and polyphony choices carry over.
+
 ## Version 5.3.0 (2026-12-03)
 
 **Scrub through the song, and a marker, bars and beats that stay with it**: scrub mode plays the rows the cursor moves onto, and the song now keeps its marker, its transport reading and the row highlights of each cue.

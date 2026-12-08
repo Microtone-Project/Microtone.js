@@ -141,7 +141,8 @@ export async function writeSoundfont(name, bytes) {
     await w.write(bytes);
     await w.close();
   } else {
-    await workerWrite(name, bytes, SOUNDFONT_DIR);
+    // (an archive made here is a Blob of parts: the worker takes bytes)
+    await workerWrite(name, bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes, SOUNDFONT_DIR);
   }
 }
 

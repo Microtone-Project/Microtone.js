@@ -28,20 +28,21 @@ import { renderMarkdown, extractToc } from "./markdown.js";
 import { DOCS, DEFAULT_DOC, docById, docTarget, docNavHtml, headingsHtml } from "./doclist.js";
 import { applyIcons } from "./icons.js";
 import { warmthInSeason } from "./warmth.js";
+import { pref, setPref } from "./prefs.js";
 
 // ── theme (mirror src/ui/theme.js, standalone) ──
 // The date rule for the Warmth edition is NOT mirrored — it is imported, so the
 // app and the docs cannot disagree about what day it is. The rest follows
 // theme.js: THEMES is the saved-value whitelist, the roster is what the button
-// cycles, and `warmth` is never written down.
+// cycles, and `warmth` is never written down. The choice is the app's
+// setting (prefs.js "interface.theme", item 412), so the two keep one.
 const THEMES = ["dark", "dim", "light"]; // cycle order, as in theme.js
 const DEFAULT_THEME = "dim";
 const WARMTH = "warmth";
 const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
-  if (!THEMES.includes(name)) return;
-  try { localStorage.setItem("microtone-theme", name); } catch { /* private mode */ }
+  if (THEMES.includes(name)) setPref("interface.theme", name);
 }
 function initTheme() {
   // ?theme= exists here for the same reason it does in the app: it is the only
@@ -50,8 +51,7 @@ function initTheme() {
   const asked = new URLSearchParams(location.search).get("theme");
   if (warmthInSeason() || asked === WARMTH) { applyTheme(WARMTH); return; }
   if (THEMES.includes(asked)) { applyTheme(asked); return; }
-  let saved = null;
-  try { saved = localStorage.getItem("microtone-theme"); } catch { /* private mode */ }
+  const saved = pref("interface.theme");
   applyTheme(THEMES.includes(saved) ? saved : DEFAULT_THEME);
 }
 function cycleTheme() {

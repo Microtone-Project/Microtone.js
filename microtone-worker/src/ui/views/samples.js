@@ -7,6 +7,12 @@
 // maker on top. "Duplicate" and "Delete" (item 151) are the pool-level pair:
 // one copies the bytes into a new sample + instrument, the other frees them and
 // leaves every instrument bound to them dangling.
+//
+// With Settings → User interface → "Sample Lab in the Samples view" (item
+// 412) the selected sample's picture IS the Lab, built in place of the
+// waveform (samplelab.js `host`), and Edit… goes: Chord… opens the chord
+// maker on it. The Lab is kept while the sample's bytes are the same, so a
+// refresh for something else never throws away an edit in progress.
 
 import { hex2 } from "../notenames.js";
 import { themeColors } from "../theme.js";
@@ -36,6 +42,11 @@ import { setIconLabel } from "../icons.js";
 import { PoolPanel } from "./poolpanel.js";
 import { PoolWave } from "./poolwave.js";
 import { uiDpr } from "../zoom.js";
+import { pref } from "../prefs.js";
+
+// The Lab's modules, fetched the first time it is wanted.
+let labModules = null;
+const loadLab = () => (labModules ??= Promise.all([import("../popups/samplelab.js"), import("../../doc/wavelab.js")]));
 
 /** The map view (item 175.1) is off by default and remembered per browser —
  *  the same treatment the memory panel's toggle gets. */
@@ -133,7 +144,11 @@ export class SamplesView {
     this.chordBtn = document.createElement("button");
     this.chordBtn.textContent = t("smp.chord");
     this.chordBtn.title = t("smp.chordTitle");
-    this.chordBtn.addEventListener("click", () => this.openInLab(true));
+    this.chordBtn.addEventListener("click", () => {
+      const lab = this.labApi();
+      if (lab) lab.chord();   // the Lab on screen (item 412)
+      else this.openInLab(true);
+    });
     // "Export" downloads the selected pooled sample as a WAV file — its
     // current committed bytes, 8-bit PCM straight out of the pool (bit-exact,
     // no requantisation).
@@ -224,7 +239,13 @@ export class SamplesView {
     // The funk-repeat readout sits BELOW the waveform (item 175.4): it comes and
     // goes with the effect, and a line that appears and disappears above the
     // canvas shifts the picture the reader is watching down and up again.
-    this.right.append(this.info, this.toolbar, this.regionBar, this.canvas,
+    // The Lab in place of the waveform (item 412), while it is there:
+    // {key, el} — key the sample's place, length, rate and bytes.
+    this.labHost = document.createElement("div");
+    this.labHost.className = "smp-lab";
+    this.labHost.hidden = true;
+    this.lab = null;
+    this.right.append(this.info, this.toolbar, this.regionBar, this.canvas, this.labHost,
       this.poolWave.element, this.funkInfo, this.pool.element);
     this.root.append(this.listEl, this.right);
     host.appendChild(this.root);
@@ -240,6 +261,13 @@ export class SamplesView {
     });
     new ResizeObserver(() => {
       if (!this.visible) return;
+      // the Lab is drawn at the width it was built at: built again, unless
+      // that would lose an edit
+      const lab = this.labApi();
+      if (lab && !lab.edited() && Math.abs(this.labHost.clientWidth - this.lab.width) > 8) {
+        this.dropLab();
+        this.syncLab();
+      }
       this.drawWave();
       if (this.mapVisible()) this.poolWave.relayout();
       if (this.poolOpen) this.pool.draw();
@@ -297,18 +325,67 @@ export class SamplesView {
   hide() {
     this.visible = false;
     this.poolWave.stopPreview();   // nothing should still be sounding off-screen
+    this.labApi()?.stopPlay();
+  }
+
+  /** The embedded Lab's handle (samplelab.js `__lab`), once it is built. */
+  labApi() {
+    return this.labHost.querySelector(".samplelab-embed")?.__lab ?? null;
+  }
+
+  /** Is the selected sample's picture the Sample Lab (Settings, item 412)? */
+  labShown() {
+    return pref("interface.sample_lab") && this.selRegion < 0 && !this.mapVisible() &&
+      !!this.list[this.selected] && !!this.store.doc;
+  }
+
+  /** Close the embedded Lab without a word. */
+  dropLab() {
+    const api = this.labApi();
+    this.lab = null;
+    api?.dispose();
+    this.labHost.replaceChildren();
+  }
+
+  /** Build the embedded Lab on the selected sample, or keep the one there
+   *  when it is still that sample's bytes; or take it away. */
+  syncLab() {
+    const show = this.labShown();
+    this.labHost.hidden = !show;
+    this.canvas.hidden = show || this.mapVisible();
+    this.editBtn.hidden = show;
+    if (!show) { this.dropLab(); return; }
+    const s = this.list[this.selected];
+    const doc = this.store.doc;
+    const spans = sampleSpans(s);
+    let h = 0x811c9dc5;   // FNV-1a over the bytes: a repaint in place is a new sample
+    for (const sp of spans) {
+      const b = doc.sampleBin.subarray(sp.ptr, sp.ptr + sp.len);
+      for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193);
+    }
+    const key = `${spans.map((sp) => `${sp.ptr}:${sp.len}`).join(",")}@${s.rate}#${h >>> 0}`;
+    if (this.lab?.key === key) return;
+    this.dropLab();
+    const lab = { key, width: this.labHost.clientWidth };
+    this.lab = lab;
+    this.openInLab(false, this.labHost, () => this.lab === lab).then((res) => {
+      // committed or reverted: a fresh Lab on what is there now
+      if (this.lab !== lab) return;
+      this.lab = null;
+      if (res?.firstSlot !== undefined) this.cb.onNewInstrument?.(res.firstSlot);
+      else if (this.visible) this.refresh();
+    });
   }
 
   /** Open a float copy of the selected sample in the Sample Lab; `openChord`
    *  opens the chord maker on top of it. `replaceTarget` is what lets the Lab
    *  write the edit BACK over these pool bytes (item 109) — the alternative
    *  commit, importing the result as new instruments, leaves them untouched. */
-  async openInLab(openChord = false) {
+  async openInLab(openChord = false, host = null, wanted = null) {
     const s = this.list?.[this.selected];
-    if (!s) return;
-    const [{ openSampleLab }, { u8ToFloat }] = await Promise.all([
-      import("../popups/samplelab.js"), import("../../doc/wavelab.js"),
-    ]);
+    if (!s) return null;
+    const [{ openSampleLab }, { u8ToFloat }] = await loadLab();
+    if (wanted && !wanted()) return null;   // another sample was picked meanwhile
     // Every channel travels: a stereo pooled sample opens as a stereo take.
     const chans = sampleSpans(s).map((sp) =>
       u8ToFloat(this.store.doc.sampleBin.subarray(sp.ptr, sp.ptr + sp.len)));
@@ -319,9 +396,12 @@ export class SamplesView {
       sourceLabel: t("smp.labSource", { idx: s.index }),
       openChord,
       replaceTarget: s,
+      host,
     });
+    if (host) return res;   // embedded: syncLab follows it up
     if (res?.firstSlot !== undefined) this.cb.onNewInstrument?.(res.firstSlot);
     else if (res?.replaced) this.refresh();
+    return res;
   }
 
   /** Copy the selected sample's bytes into a fresh pool span plus an instrument
@@ -616,6 +696,7 @@ export class SamplesView {
     this.rgnDeleteBtn.title = synthetic ? t("rgn.wholeNoEdit") : t("rgn.deleteTitle");
     // A region can never be drawn on one line, so selecting one IS the map.
     this.canvas.hidden = this.mapVisible();
+    this.syncLab();   // …or the Sample Lab is the picture (item 412)
     this.poolWave.element.hidden = !this.mapVisible();
     this.mapBtn.disabled = region !== null;
 
@@ -776,7 +857,7 @@ export class SamplesView {
       // Only the overlay layer moves per frame — the trace is megabytes of
       // pool and has no business in the frame loop.
       if (audio?.isPlaying() || audio?.snapshot) this.poolWave.frame();
-    } else if (audio?.isPlaying() || audio?.snapshot) {
+    } else if ((audio?.isPlaying() || audio?.snapshot) && !this.lab) {
       this.drawWave();
     }
     this.updateFunkReadout();

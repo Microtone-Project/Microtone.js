@@ -1,0 +1,230 @@
+// The Taud Sound Archive's JavaScript writer (core/format/tsar-write.js), and
+// what the app makes with it: a project's instruments as an archive
+// (src/doc/tsarexport.js, TAUD_SOUND_ARCHIVE.md §10 "From a project") and a
+// minified archive (core/format/tsar-minify.js, "Minifying an archive") —
+// plus version 3's reason to be: an archive larger than 4 GiB (§2, §2.1),
+// read through a range source with five gigabytes spliced into it.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
+
+import {
+  openTsar, readProgram, readSample, readDocs, programBank, isTsar, parseGeometry, TSAR_FLAG_MULTICHANNEL,
+} from "../../core/format/tsar.js";
+import { TsarBuilder, TSAR_DOCU_NAMES, wavFile8 } from "../../core/format/tsar-write.js";
+import { minifyTsar } from "../../core/format/tsar-minify.js";
+import { parseTaud } from "../../core/format/taud-parse.js";
+import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { Document } from "../../src/doc/document.js";
+import { tsarExportable, buildTsarExport } from "../../src/doc/tsarexport.js";
+import { tsarBank } from "../../src/doc/tsarbank.js";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const docs = TSAR_DOCU_NAMES.map((name) => ({ name, text: readFileSync(root + "assets/" + name) }));
+/** A demo project as the app opens it (its volume envelopes 8-bit, app.js). */
+const demo = (name) => {
+  const doc = new Document(parseTaud(readFileSync(root + "assets/demo_projects/" + name)));
+  if (!doc.wideCells) doc.upgradeToWideCells();
+  doc.upgradeVolEnvelopes();
+  return doc;
+};
+const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
+const ascii = (b, o, n = 4) => String.fromCharCode(...b.subarray(o, o + n));
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + b[o + 3] * 0x1000000;
+const w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = (v >> 8) & 0xff; };
+const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0x10000)); };
+const w64 = (b, o, v) => { w32(b, o, v % 0x100000000); w32(b, o + 4, Math.floor(v / 0x100000000)); };
+
+test("a project's instruments as an archive: each imports as the instrument it was", async () => {
+  const doc = demo("16uba_baion.taud");
+  const slots = doc.selectableInstrumentSlots().filter((s) => tsarExportable(doc, s));
+  assert.ok(slots.length >= 8);
+  const bytes = await bytesOf(buildTsarExport(doc, slots, { source: "16uba_baion.taud", copyright: "me", docs }));
+  assert.ok(isTsar(bytes));
+  assert.equal(ascii(bytes, 0), "RF64");
+  const arc = await openTsar(bytes);
+  assert.equal(arc.version, 3);
+  assert.equal(arc.source, "16uba_baion.taud");
+  assert.equal(arc.copyright, "me");
+  assert.equal(arc.end, bytes.length);
+  assert.deepEqual((await readDocs(arc)).map((d) => d.name), TSAR_DOCU_NAMES);
+  assert.equal(gunzipSync((await readDocs(arc))[0].gz).toString("utf8"), readFileSync(root + "assets/TAUD_SOUND_ARCHIVE.md", "utf8"));
+  assert.equal(arc.programs.length, slots.length);
+  for (const s of arc.samples) assert.equal((await readSample(arc, s.index)).bits, 8, "a pool's 8 bits");
+
+  const { doc: bank, roots } = await tsarBank(arc, arc.programs.map((p) => p.index));
+  for (const [k, slot] of slots.entries()) {
+    const a = doc.instruments[slot], b = bank.instruments[roots[k]];
+    assert.equal(arc.programs[k].name, doc.instrumentName(slot), "a program is named by its instrument");
+    for (const f of ["sampleLength", "samplingRate", "sampleLoopStart", "sampleLoopEnd", "loopMode", "isMeta"]) {
+      assert.equal(b[f], a[f], `${slot} ${f}`);
+    }
+    const pa = doc.sampleInstImage.subarray(a.samplePtr, a.samplePtr + a.sampleLength);
+    const pb = bank.sampleInstImage.subarray(b.samplePtr, b.samplePtr + b.sampleLength);
+    assert.deepEqual(pb, pa, `${slot}: its sample's bytes`);
+    assert.equal(b.extraPatches?.length ?? 0, a.extraPatches?.length ?? 0, `${slot}: its patches`);
+  }
+});
+
+test("only sampled and layered instruments go into an archive", () => {
+  const fm = demo("Eighth.taud");   // every instrument an FM rack
+  assert.deepEqual(fm.selectableInstrumentSlots().filter((s) => tsarExportable(fm, s)), []);
+  assert.throws(() => buildTsarExport(fm, [fm.selectableInstrumentSlots()[0]], { source: "x", docs }));
+});
+
+/** A program of one record playing `frames` frames of a 16-bit sample (a
+ *  sine, so a loop has something to match), unlooped or with `loop`. */
+function sineArchive(specs) {
+  const b = new TsarBuilder();
+  for (const { frames, rate = 44100, loop = null, name } of specs) {
+    const data = new Uint8Array(44 + 2 * frames);
+    const pcm = new DataView(data.buffer, 44);
+    for (let f = 0; f < frames; f++) pcm.setInt16(2 * f, Math.round(20000 * Math.sin(f * 0.05) * (1 - f / (2 * frames))), true);
+    // a 16-bit WAV, as a soundfont's archive keeps one (--16bit)
+    const head = wavFile8([new Uint8Array(0)], rate);
+    data.set(head.subarray(0, 44));
+    w32(data, 4, 36 + 2 * frames); w32(data, 28, rate * 2); w16(data, 32, 2); w16(data, 34, 16); w32(data, 40, 2 * frames);
+    const n = b.addWav(data, { frames, channels: 1, name });
+    const r = new Uint8Array(256);
+    w32(r, 0, 0); w16(r, 4, Math.min(0xffff, frames)); w16(r, 6, rate);
+    if (loop) { w16(r, 10, loop[0]); w16(r, 12, loop[1]); r[14] = 1; }
+    const sections = [];
+    if (frames > 0xffff) {
+      const g = new Uint8Array(24);
+      w16(g, 0, 1); w16(g, 2, 0xffff); w32(g, 4, frames); w32(g, 8, 0);
+      w32(g, 12, loop ? loop[0] : 0); w32(g, 16, loop ? loop[1] : 0); w32(g, 20, rate);
+      sections.push({ fourcc: "IGeo", payload: g });
+    }
+    sections.push({ fourcc: "IFdt", payload: Uint8Array.of(1, 0, 0xff, 0xff, 0, 0, 0x80, 0x3f) });   // 1 s
+    b.addProgram({ name, records: [{ slot: 1, bytes: r }], map: [{ addr: 0, sample: n }], sections });
+  }
+  return b;
+}
+
+test("minify: samples 8-bit and at most 65535 frames, cut with a synthesized loop — the rest imports as it did", async () => {
+  const src = await openTsar(await bytesOf(sineArchive([
+    { frames: 30000, name: "short" },
+    { frames: 100000, name: "long" },
+    { frames: 90000, loop: [20000, 30000], name: "looped" },
+  ]).build({ source: "test", name: "Sines", docs })));
+  const logs = [];
+  const { blob, cut, carried } = await minifyTsar(src, { log: (m) => logs.push(m) });
+  assert.equal(cut, 2);
+  assert.equal(carried, 0);
+  const arc = await openTsar(await bytesOf(blob));
+  assert.equal(arc.info.INAM, "Sines", "the strings stay");
+  assert.deepEqual((await readDocs(arc)).map((d) => d.name), TSAR_DOCU_NAMES, "the documents stay");
+  for (const s of arc.samples) {
+    assert.ok(s.frames <= 65535);
+    assert.equal((await readSample(arc, s.index)).bits, 8);
+  }
+  // short: imported to the byte as before, at any tempo
+  for (const bpm of [125, 90]) {
+    const a = await programBank(src, 0, { bpm }), b = await programBank(arc, 0, { bpm });
+    assert.deepEqual(b.sampleInstImage, a.sampleInstImage);
+  }
+  // long, unlooped: the first 65535 frames, a forward loop near the end, the decay; IGeo gone
+  const long = await readProgram(arc, 1);
+  const r = long.records[0].bytes;
+  assert.equal(r[4] | (r[5] << 8), 65535);
+  assert.equal(r[14] & 3, 1, "a synthesized loop plays forward");
+  assert.ok((r[12] | (r[13] << 8)) > (r[10] | (r[11] << 8)));
+  assert.ok(!long.sections.some((s) => s.fourcc === "IGeo"), "nothing left that 16 bits cannot say");
+  assert.ok(long.sections.some((s) => s.fourcc === "IFdt"), "fade times stay, for any tempo");
+  // looped inside the cut: kept, cut at the limit, its loop as it was
+  const looped = (await readProgram(arc, 2)).records[0].bytes;
+  assert.deepEqual([looped[10] | (looped[11] << 8), looped[12] | (looped[13] << 8)], [20000, 30000]);
+  // and the window is the source's top bytes
+  const full = (await readSample(src, 2)).data;
+  const mini = (await readSample(arc, arc.samples.find((s) => s.frames === 65535 && s.name === "looped").index)).data;
+  for (const f of [0, 777, 65534]) assert.equal(mini[f], ((full[f] >> 8) + 128) & 0xff);
+});
+
+test("minify the bundled GeneralUser GS: every program without a sample past the limit imports as it did", async () => {
+  const src = await openTsar(new Uint8Array(gunzipSync(readFileSync(root + "assets/GeneralUser-GS.tsar.gz"))));
+  const arc = await openTsar(await bytesOf((await minifyTsar(src, { docs })).blob));
+  assert.equal(arc.programs.length, src.programs.length);
+  let checked = 0;
+  for (const p of src.programs.slice(0, 48)) {
+    const prog = await readProgram(src, p.index);
+    if (prog.map.some((m) => src.samples[m.sample].frames > 65535)) continue;
+    const a = await programBank(src, p.index, { bpm: 140 }), b = await programBank(arc, p.index, { bpm: 140 });
+    assert.deepEqual(b.sampleInstImage, a.sampleInstImage, p.name);
+    assert.deepEqual(b.projSections.map((s) => [s.fourcc, [...s.payload]]), a.projSections.map((s) => [s.fourcc, [...s.payload]]), p.name);
+    checked++;
+  }
+  assert.ok(checked > 30);
+});
+
+/** `bytes` (a version 3 archive) with a 5 GiB JUNK chunk spliced in before
+ *  the samples' list, its length in ds64's table — read through a range
+ *  source, as the desktop's store reads a file. */
+function beyond4GiB(bytes) {
+  const G = 5 * 2 ** 30;
+  const dsLen = u32(bytes, 16);
+  assert.equal(dsLen, 28, "the writer leaves the table empty when nothing needs it");
+  let wavs = -1;
+  for (let p = 20 + dsLen; p + 12 <= bytes.length;) {
+    if (ascii(bytes, p) === "LIST" && ascii(bytes, p + 8) === "wavs") { wavs = p; break; }
+    const n = u32(bytes, p + 4);
+    p += 8 + n + (n & 1);
+  }
+  const head = Uint8Array.from(bytes.subarray(0, wavs));
+  const tail = bytes.subarray(wavs);
+  // ds64 grows by one entry: every chunk after it moves 12 bytes
+  const ds = new Uint8Array(8 + 40);
+  ds.set(head.subarray(12, 20 + 28));
+  w32(ds, 4, 40); w32(ds, 8 + 24, 1);
+  ds.set([..."JUNK"].map((c) => c.charCodeAt(0)), 8 + 28); w64(ds, 8 + 32, G);
+  const body = head.subarray(20 + 28);
+  const pre = new Uint8Array(12 + ds.length + body.length);
+  pre.set(head.subarray(0, 12)); pre.set(ds, 12); pre.set(body, 12 + ds.length);
+  const junk = new Uint8Array(8);
+  junk.set([..."JUNK"].map((c) => c.charCodeAt(0))); w32(junk, 4, 0xffffffff);
+  const size = pre.length + 8 + G + tail.length;
+  w64(pre, 20, size - 8);
+  // the indexes' offsets: programs move 12, samples 12 + the JUNK chunk
+  for (let p = 12 + ds.length; p + 8 <= pre.length;) {
+    const id = ascii(pre, p), n = u32(pre, p + 4);
+    if (id === "tsPI" || id === "tsSI") {
+      const shift = id === "tsPI" ? 12 : 12 + 8 + G;
+      for (let q = p + 8; q + 20 <= p + 8 + n;) {
+        w64(pre, q, u32(pre, q) + shift);
+        q += 20 + (pre[q + 18] | (pre[q + 19] << 8));
+      }
+    }
+    if (id === "LIST" && ascii(pre, p + 8) === "prgs") break;
+    p += 8 + n + (n & 1);
+  }
+  const parts = [[0, pre], [pre.length, junk], [pre.length + 8 + G, tail]];
+  return {
+    size,
+    async read(off, len) {
+      const out = new Uint8Array(Math.max(0, Math.min(size, off + len) - off));   // the gap reads as zeros
+      for (const [at, b] of parts) {
+        const lo = Math.max(off, at), hi = Math.min(off + out.length, at + b.length);
+        if (lo < hi) out.set(b.subarray(lo - at, hi - at), lo - off);
+      }
+      return out;
+    },
+  };
+}
+
+test("an archive past 4 GiB: U64 offsets and ds64's table", async () => {
+  const doc = demo("Daisy_bell.taud");
+  const slots = doc.selectableInstrumentSlots().filter((s) => tsarExportable(doc, s));
+  const bytes = await bytesOf(buildTsarExport(doc, slots, { source: "Daisy_bell.taud", docs }));
+  const small = await openTsar(bytes);
+  const big = await openTsar(beyond4GiB(bytes));
+  assert.ok(big.end > 2 ** 32);
+  assert.ok(big.samples.every((s) => s.offset > 2 ** 32), "every sample lies past 4 GiB");
+  assert.deepEqual(big.programs.map((p) => p.name), small.programs.map((p) => p.name));
+  for (const s of small.samples) assert.deepEqual((await readSample(big, s.index)).data, (await readSample(small, s.index)).data);
+  assert.deepEqual((await programBank(big, 0)).sampleInstImage, (await programBank(small, 0)).sampleInstImage);
+  assert.deepEqual((await readDocs(big)).map((d) => d.name), TSAR_DOCU_NAMES, "a walk steps over the long chunk by its table entry");
+  assert.equal(small.programs[0].flags & TSAR_FLAG_MULTICHANNEL, 0);
+  assert.equal(parseGeometry(new Uint8Array(0)).size, 0);
+});

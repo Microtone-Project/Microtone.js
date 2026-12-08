@@ -22,6 +22,12 @@
 //   file import (importsample.js) · mic recording (recordsample.js) ·
 //   Samples-view "Edit…" / "Chord…" (a pooled sample, replaceable in place).
 //
+// EMBEDDED (item 412: Settings → User interface → "Sample Lab in the Samples
+// view"): given a `host`, the Lab is built into it instead of a dialog — the
+// Samples view's picture of the selected sample. Its Cancel is Revert (back
+// to the sample as it is, asked first when edited); a commit or a revert
+// resolves, and the view builds a fresh Lab on what is there now.
+//
 // The working buffer is a CHANNEL LIST (item 90): one Float32Array for mono,
 // two for a stereo take. Every op maps over the channels — normalise is the
 // one that must not (a shared peak keeps the stereo image), and transient
@@ -85,8 +91,10 @@ const DEFAULT_BANDS = () => ([
  * @param importExtras fields every imported item carries into
  *        planMultiSampleImport — a rendered pattern (item 242) brings its
  *        `attenOctet` and `detune`, which say how the take must replay
+ * @param host an element to build the Lab INTO (embedded, see the header);
+ *        null opens it as a dialog
  */
-export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", confirmDiscard = false, openChord = false, replaceTarget = null, importExtras = null }) {
+export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", confirmDiscard = false, openChord = false, replaceTarget = null, importExtras = null, host = null }) {
   const srcChans = (Array.isArray(data) ? data : [data]).filter((c) => c && c.length > 0);
   if (!store.doc || srcChans.length === 0) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -131,12 +139,16 @@ export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", 
     let actx = null;
 
     // ── view transform ──
-    const dlg = document.createElement("dialog");
-    dlg.className = "modal samplelab-modal";
+    const embedded = host !== null;
+    const dlg = document.createElement(embedded ? "div" : "dialog");
+    dlg.className = embedded ? "samplelab-embed" : "modal samplelab-modal";
     // 94 vw in LAYOUT pixels, matching .samplelab-modal's own max-width —
-    // under a UI zoom that is not 94% of the window (see zoom.js).
-    const cssW = Math.min(Math.floor((toLayout(window.innerWidth) * 94) / 100), 1280) - 48 * 2;
-    const W = Math.max(480, cssW);
+    // under a UI zoom that is not 94% of the window (see zoom.js). Embedded,
+    // the host's width.
+    const cssW = embedded
+      ? Math.floor(host.clientWidth || 0) - 4
+      : Math.min(Math.floor((toLayout(window.innerWidth) * 94) / 100), 1280) - 48 * 2;
+    const W = Math.max(embedded ? 240 : 480, cssW);
     let spp = buf.length / W;  // samples per px
     let scroll = 0;            // sample index at x=0
     const fitSpp = () => Math.max(1 / 16, buf.length / W);
@@ -150,7 +162,7 @@ export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", 
     // ── DOM ──
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     dlg.innerHTML = `
-      <h3>${esc(t("lab.title", { name: name || t("lab.untitled") }))}${sourceLabel ? ` <span class="dim">· ${esc(sourceLabel)}</span>` : ""}</h3>
+      ${embedded ? "" : `<h3>${esc(t("lab.title", { name: name || t("lab.untitled") }))}${sourceLabel ? ` <span class="dim">· ${esc(sourceLabel)}</span>` : ""}</h3>`}
       <div class="lab-info dim"></div>
       <div class="lab-tools">
         <button class="lab-play">${icon("play")}${esc(t("lab.play"))}</button>
@@ -211,10 +223,14 @@ export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", 
     // importing is all there is.
     const importSpec = { label: t(replaceTarget ? "lab.importNew" : "lab.import"), className: "lab-ok" };
     const replaceSpec = { label: t("lab.replace"), title: t("lab.replaceTitle"), className: "lab-replace" };
+    // Embedded, Cancel puts the sample back as it is: Revert.
+    const cancelSpec = embedded
+      ? { label: t("lab.revert"), title: t("lab.revertTitle"), className: "lab-cancel" }
+      : { className: "lab-cancel" };
     dlg.append(actionRow(replaceTarget
-      ? { cancel: { className: "lab-cancel" }, alternatives: [importSpec], proceed: replaceSpec }
-      : { cancel: { className: "lab-cancel" }, proceed: importSpec }).row);
-    document.body.appendChild(dlg);
+      ? { cancel: cancelSpec, alternatives: [importSpec], proceed: replaceSpec }
+      : { cancel: cancelSpec, proceed: importSpec }).row);
+    (embedded ? host : document.body).appendChild(dlg);
 
     const $ = (q) => dlg.querySelector(q);
     const canvas = $(".lab-wave");
@@ -982,18 +998,19 @@ export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", 
     function finish(result) {
       stopPlay();
       if (actx) { actx.close().catch(() => {}); actx = null; }
-      dlg.close();
+      if (!embedded) dlg.close();
       dlg.remove();
       resolve(result);
     }
     async function requestCancel() {
-      if ((confirmDiscard || edited) && !(await showConfirm(t("lab.confirmClose")))) return;
+      if (embedded && !edited && !chopOn) return;   // nothing to put back
+      if ((confirmDiscard || edited) && !(await showConfirm(t(embedded ? "lab.confirmRevert" : "lab.confirmClose")))) return;
       finish(null);
     }
     okBtn.addEventListener("click", (e) => { e.preventDefault(); commit(); });
     replaceBtn?.addEventListener("click", (e) => { e.preventDefault(); commitReplace(); });
     $(".lab-cancel").addEventListener("click", (e) => { e.preventDefault(); requestCancel(); });
-    dlg.addEventListener("cancel", (e) => { e.preventDefault(); requestCancel(); });
+    if (!embedded) dlg.addEventListener("cancel", (e) => { e.preventDefault(); requestCancel(); });
     dlg.addEventListener("keydown", (e) => {
       e.stopPropagation(); // never leak piano/transport keys to the grid
       const inField = e.target.tagName === "INPUT" && e.target.type !== "checkbox" && e.target.type !== "range";
@@ -1059,10 +1076,15 @@ export function openSampleLab(store, { data, rate, name = "", sourceLabel = "", 
       commit,
       replace: commitReplace,
       cancel: () => finish(null),
+      // embedded: has anything been done that a rebuild would lose? And
+      // close it without a word (the view is going, or the sample changed).
+      edited: () => edited || chopOn,
+      dispose: () => finish(null),
+      stopPlay: () => stopPlay(),
     };
 
     refresh();
-    dlg.showModal();
+    if (!embedded) dlg.showModal();
     if (openChord) chordTool();
   });
 }

@@ -90,6 +90,8 @@ export class Store {
     // §9.19), and a lane it shows stays shown through Hide all.
     this.fx2Chans = new Array(64).fill(false);
     this.fx2Panes = new Array(FX2_PANES).fill(false);
+    /** …and what a project opens with: the person's setting (app.js). */
+    this.fx2Default = false;
     // The two block clipboards (item 17 cells, item 128 cue words) live in
     // shared slots rather than plain fields, so a copy made in one browser tab
     // pastes in another (item 158). They behave like ordinary properties.
@@ -189,10 +191,12 @@ export class Store {
     this.emit("fx2");
   }
 
-  /** Project switch: back to hidden, like the mutes (taut finishLoadCommon). */
+  /** Project switch: back to how a project opens, like the mutes (taut
+   *  finishLoadCommon) — hidden, or shown everywhere when the person's
+   *  setting says so (`fx2Default`, Settings → User interface, item 412). */
   clearFx2() {
-    this.fx2Chans.fill(false);
-    this.fx2Panes.fill(false);
+    this.fx2Chans.fill(this.fx2Default === true);
+    this.fx2Panes.fill(this.fx2Default === true);
     this.emit("fx2");
   }
 

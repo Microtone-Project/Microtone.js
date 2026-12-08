@@ -1748,7 +1748,7 @@ def main():
         total = writer.write(out, source=args.source or os.path.basename(inp) or name,
                              notes=notes, name=name,
                              comment=("Left out: " + "; ".join(report) + ".") if report else '',
-                             software='sfz2sf2 2')
+                             software='sfz2sf2 3')
         print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
               f"{total / 1048576:.2f} MiB")
         progress(1.0)

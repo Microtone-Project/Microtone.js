@@ -8,7 +8,7 @@
 // Reference: taut.js VIEW_PATTERN_DETAILS + PREVIEW_CUE_IDX.
 
 import { hex2, fxColonWarns } from "../notenames.js";
-import { paintNoteCell, paintVolPanCell, paintFxCell, monoPalette } from "../cellpaint.js";
+import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette } from "../cellpaint.js";
 import { transposePatternNotes, transposeUnitKeys } from "../../../core/tuning/pitchtables.js";
 import {
   interpretEditKey, capKey, rawNoteView, SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
@@ -1168,7 +1168,7 @@ class PatternPane {
       // place in the song.
       if (plot !== null) {
         paintPitchPlot(ctx, plot[row], plot[row + 1] ?? null,
-          { x: x0, y, w: (g.inst + PLOT_CHARS - 5) * CHAR_W, rowH: ROW_H }, C);
+          { x: x0, y, w: (g.inst + g.instW + PLOT_CHARS - 7) * CHAR_W, rowH: ROW_H }, C);
       }
       const cell = pattern[row];
       const ghost = ghosts[row] ?? null;
@@ -1189,7 +1189,7 @@ class PatternPane {
         : cell.instrment !== 0 ? hex2(cell.instrment) : "··";
       ctx.fillStyle = ghost?.inst != null ? C.ditto
         : cell.instrment !== 0 ? C.accent2 : C.dim;
-      ctx.fillText(instS, x0 + g.inst * CHAR_W, y + ROW_H / 2);
+      paintArgs(ctx, instS, x0 + g.inst * CHAR_W, y + ROW_H / 2, CHAR_W, g.arg);
       // vol/pan: symbol cell (vector ticks) + argument digits — item 87
       const wide = this.wide();
       // A bend ghost reports the value itself, so it paints as a plain SET —
@@ -1197,11 +1197,11 @@ class PatternPane {
       const ghostVol = ghost?.vol ?? (bend?.vol != null ? [bend.vol, 0] : null);
       const vol = ghostVol ?? [cell.volume, cell.volumeEff];
       paintVolPanCell(ctx, vol[0], vol[1], false, x0 + g.vol * CHAR_W, y, CHAR_W, ROW_H,
-        { ink: ghostVol ? C.ditto : C.meter, dim: C.dim, wide });
+        { ink: ghostVol ? C.ditto : C.meter, dim: C.dim, wide, arg: g.arg });
       const ghostPan = ghost?.pan ?? (bend?.pan != null ? [bend.pan, 0] : null);
       const pan = ghostPan ?? [wide ? cell.azimuth : cell.pan, cell.panEff];
       paintVolPanCell(ctx, pan[0], pan[1], true, x0 + g.pan * CHAR_W, y, CHAR_W, ROW_H,
-        { ink: ghostPan ? C.ditto : C.colPan, dim: C.dim, wide, panChars: g.panChars,
+        { ink: ghostPan ? C.ditto : C.colPan, dim: C.dim, wide, panChars: g.panChars, arg: g.arg,
           elevation: ghost?.pan != null ? (ghost.elev ?? 0) : bend?.pan != null ? bend.elev : (wide ? cell.elevation : 0),
           elevationInk: ghost?.pan != null || bend?.pan != null ? C.ditto : C.accent2,
         // On the sphere, ear level is a stated position, not an absent one.
@@ -1215,13 +1215,13 @@ class PatternPane {
       const warn = wide ? fxColonWarns(cell.effect, cell.effect2, ghost?.note ?? cell.note) : 0;
       const fx = ghost?.fx ?? [cell.effect, cell.effectArg];
       paintFxCell(ctx, fx[0], fx[1], x0 + g.fx * CHAR_W, y, CHAR_W, ROW_H,
-        ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, cell.effect2);
+        ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, cell.effect2, false, g.arg);
       // …and the second effect in the same inks (§5.5). Ditto never reaches it:
       // effect 7 repeats the SOURCE row's first effect, so the ghost map has no
       // second slot to fill.
       if (fx2) {
         paintFxCell(ctx, cell.effect2, cell.effectArg2,
-          x0 + g.fx2At * CHAR_W, y, CHAR_W, ROW_H, fxPal, (warn & 2) !== 0, cell.effect);
+          x0 + g.fx2At * CHAR_W, y, CHAR_W, ROW_H, fxPal, (warn & 2) !== 0, cell.effect, false, g.arg);
       }
     }
 

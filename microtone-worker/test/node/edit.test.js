@@ -7,6 +7,7 @@ import {
   volPanOp, volPanArg, volPanStep, fineSigned, fineValue,
   SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
   COL_NOTE, COL_INST, COL_VOL, COL_PAN, COL_FX,
+  cellGeom as geomOf, colCharRange as rangesOf, subPositions as walkOf, ARG_NARROW, narrowArguments, setNarrowArguments,
 } from "../../src/ui/edit.js";
 import { volToStr, panToStr, rangeToStr, noteCentsOff } from "../../src/ui/notenames.js";
 import { TaudPlayData } from "../../core/engine/state.js";
@@ -727,4 +728,52 @@ test("a strip cap is the cap's own piano key, whatever the Z row is doing", () =
   const d = interpretEditKey(capKey("KeyD"), SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap, rawHex: false });
   assert.ok(d.fields.note >= 0x20, "D is a note");
   assert.equal(capKey("KeyA").repeat, false, "never an autorepeat, which the piano swallows");
+});
+
+// ── narrow arguments (item 412) ──────────────────────────────────────────────
+// Settings → User interface: the volume's, panning's and effects' digits a
+// Motif Transport cell wide. The geometry is the one thing the grids read, so
+// the caret, the clicks and the selection bands all follow it.
+
+test("narrow arguments: the instrument, volume and panning columns narrow whole, the effects' digits, and the cell by exactly their share", () => {
+  for (const surround of [0, 1, 2]) {
+    for (const fx2 of [false, true]) {
+      const whole = geomOf(true, fx2, surround, false);
+      const narrow = geomOf(true, fx2, surround, true);
+      assert.equal(whole.arg, 1);
+      assert.equal(narrow.arg, ARG_NARROW);
+      // the note keeps its width, so the instrument starts where it did
+      assert.equal(narrow.inst, whole.inst);
+      assert.equal(narrow.instW, 2 * ARG_NARROW);
+      assert.equal(narrow.vol, narrow.inst + narrow.instW + 1);
+      // the instrument's 2, the volume's 3 and the panning's columns whole
+      // (symbol included), the effects' digits (not their command letters)
+      const digits = 2 + 3 + whole.panChars + 4 * (fx2 ? 2 : 1);
+      assert.ok(Math.abs(whole.chars - narrow.chars - digits * (1 - ARG_NARROW)) < 1e-9,
+        `surround ${surround}, fx2 ${fx2}: ${whole.chars} → ${narrow.chars}`);
+    }
+  }
+});
+
+test("narrow arguments: the caret and a click agree on every position, and the columns tile the cell", () => {
+  for (const narrow of [false, true]) {
+    setNarrowArguments(narrow);
+    assert.equal(narrowArguments(), narrow);
+    for (const surround of [0, 1, 2]) {
+      for (const fx2 of [false, true]) {
+        const g = geomOf(true, fx2, surround);
+        assert.equal(g.arg, narrow ? ARG_NARROW : 1);
+        for (const [sub, nib] of walkOf(true, fx2, surround)) {
+          if (sub === 0) continue;   // the note column is one caret
+          const [x, w] = subCharPos(sub, nib, true, surround);
+          if (sub === SUB_INST) assert.equal(w, g.arg, "an instrument digit is as narrow as the rest");
+          assert.deepEqual(charToSub(x + w / 2, true, fx2, surround), [sub, nib], `${sub}/${nib} at ${x}`);
+        }
+        const r = rangesOf(true, fx2, surround);
+        for (let i = 1; i < r.length; i++) assert.equal(r[i][0], r[i - 1][1]);
+        assert.equal(r[fx2 ? 5 : 4][1], g.chars);
+      }
+    }
+  }
+  setNarrowArguments(false);
 });

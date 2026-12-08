@@ -14,8 +14,11 @@
 // The reader works on a Uint8Array or a Blob (a File from storage): the
 // indexes come from the first chunks, a program and its samples by offset,
 // and nothing else is read — a library of several hundred megabytes is never
-// loaded whole. The writer is Python (vendor/converters/tsar.py), where the
-// converters that make archives live.
+// loaded whole. Version 3 is an RF64 form (ds64 first, U64 offsets, so an
+// archive may pass 4 GiB) and carries the format's documents (DOCU, readDocs);
+// versions 1 and 2 are RIFF forms. The writers: Python's
+// (vendor/converters/tsar.py), where the converters that make archives live,
+// and tsar-write.js (a project's instruments, a minified archive).
 
 import {
   SAMPLEBIN_SIZE, SAMPLEINST_SIZE, TAUD_VERSION_WIDE, CAPTURE_SIGNATURE,
@@ -24,9 +27,10 @@ import {
 import { parseIxmpSection } from "./taud-parse.js";
 import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven } from "./samplefit.js";
 
-export const TSAR_VERSION = 2;
-/** The versions this reader takes: a version 1 program is already fitted (§11). */
-export const TSAR_VERSIONS = Object.freeze([1, 2]);
+export const TSAR_VERSION = 3;
+/** The versions this reader takes: a version 1 program is already fitted (§12);
+ *  versions 1 and 2 are RIFF forms with U32 offsets, 3 an RF64 form. */
+export const TSAR_VERSIONS = Object.freeze([1, 2, 3]);
 export const TSAR_NO_BANK = 0xffff;
 export const TSAR_NO_PROGRAM = 0xff;
 export const TSAR_NO_FOLD = 0xffffffff;
@@ -42,11 +46,18 @@ const utf8 = new TextDecoder("utf-8");
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + b[o + 3] * 0x1000000;
+const u64 = (b, o) => {
+  const hi = u32(b, o + 4);
+  if (hi >= 0x200000) throw new Error("tsar: an offset beyond 2^53");
+  return u32(b, o) + hi * 0x100000000;
+};
 const fourcc = (b, o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
 
-/** True when `bytes` (at least 12 of them) begin a TSAR. */
+/** True when `bytes` (at least 12 of them) begin a TSAR (a RIFF form of
+ *  version 1 or 2, an RF64 form of version 3). */
 export function isTsar(bytes) {
-  return bytes.length >= 12 && fourcc(bytes, 0) === "RIFF" && fourcc(bytes, 8) === "TSAR";
+  return bytes.length >= 12 && (fourcc(bytes, 0) === "RIFF" || fourcc(bytes, 0) === "RF64")
+    && fourcc(bytes, 8) === "TSAR";
 }
 
 function byteSource(src) {
@@ -77,12 +88,26 @@ export async function openTsar(src) {
   const io = byteSource(src);
   const head = await io.read(0, 12);
   if (!isTsar(head)) throw new Error("not a Taud Sound Archive");
-  const end = Math.min(io.size, 8 + u32(head, 4));
+  const rf64 = fourcc(head, 0) === "RF64";
+  let end = Math.min(io.size, 8 + u32(head, 4));
   const arc = {
     io, version: null, refBpm: 125, source: "", copyright: "", notes: "", info: {},
-    programs: [], samples: [],
+    programs: [], samples: [], rf64, end, table: [],
   };
   let pos = 12;
+  if (rf64) {
+    // ds64 first (§2.1): the file's size, and the lengths too long for their field
+    const ch = await io.read(12, 8);
+    if (ch.length < 8 || fourcc(ch, 0) !== "ds64") throw new Error("tsar: an RF64 archive without its ds64 first");
+    const ds = await io.read(20, u32(ch, 4));
+    if (ds.length < 28) throw new Error("tsar: a short ds64");
+    arc.end = end = Math.min(io.size, 8 + u64(ds, 0));
+    const t = u32(ds, 24);
+    for (let k = 0; k < t && 28 + 12 * k + 12 <= ds.length; k++) {
+      arc.table.push({ id: fourcc(ds, 28 + 12 * k), size: u64(ds, 32 + 12 * k) });
+    }
+    pos = 20 + u32(ch, 4) + (u32(ch, 4) & 1);
+  }
   let seenPv = false;
   while (pos + 8 <= end) {
     const ch = await io.read(pos, 8);
@@ -103,6 +128,7 @@ export async function openTsar(src) {
   }
   if (arc.version === null) throw new Error("tsar: no header");
   if (!TSAR_VERSIONS.includes(arc.version)) throw new Error(`tsar: version ${arc.version} is not one this reader knows`);
+  if ((arc.version >= 3) !== rf64) throw new Error(`tsar: version ${arc.version} in ${rf64 ? "an RF64" : "a RIFF"} form`);
   if (!seenPv || arc.source === "") throw new Error("tsar: the archive does not say what it was made from");
   return arc;
 }
@@ -135,30 +161,62 @@ function readInfo(arc, b) {
   }
 }
 
+// An index entry's offset is a U64 from version 3 on, a U32 before (§5, §6);
+// the header precedes both indexes, so the version is known.
 function readPrograms(arc, b) {
-  for (let p = 0; p + 16 <= b.length;) {
-    const n = u16(b, p + 14);
-    const flags = b[p + 11];
+  const w = arc.version >= 3 ? 4 : 0;
+  const off = w ? u64 : u32;
+  for (let p = 0; p + 16 + w <= b.length;) {
+    const q = p + w;
+    const n = u16(b, q + 14);
+    const flags = b[q + 11];
     arc.programs.push({
       index: arc.programs.length,
-      offset: u32(b, p), poolSize: u32(b, p + 4), bank: u16(b, p + 8), program: b[p + 10],
-      flags, records: u16(b, p + 12), name: utf8.decode(b.subarray(p + 16, p + 16 + n)),
+      offset: off(b, p), poolSize: u32(b, q + 4), bank: u16(b, q + 8), program: b[q + 10],
+      flags, records: u16(b, q + 12), name: utf8.decode(b.subarray(q + 16, q + 16 + n)),
       drum: (flags & TSAR_FLAG_DRUM_KIT) !== 0, multichannel: (flags & TSAR_FLAG_MULTICHANNEL) !== 0,
     });
-    p += 16 + n;
+    p = q + 16 + n;
   }
 }
 
 function readSamples(arc, b) {
-  for (let p = 0; p + 16 <= b.length;) {
-    const n = u16(b, p + 14);
+  const w = arc.version >= 3 ? 4 : 0;
+  const off = w ? u64 : u32;
+  for (let p = 0; p + 16 + w <= b.length;) {
+    const q = p + w;
+    const n = u16(b, q + 14);
     arc.samples.push({
       index: arc.samples.length,
-      offset: u32(b, p), frames: u32(b, p + 4), channels: b[p + 8], fold: u32(b, p + 10),
-      name: utf8.decode(b.subarray(p + 16, p + 16 + n)),
+      offset: off(b, p), frames: u32(b, q + 4), channels: b[q + 8], fold: u32(b, q + 10),
+      name: utf8.decode(b.subarray(q + 16, q + 16 + n)),
     });
-    p += 16 + n;
+    p = q + 16 + n;
   }
+}
+
+/** The archive's format documents (§4.3): [{name, gz}] — each DOCU chunk's
+ *  name and its gzipped text, the first of each name, found by walking the
+ *  top-level chunks (a few, the lists stepped over by their lengths). */
+export async function readDocs(arc) {
+  const out = [];
+  const seen = new Set();
+  const big = arc.table.slice();
+  for (let pos = 12; pos + 8 <= arc.end;) {
+    const ch = await arc.io.read(pos, 8);
+    if (ch.length < 8) break;
+    const id = fourcc(ch, 0);
+    let n = u32(ch, 4);
+    if (arc.rf64 && n === 0xffffffff) n = big.shift()?.size ?? 0;
+    if (id === "DOCU") {
+      const b = await arc.io.read(pos + 8, n);
+      const k = u16(b, 0);
+      const name = utf8.decode(b.subarray(2, 2 + k));
+      if (!seen.has(name)) { seen.add(name); out.push({ name, gz: b.slice(2 + k) }); }
+    }
+    pos += 8 + n + (n & 1);
+  }
+  return out;
 }
 
 /** The program's records, sample map and sections:
@@ -199,6 +257,15 @@ export async function readSample(arc, n) {
   const ch = await arc.io.read(e.offset, 8);
   if (fourcc(ch, 0) !== "wav ") throw new Error(`tsar: sample ${n} is not where its index says`);
   return wavPcm(await arc.io.read(e.offset + 8, u32(ch, 4)), e.name);
+}
+
+/** A sample's WAV file as the archive stores it (the chunk's payload). */
+export async function readWav(arc, n) {
+  const e = arc.samples[n];
+  if (!e) throw new Error(`tsar: no sample ${n}`);
+  const ch = await arc.io.read(e.offset, 8);
+  if (fourcc(ch, 0) !== "wav ") throw new Error(`tsar: sample ${n} is not where its index says`);
+  return arc.io.read(e.offset + 8, u32(ch, 4));
 }
 
 /** An 8- or 16-bit PCM WAV's { channels, frames, rate, bits, data }. */
@@ -296,7 +363,7 @@ export function parseFoldDrops(payload) {
 }
 
 /** An Ixmp payload as editable entries: [{header: 4 bytes, patches: [Uint8Array]}]. */
-function splitIxmp(payload) {
+export function splitIxmp(payload) {
   const out = [];
   for (let q = 0; q + 4 <= payload.length;) {
     const count = payload[q + 1] | (payload[q + 2] << 8);
@@ -312,7 +379,7 @@ function splitIxmp(payload) {
   return out;
 }
 
-function joinIxmp(entries) {
+export function joinIxmp(entries) {
   let n = 0;
   for (const e of entries) n += 4 + e.patches.reduce((s, p) => s + p.length, 0);
   const out = new Uint8Array(n);
@@ -701,8 +768,9 @@ function programUsers(lp) {
   return users.filter((u) => u.len > 0);
 }
 
-/** Where a span of the virtual pool lies: { n (sample), c (channel), off }. */
-function locate(arc, lp, ptr, len) {
+/** Where a span of the virtual pool lies: { n (sample), c (channel), off }.
+ *  `lp` a program's { map, name }. */
+export function locate(arc, lp, ptr, len) {
   const map = lp.map;
   let lo = 0, hi = map.length - 1, at = -1;
   while (lo <= hi) {
@@ -722,7 +790,7 @@ function locate(arc, lp, ptr, len) {
 
 /** The 8-bit frames of a located span (the top byte of a 16-bit one, as a
  *  conversion takes it), or with `r` the mono mix of it and `r` (§9.3). */
-function spanFrames(pcm, at, len, r = null, pcmR = null) {
+export function spanFrames(pcm, at, len, r = null, pcmR = null) {
   const out = new Uint8Array(len);
   const ch = pcm.channels, d = pcm.data;
   if (!r) {
@@ -887,8 +955,7 @@ function layOut(lp, own, windows) {
 
   // Each slot's volume envelope before anything changes, and the records'
   // own windows (a synthesized loop's decay replaces the envelope).
-  const origEnv = new Map();
-  for (const [slot, r] of lp.records) origEnv.set(slot, recordVolEnv(r));
+  const origEnv = recordEnvelopes(lp.records);
   const decayed = new Map();               // slot → the record's window decays
   const patchDecay = new Map();            // patch object → its window decays
   for (const [key, us] of own) {
@@ -922,20 +989,7 @@ function layOut(lp, own, windows) {
       }
     }
   }
-  // A synthesized loop fades under the decay envelope (samplefit); a patch
-  // carries an envelope of its own exactly where it differs from its record's,
-  // as a conversion writes it.
-  for (const e of lp.entries) {
-    const recDecays = decayed.get(e.slot) === true;
-    if (!recDecays && !e.patches.some((p) => patchDecay.get(p))) continue;
-    const orig = origEnv.get(e.slot) ?? new Uint8Array(VOL_ENV_BLOCK);
-    const effRec = recDecays ? decayBlock() : orig;
-    for (const p of e.patches) {
-      const effPatch = patchDecay.get(p) ? decayBlock() : (patchVolEnv(p.bytes) ?? orig);
-      p.bytes = withPatchVolEnv(p.bytes, sameBytes(effPatch, effRec) ? null : effPatch);
-    }
-  }
-  for (const [slot, d] of decayed) if (d) setRecordVolEnv(lp.records.get(slot), decayBlock());
+  decayEnvelopes(lp, origEnv, decayed, patchDecay);
 
   for (const [slot, r] of lp.records) image.set(r, SAMPLEBIN_SIZE + slot * RECORD_SIZE);
   // an instrument left with no patch has no entry, and a bank with none no section
@@ -947,6 +1001,33 @@ function layOut(lp, own, windows) {
     else if (kept.length > 0) projSections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
   }
   return bankParsed(image, projSections);
+}
+
+/** The records' volume envelopes before anything is rewritten: slot → block. */
+export function recordEnvelopes(records) {
+  const out = new Map();
+  for (const [slot, r] of records) out.set(slot, recordVolEnv(r));
+  return out;
+}
+
+/** A synthesized loop fades under the decay envelope (samplefit): the
+ *  records `decayed` (slot → true) names take it, and a patch carries an
+ *  envelope of its own exactly where it differs from its record's, as a
+ *  conversion writes it. `lp` { records: Map(slot → bytes), entries: [{slot,
+ *  patches: [{bytes}]}] }, `patchDecay` Map(patch object → true); `origEnv`
+ *  recordEnvelopes() of the records as they were. In place. */
+export function decayEnvelopes(lp, origEnv, decayed, patchDecay) {
+  for (const e of lp.entries) {
+    const recDecays = decayed.get(e.slot) === true;
+    if (!recDecays && !e.patches.some((p) => patchDecay.get(p))) continue;
+    const orig = origEnv.get(e.slot) ?? new Uint8Array(VOL_ENV_BLOCK);
+    const effRec = recDecays ? decayBlock() : orig;
+    for (const p of e.patches) {
+      const effPatch = patchDecay.get(p) ? decayBlock() : (patchVolEnv(p.bytes) ?? orig);
+      p.bytes = withPatchVolEnv(p.bytes, sameBytes(effPatch, effRec) ? null : effPatch);
+    }
+  }
+  for (const [slot, d] of decayed) if (d) setRecordVolEnv(lp.records.get(slot), decayBlock());
 }
 
 /** A sample+instrument image and its sections in the shape parseTaud gives a

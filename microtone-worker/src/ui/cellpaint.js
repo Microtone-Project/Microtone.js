@@ -206,6 +206,38 @@ function paintPrefix(ctx, s, x, midY, charW) {
   ctx.font = font;
 }
 
+/** Digits `s` from x, one to a slot `arg` characters wide: in the grid's own
+ *  face at a whole character (the plain cell, as it always was), else in
+ *  Motif Transport at the grid's size and its own proportions, each glyph
+ *  centred on a slot narrower than its cell (edit.js ARG_NARROW, item 412) —
+ *  only the gaps between the digits shrink. `inks` (optional) colours each
+ *  digit; `alphas` its alpha. Used for the instrument as well as the
+ *  arguments. */
+export function paintArgs(ctx, s, x, midY, charW, arg, inks = null, alphas = null) {
+  if (arg === 1 && !inks) { ctx.fillText(s, x, midY); return; }
+  if (arg === 1) {
+    for (let i = 0; i < s.length; i++) {
+      ctx.fillStyle = inks[i];
+      if (alphas) ctx.globalAlpha = alphas[i];
+      ctx.fillText(s[i], x + i * charW, midY);
+    }
+    if (alphas) ctx.globalAlpha = 1;
+    return;
+  }
+  const font = ctx.font;
+  ctx.font = canvasTransportFont(parseFloat(font) || 13);
+  const slot = arg * charW;
+  // Transport is monospaced: every glyph's cell is this wide, centred on its slot
+  const lead = (slot - ctx.measureText("0").width) / 2;
+  for (let i = 0; i < s.length; i++) {
+    if (inks) ctx.fillStyle = inks[i];
+    if (alphas) ctx.globalAlpha = alphas[i];
+    ctx.fillText(s[i], x + i * slot + lead, midY);
+  }
+  if (alphas) ctx.globalAlpha = 1;
+  ctx.font = font;
+}
+
 /**
  * Paint a volume or panning column (item 87) at (x, y): the SYMBOL cell then
  * two argument digits, 3 chars in all.
@@ -216,7 +248,8 @@ function paintPrefix(ctx, s, x, midY, charW) {
  *                magnitude (00..1F) in the digits
  *   no-op ($C0)  "···", dimmed like every other empty column
  * palette: {ink, dim} — ink covers symbol + digits (the callers colour the
- * volume, panning and ditto-ghost variants differently).
+ * volume, panning and ditto-ghost variants differently); `arg`, a digit's
+ * width in characters (edit.js cellGeom: 1, or narrow arguments' ARG_NARROW).
  */
 export function paintVolPanCell(ctx, value, sel, isPan, x, y, charW, rowH, palette) {
   const wide = palette.wide === true;
@@ -228,40 +261,48 @@ export function paintVolPanCell(ctx, value, sel, isPan, x, y, charW, rowH, palet
   const digits = panChars === 3 ? 2 : 3;
   const op = volPanOp(value, sel, isPan, wide);
   const midY = y + rowH / 2;
+  // narrow arguments: the symbol takes a slot `a` wide like the digits, its
+  // glyph (Motif Grid, whole) centred on it
+  const a = palette.arg ?? 1;
+  const symW = a * charW;
+  // (whole: a tick centred in the grid's cell, + and − where they always were)
+  const sym = (s, tick) => (a !== 1 ? ctx.fillText(s, x + (symW - cellOf(ctx)) / 2, midY)
+    : tick ? put(ctx, s, x, midY, charW) : ctx.fillText(s, x, midY));
   if (op === "none" && !(showsElevation && palette.elevation)) {
     ctx.fillStyle = palette.dim;
     ctx.globalAlpha = 0.4;
-    ctx.fillText("·".repeat(panChars), x, midY);
+    if (a === 1) ctx.fillText("·".repeat(panChars), x, midY);
+    else { sym("·"); paintArgs(ctx, "·".repeat(panChars - 1), x + symW, midY, charW, a); }
     ctx.globalAlpha = 1;
     return;
   }
   ctx.fillStyle = palette.ink;
   switch (op) {
-    case "up": put(ctx, isPan ? MOTIF.PAN_RIGHT : MOTIF.VOL_UP, x, midY, charW); break;
-    case "down": put(ctx, isPan ? MOTIF.PAN_LEFT : MOTIF.VOL_DOWN, x, midY, charW); break;
-    case "fineUp": ctx.fillText("+", x, midY); break;
-    case "fineDown": ctx.fillText("−", x, midY); break;
+    case "up": sym(isPan ? MOTIF.PAN_RIGHT : MOTIF.VOL_UP, true); break;
+    case "down": sym(isPan ? MOTIF.PAN_LEFT : MOTIF.VOL_DOWN, true); break;
+    case "fineUp": sym("+"); break;
+    case "fineDown": sym("−"); break;
     default: break; // "set" — a deliberate blank
   }
   // The spatial panning column carries the ELEVATION between the symbol and
   // the azimuth, in its own ink: the two numbers are different quantities and
   // must not read as one five-digit field.
-  let argX = x + charW;
+  let argX = x + symW;
   if (showsElevation) {
     const el = palette.elevation | 0;
     const txt = elevationCellText(el, op, palette.spatial === true);
     const stated = txt !== "··";
     ctx.fillStyle = stated ? (palette.elevationInk ?? palette.ink) : palette.dim;
     if (!stated) ctx.globalAlpha = 0.4;
-    ctx.fillText(txt, argX, midY);
+    paintArgs(ctx, txt, argX, midY, charW, a);
     ctx.globalAlpha = 1;
     ctx.fillStyle = palette.ink;
-    argX += 2 * charW;
+    argX += 2 * a * charW;
   }
   const arg = volPanArg(value, sel, isPan, wide);
   // A stereo column shows the azimuth's byte: 00 left … FF right (a slide's or a
   // fine step's magnitude is that byte too).
-  ctx.fillText(digits === 3 ? hex3(arg) : hex2(Math.min(arg, 0xff)), argX, midY);
+  paintArgs(ctx, digits === 3 ? hex3(arg) : hex2(Math.min(arg, 0xff)), argX, midY, charW, a);
 }
 
 /**
@@ -302,9 +343,13 @@ export function paintVolPanCell(ctx, value, sel, isPan, x, y, charW, rowH, palet
  * narrow Timeline cell shows a note or an effect in one place, so an effect
  * and a raw pitch read as one column of five. Empty, the prefix stays blank,
  * as an empty note's does.
+ *
+ * `argW` (item 412): a digit's width in characters — 1, or narrow
+ * arguments' ARG_NARROW (edit.js cellGeom), which paints the digits in Motif
+ * Transport. The narrow Timeline cell keeps whole characters.
  */
 export function paintFxCell(ctx, effect, arg, x, y, charW, rowH, palette, paired = false, pairedOp = 0,
-  inPrefix = false) {
+  inPrefix = false, argW = 1) {
   const midY = y + rowH / 2;
   const argX = x + (inPrefix ? NOTE_PREFIX_CHARS : 1) * charW;
   const op = (s) => { if (inPrefix) paintPrefix(ctx, s, x, midY, charW); else ctx.fillText(s, x, midY); };
@@ -312,7 +357,8 @@ export function paintFxCell(ctx, effect, arg, x, y, charW, rowH, palette, paired
     ctx.fillStyle = palette.dim;
     ctx.globalAlpha = 0.4;
     if (inPrefix) ctx.fillText("····", argX, midY);
-    else ctx.fillText("·····", x, midY);
+    else if (argW === 1) ctx.fillText("·····", x, midY);
+    else { ctx.fillText("·", x, midY); paintArgs(ctx, "····", argX, midY, charW, argW); }
     ctx.globalAlpha = 1;
     return;
   }
@@ -321,8 +367,11 @@ export function paintFxCell(ctx, effect, arg, x, y, charW, rowH, palette, paired
     if (inPrefix) {
       op(fxOpChar(effect));
       ctx.fillText(hex4(arg), argX, midY);
-    } else {
+    } else if (argW === 1) {
       ctx.fillText(fxOpChar(effect) + hex4(arg), x, midY);
+    } else {
+      ctx.fillText(fxOpChar(effect), x, midY);
+      paintArgs(ctx, hex4(arg), argX, midY, charW, argW);
     }
     return;
   }
@@ -330,14 +379,9 @@ export function paintFxCell(ctx, effect, arg, x, y, charW, rowH, palette, paired
   op(fxOpChar(effect));
   const fields = fxArgFields(effect, arg, pairedOp);
   const inks = [palette.a1, palette.a2, palette.a3];
-  const digits = hex4(arg);
-  for (let i = 0; i < 4; i++) {
-    const f = fields[i];
-    ctx.fillStyle = f === 0 ? palette.op : f < 0 ? palette.dim : inks[f - 1];
-    if (f < 0) ctx.globalAlpha = 0.55; // reserved: present, but not a value
-    ctx.fillText(digits[i], argX + i * charW, midY);
-    ctx.globalAlpha = 1;
-  }
+  const ink = (f) => (f === 0 ? palette.op : f < 0 ? palette.dim : inks[f - 1]);
+  // reserved: present, but not a value
+  paintArgs(ctx, hex4(arg), argX, midY, charW, argW, fields.map(ink), fields.map((f) => (f < 0 ? 0.55 : 1)));
 }
 
 /**

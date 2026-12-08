@@ -8,7 +8,7 @@ import {
   AZIMUTH_TURN, ELEVATION_QUARTER, SURROUND_SPATIAL, lateralProjection,
 } from "../../../core/engine/spatial.js";
 import { hex2, hex4, fxColonWarns } from "../notenames.js";
-import { paintNoteCell, paintVolPanCell, paintFxCell, monoPalette } from "../cellpaint.js";
+import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette } from "../cellpaint.js";
 import { paintLaneScope, makeScopeState } from "../lanescope.js";
 import {
   interpretEditKey, capKey, rawNoteView, SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
@@ -2276,7 +2276,7 @@ export class TimelineView {
         if (pitchPlot) {
           const geo = this.plotFor(ch);
           paintPitchPlot(ctx, geo[absRow], geo[absRow + 1] ?? null,
-            { x: x + 2, y, w: (cellMode === CELLS_FULL ? this.geom(ch).inst + 2 : SLOT_A_CHARS) * CHAR_W, rowH: RH }, C);
+            { x: x + 2, y, w: (cellMode === CELLS_FULL ? this.geom(ch).inst + this.geom(ch).instW : SLOT_A_CHARS) * CHAR_W, rowH: RH }, C);
         }
         const patNum = entry.info ? (this.store.song.cues[entry.cue][ch] & 0x7fff) : PATTERN_EMPTY;
         if (patNum === PATTERN_EMPTY) {
@@ -2297,6 +2297,9 @@ export class TimelineView {
         const g = this.geom(ch);
         const at = cellMode === CELLS_FULL ? fullOrigins(g)
           : slotOrigins(narrowShown(cellMode, cellPresence(cell, ghostShows(ghost, bend), fx2)));
+        // narrow arguments (item 412) are the full cell's: a narrow cell's
+        // slots keep whole characters
+        const argW = cellMode === CELLS_FULL ? g.arg : 1;
         // Note glyphs: taut-style vector accidentals/ticks/sentinels, CJK
         // Shi'er lü via a conventional font, hex4 for raw/off-grid notes.
         // A ditto ghost repeats a row that IS written down, so it speaks
@@ -2330,7 +2333,7 @@ export class TimelineView {
           ctx.fillStyle = ghost?.inst != null ? C.ditto
             : cell.instrment !== 0 ? C.accent2 : C.dim;
           if (cell.instrment === 0 && !(ghost?.inst != null)) ctx.globalAlpha = 0.4;
-          ctx.fillText(instS, x + 2 + at.inst * CHAR_W, y + RH / 2);
+          paintArgs(ctx, instS, x + 2 + at.inst * CHAR_W, y + RH / 2, CHAR_W, argW);
           ctx.globalAlpha = 1;
         }
         // vol/pan: symbol cell (vector ticks) + argument digits — item 87
@@ -2340,7 +2343,7 @@ export class TimelineView {
           const ghostVol = ghost?.vol ?? (bend?.vol != null ? [bend.vol, 0] : null);
           const vol = ghostVol ?? [cell.volume, cell.volumeEff];
           paintVolPanCell(ctx, vol[0], vol[1], false, x + 2 + at.vol * CHAR_W, y, CHAR_W, RH,
-            { ink: ghostVol ? C.ditto : C.meter, dim: C.dim, wide });
+            { ink: ghostVol ? C.ditto : C.meter, dim: C.dim, wide, arg: argW });
         }
         // A wide cell's panning column IS the azimuth, with the elevation in
         // front of it in its own ink (§5.5).
@@ -2348,7 +2351,7 @@ export class TimelineView {
           const ghostPan = ghost?.pan ?? (bend?.pan != null ? [bend.pan, 0] : null);
           const pan = ghostPan ?? [wide ? cell.azimuth : cell.pan, cell.panEff];
           paintVolPanCell(ctx, pan[0], pan[1], true, x + 2 + at.pan * CHAR_W, y, CHAR_W, RH,
-            { ink: ghostPan ? C.ditto : C.colPan, dim: C.dim, wide, panChars: g.panChars,
+            { ink: ghostPan ? C.ditto : C.colPan, dim: C.dim, wide, panChars: g.panChars, arg: argW,
               elevation: ghost?.pan != null ? (ghost.elev ?? 0) : bend?.pan != null ? bend.elev : (wide ? cell.elevation : 0),
               elevationInk: ghost?.pan != null || bend?.pan != null ? C.ditto : C.accent2,
             // On the sphere, ear level is a stated position, not an absent one.
@@ -2364,14 +2367,14 @@ export class TimelineView {
         if (at.fx !== null) {
           const fx = ghost?.fx ?? [cell.effect, cell.effectArg];
           paintFxCell(ctx, fx[0], fx[1], x + 2 + at.fx * CHAR_W, y, CHAR_W, RH,
-            ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, cell.effect2, narrow);
+            ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, cell.effect2, narrow, argW);
         }
         // …and the second effect in the same inks, since it is the same column
         // twice (§5.5). Ditto never reaches it: effect 7 repeats the SOURCE
         // row's first effect, and the ghost map has no second slot to fill.
         if (fx2 && at.fx2 !== null) {
           paintFxCell(ctx, cell.effect2, cell.effectArg2,
-            x + 2 + at.fx2 * CHAR_W, y, CHAR_W, RH, fxPal, (warn & 2) !== 0, cell.effect, narrow);
+            x + 2 + at.fx2 * CHAR_W, y, CHAR_W, RH, fxPal, (warn & 2) !== 0, cell.effect, narrow, argW);
         }
       }
     }

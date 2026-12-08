@@ -12,6 +12,8 @@ import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
 import { createProfileOverlay } from "./profileoverlay.js";
 import { applyPolyphony } from "./polyphony.js";
+import { pref, setPref, onPrefChange } from "./prefs.js";
+import { setNarrowArguments } from "./edit.js";
 import { Store } from "./store.js";
 import { TimelineView } from "./views/timeline.js";
 import { CuesView } from "./views/cues.js";
@@ -61,7 +63,7 @@ import { presetForNotation } from "../../core/tuning/pitchtables.js";
 import { keymapClaimsZRow } from "./keymap.js";
 import { KeymapLibrary } from "./keymaplib.js";
 import { KeymapBar } from "./keymapbar.js";
-import { initTheme, toggleTheme, onThemeChange, currentTheme, isThemeName, WARMTH } from "./theme.js";
+import { initTheme, toggleTheme, applyTheme, onThemeChange, currentTheme, isThemeName, WARMTH } from "./theme.js";
 import {
   initZoom, onZoomChange, zoomStep, resetZoom, zoomLabel, canZoomIn, canZoomOut, holdBrowserZoom,
 } from "./zoom.js";
@@ -96,9 +98,14 @@ applyDom(); // translate the static index.html chrome
 
 const $ = (id) => document.getElementById(id);
 applyPolyphony(); // offline renders follow it from the start (item 355)
+// The person's settings that shape the grids (item 412), before any view is
+// built: the arguments' width, and what a project opens with.
+setNarrowArguments(pref("interface.narrow_arguments"));
 const store = new Store();
 store.record = true;
 store.editStep = 1;
+store.fx2Default = pref("interface.second_effect");
+store.laneScope = pref("interface.wavescopes");
 let audioInitPromise = null;
 
 // The audio profiler: the top bar's audio badge opens and closes it, in the
@@ -453,7 +460,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   // (§7.2, byte 14 bit 6), an old format-3 project's included.
   store.doc.upgradeVolEnvelopes();
   store.clearMutes(); // per-song UI state (taut finishLoadCommon)
-  store.clearFx2();   // …and the second effect goes back to hidden
+  store.clearFx2();   // …and the second effect to how a project opens
   store.fileName = name;
   store.folder = folder;
   store.songIndex = 0;
@@ -1150,13 +1157,10 @@ function refreshToolbox() {
 // Timeline tab was as inert as the rest.
 const NO_DOC_VIEWS = ["timeline", "files", "keymap", "motif", "settings"];
 
-/** The desktop app's Settings tab (item 336) exists where the Qt shell runs
- *  the native audio host, or opens the MIDI ports (item 379: a shell started
- *  with --web-audio, or with no device, still has its MIDI settings); the
- *  website's audio and MIDI are the browser's, so it has none. Shown before
- *  the split view clones the tab bar for its other panes. */
-const SETTINGS_TAB = !!(globalThis.__MICROTONE_NATIVE__?.engine || globalThis.__MICROTONE_NATIVE__?.midi);
-if (SETTINGS_TAB) document.querySelector('#tabs [data-view="settings"]').hidden = false;
+/** The Settings tab: the desktop's since item 336 (its audio host, item 379's
+ *  MIDI), the website's as well since item 412 — the same categories in both,
+ *  each saying what is the browser's to choose where it is. */
+const SETTINGS_TAB = true;
 
 /** Is this view reachable at all right now? (The dead-end tabs say so rather
  *  than silently swallowing the click — item 104.1.) */
@@ -1546,6 +1550,45 @@ onThemeChange(() => {
   eachOpenView("instruments", (v) => v.renderPanel());
 });
 
+// ── the person's settings (item 412) ──
+// The Settings tab writes them (prefs.js); what they change on screen
+// follows here, at once. Those that are read when a thing is drawn (the
+// Sample Lab in the Samples view, the layers laid open, minifying on import)
+// only need the views that draw them redrawn.
+onPrefChange((id, value) => {
+  switch (id) {
+    case "interface.theme":
+      if (currentTheme() !== value && currentTheme() !== WARMTH) applyTheme(value);
+      break;
+    case "interface.narrow_arguments":
+      setNarrowArguments(value);
+      // every column after the note has moved: a block selection's band
+      // means nothing any more, and the grids are laid out again
+      eachView("timeline", (v) => v.cellsChanged());
+      eachView("pattern", (v) => { v.layout(); v.invalidate(); }); // more panes may fit
+      store.emit("cursor");
+      break;
+    case "interface.second_effect":
+      store.fx2Default = value;
+      if (store.doc) store.setAllFx2(value);
+      break;
+    case "interface.wavescopes":
+      if (store.laneScope !== value) setLaneScope(value);
+      break;
+    case "interface.cue_sheet":
+      store.cueSheetVisual = value === "visual";
+      eachView("cues", (v) => v.setVisual(store.cueSheetVisual));
+      break;
+    case "interface.sample_lab":
+      eachOpenView("samples", (v) => v.refresh());
+      break;
+    case "interface.flat_layers":
+      eachOpenView("instruments", (v) => v.renderPanel());
+      break;
+    default: break;
+  }
+});
+
 // ── canvas grid webfont (--cv-font) ──
 // Canvas text never triggers a webfont download on its own; force-load the
 // faces at the sizes the grids draw (12px timeline/cues, 13px patterns) and
@@ -1666,23 +1709,13 @@ $("tbCells").addEventListener("contextmenu", (e) => {
 refreshCellsBtn();
 // The visual cue sheet (item 397): the Cues view as blocks a pixel per row
 // rather than lines of pattern numbers, switched in the view's own header
-// corner (the toolbox is not there with the Cues view alone). Remembered per
-// browser like the Timeline's cells, never part of a song, and one setting
-// for every Cues copy. Visual is the default, so only "text" is stored (a
-// "visual" left by an earlier build reads as what it says).
-const CUE_SHEET_KEY = "microtone-cuesheet";
-store.cueSheetVisual = true;
-try {
-  store.cueSheetVisual = localStorage.getItem(CUE_SHEET_KEY) !== "text";
-} catch { /* private mode — visual, as anyway */ }
+// corner (the toolbox is not there with the Cues view alone). Remembered —
+// it is Settings → User interface's "Cues view" (item 412) — never part of a
+// song, and one setting for every Cues copy.
+store.cueSheetVisual = pref("interface.cue_sheet") === "visual";
 eachView("cues", (v) => v.setVisual(store.cueSheetVisual)); // any built before this ran
 function setCueSheetVisual(on) {
-  store.cueSheetVisual = on;
-  try {
-    if (on) localStorage.removeItem(CUE_SHEET_KEY); // the default: store nothing
-    else localStorage.setItem(CUE_SHEET_KEY, "text");
-  } catch { /* private mode */ }
-  eachView("cues", (v) => v.setVisual(on));
+  setPref("interface.cue_sheet", on ? "visual" : "hex"); // → onPrefChange below
 }
 // Second effect column (§5.5) — hidden by default, because most songs never
 // write one and it costs six characters of the widest column on screen. This
@@ -1699,21 +1732,23 @@ function refreshFx2Btn() {
 $("tbFx2").addEventListener("click", () => store.setAllFx2(!store.fx2AllShown()));
 store.on("fx2", () => refreshFx2Btn());
 // Lane wavescopes (item 358): a scope in every Timeline lane header, showing
-// that lane's own signal. A diagnostic, so off by default and not
-// remembered; the engine's tap runs only while it is on.
+// that lane's own signal. A diagnostic, so off unless Settings → User
+// interface says to start with them (item 412); the button's own switch is
+// not remembered. The engine's tap runs only while it is on.
 function refreshScopeBtn() {
   const btn = $("tbScope");
   btn.hidden = !store.viewOpen("timeline");
   btn.textContent = t(store.laneScope ? "toolbox.scopeOn" : "toolbox.scopeOff");
   btn.classList.toggle("active", store.laneScope);
 }
-$("tbScope").addEventListener("click", () => {
-  store.laneScope = !store.laneScope;
+function setLaneScope(on) {
+  store.laneScope = on;
   store.audio?.setLaneScope(store.laneScope);
   refreshScopeBtn();
   // the header got taller/shorter — every Timeline's row layout follows
   eachView("timeline", (v) => { v.resize(); v.invalidate(); });
-});
+}
+$("tbScope").addEventListener("click", () => setLaneScope(!store.laneScope));
 refreshScopeBtn();
 // Surround radar (#998.6): expands every Timeline lane header into a
 // top-down dial. Collapsed, the pan strip already shows that dial's horizontal
@@ -2298,8 +2333,8 @@ function onKeyDown(e) {
     showHelp();
     return;
   }
-  // Ctrl+, — the desktop app's Settings tab (item 336): the key desktop
-  // programs keep for their preferences. The website has no such tab.
+  // Ctrl+, — the Settings tab (items 336, 412): the key desktop programs
+  // keep for their preferences.
   if (e.code === "Comma" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && SETTINGS_TAB) {
     e.preventDefault();
     showTab("settings");

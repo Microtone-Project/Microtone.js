@@ -60,6 +60,11 @@ export const SF2TAUDIFY_SOURCE = "sf2taudify.py";
  *  library keeps. Installed with the taudify job's files. */
 export const SF2TSAR_SOURCE = "sf2tsar.py";
 
+/** The format's documents every archive carries (TAUD_SOUND_ARCHIVE.md §4.3),
+ *  in microtone-worker/assets/: installed beside tsar.py, where its writer
+ *  finds them (it finds the repository's own copies on a command line). */
+export const TSAR_DOCS = ["TAUD_SOUND_ARCHIVE.md", "TAUD_FILE_FORMAT.md"];
+
 /** argv for sf2tsar: the archive at `outPath`, `source` its provenance's
  *  source (the file name it was added as), "progress F" lines. */
 export function tsarArgv(inPath, outPath, source) {

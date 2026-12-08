@@ -24,6 +24,15 @@
 // Libraries kept before archives (.taud.sf2.gz) still work: New… builds from
 // them as it always did, and Import MIDI… converts against them.
 //
+// An archive can be MINIFIED (core/format/tsar-minify.js: every sample 8-bit,
+// none longer than 65535 frames, a loop synthesized where one is cut — lossy,
+// and the stored file is replaced), and a project's instruments can be saved
+// here as one (Instruments → Export…, src/doc/tsarexport.js). Every archive
+// Microtone writes carries the format's documents (tsarDocs, spec §4.3).
+// Settings → Soundfonts can have every soundfont ADDED minified as it comes
+// in (item 412: prefs.js "soundfonts.minify_on_import") — a conversion's
+// archive before it is stored, a picked archive once it is.
+//
 // Every File view copy (one per pane) and the Instruments view read the same
 // state through this module; `onLibraryChange` tells them when to redraw, and
 // `onJobProgress` when only a progress bar moved.
@@ -32,10 +41,13 @@ import * as opfs from "../storage/opfs.js";
 import { downloadBlob } from "../storage/import-export.js";
 import { tsarSoundfont, sfzSoundfonts } from "../convert/convert.js";
 import { isTsar, openTsar } from "../../core/format/tsar.js";
+import { TSAR_DOCU_NAMES } from "../../core/format/tsar-write.js";
+import { minifyTsar } from "../../core/format/tsar-minify.js";
 import { gunzipSync } from "../../core/vendor/fflate.esm.js";
 import { showBanner } from "./components/banner.js";
 import { showNotice } from "./components/modal.js";
 import { t } from "./i18n.js";
+import { pref } from "./prefs.js";
 
 const EXT = ".tsar";
 const LEGACY_EXT = ".taud.sf2.gz";   // the library before archives: read, never written
@@ -61,6 +73,9 @@ export function onJobProgress(fn) { progressListeners.add(fn); return () => prog
 
 /** The app's way to the Soundfonts tab, for a banner's Show button. */
 export function setShowLibrary(fn) { showLibrary = fn; }
+
+/** Open the File view on the Soundfonts tab (a banner's Show button). */
+export function showSoundfontLibrary() { showLibrary?.(); }
 
 /** The name a soundfont is shown under: its file name without the extensions. */
 export function soundfontTitle(name) {
@@ -134,6 +149,73 @@ export async function loadSoundfont(file) {
   return { kind: "sf2", name: file.replace(/\.gz$/, ""), bytes: await gunzipBlob(await opfs.soundfontFile(file)) };
 }
 
+/** The documents every archive Microtone writes carries (TAUD_SOUND_ARCHIVE.md
+ *  §4.3): this app's own copies of the format's specifications, [{name, text}]. */
+export async function tsarDocs() {
+  return Promise.all(TSAR_DOCU_NAMES.map(async (name) => {
+    const res = await fetch(new URL(`../../assets/${name}`, import.meta.url));
+    if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
+    return { name, text: new Uint8Array(await res.arrayBuffer()) };
+  }));
+}
+
+/** Store an archive made here (a project's instruments, Instruments →
+ *  Export…) under `title`, replacing what had it; `source` what it was made
+ *  from. The caller has asked about replacing. */
+export async function saveArchive(title, blob, source) {
+  await retireLegacy(title);
+  await store(title + EXT, blob, source);
+}
+
+/**
+ * Minify a stored archive in the background (TAUD_SOUND_ARCHIVE.md §10): the
+ * file is replaced by one whose samples are 8-bit and at most 65535 frames
+ * each — LOSSY, which the caller has said. Kept as it is when that would not
+ * make it smaller. False when it is not an archive or is busy already.
+ */
+export async function minifySoundfont(file) {
+  if (!file.endsWith(EXT) || jobs.some((j) => j.file === file)) return false;
+  const title = soundfontTitle(file);
+  const source = (await opfs.readSoundfontIndex())[file]?.source ?? null;
+  enqueue(file, title, source, async ({ signal, onProgress }) => {
+    const src = await opfs.soundfontSource(file);
+    const arc = await openTsar(src);
+    const { blob, cut } = await minifyTsar(arc, {
+      docs: arc.version >= 3 ? [] : await tsarDocs(),
+      onProgress: (f) => {
+        if (signal.aborted) throw new DOMException("minify stopped", "AbortError");
+        onProgress(f);
+      },
+    });
+    console.info(`soundfont ${title}: minified ${src.size} → ${blob.size} bytes, ${cut} samples cut`);
+    if (blob.size >= src.size) return [];
+    return [{ name: title, bytes: blob }];
+  }, {
+    kind: "minify",
+    readyText: (made) => made.length ? t("sf.minified", { name: title }) : t("sf.minifyNoGain", { name: title }),
+  });
+  return true;
+}
+
+/** Is every soundfont added to be minified (Settings → Soundfonts)? */
+const minifyOnImport = () => pref("soundfonts.minify_on_import");
+
+/** An archive's bytes (or Blob) minified, or as they were when that would not
+ *  make them smaller. */
+async function minified(bytes, title, signal, onProgress) {
+  const arc = await openTsar(bytes);
+  const size = bytes.size ?? bytes.length;
+  const { blob, cut } = await minifyTsar(arc, {
+    docs: arc.version >= 3 ? [] : await tsarDocs(),
+    onProgress: (f) => {
+      if (signal.aborted) throw new DOMException("minify stopped", "AbortError");
+      onProgress(f);
+    },
+  });
+  console.info(`soundfont ${title}: minified on import ${size} → ${blob.size} bytes, ${cut} samples cut`);
+  return blob.size < size ? blob : bytes;
+}
+
 /** Cancel a waiting or running conversion. */
 export function cancelJob(id) {
   const job = jobs.find((j) => j.id === id);
@@ -174,6 +256,7 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
       await retireLegacy(title);
       await store(file, bytes, f.name);
       titles.add(title);
+      if (minifyOnImport()) await minifySoundfont(file);
     } else {
       enqueue(file, title, f.name, async (opts) => {
         const arc = await tsarSoundfont(bytes, f.name, opts);
@@ -254,9 +337,10 @@ export async function addSfzFolder(files, { confirmReplace }) {
 }
 
 /** Queue a conversion: `run({signal, onProgress})` → [{name, bytes}], the
- *  archive(s) it made, stored under `name` + .tsar. */
-function enqueue(file, title, source, run) {
-  const job = { id: nextJob++, file, title, state: "queued", progress: 0, abort: new AbortController() };
+ *  archive(s) it made, stored under `name` + .tsar. `kind` "minify" for a
+ *  minification (its label), `readyText(made)` the banner when it is done. */
+function enqueue(file, title, source, run, { kind = "convert", readyText = null } = {}) {
+  const job = { id: nextJob++, file, title, kind, state: "queued", progress: 0, abort: new AbortController() };
   jobs.push(job);
   changed();
   queue = queue.then(async () => {
@@ -265,14 +349,19 @@ function enqueue(file, title, source, run) {
     changed();
     const t0 = performance.now();
     try {
-      const made = await run({
-        signal: job.abort.signal,
-        onProgress: (value) => {
-          job.progress = value;
-          for (const fn of progressListeners) fn(job);
-        },
-      });
+      const onProgress = (value) => {
+        job.progress = value;
+        for (const fn of progressListeners) fn(job);
+      };
+      const made = await run({ signal: job.abort.signal, onProgress });
       run = null;
+      // Settings → Soundfonts: minified before it is stored, as one job
+      if (kind === "convert" && minifyOnImport()) {
+        job.kind = "minify";
+        job.progress = 0;
+        changed();
+        for (const part of made) part.bytes = await minified(part.bytes, part.name, job.abort.signal, onProgress);
+      }
       for (const part of made) {
         await retireLegacy(part.name);
         await store(part.name + EXT, part.bytes, source);
@@ -281,7 +370,8 @@ function enqueue(file, title, source, run) {
       changed();
       console.info(`soundfont ${title}: converted in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
       showBanner({
-        text: t("sf.ready", { name: made[0]?.name ?? title }),
+        text: readyText ? readyText(made)
+          : t(job.kind === "minify" ? "sf.readyMinified" : "sf.ready", { name: made[0]?.name ?? title }),
         actions: [
           ...(showLibrary ? [{ label: t("sf.show"), onClick: () => showLibrary(), primary: true }] : []),
           { label: t("sf.dismiss") },
@@ -291,7 +381,7 @@ function enqueue(file, title, source, run) {
       run = null;
       jobs = jobs.filter((j) => j !== job);
       changed();
-      if (err?.name !== "AbortError") failed(title, err);
+      if (err?.name !== "AbortError") failed(title, err, kind);
     }
   });
 }
@@ -315,7 +405,7 @@ async function store(file, bytes, source) {
 /** A banner saying why `title` did not make it in. Running out of memory —
  *  a soundfont of a gigabyte or so does, in a browser's wasm — says what to
  *  do instead. */
-function failed(title, err) {
+function failed(title, err, kind = "convert") {
   const msg = String(err?.message ?? err);
   console.error(`soundfont ${title}:`, err);
   const tooBig = /MemoryError|out of memory|Out of memory|RangeError|Array buffer allocation|memory access out of bounds/i.test(msg);
@@ -326,7 +416,7 @@ function failed(title, err) {
   showBanner({
     text: tooBig ? t("sf.tooBig", { name: title })
       : outside ? t("sf.sfzOutside", { name: title, where, folder: where.split("/").filter((p) => p !== "..")[0] ?? where })
-      : t("sf.failed", { name: title, err: msg.replace(/^error: /, "") }),
+      : t(kind === "minify" ? "sf.minifyFailed" : "sf.failed", { name: title, err: msg.replace(/^error: /, "") }),
     actions: [{ label: t("sf.dismiss") }],
   });
 }

@@ -15,6 +15,12 @@ app runs as core/format/samplefit.js) and imports the bank it then describes.
     w.add_program(name, records, pool, spans, sections, bank=0, program=0)
     w.write(path, source="GeneralUser GS.sf2", copyright="", notes="")
 
+Version 3 (the one written) is an RF64 form — `ds64` first, every index
+offset a U64 — so an archive may pass 4 GiB, and it carries the format's own
+documents in `DOCU` chunks after the samples (spec §4.3): this specification
+and the Taud File Format, gzipped, found beside this file (the app installs
+them there) or in microtone-worker/assets/. The reader takes versions 1–3.
+
     r = TsarReader(path)            # reads the indexes; programs by offset
     r.programs[i], r.read_program(i), r.midi_map(i)
 
@@ -23,14 +29,16 @@ the *2taud.py converters it serves (midi2taud reads an archive's programs).
 """
 
 import array
+import gzip
 import hashlib
 import os
 import struct
 import sys
 import tempfile
 
-TSAR_VERSION = 2
-TSAR_VERSIONS = (1, 2)      # what the reader takes: a version 1 program is already fitted
+TSAR_VERSION = 3
+TSAR_VERSIONS = (1, 2, 3)   # what the reader takes: a version 1 program is already fitted;
+                            # versions 1 and 2 are RIFF forms with U32 offsets
 NO_BANK = 0xFFFF
 NO_PROGRAM = 0xFF
 NO_FOLD = 0xFFFFFFFF
@@ -40,6 +48,33 @@ POOL_SIZE = 0x800000          # a Taud pool (version 1 maps stay inside one)
 U32_MAX = 0xFFFFFFFF
 RECORD_SIZE = 256
 FADE_RECORD = 0xFFFF            # IFdt patch field: the record's own fadeout
+CHUNK_MAX = 0xFFFFFFFE          # the longest payload a chunk's own length field says (§2.1)
+
+# The documents a version 3 archive carries (spec §4.3), in this order.
+DOCU_NAMES = ('TAUD_SOUND_ARCHIVE.md', 'TAUD_FILE_FORMAT.md')
+
+
+def default_docs():
+    """[(name, bytes)] of DOCU_NAMES, from beside this file (where the app
+    installs them) or the repository's microtone-worker/assets/; a document
+    found in neither is left out."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = []
+    for name in DOCU_NAMES:
+        for d in (here, os.path.join(here, '..', '..', 'assets')):
+            path = os.path.join(d, name)
+            if os.path.isfile(path):
+                with open(path, 'rb') as fh:
+                    out.append((name, fh.read()))
+                break
+    return out
+
+
+def docu_payload(name: str, text: bytes) -> bytes:
+    """A DOCU chunk's payload: the name, then the text gzipped with no time in
+    its header, so the same document makes the same bytes."""
+    nb = name.encode('utf-8')[:0xFFFF]
+    return struct.pack('<H', len(nb)) + nb + gzip.compress(bytes(text), compresslevel=9, mtime=0)
 
 
 # ── fade times (IFdt, spec §7.4) ─────────────────────────────────────────────
@@ -413,8 +448,11 @@ class TsarWriter:
         return len(self.programs) - 1
 
     def write(self, path: str, source: str, copyright: str = '', notes: str = '',
-              name: str = '', comment: str = '', software: str = 'tsar.py 1') -> int:
-        """Write the archive. -> its size in bytes."""
+              name: str = '', comment: str = '', software: str = 'tsar.py 3',
+              docs=None) -> int:
+        """Write the archive: version 3, an RF64 form (spec §2). `docs`
+        [(name, bytes)] are its DOCU chunks (§4.3); None takes
+        default_docs(). -> its size in bytes."""
         if not source:
             raise ValueError("an archive must name its source")
         src = source.encode('utf-8')[:0xFFFF]
@@ -429,51 +467,61 @@ class TsarWriter:
         body = b''.join(_chunk(cid, s.encode('utf-8') + b'\x00') for cid, s in items if s)
         if body:
             info = _chunk(b'LIST', b'INFO' + body)
-        pi_len = sum(16 + len(p.name.encode('utf-8')[:0xFFFF]) for p in self.programs)
-        si_len = sum(16 + len(s[3].encode('utf-8')[:0xFFFF]) for s in self.samples)
-        pos = 12 + _chunk_size(len(hd)) + _chunk_size(len(pv)) + len(info)
+        docus = [docu_payload(n, text) for n, text in (default_docs() if docs is None else docs)]
+        pi_len = sum(20 + len(p.name.encode('utf-8')[:0xFFFF]) for p in self.programs)
+        si_len = sum(20 + len(s[3].encode('utf-8')[:0xFFFF]) for s in self.samples)
+        # The two lists' lengths come first: ds64's table, which sets where
+        # everything after it lies, names the ones their own field cannot hold.
+        prgs_len = 4 + sum(_chunk_size(len(p.payload)) for p in self.programs)
+        wavs_len = 4 + sum(_chunk_size(s[4]) for s in self.samples)
+        table = [(b'LIST', n) for n in (prgs_len, wavs_len) if n > CHUNK_MAX]
+        ds_len = 28 + 12 * len(table)
+        pos = 12 + _chunk_size(ds_len) + _chunk_size(len(hd)) + _chunk_size(len(pv)) + len(info)
         pos += _chunk_size(pi_len) + _chunk_size(si_len)
-        prg_at = pos + 12
         prg_offsets = []
+        at = pos + 12
         for p in self.programs:
-            prg_offsets.append(prg_at)
-            prg_at += _chunk_size(len(p.payload))
-        prgs_len = prg_at - pos - 8
-        wav_at = prg_at + 12
+            prg_offsets.append(at)
+            at += _chunk_size(len(p.payload))
         wav_offsets = []
+        at = pos + 8 + prgs_len + 12
         for s in self.samples:
-            wav_offsets.append(wav_at)
-            wav_at += _chunk_size(s[4])
-        wavs_len = wav_at - prg_at - 8
-        total = wav_at
-        if total > 0xFFFFFFFF:
-            raise ValueError("archive larger than 4 GiB")
+            wav_offsets.append(at)
+            at += _chunk_size(s[4])
+        assert at == pos + 8 + prgs_len + 8 + wavs_len
+        total = at + sum(_chunk_size(len(d)) for d in docus)
+        ds = struct.pack('<QQQI', total - 8, 0, 0, len(table))
+        ds += b''.join(cid + struct.pack('<Q', n) for cid, n in table)
+        assert len(ds) == ds_len
         pi = bytearray()
         for p, off in zip(self.programs, prg_offsets):
-            pi += struct.pack('<IIHBBH', off, p.pool_size, p.bank & 0xFFFF, p.program & 0xFF,
+            pi += struct.pack('<QIHBBH', off, p.pool_size, p.bank & 0xFFFF, p.program & 0xFF,
                               p.flags, p.records) + _str16(p.name)
         si = bytearray()
         for (frames, nch, fold, sname, _, _bits), off in zip(self.samples, wav_offsets):
-            si += struct.pack('<IIBBI', off, frames, nch, 0, fold) + _str16(sname)
+            si += struct.pack('<QIBBI', off, frames, nch, 0, fold) + _str16(sname)
         assert len(pi) == pi_len and len(si) == si_len
+        list_len = lambda n: struct.pack('<I', 0xFFFFFFFF if n > CHUNK_MAX else n)
         with open(path, 'wb') as fh:
-            fh.write(b'RIFF' + struct.pack('<I', total - 8) + b'TSAR')
+            fh.write(b'RF64' + struct.pack('<I', 0xFFFFFFFF) + b'TSAR')
+            fh.write(_chunk(b'ds64', ds))
             fh.write(_chunk(b'tsHD', hd) + _chunk(b'tsPV', pv) + info)
             fh.write(_chunk(b'tsPI', bytes(pi)) + _chunk(b'tsSI', bytes(si)))
-            fh.write(b'LIST' + struct.pack('<I', prgs_len) + b'prgs')
+            fh.write(b'LIST' + list_len(prgs_len) + b'prgs')
             for p in self.programs:
                 fh.write(_chunk(b'tsPR', p.payload))
-            fh.write(b'LIST' + struct.pack('<I', wavs_len) + b'wavs')
+            fh.write(b'LIST' + list_len(wavs_len) + b'wavs')
             self._tmp.seek(0)
             while True:
                 block = self._tmp.read(1 << 20)
                 if not block:
                     break
                 fh.write(block)
+            for d in docus:
+                fh.write(_chunk(b'DOCU', d))
             assert fh.tell() == total
         self._tmp.close()
         return total
-
 
 # ── reader ───────────────────────────────────────────────────────────────────
 
@@ -488,13 +536,25 @@ class TsarReader:
     def __init__(self, path: str):
         self.f = open(path, 'rb')
         hdr = self.f.read(12)
-        if len(hdr) < 12 or hdr[:4] != b'RIFF' or hdr[8:12] != b'TSAR':
+        if len(hdr) < 12 or hdr[:4] not in (b'RIFF', b'RF64') or hdr[8:12] != b'TSAR':
             raise ValueError("not a Taud Sound Archive")
+        self.rf64 = hdr[:4] == b'RF64'
         end = 8 + struct.unpack_from('<I', hdr, 4)[0]
         self.version = None
         self.source = self.copyright = self.notes = ''
         self.programs, self.samples = [], []
+        table = []
         pos = 12
+        if self.rf64:                 # ds64 first (spec §2.1): the file's size, long lengths
+            ch = self.f.read(8)
+            if ch[:4] != b'ds64':
+                raise ValueError("RF64 archive without ds64 first")
+            ds = self.f.read(struct.unpack_from('<I', ch, 4)[0])
+            end = 8 + struct.unpack_from('<Q', ds, 0)[0]
+            (t,) = struct.unpack_from('<I', ds, 24)
+            table = [struct.unpack_from('<4sQ', ds, 28 + 12 * k) for k in range(t)]
+            pos = 12 + _chunk_size(len(ds))
+        self._end, self._table = end, table
         while pos + 8 <= end:
             self.f.seek(pos)
             ch = self.f.read(8)
@@ -511,6 +571,8 @@ class TsarReader:
             raise ValueError("TSAR without a header")
         if self.version not in TSAR_VERSIONS:
             raise ValueError(f"TSAR version {self.version} is not one this reader knows")
+        if (self.version >= 3) != self.rf64:
+            raise ValueError(f"TSAR version {self.version} in a{'n RF64' if self.rf64 else ' RIFF'} form")
 
     def _tsHD(self, b):
         self.version, _, _, _, self.ref_bpm, _ = struct.unpack_from('<HHIIHH', b, 0)
@@ -526,22 +588,49 @@ class TsarReader:
         self.notes = b[p + 4:p + 4 + n].decode('utf-8', 'replace')
 
     def _tsPI(self, b):
+        fmt = '<QIHBBHH' if self.version >= 3 else '<IIHBBHH'   # (tsHD comes first)
+        w = struct.calcsize(fmt)
         p = 0
-        while p + 16 <= len(b):
+        while p + w <= len(b):
             e = TsarProgram()
             e.offset, e.pool_size, e.bank, e.program, e.flags, e.records, n = \
-                struct.unpack_from('<IIHBBHH', b, p)
-            e.name = b[p + 16:p + 16 + n].decode('utf-8', 'replace')
+                struct.unpack_from(fmt, b, p)
+            e.name = b[p + w:p + w + n].decode('utf-8', 'replace')
             e.index = len(self.programs)
             self.programs.append(e)
-            p += 16 + n
+            p += w + n
 
     def _tsSI(self, b):
+        fmt = '<QIBBIH' if self.version >= 3 else '<IIBBIH'
+        w = struct.calcsize(fmt)
         p = 0
-        while p + 16 <= len(b):
-            off, frames, nch, _, fold, n = struct.unpack_from('<IIBBIH', b, p)
-            self.samples.append((off, frames, nch, fold, b[p + 16:p + 16 + n].decode('utf-8', 'replace')))
-            p += 16 + n
+        while p + w <= len(b):
+            off, frames, nch, _, fold, n = struct.unpack_from(fmt, b, p)
+            self.samples.append((off, frames, nch, fold, b[p + w:p + w + n].decode('utf-8', 'replace')))
+            p += w + n
+
+    def docs(self):
+        """[(name, text bytes)]: the archive's DOCU chunks (spec §4.3), read by
+        walking the top-level chunks — the first of each name."""
+        out, seen, big = [], set(), iter(self._table)
+        pos = 12
+        while pos + 8 <= self._end:
+            self.f.seek(pos)
+            ch = self.f.read(8)
+            if len(ch) < 8:
+                break
+            cid, n = ch[:4], struct.unpack_from('<I', ch, 4)[0]
+            if self.rf64 and n == 0xFFFFFFFF:
+                n = next(big, (cid, 0))[1]
+            if cid == b'DOCU':
+                b = self.f.read(n)
+                (k,) = struct.unpack_from('<H', b, 0)
+                name = b[2:2 + k].decode('utf-8', 'replace')
+                if name not in seen:
+                    seen.add(name)
+                    out.append((name, gzip.decompress(b[2 + k:])))
+            pos += 8 + n + (n & 1)
+        return out
 
     def read_program(self, i: int):
         """-> {'records': {slot: bytes}, 'map': [(address, sample)],
@@ -593,6 +682,6 @@ def is_tsar(path: str) -> bool:
     try:
         with open(path, 'rb') as f:
             h = f.read(12)
-        return h[:4] == b'RIFF' and h[8:12] == b'TSAR'
+        return h[:4] in (b'RIFF', b'RF64') and h[8:12] == b'TSAR'
     except OSError:
         return False

@@ -9,11 +9,12 @@
 // One section per File view copy; all of them draw the same library. A change
 // to the list redraws the table; a running conversion's progress only moves its
 // own bar. A note being typed survives a redraw (a conversion finishing under
-// it), focus, caret and all.
+// it), focus, caret and all. An archive can be minified (sflibrary.js
+// minifySoundfont), once a warning that it cannot be undone is accepted.
 
 import {
   librarySoundfonts, libraryJobs, addSoundfontFiles, addSfzFolder, cancelJob, setSoundfontNote,
-  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails,
+  removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails, minifySoundfont,
 } from "../sflibrary.js";
 import * as opfs from "../../storage/opfs.js";
 import { pickFiles, pickFolder } from "../../storage/import-export.js";
@@ -150,7 +151,10 @@ export class SoundfontSection {
     if (sf.kind === "tsar") {
       const info = button(t("sf.detailsButton"), () => this.details(sf));
       info.title = t("sf.details", { name: sf.title });
-      actions.append(info);
+      const mini = button(t("sf.minify"), () => this.minify(sf));
+      mini.title = t("sf.minifyTitle", { name: sf.title });
+      mini.disabled = converting.has(sf.file);
+      actions.append(info, mini);
     }
     const dl = iconButton("download", () => downloadSoundfont(sf.file));
     dl.title = sf.kind === "tsar" ? t("sf.download") : t("sf.downloadLegacy");
@@ -163,6 +167,13 @@ export class SoundfontSection {
     actions.append(dl, del);
     tr.append(name, noteTd, el("td", "", mib(sf.size)), el("td", "", new Date(sf.mtime).toLocaleString()), actions);
     return tr;
+  }
+
+  /** Minify an archive, once its owner has read that it cannot be undone. */
+  async minify(sf) {
+    if (await showModal({ title: t("sf.minifyAsk", { name: sf.title }), body: t("sf.minifyWarn"), okLabel: t("sf.minifyOk") })) {
+      await minifySoundfont(sf.file);
+    }
   }
 
   /** An archive's provenance and size, as its file states them. */
@@ -220,9 +231,10 @@ export class SoundfontSection {
 }
 
 function jobLabel(job) {
+  const minify = job.kind === "minify";
   return job.state === "converting"
-    ? t("sf.converting", { pct: `${Math.round(job.progress * 100)}%` })
-    : t("sf.queued");
+    ? t(minify ? "sf.minifying" : "sf.converting", { pct: `${Math.round(job.progress * 100)}%` })
+    : t(minify ? "sf.minifyQueued" : "sf.queued");
 }
 
 const mib = (n) => `${(n / 1048576).toFixed(1)} M`;

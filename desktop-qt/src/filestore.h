@@ -24,6 +24,9 @@
 //   GET    /api/files/oldapp                       how the copy from the earlier app went:
 //          {state: "running"|"done", found, kind, projects, soundfonts, keymaps, beside, failed, tell}
 //   POST   /api/files/oldapp?told                  the person has been told (tell is false from now on)
+//   GET    /api/files/config                       ~/Microtone/config.toml, the Settings tab's choices
+//                                                  (404 until one is made; text, as the page wrote it)
+//   PUT    /api/files/config                       write it, atomically
 //
 // A path is names joined by "/", each percent-encoded: "." and "..", and
 // separators inside a name, are refused. A symlink the person put in the
@@ -81,6 +84,7 @@ class FileStore {
 
  private:
   void handleOldApp(const QHttpServerRequest &request, QHttpServerResponder &responder) const;
+  void handleConfig(const QHttpServerRequest &request, QHttpServerResponder &responder) const;
 
   QString root_;                    // ~/Microtone
   QHash<QString, QString> stores_;  // store name → its folder

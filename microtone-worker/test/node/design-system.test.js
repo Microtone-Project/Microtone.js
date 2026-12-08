@@ -152,7 +152,7 @@ test("the instrument panels make no checkboxes: an on/off is a lamp pushbutton o
     "views/instmixing.js", "views/mastering.js", "views/instruments.js", "views/instadvanced.js",
     "views/instpsg.js", "views/keymap.js", "popups/chordmaker.js", "popups/notationmaker.js",
     "popups/keymapmaker.js",
-    "popups/panner.js", "popups/sampleeditor.js",
+    "popups/panner.js", "popups/sampleeditor.js", "views/settings.js",
   ].map((f) => `microtone-worker/src/ui/${f}`);
   for (const f of PANELS) {
     assert.doesNotMatch(read(f), /type\s*=\s*["']?checkbox|\.type = "checkbox"/, `${f} makes a checkbox — use lampButton() or flipSwitch()`);

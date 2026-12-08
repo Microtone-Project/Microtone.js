@@ -18,6 +18,7 @@
 // saved-value whitelist. Keep the two apart.
 
 import { warmthInSeason } from "./warmth.js";
+import { pref, setPref } from "./prefs.js";
 
 export const THEMES = ["dark", "dim", "light"];
 export const DEFAULT_THEME = "dim";
@@ -137,9 +138,6 @@ export function isDarkTheme() {
  */
 export function applyTheme(name) {
   document.documentElement.dataset.theme = name;
-  if (THEMES.includes(name)) {
-    try { localStorage.setItem("microtone-theme", name); } catch { /* private mode */ }
-  }
   _cache = null;
   themeColors(); // re-read eagerly
   // The address-bar tint follows the ground. The two <meta> tags are keyed to
@@ -149,6 +147,10 @@ export function applyTheme(name) {
     meta.content = _cache.bg;
   }
   for (const fn of _listeners) fn(name);
+  // the setting (Settings → User interface, item 412): the ◐ button
+  // chooses the theme the app starts in, as it always has. Last, so whoever
+  // hears of it reads the new theme's colours, not the cache's old ones.
+  if (THEMES.includes(name)) setPref("interface.theme", name);
 }
 
 /** Advance one step along today's roster (wraps). A theme that is not ON the
@@ -169,7 +171,6 @@ export function toggleTheme() {
  */
 export function initTheme() {
   if (warmthInSeason()) { applyTheme(WARMTH); return; }
-  let saved = null;
-  try { saved = localStorage.getItem("microtone-theme"); } catch { /* private mode */ }
+  const saved = pref("interface.theme");
   applyTheme(THEMES.includes(saved) ? saved : DEFAULT_THEME);
 }

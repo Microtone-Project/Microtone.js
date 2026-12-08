@@ -82,6 +82,7 @@ import {
 } from "../../doc/fmeasy.js";
 import { planEasyConvert, planOplFm } from "../../doc/bankmerge.js";
 import { MixingPanel } from "./instmixing.js";
+import { pref } from "../prefs.js";
 import { psgBadge } from "../../doc/psgedit.js";
 import { ANCHOR_NOTE, stepNoteInTable } from "../../../core/tuning/pitchtables.js";
 // A fixed-pitch layer's field takes a note WORD, and the query parser is
@@ -2580,7 +2581,9 @@ export class InstrumentsView {
 
       // Actions. Layer children are not list-selectable (item 59), so "Edit…"
       // is their only entry point: the child opens in its OWN base editor
-      // (item 71) — the same tabs a top-level instrument gets.
+      // (item 71) — the same tabs a top-level instrument gets. Laid open
+      // (Settings, item 412), every child's editor is below the table instead.
+      const flat = flatLayers(inst);
       advCell.append(
         this.metaIconBtn("duplicate", "", t("meta.dupTitle"),
           () => commit(duplicateLayer(layers, i)), full),
@@ -2597,14 +2600,93 @@ export class InstrumentsView {
         }, links < 2),
         this.metaIconBtn("close", "", t("meta.removeTitle"),
           () => commit(removeLayer(layers, i)), layers.length <= 1),
-        this.metaIconBtn(null, t("meta.edit"), t("meta.editTitle"),
-          () => this.openChild(l.instIdx & 0x3ff, slot)));
+        ...(flat ? [] : [this.metaIconBtn(null, t("meta.edit"), t("meta.editTitle"),
+          () => this.openChild(l.instIdx & 0x3ff, slot))]));
 
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
     this.panel.appendChild(table);
     this.restoreGrip("meta", table);
+    if (flatLayers(inst)) this.renderFlatLayers(layers);
+  }
+
+  /**
+   * Every layer's own editor below the layer table (item 412: Settings → User
+   * interface → "Lay layered instruments open"), each under a heading with
+   * its name: the tabs "Edit…" would open, all at once. A sub-instrument
+   * several layers share is shown once.
+   *
+   * Each is drawn by a CHILD of this view — an object whose prototype is the
+   * view, with its own instrument, tab, tab bar and panel — so every editor
+   * method draws it exactly as it draws the view's own. Its Mixing tab is
+   * not among them (the chains' meters have one seat per pane): "Mixing…"
+   * by its name opens the layer on that tab in the panel itself, as the
+   * zones' Advanced Edit (a whole-panel editor) does.
+   */
+  renderFlatLayers(layers) {
+    const seen = new Set();
+    this._flatTabs ??= new Map();
+    for (const l of layers) {
+      const child = l.instIdx & 0x3ff;
+      if (child === 0 || seen.has(child)) continue;
+      seen.add(child);
+      const box = document.createElement("section");
+      box.className = "flat-layer";
+      const head = document.createElement("h3");
+      head.className = "flat-layer-head";
+      head.textContent = `${hexSlot(child)} ${unescapeName(this.store.doc.instrumentName(child)) || t("inst.unnamed")}`;
+      const open = this.metaIconBtn(null, t("meta.flatMixing"), t("meta.flatMixingTitle"), () => {
+        this.openChild(child, this.selected);
+        this.tab = "mixing";
+        this.renderTabs();
+        this.renderPanel();
+      });
+      open.classList.add("flat-layer-open");
+      head.append(open);
+      const tabBar = document.createElement("div");
+      tabBar.className = "subtabs flat-layer-tabs";
+      const panel = document.createElement("div");
+      panel.className = "inst-panel flat-layer-panel";
+      box.append(head, tabBar, panel);
+      this.panel.appendChild(box);
+      const view = this.layerEditor(child, tabBar, panel);
+      view.renderTabs();
+      view.renderPanel();
+    }
+  }
+
+  /** A child of this view editing sub-instrument `slot` in `tabBar` +
+   *  `panel` (see renderFlatLayers). What the view itself must know — a
+   *  drag in progress, the edits it is holding back — is the view's own. */
+  layerEditor(slot, tabBar, panel) {
+    const parent = this;
+    const child = Object.create(parent);
+    Object.assign(child, {
+      selected: slot, tabBar, panel, advanced: false, selectedNode: 0,
+      envAxis: new EnvAxis(), _envSlot: null, _childSelected: null, _childParent: null,
+      _fmDraft: null, _gripFocus: null, _gripPending: false,
+      // no seat on the meters, and no Mixing tab to draw
+      mixing: { render() {}, syncTap() {} },
+    });
+    for (const key of ["dragState", "_quiet"]) {
+      Object.defineProperty(child, key, { get: () => parent[key], set: (v) => { parent[key] = v; } });
+    }
+    // its tab outlives the rebuilds every edit makes
+    Object.defineProperty(child, "tab", {
+      get: () => parent._flatTabs.get(slot) ?? "general",
+      set: (v) => parent._flatTabs.set(slot, v),
+    });
+    child.advEditor = { render() {} };
+    child.openAdvanced = () => parent.openChild(slot, parent.selected);
+    child.refresh = () => parent.refresh();
+    child.openChild = (s, p) => parent.openChild(s, p);
+    const renderTabs = InstrumentsView.prototype.renderTabs;
+    child.renderTabs = function () {
+      renderTabs.call(this);
+      this.tabBar.querySelector(":scope > button:last-child")?.remove();   // Mixing
+    };
+    return child;
   }
 
   /**
@@ -3372,6 +3454,12 @@ function rememberSoundfontChoice(id) {
 }
 
 /** Which tab an instrument opens on: its rack, its layer table, or General. */
+/** Are a layered instrument's layers laid open below its table (Settings →
+ *  User interface, item 412)? An FM rack's operators are not layers. */
+function flatLayers(inst) {
+  return !!inst?.isMeta && !inst.isFm && pref("interface.flat_layers");
+}
+
 function metaTabKey(inst) {
   return inst?.isFm ? (metaFlags(inst).easy ? "fmeasy" : "fm") : inst?.isMeta ? "meta" : inst?.isOpl ? "opl"
     : inst?.isPsg ? "psg" : inst?.isLyric ? "lyrics" : inst?.isFormant ? "formant" : "general";

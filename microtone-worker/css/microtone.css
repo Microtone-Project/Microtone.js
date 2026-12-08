@@ -2494,6 +2494,13 @@ button.nota-assign { font-size: 0.85rem; }
 /* A note that belongs to the row above it (WASAPI's mode): under its control. */
 .set-note.set-indent { margin-left: calc(10rem + 0.8rem); margin-top: -0.15rem; }
 .set-verdict { font-weight: 600; margin: 0.2rem 0 0; }
+/* item 412: the person's settings */
+.settings-detail .set-section + .set-section { margin-top: 1rem; }
+.set-note.set-warn { color: var(--accent); }
+.set-note.set-where { margin-top: 1.2rem; }
+.set-preview-wrap { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.3rem 0; }
+.set-preview { display: block; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.set-preview-wrap .set-note { margin: 0; }
 .set-verdict[data-tone="ok"] { color: var(--ok-fg); }
 .set-verdict[data-tone="warn"] { color: var(--accent); }
 .set-verdict[data-tone="bad"] { color: var(--err-fg); }
@@ -2543,6 +2550,17 @@ button.nota-assign { font-size: 0.85rem; }
   gap: 0.4rem 1rem;
   margin-bottom: 0.8rem;
 }
+/* A layered instrument's layers laid open (item 412): one after another,
+   divided by thick rules — not cards — each under its name. */
+.flat-layer { border-top: 6px solid var(--border); margin-top: 1rem; padding-top: 0.5rem; }
+.flat-layer-head {
+  display: flex; align-items: center; gap: 0.8rem;
+  color: var(--accent); font-size: 0.75rem; font-weight: 700;
+  text-transform: uppercase; font-family: var(--ui-small-font) !important;
+  letter-spacing: 0.06em; margin: 0 0 0.4rem;
+}
+.flat-layer-head .flat-layer-open { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.flat-layer-tabs { margin-bottom: 0.4rem; }
 .inst-group-head {
   color: var(--accent);
   font-size: 0.75rem;
@@ -3332,8 +3350,16 @@ button.nota-assign { font-size: 0.85rem; }
 .lab-eqhint { font-size: 0.78rem; }
 .lab-row { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; margin: 0.4rem 0; color: var(--dim); }
 .lab-row .lab-name { width: 14rem; }
+.lab-row input.lab-name {
+  background: var(--panel-2); color: var(--fg);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.2rem 0.4rem;
+}
 .lab-row .lab-rate { width: 6rem; }
 .lab-hint { font-size: 0.78rem; margin: 0.2rem 0 0; }
+/* The Lab as the Samples view's picture (item 412): no dialog around it. */
+.smp-lab { margin: 0.2rem 0 0.6rem; }
+.samplelab-embed .lab-info { margin: 0 0 0.3rem; font-size: 0.85rem; }
+.samplelab-embed .modal-buttons { margin-top: 0.4rem; }
 
 /* ── chord maker (item 89) ── */
 .chord-modal { max-width: min(960px, calc(94vw / var(--ui-zoom, 1))); }

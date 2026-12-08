@@ -20,7 +20,7 @@
 
 import {
   CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE,
-  SF2TSAR_SOURCE,
+  SF2TSAR_SOURCE, TSAR_DOCS,
   converterFor, loadConverterRuntime, runConverter, buildArgv, taudifyArgv, sfzArgv, tsarArgv,
   progressOf,
 } from "./convert-core.js";
@@ -66,9 +66,12 @@ function ensureTaudify(py, onStatus) {
     taudifyReady = (async () => {
       onStatus("loading numpy…");
       await py.loadPackage("numpy", { messageCallback: () => {}, errorCallback: onStatus });
+      // …and the format's documents every archive carries (TAUD_SOUND_ARCHIVE.md
+      // §4.3), beside tsar.py, where its writer looks for them
       for (const [name, url] of [[SF2TAUDIFY_SOURCE, `../../${SF2TAUDIFY_SOURCE}`],
                                  [SFZ2SF2_SOURCE, `../../${SFZ2SF2_SOURCE}`],
-                                 [SF2TSAR_SOURCE, SF2TSAR_SOURCE]]) {
+                                 [SF2TSAR_SOURCE, SF2TSAR_SOURCE],
+                                 ...TSAR_DOCS.map((d) => [d, `../../assets/${d}`])]) {
         const res = await fetch(new URL(url, import.meta.url));
         if (!res.ok) throw new Error(`fetch ${name}: HTTP ${res.status}`);
         py.FS.writeFile(`/converters/${name}`, new Uint8Array(await res.arrayBuffer()));

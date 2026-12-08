@@ -77,6 +77,16 @@ test("Motif Transport is ASCII, every glyph and its cell as narrow as motif.toml
   for (const ch of ascii) assert.equal(tr.width(ch), cell, `"${ch}"`);
 });
 
+// Narrow arguments (Settings → User interface, item 412) draw Motif Transport
+// at its own proportions, a glyph centred on each slot ARG_NARROW of a grid
+// cell wide (cellpaint.js paintArgs): the slots may be narrower than
+// Transport's cell — the gaps between digits shrink, the glyphs do not.
+test("narrow arguments: a slot narrower than a grid character (edit.js ARG_NARROW)", async () => {
+  const { ARG_NARROW } = await import("../../src/ui/edit.js");
+  assert.equal(face("motif-transport.woff2").width("0"), Math.round(CELL * (1 - config("transport", "narrow") / 100)));
+  assert.ok(ARG_NARROW > 0 && ARG_NARROW < 1, String(ARG_NARROW));
+});
+
 test("Motif Code: i I l narrow, M m W w wide, digits and punctuation on the cell — the italic too", () => {
   const narrow = Math.round(CELL * config("code", "narrow_factor"));
   const wide = Math.round(CELL * config("code", "wide_factor"));

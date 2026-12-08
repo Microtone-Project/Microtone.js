@@ -184,9 +184,17 @@ any other (`src/filestore.cpp`):
     ~/Microtone/Soundfonts   converted soundfonts (*.taud.sf2.gz), index.json (their notes)
     ~/Microtone/Keymaps      jam layouts (*.taudkey)
     ~/Microtone/Instruments  exported instrument packs (*.tsii), index.json (their notes)
+    ~/Microtone/config.toml  the person's settings (the Settings tab; `src/ui/prefs.js`)
 
 On Windows it is `%USERPROFILE%\Microtone`. The autosave copies stay private,
 in the app's data folder.
+
+`config.toml` is read once, as the page starts (`GET /api/files/config`, a
+synchronous request: the theme and the grids' geometry are needed before the
+first paint), and written whole a moment after each change (`PUT`, through
+QSaveFile). A table or key the page does not know is kept. Until the file has
+a setting, the page's own remembered choice (its localStorage) stands, so the
+theme, the cues view and the polyphony carry over from before the file.
 
 - **The page does not change.** `src/storage/opfs.js` is a dispatcher: in a
   browser it uses `opfs-browser.js` (OPFS, as before), and where the shell

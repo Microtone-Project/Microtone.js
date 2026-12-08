@@ -15,13 +15,14 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SF2TSAR_SOURCE,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SF2TSAR_SOURCE, TSAR_DOCS,
   loadConverterRuntime, runConverter, tsarArgv, sfzArgv, buildArgv, progressOf,
 } from "../../src/convert/convert-core.js";
 import {
   openTsar, readProgram, readSample, programBank, programBanks, fadeStored, isTsar, programAt, bankParsed,
-  parseGeometry, parseSourceZones, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
+  parseGeometry, parseSourceZones, readDocs, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
 } from "../../core/format/tsar.js";
+import { gunzipSync } from "node:zlib";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif } from "../../src/doc/document.js";
 import { tsarBank, tsarPoolNeed, tsarSelection } from "../../src/doc/tsarbank.js";
@@ -38,6 +39,7 @@ sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE)
 sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
 sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
 sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
+for (const d of TSAR_DOCS) sources[d] = await readFile(root + "assets/" + d);   // as the worker installs them
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });
 
@@ -86,8 +88,16 @@ test("sf2tsar: the soundfont as an archive — provenance, a program per preset,
   assert.ok(progress.length >= 2 && progress.at(-1) === 1, `progress ${progress}`);
   assert.ok(progress.every((f, i) => i === 0 || f >= progress[i - 1]), "progress only goes forward");
   const arc = await openTsar(archive);
-  assert.equal(arc.version, 2);
+  assert.equal(arc.version, 3);
+  assert.equal(new TextDecoder().decode(archive.subarray(0, 4)), "RF64", "version 3 is an RF64 form (§2)");
+  assert.equal(new TextDecoder().decode(archive.subarray(12, 16)), "ds64", "ds64 first (§2.1)");
+  assert.equal(arc.end, archive.length, "ds64's RIFF size is the file's");
   assert.equal(arc.refBpm, 125);
+  const docs = await readDocs(arc);
+  assert.deepEqual(docs.map((d) => d.name), TSAR_DOCS, "it carries the format's documents, in order (§4.3)");
+  for (const d of docs) {
+    assert.equal(gunzipSync(d.gz).toString("utf8"), (await readFile(root + "assets/" + d.name)).toString("utf8"));
+  }
   assert.equal(arc.source, "Stereo test.sf2", "the file name it was added as");
   assert.match(arc.info.ISFT, /^sf2tsar /);
   assert.deepEqual(arc.programs.map((p) => [p.bank, p.program, p.name]),
@@ -699,4 +709,31 @@ test("SFZ: amp_random and pan_random become the program's swing, pitchlfo its au
   assert.deepEqual(await rec("wobble", [175, 176, 187]), [102, 20, 64]);
   assert.deepEqual(await rec("wobble", [175, 176, 187], 100), [128, 16, 64]);
   assert.deepEqual(await rec("plain", [175, 176, 187]), [0, 0, 0]);
+});
+
+test("an archive the app writes (a minified one) reads in tsar.py as in tsar.js, its documents too", async () => {
+  const { minifyTsar } = await import("../../core/format/tsar-minify.js");
+  const arc = await openTsar(archive);
+  const bytes = new Uint8Array(await (await minifyTsar(arc)).blob.arrayBuffer());
+  const mini = await openTsar(bytes);
+  py.FS.writeFile("/js.tsar", bytes);
+  try {
+    const got = JSON.parse(py.runPython(`
+import json, tsar
+r = tsar.TsarReader('/js.tsar')
+p = r.read_program(0)
+out = json.dumps([r.version, r.source, [(e.name, e.bank, e.program, e.pool_size) for e in r.programs],
+                  [(s[1], s[2]) for s in r.samples], [n for n, _ in r.docs()],
+                  sorted(p['records']), p['map'], len(r.sample_wav(0))])
+r.close()
+out`));
+    assert.deepEqual(got, [
+      3, mini.source, mini.programs.map((e) => [e.name, e.bank, e.program, e.poolSize]),
+      mini.samples.map((s) => [s.frames, s.channels]), TSAR_DOCS,
+      (await readProgram(mini, 0)).records.map((r) => r.slot), (await readProgram(mini, 0)).map.map((m) => [m.addr, m.sample]),
+      mini.samples[0] && (await (async () => { const { readWav } = await import("../../core/format/tsar.js"); return (await readWav(mini, 0)).length; })()),
+    ]);
+  } finally {
+    py.FS.unlink("/js.tsar");
+  }
 });

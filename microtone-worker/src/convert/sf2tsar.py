@@ -613,7 +613,7 @@ def main():
     total = writer.write(out, source=source, copyright=args.copyright,
                          notes=source_notes(info),
                          name=args.name or strings.get('INAM', '').strip() or os.path.basename(stem),
-                         software='sf2tsar 2')
+                         software='sf2tsar 3')
     progress(1.0)
     print(f"{args.input}: {made} programs, {len(writer.samples)} samples -> {out}: "
           f"{total / 1048576:.2f} MiB")

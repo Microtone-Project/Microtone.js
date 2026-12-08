@@ -34,10 +34,11 @@ Why a virtual pool and not a sample number in every pointer field: the fields ar
 
 ## 2. File structure
 
-A TSAR file is a RIFF file of form type `TSAR`:
+A TSAR file is an **RF64** file of form type `TSAR` — RIFF with its sizes and offsets 64 bits wide (EBU Tech 3306), so that an archive is not held to the 4 GiB a RIFF file is: an orchestral library is larger than that.
 
 ```
-RIFF <size> 'TSAR'
+RF64 $FFFFFFFF 'TSAR'
+  'ds64'           sizes beyond 32 bits                    §2.1
   'tsHD'           header                                  §3
   'tsPV'           provenance                              §4.1
   LIST 'INFO'      archive strings — OPTIONAL              §4.2
@@ -47,11 +48,28 @@ RIFF <size> 'TSAR'
     'tsPR' …       one per program, in program order       §7
   LIST 'wavs'
     'wav ' …       one per sample, in sample order         §8
+  'DOCU' …         format documents — OPTIONAL             §4.3
 ```
 
-Every chunk is `Byte[4]` id, `U32` payload length, the payload, and one pad byte after a payload of odd length, which the length does not count — the RIFF rules. The order above is **REQUIRED**: the header first, the provenance second, both indexes before both lists, the programs and the samples each in the order their index gives. That order is what lets a reader list an archive's programs from its first few kilobytes and then read one program and its samples **by offset**, without reading anything else.
+Every chunk is `Byte[4]` id, `U32` payload length, the payload, and one pad byte after a payload of odd length, which the length does not count — the RIFF rules, but for the sizes `ds64` gives ([§2.1](#2-1-ds64-sizes-beyond-32-bits)). The order above is **REQUIRED**: `ds64` first, as RF64 has it, the header second, the provenance third, both indexes before both lists, the programs and the samples each in the order their index gives, and the documents, if any, last. That order is what lets a reader list an archive's programs from its first few kilobytes and then read one program and its samples **by offset**, without reading anything else.
 
-Every offset in the file is absolute, from the start of the file, and names the first byte of a chunk's header. A file is therefore at most 4 GiB, as every RIFF file is. A reader **MAY** walk the chunks rather than use the offsets; the offsets and the walk **MUST** agree, and an archive where they do not is **INVALID**.
+Every offset in the file is absolute, from the start of the file, a `U64`, and names the first byte of a chunk's header. A reader **MAY** walk the chunks rather than use the offsets; the offsets and the walk **MUST** agree, and an archive where they do not is **INVALID**.
+
+The form is RF64 whatever the archive's size: a writer does not choose between RIFF and RF64 by how much it has to write, and a reader of version 3 knows every offset's width before it reads one. A file of version 1 or 2 is a RIFF file (`RIFF <size> 'TSAR'`, no `ds64`, every offset a `U32`; [§12](#12-version-history)); a version 3 header in a RIFF form, or an earlier one in an RF64 form, is **INVALID**.
+
+### 2.1 `ds64` — sizes beyond 32 bits
+
+REQUIRED, the first chunk of the file, laid out as EBU Tech 3306 lays it out:
+
+| Type | Field |
+|---|---|
+| `U64` | **RIFF size**: the file's length less 8 |
+| `U64` | Data size — 0: an archive has no `data` chunk |
+| `U64` | Sample count — 0 |
+| `U32` | `t`, the number of table entries |
+| `t` × 12 bytes | The table: `Byte[4]` a chunk id, `U64` that chunk's payload length |
+
+The form's own size field is always `$FFFFFFFF`; its size is the RIFF size here. A chunk whose payload is longer than `$FFFFFFFE` bytes — in practice the samples' list — writes `$FFFFFFFF` as its length and takes its length from the table: the *n*-th such chunk at the top level of the file, in file order, takes the *n*-th entry, whose id **MUST** be the chunk's. Only a top-level chunk **MAY** do so. Every chunk inside a list is at most `$FFFFFFFE` bytes long — a sample is a WAV file, which is never longer — and so is every chunk §3 to §7 defines. A writer **SHOULD** leave the table empty when no chunk needs it.
 
 A reader **MUST** skip a chunk it does not know by its length, anywhere in the file, and **MUST** skip the rest of a known chunk's payload beyond the fields it knows: a later version adds fields at the end.
 
@@ -61,7 +79,7 @@ An archive is not compressed as a whole. Its layout is made for reading a part o
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | `U16` | Format version — 2 ([§12](#12-version-history) for version 1) |
+| 0 | `U16` | Format version — 3 ([§12](#12-version-history) for versions 1 and 2) |
 | 2 | `U16` | Flags — **RESERVED** (0) |
 | 4 | `U32` | Number of programs |
 | 8 | `U32` | Number of samples |
@@ -70,9 +88,9 @@ An archive is not compressed as a whole. Its layout is made for reading a part o
 
 A version a reader does not know is **INVALID** to it.
 
-## 4. Provenance and archive strings
+## 4. Provenance, archive strings and documents
 
-An archive is nearly always made **from** something — a SoundFont, a folder of SFZ instruments, a project — and says what, and under whose rights, in a chunk every archive carries. Its own name and a comment are optional strings beside it.
+An archive is nearly always made **from** something — a SoundFont, a folder of SFZ instruments, a project — and says what, and under whose rights, in a chunk every archive carries. Its own name and a comment are optional strings beside it, and the documents that describe the format may travel with it.
 
 These belong to the archive and to what it was made from. An editor importing a program **MUST NOT** take any of them as the project's strings.
 
@@ -97,7 +115,19 @@ The **source notes** are what the source's authors asked to travel with their wo
 
 ### 4.2 `LIST 'INFO'` — archive strings
 
-OPTIONAL. Strings of the archive's own, as sub-chunks of a RIFF `INFO` list, each a NUL-terminated UTF-8 string: `INAM` the archive's name, as a library shows it; `ICMT` a comment; `ISFT` the program that wrote it (`sf2tsar 2`). Other `INFO` ids **MAY** appear and are **IGNORED** — `ICOP` among them: the archive's copyright is its provenance's ([§4.1](#4-1-tspv-provenance)). An archive with no `INAM` is shown by its source.
+OPTIONAL. Strings of the archive's own, as sub-chunks of a RIFF `INFO` list, each a NUL-terminated UTF-8 string: `INAM` the archive's name, as a library shows it; `ICMT` a comment; `ISFT` the program that wrote it (`sf2tsar 3`). Other `INFO` ids **MAY** appear and are **IGNORED** — `ICOP` among them: the archive's copyright is its provenance's ([§4.1](#4-1-tspv-provenance)). An archive with no `INAM` is shown by its source.
+
+### 4.3 `DOCU` — format documents
+
+OPTIONAL, any number of them, after the samples' list. Each is a document that describes the format, carried so that an archive explains itself to whoever finds it without the program that made it:
+
+| Type | Field |
+|---|---|
+| `U16` | `n`, the length of the name in bytes |
+| `Byte[n]` | The document's file name, UTF-8: `TAUD_SOUND_ARCHIVE.md` |
+| `Byte[*]` | To the end of the chunk: the document, a gzip stream (RFC 1952) of its UTF-8 text |
+
+A producer **SHOULD** carry this specification and the [Taud File Format](TAUD_FILE_FORMAT.md) its programs' records and sections are written in, in that order, as they stood when it wrote the archive; Microtone always writes both. A reader **MUST NOT** need a document to read the archive: what the format is, is this specification's to say, and a document carried in a file is only a copy of it. An editor **MAY** offer the documents to be read or saved, and **SHOULD** keep them in an archive it rewrites. Of two documents with one name, the first counts.
 
 ## 5. `tsPI` — program index
 
@@ -105,7 +135,7 @@ One entry per program, in program order, each:
 
 | Type | Field |
 |---|---|
-| `U32` | Offset of the program's `tsPR` chunk |
+| `U64` | Offset of the program's `tsPR` chunk |
 | `U32` | **Pool size**: the pool bytes the program takes when imported alone, its samples fitted to a sample's length limit but not to a pool ([§9.4](#9-4-fitting-the-samples)), before any fold — what it costs, and so whether it fits as it is ([§9.2](#9-2-what-a-program-needs)) |
 | `U16` | MIDI bank — the SoundFont's bank number (128 for its percussion), or `$FFFF` for none |
 | `U8` | MIDI program, 0…127, or `$FF` for none |
@@ -126,7 +156,7 @@ One entry per sample, in sample order — a sample's **number** is its place her
 
 | Type | Field |
 |---|---|
-| `U32` | Offset of the sample's `wav ` chunk |
+| `U64` | Offset of the sample's `wav ` chunk |
 | `U32` | Frames |
 | `U8` | Channels, 1…8 |
 | `U8` | **RESERVED** (0) |
@@ -357,14 +387,16 @@ A MIDI file converted through an archive takes its instruments from the archive'
 
 **From SFZ instruments.** Each instrument, or each articulation of a keyswitched one, becomes a program, named by its path in the library ([Conversion Notes §7.9](TAUD_CONVERSION_NOTES.md#7-9-sfz-instruments)). Unlike a SoundFont, an archive can carry an SFZ instrument's round robins and random layers: they become overlapping patches of one instrument, in round robin or random mode ([File Format §9.10](TAUD_FILE_FORMAT.md#9-10-ixmp-instrument-extra-samples)). Each turn is built as an instrument of its own, and the turns are merged layer by layer: a layer's key × volume plane is cut at every turn's zone boundaries, and each cell lists one patch per turn, in turn order — so turns whose zones are split differently, or that reach keys the first turn does not, lose nothing. A turn that plays nothing in a cell is a **rest**: a patch over one silent frame (`$80`) under a volume envelope held at zero, so the note takes its turn and is not heard; every rest of an archive shares that one sample. A cell's list is shortened to its turns' shortest period (a region every turn plays is one patch, heard every time), and cells with the same list are merged into one rectangle, which shares one turn. Round robins of different lengths turn on their common cycle (lengths 2 and 3: six turns). Random turns keep their chances by repetition, since the engine draws evenly among the listed patches: a stretch of the random range three times as wide as another is listed three times (at most sixteen entries a cell, the nearest whole counts). An instrument's random volume and pan (`amp_random`, `pan_random`), which a SoundFont has no way to say, become its records' volume and pan swing. A library has no MIDI addresses of its own; its programs are given them in order, 128 to a bank, as one SoundFont would number them, and an instrument none of whose zones follows the keyboard's pitch and which has zones on eight keys or more is a drum kit. The source is the folder's name, and the text files the library keeps beside its instruments — `License.txt`, `readme.txt` — the source notes.
 
-**From a project.** Any instrument of a project can become a program: itself and what it is built from, its sections, and the spans of the pool it claims — a long recording it cuts into windows as one sample.
+**From a project.** Any instrument of a project can become a program: itself in slot 1 and what it is built from in the auxiliary bin, its sections, and the spans of the pool it claims as the program's samples, each a pool's 8 bits at the rate its first player plays it at C4. Spans that overlap — a long recording an instrument cuts into windows — are one sample, and a stereo patch whose second channel lies right after its first, as long, plays one sample of two channels. The program has no MIDI address, it is a drum kit where the project spells it in General MIDI drums, and its source is the project's file name. Microtone exports a sampled instrument and a layered one built of sampled instruments this way.
+
+**Minifying an archive.** An archive is made small by storing what its programs would be imported as, short of the pool: every sample 8-bit (a 16-bit one by its top byte), at its own rate — never resampled — and at most 65535 frames. A sample whose played part — from the first frame any window of any program plays ([§9.4](#9-4-fitting-the-samples), step 1) to the last — fits 65535 frames keeps that part whole, its pointers moved with it, so every import of it is the same bytes as before. Otherwise every window that plays it becomes a sample of its own, and a window longer than 65535 frames is cut there: after its loop, where its first player's loop ends at frame 65533 or before; else with a sustain loop synthesized near its end and the ten-second decay [§9.4](#9-4-fitting-the-samples) gives a window the length limit cuts. A stereo window stays two channels, and a fold is not kept (a folding import mixes the two, [§9.3](#9-3-folding-a-multi-channel-sample)). The records and patches are pointed at the new samples, `IGeo` keeps only the entries whose rate a 16-bit field still cannot hold, and every other section, the strings and the documents are kept, so the result imports as the archive did but for what the cut took and the samples' lower bits — at any tempo, since `IFdt` and `IVbt` stay. It cannot be undone. A program that plays samples some other way — through a formant instrument, a lyric recipe or a pool region — is kept as it is, its samples whole.
 
 ## 11. Validity checklist
 
 A conforming archive satisfies all of the following.
 
-- The file is a RIFF form of type `TSAR`, its chunks in the order of [§2](#2-file-structure), every offset naming the chunk a walk finds there.
-- The header's version is 2, and its counts are the numbers of programs and samples, of index entries and of chunks.
+- The file is an RF64 form of type `TSAR`, its `ds64` first and its RIFF size the file's, its chunks in the order of [§2](#2-file-structure), every chunk whose length is `$FFFFFFFF` at the top level and named by its table entry, every offset naming the chunk a walk finds there.
+- The header's version is 3, and its counts are the numbers of programs and samples, of index entries and of chunks.
 - The provenance chunk follows the header, its three lengths account for its payload, and its source is not empty.
 - Every sample's WAV is 8- or 16-bit PCM of the channels and frames its index entry gives, and its RIFF size and its chunk's length agree.
 - Every fold names a mono sample of as many frames.
@@ -376,10 +408,12 @@ A conforming archive satisfies all of the following.
 - Every `IMid` section has at least one curve and is as long as its counts say.
 - Every `IGeo` entry's loop lies inside its length, and its rate is greater than 0.
 - Every `ISrc` entry names a zone of its table, and every zone is as long as its counts say.
+- Every `DOCU` chunk follows the samples' list, and its name's length accounts for no more than its payload.
 
 ## 12. Version history
 
 | Version | Date | Changes |
 |---|---|---|
-| 1 | 2026-12-03 | First version (draft for review). Its samples were already fitted, as a conversion fits them: 8-bit, at most 65535 frames each, the pool size the end of the map, which ended at or below `$800000`; an import laid them out as the map said. A reader of version 2 **MAY** read it so. |
+| 1 | 2026-12-03 | First version (draft for review). Its samples were already fitted, as a conversion fits them: 8-bit, at most 65535 frames each, the pool size the end of the map, which ended at or below `$800000`; an import laid them out as the map said. A reader of a later version **MAY** read it so. |
 | 2 | 2026-12-03 | Samples whole, at their own rate, 8- or 16-bit; the virtual pool counts frames and has no bound but 32 bits; the import fits ([§9.4](#9-4-fitting-the-samples)); `IGeo` and `ISrc`; the pool size is the fitted cost. |
+| 3 | 2026-12-08 | An RF64 form with `ds64` first ([§2.1](#2-1-ds64-sizes-beyond-32-bits)), so an archive may be larger than 4 GiB; the indexes' offsets are `U64` (an entry of either index is four bytes longer); `DOCU` chunks carry the format's documents ([§4.3](#4-3-docu-format-documents)). Version 2 is a RIFF form, its offsets `U32`, its chunks otherwise version 3's; a reader of version 3 **MAY** read it so. |

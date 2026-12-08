@@ -59,27 +59,56 @@ const MODEL_DEFAULT = 2;
 
 const geomCache = new Map();
 
+/** A character's width in NARROW ARGUMENTS (Settings → User interface, item
+ *  412), as a fraction of a grid character: the instrument's two digits, the
+ *  volume's and panning's columns whole (their symbol — slide tick, + or − —
+ *  and digits) and the effects' four digits are drawn at their fonts' own
+ *  proportions, this far apart (cellpaint.js paintArgs and paintVolPanCell
+ *  centre each glyph on its slot, so only the gaps between them shrink); the
+ *  digits in Motif Transport, the symbols in Motif Grid. Impulse
+ *  Tracker's narrow track views had half a character, which was DOS's grid.
+ *  Change this one number to try another spacing: every grid, the caret, the
+ *  clicks and the Settings preview follow it. The effects' command letters,
+ *  the note and the gaps between columns keep a whole character, as Impulse
+ *  Tracker's kept theirs. */
+export const ARG_NARROW = 0.72;
+let argWidth = 1;
+
+/** Switch narrow arguments on or off for every grid: a preference of the
+ *  person's, never the song's. The callers lay their grids out again. */
+export function setNarrowArguments(on) { argWidth = on ? ARG_NARROW : 1; }
+/** Are they on? */
+export function narrowArguments() { return argWidth !== 1; }
+
 /**
  * The cell geometry for a format, column set and surround model, in
  * characters: `{wide, fx2, surround, prefix, panChars, noteChars, inst, vol,
  * pan, fx, fx2At, chars}` — every column's ORIGIN, the note column's whole
- * width (prefix + four glyph cells) and the cell's. Frozen and shared.
+ * width (prefix + four glyph cells) and the cell's — plus `arg`, the width of
+ * one digit (1, or ARG_NARROW in narrow arguments), and the instrument,
+ * volume, panning and effect columns' widths `instW`, `volW`, `panW`, `fxW`. Frozen
+ * and shared. `narrow` defaults to the person's setting.
  */
-export function cellGeom(wide, fx2 = false, surround = MODEL_DEFAULT) {
+export function cellGeom(wide, fx2 = false, surround = MODEL_DEFAULT, narrow = argWidth !== 1) {
   const w = wide === true;
   const f = w && fx2 === true;
   const m = w ? (PAN_CHARS_WIDE[surround] !== undefined ? surround : MODEL_DEFAULT) : 0;
-  const key = (w ? 1 : 0) | (f ? 2 : 0) | (m << 2);
+  const a = narrow ? ARG_NARROW : 1;
+  const key = (w ? 1 : 0) | (f ? 2 : 0) | (m << 2) | (narrow ? 16 : 0);
   let g = geomCache.get(key);
   if (g) return g;
   const prefix = w ? NOTE_PREFIX_CHARS : 0;
   const panChars = w ? PAN_CHARS_WIDE[m] : 3;
-  const inst = prefix + 5, vol = prefix + 8, pan = prefix + 12;
-  const fx = pan + panChars + 1;
-  const fx2At = fx + 6;
+  // vol/pan: a symbol, then the digits, all narrow; an effect: a whole
+  // command letter, then its digits
+  const instW = 2 * a, volW = 3 * a, panW = panChars * a, fxW = 1 + 4 * a;
+  const inst = prefix + 5, vol = inst + instW + 1, pan = vol + volW + 1;
+  const fx = pan + panW + 1;
+  const fx2At = fx + fxW + 1;
   g = Object.freeze({
     wide: w, fx2: f, surround: m, prefix, panChars, noteChars: prefix + 4,
-    inst, vol, pan, fx, fx2At, chars: f ? fx2At + 5 : fx + 5,
+    arg: a, instW, volW, panW, fxW,
+    inst, vol, pan, fx, fx2At, chars: f ? fx2At + fxW : fx + fxW,
   });
   geomCache.set(key, g);
   return g;
@@ -206,13 +235,15 @@ export function subCharPos(sub, nib, wide = false, surround = MODEL_DEFAULT) {
   const g = cellGeom(wide, true, surround);
   switch (sub) {
     case SUB_NOTE: return [0, g.noteChars];
-    case SUB_INST: return [g.inst + nib, 1];
-    case SUB_VOL: return [g.vol + nib, 1];    // the column's first char is the symbol cell
-    case SUB_PAN: return [g.pan + nib, 1];
+    case SUB_INST: return [g.inst + nib * g.arg, g.arg];
+    // the column's first char is the symbol cell, then its digits — each
+    // one slot wide
+    case SUB_VOL: return [g.vol + nib * g.arg, g.arg];
+    case SUB_PAN: return [g.pan + nib * g.arg, g.arg];
     case SUB_FX_OP: return [g.fx, 1];
-    case SUB_FX_ARG: return [g.fx + 1 + nib, 1];
+    case SUB_FX_ARG: return [g.fx + 1 + nib * g.arg, g.arg];
     case SUB_FX2_OP: return [g.fx2At, 1];
-    case SUB_FX2_ARG: return [g.fx2At + 1 + nib, 1];
+    case SUB_FX2_ARG: return [g.fx2At + 1 + nib * g.arg, g.arg];
     default: return [0, 1];
   }
 }
@@ -248,7 +279,7 @@ export function colByteMasks(wide) {
  *  `range[colHi][1]` is safe to read whatever the layout. */
 export function colCharRange(wide, fx2 = false, surround = MODEL_DEFAULT) {
   const g = cellGeom(wide, fx2, surround);
-  const fxEnd = g.fx + 5;
+  const fxEnd = g.fx + g.fxW;
   return [[0, g.inst], [g.inst, g.vol], [g.vol, g.pan], [g.pan, g.fx], [g.fx, fxEnd],
     [fxEnd, g.fx2 ? g.chars : fxEnd]];
 }
@@ -275,17 +306,19 @@ export function colsForSubs(subA, subB) {
 export function charToSub(charX, wide = false, fx2 = false, surround = MODEL_DEFAULT) {
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const g = cellGeom(wide, fx2, surround);
+  // which digit of a column whose digits start at `at` (each g.arg wide)
+  const digit = (at, n) => clamp(Math.floor((charX - at) / g.arg), 0, n - 1);
   if (g.fx2) {
     // The space between the two effect groups belongs to the first one, so a
     // click that lands just past effect 1's last digit stays on it.
-    if (charX >= g.fx2At + 1) return [SUB_FX2_ARG, clamp(Math.floor(charX - g.fx2At - 1), 0, 3)];
+    if (charX >= g.fx2At + 1) return [SUB_FX2_ARG, digit(g.fx2At + 1, 4)];
     if (charX >= g.fx2At) return [SUB_FX2_OP, 0];
   }
-  if (charX >= g.fx + 1) return [SUB_FX_ARG, clamp(Math.floor(charX - g.fx - 1), 0, 3)];
+  if (charX >= g.fx + 1) return [SUB_FX_ARG, digit(g.fx + 1, 4)];
   if (charX >= g.fx) return [SUB_FX_OP, 0];
-  if (charX >= g.pan) return [SUB_PAN, clamp(Math.floor(charX - g.pan), 0, g.panChars - 1)];
-  if (charX >= g.vol) return [SUB_VOL, clamp(Math.floor(charX - g.vol), 0, 2)];
-  if (charX >= g.inst) return [SUB_INST, clamp(Math.floor(charX - g.inst), 0, 1)];
+  if (charX >= g.pan) return [SUB_PAN, digit(g.pan, g.panChars)];
+  if (charX >= g.vol) return [SUB_VOL, digit(g.vol, 3)];
+  if (charX >= g.inst) return [SUB_INST, digit(g.inst, 2)];
   return [SUB_NOTE, 0];
 }
 

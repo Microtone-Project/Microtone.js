@@ -1,0 +1,146 @@
+// The person's settings (src/ui/prefs.js, item 412): the browser keeps them in
+// its storage — the older choices in the keys they always had, so nothing
+// that read those keys breaks — and the desktop in ~/Microtone/config.toml,
+// served by the shell's file store (desktop-qt/src/filestore.cpp, /api/files/config).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  PREFS, createPrefs, browserBackend, nativeBackend, parseToml, serialiseToml,
+} from "../../src/ui/prefs.js";
+
+/** A localStorage stand-in. */
+function memoryStorage(init = {}) {
+  const m = new Map(Object.entries(init));
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k),
+    dump: () => Object.fromEntries(m),
+  };
+}
+
+/** The shell's file store: a synchronous GET (XHR) and a PUT (fetch). */
+function fileServer(text = null, status = null) {
+  const srv = { text, puts: [] };
+  srv.XHR = class {
+    open(method, url, sync) { assert.equal(method, "GET"); assert.equal(url, "/api/files/config"); assert.equal(sync, false); }
+    send() {
+      this.status = status ?? (srv.text === null ? 404 : 200);
+      this.responseText = srv.text ?? "";
+    }
+  };
+  srv.fetchFn = async (url, init) => {
+    assert.equal(url, "/api/files/config");
+    assert.equal(init.method, "PUT");
+    srv.puts.push(init.body);
+    srv.text = init.body;
+    return { ok: true, status: 204 };
+  };
+  return srv;
+}
+
+const FILES = { base: "/api/files", config: "~/Microtone/config.toml" };
+
+test("TOML: what the app writes, it reads back; a hand-edited file's comments and quoting are read", () => {
+  const data = { interface: { theme: "light", narrow_arguments: true }, soundfonts: { minify_on_import: false },
+    performance: { polyphony: 512 }, future: { "some key": "a \"quoted\"\nline", ratio: 0.5 } };
+  const text = serialiseToml(data);
+  assert.match(text, /^# Microtone's settings/);
+  assert.match(text, /\[interface\]\ntheme = "light"\nnarrow_arguments = true\n/);
+  assert.deepEqual(parseToml(text), data);
+  assert.deepEqual(parseToml([
+    "# by hand",
+    "[interface]  # the look",
+    "theme = 'dark'   # literal string",
+    "second_effect=true",
+    "\"cue_sheet\" = \"hex\" # a quoted key",
+    "not a setting",
+    "[performance]",
+    "polyphony = 1_024",
+  ].join("\r\n")), { interface: { theme: "dark", second_effect: true, cue_sheet: "hex" }, performance: { polyphony: 1024 } });
+});
+
+test("every setting has a default of its own kind, and a string or number one is among its choices", () => {
+  for (const p of PREFS) {
+    assert.match(p.id, /^[a-z]+\.[a-z_]+$/, p.id);
+    if (p.choices) assert.ok(p.choices.includes(p.def), p.id);
+  }
+});
+
+test("browser: defaults until chosen; a choice is kept, one that does not fit is refused", () => {
+  const ls = memoryStorage();
+  const prefs = createPrefs(browserBackend(ls));
+  assert.equal(prefs.get("interface.narrow_arguments"), false);
+  assert.equal(prefs.get("interface.theme"), "dim");
+  const heard = [];
+  prefs.onChange((id, v) => heard.push([id, v]));
+  assert.equal(prefs.set("interface.narrow_arguments", true), true);
+  assert.equal(prefs.set("interface.narrow_arguments", true), true);   // no change, no word
+  assert.equal(prefs.set("interface.theme", "chartreuse"), false);
+  assert.equal(prefs.set("interface.flat_layers", "yes"), false);
+  assert.deepEqual(heard, [["interface.narrow_arguments", true]]);
+  assert.deepEqual(JSON.parse(ls.dump()["microtone-settings"]), { interface: { narrow_arguments: true } });
+  // a fresh page reads it back
+  assert.equal(createPrefs(browserBackend(ls)).get("interface.narrow_arguments"), true);
+  assert.throws(() => prefs.get("interface.nonsense"));
+});
+
+test("browser: the older choices stay in their own keys, read and written there", () => {
+  const ls = memoryStorage({ "microtone-theme": "light", "microtone-cuesheet": "text" });
+  const prefs = createPrefs(browserBackend(ls));
+  assert.equal(prefs.get("interface.theme"), "light");
+  assert.equal(prefs.get("interface.cue_sheet"), "hex");
+  prefs.set("interface.theme", "dark");
+  prefs.set("interface.cue_sheet", "visual");
+  assert.equal(ls.getItem("microtone-theme"), "dark");     // index.html reads it before the first paint
+  assert.equal(ls.getItem("microtone-cuesheet"), null);    // the default stores nothing, as before
+  assert.equal(ls.getItem("microtone-settings"), null);
+  ls.setItem("microtone-theme", "chartreuse");
+  assert.equal(prefs.get("interface.theme"), "dim", "a value that does not fit reads as the default");
+});
+
+test("desktop: config.toml is read as the page starts and written whole a moment after a change", async () => {
+  const srv = fileServer("[interface]\nsecond_effect = true\n\n[elsewhere]\nkept = \"yes\"\n");
+  const ls = memoryStorage();
+  const backend = nativeBackend(FILES, { ls, fetchFn: srv.fetchFn, XHR: srv.XHR });
+  const prefs = createPrefs(backend);
+  assert.deepEqual(prefs.where, { kind: "file", path: "~/Microtone/config.toml" });
+  assert.equal(prefs.get("interface.second_effect"), true);
+  prefs.set("interface.wavescopes", true);
+  prefs.set("interface.theme", "light");
+  assert.equal(srv.puts.length, 0, "not yet: one write for a run of changes");
+  prefs.flush();
+  await Promise.resolve();
+  assert.equal(srv.puts.length, 1);
+  assert.deepEqual(parseToml(srv.text), {
+    interface: { second_effect: true, wavescopes: true, theme: "light" },
+    elsewhere: { kept: "yes" },   // a key this version does not know is kept
+  });
+  // the theme is mirrored where the pages look before their scripts run
+  assert.equal(ls.getItem("microtone-theme"), "light");
+  prefs.flush();
+  assert.equal(srv.puts.length, 1, "nothing held, nothing written");
+});
+
+test("desktop: until the file has a setting, the choice this page remembered stands", () => {
+  const srv = fileServer(null);
+  const ls = memoryStorage({ "microtone-polyphony": "1024", "microtone-cuesheet": "text" });
+  const prefs = createPrefs(nativeBackend(FILES, { ls, fetchFn: srv.fetchFn, XHR: srv.XHR }));
+  assert.equal(prefs.get("performance.polyphony"), 1024);
+  assert.equal(prefs.get("interface.cue_sheet"), "hex");
+  prefs.set("performance.polyphony", 2048);
+  prefs.flush();
+  assert.equal(parseToml(srv.text).performance.polyphony, 2048);
+  assert.equal(prefs.get("performance.polyphony"), 2048);
+});
+
+test("desktop: a file that cannot be read is never written over", () => {
+  const srv = fileServer("[interface]\ntheme = \"light\"\n", 500);
+  const prefs = createPrefs(nativeBackend(FILES, { ls: memoryStorage(), fetchFn: srv.fetchFn, XHR: srv.XHR }));
+  assert.equal(prefs.get("interface.theme"), "dim");
+  assert.equal(prefs.set("interface.theme", "dark"), true);
+  assert.equal(prefs.get("interface.theme"), "dark", "it lasts the session");
+  prefs.flush();
+  assert.equal(srv.puts.length, 0);
+});

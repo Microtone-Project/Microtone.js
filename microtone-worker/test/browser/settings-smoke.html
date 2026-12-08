@@ -1,0 +1,197 @@
+<!doctype html><meta charset="utf-8"><title>the Settings tab on the website (item 412)</title>
+<pre id="out">running…</pre>
+<img src="/hang" hidden>
+<iframe id="app" src="../../index.html?load=test/corpus/flourish.taud" style="width:1400px;height:800px"></iframe>
+<script type="module">
+// Drives the REAL app in a browser (no desktop shell): the Settings tab is
+// there, its User interface and Soundfonts categories write the person's
+// settings (prefs.js) and the app follows each at once; Audio and
+// Performance say what the browser chose. Needs the local corpus' flourish
+// (a layered instrument and sampled ones).
+const out = document.getElementById("out");
+const log = (s) => { out.textContent += "\n" + s; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
+
+(async () => {
+  try {
+    const app = document.getElementById("app");
+    let win = null;
+    for (let i = 0; i < 300; i++) {
+      win = app.contentWindow;
+      if (win?.__microtone?.store.doc) break;
+      await sleep(50);
+    }
+    const M = win.__microtone;
+    const doc = win.document;
+    const { store, timeline } = M;
+    const E = await import("../../src/ui/edit.js");
+    // the app's own module instances (the iframe's), not this page's
+    const hook = doc.createElement("script");
+    hook.type = "module";
+    hook.textContent = 'import * as p from "/src/ui/prefs.js"; import * as e from "/src/ui/edit.js"; window.__prefsIn = p; window.__editIn = e;';
+    doc.head.append(hook);
+    for (let i = 0; i < 100 && !win.__editIn; i++) await sleep(20);
+    const prefsIn = win.__prefsIn, editIn = win.__editIn;
+
+    // ── the tab ──
+    const tab = doc.querySelector('#tabs [data-view="settings"]');
+    check(tab && !tab.hidden, "the Settings tab is on the website too");
+    doc.querySelector('[data-view="timeline"]').click();
+    await sleep(100);
+    doc.dispatchEvent(new win.KeyboardEvent("keydown", { code: "Comma", key: ",", ctrlKey: true, bubbles: true }));
+    await sleep(150);
+    const sv = M.settingsView;
+    check(store.view === "settings", "Ctrl+, opens it", store.view);
+    const cats = [...sv.list.querySelectorAll(".side-row .name")].map((e) => e.textContent);
+    check(cats.length === 5, "five categories", cats.join(", "));
+    const choose = async (i) => { sv.list.querySelectorAll(".side-row")[i].click(); await sleep(80); };
+    await choose(0);
+    const lamp = (id) => sv.detail.querySelector(`[data-pref="${id}"]`);
+    const seg = (id, value) => sv.detail.querySelector(`[data-pref="${id}"] [data-value="${value}"]`);
+    check(!!lamp("interface.narrow_arguments") && !!seg("interface.theme", "light"), "User interface draws its switches");
+    check(/browser/.test(sv.detail.querySelector(".set-where")?.textContent ?? ""), "…and says the browser keeps them");
+
+    // ── theme ──
+    seg("interface.theme", "light").click();
+    await sleep(80);
+    check(doc.documentElement.dataset.theme === "light", "Light applies the theme at once");
+    check(win.localStorage.getItem("microtone-theme") === "light", "…kept where the pages read it before their first paint");
+    // the preview is a canvas: it must be in the new theme's ground at once
+    const ground = () => {
+      const px = sv.detail.querySelector(".set-preview").getContext("2d").getImageData(2, 2, 1, 1).data;
+      const probe = doc.createElement("canvas").getContext("2d");
+      probe.fillStyle = win.getComputedStyle(doc.documentElement).getPropertyValue("--cv-bg").trim();
+      probe.fillRect(0, 0, 1, 1);
+      const want = probe.getImageData(0, 0, 1, 1).data;
+      return [0, 1, 2].every((i) => Math.abs(px[i] - want[i]) <= 1) ? "same" : `${[...px].slice(0, 3)} vs ${[...want].slice(0, 3)}`;
+    };
+    check(ground() === "same", "…and the preview is repainted in it at once", ground());
+    doc.getElementById("themeBtn").click();
+    await sleep(80);
+    check(prefsIn.pref("interface.theme") === "dark", "the ◐ button chooses the setting too", prefsIn.pref("interface.theme"));
+    check(seg("interface.theme", "dark")?.classList.contains("active"), "…and the tab shows it");
+    check(ground() === "same", "…its preview repainted too", ground());
+    seg("interface.theme", "dim").click();
+    await sleep(50);
+
+    // ── narrow arguments ──
+    const wideW = timeline.colWFor(0);
+    const previewBefore = sv.detail.querySelector(".set-preview-wrap .set-note").textContent;
+    lamp("interface.narrow_arguments").click();
+    await sleep(100);
+    check(editIn.narrowArguments() === true, "Narrow arguments switches the grids' geometry");
+    const narrowW = timeline.colWFor(0);
+    check(narrowW < wideW, "…a Timeline lane is narrower", `${wideW} → ${narrowW}`);
+    const previewAfter = sv.detail.querySelector(".set-preview-wrap .set-note").textContent;
+    check(previewAfter !== previewBefore && /instead/.test(previewAfter), "…and the preview says by how much", previewAfter);
+    const g = editIn.cellGeom(true, false, 0);
+    const [x, w] = editIn.subCharPos(E.SUB_FX_ARG, 3, true, 0);
+    check(Math.abs(w - editIn.ARG_NARROW) < 1e-9 && Math.abs(x + w - g.chars) < 1e-9, "…the last effect digit ends the cell", `${x}+${w} vs ${g.chars}`);
+
+    // ── second effect at the start ──
+    lamp("interface.second_effect").click();
+    await sleep(80);
+    check(store.fx2AllShown() === true, "Second effect shows it on the open project");
+    check(timeline.colWFor(0) > narrowW, "…the lane widens for it");
+    store.setAllFx2(false);
+    store.clearFx2();
+    check(store.fx2AllShown() === true, "…and a project opens with it");
+
+    // ── wavescopes ──
+    lamp("interface.wavescopes").click();
+    await sleep(50);
+    check(store.laneScope === true, "Wavescopes switches the lane scopes on");
+
+    // ── cues view ──
+    seg("interface.cue_sheet", "hex").click();
+    await sleep(50);
+    check(store.cueSheetVisual === false, "Cues view: text");
+    check(win.localStorage.getItem("microtone-cuesheet") === "text", "…kept in the key the Cues view always used");
+
+    // ── Sample Lab in the Samples view ──
+    lamp("interface.sample_lab").click();
+    await sleep(50);
+    doc.querySelector('#tabs [data-view="samples"]').click();
+    let lab = null;
+    for (let i = 0; i < 60 && !lab?.__lab; i++) { lab = M.samplesView.labHost.querySelector(".samplelab-embed"); await sleep(50); }
+    check(!!lab?.__lab, "the Samples view shows the Sample Lab");
+    check(M.samplesView.canvas.hidden && M.samplesView.editBtn.hidden, "…instead of the waveform, and Edit… goes");
+    check(!!lab?.querySelector(".lab-replace") && !!lab?.querySelector(".lab-cancel"), "…with Replace and Revert");
+    const first = lab;
+    M.samplesView.refresh();
+    await sleep(50);
+    check(M.samplesView.labHost.querySelector(".samplelab-embed") === first, "a refresh keeps the Lab (an edit in progress stays)");
+    lab.__lab.gainDb(-6);
+    lab.__lab.replace();
+    let confirmDlg = null;
+    for (let i = 0; i < 40 && !confirmDlg; i++) { confirmDlg = doc.querySelector("dialog[open] .modal-buttons .proceed"); await sleep(50); }
+    confirmDlg?.click();
+    let fresh = null;
+    for (let i = 0; i < 60; i++) {
+      fresh = M.samplesView.labHost.querySelector(".samplelab-embed");
+      if (fresh && fresh !== first && fresh.__lab) break;
+      await sleep(50);
+    }
+    check(fresh && fresh !== first && fresh.__lab.edited() === false, "Replace writes it back and a fresh Lab opens on it");
+    store.undo.undo();
+    await sleep(80);
+
+    // ── layered instruments laid open ──
+    doc.querySelector('#tabs [data-view="settings"]').click();
+    await sleep(80);
+    lamp("interface.flat_layers").click();
+    await sleep(50);
+    const iv = M.instrumentsView;
+    const metaSlot = store.doc.usedInstrumentSlots().find((s) => store.doc.instruments[s].isMeta && !store.doc.instruments[s].isFm);
+    doc.querySelector('#tabs [data-view="instruments"]').click();
+    iv.selected = metaSlot;
+    iv.tab = "meta";
+    iv.refresh();
+    await sleep(80);
+    const boxes = [...iv.panel.querySelectorAll(".flat-layer")];
+    const children = new Set(store.doc.instruments[metaSlot].metaLayers.map((l) => l.instIdx & 0x3ff));
+    check(boxes.length === children.size && boxes.length > 0, "every layer's editor is laid out below the table", `${boxes.length} of ${children.size}`);
+    check(![...iv.panel.querySelectorAll(".meta-table .meta-act")].some((b) => /Edit/.test(b.textContent)), "…and the rows have no Edit…");
+    check(boxes.every((b) => b.querySelector(".flat-layer-panel .inst-name-row")), "…each with its own panel");
+    // a layer's tab is its own, and outlives the rebuild an edit makes
+    const tabsOf = (b) => [...b.querySelectorAll(".flat-layer-tabs button")];
+    tabsOf(boxes[0])[1].click();   // its first envelope
+    await sleep(50);
+    iv.renderPanel();
+    await sleep(50);
+    const again = iv.panel.querySelector(".flat-layer");
+    check(tabsOf(again)[1]?.classList.contains("active"), "a layer keeps the tab it was on through a rebuild");
+    check(!tabsOf(again).some((b) => /Mixing/.test(b.textContent)), "…and has no Mixing tab of its own");
+    check(iv.selected === metaSlot, "…while the layered instrument stays selected");
+
+    // ── Soundfonts ──
+    doc.querySelector('#tabs [data-view="settings"]').click();
+    await sleep(50);
+    await choose(4);
+    lamp("soundfonts.minify_on_import").click();
+    await sleep(50);
+    check(prefsIn.pref("soundfonts.minify_on_import") === true, "Soundfonts: minify on import");
+    check(!!sv.detail.querySelector(".set-warn"), "…under its warning");
+
+    // ── Audio, Performance on the website ──
+    await M.store.audio ?? win.__microtoneEnsureAudio({ resume: false });
+    for (let i = 0; i < 100 && !store.audio; i++) await sleep(50);
+    await choose(1);
+    check(/default output/.test(sv.detail.textContent), "Audio: the browser's to choose, said so", sv.detail.textContent.slice(0, 80));
+    check(/Hz/.test(sv.detail.textContent), "…with the rate it opened at");
+    await choose(2);
+    check(/64/.test(sv.detail.textContent) && !sv.detail.querySelector(".mst-seg"), "Performance: the website plays 64, nothing to choose");
+
+    // what the browser keeps
+    const kept = JSON.parse(win.localStorage.getItem("microtone-settings"));
+    check(kept.interface?.narrow_arguments === true && kept.soundfonts?.minify_on_import === true,
+      "the browser keeps them", JSON.stringify(kept));
+  } catch (err) {
+    fails++;
+    log("ERROR " + (err?.stack ?? err));
+  }
+  log(`FAILURES: ${fails}`);
+})();
+</script>

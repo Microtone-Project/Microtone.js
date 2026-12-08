@@ -6,15 +6,15 @@
 // browser's audio thread has the budget it has. The desktop app runs the
 // engine natively and offers POLYPHONY_CHOICES in its Settings tab, starting
 // at POLYPHONY_DESKTOP. The choice is the computer's, like the audio device:
-// kept per installation (localStorage), never in a song. Playback and every
+// kept per installation (prefs.js "performance.polyphony": the desktop's
+// config.toml, item 412), never in a song. Playback and every
 // export from the page use the same limit, so a render sounds as playback did.
 
 import {
   MAX_BG_VOICES, POLYPHONY_CHOICES, POLYPHONY_DESKTOP,
 } from "../../core/engine/constants.js";
 import { setRenderPolyphony } from "../../core/audio/offline-render.js";
-
-const KEY = "microtone-polyphony";
+import { pref, setPref } from "./prefs.js";
 
 /** Whether this page may choose: only where the desktop shell runs the engine. */
 export function polyphonyChoosable(host = globalThis) {
@@ -25,8 +25,7 @@ export function polyphonyChoosable(host = globalThis) {
  *  until one is made), MAX_BG_VOICES everywhere else. */
 export function polyphonySetting(host = globalThis) {
   if (!polyphonyChoosable(host)) return MAX_BG_VOICES;
-  let saved = NaN;
-  try { saved = Number(host.localStorage?.getItem(KEY)); } catch { /* private window */ }
+  const saved = pref("performance.polyphony");
   return POLYPHONY_CHOICES.includes(saved) ? saved : POLYPHONY_DESKTOP;
 }
 
@@ -42,6 +41,6 @@ export function applyPolyphony(audio = null, host = globalThis) {
 /** Choose a limit (one of POLYPHONY_CHOICES) and apply it. */
 export function choosePolyphony(n, audio = null, host = globalThis) {
   if (!POLYPHONY_CHOICES.includes(n) || !polyphonyChoosable(host)) return polyphonySetting(host);
-  try { host.localStorage?.setItem(KEY, String(n)); } catch { /* private window */ }
+  setPref("performance.polyphony", n);
   return applyPolyphony(audio, host);
 }
