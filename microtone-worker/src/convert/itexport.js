@@ -141,7 +141,20 @@ function semitonesOf(b, rounded) {
   return x;
 }
 
-/** Taud's H/U/R/I/Y argument, two nibble-repeated bytes, as IT's $xy. */
+/**
+ * Taud's tremor I $xxyy (on $xx + 1 ticks, off $yy + 1) as IT's Ixy. The
+ * export does not set Old Effects, so IT plays x ticks on and y off
+ * (Schism fx_tremor takes one off each non-zero nibble): x = $xx + 1, at
+ * most 15. I $0000 is the recall, IT's I00.
+ */
+function tremorOf(a, rounded) {
+  if (a === 0) return 0;
+  const on = ((a >>> 8) & 0xff) + 1, off = (a & 0xff) + 1;
+  if (on > 15 || off > 15) rounded();
+  return (Math.min(on, 15) << 4) | Math.min(off, 15);
+}
+
+/** Taud's H/U/R/Y argument, two nibble-repeated bytes, as IT's $xy. */
 function nibblePair(a, rounded) {
   return (nibbleOf((a >>> 8) & 0xff, rounded) << 4) | nibbleOf(a & 0xff, rounded);
 }
@@ -228,7 +241,7 @@ function effectColumn(cell, st, ctx) {
     case OP.OP_H: return { fx: fx("H"), arg: nibblePair(a, rounded) };
     case OP.OP_U: return { fx: fx("U"), arg: nibblePair(a, rounded) };
     case OP.OP_R: return { fx: fx("R"), arg: nibblePair(a, rounded) };
-    case OP.OP_I: return { fx: fx("I"), arg: nibblePair(a, rounded) };
+    case OP.OP_I: return { fx: fx("I"), arg: tremorOf(a, rounded) };
     case OP.OP_Y: return { fx: fx("Y"), arg: nibblePair(a, rounded) };
     case OP.OP_J: {
       if (a === 0) return { fx: fx("J"), arg: 0 };

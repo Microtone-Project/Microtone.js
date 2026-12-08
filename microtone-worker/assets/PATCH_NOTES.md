@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.4.0 (2026-12-08)
+## Version 5.3.2 (2026-12-08)
 
 **Sound archives: minify them, save your own instruments as one, and archives past 4 GB**: an archive in the soundfont library can now be made much smaller, a project's instruments can be saved into the library as an archive, and an archive may now be larger than 4 GB.
 
@@ -32,6 +32,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: in an XM, a key-off on an instrument without a volume envelope silenced the note even when the same row gave it an instrument or a volume, which FastTracker 2 applies after the key-off.
 - Fixed: a row with several position jumps or pattern breaks could jump somewhere else than the original tracker, sometimes into silence; each format's own rule now decides which one counts.
 - IT filter macros (`Zxx`) now import as filter cutoff and resonance changes (`5` and `6`), from the song's own macro settings or Impulse Tracker's defaults. Macros that send MIDI to other devices are still left out.
+- Fixed: tremor (`I`) went quiet at its first off tick and stayed quiet to the end of the row; it now switches on and off as often as its timing says.
+- Fixed: a row repeated by a pattern delay (`S $Ex00`) struck its notes again on every repetition; only a delayed note repeats, as in the original trackers.
+- Fixed: a delayed note took its instrument's pan instead of the pan its row set.
+- Fixed: tremor imported from S3M and IT files ran for many times too long (`I47` turned into 69 ticks on), and from XM files with its timings swapped.
+- XM imports now follow FastTracker 2's effect memories, its pan law, its doubled tone portamento when the volume column and the effect column both ask for one, `E90` and note delays without a note re-striking the last note, and ModPlug's `X6x` fine pattern delay.
+- Fixed: in an XM, a delayed key-off (`Kxx`) on an instrument without a volume envelope only faded the note, where FastTracker 2 silences it at once.
+- Vibrato, tremolo and panbrello have a fifth shape, a ramp up: `S $3800`, `S $4800` and `S $5800`, or `$C` in place of `$8` to keep the oscillator's place across new notes.
+- Fixed: XM `E3x`, `E4x`, `E5x` and `E7x` came in as the wrong commands — glissando as a vibrato shape, the vibrato shape as the tremolo's, fine-tune as the panbrello's, and the tremolo shape as a background-note command that could even switch the volume envelope off. A square shape now stays square instead of turning random, and FastTracker 2's vibrato ramp (`E41`) comes in as the ramp up.
 
 ## Version 5.3.0 (2026-12-03)
 

@@ -123,8 +123,17 @@ class XMInstrument:
 
 
 class XMRow:
-    __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg')
+    __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
+                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed')
     def __init__(self):
+        # The note whose sample an instrument byte without a note of its own
+        # names (mark_ft2_resets): the sounding note's.
+        self.lookup_note = None
+        self.porta_speed = None
+        # Set by mark_ft2_resets on a row whose instrument number resets the
+        # pan and volume without triggering a note (FT2 resetVolumes).
+        self.pan_reset  = None
+        self.vol_reset  = None
         self.note       = 0    # 0=empty, 1..96=pitch, 97=key off
         self.inst       = 0    # 1-based; 0=none
         self.volcol     = 0    # 0=none; otherwise raw vol-col byte
@@ -419,7 +428,7 @@ def decode_volcol_xm(vc: int):
       0x90..0x9F  Fine volume slide up
       0xA0..0xAF  Set vibrato speed (nybble)
       0xB0..0xBF  Vibrato with depth (nybble)
-      0xC0..0xCF  Set panning (nybble × 17)
+      0xC0..0xCF  Set panning (nybble << 4)
       0xD0..0xDF  Panning slide left
       0xE0..0xEF  Panning slide right
       0xF0..0xFF  Tone portamento (nybble × 16)
@@ -445,8 +454,9 @@ def decode_volcol_xm(vc: int):
         # Vibrato with depth → TOP_H with depth in low byte.
         return COL_EMPTY, None, (TOP_H, nybble * 0x11)
     if 0xC0 <= vc <= 0xCF:
-        # Set panning: nybble × 17 = 0..255, the azimuth as it stands.
-        return COL_EMPTY, nybble * 17, None
+        # Set panning: FT2 sets the pan to nybble << 4 (ft2-clone
+        # handleVolColumnEffects), so CF is $F0, not hard right.
+        return COL_EMPTY, nybble << 4, None
     if 0xD0 <= vc <= 0xDF:
         return COL_EMPTY, None, None  # pan slide left: consumed via pan_override below
     if 0xE0 <= vc <= 0xEF:
@@ -460,6 +470,12 @@ def decode_volcol_xm(vc: int):
 
 def _xm_volcol_pan_override(vc: int):
     """Returns (pan_sel, pan_value) for vol-col D/E pan slides, or None."""
+    if vc == 0xD0:
+        # FT2 bug (ft2-clone v_PanSlideLeft): a slide left of 0 sets the pan
+        # to 0 on every tick but the first. A slide left by the column's
+        # largest step does the same: nothing on tick 0, hard left from tick
+        # 1. (OpenMPT test suite: PanSlideZero.xm.)
+        return (SEL_DOWN, 0xFF)
     if 0xD0 <= vc <= 0xDF:
         return (SEL_DOWN, vc & 0xF)    # left
     if 0xE0 <= vc <= 0xEF:
@@ -525,7 +541,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
 
     if cmd == 0x08:
         # Set panning 0..255 → the pan column's azimuth, as it stands.
-        return (TOP_NONE, 0, None, pcol_set(arg & 0xFF))
+        return (TOP_NONE, 0, None, pcol_set(ft2_pan(arg & 0xFF)))
 
     if cmd == 0x09:
         return (TOP_O, (arg & 0xFF) << 8, None, None)
@@ -561,14 +577,18 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         val = arg & 0xF
         # Fine porta up E1x / down E2x:
         if sub == 0x1:
-            # Fine porta up: TOP_F with $Fx layout (engine treats this as fine).
+            # Fine porta up: TOP_F's fine form. FT2 moves the period by x × 4
+            # once (ft2-clone finePitchSlideUp) — the step a tick of 1xx takes,
+            # so it scales as 1xx does: × 64/3 in linear songs (1/16 semitone
+            # a unit), and x whole ProTracker periods in Amiga songs (FT2's
+            # Amiga periods are four times ProTracker's).
             if amiga_mode:
                 return (TOP_F, 0xF000 | (val & 0xFFF), None, None)
-            return (TOP_F, 0xF000 | (round(val * 16 / 3) & 0xFFF), None, None)
+            return (TOP_F, 0xF000 | (round(val * 64 / 3) & 0xFFF), None, None)
         if sub == 0x2:
             if amiga_mode:
                 return (TOP_E, 0xF000 | (val & 0xFFF), None, None)
-            return (TOP_E, 0xF000 | (round(val * 16 / 3) & 0xFFF), None, None)
+            return (TOP_E, 0xF000 | (round(val * 64 / 3) & 0xFFF), None, None)
         # E3x glissando control / E4x vibrato wave / E5x finetune /
         # E7x tremolo wave / E9x retrigger / EAx fine vol up / EBx fine
         # vol down / ECx note cut / EDx note delay / EEx pattern delay.
@@ -577,11 +597,34 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
             # volume 0. S $C0 is ScreamTracker's no-op, so the cut becomes the
             # volume it leaves behind (build_pattern lets it beat the column).
             return (TOP_NONE, 0, vcol_set(0), None)
-        if sub in (0x3, 0x4, 0x7, 0xC, 0xD, 0xE):
+        if sub in (0xC, 0xD, 0xE):
             return (TOP_S, (sub << 12) | (val << 8), None, None)
+        if sub == 0x3:
+            # Glissando control → S $1x.
+            return (TOP_S, 0x1000 | (val << 8), None, None)
+        if sub in (0x4, 0x7):
+            # Vibrato (E4x → S $3x) and tremolo (E7x → S $4x) waveform; bit 2
+            # (no restart on a new note) is Taud's too. FT2 has three shapes
+            # (ft2-clone doVibrato / tremolo): 0 sine, 1 ramp, 2 and 3 square
+            # — no random. FT2's vibrato (as ProTracker's) bends DOWN first,
+            # Taud's (as IT's) up: every FT2 shape is Taud's half a cycle on.
+            # Taud cannot start an LFO there, so sine and square stay as they
+            # are, and the ramp — Taud's ramp down from its midpoint — becomes
+            # a ramp up, S $38 / S $3C, the nearer of the two (86 cents mean
+            # off on VibratoWaveforms.xm against 150). Its tremolo ramp is a
+            # ramp down but for an FT2 bug that flips it while the vibrato's
+            # position is past half its cycle (TremoloVibrato.xm, not kept).
+            w = val & 3
+            if w == 3:
+                w = 2
+            if sub == 0x4 and w == 1:
+                w = 8
+            return (TOP_S, ((0x3 if sub == 0x4 else 0x4) << 12) | ((w | (val & 4)) << 8),
+                    None, None)
         if sub == 0x5:
-            # Set finetune — convert to S5x sub-effect (4-bit signed nibble).
-            return (TOP_S, 0x5000 | (val << 8), None, None)
+            # Set finetune → S $2x: FT2's (x − 8) × 16 has $8 as no change,
+            # as ScreamTracker's index that S $2x follows.
+            return (TOP_S, 0x2000 | (val << 8), None, None)
         if sub == 0x6:
             # XM E6x = pattern loop (E60 sets loop start, E6x with x>0 loops
             # x times). Maps directly onto Taud SBx, which has identical
@@ -590,7 +633,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
             return (TOP_S, 0xB000 | (val << 8), None, None)
         if sub == 0x8:
             # Pan position 0..15 → set pan column (XM nybble × 17 → 8-bit).
-            return (TOP_NONE, 0, None, pcol_set((val << 4) | val))
+            return (TOP_NONE, 0, None, pcol_set(ft2_pan((val << 4) | val)))
         if sub == 0x9:
             # Retrig with vol 0 → multi-retrig speed; map to TOP_Q.
             return (TOP_Q, (val & 0xF) << 8, None, None)
@@ -645,36 +688,445 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_NONE, 0, None, None)
 
     if cmd == 0x19:
-        # Pan slide → TOP_S not appropriate; use pan-column slide via
-        # d_arg_to_col interpreted as pan (steps in azimuth units, as FT2's).
-        return (TOP_NONE, 0, None, d_arg_to_col(arg, pan=True))
+        # Pan slide → a pan-column slide, in azimuth units as FT2's. FT2
+        # reads Pxy its own way (ft2-clone panningSlide): the right nibble
+        # wins whenever it is set, every tick after the first, and $F is a
+        # speed, never a fine slide — not ST3's D rule.
+        if arg >> 4:
+            return (TOP_NONE, 0, None, (SEL_UP, arg >> 4))
+        if arg & 0xF:
+            return (TOP_NONE, 0, None, (SEL_DOWN, arg & 0xF))
+        return (TOP_NONE, 0, None, None)
 
     if cmd == 0x1B:
         # Multi retrig with volume change → TOP_Q.
         return (TOP_Q, (arg & 0xFF) << 8, None, None)
 
     if cmd == 0x1D:
-        # Tremor → TOP_I.
-        return (TOP_I, (arg & 0xFF) << 8, None, None)
+        # Tremor Txy → I $0x0y: on x+1 ticks, off y+1 (FT2 tremor(): each
+        # phase is its nibble + 1). Taud's I counts whole ticks per byte.
+        return (TOP_I, ((arg >> 4) << 8) | (arg & 0xF), None, None)
 
     if cmd == 0x21:
-        # Extra-fine porta X1x / X2x.
+        # Extra-fine porta X1x / X2x: FT2 moves the period by x once
+        # (extraFinePitchSlide), a quarter of E1x's step — Taud's fine form
+        # at round(x × 16/3) in linear songs (1/64 semitone). In Amiga songs a
+        # quarter period cannot be written: carry_extra_fine_slides_xm has
+        # already summed them into E1x / E2x by then, so none reach here.
+        # (Taud has no extra-fine form: E/F $E0xx is a COARSE slide.)
         sub = (arg >> 4) & 0xF
         val = arg & 0xF
+        if sub == 6:
+            # X6x: ModPlug's fine pattern delay (an extension FT2 ignores;
+            # OpenMPT plays it in XM): the row runs x ticks longer, summed
+            # over the row's lanes — Taud's S $6x00 exactly.
+            return (TOP_S, 0x6000 | (val << 8), None, None) if val else (TOP_NONE, 0, None, None)
+        if amiga_mode or val == 0:
+            return (TOP_NONE, 0, None, None)
         if sub == 1:
-            if amiga_mode:
-                return (TOP_F, 0xE000 | (val & 0xFFF), None, None)
-            return (TOP_F, 0xE000 | (round(val * 4 / 3) & 0xFFF), None, None)
+            return (TOP_F, 0xF000 | (round(val * 16 / 3) & 0xFFF), None, None)
         if sub == 2:
-            if amiga_mode:
-                return (TOP_E, 0xE000 | (val & 0xFFF), None, None)
-            return (TOP_E, 0xE000 | (round(val * 4 / 3) & 0xFFF), None, None)
+            return (TOP_E, 0xF000 | (round(val * 16 / 3) & 0xFFF), None, None)
         return (TOP_NONE, 0, None, None)
 
     return (TOP_NONE, 0, None, None)
 
 
 # ── Pattern splitting (XM-specific; mirrors it2taud's $02xx policy) ──────────
+
+# FastTracker 2's effect memories (ft2-clone ft2_replayer.c), resolved at
+# conversion time: Taud's cohorts differ (D, K and L private where FT2's A, 5
+# and 6 share one; E and F shared where FT2's 1xx and 2xx are private), and
+# some XM recalls have no Taud counterpart at all (A00 converts to nothing).
+# Keyed by the XM effect number; the value is the memory's name.
+_FT2_WHOLE_MEM = {
+    0x01: 'pitch_up',     # pitchSlideUpSpeed
+    0x02: 'pitch_down',   # pitchSlideDownSpeed
+    0x05: 'vol_slide',    # portaPlusVolSlide → volSlide
+    0x06: 'vol_slide',    # vibratoPlusVolSlide → volSlide
+    0x0A: 'vol_slide',    # volSlide
+    0x11: 'gvol_slide',   # globVolSlideSpeed
+    0x19: 'pan_slide',    # panningSlideSpeed
+    0x1D: 'tremor',       # tremorParam
+}
+# E-subcommands and X-subcommands with a private nibble memory each.
+_FT2_E_MEM = {0x1: 'fine_up', 0x2: 'fine_down', 0xA: 'fvol_up', 0xB: 'fvol_down'}
+_FT2_X_MEM = {0x1: 'xfine_up', 0x2: 'xfine_down'}
+
+
+def resolve_ft2_recalls(patterns: list, n_channels: int) -> int:
+    """In place, in play order: give every FT2 recall (a zero argument that
+    reuses the effect's memory) the value FT2 recalls there, so the Taud
+    engine's own memories — whose cohorts differ — are never relied on.
+
+    `patterns` is the song's per-POSITION copies, [(grid, rows)], in play
+    order. Also resolves the two memories with rules of their own:
+
+    * 9xx (sample offset) updates its memory only when a note TRIGGERS beside
+      it — not a key-off, not under a tone portamento (ft2-clone
+      triggerNote); anywhere else FT2 ignores it, so it is dropped. A 900
+      with nothing remembered is no offset at all, and dropped too.
+    * Rxy (multi retrig) remembers each nibble on its own
+      (doMultiNoteRetrig: x the volume change, y the speed).
+
+    A recall with NOTHING remembered slides by 0 in FT2, so it is dropped:
+    left as a zero, it would recall whatever Taud's own (differently shared)
+    memory holds — an E13 before a first 100 is Taud's E/F memory. Kept
+    instead: 500 / 600 (the portamento or vibrato still runs, and with FT2's
+    slide memory empty Taud's L / K memory is too) and T00 (FT2's tremor
+    still runs, on 1 tick and off 1, as Taud's I $0000 does).
+
+    Returns the number of cells changed."""
+    keep_empty = {0x05, 0x06, 0x1D}
+
+    def drop(cell):
+        cell.effect, cell.effect_arg = 0, 0
+
+    mem = [dict() for _ in range(n_channels)]
+    changed = 0
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                m = mem[ch]
+                fx, arg = cell.effect, cell.effect_arg
+                if fx in _FT2_WHOLE_MEM:
+                    key = _FT2_WHOLE_MEM[fx]
+                    if arg == 0:
+                        if m.get(key):
+                            cell.effect_arg = m[key]
+                            changed += 1
+                        elif fx not in keep_empty:
+                            drop(cell)
+                            changed += 1
+                    else:
+                        m[key] = arg
+                elif fx == 0x0E and (arg >> 4) in _FT2_E_MEM:
+                    key = _FT2_E_MEM[arg >> 4]
+                    if arg & 0xF == 0:
+                        if m.get(key):
+                            cell.effect_arg = (arg & 0xF0) | m[key]
+                        else:
+                            drop(cell)
+                        changed += 1
+                    else:
+                        m[key] = arg & 0xF
+                elif fx == 0x21 and (arg >> 4) in _FT2_X_MEM:
+                    key = _FT2_X_MEM[arg >> 4]
+                    if arg & 0xF == 0:
+                        if m.get(key):
+                            cell.effect_arg = (arg & 0xF0) | m[key]
+                        else:
+                            drop(cell)
+                        changed += 1
+                    else:
+                        m[key] = arg & 0xF
+                elif fx == 0x1B:
+                    vol = (arg >> 4) or m.get('retrig_vol', 0)
+                    spd = (arg & 0xF) or m.get('retrig_speed', 0)
+                    m['retrig_vol'], m['retrig_speed'] = vol, spd
+                    if (vol << 4 | spd) != arg:
+                        cell.effect_arg = vol << 4 | spd
+                        changed += 1
+                elif fx == 0x09:
+                    porta = (cell.volcol & 0xF0) == 0xF0
+                    triggers = 1 <= cell.note <= 96 and not porta
+                    if triggers and arg:
+                        m['offset'] = arg
+                    elif triggers and m.get('offset'):
+                        cell.effect_arg = m['offset']
+                        changed += 1
+                    else:
+                        cell.effect, cell.effect_arg = 0, 0
+                        changed += 1
+    return changed
+
+
+def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
+    """FT2 resets a channel's volume and pan whenever a row carries an
+    instrument number (ft2-clone resetVolumes), to `oldVol` / `oldPan`: the
+    volume and panning of the sample the LAST TRIGGERED note played
+    (triggerNote), not of the instrument the row names. Where the row
+    triggers a note, that note's sample is the one, and Taud's default pan /
+    volume at the trigger say the same. Where it does not — an instrument
+    alone, beside a key-off or K00, or beside a tone portamento (3xx, 5xy,
+    volume column Mx) — Taud re-seeds no pan at all and the volume from the
+    named instrument, so the row is marked with FT2's values for
+    build_pattern_xm to write as SETs (the row's own volume or pan commands,
+    which FT2 applies after the reset, still win there).
+
+    The instrument number on such a row does not change what is sounding
+    either: FT2 only remembers it for the next note (instrNum), while the
+    playing instrument (instrPtr) and sample stay — and Taud's instrument
+    byte alone would switch the sounding note to the named record. So the
+    row is made to name the SOUNDING instrument and sample (`lookup_note`),
+    and the next note that would have inherited the new number names it
+    explicitly. ("If a tone portamento effect is encountered, the
+    instrument number next to it is always interpreted as the instrument
+    number of the currently playing instrument": 3xxins.xm;
+    NoteOffInstrChange.xm.)
+
+    Walks the per-position copies in play order. Returns the rows marked.
+    (OpenMPT test suite: PanMemory2.xm, 3xxins.xm.)"""
+    instr = [0] * n_channels
+    playing = [0] * n_channels          # instrPtr's number, 0 before any
+    playing_note = [0] * n_channels
+    old_pan = [128] * n_channels
+    old_vol = [None] * n_channels
+    marked = 0
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                inst = cell.inst if 1 <= cell.inst <= 128 else 0
+                if inst:
+                    instr[ch] = inst
+                porta = cell.effect in (0x03, 0x05) or (cell.volcol & 0xF0) == 0xF0
+                k00 = cell.effect == 0x14 and cell.effect_arg == 0
+                if 1 <= cell.note <= 96 and not porta and not k00:
+                    if not inst and instr[ch] != playing[ch]:
+                        cell.inst = instr[ch]
+                    playing[ch], playing_note[ch] = instr[ch], cell.note
+                    i = instr[ch]
+                    if 1 <= i <= len(instruments):
+                        ins = instruments[i - 1]
+                        si = ins.keymap[cell.note - 1] if ins.keymap else 0
+                        if 0 <= si < len(ins.samples):
+                            old_pan[ch] = ins.samples[si].panning
+                            old_vol[ch] = ins.samples[si].volume
+                elif inst:
+                    cell.pan_reset = old_pan[ch]
+                    cell.vol_reset = old_vol[ch]
+                    if playing[ch]:
+                        cell.inst = playing[ch]
+                        cell.lookup_note = playing_note[ch]
+                    marked += 1
+    return marked
+
+
+def rewrite_delayed_keyoffs(patterns: list, n_channels: int, instruments: list) -> int:
+    """A key-off with a note delay (=== beside EDx) is not a key-off in FT2.
+    At the delay tick ft2-clone's noteDelay runs triggerNote(NOTE_OFF) — the
+    key-off, which zeroes the volume of an instrument without a volume
+    envelope — then resetVolumes if the row names an instrument, then
+    triggerInstrument, which CLEARS the key-off, rewinds the envelopes and
+    resets the fadeout. What is left, by case:
+
+    * an instrument number on the row: the volume and pan come back and
+      nothing is released — Taud's instrument byte alone, delayed (the note
+      is dropped, the EDx stays);
+    * no instrument, no volume envelope: the volume is 0 from tick x and
+      nothing is released — Taud's S $Cx00, which keeps the sample running
+      for a later volume command (the EDx becomes ECx);
+    * no instrument, a volume envelope: only the envelopes rewind, which no
+      Taud command can say (there is no envelope-position effect); the
+      key-off is dropped, so at least nothing is released.
+
+    A row whose volume column also acts is left as it was. Walks the
+    per-position copies in play order. Returns the rows rewritten.
+    (OpenMPT test suite: NoteOffFadeNoEnv.xm, OffDelay.xm.)"""
+    instr = [0] * n_channels
+    done = 0
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                if 1 <= cell.inst <= 128:
+                    instr[ch] = cell.inst
+                if not (cell.note == XM_NOTE_OFF and cell.effect == 0x0E
+                        and 0xD1 <= cell.effect_arg <= 0xDF and cell.volcol == 0):
+                    continue
+                x = cell.effect_arg & 0x0F
+                cell.note = 0
+                if cell.inst:
+                    pass                                    # EDx stays
+                else:
+                    i = instr[ch]
+                    env = (1 <= i <= len(instruments)
+                           and instruments[i - 1].vol_env_type & 1)
+                    if env:
+                        cell.effect, cell.effect_arg = 0, 0
+                    else:
+                        cell.effect_arg = 0xC0 | x
+                done += 1
+    return done
+
+
+def resolve_pattern_delays_xm(patterns: list, n_channels: int) -> int:
+    """Several EEx on one row: FT2 obeys the RIGHTMOST one, even EE0 (which
+    cancels the others); Taud obeys the first S $Ex in lane order. Keep only
+    the one FT2 reads. Returns the commands removed. (OpenMPT test suite:
+    PatternDelays.xm.)"""
+    removed = 0
+    for grid, rows in patterns:
+        for r in range(rows):
+            hits = [grid[ch][r] for ch in range(min(n_channels, len(grid)))
+                    if r < len(grid[ch]) and grid[ch][r].effect == 0x0E
+                    and (grid[ch][r].effect_arg >> 4) == 0xE]
+            if len(hits) < 2 and not (hits and hits[0].effect_arg == 0xE0):
+                continue
+            keep = hits[-1] if hits[-1].effect_arg != 0xE0 else None
+            for c in hits:
+                if c is not keep:
+                    c.effect, c.effect_arg = 0, 0
+                    removed += 1
+    return removed
+
+
+def ft2_pan(p: int) -> int:
+    """An FT2 pan position (0…255) as the Taud pan that sounds the same.
+    FT2's law is sqrt((256 − p)/256) left, sqrt(p/256) right (ft2-clone
+    calcPanningTable); Taud's is cos / sin(π · pan / 512). Both keep the
+    power constant, so the pan whose angle has the same tangent gives FT2's
+    two gains exactly: 128 stays 128, 255 (which FT2 leaves at −24 dB on the
+    left) becomes 246. Only SET positions go through it — a slide still
+    moves in FT2 units, and the pan envelope is additive (TAUD_CONVERSION_
+    NOTES.md §4.5)."""
+    p = max(0, min(255, int(p)))
+    return int(round(math.atan2(math.sqrt(p), math.sqrt(256 - p)) * 512 / math.pi))
+
+
+def resolve_ft2_porta(patterns: list, n_channels: int) -> int:
+    """FT2's tone portamento speed, written out where Taud's G would play
+    another. FT2 keeps ONE speed for 3xx and the volume column's Mx (Mx sets
+    x << 4); Taud's G memory follows it only while each row names its own
+    speed. Two cases part them (TonePortamentoMemory.xm):
+
+    - Mx beside 3xx or 5xx: getNewNote takes Mx's speed and skips 3xx's
+      parameter, then BOTH columns slide on every later tick — twice Mx's
+      speed (M2 3FF = M4 000).
+    - A recall (300, M0, 5xx, A + Mx) after such a row, or a speed Taud's
+      L / A + Mx forms cannot carry, reads Taud's memory, not FT2's.
+
+    Sets cell.porta_speed (3xx units, may pass $FF) where the speed must be
+    written; build_pattern_xm puts it in slot 1 as G, and 5xx's or Axy's
+    volume slide after it as D. Walks the per-position copies in play order.
+    Returns the cells given a speed."""
+    done = 0
+    fm = [0] * n_channels     # FT2's speed
+    tm = [0] * n_channels     # what Taud's G memory will hold
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                vc = (cell.volcol & 0xF0) == 0xF0
+                eff = cell.effect
+                if not (vc or eff in (0x03, 0x05)):
+                    continue
+                x = cell.volcol & 0x0F if vc else 0
+                if vc:
+                    if x:
+                        fm[ch] = x << 4
+                elif eff == 0x03 and cell.effect_arg:
+                    fm[ch] = cell.effect_arg
+                double = vc and eff in (0x03, 0x05)
+                want = fm[ch] * (2 if double else 1)
+                # What Taud plays as converted, and what its memory becomes.
+                if double:
+                    natural = None
+                elif vc and eff == 0x0A:
+                    natural = tm[ch]                     # → L: G's memory
+                elif vc:
+                    natural = fm[ch] if x else tm[ch]    # → G $(Mx) or recall
+                elif eff == 0x03:
+                    natural = fm[ch] if cell.effect_arg else tm[ch]
+                else:
+                    natural = tm[ch]                     # 5xx → L
+                if natural != want:
+                    cell.porta_speed = want
+                    tm[ch] = want
+                    done += 1
+                else:
+                    tm[ch] = natural
+    return done
+
+
+def rewrite_restrikes(patterns: list, n_channels: int) -> int:
+    """Rows on which FT2 strikes a note the cell does not name: it calls
+    triggerNote with note 0, which re-strikes the channel's last note
+    (noteNum). Both become that note, written out:
+
+    - E90 is not a retrigger every 0 ticks: getNewNote skips the row's
+      special cases and triggers at once. The effect goes (left in, it would
+      be Q $0000 — a recall of Q's memory); beside a note or a key-off it
+      simply goes. (E90.xm)
+    - A rogue ED1…EDF — a note delay with no note — strikes at tick x
+      (noteDelay triggers the cell's note, 0 here). The note is written
+      beside the S $Dx00 it becomes. ED0 does nothing. (delay2.xm, delay3.xm)
+
+    noteNum follows the notes FT2 really triggers (no tone portamento, no
+    K00). Walks the per-position copies in play order. Returns the cells
+    rewritten."""
+    last = [0] * n_channels
+    done = 0
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                e90 = cell.effect == 0x0E and cell.effect_arg == 0x90
+                rogue = (cell.effect == 0x0E and 0xD1 <= cell.effect_arg <= 0xDF
+                         and cell.note == 0)
+                if e90:
+                    if cell.note == 0 and last[ch]:
+                        cell.note = last[ch]
+                    cell.effect, cell.effect_arg = 0, 0
+                    done += 1
+                elif rogue and last[ch]:
+                    cell.note = last[ch]
+                    done += 1
+                porta = cell.effect in (0x03, 0x05) or (cell.volcol & 0xF0) == 0xF0
+                k00 = cell.effect == 0x14 and cell.effect_arg == 0
+                if 1 <= cell.note <= 96 and (e90 or rogue or not (porta or k00)):
+                    last[ch] = cell.note
+    return done
+
+
+def carry_extra_fine_slides_xm(patterns: list, n_channels: int) -> int:
+    """Amiga-mode songs only: rewrite every X1x / X2x (a quarter of a
+    ProTracker period: FT2's periods are four times ProTracker's) as a
+    whole-period E1n / E2n or nothing, carrying the remainder — s3m2taud's
+    carry_extra_fine_slides for FT2's cells. The quarters are summed per
+    channel in PLAY order (per-position copies, after resolve_ft2_recalls);
+    a note that is not tied by a tone portamento (3xx, 5xy, volume column
+    Mx) resets the pitch and the sum. Returns the number of commands
+    dropped."""
+    acc = [0] * n_channels        # quarter periods, + = pitch down
+    dropped = 0
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                tied = cell.effect in (0x03, 0x05) or (cell.volcol & 0xF0) == 0xF0
+                if 1 <= cell.note <= 96 and not tied:
+                    acc[ch] = 0
+                if cell.effect != 0x21 or (cell.effect_arg >> 4) not in (1, 2):
+                    continue
+                q = cell.effect_arg & 0x0F
+                if q == 0:
+                    continue
+                acc[ch] += q if (cell.effect_arg >> 4) == 2 else -q
+                n = round(acc[ch] / 4)
+                acc[ch] -= n * 4
+                if n == 0:
+                    cell.effect, cell.effect_arg = 0, 0
+                    dropped += 1
+                else:
+                    cell.effect = 0x0E
+                    cell.effect_arg = (0x20 if n > 0 else 0x10) | min(abs(n), 0x0F)
+    return dropped
+
 
 def split_patterns_xm(patterns: list):
     """Returns (chunks, chunk_map, chunk_lens) as in it2taud.split_patterns."""
@@ -1134,8 +1586,8 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
         # Fadeout: 12-bit. Low 8 bits at +172, high 4 bits at +173.
         inst_bin[base + 172] = s.fadeout & 0xFF
         inst_bin[base + 173] = (s.fadeout >> 8) & 0x0F
-        # Default pan (XM sample panning 0..255 → Taud direct 0..255)
-        inst_bin[base + 177] = s.panning & 0xFF
+        # Default pan: the sample's panning through FT2's pan law (ft2_pan).
+        inst_bin[base + 177] = ft2_pan(s.panning)
         # Filter cutoff/resonance: XM has no filters → off.
         inst_bin[base + 182] = 0xFF
         inst_bin[base + 183] = 0xFF
@@ -1220,6 +1672,29 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         op, arg16, vol_override, pan_override = encode_effect_xm(
             cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode)
 
+        # FT2's porta speed written out (resolve_ft2_porta): G in slot 1, and
+        # the volume slide of 5xy (or of A beside Mx, already folded into 5)
+        # after it as D. The volume column's M goes — its speed is in the G.
+        if cell.porta_speed is not None:
+            g = (TOP_G, round(cell.porta_speed * 64 / 3) & 0xFFFF)
+            other = None
+            if cell.effect == 0x05:
+                d = encode_effect_xm(0x0A, cell.effect_arg, ch_idx, r,
+                                     amiga_mode=amiga_mode)
+                if d[0] != TOP_NONE:
+                    other = (d[0], d[1])
+            elif cell.effect != 0x03 and op != TOP_NONE:
+                other = (op, arg16)
+            op, arg16 = g
+            if aux_eff is not None and aux_eff[0] == TOP_G:
+                aux_eff = None
+            if other is not None:
+                if aux_eff is None:
+                    aux_eff = other
+                else:
+                    vprint(f"    ch{ch_idx} row{r}: porta speed written out; "
+                           f"no slot left for {other}")
+
         # XM K00 (0x14, arg==0) = immediate key off — force note to
         # NOTE_KEYOFF. Kxx with arg>0 is deferred via the S $D00xx effect
         # encode_effect_xm already returned; leave the note column alone so
@@ -1253,7 +1728,12 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         # the row's own note if present, else the first sample of the
         # instrument).
         if cell.inst > 0:
-            note_for_lookup = cell.note if cell.note > 0 else None
+            if 1 <= cell.note <= 96:
+                note_for_lookup = cell.note
+            elif cell.lookup_note:
+                note_for_lookup = cell.lookup_note
+            else:
+                note_for_lookup = cell.note if cell.note > 0 else None
             taud_slot = inst_to_taud_slot(cell.inst, note_for_lookup) or 0
         else:
             taud_slot = 0
@@ -1276,12 +1756,17 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                        f"command → D $E000 (up 14)")
         elif vol_override is not None:
             vol = vol_override
+        elif cell.vol_reset is not None:
+            vol = vcol_set(vol_from64(cell.vol_reset))
         else:
             vol = COL_EMPTY
 
         # ── Pan column resolution ───────────────────────────────────────────
         if pan_from_vc is not None:
-            pan = pcol_set(pan_from_vc)
+            pan = pcol_set(ft2_pan(pan_from_vc))
+        elif (cell.pan_reset is not None
+              and not (pan_override is not None and pan_override[0] == SEL_SET)):
+            pan = pcol_set(ft2_pan(cell.pan_reset))
         elif vc_pan_override is not None:
             pan = vc_pan_override
         elif pan_override is not None:
@@ -1305,16 +1790,19 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 vprint(f"    ch{ch_idx} row{r}: FT2 key-off zero overrides "
                        f"vol-col (sel={vol[0]}, val={vol[1]})")
             vol = vcol_set(0)
-        elif r in keyoff_zero_rows and cell.effect == 0x14:
-            # Delayed Kxx (arg>0) on a vol-env-off instrument: the row-start
-            # zero pairing above can't apply without also zeroing the delay
-            # away, so this narrow FT2 quirk (silence right after key-off
-            # with no volume envelope) isn't replicated for the deferred
-            # case — only the S $D00xx note-off itself fires, at the right
-            # tick, without the extra hard mute.
-            vprint(f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} on "
-                   f"vol-env-off instrument — FT2 zero-on-keyoff quirk not "
-                   f"replicated for the deferred case")
+        elif (r in keyoff_zero_rows and cell.effect == 0x14
+              and op == TOP_S and (arg16 & 0xF000) == 0xD000):
+            # Delayed Kxx on a vol-env-off instrument: FT2's keyOff() zeroes
+            # the volume at tick xx while the sample runs on (a later volume
+            # command brings it back) and starts the fadeout. S $D00y is the
+            # key-off (the fadeout); S $Cy00 in the second slot is the mute —
+            # Taud's note cut is exactly that volume-0 (KeyOff2.xm).
+            y = arg16 & 0xF
+            if op2 == TOP_NONE:
+                op2, arg2 = TOP_S, 0xC000 | (y << 8)
+            else:
+                vprint(f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} "
+                       f"on vol-env-off instrument — no free slot for its mute")
 
         put_cell(out, r, note=note_taud, inst=taud_slot, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
@@ -1374,22 +1862,40 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     one subsong. The caller fills in song_offset, flags_byte, and shared
     globals.
 
-    Patterns aren't mutated by per-order walks in XM (no recall resolution),
-    but `remap_b_effects_xm` mutates chunk grids — so we deep-copy chunks
-    per song. (`compute_keyoff_zero_marks_xm` only reads.)
+    The template is never mutated: each order position plays a private copy
+    (the recall walk and `remap_b_effects_xm` both write into the copies).
+    (`compute_keyoff_zero_marks_xm` only reads.)
     """
-    chunks, chunk_map, chunk_lens = split_patterns_xm(patterns_template)
+    # Every order position gets a PRIVATE copy of its pattern, so the recall
+    # walk sees each pattern where it is played (as mod2taud / s3m2taud /
+    # it2taud do); the pattern deduplication merges copies that came out
+    # alike.
+    playable = [pos for pos in positions
+                if h.order_list[pos] < h.pattern_count
+                and h.order_list[pos] < len(patterns_template)]
+    per_pos = [copy.deepcopy(patterns_template[h.order_list[pos]]) for pos in playable]
+    n_rec = resolve_ft2_recalls(per_pos, h.channels)
+    if n_rec:
+        vprint(f"  [{song_label}] {n_rec} FT2 effect-memory recall(s) resolved")
+    resolve_pattern_delays_xm(per_pos, h.channels)
+    rewrite_restrikes(per_pos, h.channels)
+    resolve_ft2_porta(per_pos, h.channels)
+    rewrite_delayed_keyoffs(per_pos, h.channels, instruments)
+    mark_ft2_resets(per_pos, h.channels, instruments)
+    if not h.linear_freq:
+        n_xf = carry_extra_fine_slides_xm(per_pos, h.channels)
+        if n_xf:
+            vprint(f"  [{song_label}] {n_xf} extra-fine slide(s) under a whole "
+                   f"period carried to the next")
+    chunks, chunk_map, chunk_lens = split_patterns_xm(per_pos)
 
     C = len(active_channels)
 
     cue_list = []
     pos_to_cue = {}
-    for pos in positions:
-        order = h.order_list[pos]
-        if order >= h.pattern_count or order >= len(chunk_map):
-            continue
+    for i, pos in enumerate(playable):
         pos_to_cue[pos] = len(cue_list)
-        for ci in chunk_map[order]:
+        for ci in chunk_map[i]:
             cue_list.append(ci)
 
     if not cue_list:

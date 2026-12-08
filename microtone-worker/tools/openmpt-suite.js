@@ -133,7 +133,10 @@ async function renderReference(src, work, tag = "") {
   const tmp = join(work, tag + basename(src));
   await copyFile(src, tmp);
   const r = await run("openmpt123", ["--quiet", "--render", "--output-type", "wav", "--samplerate",
-    String(SAMPLING_RATE), "--channels", "2", "--float", "--force", tmp]);
+    String(SAMPLING_RATE), "--channels", "2", "--float", "--force",
+    // libopenmpt fades the song out over 100 ms past its end by default;
+    // a Taud song stops at its end, so stop there too.
+    "--ctl", "play.at_end=stop", tmp]);
   if (r.code !== 0) throw new Error("openmpt123: " + r.err.trim());
   return readWav(await readFile(tmp + ".wav"));
 }
@@ -399,7 +402,7 @@ export function renderDoc(results, notes) {
   const L = [];
   const at = results.commit;
   L.push("# OpenMPT's player test suite in Microtone", "");
-  L.push("A developer's record, not a feature list: how Microtone's converters and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's converter for its format, played by the Taud engine, and compared with libopenmpt's rendering of the original, which passes nearly all of them.", "");
+  L.push("A developer's record, not a feature list: how Microtone's converters and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's converter for its format, played by the Taud engine, and compared with libopenmpt's rendering of the original, which passes nearly all of them. Both renders stop where the song ends (libopenmpt's 100 ms fade-out past the end is switched off).", "");
   L.push(`Results as of commit \`${at}\`${at.endsWith("-dirty") ? " (plus uncommitted converter or engine changes)" : ""} (${results.date}), libopenmpt ${results.libopenmpt}. Regenerate with \`node tools/openmpt-suite.js run --write\` and \`node tools/openmpt-suite.js doc\` (from \`microtone-worker/\`; the modules are fetched with \`node tools/openmpt-suite.js fetch\`).`, "");
   L.push("## How a test is judged", "");
   L.push("Both renders are cut into 10 ms windows. Per side (left, right) and per window the harness measures the level and the magnitude of every semitone band from 40 Hz to 16 kHz, after one level offset per format (the two players mix at different overall levels) and one global shift of up to ±100 ms.", "");

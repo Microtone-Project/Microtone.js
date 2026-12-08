@@ -5,6 +5,7 @@
  * afresh. */
 
 #include "taud_internal.h"
+#include <string.h>
 
 #define FUNK_JITTER_DIVISOR 16
 #define EXT_FUNK_MODE 3
@@ -456,6 +457,21 @@ void te_apply_tick_events(TaudEngine *e)
                 te_maybe_spawn_background_for_nna(e, voice, vi, voice->delayedInst);
                 te_trigger_meta_or_note(e, voice, vi, voice->delayedNote, voice->delayedInst, voice->delayedVol,
                                         true, voice->delayedGlide);
+                /* The row's pan SET belongs to the note: it lands after the
+                 * trigger's own pan, as it does on a row without a delay. */
+                if (voice->delayedPanVal >= 0) {
+                    TaudCell pc;
+                    memset(&pc, 0, sizeof pc);
+                    pc.panEff = 0;
+                    if (e->ts_wideCells) {
+                        pc.azimuth = voice->delayedPanVal;
+                        pc.elevation = voice->delayedPanEl;
+                        te_apply_pan_column_wide(e, voice, &pc);
+                    } else {
+                        te_apply_pan_column(e, voice, voice->delayedPanVal, 0);
+                    }
+                    te_sync_lane_children_position(e, vi);
+                }
                 break;
             }
             voice->noteDelayTick = -1;
@@ -597,7 +613,9 @@ void te_apply_tracker_tick(TaudEngine *e)
                 voice->tremorTickInPhase = 0;
                 voice->tremorPhaseOn = !voice->tremorPhaseOn;
             }
-            if (!voice->tremorPhaseOn) voice->rowVolume = 0;
+            /* The gate is this tick's: an ON tick plays the note volume
+             * again, or the first OFF tick would mute the rest of the row. */
+            voice->rowVolume = voice->tremorPhaseOn ? voice->noteVolume : 0;
         }
 
         /* Vibrato (H/U). */

@@ -383,6 +383,8 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
     }
 }
 
+static int lfo_wave_of(int x) { return (x & 8) ? 4 : x & 3; }
+
 static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
 {
     int sub = (arg >> 12) & 0xf;
@@ -401,9 +403,11 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         voice->playbackRate = te_compute_playback_rate(e, voice, voice->noteVal + held_pitch_mods(voice, was), e->tuningRatio);
         break;
     }
-    case 0x3: voice->vibratoWave = x & 3; voice->vibratoRetrig = (x & 4) == 0; break;
-    case 0x4: voice->tremoloWave = x & 3; voice->tremoloRetrig = (x & 4) == 0; break;
-    case 0x5: voice->panbrelloWave = x & 3; voice->panbrelloRetrig = (x & 4) == 0; break;
+    /* Bit 3 is the ramp up ($8, $C: wave 4, the auto-vibrato's); its two
+     * low bits are reserved and read as 0. */
+    case 0x3: voice->vibratoWave = lfo_wave_of(x); voice->vibratoRetrig = (x & 4) == 0; break;
+    case 0x4: voice->tremoloWave = lfo_wave_of(x); voice->tremoloRetrig = (x & 4) == 0; break;
+    case 0x5: voice->panbrelloWave = lfo_wave_of(x); voice->panbrelloRetrig = (x & 4) == 0; break;
     case 0x6: e->finePatternDelayExtra += x; break;
     case 0x7: {
         bool isMeta = voice->metaForeground;

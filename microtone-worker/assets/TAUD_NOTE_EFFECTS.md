@@ -421,7 +421,7 @@ Peak at maximum settings: $7F × $FF >> 8 ≈ $7E, about 0.4 semitone — exactl
 
 **Plain.** Rapidly gates the lane on and off. Volume plays normally for `$xx + 1` ticks, then mutes for `$yy + 1` ticks, repeating. Counters persist across rows and only reset on a fresh I row with a new argument.
 
-**Compatibility.** ST3 `Ixy` uses nibbles (`$xy`) with the same semantics; convert by nibble-repeating each into Taud bytes: ST3 `I47` → Taud `I $4477`. The `+1` behaviour on both counters comes from ProTracker and is preserved throughout. Memory is private.
+**Compatibility.** ST3 `Ixy` uses nibbles (`$xy`) with the same semantics; convert each nibble into its own byte: ST3 `I47` → Taud `I $0407`. FastTracker 2 `Txy` and IT `Ixy` under Old Effects convert the same way. IT without Old Effects plays `$x` ticks on and `$y` off (a zero still one tick), so take one off each non-zero nibble: IT `I47` → `I $0306`. FastTracker 2 does not run tremor on a row's first tick, so its gate falls a little differently from Taud's. Memory is private.
 
 **Implementation.**
 
@@ -433,7 +433,7 @@ on row parse (I):
 
 on every tick:
     if phase == ON:
-        play at the unmodulated row_vol (no gating)
+        row_vol = note_vol   # the last OFF tick's gate does not outlive it
         tick_in_phase += 1
         if tick_in_phase >= on_time: phase = OFF; tick_in_phase = 0
     else:
@@ -442,7 +442,7 @@ on every tick:
         if tick_in_phase >= off_time: phase = ON; tick_in_phase = 0
 ```
 
-The OFF-phase gate writes `row_vol` only; `note_vol` and `channel_vol` are untouched, so the per-row rebase (`row_vol = note_vol` at row start) restores the audible level cleanly when tremor stops.
+The gate belongs to one tick: an OFF tick writes `row_vol` only, and the next ON tick plays `note_vol` again, so a row can switch on and off several times. `note_vol` and `channel_vol` are untouched, and the per-row rebase (`row_vol = note_vol` at row start) restores the level when tremor stops.
 
 A zero `$xx` or `$yy` input becomes 1 tick after the `+1`, never zero.
 
@@ -1316,14 +1316,20 @@ ProTracker `E5x` maps to Taud `S $2x00` with the same index meaning.
 | $5 | Ramp down | No |
 | $6 | Square | No |
 | $7 | Random | No |
+| $8 | Ramp up | Yes |
+| $C | Ramp up | No |
 
-**Compatibility.** ST3 `S3x` and ProTracker `E4x` maps directly.
+`$9`–`$B` and `$D`–`$F` are reserved: write `$8` or `$C`.
 
-**Implementation.** Store `vibrato_waveform = $x & $3` and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle; the square shape is `sign(sine(pos)) × $7F`; random draws a fresh `rand() & $FF − $80` every tick. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0`.
+**Compatibility.** ST3 `S3x` and ProTracker `E4x` maps directly. FastTracker 2's `E4x` has no random shape: its `$3` (and `$7`) is a square, and its ramp, `$1`, becomes the ramp up (below). The ramp up is the shape an instrument's auto-vibrato calls waveform 4.
+
+Every FastTracker 2 and ProTracker vibrato shape bends the pitch DOWN first, where Taud's (as Impulse Tracker's) bends it up: theirs is Taud's half a cycle on. Taud cannot start an oscillator there, so a converted sine or square runs the other way round; FastTracker 2's ramp — Taud's ramp down from its midpoint — is nearer the ramp up than the ramp down, and converts to it.
+
+**Implementation.** Store `vibrato_waveform = 4` when `$x & $8`, else `$x & $3`, and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`; random draws a fresh `rand() & $FF − $80` every tick. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0`.
 
 ## S $4x00 — Tremolo LFO waveform
 
-**Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to S $3x.
+**Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to S $3x, ramp up included.
 
 **Compatibility.** ST3 `S4x` and ProTracker `E7x` maps directly.
 
@@ -1331,7 +1337,7 @@ ProTracker `E5x` maps to Taud `S $2x00` with the same index meaning.
 
 ## S $5x00 — Panbrello LFO waveform
 
-**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to S $3x.
+**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to S $3x, ramp up included.
 
 **Compatibility.** IT `S5x` maps directly.
 
@@ -1581,7 +1587,7 @@ If both are zero:
 
 **Effect slots.** Unlike every other `S` sub-command, the note delay has to be resolved BEFORE the row's note event is processed — which is before either effect slot is dispatched — so an engine cannot simply let it arrive through the ordinary per-slot dispatch. In a row of [the pattern cell](TAUD_FILE_FORMAT.md#5-1-the-pattern-cell) it **MUST** therefore be looked for in **both** effect slots: `S $Dxny` means the same thing in either one, exactly as it would if the row had only one slot to put it in. Where a row names it **twice**, a conforming engine **MUST** take the FIRST slot's argument and **MUST** discard the second's entirely — both the `$x` delay and the `$n`/`$y` follow-up come from the winning slot, and the losing one contributes nothing. An `S` in the first slot that is some other sub-command (`S $80xx`, say) has not named a delay and does not win one: the second slot's `S $Dxny` then applies normally.
 
-**Implementation.** On row parse, the engine **MUST** defer the note-trigger event (including sample selection, volume, offset, and any volume-column effect) until tick `$x`. On tick `$x`, the engine **MUST** execute the deferred trigger. When combined with pattern delay (S $Ex00), the deferred trigger **MUST** re-fire at the start of each row repetition — matching ST3's `kRowDelayWithNoteDelay` behaviour. If `$x` is greater than the current tick speed, the note **MUST** be discarded (see compatibility notes above). If `$x + $y` is greater than the current tick speed, the action `$n` will be discarded. On a row whose note is a tone portamento's target (`G` or `L` on a sounding lane), nothing is triggered, but the action belongs to the row all the same: the engine **MUST** schedule `$n` for tick `$x + $y` as it would after a trigger.
+**Implementation.** On row parse, the engine **MUST** defer the note-trigger event (including sample selection, volume, offset, and any volume-column effect) until tick `$x`. On tick `$x`, the engine **MUST** execute the deferred trigger, and then set the pan column's position again when the row's pan column is a SET — after the instrument's own pan, as on a row without a delay — so the delayed note sounds where its row puts it. When combined with pattern delay (S $Ex00), the deferred trigger **MUST** re-fire at the start of each row repetition — matching ST3's `kRowDelayWithNoteDelay` behaviour. If `$x` is greater than the current tick speed, the note **MUST** be discarded (see compatibility notes above). If `$x + $y` is greater than the current tick speed, the action `$n` will be discarded. On a row whose note is a tone portamento's target (`G` or `L` on a sounding lane), nothing is triggered, but the action belongs to the row all the same: the engine **MUST** schedule `$n` for tick `$x + $y` as it would after a trigger.
 
 ## S $Ex00 — Pattern delay for $x row-repeats
 

@@ -24,8 +24,8 @@
     "flourish": {
       "file": "test/corpus/flourish.taud",
       "frames": 960000,
-      "u8": "0f660cf8f99e590662997604e1f20207146b8c36c0a13e95351ac6843a2cedf2",
-      "f32": "38f7af3dfd751abdc600d6f7c85cdb40c8920909801be20d0499d421257fb75e"
+      "u8": "0fa61604a0764be9bf125e73e03b6c55a9f7a130c9ae7049aafc358345affaf4",
+      "f32": "ea58d121e24e5de7e8e233335ebb0234ada36ce8077ef8239be7062271377fdd"
     },
     "Insaniq2": {
       "file": "test/corpus/Insaniq2.taud",
@@ -36,14 +36,14 @@
     "M_E1M1": {
       "file": "test/corpus/M_E1M1.taud",
       "frames": 960000,
-      "u8": "e939c06bd9f82593fa1d476f88df7d28a4bd521d9f2084f8f79c58e0a0670d48",
-      "f32": "432ef5a6c43a25235bba3a691dc258f2ddf7c013c8d62cf6b3f01965bb0670ed"
+      "u8": "75f3d5e8d6654f8699513a2c1af1df43c05b7539eca5a5057b097f2311aed47d",
+      "f32": "24f8082520a18721c73a156906ac62b312faca3c0ddbf54da92d5a89e0a218b4"
     },
     "Onestop": {
       "file": "test/corpus/Onestop.taud",
       "frames": 960000,
-      "u8": "10b45c6c0d83cb730b40c64c9039562a421dcd1a945d7a859da647244bd73125",
-      "f32": "200f2cc0dc72b7328ed1afe66b4a6554dfb15a45fec14f59c8eed6e3ddf6bdf0"
+      "u8": "9f43fed1f611e33743605e5d20d7aad972038c83c417e53e05fc51616269277f",
+      "f32": "593dfa9bbc1707a9e6b82b38e885d975eb1b96a87a5ea556cbd4d93b4ca5c2ee"
     },
     "slumberjack": {
       "file": "test/corpus/slumberjack.taud",
@@ -54,8 +54,8 @@
     "town": {
       "file": "test/corpus/town.taud",
       "frames": 960000,
-      "u8": "437647adde124fbb488cc7ce419d61ba2eb6a36ae7835d76701283816eeb727b",
-      "f32": "cc4954b09f5fb2a9a56ebddf889101d5a4fbffe3a33191c2d0c4c96cd43945b9"
+      "u8": "abd7b9d0c4a9ea25ad265b94b1e7c3990ce40b8f68af41cd350d3ed3b6b302e1",
+      "f32": "ffc339c14b99eba1fdc96cee8f79ceabb9275a4009d33b5cc36cab74d0b0c9b1"
     },
     "WHEN": {
       "file": "test/corpus/WHEN.taud",

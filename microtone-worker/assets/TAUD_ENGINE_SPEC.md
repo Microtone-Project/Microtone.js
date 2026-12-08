@@ -1301,7 +1301,7 @@ The tick pass runs once per tick, per voice, and is where everything continuous 
 4. **Volume slides** — the effect-column coarse slide and the volume-column slides — on ticks after the first.
 5. **Lane-volume slide** (`N`), the **pan-column slides** (note axis) and effect `P`'s slide (lane axis), on ticks after the first.
 6. **Spatial slide** (`Z`) on ticks after the first ([§11.5](#11-5-the-z-slide)).
-7. **Tremor** (`I`): advance the on/off phase counter; while off, force the row volume to 0.
+7. **Tremor** (`I`): advance the on/off phase counter; while off, force the row volume to 0, and while on set it back to the note volume — an off tick's gate lasts that tick only.
 8. **Vibrato** (`H`, `U`): `delta = (lfo × depth) >> shift`, where the shift is 6 for `H` and 8 for `U` — the finer of the two. The result overlays the note for this tick only; the underlying note word is untouched. Phase advances by `speed`, modulo 1088. Then a fine slide's **lag** ([§8.8](#8-8-the-pitch-glide)) gives up this tick's share, and what remains of it overlays the note likewise.
 9. **Glissando** (`S $1x`): snap the *sounding* pitch to the nearest 12-TET semitone while leaving the note word smooth.
 10. **Tremolo** (`R`): `row_volume = clamp(note_volume + ((lfo × depth) >> 9), 0, 63)`.
@@ -1328,7 +1328,7 @@ elif rate ≠ 0:  ramp = min((t × rate) >> 8, depth)          (IT: ramp acceler
 else:           ramp = depth
 ```
 
-with `t` the ticks since the trigger. The pitch delta is `(lfo × ramp × 43) >> 12`, and the phase advances by `speed` modulo 1024. Waveform 4 (ramp up, FT2 only) is the negation of waveform 1.
+with `t` the ticks since the trigger. The pitch delta is `(lfo × ramp × 43) >> 12`, and the phase advances by `speed` modulo 1024. Waveform 4 is the ramp up of [§6.2](#6-2-the-lfo)'s table.
 
 **Both bytes are the source tracker's field × 4.** IT's `Vis` and `Vid` and XM's rate and depth are 6-bit; the record widens them, and every number in this section is written for the widened scale. Depth 255 — the record's maximum, and IT's `Vid` 64 — is ±1 semitone, ±341 note-word units (±5461 steps); the `× 43 >> 12` is that calibration and the response is linear below it. Speed 255 is a cycle every four ticks, speed 4 one every 256. A producer that writes the source field unscaled therefore sounds a quarter of the intended depth at a quarter of the intended rate — not a rounding difference, an audibly different instrument.
 
@@ -1350,6 +1350,9 @@ An 8-bit speed byte therefore spans the same rate range as a 4-bit nibble with 1
 | 1 — ramp down | `$7F − (index << 2)` |
 | 2 — square | `+$7F` for the first half of the cycle, `−$7F` for the second |
 | 3 — random | A fresh uniform byte, biased to −$80…+$7F |
+| 4 — ramp up | `(index << 2) − $7F`, the ramp down negated |
+
+`S $3x`, `S $4x` and `S $5x` select waveform 4 with bit 3 of `x` (`$8`, or `$C` with no restart on a note); its two low bits are reserved. An instrument's auto-vibrato selects it with its own waveform field.
 
 Waveform 3 is genuinely random and is the reason some songs never render bit-identically twice ([§13](#13-determinism)).
 
@@ -1358,7 +1361,7 @@ Waveform 3 is genuinely random and is the reason some songs never render bit-ide
 At the boundary that starts tick `t` of a row — `t` at least 1 and below `tick_rate + fine_pattern_delay_extra`, after the tick pass of tick `t − 1` ([§2.2](#2-2-order-of-events) step 3) — for each foreground voice, in order:
 
 1. **Scheduled note cut** (`S $Cx`): if `t` is the scheduled tick, zero the note and row volume — leaving lane volume alone — and mark the note cut.
-2. **Note delay** (`S $Dx`): if `t` is the scheduled tick, perform the deferred event. For a pitch, that means the full trigger sequence of [§5.3](#5-3-trigger-sequence), exactly as for a row's own note: its first tick pass is the next one.
+2. **Note delay** (`S $Dx`): if `t` is the scheduled tick, perform the deferred event. For a pitch, that means the full trigger sequence of [§5.3](#5-3-trigger-sequence), exactly as for a row's own note: its first tick pass is the next one. A pan-column SET on the row is then applied again, after the trigger's own pan, as the row pass applies it after an undelayed note's.
 3. **Scheduled follow-up action** (`S $Dxny`): if `t` is the scheduled tick, apply key-off, note cut, continue, note fade or forced key lift. Forced key lift overrides the instrument's own New Note Action, exactly as `S $73`…`S $76` override it — and, like them, it commands **the whole note**: on a metainstrument it **MUST** lift every layer child and every operand too, not the foreground voice alone. The per-tick sync cannot deliver this one, because all it hands a child is that child's own instrument's key-lift answer, which is exactly what the command exists to override.
 
 An event scheduled for a tick its row does not reach never fires: the next row's reset clears it ([§5.1](#5-1-per-row-reset)). These events **MUST NOT** run inside the tick pass. The tick pass of tick `t` runs when tick `t` *ends*, so an event fired there sounds a tick late, and a delay of `tick_rate − 1` lands on the next row's first tick.

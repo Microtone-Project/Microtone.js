@@ -1028,7 +1028,7 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
 # ── Effect translator ─────────────────────────────────────────────────────────
 
 def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
-                     amiga_mode: bool = False) -> tuple:
+                     amiga_mode: bool = False, old_effects: bool = False) -> tuple:
     """Return (taud_op, taud_arg16, vol_override, pan_override).
 
     Differs from s3m2taud.encode_effect in:
@@ -1099,8 +1099,22 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == EFF_G:
         return (TOP_G, round(arg * 64 / 3) & 0xFFFF, None, None)
 
-    if cmd in (EFF_H, EFF_I, EFF_R, EFF_U):
-        op = {EFF_H: TOP_H, EFF_I: TOP_I, EFF_R: TOP_R, EFF_U: TOP_U}[cmd]
+    if cmd == EFF_I:
+        # Tremor Ixy → I $0x0y, whole ticks per byte (Taud adds 1 to each).
+        # IT plays x+1 / y+1 ticks under Old Effects, else x / y with a zero
+        # nibble still one tick (Schism fx_tremor takes 1 off each non-zero
+        # nibble). On 1 / off 1 is I $0000 — Taud's recall — which plays
+        # one tick each only while the memory is empty.
+        hi = (arg >> 4) & 0xF
+        lo = arg & 0xF
+        if not old_effects:
+            hi, lo = max(hi - 1, 0), max(lo - 1, 0)
+        if arg and not (hi or lo):
+            vprint(f"    I{arg:02X} (on 1, off 1) written as I $0000 at ch{ch} row{row}")
+        return (TOP_I, (hi << 8) | lo, None, None)
+
+    if cmd in (EFF_H, EFF_R, EFF_U):
+        op = {EFF_H: TOP_H, EFF_R: TOP_R, EFF_U: TOP_U}[cmd]
         hi = (arg >> 4) & 0xF
         lo = arg & 0xF
         return (op, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
@@ -2137,7 +2151,8 @@ def _it_default_pan(raw_pan: int) -> int:
 
 def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
                      inst_vols: dict, amiga_mode: bool = False,
-                     opl_tl: dict = None, entry_inst: int = 0) -> bytes:
+                     opl_tl: dict = None, entry_inst: int = 0,
+                     old_effects: bool = False) -> bytes:
     """Build a Taud pattern (wide cells) for one IT channel from a 64-row chunk grid.
 
     `opl_tl` maps the Taud slot of every OPL instrument to its carrier's total
@@ -2203,7 +2218,8 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
 
         # Encode main effect
         op, arg16, vol_override, pan_override = encode_effect_it(
-            cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode)
+            cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode,
+            old_effects=old_effects)
         # The vol-col aux beside a main effect: the second effect. A tone
         # portamento takes slot 1 — only there does a G keep the row from
         # retriggering — and the main effect moves after it, which is IT's
@@ -2211,7 +2227,8 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         op2, arg2 = TOP_NONE, 0
         if aux_eff is not None:
             aop, aarg, _, _ = encode_effect_it(aux_eff[0], aux_eff[1], ch_idx, r,
-                                               amiga_mode=amiga_mode)
+                                               amiga_mode=amiga_mode,
+                                               old_effects=old_effects)
             if aop == TOP_G and op not in (TOP_G, TOP_L):
                 op2, arg2 = op, arg16
                 op, arg16 = aop, aarg
@@ -2506,7 +2523,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         for vi, ch in enumerate(active_channels):
             pat_bin += build_pattern_it(cg, ch, default_pans[vi], inst_vols,
                                           amiga_mode=not h.linear_slides,
-                                          opl_tl=opl_tl, entry_inst=holding.get(ch, 0))
+                                          opl_tl=opl_tl, entry_inst=holding.get(ch, 0),
+                                          old_effects=h.old_effects)
             rows = cg[ch] if ch < len(cg) else []
             for cell in rows[:PATTERN_ROWS]:
                 if cell.inst > 0:

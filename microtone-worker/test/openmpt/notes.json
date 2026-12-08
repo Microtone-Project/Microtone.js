@@ -88,6 +88,70 @@
   "it/surround-pan.it": {
    "status": "fails",
    "why": "Pan swing still moves a note on a surround channel; in Impulse Tracker swing, panbrello and pan envelopes have no effect there."
+  },
+  "xm/E90.xm": {
+   "status": "fixed",
+   "why": "E90 is not a retrigger every 0 ticks: FT2 strikes the lane's last note at once. The converter writes that note into the cell and drops the effect, which Taud would read as a recall of Q."
+  },
+  "xm/delay2.xm": {
+   "status": "approximate",
+   "why": "A note delay with no note strikes the lane's last note at the delayed tick, as FT2 calls its trigger with note 0; the converter writes the note in. What is left is level only."
+  },
+  "xm/delay3.xm": {
+   "status": "approximate",
+   "why": "Same fix as delay2.xm; ED0 does nothing, as in FT2."
+  },
+  "xm/KeyOff2.xm": {
+   "status": "fixed",
+   "why": "A delayed key-off (Kxx) on an instrument without a volume envelope also mutes the note at that tick (S $Cx00 beside the key-off), as FT2's keyOff zeroes the volume."
+  },
+  "xm/PatternDelays.xm": {
+   "status": "fixed",
+   "why": "ModPlug's X6x fine pattern delay becomes S $6x00 (OpenMPT plays it in XM), the rightmost EEx on a row wins, and the engine no longer strikes a repeated row's notes again — which is what its own specification said."
+  },
+  "xm/FT2PanLaw.xm": {
+   "status": "fixed",
+   "why": "Every pan the converter sets goes through FT2's square-root pan law: the Taud pan whose sine and cosine have the same ratio gives FT2's two gains exactly."
+  },
+  "xm/TonePortamentoMemory.xm": {
+   "status": "fails",
+   "why": "The speeds are now FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and every slide step lands one tick after FT2's: Taud's tick-pass effects run a tick behind the classic trackers, an open engine question."
+  },
+  "xm/Tremor.xm": {
+   "status": "fails",
+   "why": "Txy now converts to the right on/off times (it was written with the two swapped), and the engine's tremor no longer stays off for the rest of a row after its first off tick. FT2 does not run tremor on a row's first tick, so its gate falls differently from Taud's, which runs it on every tick as Impulse Tracker does."
+  },
+  "xm/TremorInstr.xm": {
+   "status": "fails",
+   "why": "As Tremor.xm; an instrument number also resets FT2's tremor counter, which Taud's does not."
+  },
+  "xm/TremorRecover.xm": {
+   "status": "fails",
+   "why": "As Tremor.xm: FT2's tremor skips a row's first tick, which moves where its gate falls; the recovery itself is not yet checked."
+  },
+  "xm/VibratoWaveforms.xm": {
+   "status": "approximate",
+   "why": "FastTracker 2's vibrato bends the pitch down first and Taud's up: every FT2 shape is Taud's half a cycle on, which Taud cannot start at, so the sine and square run the other way round and the ramp (E41) comes in as the ramp up (S $3800), the nearer shape. The shapes and their speed and depth are right."
+  },
+  "xm/TremoloVibrato.xm": {
+   "status": "fails",
+   "why": "An FT2 bug: the tremolo's ramp-down waveform is inverted while the VIBRATO position is past half its cycle. Not reproduced."
+  },
+  "xm/retrig.xm": {
+   "status": "fails",
+   "why": "Rxy on a short sample that has played to its end: FT2 restarts it, Taud's Q only retriggers a voice that is still sounding — an open engine question."
+  },
+  "xm/PatternDelay-NoteDelay.xm": {
+   "status": "fails",
+   "why": "The delayed notes now repeat with the pattern delay and keep their row's pan (the engine applies a delayed note's pan column after its trigger); what is left is Rxy on a sample that has played out, as retrig.xm."
+  },
+  "xm/PanMemory.xm": {
+   "status": "fails",
+   "why": "The reference disagrees with FT2: libopenmpt renders row 4 centred, where the wiki and ft2-clone put it hard right. The conversion follows FT2."
+  },
+  "xm/TremoloWaveforms.xm": {
+   "status": "fails",
+   "why": "FastTracker 2's tremolo ramp tests the VIBRATO's position to find its second half (an FT2 bug): with no vibrato running it rises from the note's volume to the top, then falls from it to the bottom, a shape Taud does not have. The conversion keeps the ramp down."
   }
  }
 }

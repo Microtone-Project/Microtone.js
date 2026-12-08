@@ -385,8 +385,13 @@ def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == EFF_G:
         return (TOP_G, round(arg * 64 / 3) & 0xFFFF, None, None)
 
-    if cmd in (EFF_H, EFF_I, EFF_R, EFF_U):
-        op = {EFF_H: TOP_H, EFF_I: TOP_I, EFF_R: TOP_R, EFF_U: TOP_U}[cmd]
+    if cmd == EFF_I:
+        # Tremor Ixy → I $0x0y: ST3 plays x+1 ticks on, y+1 off, as Taud
+        # reads each byte.
+        return (TOP_I, (((arg >> 4) & 0xF) << 8) | (arg & 0xF), None, None)
+
+    if cmd in (EFF_H, EFF_R, EFF_U):
+        op = {EFF_H: TOP_H, EFF_R: TOP_R, EFF_U: TOP_U}[cmd]
         hi = (arg >> 4) & 0xF
         lo = arg & 0xF
         return (op, ((hi * 0x11) << 8) | (lo * 0x11), None, None)

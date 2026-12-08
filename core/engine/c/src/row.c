@@ -156,6 +156,7 @@ static void defer_note(TaudVoice *v, int tick, int note)
     v->delayedNote = note;
     v->delayedInst = 0;
     v->delayedVol = -1;
+    v->delayedPanVal = -1;
 }
 
 void te_apply_tracker_row(TaudEngine *e)
@@ -264,7 +265,15 @@ void te_apply_tracker_row(TaudEngine *e)
         sArg = s_delay_arg(e, row);
         sDelayTick = sArg < 0 ? 0 : (sArg >> 8) & 0xf;
 
-        if (note == 0x0000) {
+        /* A pattern delay's repetition re-runs the row's tick-0 events but
+         * strikes nothing (spec §2.1 step 1; Schism's start_note is the
+         * first tick of a NEW row only, FT2 reads notes only when its delay
+         * counter is 0): no note, sentinel, interrupt or instrument byte acts
+         * again. A delayed note is the exception — S $Dx re-fires on every
+         * repetition — and so is the row's S $D0ny action, a tick event. */
+        if (e->patternDelayActive && sDelayTick == 0) {
+            schedule_dxny_action(voice, sArg, sDelayTick);
+        } else if (note == 0x0000) {
             bool pitchFx = row->effect == OP_E || row->effect == OP_F || row->effect == OP_G;
             if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20) {
                 int trigVol = row->volumeEff == 0 ? row->volume : -1;
@@ -335,6 +344,8 @@ void te_apply_tracker_row(TaudEngine *e)
                 voice->delayedNote = note;
                 voice->delayedInst = row->instrment;
                 voice->delayedVol = row->volumeEff == 0 ? row->volume : -1;
+                voice->delayedPanVal = row->panEff != 0 ? -1 : e->ts_wideCells ? row->azimuth : row->pan;
+                voice->delayedPanEl = row->elevation;
                 voice->delayedGlide = toneG; /* a G/L on a silent lane: a glide's trigger (lyrics) */
                 schedule_dxny_action(voice, sArg, sDelayTick);
             } else {

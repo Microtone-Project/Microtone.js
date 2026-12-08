@@ -198,6 +198,7 @@ int te_advance_lfo_phase(int pos, int speed) { return (pos + speed) % LFO_PHASE_
 int te_lfo_sample(TaudEngine *e, int pos, int wave)
 {
     int idx = ((unsigned)pos >> 2) & 0x3f;
+    if (wave == 4) return (idx << 2) - 0x7f;   /* ramp up: ramp down negated */
     switch (wave & 3) {
     case 0: return MOD_SIN_TABLE[idx];
     case 1: return 0x7f - (idx << 2);
