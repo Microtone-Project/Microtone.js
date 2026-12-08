@@ -1,0 +1,93 @@
+{
+ "about": "Why a test of OpenMPT's suite is not a plain pass, written by hand; tools/openmpt-suite.js doc puts it on OPENMPT_TEST_SUITE.md. status: fixed (passes or improved because of a named converter change), approximate (a known, accepted difference), unimplemented (left out on purpose), fails (cause known, not fixed yet). Tests with no entry fail for a cause not yet investigated.",
+ "unimplemented": [
+  {
+   "what": "MIDI output from Zxx / SFx macros",
+   "formats": "IT",
+   "why": "Microtone drives no external MIDI devices from a song, so a macro that sends anything but Impulse Tracker's own filter messages is left out. The filter messages themselves ARE supported: the converter evaluates each macro (the song's embedded MIDI configuration, or IT's defaults) and writes the cutoff and resonance as `5 $xx00` and `6 $xx00`."
+  },
+  {
+   "what": "Macro letters that read playback state (u, v, x, y, m, a, b, p)",
+   "formats": "IT",
+   "why": "They depend on the volume, panning or loop direction at the moment the macro runs, which a converter cannot know. A macro using one is left out (the converter reports it); hex digits and the letters z, c, h, n and o are evaluated."
+  }
+ ],
+ "tests": {
+  "mod/PatternJump.mod": {
+   "status": "fixed",
+   "why": "Several jump/break commands on one row are now resolved as ProTracker resolves them (a Bxx resets the break row a Dxx to its left set) before conversion; Taud lets the lowest lane win each, which jumped into silence. The remaining difference is level only."
+  },
+  "xm/key_off.xm": {
+   "status": "fixed",
+   "why": "A key-off on an instrument without a volume envelope no longer zeroes the volume when the row also carries an instrument number or a volume SET — FT2 applies those after the key-off."
+  },
+  "xm/NoteOffVolume.xm": {
+   "status": "fixed",
+   "why": "Same fix as key_off.xm: a volume command beside the key-off (volume column or Cxx) keeps the note sounding."
+  },
+  "xm/NoteOff2.xm": {
+   "status": "fixed",
+   "why": "Improved by the key-off fix (see key_off.xm) and by XM sample panning now being applied."
+  },
+  "xm/PortaResetDirection.xm": {
+   "status": "fixed",
+   "why": "Passes since XM lanes are centred and each note takes its sample's panning, as in FastTracker 2 (the converter used to give XM channels an Amiga-style L/R/R/L pan and ignored sample panning)."
+  },
+  "xm/pathead.xm": {
+   "status": "fixed",
+   "why": "Passes since XM lanes are centred and sample panning is applied (see PortaResetDirection.xm)."
+  },
+  "xm/VibratoCombinations.xm": {
+   "status": "fixed",
+   "why": "Passes since XM lanes are centred and sample panning is applied (see PortaResetDirection.xm)."
+  },
+  "xm/lowest.xm": {
+   "status": "fixed",
+   "why": "Passes since XM lanes are centred and sample panning is applied (see PortaResetDirection.xm)."
+  },
+  "it/MacroExtendedParam.it": {
+   "status": "fixed",
+   "why": "Zxx macros are now evaluated, the letter z included in a fixed macro (Z80–ZFF), and become Taud's filter commands."
+  },
+  "it/MultiZxx.it": {
+   "status": "fails",
+   "why": "The macros now convert correctly (Z90 writes both cutoff and resonance), but this test cancels against a copy rendered by Impulse Tracker, and at cutoff 0 the engine's IT filter passes about 19 dB more than Impulse Tracker's did; under investigation."
+  },
+  "it/ZxxSecrets.it": {
+   "status": "fails",
+   "why": "Its macros rely on the m letter (loop direction) and on FA/FC/FF filter resets that take effect only on the next note; the converter leaves m out and applies a reset at once."
+  },
+  "it/Volume-Macro-Letters.it": {
+   "status": "unimplemented",
+   "why": "Built on the u and v macro letters, which read the playing volume; left out (see above)."
+  },
+  "it/GlobalVolume-Macro.it": {
+   "status": "unimplemented",
+   "why": "Built on the u and v macro letters (left out, see above); libopenmpt's render also varies with volume swing."
+  },
+  "it/fltmacro.it": {
+   "status": "approximate",
+   "why": "Passes although its two Zxx that run SF1 (\"F0F000u\": the cutoff from the playing volume, letter u) are left out; the difference stays inside the thresholds."
+  },
+  "it/macro-lastnote.it": {
+   "status": "fails",
+   "why": "The n letter is evaluated from the last note the converter saw in play order; the test needs Impulse Tracker's exact notion of the last note (cuts and offs excluded) and a per-channel filter, where Taud's filter commands are instrument-wide."
+  },
+  "s3m/weirdloop.s3m": {
+   "status": "fails",
+   "why": "A break in the last order wraps the tracker back to the first order at the break's row, inside a pattern loop (SB0/SB1); Taud's C advances to the next cue, and after the last cue the song ends. Adding a jump to the first cue on the break's row was tried and did not make it pass; the interplay with the pattern loop is not understood yet."
+  },
+  "it/weirdloop.it": {
+   "status": "fails",
+   "why": "As weirdloop.s3m: a break in the last order, inside a pattern loop, should wrap to the first order; the song ends instead."
+  },
+  "xm/PatLoop-Weird.xm": {
+   "status": "fails",
+   "why": "As weirdloop.s3m: a break in the last order, inside a pattern loop, should wrap to the first order; the song ends instead."
+  },
+  "it/surround-pan.it": {
+   "status": "fails",
+   "why": "Pan swing still moves a note on a surround channel; in Impulse Tracker swing, panbrello and pan envelopes have no effect there."
+  }
+ }
+}

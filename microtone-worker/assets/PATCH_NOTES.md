@@ -25,6 +25,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - In a browser, Audio shows the rate and latency the browser opened and how the engine reaches it; Performance says how the audio thread keeps up.
 - The desktop app keeps its settings in `config.toml` in your Microtone folder, beside your projects; the website keeps them in the browser. Your theme, cues view and polyphony choices carry over.
 
+**Tracker modules import closer to the originals**: checked against OpenMPT's suite of player tests, the XM, IT, MOD and S3M importers now follow several rules of the original trackers they used to miss.
+
+- Fixed: an XM instrument whose volume envelope has no loop and no sustain held its first point instead of fading — the converter switched on looping of a loop that was not there.
+- Fixed: XM songs came in with their lanes panned left, right, right, left as on an Amiga, and ignored each sample's panning; lanes now start centred and every note takes its sample's pan, as in FastTracker 2.
+- Fixed: in an XM, a key-off on an instrument without a volume envelope silenced the note even when the same row gave it an instrument or a volume, which FastTracker 2 applies after the key-off.
+- Fixed: a row with several position jumps or pattern breaks could jump somewhere else than the original tracker, sometimes into silence; each format's own rule now decides which one counts.
+- IT filter macros (`Zxx`) now import as filter cutoff and resonance changes (`5` and `6`), from the song's own macro settings or Impulse Tracker's defaults. Macros that send MIDI to other devices are still left out.
+
 ## Version 5.3.0 (2026-12-03)
 
 **Scrub through the song, and a marker, bars and beats that stay with it**: scrub mode plays the rows the cursor moves onto, and the song now keeps its marker, its transport reading and the row highlights of each cue.

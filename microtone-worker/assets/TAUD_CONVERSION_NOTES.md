@@ -86,6 +86,8 @@ A converted song's cue sheet needs three things right:
 
 Looping is a cue **JMP** back to the loop-start cue, replacing that cue's HALT. When the loop start is mid-cue, an in-pattern `B` (plus `C` for the row) does the job instead.
 
+**Several jumps on one row are resolved before conversion.** When one row carries more than one position jump or pattern break, Taud lets the lowest lane win each ([Note Effects](TAUD_NOTE_EFFECTS.md)), where the trackers read them left to right with rules of their own: in ProTracker and FastTracker 2 the last `Bxx` sets the order and resets the break row to 0, so the row comes from whichever of the last `Bxx` and the last `Dxx` stands further right; in Scream Tracker 3 and Impulse Tracker the last `Bxx` and the last `Cxx` each win on their own. The converters keep the one jump and the one break the tracker obeys and blank the rest, so the engine has a single command of each kind to read.
+
 ### 1.6 Effect memory
 
 Most trackers back their effects with per-effect or shared memory: re-issuing a command with a `$00` argument recalls the last non-zero one. Taud has memory too, but **its cohorts are narrower than ST3's or IT's**, so a naive pass-through changes which value gets recalled.
@@ -271,17 +273,25 @@ taud_fadeout = min((xm_fadeout + 16) ÷ 32, $0FFF)
 
 XM values 1…15 round to Taud 0 — those originals ran over eleven minutes at 50 Hz and were effectively "no fade" anyway. XM 32 becomes Taud 1 (≈ 20 s). MilkyTracker writes 32767 to encode its "cut" slider, which becomes Taud 1024, a one-tick cut.
 
+An envelope's LOOP word gets the wrap bit only when the XM envelope has a loop. The wrap bit with a loop of zero length holds the envelope at its first point, so an envelope with neither loop nor sustain that carried it never moved past node 0 — an instrument that should fade out on its envelope rang at its first level instead.
+
 Auto-vibrato: XM's rate becomes Taud's "speed" and both it and the depth take the same ×4 into the 0…255 bytes that IT's `Vis` and `Vid` take — an XM depth of 15 and an IT `Vid` of 15 sound the same ±25 cents, so the two formats share one scale. Sweep and waveform pass through, and the rate byte (188) stays 0: that field is IT's ramp acceleration, XM has no equivalent, and a value there would turn FT2's "sweep 0 = full depth at once" into a ramp thousands of ticks long.
 
-### 4.5 NNA
+### 4.5 Panning
+
+FastTracker 2 starts every channel centred and takes each note's pan from its sample's panning (`triggerInstrument`): there is no Amiga-style left/right default, and an XM's lanes are converted centred, with no row-0 pan. The sample's pan goes into the instrument's default pan, and the pan LOOP word's `p` bit is always set so that it is applied on every note. A pan envelope then moves the pan from there — additively in Taud, where FastTracker 2 scales the envelope by the room left on the near side; the two agree at the centre and differ towards the edges.
+
+### 4.6 NNA
 
 XM has no New Note Action — every new note unconditionally retriggers the channel. Converted instruments therefore get NNA = Note Cut, which reproduces that. Do not "improve" this to Note Fade: it changes the arrangement of any XM that relies on retrigger cutting a ringing note.
 
-### 4.6 Effects
+### 4.7 Effects
 
 Full XM dispatch per the Note Effects conversion table. Volume-column commands fold into the Taud volume column when they can, occupy the main effect slot when it is free, and take the second effect when it is not (§1.7: a tone portamento takes the main slot and moves the effect beside it to the second) — the same policy `it2taud` uses. `E5x` (set finetune) becomes `S $5x`. `EC0` is the same case as in ProTracker (§2.3) and becomes a volume column SET to 0; FastTracker 2 runs the effect after the volume column, so it beats a volume written beside it. Position jump and pattern break are remapped to Taud cue indices after any pattern splitting. `Axy`, `5xy` and `6xy` keep only the slide nibble that acts, as in ProTracker (§2.3), with the one fallback that section describes for a row whose volume column is taken.
 
 `Kxx` (delayed key-off) carries no note-column entry of its own in XM — it acts on whatever is already sounding — so it cannot become `S $Dx00` on a `NOTE_KEYOFF` sentinel the way a note-column key-off can; that path fires the key-off at `$x` and leaves nothing else to defer. Instead it becomes `S $D00xx` (`x`=0, `n`=0 note off, `y`=`xx` clamped to the 4-bit range, i.e. `min(xx, $F)`, never a truncating mask — `K10` must land on `y=$F`, not silently become a no-op at `y=0`) and the row's own note column is left empty, letting the engine's follow-up-action mechanism apply the note-off to the sounding voice at the right tick. `K00` (arg 0) has no follow-up window to defer into — `S $D`'s action never arms when `$y` is zero — so it still forces an immediate `NOTE_KEYOFF` instead. One gap survives the fix: the FT2-only quirk where a key-off on a vol-env-off instrument hard-mutes the volume (see the `keyoff_zero_rows` gating below) cannot be replayed on the deferred tick without re-losing the delay, so it is skipped for a delayed `Kxx` — only the real note-off fires.
+
+That quirk — a key-off on an instrument without a volume envelope cuts the volume to 0 — follows FastTracker 2's order of work on a row (`getNewNote`): the key-off comes first, then an instrument number resets the volume to the sample's, then the volume column and `Cxx` apply. So the converter zeroes the volume only on a key-off row with no instrument number and no volume SET; with either, the note keeps sounding at the volume the row gives it.
 
 ## 5. ImpulseTracker — `.it`
 
@@ -351,12 +361,14 @@ A–Z dispatch per the Note Effects reference, with the IT-specific readings:
 | `V` | IT 0…128, scaled ×2 to Taud 0…255 |
 | `X` | Full 8-bit IT panning |
 | `Y` | Panbrello, nibble-repeated to 8 bits |
-| `Z` | MIDI macro — **dropped** |
+| `Z` | MIDI macro — the filter messages become `5` and `6` (below); anything else is dropped |
 | `S6x` | Fine pattern delay, forwarded directly |
 | `SAx` | High sample offset — **dropped** |
 | `S7x` | NNA, past-note and envelope toggles; the IT sub-codes match Taud one-to-one |
 
 **Fine and extra-fine pitch slides differ by four.** A coarse `E $xx` moves by `xx` units of 1/16 semitone (or of a period); the fine form `E $Fx` moves by the same unit `x` times, once per row; the extra-fine `E $Ex` by a **quarter** of it (Schism `fx_fine_portamento_*` passes `param × 4` where `fx_extra_fine_portamento_*` passes `param`). In linear-slide songs that is `round(x × 64/3)` and `round(x × 16/3)` Taud units. In Amiga-slide songs the fine form is `x` whole periods; an extra-fine slide is a quarter period, which Taud's whole-period argument cannot hold, so the quarters are summed per lane in play order and a whole period written on the row the sum reaches it — a lane drifting by `E $E1` every other row keeps its drift. A note not tied by a portamento resets the pitch, and the sum with it.
+
+**`Zxx` and the filter.** A `Zxx` runs a MIDI macro: `Z00`…`Z7F` the channel's parametered macro (chosen by `SFx`, `SF0` by default), `Z80`…`ZFF` a fixed one. The macros come from the song's embedded MIDI configuration when the header's special flag bit 3 says it has one, otherwise from Impulse Tracker's defaults (`SF0` = `F0F000z`, the cutoff; `Z80`…`Z8F` the resonance in steps of 8). The converter evaluates each macro — hex digits, and the letters `z` (the parameter), `c` (the MIDI channel), `h` (the host channel), `n` (the last note) and `o` (the last offset), tracked per channel in play order — and keeps Impulse Tracker's internal filter messages: `F0 F0 00 vv` sets the cutoff, `F0 F0 01 vv` the resonance, and becomes `5 $xx00` / `6 $xx00` with `xx` = `vv × 2`. A macro that sets both writes the second into the second effect slot. A macro that sends anything else to a MIDI device is dropped: a song drives no external devices. So is a macro using a letter that reads playback state (`u`, `v`, `x`, `y`, `m`, `a`, `b`, `p`): its value cannot be known when converting. Both are counted in the converter's report. Taud's `5` and `6` set the cutoff and resonance of the instrument, where IT's act on one channel; two channels playing one instrument through different filters share the last one written.
 
 `T $00`…`T $1F` slide the tempo; only `T $20` and up set it, so a slide on row 0 is not the song's starting BPM.
 

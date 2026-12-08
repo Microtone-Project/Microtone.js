@@ -52,6 +52,7 @@ import struct
 import sys
 
 from taud_common import (
+    resolve_row_jumps,
     dnv_from_volume64, pt_slide_nibbles, pt_volume_slide,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -877,14 +878,16 @@ def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
     # reached when XM_ENV_ON is set, so P is unconditionally 1 here. P gates
     # whether the engine evaluates pan envelope at all (terranmon.txt byte
     # 16/18/20 bit 5); for vol it is informational.
-    loop_word = 0x2020   # P (bit 13) | b (bit 5)
+    # P (bit 13) is what keeps the envelope active; b (bit 5) ENABLES THE
+    # WRAP and must be set only for a real XM loop. With b set and start =
+    # end = 0 the engine wraps node 0 onto itself, so an envelope without a
+    # loop or sustain froze at its first point (DEADLOCK.XM's instrument 32
+    # droned instead of fading in ~1.7 s, and its pan stuck at node 0).
+    loop_word = 0x2000   # P (bit 13)
     if has_loop:
+        loop_word |= 0x0020             # b: enable LOOP
         loop_word |= (loop_start & 0x1F) << 8
         loop_word |= (loop_end   & 0x1F)
-    else:
-        # Disable LOOP wrap — leave start/end zero so the engine treats it as
-        # "no loop". The b bit still keeps the envelope active.
-        pass
 
     sus_word = 0
     if has_sus:
@@ -1084,6 +1087,10 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
             pan_env_loop = 0
             pan_env_sus  = 0
             pan_env      = None
+        # p (bit 7): every FT2 note takes its sample's panning at the trigger
+        # (ft2_replayer.c: oldPan = s->panning; outPan = oldPan), envelope or
+        # not — and the engine seeds byte 177 only under this bit.
+        pan_env_loop |= 0x0080
 
         base = i * INST_STRIDE
         struct.pack_into('<I', inst_bin, base + 0,  ptr)
@@ -1279,17 +1286,21 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             pan = vc_pan_override
         elif pan_override is not None:
             pan = pan_override
-        elif r == 0:
+        elif r == 0 and default_pan is not None:
             pan = pcol_set(default_pan)
         else:
             pan = COL_EMPTY
 
         # FT2 vol-env-off key-off gating: pair the key-off with SEL_SET vol=0
         # so a later vol-col SET on the channel restores audibility (see
-        # compute_keyoff_zero_marks_xm). Override any vol-col content the row
-        # already has — FT2 zeros realVol/outVol after vol-col is applied
-        # (ft2_replayer.c:411-428), so a SET on the same row would be clobbered.
-        if r in keyoff_zero_rows and note_taud == NOTE_KEYOFF:
+        # compute_keyoff_zero_marks_xm). FT2's getNewNote runs keyOff() FIRST,
+        # then an instrument number's resetVolumes() (the sample's volume
+        # back) and then handleEffects_TickZero (the volume column, Cxx), so
+        # a key-off row with an instrument or a volume SET keeps sounding and
+        # fades instead (OpenMPT NoteOffVolume.xm, key_off.xm; item 414).
+        # A volume-column SLIDE on the row is replaced (it would slide from 0).
+        if (r in keyoff_zero_rows and note_taud == NOTE_KEYOFF
+                and cell.inst == 0 and not (vol != COL_EMPTY and vol[0] == SEL_SET)):
             if vol != COL_EMPTY:
                 vprint(f"    ch{ch_idx} row{r}: FT2 key-off zero overrides "
                        f"vol-col (sel={vol[0]}, val={vol[1]})")
@@ -1541,13 +1552,15 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
     if C == 0:
         sys.exit("error: no active channels found")
 
-    # Default pan per active channel: alternate L/R FT2-style (0,12,12,0,...).
-    # Kept from format 2 (6-bit 16 / 47) as the azimuths the format-2 engine
-    # made of those (v << 2 | v >> 4).
-    def _xm_default_pan(idx: int) -> int:
-        side = idx % 4
-        return 65 if side in (0, 3) else 190
-    default_pans = [_xm_default_pan(i) for i in range(C)]
+    # FastTracker 2 has no channel panning: every channel starts centred
+    # (ft2_replayer.c: outPan = 128) and a note takes its SAMPLE's panning
+    # (the instrument's default pan, byte 177) — 8xx and the volume column's
+    # Px move it from there. So the lanes stay at the engine's centre and no
+    # row-0 pan SET is written: one would REPLACE the seed of a note struck
+    # on row 0 and re-centre a note sounding across a pattern boundary.
+    # (An Amiga-style L/R/R/L default lived here until 2026-12; FT2 uses that
+    # only for the MODs it loads. OpenMPT test suite, item 414.)
+    default_pans = [None] * C
 
     # ── Detect subsongs ──────────────────────────────────────────────────────
     # XM has no terminator marker; `order_count` bounds the live order list.
@@ -1672,6 +1685,8 @@ def main():
 
     patterns_off = 60 + h.header_size
     patterns, after_patterns = parse_patterns(data, h, patterns_off)
+    for grid, rows in patterns:
+        resolve_row_jumps(grid, rows, 0xB, 0xD, break_resets=True)
     instruments, _after = parse_instruments(data, h, after_patterns)
 
     taud = assemble_taud(h, patterns, instruments,

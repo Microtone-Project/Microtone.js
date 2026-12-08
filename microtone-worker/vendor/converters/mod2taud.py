@@ -30,6 +30,7 @@ import struct
 import sys
 
 from taud_common import (
+    resolve_row_jumps,
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -990,6 +991,8 @@ def main():
 
     vprint(f"parsing '{args.input}' ({len(data)} bytes)…")
     mod = parse_mod(data)
+    for grid in mod['patterns']:
+        resolve_row_jumps(grid, MOD_PATTERN_ROWS, 0xB, 0xD, break_resets=True)
     vprint(f"  title: '{mod['title']}'")
     vprint(f"  magic: {mod['magic']!r} ({mod['n_channels']} channels)")
     vprint(f"  orders={len(mod['order_list'])}, patterns={mod['n_patterns']}, "

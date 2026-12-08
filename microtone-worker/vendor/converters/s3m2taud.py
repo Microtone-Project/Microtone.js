@@ -54,6 +54,7 @@ import struct
 import sys
 
 from taud_common import (
+    resolve_row_jumps,
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -1149,6 +1150,8 @@ def main():
 
     instruments = parse_instruments(data, h)
     patterns    = parse_patterns(data, h)
+    for grid in patterns:
+        resolve_row_jumps(grid, max((len(c) for c in grid), default=0), EFF_B, EFF_C, break_resets=False)
 
     taud = assemble_taud(h, instruments, patterns,
                          with_project_data=not args.no_project_data)

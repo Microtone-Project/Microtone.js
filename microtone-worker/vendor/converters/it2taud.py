@@ -67,6 +67,7 @@ import struct
 import sys
 
 from taud_common import (
+    resolve_row_jumps,
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -75,7 +76,7 @@ from taud_common import (
     MAX_VOICES, CUE_SIZE_64, NUM_CUES_64, XHDR_FLAG,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, NOTE_NOTEFADE, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
-    TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_P, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
+    TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_P, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y, TOP_FILTER_CUTOFF, TOP_FILTER_RESONANCE,
     SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_fine64, vol_from64, vol_from_unit, vol_step64,
     pcol_set, pan_from64, note_pitch, put_cell, blank_pattern,
@@ -120,6 +121,8 @@ IT_FLAG_OLD_EFFECTS   = 0x10
 IT_FLAG_LINK_GEF      = 0x20   # link G memory with E/F
 
 IT_SPECIAL_MESSAGE    = 0x01   # Special word bit 0: a song message is attached
+EFF_ZCUT = 0x101   # a Zxx resolved to a filter cutoff (resolve_it_macros)
+EFF_ZRES = 0x102   # … to a resonance
 
 # Sample flags (Flg byte at IMPS+0x12)
 IT_SMP_ASSOC      = 0x01
@@ -172,7 +175,7 @@ class ITHeader:
                  'pan_sep', 'linear_slides', 'use_instruments',
                  'link_gef', 'old_effects',
                  'chnl_pan', 'chnl_vol',
-                 'order_list', 'ins_ptrs', 'smp_ptrs', 'pat_ptrs')
+                 'order_list', 'ins_ptrs', 'smp_ptrs', 'pat_ptrs', 'midi')
 
 def parse_it_header(data: bytes) -> ITHeader:
     if len(data) < 0xC0:
@@ -219,10 +222,115 @@ def parse_it_header(data: bytes) -> ITHeader:
 
     h.pat_ptrs = [struct.unpack_from('<I', data, off + i*4)[0]
                   for i in range(h.pat_count)]
+    off += h.pat_count * 4
+    h.midi = read_it_midi_config(data, h, off)
     # The song message is read HERE because this is the last place that holds the
     # whole file; assemble_taud only ever sees the parsed header.
     h.message = read_it_message(data, h)
     return h
+
+
+# ── MIDI macros (Zxx / SFx) ───────────────────────────────────────────────────
+#
+# Impulse Tracker drives its resonant filter through MIDI macros: Z00-Z7F send
+# the channel's parametric macro (chosen by SFx), Z80-ZFF one of 128 fixed
+# ones, and the internal messages `F0 F0 00 vv` / `F0 F0 01 vv` set the
+# channel's cutoff / resonance (Schism player/effects.c csf_midi_send). A song
+# may embed its own configuration (special bit 3); otherwise the defaults are
+# SF0 = "F0F000z" and Z80-Z8F = "F0F001" + 8·n (Schism schism/midi-core.c).
+# The converter evaluates the macros and writes Taud's filter commands
+# `5 $xx00` / `6 $xx00` (IT's 0..127 doubled, as the instrument's IFC/IFR
+# are). Taud's are INSTRUMENT-wide where IT's are per channel (accepted;
+# OPENMPT_TEST_SUITE.md). Only what the converter can know is evaluated:
+# hex digits, `z` (the parameter), `c` (the MIDI channel), `h` (the host
+# channel), `n` (the last note) and `o` (the last offset); a macro using a
+# letter that reads playback state (`u` `v` `x` `y` `m` `a` `b` `p`) is left
+# out (item 414).
+
+IT_SPECIAL_HISTORY = 0x02   # special bit 1: edit history embedded
+IT_SPECIAL_MIDI    = 0x08   # special bit 3: MIDI configuration embedded
+MIDI_MACRO_LEN     = 32
+
+
+def default_it_midi_config() -> dict:
+    return {'sfx': ['F0F000z'] + [''] * 15,
+            'zxx': [f'F0F001{i * 8:02X}' if i < 16 else '' for i in range(128)]}
+
+
+def read_it_midi_config(data: bytes, h, off: int) -> dict:
+    """The song's MIDI configuration (Schism fmt/it.c it_read_midi_config):
+    after the parapointers and the edit history, 4896 bytes — nine global
+    macros, then SF0-SFF, then Z80-ZFF, 32 bytes each."""
+    if not (h.special & IT_SPECIAL_MIDI):
+        return default_it_midi_config()
+    if h.cmwt < 0x0214 and h.cwt < 0x0214:
+        return {'sfx': [''] * 16, 'zxx': [''] * 128}   # Schism: too old, ignored
+    para = [p for p in list(h.ins_ptrs) + list(h.smp_ptrs) + list(h.pat_ptrs) if p]
+    para_min = min(para) if para else len(data)
+    if h.special & IT_SPECIAL_HISTORY and off + 2 <= len(data):
+        hist = struct.unpack_from('<H', data, off)[0]
+        off += 2
+        if para_min >= off + 8 * hist:   # history overlapping the data is junk
+            off += 8 * hist
+    if off + 4896 > len(data):
+        return default_it_midi_config()
+    def text(i):
+        raw = data[off + i * MIDI_MACRO_LEN: off + (i + 1) * MIDI_MACRO_LEN]
+        return raw.split(b'\x00', 1)[0].decode('latin-1')
+    return {'sfx': [text(9 + i) for i in range(16)],
+            'zxx': [text(25 + i) for i in range(128)]}
+
+
+MACRO_STATIC = set('0123456789ABCDEFczhno')
+
+
+def eval_it_macro(macro: str, param: int, host: int, note: int, offset: int):
+    """Translate a macro string to bytes (Schism csf_process_midi_macro), or
+    None when it reads playback state the converter does not know."""
+    out = []
+    nib = None
+    for ch in macro:
+        if ch == ' ':
+            continue
+        if ch not in MACRO_STATIC:
+            if ch.isalpha():
+                return None
+            continue
+        if ch in '0123456789ABCDEF' or ch == 'c':
+            v = 15 if ch == 'c' else int(ch, 16)   # no MIDI channel: 15, as Schism
+            if nib is None:
+                nib = v
+            else:
+                out.append((nib << 4) | v)
+                nib = None
+            continue
+        if nib is not None:
+            out.append(nib)
+            nib = None
+        out.append({'z': param, 'h': host & 0x7F, 'n': note & 0xFF,
+                    'o': offset & 0xFF}[ch] & 0xFF)
+    if nib is not None:
+        out.append(nib)
+    return out
+
+
+def it_filter_messages(buf: list) -> list:
+    """The filter writes in a macro's bytes, in order: [('cut'|'res'|'reset', v)]."""
+    res = []
+    i = 0
+    while i < len(buf):
+        b = buf[i]
+        if b == 0xF0 and i + 3 < len(buf) + 0 and len(buf) - i >= 4 and buf[i + 1] == 0xF0:
+            kind, v = buf[i + 2], buf[i + 3]
+            if v < 0x80 and kind in (0, 1):
+                res.append(('cut' if kind == 0 else 'res', v))
+            i += 4
+        elif b in (0xFA, 0xFC, 0xFF):
+            res.append(('reset', 0))
+            i += 1
+        else:
+            i += 1
+    return res
 
 
 def read_it_message(data: bytes, h: ITHeader) -> str:
@@ -1080,6 +1188,10 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         lo = arg & 0xF
         return (TOP_Y, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
 
+    if cmd == EFF_ZCUT:
+        return (TOP_FILTER_CUTOFF, (min(arg, 127) * 2) << 8, None, None)
+    if cmd == EFF_ZRES:
+        return (TOP_FILTER_RESONANCE, (min(arg, 127) * 2) << 8, None, None)
     if cmd == EFF_Z:
         vprint(f"    dropped Z{arg:02X} (MIDI macro) at ch{ch} row{row}")
         return (TOP_NONE, 0, None, None)
@@ -1168,6 +1280,57 @@ def resolve_it_recalls(cue_patterns: list,
                         cell.effect_arg = last_mem[ch].get(key, 0)
                 else:
                     last_mem[ch][key] = cell.effect_arg
+
+
+def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict) -> tuple:
+    """Walk in play order and turn each Zxx into the filter write its macro
+    makes (EFF_ZCUT / EFF_ZRES; a second write rides the volume column's aux
+    slot when that is free). SFx is per channel and persists, as in IT.
+    Returns (converted, dropped)."""
+    active = [0] * num_channels
+    last_note = [0] * num_channels
+    last_off = [0] * num_channels
+    done = dropped = 0
+    for grid, rows in cue_patterns:
+        for r in range(rows):
+            for ch in range(min(num_channels, len(grid))):
+                cell = grid[ch][r]
+                if 0 <= cell.note <= 119:
+                    last_note[ch] = cell.note
+                if cell.effect == EFF_O and cell.effect_arg:
+                    last_off[ch] = cell.effect_arg
+                if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xF:
+                    active[ch] = cell.effect_arg & 0xF
+                    continue
+                if cell.effect != EFF_Z:
+                    continue
+                p = cell.effect_arg
+                macro = midi['sfx'][active[ch]] if p < 0x80 else midi['zxx'][p & 0x7F]
+                buf = eval_it_macro(macro, p, ch, last_note[ch], last_off[ch])
+                msgs = [] if buf is None else it_filter_messages(buf)
+                # A reset (FA/FC/FF) opens the filter: cutoff 127, resonance 0.
+                writes = {}
+                for kind, v in msgs:
+                    if kind == 'reset':
+                        writes['cut'], writes['res'] = 127, 0
+                    else:
+                        writes[kind] = v
+                if not writes:
+                    if buf is None:
+                        vprint(f"    dropped Z{p:02X} ('{macro}': reads playback state) at ch{ch} row{r}")
+                    cell.effect, cell.effect_arg = 0, 0
+                    dropped += 1
+                    continue
+                first = 'cut' if 'cut' in writes else 'res'
+                cell.effect = EFF_ZCUT if first == 'cut' else EFF_ZRES
+                cell.effect_arg = writes[first]
+                if first == 'cut' and 'res' in writes:
+                    if cell.aux_effect is None:
+                        cell.aux_effect = (EFF_ZRES, writes['res'])
+                    else:
+                        dropped += 1
+                done += 1
+    return done, dropped
 
 
 def _row_carries_tone_porta(cell: 'ITRow') -> bool:
@@ -2002,6 +2165,10 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
             if raw_mag != 0:
                 mem_vc_volslide = raw_mag
         vc_vol, pan_from_vc, aux_eff = decode_volcol(cell.volcol, mem_vc_volslide)
+        # A Zxx whose macro wrote cutoff AND resonance carries the second
+        # write here (resolve_it_macros); the volume column's own wins.
+        if aux_eff is None and cell.aux_effect is not None and cell.aux_effect[0] == EFF_ZRES:
+            aux_eff = cell.aux_effect
 
         # ── Slot juggling: combine D + G/H into L/K when both are present ──
         # When the main effect is a pure vol-slide (D) and the vol-col aux is
@@ -2278,6 +2445,9 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
 
     vprint(f"  [{song_label}] resolving IT recalls…")
     resolve_it_recalls(pats, 64, h.link_gef, old_effects=h.old_effects)
+    n_z, n_zdrop = resolve_it_macros(pats, 64, h.midi)
+    if n_z or n_zdrop:
+        vprint(f"  [{song_label}] Zxx: {n_z} filter write(s), {n_zdrop} left out")
 
     if not h.linear_slides:
         n_fine = carry_extra_fine_slides(pats, 64)
@@ -2825,6 +2995,8 @@ def main():
     samples     = parse_samples(data, h, decompress=not args.no_decompress,
                                 keep_stereo=not args.mono_samples)
     patterns_rows = parse_patterns(data, h)
+    for grid, rows in patterns_rows:
+        resolve_row_jumps(grid, rows, EFF_B, EFF_C, break_resets=False)
     instruments = (parse_instruments(data, h, song_start_tempo(h, patterns_rows))
                    if h.use_instruments else [])
 

@@ -178,6 +178,8 @@ TOP_U    = 0x1E
 TOP_V    = 0x1F
 TOP_W    = 0x20
 TOP_Y    = 0x22
+TOP_FILTER_CUTOFF    = 0x05   # 5 $xxyy (TAUD_NOTE_EFFECTS.md §5/6)
+TOP_FILTER_RESONANCE = 0x06   # 6 $xxyy
 
 # The tempo register: ten bits biased by -25 (song table byte 7, byte 8 bit 7,
 # byte 28 bit 7), so 25..1048 BPM (TAUD_FILE_FORMAT.md §4).
@@ -271,6 +273,47 @@ def vcol_fine64(delta) -> tuple:
 def pan_from64(p) -> int:
     """A tracker pan 0…64 (32 the centre) as an azimuth 0…255."""
     return max(0, min(255, half_up(max(0, min(64, p)) * 255 / 64)))
+
+
+def resolve_row_jumps(grid, rows: int, jump: int, brk: int,
+                      break_resets: bool) -> int:
+    """Leave ONE effective order jump and ONE effective row break per row.
+
+    A Taud row with several B or C commands lets the LOWEST lane win each
+    (TAUD_NOTE_EFFECTS.md, B), but the trackers resolve them left to right,
+    the last one winning — and differently:
+
+    - ProTracker and FastTracker 2 (`break_resets`): Bxx sets the order AND
+      resets the break row to 0; Dxx sets the break row (pt2_replayer.c
+      positionJump/patternBreak, ft2_replayer.c the same). The row is the
+      LAST of the B/D commands; the order the last B.
+    - Scream Tracker 3 and Impulse Tracker: Bxx sets the order, Cxx the row,
+      independently (Schism effects.c FX_POSITIONJUMP / FX_PATTERNBREAK).
+
+    `grid[ch][row]` cells carry `.effect` / `.effect_arg`; the commands that
+    no longer matter are blanked, so what is left reads the same under
+    Taud's rule. Returns the number of commands removed. (OpenMPT test suite:
+    PatternJump.mod, item 414.)
+    """
+    removed = 0
+    for r in range(rows):
+        cells = [col[r] for col in grid if r < len(col)]
+        hits = [c for c in cells if c.effect in (jump, brk)]
+        if len(hits) < 2:
+            continue
+        jumps = [c for c in hits if c.effect == jump]
+        breaks = [c for c in hits if c.effect == brk]
+        keep_jump = jumps[-1] if jumps else None
+        if break_resets:
+            keep_break = hits[-1] if hits[-1].effect == brk else None
+        else:
+            keep_break = breaks[-1] if breaks else None
+        for c in hits:
+            if c is not keep_jump and c is not keep_break:
+                c.effect = 0
+                c.effect_arg = 0
+                removed += 1
+    return removed
 
 
 def pcol_set(az, el=0) -> tuple:
