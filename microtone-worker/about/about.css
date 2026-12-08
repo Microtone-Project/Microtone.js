@@ -319,10 +319,6 @@ html:has(.about-page) { scroll-padding-top: 5rem; }
 .ab-stories > p:not(.ab-lead) { max-width: 62ch; }
 .about-page .ab-stories-close { font-family: "Geist", sans-serif; font-weight: 800; font-size: var(--ab-h2); line-height: 1.05; letter-spacing: -0.025em; max-width: 24ch; margin-top: 2rem; }
 
-/* ── Microtone Intelligence ───────────────────────────────────────────── */
-.ab-ai-body .ab-display { max-width: 14ch; }
-.ab-ai-body .ab-lead { max-width: 56ch; margin-bottom: 2.4rem; }
-
 /* ── tables ───────────────────────────────────────────────────────────── */
 .ab-table { width: 100%; max-width: 46rem; border-collapse: collapse; }
 .ab-table caption { text-align: left; }

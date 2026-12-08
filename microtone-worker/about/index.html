@@ -43,7 +43,6 @@
     <a href="#family">Products</a>
     <a href="#features">Features</a>
     <a href="#stories">Customer stories</a>
-    <a href="#intelligence">AI</a>
     <a href="#plans">Plans &amp; pricing</a>
     <a href="#why">Why Microtone?</a>
     <a href="../docs/manual/">Learn</a>
@@ -166,7 +165,7 @@
     <li class="ab-app">
       <span class="ab-app-icon ab-ink-fg" aria-hidden="true">Dk</span>
       <h3>Microtone Desktop</h3>
-      <p>The same tracker in a window that is not your browser, for Linux, Windows and macOS. It updates itself, which is more than can be said for its workflow.</p>
+      <p>The same tracker in a window that is not your browser, for Linux, Windows and macOS, playing straight to ASIO, WASAPI, JACK or Core Audio. It updates itself, which is more than can be said for its workflow.</p>
       <a href="https://github.com/Microtone-Project/Microtone.js/releases/latest">Download</a>
     </li>
   </ul>
@@ -407,29 +406,24 @@
   </dl>
 </section>
 
-</div>
-
-<!-- ── the AI section ────────────────────────────────────────────────── -->
-<section class="ab-section ab-ai ab-grid" id="intelligence">
+<section class="ab-section ab-grid ab-feature ab-feature-text" id="native-audio">
   <header class="ab-sec-head">
     <p class="ab-sec-no">13</p>
-    <p class="ab-label">New</p>
+    <h2 class="ab-h2">ASIO. WASAPI. JACK.<br>The acronyms you were waiting for.</h2>
   </header>
-  <div class="ab-ai-body">
-    <h2 class="ab-display">Introducing Microtone Intelligence.</h2>
-    <p class="ab-lead">It does nothing. Microtone has no generative AI in it. It will not write your chorus, suggest a chord, master your track from a text prompt, or finish your song while you sleep. Every note in a Microtone project was put there by someone who meant it — or by a random number generator they seeded and named themselves.</p>
-    <table class="ab-table">
-      <caption class="ab-label">Microtone Intelligence, at a glance</caption>
-      <tbody>
-        <tr><th scope="row">Generative credits per month</th><td>0</td></tr>
-        <tr><th scope="row">Models</th><td>0</td></tr>
-        <tr><th scope="row">Your music used to train them</th><td>Not possible; see above</td></tr>
-        <tr><th scope="row">Hallucinated notes</th><td>Only the ones you wrote</td></tr>
-        <tr><th scope="row">Whose fault the song is</th><td>Yours</td></tr>
-      </tbody>
-    </table>
+  <div class="ab-feature-copy">
+    <p class="ab-lead">Microtone Desktop does not play through a browser. Its engine runs natively, on your audio interface’s own callback, and speaks to it the way the rest of your music software does: ASIO and WASAPI on Windows, exclusive mode included; JACK, ALSA and PulseAudio on Linux, or PipeWire answering for them; Core Audio on a Mac.</p>
+    <p>Choose the device, the buffer and the sample rate in Settings, and open the ASIO driver’s own panel from there. Plug in headphones and the song moves to them when the system does. It is the same engine the browser runs, compiled for your processor instead, and it renders the same song to the same bits — with room for 2,048 notes at once, should a four-lane chiptune ever ask.</p>
   </div>
+  <dl class="ab-spec">
+    <div><dt>Windows</dt><dd>ASIO · WASAPI shared, <span class="ab-nowrap">low-latency</span>, exclusive</dd></div>
+    <div><dt>Linux</dt><dd>JACK · ALSA · PulseAudio</dd></div>
+    <div><dt>macOS</dt><dd>Core Audio</dd></div>
+    <div><dt>Latency to blame on the browser</dt><dd>None. It is yours now</dd></div>
+  </dl>
 </section>
+
+</div>
 
 <!-- ── plans ─────────────────────────────────────────────────────────── -->
 <section class="ab-section ab-grid" id="plans">
