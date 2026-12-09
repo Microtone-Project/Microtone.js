@@ -12,6 +12,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Instruments → **Export…** has a **Format** choice: **Sound archive (.tsar)** saves the ticked instruments into the soundfont library as one archive, and **New…** then brings them into any project. Sampled and layered instruments can go this way.
 - An archive can now be larger than 4 GB, so a whole orchestral library fits in one even with its 16-bit samples. Archives made before keep working.
 - Every archive Microtone makes now carries the specification of its format inside it, so the file explains itself to whoever finds it.
+- **About** beside an archive in File → Soundfonts now lists what its samples have lost compared with the recordings they came from — reduced to 8 bits, cut short with a loop made near the cut, fewer channels, clipped peaks and so on — as the programs that made it recorded. A sample cut after its own loop is listed too, as losing nothing you can hear. Minifying keeps the original's list and adds what it did.
+- Fixed: a one-shot sample longer than 65535 frames was cut at its loop points, losing the rest of the sound, both by **Minify…** and when its instrument came into a project from an archive. A one-shot plays to its end, so Minify now keeps it whole, and an import resamples the whole of it to fit.
 
 **Settings on the website too, with a new User interface page**: the Settings tab (**Ctrl+,**) is now in the browser as well as the desktop app, and chooses how Microtone looks and what it starts with.
 

@@ -17,6 +17,8 @@ test/node/samplefit.test.js runs both on the same samples).
     data_r       bytes or None — a stereo sample's right channel, as long
     rate         its rate in Hz
     loop_native  (begin, end) of its own loop in its frames, or None (unlooped)
+    one_shot     optional, default False: it plays to its end (Taud loop mode 3),
+                 so nothing of it may be cut
     name         for the log
 
 and gain, in place:
@@ -33,6 +35,7 @@ frames (taud_common.loop_resample_ratio).
 
 The rules (TAUD_CONVERSION_NOTES.md §7.4, TAUD_SOUND_ARCHIVE.md §9.4):
 
+  0. A one-shot over 65535 frames is resampled whole to fit, at any rate.
   1. A sample over 65535 frames whose rate, fitted to 65535 frames, stays at
      or above 32 kHz is resampled whole to fit.
   2. Below that, it is resampled to 32 kHz and kept to its first 65535 frames:
@@ -223,7 +226,12 @@ def fit_samples(samples, loops_of, budget: int = SAMPLEBIN_SIZE,
             ms.synth_decay = SF2_SYNTH_DECAY_SEC if decay else None
             return ls, le, len(body)
 
-        if rate_fit >= SF2_RESAMPLE_FLOOR_HZ:
+        if getattr(ms, 'one_shot', False):
+            # (0) it plays to its end: nothing of it may be cut, at any rate
+            _fit_whole()
+            log(f"  info: '{ms.name}' {native_len} frames > 64K cap, a one-shot; "
+                f"resampling whole by {r_fit:.4f} (rate {rate_fit:.0f} Hz)")
+        elif rate_fit >= SF2_RESAMPLE_FLOOR_HZ:
             _fit_whole()
             log(f"  info: '{ms.name}' {native_len} frames > 64K cap; "
                 f"resampling by {r_fit:.4f} (rate {rate_fit:.0f} Hz)")

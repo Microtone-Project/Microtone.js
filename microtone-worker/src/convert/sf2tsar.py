@@ -608,6 +608,8 @@ def main():
                         max_layers=args.max_layers, bits=16 if args.bits16 else 8)
     if not made:
         sys.exit("error: no preset in it could be converted")
+    if not args.bits16:
+        writer.losses |= tsar.LOSS_8BIT      # a SoundFont's samples have 16 bits (§3.1)
     strings = info_strings(info)
     source = args.source or os.path.basename(args.input)
     total = writer.write(out, source=source, copyright=args.copyright,

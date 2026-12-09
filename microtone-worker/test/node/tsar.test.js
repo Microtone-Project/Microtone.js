@@ -21,6 +21,7 @@ import {
 import {
   openTsar, readProgram, readSample, programBank, programBanks, fadeStored, isTsar, programAt, bankParsed,
   parseGeometry, parseSourceZones, readDocs, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
+  TSAR_LOSS_8BIT, TSAR_LOSS_CHANNELS, TSAR_LOSS_TRUNCATED,
 } from "../../core/format/tsar.js";
 import { gunzipSync } from "node:zlib";
 import { parseTaud } from "../../core/format/taud-parse.js";
@@ -93,6 +94,7 @@ test("sf2tsar: the soundfont as an archive — provenance, a program per preset,
   assert.equal(new TextDecoder().decode(archive.subarray(12, 16)), "ds64", "ds64 first (§2.1)");
   assert.equal(arc.end, archive.length, "ds64's RIFF size is the file's");
   assert.equal(arc.refBpm, 125);
+  assert.equal(arc.losses, TSAR_LOSS_8BIT, "8 bits of a SoundFont's 16: its one loss (§3.1)");
   const docs = await readDocs(arc);
   assert.deepEqual(docs.map((d) => d.name), TSAR_DOCS, "it carries the format's documents, in order (§4.3)");
   for (const d of docs) {
@@ -191,6 +193,7 @@ test("a 16-bit archive imports as its 8-bit one does — and folds a pair exactl
     inputs: [{ path: "/sf.sf2", bytes: sf2 }], output: "/o16.tsar", onLog: quiet,
   }));
   for (const x of arc16.samples) assert.equal((await readSample(arc16, x.index)).bits, 16);
+  assert.equal(arc16.losses, 0, "kept whole: nothing lost");
   for (const p of arc8.programs) {
     for (const fold of [false, true]) {
       const got = await programBank(arc16, p.index, { fold });
@@ -391,6 +394,7 @@ test("sfz2sf2 --tsar: round robins and random layers become turns — Ixmp round
   assert.deepEqual(arc.programs.map((p) => [p.name, p.bank, p.program]), [["hats", 0, 0], ["kit", 0, 1]]);
   assert.equal(arc.programs[0].flags & TSAR_FLAG_DRUM_KIT, 0, "one key is no kit");
   assert.equal(arc.samples.length, 6, "a sample both instruments play is stored once");
+  assert.equal(arc.losses, TSAR_LOSS_8BIT, "16-bit samples kept in 8");
 
   const modeOf = async (i) => {
     const bank = await programBank(arc, i);
@@ -541,6 +545,15 @@ test("sfz2sf2 --tsar: uneven random ranges keep their chances through the engine
   const once = ptrs.find((p) => lists.filter((q) => q.samplePtr === p).length === 1);
   const share = got.filter((x) => x === once).length / got.length;
   assert.ok(share > 0.18 && share < 0.32, `the quarter's sample about a quarter of the time: ${share}`);
+});
+
+test("sfz2sf2 --tsar: its losses — more than two channels, 8 bits of 24; full scale rounded up is no clip", async () => {
+  const full = Array(4000).fill(32767.99);       // 24-bit $7FFFFD: 32768 at 16 bits, a step over
+  const arc = await archiveOf("Wide", [
+    { path: "/sfz/Wide/w.wav", bytes: wav([full, full, full], { rate: 32000, bits: 24 }) },
+    { path: "/sfz/Wide/w.sfz", bytes: text("<region> sample=w.wav\n") },
+  ]);
+  assert.equal(arc.losses, TSAR_LOSS_8BIT | TSAR_LOSS_CHANNELS);
 });
 
 // ── Trimmed to the song: what Trim asks for, and what a full pool gets ──
@@ -714,21 +727,24 @@ test("SFZ: amp_random and pan_random become the program's swing, pitchlfo its au
 test("an archive the app writes (a minified one) reads in tsar.py as in tsar.js, its documents too", async () => {
   const { minifyTsar } = await import("../../core/format/tsar-minify.js");
   const arc = await openTsar(archive);
-  const bytes = new Uint8Array(await (await minifyTsar(arc)).blob.arrayBuffer());
+  const { blob, cut } = await minifyTsar(arc);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   const mini = await openTsar(bytes);
+  assert.ok(cut > 0);
+  assert.equal(mini.losses, TSAR_LOSS_8BIT | TSAR_LOSS_TRUNCATED, "the original's, and a cut");
   py.FS.writeFile("/js.tsar", bytes);
   try {
     const got = JSON.parse(py.runPython(`
 import json, tsar
 r = tsar.TsarReader('/js.tsar')
 p = r.read_program(0)
-out = json.dumps([r.version, r.source, [(e.name, e.bank, e.program, e.pool_size) for e in r.programs],
+out = json.dumps([r.version, r.losses, r.source, [(e.name, e.bank, e.program, e.pool_size) for e in r.programs],
                   [(s[1], s[2]) for s in r.samples], [n for n, _ in r.docs()],
                   sorted(p['records']), p['map'], len(r.sample_wav(0))])
 r.close()
 out`));
     assert.deepEqual(got, [
-      3, mini.source, mini.programs.map((e) => [e.name, e.bank, e.program, e.poolSize]),
+      3, mini.losses, mini.source, mini.programs.map((e) => [e.name, e.bank, e.program, e.poolSize]),
       mini.samples.map((s) => [s.frames, s.channels]), TSAR_DOCS,
       (await readProgram(mini, 0)).records.map((r) => r.slot), (await readProgram(mini, 0)).map.map((m) => [m.addr, m.sample]),
       mini.samples[0] && (await (async () => { const { readWav } = await import("../../core/format/tsar.js"); return (await readWav(mini, 0)).length; })()),

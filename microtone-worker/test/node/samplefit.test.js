@@ -32,7 +32,7 @@ for case in req['fits']:
             data=base64.b64decode(s['data']),
             data_r=base64.b64decode(s['dataR']) if s['dataR'] else None,
             rate=s['rate'], loop_native=tuple(s['loop']) if s['loop'] else None,
-            name=s['name'], loops=[tuple(l) for l in s['loops']],
+            name=s['name'], loops=[tuple(l) for l in s['loops']], one_shot=s['oneShot'],
             ratio=1.0, synth_loop=None, synth_decay=None))
     samplefit.fit_samples(ss, lambda m: m.loops, case['budget'], case['force'])
     fits.append([{'data': base64.b64encode(m.data).decode(),
@@ -72,8 +72,8 @@ function tone(n, seed, period = 97.3) {
 const b64 = (u8) => Buffer.from(u8).toString("base64");
 const unb64 = (s) => new Uint8Array(Buffer.from(s, "base64"));
 
-const sample = (name, data, rate, loop = null, loops = loop ? [loop] : [], dataR = null) =>
-  ({ name, data, dataR, rate, loopNative: loop, loops });
+const sample = (name, data, rate, loop = null, loops = loop ? [loop] : [], dataR = null, oneShot = false) =>
+  ({ name, data, dataR, rate, loopNative: loop, loops, oneShot });
 
 // Every branch of the cap, the pool pass, a stereo pair, and a sample left alone.
 const FITS = [
@@ -85,6 +85,8 @@ const FITS = [
   { force: false, budget: 8 << 20, samples: [sample("far, mostly in", tone(100000, 6), 44100, [80000, 98000])] },
   { force: false, budget: 8 << 20, samples: [sample("far, whole", tone(150000, 7), 44100, [140000, 149000])] },
   { force: false, budget: 8 << 20, samples: [sample("stereo", tone(90000, 8), 44100, null, [], tone(90000, 9, 61.1))] },
+  // a one-shot is never cut: whole, below 32 kHz, though a forced synth would take a sample as long
+  { force: true, budget: 8 << 20, samples: [sample("one-shot", tone(150000, 13), 44100, null, [], tone(150000, 14, 61.1), true)] },
   { force: true, budget: 150000, samples: [
     sample("pool a", tone(60000, 10), 22050, [100, 59000]),
     sample("pool b", tone(70000, 11), 44100),
@@ -102,7 +104,7 @@ test("samplefit.py and samplefit.js fit the same samples to the same bytes", { s
     fits: FITS.map((c) => ({
       force: c.force, budget: c.budget,
       samples: c.samples.map((s) => ({ name: s.name, data: b64(s.data), dataR: s.dataR ? b64(s.dataR) : null,
-                                        rate: s.rate, loop: s.loopNative, loops: s.loops })),
+                                        rate: s.rate, loop: s.loopNative, loops: s.loops, oneShot: s.oneShot })),
     })),
   };
   const run = spawnSync("python3", ["-c", PY], {
@@ -133,6 +135,16 @@ test("samplefit.py and samplefit.js fit the same samples to the same bytes", { s
       else assert.ok(!m.dataR);
     });
   });
+});
+
+test("a one-shot is resampled whole, below 32 kHz if it must, and nothing of it cut", () => {
+  const s = sample("one-shot", tone(200000, 15), 44100, [20000, 30000], [], null, true);
+  fitSamples([s], () => [], { forceSynthLoop: true });
+  assert.equal(s.synthLoop, null, "no loop made");
+  assert.equal(s.synthDecay, null);
+  assert.equal(s.ratio, SAMPLE_LEN_LIMIT / 200000, "the whole sample in the cap");
+  assert.equal(s.data.length, Math.trunc(200000 * s.ratio), "every frame of it, resampled");
+  assert.ok(44100 * s.ratio < 32000, "below the floor a cut would have kept");
 });
 
 test("a sample inside the cap and the budget is left as it is", () => {

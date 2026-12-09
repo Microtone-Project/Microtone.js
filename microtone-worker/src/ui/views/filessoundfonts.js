@@ -15,6 +15,7 @@
 import {
   librarySoundfonts, libraryJobs, addSoundfontFiles, addSfzFolder, cancelJob, setSoundfontNote,
   removeSoundfont, downloadSoundfont, onLibraryChange, onJobProgress, soundfontDetails, minifySoundfont,
+  SF_LOSSES,
 } from "../sflibrary.js";
 import * as opfs from "../../storage/opfs.js";
 import { pickFiles, pickFolder } from "../../storage/import-export.js";
@@ -190,6 +191,19 @@ export class SoundfontSection {
       row("sf.dName", d.name);
       row("sf.dCopyright", d.copyright);
       row("sf.dContents", t("sf.dCounts", { programs: d.programs, samples: d.samples }));
+      // what the samples lost on the way from their recordings (§3.1): a clear
+      // bit is no promise, so nothing set reads "none recorded", never "none"
+      const lost = SF_LOSSES.filter((x) => d.losses & x.bit);
+      const dt = el("dt", "", t("sf.dLosses"));
+      dt.title = t("sf.dLossesHint");
+      const dd = el("dd", "");
+      if (!lost.length) dd.textContent = t("sf.dLossesNone");
+      else {
+        const ul = el("ul", "sf-losses");
+        for (const x of lost) ul.append(el("li", x.harmless ? "sf-loss-harmless" : "", t(x.key)));
+        dd.append(ul);
+      }
+      dl.append(dt, dd);
       body.append(dl);
       if (d.notes) {
         body.append(el("h4", "", t("sf.dNotes")));

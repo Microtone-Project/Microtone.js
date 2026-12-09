@@ -36,6 +36,28 @@ export const TSAR_NO_PROGRAM = 0xff;
 export const TSAR_NO_FOLD = 0xffffffff;
 export const TSAR_FLAG_MULTICHANNEL = 0x01;
 export const TSAR_FLAG_DRUM_KIT = 0x02;
+/** The header's LOSSES (§3.1): what the samples lost on the way from their
+ *  recordings. They only accumulate — a writer from another archive keeps
+ *  them; a clear bit is no promise. */
+export const TSAR_LOSS_TRUNCATED = 0x80;
+export const TSAR_LOSS_LOSSY_SOURCE = 0x40;
+export const TSAR_LOSS_8BIT = 0x20;
+export const TSAR_LOSS_DOWNSAMPLED = 0x10;
+export const TSAR_LOSS_CHANNELS = 0x08;
+export const TSAR_LOSS_FILTERED = 0x04;
+export const TSAR_LOSS_CLIPPED = 0x02;
+export const TSAR_LOSS_MORE = 0x01;
+/** The high byte (announced by TSAR_LOSS_MORE): marks that lose nothing audible. */
+export const TSAR_LOSS_CUT_AFTER_LOOP = 0x0100;
+/** The bits this version defines. */
+export const TSAR_LOSS_KNOWN = 0x01ff;
+
+/** `losses` as written (§3.1): the defined bits, bit 0 set exactly when one
+ *  of the high byte is. */
+export function tsarLossesWord(losses) {
+  const v = losses & TSAR_LOSS_KNOWN & ~TSAR_LOSS_MORE;
+  return v > 0xff ? v | TSAR_LOSS_MORE : v;
+}
 /** The archive-only sections (§7.4, §7.5): an import reads them and does not
  *  carry them into a project. */
 export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld", "IVbt", "IGeo", "ISrc"]);
@@ -79,7 +101,7 @@ function byteSource(src) {
  * Open an archive: its header, provenance, strings and both indexes.
  * @param src Uint8Array | Blob | {size, read(offset, length) → Promise<Uint8Array>}
  *        (a file read in parts by its host — the desktop's file store)
- * @returns {{ version, refBpm, source, copyright, notes, info: {INAM?, ICMT?, ISFT?},
+ * @returns {{ version, refBpm, losses, source, copyright, notes, info: {INAM?, ICMT?, ISFT?},
  *             programs: [{index, offset, poolSize, bank, program, flags, records, name,
  *                         drum, multichannel}],
  *             samples: [{index, offset, frames, channels, fold, name}] }}
@@ -91,7 +113,7 @@ export async function openTsar(src) {
   const rf64 = fourcc(head, 0) === "RF64";
   let end = Math.min(io.size, 8 + u32(head, 4));
   const arc = {
-    io, version: null, refBpm: 125, source: "", copyright: "", notes: "", info: {},
+    io, version: null, refBpm: 125, losses: 0, source: "", copyright: "", notes: "", info: {},
     programs: [], samples: [], rf64, end, table: [],
   };
   let pos = 12;
@@ -135,6 +157,9 @@ export async function openTsar(src) {
 
 function readHeader(arc, b) {
   arc.version = u16(b, 0);
+  // the high byte only where bit 0 announces it (§3.1)
+  const losses = u16(b, 2);
+  arc.losses = losses & TSAR_LOSS_MORE ? losses : losses & 0xff;
   arc.refBpm = u16(b, 12) || 125;
 }
 
@@ -900,12 +925,14 @@ async function fitPrograms(arc, loose, { budget, log, onProgress }) {
         const dataR = r ? spanFrames(await pcmOf(r.n), r, u.len) : null;
         w = {
           name: info.name, data, dataR, rate: u.rate,
-          loopNative: (u.mode !== 0 && u.le - u.ls >= 2) ? [u.ls, u.le] : null,
-          loops: new Map(),
+          loopNative: looping(u) ? [u.ls, u.le] : null,
+          loops: new Map(), oneShot: false,
         };
         windows.set(key, w);
       }
-      if (u.mode !== 0 && u.le - u.ls >= 2) w.loops.set(`${u.ls}:${u.le}`, [u.ls, u.le]);
+      if (looping(u)) w.loops.set(`${u.ls}:${u.le}`, [u.ls, u.le]);
+      // a one-shot (mode 3) plays to its end: its window is never cut (§9.4)
+      if (u.mode === 3) w.oneShot = true;
       if (!own.has(key)) own.set(key, []);
       own.get(key).push(u);
     }
@@ -915,6 +942,10 @@ async function fitPrograms(arc, loose, { budget, log, onProgress }) {
   fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log });
   return loose.map((lp, k) => layOut(lp, perProgram[k], windows));
 }
+
+/** A player that loops: forward or ping-pong, two frames or more. A one-shot's
+ *  loop points are no loop — it plays to its end. */
+const looping = (u) => (u.mode === 1 || u.mode === 2) && u.le - u.ls >= 2;
 
 /** One program's bank: its windows laid out from 0 in the order of their
  *  first place in the virtual pool, its records and patches rewritten. */

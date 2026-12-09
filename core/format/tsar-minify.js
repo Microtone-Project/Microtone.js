@@ -23,7 +23,7 @@
 
 import {
   readProgram, readSample, readWav, readDocs, splitIxmp, joinIxmp, parseGeometry, locate, spanFrames,
-  recordEnvelopes, decayEnvelopes, TSAR_NO_FOLD,
+  recordEnvelopes, decayEnvelopes, TSAR_NO_FOLD, TSAR_LOSS_8BIT, TSAR_LOSS_TRUNCATED, TSAR_LOSS_CUT_AFTER_LOOP,
 } from "./tsar.js";
 import { ixmpChanByteOffset } from "./taud-const.js";
 import { SAMPLE_LEN_LIMIT, SF2_LOOP_HINT, synthSustainLoop } from "./samplefit.js";
@@ -67,14 +67,21 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
     plans.push(plan);
   }
   const whole = (n) => { const x = extent.get(n); return x[1] - x[0] <= SAMPLE_LEN_LIMIT; };
+  // A window is a player's span; one a ONE-SHOT plays (loop mode 3: to its end,
+  // however long the note) is never cut — its loop points are no loop.
+  const windowKey = (u) => `${u.at.n}/${u.at.c}/${u.at.off}/${u.len}` + (u.r ? `|${u.r.n}/${u.r.c}/${u.r.off}` : "");
+  const oneShot = new Set();
+  for (const plan of plans) if (!plan.carry) for (const u of plan.users) if (u.mode === 3) oneShot.add(windowKey(u));
 
   const b = new TsarBuilder({ refBpm: arc.refBpm });
+  b.losses = arc.losses;            // the original's, and what this adds (§3.1)
   const pcm = new Map();
   let pcmBytes = 0;
   const pcmOf = async (n) => {
     let p = pcm.get(n);
     if (!p) {
       p = await readSample(arc, n);
+      if (p.bits > 8) b.losses |= TSAR_LOSS_8BIT;    // laid out by its top byte
       if (pcmBytes + p.data.byteLength > PCM_CACHE_BYTES) { pcm.clear(); pcmBytes = 0; }
       pcm.set(n, p);
       pcmBytes += p.data.byteLength;
@@ -123,24 +130,28 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
         continue;
       }
       const { at, r } = u;
-      const key = `${at.n}/${at.c}/${at.off}/${u.len}` + (r ? `|${r.n}/${r.c}/${r.off}` : "");
+      const key = windowKey(u);
       let w = windows.get(key);
       if (!w) {
         let data = spanFrames(await pcmOf(at.n), at, u.len);
         let dataR = r ? spanFrames(await pcmOf(r.n), r, u.len) : null;
         let synth = null;
-        if (data.length > SAMPLE_LEN_LIMIT) {
+        if (data.length > SAMPLE_LEN_LIMIT && oneShot.has(key)) {
+          log?.(`'${arc.samples[at.n].name}' ${u.len} frames, a one-shot: kept whole`);
+        } else if (data.length > SAMPLE_LEN_LIMIT) {
           cut++;
-          const looped = u.mode !== 0 && u.le - u.ls >= 2;
+          const looped = (u.mode === 1 || u.mode === 2) && u.le - u.ls >= 2;
           if (looped && u.le <= SAMPLE_LEN_LIMIT - 2) {
             data = data.subarray(0, SAMPLE_LEN_LIMIT);
             dataR = dataR?.subarray(0, SAMPLE_LEN_LIMIT) ?? null;
+            b.losses |= TSAR_LOSS_CUT_AFTER_LOOP;     // nothing a note reaches (§3.1)
             log?.(`'${arc.samples[at.n].name}' ${u.len} frames, looped: the first ${SAMPLE_LEN_LIMIT}`);
           } else {
             const [body, ls, le] = synthSustainLoop(data, SAMPLE_LEN_LIMIT, SF2_LOOP_HINT);
             data = body;
             dataR = dataR?.subarray(0, body.length) ?? null;
             synth = [ls, le];
+            b.losses |= TSAR_LOSS_TRUNCATED;
             log?.(`'${arc.samples[at.n].name}' ${u.len} frames${looped ? ", far loop" : ", unlooped"}: synthesized loop and decay`);
           }
         }
@@ -190,18 +201,19 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
         let ls, le, mode = null;
         if (w.synth) [ls, le, mode] = [w.synth[0], w.synth[1], 1];
         else { le = Math.min(u.le, len); ls = Math.min(u.ls, le); }
-        const rate = Math.min(0xffff, u.rate);
-        if (u.rate > 0xffff) geoOut.push([u.slot, u.patch ? u.patch.k : RECORD_REF, len, ps, ls, le, u.rate]);
+        // a one-shot kept whole may pass 16 bits: the fields clamped, IGeo the rest (§7.8)
+        if (Math.max(len, u.rate) > 0xffff) geoOut.push([u.slot, u.patch ? u.patch.k : RECORD_REF, len, ps, ls, le, u.rate]);
+        const [len16, ps16, ls16, le16, rate] = [len, ps, ls, le, u.rate].map((v) => Math.min(0xffff, v));
         if (u.patch) {
           const bb = u.patch.bytes;
-          w32(bb, 7, pl.addr); w16(bb, 11, len); w16(bb, 13, ps); w16(bb, 15, ls); w16(bb, 17, le); w16(bb, 19, rate);
+          w32(bb, 7, pl.addr); w16(bb, 11, len16); w16(bb, 13, ps16); w16(bb, 15, ls16); w16(bb, 17, le16); w16(bb, 19, rate);
           if (mode !== null) bb[23] = (bb[23] & ~0x07) | mode;
           const so = ixmpChanByteOffset(bb[0]);
           if (so >= 0 && w.stereo) w32(bb, so + 4, pl.addr + len);
           patchDecay.set(u.patch, w.synth !== null);
         } else {
           const rr = records.get(u.slot);
-          w32(rr, 0, pl.addr); w16(rr, 4, len); w16(rr, 6, rate); w16(rr, 8, ps); w16(rr, 10, ls); w16(rr, 12, le);
+          w32(rr, 0, pl.addr); w16(rr, 4, len16); w16(rr, 6, rate); w16(rr, 8, ps16); w16(rr, 10, ls16); w16(rr, 12, le16);
           if (mode !== null) rr[14] = (rr[14] & ~0x07) | mode;
           decayed.set(u.slot, w.synth !== null);
         }

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   openTsar, readProgram, readSample, readDocs, programBank, isTsar, parseGeometry, TSAR_FLAG_MULTICHANNEL,
+  TSAR_LOSS_8BIT, TSAR_LOSS_TRUNCATED, TSAR_LOSS_DOWNSAMPLED, TSAR_LOSS_CUT_AFTER_LOOP, TSAR_LOSS_MORE,
 } from "../../core/format/tsar.js";
 import { TsarBuilder, TSAR_DOCU_NAMES, wavFile8 } from "../../core/format/tsar-write.js";
 import { minifyTsar } from "../../core/format/tsar-minify.js";
@@ -38,6 +39,62 @@ const w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = (v >> 8) & 0xff; };
 const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0x10000)); };
 const w64 = (b, o, v) => { w32(b, o, v % 0x100000000); w32(b, o + 4, Math.floor(v / 0x100000000)); };
 
+test("minify: a one-shot is never cut — its loop points are no loop; kept whole, its length in IGeo", async () => {
+  const src = await openTsar(await bytesOf(sineArchive([
+    { frames: 90000, loop: [20000, 30000], mode: 3, name: "oneshot" },
+  ]).build({ source: "test", docs })));
+  const logs = [];
+  const { blob, cut } = await minifyTsar(src, { log: (m) => logs.push(m) });
+  assert.equal(cut, 0, logs.join("; "));
+  const arc = await openTsar(await bytesOf(blob));
+  assert.equal(arc.losses, TSAR_LOSS_8BIT, "nothing cut: no truncation, no cut after a loop");
+  assert.deepEqual(arc.samples.map((s) => s.frames), [90000], "the whole one-shot");
+  const p = await readProgram(arc, 0);
+  const r = p.records[0].bytes;
+  assert.equal(r[14] & 3, 3, "still a one-shot");
+  assert.equal(r[4] | (r[5] << 8), 0xffff, "its length clamped in the record");
+  const geo = parseGeometry(p.sections.find((s) => s.fourcc === "IGeo").payload);
+  assert.equal(geo.get("1:r").length, 90000, "and whole in IGeo");
+  for (const bpm of [125, 90]) {
+    assert.deepEqual((await programBank(arc, 0, { bpm })).sampleInstImage, (await programBank(src, 0, { bpm })).sampleInstImage,
+      `imports as the original did, at ${bpm} BPM`);
+  }
+});
+
+test("import: a long one-shot is resampled whole, never cut at its loop points, and stays a one-shot", async () => {
+  const arc = await openTsar(await bytesOf(sineArchive([
+    { frames: 200000, loop: [20000, 30000], mode: 3, name: "oneshot" },
+  ]).build({ source: "test", docs })));
+  const { doc, roots } = await tsarBank(arc, [0]);
+  const inst = doc.instruments[roots[0]];
+  assert.equal(inst.loopMode & 3, 3, "a one-shot still");
+  assert.ok(inst.sampleLength >= 65530 && inst.sampleLength <= 65535, `the whole of it: ${inst.sampleLength} frames`);
+  assert.ok(inst.samplingRate < 32000, `at the rate that holds it: ${inst.samplingRate} Hz`);
+  // as long as the recording (the rate is whole hertz): nothing cut at its loop
+  // points — a cut at 32 kHz would have kept about two seconds of the 4.5
+  assert.ok(Math.abs(inst.sampleLength / inst.samplingRate / (200000 / 44100) - 1) < 1e-4,
+    `${inst.sampleLength} frames at ${inst.samplingRate} Hz`);
+});
+
+test("losses (§3.1): bit 0 announces the high byte — written exactly when it has a mark, ignored unless set", async () => {
+  const at = 12 + 8 + 28 + 8 + 2;                  // RF64 form, ds64 with no table, tsHD's payload: offset 2
+  const written = async (losses) => {
+    const b = sineArchive([{ frames: 100, name: "s" }]);
+    b.losses = losses;
+    const bytes = await bytesOf(b.build({ source: "test", docs: [] }));
+    assert.equal(ascii(bytes, at - 10), "tsHD");
+    return bytes;
+  };
+  assert.deepEqual([...(await written(0xffff)).subarray(at, at + 2)], [0xff, 0x01], "the defined bits, bit 0 set for bit 8");
+  assert.deepEqual([...(await written(TSAR_LOSS_MORE)).subarray(at, at + 2)], [0, 0], "bit 0 alone announces nothing");
+  const bytes = await written(0xfe);
+  assert.deepEqual([bytes[at], bytes[at + 1]], [0xfe, 0], "no high mark: bit 0 clear");
+  bytes[at + 1] = 0x7f;
+  assert.equal((await openTsar(bytes)).losses, 0xfe, "the high byte not announced: ignored");
+  bytes[at] |= 1;
+  assert.equal((await openTsar(bytes)).losses, 0x7fff, "announced: read");
+});
+
 test("a project's instruments as an archive: each imports as the instrument it was", async () => {
   const doc = demo("16uba_baion.taud");
   const slots = doc.selectableInstrumentSlots().filter((s) => tsarExportable(doc, s));
@@ -48,6 +105,7 @@ test("a project's instruments as an archive: each imports as the instrument it w
   const arc = await openTsar(bytes);
   assert.equal(arc.version, 3);
   assert.equal(arc.source, "16uba_baion.taud");
+  assert.equal(arc.losses, 0, "a project's pool does not say what its samples went through");
   assert.equal(arc.copyright, "me");
   assert.equal(arc.end, bytes.length);
   assert.deepEqual((await readDocs(arc)).map((d) => d.name), TSAR_DOCU_NAMES);
@@ -79,7 +137,7 @@ test("only sampled and layered instruments go into an archive", () => {
  *  sine, so a loop has something to match), unlooped or with `loop`. */
 function sineArchive(specs) {
   const b = new TsarBuilder();
-  for (const { frames, rate = 44100, loop = null, name } of specs) {
+  for (const { frames, rate = 44100, loop = null, mode = 1, name } of specs) {
     const data = new Uint8Array(44 + 2 * frames);
     const pcm = new DataView(data.buffer, 44);
     for (let f = 0; f < frames; f++) pcm.setInt16(2 * f, Math.round(20000 * Math.sin(f * 0.05) * (1 - f / (2 * frames))), true);
@@ -90,7 +148,7 @@ function sineArchive(specs) {
     const n = b.addWav(data, { frames, channels: 1, name });
     const r = new Uint8Array(256);
     w32(r, 0, 0); w16(r, 4, Math.min(0xffff, frames)); w16(r, 6, rate);
-    if (loop) { w16(r, 10, loop[0]); w16(r, 12, loop[1]); r[14] = 1; }
+    if (loop) { w16(r, 10, loop[0]); w16(r, 12, loop[1]); r[14] = mode; }
     const sections = [];
     if (frames > 0xffff) {
       const g = new Uint8Array(24);
@@ -105,17 +163,22 @@ function sineArchive(specs) {
 }
 
 test("minify: samples 8-bit and at most 65535 frames, cut with a synthesized loop — the rest imports as it did", async () => {
-  const src = await openTsar(await bytesOf(sineArchive([
+  const sines = sineArchive([
     { frames: 30000, name: "short" },
     { frames: 100000, name: "long" },
     { frames: 90000, loop: [20000, 30000], name: "looped" },
-  ]).build({ source: "test", name: "Sines", docs })));
+  ]);
+  sines.losses = TSAR_LOSS_DOWNSAMPLED;
+  const src = await openTsar(await bytesOf(sines.build({ source: "test", name: "Sines", docs })));
+  assert.equal(src.losses, TSAR_LOSS_DOWNSAMPLED);
   const logs = [];
   const { blob, cut, carried } = await minifyTsar(src, { log: (m) => logs.push(m) });
   assert.equal(cut, 2);
   assert.equal(carried, 0);
   const arc = await openTsar(await bytesOf(blob));
   assert.equal(arc.info.INAM, "Sines", "the strings stay");
+  assert.equal(arc.losses, TSAR_LOSS_DOWNSAMPLED | TSAR_LOSS_8BIT | TSAR_LOSS_TRUNCATED | TSAR_LOSS_CUT_AFTER_LOOP | TSAR_LOSS_MORE,
+    "the original's losses, and its own (§3.1): a loop made (long), a cut after the loop (looped) — announced by bit 0");
   assert.deepEqual((await readDocs(arc)).map((d) => d.name), TSAR_DOCU_NAMES, "the documents stay");
   for (const s of arc.samples) {
     assert.ok(s.frames <= 65535);

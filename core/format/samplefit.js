@@ -11,7 +11,7 @@
 //
 // fitSamples(samples, loopsOf, opts) works in place on objects of the shape
 // samplefit.py describes: { data: Uint8Array (8-bit, $80 = zero), dataR:
-// Uint8Array|null, rate, loopNative: [b, e]|null, name } gaining ratio,
+// Uint8Array|null, rate, loopNative: [b, e]|null, oneShot?, name } gaining ratio,
 // synthLoop ([b, e]|null) and synthDecay (seconds|null).
 
 import { MINIFLOAT_LUT as MINUFLOAT_LUT } from "../engine/minifloat.js";
@@ -218,7 +218,7 @@ function rescaleRight(ms, transform) {
 /**
  * samplefit.fit_samples: every sample to the 65535-frame cap, then all of them
  * together into `budget` bytes. In place.
- * @param samples  [{data, dataR, rate, loopNative, name}] (ratio, synthLoop,
+ * @param samples  [{data, dataR, rate, loopNative, oneShot?, name}] (ratio, synthLoop,
  *                 synthDecay set here)
  * @param loopsOf  (sample) → iterable of [begin, end], every loop an
  *                 instrument plays out of it, in its native frames
@@ -257,7 +257,11 @@ export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSy
       ms.synthDecay = decay ? SF2_SYNTH_DECAY_SEC : null;
     };
 
-    if (rateFit >= SF2_RESAMPLE_FLOOR_HZ) {
+    if (ms.oneShot) {
+      // it plays to its end: nothing of it may be cut, at any rate
+      fitWhole();
+      log?.(`'${ms.name}' ${nativeLen} frames, a one-shot: resampled whole to fit`);
+    } else if (rateFit >= SF2_RESAMPLE_FLOOR_HZ) {
       fitWhole();
       log?.(`'${ms.name}' ${nativeLen} frames: resampled whole to fit`);
     } else if (!ms.loopNative) {

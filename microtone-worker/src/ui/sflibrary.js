@@ -40,7 +40,10 @@
 import * as opfs from "../storage/opfs.js";
 import { downloadBlob } from "../storage/import-export.js";
 import { tsarSoundfont, sfzSoundfonts } from "../convert/convert.js";
-import { isTsar, openTsar } from "../../core/format/tsar.js";
+import {
+  isTsar, openTsar, TSAR_LOSS_TRUNCATED, TSAR_LOSS_LOSSY_SOURCE, TSAR_LOSS_8BIT, TSAR_LOSS_DOWNSAMPLED,
+  TSAR_LOSS_CHANNELS, TSAR_LOSS_FILTERED, TSAR_LOSS_CLIPPED, TSAR_LOSS_CUT_AFTER_LOOP,
+} from "../../core/format/tsar.js";
 import { TSAR_DOCU_NAMES } from "../../core/format/tsar-write.js";
 import { minifyTsar } from "../../core/format/tsar-minify.js";
 import { gunzipSync } from "../../core/vendor/fflate.esm.js";
@@ -95,15 +98,29 @@ export async function librarySoundfonts() {
   })).sort((a, b) => a.title.localeCompare(b.title) || (a.kind === "tsar" ? -1 : 1));
 }
 
+/** The header's losses (TAUD_SOUND_ARCHIVE.md §3.1), each bit and the key of
+ *  the words for it, most serious first; `harmless` marks lose nothing audible. */
+export const SF_LOSSES = Object.freeze([
+  { bit: TSAR_LOSS_LOSSY_SOURCE, key: "sf.lossLossySource" },
+  { bit: TSAR_LOSS_8BIT, key: "sf.loss8Bit" },
+  { bit: TSAR_LOSS_DOWNSAMPLED, key: "sf.lossDownsampled" },
+  { bit: TSAR_LOSS_FILTERED, key: "sf.lossFiltered" },
+  { bit: TSAR_LOSS_CLIPPED, key: "sf.lossClipped" },
+  { bit: TSAR_LOSS_CHANNELS, key: "sf.lossChannels" },
+  { bit: TSAR_LOSS_TRUNCATED, key: "sf.lossTruncated" },
+  { bit: TSAR_LOSS_CUT_AFTER_LOOP, key: "sf.lossCutAfterLoop", harmless: true },
+]);
+
 /** A stored archive's provenance (TAUD_SOUND_ARCHIVE.md §4.1) and size:
- *  { source, copyright, notes, name, programs, samples }, or null when the
+ *  { source, copyright, notes, name, programs, samples, losses }, or null when the
  *  file is not one (an older soundfont) or cannot be read. */
 export async function soundfontDetails(file) {
   if (!file.endsWith(EXT)) return null;
   try {
     const arc = await openTsar(await opfs.soundfontSource(file));
     return { source: arc.source, copyright: arc.copyright, notes: arc.notes,
-             name: arc.info?.INAM ?? null, programs: arc.programs.length, samples: arc.samples.length };
+             name: arc.info?.INAM ?? null, programs: arc.programs.length, samples: arc.samples.length,
+             losses: arc.losses };
   } catch {
     return null;
   }

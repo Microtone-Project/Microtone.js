@@ -44,6 +44,25 @@ NO_PROGRAM = 0xFF
 NO_FOLD = 0xFFFFFFFF
 FLAG_MULTICHANNEL = 0x01
 FLAG_DRUM_KIT = 0x02
+# The header's LOSSES (spec §3.1): what the samples lost on the way from their
+# recordings. They only accumulate; a clear bit is no promise.
+LOSS_TRUNCATED = 0x80
+LOSS_LOSSY_SOURCE = 0x40
+LOSS_8BIT = 0x20
+LOSS_DOWNSAMPLED = 0x10
+LOSS_CHANNELS = 0x08
+LOSS_FILTERED = 0x04
+LOSS_CLIPPED = 0x02
+LOSS_MORE = 0x01
+LOSS_CUT_AFTER_LOOP = 0x0100    # the high byte, announced by LOSS_MORE: nothing audible lost
+LOSS_KNOWN = 0x01FF
+
+
+def losses_word(losses: int) -> int:
+    """`losses` as written (§3.1): the defined bits, bit 0 set exactly when
+    one of the high byte is."""
+    v = losses & LOSS_KNOWN & ~LOSS_MORE
+    return v | LOSS_MORE if v > 0xFF else v
 POOL_SIZE = 0x800000          # a Taud pool (version 1 maps stay inside one)
 U32_MAX = 0xFFFFFFFF
 RECORD_SIZE = 256
@@ -369,6 +388,7 @@ class TsarWriter:
 
     def __init__(self, ref_bpm: int = 125, tmp_dir: str = None):
         self.ref_bpm = int(ref_bpm)
+        self.losses = 0            # the header's losses (§3.1): OR in what was done to a sample
         self.programs = []
         self.samples = []          # [(frames, channels, fold, name, wav length, bits)]
         self._by_hash = {}
@@ -458,7 +478,7 @@ class TsarWriter:
         src = source.encode('utf-8')[:0xFFFF]
         cpr = copyright.encode('utf-8')[:0xFFFF]
         nts = notes.replace('\r\n', '\n').replace('\r', '\n').encode('utf-8')
-        hd = struct.pack('<HHIIHH', TSAR_VERSION, 0, len(self.programs), len(self.samples),
+        hd = struct.pack('<HHIIHH', TSAR_VERSION, losses_word(self.losses), len(self.programs), len(self.samples),
                          self.ref_bpm, 0)
         pv = (struct.pack('<H', len(src)) + src + struct.pack('<H', len(cpr)) + cpr
               + struct.pack('<I', len(nts)) + nts)
@@ -541,6 +561,7 @@ class TsarReader:
         self.rf64 = hdr[:4] == b'RF64'
         end = 8 + struct.unpack_from('<I', hdr, 4)[0]
         self.version = None
+        self.losses = 0
         self.source = self.copyright = self.notes = ''
         self.programs, self.samples = [], []
         table = []
@@ -575,7 +596,9 @@ class TsarReader:
             raise ValueError(f"TSAR version {self.version} in a{'n RF64' if self.rf64 else ' RIFF'} form")
 
     def _tsHD(self, b):
-        self.version, _, _, _, self.ref_bpm, _ = struct.unpack_from('<HHIIHH', b, 0)
+        self.version, losses, _, _, self.ref_bpm, _ = struct.unpack_from('<HHIIHH', b, 0)
+        # the high byte only where bit 0 announces it (§3.1)
+        self.losses = losses if losses & LOSS_MORE else losses & 0xFF
 
     def _tsPV(self, b):
         a = struct.unpack_from('<H', b, 0)[0]

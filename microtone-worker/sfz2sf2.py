@@ -76,6 +76,11 @@ except ImportError:
     sys.exit("error: sfz2sf2.py needs numpy (pip install numpy)")
 
 VERBOSE = False
+# What the samples lost on the way in, for an archive's header (TAUD_SOUND_ARCHIVE.md
+# §3.1): 'wide' a sample had more than 8 bits (an 8-bit archive is a loss then),
+# 'clipped' floating-point or 32-bit audio went beyond 16 bits' range, 'channels'
+# a sample had more than two channels.
+LOSSES = set()
 
 
 def vprint(*a):
@@ -457,6 +462,8 @@ def read_wav_frames(w):
         return np.zeros((0, c), np.int16)
     a = np.frombuffer(raw, np.uint8, n * w.block).reshape(n, w.block)[:, :c * b]
     a = np.ascontiguousarray(a).reshape(n * c, b)
+    if b > 1 or w.kind == 'float':
+        LOSSES.add('wide')
     if w.kind == 'float':
         x = np.frombuffer(a.tobytes(), '<f4' if b == 4 else '<f8').astype(np.float64)
         v = np.floor(x * 32768.0 + 0.5)
@@ -471,6 +478,9 @@ def read_wav_frames(w):
         v = (v + 128) >> 8
     else:
         v = (np.frombuffer(a.tobytes(), '<i4').astype(np.int64) + 32768) >> 16
+    # 32768 is full scale rounded up, a step at most: only beyond it is a clip
+    if v.max() > 32768 or v.min() < -32768:
+        LOSSES.add('clipped')
     return np.clip(v, -32768, 32767).astype(np.int16).reshape(n, c)
 
 
@@ -881,6 +891,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     chans = [0] if w.channels == 1 else [0, 1]
     if w.channels > 2:
         gone.note('samples with more than two channels (first two kept)')
+        LOSSES.add('channels')
     side_recs = []
     for ch in chans:
         k = (path, ch, reverse)
@@ -1745,6 +1756,9 @@ def main():
         if not made:
             sys.exit("error: no instrument in it could be converted")
         notes = source_notes(inp)
+        writer.losses |= ((tsar.LOSS_8BIT if 'wide' in LOSSES and not args.bits16 else 0)
+                          | (tsar.LOSS_CLIPPED if 'clipped' in LOSSES else 0)
+                          | (tsar.LOSS_CHANNELS if 'channels' in LOSSES else 0))
         total = writer.write(out, source=args.source or os.path.basename(inp) or name,
                              notes=notes, name=name,
                              comment=("Left out: " + "; ".join(report) + ".") if report else '',

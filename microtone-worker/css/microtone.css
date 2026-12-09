@@ -2320,6 +2320,8 @@ button.nota-assign { font-size: 0.85rem; }
 .sf-details dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 0.8rem; margin: 0 0 0.6rem; }
 .sf-details dt { color: var(--dim); }
 .sf-details dd { margin: 0; overflow-wrap: anywhere; }
+.sf-details .sf-losses { margin: 0; padding-left: 1.1em; }
+.sf-details .sf-loss-harmless { color: var(--dim); }
 .sf-details h4 { margin: 0.6rem 0 0.3rem; font-size: inherit; color: var(--dim); font-weight: normal; }
 .sf-details .sf-notes {
   font-family: var(--mono-font); font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere;

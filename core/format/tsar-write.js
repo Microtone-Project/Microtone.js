@@ -10,12 +10,13 @@
 //   const b = new TsarBuilder({ refBpm: 125 });
 //   const n = b.addSample([left, right], 44100, "Piano C4");   // 8-bit channels
 //   b.addProgram({ name, records: [{slot, bytes}], map: [{addr, sample: n}], sections });
+//   b.losses |= TSAR_LOSS_8BIT;                                 // what it did (§3.1)
 //   const blob = b.build({ source: "My song.taud", docs });
 //
 // The result is a Blob of parts, so a large archive is never one buffer.
 
 import { gzipSync } from "../vendor/fflate.esm.js";
-import { TSAR_VERSION, TSAR_NO_BANK, TSAR_NO_PROGRAM, TSAR_NO_FOLD, TSAR_FLAG_MULTICHANNEL } from "./tsar.js";
+import { TSAR_VERSION, TSAR_NO_BANK, TSAR_NO_PROGRAM, TSAR_NO_FOLD, TSAR_FLAG_MULTICHANNEL, tsarLossesWord } from "./tsar.js";
 
 /** The documents an archive carries (§4.3), in this order. */
 export const TSAR_DOCU_NAMES = Object.freeze(["TAUD_SOUND_ARCHIVE.md", "TAUD_FILE_FORMAT.md"]);
@@ -91,6 +92,7 @@ export function docuPayload({ name, text = null, gz = null }) {
 export class TsarBuilder {
   constructor({ refBpm = 125 } = {}) {
     this.refBpm = refBpm;
+    this.losses = 0;        // the header's losses (§3.1): OR in what was done to a sample
     this.samples = [];      // [{ chunk (the wav chunk), frames, channels, fold, name }]
     this.programs = [];     // [{ name, bank, program, flags, records, poolSize, payload }]
     this._byHash = new Map();
@@ -174,6 +176,7 @@ export class TsarBuilder {
     if (!source) throw new Error("tsar: an archive must name its source");
     const hd = new Uint8Array(16);
     put16(hd, 0, TSAR_VERSION);
+    put16(hd, 2, tsarLossesWord(this.losses));
     put32(hd, 4, this.programs.length);
     put32(hd, 8, this.samples.length);
     put16(hd, 12, this.refBpm);
