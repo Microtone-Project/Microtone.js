@@ -37,6 +37,41 @@ function makeEnv(defaultValue) {
   return a;
 }
 
+/** LFO waveforms — S $3x/$4x/$5x and an instrument's auto-vibrato (engine
+ *  spec §6.2; the C engine's LFO_WAVE_*). HALF starts the shape half a cycle
+ *  on: sine down first, a ramp from the middle line, a square from the trough. */
+export const LFO_WAVE = Object.freeze({
+  SINE: 0, RAMP_DOWN: 1, SQUARE: 2, RANDOM: 3, RAMP_UP: 4, SQUARE_UP: 5, SQUARE_DOWN: 6, HALF: 8,
+});
+
+/** Byte 186's auto-vibrato waveform: bits 2…4 the shape, bit 7 HALF. */
+export function vibWaveOfFlag(flag) {
+  return ((flag >>> 2) & 7) | ((flag >>> 4) & LFO_WAVE.HALF);
+}
+
+/** `flag` with its auto-vibrato waveform replaced by `wave` (LFO_WAVE code). */
+export function flagWithVibWave(flag, wave) {
+  return (flag & ~0x9c) | ((wave & 7) << 2) | ((wave & LFO_WAVE.HALF) << 4);
+}
+
+const LFO_SECOND_SET = [LFO_WAVE.RAMP_UP, LFO_WAVE.SQUARE_UP, LFO_WAVE.SQUARE_DOWN, LFO_WAVE.RAMP_UP];
+
+/** The waveform an S $3x/$4x/$5x command selects, from its 16-bit argument:
+ *  `{ wave, keep }`, keep = bit 2 (the phase carries over a new note). */
+export function lfoWaveOfCommand(arg) {
+  const x = (arg >>> 8) & 0xf;
+  const shape = (x & 8) ? LFO_SECOND_SET[x & 3] : (x & 3);
+  return { wave: shape | ((arg & 0x80) ? LFO_WAVE.HALF : 0), keep: (x & 4) !== 0 };
+}
+
+/** The argument's low twelve bits (`$xyy`) that select `wave`, for S $3/$4/$5:
+ *  OR in `sub << 12`. */
+export function lfoCommandBits(wave, keep = false) {
+  const shape = wave & 7;
+  const x = shape <= 3 ? shape : shape === LFO_WAVE.RAMP_UP ? 8 : shape === LFO_WAVE.SQUARE_UP ? 9 : 0xa;
+  return ((x | (keep ? 4 : 0)) << 8) | ((wave & LFO_WAVE.HALF) && shape !== LFO_WAVE.RANDOM ? 0x80 : 0);
+}
+
 /**
  * One Ixmp "extra sample" patch — overlays sample-scope state on a base
  * instrument for a (noteVal, rowVolume) rectangle. Optional v/p/f/P/x blocks
@@ -1134,8 +1169,8 @@ export class TaudInst {
    *  hand it to the background pool as the New Note Action says, the way the
    *  next note would (spec §5.3 step 13). */
   get retrigFollowsNna() { return (this.instrumentFlag & 0x40) !== 0; }
-  /** 0=sine, 1=ramp-down, 2=square, 3=random, 4=ramp-up (FT2). */
-  get vibratoWaveform() { return (this.instrumentFlag >>> 2) & 0x07; }
+  /** The auto-vibrato waveform, an LFO_WAVE code (HALF included). */
+  get vibratoWaveform() { return vibWaveOfFlag(this.instrumentFlag); }
   get sampleDetuneSigned() {
     const v = this.sampleDetune & 0xffff;
     return v >= 0x8000 ? v - 0x10000 : v;

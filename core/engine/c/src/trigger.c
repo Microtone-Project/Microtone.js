@@ -125,7 +125,7 @@ void te_apply_active_sample(TaudVoice *v, const TaudInst *inst, const TaudPatch 
         v->activeVibratoSweep = vibDefer ? inst->vibratoSweep : patch->vibratoSweep;
         v->activeVibratoDepth = vibDefer ? inst->vibratoDepth : patch->vibratoDepth;
         v->activeVibratoRate = vibDefer ? inst->vibratoRate : patch->vibratoRate;
-        v->activeVibratoWaveform = patch->vibratoWaveform == 0xff ? inst_vibrato_waveform(inst) : patch->vibratoWaveform;
+        v->activeVibratoWaveform = patch->vibratoWaveform == 0xff ? inst_vibrato_waveform(inst) : patch->vibratoWaveform & 0x0f;
         if (te_patch_is_stereo(patch)) {
             v->activeChanCount = 2;
             v->activeChanMode = patch->chanMode;

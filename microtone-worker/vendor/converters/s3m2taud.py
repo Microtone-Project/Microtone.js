@@ -66,6 +66,7 @@ from taud_common import (
     SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, vcol_set, vol_from64, vol_from_unit, pcol_set, note_pitch,
     put_cell, blank_pattern,
+    LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_SQUARE_DOWN, LFO_HALF, lfo_s_arg,
     EFF_A, EFF_B, EFF_C, EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_M, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R, EFF_S, EFF_T,
     EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y, EFF_Z,
@@ -263,8 +264,11 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
 
 class S3MRow:
     """One cell in a pattern grid."""
-    __slots__ = ('note','inst','vol','effect','effect_arg')
+    __slots__ = ('note','inst','vol','effect','effect_arg','vib_wave')
     def __init__(self):
+        # The channel's S3x waveform where this row plays a vibrato (H, U,
+        # K), else None (mark_vibrato_waves).
+        self.vib_wave   = None
         self.note       = S3M_NOTE_EMPTY   # 0xFF=empty, 0xFE=off, else (oct<<4|pitch)
         self.inst       = 0
         self.vol        = -1               # -1 = not set (use instrument default)
@@ -322,6 +326,20 @@ def encode_note(s3m_note: int) -> int:
         return NOTE_NOP
     semitones = (octave - 4) * 12 + pitch
     return note_pitch(TAUD_C4 + semitones * 4096 / 12)
+
+
+# Scream Tracker 3's vibrato shapes as Taud's LFO_WAVE codes (st3play
+# s_vibrato, a port of ST3.21's: vibsin, vibramp, vibsqu, added to the
+# PERIOD). Its sine bends DOWN first — Taud's half a cycle on; its ramp falls
+# from the crest, as Taud's ramp down (but for a first step on the middle
+# line); its square is down for half a cycle and on the note for the other;
+# its random is the sine read at a counter that jumps (approximate).
+ST3_VIBRATO_WAVES = (LFO_SINE | LFO_HALF, LFO_RAMP_DOWN, LFO_SQUARE_DOWN, LFO_RANDOM)
+
+
+def st3_vibrato_s_arg(x: int) -> int:
+    """The S $3 argument for ST3's S3x: x & 3 the shape, x & 4 keeps the phase."""
+    return lfo_s_arg(3, ST3_VIBRATO_WAVES[x & 3], (x & 4) != 0)
 
 
 def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0,
@@ -433,7 +451,9 @@ def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == EFF_S:
         sub = (arg >> 4) & 0xF
         val = arg & 0xF
-        if sub in (0x1, 0x2, 0x3, 0x4, 0xB, 0xC, 0xD, 0xE):
+        if sub == 0x3:
+            return (TOP_S, st3_vibrato_s_arg(val), None, None)
+        if sub in (0x1, 0x2, 0x4, 0xB, 0xC, 0xD, 0xE):
             vprint(f"    dropped S{sub:01X} at ch{ch} row{row}")
             return (TOP_S, (sub << 12) | (val << 8), None, None)
         if sub == 0x5:
@@ -499,6 +519,23 @@ def resolve_st3_recalls(cue_grids: list, num_channels: int) -> None:
                         row.effect_arg = last_arg[ch]
                     else:
                         last_arg[ch] = row.effect_arg
+
+
+def mark_vibrato_waves(cue_grids: list, num_channels: int) -> None:
+    """In-place: give every vibrato row (H, U, K) the channel's S3x waveform as
+    it stands there, walking the cues in play order (each its own copy of its
+    pattern). build_pattern writes it beside the vibrato as S $3x: ST3's
+    DEFAULT shape — its sine, down first — is not Taud's, and a waveform written
+    once would be missed by playback started later."""
+    wave = [0] * num_channels
+    for grid in cue_grids:
+        for r in range(PATTERN_ROWS):
+            for ch in range(min(num_channels, len(grid))):
+                row = grid[ch][r]
+                if row.effect == EFF_S and ((row.effect_arg >> 4) & 0xF) == 0x3:
+                    wave[ch] = row.effect_arg & 0xF
+                elif row.effect in (EFF_H, EFF_U, EFF_K):
+                    row.vib_wave = wave[ch]
 
 
 def carry_extra_fine_slides(cue_grids: list, num_channels: int) -> int:
@@ -756,7 +793,9 @@ def build_pattern(s3m_grid: list, ch_idx: int, default_pan: int,
         else:
             pan = COL_EMPTY
 
-        put_cell(out, r, note=note, inst=inst, vol=vol, pan=pan, fx=op, arg=arg)
+        # A vibrato carries its waveform beside it (mark_vibrato_waves).
+        op2, arg2 = (TOP_S, st3_vibrato_s_arg(row.vib_wave)) if row.vib_wave is not None else (TOP_NONE, 0)
+        put_cell(out, r, note=note, inst=inst, vol=vol, pan=pan, fx=op, arg=arg, fx2=op2, arg2=arg2)
     return bytes(out)
 
 
@@ -913,6 +952,7 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
 
     vprint(f"  [{song_label}] resolving ST3 shared-memory recalls…")
     resolve_st3_recalls(pats, 32)
+    mark_vibrato_waves(pats, 32)
     if not h.linear_slides:
         n_fine = carry_extra_fine_slides(pats, 32)
         if n_fine:

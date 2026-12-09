@@ -95,6 +95,15 @@
 #define NUM_INST_SLOTS (AUDITION_SLOT + 1)
 
 #define LFO_PHASE_STEPS 1088
+/* LFO waveforms (S $3x/$4x/$5x, an instrument's auto-vibrato): spec §6.2. */
+#define LFO_WAVE_SINE 0
+#define LFO_WAVE_RAMP_DOWN 1
+#define LFO_WAVE_SQUARE 2
+#define LFO_WAVE_RANDOM 3
+#define LFO_WAVE_RAMP_UP 4
+#define LFO_WAVE_SQUARE_UP 5
+#define LFO_WAVE_SQUARE_DOWN 6
+#define LFO_WAVE_HALF 8
 #define LFO_STEPS_PER_ENTRY 17
 #define AUTOVIB_PHASE_STEPS 1024
 #define AUTOVIB_DEPTH_MUL 43
@@ -667,7 +676,11 @@ static inline bool inst_nna_key_lift(const TaudInst *i) { return inst_new_note_a
 /* Byte 186 bit 6: Q's retrigger hands the outgoing sound to the background
  * pool per the New Note Action instead of cutting it (spec §5.7). */
 static inline bool inst_retrig_follows_nna(const TaudInst *i) { return (i->instrumentFlag & 0x40) != 0; }
-static inline int inst_vibrato_waveform(const TaudInst *i) { return (i->instrumentFlag >> 2) & 0x07; }
+/* Byte 186: bits 2…4 the waveform, bit 7 half a cycle on (LFO_WAVE_HALF). */
+static inline int inst_vibrato_waveform(const TaudInst *i)
+{
+    return ((i->instrumentFlag >> 2) & 0x07) | ((i->instrumentFlag >> 4) & LFO_WAVE_HALF);
+}
 static inline int inst_sample_detune_signed(const TaudInst *i)
 {
     int v = i->sampleDetune & 0xffff;

@@ -43,6 +43,7 @@ from taud_common import (
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_fine64, vol_from64, pcol_set, note_pitch,
     put_cell, blank_pattern,
     J_SEMI_TABLE,
+    LFO_SQUARE, LFO_HALF, lfo_s_arg,
     d_arg_to_col, pt_slide_nibbles, pt_volume_slide, resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
     loop_resample_ratio, scale_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
@@ -95,8 +96,11 @@ class ModSample:
                  'sample_data','c2spd','flags')
 
 class ModRow:
-    __slots__ = ('period','inst','effect','effect_arg','vol_set')
+    __slots__ = ('period','inst','effect','effect_arg','vol_set','vib_wave')
     def __init__(self):
+        # The channel's E4x nibble where this row plays a vibrato (4xy, 6xy),
+        # else None (mark_vibrato_waves).
+        self.vib_wave   = None
         self.period     = 0      # 0 = empty / no trigger
         self.inst       = 0      # 0 = no instrument set
         self.effect     = 0      # PT effect digit ($0..$F)
@@ -271,6 +275,37 @@ def period_to_taud_note(period: int) -> float:
 
 # ── PT effect → Taud effect ──────────────────────────────────────────────────
 
+def pt_vibrato_s_arg(x: int) -> int:
+    """The S $3 argument for ProTracker's vibrato waveform E4x. Its vibrato
+    bends the pitch DOWN first (pt2-clone vibrato2, PT 1.1b mt_Vibrato2: the
+    offset is added to the PERIOD in the first half-cycle), so every shape is
+    Taud's half a cycle on: sine down first, the ramp down from the middle
+    line, the square from the trough. $3 is a square too — ProTracker has no
+    random. Bit 2 keeps the phase over a new note, as Taud's."""
+    shape = LFO_SQUARE if (x & 3) == 3 else x & 3
+    return lfo_s_arg(3, shape | LFO_HALF, (x & 4) != 0)
+
+
+def mark_vibrato_waves(patterns: list, order_list: list, n_channels: int) -> None:
+    """In-place: give every vibrato row (4xy, 6xy) the channel's E4x waveform
+    as it stands there, walking the cues in play order (each cue has its own
+    copy of its pattern). build_pattern writes it beside the vibrato as S $3x,
+    since ProTracker's DEFAULT shape — its sine, down first — is not Taud's,
+    and a waveform written once would be missed by playback started later."""
+    wave = [0] * n_channels
+    for order in order_list:
+        if order >= len(patterns):
+            continue
+        grid = patterns[order]
+        for r in range(MOD_PATTERN_ROWS):
+            for ch in range(min(n_channels, len(grid))):
+                row = grid[ch][r]
+                if row.effect == 0xE and ((row.effect_arg >> 4) & 0xF) == 0x4:
+                    wave[ch] = row.effect_arg & 0xF
+                elif row.effect in (0x4, 0x6):
+                    row.vib_wave = wave[ch]
+
+
 def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0) -> tuple:
     """Return (taud_op, taud_arg16, vol_override, pan_override).
 
@@ -366,13 +401,15 @@ def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0) -> tuple:
         if sub == 0x3:
             return (TOP_S, 0x1000 | (x << 8), None, None)
         if sub == 0x4:
-            return (TOP_S, 0x3000 | (x << 8), None, None)
+            return (TOP_S, pt_vibrato_s_arg(x), None, None)
         if sub == 0x5:
             return (TOP_S, 0x2000 | (x << 8), None, None)
         if sub == 0x6:
             return (TOP_S, 0xB000 | (x << 8), None, None)
         if sub == 0x7:
-            return (TOP_S, 0x4000 | (x << 8), None, None)
+            # Tremolo waveform → S $4x. ProTracker's tremolo goes up first, as
+            # Taud's; its $3 is a square, as its $2 (pt2-clone tremolo).
+            return (TOP_S, lfo_s_arg(4, LFO_SQUARE if (x & 3) == 3 else x & 3, (x & 4) != 0), None, None)
         if sub == 0x8:
             # Coarse pan (4-bit): nibble 0..15 across the whole 0..255.
             return (TOP_NONE, 0, None, pcol_set(x * 17))
@@ -665,7 +702,10 @@ def build_pattern(grid: list, ch_idx: int, default_pan: int,
         else:
             pan = COL_EMPTY
 
-        put_cell(out, r, note=note_taud, inst=row.inst, vol=vol, pan=pan, fx=op, arg=arg)
+        # A vibrato carries its waveform beside it (mark_vibrato_waves).
+        op2, arg2 = (TOP_S, pt_vibrato_s_arg(row.vib_wave)) if row.vib_wave is not None else (TOP_NONE, 0)
+        put_cell(out, r, note=note_taud, inst=row.inst, vol=vol, pan=pan, fx=op, arg=arg,
+                 fx2=op2, arg2=arg2)
     return bytes(out)
 
 
@@ -774,6 +814,7 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
 
     vprint(f"  [{song_label}] resolving PT per-effect recalls…")
     resolve_pt_recalls(patterns, cue_orders, n_channels)
+    mark_vibrato_waves(patterns, cue_orders, n_channels)
 
     init_speed, _ = find_initial_bpm_speed(patterns, cue_orders)
     relocate_late_note_delays(patterns, cue_orders, n_channels, init_speed)

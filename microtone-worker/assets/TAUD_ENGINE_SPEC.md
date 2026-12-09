@@ -1371,7 +1371,7 @@ elif rate ≠ 0:  ramp = min((t × rate) >> 8, depth)          (IT: ramp acceler
 else:           ramp = depth
 ```
 
-with `t` the ticks since the trigger. The pitch delta is `(lfo × ramp × 43) >> 12`, and the phase advances by `speed` modulo 1024. Waveform 4 is the ramp up of [§6.2](#6-2-the-lfo)'s table.
+with `t` the ticks since the trigger. The pitch delta is `(lfo × ramp × 43) >> 12`, and the phase advances by `speed` modulo 1024. The waveform, half-cycle bit included, is [§6.2](#6-2-the-lfo)'s.
 
 **Both bytes are the source tracker's field × 4.** IT's `Vis` and `Vid` and XM's rate and depth are 6-bit; the record widens them, and every number in this section is written for the widened scale. Depth 255 — the record's maximum, and IT's `Vid` 64 — is ±1 semitone, ±341 note-word units (±5461 steps); the `× 43 >> 12` is that calibration and the response is linear below it. Speed 255 is a cycle every four ticks, speed 4 one every 256. A producer that writes the source field unscaled therefore sounds a quarter of the intended depth at a quarter of the intended rate — not a rounding difference, an audibly different instrument.
 
@@ -1387,15 +1387,21 @@ Auto-vibrato's 1024 is the same reasoning at the other scale. A tracker advances
 
 An 8-bit speed byte therefore spans the same rate range as a 4-bit nibble with 17× the resolution: 1088 ticks per cycle at `$01`, 4.27 at `$FF` — and `$FF` is exactly where a source tracker's `$F` lands. Both the division and the modulo run once per voice per **tick**, never per sample, so neither costs anything worth a power-of-two compromise.
 
-| Waveform | Value |
-|---|---|
-| 0 — sine | A 64-entry signed sine table, amplitude ±$7F |
-| 1 — ramp down | `$7F − (index << 2)` |
-| 2 — square | `+$7F` for the first half of the cycle, `−$7F` for the second |
-| 3 — random | A fresh uniform byte, biased to −$80…+$7F |
-| 4 — ramp up | `(index << 2) − $7F`, the ramp down negated |
+| Waveform | Value | As it plays |
+|---|---|---|
+| 0 — sine | A 64-entry signed sine table, amplitude ±$7F | from the middle line, up first |
+| 1 — ramp down | `$7F − (index << 2)` | from the crest |
+| 2 — square | `+$7F` for the first half of the cycle, `−$7F` for the second | from the crest, both sides of the note |
+| 3 — random | A fresh uniform byte, biased to −$80…+$7F | — |
+| 4 — ramp up | `(index << 2) − $7F`, the ramp down negated | from the trough |
+| 5 — square up only | `+$7F` for the first half, 0 for the second | above the note, then on it (Impulse Tracker's) |
+| 6 — square down only | `−$7F` for the first half, 0 for the second | below the note, then on it (Scream Tracker 3's) |
 
-`S $3x`, `S $4x` and `S $5x` select waveform 4 with bit 3 of `x` (`$8`, or `$C` with no restart on a note); its two low bits are reserved. An instrument's auto-vibrato selects it with its own waveform field.
+A positive value raises the pitch, the volume or the pan's right-hand side. Waveform 7 reads as 3.
+
+**Half a cycle on.** Every waveform but random may also be read **half a cycle on**: the index is `(index + 32) & 63` before the table is read, so the shape starts where it would otherwise be halfway through — the sine down first, the ramp down and the ramp up from the middle line, the square from the trough (and the one-sided squares on the note). It is part of the waveform, applied where the table is read and never where the phase is reset: a phase that carries over a note keeps its place, and switching between a shape and its half-cycle twin moves the sound at once. 32 entries is exactly half a cycle on both phase scales (544 of 1088 steps, 512 of 1024), so the shift is exact. On random it does nothing. It is what gives the trackers' shapes exactly: ProTracker's and FastTracker 2's vibrato bends the pitch down first in all three shapes (its ramp is the ramp down from the middle line), and FastTracker 2's auto-vibrato ramps start on the middle line.
+
+`S $3x`, `S $4x` and `S $5x` select waveforms 4, 5 and 6 with bit 3 of `x` (`$8`, `$9`, `$A`; `$C`, `$D`, `$E` with no restart on a note; `$B` and `$F` are reserved and read as `$8` and `$C`), and half a cycle on with bit 7 of the argument's low byte ([Note Effects](TAUD_NOTE_EFFECTS.md)). An instrument's auto-vibrato selects its waveform with its own field, and half a cycle on with a bit beside it ([File Format §7.1](TAUD_FILE_FORMAT.md), byte 186; an `Ixmp` patch's byte 30).
 
 Waveform 3 is genuinely random and is the reason some songs never render bit-identically twice ([§13](#13-determinism)).
 

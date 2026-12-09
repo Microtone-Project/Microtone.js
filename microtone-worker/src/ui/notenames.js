@@ -122,9 +122,9 @@ const S_LAYOUT = {
   0x0: "o1..", // S $0x00  Amiga LED filter
   0x1: "o1..", // S $1x00  glissando
   0x2: "o1..", // S $2x00  fine-tune
-  0x3: "o1..", // S $3x00  vibrato waveform
-  0x4: "o1..", // S $4x00  tremolo waveform
-  0x5: "o1..", // S $5x00  panbrello waveform
+  0x3: "o122", // S $3xyy  vibrato waveform; yy bit 7 half a cycle on
+  0x4: "o122", // S $4xyy  tremolo waveform
+  0x5: "o122", // S $5xyy  panbrello waveform
   0x6: "o1..", // S $6x00  fine pattern delay
   0x7: "o1..", // S $7x00  note/instrument action
   0x8: "o111", // S $80xx  set lane pan (9-bit angle in surround)

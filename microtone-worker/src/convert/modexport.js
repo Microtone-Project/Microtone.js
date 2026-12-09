@@ -26,7 +26,7 @@
 
 import { EffectOp, tuningRatioOf } from "../../core/engine/tables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
-import { envPresent } from "../../core/engine/inst.js";
+import { envPresent, LFO_WAVE, lfoWaveOfCommand } from "../../core/engine/inst.js";
 import { CUE_EMPTY } from "../../core/format/taud-const.js";
 import { PT_PERIODS, isPeriodPreset, pitchTablePresets } from "../../core/tuning/pitchtables.js";
 import { unescapeName } from "../../core/format/names.js";
@@ -207,6 +207,26 @@ function slideNibbles(xy) {
   return down !== 0 ? down : up !== 0 ? up << 4 : 0;
 }
 
+/** ProTracker's E4x/E7x nibble for S $3x/$4x's argument. ProTracker's
+ *  vibrato bends DOWN first: its sine and square are Taud's half a cycle on,
+ *  and its ramp Taud's ramp down from the middle line; its tremolo goes up
+ *  first, as Taud's. It has no random ($3 is a square), no one-sided square
+ *  and no ramp up: those, and a phase the other way, are the nearest. */
+function ptLfoNibble(arg, pitch, rounded) {
+  const W = LFO_WAVE;
+  const { wave, keep } = lfoWaveOfCommand(arg);
+  const shape = wave & 7, half = (wave & W.HALF) !== 0;
+  let x;
+  if (shape === W.SINE || shape === W.RAMP_DOWN || shape === W.SQUARE) {
+    x = shape;
+    if (half !== pitch) rounded();
+  } else {
+    x = shape === W.RAMP_UP ? 1 : shape === W.RANDOM ? 0 : 2;
+    rounded();
+  }
+  return x | (keep ? 4 : 0);
+}
+
 /**
  * The ProTracker effect for a cell's effect column: {fx, arg} (or {fx: 9, off}
  * for a sample offset, which is scaled once the sample is known), null for
@@ -317,8 +337,8 @@ function effectColumn(cell, st, bad, rounded) {
         case 0x0: return { fx: 0xe, arg: x };
         case 0x1: return { fx: 0xe, arg: 0x30 | x };
         case 0x2: return { fx: 0xe, arg: 0x50 | x };
-        case 0x3: return { fx: 0xe, arg: 0x40 | x };
-        case 0x4: return { fx: 0xe, arg: 0x70 | x };
+        case 0x3: return { fx: 0xe, arg: 0x40 | ptLfoNibble(a, true, rounded) };
+        case 0x4: return { fx: 0xe, arg: 0x70 | ptLfoNibble(a, false, rounded) };
         case 0x8:
           if (x !== 0) { bad("effect", { fx: "S $8xxx" }); return null; }
           return { fx: 8, arg: lo };
@@ -647,7 +667,6 @@ export function exportModSong(doc, songIndex) {
   const title = unescapeName(storedTitle);
 
   // ── the song's own settings ──
-  if (narrowed.lost.effect2 > 0) warnings.add("effect2", { n: narrowed.lost.effect2 });
   if (narrowed.lost.position > 0) warnings.add("position", { n: narrowed.lost.position });
   if ((song.globalFlags & 3) !== 1) errors.add("toneMode");
   if (song.tickRate < 1 || song.tickRate > SPEED_MAX) errors.add("speed", { n: song.tickRate });
@@ -684,8 +703,9 @@ export function exportModSong(doc, songIndex) {
     inst: 0, cutPending: false,
     mem: { d: 0, ef: 0, j: 0, k: 0, l: 0, q: 0 },
     porta: 0, vibSpeed: 0, vibDepth: 0,
+    wave: [0, 0],   // the E4x and E7x nibbles in force (ProTracker starts at 0)
   }));
-  let roundedCount = 0, droppedCount = 0, keyOffCount = 0;
+  let roundedCount = 0, droppedCount = 0, keyOffCount = 0, lfoLost = 0;
   const rounded = () => { roundedCount++; };
   for (let c = 0; c < orders; c++) {
     const rowLimit = infos[c].rowLimit;
@@ -733,6 +753,19 @@ export function exportModSong(doc, songIndex) {
         }
 
         let main = effectColumn(cell, st, bad, rounded);
+        if (cell.lfo2 !== undefined) {
+          // A waveform beside the effect (an importer writes one beside every
+          // vibrato): nothing to write when ProTracker already plays that
+          // shape there, else E4x/E7x if the effect column is free.
+          const sub2 = (cell.lfo2 >>> 12) & 0xf;
+          let exact = sub2 !== 5;   // ProTracker has no panbrello
+          const nib = sub2 === 5 ? 0 : ptLfoNibble(cell.lfo2, sub2 === 3, () => { exact = false; });
+          const k = sub2 === 3 ? 0 : 1;
+          if (sub2 === 5) lfoLost++;
+          else if (exact && nib === st.wave[k]) { /* already in force */ }
+          else if (main === null) { main = { fx: 0xe, arg: (k === 0 ? 0x40 : 0x70) | nib }; if (!exact) rounded(); }
+          else lfoLost++;
+        }
         let vol = volumeColumn(cell, rounded);
         let pan = null;
         if (cell.panEff === SEL_SET) {
@@ -769,12 +802,16 @@ export function exportModSong(doc, songIndex) {
             if (pt.arg >>> 4) st.vibSpeed = pt.arg >>> 4;
             if (pt.arg & 0xf) st.vibDepth = pt.arg & 0xf;
           }
+          if (pt.fx === 0xe && (pt.arg >>> 4) === 4) st.wave[0] = pt.arg & 0xf;
+          if (pt.fx === 0xe && (pt.arg >>> 4) === 7) st.wave[1] = pt.arg & 0xf;
         }
       }
       chans[channelOf[li]] = out;
     }
     grid.push(chans);
   }
+
+  if (narrowed.lost.effect2 + lfoLost > 0) warnings.add("effect2", { n: narrowed.lost.effect2 + lfoLost });
 
   // ── instruments ──
   // One finding per kind of metainstrument, naming every one the song plays.

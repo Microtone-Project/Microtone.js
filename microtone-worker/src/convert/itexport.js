@@ -38,7 +38,7 @@
 import { EffectOp, tuningRatioOf, attenGainOf } from "../../core/engine/tables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
 import { minifloatToDouble } from "../../core/engine/minifloat.js";
-import { patchVibratoInherits, patchIsStereo, envPresent } from "../../core/engine/inst.js";
+import { patchVibratoInherits, patchIsStereo, envPresent, LFO_WAVE, lfoWaveOfCommand } from "../../core/engine/inst.js";
 import { unescapeName } from "../../core/format/names.js";
 import { isDefaultMastering } from "../../core/format/mastering-section.js";
 import { cueInfo } from "../doc/document.js";
@@ -186,6 +186,22 @@ function fineSlide(letter, m, linear, rounded) {
   return { fx: letter, arg: 0xf0 | clamp(Math.round(quarters / 4), 1, 15) };
 }
 
+/** Impulse Tracker's LFO waveform (S3x/S4x/S5x, a sample's Vit) for a Taud
+ *  LFO_WAVE code: IT's sine (up first), ramp down (from the crest), square (up
+ *  only) and random are Taud's exactly; every other shape is the nearest, and
+ *  `exact` false. */
+function itLfoWave(wave) {
+  const W = LFO_WAVE;
+  switch (wave) {
+    case W.SINE: return { x: 0, exact: true };
+    case W.RAMP_DOWN: return { x: 1, exact: true };
+    case W.SQUARE_UP: return { x: 2, exact: true };
+    case W.RANDOM: case W.RANDOM | W.HALF: return { x: 3, exact: true };
+  }
+  const shape = wave & 7;
+  return { x: shape === W.SINE ? 0 : shape === W.RAMP_DOWN || shape === W.RAMP_UP ? 1 : 2, exact: false };
+}
+
 /**
  * The IT effect for a cell's effect column, {fx, arg}, or null for none.
  * `st.mem` resolves the recalls IT keeps differently: Taud's D, K and L each
@@ -276,8 +292,15 @@ function effectColumn(cell, st, ctx) {
       const sub = (a >>> 12) & 0xf, x = (a >>> 8) & 0xf;
       const s = (n) => ({ fx: fx("S"), arg: (n << 4) | x });
       switch (sub) {
-        case 0x1: case 0x3: case 0x4: case 0x5: case 0x7: case 0xb:
+        case 0x1: case 0x7: case 0xb:
           return s(sub);
+        case 0x3: case 0x4: case 0x5: {
+          // IT has no keep-the-phase variant (it ignores S34 and up).
+          const { wave, keep } = lfoWaveOfCommand(a);
+          const w = itLfoWave(wave);
+          if (!w.exact || keep) rounded();
+          return { fx: fx("S"), arg: (sub << 4) | w.x };
+        }
         case 0x6: case 0xc: case 0xe:
           return x === 0 ? null : s(sub); // a zero there does nothing in Taud
         case 0xd:
@@ -654,7 +677,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   const title = unescapeName(storedTitle);
 
   // ── the song's own settings ──
-  if (narrowed.lost.effect2 > 0) warnings.add("effect2", { n: narrowed.lost.effect2 });
+
   if (narrowed.lost.position > 0) warnings.add("position", { n: narrowed.lost.position });
   const toneMode = song.globalFlags & 3;
   if (toneMode > 1) errors.add("toneMode");
@@ -679,6 +702,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
 
   // ── walk the song in cue order: Taud cells → IT cells (notes pending) ──
   const counts = { rounded: 0, dropped: 0, fastFade: 0, porta: 0, envelopeLength: 0 };
+  let lfoLost = 0;   // waveforms beside an effect that IT had no room for
   const rounded = () => { counts.rounded++; };
   const referenced = new Set();
   const triggers = new Map();      // slot → [{note, vol}]
@@ -691,6 +715,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   // voice's, offset and all.
   const state = Array.from({ length: lanes }, () => ({
     slot: 0, vol: 63, pan: null, axis: null, shift: 0, mem: { d: 0, k: 0, l: 0 },
+    wave: [0, 0, 0],   // the S3x, S4x and S5x waveforms in force (IT starts at 0)
   }));
   const grid = [];
   for (let c = 0; c < orders; c++) {
@@ -749,6 +774,18 @@ export function exportItSong(doc, songIndex, opts = {}) {
         if (cell.volEff === SEL_SET && cell.note < 0x20) { st.vol = cell.vol; st.v64 = vol64(cell); }
 
         let main = effectColumn(cell, st, ctx);
+        if (cell.lfo2 !== undefined) {
+          // A waveform beside the effect (an importer writes one beside a
+          // vibrato): nothing to write when IT already plays that shape there,
+          // else S3x/S4x/S5x if the effect column is free.
+          const sub2 = (cell.lfo2 >>> 12) & 0xf;
+          const { wave, keep } = lfoWaveOfCommand(cell.lfo2);
+          const w = itLfoWave(wave);
+          const exact = w.exact && !keep;
+          if (exact && w.x === st.wave[sub2 - 3]) { /* already in force */ }
+          else if (main === null) { main = { fx: fx("S"), arg: (sub2 << 4) | w.x }; if (!exact) rounded(); }
+          else lfoLost++;
+        }
         const vol = volumeColumn(cell);
         let pan = panColumn(cell);
         // The lane's opening pan is the channel's (the header), and the
@@ -787,6 +824,9 @@ export function exportItSong(doc, songIndex, opts = {}) {
         }
         it.vc = vc;
         if (main) { it.fx = main.fx; it.arg = main.arg; }
+        if (main && main.fx === fx("S") && (main.arg >>> 4) >= 3 && (main.arg >>> 4) <= 5) {
+          st.wave[(main.arg >>> 4) - 3] = main.arg & 0xf;
+        }
         // An effect that moves the channel's pan leaves it unknown.
         if (main && (main.fx === fx("X") || main.fx === fx("P") || main.fx === fx("Y") ||
             (main.fx === fx("S") && (main.arg >>> 4) === 8))) st.pan = null;
@@ -795,6 +835,8 @@ export function exportItSong(doc, songIndex, opts = {}) {
     }
     grid.push({ rows: rowLimit, chans });
   }
+
+  if (narrowed.lost.effect2 + lfoLost > 0) warnings.add("effect2", { n: narrowed.lost.effect2 + lfoLost });
 
   // ── instrument plans: velocity bands × variants per Taud slot ──
   const slots = [...referenced].filter((s) => s >= 1).sort((a, b) => a - b);
@@ -1196,7 +1238,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
       // IT ramps the depth in by ViR/256 a tick; FT2's sweep is the ticks to
       // full depth, and none at all (0) is full depth at once.
       vir = vib.rate > 0 ? vib.rate : vib.sweep > 0 ? clamp(Math.round((vid * 256) / vib.sweep), 1, 255) : 255;
-      vit = vib.wave <= 3 ? vib.wave : 1;
+      vit = itLfoWave(vib.wave & 0x0f).x;
     }
     const gain = attenGainOf(src.atten);
     const gvl = clamp(Math.round(64 * gain), 0, 64);

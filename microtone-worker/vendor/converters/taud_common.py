@@ -399,6 +399,37 @@ def cell_pan_sel(b, base) -> int:
 
 # 12-TET semitone → Taud J-arpeggio byte (high byte of pitch delta).
 # byte = round(semitone * 4096 / 12 / 256) = round(semitone * 4 / 3).
+# ── LFO waveforms (S $3x/$4x/$5x, an instrument's auto-vibrato) ─────────────
+# The engine's LFO_WAVE codes (engine spec §6.2; core/engine/inst.js LFO_WAVE):
+# a shape, plus LFO_HALF to start it half a cycle on — the sine down first, a
+# ramp from the middle line, a square from the trough.
+LFO_SINE = 0
+LFO_RAMP_DOWN = 1          # from the crest
+LFO_SQUARE = 2             # up first, both sides of the note
+LFO_RANDOM = 3
+LFO_RAMP_UP = 4            # from the trough
+LFO_SQUARE_UP = 5          # up for half a cycle, then the note (Impulse Tracker's)
+LFO_SQUARE_DOWN = 6        # down for half a cycle, then the note (Scream Tracker 3's)
+LFO_HALF = 8
+
+
+def lfo_s_arg(sub: int, wave: int, keep: bool = False) -> int:
+    """The S argument that selects LFO waveform `wave` for S $3 (vibrato),
+    $4 (tremolo) or $5 (panbrello): the nibble's low bits the shape (bit 3 the
+    second set: ramp up, square up only, square down only), bit 2 `keep` (the
+    phase carries over a new note), the low byte's bit 7 LFO_HALF."""
+    shape = wave & 7
+    x = shape if shape <= 3 else {LFO_RAMP_UP: 8, LFO_SQUARE_UP: 9, LFO_SQUARE_DOWN: 0xA}[shape]
+    half = 0x80 if (wave & LFO_HALF) and shape != LFO_RANDOM else 0
+    return (sub << 12) | ((x | (4 if keep else 0)) << 8) | half
+
+
+def inst_flag_vib_wave(wave: int) -> int:
+    """Byte 186's auto-vibrato waveform bits for `wave`: bits 2…4 the shape,
+    bit 7 LFO_HALF. OR them into the NNA and retrigger bits."""
+    return ((wave & 7) << 2) | ((wave & LFO_HALF) << 4)
+
+
 J_SEMI_TABLE = [0x00, 0x01, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09,
                 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11, 0x13, 0x14]
 

@@ -496,13 +496,14 @@ At the default 50 Hz tick rate: stored 1 ≈ 20.5 s, stored 32 ≈ 640 ms, store
 #### Byte 186 — instrument flag
 
 ```
-0b 0R N www nn
+0b HR N www nn
 ```
 
 | Bits | Field |
 |---|---|
 | `Nnn` (0…1, 5) | New Note Action: 0 = key-off, 1 = note cut, 2 = continue, 3 = note fade, 4 = release (see below) |
-| `www` (2…4) | Auto-vibrato waveform: 0 = sine, 1 = ramp down, 2 = square, 3 = random, 4 = ramp up |
+| `www` (2…4) | Auto-vibrato waveform: 0 = sine, 1 = ramp down, 2 = square, 3 = random, 4 = ramp up, 5 = square up only, 6 = square down only; 7 reads as 3 ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)) |
+| `H` (7) | The auto-vibrato waveform starts **half a cycle on**: the sine down first, a ramp from the middle line, a square from the trough. Ignored with random |
 | `R` (6) | On retrigger (`Q`): 0 = note cut, the note restarts in place; 1 = follow the New Note Action, the outgoing sound ghosted as a fresh note would ghost it ([Engine Specification §5.7](TAUD_ENGINE_SPEC.md)) |
 
 **`Nnn` is ONE three-bit number, not two bits and a flag.** Bit 5 is its high bit, and the auto-vibrato waveform happens to sit between the halves; the five values above are the whole of it. An implementation that reads bit 5 as an independent "release" flag beside a two-bit action mints combinations the format does not define — "note cut with release" — which no editor can show and no writer has any way to mean. Values 5…7 are undefined and **MUST** read as 0, key-off.
@@ -1428,7 +1429,7 @@ Patch records are **variable length**. Each begins with a version byte that is r
 | 27 | `U8` | Auto-vibrato sweep |
 | 28 | `U8` | Auto-vibrato depth |
 | 29 | `U8` | Auto-vibrato rate |
-| 30 | `U8` | Auto-vibrato waveform, bits 0…2; **`$FF` = no override** |
+| 30 | `U8` | Auto-vibrato waveform, bits 0…2, and bit 3 **half a cycle on** (byte 186's `www` and `H`); bits 4…7 **RESERVED** (0); **`$FF` = no override** |
 
 The first four fields define a rectangle over pitch × volume space. A trigger's **alternatives** are the patches whose rectangles contain it, other than fallback patches, in list order. **The trigger sounds one of its alternatives**: in mode 0 the first, in modes 1 and 2 the one whose turn it is ([below](#round-robin-and-random)). With no alternative it sounds the first fallback patch that contains it, and with none of those either, the base record's sample fields unchanged.
 
@@ -2056,3 +2057,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-02 | `sEdt` — song editor state ([§9.21](#9-21-sedt-song-editor-state)): a song's marker, whether its transport counts bars and beats, and per-cue row highlights, in a self-sized fixed block and self-sized cue records. Players are unaffected |
 | 2026-12-03 | `IRel` — release triggers ([§9.22](#9-22-irel-release-triggers)), RESERVED: an instrument's release instrument, sounded when a note is let go, with its flags, decay and a guard over both names. No player acts on it yet |
 | 2026-12-09 | `IRel` is played ([§9.22](#9-22-irel-release-triggers), [Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)): no longer reserved, and the seventh Project-Data section a player must honour. No byte changes meaning |
+| 2026-12-09 | LFO waveforms ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): auto-vibrato waveforms 5 (square up only) and 6 (square down only); byte 186 bit 7 and an `Ixmp` patch's byte 30 bit 3 start the auto-vibrato **half a cycle on**. A record or patch written before has neither (5 and 6 were undefined), so it sounds as it did |

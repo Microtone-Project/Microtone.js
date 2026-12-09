@@ -62,7 +62,6 @@ import { dragGrip, focusGrip } from "../components/dragsort.js";
 import { lampButton } from "../components/lampbutton.js";
 import { hex2, rangeToStr } from "../notenames.js";
 import { noteGlyph, rangeGlyph } from "../components/noteglyph.js";
-import { MOTIF } from "../../../core/fonts/motifglyphs.js";
 import { fmGraphSvg } from "../fmgraph.js";
 import {
   oplFields, oplOpBytes, oplKindBytes, oplSwitchBytes, oplChannelBytes, oplConnectionBytes,
@@ -93,6 +92,7 @@ import { unescapeName, escapeNonAscii } from "../../../core/format/names.js";
 import { isStereoSample } from "../../doc/document.js";
 import {
   baseStereoPatchIndex, packDupCheck, DCT_LANE, envPresent, envCarry, fmPrincipalIsDsp,
+  vibWaveOfFlag, flagWithVibWave,
 } from "../../../core/engine/inst.js";
 import {
   annHex2, annFilter, annFadeout, azimuthLabel, elevationLabel,
@@ -106,6 +106,7 @@ import { INTN_FOURCC } from "../../../core/format/inst-notation-section.js";
 import { IREL_FOURCC, IREL_KEY, IREL_LIVE } from "../../../core/format/release-section.js";
 import { instNotationOptions, instNotationValue, instNotationFromValue } from "../notationpick.js";
 import { EnvAxis, paintEnvGraph, attachEnvGraph, envClipButtons } from "../envgraph.js";
+import { VIB_SHAPES } from "../vibwaves.js";
 
 const ENV_TABS = [
   { key: "volEnvelopes", loopKey: "volEnvLoop", susKey: "volEnvSustainWord", labelKey: "inst.tabVolEnv",
@@ -1629,16 +1630,16 @@ export class InstrumentsView {
       this.filterOffRow(),
     );
 
-    // Each waveform button shows its wave in Motif Grid's waveform glyphs —
-    // two periods, so the button is a generous target — and names it in the
-    // tooltip.
+    // Each waveform button shows its wave as it plays, from where it starts,
+    // in Motif Grid's waveform glyphs — two periods, so the button is a
+    // generous target — and names it in the tooltip. Which of them share a
+    // waveform through the half-cycle bit is the file's business, not the
+    // person's (vibwaves.js).
     const wave = (g) => ({ glyph: g + g, cls: "wave-btn" });
     this.group(t("inst.grpVibrato"),
-      this.selectRow(t("inst.vibWaveLabel"), (inst.instrumentFlag >> 2) & 7,
-        [[0, t("inst.vibSine"), wave(MOTIF.WAVE_SINE)], [1, t("inst.vibRampDown"), wave(MOTIF.WAVE_RAMP_DOWN)],
-         [2, t("inst.vibSquare"), wave(MOTIF.WAVE_SQUARE)], [3, t("inst.vibRandom"), wave(MOTIF.WAVE_RANDOM)],
-         [4, t("inst.vibRampUp"), wave(MOTIF.WAVE_RAMP_UP)]],
-        flagSet(7, 2), t("inst.vibWaveTitle")),
+      this.selectRow(t("inst.vibWaveLabel"), vibWaveOfFlag(inst.instrumentFlag),
+        VIB_SHAPES.map((w) => [w.code, t(w.key), wave(w.glyph)]),
+        (v) => this.setField("instrumentFlag", flagWithVibWave(inst.instrumentFlag, v)), t("inst.vibWaveTitle")),
       this.sliderRow(t("inst.vibSpeed"), inst.vibratoSpeed, 0, 255, fSet("vibratoSpeed"), { ann: annHex2, title: t("inst.vibSpeedTitle") }),
       this.sliderRow(t("inst.vibDepth"), inst.vibratoDepth, 0, 255, fSet("vibratoDepth"), { ann: annHex2, title: t("inst.vibDepthTitle") }),
       this.sliderRow(t("inst.vibSweep"), inst.vibratoSweep, 0, 255, fSet("vibratoSweep"), { ann: annHex2, title: t("inst.vibSweepTitle") }),

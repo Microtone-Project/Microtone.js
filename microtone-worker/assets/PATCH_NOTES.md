@@ -18,6 +18,15 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - It travels with its instrument: a duplicate copies it, a renumber, an import from a bank or a sound archive and **Clean up** carry it, and renaming either instrument keeps the pair.
 - SFZ instruments added to the soundfont library now keep their release samples (`trigger=release`, `release_key`, with `rt_decay` and `rt_dead`) as the program's release instrument, where before they were left out. Add a library again to pick them up.
 
+**Vibrato shapes from every tracker, exactly**: vibrato, tremolo, panbrello and an instrument's auto-vibrato can now start anywhere in their cycle, and play the one-sided squares Impulse Tracker and Scream Tracker 3 use, so imported songs wobble the way they did in the tracker they came from.
+
+- The Instruments view's vibrato shape now has a button for every shape as it plays, each drawn as it moves: sine up or down first, ramp down from the top or the middle, ramp up from the bottom or the middle, square up or down first, square up only, square down only, and random.
+- `S $3xyy`, `S $4xyy` and `S $5xyy` gain the two one-sided squares (`$9` up only, `$A` down only; `$D` and `$E` keep the phase), and `$80` in the low byte starts any shape half a cycle on.
+- ProTracker, FastTracker 2 and Scream Tracker 3 modules now bend the pitch down first, as those trackers do; importing writes the shape beside each vibrato, so playing from the middle of a song hears it too.
+- Fixed: an XM instrument's auto-vibrato played the wrong shape — a square played a ramp, a ramp down played a square and a ramp up played random — because its type was copied without being translated.
+- Fixed: a ProTracker `E $43` (square vibrato) played a random vibrato, Impulse Tracker's `S3x` values above 3, which Impulse Tracker ignores, changed the vibrato, and an Impulse Tracker song with Old Effects on had its vibrato the wrong way up.
+- Exporting to MOD or IT writes the vibrato shape only where that format does not already play it.
+
 ## Version 5.3.2 (2026-12-08)
 
 **Sound archives: minify them, save your own instruments as one, and archives past 4 GB**: an archive in the soundfont library can now be made much smaller, a project's instruments can be saved into the library as an archive, and an archive may now be larger than 4 GB.

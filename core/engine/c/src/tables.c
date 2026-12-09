@@ -195,15 +195,22 @@ void te_build_tables(TaudEngine *e)
 
 int te_advance_lfo_phase(int pos, int speed) { return (pos + speed) % LFO_PHASE_STEPS; }
 
+/* `wave` is LFO_WAVE_* (0…6), plus LFO_WAVE_HALF to read the shape half a
+ * cycle on (spec §6.2): sine down first, the ramps from the middle line, the
+ * square from the trough. 32 entries is half the table exactly, on both phase
+ * scales. Random has no phase and ignores it. */
 int te_lfo_sample(TaudEngine *e, int pos, int wave)
 {
     int idx = ((unsigned)pos >> 2) & 0x3f;
-    if (wave == 4) return (idx << 2) - 0x7f;   /* ramp up: ramp down negated */
-    switch (wave & 3) {
-    case 0: return MOD_SIN_TABLE[idx];
-    case 1: return 0x7f - (idx << 2);
-    case 2: return idx < 32 ? 0x7f : -0x7f;
-    default: return ((int)(te_random(e) * 256) & 0xff) - 0x80;
+    if (wave & LFO_WAVE_HALF) idx = (idx + 32) & 0x3f;
+    switch (wave & 7) {
+    case LFO_WAVE_SINE: return MOD_SIN_TABLE[idx];
+    case LFO_WAVE_RAMP_DOWN: return 0x7f - (idx << 2);
+    case LFO_WAVE_SQUARE: return idx < 32 ? 0x7f : -0x7f;
+    case LFO_WAVE_RAMP_UP: return (idx << 2) - 0x7f;   /* ramp down negated */
+    case LFO_WAVE_SQUARE_UP: return idx < 32 ? 0x7f : 0;
+    case LFO_WAVE_SQUARE_DOWN: return idx < 32 ? -0x7f : 0;
+    default: return ((int)(te_random(e) * 256) & 0xff) - 0x80;   /* 3, and 7 */
     }
 }
 

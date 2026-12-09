@@ -45,14 +45,23 @@ export const MOTIF = Object.freeze({
   NOTE_CUT: "\uF031",
   FADE: "\uF032",
   FAST_FADE: "\uF033",
-  // Vibrato (and LFO) waveforms, two cells, one period edge to edge — written
-  // twice they draw two seamless periods.
+  // Vibrato (and LFO) waveforms, two cells, one period edge to edge, drawn
+  // from where the LFO starts (engine spec §6.2) — written twice they draw two
+  // seamless periods. The ramps start on the crest (down) and in the trough
+  // (up), the squares on the crest (up first) or in the trough (down first);
+  // _MID ramps start on the middle line, _ONLY squares go one side of it.
   WAVE_SINE: "\uF040",
   WAVE_RAMP_DOWN: "\uF041",
   WAVE_SQUARE: "\uF042",
   WAVE_RANDOM: "\uF043",
   WAVE_RAMP_UP: "\uF044",
   WAVE_TRIANGLE: "\uF045",
+  WAVE_SINE_DOWN: "\uF046",
+  WAVE_RAMP_DOWN_MID: "\uF047",
+  WAVE_RAMP_UP_MID: "\uF048",
+  WAVE_SQUARE_DOWN: "\uF049",
+  WAVE_SQUARE_UP_ONLY: "\uF04A",
+  WAVE_SQUARE_DOWN_ONLY: "\uF04B",
 });
 
 /** Unicode's own accidentals, one cell (Unicode 18.0 for the last five). */

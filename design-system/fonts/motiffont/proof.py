@@ -9,7 +9,7 @@ from pathlib import Path
 PUA = "".join(chr(c) for c in (0xF000, 0xF001, 0xF002, 0xF003, 0xF004, 0xF00C, 0xF00D, 0xF00E, 0xF00F))
 DW = "".join(chr(c) for c in range(0xF010, 0xF01B))
 SENT = "".join(chr(c) for c in range(0xF030, 0xF034))
-WAVES = "".join(chr(c) * 2 + " " for c in range(0xF040, 0xF045))
+WAVES = "".join(chr(c) * 2 + " " for c in range(0xF040, 0xF04C))
 MUSIC = "\u266F\u266E\u266D\U0001D12A\U0001D12B\U0001D260\U0001D1EB\U0001D1EC\U0001D1ED\U0001D1EE"
 LU = "黃大太夾姑仲蕤林夷南無應"
 

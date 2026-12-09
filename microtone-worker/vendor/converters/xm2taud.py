@@ -64,6 +64,7 @@ from taud_common import (
     SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_fine64, vol_from64, vol_step64, pcol_set,
     note_pitch, put_cell, blank_pattern,
+    LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave,
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
@@ -124,8 +125,11 @@ class XMInstrument:
 
 class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
-                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed')
+                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave')
     def __init__(self):
+        # The channel's E4x waveform where this row plays a vibrato (4xy, 6xy,
+        # a volume column Bx), else None (mark_vibrato_waves_xm).
+        self.vib_wave = None
         # The note whose sample an instrument byte without a note of its own
         # names (mark_ft2_resets): the sounding note's.
         self.lookup_note = None
@@ -483,6 +487,24 @@ def _xm_volcol_pan_override(vc: int):
     return None
 
 
+def ft2_vibrato_s_arg(x: int) -> int:
+    """The S $3 argument for FT2's vibrato waveform E4x. FT2's vibrato, as
+    ProTracker's, bends the pitch DOWN first (ft2-clone doVibrato: the offset
+    goes onto the PERIOD in the first half-cycle), so every shape is Taud's
+    half a cycle on: sine down first, the ramp down from the middle line, the
+    square from the trough. $3 is a square too (no random). Bit 2 keeps the
+    phase over a new note."""
+    shape = LFO_SQUARE if (x & 3) == 3 else x & 3
+    return lfo_s_arg(3, shape | LFO_HALF, (x & 4) != 0)
+
+
+# FT2's auto-vibrato types as Taud's LFO_WAVE codes (ft2-clone
+# updateVolPanAutoVib, by PITCH; its replayer comments name the ramps by
+# period, its editor by pitch): 0 sine, up first; 1 square, up first, both
+# sides; 2 ramp down from the middle line; 3 ramp up from the middle line.
+XM_AUTOVIB_WAVES = (LFO_SINE, LFO_SQUARE, LFO_RAMP_DOWN | LFO_HALF, LFO_RAMP_UP | LFO_HALF)
+
+
 def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
                      amiga_mode: bool = False) -> tuple:
     """Map an XM effect (cmd, arg) → (taud_op, taud_arg16, vol_override, pan_override).
@@ -602,25 +624,16 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         if sub == 0x3:
             # Glissando control → S $1x.
             return (TOP_S, 0x1000 | (val << 8), None, None)
-        if sub in (0x4, 0x7):
-            # Vibrato (E4x → S $3x) and tremolo (E7x → S $4x) waveform; bit 2
-            # (no restart on a new note) is Taud's too. FT2 has three shapes
-            # (ft2-clone doVibrato / tremolo): 0 sine, 1 ramp, 2 and 3 square
-            # — no random. FT2's vibrato (as ProTracker's) bends DOWN first,
-            # Taud's (as IT's) up: every FT2 shape is Taud's half a cycle on.
-            # Taud cannot start an LFO there, so sine and square stay as they
-            # are, and the ramp — Taud's ramp down from its midpoint — becomes
-            # a ramp up, S $38 / S $3C, the nearer of the two (86 cents mean
-            # off on VibratoWaveforms.xm against 150). Its tremolo ramp is a
-            # ramp down but for an FT2 bug that flips it while the vibrato's
-            # position is past half its cycle (TremoloVibrato.xm, not kept).
+        if sub == 0x4:
+            return (TOP_S, ft2_vibrato_s_arg(val), None, None)
+        if sub == 0x7:
+            # Tremolo waveform (E7x → S $4x); bit 2 (no restart on a new
+            # note) is Taud's too. $3 is a square, as $2 (ft2-clone tremolo);
+            # its ramp is a ramp down but for an FT2 bug that flips it while
+            # the vibrato's position is past half its cycle (TremoloVibrato.xm,
+            # not kept).
             w = val & 3
-            if w == 3:
-                w = 2
-            if sub == 0x4 and w == 1:
-                w = 8
-            return (TOP_S, ((0x3 if sub == 0x4 else 0x4) << 12) | ((w | (val & 4)) << 8),
-                    None, None)
+            return (TOP_S, lfo_s_arg(4, LFO_SQUARE if w == 3 else w, (val & 4) != 0), None, None)
         if sub == 0x5:
             # Set finetune → S $2x: FT2's (x − 8) × 16 has $8 as no change,
             # as ScreamTracker's index that S $2x follows.
@@ -752,6 +765,26 @@ _FT2_WHOLE_MEM = {
 # E-subcommands and X-subcommands with a private nibble memory each.
 _FT2_E_MEM = {0x1: 'fine_up', 0x2: 'fine_down', 0xA: 'fvol_up', 0xB: 'fvol_down'}
 _FT2_X_MEM = {0x1: 'xfine_up', 0x2: 'xfine_down'}
+
+
+def mark_vibrato_waves_xm(patterns: list, n_channels: int) -> None:
+    """In place, in play order (`patterns` the per-position copies, [(grid,
+    rows)]): give every vibrato row (4xy, 6xy, a volume column Bx) the
+    channel's E4x waveform as it stands there. build_pattern_xm writes it
+    beside the vibrato as S $3x: FT2's DEFAULT shape — its sine, down first —
+    is not Taud's, and a waveform written once would be missed by playback
+    started later."""
+    wave = [0] * n_channels
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                if cell.effect == 0x0E and ((cell.effect_arg >> 4) & 0xF) == 0x4:
+                    wave[ch] = cell.effect_arg & 0xF
+                if cell.effect in (0x04, 0x06) or 0xB0 <= cell.volcol <= 0xBF:
+                    cell.vib_wave = wave[ch]
 
 
 def resolve_ft2_recalls(patterns: list, n_channels: int) -> int:
@@ -1388,7 +1421,7 @@ def _xm_sample_to_proxy(inst: XMInstrument, samp: XMSample,
     p.vib_speed   = min(255, (inst.vib_rate & 0xFF) * 4)
     p.vib_depth   = min(255, (inst.vib_depth & 0xFF) * 4)
     p.vib_sweep   = inst.vib_sweep & 0xFF
-    p.vib_wave    = inst.vib_type & 0x07
+    p.vib_wave    = XM_AUTOVIB_WAVES[inst.vib_type] if inst.vib_type < 4 else LFO_SINE  # FT2 plays >3 as its sine
 
     # Envelopes (volume + panning).
     p.vol_env_pts, p.vol_env_loop_word, p.vol_env_sus_word = _xm_envelope_to_taud(
@@ -1599,8 +1632,8 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
         inst_bin[base + 176] = s.vib_sweep & 0xFF
         inst_bin[base + 187] = s.vib_depth & 0xFF
         inst_bin[base + 188] = 0
-        # Inst flag byte: 0bb wwwnn — wwww=vib waveform, nn=NNA
-        inst_bin[base + 186] = ((s.vib_wave & 0x07) << 2) | (s.nna & 0x03)
+        # Inst flag byte: H0bN wwwnn — www the vib waveform, H its half cycle, nn=NNA
+        inst_bin[base + 186] = inst_flag_vib_wave(s.vib_wave) | (s.nna & 0x03)
         # SUSTAIN words at 189/191/193.
         struct.pack_into('<H', inst_bin, base + 189, vol_env_sus & 0xFFFF)
         struct.pack_into('<H', inst_bin, base + 191, pan_env_sus & 0xFFFF)
@@ -1804,6 +1837,13 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 vprint(f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} "
                        f"on vol-env-off instrument — no free slot for its mute")
 
+        # A vibrato carries its waveform beside it (mark_vibrato_waves_xm).
+        if cell.vib_wave is not None:
+            if op2 == TOP_NONE:
+                op2, arg2 = TOP_S, ft2_vibrato_s_arg(cell.vib_wave)
+            else:
+                vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+
         put_cell(out, r, note=note_taud, inst=taud_slot, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
 
@@ -1875,6 +1915,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
                 and h.order_list[pos] < len(patterns_template)]
     per_pos = [copy.deepcopy(patterns_template[h.order_list[pos]]) for pos in playable]
     n_rec = resolve_ft2_recalls(per_pos, h.channels)
+    mark_vibrato_waves_xm(per_pos, h.channels)
     if n_rec:
         vprint(f"  [{song_label}] {n_rec} FT2 effect-memory recall(s) resolved")
     resolve_pattern_delays_xm(per_pos, h.channels)

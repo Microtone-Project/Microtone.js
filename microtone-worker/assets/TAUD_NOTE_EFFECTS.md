@@ -371,7 +371,7 @@ Glissando (S $1x) snaps the output frequency to the nearest semitone ($0155 step
 
 ## H $xxyy — Vibrato with speed $xx and depth $yy
 
-**Plain.** Modulates pitch with a low-frequency oscillator (LFO). `$xx` is the LFO speed (high byte), `$yy` is the depth (low byte). On H rows the LFO accumulator advances at `$xx` per tick through a 1088-step lookup of the selected waveform (see S $3x). The current pitch offset is added to the lane's base pitch for the duration of each tick.
+**Plain.** Modulates pitch with a low-frequency oscillator (LFO). `$xx` is the LFO speed (high byte), `$yy` is the depth (low byte). On H rows the LFO accumulator advances at `$xx` per tick through a 1088-step lookup of the selected waveform (see `S $3xyy`). The current pitch offset is added to the lane's base pitch for the duration of each tick.
 
 **Compatibility.** ST3 `Hxy` uses 4-bit nibbles for speed and depth; convert by nibble-repeating each into Taud's bytes: ST3 `H27` → Taud `H $2277`. This preserves both exactly: the phase is 1088 steps precisely so that the nibble-repeat's factor of 17 divides out, and a converted LFO walks the same waveform entries on the same ticks as the tracker it came from (TAUD_ENGINE_SPEC.md §6.2). Converters **MUST NOT** scale the speed byte any other way — `x << 4` and friends are 6% off and the exactness is free. H and U share memory in Taud (they did in ST3 too).
 
@@ -401,7 +401,7 @@ on every tick (including tick 0):
     lfo_pos = (lfo_pos + memory_HU.speed) mod 1088
 ```
 
-At maximum speed and depth ($FFFF), peak `pitch_delta` is `$7F × $FF >> 6 ≈ $1FA` — about 1.5 semitones. On a fresh note, if the current LFO waveform retrigger bit is clear (S $3x with $x < $4), `lfo_pos` resets to 0. When the waveform is "random", a fresh random value is drawn every tick rather than read from the table.
+At maximum speed and depth ($FFFF), peak `pitch_delta` is `$7F × $FF >> 6 ≈ $1FA` — about 1.5 semitones. On a fresh note, if the current LFO waveform retrigger bit is clear (`S $3xyy` with `$x` < `$4`), `lfo_pos` resets to 0. When the waveform is "random", a fresh random value is drawn every tick rather than read from the table.
 
 ## U $xxyy — Fine vibrato with speed $xx and depth $yy
 
@@ -1302,9 +1302,9 @@ ProTracker `E5x` maps to Taud `S $2x00` with the same index meaning.
 
 **Implementation.** On the row, look up the offset from the table and add it to the lane's base pitch before any other per-tick effect processes. The offset persists until another S $2x command or a note-reset event.
 
-## S $3x00 — Vibrato LFO waveform
+## S $3xyy — Vibrato LFO waveform
 
-**Plain.** Selects the shape of the vibrato (H and U) oscillator.
+**Plain.** Selects the shape of the vibrato (H and U) oscillator, and where in it the vibrato starts.
 
 | $x | Waveform | Retrigger on new note? |
 |---|---|---|
@@ -1317,31 +1317,60 @@ ProTracker `E5x` maps to Taud `S $2x00` with the same index meaning.
 | $6 | Square | No |
 | $7 | Random | No |
 | $8 | Ramp up | Yes |
+| $9 | Square, up only | Yes |
+| $A | Square, down only | Yes |
 | $C | Ramp up | No |
+| $D | Square, up only | No |
+| $E | Square, down only | No |
 
-`$9`–`$B` and `$D`–`$F` are reserved: write `$8` or `$C`.
+`$B` and `$F` are reserved: write `$8` or `$C`.
 
-**Compatibility.** ST3 `S3x` and ProTracker `E4x` maps directly. FastTracker 2's `E4x` has no random shape: its `$3` (and `$7`) is a square, and its ramp, `$1`, becomes the ramp up (below). The ramp up is the shape an instrument's auto-vibrato calls waveform 4.
+`$yy` bit 7 (`$80`) starts the shape **half a cycle on**; its other bits are reserved, write 0. Each shape, as it plays:
 
-Every FastTracker 2 and ProTracker vibrato shape bends the pitch DOWN first, where Taud's (as Impulse Tracker's) bends it up: theirs is Taud's half a cycle on. Taud cannot start an oscillator there, so a converted sine or square runs the other way round; FastTracker 2's ramp — Taud's ramp down from its midpoint — is nearer the ramp up than the ramp down, and converts to it.
+| Command | Shape |
+|---|---|
+| `S $3000` | Sine, up first |
+| `S $3080` | Sine, down first |
+| `S $3100` | Ramp down, from the top |
+| `S $3180` | Ramp down, from the middle |
+| `S $3800` | Ramp up, from the bottom |
+| `S $3880` | Ramp up, from the middle |
+| `S $3200` | Square, up first (above and below the note) |
+| `S $3280` | Square, down first |
+| `S $3900` | Square, up for half a cycle, then on the note |
+| `S $3A00` | Square, down for half a cycle, then on the note |
+| `S $3300` | Random |
 
-**Implementation.** Store `vibrato_waveform = 4` when `$x & $8`, else `$x & $3`, and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`; random draws a fresh `rand() & $FF − $80` every tick. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0`.
+A positive LFO raises the pitch.
 
-## S $4x00 — Tremolo LFO waveform
+**Compatibility.** Every tracker's shapes have an exact command:
 
-**Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to S $3x, ramp up included.
+| Tracker | `0` | `1` | `2` | `3` |
+|---|---|---|---|---|
+| ProTracker `E4x`, FastTracker 2 `E4x` | `S $3080` | `S $3180` | `S $3280` | `S $3280` (no random) |
+| Scream Tracker 3 `S3x` | `S $3080` | `S $3100` | `S $3A00` | `S $3300` |
+| Impulse Tracker `S3x` | `S $3000` | `S $3100` | `S $3900` | `S $3300` |
+| Impulse Tracker `S3x`, Old Effects on | `S $3080` | `S $3800` | `S $3A00` | `S $3300` |
 
-**Compatibility.** ST3 `S4x` and ProTracker `E7x` maps directly.
+`$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
 
-**Implementation.** As for S $3x, but applied to R's separate state (`tremolo_waveform`, `tremolo_retrigger`, and tremolo `lfo_pos`).
+**Implementation.** Store `vibrato_waveform` = 4, 5 or 6 when `$x & $8` (by `$x & $3`: 0 and 3 give 4, 1 gives 5, 2 gives 6), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick. Half a cycle on reads the table at `(index + 32) & 63` ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0`.
 
-## S $5x00 — Panbrello LFO waveform
+## S $4xyy — Tremolo LFO waveform
 
-**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to S $3x, ramp up included.
+**Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included. A positive LFO raises the volume.
+
+**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. ST3 `S4x` maps directly. Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only).
+
+**Implementation.** As for `S $3xyy`, but applied to R's separate state (`tremolo_waveform`, `tremolo_retrigger`, and tremolo `lfo_pos`).
+
+## S $5xyy — Panbrello LFO waveform
+
+**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included.
 
 **Compatibility.** IT `S5x` maps directly.
 
-**Implementation.** As for S $3x, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`).
+**Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`).
 
 ## S $6x00 — Fine pattern delay
 
@@ -1881,10 +1910,10 @@ This table maps each PT effect to its Taud equivalent. Arguments follow PT's two
 | `E $1x` | `F $F00x` (Amiga mode, `f` set) | Fine pitch slide up; raw PT period units, applied in period space at tick 0 |
 | `E $2x` | `E $F00x` (Amiga mode, `f` set) | Fine pitch slide down; raw PT period units, applied in period space at tick 0 |
 | `E $3x` | `S $1x00` | Glissando control |
-| `E $4x` | `S $3x00` | Vibrato waveform |
+| `E $4x` | `S $3x80`, `$3` as `$2` | Vibrato waveform: ProTracker bends the pitch down first, so every shape is Taud's half a cycle on |
 | `E $5x` | `S $2x00` | Set fine-tune |
 | `E $6x` | `S $Bx00` | Pattern loop |
-| `E $7x` | `S $4x00` | Tremolo waveform |
+| `E $7x` | `S $4x00`, `$3` as `$2` | Tremolo waveform; ProTracker has no random |
 | `E $8x` | `S $80xx` or panning column `0.$xx` | Coarse pan (nibble-repeat) |
 | `E $9x` | `Q $0x00` | Retrigger |
 | `E $Ax` | Volume column `3.$1x` | Fine volume slide up |

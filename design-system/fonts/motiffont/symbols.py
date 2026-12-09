@@ -340,23 +340,52 @@ def fast_fade(c):
 
 
 # ── vibrato waveforms: two cells, edge to edge ─────────────────────────────
-# Each is one period that starts and ends at the same height on the cell
-# edges, cut vertically there, so "" draws two seamless periods.
+# Each is ONE period as the LFO plays it from its start (engine spec §6.2): a
+# shape that starts on the middle line starts there, one that starts on a
+# crest or in a trough starts there. Every period ends at the height it began
+# at, so "" draws two seamless periods: a shape that jumps at the period's
+# edge rises (or falls) back at the right edge, the riser set in by half a
+# stem so its ink stays in the cell and meets the next copy's start.
 
 WAVE_AMP = 225
 
 
+def _riser_x(c):
+    return 1200 - c.nib.a
+
+
 def wave_sine(c):
+    """Sine, up first."""
     nodes = sample(lambda t: (1200 * t, MID + WAVE_AMP * math.sin(2 * math.pi * t)), 0.0, 1.0, 48)
     return stroke(nodes, c.nib, "vcut", "vcut")
 
 
+def wave_sine_down(c):
+    """Sine, down first: the sine half a cycle on."""
+    nodes = sample(lambda t: (1200 * t, MID - WAVE_AMP * math.sin(2 * math.pi * t)), 0.0, 1.0, 48)
+    return stroke(nodes, c.nib, "vcut", "vcut")
+
+
 def wave_ramp_down(c):
+    """Ramp down from the crest, back up at the edge."""
+    a, x = WAVE_AMP, _riser_x(c)
+    return stroke([(0, MID + a), (x, MID - a), (x, MID + a + c.nib.b)], c.nib, "vcut")
+
+
+def wave_ramp_up(c):
+    """Ramp up from the trough, back down at the edge."""
+    a, x = WAVE_AMP, _riser_x(c)
+    return stroke([(0, MID - a), (x, MID + a), (x, MID - a - c.nib.b)], c.nib, "vcut")
+
+
+def wave_ramp_down_mid(c):
+    """Ramp down from the middle line: the ramp down half a cycle on."""
     a = WAVE_AMP
     return stroke([(0, MID), (600, MID - a), (600, MID + a), (1200, MID)], c.nib, "vcut", "vcut")
 
 
-def wave_ramp_up(c):
+def wave_ramp_up_mid(c):
+    """Ramp up from the middle line: the ramp up half a cycle on."""
     a = WAVE_AMP
     return stroke([(0, MID), (600, MID + a), (600, MID - a), (1200, MID)], c.nib, "vcut", "vcut")
 
@@ -366,10 +395,33 @@ def wave_triangle(c):
     return stroke([(0, MID), (300, MID + a), (900, MID - a), (1200, MID)], c.nib, "vcut", "vcut")
 
 
+def _square(c, first, second):
+    """Half a period at `first`, half at `second` (offsets from the middle
+    line), back to `first` at the edge."""
+    x = _riser_x(c)
+    back = c.nib.b if first > second else -c.nib.b
+    return stroke([(0, MID + first), (600, MID + first), (600, MID + second), (x, MID + second),
+                   (x, MID + first + back)], c.nib, "vcut")
+
+
 def wave_square(c):
-    a = WAVE_AMP
-    return stroke([(0, MID + a), (300, MID + a), (300, MID - a), (900, MID - a), (900, MID + a),
-                   (1200, MID + a)], c.nib, "vcut", "vcut")
+    """Square, up first: from the crest to the trough."""
+    return _square(c, WAVE_AMP, -WAVE_AMP)
+
+
+def wave_square_down(c):
+    """Square, down first: the square half a cycle on."""
+    return _square(c, -WAVE_AMP, WAVE_AMP)
+
+
+def wave_square_up_only(c):
+    """Impulse Tracker's square: up for half a period, then on the middle line."""
+    return _square(c, WAVE_AMP, 0)
+
+
+def wave_square_down_only(c):
+    """Scream Tracker 3's square: down for half a period, then on the middle line."""
+    return _square(c, -WAVE_AMP, 0)
 
 
 RANDOM_LEVELS = (-0.2, 0.85, -0.75, 0.4)
@@ -436,6 +488,12 @@ GRID_PUA = [
     (0xF043, "uniF043", 2, wave_random),
     (0xF044, "uniF044", 2, wave_ramp_up),
     (0xF045, "uniF045", 2, wave_triangle),
+    (0xF046, "uniF046", 2, wave_sine_down),
+    (0xF047, "uniF047", 2, wave_ramp_down_mid),
+    (0xF048, "uniF048", 2, wave_ramp_up_mid),
+    (0xF049, "uniF049", 2, wave_square_down),
+    (0xF04A, "uniF04A", 2, wave_square_up_only),
+    (0xF04B, "uniF04B", 2, wave_square_down_only),
 ]
 
 

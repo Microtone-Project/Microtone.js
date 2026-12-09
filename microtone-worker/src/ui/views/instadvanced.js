@@ -21,6 +21,7 @@ import {
   writePatchesBlob, makeInstPatch, patchVibratoInherits, baseStereoPatchIndex, envPresent, envCarry,
 } from "../../../core/engine/inst.js";
 import { encodeNameTable } from "../../doc/cleanup.js";
+import { VIB_SHAPES } from "../vibwaves.js";
 import {
   envActiveCount, envAddNode, envRemoveNode, envFollowTailSustain, envClampWrap,
   envClip, envPaste,
@@ -69,7 +70,6 @@ function claimPresence(q, kind) {
   q[kind.loopKey] = (q[kind.loopKey] | 0x2000) & 0xffff;
 }
 
-const VIB_WAVES = ["sine", "ramp-down", "square", "random", "ramp-up"];
 
 function clonePatch(p) {
   const cloneEnv = (e) => (e === null ? null : e.map((n) => ({ value: n.value, offset: n.offset })));
@@ -693,7 +693,7 @@ export class AdvancedZoneEditor {
         const q = ps[this.selIdx];
         if (!q) return;
         const base = this.inst;
-        q.vibratoWaveform = on ? (base.vibratoWaveform & 0x07) : 0xff;
+        q.vibratoWaveform = on ? base.vibratoWaveform : 0xff;   // an LFO_WAVE code: bits 0…3
         q.vibratoSpeed = on ? base.vibratoSpeed : 0;
         q.vibratoSweep = on ? base.vibratoSweep : 0;
         q.vibratoDepth = on ? base.vibratoDepth : 0;
@@ -701,8 +701,8 @@ export class AdvancedZoneEditor {
       }), t("adv.vibOverrideTitle")));
     if (vibOwn) {
       vibRow.append(
-        this.sel(t("adv.vibWave"), p.vibratoWaveform === 0xff ? "255" : String(p.vibratoWaveform & 0x07),
-          [["255", t("adv.vibInherit")], ...VIB_WAVES.map((w, i) => [String(i), w])],
+        this.sel(t("adv.vibWave"), p.vibratoWaveform === 0xff ? "255" : String(p.vibratoWaveform & 0x0f),
+          [["255", t("adv.vibInherit")], ...VIB_SHAPES.map((w) => [String(w.code), t(w.key)])],
           (v) => this._field("vibratoWaveform", Number(v))),
         this.num(t("adv.vibSpeed"), p.vibratoSpeed, 0, 255, (v) => this._field("vibratoSpeed", v), annHex2),
         this.num(t("adv.vibSweep"), p.vibratoSweep, 0, 255, (v) => this._field("vibratoSweep", v), annHex2),

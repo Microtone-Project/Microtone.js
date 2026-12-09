@@ -259,7 +259,7 @@ int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v)
 
     wave = v->activeVibratoWaveform;
     pos = asr32(v->autoVibPhase, 2);
-    rawSample = te_lfo_sample(e, pos, wave);   /* 4 = ramp up, else wave & 3 */
+    rawSample = te_lfo_sample(e, pos, wave);   /* LFO_WAVE_*, + LFO_WAVE_HALF */
     pitchDelta = asr32(rawSample * rampDepth * AUTOVIB_DEPTH_MUL, AUTOVIB_DEPTH_SHIFT);
     v->autoVibPhase = (v->autoVibPhase + v->activeVibratoSpeed) & (AUTOVIB_PHASE_STEPS - 1);
     return pitchDelta;

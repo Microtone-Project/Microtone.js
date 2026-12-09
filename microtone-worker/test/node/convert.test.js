@@ -567,7 +567,7 @@ test("it2taud carries NNA, and sample-mode files get Note Cut", () => {
   assert.equal(one.vibratoSpeed, Math.round(16 * 255 / 64));
   assert.equal(one.vibratoDepth, Math.round(32 * 255 / 64));
   assert.equal(one.vibratoRate, 200);
-  assert.equal(one.vibratoWaveform, 2);
+  assert.equal(one.vibratoWaveform, 5, "IT's square is one-sided: up, then on the note");
   // Everything else stays neutral: no instrument record means no envelopes.
   assert.equal(one.defaultCutoff, 0xff, "no filter in sample mode");
 });

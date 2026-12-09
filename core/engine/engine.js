@@ -196,7 +196,7 @@ class InstView extends viewClass("TaudInst") {
   }
   get nnaKeyLift() { return this.newNoteAction === 4; }
   get retrigFollowsNna() { return (this.instrumentFlag & 0x40) !== 0; }
-  get vibratoWaveform() { return (this.instrumentFlag >>> 2) & 0x07; }
+  get vibratoWaveform() { return ((this.instrumentFlag >>> 2) & 7) | ((this.instrumentFlag >>> 4) & 8); }
   get sampleDetuneSigned() {
     const v = this.sampleDetune & 0xffff;
     return v >= 0x8000 ? v - 0x10000 : v;

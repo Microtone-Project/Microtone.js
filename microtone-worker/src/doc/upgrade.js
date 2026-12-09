@@ -172,7 +172,12 @@ export function narrowCell(w, lost) {
     c.effectArg = (narrowVolume((w.effectArg >>> 8) & 0xff) << 8) | (w.effectArg & 0xff);
     c.lane8 = (w.effectArg >>> 8) & 0xff;   // the wide lane volume, as volume8 is the note's
   }
-  if (w.effect2 !== 0 || w.effectArg2 !== 0) lost.effect2++;
+  // A second effect that only names an LFO's waveform (S $3/$4/$5: the
+  // shape an importer writes beside every vibrato) rides along as `lfo2`, for
+  // the exporter to judge against what its own format already plays.
+  const sub2 = (w.effectArg2 >>> 12) & 0xf;
+  if (w.effect2 === EffectOp.OP_S && (sub2 === 3 || sub2 === 4 || sub2 === 5)) c.lfo2 = w.effectArg2;
+  else if (w.effect2 !== 0 || w.effectArg2 !== 0) lost.effect2++;
   return c;
 }
 

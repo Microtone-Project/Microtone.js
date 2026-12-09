@@ -81,6 +81,8 @@ from taud_common import (
     SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_fine64, vol_from64, vol_from_unit, vol_step64,
     pcol_set, pan_from64, note_pitch, put_cell, blank_pattern,
+    LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_RAMP_UP, LFO_SQUARE_UP, LFO_SQUARE_DOWN, LFO_HALF,
+    lfo_s_arg, inst_flag_vib_wave,
     EFF_A, EFF_B, EFF_C, EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_M, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R, EFF_S, EFF_T,
     EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y, EFF_Z,
@@ -949,8 +951,11 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
-                 'pan_set', 'aux_effect')
+                 'pan_set', 'aux_effect', 'vib_wave')
     def __init__(self):
+        # The channel's S3x waveform where this row plays a vibrato that is
+        # not Taud's default sine, else None (mark_vibrato_waves_it).
+        self.vib_wave   = None
         self.note       = -1        # -1=empty, 0-119=pitch, IT_NOTE_*
         self.inst       = 0         # 1-based
         self.vol        = -1        # -1=not set
@@ -1122,6 +1127,29 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
 
 # ── Effect translator ─────────────────────────────────────────────────────────
 
+# Impulse Tracker's LFO shapes as Taud's LFO_WAVE codes (IT_MUSIC.ASM
+# FineSineData / FineRampDownData / FineSquareWave, read by CommandH and
+# UpdateVibrato): its sine goes up first, its ramp falls from the crest, its
+# square is up for half a cycle and on the note for the other, its random a new
+# value a tick. The same tables drive the tremolo and the sample's auto-vibrato.
+IT_LFO_WAVES = (LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE_UP, LFO_RANDOM)
+# Under Old Effects CommandH NEGATES the vibrato (`Neg AH`; ITTECH.TXT names
+# only its doubled depth): the sine down first, the ramp up from the trough,
+# the square down for half a cycle. The auto-vibrato and the tremolo are not.
+IT_OLD_VIBRATO_WAVES = (LFO_SINE | LFO_HALF, LFO_RAMP_UP, LFO_SQUARE_DOWN, LFO_RANDOM)
+
+
+def it_vibrato_wave(x: int, old_effects: bool) -> int:
+    """The LFO_WAVE code of IT's vibrato waveform S3x (x 0…3)."""
+    return (IT_OLD_VIBRATO_WAVES if old_effects else IT_LFO_WAVES)[x & 3]
+
+
+def it_autovib_wave(vit: int) -> int:
+    """The LFO_WAVE code of an IT sample's auto-vibrato type Vit (0…3; IT
+    reads any other value past its tables, so one is taken as the sine)."""
+    return IT_LFO_WAVES[vit] if 0 <= vit <= 3 else LFO_SINE
+
+
 def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
                      amiga_mode: bool = False, old_effects: bool = False) -> tuple:
     """Return (taud_op, taud_arg16, vol_override, pan_override).
@@ -1256,7 +1284,15 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
             # brings back (scx.it). S $D01x is the cut, x ticks after a
             # trigger that does not wait; SC0 cuts on tick 1 (`param ? : 1`).
             return (TOP_S, 0xD010 | max(1, val), None, None)
-        if sub in (0x1, 0x2, 0x3, 0x4, 0xB, 0xD, 0xE):
+        if sub in (0x3, 0x4):
+            # Vibrato / tremolo waveform. IT takes 0…3 only and IGNORES the rest
+            # (IT_M_EFF.INC InitCommandS3x/S4x: `Cmp AL, 3; JA`): there is no
+            # keep-the-phase variant, so S34 and up are dropped.
+            if val > 3:
+                return (TOP_NONE, 0, None, None)
+            wave = it_vibrato_wave(val, old_effects) if sub == 0x3 else IT_LFO_WAVES[val]
+            return (TOP_S, lfo_s_arg(sub, wave), None, None)
+        if sub in (0x1, 0x2, 0xB, 0xD, 0xE):
             return (TOP_S, (sub << 12) | (val << 8), None, None)
         if sub == 0x5:
             return (TOP_S, 0x5000 | (val << 8), None, None)
@@ -1734,6 +1770,29 @@ def split_fine_kl(cue_patterns: list, num_channels: int) -> int:
     return n
 
 
+def mark_vibrato_waves_it(cue_patterns: list, num_channels: int, old_effects: bool) -> None:
+    """In place, in play order (`cue_patterns` the per-position (grid, rows)
+    copies): give every vibrato row (H, U, K, a volume column h) whose channel
+    plays a shape other than Taud's default sine that shape's S3x value.
+    build_pattern_it writes it beside the vibrato as S $3x — under Old Effects
+    always, IT's DEFAULT sine then bending down first — so playback started
+    later still hears it."""
+    wave = [0] * num_channels
+    for grid, rows in cue_patterns:
+        for r in range(rows):
+            for ch in range(min(num_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                if cell.effect == EFF_S and ((cell.effect_arg >> 4) & 0xF) == 0x3 \
+                        and (cell.effect_arg & 0xF) <= 3:
+                    wave[ch] = cell.effect_arg & 0xF
+                elif (cell.effect in (EFF_H, EFF_U, EFF_K)
+                      or VC_VIB_LO <= cell.volcol <= VC_VIB_HI) \
+                        and it_vibrato_wave(wave[ch], old_effects) != LFO_SINE:
+                    cell.vib_wave = wave[ch]
+
+
 def resolve_it_recalls(cue_patterns: list,
                        num_channels: int, link_gef: bool,
                        old_effects: bool = False) -> None:
@@ -2188,7 +2247,7 @@ def _it_patch_fields(s):
             min(255, round(getattr(s, 'av_speed', 0) * 255 / 64)),
             0 if av_sweep == 0 else min(255, round(getattr(s, 'av_depth', 0) * 255 / 64)),
             av_sweep,
-            getattr(s, 'av_wave',  0) & 0x07)
+            it_autovib_wave(getattr(s, 'av_wave', 0)))
 
 
 def _build_it_stereo_patch(s, sample_ptr, sample_ptr_r) -> list:
@@ -2624,9 +2683,9 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         # Bytes 184-185: sample detune (4096-TET, signed stored as u16).
         struct.pack_into('<H', inst_bin, base + 184,
                          idata.get('sample_detune', 0) & 0xFFFF)
-        # Byte 186: instrument flag — 0b 000 www nn
+        # Byte 186: instrument flag — 0b H00 www nn
         #     nn = NNA (Taud encoding: 00=note off, 01=cut, 10=continue, 11=fade)
-        #     www = vibrato waveform (0=sine, 1=ramp-down, 2=square, 3=random, 4=ramp-up FT2)
+        #     www = vibrato waveform, H its half cycle (an LFO_WAVE code; inst_flag_vib_wave)
         # The default is CUT, not the 00 the field happens to encode: the only
         # caller that omits 'nna' is the sample-mode branch, and IT sample mode
         # has no NNA at all — a new note replaces the channel's voice outright.
@@ -2634,8 +2693,7 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         # volume envelope and fadeout 0, never stopped ringing. Same choice the
         # mod/s3m/xm/mon converters make for their own NNA-less sources.
         nna = idata.get('nna', 0b01) & 0x03
-        vib_wave = idata.get('vib_wave', 0) & 0x07
-        inst_bin[base + 186] = (vib_wave << 2) | nna
+        inst_bin[base + 186] = inst_flag_vib_wave(idata.get('vib_wave', 0) & 0x0F) | nna
         # Byte 187: vibrato depth (0..255 full range).
         inst_bin[base + 187] = idata.get('vib_depth', 0) & 0xFF
         # Byte 188: vibrato rate (0..255 full range, IT samplewise Vir).
@@ -2853,6 +2911,13 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         # explicit instrument byte retriggers the channel's currently-loaded
         # instrument. Filling in last_inst converts that into an explicit
         # instrument-change, which can break NNA / envelope-reset behaviour.
+        # A vibrato carries its waveform beside it (mark_vibrato_waves_it).
+        if cell.vib_wave is not None:
+            if op2 == TOP_NONE:
+                op2, arg2 = TOP_S, lfo_s_arg(3, it_vibrato_wave(cell.vib_wave, old_effects))
+            else:
+                vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+
         put_cell(out, r, note=note_taud, inst=cell.inst, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
 
@@ -3196,6 +3261,7 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
 
     vprint(f"  [{song_label}] resolving IT recalls…")
     resolve_it_recalls(pats, 64, h.link_gef, old_effects=h.old_effects)
+    mark_vibrato_waves_it(pats, 64, h.old_effects)
     split_fine_kl(pats, 64)
     n_unglide = unglide_sample_switches(pats, 64, instruments, h.link_gef)
     resolve_it_panning(pats, 64, h.chnl_pan, instruments or [], samples or [])
@@ -3479,7 +3545,7 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
                 'vib_depth':  vib_depth_taud,
                 'vib_sweep':  0,                       # FT2-only; IT uses vib_rate
                 'vib_rate':   src_smp.av_sweep & 0xFF, # IT Vir (samplewise sweep)
-                'vib_wave':   src_smp.av_wave & 0x07,  # IT vib type (0..3)
+                'vib_wave':   it_autovib_wave(src_smp.av_wave),  # an LFO_WAVE code
                 'default_pan': default_pan,
                 # IT's units: the engine shifts (note − centre) octaves ×
                 # separation × 6, IT's (note − centre) × pps ÷ 2.
@@ -3581,7 +3647,7 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
                                else min(255, round(getattr(s, 'av_depth', 0) * 255 / 64))),
                 'vib_sweep':  0,                       # FT2-only; IT uses vib_rate
                 'vib_rate':   getattr(s, 'av_sweep', 0) & 0xFF,   # IT Vir
-                'vib_wave':   getattr(s, 'av_wave',  0) & 0x07,
+                'vib_wave':   it_autovib_wave(getattr(s, 'av_wave', 0)),
             }
         sampleinst_raw, bin_offsets, sample_ratio, pool_order, bin_offsets_r = build_sample_inst_bin_it(proxy, instr_data_by_slot)
         extras_offsets = {}
