@@ -600,6 +600,16 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
         ? (int)(te_random(e) * (2 * inst->volumeSwing + 1)) - inst->volumeSwing : 0;
     voice->randomPanBias = inst->panSwing != 0
         ? (int)(te_random(e) * (2 * inst->panSwing + 1)) - inst->panSwing : 0;
+    /* Pitch-pan separation (§4.3): this note's own offset, beside the swing,
+     * never written into the note-pan axis — Impulse Tracker adds it to the
+     * voice's pan and leaves the channel's alone (IT_MUSIC.ASM
+     * InitPlayInstrument), so the next note starts from the lane again.
+     * Rounded, not truncated: a twelve-tone key sits between the grid's steps,
+     * and an exact 4 must not come out 3. */
+    voice->pitchPanBias = inst->pitchPanSeparation != 0
+        ? js_round((noteVal - (inst->pitchPanCentre + inst->dPitchPanCentre)) / 4096.0
+                   * inst->pitchPanSeparation * 6.0)
+        : 0.0;
 
     seed->present = false;
     seed->pan = 0;
@@ -616,12 +626,6 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
                 te_apply_note_pan_set(e, voice, inst_default_azimuth(inst));
                 te_apply_note_elevation(e, voice, inst_default_elevation(inst));
             }
-        }
-        if (inst->pitchPanSeparation != 0) {
-            double noteDelta = (noteVal - (inst->pitchPanCentre + inst->dPitchPanCentre)) / 4096.0;
-            double panShift = trunc(noteDelta * inst->pitchPanSeparation * 4.0);
-            te_apply_note_pan_slide(e, voice, panShift);
-            seed->present = true;
         }
         seed->pan = voice->notePan;
         seed->elevation = voice->noteElevation;
@@ -867,6 +871,7 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->sfQIncr = src->sfQIncr; v->sfQLeft = src->sfQLeft; v->sfQAim = src->sfQAim;
     v->randomVolBias = src->randomVolBias;
     v->randomPanBias = src->randomPanBias;
+    v->pitchPanBias = src->pitchPanBias;
     v->panbrelloOffset = src->panbrelloOffset;
     v->noteVal = src->noteVal;
     v->basePitch = src->basePitch;

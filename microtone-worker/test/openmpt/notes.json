@@ -87,7 +87,7 @@
   },
   "it/surround-pan.it": {
    "status": "fails",
-   "why": "Pan swing still moves a note on a surround channel; in Impulse Tracker swing, panbrello and pan envelopes have no effect there."
+   "why": "Panbrello on a surround channel is now dropped, but pan swing still moves a note there; in Impulse Tracker a surround channel ignores every pan."
   },
   "xm/E90.xm": {
    "status": "fixed",
@@ -152,6 +152,142 @@
   "xm/TremoloWaveforms.xm": {
    "status": "fails",
    "why": "FastTracker 2's tremolo ramp tests the VIBRATO's position to find its second half (an FT2 bug): with no vibrato running it rises from the note's volume to the top, then falls from it to the bottom, a shape Taud does not have. The conversion keeps the ramp down."
+  },
+  "it/empty_sample_offset.it": {
+   "status": "fixed",
+   "why": "A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it, so its sample offset no longer reaches the sounding note."
+  },
+  "it/emptyslot.it": {
+   "status": "fixed",
+   "why": "A key that maps to an empty sample slot now plays silence (a one-frame silent patch) instead of falling through to the instrument's base sample, and a cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it."
+  },
+  "it/NoMap.it": {
+   "status": "fixed",
+   "why": "A key that maps to no sample, or to a sample with no data, now plays nothing instead of falling through to the instrument's base sample."
+  },
+  "it/NoMapEffects.it": {
+   "status": "fixed",
+   "why": "A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it, effects included; and without Old Effects an instrument number beside a note-off sets only the volume."
+  },
+  "it/gxsmp.it": {
+   "status": "fixed",
+   "why": "A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it."
+  },
+  "it/EnvLoops.it": {
+   "status": "fixed",
+   "why": "Patterns no longer open with the channel's pan written on row 0, which on a row striking a note overrode the instrument's own default pan; Impulse Tracker's channel pan is now written only where a note needs it."
+  },
+  "it/EnvReset.it": {
+   "status": "fixed",
+   "why": "A lone instrument number now strikes the last note again when that note has stopped by itself (here its volume envelope ran out to 0), timed from the song's ticks; Taud's instrument byte alone never strikes, so the note is written in."
+  },
+  "it/Fade-Porta.it": {
+   "status": "fixed",
+   "why": "The fade-out now starts where the volume envelope ends, not at the key-off: Z $E000 beside the key-off, the instrument's fade-out step where the envelope ends, and a note fade where an unreleased note's envelope ends above 0. A tone portamento onto a note that has stopped strikes it."
+  },
+  "it/Off-Porta-CompatGxx.it": {
+   "status": "fixed",
+   "why": "The fade-out now starts where the volume envelope ends, as in Impulse Tracker, rather than at the key-off."
+  },
+  "it/flt-env-carry.it": {
+   "status": "fixed",
+   "why": "The header's initial channel volumes below 64 are now written as an M on each channel's first row; Taud has no starting lane volume."
+  },
+  "it/freqreset-noins.it": {
+   "status": "fixed",
+   "why": "An instrument's sample ranges now start at the pitch word their first key is written in; rounding put some keys half a word below their range, and they played the instrument's base sample."
+  },
+  "it/globalvol-invalid.it": {
+   "status": "fixed",
+   "why": "V81...VFF are out of range and change nothing in Impulse Tracker; they are now dropped instead of setting the global volume to full."
+  },
+  "it/InitialNoteMemoryInstrMode.it": {
+   "status": "fixed",
+   "why": "A note without an instrument number, on a channel whose instrument maps it to no sample, now strikes nothing; and a lone instrument number strikes the channel's last note (C-0 at the start) when it names another instrument."
+  },
+  "it/InstrumentNumberChange.it": {
+   "status": "fixed",
+   "why": "An instrument number naming no instrument now voids the cell's note and instrument, and a lone instrument number strikes the last note again when it names another instrument."
+  },
+  "it/PanReset.it": {
+   "status": "fixed",
+   "why": "Impulse Tracker's one pan per channel is now written as pan-column SETs on Taud's centred lanes, so a lone instrument number no longer moves the pan."
+  },
+  "it/PatternDelay-NoteDelay.it": {
+   "status": "fixed",
+   "why": "SD0 beside a note on a row with a pattern delay now becomes SD1, so the note is struck on every repetition of the row as Impulse Tracker strikes it (a tick late)."
+  },
+  "it/PitchPanReset.it": {
+   "status": "fixed",
+   "why": "Pitch-pan separation is each struck note's own offset in the engine now, as in Impulse Tracker, so the next note starts from the channel pan again."
+  },
+  "it/PortaJustStoppedNote.it": {
+   "status": "fixed",
+   "why": "A tone portamento onto a note that has stopped by itself (a sample without a loop played to its end) now strikes the note instead of gliding."
+  },
+  "it/cut-carry.it": {
+   "status": "fixed",
+   "why": "SCx now cuts the note (S $D01x) instead of becoming ScreamTracker's mute S $Cx00, which a later volume brings back."
+  },
+  "it/scx.it": {
+   "status": "fixed",
+   "why": "SCx now cuts the note (S $D01x) instead of muting it, and a lone instrument number after a cut strikes the last note again."
+  },
+  "it/gxsmp2.it": {
+   "status": "fixed",
+   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it."
+  },
+  "it/PortaInsNum.it": {
+   "status": "fixed",
+   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it."
+  },
+  "it/SampleSustainAfterPortaInstrMode.it": {
+   "status": "fixed",
+   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it."
+  },
+  "it/SmpInsPanSurround.it": {
+   "status": "fixed",
+   "why": "A surround channel (header pan 100, or S91) now plays at the centre, as libopenmpt renders it, and its notes without a default pan go back there."
+  },
+  "it/ins-ox.it": {
+   "status": "fixed",
+   "why": "Improved: without Old Effects an instrument number beside or after a note-off sets only the volume, and a lone one naming the instrument the channel holds only resets the volume. What still differs is not yet investigated."
+  },
+  "it/ins-xc.it": {
+   "status": "approximate",
+   "why": "Improved as ins-ox.it. With Compatible Gxx Impulse Tracker also resets the envelopes beside a tone portamento after a note-off and keeps the note released; Taud's instrument byte would lift the key-off and hold the note for ever, so the reset is left out."
+  },
+  "it/SCx-Reset.it": {
+   "status": "fixed",
+   "why": "Improved: SCx beside a note and a volume-column tone portamento cuts nothing, and a lone instrument number naming the instrument the channel holds no longer looks its sample up again at the slid pitch. What still differs is not yet investigated."
+  },
+  "it/StoppedInstrSwap.it": {
+   "status": "fixed",
+   "why": "Improved: an instrument number after a note-off is remembered for the next note without one, and a lone one strikes the last note again when the note has stopped. What still differs is not yet investigated."
+  },
+  "it/LxxWith0Portamento-Amiga.it": {
+   "status": "approximate",
+   "why": "The volume now matches: a fine K or L slides as a fine D does (written as the motion's continuation plus a D). The pitch still differs where L runs on a portamento memory of 0, an Impulse Tracker quirk the conversion does not keep."
+  },
+  "it/LxxWith0Portamento-Linear.it": {
+   "status": "approximate",
+   "why": "As LxxWith0Portamento-Amiga.it."
+  },
+  "it/PanResetInstr.it": {
+   "status": "fails",
+   "why": "Not the pan law: the comparison maps libopenmpt's linear law onto Taud's constant power. The test cancels two channels to silence. Ours cancels where libopenmpt does, except for about 0.7 s from 5.75 s, where ours sounds at −21 dB, and 0.5 s from 2.5 s, where the residue sits on the other side. Not yet traced."
+  },
+  "it/NoteOffInstr.it": {
+   "status": "fails",
+   "why": "Improved: an instrument number beside a note-off sets only the volume. Ours now stays silent, as the test asks; libopenmpt's own render clicks at −25 dB for 20 ms at 0.48 s, and those two windows are all the comparison counts."
+  },
+  "it/tickdelay.it": {
+   "status": "approximate",
+   "why": "The pans agree once the comparison maps libopenmpt's linear pan law onto Taud's. What remains: the second note's tail ends one 10 ms window sooner than libopenmpt's, and ours carries a faint −57 dB on the right between the notes."
+  },
+  "it/ins-xx.it": {
+   "status": "approximate",
+   "why": "Taud carries one loop per sample. Where a sample has both, the regular loop is kept when it contains the sustain loop, so a held note loops a wider region than in Impulse Tracker and the spectrum differs; a released note goes on looping, as it should."
   }
  }
 }

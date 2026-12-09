@@ -25,12 +25,17 @@
 // points, by default tsvm's reference_materials/openmpt-tests/
 // (<dir>/<format>/<name>, <dir>/wiki/<FORMAT>.wiki).
 //
+// A run works in a folder of its own (the conversions and both renders, some
+// hundreds of MB) under OPENMPT_WORK, by default WORK_DIR below — the system
+// temp folder only where that drive is missing — and removes it when done,
+// unless --keep names a folder to keep them in.
+//
 // Verdicts (`verdictOf`): pass / approximate / fail / error (the converter or
 // the render threw). `test/openmpt/notes.json` says WHY a test is not a pass
 // and whether the difference is accepted (approximate on purpose) or left
 // unimplemented on purpose — the doc page is written from the two files.
 
-import { readFile, writeFile, mkdir, readdir, mkdtemp, copyFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, mkdtemp, copyFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, dirname, basename } from "node:path";
@@ -48,10 +53,24 @@ export const WORKER = join(HERE, "..");
 export const REPO = join(WORKER, "..");
 export const DEFAULT_DIR = "/home/torvald/Documents/tsvm/reference_materials/openmpt-tests";
 export const SUITE_DIR = process.env.OPENMPT_TESTS || DEFAULT_DIR;
+// Where runs work: a big drive, since the system temp folder is small.
+export const DEFAULT_WORK = "/media/torvald/Warehouse/_tmp_microtone-openmpt-suite";
+export const WORK_DIR = process.env.OPENMPT_WORK ||
+  (existsSync(dirname(DEFAULT_WORK)) ? DEFAULT_WORK : join(tmpdir(), "microtone-openmpt-suite"));
 export const RESULTS = join(WORKER, "test/openmpt/results.json");
 export const NOTES = join(WORKER, "test/openmpt/notes.json");
 export const DOC = join(REPO, "OPENMPT_TEST_SUITE.md");
 export const FORMATS = ["mod", "s3m", "xm", "it"];
+// libopenmpt's pan law per format. It pans MOD, S3M and IT linearly (left
+// + right constant: measured, an IT voice at X40 is ¾ : ¼ of one at X00),
+// Taud at constant power (left² + right² constant) — and the engine keeps
+// its law (TODO 415, decided 2026-12-09). XM is FT2's square-root law, a
+// constant-power law of its own, which xm2taud maps through the pan's angle.
+export const PAN_LAW = { mod: "linear", s3m: "linear", it: "linear", xm: "power" };
+// The comparison's version: recorded level offsets measured under another
+// are fitted again for the formats it changed (results.json `metric`).
+export const METRIC = 2;
+const METRIC_FORMATS = { 2: ["mod", "s3m", "it"] };
 const CONVERTER = { mod: "mod2taud.py", s3m: "s3m2taud.py", xm: "xm2taud.py", it: "it2taud.py" };
 const WIKI = (F) => `https://wiki.openmpt.org/Development:_Test_Cases/${F}`;
 const FILE_URL = (f, name) => `https://resources.openmpt.org/player_tests/${f}/${encodeURIComponent(name)}`;
@@ -169,8 +188,19 @@ const BANDS = (() => {           // semitone bands, 40 Hz … 16 kHz
   return b;
 })();
 
-/** Per side and window: RMS level in dB and the semitone-band magnitudes. */
-export function analyse(pcm, frames) {
+/**
+ * Per side and window: RMS level in dB and the semitone-band magnitudes.
+ * `panLaw` "linear" reads a render panned by a linear law as the same voices
+ * panned at constant power, Taud's law: band by band, a band's left and
+ * right are one voice of loudness l + r at pan x = r / (l + r), which
+ * constant power places at (l + r)·cos(π/2 · x) and (l + r)·sin(π/2 · x),
+ * scaled by √½ so a centred voice keeps its level (most of the suite is
+ * centred, so the level offsets and the activity threshold stay where they
+ * were) and a hard-panned one comes out 3 dB down. Exact for one voice, and
+ * close for several, which mostly sound in different bands. The window's
+ * level moves by its band energy's ratio.
+ */
+export function analyse(pcm, frames, panLaw = "power") {
   const fft = new Fft(WIN);
   const { win } = hannWindow(WIN);
   const re = new Float64Array(WIN), im = new Float64Array(WIN);
@@ -218,7 +248,28 @@ export function analyse(pcm, frames) {
     }
     sides.push({ db, spec });
   }
+  if (panLaw === "linear") toConstantPower(sides, nWin, BANDS.length);
   return { nWin, sides };
+}
+
+function toConstantPower(sides, nWin, B) {
+  const [L, R] = sides;
+  for (let w = 0; w < nWin; w++) {
+    let el = 0, er = 0, el2 = 0, er2 = 0;
+    for (let b = 0; b < B; b++) {
+      const i = w * B + b;
+      const l = L.spec[i], r = R.spec[i], a = l + r;
+      el += l * l; er += r * r;
+      if (a > 0) {
+        const x = r / a;
+        L.spec[i] = a * Math.SQRT1_2 * Math.cos(Math.PI / 2 * x);
+        R.spec[i] = a * Math.SQRT1_2 * Math.sin(Math.PI / 2 * x);
+      }
+      el2 += L.spec[i] * L.spec[i]; er2 += R.spec[i] * R.spec[i];
+    }
+    if (el > 0 && el2 > 0 && L.db[w] > FLOOR_DB) L.db[w] = Math.max(FLOOR_DB, L.db[w] + 10 * Math.log10(el2 / el));
+    if (er > 0 && er2 > 0 && R.db[w] > FLOOR_DB) R.db[w] = Math.max(FLOOR_DB, R.db[w] + 10 * Math.log10(er2 / er));
+  }
 }
 
 /**
@@ -319,8 +370,17 @@ export async function runSuite({ dir = SUITE_DIR, only = null, format = null, ke
   let tests = await listTests(dir);
   if (format) tests = tests.filter((t) => t.format === format);
   if (only?.length) tests = tests.filter((t) => only.includes(t.name) || only.includes(`${t.format}/${t.name}`));
-  const work = keep ?? await mkdtemp(join(tmpdir(), "openmpt-suite-"));
-  await mkdir(work, { recursive: true });
+  let work = keep;
+  if (work) await mkdir(work, { recursive: true });
+  else { await mkdir(WORK_DIR, { recursive: true }); work = await mkdtemp(join(WORK_DIR, "run-")); }
+  try {
+    return await runIn(dir, tests, work, keep, gains);
+  } finally {
+    if (!keep) await rm(work, { recursive: true, force: true });
+  }
+}
+
+async function runIn(dir, tests, work, keep, gains) {
   const rows = await pool(tests, Math.max(1, Math.min(8, cpus().length)), async (t) => {
     const src = join(dir, t.format, t.name);
     const row = { format: t.format, name: t.name, openmpt: t.pass };
@@ -329,12 +389,12 @@ export async function runSuite({ dir = SUITE_DIR, only = null, format = null, ke
       const refFrames = ref.length / 2;
       const seconds = Math.min(180, Math.ceil(refFrames / SAMPLING_RATE) + 2);
       const ours = await renderOurs(src, t.format, work, seconds);
-      row.refA = analyse(ref, refFrames);
+      row.refA = analyse(ref, refFrames, PAN_LAW[t.format]);
       // A test whose reference is not the same twice (volume / pan swing,
       // random waveforms: libopenmpt draws them afresh each run) cannot be
       // matched sample by sample; it is marked and the gate leaves it out.
       const ref2 = await renderReference(src, work, "again-");
-      const self = compare(row.refA, analyse(ref2, ref2.length / 2), 0);
+      const self = compare(row.refA, analyse(ref2, ref2.length / 2, PAN_LAW[t.format]), 0);
       row.random = self.sides.some((x) => x.levelErr > 0.5 || x.spectral < 0.99);
       row.ourA = analyse(ours.pcm, ours.pcm.length / 2);
       row.seconds = +(refFrames / SAMPLING_RATE).toFixed(2);
@@ -406,6 +466,7 @@ export function renderDoc(results, notes) {
   L.push(`Results as of commit \`${at}\`${at.endsWith("-dirty") ? " (plus uncommitted converter or engine changes)" : ""} (${results.date}), libopenmpt ${results.libopenmpt}. Regenerate with \`node tools/openmpt-suite.js run --write\` and \`node tools/openmpt-suite.js doc\` (from \`microtone-worker/\`; the modules are fetched with \`node tools/openmpt-suite.js fetch\`).`, "");
   L.push("## How a test is judged", "");
   L.push("Both renders are cut into 10 ms windows. Per side (left, right) and per window the harness measures the level and the magnitude of every semitone band from 40 Hz to 16 kHz, after one level offset per format (the two players mix at different overall levels) and one global shift of up to ±100 ms.", "");
+  L.push("libopenmpt pans MOD, S3M and IT linearly (left and right add up to the same level at every pan), where the Taud engine pans at constant power (their powers do), so a centred voice sits up to 3 dB louder against a hard-panned one in Taud. That is the engine's law and stays so; the harness reads libopenmpt's render of those formats as the same voices panned at constant power, semitone band by semitone band, before comparing. XM's square-root law is constant power already.", "");
   L.push(`- **Passes**: on average within ${PASS.levelErr} dB of libopenmpt's level, spectra alike (cosine similarity ≥ ${PASS.spectral}), within ${PASS.lagMs} ms.`);
   L.push(`- **Approximate**: within ${APPROX.levelErr} dB and ≥ ${APPROX.spectral}: the same music with a difference a careful listener hears. Where the difference is understood and accepted, the notes below say so.`);
   L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.", "");
@@ -482,7 +543,12 @@ if (isMain) {
     const t0 = performance.now();
     // The level offsets are fitted once and kept: refitting on every run
     // would let a change somewhere move every verdict a little.
-    const { rows, gains } = await runSuite({ only: argv, format, keep, gains: refit ? null : old?.gains });
+    // …unless they were measured by another comparison than this one.
+    const kept = refit ? null : { ...(old?.gains ?? {}) };
+    for (let m = (old?.metric ?? 1) + 1; kept && m <= METRIC; m++) {
+      for (const f of METRIC_FORMATS[m] ?? []) delete kept[f];
+    }
+    const { rows, gains } = await runSuite({ only: argv, format, keep, gains: kept });
     let changed = 0;
     for (const r of rows) {
       const key = `${r.format}/${r.name}`;
@@ -517,7 +583,7 @@ if (isMain) {
         tests[key] = rec;
       }
       const sorted = Object.fromEntries(Object.keys(tests).sort().map((k) => [k, tests[k]]));
-      const res = { commit: head, date: new Date().toISOString().slice(0, 10), libopenmpt: ver, gains, tests: sorted };
+      const res = { commit: head, date: new Date().toISOString().slice(0, 10), libopenmpt: ver, metric: METRIC, gains, tests: sorted };
       await writeFile(RESULTS, JSON.stringify(res, null, 1) + "\n");
       console.log("wrote", RESULTS);
     }

@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, runSuite, recordOf, listTests, renderDoc, DOC,
+  SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, runSuite, recordOf, listTests, renderDoc, DOC, analyse,
 } from "../../tools/openmpt-suite.js";
 
 const have = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
@@ -48,6 +48,43 @@ test("every note names a recorded test, a status, and a reason", { skip: !record
 test("OPENMPT_TEST_SUITE.md is the page results.json and notes.json make", { skip: !recorded && "no results.json yet" }, () => {
   assert.equal(readFileSync(DOC, "utf8"), renderDoc(recorded, notes),
     "regenerate with: node tools/openmpt-suite.js doc");
+});
+
+// libopenmpt pans MOD, S3M and IT linearly, Taud at constant power, and the
+// engine keeps its law (TODO 415): the harness reads a linear render as the
+// same voices at constant power, band by band, normalised at the centre.
+test("a linearly panned render reads as the same voices at constant power", () => {
+  const N = 48000;
+  const render = (voices, law) => {
+    const pcm = new Float32Array(N * 2);
+    for (const { hz, x } of voices) {
+      const [l, r] = law === "linear" ? [1 - x, x]
+        : [Math.SQRT1_2 * Math.cos(Math.PI / 2 * x), Math.SQRT1_2 * Math.sin(Math.PI / 2 * x)];
+      for (let i = 0; i < N; i++) {
+        const v = 0.25 * Math.sin(2 * Math.PI * hz * i / 48000);
+        pcm[2 * i] += l * v; pcm[2 * i + 1] += r * v;
+      }
+    }
+    return pcm;
+  };
+  const level = (a, s) => a.sides[s].db[50];
+  const cases = [
+    [{ hz: 440, x: 0.5 }], [{ hz: 440, x: 0.25 }], [{ hz: 440, x: 0.8 }], [{ hz: 440, x: 0 }],
+    // two hard-panned voices in their own bands are not one centred voice
+    [{ hz: 440, x: 0 }, { hz: 3000, x: 1 }],
+  ];
+  for (const voices of cases) {
+    const mapped = analyse(render(voices, "linear"), N, "linear");
+    const power = analyse(render(voices, "power"), N);
+    for (const s of [0, 1]) {
+      if (level(power, s) < -60) continue;
+      assert.ok(Math.abs(level(mapped, s) - level(power, s)) < 0.1,
+        `${JSON.stringify(voices)} side ${s}: ${level(mapped, s).toFixed(2)} against ${level(power, s).toFixed(2)} dB`);
+    }
+  }
+  const centre = render([{ hz: 440, x: 0.5 }], "linear");
+  assert.ok(Math.abs(level(analyse(centre, N, "linear"), 0) - level(analyse(centre, N), 0)) < 0.01,
+    "a centred voice keeps its level");
 });
 
 for (const format of FORMATS) {

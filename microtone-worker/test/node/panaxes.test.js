@@ -488,6 +488,29 @@ test("the snapshot's pan carries the instrument's pan swing", () => {
   assert.equal(snap[SNAP_HEADER_SIZE + SNAP_V_AZIMUTH], 0x80 + bias);
 });
 
+// TODO 415, decision 7: pitch-pan separation is the note's own offset, as
+// Impulse Tracker adds it to the voice and never to the channel
+// (IT_MUSIC.ASM InitPlayInstrument), at IT's (note − centre) keys × pps ÷ 2.
+// It used to slide the note axis, so each note moved the lane further.
+test("pitch-pan separation offsets each note from where the lane stands, IT's factor", () => {
+  const eng = makeEngine();
+  eng.instruments[1].pitchPanSeparation = 8;     // IT pps 8: 4 pan units a semitone
+  eng.instruments[1].pitchPanCentre = 0x5000;
+  loadSong(eng, [
+    { row: 0, note: 0x6000, inst: 1, effect: EffectOp.OP_S, arg: 0x8060 },
+    { row: 1, note: 0x4000, inst: 1 },
+    { row: 2, note: 0x5800 },                    // no instrument byte: still its own
+    { row: 3, pan: 0x30, panEff: 0 },
+  ]);
+  const snap = new Float64Array(SNAP_HEADER_SIZE + MAX_VOICES * SNAP_VOICE_STRIDE);
+  const at = (ticks) => { render(eng, ticks); fillSnapshotInto(eng, 0, snap); return snap[SNAP_HEADER_SIZE + SNAP_V_EFF_PAN]; };
+  assert.equal(at(3), 0x60 + 48, "an octave up: 12 keys × 8 ÷ 2");
+  assert.equal(voice0(eng).notePan, 0, "the note axis is untouched");
+  assert.equal(at(6), 0x60 - 48, "the next note starts from the lane, not from the last note");
+  assert.equal(at(6), 0x60 + 24, "a note without an instrument byte takes its own offset too");
+  assert.equal(at(6), colFor(0x30) - 0x80 + 0x60 + 24, "a column SET moves the note axis; the offset rides on top");
+});
+
 // Item 155.1: a metainstrument is several voices at once and the foreground
 // voice is only its layer 0, so a kit whose layers pan apart was drawn at the
 // FIRST layer's position. The meters show the mix-weighted mean instead.

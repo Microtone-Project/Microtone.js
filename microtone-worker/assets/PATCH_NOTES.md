@@ -32,6 +32,16 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: in an XM, a key-off on an instrument without a volume envelope silenced the note even when the same row gave it an instrument or a volume, which FastTracker 2 applies after the key-off.
 - Fixed: a row with several position jumps or pattern breaks could jump somewhere else than the original tracker, sometimes into silence; each format's own rule now decides which one counts.
 - IT filter macros (`Zxx`) now import as filter cutoff and resonance changes (`5` and `6`), from the song's own macro settings or Impulse Tracker's defaults. Macros that send MIDI to other devices are still left out.
+- Fixed: notes in an IT faded out from their key-off instead of where their volume envelope ends, and a note whose envelope ended without a key-off held its last level for ever; they now fade as in Impulse Tracker.
+- Fixed: IT `SCx` only muted a note, so a later volume brought it back; it now cuts the note.
+- Fixed: in an IT, an instrument number without a note did not strike the last note again after that note had stopped or been cut, or when it named another instrument; beside a note-off it let the note go on, where Impulse Tracker only sets the volume.
+- Fixed: an IT key mapped to no sample, or to an empty one, played the instrument's main sample; it now plays nothing, and a row whose instrument maps its note to no sample is skipped, as Impulse Tracker skips it. Some keys of multi-sample IT instruments also played the main sample instead of their own.
+- Fixed: IT panning. A lone instrument number, or a note after one with a pan of its own, could leave the lane at the wrong pan, and surround channels were not centred; every note now starts where Impulse Tracker puts it.
+- Fixed: an instrument's pitch-pan separation moved the lane's pan further with every note, and spread notes only two-thirds as wide as Impulse Tracker; each note is now offset from where the lane stands, as in Impulse Tracker, so IT songs imported earlier pan as they were written.
+- Fixed: in an IT, a tone portamento onto a key that maps to another sample kept the old sample, and one onto a note that had already stopped glided instead of striking it.
+- Fixed: IT fine volume slides beside a vibrato or a tone portamento (`K` and `L`) did nothing, a note delay of 0 under a pattern delay struck only once, out-of-range global volumes (`V81` and up) set full volume, and the channels' starting volumes were ignored.
+- An IT sample with both a sustain loop and a regular loop around it now keeps the regular loop, so a released note goes on looping instead of stopping dead.
+- Fixed: **Export .IT** left out a note cut written as `S $D01x`; it now exports as `SCx`.
 - Fixed: tremor (`I`) went quiet at its first off tick and stayed quiet to the end of the row; it now switches on and off as often as its timing says.
 - Fixed: a row repeated by a pattern delay (`S $Ex00`) struck its notes again on every repetition; only a delayed note repeats, as in the original trackers.
 - Fixed: a delayed note took its instrument's pan instead of the pan its row set.

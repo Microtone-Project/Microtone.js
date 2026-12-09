@@ -126,13 +126,13 @@ Because the two axes are independent, an `M $FF00` (set lane volume to full) is
 
 Panning has **the same two axes as volume, in the same places**, and a conforming engine **MUST** keep them as two registers:
 
-- **`note_pan`** is the per-note axis: where the NOTE sits. It is a **signed offset**, neutral at zero, and it is the target of everything an INSTRUMENT says about panning — its Default Pan (record byte 177, gated by the pan envelope's `p` bit), an Ixmp patch's per-zone Default Pan ([file format §9.11](TAUD_FILE_FORMAT.md)), and Pitch-Pan Separation — together with all four selectors of the **panning column**. Like `note_vol` it survives across rows; unlike `note_vol` it is re-seeded only by a trigger that actually carries an instrument-level pan, so a panning-column SET stands until an instrument overrides it or the column speaks again.
+- **`note_pan`** is the per-note axis: where the NOTE sits. It is a **signed offset**, neutral at zero, and it is the target of everything an INSTRUMENT says about panning — its Default Pan (record byte 177, gated by the pan envelope's `p` bit) and an Ixmp patch's per-zone Default Pan ([file format §9.11](TAUD_FILE_FORMAT.md)) — together with all four selectors of the **panning column**. Pitch-Pan Separation is not on it: like the pan swing, it is the struck note's own offset, added at the mixer and gone at the next note. Like `note_vol` it survives across rows; unlike `note_vol` it is re-seeded only by a trigger that actually carries an instrument-level pan, so a panning-column SET stands until an instrument overrides it or the column speaks again.
 - **`channel_pan`** is the per-lane axis: where the PART sits. It is an absolute position — a byte in a stereo song, a 9-bit angle (plus an elevation) in a surround one — and it is the target of **S $80xx, P, X, 4 and Z only**. An instrument **MUST NOT** write it, and a note re-trigger never resets it.
 
 The mixer adds them, then the pan law applies to the sum:
 
 ```
-position = channel_pan + note_pan + (pan_env − $80) + random_pan_swing
+position = channel_pan + note_pan + (pan_env − $80) + random_pan_swing + pitch_pan_offset
 ```
 
 clamped to `$00..$FF` in a stereo song and wrapped round the circle in a surround one.

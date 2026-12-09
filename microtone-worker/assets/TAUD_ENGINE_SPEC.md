@@ -220,7 +220,7 @@ This is how a SoundFont instrument — whose single modulation envelope drives p
 | Initial attenuation | A velocity-independent amplitude multiplier from the decibel octet table. Deliberately **not** folded into the envelope, so the envelope keeps its full resolution (0…63, or 0…255 with byte 14 bit 6) |
 | Volume swing / pan swing | A random bias drawn **once per trigger**: `⌊random × (2·swing + 1)⌋ − swing`. Volume swing scales output by `1 + bias ÷ 255`; pan swing adds `bias` to the pan sum |
 | Default pan | Applied at trigger to the NOTE-pan axis, but only when the row carried an instrument byte **and** either the pan envelope's LOOP word has the `p` bit set or the resolved patch supplies its own pan ([§5.3.1](#5-3-1-the-default-position)) |
-| Pitch-pan centre / separation | Also trigger-time, also only with an instrument byte: `pan_shift = ⌊((note − centre) ÷ 4096) × separation × 4⌋`, applied as a slide on the note-pan axis. It ACCUMULATES across notes on an instrument that brings no default pan of its own, which is IT's arithmetic |
+| Pitch-pan centre / separation | A bias set at **every** trigger, from the note and the voice's instrument, beside the pan swing: `pitch_pan_bias = round(((note − centre) ÷ 4096) × separation × 6)`, round half up, added to the pan sum for that note alone. It never writes the note-pan axis, so each note is offset from where the lane and the note-pan axis stand, and the next note starts from there again. This is Impulse Tracker's arithmetic and its units: IT adds `(key − centre) × separation ÷ 2` to the voice's pan and never to the channel's (IT_MUSIC.ASM `InitPlayInstrument`), which is six units an octave per unit of separation. Rounded, not truncated: a twelve-tone key lies between the 65536-TET grid's steps, and an exact 4 must not come out 3 |
 | Percussion flag | Purely advisory to editors: a retuner or transposer **MUST NOT** move this instrument's notes. The engine ignores it |
 
 ## 5. The row pass
@@ -286,8 +286,8 @@ Triggering a note **MUST**:
 - Reset the volume and pan envelope playheads to node 0 and snap the per-sample smoothed envelope value, so an attack lands on node 0 immediately rather than gliding into it — **unless that envelope carries** ([§5.3.2](#5-3-2-envelope-carry)).
 - Seed the pitch and filter envelope playheads past any leading zero-duration nodes ([§7.3](#7-3-the-pitch-and-filter-walker)), again unless that envelope carries.
 - Reset the fadeout multiplier to 1, cancel any sample-end ramp, arm the attack ramp ([§8.6](#8-7-the-attack-ramp)), reset auto-vibrato phase and its sweep counter, and reset the NES DPCM counter and the stereo channel's DSP history.
-- Draw fresh volume- and pan-swing biases.
-- Apply the instrument's default position and pitch-pan separation, if the row carried an instrument byte ([§5.3.1](#5-3-1-the-default-position)).
+- Draw fresh volume- and pan-swing biases, and set the pitch-pan bias from the note ([§4.3](#4-3-instrument-scope-scalars)).
+- Apply the instrument's default position, if the row carried an instrument byte ([§5.3.1](#5-3-1-the-default-position)).
 - Reset the filter to the active defaults and clear its delay lines.
 - Seed the note volume: from the volume column's SET if present, otherwise from the instrument's default note volume if the row carried an instrument byte, otherwise leave it — a note-only retrigger inherits the lane's current note volume.
 - Clear the per-note overrides (`S $73`…`S $7E` NNA and envelope toggles).
@@ -1264,7 +1264,7 @@ On a metainstrument the override reaches **the whole note**: the foreground voic
 
 **There are five actions, not four and a modifier.** Key lift is Taud's own beside ImpulseTracker's four, and an instrument choosing it is choosing *against* cutting, continuing and fading — it cannot cut and lift. The field is one three-bit number whose high bit happens to sit at bit 5 of the record byte; reading that bit separately produces actions the format does not define. The instrument's key-lift answer is consulted wherever a key-off is delivered — the pattern's key-off word, this ghost's release, a Duplicate Check note-off, past-key-off — and it is the same question in all four places: *is this instrument's New Note Action 4?*
 
-The ghost copy **MUST** carry the full playback state: both active views, both filter topologies' coefficients *and* delay lines, all four envelope playheads, the fadeout multiplier, the swing biases, the auto-vibrato phase, the spatial position and the stereo channel's own DSP history. A partial copy produces a click or a wrong-sounding tail at every NNA event; copying the filter but not its history is the classic instance. On a voice sounding an FM rack the state to copy is the **rack**, operands and feedback taps included, and the action read is operator 0's — [§5.5.1](#5-5-1-type-4-fm-racks) has that case in full.
+The ghost copy **MUST** carry the full playback state: both active views, both filter topologies' coefficients *and* delay lines, all four envelope playheads, the fadeout multiplier, the swing and pitch-pan biases, the auto-vibrato phase, the spatial position and the stereo channel's own DSP history. A partial copy produces a click or a wrong-sounding tail at every NNA event; copying the filter but not its history is the classic instance. On a voice sounding an FM rack the state to copy is the **rack**, operands and feedback taps included, and the action read is operator 0's — [§5.5.1](#5-5-1-type-4-fm-racks) has that case in full.
 
 **A retrigger can follow the New Note Action too.** `Q` ordinarily restarts the sounding note in place, which cuts what it was playing — ImpulseTracker's retrigger. An instrument that sets **bit 6 of byte 186** ([File Format §byte 186](TAUD_FILE_FORMAT.md)) asks instead that each retrigger treat the outgoing sound as a fresh note would: it is copied into the background pool and given the New Note Action — the instrument's, or the lane's `S $73`…`S $76` override — exactly as in the table above, and the voice then restarts as a fresh trigger does, with the attack ramp ([§8.7](#8-7-the-attack-ramp)) and, on an OPL channel or a PSG pair the ghost has taken, envelopes keyed on from silence. A note-cut action with the bit set therefore crossfades where the plain retrigger splices; an OPL or PSG voice whose action is note cut hands its channel over exactly as the plain retrigger does, so the bit changes nothing there. On a metainstrument every voice asks **its own instrument's** bit, as each layer child asks its own New Note Action on release ([§5.5](#5-5-metainstruments)); an FM rack's operands go with their carrier and are never asked. The volume modifier, the counter and the interval are unchanged.
 
@@ -1739,7 +1739,8 @@ The song-level gains — global volume, mixing volume and master volume — glid
 In the stereo model, an equal-energy law:
 
 ```
-pan   = clamp(channel_pan + note_pan + envelope_pan_offset + pan_swing_bias + panbrello_offset, 0, 255)
+pan   = clamp(channel_pan + note_pan + envelope_pan_offset + pan_swing_bias + pitch_pan_bias
+              + panbrello_offset, 0, 255)
 left  = cos(π · pan ÷ 512)
 right = sin(π · pan ÷ 512)
 ```
@@ -1781,7 +1782,8 @@ A planar or spatial song that uses only ordinary pan **MUST** render bit-identic
 The guarantee is scoped to a **summed** position on the front arc (`channel_pan + note_pan`, TAUD_NOTE_EFFECTS.md §3a). The two pan spaces genuinely differ past that point — a stereo song's is a segment and saturates at its ends, a surround song's is a circle and turns — so a song that drives the sum beyond `$00`…`$FF` is no longer "using only ordinary pan" and the models are permitted to differ. In a surround song the effective direction is
 
 ```
-azimuth = wrap(channel_azimuth + note_pan + envelope_pan_offset + pan_swing_bias + panbrello_offset)
+azimuth = wrap(channel_azimuth + note_pan + envelope_pan_offset + pan_swing_bias + pitch_pan_bias
+               + panbrello_offset)
 elevation = channel_elevation + note_elevation
 ```
 

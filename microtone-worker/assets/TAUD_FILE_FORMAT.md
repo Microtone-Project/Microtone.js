@@ -425,7 +425,7 @@ If the record's `U32` at offset 0 has its high 16 bits equal to `$FFFF` — a va
 | 176 | `U8` | Auto-vibrato sweep — FT2 convention, ticks to reach full depth |
 | 177 | `U8` | Default pan value, 0…255 (enabled by the pan LOOP word's `p` bit). In surround/spatial mode, the positive half of the azimuth |
 | 178 | `U16` | Pitch-pan centre, as a note word |
-| 180 | `S8` | Pitch-pan separation, −128…127 |
+| 180 | `S8` | Pitch-pan separation, −128…127, in Impulse Tracker's units: each note is offset by `(note − centre) × separation ÷ 2` pan units a semitone, six an octave per unit ([Engine Specification §4.3](TAUD_ENGINE_SPEC.md#4-3-instrument-scope-scalars)) |
 | 181 | `U8` | Pan swing, 0…255 |
 | 182 | `U8` | Default cutoff — 0…254, 255 = filter off |
 | 183 | `U8` | Default resonance — 0…254, 255 = off |

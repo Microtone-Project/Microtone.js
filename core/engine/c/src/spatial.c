@@ -424,18 +424,20 @@ double te_voice_azimuth(const TaudVoice *v)
 {
     if (v->hasPanEnv && v->panEnvOn) {
         return te_wrap_azimuth(v->panAzimuth + v->notePan + env_pan_raw(v) - 128 + v->randomPanBias +
-                               v->panbrelloOffset);
+                               v->pitchPanBias + v->panbrelloOffset);
     }
-    return te_wrap_azimuth(v->panAzimuth + v->notePan + v->randomPanBias + v->panbrelloOffset);
+    return te_wrap_azimuth(v->panAzimuth + v->notePan + v->randomPanBias + v->pitchPanBias +
+                           v->panbrelloOffset);
 }
 
 double te_voice_pan_byte(const TaudVoice *v)
 {
     double pan;
     if (v->hasPanEnv && v->panEnvOn) {
-        pan = v->channelPan + v->notePan + env_pan_raw(v) - 128 + v->randomPanBias + v->panbrelloOffset;
+        pan = v->channelPan + v->notePan + env_pan_raw(v) - 128 + v->randomPanBias + v->pitchPanBias +
+              v->panbrelloOffset;
     } else {
-        pan = v->channelPan + v->notePan + v->randomPanBias + v->panbrelloOffset;
+        pan = v->channelPan + v->notePan + v->randomPanBias + v->pitchPanBias + v->panbrelloOffset;
     }
     return pan < 0 ? 0 : pan > 255 ? 255 : pan;
 }

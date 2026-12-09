@@ -2148,7 +2148,9 @@ test("it2taud reads the keyboard at IMPI+0x40, and its note column rides a patch
   const inst = doc.instruments[1];
   const semi = 4096 / 12;
   const runs = inst.extraPatches.map((p) => [p.pitchStart, p.pitchEnd, p.sampleDetune]);
-  const key = (k) => Math.round(0x5000 + (k - 60) * semi);   // TAUD_C4 = IT C-5
+  // TAUD_C4 = IT C-5; a range runs through the whole of its last note word,
+  // so its ends are the words that hold the keys' pitches.
+  const key = (k) => Math.floor(0x5000 + (k - 60) * semi);
   // The canonical sample (key 60's, sample 2) is transposed on 60…118, so
   // those need a patch; key 119 maps to itself, which the base record serves.
   assert.deepEqual(runs, [
@@ -2277,7 +2279,7 @@ test("it2taud keeps an empty channel before the last used one, and a volume-only
     ]],                                              // channel 4: empty, at the end
   }) }));
   assert.equal(doc.songs[0].numVoices, 4, "IT channel n is lane n; the tail goes");
-  assert.equal(laneCells(doc, 1)[0].inst, 0);
+  assert.ok(laneCells(doc, 1).every((c) => c.inst === 0), "channel 1 is an empty lane");
   assert.equal(laneCells(doc, 2)[0].inst, 1);
   assert.equal(laneCells(doc, 3)[4].vol, 0);
 });

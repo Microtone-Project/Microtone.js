@@ -960,6 +960,7 @@ struct TaudVoice {
     int sfCentsLeft, sfCentsAim, sfQLeft;
 
     int randomVolBias, randomPanBias;
+    double pitchPanBias;        /* pitch-pan separation's offset for this note (§4.3) */
 
     double noteVal, basePitch;  /* 4096-TET; a wide cell's note carries sixteenths */
     double amigaPeriod, linearFreq;

@@ -281,6 +281,9 @@ function effectColumn(cell, st, ctx) {
         case 0x6: case 0xc: case 0xe:
           return x === 0 ? null : s(sub); // a zero there does nothing in Taud
         case 0xd:
+          // S $D01y, a cut y ticks in with no delay, is IT's own SCy (the
+          // import writes SCx so: IT's SCx cuts, Taud's S $Cx mutes).
+          if (x === 0 && (lo >>> 4) === 1 && (lo & 0xf) !== 0) return { fx: fx("S"), arg: 0xc0 | (lo & 0xf) };
           if (lo !== 0) rounded();         // IT's delay takes no follow-up action
           return x === 0 ? null : s(sub);
         case 0x8:
@@ -343,7 +346,7 @@ function panColumn(cell) {
   const v = cell.pan;
   switch (cell.panEff) {
     case SEL_SET:
-      return { set: true, vc: 128 + it64(v), alt: { fx: fx("X"), arg: Math.round((v * 255) / 63) } };
+      return panSet(v);
     case SEL_UP:
       return v === 0 ? null : { fx: fx("P"), arg: Math.min(v, 15) };
     case SEL_DOWN:
@@ -356,6 +359,22 @@ function panColumn(cell) {
     }
   }
 }
+
+/** A pan SET of a 0…63 pan: the volume column's pan, else an X. */
+function panSet(v) {
+  return { set: true, vc: 128 + it64(v), alt: { fx: fx("X"), arg: Math.round((v * 255) / 63) } };
+}
+
+/** The pitch-pan offset the engine gives a note of this instrument, in 8-bit
+ *  pan units (trigger.c: (note − centre) octaves × separation × 6, rounded). */
+function pitchPanShift(inst, note) {
+  if (!inst || inst.pitchPanSeparation === 0) return 0;
+  return Math.round((note - (inst.pitchPanCentre + (inst.dPitchPanCentre ?? 0))) / 4096 *
+    inst.pitchPanSeparation * 6);
+}
+
+/** A 0…63 pan moved by an 8-bit offset. */
+const panPlus = (v, shift) => clamp(Math.round(v + shift / 4), 0, 63);
 
 // ── pitch: key + fraction ───────────────────────────────────────────────────
 
@@ -423,6 +442,13 @@ function fadeoutOf(inst) {
 
 /** Does a note of this instrument set the pan itself (a default pan, or a
  *  key-map zone's)? */
+/** IT's pitch-pan separation for a record's: the engine shifts by
+ *  (note − centre) octaves × separation × 6, IT by (note − centre) keys ×
+ *  pps ÷ 2 — the same units, IT's range ±32. */
+function itPps(inst) {
+  return clamp(inst.pitchPanSeparation, -32, 32);
+}
+
 function pansItself(inst) {
   if ((inst.panEnvLoop & 0x80) !== 0) return true;
   return inst.extraPatches !== null && inst.extraPatches.some((p) => p.defaultPan !== 0xff);
@@ -659,7 +685,13 @@ export function exportItSong(doc, songIndex, opts = {}) {
   const chnPan = new Array(IT_CHANNELS).fill(null);
   // `pan` is the pan IT's channel holds (6-bit; null = unknown): IT keeps a
   // channel's pan from note to note, so a pan SET restating it says nothing.
-  const state = Array.from({ length: lanes }, () => ({ slot: 0, vol: 63, pan: null, mem: { d: 0, k: 0, l: 0 } }));
+  // `axis` is Taud's note axis (6-bit; null = unknown) and `shift` the
+  // sounding note's pitch-pan offset (8-bit): Taud offsets a struck note from
+  // its axis, IT from its channel pan, and IT's pans replace the sounding
+  // voice's, offset and all.
+  const state = Array.from({ length: lanes }, () => ({
+    slot: 0, vol: 63, pan: null, axis: null, shift: 0, mem: { d: 0, k: 0, l: 0 },
+  }));
   const grid = [];
   for (let c = 0; c < orders; c++) {
     const rowLimit = infos[c].rowLimit;
@@ -697,7 +729,8 @@ export function exportItSong(doc, songIndex, opts = {}) {
           st.vol = vol;
           st.v64 = v64;
           // An instrument with a pan of its own sets the channel's at the note.
-          if (!it.porta && pansItself(inst)) st.pan = null;
+          if (!it.porta && pansItself(inst)) { st.pan = null; st.axis = null; }
+          if (!it.porta) st.shift = pitchPanShift(inst, cell.note);
           if (st.slot !== 0) {
             referenced.add(st.slot);
             if (!it.porta) {
@@ -720,13 +753,28 @@ export function exportItSong(doc, songIndex, opts = {}) {
         let pan = panColumn(cell);
         // The lane's opening pan is the channel's (the header), and the
         // row-0 pan the importer writes into every pattern only restates it.
+        const strike = cell.note >= 0x20 && !it.porta;
+        const ownPan = strike && pansItself(doc.instruments[st.slot]);
         if (pan?.set && r === 0) {
           if (c === 0 && chnPan[ch] === null) chnPan[ch] = cell.pan;
-          if (chnPan[ch] === cell.pan) { pan = null; st.pan = cell.pan; }
+          if (chnPan[ch] === cell.pan) { pan = null; st.pan = st.axis = cell.pan; }
         }
-        if (pan?.set && st.pan === cell.pan) pan = null;
-        else if (pan?.set) st.pan = cell.pan;
-        else if (pan) st.pan = null;
+        if (pan?.set) {
+          // A SET moves Taud's axis and the note sounds the offset beside
+          // it; IT's pan IS where the voice sounds. A struck note offsets
+          // from IT's channel pan itself, so one that restates it says
+          // nothing; any other is written with the offset.
+          st.axis = cell.pan;
+          if (st.pan === cell.pan && (strike ? !ownPan : st.shift === 0)) pan = null;
+          else { st.pan = panPlus(cell.pan, st.shift); pan = panSet(st.pan); }
+        } else if (pan) {
+          st.pan = st.axis = null;
+        } else if (strike && !ownPan && st.pan !== null && st.axis !== null && st.pan !== st.axis) {
+          // IT's channel pan carries an earlier note's offset: this note
+          // would offset from there, Taud's from its axis.
+          st.pan = panPlus(st.axis, st.shift);
+          pan = panSet(st.pan);
+        }
         let vc = -1;
         if (vol) {
           if (vol.alt && main === null) main = vol.alt;
@@ -1093,7 +1141,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
       name: baseName.slice(0, 25 - tag.length) + tag,
       nna, dct, dca,
       fadeout: Math.min(fadeout, 1024),
-      pps: clamp(inst.pitchPanSeparation, -32, 32),
+      pps: itPps(inst),
       ppc: keyOf(inst.pitchPanCentre),
       gbv: clamp(Math.round(((inst.instGlobalVolume & 0xff) * 128) / 255), 0, 128),
       dfp: panP ? clamp(Math.round((inst.defaultPan * 64) / 255), 0, 64) : 32 | 0x80,

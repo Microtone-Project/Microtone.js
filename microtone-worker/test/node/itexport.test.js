@@ -2,7 +2,8 @@
 // it2taud.py. The strong test is the FIXPOINT: a project exported, imported
 // back by it2taud (under the vendored Pyodide, as convert.test.js runs it) and
 // exported again gives the same bytes — every mapping inverts the importer's,
-// rounding included. The rest build small projects by hand and check one rule
+// rounding included. (Pans reach it from the second export: IT has one pan
+// per channel, which the importer writes as pan SETs whatever wrote it.) The rest build small projects by hand and check one rule
 // each: microtones as detuned samples on per-key variants, a tuning off
 // standard pitch, volume layers, the effect and column mapping, the cue sheet,
 // envelopes, the bounce of an OPL instrument, and the two prerequisites.
@@ -287,8 +288,34 @@ test("an export imported back by it2taud exports as the same bytes", async () =>
   });
   const second = exportItSong(new Document(parseTaud(taud)), 0);
   assert.deepEqual(second.errors, []);
-  assert.equal(second.bytes.length, first.bytes.length);
-  const at = second.bytes.findIndex((v, i) => v !== first.bytes[i]);
+  // IT's channel pan — X, S8x, the volume column's pan — comes back as a pan
+  // SET, and a struck note without a default pan gets the channel's written
+  // in (TAUD_CONVERSION_NOTES.md §5): the first export and the second may
+  // differ in how a pan is written, and in nothing else.
+  const isPan = (c) => c.fx === L("X") || (c.fx === L("S") && (c.arg >>> 4) === 8);
+  const bare = (c) => ({ note: c.note, inst: c.inst,
+    vc: c.vc >= 128 && c.vc <= 192 ? -1 : c.vc, fx: isPan(c) ? 0 : c.fx, arg: isPan(c) ? 0 : c.arg });
+  const [p1, p2] = [readIt(first.bytes).patterns, readIt(second.bytes).patterns];
+  assert.equal(p2.length, p1.length);
+  let panDiffs = 0;
+  p1.forEach((pat, p) => pat.forEach((row, r) => row.forEach((c, ch) => {
+    const d = p2[p][r][ch];
+    if (JSON.stringify(c) === JSON.stringify(d)) return;
+    panDiffs++;
+    assert.deepEqual(bare(d), bare(c), `pattern ${p} row ${r} channel ${ch}: more than its pan`);
+  })));
+  assert.ok(panDiffs > 0, "S8x and X come back as pan SETs");
+  // From there, the fixpoint.
+  const third = exportItSong(new Document(parseTaud(runConverter(py, {
+    script: "it2taud.py",
+    argv: buildArgv({ isMidi: false, inPath: "/in.it", outPath: "/out.taud" }),
+    inputs: [{ path: "/in.it", bytes: second.bytes }],
+    output: "/out.taud",
+    onLog: () => {},
+  }))), 0);
+  assert.deepEqual(third.errors, []);
+  assert.equal(third.bytes.length, second.bytes.length);
+  const at = third.bytes.findIndex((v, i) => v !== second.bytes[i]);
   assert.equal(at, -1, `first difference at byte ${at}`);
 });
 
@@ -366,7 +393,7 @@ test("the record's fields are IT's, envelopes timed at the song's tempo", () => 
       ...inst1, dnv: 128,
       vol: envelope({ nodes: [[0, 0.1], [63, 0.5], [0, 0]], sus: [1, 1] }),
       pf: envelope({ nodes: [[0x80, 0.2], [0xff, 0]] }),
-      bytes: { 171: 128, 172: 0x00, 173: 0x02, 186: 0, 195: 0x07, 180: 40, 182: 0xff },
+      bytes: { 171: 128, 172: 0x00, 173: 0x02, 186: 0, 195: 0x07, 180: 60, 182: 0xff },
     }],
   });
   const it = readIt(exportItSong(doc, 0).bytes);
@@ -374,7 +401,7 @@ test("the record's fields are IT's, envelopes timed at the song's tempo", () => 
   assert.equal(ins.nna, 2, "key-off");
   assert.equal(ins.fadeout, 512);
   assert.equal(ins.gbv, 64);
-  assert.equal(ins.pps, 32, "clamped to IT's ±32");
+  assert.equal(ins.pps, 32, "the record's own units, clamped to IT's ±32");
   assert.deepEqual([ins.dct, ins.dca], [3, 1]);
   assert.equal(ins.ifc & 0x80, 0, "filter off");
   // 125 BPM is 50 ticks a second.

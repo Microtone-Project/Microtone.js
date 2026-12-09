@@ -451,8 +451,9 @@ function seedFromInstrument(ts, st, v, inst, instId, noteVal, volOverride) {
 
   if (instId === 0 || inst === null) return;
   // trigger.c's note-pan seed, verbatim in shape: a patch's per-zone pan wins,
-  // else the pan envelope's 'p' bit gates the record's own, and pitch-pan
-  // separation shifts whatever came out of that.
+  // else the pan envelope's 'p' bit gates the record's own. (Pitch-pan
+  // separation is the note's own offset beside the swing, never on this axis:
+  // a SET typed here would not include it either.)
   const panEnvLoop = patch !== null && patch.panEnv !== null ? patch.panEnvLoop : inst.panEnvLoop;
   const patchPan = patch !== null && patch.defaultPan !== 0xff ? patch.defaultPan : null;
   if (patchPan !== null) {
@@ -465,11 +466,6 @@ function seedFromInstrument(ts, st, v, inst, instId, noteVal, volOverride) {
       applyNotePanSet(ts, v, inst.defaultAzimuth);
       applyNoteElevation(ts, v, inst.defaultElevation);
     }
-    st.wrotePan = true;
-  }
-  if (inst.pitchPanSeparation !== 0) {
-    const noteDelta = (noteVal - inst.pitchPanCentre) / 4096.0;
-    applyNotePanSlide(ts, v, Math.trunc(noteDelta * inst.pitchPanSeparation * 4.0));
     st.wrotePan = true;
   }
 }
