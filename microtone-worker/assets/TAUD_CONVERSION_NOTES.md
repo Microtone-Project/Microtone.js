@@ -125,6 +125,14 @@ Everything that is naming or presentation rides in Project Data: instrument name
 
 Each compressed payload picks its own codec: the converters compress with gzip and zstd and keep whichever came out smaller, and every Taud reader sniffs the magic. Under Pyodide the `zstandard` package is absent, so the browser falls back to gzip — which every reader accepts, at a modest size cost.
 
+### 1.11 Vibrato shapes
+
+Every tracker picks its oscillator's shape with an effect (`E4x` / `E7x`, `S3x` / `S4x`), and the four disagree about which way each shape goes and where it starts: ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first, Impulse Tracker and Taud up. Taud has every shape they use — the sine, both ramps and the two-sided square, each from the start or half a cycle on (`$80` in the low byte), the one-sided squares (`$9` up only, `$A` down only) and random — and [Note Effects, `S $3xyy`](TAUD_NOTE_EFFECTS.md#s-3xyy-vibrato-lfo-waveform) tables each tracker's against them.
+
+A shape set once is not enough: a play started after the row that set it would hear Taud's default. So **every vibrato row carries the shape in force on its lane**, as an `S $3xyy` in the second effect column, worked out by walking the song in play order (each cue its own copy of its pattern). Impulse Tracker's default sine is Taud's, so an IT conversion writes it only where the shape is something else. Tremolo and panbrello shapes are converted where they are set and not repeated.
+
+The trackers restart their oscillators at different moments, and only one is carried: Taud restarts at each note unless the shape says to keep the phase (`$4`…`$7`, `$C`…`$E`).
+
 ## 2. ProTracker — `.mod`
 
 ProTracker is the simplest source and the one whose *emulation* details matter most, because so much of its sound is the Amiga hardware rather than the notes.
@@ -238,6 +246,15 @@ ST3 is long gone from any machine that would play it, so **OpenMPT is the refere
 - **An AdLib channel starts centred**, whatever the panning table says, as OpenMPT reads an ST3 file.
 - **Loudness against the samples** is OpenMPT's own calibration — its `m_nVSTiVolume` of 36 for an S3M, "as loud as in DOSBox and a real SoundBlaster 16". There a full-volume AdLib sine sits 5.40 dB under a full-scale square sample, both centred; converted and rendered here it sat 2.98 dB under, so every OPL instrument carries another 2.4 dB of attenuation in its record.
 
+### 3.6 Vibrato and tremolo shapes
+
+From 8bitbubsy's st3play, a port of ST3.21's own replayer ([§1.11](#1-11-vibrato-shapes) for the method):
+
+- **The vibrato is added to the period**, so in pitch it is turned over: `S30` the sine down first (`S $3080`), `S31` the ramp down from the crest (`S $3100`), `S32` a square DOWN only — below the note for half a cycle, on it for the other (`S $3A00`) — and `S33` random.
+- **The tremolo is added to the volume**, so it is NOT turned over: `S40` the sine up first (`S $4000`), `S41` a ramp UP from the trough (`S $4800`), `S42` a square UP only (`S $4900`), `S43` random. Until 2026-12-09 `S4x` passed through as it stood, so `S41` played a ramp down and `S42` a two-sided square.
+- **A note restarts the counter, always** — `S34`…`S37` included. What those four change is another restart: a row carrying any effect but `D`, `H`, `U`, `K` or `R` marks the counter to restart at the next vibrato or tremolo read, and `S34`…`S37` ignore the mark. Taud has no such restart, so `S34`…`S37` convert as `S30`…`S33` (Taud's restarting forms); until 2026-12-09 they became Taud's keep-the-phase forms, which a note does not restart.
+- **Approximate**: ST3's random is its sine read at a counter that jumps by a random 0…30 each tick; its ramp sits on the middle line for its first step; and `H`, `U` and `R` step ONE counter between them, so a tremolo moves the vibrato's phase. None of the three is carried.
+
 ## 4. FastTracker 2 — `.xm`
 
 ### 4.1 Multi-sample instruments
@@ -276,7 +293,7 @@ XM values 1…15 round to Taud 0 — those originals ran over eleven minutes at 
 
 An envelope's LOOP word gets the wrap bit only when the XM envelope has a loop. The wrap bit with a loop of zero length holds the envelope at its first point, so an envelope with neither loop nor sustain that carried it never moved past node 0 — an instrument that should fade out on its envelope rang at its first level instead.
 
-Auto-vibrato: XM's rate becomes Taud's "speed" and both it and the depth take the same ×4 into the 0…255 bytes that IT's `Vis` and `Vid` take — an XM depth of 15 and an IT `Vid` of 15 sound the same ±25 cents, so the two formats share one scale. Sweep and waveform pass through, and the rate byte (188) stays 0: that field is IT's ramp acceleration, XM has no equivalent, and a value there would turn FT2's "sweep 0 = full depth at once" into a ramp thousands of ticks long.
+Auto-vibrato: XM's rate becomes Taud's "speed" and both it and the depth take the same ×4 into the 0…255 bytes that IT's `Vis` and `Vid` take — an XM depth of 15 and an IT `Vid` of 15 sound the same ±25 cents, so the two formats share one scale. Sweep passes through. The waveform is translated (until 2026-12-09 it was copied, so a square played Taud's ramp down, a ramp down a square and a ramp up random): FastTracker 2's sine (0) and square (1, two-sided, up first) are Taud's 0 and 2, and its two ramps (2 down, 3 up) both start from the middle, Taud's ramps half a cycle on (byte 186 bit 7). The rate byte (188) stays 0: that field is IT's ramp acceleration, XM has no equivalent, and a value there would turn FT2's "sweep 0 = full depth at once" into a ramp thousands of ticks long.
 
 ### 4.5 Panning
 
@@ -310,7 +327,7 @@ The converter walks the song in play order, one copy of each pattern per order p
 - **A delayed key-off** (`EDx` beside a key-off) keeps its delay when the row names an instrument; otherwise on an instrument without a volume envelope it becomes `S $Cx00` (the mute is all it does), and with an envelope it goes.
 - **Tone portamento.** `3xx` and the volume column's `Mx` share one speed (`Mx` sets `x × 16`). With both on one row — or `Mx` beside `5xy` — FastTracker 2 takes `Mx`'s speed, ignores `3xx`'s and slides twice a tick: `M2 3FF` plays as `M4` alone. The converter writes that doubled speed out as `G`, with `5xy`'s volume slide after it as `D`, and writes the speed out again on a later recall that Taud's `G` memory would get wrong.
 - **Tremor** `Txy` is `I $0x0y`: `x + 1` ticks on, `y + 1` off. FastTracker 2 does not run tremor on a row's first tick, so its gate falls a little differently from Taud's (`Tremor.xm`).
-- **The `E` sub-commands** `E3x` (glissando) becomes `S $1x00`, `E5x` (fine-tune) `S $2x00`, and the waveforms `E4x` / `E7x` `S $3x00` / `S $4x00`: FastTracker 2 has no random shape, so its `$3` is a square (`$2`). Its vibrato bends the pitch DOWN first, Taud's up — each FastTracker 2 shape is Taud's half a cycle on, which Taud cannot start at — so a sine or square vibrato runs the other way round, and the ramp `E41` becomes the ramp up `S $3800` (`E45`: `S $3C00`), the nearer shape. The tremolo's ramp stays a ramp down; FastTracker 2 flips it whenever the vibrato's position is past half its cycle, a bug the conversion does not keep.
+- **The `E` sub-commands** `E3x` (glissando) becomes `S $1x00`, `E5x` (fine-tune) `S $2x00`, and the waveforms `E4x` / `E7x` `S $3x00` / `S $4x00`: FastTracker 2 has no random shape, so its `$3` is a square (`$2`). Its vibrato bends the pitch DOWN first, Taud's up, so every FastTracker 2 vibrato shape is Taud's half a cycle on: `E40`…`E42` become `S $3080`…`S $3280` (`E44`…`E46` `S $3480`…`S $3680`), and the shape rides beside every vibrato ([§1.11](#1-11-vibrato-shapes)). The tremolo moves the volume and is not turned over; its ramp stays a ramp down, though FastTracker 2 flips it whenever the vibrato's position is past half its cycle, a bug the conversion does not keep.
 
 ## 5. ImpulseTracker — `.it`
 

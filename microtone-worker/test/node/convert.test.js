@@ -2284,6 +2284,27 @@ test("it2taud keeps an empty channel before the last used one, and a volume-only
   assert.equal(laneCells(doc, 3)[4].vol, 0);
 });
 
+test("s3m2taud: ST3's vibrato and tremolo shapes, and its restart at every note", () => {
+  // st3play (ST3.21): the vibrato is added to the PERIOD, so its sine bends
+  // down first (Taud's half a cycle on) and its square is down only; the
+  // tremolo is added to the VOLUME, so its ramp climbs and its square is up
+  // only. A note restarts the counter even under S34…S37 (digamg.c), so no
+  // shape keeps Taud's phase. Every vibrato row carries the lane's shape.
+  const H = 8, S = 19, TS = 28;
+  const rows = [[H, 0x44], [S, 0x34], [H, 0x44], [S, 0x32], [H, 0], [S, 0x41], [S, 0x42], [S, 0x40], [S, 0x31], [H, 0]];
+  const cells = laneCells(parseTaud(convert("lfo.s3m", { bytes: makeS3m({
+    channels: [0],
+    instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }],
+    patterns: [rows.map(([cmd, info], i) => ({ row: i, ch: 0, cmd, info, ...(i === 0 ? { note: 0x40, inst: 1 } : {}) }))],
+  }) })), 0).slice(0, rows.length);
+  const s = (c) => (c.op === TS ? c.arg : null);
+  const beside = (c) => (c.op2 === TS ? c.arg2 : null);
+  assert.deepEqual(cells.map(s), [null, 0x3080, null, 0x3a00, null, 0x4800, 0x4900, 0x4000, 0x3100, null],
+    "S34 sine down first, restarting; S32 square down only; S41 ramp up; S42 square up only; S40 sine; S31 ramp down");
+  assert.deepEqual([0, 2, 4, 9].map((i) => beside(cells[i])), [0x3080, 0x3080, 0x3a00, 0x3100],
+    "each vibrato row names the shape in force, ST3's default sine included");
+});
+
 test("s3m2taud: a fine slide is a whole period once, an extra-fine a quarter, carried", () => {
   const E = 5, F = 6;
   // Flag $40 is ST3.00 volume slides (OpenMPT sets it), not linear frequency:

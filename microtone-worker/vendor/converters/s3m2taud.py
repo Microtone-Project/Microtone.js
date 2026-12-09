@@ -67,6 +67,7 @@ from taud_common import (
     COL_EMPTY, INST_VOLENV8, vcol_set, vol_from64, vol_from_unit, pcol_set, note_pitch,
     put_cell, blank_pattern,
     LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_SQUARE_DOWN, LFO_HALF, lfo_s_arg,
+    LFO_RAMP_UP, LFO_SQUARE_UP,
     EFF_A, EFF_B, EFF_C, EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_M, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R, EFF_S, EFF_T,
     EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y, EFF_Z,
@@ -336,10 +337,25 @@ def encode_note(s3m_note: int) -> int:
 # its random is the sine read at a counter that jumps (approximate).
 ST3_VIBRATO_WAVES = (LFO_SINE | LFO_HALF, LFO_RAMP_DOWN, LFO_SQUARE_DOWN, LFO_RANDOM)
 
+# Its tremolo reads the same tables but ADDS them to the volume (s_tremolo), so
+# nothing is turned over: the sine rises first, the ramp climbs from the trough
+# (after its first step on the middle line), the square is up for half a cycle.
+ST3_TREMOLO_WAVES = (LFO_SINE, LFO_RAMP_UP, LFO_SQUARE_UP, LFO_RANDOM)
+
+
+def st3_lfo_s_arg(sub: int, x: int) -> int:
+    """The S $3/$4 argument for ST3's S3x/S4x: x & 3 the shape. x & 4 is NOT
+    Taud's keep-phase: ST3 restarts the counter at every note regardless
+    (digamg.c), and S34…S37 only drop the restart a row with another effect
+    marks (docmd1), which Taud has no counterpart for — so both are Taud's
+    restarting forms."""
+    waves = ST3_VIBRATO_WAVES if sub == 3 else ST3_TREMOLO_WAVES
+    return lfo_s_arg(sub, waves[x & 3], False)
+
 
 def st3_vibrato_s_arg(x: int) -> int:
-    """The S $3 argument for ST3's S3x: x & 3 the shape, x & 4 keeps the phase."""
-    return lfo_s_arg(3, ST3_VIBRATO_WAVES[x & 3], (x & 4) != 0)
+    """The S $3 argument for ST3's S3x (see st3_lfo_s_arg)."""
+    return st3_lfo_s_arg(3, x)
 
 
 def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0,
@@ -451,9 +467,9 @@ def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == EFF_S:
         sub = (arg >> 4) & 0xF
         val = arg & 0xF
-        if sub == 0x3:
-            return (TOP_S, st3_vibrato_s_arg(val), None, None)
-        if sub in (0x1, 0x2, 0x4, 0xB, 0xC, 0xD, 0xE):
+        if sub in (0x3, 0x4):
+            return (TOP_S, st3_lfo_s_arg(sub, val), None, None)
+        if sub in (0x1, 0x2, 0xB, 0xC, 0xD, 0xE):
             vprint(f"    dropped S{sub:01X} at ch{ch} row{row}")
             return (TOP_S, (sub << 12) | (val << 8), None, None)
         if sub == 0x5:

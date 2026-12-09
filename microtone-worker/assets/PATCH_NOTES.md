@@ -25,6 +25,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - ProTracker, FastTracker 2 and Scream Tracker 3 modules now bend the pitch down first, as those trackers do; importing writes the shape beside each vibrato, so playing from the middle of a song hears it too.
 - Fixed: an XM instrument's auto-vibrato played the wrong shape — a square played a ramp, a ramp down played a square and a ramp up played random — because its type was copied without being translated.
 - Fixed: a ProTracker `E $43` (square vibrato) played a random vibrato, Impulse Tracker's `S3x` values above 3, which Impulse Tracker ignores, changed the vibrato, and an Impulse Tracker song with Old Effects on had its vibrato the wrong way up.
+- Fixed: a Scream Tracker 3 ramp or square tremolo (`S41`, `S42`) played the wrong shape, and `S34`…`S37` kept the vibrato running across new notes, where Scream Tracker 3 restarts it at every note.
 - Exporting to MOD or IT writes the vibrato shape only where that format does not already play it.
 
 ## Version 5.3.2 (2026-12-08)

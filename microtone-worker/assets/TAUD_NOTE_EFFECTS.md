@@ -1352,7 +1352,7 @@ A positive LFO raises the pitch.
 | Impulse Tracker `S3x` | `S $3000` | `S $3100` | `S $3900` | `S $3300` |
 | Impulse Tracker `S3x`, Old Effects on | `S $3080` | `S $3800` | `S $3A00` | `S $3300` |
 
-`$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
+ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
 
 **Implementation.** Store `vibrato_waveform` = 4, 5 or 6 when `$x & $8` (by `$x & $3`: 0 and 3 give 4, 1 gives 5, 2 gives 6), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick. Half a cycle on reads the table at `(index + 32) & 63` ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0`.
 
@@ -1360,7 +1360,7 @@ A positive LFO raises the pitch.
 
 **Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included. A positive LFO raises the volume.
 
-**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. ST3 `S4x` maps directly. Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only).
+**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only).
 
 **Implementation.** As for `S $3xyy`, but applied to R's separate state (`tremolo_waveform`, `tremolo_retrigger`, and tremolo `lfo_pos`).
 
