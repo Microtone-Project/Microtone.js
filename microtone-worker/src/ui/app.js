@@ -75,7 +75,7 @@ import { withSaveProgress, saveInProgress } from "./saveprogress.js";
 import { loadCanvasFonts, refreshCanvasFont } from "./fonts.js";
 import { startControlEnhancer } from "./components/spinner.js";
 import { lampButton } from "./components/lampbutton.js";
-import { ControlSurface, nextPanels, barsBefore, barsBeats } from "./surface.js";
+import { ControlSurface, nextPanels, barsBefore, barsBeats, beatText } from "./surface.js";
 import { startMidiLink } from "./midilink.js";
 import { MasterKeyboard, velocityVolume } from "./masterkeyboard.js";
 import { LaneChase } from "./lanechase.js";
@@ -2767,11 +2767,25 @@ function barsBeforeCue(map, cue) {
   return n;
 }
 
+/** The song row the marker keys work on. In the Cues view that is its own
+ *  cursor's cue: the Timeline cursor's row where it sits in that cue, else the
+ *  cue's first row (null on a cue past the song's end); elsewhere the Timeline
+ *  cursor's row. */
+function markerCursorRow() {
+  if (!store.doc) return null;
+  const row = store.cursor.row;
+  if (store.view !== "cues") return row;
+  const tl = viewNamed("timeline");
+  const entry = tl?.getMap()?.entries[viewNamed("cues").cursor.cue];
+  if (!entry) return null;
+  return tl.locate(row)?.entry === entry ? row : entry.startRow;
+}
+
 /** Set the song's marker on the cursor's row, or clear it when it is there
  *  already (a surface's Marker, Ctrl+B). */
 function toggleMarker() {
-  if (!store.doc) return;
-  const row = store.cursor.row;
+  const row = markerCursorRow();
+  if (row === null) return;
   store.marker = store.marker === row ? null : row;
 }
 
@@ -2791,6 +2805,14 @@ function surfaceGoTo(row) {
   if (!loc) return;
   store.cursor.row = row;
   eachView("timeline", (v) => { v.keepCursorVisible(); v.invalidate(); });
+  // The Cues view keeps a cursor of its own: it goes to the row's cue, as
+  // Goto takes it there (item 407).
+  if (store.view === "cues") {
+    const cues = viewNamed("cues"); // the focused pane's copy
+    cues.cursor.cue = loc.entry.cue;
+    cues.keepCursorVisible();
+    cues.invalidate();
+  }
   store.emit("cursor");
   updateStatus();
   if (store.audio?.isPlaying()) playFrom(loc.entry.cue, loc.rowInCue);
@@ -2917,7 +2939,7 @@ const surfaceHost = {
     const map = viewNamed("timeline")?.getMap();
     if (!map || map.entries.length === 0) return;
     const audio = store.audio;
-    let from = store.cursor.row;
+    let from = markerCursorRow() ?? store.cursor.row;
     if (audio?.isPlaying()) {
       const e = map.entries[audio.getCuePosition()];
       if (e) from = e.startRow + Math.min(audio.getTrackerRow(), e.rowLimit - 1);
@@ -2965,7 +2987,7 @@ const surfaceHost = {
   undo() { store.undo?.undo(); },
   /** Save, as Ctrl+S: anywhere, any time (Save As… for an untitled project). */
   save() { if (store.doc) viewNamed("files").save(); },
-  cursorRow: () => (store.doc ? store.cursor.row : null),
+  cursorRow: () => markerCursorRow(),
   /** The focused grid's cursor row (the jog's grid), or null where rows are
    *  not the grid's (the Cues view, the other views). */
   gridRow() {
@@ -3039,7 +3061,7 @@ function frame() {
       showText("posCueLabel", t("topbar.posBar"));
       showText("posRowLabel", t("topbar.posBeat"));
       showText("posCue", String(bb.bar));
-      showText("posRow", `${bb.beat}.${bb.sub}`);
+      showText("posRow", beatText(bb, pri));
     } else {
       // Cue/row shown in hex (matches the grid gutters + note-fx B/C hex args).
       showText("posCueLabel", t("topbar.posCue"));

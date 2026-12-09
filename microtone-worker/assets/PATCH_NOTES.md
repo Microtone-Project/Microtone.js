@@ -51,6 +51,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Vibrato, tremolo and panbrello have a fifth shape, a ramp up: `S $3800`, `S $4800` and `S $5800`, or `$C` in place of `$8` to keep the oscillator's place across new notes.
 - Fixed: XM `E3x`, `E4x`, `E5x` and `E7x` came in as the wrong commands — glissando as a vibrato shape, the vibrato shape as the tremolo's, fine-tune as the panbrello's, and the tremolo shape as a background-note command that could even switch the volume envelope off. A square shape now stays square instead of turning random, and FastTracker 2's vibrato ramp (`E41`) comes in as the ramp up.
 
+**The marker on the Cues view, and a beat reading that keeps its order**: the marker keys now work where the cue cursor is, and the top bar's bars-and-beats reading no longer makes a tenth row look like a first.
+
+- Fixed: on the Cues view, **Ctrl+J** and a control surface's Nudge moved only the Timeline's cursor, so the cue cursor stayed where it was instead of going to the marker's cue. **Ctrl+B** and the surface's Marker there now mark the cue the cue cursor is on, and the surface's Rewind and Fast Forward step from it.
+- Fixed: with ten or more rows to a beat, the top bar read beat 1.1 … 1.9 and then 1.10, which looks like 1.1 again; the row after the point now has as many digits as the largest one (1.01 … 1.09, 1.10).
+
 ## Version 5.3.0 (2026-12-03)
 
 **Scrub through the song, and a marker, bars and beats that stay with it**: scrub mode plays the rows the cursor moves onto, and the song now keeps its marker, its transport reading and the row highlights of each cue.

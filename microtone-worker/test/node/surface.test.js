@@ -12,7 +12,7 @@ import {
 } from "../../src/midi/mackie.js";
 import {
   ControlSurface, HOME_STRIP, effectFields, cellArg, panStart, panTurn, panRing, positionText,
-  nextPanels, faderLevel, levelFader, jogGain, jogRows, JOG_ROWS, barsBefore, barsBeats, meterSegment, meterDeflection, METER_CLIP,
+  nextPanels, faderLevel, levelFader, jogGain, jogRows, JOG_ROWS, barsBefore, barsBeats, beatText, meterSegment, meterDeflection, METER_CLIP,
 } from "../../src/ui/surface.js";
 import { partnerOutput, looksLikeSurface } from "../../src/midi/ports.js";
 import { EffectOp } from "../../core/engine/tables.js";
@@ -143,6 +143,14 @@ test("the display's two readings", () => {
   // row 5 of the cue: bar 4 (three before), beat 2, subdivision 2
   assert.equal(positionText(pos, true), "  4 2 2   ");
   assert.equal(positionText({ ...pos, row: 0x3f, barsBefore: 0 }, true), "  4 4 4   ");
+});
+
+test("the top bar's beat pads the subdivision to its largest's digits", () => {
+  assert.equal(beatText({ beat: 1, sub: 1 }, 4), "1.1");
+  assert.equal(beatText({ beat: 1, sub: 1 }, 12), "1.01");
+  assert.equal(beatText({ beat: 3, sub: 9 }, 10), "3.09");
+  assert.equal(beatText({ beat: 3, sub: 10 }, 10), "3.10");
+  assert.equal(beatText({ beat: 2, sub: 7 }, 128), "2.007");
 });
 
 test("Replace walks the panels: none, instruments, both, master", () => {

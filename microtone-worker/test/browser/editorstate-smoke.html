@@ -10,7 +10,8 @@
   <script>
     // Items 386, 388, 389 in the real app: the marker's keys and its save
     // (sEdt), the top bar's Cue/Row ↔ Bar/Beat readout, a cue's own row
-    // highlights, Ctrl+F and Find & Change on the Cues view, and scrub mode.
+    // highlights, the marker keys, Ctrl+F and Find & Change on the Cues view,
+    // and scrub mode.
     const out = [];
     let failures = 0;
     const log = (line) => {
@@ -78,6 +79,22 @@
         await sleep(200);
         check(store.view === "cues", `F2 shows ${store.view}`);
         const cues = win.__microtone.cuesView;
+
+        // ── the marker keys on the Cues view (item 407): its own cursor ──
+        const markCue = timeline.locate(store.marker).entry.cue;
+        const otherCue = markCue === 0 ? 1 : 0;
+        cues.cursor = { cue: otherCue, col: 0, nib: 0 };
+        key("KeyJ", { ctrl: true, key: "j" });
+        check(cues.cursor.cue === markCue && store.cursor.row === 9,
+          `Ctrl+J on the Cues view goes to the marker's cue ${cues.cursor.cue} (row ${store.cursor.row})`);
+        cues.cursor = { cue: otherCue, col: 0, nib: 0 };
+        key("KeyB", { ctrl: true, key: "b" });
+        const otherStart = timeline.getMap().entries[otherCue].startRow;
+        check(store.marker === otherStart, `Ctrl+B there marks cue ${otherCue}'s first row: ${store.marker}`);
+        key("KeyB", { ctrl: true, key: "b" });
+        check(store.marker === null, "and a second Ctrl+B clears it");
+        store.marker = 9;
+
         const first = store.song.cues[0][0] & 0x7fff;
         key("KeyF", { ctrl: true, key: "f" });
         await sleep(100);

@@ -234,6 +234,13 @@ export function barsBeats(pos) {
   return { bar, beat: Math.floor(inBar / pos.pri) + 1, sub: (inBar % pos.pri) + 1 };
 }
 
+/** The top bar's beat reading, `beat.sub`: the subdivision zero-padded to as
+ *  many digits as its largest (`pri`) has, so 1.01 … 1.09 1.10 sort and read
+ *  as the decimals they look like. */
+export function beatText({ beat, sub }, pri) {
+  return `${beat}.${String(sub).padStart(String(pri).length, "0")}`;
+}
+
 /** Whole bars in the cues before `cue`: each cue's rows over its own bar
  *  (`secOf(cue)`, its row highlights, item 388), a part bar counting whole. */
 export function barsBefore(entries, cue, secOf) {
