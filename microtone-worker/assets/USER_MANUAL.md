@@ -182,7 +182,7 @@ only while Microtone is closed.
   - **Wavescopes at the start** — the Timeline starts with a wavescope in every lane header. The **Scope** button still switches them.
   - **Cues view** — whether the [Cues view](#cues-f2) starts as the picture of the song or as text (pattern numbers); the switch in its header's corner still changes it, and Settings follows.
   - **Sample Lab in the Samples view** — the selected sample is shown in the whole [Sample Lab](#the-sample-lab) instead of a waveform, ready to edit, and **Edit…** goes.
-  - **Lay layered instruments open** — a layered instrument's **Layers** tab shows every layer's own editor below the layer list, instead of an **Edit…** button on each row.
+  - **Lay layered instruments open** — a layered instrument's **Layers** tab shows every layer's own editor below the layer list, instead of an **Edit…** button on each row; an instrument's release instrument is laid open below its **Release** group the same way.
 - **Audio** — the desktop app chooses its output here (see below). In a browser, the browser plays through the system's default output: the tab shows the rate and latency it opened, and how the engine reaches it.
 - **Performance** — how the audio thread keeps up; on the desktop, the polyphony limit too (see below). The website plays 64.
 - **MIDI** — the keyboards and the control surface, as the top bar's **MIDI** badge opens them.
@@ -2459,6 +2459,57 @@ is drawn on its own, by its place in the lyrics: editing one leaves the
 others as they were (as long as they keep their places), and writing a vowel
 into a `(` keeps the onset it drew. Under **Syllables**, a syllable with drawn
 parts is underlined with dots, spelt as it is sung.
+
+### Release instruments
+
+An instrument can sound a second instrument as its note is **let go**: a
+piano's dampers falling, a guitar string's fret squeak, the breath at the end
+of a horn note. Pick it in the **Release** group at the bottom of the
+instrument's General tab (a layered instrument or an FM rack: its Options tab):
+**Release instrument** is any other instrument of the project, and **Edit**
+opens it — or, with Settings → User interface → **Lay layered instruments
+open**, its own editor is laid open below the group, as a layer's is. It then belongs to the instrument that uses it, as a layer does: the
+instrument list leaves it out.
+
+The release sounds once for each note, at the note's pitch and the volume it
+was struck at, beside whatever the lane plays next — so a release instrument
+with zones split by key and by volume answers both. It sounds when the note
+is let go in any way:
+
+- a key-off (`===`, or `K` and `S $Dxny`'s delayed ones), a note fade or a note cut (`^^^`, `S $Cx`);
+- the next note on the lane, whatever the instrument's New Note Action does with the old one — except **Continue**, which keeps the note sounding (below);
+- a past-note action (`S $70`, `S $71`, `S $72`) on a note left sounding in the background, and a Duplicate Check that ends it;
+- lifting a key you are auditioning it with.
+
+Stopping, jumping to another row and the polyphony limit cutting a voice are
+not musical, and sound no release.
+
+- **On the key**: when the instrument's New Note Action is **Continue**, the old note keeps sounding after the next one starts, as under a sustain pedal. With this on, its release sounds then, as the key goes; off, it waits until the note itself is released — by `S $71` (past note off), `S $72` (past note fade) or `S $70` (past note cut).
+- **Only while sounding**: no release for a note that has already died away by the time it is let go — its sample ended, or it faded out.
+- **Decay**, in dB per second: the longer the note was held, the quieter its release, as the string it imitates has rung down. Held 2 seconds at 3 dB/s, the release starts 6 dB down; 0 dB/s, always at its own level. The time held follows the song's tempo, and does not run while playback is paused.
+
+A release voice belongs to the note's lane: the lane's mute and fader reach
+it, and so do its past-note actions. It counts towards the polyphony limit as a
+note does. A release instrument cannot have a release of its own.
+
+A release also bends with its lane, as a string goes on ringing under a bend
+after the key is let go: pitch slides (`E`, `F`) and portamento (`G`, `L`) on
+the lane after the key-off move the release too, until the lane strikes its
+next note. The released note sounds on through its release: a `G` with a note
+and no instrument number bends the release even when the instrument itself has
+gone quiet, and plays nothing new. With an instrument number it strikes a new
+note — the instrument from its start, with a release of its own when it is let
+go — and the earlier release rings on where it was.
+
+The release goes wherever its instrument goes: a duplicate gets its own copy,
+a renumber moves either end, an import from a bank or a sound archive brings it
+along, and **Clean up** keeps it while its instrument is kept. Renaming either
+instrument here keeps the pairing; a project saved by an older Microtone that
+renamed one of them loses it, rather than sounding the wrong instrument.
+
+SFZ instruments added to the soundfont library (File → Soundfonts) bring their
+release samples (`trigger=release`) this way, as an instrument named after the
+program with "(release)".
 
 ### Duplicating an instrument
 

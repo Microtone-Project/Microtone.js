@@ -157,6 +157,7 @@ void te_jam_sample(TaudEngine *e, int vi, int note, uint32_t ptr, int len, int r
 void te_jam_stop(TaudEngine *e)
 {
     int i;
+    te_release_disarm_range(e, 0, TOTAL_VOICES - 1);
     for (i = 0; i < TOTAL_VOICES; i++) e->voices[i].active = false;
     for (i = 0; i < e->bgCount; i++) e->bg[i]->active = false;
     e->jamActive = false;
@@ -165,22 +166,30 @@ void te_jam_stop(TaudEngine *e)
 /* ONE audition voice and everything it spawned (layer children, NNA ghosts);
  * vi < 0 is the whole jam bank. Ramped through the note cut's own path: a key
  * release lands wherever the waveform happens to be. */
+static void jam_stop(TaudEngine *e, int lo, int hi, int nBg)
+{
+    int v, i;
+    te_release_disarm_range(e, lo, hi);
+    for (v = lo; v <= hi; v++) te_start_cut_ramp(e, &e->voices[v]);
+    for (i = 0; i < nBg; i++) {
+        TaudVoice *bg = e->bg[i];
+        if (bg->sourceChannel >= lo && bg->sourceChannel <= hi) te_start_cut_ramp(e, bg);
+    }
+}
+
 void te_jam_stop_voice(TaudEngine *e, int vi)
 {
     int lo = vi < 0 ? JAM_VOICE_BASE : imin(vi, TOTAL_VOICES - 1);
     int hi = vi < 0 ? TOTAL_VOICES - 1 : lo;
-    int v, i;
-    for (v = lo; v <= hi; v++) te_start_cut_ramp(e, &e->voices[v]);
-    for (i = 0; i < e->bgCount; i++) {
-        TaudVoice *bg = e->bg[i];
-        if (bg->sourceChannel >= lo && bg->sourceChannel <= hi) te_start_cut_ramp(e, bg);
-    }
+    jam_stop(e, lo, hi, e->bgCount);
 }
 
 /* RELEASE one audition voice exactly as a pattern key-off releases a lane. */
 void te_jam_key_off(TaudEngine *e, int vi)
 {
     TaudVoice *voice = &e->voices[iclamp(vi, 0, TOTAL_VOICES - 1)];
+    /* The key is up: the note's release (§9.22), though it fell silent. */
+    if (voice->relArmed) te_release_fire(e, voice);
     if (!voice->active || voice->keyOff) return;
     te_key_off(e, voice, false);
 }
@@ -201,7 +210,11 @@ void te_jam_release(TaudEngine *e, int vi)
     if (voice->active && !voice->keyOff && voice->formant != NULL && formant_ends_on_key_off(voice->formant)) {
         te_jam_key_off(e, vi);
     } else {
-        te_jam_stop_voice(e, vi);
+        /* The key is up: the note's release sounds (§9.22) as the note is
+         * cut, and is not cut with it — it starts after the ghosts there were. */
+        int v = iclamp(vi, 0, TOTAL_VOICES - 1), n = e->bgCount;
+        te_release_fire(e, voice);
+        jam_stop(e, v, v, n);
     }
 }
 

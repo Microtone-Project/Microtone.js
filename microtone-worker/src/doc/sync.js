@@ -35,6 +35,7 @@ export class DocSync {
         imix: this.doc.imixBlocks(),
         lyrics: this.doc.lyricEntries(),
         pitchExt: this.doc.pitchExt(),
+        releases: this.doc.releasesForEngine(),
       },
       this.songIndex,
     );
@@ -92,6 +93,14 @@ export class DocSync {
           // goes, and the engine checks every entry against its instrument.
           this.audio.setPitchExt(this.doc.pitchExt());
           break;
+        case "section":
+          // The release triggers (§9.22), and the names that guard them: a
+          // rename re-guards an entry, or leaves one that no longer matches.
+          if (tag.fourcc === "IRel" || tag.fourcc === "INam") this.audio.setReleases(this.doc.releasesForEngine());
+          break;
+        case "releases":
+          this.audio.setReleases(this.doc.releasesForEngine());
+          break;
         case "ixmp": {
           // Ixmp patch edit (Advanced Edit): eagerly re-upload the slot's
           // patch blob — an empty blob clears the engine's patch state.
@@ -117,6 +126,8 @@ export class DocSync {
           this.audio.setLyrics(this.doc.lyricEntries());
           // …and pitch extensions (§9.18), which a renumber moves.
           this.audio.setPitchExt(this.doc.pitchExt());
+          // …and release triggers (§9.22), which an import or a renumber moves.
+          this.audio.setReleases(this.doc.releasesForEngine());
           break;
       }
     }

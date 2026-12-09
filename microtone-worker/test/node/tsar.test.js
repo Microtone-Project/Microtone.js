@@ -753,3 +753,69 @@ out`));
     py.FS.unlink("/js.tsar");
   }
 });
+
+test("SFZ: release regions become the program's release instrument (IRel), carried through an import", async () => {
+  const arc = await archiveOf("Rel", folder("Rel", {
+    damped: `<region> pitch_keycenter=60 sample=a.wav
+<group> trigger=release rt_decay=3 rt_dead=on pitch_keycenter=60
+<region> lokey=0 hikey=63 sample=b.wav
+<region> lokey=64 hikey=127 sample=c.wav
+`,
+    keyed: `<region> pitch_keycenter=60 sample=a.wav
+<region> trigger=release_key pitch_keycenter=60 sample=b.wav
+`,
+    plain: `<region> pitch_keycenter=60 sample=a.wav
+`,
+  }, ["a", "b", "c"]));
+  const byName = (n) => arc.programs.findIndex((p) => p.name === n);
+  const { parseReleaseSection, IREL_KEY, IREL_LIVE } = await import("../../core/format/release-section.js");
+  const entryOf = async (n) => {
+    const doc = new Document(await programBank(arc, byName(n), { bpm: 125 }));
+    return { doc, e: doc.releaseEntry(1) };
+  };
+  const damped = await entryOf("damped");
+  assert.ok(damped.e, "a release entry whose guard the names match");
+  assert.ok(damped.e.release >= 0x100, `in the auxiliary bin: $${damped.e.release.toString(16)}`);
+  assert.equal(damped.e.flags, IREL_LIVE, "rt_dead=on");
+  assert.equal(damped.e.decay, 48, "3 dB a second, in sixteenths");
+  assert.equal(damped.doc.instrumentName(damped.e.release), "damped (release)");
+  const ri = damped.doc.instruments[damped.e.release];
+  assert.equal(ri.extraPatches?.length, 1, "both of its regions: the record's, and a patch");
+  assert.notEqual(ri.extraPatches[0].samplePtr, ri.samplePtr);
+  const keyed = await entryOf("keyed");
+  assert.equal(keyed.e.flags, IREL_KEY, "release_key");
+  assert.equal(keyed.e.decay, 0);
+  assert.equal((await entryOf("plain")).e, null, "no release regions, no entry");
+  // Through New…'s import: the release lands beside its owner, re-guarded,
+  // its samples in the pool; a trim keeps its patches.
+  for (const trim of [false, true]) {
+    let song = null;
+    if (trim) {
+      const p = await programBank(arc, byName("damped"), { bpm: 125 });
+      song = new Document(p);
+      // keys 60 and 70: a region of the release's each, so both must stay
+      song.songs = [{ patterns: [[{ note: 0x5000, instrment: 2, effect: 0 }, { note: 0x5d55, instrment: 2, effect: 0 }]] }];   // program k on slot k + 1
+    }
+    const { doc, roots } = await tsarBank(arc, [byName("plain"), byName("damped")], { bpm: 125, trim: song });
+    const e = doc.releaseEntry(roots[1]);
+    assert.ok(e, `trim ${trim}: imported with its release`);
+    assert.equal(doc.releaseEntry(roots[0]), null);
+    assert.equal(doc.instruments[roots[1]].releaseSlot, e.release);
+    assert.equal(doc.instruments[e.release].extraPatches?.length, 1, `trim ${trim}: its patches stay`);
+    assert.equal(parseReleaseSection(doc.releasesForEngine().bytes).size, 1);
+    // …and the engine sounds it as the note is let go.
+    const eng = new TaudEngine();
+    eng.uploadSampleInstBlob(doc.sampleInstImage);
+    for (const x of doc.ixmp) eng.uploadInstrumentPatches(x.instId & 0x3ff, x.blob, x.mode);
+    const rel = doc.releasesForEngine();
+    eng.setReleases(rel.bytes, rel.names);
+    const vi = eng.jamVoice(0);
+    eng.jamNote(0, vi, 0x5000, roots[1]);
+    const buf = new Uint8Array(4096);
+    for (let k = 0; k < 4; k++) eng.renderChunk(0, buf);
+    eng.jamRelease(0, vi);
+    eng.renderChunk(0, buf);
+    const sounding = eng.playheads[0].trackerState.backgroundVoices.filter((v) => v.active && v.instrumentId === e.release);
+    assert.equal(sounding.length, 1, `trim ${trim}: the release sounds`);
+  }
+});

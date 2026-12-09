@@ -609,6 +609,20 @@ export class WasmTaudEngine {
     if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
   }
 
+  /** The instruments' release triggers: the whole `IRel` payload (file format
+   *  §9.22) and the `INam` payload its guards are read against, or null /
+   *  empty for none. An entry whose guard the names do not match is left
+   *  out; a note already struck keeps the release it was struck with. */
+  setReleases(bytes, names) {
+    const n = bytes ? bytes.length : 0, m = names ? names.length : 0;
+    if (n === 0) { this._x.tw_set_releases(this._e, 0, 0, 0, 0); return; }
+    const both = new Uint8Array(n + m);
+    both.set(bytes, 0);
+    if (m > 0) both.set(names, n);
+    const p = this._put(both);
+    this._x.tw_set_releases(this._e, p, n, p + n, m);
+  }
+
   /** The project's lyrics: decoded `ILyr` entries, replacing what was there.
    *  The first entry for an instrument wins; one without syllables is none. */
   setLyrics(entries) {

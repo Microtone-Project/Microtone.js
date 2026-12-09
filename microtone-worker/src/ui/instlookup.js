@@ -77,7 +77,7 @@ export class InstLookup {
     if (!doc) return [];
     const children = new Set();
     const used = doc.usedInstrumentSlots();
-    for (const s of used) for (const k of doc.instruments[s].sourceSlots) children.add(k);
+    for (const s of used) for (const k of doc.instruments[s].linkedSlots) children.add(k);
     return used.filter((s) => s >= 1 && s <= 0xff && !children.has(s));
   }
 

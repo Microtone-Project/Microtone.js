@@ -521,6 +521,8 @@ export class AudioSystem {
     this.setLyrics(doc.lyrics ?? []);
     // The instruments' pitch extensions (§9.18) — likewise pushed either way.
     this.setPitchExt(doc.pitchExt ?? null);
+    // The release triggers (§9.22) — likewise, with the names they are guarded by.
+    this.setReleases(doc.releases ?? null);
 
     for (const entry of doc.ixmp) {
       const bytes = entry.blob.slice().buffer;
@@ -639,6 +641,12 @@ export class AudioSystem {
    *  instrument is uploaded again. */
   setPitchExt(bytes) {
     this._post({ t: CMD.SET_PITCH_EXT, bytes: bytes && bytes.length > 0 ? Uint8Array.from(bytes).buffer : null });
+  }
+  /** The project's release triggers (file format §9.22): `{bytes, names}` —
+   *  the `IRel` payload and the `INam` payload it is guarded by — or null. */
+  setReleases(rel) {
+    const copy = (b) => (b && b.length > 0 ? Uint8Array.from(b).buffer : null);
+    this._post({ t: CMD.SET_RELEASES, bytes: copy(rel?.bytes), names: copy(rel?.names) });
   }
   /** Item 217: meter one instrument's bus for the Mixing tab (slot < 0 = off),
    *  in `seat` — one per split pane, so each pane's copy of the tab meters its

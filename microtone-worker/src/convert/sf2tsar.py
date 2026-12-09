@@ -82,13 +82,19 @@ class ProgramSpec:
     named by its path is labelled by its last part (§7.3). `swing` is
     (volume swing, pan swing) for every instrument the program sounds through
     (record bytes 174 and 181) — what an SFZ's amp_random and pan_random
-    become; None leaves them 0, as a SoundFont has nothing of the kind."""
-    __slots__ = ('name', 'alts', 'mode', 'midi', 'drum', 'label', 'weights', 'swing')
+    become; None leaves them 0, as a SoundFont has nothing of the kind.
+    `release` the (bank, program) preset sounded as a note is let go — an
+    SFZ's release regions — built into the program as its RELEASE INSTRUMENT
+    (in the auxiliary bin, after the program's layers; the IRel section,
+    TAUD_FILE_FORMAT.md §9.22, with `release_flags` and `release_decay`)."""
+    __slots__ = ('name', 'alts', 'mode', 'midi', 'drum', 'label', 'weights', 'swing',
+                 'release', 'release_flags', 'release_decay')
 
     def __init__(self, name, alts, mode=0, midi=None, drum=None, label=None, weights=None,
-                 swing=None):
+                 swing=None, release=None, release_flags=0, release_decay=0):
         self.name, self.alts, self.mode, self.midi, self.drum = name, alts, mode, midi, drum
         self.label, self.weights, self.swing = label, weights, swing
+        self.release, self.release_flags, self.release_decay = release, release_flags, release_decay
 
 
 def preset_key(bank, prog):
@@ -316,7 +322,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
             zones += list(r[1])           # every turn's keys have their curves and chokes
     imid = make_imid(zones)
     grid = full_grid()
-    built = list(dict.fromkeys(k for k in keys if k is not None))
+    rkey = preset_key(*spec.release) if spec.release is not None else None
+    built = list(dict.fromkeys([k for k in keys if k is not None] + ([rkey] if rkey else [])))
     presets = build_presets(sf, built, {k: grid for k in built}, None, {}, max_layers,
                             False, True)
     name0, layers0 = presets[lead]
@@ -332,7 +339,26 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         return None
     mode = spec.mode if turned else 0
 
-    layer_insts, meta_records, slot_name, _ = allocate_slots({lead: (name0, layers0)}, [lead])
+    chosen = {lead: (name0, layers0)}
+    if rkey is not None and presets.get(rkey, (None, []))[1]:
+        chosen[rkey] = presets[rkey]
+    else:
+        rkey = None
+    layer_insts, meta_records, slot_name, note_slot = allocate_slots(chosen, list(chosen))
+    rel_slot, rel_ids = 0, set()
+    if rkey is not None:
+        # The release instrument is no note's to strike: it goes to the
+        # auxiliary bin, after every layer (a layered one, record and all).
+        rel_slot = max([0xFF] + [ti.slot for ti in layer_insts]) + 1
+        top = note_slot[rkey]
+        rel_ids = {id(ti) for ti in presets[rkey][1]}
+        if any(m[0] == top for m in meta_records):
+            meta_records = [(rel_slot, n, l) if s == top else (s, n, l) for s, n, l in meta_records]
+        else:
+            for ti in layer_insts:
+                if ti.slot == top:
+                    ti.slot = rel_slot
+        slot_name[rel_slot] = slot_name.pop(top)
     pool, seen = [], set()
     for ti in layer_insts:
         for p in ti.patches:
@@ -416,7 +442,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         if spec.swing is not None:
             image[base + 174], image[base + 181] = spec.swing
         out = []
-        if turned:
+        if turned and id(ti) not in rel_ids:
             # Each cell's turns as patch dicts, the cells merged where they
             # agree, each cell's alternatives listed together (§9.11).
             secs, vibs = {}, {}
@@ -479,10 +505,18 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
 
     inst_names, smp_names = build_inst_names(slot_name, pool)
     inst_names[1] = spec.label or spec.name
+    irel = None
+    if rel_slot:
+        inst_names[rel_slot] = f"{inst_names[1]} (release)"
+        guard = tsar.release_guard(inst_names[1].encode('utf-8', 'replace'),
+                                   inst_names[rel_slot].encode('utf-8', 'replace'))
+        irel = tsar.encode_irel([(1, rel_slot, spec.release_flags, spec.release_decay, guard)])
     sections = _sections(build_project_data(instrument_names=inst_names,
                                             sample_names=smp_names,
                                             ixmp_patches=ixmp or None))
     sections += [(b'IFdt', tsar.encode_ifdt(ifdt)), (b'IMid', imid)]
+    if irel is not None:
+        sections.append((b'IRel', irel))
     if ivbt:
         sections.append((b'IVbt', tsar.encode_ivbt(ivbt)))
     if ifld:

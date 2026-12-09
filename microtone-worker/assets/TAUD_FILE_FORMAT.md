@@ -1316,7 +1316,7 @@ If your samples are already pre-tuned for your system, leave the project's tunin
 
 ### 9.8 Reading Project Data on a device that ignores it
 
-Nothing in Project Data is required to play a song correctly, with six exceptions that a conforming *player* **MUST** honour:
+Nothing in Project Data is required to play a song correctly, with seven exceptions that a conforming *player* **MUST** honour:
 
 - `xHDR`, because it changes the cue stride.
 - `Ixmp`, because it changes which samples an instrument plays.
@@ -1324,8 +1324,9 @@ Nothing in Project Data is required to play a song correctly, with six exception
 - `IMix`, because it is the chains the instruments are mixed through ([§9.15](#9-15-imix-instrument-mixing-chains)).
 - `ILyr`, because it is which syllable a lyric instrument's note sings ([§9.17](#9-17-ilyr-lyric-instruments)).
 - `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is.
+- `IRel`, because it is the sounds a note makes as it is let go ([§9.22](#9-22-irel-release-triggers)).
 
-Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from. `IRel` ([§9.22](#9-22-irel-release-triggers)) is reserved: no player acts on it yet, and one that does will add it to the list above.
+Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
 
 ### 9.9 `SRgn` — sample-pool regions
 
@@ -1954,9 +1955,7 @@ The fixed block's size and the record size are the room to grow. A reader **MUST
 
 ### 9.22 `IRel` — release triggers
 
-**Reserved for a coming version of the engine: today's players and editors do not act on it** — a player ignores it, and an editor carries it along as it carries a section it does not know. It is defined now so that a converter or an archive can say what its source says, and so that nothing else takes its meaning.
-
-A **release trigger** sounds a second instrument when a note is let go: a piano's damper falling, a guitar string's fret noise, the breath after a brass note. The note's own instrument names its **release instrument**; at the note's release the engine starts that instrument on the note's lane, as a voice of its own beside whatever the lane plays next, at the note's pitch and its volume. The release instrument is an ordinary instrument, sampled or not, with its own keyboard map ([§9.10](#9-10-ixmp-instrument-extra-samples)), and **SHOULD** live in the auxiliary bin (`$100`…`$3FF`): a note never names it directly. Instrument-scoped, so a `.tsii` bank carries it with its instruments. A repetition of twelve-byte entries, one per instrument that has a release instrument:
+A **release trigger** sounds a second instrument when a note is let go: a piano's damper falling, a guitar string's fret noise, the breath after a brass note. The note's own instrument names its **release instrument**; at the note's release the engine starts that instrument on the note's lane, as a voice of its own beside whatever the lane plays next, at the note's pitch and its volume — exactly when, and how, is [Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers). The release instrument is an ordinary instrument, sampled or not, with its own keyboard map ([§9.10](#9-10-ixmp-instrument-extra-samples)), and **SHOULD** live in the auxiliary bin (`$100`…`$3FF`): a note never names it directly. Instrument-scoped, so a `.tsii` bank carries it with its instruments. A repetition of twelve-byte entries, one per instrument that has a release instrument:
 
 | Type | Field |
 |---|---|
@@ -2056,3 +2055,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-11-25 | Notations of a lane and an instrument: `sLan`'s flags bit 1 and the notation index at offset 2 ([§9.19](#9-19-slan-lane-settings)); `INtn` — instrument notations ([§9.20](#9-20-intn-instrument-notations)), guarded by the instrument's name; notation 10128, the General MIDI drum names; `nota`'s **spelled** bit, each degree of an interval-less definition named in up to five ASCII characters. Players are unaffected |
 | 2026-12-02 | `sEdt` — song editor state ([§9.21](#9-21-sedt-song-editor-state)): a song's marker, whether its transport counts bars and beats, and per-cue row highlights, in a self-sized fixed block and self-sized cue records. Players are unaffected |
 | 2026-12-03 | `IRel` — release triggers ([§9.22](#9-22-irel-release-triggers)), RESERVED: an instrument's release instrument, sounded when a note is let go, with its flags, decay and a guard over both names. No player acts on it yet |
+| 2026-12-09 | `IRel` is played ([§9.22](#9-22-irel-release-triggers), [Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)): no longer reserved, and the seventh Project-Data section a player must honour. No byte changes meaning |

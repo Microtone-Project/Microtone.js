@@ -28,6 +28,7 @@ import {
   TaudInst, parsePatchesBlob, buildMetaRecord, makeMetaLayer, META_TYPE_FM, FM_WORD_OSC, FM_WORD_MOD, FM_WORD_FB, FmOp,
 } from "../core/engine/inst.js";
 import { pitchExtEntry, buildPitchExtSection } from "../core/format/pitch-ext-section.js";
+import { buildReleaseSection, releaseGuard, IREL_KEY, IREL_LIVE } from "../core/format/release-section.js";
 import { setSamplingRate, TRACKER_CHUNK, SAMPLE_BIN_TOTAL } from "../core/engine/constants.js";
 import { setRandomSource, makeSeededRandom } from "../core/engine/rng.js";
 import { loadIntoEngine } from "../core/audio/offline-render.js";
@@ -598,6 +599,53 @@ export const SCENARIOS = {
       eng.play(0);
       r.render(300);
       eng.setPitchExt(null);
+      r.render(200);
+    },
+  },
+  // Release triggers (§9.22, item 404): every instrument the song plays is
+  // given another of its instruments as its release, the four flag
+  // combinations and five decays in turn, so `===`, new notes, NNA hand-offs,
+  // cuts and fades all fire them; then an audition lifted and one stopped, the
+  // section replaced under sounding notes, a stop with notes armed, and the
+  // section taken away.
+  "release triggers: let go by the song, an audition, a stop": {
+    file: DEMO("Huygens_clock"),
+    script(r) {
+      const { eng, doc } = r;
+      const inam = doc.projSections.find((x) => x.fourcc === "INam")?.payload ?? new Uint8Array(0);
+      const names = new TextDecoder().decode(inam).split("\x1e");
+      const slots = r.usedInstruments();
+      const flags = [0, IREL_KEY, IREL_LIVE, IREL_KEY | IREL_LIVE];
+      const map = new Map();
+      slots.forEach((s, i) => {
+        const rel = slots[(i + 1) % slots.length];
+        map.set(s, { release: rel, flags: flags[i % 4], decay: 16 * 3 * (i % 5), guard: releaseGuard(names[s] ?? "", names[rel] ?? "") });
+      });
+      const section = buildReleaseSection(map);
+      r.note(slots.length, section.length);
+      eng.setReleases(section, inam);
+      playFromTop(r);
+      r.render(500);
+      // An audition over the song, lifted; another stopped.
+      const vi = eng.jamVoice(0);
+      eng.jamNote(0, vi, 0x5000, slots[0]);
+      r.render(40);
+      eng.jamRelease(0, vi);
+      r.render(40);
+      const vj = eng.jamVoice(1);
+      eng.jamNote(0, vj, 0x4800, slots[1]);
+      r.render(40);
+      eng.jamStopVoice(0, vj);
+      r.render(40);
+      // Only KEY releases now, no decay — under sounding notes.
+      for (const e of map.values()) { e.flags = IREL_KEY; e.decay = 0; }
+      eng.setReleases(buildReleaseSection(map), inam);
+      r.render(300);
+      eng.stop(0);
+      r.render(40);
+      playFromTop(r);
+      r.render(200);
+      eng.setReleases(null, null);
       r.render(200);
     },
   },

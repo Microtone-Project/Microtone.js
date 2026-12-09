@@ -42,6 +42,9 @@ import {
 import {
   INTN_FOURCC, INTN_FOLLOW, parseInstNotationSection, buildInstNotationSection, instNotationGuard,
 } from "../../core/format/inst-notation-section.js";
+import {
+  IREL_FOURCC, parseReleaseSection, buildReleaseSection, releaseGuard,
+} from "../../core/format/release-section.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
 import { comp } from "../../core/format/compress.js";
 import { zstdCompressAll } from "../../core/format/zstd.js";
@@ -238,7 +241,9 @@ export function combineTpif(bank, tpif) {
  * instrument's byte 255 means nothing without the block it names; `IPit` is
  * another (§9.18): the extensions are the instruments' pitches.
  */
-export const BANK_SECTIONS = Object.freeze(["INam", "SNam", "Ixmp", "SRgn", IMIX_FOURCC, IMCN_FOURCC, ILYR_FOURCC, "IPit", INTN_FOURCC]);
+export const BANK_SECTIONS = Object.freeze([
+  "INam", "SNam", "Ixmp", "SRgn", IMIX_FOURCC, IMCN_FOURCC, ILYR_FOURCC, "IPit", INTN_FOURCC, IREL_FOURCC,
+]);
 
 /** Key zones from which a percussion instrument counts as a drum KIT (item
  *  374): every kit a soundfont or a MIDI file brings has dozens, a single drum
@@ -322,6 +327,7 @@ export class Document {
       this._usedSlots = usedSlots;
       this._lyricsAttached = undefined;
       this._pitchAttached = undefined;
+      this._releasesAttached = undefined;
     }
     // The lyric instruments' entries ride on the decoded instruments (item
     // 280), as the Ixmp patches do, so that everything that walks an
@@ -353,6 +359,19 @@ export class Document {
         }
       }
     }
+    // …and so do the release instruments (§9.22, item 404): `releaseSlot`,
+    // which `linkedSlots` follows — cleanup, export, an import's closure, a
+    // delete — as it follows a layer. Valid entries only, so the guard
+    // (names) is part of the identity.
+    const rel = this.projSections.find((x) => x.fourcc === IREL_FOURCC)?.payload ?? null;
+    const relNames = rel === null ? null : this._namesOf("INam");
+    if (this._releasesAttached?.payload !== rel || this._releasesAttached.names !== relNames) {
+      this._releasesAttached = { payload: rel, names: relNames };
+      for (const inst of this._instruments) {
+        const e = rel === null ? null : this.releaseEntry(inst.index);
+        inst.releaseSlot = e ? e.release : 0;
+      }
+    }
     return this._instruments;
   }
 
@@ -371,9 +390,10 @@ export class Document {
     for (const s of this.usedInstrumentSlots()) {
       // A muted FM operator (index 0) is a hole in a rack, not a child — the
       // rack keeps the row so the algorithm's numbering survives (§7.7) —
-      // and sourceSlots leaves it out.
+      // and sourceSlots leaves it out. A release instrument (§9.22) is a
+      // child too: reached through the instrument that names it.
       const inst = this.instruments[s];
-      if (inst) for (const k of inst.sourceSlots) kids.add(k);
+      if (inst) for (const k of inst.linkedSlots) kids.add(k);
     }
     return kids;
   }
@@ -750,6 +770,115 @@ export class Document {
       if (this._usedSlots.has(id) && this.instNotationEntry(id) === e) keep.set(id, e);
     }
     return keep.size === map.size ? undefined : buildInstNotationSection(keep);
+  }
+
+  // ── release triggers: `IRel` (file format §9.22, item 404) ──
+  // An instrument may name a release instrument, sounded as its note is let
+  // go. An entry is read only while its guard matches the names of both
+  // instruments, so a rename or an import by anything that did not carry it
+  // sheds it; a rename here re-guards it (releasesRenamed), a renumber moves it
+  // (releasesWithSlots), an import remaps it (bankmerge.js).
+
+  /** The `IRel` payload, or null. */
+  releasesPayload() {
+    return this.projSections.find((s) => s.fourcc === IREL_FOURCC)?.payload ?? null;
+  }
+
+  /** The `IRel` section decoded: Map(slot → {release, flags, decay, guard}),
+   *  cached by payload identity. Guards are NOT checked here. */
+  releaseMap() {
+    const payload = this.releasesPayload();
+    if (this._irelCache?.payload !== payload) this._irelCache = { payload, map: parseReleaseSection(payload) };
+    return this._irelCache.map;
+  }
+
+  /** Slot `slot`'s release entry while it still belongs to the two instruments
+   *  it names (guard), else null. */
+  releaseEntry(slot) {
+    const raw = this.releaseMap().get(slot & 0x3ff);
+    if (!raw || raw.release === 0) return null;
+    const names = this._namesOf("INam");
+    return raw.guard === releaseGuard(names[slot & 0x3ff] ?? "", names[raw.release] ?? "") ? raw : null;
+  }
+
+  /** The instruments whose release instrument is `slot`. */
+  releaseOwners(slot) {
+    const out = [];
+    for (const id of this.releaseMap().keys()) if (this.releaseEntry(id)?.release === (slot & 0x3ff)) out.push(id);
+    return out;
+  }
+
+  /** The `IRel` payload with slot `slot`'s entry set to `value` —
+   *  {release, flags, decay}, guarded against the names as they stand (or as
+   *  `names`, a Map slot → stored name, says they will) — or removed (null). */
+  releasePayloadWith(slot, value, names = null) {
+    const map = new Map(this.releaseMap());
+    const s = slot & 0x3ff;
+    const nameOf = (k) => names?.get(k) ?? this.instrumentName(k);
+    if (!value || !value.release) map.delete(s);
+    else {
+      map.set(s, {
+        release: value.release & 0x3ff, flags: value.flags ?? 0, decay: value.decay ?? 0,
+        guard: releaseGuard(nameOf(s), nameOf(value.release & 0x3ff)),
+      });
+    }
+    return buildReleaseSection(map);
+  }
+
+  /** The `IRel` payload once slot `slot` is renamed to the stored (escaped)
+   *  `name`: every entry it is either end of, re-guarded. undefined = none. */
+  releasesRenamed(slot, name) {
+    const s = slot & 0x3ff;
+    const nameOf = (k) => (k === s ? name : this.instrumentName(k));
+    const map = new Map(this.releaseMap());
+    let changed = false;
+    for (const [id, raw] of map) {
+      if (id !== s && raw.release !== s) continue;
+      if (this.releaseEntry(id) !== raw) continue; // already outdated: left to the save
+      map.set(id, { ...raw, guard: releaseGuard(nameOf(id), nameOf(raw.release)) });
+      changed = true;
+    }
+    return changed ? buildReleaseSection(map) : undefined;
+  }
+
+  /** The `IRel` payload with both ends of every entry moved by `fn(slot)` (null
+   *  drops the entry): a renumber's or a compaction's. The names move with the
+   *  instruments, so the guards stand. undefined when nothing moves. */
+  releasesWithSlots(fn) {
+    const map = this.releaseMap();
+    if (map.size === 0) return undefined;
+    const out = new Map();
+    let changed = false;
+    for (const [id, e] of map) {
+      const to = fn(id), rel = fn(e.release);
+      if (to === null || to === undefined || rel === null || rel === undefined) { changed = true; continue; }
+      if (to !== id || rel !== e.release) changed = true;
+      out.set(to & 0x3ff, { ...e, release: rel & 0x3ff });
+    }
+    return changed ? buildReleaseSection(out) : undefined;
+  }
+
+  /** The `IRel` section as a save writes it: an entry whose guard no longer
+   *  matches, or whose either end is empty, is retired. undefined = as it is;
+   *  null = drop. */
+  _releasesForSave() {
+    const map = this.releaseMap();
+    if (map.size === 0) return undefined;
+    this.instruments; // ensure _usedSlots
+    const keep = new Map();
+    for (const [id, e] of map) {
+      if (this._usedSlots.has(id) && this._usedSlots.has(e.release) && this.releaseEntry(id) === e) keep.set(id, e);
+    }
+    return keep.size === map.size ? undefined : buildReleaseSection(keep);
+  }
+
+  /** What the engine is handed (AudioSystem.setReleases, loadIntoEngine): the
+   *  `IRel` payload and the `INam` payload it checks the guards against, or
+   *  null for none. */
+  releasesForEngine() {
+    const bytes = this.releasesPayload();
+    if (bytes === null) return null;
+    return { bytes, names: this.projSections.find((s) => s.fourcc === "INam")?.payload ?? null };
   }
 
   /**
@@ -1449,13 +1578,15 @@ export class Document {
     const ilyr = this._lyricsForSave();
     const ipit = this._pitchExtForSave();
     const intn = this._instNotationsForSave();
+    const irel = this._releasesForSave();
     const swap = (s, fourcc, payload) => (payload === undefined || s.fourcc !== fourcc ? null
       : payload === null ? [] : [{ fourcc, payload }]);
     const projSections = imix === undefined && imcn === undefined && ilyr === undefined && ipit === undefined
-      && intn === undefined
+      && intn === undefined && irel === undefined
       ? this.projSections
       : this.projSections.flatMap((s) => swap(s, IMIX_FOURCC, imix) ?? swap(s, IMCN_FOURCC, imcn)
-        ?? swap(s, ILYR_FOURCC, ilyr) ?? swap(s, IPIT_FOURCC, ipit) ?? swap(s, INTN_FOURCC, intn) ?? [s]);
+        ?? swap(s, ILYR_FOURCC, ilyr) ?? swap(s, IPIT_FOURCC, ipit) ?? swap(s, INTN_FOURCC, intn)
+        ?? swap(s, IREL_FOURCC, irel) ?? [s]);
     return {
       kind: this.kind,
       // The cell layout the patterns below are encoded in — without it the
@@ -1543,6 +1674,8 @@ export class Document {
       lyrics: this.lyricEntries(),
       // …and the instruments' pitch extensions (§9.18).
       pitchExt: this.pitchExt(),
+      // …and the release triggers (§9.22).
+      releases: this.releasesForEngine(),
       songs: this.songs.map((song, i) => i === songIndex ? {
         bpm: s.bpm, tickRate: s.tickRate, globalFlags: s.globalFlags,
         globalVolume: s.globalVolume, mixingVolume: s.mixingVolume,

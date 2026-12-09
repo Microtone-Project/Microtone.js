@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>release instrument smoke</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <iframe id="app" src="../../index.html?load=assets/demo_projects/Daisy_bell.taud" style="width:1200px;height:760px"></iframe>
+  <script type="module">
+    // The Instruments view's Release group (item 404, File Format §9.22):
+    //
+    // - an instrument picks another as its release instrument, one undo step;
+    //   the release then leaves the list and says whose it is;
+    // - On the key, Only while sounding and Decay write the entry's flags and
+    //   decay; Edit opens the release instrument;
+    // - with layered instruments laid open, the release instrument's editor
+    //   is laid open below the group instead of an Edit button;
+    // - every label carries a tooltip;
+    // - the undo takes it all back, byte for byte.
+    const out = [];
+    const log = (line) => {
+      out.push(line);
+      console.log("SMOKE: " + line);
+      document.getElementById("out").textContent = out.join("\n");
+    };
+    let failures = 0;
+    const check = (name, ok, detail = "") => {
+      if (!ok) failures++;
+      log(`${name}${detail ? ` (${detail})` : ""}: ${ok ? "ok" : "FAIL"}`);
+    };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    (async () => {
+      try {
+        const frame = document.getElementById("app");
+        const win = await new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const w = frame.contentWindow;
+            if (w && w.__microtone?.store.doc && w.__microtone?.store.undo) { clearInterval(poll); resolve(w); }
+          }, 100);
+        });
+        const { store, instrumentsView: iv } = win.__microtone;
+        const { t } = await import("../../src/ui/i18n.js");
+        const { IREL_FOURCC, IREL_KEY, IREL_LIVE } = await import("../../../core/format/release-section.js");
+        log("app loaded, doc ready");
+        const doc = () => store.doc;
+        const sectionBytes = () => doc().projSections.find((s) => s.fourcc === IREL_FOURCC)?.payload ?? null;
+        const before = sectionBytes();
+
+        const plain = doc().selectableInstrumentSlots().filter((s) => !doc().instruments[s].isMeta);
+        check("two plain instruments to pair", plain.length >= 2, plain.join(","));
+        const [a, b] = plain;
+        win.document.querySelector('#tabs button[data-view="instruments"]').click();
+        await sleep(200);
+        iv.selected = a;
+        iv.tab = "general";
+        iv.refresh();
+
+        const rowOf = (label) => [...iv.panel.querySelectorAll(".slider-row")]
+          .find((r) => r.querySelector(".sl-label")?.textContent === label);
+        const pick = rowOf(t("rel.inst"));
+        check("the Release group's picker is on the General tab", !!pick?.querySelector("select"));
+        check("…with None chosen and no other rows", pick?.querySelector("select").value === "0" && !rowOf(t("rel.key")));
+
+        const sel = pick.querySelector("select");
+        sel.value = String(b);
+        sel.dispatchEvent(new Event("change"));
+        await sleep(50);
+        check("picking writes the entry", doc().releaseEntry(a)?.release === b, JSON.stringify(doc().releaseEntry(a)));
+        check("the release leaves the list", !doc().selectableInstrumentSlots().includes(b));
+        const untitled = [...iv.panel.querySelectorAll(".slider-row .sl-label")].filter((l) => l.textContent && !l.title.trim()).map((l) => l.textContent);
+        check("every label has a tooltip", untitled.length === 0, untitled.join(", "));
+
+        rowOf(t("rel.key")).querySelector("button").click();
+        await sleep(50);
+        check("On the key sets KEY", doc().releaseEntry(a)?.flags === IREL_KEY);
+        rowOf(t("rel.live")).querySelector("button").click();
+        await sleep(50);
+        check("Only while sounding sets LIVE", doc().releaseEntry(a)?.flags === (IREL_KEY | IREL_LIVE));
+        const num = rowOf(t("rel.decay")).querySelector("input");
+        num.value = "3 dB/s";
+        num.dispatchEvent(new Event("change"));
+        await sleep(50);
+        check("Decay 3 dB/s is 48 sixteenths", doc().releaseEntry(a)?.decay === 48, String(doc().releaseEntry(a)?.decay));
+        check("the decay box reads it back", rowOf(t("rel.decay")).querySelector("input").value.includes("3"),
+          rowOf(t("rel.decay")).querySelector("input").value);
+
+        // The engine is handed it.
+        const eng = doc().releasesForEngine();
+        check("the engine's section and names", !!eng?.bytes && !!eng?.names);
+
+        // Edit opens the release instrument, which says whose it is.
+        rowOf(t("rel.inst")).querySelector(".rel-edit").click();
+        await sleep(100);
+        check("Edit opens the release instrument", iv.selected === b);
+        const own = [...iv.panel.querySelectorAll(".sl-label")].find((l) => l.textContent.startsWith(t("rel.isReleaseOf", { insts: "" }).trim().slice(0, 6)));
+        check("…which says whose release it is", !!own, own?.textContent);
+        check("…and offers no release of its own", !rowOf(t("rel.inst")));
+
+        // Layered instruments laid open: the release is laid open too, no Edit.
+        const hook = win.document.createElement("script");
+        hook.type = "module";
+        hook.textContent = 'import * as p from "/src/ui/prefs.js"; window.__prefsIn = p;';
+        win.document.head.append(hook);
+        for (let i = 0; i < 100 && !win.__prefsIn; i++) await sleep(20);
+        const prefsIn = win.__prefsIn;
+        const wasFlat = prefsIn.pref("interface.flat_layers");
+        prefsIn.setPref("interface.flat_layers", true);
+        iv.selected = a;
+        iv.tab = "general";
+        iv.refresh();
+        await sleep(80);
+        const boxes = [...iv.panel.querySelectorAll(".flat-layer")];
+        const relHex = "$" + b.toString(16).toUpperCase().padStart(2, "0");
+        check("laid open: the release instrument's editor below the group", boxes.length === 1
+          && boxes[0].querySelector(".flat-layer-head").textContent.startsWith(relHex)
+          && !!boxes[0].querySelector(".flat-layer-panel .inst-name-row"), `${boxes.length} boxes`);
+        check("…and no Edit button", !iv.panel.querySelector(".rel-edit"));
+        check("…the release group still above it", !!rowOf(t("rel.decay")));
+        prefsIn.setPref("interface.flat_layers", false);
+        iv.refresh();
+        await sleep(50);
+        check("closed again: Edit is back, nothing laid open",
+          !!iv.panel.querySelector(".rel-edit") && iv.panel.querySelectorAll(".flat-layer").length === 0);
+        prefsIn.setPref("interface.flat_layers", wasFlat);
+
+        // Undo, step by step, back to the start.
+        for (let k = 0; k < 4; k++) store.undo.undo();
+        const after = sectionBytes();
+        check("undo takes it all back", (before === null && after === null) || (before && after && before.length === after.length && before.every((x, i) => x === after[i])),
+          `${before?.length} → ${after?.length}`);
+        iv.selected = a;
+        iv.refresh();
+        check("…and the picker reads None again", rowOf(t("rel.inst"))?.querySelector("select").value === "0");
+
+        log(`FAILURES: ${failures}`);
+      } catch (e) {
+        log("ERROR: " + (e?.stack ?? e));
+        log("FAILURES: 1");
+      }
+    })();
+  </script>
+  <img src="/hang" alt="" hidden />
+</body>
+</html>

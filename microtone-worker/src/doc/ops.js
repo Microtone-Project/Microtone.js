@@ -20,6 +20,7 @@ import { pitchTableOf, pitchPatchesOf } from "../../core/format/pitch-ext-sectio
 import { imixCarryFolds } from "../../core/format/imix-section.js";
 import { swapLyricsSection } from "./lyricedit.js";
 import { INTN_FOURCC } from "../../core/format/inst-notation-section.js";
+import { IREL_FOURCC } from "../../core/format/release-section.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_VOICES, NUM_CUES, NUM_CUES_64 } from "../../core/format/taud-const.js";
 
 /**
@@ -444,6 +445,15 @@ function swapInstNotationSection(doc, plan, old) {
   if (!("intn" in plan) || plan.intn === undefined) return;
   old.intn = doc.projSections.find((s) => s.fourcc === INTN_FOURCC)?.payload ?? null;
   doc.setSection(INTN_FOURCC, plan.intn);
+}
+
+/** Apply a plan's `irel` field (the whole `IRel` payload after the plan's slot
+ *  moves, item 404) inside a swap-style op, recording the previous payload in
+ *  `old` so the inverse restores it. A plan without the field leaves it alone. */
+function swapReleaseSection(doc, plan, old) {
+  if (!("irel" in plan) || plan.irel === undefined) return;
+  old.irel = doc.releasesPayload();
+  doc.setSection(IREL_FOURCC, plan.irel);
 }
 
 /** Instrument-scope field (TaudInst property, e.g. instGlobalVolume, defaultPan,
@@ -1433,6 +1443,7 @@ export function renumberInstrumentOp(plan, gestureId = null) {
       swapLyricsSection(doc, plan, old); // the lyrics follow (item 280)
       swapPitchExtSection(doc, plan, old); // …and the pitch extensions (§9.18)
       swapInstNotationSection(doc, plan, old); // …and their own notations (§9.20)
+      swapReleaseSection(doc, plan, old); // …and their release triggers (§9.22)
       doc._resetInstrumentCache();
       for (const w of plan.cells) {
         const cell = doc.songs[w.song].patterns[w.pat]?.[w.row];
@@ -1502,6 +1513,7 @@ export function deleteInstrumentOp(plan, gestureId = null) {
       swapLyricsSection(doc, plan, old); // the lyrics follow (item 280)
       swapPitchExtSection(doc, plan, old); // …and the pitch extensions (§9.18)
       swapInstNotationSection(doc, plan, old); // …and their own notations (§9.20)
+      swapReleaseSection(doc, plan, old); // …and their release triggers (§9.22)
       doc._resetInstrumentCache();
       for (const w of plan.cells) {
         const cell = doc.songs[w.song].patterns[w.pat]?.[w.row];
@@ -1639,6 +1651,7 @@ export function cleanupBankOp(plan, gestureId = null) {
       swapLyricsSection(doc, plan, old); // the lyrics follow (item 280)
       swapPitchExtSection(doc, plan, old); // …and the pitch extensions (§9.18)
       swapInstNotationSection(doc, plan, old); // …and their own notations (§9.20)
+      swapReleaseSection(doc, plan, old); // …and their release triggers (§9.22)
       doc._resetInstrumentCache();
       doc.dirty = true;
       return cleanupBankOp(old, gestureId);

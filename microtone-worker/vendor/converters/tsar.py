@@ -263,6 +263,28 @@ def encode_ifld(entries) -> bytes:
     return bytes(out)
 
 
+def release_guard(name: bytes, release_name: bytes) -> int:
+    """IRel's guard (TAUD_FILE_FORMAT.md §9.22): CRC-16/CCITT-FALSE (poly
+    $1021, init $FFFF, no final XOR) over an instrument's INam entry, $1E, its
+    release instrument's — the bytes as they stand."""
+    crc = 0xFFFF
+    for x in name + b'\x1e' + release_name:
+        crc ^= x << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def encode_irel(entries) -> bytes:
+    """[(slot, release slot, flags, decay, guard)] -> an IRel payload (§9.22),
+    ascending by slot."""
+    out = bytearray()
+    for slot, rel, flags, decay, guard in sorted(entries):
+        out += struct.pack('<6H', slot & 0x3FF, rel & 0x3FF, flags & 0x0003,
+                           max(0, min(0xFFFF, int(decay))), guard & 0xFFFF, 0)
+    return bytes(out)
+
+
 def encode_imid(curves, key_curve, chokes=()) -> bytes:
     """curves: [128 note volumes (0..255) per velocity 0..127]; key_curve: 128
     curve indexes, one per MIDI key; chokes: [(key lo, key hi, vel lo, vel hi,

@@ -787,7 +787,12 @@ void te_reset_play_state(TaudEngine *e)
     e->pendingInterrupts = 0;
     memset(e->interruptArgs, 0, sizeof e->interruptArgs);
     /* A play starts AT its levels: nothing glides in from the last one. */
-    for (i = 0; i < TOTAL_VOICES; i++) { e->voices[i].active = false; e->voices[i].faderCur = NAN; }
+    for (i = 0; i < TOTAL_VOICES; i++) {
+        e->voices[i].active = false;
+        e->voices[i].faderCur = NAN;
+        e->voices[i].relArmed = false;
+    }
+    e->releaseCapDue = false;
     e->gvolGlide.cur = NAN;
     e->mvolGlide.cur = NAN;
     e->masterGlide.cur = NAN;
@@ -864,6 +869,7 @@ void te_play(TaudEngine *e)
 void te_silence_song_voices(TaudEngine *e, bool ramp)
 {
     int i;
+    te_release_disarm_range(e, 0, JAM_VOICE_BASE - 1);
     for (i = 0; i < JAM_VOICE_BASE; i++) {
         TaudVoice *v = &e->voices[i];
         if (!v->active) continue;

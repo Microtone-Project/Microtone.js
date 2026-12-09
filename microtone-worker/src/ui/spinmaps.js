@@ -236,6 +236,21 @@ export function widePitchMap(preset, { high = false, min = -8 * 65536, max = 8 *
   };
 }
 
+/** A rate in sixteenths of a decibel a second (a release trigger's decay,
+ *  file format §9.22) shown and typed as dB/s, a sixteenth a press. */
+export function dbPerSecondMap(max = 0xffff) {
+  const clampV = (v) => clampN(Math.round(v), 0, max);
+  return {
+    toDisplay: (v) => (v / 16).toFixed(v % 16 === 0 ? 0 : v % 4 === 0 ? 2 : 4) + " dB/s",
+    fromDisplay: (text) => {
+      const n = parseNumberText(minus(text).replace(/\s*dB(\/s)?\s*$/i, ""));
+      return Number.isFinite(n) ? clampV(n * 16) : NaN;
+    },
+    step: (v, dir) => clampV(v + dir * 16),
+    inputMode: "decimal",
+  };
+}
+
 /** A plain number shown as `digits` hex digits, one count a press; typed as
  *  hex (`$1F00`, `0x1F00`, `1F00`) or as decimal with a `#` in front. */
 export function hexMap(digits, min, max) {

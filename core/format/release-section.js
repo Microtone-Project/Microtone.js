@@ -1,10 +1,10 @@
 // `IRel` — the Project-Data section that gives an instrument a RELEASE
-// INSTRUMENT, sounded when a note is let go (TAUD_FILE_FORMAT.md §9.22).
-// RESERVED: the format and this codec exist so that a converter or an archive
-// can say what its source says (SFZ's `trigger=release`); no engine plays it
-// and no editor operation moves it yet — an editor keeps it verbatim, as it
-// keeps a section it does not know, and the guard switches off an entry an
-// edit has made wrong.
+// INSTRUMENT, sounded when a note is let go (TAUD_FILE_FORMAT.md §9.22; how
+// the engine plays it, engine spec §5.10 and core/engine/c/src/release.c).
+// The editor carries an entry with its instruments (src/doc/document.js
+// `releaseEntry` and its neighbours), and the guard switches off an entry an
+// edit elsewhere has made wrong; SFZ's `trigger=release` regions become one
+// (sfz2sf2.py --tsar).
 //
 // Instrument-scoped. One 12-byte entry per instrument with a release:
 //

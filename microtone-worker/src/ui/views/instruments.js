@@ -56,7 +56,7 @@ import { mapSpinner, setMapped, parsePitchText } from "../components/spinner.js"
 import { hzSpinnerMap } from "../components/hzspinner.js";
 import {
   MIX_DB_MAP, centsMap, hexMap, sfResoDbMap, centsOfUnits, unitsOfCents,
-  widePitchMap, stepsHex,
+  widePitchMap, stepsHex, dbPerSecondMap,
 } from "../spinmaps.js";
 import { dragGrip, focusGrip } from "../components/dragsort.js";
 import { lampButton } from "../components/lampbutton.js";
@@ -103,6 +103,7 @@ import { t } from "../i18n.js";
 import { setIconLabel } from "../icons.js";
 import { uiDpr } from "../zoom.js";
 import { INTN_FOURCC } from "../../../core/format/inst-notation-section.js";
+import { IREL_FOURCC, IREL_KEY, IREL_LIVE } from "../../../core/format/release-section.js";
 import { instNotationOptions, instNotationValue, instNotationFromValue } from "../notationpick.js";
 import { EnvAxis, paintEnvGraph, attachEnvGraph, envClipButtons } from "../envgraph.js";
 
@@ -830,9 +831,14 @@ export class InstrumentsView {
       if (escaped === (doc.instrumentName(slot) ?? "")) return;
       // The instrument's own notation is guarded by its name (INtn, §9.20):
       // the rename carries it, in the same undo step.
+      // …and so are its release triggers, at either end (IRel, §9.22).
       const intn = doc.instNotationRenamed(slot, escaped);
+      const irel = doc.releasesRenamed(slot, escaped);
       const rename = setSectionOp("INam", doc.buildInstrumentNames(slot, escaped));
-      this.store.undo.apply(intn === undefined ? rename : compositeOp([rename, setSectionOp(INTN_FOURCC, intn)]));
+      const ops = [rename];
+      if (intn !== undefined) ops.push(setSectionOp(INTN_FOURCC, intn));
+      if (irel !== undefined) ops.push(setSectionOp(IREL_FOURCC, irel));
+      this.store.undo.apply(ops.length === 1 ? rename : compositeOp(ops));
       this.refreshListLabel(slot);
       this.store.emit("status"); // status bar / other views pick up the name
     });
@@ -1676,6 +1682,7 @@ export class InstrumentsView {
       );
       this.group(t("inst.grpTuning"), this.detuneRow(inst));
       this.notationGroup();
+      this.releaseGroup();
       return;
     }
 
@@ -1717,6 +1724,7 @@ export class InstrumentsView {
 
     this.group(t("inst.grpTuning"), this.detuneRow(inst));
     this.notationGroup();
+    this.releaseGroup();
   }
 
   /**
@@ -1742,6 +1750,79 @@ export class InstrumentsView {
         store.undo.apply(setSectionOp(INTN_FOURCC, payload));
         this.refresh();
       }, [[t("instNota.builtIn"), builtIn.map(pair)], [t("nota.customGroup"), own.map(pair)]], t("instNota.title")));
+  }
+
+  /**
+   * The instrument's release instrument (item 404, §9.22): sounded as its note
+   * is let go — a piano's damper, a string's fret noise. Any other instrument
+   * that has no release of its own; it then counts as this one's child (the
+   * list leaves it out, Edit opens it — or, with layered instruments laid
+   * open, its editor is laid open below the group). Not on a layer or an operator, whose
+   * notes the engine never arms. Whether it sounds when the key leaves
+   * the lane under a "continue", whether a note already silent has one, and
+   * how much quieter it comes for each second held. One undo step each,
+   * carried by the `IRel` section.
+   */
+  releaseGroup() {
+    const store = this.store;
+    const slot = this.selected;
+    const doc = store.doc;
+    // A layer or an operator never has its note let go on a lane of its own:
+    // the engine arms the instrument the lane plays, so there is nothing to set.
+    if (doc.usedInstrumentSlots().some((s) => doc.instruments[s].sourceSlots?.includes(slot))) return;
+    const owners = doc.releaseOwners(slot);
+    const hex = (s) => "$" + s.toString(16).toUpperCase().padStart(s > 0xff ? 3 : 2, "0");
+    const label = (s) => `${hex(s)} ${unescapeName(doc.instrumentName(s)) || ""}`.trim();
+    if (owners.length > 0) {
+      // A release instrument has none of its own (§9.22): say whose it is.
+      const row = document.createElement("div");
+      row.className = "slider-row check";
+      const lab = document.createElement("span");
+      lab.className = "sl-label";
+      lab.textContent = t("rel.isReleaseOf", { insts: owners.map(label).join(", ") });
+      lab.title = t("rel.instTitle");
+      row.append(lab);
+      this.group(t("rel.group"), row);
+      return;
+    }
+    const e = doc.releaseEntry(slot);
+    const commit = (value) => {
+      store.undo.apply(setSectionOp(IREL_FOURCC, doc.releasePayloadWith(slot, value)));
+      this.refresh();
+    };
+    const choices = doc.usedInstrumentSlots()
+      .filter((s) => s !== slot && !doc.releaseEntry(s))
+      .map((s) => [s, label(s)]);
+    const pick = this.pickRow(t("rel.inst"), e ? e.release : 0, [[0, t("rel.none")], ...choices], (v) => {
+      const rel = parseInt(v, 10) || 0;
+      commit(rel === 0 ? null : { release: rel, flags: e?.flags ?? 0, decay: e?.decay ?? 0 });
+    }, null, t("rel.instTitle"));
+    const rows = [pick];
+    // With layered instruments laid open (Settings → User interface), the
+    // release instrument is laid open too, below the group, in place of Edit.
+    const flat = e && pref("interface.flat_layers");
+    if (e && !flat) {
+      const edit = document.createElement("button");
+      edit.className = "rel-edit";
+      edit.textContent = t("rel.edit");
+      edit.title = t("rel.editTitle");
+      edit.addEventListener("click", () => this.openChild(e.release, slot));
+      pick.append(edit);
+    }
+    if (e) {
+      rows.push(
+        this.checkRow(t("rel.key"), (e.flags & IREL_KEY) !== 0,
+          (on) => commit({ ...e, flags: (e.flags & ~IREL_KEY) | (on ? IREL_KEY : 0) }),
+          { hint: t("rel.keyHint"), title: t("rel.keyTitle") }),
+        this.checkRow(t("rel.live"), (e.flags & IREL_LIVE) !== 0,
+          (on) => commit({ ...e, flags: (e.flags & ~IREL_LIVE) | (on ? IREL_LIVE : 0) }),
+          { hint: t("rel.liveHint"), title: t("rel.liveTitle") }),
+        this.numRow(t("rel.decay"), e.decay, 0, 0xffff, (v) => commit({ ...e, decay: v }),
+          { map: dbPerSecondMap(), title: t("rel.decayTitle") }),
+      );
+    }
+    this.group(t("rel.group"), ...rows);
+    if (flat) this.renderFlatChild(e.release);
   }
 
   /**
@@ -2626,34 +2707,41 @@ export class InstrumentsView {
    */
   renderFlatLayers(layers) {
     const seen = new Set();
-    this._flatTabs ??= new Map();
     for (const l of layers) {
       const child = l.instIdx & 0x3ff;
       if (child === 0 || seen.has(child)) continue;
       seen.add(child);
-      const box = document.createElement("section");
-      box.className = "flat-layer";
-      const head = document.createElement("h3");
-      head.className = "flat-layer-head";
-      head.textContent = `${hexSlot(child)} ${unescapeName(this.store.doc.instrumentName(child)) || t("inst.unnamed")}`;
-      const open = this.metaIconBtn(null, t("meta.flatMixing"), t("meta.flatMixingTitle"), () => {
-        this.openChild(child, this.selected);
-        this.tab = "mixing";
-        this.renderTabs();
-        this.renderPanel();
-      });
-      open.classList.add("flat-layer-open");
-      head.append(open);
-      const tabBar = document.createElement("div");
-      tabBar.className = "subtabs flat-layer-tabs";
-      const panel = document.createElement("div");
-      panel.className = "inst-panel flat-layer-panel";
-      box.append(head, tabBar, panel);
-      this.panel.appendChild(box);
-      const view = this.layerEditor(child, tabBar, panel);
-      view.renderTabs();
-      view.renderPanel();
+      this.renderFlatChild(child);
     }
+  }
+
+  /** Sub-instrument `child`'s own editor, laid open in the panel under a
+   *  heading with its name (renderFlatLayers; and the release instrument
+   *  under the Release group, releaseGroup). */
+  renderFlatChild(child) {
+    this._flatTabs ??= new Map();
+    const box = document.createElement("section");
+    box.className = "flat-layer";
+    const head = document.createElement("h3");
+    head.className = "flat-layer-head";
+    head.textContent = `${hexSlot(child)} ${unescapeName(this.store.doc.instrumentName(child)) || t("inst.unnamed")}`;
+    const open = this.metaIconBtn(null, t("meta.flatMixing"), t("meta.flatMixingTitle"), () => {
+      this.openChild(child, this.selected);
+      this.tab = "mixing";
+      this.renderTabs();
+      this.renderPanel();
+    });
+    open.classList.add("flat-layer-open");
+    head.append(open);
+    const tabBar = document.createElement("div");
+    tabBar.className = "subtabs flat-layer-tabs";
+    const panel = document.createElement("div");
+    panel.className = "inst-panel flat-layer-panel";
+    box.append(head, tabBar, panel);
+    this.panel.appendChild(box);
+    const view = this.layerEditor(child, tabBar, panel);
+    view.renderTabs();
+    view.renderPanel();
   }
 
   /** A child of this view editing sub-instrument `slot` in `tabBar` +
@@ -2739,6 +2827,7 @@ export class InstrumentsView {
         (on) => this.setEasyMode(slot, on), { hint: t("easy.modeHint") }));
     }
     this.notationGroup();
+    this.releaseGroup();
   }
 
   /**

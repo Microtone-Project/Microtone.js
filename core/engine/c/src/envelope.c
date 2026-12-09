@@ -77,6 +77,8 @@ bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v)
  * through. Returns whether it was released. */
 bool te_key_off(TaudEngine *e, TaudVoice *v, bool force)
 {
+    /* A key-off lets the note go — one that plays through it too (§9.22). */
+    if (v->relArmed) te_release_fire(e, v);
     if (te_plays_through_key_off(e, v)) return false;
     v->keyOff = true;
     if (force) te_force_key_lift(v);

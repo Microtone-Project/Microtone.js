@@ -49,6 +49,7 @@ import { releaseFadeout } from "./timbredesign.js";
 import {
   INTN_FOURCC, INTN_FOLLOW, buildInstNotationSection, instNotationGuard,
 } from "../../core/format/inst-notation-section.js";
+import { IREL_FOURCC, buildReleaseSection, releaseGuard } from "../../core/format/release-section.js";
 
 const sampleKey = (ptr, len) => `${ptr}:${len}`;
 
@@ -87,10 +88,10 @@ function sectionPayload(doc, fc) {
 
 export { buildIxmpSection };
 
-/** Slots a metainstrument names as sources — its layer table, or a formant
- *  instrument's OPL source (used slots only). */
+/** Slots an instrument needs — a metainstrument's layer table, a formant
+ *  instrument's OPL source, a release instrument (§9.22) — used slots only. */
 function layerDeps(srcDoc, slot, srcUsed) {
-  return srcDoc.instruments[slot].sourceSlots.filter((d) => srcUsed.has(d));
+  return srcDoc.instruments[slot].linkedSlots.filter((d) => srcUsed.has(d));
 }
 
 /**
@@ -475,6 +476,12 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
   const intnPayload = notationsFor(destDoc, inamPayload,
     insts.map((it) => [it.destSlot, srcDoc.instNotation(it.srcSlot)]));
 
+  // ── release triggers (§9.22, item 404): each imported instrument brings its
+  //    own, to its release instrument where that landed (the closure above
+  //    took it along) ──
+  const irelPayload = releasesFor(destDoc, inamPayload,
+    insts.map((it) => [it.destSlot, releaseOfSlot(srcDoc, it.srcSlot, slotMap)]));
+
   return {
     insts,
     samples: newSamples,
@@ -483,6 +490,7 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
     imcnPayload,
     ilyrPayload,
     intnPayload,
+    irelPayload,
     snamNames,
     writeSnam,
     slotMap,
@@ -1209,6 +1217,37 @@ function notationsFor(destDoc, inamPayload, adds) {
   return changed ? buildInstNotationSection(map) : undefined;
 }
 
+/** Slot `slot`'s release trigger in `srcDoc` with its release instrument
+ *  moved through `slotMap` — {release, flags, decay} — or null (none, or the
+ *  release instrument did not come along). */
+function releaseOfSlot(srcDoc, slot, slotMap) {
+  const e = typeof srcDoc.releaseEntry === "function" ? srcDoc.releaseEntry(slot) : null;
+  const to = e ? slotMap.get(e.release) : undefined;
+  return to === undefined ? null : { release: to, flags: e.flags, decay: e.decay };
+}
+
+/**
+ * The `IRel` payload once instruments land in `destDoc` (item 404): `adds` is
+ * [[destSlot, {release, flags, decay} | null], …], the release slot already
+ * the destination's (null: none — an entry the slot had goes). Guarded against
+ * the names the plan gives them (`inamPayload`). undefined = no change.
+ */
+function releasesFor(destDoc, inamPayload, adds) {
+  const names = splitNameTable(inamPayload ?? sectionPayload(destDoc, "INam"));
+  const nameOf = (k) => new TextDecoder().decode(names[k] ?? new Uint8Array(0));
+  const map = new Map(destDoc.releaseMap());
+  let changed = false;
+  for (const [dest, v] of adds) {
+    if (v === null) {
+      if (map.delete(dest)) changed = true;
+      continue;
+    }
+    map.set(dest, { ...v, guard: releaseGuard(nameOf(dest), nameOf(v.release)) });
+    changed = true;
+  }
+  return changed ? buildReleaseSection(map) : undefined;
+}
+
 function lyricsFor(destDoc, adds) {
   const list = adds.filter(Boolean);
   if (list.length === 0) return undefined;
@@ -1651,7 +1690,7 @@ export function planTimbreFm(destDoc, metaSlot, spec) {
     for (const other of used) {
       if (other === metaSlot) continue;
       const o = destDoc.instruments[other];
-      if (o && o.sourceSlots.includes(s)) return false;
+      if (o && o.linkedSlots.includes(s)) return false;
     }
     return true;
   };
@@ -2290,6 +2329,7 @@ export function planDuplicateInstruments(destDoc, slots) {
   const insts = [];
   const names = [];
   const duplicates = [];
+  const slotMapOf = new Map(); // a copy's slot → the map its source was copied by
   const usedNames = new Set(splitNameTable(sectionPayload(destDoc, "INam"))
     .map((p) => new TextDecoder().decode(p)));
 
@@ -2318,6 +2358,7 @@ export function planDuplicateInstruments(destDoc, slots) {
       }
     }
 
+    for (const to of slotMap.values()) slotMapOf.set(to, slotMap);
     for (const [srcChild, destChild] of children) {
       const entry = copyEntry(destDoc, srcChild, destChild);
       if (destDoc.instruments[srcChild].isMeta) remapMetaLayerSlots(entry.record, slotMap);
@@ -2347,6 +2388,9 @@ export function planDuplicateInstruments(destDoc, slots) {
     // …and its own notation (item 374), under the copy's name.
     intnPayload: notationsFor(destDoc, hadInam || inamPayload.length > 0 ? inamPayload : null,
       insts.map((it) => [it.destSlot, destDoc.instNotation(it.srcSlot)])),
+    // …and its release trigger (§9.22), to the copy of its release instrument.
+    irelPayload: releasesFor(destDoc, hadInam || inamPayload.length > 0 ? inamPayload : null,
+      insts.map((it) => [it.destSlot, releaseOfSlot(destDoc, it.srcSlot, slotMapOf.get(it.destSlot))])),
     duplicates,
     childSlots: insts.filter((it) => !it.topLevel).map((it) => it.destSlot),
   });
@@ -2437,6 +2481,8 @@ export function applyPlan(doc, plan) {
   if (plan.ilyrPayload !== undefined) doc.setSection("ILyr", plan.ilyrPayload);
   // Own notations (item 374): an import or a copy brings an instrument's.
   if (plan.intnPayload !== undefined) doc.setSection(INTN_FOURCC, plan.intnPayload);
+  // Release triggers (item 404): an import or a copy brings an instrument's.
+  if (plan.irelPayload !== undefined) doc.setSection(IREL_FOURCC, plan.irelPayload);
   if (plan.writeSnam) {
     const names = doc.sampleList().map((e) =>
       plan.snamNames.get(sampleKey(e.ptr, e.len)) ?? new Uint8Array(0));

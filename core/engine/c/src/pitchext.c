@@ -53,7 +53,7 @@ static double ext_delta(uint8_t x) { return ext_octaves(x) + (x & 15) / 16.0; }
 static double ext_delta_high(uint8_t x) { return ext_octaves(x) - (x & 15) / 16.0; }
 
 /* CRC-16/CCITT-FALSE: polynomial $1021, initial value $FFFF, no reflection. */
-static uint16_t crc16(uint16_t crc, const uint8_t *p, size_t n)
+uint16_t te_crc16(uint16_t crc, const uint8_t *p, size_t n)
 {
     size_t i;
     int b;
@@ -68,7 +68,7 @@ static uint16_t crc16_word(uint16_t crc, int word)
     uint8_t le[2];
     le[0] = (uint8_t)(word & 0xff);
     le[1] = (uint8_t)((word >> 8) & 0xff);
-    return crc16(crc, le, 2);
+    return te_crc16(crc, le, 2);
 }
 
 /* The sixteen-bit word of the pitch field an instrument's KIND keeps in its
@@ -136,7 +136,7 @@ void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst)
         crc = crc16_word(crc, inst->pitchPanCentre);
         crc = crc16_word(crc, kind_pitch_word(inst));
     }
-    if ((x->flags & IPIT_TABLE) != 0) crc = crc16(crc, inst->meta->rawPitch, (size_t)x->tableN * 6);
+    if ((x->flags & IPIT_TABLE) != 0) crc = te_crc16(crc, inst->meta->rawPitch, (size_t)x->tableN * 6);
     if ((x->flags & IPIT_PATCHES) != 0) {
         for (i = 0; i < inst->patchCount; i++) {
             const TaudPatch *p = &inst->extraPatches[i];

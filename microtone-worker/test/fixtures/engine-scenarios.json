@@ -224,6 +224,14 @@
       "u8": "b3b0ca95d5ddbcec7cfc6b0e5de8bd9a060dea132f64d5a32b94f50c831781d7",
       "notes": "e6cbeacee94ce2f28544a871816f1b7f4b00220d4ae1572b1ad71c601abfd41a",
       "peak": 0.643
+    },
+    "release triggers: let go by the song, an audition, a stop": {
+      "file": "assets/demo_projects/Huygens_clock.taud",
+      "chunks": 1400,
+      "f32": "f1a712ca017151d8740718ff8ea8ffe5bb6453336622edd3b9bc5ab0d8a64eab",
+      "u8": "368691a2f1014a091f78819ceeb2bc208c17f4cbcfa4d5b8beea43c5559aeaea",
+      "notes": "4e6eeb060abdbafda5fa1c3f42cbe7a32f6135baed4281f8e443c43898da670f",
+      "peak": 0.977
     }
   }
 }

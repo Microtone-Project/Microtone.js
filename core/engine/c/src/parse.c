@@ -438,6 +438,18 @@ TaudError te_parse_taud(const uint8_t *file, size_t len, TaudDoc *doc)
         doc->pitchExtOff = sec->off;
         doc->pitchExtLen = sec->len;
     }
+    /* …and the release triggers (§9.22): which instrument a note sounds as
+     * it is let go, guarded by the instruments' names. */
+    sec = find_sec(secs, nSecs, "IRel");
+    if (sec != NULL) {
+        doc->releaseOff = sec->off;
+        doc->releaseLen = sec->len;
+        sec = find_sec(secs, nSecs, "INam");
+        if (sec != NULL) {
+            doc->inamOff = sec->off;
+            doc->inamLen = sec->len;
+        }
+    }
     free(secs);
     return TAUD_OK;
 
@@ -500,4 +512,7 @@ void te_load_into_engine(TaudEngine *e, const TaudDoc *doc, int songIndex)
     }
     /* …and the pitch extensions of the records and patches just loaded. */
     te_set_pitch_ext(e, doc->pitchExtLen > 0 ? doc->projData + doc->pitchExtOff : NULL, doc->pitchExtLen);
+    /* …and the release triggers, each checked against the names (§9.22). */
+    te_set_releases(e, doc->releaseLen > 0 ? doc->projData + doc->releaseOff : NULL, doc->releaseLen,
+                    doc->inamLen > 0 ? doc->projData + doc->inamOff : (const uint8_t *)"", doc->inamLen);
 }

@@ -145,6 +145,7 @@ export function parseSMetSection(payload) {
  *           mastering: {idx: {...}} },            // …and of sMst (§9.12)
  *   imix: [block], imixProblems: [{kind, id, detail}],  // …and of IMix (§9.15)
  *   pitchExt: Uint8Array | null,                         // the IPit payload (§9.18), verbatim
+ *   releases: {bytes, names} | null,             // the IRel payload (§9.22) + the INam it is guarded by
  *   lyrics: [entry],                             // …and of ILyr (§9.17, lyric-section.js)
  * }
  */
@@ -293,9 +294,13 @@ export function parseTaud(file) {
   // …and the instruments' pitch extensions (§9.18): the payload as it is —
   // an engine reads it against the records it has, guard and all.
   const pitchExt = findSec("IPit")?.payload ?? null;
+  // …and the release triggers (§9.22), with the names their guards are read
+  // against: the engine checks them.
+  const irel = findSec("IRel")?.payload ?? null;
+  const releases = irel ? { bytes: irel, names: findSec("INam")?.payload ?? null } : null;
 
   return {
     kind, fmtVer, is64Channel, signature, sampleInstImage, songs, projSections, ixmp, meta,
-    imix, imixProblems: imixParsed.problems, lyrics, pitchExt,
+    imix, imixProblems: imixParsed.problems, lyrics, pitchExt, releases,
   };
 }

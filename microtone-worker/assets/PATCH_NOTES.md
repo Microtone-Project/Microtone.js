@@ -4,6 +4,20 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.3.4 (2026-12-09)
+
+**Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.
+
+- The instrument editor's new **Release** group picks a **Release instrument**: any other instrument of the project, sounded at the note's pitch and the volume it was struck at, beside whatever the lane plays next. It sounds at a key-off (`===`, `K`), a note cut or fade (`^^^`, `S $Cx`), the next note on the lane, a past-note action, or as you lift a key you are auditioning with — never at a stop or a jump.
+- **On the key** sounds it as the key goes even when the note rings on (New Note Action **Continue**); otherwise it waits for the note itself to be released.
+- **Only while sounding** skips the release of a note that has already died away.
+- **Decay** makes the release quieter the longer the note was held, in dB per second, as the string it imitates has rung down.
+- With Settings → **Lay layered instruments open** on, the release instrument's own editor is laid open below the Release group, as a layer's is, instead of behind **Edit**.
+- A ringing release bends with its lane: `E`, `F`, `G` and `L` after the key-off reach it until the lane strikes its next note. A `G` with no instrument number bends the release and plays nothing new, even once the instrument itself has gone quiet; with an instrument number it strikes the instrument afresh.
+- The release follows its lane's mute and fader, and counts towards the polyphony limit as a note does.
+- It travels with its instrument: a duplicate copies it, a renumber, an import from a bank or a sound archive and **Clean up** carry it, and renaming either instrument keeps the pair.
+- SFZ instruments added to the soundfont library now keep their release samples (`trigger=release`, `release_key`, with `rt_decay` and `rt_dead`) as the program's release instrument, where before they were left out. Add a library again to pick them up.
+
 ## Version 5.3.2 (2026-12-08)
 
 **Sound archives: minify them, save your own instruments as one, and archives past 4 GB**: an archive in the soundfont library can now be made much smaller, a project's instruments can be saved into the library as an archive, and an archive may now be larger than 4 GB.

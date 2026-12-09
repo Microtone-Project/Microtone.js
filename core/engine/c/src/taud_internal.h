@@ -1011,6 +1011,23 @@ struct TaudVoice {
     int cutAtTick;
     bool noteWasCut;
 
+    /* Release trigger (file format §9.22, engine spec §5.10): set on the voice
+     * a LANE's note was struck on when its instrument has a release
+     * instrument, carried by the ghost that takes the note over, cleared once
+     * the release has sounded (te_release_fire) or will never sound. relNote
+     * is the note as struck, relBase the voice's noteVal just after (a layer
+     * 0's or an operator 0's own pitch), so the release follows a slide;
+     * relVol the volume it was struck at; relHeld the seconds it has been
+     * held, counted per tick. */
+    bool relArmed;
+    int relInst, relFlags, relDecay, relVol;
+    double relNote, relBase, relHeld;
+    /* A RELEASE voice that follows its lane's pitch commands (E, F, G, L)
+     * until the lane strikes a new note: one fired from the lane's own note.
+     * relFollowOffset is its pitch against that note (a layer's place). */
+    bool relFollow;
+    double relFollowOffset;
+
     int invertSpeed, invertAccumulator, invertWritePos;
 
     int funkSpeed, funkMode, funkAccumulator;
@@ -1541,6 +1558,9 @@ typedef struct {
     int left;
 } TaudByteGlide;
 
+/* One instrument's release trigger (§9.22): inst 0 = none. */
+typedef struct { uint16_t inst, flags, decay; } TaudRelease;
+
 typedef struct TaudEngine {
     /* Rate-derived configuration (setSamplingRate). */
     int rate;
@@ -1737,6 +1757,12 @@ typedef struct TaudEngine {
     struct TaudPitchExt **pitchExt;
     TaudLyricEntry *ownLyrics;
     int ownLyricCount;
+    /* The release triggers (§9.22, item 404): by instrument, the release
+     * instrument (0 = none), its flags and decay — te_set_releases. */
+    TaudRelease release[1024];
+    /* A release starts inside the voice loops (te_release_fire): the
+     * polyphony cap it would run is put off to the next tick. */
+    bool releaseCapHold, releaseCapDue;
 } TaudEngine;
 
 /* engine.c */
@@ -1872,6 +1898,24 @@ static inline bool te_pitch_in_range(double noteVal, int start, double dLo, int 
 }
 struct TaudPitchExt;
 void te_set_pitch_ext(TaudEngine *e, const uint8_t *section, size_t len);
+uint16_t te_crc16(uint16_t crc, const uint8_t *p, size_t n);
+
+/* Release triggers (release.c; file format §9.22, engine spec §5.10). */
+#define REL_KEY 0x0001
+#define REL_LIVE 0x0002
+void te_set_releases(TaudEngine *e, const uint8_t *section, size_t len, const uint8_t *names, size_t namesLen);
+void te_release_arm(TaudEngine *e, TaudVoice *v, int instId, double note);
+void te_release_fire(TaudEngine *e, TaudVoice *v);
+void te_release_key(TaudEngine *e, TaudVoice *v);
+void te_release_tick(TaudEngine *e, double tickSec);
+void te_release_disarm_range(TaudEngine *e, int lo, int hi);
+void te_release_follow_row_start(TaudEngine *e, int vi);
+void te_release_follow_effect(TaudEngine *e, const TaudVoice *lane, int vi, int op);
+void te_release_follow_glide(TaudEngine *e, int vi, double note);
+void te_release_unfollow(TaudEngine *e, int vi);
+bool te_release_following(const TaudEngine *e, int vi);
+void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int instId, double noteVal, int vol,
+                             double gain, bool follow);
 void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst);
 void te_pitch_ext_free(TaudEngine *e);
 void te_inst_refresh_lyric(TaudInst *inst);
@@ -2241,6 +2285,9 @@ typedef struct {
     int numLyrics;
     /* The `IPit` payload, inside projData (§9.18); pitchExtLen 0 = none. */
     size_t pitchExtOff, pitchExtLen;
+    /* The `IRel` payload (§9.22) and the `INam` table its guards are read
+     * against, inside projData; a length 0 = none. */
+    size_t releaseOff, releaseLen, inamOff, inamLen;
     TaudLyricEntry *lyrics;     /* the ILyr section's valid entries, owned */
 } TaudDoc;
 

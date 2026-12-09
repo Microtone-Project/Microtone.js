@@ -1291,6 +1291,49 @@ Effect `7` arms a row-time repeat region on its lane: `7 $LLRR` repeats the pre
 
 Because the region is derived at play time from the arming row, an engine that supports starting playback mid-pattern **MUST** reconstruct the arm state by replaying the raw rows from row 0 up to the start row; otherwise ghost rows are silent when seeking into a region.
 
+### 5.10 Release triggers
+
+An instrument may name a **release instrument** in the `IRel` section ([File Format §9.22](TAUD_FILE_FORMAT.md#9-22-irel-release-triggers)): an instrument sounded as its note is let go — a piano's damper, a string's fret noise, the breath after a brass note. An entry whose guard does not match the two names is no entry, as for any guarded section.
+
+**Arming.** A note struck on a lane is **armed** when the instrument the lane plays — the instrument byte, or the lane's latched instrument; a metainstrument's own slot, never a layer's or an operator's — has a release. The voice the note was struck on carries the arming: the release instrument, its flags and decay, the note's pitch and its **struck** volume (the note volume as the trigger set it, before any slide). Only a lane's note is armed: a release instrument's own voices never are, and so a release has no release of its own. An audition (a jam voice) is a lane's note for this purpose.
+
+**Firing.** An armed note **fires once**, at the first event that lets it go, and is disarmed by it:
+
+| Event | Fires |
+|---|---|
+| A key-off — the key-off word, `K`, a delayed key-off, a one-shot sample's key-off that it plays through | Yes |
+| A note fade — the fade word, a delayed fade | Yes |
+| A note cut — `^^^`, `S $Cx`, a delayed cut | Yes |
+| A new note on the lane (the old note is let go whatever its New Note Action: key-off, cut, fade, key lift) | Yes |
+| A `G` or `L` with a note and **no instrument** on a lane whose own voice is quiet while a release follows it (below) | No: it is the let-go note's portamento, which bends the release and triggers nothing |
+| A `G` or `L` with a note and **an instrument** on a quiet lane | It is a new note: the instrument from its start, armed afresh; an earlier release rings on and stops following |
+| A new note on the lane under a New Note Action of **continue** | Only with the KEY flag; otherwise the arming goes with the note into the background pool |
+| A `Q` retrigger that hands the note to the background ([§5.7](#5-7-new-note-actions)) | As a new note: by the New Note Action; the restarted note is armed afresh, its held time from zero |
+| A Duplicate Check action ([§5.6](#5-6-duplicate-check)) on the note | Yes |
+| A past-note action (`S $70`, `S $71`, `S $72`) on a background note still armed | Yes |
+| An audition's key lifted | Yes |
+| A stop, a seek, a play-from-row or full reset ([§15](#15-transport-reset)), an audition stopped rather than lifted, the polyphony limit taking the voice | No: the note is disarmed |
+
+The second group is what the KEY flag is for: Taud's sustain pedal is a New Note Action of continue, so without KEY a pedalled note keeps its release until the pedal's lift releases it in the background; with KEY the release sounds as the key goes, the note ringing on. The event that fires the release is applied **after** it: the release is judged on the note as it stood.
+
+**LIVE.** With the LIVE flag a note already **silent** when it is let go has no release: its voice has ended, is ramping out, was cut by `S $Cx`, or has keyed off or faded with its fadeout at zero. Without it, the release sounds even after a note that died away long before.
+
+**The held time** is the note's time from its trigger to its release, counted in whole ticks at each tick's own length ([§2](#2-time-base)) — whether or not the note still sounds — so it follows the song's tempo, a tempo scale included, and does not advance while playback is paused or stopped (no tick runs). An armed note handed to the background keeps counting.
+
+**The release sounds** as new voices in the background pool, ghosts from their first sample, attributed to the note's lane:
+
+- **Pitch**: the note's pitch as it stands when let go — the struck pitch plus whatever its slides and portamento moved it by — clamped to `$0020`…`$FFFF` in note words.
+- **Volume**: the struck note volume. The release instrument's own keyboard map ([§5.4](#5-4-patch-resolution)) resolves against that pitch and volume, so a release can be split by key and by velocity as any instrument is.
+- **Gain**: held *t* seconds with decay *d* (sixteenths of a decibel a second), the release starts `t × d ÷ 16` dB below its own level — a factor `10^(−t·d/320)` on the voice's attenuation gain, by the engine's own `pow` ([§13](#13-determinism)).
+- **Panning**: the lane's, with the note's own pan offset; a release instrument's zone pan seeds it as a trigger's does.
+- **Kinds**: a plain instrument is one voice; a Layered metainstrument one voice per layer its zones pick (strict layering applied), each at its layer's pitch, mix gain and pan as a trigger would place it; an FM rack ([§5.5.1](#5-5-1-type-4-fm-racks)) a rack, its operators with it. Other metainstrument types sound nothing.
+
+**Following the lane.** A release fired from the note the lane is still playing — not one fired from a note already handed to the background — **follows the lane's pitch commands** until the lane strikes a new note: the bend a player gives the string after the key is let go reaches what is still ringing. On each row the lane's `E` and `F` (coarse and fine, with the argument the lane resolved from its memory) apply to every following voice as they apply to the lane's own; a `G` or `L` with a note aims each following voice at that note plus the voice's own place against the struck note (a layer's detune; a fixed-pitch layer does not follow), at the lane's portamento speed. The motion runs in the tick pass as the lane's does ([§6](#6-the-tick-pass), steps 2 and 3, and a fine slide's step glided across the row), before the background pass, so an FM release's operators hear their rack's pitch in the same tick. A note struck on the lane ends the following of every earlier release on the lane; they ring on where they are.
+
+The let-go note **sounds on through its release**: while a release follows the lane, a `G` or `L` with a note and no instrument byte is a portamento of that note even when the lane's own voice has gone quiet — it sets the following voices' targets and triggers nothing, where on a lane with nothing following it would start the lane again at the note. With an instrument byte the row strikes a note, as any note with an instrument does. A glide that starts a quiet lane again with no instrument byte (a lyric syllable's, [§5.5.3](#lyric-instruments)) where nothing follows strikes nothing either: it is neither fired nor armed. Nothing else the row says — volume, panning, vibrato, arpeggio — reaches a release.
+
+Being background voices of the lane, release voices follow the lane's mute and fader, are reached by its past-note actions and its Duplicate Check, and mix through the release instrument's own chain ([§12.4](#12-4-instrument-mixing-chains)). They count against the polyphony limit as notes do, an FM rack once; a release started while the engine walks its voices defers the cap to the next tick, so one tick may briefly exceed the limit.
+
 ## 6. The tick pass
 
 The tick pass runs once per tick, per voice, and is where everything continuous happens. For each foreground voice, in order:
@@ -2043,7 +2086,7 @@ A **play-from-row** reset is narrower and deliberately so: it resets row, tick a
 
 Returning the LANES is not the same thing as leaving the playhead's tempo alone, and both halves matter. Lane volume and every panning axis (lane position and elevation, the note axis, the spherical slide target), glissando, the bitcrusher and overdrive settings (`8 $xyzz` and `9 $x0zz`, the clipper they share included) and the `S $7x` per-note overrides are all written by the song's own effects and reset by nothing else — a trigger deliberately leaves them, since they belong to the lane rather than the note — so a play that does not clear them starts wherever the last one finished. What a reset **MUST NOT** touch is the host's own mixer: per-lane mute and fader levels belong to whoever is listening, not to the song, and a replay that silently unmutes a lane is its own bug.
 
-Emptying the background pool is the part that is easy to omit and audible when omitted: a stop leaves ghosts active, and a replay resumes them.
+Emptying the background pool is the part that is easy to omit and audible when omitted: a stop leaves ghosts active, and a replay resumes them. Both resets, and a stop, also **disarm** every note's release trigger ([§5.10](#5-10-release-triggers)): a note a stop or a seek silences was not let go, and its release does not sound when playback resumes.
 
 Both resets — and the chase below — also return the playhead's **OPL chip clock** ([§5.5.2](#5-5-2-type-8-opl-instruments)) to 0, so a song played from a row meets the chip's envelope counter and LFOs exactly where a render from that row does.
 
@@ -2108,3 +2151,4 @@ An implementation conforms when all of the following hold.
 - The output stage narrows to binary32 before clamping, and runs the dither loop entirely in binary32 against a seeded generator.
 - A play-from-row reset returns every lane to the song's start and keeps the playhead's tempo; a chase walks the song's own path from the song start with every row event and tick pass and nothing mixed, stops at the first arrival, falls back to the cue order when that path never arrives, and keeps the lanes' state while deactivating every voice.
 - A note sounds at its whole pitch, the word and the fine nibble below it (§3.1); a sentinel word takes no fraction.
+- A note whose instrument has a release instrument sounds it once, as background voices of its lane at the note's pitch and struck volume, `held × decay ÷ 16` dB down, at the first event §5.10 says lets it go; a continued note only with KEY; a silent one never with LIVE; a stop, a seek or the polyphony limit never. A release fired from the lane's own note follows the lane's `E`, `F`, `G` and `L` until the lane strikes a new note; a `G` or `L` with no instrument byte, the lane's voice quiet, bends it and triggers nothing.

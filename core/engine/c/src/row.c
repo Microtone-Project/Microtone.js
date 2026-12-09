@@ -248,6 +248,7 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->tremoloActive = false;
         voice->panbrelloActive = false;
         voice->retrigActive = false;
+        te_release_follow_row_start(e, vi);
         voice->tempoSlideDir = 0;
         voice->wSlideDir = 0;
         voice->volColSlideUp = 0; voice->volColSlideDown = 0;
@@ -296,6 +297,7 @@ void te_apply_tracker_row(TaudEngine *e)
         } else if (note == 0x0002) {
             if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0002);
             else {
+                te_release_fire(e, voice);
                 te_start_cut_ramp(e, voice);
                 te_cut_layer_children(e, vi);
             }
@@ -306,7 +308,7 @@ void te_apply_tracker_row(TaudEngine *e)
             schedule_dxny_action(voice, sArg, sDelayTick);
         } else if (note == 0x0003) {
             if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0003);
-            else voice->noteFading = true;
+            else { te_release_fire(e, voice); voice->noteFading = true; }
             schedule_dxny_action(voice, sArg, sDelayTick);
         } else if (note >= 0x0005 && note <= 0x000f) {
             /* reserved sentinel range */
@@ -324,6 +326,7 @@ void te_apply_tracker_row(TaudEngine *e)
                 voice->tonePortaTarget = voice->metaForeground && voice->layerFixedNote >= 0
                     ? -1
                     : dclamp(note + voice->metaForegroundDetune, 0x20, 0xffff);
+                te_release_follow_glide(e, vi, note);
                 if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
                     bool mayCarry = !voice->keyOff && !voice->noteFading && row->instrment == voice->instrumentId;
                     const TaudInst *newInst;
@@ -335,6 +338,12 @@ void te_apply_tracker_row(TaudEngine *e)
                 }
                 /* A glide triggers nothing, but its row's S $Dxny action is
                  * still the row's: $n, $y ticks after tick $x. */
+                schedule_dxny_action(voice, sArg, sDelayTick);
+            } else if (toneG && row->instrment == 0 && te_release_following(e, vi)) {
+                /* The lane's note was let go, and sounds on through its
+                 * release (§5.10): a portamento of that note, which bends
+                 * the release and strikes nothing. */
+                te_release_follow_glide(e, vi, note);
                 schedule_dxny_action(voice, sArg, sDelayTick);
             } else if (sDelayTick > 0) {
                 /* Only a delay defers: S $D0ny triggers now, as a sentinel's
@@ -370,8 +379,10 @@ void te_apply_tracker_row(TaudEngine *e)
             else if (row->effect2 == OP_COLON && row->effect != OP_COLON) { ext1 = row->effectArg2; hasExt1 = true; }
         }
         te_apply_effect_row(e, voice, vi, row->effect, row->effectArg, ext1, hasExt1);
+        te_release_follow_effect(e, voice, vi, row->effect);
         if (e->ts_wideCells && row->effect2 != 0) {
             te_apply_effect_row(e, voice, vi, row->effect2, row->effectArg2, ext2, hasExt2);
+            te_release_follow_effect(e, voice, vi, row->effect2);
         }
 
         /* The row's pan reaches the lane's layer children now, not at the

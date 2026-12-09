@@ -1010,6 +1010,9 @@ export class TaudInst {
     // (formant.js lyricSyllable), refreshed in place whenever the record
     // changes. Null for every instrument without lyrics.
     this.lyricEntry = null;
+    // The release instrument the `IRel` section gives this one (§9.22), 0 for
+    // none — attached by the editor's Document, which checks the guard.
+    this.releaseSlot = 0;
     this.lyric = null;
     this._lyricRecipes = null;
 
@@ -1178,6 +1181,17 @@ export class TaudInst {
       for (const l of this.metaLayers) if (l.instIdx >= 1) out.push(l.instIdx & 0x3ff);
     }
     if (this.formant !== null && this.formant.srcInst >= 1) out.push(this.formant.srcInst);
+    return out;
+  }
+  /**
+   * Every instrument this one needs in order to sound as it does: its sources
+   * (sourceSlots) and its release instrument (§9.22). What reachability walks —
+   * cleanup, an export's or an import's closure, a delete's orphans, the
+   * instrument list's children — where sourceSlots is what the RECORD names.
+   */
+  get linkedSlots() {
+    const out = this.sourceSlots;
+    if (this.releaseSlot >= 1) out.push(this.releaseSlot & 0x3ff);
     return out;
   }
 

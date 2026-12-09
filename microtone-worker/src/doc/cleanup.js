@@ -423,7 +423,7 @@ export function usedInstrumentSlots(song, allUsedSlots, instAt) {
   const queue = [...used];
   while (queue.length) {
     const inst = instAt(queue.pop());
-    if (inst) for (const c of inst.sourceSlots) {
+    if (inst) for (const c of inst.linkedSlots) {
       if (allUsedSlots.has(c) && !used.has(c)) { used.add(c); queue.push(c); }
     }
   }
@@ -490,7 +490,8 @@ export function planBankCleanup(doc) {
   const instAt = (s) => doc.instruments[s];
   const allUsed = new Set(doc.usedInstrumentSlots());
 
-  // Slots referenced by a pattern cell (any song) + meta-layer dependency closure.
+  // Slots referenced by a pattern cell (any song) + meta-layer dependency
+  // closure, release instruments (§9.22) included.
   const used = new Set();
   for (const song of doc.songs) for (const p of song.patterns) {
     if (!p) continue;
@@ -499,7 +500,7 @@ export function planBankCleanup(doc) {
   const queue = [...used];
   while (queue.length) {
     const inst = instAt(queue.pop());
-    if (inst) for (const c of inst.sourceSlots) {
+    if (inst) for (const c of inst.linkedSlots) {
       if (allUsed.has(c) && !used.has(c)) { used.add(c); queue.push(c); }
     }
   }
@@ -559,6 +560,8 @@ export function planBankCleanup(doc) {
     ixmp: prune.ixmp, report: prune.report,
     // A removed instrument's lyrics go with it (item 280).
     ilyr: lyricsWithSlots(doc, (s) => (used.has(s) ? s : null)),
+    // …and its release triggers (§9.22);
+    irel: doc.releasesWithSlots((s) => (used.has(s) ? s : null)),
     // …and its pitch extensions (§9.18); a pruned patch list keeps its
     // survivors' (the patch objects carry them).
     ipit: doc.pitchExtPayloadAfter(prune.report.map((r) => (r.reason === "orphan" ? { slot: r.slot, drop: true }
@@ -579,7 +582,7 @@ export function bankExportClosure(doc, slots) {
   const queue = [];
   for (const s of slots) if (all.has(s) && !keep.has(s)) { keep.add(s); queue.push(s); }
   while (queue.length) {
-    for (const c of doc.instruments[queue.pop()].sourceSlots) {
+    for (const c of doc.instruments[queue.pop()].linkedSlots) {
       if (all.has(c) && !keep.has(c)) { keep.add(c); queue.push(c); }
     }
   }
@@ -659,6 +662,8 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
     // The pitch extensions of the instruments it keeps (§9.18).
     IPit: buildPitchExtSection([...doc.pitchExtMap().entries()]
       .filter(([id]) => keep.has(id)).map(([id, e]) => ({ ...e, instId: id }))),
+    // …and the release triggers of the instruments it keeps (§9.22).
+    IRel: doc.releasesWithSlots((s) => (keep.has(s) ? s : null)),
   };
   const projSections = [];
   for (const s of doc.projSections) {
@@ -829,7 +834,9 @@ export function planRenumberInstruments(doc, moves, { remapPatterns = false } = 
   const ipit = doc.pitchExtWithSlots(newSlot);
   // …and their own notations (§9.20, item 374).
   const intn = doc.instNotationWithSlots(newSlot);
-  return { image, inam: encodeNameTable(inamArr), ixmp, cells, moves: [...map], ilyr, ipit, intn };
+  // …and their release triggers, both ends (§9.22, item 404).
+  const irel = doc.releasesWithSlots(newSlot);
+  return { image, inam: encodeNameTable(inamArr), ixmp, cells, moves: [...map], ilyr, ipit, intn, irel };
 }
 
 // ── Ixmp patch cleanup (item 74) ──
@@ -1024,6 +1031,18 @@ export function collectCellDemands(doc) {
  * meta's, so pinning the layer set at sampled notes would not pin the child's.
  */
 function expandMetaDemands(doc, demands) {
+  // A release instrument (IRel, §9.22) sounds at its owner's note and struck
+  // volume: whatever is demanded of the owner is demanded of it — before the
+  // layers, so a layered release passes it on to its own.
+  for (const slot of [...demands.keys()]) {
+    const rel = doc.instruments[slot]?.releaseSlot ?? 0;
+    if (rel === 0 || rel === slot) continue;
+    const d = demands.get(slot);
+    for (const k of d.pairs) addDemand(demands, rel, pairNote(k), pairVol(k));
+    for (const note of d.wildVolNotes) addDemand(demands, rel, note, WILD);
+    for (const v of d.wildNoteVols) addDemand(demands, rel, WILD, v);
+    if (d.wildBoth) addDemand(demands, rel, WILD, WILD);
+  }
   for (const slot of [...demands.keys()]) {
     const inst = doc.instruments[slot];
     if (!inst?.isMeta || !inst.metaLayers) continue;
@@ -1466,13 +1485,14 @@ export function classifySetChildren(doc, slots) {
   const seen = new Set();
   for (const m of set) {
     const inst = doc.instruments[m];
-    if (!inst || inst.sourceSlots.length === 0) continue;
-    for (const kid of inst.sourceSlots) {
+    // A release instrument (§9.22) is a child as a layer is.
+    if (!inst || inst.linkedSlots.length === 0) continue;
+    for (const kid of inst.linkedSlots) {
       if (set.has(kid) || seen.has(kid)) continue;
       seen.add(kid);
       const referencedElsewhere = used.some((o) => {
         if (set.has(o) || o === kid) return false;
-        return doc.instruments[o].sourceSlots.includes(kid);
+        return doc.instruments[o].linkedSlots.includes(kid);
       });
       if (referencedElsewhere) continue; // still a layer of another meta — keep it
       if (kid >= 0x100) autoChildren.push(kid);
@@ -1639,6 +1659,7 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
     image, inam: encodeNameTable(inamArr), snam: encodeNameTable(snamArr), ixmp, cells, slots: primary,
     ilyr: lyricsWithSlots(doc, (k) => (deleteSet.has(k) ? null : k)), // its lyrics go with it (item 280)
     ipit: doc.pitchExtPayloadAfter(pitchChanges, (k) => !removedSet.has(k)), // …and its pitch extensions (§9.18)
+    irel: doc.releasesWithSlots((k) => (removedSet.has(k) ? null : k)), // …and every release trigger at either end (§9.22)
     freedSamples, freedSampleBytes, rewiredMetas, emptiedMetas,
     autoChildren, deletedLowChildren: deleteLowChildren ? lowChildren.map((c) => c.slot) : [],
     danglingRefs: doReassign ? 0 : refs.length,

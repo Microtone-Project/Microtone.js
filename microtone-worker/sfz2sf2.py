@@ -31,9 +31,13 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
   * One articulation per preset. A keyswitched instrument (sw_last) becomes
     one preset per switch, named by its sw_label; round robins (seq_position)
     keep their first; random layers (lorand) the one at 0 (with --tsar both
-    are kept, as alternatives — above); release triggers,
-    legato regions, CC-triggered regions and regions held off by a controller
-    are left out. Controllers stand where <control>'s set_ccN puts them (0
+    are kept, as alternatives — above). Release triggers (trigger=release or
+    release_key) become, with --tsar, the program's RELEASE INSTRUMENT: its
+    regions built as an instrument of their own, sounded as a note is let go
+    (the archive's IRel section; rt_decay its decay, rt_dead its LIVE flag;
+    their first round robin and random layer only); without --tsar they are
+    left out. Legato regions, CC-triggered regions and regions held off by a
+    controller are left out. Controllers stand where <control>'s set_ccN puts them (0
     otherwise), and every *_ccN / *_onccN modulation is evaluated there.
   * amp_random and pan_random (with --tsar; SF2 has nothing of the kind)
     become the program's volume and pan swing: a level drawn at each note. ARIA
@@ -154,11 +158,11 @@ fileg_release pitcheg_depth pitcheg_delay pitcheg_attack pitcheg_hold
 pitcheg_decay pitcheg_sustain pitcheg_release label_cc sw_label
 group_label master_label global_label region_label""".split())
 # Read only into an archive (--tsar): the program's swing. Reported otherwise.
-TSAR_READ = frozenset({'amp_random', 'pan_random'})
+TSAR_READ = frozenset({'amp_random', 'pan_random', 'rt_decay', 'rt_dead'})
 # Read, and with nothing SoundFont 2 could do with them: not reported.
 QUIET = set("""polyphony note_polyphony off_mode off_time label_cc group_label
 master_label global_label region_label sw_label key_label hint_ image
-background define include ampeg_dynamic rt_dead note_selfmask""".split())
+background define include ampeg_dynamic note_selfmask""".split())
 
 
 # ------------------------------------------------------------------ parsing
@@ -602,14 +606,25 @@ class Ctx:
         return default if n is None else n
 
 
-def region_active(cx, region, gone, turns=False):
+RELEASE_TRIGGERS = ('release', 'release_key')
+
+
+def region_active(cx, region, gone, turns=False, release=False):
     """Whether a region sounds on a plain note-on with the controllers at
     their initial values. A region that never does is counted in `gone`.
     With `turns` (--tsar) a round robin or random layer after the first is
-    active too: alternatives() sorts them into turns."""
+    active too: alternatives() sorts them into turns, and a release region is
+    left to the release pass. With `release`, whether it sounds as a plain
+    note is let go instead (no turns: its first round robin and random layer)."""
     op = cx.op
     trig = op.get('trigger', 'attack').strip().lower()
-    if trig not in ('attack', 'first'):
+    if release:
+        if trig not in RELEASE_TRIGGERS:
+            return False
+        turns = False
+    elif trig in RELEASE_TRIGGERS and turns:
+        return False
+    elif trig not in ('attack', 'first'):
         gone.note(f'trigger={trig} regions')
         return False
     if any(k in op for k in ('on_locc', 'on_hicc')) or \
@@ -1137,7 +1152,43 @@ def alternatives(regions, gone):
 
 class Preset:
     __slots__ = ('name', 'zones', 'bank', 'program', 'inst', 'alts', 'mode', 'midi', 'weights',
-                 'swing')
+                 'swing', 'rel', 'rel_flags', 'rel_decay')
+
+    def __init__(self):
+        self.rel, self.rel_flags, self.rel_decay = None, 0, 0
+
+
+# IRel's flags (TAUD_FILE_FORMAT.md §9.22): KEY = release_key, LIVE = rt_dead.
+REL_KEY, REL_LIVE = 0x0001, 0x0002
+
+
+def release_preset(title, regions, gone, zones_of):
+    """The release instrument of an instrument whose release regions are
+    `regions` (already filtered by region_active(release=True)) -> a Preset
+    with its IRel flags and decay, or None when none of them converts.
+    rt_decay (dB a second held) becomes sixteenths of a dB; regions that
+    disagree take the largest, and a release_key beside a release makes
+    the whole release a release_key (both reported)."""
+    zones = []
+    for r in regions:
+        zones += zones_of(r)
+    if not zones:
+        return None
+    trigs = {r.op.get('trigger', '').strip().lower() for r in regions}
+    if len(trigs) > 1:
+        gone.note('release and release_key regions in one instrument (all taken as release_key)')
+    decays = {max(0.0, num(r.op.get('rt_decay', 0))) for r in regions}
+    if len(decays) > 1:
+        gone.note('release regions with different rt_decay values (the largest taken)')
+    deads = {str(r.op.get('rt_dead', 'off')).strip().lower() == 'on' for r in regions}
+    if len(deads) > 1:
+        gone.note('release regions with and without rt_dead (taken as on)')
+    p = Preset()
+    p.name = f"{title} (release)"
+    p.zones, p.alts, p.mode, p.midi, p.weights, p.swing = zones, [], 0, None, None, None
+    p.rel_flags = (REL_KEY if 'release_key' in trigs else 0) | (REL_LIVE if True in deads else 0)
+    p.rel_decay = min(0xFFFF, round(max(decays) * 16))
+    return p
 
 
 def collect(input_path, progress, turns=False):
@@ -1256,6 +1307,15 @@ def collect(input_path, progress, turns=False):
                 head.alts, head.mode, head.weights = made[1:], mode, weights
             if turns:
                 head.swing = swing_of(head, gone)
+                # The regions sounded as a note is let go: its release instrument.
+                rel_regions = [r for r in regions
+                       if not (sw is not None and 'sw_last' in r.op and note_value(r.op['sw_last']) != sw)
+                       and region_active(Ctx(r), r, gone, release=True)]
+                if rel_regions:
+                    rp = release_preset(ptitle, rel_regions, gone,
+                                        lambda r: region_zones(r, wavs, recs, rec_of, gone, excl_of, turns))
+                    if rp is not None:
+                        head.rel, head.rel_flags, head.rel_decay = rp, rp.rel_flags, rp.rel_decay
             presets.append(head)
     return presets, recs, gone, wavs, len(files)
 
@@ -1459,8 +1519,8 @@ def taud_headroom(plan, recs):
 
 def expand(presets):
     """Presets with their alternatives (collect's turns) after each — the
-    turns that sound something."""
-    return [q for p in presets for q in [p] + (p.alts or []) if q is not None]
+    turns that sound something — and then its release instrument."""
+    return [q for p in presets for q in [p] + (p.alts or []) + [p.rel] if q is not None]
 
 
 def fits(presets, recs):
@@ -1586,7 +1646,9 @@ def write_part_tsar(writer, tmp, part_name, presets, nfiles, summary, progress, 
                                           for q in [p] + p.alts],
                                  mode=p.mode, midi=p.midi, drum=drum_kit(p),
                                  label=p.name.rsplit('/', 1)[-1], weights=p.weights,
-                                 swing=p.swing)
+                                 swing=p.swing,
+                                 release=(p.rel.bank, p.rel.program) if p.rel is not None else None,
+                                 release_flags=p.rel_flags, release_decay=p.rel_decay)
              for p in presets]
     try:
         return sf2tsar.add_programs(writer, tmp, specs,

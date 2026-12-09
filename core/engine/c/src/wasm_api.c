@@ -250,6 +250,15 @@ int tw_set_imix(TaudEngine *e, const uint8_t *section, uint32_t len)
 TW_EXPORT(tw_set_pitch_ext)
 void tw_set_pitch_ext(TaudEngine *e, const uint8_t *section, uint32_t len) { te_set_pitch_ext(e, section, len); }
 
+/** The whole `IRel` section payload (len 0 = none) and the `INam` payload its
+ *  guards are read against (§9.22): which instrument a note sounds as it is
+ *  let go. An entry whose guard the names do not match is left out. */
+TW_EXPORT(tw_set_releases)
+void tw_set_releases(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen)
+{
+    te_set_releases(e, section, len, names != NULL ? names : (const uint8_t *)"", namesLen);
+}
+
 /** The whole `ILyr` section payload (len 0 = no lyrics). Returns the number of
  *  entries installed, or -1 out of memory (the old set stays). */
 TW_EXPORT(tw_set_lyrics)
