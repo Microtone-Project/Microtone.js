@@ -12,7 +12,7 @@
 // remap must preserve it.
 
 import { CUE_EMPTY, PATTERN_SIZE, SAMPLEBIN_SIZE, TAUD_VERSION } from "../../core/format/taud-const.js";
-import { writePatchesBlob, buildMetaRecord, layerNote } from "../../core/engine/inst.js";
+import { TaudInst, writePatchesBlob, buildMetaRecord, layerNote } from "../../core/engine/inst.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { rowVolumeFromDefault, narrowVolAxis } from "./columns.js";
 import { INST_GOBACK, INST_SKIP, INST_JUMP } from "../../core/engine/state.js";
@@ -25,6 +25,7 @@ import { formantRecordSpans, remapFormantSource } from "./formantedit.js";
 import { lyricsWithSlots, lyricsWithRecipes } from "./lyricedit.js";
 import { emptyPatternBytes } from "./patterntools.js";
 import { cellToBytes, emptyCellBytes } from "./clipboard.js";
+import { bankLoopsPayload } from "./loops.js";
 
 const PAT_MASK = 0x7fff;
 
@@ -664,6 +665,13 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
       .filter(([id]) => keep.has(id)).map(([id, e]) => ({ ...e, instId: id }))),
     // …and the release triggers of the instruments it keeps (§9.22).
     IRel: doc.releasesWithSlots((s) => (keep.has(s) ? s : null)),
+    // …and its samples' loop lists (§9.23), anchored afresh over the bank's
+    // own pool and patches.
+    ILup: bankLoopsPayload(doc.loopAnchorsNow(), image, ixmp, (slot) => {
+      const inst = new TaudInst(slot);
+      inst.loadRecord(image.subarray(SAMPLEBIN_SIZE + slot * 256, SAMPLEBIN_SIZE + (slot + 1) * 256));
+      return inst;
+    }, [...keep]),
   };
   const projSections = [];
   for (const s of doc.projSections) {

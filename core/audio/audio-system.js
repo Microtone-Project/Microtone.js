@@ -521,6 +521,8 @@ export class AudioSystem {
     this.setLyrics(doc.lyrics ?? []);
     // The instruments' pitch extensions (§9.18) — likewise pushed either way.
     this.setPitchExt(doc.pitchExt ?? null);
+    // The samples' loop lists (§9.23) — likewise.
+    this.setLoops(doc.loops ?? null);
     // The release triggers (§9.22) — likewise, with the names they are guarded by.
     this.setReleases(doc.releases ?? null);
 
@@ -641,6 +643,12 @@ export class AudioSystem {
    *  instrument is uploaded again. */
   setPitchExt(bytes) {
     this._post({ t: CMD.SET_PITCH_EXT, bytes: bytes && bytes.length > 0 ? Uint8Array.from(bytes).buffer : null });
+  }
+  /** The project's `ILup` payload (file format §9.23), or null for none: the
+   *  engine attaches each entry to its record or patch, now and whenever the
+   *  instrument is uploaded again. */
+  setLoops(bytes) {
+    this._post({ t: CMD.SET_LOOPS, bytes: bytes && bytes.length > 0 ? Uint8Array.from(bytes).buffer : null });
   }
   /** The project's release triggers (file format §9.22): `{bytes, names}` —
    *  the `IRel` payload and the `INam` payload it is guarded by — or null. */

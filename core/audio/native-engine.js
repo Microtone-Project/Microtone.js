@@ -105,6 +105,7 @@ export function lowerCommand(m) {
     }
     case CMD.SET_LYRICS: return low([], [], [engineLyricsSection(m.entries)]);
     case CMD.SET_PITCH_EXT: return low([], [], [bytesOf(m.bytes)]);
+    case CMD.SET_LOOPS: return low([], [], [bytesOf(m.bytes)]);
     case CMD.SET_RELEASES: return low([], [], [bytesOf(m.bytes), bytesOf(m.names)]);
     case CMD.SET_IMIX_METER: return low([m.slot | 0, (m.seat ?? 0) | 0]);
     case CMD.PLAY:

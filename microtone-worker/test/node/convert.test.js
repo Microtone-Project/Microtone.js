@@ -43,6 +43,10 @@ import { SOP_SONG, SOP_SONG_RHYTHM, SOP_SONG_4OP, SOP_SONG_16RPB, SOP_SONG_VIB,
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
 import { makeS3m, adlibPatch, SINE_PATCH, SQUARE } from "../fixtures/s3m.js";
 import { makeIt } from "../fixtures/it.js";
+import { exportItSong } from "../../src/convert/itexport.js";
+import {
+  parseLoopsSection, loopsGuard, ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG, PHASE_HELD, PHASE_RELEASED,
+} from "../../core/format/loops-section.js";
 import { renderSong } from "../../core/audio/offline-render.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -2158,6 +2162,59 @@ test("it2taud reads the keyboard at IMPI+0x40, and its note column rides a patch
     [key(60), key(118), Math.round(semi)],
   ]);
   assert.equal(inst.samplePtr, inst.extraPatches[1].samplePtr, "the base record is sample 2");
+});
+
+test("it2taud: a sample with a sustain loop and a loop gets an ILup list of both", () => {
+  // SusAfterLoop.it's shape: the sustain loop 1000…1300 behind the loop 100…600.
+  const data = Array.from({ length: 2000 }, (_, i) => 128 + Math.round(100 * Math.sin(i / 8)));
+  const both = { data, vol: 64, gv: 64, c5: 8363,
+    loop: { beg: 100, end: 600, pingpong: true }, sus: { beg: 1000, end: 1300 } };
+  const one = { data, vol: 64, gv: 64, c5: 8363, sus: { beg: 900, end: 1300 } };
+  const listOf = [
+    { start: 1000, end: 1300, dir: LOOP_FORWARD, phase: PHASE_HELD, count: 0 },
+    { start: 100, end: 600, dir: LOOP_PINGPONG, phase: PHASE_RELEASED, count: 0 },
+  ];
+  const strip = (e) => ({ inst: e.inst, patch: e.patch, length: e.length, playStart: e.playStart, loops: e.loops });
+
+  // Sample mode: the record's own sample; a sustain loop alone needs no entry.
+  const parsed = parseTaud(convert("loops.it", { bytes: makeIt({
+    channels: 1, samples: [both, one], patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }]],
+  }) }));
+  const entries = parseLoopsSection(parsed.loops);
+  assert.deepEqual(entries.map(strip), [{ inst: 1, patch: ILUP_RECORD, length: 2000, playStart: 0, loops: listOf }]);
+  // The sixteen-bit fields keep the sustain loop, and the guard is theirs.
+  const doc = new Document(parsed);
+  const inst = doc.instruments[1];
+  assert.deepEqual([inst.sampleLoopStart, inst.sampleLoopEnd, inst.loopMode & 7], [1000, 1300, 1 | 4]);
+  assert.equal(entries[0].guard, loopsGuard({ ptr: inst.samplePtr, length: inst.sampleLength,
+    playStart: inst.samplePlayStart, loopStart: 1000, loopEnd: 1300, loopMode: inst.loopMode }));
+  const eng = new TaudEngine();
+  loadIntoEngine(eng, parsed);
+  eng.jamNote(0, 0, 0x5000, 1);
+  assert.ok(eng.playheads[0].trackerState.voices[0].loopList, "the engine plays the list");
+
+  // Exported to IT, the sample holds both loops again, where they were.
+  const it = exportItSong(doc, 0).bytes;
+  const dv = new DataView(it.buffer, it.byteOffset);
+  const [ordNum, insNum, smpNum] = [dv.getUint16(0x20, true), dv.getUint16(0x22, true), dv.getUint16(0x24, true)];
+  const heads = Array.from({ length: smpNum }, (_, i) => dv.getUint32(0xc0 + ordNum + 4 * (insNum + i), true));
+  const h = heads.find((at) => dv.getUint32(at + 0x30, true) === 2000 && (it[at + 0x12] & 0x30) === 0x30);
+  assert.ok(h !== undefined, "a sample with a sustain loop and a loop");
+  assert.equal(it[h + 0x12] & 0xc0, 0x40, "the loop ping-pong, the sustain loop forward");
+  assert.deepEqual([0x34, 0x38, 0x40, 0x44].map((o) => dv.getUint32(h + o, true)), [100, 600, 1000, 1300]);
+
+  // Instrument mode: a keyboard patch's sample gets an entry of the patch's
+  // (the record plays key 60's sample, the patch keys 0…59).
+  const kbd = parseTaud(convert("loopsk.it", { bytes: makeIt({
+    channels: 1, samples: [one, both],
+    instruments: [{ keyboard: (k) => [k, k < 60 ? 2 : 1] }],
+    patterns: [[{ row: 0, ch: 0, note: 48, smp: 1 }]],
+  }) }));
+  const kd = new Document(kbd);
+  const pi = kd.instruments[1].extraPatches.findIndex((p) => p.loopStart === 1000);
+  assert.ok(pi >= 0, "a patch plays sample 2");
+  assert.deepEqual(parseLoopsSection(kbd.loops).map(strip),
+    [{ inst: 1, patch: pi, length: 2000, playStart: 0, loops: listOf }]);
 });
 
 test("it2taud: an instrument's DfP (bit 7 clear) or a sample's (bit 7 set) sets the `p` bit", () => {

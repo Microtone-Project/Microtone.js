@@ -232,6 +232,14 @@
       "u8": "368691a2f1014a091f78819ceeb2bc208c17f4cbcfa4d5b8beea43c5559aeaea",
       "notes": "4e6eeb060abdbafda5fa1c3f42cbe7a32f6135baed4281f8e443c43898da670f",
       "peak": 0.977
+    },
+    "loop lists: held, counted, entered after release, outdated, taken away": {
+      "file": "assets/demo_projects/Huygens_clock.taud",
+      "chunks": 1620,
+      "f32": "fedbe0a59f2b9ce42f2b9ff72092f77546c19e8724918049cd2c544fff35253f",
+      "u8": "f2db8c4569ef16abbf8ed66257606bd2b98cc5565d8c3124d0aaf559d56ab056",
+      "notes": "970385e469ef30f288774be459110cfc5f9cf59700edd8e71f3fd174001f0a6f",
+      "peak": 0.932
     }
   }
 }

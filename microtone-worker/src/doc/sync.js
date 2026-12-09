@@ -35,6 +35,7 @@ export class DocSync {
         imix: this.doc.imixBlocks(),
         lyrics: this.doc.lyricEntries(),
         pitchExt: this.doc.pitchExt(),
+        loops: this.doc.loops(),
         releases: this.doc.releasesForEngine(),
       },
       this.songIndex,
@@ -81,6 +82,8 @@ export class DocSync {
         case "inst":
           // Instruments sync eagerly — jam must always hear the current edit.
           this.audio.uploadInstrument(tag.slot, this.doc.instRecordBytes(tag.slot));
+          // A record that now plays a sample with a loop list takes it (§9.23).
+          if (this.doc.loopAnchorsNow().length > 0) this.audio.setLoops(this.doc.loops());
           break;
         case "lyrics":
           // Eager, like the instruments: the next note sings the edit. The
@@ -97,6 +100,8 @@ export class DocSync {
           // The release triggers (§9.22), and the names that guard them: a
           // rename re-guards an entry, or leaves one that no longer matches.
           if (tag.fourcc === "IRel" || tag.fourcc === "INam") this.audio.setReleases(this.doc.releasesForEngine());
+          // The samples' loop lists (§9.23): the engine checks every entry.
+          if (tag.fourcc === "ILup") this.audio.setLoops(this.doc.loops());
           break;
         case "releases":
           this.audio.setReleases(this.doc.releasesForEngine());
@@ -107,6 +112,8 @@ export class DocSync {
           const e = [...this.doc.ixmp].reverse()
             .find((x) => (x.instId & 0x3ff) === tag.slot);
           this.audio.uploadInstrumentPatches(tag.slot, e ? e.blob : new Uint8Array(0), e ? e.mode | 0 : 0);
+          // Patches added, removed or reordered: their loop lists follow (§9.23).
+          if (this.doc.loopAnchorsNow().length > 0) this.audio.setLoops(this.doc.loops());
           break;
         }
         case "bank":
@@ -128,6 +135,8 @@ export class DocSync {
           this.audio.setPitchExt(this.doc.pitchExt());
           // …and release triggers (§9.22), which an import or a renumber moves.
           this.audio.setReleases(this.doc.releasesForEngine());
+          // …and loop lists (§9.23), likewise.
+          this.audio.setLoops(this.doc.loops());
           break;
       }
     }

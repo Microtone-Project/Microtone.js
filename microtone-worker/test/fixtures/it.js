@@ -10,7 +10,7 @@ import { adlibPatch, SINE_PATCH, SQUARE } from "./s3m.js";
 export { adlibPatch, SINE_PATCH, SQUARE };
 
 /**
- * A whole .it in sample mode. `samples` are {data: unsigned 8-bit, loop?} PCM
+ * A whole .it in sample mode. `samples` are {data: unsigned 8-bit, loop?, sus?} PCM
  * or {opl: 12 bytes} OPL samples, each with `vol` (0…64), `gv` (0…64) and
  * `c5` (C5Speed). `patterns` are arrays of cells {row, ch, note?, smp?, vol?,
  * cmd?, info?}: `note` is IT's 0…119 (60 = C-5), 254 note cut, 255 note off.
@@ -82,12 +82,17 @@ export function makeIt({ title = "IT FIXTURE", speed = 6, tempo = 125, channels 
       h[0x2e] = 0x40;                                       // cvt: OPL instrument
       hv.setUint32(0x30, 12, true);
     } else {
-      h[0x12] = 0x01 | (s.loop ? 0x10 : 0);
+      // `loop`: true (the whole sample) or {beg, end, pingpong}; `sus`, the
+      // sustain loop, {beg, end, pingpong}.
+      const lp = s.loop === true ? { beg: 0, end: s.data.length } : s.loop;
+      h[0x12] = 0x01 | (lp ? 0x10 : 0) | (s.sus ? 0x20 : 0) | (lp?.pingpong ? 0x40 : 0) | (s.sus?.pingpong ? 0x80 : 0);
       h[0x2e] = 0x00;                                       // unsigned
       h[0x2f] = s.dfp ?? 0;
       hv.setUint32(0x30, s.data.length, true);
-      hv.setUint32(0x34, 0, true);
-      hv.setUint32(0x38, s.loop ? s.data.length : 0, true);
+      hv.setUint32(0x34, lp ? lp.beg : 0, true);
+      hv.setUint32(0x38, lp ? lp.end : 0, true);
+      hv.setUint32(0x40, s.sus ? s.sus.beg : 0, true);
+      hv.setUint32(0x44, s.sus ? s.sus.end : 0, true);
     }
     hv.setUint32(0x3c, s.c5 ?? 8363, true);
     return h;

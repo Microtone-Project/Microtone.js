@@ -287,7 +287,7 @@
   },
   "it/ins-xx.it": {
    "status": "approximate",
-   "why": "Taud carries one loop per sample. Where a sample has both, the regular loop is kept when it contains the sustain loop, so a held note loops a wider region than in Impulse Tracker and the spectrum differs; a released note goes on looping, as it should."
+   "why": "The loops now play as Impulse Tracker's: the sustain loop forwards while the key is held, then the regular loop over the same span ping-pong after release, from a loop list. What remains is the right side, about 3 dB quieter for the first 150 ms of every strike while the left matches; not traced yet."
   }
  }
 }

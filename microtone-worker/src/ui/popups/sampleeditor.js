@@ -9,7 +9,10 @@
 // modal only moves the markers of the slot it was opened on, which is per
 // instrument and therefore not something the Lab can own.
 
-import { setInstBytesOp, syncBaseStereoPatchOp, compositeOp } from "../../doc/ops.js";
+import { setInstBytesOp, syncBaseStereoPatchOp, compositeOp, setLoopListOp } from "../../doc/ops.js";
+import {
+  ILUP_RECORD, ILUP_MAX_LOOPS, LOOP_FORWARD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
+} from "../../../core/format/loops-section.js";
 import { resolveLoopRegion, residualDb, LOOP_POLICIES } from "../../doc/looptune.js";
 import { themeColors } from "../theme.js";
 import { unescapeName } from "../../../core/format/names.js";
@@ -177,6 +180,152 @@ export function openInstSampleEditor(store, slot) {
     shell.dlg.insertBefore(fieldRow, shell.btnRow);
     shell.dlg.insertBefore(opRow, shell.btnRow);
 
+    // ── the loop list (file format §9.23) ──
+    // A plain record's sample may play a LIST of loops, each in its part of the
+    // note. The marker fields above stay what a player without the list plays;
+    // an edit to them carries the list over (its guard is taken afresh).
+    const i0 = inst();
+    const listable = !i0.isMeta && !i0.isOpl && !i0.isPsg && !i0.isFormant && len > 0;
+    const listOf = () => {
+      const e = doc.loopEntries().find((x) => x.inst === (slot & 0x3ff) && x.patch === ILUP_RECORD);
+      return e ? { length: e.length, playStart: e.playStart, loops: e.loops.map((l) => ({ ...l })) } : null;
+    };
+    const listBox = document.createElement("div");
+    listBox.className = "smp-looplist";
+    if (listable) shell.dlg.insertBefore(listBox, shell.btnRow);
+    let listShape = "";
+    const listInputs = [];
+
+    function writeList(list, gestureId = null) {
+      store.undo.apply(setLoopListOp(slot & 0x3ff, ILUP_RECORD, list, gestureId));
+      paint();
+    }
+    function editLoop(k, change) {
+      const list = listOf();
+      if (!list) return;
+      const l = { ...list.loops[k], ...change };
+      const max = list.length;
+      l.start = Math.max(0, Math.min(max - 1, Math.round(l.start) || 0));
+      l.end = Math.max(1, Math.min(max, Math.round(l.end) || 0));
+      if ("start" in change && l.end <= l.start) l.end = Math.min(max, l.start + 1);
+      if ("end" in change && l.start >= l.end) l.start = Math.max(0, l.end - 1);
+      l.count = Math.max(0, Math.min(255, Math.round(l.count) || 0));
+      list.loops[k] = l;
+      writeList(list);
+    }
+    const select = (pairs, value, onChange) => {
+      const sel = document.createElement("select");
+      for (const [v, name] of pairs) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = name;
+        sel.appendChild(o);
+      }
+      sel.value = value;
+      sel.addEventListener("change", () => onChange(Number(sel.value)));
+      return sel;
+    };
+    const numIn = (value, max, onChange) => {
+      const num = document.createElement("input");
+      num.type = "number";
+      num.min = 0;
+      num.max = max;
+      num.value = value;
+      num.addEventListener("change", () => onChange(Number(num.value)));
+      return num;
+    };
+    const labelled = (key, el, title = null) => {
+      const lab = document.createElement("label");
+      lab.append(t(key) + " ", el);
+      if (title) lab.title = title;
+      return lab;
+    };
+    function buildList(list) {
+      listBox.replaceChildren();
+      listInputs.length = 0;
+      const head = document.createElement("div");
+      head.className = "smp-ops";
+      const title = document.createElement("strong");
+      title.textContent = t("smp.loopList");
+      head.appendChild(title);
+      if (list === null) {
+        const make = document.createElement("button");
+        make.textContent = t("smp.loopListMake");
+        make.title = t("smp.loopListMakeTitle");
+        make.addEventListener("click", (e) => {
+          e.preventDefault();
+          const f = fields();
+          const on = (f.loopMode === 1 || f.loopMode === 2) && f.loopEnd > f.loopStart;
+          writeList({ length: len, playStart: f.playStart, loops: on
+            ? [{ start: f.loopStart, end: f.loopEnd, dir: f.loopMode, phase: f.sustain ? PHASE_HELD : PHASE_ALWAYS, count: 0 }] : [] });
+        });
+        head.appendChild(make);
+        listBox.appendChild(head);
+        return;
+      }
+      const add = document.createElement("button");
+      add.textContent = t("smp.loopAdd");
+      add.disabled = list.loops.length >= ILUP_MAX_LOOPS;
+      add.addEventListener("click", (e) => {
+        e.preventDefault();
+        const cur = listOf();
+        const last = cur.loops[cur.loops.length - 1];
+        cur.loops.push(last ? { ...last, phase: PHASE_RELEASED, count: 0 }
+          : { start: 0, end: cur.length, dir: LOOP_FORWARD, phase: PHASE_ALWAYS, count: 0 });
+        writeList(cur);
+      });
+      const drop = document.createElement("button");
+      drop.textContent = t("smp.loopListRemove");
+      drop.title = t("smp.loopListRemoveTitle");
+      drop.addEventListener("click", (e) => { e.preventDefault(); writeList(null); });
+      head.append(add, drop);
+      const note = document.createElement("p");
+      note.className = "dim";
+      note.textContent = t("smp.loopListNote");
+      listBox.append(head, note);
+      list.loops.forEach((l, k) => {
+        const row = document.createElement("div");
+        row.className = "smp-loop-row";
+        const n = document.createElement("span");
+        n.textContent = t("smp.loopN", { n: k + 1 });
+        const inputs = {
+          start: numIn(l.start, list.length, (v) => editLoop(k, { start: v })),
+          end: numIn(l.end, list.length, (v) => editLoop(k, { end: v })),
+          dir: select([[LOOP_FORWARD, t("smp.loopForward")], [LOOP_PINGPONG, t("smp.loopPingpong")]], l.dir, (v) => editLoop(k, { dir: v })),
+          phase: select([[PHASE_ALWAYS, t("smp.phaseAlways")], [PHASE_HELD, t("smp.phaseHeld")], [PHASE_RELEASED, t("smp.phaseReleased")]],
+            l.phase, (v) => editLoop(k, { phase: v })),
+          count: numIn(l.count, 255, (v) => editLoop(k, { count: v })),
+        };
+        listInputs.push(inputs);
+        const rm = document.createElement("button");
+        rm.textContent = t("smp.loopRemove");
+        rm.addEventListener("click", (e) => {
+          e.preventDefault();
+          const cur = listOf();
+          cur.loops.splice(k, 1);
+          writeList(cur);
+        });
+        row.append(n, labelled("smp.loopStart", inputs.start), labelled("smp.loopEnd", inputs.end),
+          inputs.dir, labelled("smp.loopPhase", inputs.phase),
+          labelled("smp.loopCount", inputs.count, t("smp.loopCountTitle")), rm);
+        listBox.appendChild(row);
+      });
+    }
+    /** The list's rows, rebuilt only when their number changes (a rebuild
+     *  would take the focus from a field being typed in). */
+    function showList(list) {
+      if (!listable) return;
+      const shape = list === null ? "none" : String(list.loops.length);
+      if (shape !== listShape) { listShape = shape; buildList(list); return; }
+      if (list === null) return;
+      list.loops.forEach((l, k) => {
+        const inp = listInputs[k];
+        for (const key of ["start", "end", "dir", "phase", "count"]) {
+          if (document.activeElement !== inp[key] && String(inp[key].value) !== String(l[key])) inp[key].value = l[key];
+        }
+      });
+    }
+
     // ── field writes: one setInstBytesOp per change/drag-step ──
     function applyFields(change, gestureId = null) {
       // A hand edit makes the resolver's readout describe numbers that are no
@@ -203,17 +352,25 @@ export function openInstSampleEditor(store, slot) {
         samplePlayStart: f.playStart, sampleLoopStart: f.loopStart,
         sampleLoopEnd: f.loopEnd, loopMode: modeByte,
       }, gestureId);
-      store.undo.apply(sync ? compositeOp([bytesOp, sync], gestureId) : bytesOp);
+      // The loop list goes on with the fields (§9.23): guarded again after
+      // them, its play start the marker's.
+      const list = listable ? listOf() : null;
+      const keep = list ? setLoopListOp(slot & 0x3ff, ILUP_RECORD, { ...list, playStart: f.playStart }, gestureId) : null;
+      const ops = [bytesOp, sync, keep].filter(Boolean);
+      store.undo.apply(ops.length > 1 ? compositeOp(ops, gestureId) : bytesOp);
       paint();
     }
 
     function paint() {
       const f = fields();
+      const list = listable ? listOf() : null;
       paintWaveform(shell.canvas, doc.sampleBin, ptr, len, {
         loopStart: f.loopMode !== 0 ? f.loopStart : 0,
         loopEnd: f.loopMode !== 0 ? f.loopEnd : 0,
         markers: MARKERS.map((m) => ({ ...m, pos: f[m.key] })),
+        list: list ? list.loops : [],
       });
+      showList(list);
       for (const m of MARKERS) spinners[m.key].value = f[m.key];
       modeSel.value = f.loopMode;
       sus.setOn(f.sustain);
@@ -358,7 +515,7 @@ function buildShell(store, { title, info, className, resolve }) {
  * Ixmp patch, which the Instruments tab's patch panel and the Sample Lab draw.
  * Every column is a bar off the centre line, as every sample display draws.
  */
-function paintWaveform(canvas, bin, ptr, len, { loopStart, loopEnd, markers }) {
+function paintWaveform(canvas, bin, ptr, len, { loopStart, loopEnd, markers, list = [] }) {
   const C = themeColors();
   const dpr = uiDpr();
   canvas.width = W * dpr;
@@ -404,6 +561,16 @@ function paintWaveform(canvas, bin, ptr, len, { loopStart, loopEnd, markers }) {
       ctx.fillRect(col, yTop, 1, Math.max(1, yBot - yTop + 1));
     }
   }
+  // The loop list (§9.23): a bar per loop under the labels, numbered as the
+  // rows below it are.
+  ctx.font = "10px sans-serif";
+  list.forEach((l, k) => {
+    const x0 = (l.start / len) * W, x1 = (Math.min(l.end, len) / len) * W;
+    const y = 16 + k * 9;
+    ctx.fillStyle = C.accent2;
+    ctx.fillRect(x0, y, Math.max(1, x1 - x0), 4);
+    ctx.fillText(String(k + 1), Math.min(W - 8, x1 + 2), y + 5);
+  });
   for (const m of markers) {
     const x = (m.pos / len) * W;
     ctx.fillStyle = C[m.colorKey];

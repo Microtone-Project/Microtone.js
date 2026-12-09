@@ -54,6 +54,7 @@ static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst 
     const TaudInst *formantChip;
     const TaudFormantPatch *tract;
     te_apply_active_sample(v, newInst, newPatch);
+    te_loops_start(v);
     /* A formant instrument sung from a chip instrument takes the chip's C2SPD
      * where its sample's rate would be, as on a trigger (trigger.c). */
     formantChip = newInst->formant != NULL ? te_formant_chip_source(e, newInst) : NULL;

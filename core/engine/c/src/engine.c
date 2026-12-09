@@ -586,6 +586,7 @@ void te_upload_instrument_patches(TaudEngine *e, int slot, const uint8_t *bytes,
     inst->patchMode = mode == PATCH_MODE_ROUND_ROBIN || mode == PATCH_MODE_RANDOM ? mode : PATCH_MODE_FIRST;
     if (n < 0) e->oom = true;
     te_apply_pitch_ext(e, inst);
+    te_apply_loops(e, inst);
     te_reset_patch_turns(e, inst);
 }
 
@@ -1078,6 +1079,7 @@ void te_engine_free(TaudEngine *e)
     free(e->ownPool);
     free(e->ownImix);
     te_pitch_ext_free(e);
+    te_loops_free(e);
     te_lyrics_free(e->ownLyrics, e->ownLyricCount);
     free(e);
 }

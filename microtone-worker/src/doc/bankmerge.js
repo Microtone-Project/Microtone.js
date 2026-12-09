@@ -50,6 +50,7 @@ import {
   INTN_FOURCC, INTN_FOLLOW, buildInstNotationSection, instNotationGuard,
 } from "../../core/format/inst-notation-section.js";
 import { IREL_FOURCC, buildReleaseSection, releaseGuard } from "../../core/format/release-section.js";
+import { loopListsOfSlot, entriesForSlot } from "./loops.js";
 
 const sampleKey = (ptr, len) => `${ptr}:${len}`;
 
@@ -228,6 +229,8 @@ function remapMetaLayerSlots(rec, slotMap) {
  * }
  */
 export function planImport(destDoc, srcDoc, selectedSlots) {
+  // The source's loop lists (§9.23), as they stand there (re-anchored).
+  const srcLoops = typeof srcDoc.loopEntries === "function" ? srcDoc.loopEntries() : null;
   if (destDoc.sampleInstImage === null) {
     return { error: "This project has no sample+instrument image to import into." };
   }
@@ -391,6 +394,8 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
       srcSlot, destSlot: slotMap.get(srcSlot), topLevel: topLevel.has(srcSlot), record: rec, ixmpBlob, ixmpCount, ixmpMode,
       // …and its pitch extensions (§9.18): nothing a remap moves is guarded.
       pitchExt: typeof srcDoc.pitchExtGroupsNow === "function" ? srcDoc.pitchExtGroupsNow(srcSlot) : undefined,
+      // …and its samples' loop lists (§9.23), guarded again where they land.
+      loopLists: srcLoops === null ? undefined : loopListsOfSlot(srcLoops, srcSlot),
     });
   }
 
@@ -2467,6 +2472,17 @@ export function applyPlan(doc, plan) {
     const none = { base: null, table: null, patches: null };
     doc.setPitchExtPayload(doc.pitchExtPayloadWith(pit.map((it) => [it.destSlot,
       it.pitchExt === null ? null : { ...none, ...it.pitchExt }, none])));
+  }
+  // Loop lists (§9.23): an instrument from another project brings its
+  // samples' lists, guarded here against what landed. The project's own lists
+  // stay with their samples (Document.loopEntries), wherever those now are.
+  const lup = plan.insts.filter((it) => it.loopLists !== undefined);
+  if (lup.length > 0) {
+    const dests = new Set(lup.map((it) => it.destSlot));
+    doc.setLoopEntries([
+      ...doc.loopEntries().filter((e) => !dests.has(e.inst)),
+      ...lup.flatMap((it) => entriesForSlot(doc.instruments, it.destSlot, it.loopLists)),
+    ].sort((x, y) => x.inst - y.inst || (x.patch & 0xffff) - (y.patch & 0xffff)));
   }
   if (plan.inamPayload !== null) doc.setSection("INam", plan.inamPayload);
   // Mixing chains an import brought (item 217); `undefined` leaves them alone.

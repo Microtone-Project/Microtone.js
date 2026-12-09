@@ -3202,9 +3202,9 @@ button.nota-assign { font-size: 0.85rem; }
 .export-hint { font-size: 0.8rem; margin: 0.15rem 0; }
 
 .smp-canvas { display: block; margin: 0.4rem 0; cursor: ew-resize; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.smp-fields, .smp-ops { display: flex; gap: 0.8rem; align-items: baseline; flex-wrap: wrap; margin: 0.4rem 0; }
-.smp-fields label { color: var(--dim); font-size: 0.85rem; }
-.smp-fields input[type="number"] {
+.smp-fields, .smp-ops, .smp-loop-row { display: flex; gap: 0.8rem; align-items: baseline; flex-wrap: wrap; margin: 0.4rem 0; }
+.smp-fields label, .smp-loop-row label { color: var(--dim); font-size: 0.85rem; }
+.smp-fields input[type="number"], .smp-loop-row input[type="number"] {
   width: 5.5rem;
   background: var(--panel-2);
   color: var(--fg);
@@ -3212,7 +3212,7 @@ button.nota-assign { font-size: 0.85rem; }
   border-radius: var(--radius-sm);
   padding: 0.15rem 0.3rem;
 }
-.smp-fields select {
+.smp-fields select, .smp-loop-row select {
   background: var(--panel-2);
   color: var(--fg);
   border: 1px solid var(--border);
@@ -3230,6 +3230,10 @@ button.nota-assign { font-size: 0.85rem; }
 .smp-ops label.smp-auto { color: var(--dim); font-size: 0.85rem; }
 .smp-ops select:disabled, .smp-ops button:disabled { opacity: 0.4; cursor: default; }
 .smp-auto-status { color: var(--dim); font-size: 0.85rem; flex: 1 1 100%; min-height: 1.1em; }
+/* The loop list (§9.23): its rows are the marker row's fields, numbered. */
+.smp-looplist { border-top: 1px solid var(--border); margin-top: 0.4rem; padding-top: 0.2rem; }
+.smp-looplist p.dim { margin: 0.2rem 0; font-size: 0.85rem; }
+.smp-loop-row input[type="number"][max="255"] { width: 4rem; }
 .smp-toolbar {
   display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;
   padding: 0.3rem 0.6rem; margin: 0 0 0.5rem;

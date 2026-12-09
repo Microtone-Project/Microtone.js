@@ -1063,17 +1063,29 @@ export class AdvancedZoneEditor {
 
   // ── wave scope ─────────────────────────────────────────────────────────────
 
-  /** Selected row's sample view {ptr, len, loopStart, loopEnd} or null. */
+  /** Selected row's sample view {ptr, len, loopStart, loopEnd, list} or
+   *  null — `list` its loop list's loops (§9.23), else empty. */
   selSample() {
     const patches = this.patches();
     if (this.selIdx < patches.length) {
       const p = patches[this.selIdx];
-      return { ptr: p.samplePtr, len: p.sampleLength, loopStart: p.loopStart, loopEnd: p.loopEnd };
+      return { ptr: p.samplePtr, len: p.sampleLength, loopStart: p.loopStart, loopEnd: p.loopEnd,
+               list: this.loopListOf(this.selIdx) };
     }
     const inst = this.inst;
     if (inst.sampleLength <= 0) return null;
     return { ptr: inst.samplePtr, len: inst.sampleLength,
-             loopStart: inst.sampleLoopStart, loopEnd: inst.sampleLoopEnd };
+             loopStart: inst.sampleLoopStart, loopEnd: inst.sampleLoopEnd, list: this.loopListOf(0xffff) };
+  }
+
+  /** The loops of this instrument's record's (0xffff) or patch's loop list,
+   *  looked up once per edit: the wave is drawn every frame. */
+  loopListOf(patch) {
+    const key = this.doc.editSerial;
+    if (this._loopMemo?.key !== key || this._loopMemo.doc !== this.doc) {
+      this._loopMemo = { key, doc: this.doc, entries: this.doc.loopEntries() };
+    }
+    return this._loopMemo.entries.find((e) => e.inst === this.slot && e.patch === patch)?.loops ?? [];
   }
 
   drawWave() {
@@ -1129,6 +1141,14 @@ export class AdvancedZoneEditor {
       const yB = Math.max(baseY, h - (mn / 255) * h);
       ctx.fillRect(col, yT, 1, Math.max(1, yB - yT));
     }
+    // The loop list (§9.23): a numbered bar per loop along the top.
+    ctx.font = canvasMonoFont(9);
+    smp.list.forEach((l, k) => {
+      const x0 = (l.start / smp.len) * w, x1 = (Math.min(l.end, smp.len) / smp.len) * w;
+      ctx.fillStyle = C.accent2;
+      ctx.fillRect(x0, 3 + k * 8, Math.max(1, x1 - x0), 3);
+      ctx.fillText(String(k + 1), Math.min(w - 8, x1 + 2), 8 + k * 8);
+    });
     // live play-position hairlines for voices sounding this sample
     const audio = this.store.audio;
     if (audio) {

@@ -117,6 +117,7 @@ void te_jam_sample(TaudEngine *e, int vi, int note, uint32_t ptr, int len, int r
     inst->sampleLoopEnd = loopEnd;
     inst->loopMode = loopMode & 0x07;   /* loop mode + sustain, drop the percussion bit */
     inst->sampleDetune = detune & 0xffff;
+    inst->loops = NULL;          /* the exact sample named: no loop list */
     te_retire(e, inst->extraPatches, sizeof(TaudPatch) * (size_t)inst->patchCount);
     inst->extraPatches = NULL;
     inst->patchCount = 0;

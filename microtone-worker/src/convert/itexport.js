@@ -41,6 +41,7 @@ import { minifloatToDouble } from "../../core/engine/minifloat.js";
 import { patchVibratoInherits, patchIsStereo, envPresent, LFO_WAVE, lfoWaveOfCommand } from "../../core/engine/inst.js";
 import { unescapeName } from "../../core/format/names.js";
 import { isDefaultMastering } from "../../core/format/mastering-section.js";
+import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } from "../../core/format/loops-section.js";
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import {
@@ -563,6 +564,30 @@ function sampledSource(inst, slot, patch, index) {
   };
 }
 
+/** The loops an IT sample holds for `src`: `{loop, sus}`, each `{ls, le,
+ *  pingpong}` or null — from its loop list (§9.23) when it has one, else
+ *  from its loop field (bit 2: the sustain loop). Null when the list is
+ *  more than IT can say: IT has a sustain loop while the key is held and a
+ *  loop for the rest of the note, each played for ever. */
+export function itLoopsOf(src) {
+  if ((src.loopMode & 3) === 3) return { loop: null, sus: null };   // a one-shot
+  const list = src.loopList;
+  if (list) {
+    const L = list.loops;
+    const one = (l) => ({ ls: l.start, le: l.end, pingpong: l.dir === LOOP_PINGPONG });
+    if (L.some((l) => l.count !== 0)) return null;
+    if (L.length === 0) return { loop: null, sus: null };
+    if (L.length === 1 && L[0].phase === PHASE_ALWAYS) return { loop: one(L[0]), sus: null };
+    if (L.length === 1 && L[0].phase === PHASE_HELD) return { loop: null, sus: one(L[0]) };
+    if (L.length === 2 && L[0].phase === PHASE_HELD && L[1].phase === PHASE_RELEASED) return { loop: one(L[1]), sus: one(L[0]) };
+    return null;
+  }
+  const mode = src.loopMode & 3;
+  if (mode !== 1 && mode !== 2) return { loop: null, sus: null };
+  const l = { ls: src.loopStart, le: Math.min(src.loopEnd, src.len), pingpong: mode === 2 };
+  return (src.loopMode & 4) !== 0 ? { loop: null, sus: l } : { loop: l, sus: null };
+}
+
 // ── envelopes ───────────────────────────────────────────────────────────────
 
 const ENV_DEFAULT = { vol: 64, pan: 0, pf: 0 };
@@ -1054,11 +1079,20 @@ export function exportItSong(doc, songIndex, opts = {}) {
 
   // ── samples and instruments ──
   const sources = new Map();      // `${slot}:${patchIndex}` → source
+  const loopLists = new Map((typeof doc.loopEntries === "function" ? doc.loopEntries() : [])
+    .map((e) => [`${e.inst}:${e.patch === ILUP_RECORD ? -1 : e.patch}`, e]));
   const sourceOf = (plan, patch) => {
     const patches = plan.inst.extraPatches;
     const index = patch === null ? -1 : patches.indexOf(patch);
     const key = `${plan.slot}:${index}`;
-    if (!sources.has(key)) sources.set(key, sampledSource(plan.inst, plan.slot, patch, index));
+    if (!sources.has(key)) {
+      const src = sampledSource(plan.inst, plan.slot, patch, index);
+      // The sample's loop list (§9.23), which also says its length and
+      // where it starts.
+      const list = loopLists.get(key);
+      if (src !== null && list) Object.assign(src, { loopList: list, len: list.length, playStart: list.playStart });
+      sources.set(key, src);
+    }
     return sources.get(key);
   };
   const samples = [];             // IT samples, in number order
@@ -1217,16 +1251,25 @@ export function exportItSong(doc, songIndex, opts = {}) {
   const data = new Map();
   const itSamples = samples.map(({ src, c5, name }) => {
     let start = 0, playLost = false;
-    const mode = src.loopMode & 3;
-    let loop = mode === 1 || mode === 2;
-    let ls = src.loopStart, le = Math.min(src.loopEnd, src.len);
+    const slotOf = () => src.id.slice(1).split(":")[0] | 0;
+    let pair = itLoopsOf(src);
+    if (pair === null) {
+      // A list the module cannot hold: its own loop field, as a player
+      // without the list plays it.
+      slotWarn(slotOf(), "loopList");
+      pair = itLoopsOf({ ...src, loopList: undefined });
+    }
+    let { loop, sus } = pair;
     if (src.playStart > 0 && src.playStart < src.len) {
-      if (!loop || ls >= src.playStart) start = src.playStart;
+      if (![loop, sus].some((l) => l !== null && l.ls < src.playStart)) start = src.playStart;
       else playLost = true;
     }
-    if (playLost) slotWarn(src.id.slice(1).split(":")[0] | 0, "playStart");
-    ls -= start; le -= start;
-    if (le - ls < 1 || ls < 0) loop = false;
+    if (playLost) slotWarn(slotOf(), "playStart");
+    const shift = (l) => (l === null ? null : { ...l, ls: l.ls - start, le: l.le - start });
+    const fits = (l) => l !== null && l.le - l.ls >= 1 && l.ls >= 0;
+    loop = shift(loop); sus = shift(sus);
+    if (!fits(loop)) loop = null;
+    if (!fits(sus)) sus = null;
     const len = src.len - start;
     const dKey = src.kind === "pool" ? `${src.ptr + start}:${len}:${src.chan2 < 0 ? -1 : src.chan2 + start}` : src.id;
     if (!data.has(dKey)) data.set(dKey, { src, start, len, offset: 0 });
@@ -1244,8 +1287,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
     const gvl = clamp(Math.round(64 * gain), 0, 64);
     return {
       name, c5, dKey, len, stereo: src.chan2 >= 0, bits16: src.kind === "f32",
-      loop, sustain: loop && (src.loopMode & 4) !== 0, pingpong: mode === 2,
-      ls: loop ? ls : 0, le: loop ? le : 0,
+      loop, sus,
       gvl, vol: src.dnv === 0 ? 64 : clamp(Math.round((src.dnv * 64) / 255), 0, 64),
       dfp: src.pan === 0xff ? 32 : 0x80 | clamp(Math.round((src.pan * 64) / 255), 0, 64),
       vis, vid, vir, vit,
@@ -1529,16 +1571,18 @@ function writeSample(out, at, s, dataOffset) {
   let flags = 0x01;
   if (s.bits16) flags |= 0x02;
   if (s.stereo) flags |= 0x04;
-  if (s.loop && !s.sustain) flags |= 0x10 | (s.pingpong ? 0x40 : 0);
-  if (s.loop && s.sustain) flags |= 0x20 | (s.pingpong ? 0x80 : 0);
+  if (s.loop) flags |= 0x10 | (s.loop.pingpong ? 0x40 : 0);
+  if (s.sus) flags |= 0x20 | (s.sus.pingpong ? 0x80 : 0);
   out[at + 0x12] = flags;
   out[at + 0x13] = s.vol;
   out.set(nameBytes(s.name, 26), at + 0x14);
   out[at + 0x2e] = 0x01;                               // signed samples
   out[at + 0x2f] = s.dfp;
   dv.setUint32(at + 0x30, s.len, true);
-  dv.setUint32(at + (s.sustain ? 0x40 : 0x34), s.ls, true);
-  dv.setUint32(at + (s.sustain ? 0x44 : 0x38), s.le, true);
+  dv.setUint32(at + 0x34, s.loop ? s.loop.ls : 0, true);
+  dv.setUint32(at + 0x38, s.loop ? s.loop.le : 0, true);
+  dv.setUint32(at + 0x40, s.sus ? s.sus.ls : 0, true);
+  dv.setUint32(at + 0x44, s.sus ? s.sus.le : 0, true);
   dv.setUint32(at + 0x3c, s.c5, true);
   dv.setUint32(at + 0x48, dataOffset, true);
   out[at + 0x4c] = s.vis;

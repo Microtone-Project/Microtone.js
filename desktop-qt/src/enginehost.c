@@ -342,6 +342,7 @@ int mt_host_apply(MtHost *h, const MtCommand *c, uint8_t **reply, size_t *replyL
     if (is(c, "SET_IMIX")) { tw_set_imix(e, l0 ? b0 : NULL, l0); return MT_APPLIED; }
     if (is(c, "SET_LYRICS")) { tw_set_lyrics(e, l0 ? b0 : NULL, l0); return MT_APPLIED; }
     if (is(c, "SET_PITCH_EXT")) { tw_set_pitch_ext(e, l0 ? b0 : NULL, l0); return MT_APPLIED; }
+    if (is(c, "SET_LOOPS")) { tw_set_loops(e, l0 ? b0 : NULL, l0); return MT_APPLIED; }
     if (is(c, "SET_RELEASES")) {
         const uint8_t *b1 = c->nBlobs > 1 ? c->blob[1] : NULL;
         uint32_t l1 = c->nBlobs > 1 ? c->blobLen[1] : 0;

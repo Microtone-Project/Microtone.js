@@ -249,6 +249,9 @@ int tw_set_imix(TaudEngine *e, const uint8_t *section, uint32_t len)
  *  extensions (§9.18). The engine copies what it keeps. */
 TW_EXPORT(tw_set_pitch_ext)
 void tw_set_pitch_ext(TaudEngine *e, const uint8_t *section, uint32_t len) { te_set_pitch_ext(e, section, len); }
+/** The whole `ILup` section payload (§9.23; len 0 = none): the samples' loop lists. */
+TW_EXPORT(tw_set_loops)
+void tw_set_loops(TaudEngine *e, const uint8_t *section, uint32_t len) { te_set_loops(e, section, len); }
 
 /** The whole `IRel` section payload (len 0 = none) and the `INam` payload its
  *  guards are read against (§9.22): which instrument a note sounds as it is

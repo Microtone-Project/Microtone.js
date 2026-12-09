@@ -29,6 +29,10 @@ import {
 } from "../core/engine/inst.js";
 import { pitchExtEntry, buildPitchExtSection } from "../core/format/pitch-ext-section.js";
 import { buildReleaseSection, releaseGuard, IREL_KEY, IREL_LIVE } from "../core/format/release-section.js";
+import {
+  buildLoopsSection, loopsGuard, ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG,
+  PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
+} from "../core/format/loops-section.js";
 import { setSamplingRate, TRACKER_CHUNK, SAMPLE_BIN_TOTAL } from "../core/engine/constants.js";
 import { setRandomSource, makeSeededRandom } from "../core/engine/rng.js";
 import { loadIntoEngine } from "../core/audio/offline-render.js";
@@ -646,6 +650,80 @@ export const SCENARIOS = {
       playFromTop(r);
       r.render(200);
       eng.setReleases(null, null);
+      r.render(200);
+    },
+  },
+  // Loop lists (§9.23): every sampled record and zone the song plays is given
+  // a list — its own loop while held, a count-limited loop over the sample's
+  // head that is passed over or entered by turns, then a ping-pong loop over
+  // its first half after release, entered by IT's wrap — so key-offs, fades,
+  // NNA ghosts and new notes all move through them; then the section replaced
+  // under sounding notes, a record outdated by an edit, and the section taken
+  // away.
+  "loop lists: held, counted, entered after release, outdated, taken away": {
+    file: DEMO("Huygens_clock"),
+    script(r) {
+      const { eng, doc } = r;
+      const image = doc.sampleInstImage;
+      const recOf = (slot) => image.subarray(SAMPLE_BIN_TOTAL + slot * 256, SAMPLE_BIN_TOTAL + (slot + 1) * 256);
+      const blobs = new Map(doc.ixmp.map((e) => [e.instId, e.blob]));
+      const listFor = (f, k) => {
+        if (f.sampleLength < 64) return null;
+        const len = f.sampleLength, half = len >> 1;
+        const own = (f.loopMode & 3) && f.loopStart < f.loopEnd && f.loopEnd <= len;
+        return [
+          ...(own ? [{ start: f.loopStart, end: f.loopEnd, dir: (f.loopMode & 3) === 2 ? LOOP_PINGPONG : LOOP_FORWARD, phase: PHASE_HELD, count: 0 }] : []),
+          { start: 0, end: Math.max(16, len >> 3), dir: LOOP_FORWARD, phase: PHASE_ALWAYS, count: 1 + (k % 3) },
+          { start: len >> 2, end: half, dir: k % 2 ? LOOP_PINGPONG : LOOP_FORWARD, phase: PHASE_RELEASED, count: 0 },
+        ];
+      };
+      const entries = [];
+      let first = -1;
+      for (const slot of r.usedInstruments()) {
+        const m = new TaudInst(slot);
+        m.loadRecord(recOf(slot));
+        if (m.metaLayers !== null) continue;
+        const rec = { ptr: m.samplePtr, length: m.sampleLength, playStart: m.samplePlayStart,
+          loopStart: m.sampleLoopStart, loopEnd: m.sampleLoopEnd, loopMode: m.loopMode };
+        const loops = listFor({ sampleLength: rec.length, loopStart: rec.loopStart, loopEnd: rec.loopEnd, loopMode: rec.loopMode }, slot);
+        if (loops) {
+          if (first < 0) first = slot;
+          entries.push({ inst: slot, patch: ILUP_RECORD, guard: loopsGuard(rec), length: rec.length, playStart: rec.playStart, loops });
+        }
+        const patches = blobs.has(slot) ? parsePatchesBlob(blobs.get(slot)) : [];
+        patches.forEach((p, j) => {
+          const pl = listFor(p, slot + j);
+          if (pl) entries.push({ inst: slot, patch: j, guard: loopsGuard({ ptr: p.samplePtr, length: p.sampleLength,
+            playStart: p.playStart, loopStart: p.loopStart, loopEnd: p.loopEnd, loopMode: p.loopMode }),
+            length: p.sampleLength, playStart: p.playStart, loops: pl });
+        });
+      }
+      const section = buildLoopsSection(entries);
+      r.note(entries.length, section.length);
+      eng.setLoops(section);
+      playFromTop(r);
+      r.render(500);
+      // An audition held, then let go into its after-release loop.
+      const vi = eng.jamVoice(0);
+      eng.jamNote(0, vi, 0x5000, first);
+      r.render(60);
+      eng.jamKeyOff(0, vi);
+      r.render(60);
+      // Only the held loops now — under sounding notes.
+      eng.setLoops(buildLoopsSection(entries.map((e) => ({ ...e, loops: e.loops.filter((l) => l.phase === PHASE_HELD) }))
+        .filter((e) => e.loops.length > 0)));
+      r.render(300);
+      // An edit the section does not know of outdates that record's entry.
+      const changed = Uint8Array.from(recOf(first));
+      changed[12] ^= 0x01;
+      eng.uploadInstrument(first, changed);
+      r.render(200);
+      eng.uploadInstrument(first, recOf(first));
+      eng.setLoops(section);
+      eng.setTrackerRow(0, 0);
+      eng.play(0);
+      r.render(300);
+      eng.setLoops(null);
       r.render(200);
     },
   },

@@ -96,6 +96,8 @@ from taud_common import (
     cue_instruction_halt_at,
     build_project_data, detect_subsongs,
     IXMP_PAN_NO_OVERRIDE, IXMP_CHAN_DISCRETE,
+    ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG, LOOP_PHASE_HELD, LOOP_PHASE_RELEASED,
+    loops_guard, ilup_entries_for_patches,
     OPL_KIND_2OP, opl_block, make_opl_record, tracker_opl_gain,
     renumber_patterns_lane_major,
 )
@@ -2209,6 +2211,25 @@ def _it_sustain_wins(s) -> bool:
     return not (s.loop_beg <= s.sus_beg and s.sus_end <= s.loop_end)
 
 
+def _it_loop_list(s):
+    """IT sample `s`'s two loops as an ILup loop list (TAUD_FILE_FORMAT §9.23),
+    or None: [sustain loop, held only], [loop, after release only] — what
+    Impulse Tracker plays, where the one loop the record's fields hold
+    (_it_sustain_wins) is an approximation. The sustain loop holds while the
+    key is down; at key-off the loop takes over, even behind the playhead
+    (IT_MUSIC.ASM GetLoopInformation, its mixer's modulo wrap). Only for a
+    sample with both, each a real loop inside the sample."""
+    if not ((s.flags & IT_SMP_SUS_LOOP) and s.has_loop):
+        return None
+    n = s.length
+    if not (0 <= s.sus_beg < s.sus_end <= n and 0 <= s.loop_beg < s.loop_end <= n):
+        return None
+    return [(s.sus_beg, s.sus_end,
+             LOOP_PINGPONG if s.flags & IT_SMP_PINGPONG_SUS else LOOP_FORWARD, LOOP_PHASE_HELD, 0),
+            (s.loop_beg, s.loop_end,
+             LOOP_PINGPONG if s.flags & IT_SMP_PINGPONG else LOOP_FORWARD, LOOP_PHASE_RELEASED, 0)]
+
+
 def _it_patch_fields(s):
     """Per-sample Ixmp patch fields for IT sample `s` — loop/sustain encoding
     and the default volume / pan / auto-vibrato that mirror what the
@@ -2379,6 +2400,9 @@ def _emit_patch(patches, it_lo, it_hi, sample_ptr, s,
         'vibrato_waveform':    vib_wave,
         **({'channels': {'mode': IXMP_CHAN_DISCRETE, 'flags': 0,
                          'ptrs': [sample_ptr_r]}} if sample_ptr_r is not None else {}),
+        # Both of the sample's loops, for an ILup entry (§9.23); the Ixmp
+        # encoder does not read it.
+        **({'loop_list': _it_loop_list(s)} if _it_loop_list(s) else {}),
     })
 
 
@@ -3764,11 +3788,32 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
             if it_message:
                 vprint(f"  message: {len(it_message)} chars, "
                        f"{it_message.count(chr(10)) + 1} lines -> PMsg")
+            # ILup (§9.23): a sample with a sustain loop AND a loop plays both —
+            # the record's own sample, and every patch's (_it_loop_list). The
+            # record's guard is taken from its bytes as written.
+            loop_lists = []
+            for slot in range(1, min(len(proxy), 256)):
+                s = proxy[slot]
+                if s is None or not s.sample_data or slot in opl_tl:
+                    continue
+                loops = _it_loop_list(s)
+                if not loops:
+                    continue
+                base = SAMPLEBIN_SIZE + slot * 256
+                ptr, slen, _rate, play, ls, le, fl = struct.unpack_from('<IHHHHHB', sampleinst_raw, base)
+                loop_lists.append({'inst': slot, 'patch': ILUP_RECORD,
+                                   'guard': loops_guard(ptr, slen, play, ls, le, fl),
+                                   'length': slen, 'play_start': play, 'loops': loops})
+            loop_lists += ilup_entries_for_patches(ixmp_patches)
+            if loop_lists:
+                vprint(f"  ilup: {len(loop_lists)} samples with a sustain loop and a loop")
+
             pd_kwargs.update(project_name=h.title,
                              message=it_message,
                              instrument_names=inst_names,
                              sample_names=smp_names,
-                             ixmp_patches=ixmp_patches or None)
+                             ixmp_patches=ixmp_patches or None,
+                             loop_lists=loop_lists or None)
 
         proj_data = build_project_data(**pd_kwargs)
         if proj_data:

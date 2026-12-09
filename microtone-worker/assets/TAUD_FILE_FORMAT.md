@@ -1317,7 +1317,7 @@ If your samples are already pre-tuned for your system, leave the project's tunin
 
 ### 9.8 Reading Project Data on a device that ignores it
 
-Nothing in Project Data is required to play a song correctly, with seven exceptions that a conforming *player* **MUST** honour:
+Nothing in Project Data is required to play a song correctly, with eight exceptions that a conforming *player* **MUST** honour:
 
 - `xHDR`, because it changes the cue stride.
 - `Ixmp`, because it changes which samples an instrument plays.
@@ -1326,6 +1326,7 @@ Nothing in Project Data is required to play a song correctly, with seven excepti
 - `ILyr`, because it is which syllable a lyric instrument's note sings ([§9.17](#9-17-ilyr-lyric-instruments)).
 - `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is.
 - `IRel`, because it is the sounds a note makes as it is let go ([§9.22](#9-22-irel-release-triggers)).
+- `ILup`, because it is the loops a sample plays ([§9.23](#9-23-ilup-sample-loops)): a reader without it plays the one loop the sixteen-bit fields keep, and a sample longer than 65535 frames cut short.
 
 Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
 
@@ -1981,6 +1982,41 @@ The decay is how a release after a long note comes quieter than after a short on
 
 An entry with a reserved bit set has a meaning a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. Two entries naming one instrument are **INVALID**, and so is a release instrument that has a release instrument of its own.
 
+### 9.23 `ILup` — sample loops
+
+A record or a patch has one loop region, held in sixteen-bit fields. Some samplers give a sample more: Impulse Tracker a **sustain loop** that holds while the key is down and a **regular loop** the note goes on in once it is let go, others a sequence of loops each repeated a number of times. This section gives a record's or a patch's sample a **list of loops**, each with the **phase** of the note it plays in, and its geometry in 32 bits. Instrument-scoped, so a `.tsii` bank carries it with its instruments.
+
+The payload is a repetition of entries, 16 + 12 × *n* bytes each:
+
+| Type | Field |
+|---|---|
+| `U16` | Instrument ID: bits 0…9; bits 10…15 **RESERVED** (0) |
+| `U16` | `$FFFF` for the record's own sample; otherwise the number of a patch in the instrument's `Ixmp` list, counting from 0 |
+| `U16` | **Guard** (below) |
+| `U8` | Bits 0…3 the entry's **version**, 0 for the layout here; bits 4…7 **RESERVED** (0) |
+| `U8` | *n*, the number of loops, 0…8 |
+| `U32` | Sample length, frames |
+| `U32` | Play start, frames |
+| *n* × 12 | The loops, in the order the note takes them (below) |
+
+Each loop:
+
+| Type | Field |
+|---|---|
+| `U32` | Loop start, frames |
+| `U32` | Loop end, frames (exclusive, as the record's) |
+| `U8` | Bits 0…1 the **direction**: 1 forward, 2 ping-pong; 0 and 3 **RESERVED**. Bits 2…3 the **phase**: 0 **always**, 1 **held only** (until the note is released), 2 **after release only**; 3 **RESERVED**. Bits 4…7 **RESERVED** (0) |
+| `U8` | **Count**: how many times the loop repeats before the note goes on; 0 = for as long as its phase lasts |
+| `U16` | **RESERVED** (0) |
+
+**With an entry**, the record's or patch's sample length, play start, loop start, loop end and loop mode bits 0…2 are not what plays: the entry's length and play start are, and its loops ([Engine Spec §8.2](TAUD_ENGINE_SPEC.md#loop-lists)). The pointer, the sampling rate and everything else stay the record's or patch's. A **one-shot** (loop mode 3) stays a one-shot: its entry's length and play start apply, its loops do not. An entry for a **metainstrument** record (OPL, PSG, formant, layered, FM rack) is **IGNORED**: the section is for a sample a record or patch plays as such.
+
+**The sixteen-bit fields keep a single loop**, the nearest the list allows, and a writer **MUST** write them as it would without the section: a reader that does not know it — or an editor that has dropped it — plays that loop. The fields are what the guard covers.
+
+**The guard** is what makes it safe for an editor that does not know this section to carry it along, as [§9.18](#9-18-ipit-pitch-extensions)'s does: the same CRC-16/CCITT-FALSE, over the sample fields as they stand in the file — for the record, bytes 0…5 and 8…13 and then byte 14 with bits 3…7 cleared; for a patch, bytes 7…18 and then byte 23 with bits 3…7 cleared — that is, over the pointer, the length, the play start, the loop start and end, and the loop mode with its sustain bit. A reader **MUST** compute it from the instrument as it has it, and **MUST** ignore an entry whose guard differs, or that names a patch the instrument does not have: the sample then plays its sixteen-bit fields. An editor that rewrites any of those fields without rewriting the entry therefore switches it off. A list describes a **sample**, not a slot: an editor that moves an instrument, reorders its patches or moves the sample in the pool **SHOULD** write the entry again for wherever that same sample (its bytes and its fields) is now played, with the guard recomputed — Microtone gives a list to every record or patch that plays the sample it was written for.
+
+An entry whose version a reader does not know, or with a reserved bit set, or with *n* above 8, has a meaning a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. A writer **SHOULD** therefore write version-0 entries before any later version's. Two entries naming one record, or one patch, are **INVALID**, and so is a loop whose end is not past its start or past the sample length.
+
 ## 10. Validity checklist
 
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
@@ -2006,6 +2042,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - Every `IPit` entry names a distinct instrument, has no reserved flag bit set and no all-zero group, carries only the groups its instrument's kind has, counts its instrument's entries and patches exactly, and carries the guard of the fields it extends ([§9.18](#9-18-ipit-pitch-extensions)).
 - Every `INtn` entry names a distinct instrument and has no reserved bit set ([§9.20](#9-20-intn-instrument-notations)).
 - Every `IRel` entry names a distinct instrument and has no reserved bit set, and no release instrument has a release instrument of its own ([§9.22](#9-22-irel-release-triggers)).
+- Every `ILup` entry names a distinct record or patch, has no reserved bit set, version 0 or a later one, at most 8 loops each ending after its start and within the sample, and carries the guard of the fields it replaces ([§9.23](#9-23-ilup-sample-loops)).
 - No `nota` definition with an interval system sets the spelled bit ([§9.7](#9-7-nota-custom-notation-definitions)).
 
 ## 11. Version history
@@ -2058,3 +2095,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-03 | `IRel` — release triggers ([§9.22](#9-22-irel-release-triggers)), RESERVED: an instrument's release instrument, sounded when a note is let go, with its flags, decay and a guard over both names. No player acts on it yet |
 | 2026-12-09 | `IRel` is played ([§9.22](#9-22-irel-release-triggers), [Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)): no longer reserved, and the seventh Project-Data section a player must honour. No byte changes meaning |
 | 2026-12-09 | LFO waveforms ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): auto-vibrato waveforms 5 (square up only) and 6 (square down only); byte 186 bit 7 and an `Ixmp` patch's byte 30 bit 3 start the auto-vibrato **half a cycle on**. A record or patch written before has neither (5 and 6 were undefined), so it sounds as it did |
+| 2026-12-10 | `ILup` — sample loops ([§9.23](#9-23-ilup-sample-loops)): a record's or a patch's sample with a list of up to eight loops, each forward or ping-pong, repeated a number of times, in a **phase** of the note (always, held only, after release only), its geometry in 32 bits, in a guarded entry; the eighth Project-Data section a player must honour. A file without the section is unchanged |

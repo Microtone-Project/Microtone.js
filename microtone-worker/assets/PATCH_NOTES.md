@@ -28,6 +28,15 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: a Scream Tracker 3 ramp or square tremolo (`S41`, `S42`) played the wrong shape, and `S34`…`S37` kept the vibrato running across new notes, where Scream Tracker 3 restarts it at every note.
 - Exporting to MOD or IT writes the vibrato shape only where that format does not already play it.
 
+**Impulse Tracker samples with two loops now play both**: a sample's sustain loop holds while the key is down, and its regular loop takes over at the key-off, as in Impulse Tracker.
+
+- Fixed: an imported Impulse Tracker sample that has both a sustain loop and a regular loop played only one of them — a held note looped the wrong region, or a released one ran on to the sample's end — because a Taud sample could carry only one loop.
+- A released note now enters the regular loop even when it has already played past it, and a ping-pong loop keeps the direction the note was moving in, as Impulse Tracker does.
+- Projects that use this still open in older versions of Microtone, which play the one loop they always did.
+- The instrument's sample editor shows the **Loop list** and edits it: each loop's start, end, direction, whether it plays always, while the key is held or after it is let go, and how many times it repeats. **Make a loop list** starts one from the instrument's loop, for any sampled instrument; the waveform draws every loop of the list, here and in Advanced Edit's sample display.
+- A sample keeps its loop list through everything that moves it: renumbering, duplicating or cleaning up instruments, deleting or reordering patches, defragmenting the sample pool, importing instruments from another project and exporting a bank.
+- Exporting to IT writes such a sample's sustain loop and loop again, instead of only one of them.
+
 ## Version 5.3.2 (2026-12-08)
 
 **Sound archives: minify them, save your own instruments as one, and archives past 4 GB**: an archive in the soundfont library can now be made much smaller, a project's instruments can be saved into the library as an archive, and an archive may now be larger than 4 GB.

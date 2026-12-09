@@ -320,6 +320,35 @@
           const instRolled = doc.instruments[slot].sampleLoopStart === loopBefore;
           log(`inst sample editor (3 markers, single slot, cancel restores): ${openOk && wrote && scoped && instRolled ? "ok" : "FAIL"}`);
 
+          // ── the loop list (§9.23) in that same editor ──
+          {
+            const listOf = () => doc.loopEntries().find((e) => e.inst === slot && e.patch === 0xffff) ?? null;
+            const hadList = listOf() !== null;
+            closed = openInstSampleEditor(store, slot);
+            dlg = win.document.querySelector("dialog.sample-editor");
+            await new Promise((r) => setTimeout(r, 20));
+            const button = (text) => [...dlg.querySelectorAll(".smp-looplist button")].find((b) => b.textContent === text);
+            button("Make a loop list").click();
+            const made = listOf() !== null && dlg.querySelectorAll(".smp-loop-row").length === listOf().loops.length;
+            button("Add loop").click();
+            const rows = dlg.querySelectorAll(".smp-loop-row");
+            const last = rows[rows.length - 1];
+            const nums = last.querySelectorAll('input[type="number"]');
+            nums[0].value = "2"; nums[0].dispatchEvent(new win.Event("change", { bubbles: true }));
+            nums[1].value = "40"; nums[1].dispatchEvent(new win.Event("change", { bubbles: true }));
+            const l = listOf()?.loops.at(-1);
+            const added = l && l.start === 2 && l.end === 40;
+            // A marker moved: the list stays, guarded by the new fields.
+            const play = dlg.querySelectorAll(".smp-fields .mt-spin input")[0];
+            play.value = "1"; play.dispatchEvent(new win.Event("change", { bubbles: true }));
+            const carried = doc.instruments[slot].samplePlayStart === 1 && listOf()?.playStart === 1 &&
+              listOf().loops.length === rows.length;
+            dlg.querySelector(".modal-buttons .act-cancel").click();
+            await closed;
+            const gone = (listOf() !== null) === hadList;
+            log(`inst sample editor loop list (make, add, edit, carried by a marker edit, cancel restores): ${made && added && carried && gone ? "ok" : `FAIL ${JSON.stringify({ made, added, carried, gone, l, ps: doc.instruments[slot].samplePlayStart, lst: listOf() })}`}`);
+          }
+
           // ── item 176: the auto loop resolver in that same editor ──
           const LT = await win.eval('import("/src/doc/looptune.js")');
           closed = openInstSampleEditor(store, slot);

@@ -607,7 +607,10 @@ static void load_record(TaudInst *inst, const uint8_t *b)
         inst->meta = NULL;
         for (i = 0; i < 256; i++) inst_set_byte(inst, i, b[i]);
     }
-    if (inst->engine != NULL) te_apply_pitch_ext(inst->engine, inst);
+    if (inst->engine != NULL) {
+        te_apply_pitch_ext(inst->engine, inst);
+        te_apply_loops(inst->engine, inst);
+    }
 }
 
 /* ── invert-loop mask (S $F0xx) ── */

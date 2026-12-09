@@ -220,6 +220,25 @@ typedef struct { uint8_t value, offset; } TaudEnvPoint;
 #define CHAN_MODE_DISCRETE 0
 #define CHAN_MODE_MATRIX 1
 
+/* A sample's loop list — the `ILup` section (file format §9.23, engine spec
+ * §8.2 "Loop lists", loops.c). */
+#define LOOP_LIST_MAX 8
+#define LOOP_PHASE_ALWAYS 0
+#define LOOP_PHASE_HELD 1
+#define LOOP_PHASE_RELEASED 2
+typedef struct {
+    int start, end;             /* frames; end exclusive */
+    int dir;                    /* 1 forward, 2 ping-pong: the voice's loop mode */
+    int phase;                  /* LOOP_PHASE_* */
+    int count;                  /* repeats before the note goes on; 0 = for the phase */
+} TaudLoop;
+typedef struct TaudLoopList {
+    int inst, patch;            /* patch -1 = the record's own sample */
+    uint16_t guard;
+    int length, playStart, n;
+    TaudLoop loops[LOOP_LIST_MAX];
+} TaudLoopList;
+
 typedef struct {
     int pitchStart, pitchEnd, volumeStart, volumeEnd;
     /* The pitch extension (§9.18, pitchext.c): what the instrument's `IPit`
@@ -249,6 +268,8 @@ typedef struct {
      * robin and random"): kept by the FIRST of a trigger's alternatives.
      * Engine state, not file data: te_reset_patch_turns sets it. */
     uint32_t turn;
+    /* The `ILup` entry whose guard matches this patch (loops.c), or NULL. */
+    const TaudLoopList *loops;
 } TaudPatch;
 
 /* The Ixmp entry header's mode (§9.10, header byte 3 bits 2…3): what a
@@ -618,6 +639,8 @@ typedef struct TaudInst {
     TaudPatch *extraPatches;    /* NULL when none */
     int patchCount;
     int patchMode;              /* PATCH_MODE_*, from the Ixmp entry header */
+    /* The `ILup` entry whose guard matches the record's own sample (loops.c), or NULL. */
+    const TaudLoopList *loops;
 
     TaudMeta *meta;             /* NULL unless a metainstrument */
     TaudOplPatch *opl;          /* NULL unless a type-8 OPL instrument */
@@ -919,6 +942,13 @@ struct TaudVoice {
     uint32_t activeSamplePtr;
     int activeSampleLength, activeSamplePlayStart, activeSampleLoopStart, activeSampleLoopEnd;
     int activeSamplingRate, activeLoopMode;
+    /* The loop list the active sample plays (§8.2 "Loop lists"), or NULL:
+     * the current loop's index (n = past the end), the repeats it has left,
+     * and whether the list has seen the note's release. The active loop
+     * fields above are the current loop's. */
+    const TaudLoopList *loopList;
+    int loopIdx, loopLeft;
+    bool loopReleased;
     double activeSampleDetune;
     /* How far the pitch this voice SOUNDS lies outside the sixteen octaves a
      * note value can hold: a layer or an operator whose detune (or fixed
@@ -1768,6 +1798,10 @@ typedef struct TaudEngine {
     /* The `IPit` entries (§9.18), by instrument slot; NULL = no section. An
      * entry is applied to its instrument whenever either is (re)loaded. */
     struct TaudPitchExt **pitchExt;
+    /* The `ILup` entries (§9.23), one block, owned; attached to their records
+     * and patches by te_apply_loops. Retired, never freed, when replaced. */
+    TaudLoopList *loopLists;
+    int loopListCount;
     TaudLyricEntry *ownLyrics;
     int ownLyricCount;
     /* The release triggers (§9.22, item 404): by instrument, the release
@@ -1930,6 +1964,13 @@ bool te_release_following(const TaudEngine *e, int vi);
 void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int instId, double noteVal, int vol,
                              double gain, bool follow);
 void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst);
+/* Sample loop lists (loops.c; file format §9.23, engine spec §8.2). */
+void te_set_loops(TaudEngine *e, const uint8_t *section, size_t len);
+void te_apply_loops(TaudEngine *e, TaudInst *inst);
+void te_loops_free(TaudEngine *e);
+void te_loops_start(TaudVoice *v);
+void te_loops_release(TaudVoice *v);
+void te_loops_spent(TaudVoice *v);
 void te_pitch_ext_free(TaudEngine *e);
 void te_inst_refresh_lyric(TaudInst *inst);
 void te_inst_toggle_invert_bit(TaudInst *inst, int loopOffset, int loopLen);
@@ -2301,6 +2342,8 @@ typedef struct {
     /* The `IRel` payload (§9.22) and the `INam` table its guards are read
      * against, inside projData; a length 0 = none. */
     size_t releaseOff, releaseLen, inamOff, inamLen;
+    /* The `ILup` payload (§9.23), inside projData; loopsLen 0 = none. */
+    size_t loopsOff, loopsLen;
     TaudLyricEntry *lyrics;     /* the ILyr section's valid entries, owned */
 } TaudDoc;
 

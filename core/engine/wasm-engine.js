@@ -609,6 +609,16 @@ export class WasmTaudEngine {
     if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
   }
 
+  /** The samples' loop lists: the whole `ILup` payload (file format §9.23),
+   *  or null / empty for none. Attached now, and again whenever an
+   *  instrument's record or patch list is uploaded; a note already sounding
+   *  keeps the list it was struck with. */
+  setLoops(bytes) {
+    const n = bytes ? bytes.length : 0;
+    this._x.tw_set_loops(this._e, n > 0 ? this._put(bytes) : 0, n);
+    if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
+  }
+
   /** The instruments' release triggers: the whole `IRel` payload (file format
    *  §9.22) and the `INam` payload its guards are read against, or null /
    *  empty for none. An entry whose guard the names do not match is left

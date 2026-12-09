@@ -238,22 +238,41 @@ static void begin_ramp_out(TaudVoice *v, int samples)
 void te_start_ramp_out(TaudEngine *e, TaudVoice *v) { begin_ramp_out(v, e->rampOutSamples); }
 void te_start_cut_ramp(TaudEngine *e, TaudVoice *v) { begin_ramp_out(v, e->attackRampSamples); }
 
+/* A loop list's voice at its current loop's end (§8.2 "Loop lists"): true
+ * when the loop's repeats have run out and the playhead goes on past it
+ * (te_loops_spent has moved the voice on); false = loop as ever. */
+static inline bool loop_goes_on(TaudVoice *v)
+{
+    if (v->loopList == NULL || v->loopLeft < 0) return false;
+    if (v->loopLeft > 0) { v->loopLeft--; return false; }
+    te_loops_spent(v);
+    return true;
+}
+
+/* A loop list's voice at the first step after its note's release. */
+static inline void loop_release_check(TaudVoice *v)
+{
+    if (v->loopList != NULL && v->keyOff && !v->loopReleased) te_loops_release(v);
+}
+
 /* advance_sample_pos where there is no funk window and no extended funk: the
  * loop is the sample's own, and this is the arithmetic below with the
  * windows' bookkeeping left out — the path nearly every fetch takes (an FM
  * rack's operators take it several times an output sample). */
 static inline void advance_plain(TaudEngine *e, TaudVoice *v, int sampleLen, double step)
 {
-    double start = v->activeSampleLoopStart;
-    double end = dmax(v->activeSampleLoopEnd, 1.0);
+    double start, end;
+    loop_release_check(v);
+    start = v->activeSampleLoopStart;
+    end = dmax(v->activeSampleLoopEnd, 1.0);
     if (v->forward) {
         int mode;
         v->samplePos += step;
         mode = ((v->activeLoopMode & 0x04) != 0 && v->keyOff) ? 0 : v->activeLoopMode & 3;
         if (mode == 1) {
-            if (v->samplePos >= end) v->samplePos -= dmax(end - start, 1.0);
+            if (v->samplePos >= end && !loop_goes_on(v)) v->samplePos -= dmax(end - start, 1.0);
         } else if (mode == 2) {
-            if (v->samplePos >= end) { v->samplePos = end; v->forward = false; }
+            if (v->samplePos >= end && !loop_goes_on(v)) { v->samplePos = end; v->forward = false; }
         } else if (v->samplePos >= sampleLen) {
             v->samplePos = dmax(sampleLen - 1, 0.0);
             te_start_ramp_out(e, v);
@@ -275,6 +294,7 @@ static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int 
         advance_plain(e, v, sampleLen, step);
         return;
     }
+    loop_release_check(v);
 
     zWindowed = v->funkPos >= 0 || v->funkWindow >= 0;
     zLoopStart = v->funkWindow >= 0 ? v->funkWindow : v->activeSampleLoopStart;
@@ -304,7 +324,7 @@ static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int 
             }
             break;
         case 1:
-            if (v->samplePos >= loopEnd) {
+            if (v->samplePos >= loopEnd && !loop_goes_on(v)) {
                 double overshoot = v->samplePos - loopEnd;
                 if (extWindowed) {
                     double prevWindow = extLoopStart;
@@ -322,7 +342,7 @@ static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int 
             }
             break;
         case 2:
-            if (v->samplePos >= loopEnd) { v->samplePos = loopEnd; v->forward = false; }
+            if (v->samplePos >= loopEnd && !loop_goes_on(v)) { v->samplePos = loopEnd; v->forward = false; }
             break;
         }
     } else {

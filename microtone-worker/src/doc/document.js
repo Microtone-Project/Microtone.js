@@ -6,6 +6,8 @@
 import { TaudPlayData } from "../../core/engine/state.js";
 import { decodeInstWord, INST_PATLEN, INST_HALTAT, INST_HALT, INST_GOBACK, INST_SKIP, INST_JUMP } from "../../core/engine/state.js";
 import { TaudInst, parsePatchesBlob, parsePitchExtSection, applyPitchExt } from "../../core/engine/inst.js";
+import { ILUP_FOURCC, buildLoopsSection } from "../../core/format/loops-section.js";
+import { loopSamplesOf, loopAnchors, anchoredEntries } from "./loops.js";
 import {
   IPIT_FOURCC, pitchExtEntry, buildPitchExtSection, pitchExtApplies, pitchExtGroupsOf,
 } from "../../core/format/pitch-ext-section.js";
@@ -243,7 +245,12 @@ export function combineTpif(bank, tpif) {
  */
 export const BANK_SECTIONS = Object.freeze([
   "INam", "SNam", "Ixmp", "SRgn", IMIX_FOURCC, IMCN_FOURCC, ILYR_FOURCC, "IPit", INTN_FOURCC, IREL_FOURCC,
+  "ILup",
 ]);
+
+/** Each stored `ILup` payload's anchors (Document.loopAnchorsNow), by the
+ *  payload object. */
+const LOOP_ANCHORS = new WeakMap();
 
 /** Key zones from which a percussion instrument counts as a drum KIT (item
  *  374): every kit a soundfont or a MIDI file brings has dozens, a single drum
@@ -285,6 +292,9 @@ export class Document {
                                      // masks quirk bits (e.g. byte 173 & 0x1f),
                                      // so untouched records must stay verbatim
     this.smetEdited = false;      // when true, toBytes regenerates the sMet section
+    // Loop lists are anchored to their samples as the file has them, before
+    // any edit can move one (src/doc/loops.js).
+    if (this.projSections?.some((x) => x.fourcc === ILUP_FOURCC)) this.loopAnchorsNow();
   }
 
   get channelCount() { return this.is64Channel ? MAX_VOICES : NUM_VOICES; }
@@ -422,6 +432,52 @@ export class Document {
    *  applied — and a save retires it (_pitchExtForSave). */
   pitchExt() {
     return this.projSections.find((s) => s.fourcc === IPIT_FOURCC)?.payload ?? null;
+  }
+
+  /** The samples' loop lists (file format §9.23) as they stand now: the
+   *  stored `ILup` section RE-ANCHORED (src/doc/loops.js) — each list on
+   *  whatever record or patch plays the sample it was written for, guarded by
+   *  that one's fields — or null. What the engine is sent and a save writes. */
+  loops() {
+    return buildLoopsSection(this.loopEntries());
+  }
+
+  /** loops() as entries `{inst, patch, guard, length, playStart, loops}`. */
+  loopEntries() {
+    const anchors = this.loopAnchorsNow();
+    if (anchors.length === 0) return [];
+    return anchoredEntries(anchors, loopSamplesOf(this.instruments, this.usedInstrumentSlots()), this.sampleBin);
+  }
+
+  /** The stored `ILup` section's anchors, taken when the payload was FIRST
+   *  SEEN — at load, or as a plan set it — and kept per payload object, so an
+   *  undo that puts an old payload back finds its anchors again. */
+  loopAnchorsNow() {
+    const payload = this.projSections.find((s) => s.fourcc === ILUP_FOURCC)?.payload ?? null;
+    if (payload === null) return [];
+    let anchors = LOOP_ANCHORS.get(payload);
+    if (anchors === undefined) {
+      anchors = loopAnchors(payload, loopSamplesOf(this.instruments, this.usedInstrumentSlots()), this.sampleBin);
+      LOOP_ANCHORS.set(payload, anchors);
+    }
+    return anchors;
+  }
+
+  /** Store `entries` as the `ILup` section (none = no section), anchored at
+   *  once, against the instruments as they now stand. */
+  setLoopEntries(entries) {
+    this.setSection(ILUP_FOURCC, buildLoopsSection(entries));
+    this.loopAnchorsNow();
+  }
+
+  /** The `ILup` section as a save writes it: the re-anchored lists, or
+   *  undefined when that is the stored payload byte for byte. */
+  _loopsForSave() {
+    const stored = this.projSections.find((s) => s.fourcc === ILUP_FOURCC)?.payload ?? null;
+    if (stored === null) return undefined;
+    const now = this.loops();
+    if (now !== null && now.length === stored.length && now.every((b, i) => b === stored[i])) return undefined;
+    return now;
   }
 
   /** The `IPit` section decoded: Map(slot → entry), cached by payload identity. */
@@ -1579,14 +1635,15 @@ export class Document {
     const ipit = this._pitchExtForSave();
     const intn = this._instNotationsForSave();
     const irel = this._releasesForSave();
+    const ilup = this._loopsForSave();
     const swap = (s, fourcc, payload) => (payload === undefined || s.fourcc !== fourcc ? null
       : payload === null ? [] : [{ fourcc, payload }]);
     const projSections = imix === undefined && imcn === undefined && ilyr === undefined && ipit === undefined
-      && intn === undefined && irel === undefined
+      && intn === undefined && irel === undefined && ilup === undefined
       ? this.projSections
       : this.projSections.flatMap((s) => swap(s, IMIX_FOURCC, imix) ?? swap(s, IMCN_FOURCC, imcn)
         ?? swap(s, ILYR_FOURCC, ilyr) ?? swap(s, IPIT_FOURCC, ipit) ?? swap(s, INTN_FOURCC, intn)
-        ?? swap(s, IREL_FOURCC, irel) ?? [s]);
+        ?? swap(s, IREL_FOURCC, irel) ?? swap(s, ILUP_FOURCC, ilup) ?? [s]);
     return {
       kind: this.kind,
       // The cell layout the patterns below are encoded in — without it the
@@ -1674,6 +1731,8 @@ export class Document {
       lyrics: this.lyricEntries(),
       // …and the instruments' pitch extensions (§9.18).
       pitchExt: this.pitchExt(),
+      // …and the samples' loop lists (§9.23).
+      loops: this.loops(),
       // …and the release triggers (§9.22).
       releases: this.releasesForEngine(),
       songs: this.songs.map((song, i) => i === songIndex ? {

@@ -1692,6 +1692,75 @@ def encode_ixmp_payload(patches_by_inst: dict) -> bytes:
     return bytes(out)
 
 
+# ── ILup: sample loop lists (TAUD_FILE_FORMAT §9.23) ──────────────────────────
+# A record's or a patch's sample with a list of loops, each in a PHASE of the
+# note — Impulse Tracker's sustain loop and loop are [sustain, held only],
+# [loop, after release only]. The sixteen-bit fields keep the one loop a reader
+# without the section plays; the entry is guarded by a CRC-16 of them.
+
+ILUP_RECORD = 0xFFFF
+LOOP_FORWARD, LOOP_PINGPONG = 1, 2
+LOOP_PHASE_ALWAYS, LOOP_PHASE_HELD, LOOP_PHASE_RELEASED = 0, 1, 2
+
+
+def _crc16_ccitt_false(data: bytes) -> int:
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def loops_guard(ptr: int, length: int, play_start: int, loop_start: int,
+                loop_end: int, loop_mode: int) -> int:
+    """The ILup guard over a sample's sixteen-bit fields as they stand in the
+    file: pointer, length, play start, loop start, loop end, then the loop-mode
+    byte (a record's byte 14, a patch's byte 23) with bits 3-7 cleared."""
+    return _crc16_ccitt_false(struct.pack('<IHHHHB', ptr & 0xFFFFFFFF, length & 0xFFFF,
+                                          play_start & 0xFFFF, loop_start & 0xFFFF,
+                                          loop_end & 0xFFFF, loop_mode & 0x07))
+
+
+def encode_ilup_payload(entries) -> bytes:
+    """Encode ILup entries — dicts {inst, patch (ILUP_RECORD for the record's own
+    sample), guard, length, play_start, loops: [(start, end, dir, phase, count)]}
+    — as one section payload, version 0, in the order given."""
+    out = bytearray()
+    for e in entries or ():
+        loops = e['loops']
+        if not (0 <= len(loops) <= 8):
+            raise ValueError(f"ILup: {len(loops)} loops (at most 8)")
+        out += struct.pack('<HHHBBII', e['inst'] & 0x3FF, e.get('patch', ILUP_RECORD) & 0xFFFF,
+                           e['guard'] & 0xFFFF, 0, len(loops),
+                           e['length'] & 0xFFFFFFFF, e.get('play_start', 0) & 0xFFFFFFFF)
+        for (a, b, d, ph, n) in loops:
+            out += struct.pack('<IIBBH', a, b, (d & 3) | ((ph & 3) << 2), n & 0xFF, 0)
+    return bytes(out)
+
+
+def ilup_entries_for_patches(patches_by_inst: dict) -> list:
+    """ILup entries for every Ixmp patch dict that carries a 'loop_list' (a list
+    of (start, end, dir, phase, count)), guarded by the patch's own fields; in
+    instrument order, then patch order — the order encode_ixmp_payload writes."""
+    out = []
+    for inst_id in sorted(patches_by_inst or {}):
+        patches = patches_by_inst[inst_id]
+        if isinstance(patches, dict):
+            patches = patches.get('patches') or []
+        for j, p in enumerate(patches):
+            loops = p.get('loop_list')
+            if not loops:
+                continue
+            out.append({'inst': int(inst_id), 'patch': j,
+                        'guard': loops_guard(p.get('sample_ptr', 0), p.get('sample_length', 0),
+                                             p.get('play_start', 0), p.get('loop_start', 0),
+                                             p.get('loop_end', 0), p.get('loop_mode', 0)),
+                        'length': p.get('sample_length', 0), 'play_start': p.get('play_start', 0),
+                        'loops': loops})
+    return out
+
+
 def build_project_data(*, project_name: str = '',
                        author: str = '',
                        copyright_str: str = '',
@@ -1701,6 +1770,7 @@ def build_project_data(*, project_name: str = '',
                        pattern_names=None,
                        song_metadata=None,
                        ixmp_patches=None,
+                       loop_lists=None,
                        is_64channel: bool = False) -> bytes:
     """Build the optional PROJECT DATA section payload.
 
@@ -1720,6 +1790,9 @@ def build_project_data(*, project_name: str = '',
     and 0-based (entry i names pool sample i — NO reserved leading entry).
     All three are encoded as 0x1E-separated UTF-8 strings inside INam / pNam /
     SNam blocks.
+
+    `loop_lists` is a list of ILup entries (encode_ilup_payload) — samples with
+    more than one loop, such as Impulse Tracker's sustain loop and loop.
 
     `song_metadata` is an optional list of dicts, one per song:
         { 'index': int (0..255),
@@ -1777,6 +1850,9 @@ def build_project_data(*, project_name: str = '',
 
     if ixmp_patches:
         add(b'Ixmp', encode_ixmp_payload(ixmp_patches))
+    # `loop_lists`: ILup entries (encode_ilup_payload), §9.23.
+    if loop_lists:
+        add(b'ILup', encode_ilup_payload(loop_lists))
 
     if not sections:
         return b''

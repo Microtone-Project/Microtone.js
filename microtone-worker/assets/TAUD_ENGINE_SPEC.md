@@ -194,7 +194,7 @@ An instrument is a sample plus envelopes, filter defaults, tuning, panning rules
 
 At trigger time the engine takes two snapshots onto the voice, and **all later playback reads the snapshots, never the instrument record**:
 
-- The **active sample view** — pointer, length, play start, loop start, loop end, sampling rate, detune, loop mode, the five auto-vibrato fields, and the channel count/mode/second-channel pointer of a stereo pair.
+- The **active sample view** — pointer, length, play start, loop start, loop end, sampling rate, detune, loop mode, the five auto-vibrato fields, and the channel count/mode/second-channel pointer of a stereo pair; and, where the sample has an `ILup` entry, its **loop list** ([§8.2](#loop-lists)), which then supplies the length, play start, loop start, loop end and loop mode.
 - The **active envelope view** — the volume, pan, pitch and filter envelopes with their LOOP and SUSTAIN words, plus fadeout step, filter mode, default cutoff, default resonance and initial-attenuation gain.
 
 This indirection is what makes Ixmp patches work at all, and it is also why an NNA ghost keeps playing the patch it was sounding even after the lane has moved to another instrument. An implementation that reads the instrument record during playback will get patched instruments audibly wrong.
@@ -1503,6 +1503,27 @@ While playing backwards, the position decreases; on falling below the loop start
 
 A **sustain loop** (loop-mode bit 2) is a loop only while the key is held: once key-off arrives, the effective loop mode becomes 0 and the voice plays out to the sample end. This is how a sustain-looped instrument releases naturally.
 
+#### Loop lists
+
+A record's or a patch's sample with an `ILup` entry whose guard matches ([File Format §9.23](TAUD_FILE_FORMAT.md#9-23-ilup-sample-loops)) plays a **list of loops** instead of its one loop, and the entry's length and play start instead of the record's. The voice keeps a **current loop** — an index into the list, or past its end — and the **repeats left** on it. Its active loop start, loop end and loop mode are the current loop's (mode 1 for a forward loop, 2 for a ping-pong one, never the sustain bit), and past the end of the list, loop mode 0: the voice plays out to the sample end. The table above then applies unchanged, but for the repeats.
+
+A loop is **open** in a phase of the note: an *always* loop at any time, a *held only* loop until the note is released, an *after release only* loop once it is. A note is **released** at its key-off — the moment a sustain loop would let go of it; a note fade does not release it.
+
+**Settling from index *k*** makes the first open loop at *k* or after the current one, and sets its repeats left to its count:
+
+- An *always* or *held only* loop the playhead has already passed — moving forward, at or past its end — is **passed over**: the playhead never jumps back to it, and settling goes on to the next.
+- An *after release only* loop is taken wherever the playhead is. A playhead at or past its end, moving forward, comes into it at once as the loop would have brought it there: forward, to `start + (pos − end) mod L`; ping-pong, with `r = (pos − end) mod 2L`, backwards at `end − r` when `r < L`, else forwards at `start + (r − L)` (`L = end − start`). A playhead moving backwards below a ping-pong loop's start comes in mirrored: with `r = (start − pos) mod 2L`, forwards at `start + r` when `r < L`, else backwards at `end − (r − L)`.
+- Entering a forward loop, the voice moves forwards; entering a ping-pong loop, it keeps the direction it has. With no open loop left, the current loop is past the end of the list and the voice moves forwards.
+
+**When the voice settles:**
+
+- At a trigger: from 0, at the play start, not released.
+- At its release: when the current loop is *held only*, from the loop after it. Any other current loop goes on as it was, and a loop passed over stays passed over.
+- When the current loop's repeats run out: each time the playhead reaches the current loop's end moving forwards — a forward loop's jump, a ping-pong loop's turn — one repeat is used. When a loop with a count of *n* has used *n*, the playhead goes on past its end instead, and the voice settles from the loop after it. A count of 0 never runs out.
+- When an instrument byte re-binds the sounding note to a sample ([§5.2](#5-2-note-events)): from 0, the list being the new sample's, where the playhead is and released or not as the note is.
+
+This is Impulse Tracker's sustain loop and loop exactly: the list `[sustain loop, held only]`, `[loop, after release only]`. While the key is held, the playhead passes through a loop that lies before the sustain loop; at key-off the loop takes over even behind the playhead, wrapped into it as its mixer wraps an overshoot (`SoundDrivers/MIX.INC`: by the loop's length, a ping-pong loop by twice it), its ping-pong direction kept (`IT_MUSIC.ASM` `GetLoopInformation` changes the loop and leaves the direction flag, which only a new note resets).
+
 #### One-shot samples
 
 A **one-shot** sample (mode 3) plays to its end whatever the key does. A key-off reaching its voice **MUST** be ignored — the pattern's `$0001`, a delayed one, `S $Dxny`'s key-off and release actions, a New Note Action's or a past-note command's note-off, a layer parent's key-off passed down, an audition's release — so the voice is never in key-off: its envelopes stay in their sustain, and its fadeout never starts. A note cut, a note fade (`$0003`, which starts the fadeout without releasing), a fast fade and a duplicate check still end it, and so does the sample's own end. The rule is the SAMPLE's: it holds for a voice that plays a sample of its own — an instrument record's or an Ixmp patch's, a layer of a layered instrument — and not for an OPL, PSG or formant voice, an FM rack, or a layered instrument's own voice, which take their key-offs whatever their loop-mode bits say.
@@ -2158,3 +2179,4 @@ An implementation conforms when all of the following hold.
 - A play-from-row reset returns every lane to the song's start and keeps the playhead's tempo; a chase walks the song's own path from the song start with every row event and tick pass and nothing mixed, stops at the first arrival, falls back to the cue order when that path never arrives, and keeps the lanes' state while deactivating every voice.
 - A note sounds at its whole pitch, the word and the fine nibble below it (§3.1); a sentinel word takes no fraction.
 - A note whose instrument has a release instrument sounds it once, as background voices of its lane at the note's pitch and struck volume, `held × decay ÷ 16` dB down, at the first event §5.10 says lets it go; a continued note only with KEY; a silent one never with LIVE; a stop, a seek or the polyphony limit never. A release fired from the lane's own note follows the lane's `E`, `F`, `G` and `L` until the lane strikes a new note; a `G` or `L` with no instrument byte, the lane's voice quiet, bends it and triggers nothing.
+- A sample with an `ILup` entry plays its loops in list order, each in its phase and for its count, settling at the trigger, at the release and when a count runs out; an *after release only* loop is taken wherever the playhead is, wrapped into it, and any other loop already passed is passed over (§8.2).

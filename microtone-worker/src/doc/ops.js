@@ -21,6 +21,8 @@ import { imixCarryFolds } from "../../core/format/imix-section.js";
 import { swapLyricsSection } from "./lyricedit.js";
 import { INTN_FOURCC } from "../../core/format/inst-notation-section.js";
 import { IREL_FOURCC } from "../../core/format/release-section.js";
+import { ILUP_RECORD } from "../../core/format/loops-section.js";
+import { entriesForSlot } from "./loops.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_VOICES, NUM_CUES, NUM_CUES_64 } from "../../core/format/taud-const.js";
 
 /**
@@ -387,6 +389,48 @@ export function removeChannelOp(song, at, restoreLast = null, mutes = null, gest
  * WITHOUT this switches the instrument's entry off (Document.markInstUsed),
  * which is safe but forgets the fine part.
  */
+/**
+ * Give the sample of instrument `slot`'s record (`patch` ILUP_RECORD) or of
+ * its Ixmp patch `patch` the loop list `list` — `{length, playStart, loops}`,
+ * or null for none (file format §9.23). The guard is taken against that
+ * sample's fields as they stand when the op runs, so a composite that moves
+ * the fields first and this after keeps the list on them. The inverse puts
+ * the stored section back exactly (src/doc/loops.js anchors it by identity).
+ */
+export function setLoopListOp(slot, patch, list, gestureId = null) {
+  return {
+    type: "setLoopList",
+    slot, patch, list, gestureId,
+    coalesceKey: `ilup:${slot & 0x3ff}:${patch}`,
+    apply(doc) {
+      const prev = doc.projSections.find((x) => x.fourcc === "ILup")?.payload ?? null;
+      const s = slot & 0x3ff;
+      const others = doc.loopEntries().filter((e) => !(e.inst === s && e.patch === patch));
+      const lists = patch === ILUP_RECORD
+        ? { record: list, patches: new Map() } : { record: null, patches: new Map([[patch, list]]) };
+      doc.setLoopEntries([...others, ...(list ? entriesForSlot(doc.instruments, s, lists) : [])]);
+      doc.dirty = true;
+      return loopsPayloadOp(prev, gestureId);
+    },
+    dirty: () => [{ kind: "section", fourcc: "ILup" }],
+  };
+}
+
+/** Put the stored `ILup` payload `payload` back (setLoopListOp's inverse). */
+function loopsPayloadOp(payload, gestureId) {
+  return {
+    type: "setLoopsPayload",
+    gestureId, coalesceKey: null,
+    apply(doc) {
+      const prev = doc.projSections.find((x) => x.fourcc === "ILup")?.payload ?? null;
+      doc.setSection("ILup", payload);
+      doc.dirty = true;
+      return loopsPayloadOp(prev, gestureId);
+    },
+    dirty: () => [{ kind: "section", fourcc: "ILup" }],
+  };
+}
+
 export function withPitchExtOp(inner, slot, groups, gestureId = inner?.gestureId ?? null) {
   return {
     type: "withPitchExt",

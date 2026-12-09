@@ -73,6 +73,8 @@ export function loadIntoEngine(eng, doc, songIndex = 0) {
   // …and the instruments' pitch extensions (§9.18): what the records and the
   // patches above could not hold of their pitches.
   eng.setPitchExt(doc.pitchExt ?? null);
+  // …and the samples' loop lists (§9.23).
+  eng.setLoops(doc.loops ?? null);
   // …and the release triggers (§9.22), checked against the names they guard.
   eng.setReleases(doc.releases?.bytes ?? null, doc.releases?.names ?? null);
 }
@@ -257,6 +259,7 @@ export function renderInstrumentPreview(bank, slot, {
   eng.setLyrics(bank.lyrics ?? []);
   for (const entry of bank.ixmp ?? []) eng.uploadInstrumentPatches(entry.instId, entry.blob, entry.mode | 0);
   eng.setPitchExt(bank.pitchExt ?? null);
+  eng.setLoops(bank.loops ?? null);
   eng.setReleases(bank.releases?.bytes ?? null, bank.releases?.names ?? null);
 
   const vi = eng.jamVoice(0);

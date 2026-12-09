@@ -136,6 +136,16 @@ void te_apply_active_sample(TaudVoice *v, const TaudInst *inst, const TaudPatch 
             v->activeChanPtr2 = 0;
         }
     }
+    /* A loop list (§8.2 "Loop lists") stands in for the sample's length,
+     * play start and loop; a one-shot keeps being one, taking only the
+     * length and play start. The caller settles the list
+     * (te_loops_start) once the playhead and the key-off stand. */
+    v->loopList = patch != NULL ? patch->loops : inst->loops;
+    if (v->loopList != NULL) {
+        v->activeSampleLength = v->loopList->length;
+        v->activeSamplePlayStart = v->loopList->playStart;
+        if ((v->activeLoopMode & 3) == 3) v->loopList = NULL;
+    }
     resolve_active_envelopes(v, inst, patch);
 }
 
@@ -685,6 +695,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->forward = true;
     voice->active = true;
     voice->keyOff = false;
+    te_loops_start(voice);
     if (!(mayCarry && te_env_carry(voice->activeVolEnvLoop))) {
         voice->envIndex = 0;
         voice->envTimeSec = 0.0;
@@ -1036,6 +1047,10 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->activeSampleDetune = src->activeSampleDetune;
     v->pitchExcess = src->pitchExcess;
     v->activeLoopMode = src->activeLoopMode;
+    v->loopList = src->loopList;
+    v->loopIdx = src->loopIdx;
+    v->loopLeft = src->loopLeft;
+    v->loopReleased = src->loopReleased;
     v->funkWindow = src->funkWindow;
     v->modFunkWindow = src->modFunkWindow;
     v->activeVibratoSpeed = src->activeVibratoSpeed;
