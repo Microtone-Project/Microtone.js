@@ -82,6 +82,11 @@ export function taudifyArgv(inPath, outPath) {
  *  sf2taudify's transform in the same run (it imports it). */
 export const SFZ2SF2_SOURCE = "sfz2sf2.py";
 
+/** The readers of the sample files besides WAV that an SFZ instrument may
+ *  name — AIFF, FLAC, Ogg Vorbis (samplefiles.py, at the app's root beside
+ *  sfz2sf2.py, which imports it when it meets one). */
+export const SAMPLEFILES_SOURCE = "samplefiles.py";
+
 /** argv for sfz2sf2 as the library runs it: ONE Taud Sound Archive of the
  *  whole folder (round robins and random layers kept), a manifest naming it,
  *  and "progress F" lines. `source` is the folder's name as it was picked. */

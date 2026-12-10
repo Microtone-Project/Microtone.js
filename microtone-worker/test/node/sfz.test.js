@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SF2TSAR_SOURCE,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SAMPLEFILES_SOURCE, SF2TSAR_SOURCE,
   loadConverterRuntime, runConverter, sfzArgv, progressOf,
 } from "../../src/convert/convert-core.js";
 import { makeSfzLibrary, wav } from "../fixtures/sfz.js";
@@ -23,6 +23,7 @@ sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE)
 sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
 sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
 sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
+sources[SAMPLEFILES_SOURCE] = await readFile(root + SAMPLEFILES_SOURCE);
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });
 
@@ -114,7 +115,7 @@ test("sfz2sf2: a folder → one SoundFont, its presets named by path (the mtpn l
   assert.deepEqual(sf2.presets.map((p) => [p.bank, p.program]), [[0, 0], [0, 1], [0, 2], [0, 3]]);
   assert.equal(sf2.presets[1].name, "Keys/switch (Loud)", "19 characters fit the record itself");
   assert.match(sf2.comment, /1 regions whose sample is missing/);
-  assert.match(sf2.comment, /FLAC samples are not read/);
+  assert.match(sf2.comment, /a FLAC file without its STREAMINFO/, "a damaged FLAC is reported, its region left out");
   assert.match(sf2.comment, /trigger=release/);
   assert.match(sf2.comment, /round-robin/);
 });

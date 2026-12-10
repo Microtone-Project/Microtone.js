@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sfz2sf2.py — SFZ instruments (and the WAV samples they name) as one SoundFont.
+"""sfz2sf2.py — SFZ instruments (and the samples they name) as one SoundFont.
 
 An SFZ instrument is a plain-text .sfz file whose regions name sample files
 beside it. This tool reads one .sfz, or every .sfz under a folder, and writes
@@ -10,7 +10,8 @@ folder), and a sample several instruments share is stored once.
 
 INPUT is an .sfz file or a folder. OUT defaults to <input>.sf2. Each sample is
 read from its own file only when it is written, so a library of several
-hundred megabytes never sits in memory whole. Needs numpy.
+hundred megabytes never sits in memory whole. Needs numpy, and for samples
+in AIFF, FLAC or Ogg Vorbis samplefiles.py beside it.
 
 With --tsar the folder becomes ONE Taud Sound Archive (OUT defaults to
 <input>.tsar; TAUD_SOUND_ARCHIVE.md), what Microtone's soundfont library keeps
@@ -62,8 +63,13 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
 
 Samples: WAV (PCM 8/16/24/32-bit, float, WAVE_FORMAT_EXTENSIBLE), mono or
 stereo (a stereo file is a linked left/right pair), with the loop and unity
-note of its `smpl` chunk. 24-bit and float samples are rounded to 16 bits.
-Other formats (FLAC, Ogg, AIFF) are reported and their regions left out.
+note of its `smpl` chunk; AIFF and AIFF-C (PCM, float) with the sustain loop
+and base note of their INST chunk; FLAC (any depth), with a `smpl` chunk kept
+as foreign metadata (flac --keep-foreign-metadata); and Ogg Vorbis — each
+read by what its first bytes say, whatever its extension (samplefiles.py).
+Samples wider than 16 bits and floating-point ones (Ogg Vorbis decodes to
+floating point) are rounded to 16 bits. Other formats (Ogg Opus, MP3, …) are
+reported and their regions left out.
 """
 
 import argparse
@@ -83,8 +89,10 @@ VERBOSE = False
 # What the samples lost on the way in, for an archive's header (TAUD_SOUND_ARCHIVE.md
 # §3.1): 'wide' a sample had more than 8 bits (an 8-bit archive is a loss then),
 # 'clipped' floating-point or 32-bit audio went beyond 16 bits' range, 'channels'
-# a sample had more than two channels.
+# a sample had more than two channels, 'lossy' a sample was decoded from Ogg Vorbis.
 LOSSES = set()
+# Sample files whose header read but whose audio did not (written as silence).
+DAMAGED = {}
 
 
 def vprint(*a):
@@ -455,9 +463,8 @@ def read_wav_info(path):
 
 
 def read_wav_frames(w):
-    """The whole of a WAV's audio as int16, shape (frames, channels): 24-bit,
-    32-bit and float samples rounded to 16 bits (half up), 8-bit ones
-    widened."""
+    """The whole of a WAV's audio as int16, shape (frames, channels)
+    (to_int16's rounding)."""
     with open(w.path, 'rb') as f:
         f.seek(w.data_off)
         raw = f.read(w.frames * w.block)
@@ -466,26 +473,90 @@ def read_wav_frames(w):
         return np.zeros((0, c), np.int16)
     a = np.frombuffer(raw, np.uint8, n * w.block).reshape(n, w.block)[:, :c * b]
     a = np.ascontiguousarray(a).reshape(n * c, b)
-    if b > 1 or w.kind == 'float':
-        LOSSES.add('wide')
     if w.kind == 'float':
-        x = np.frombuffer(a.tobytes(), '<f4' if b == 4 else '<f8').astype(np.float64)
-        v = np.floor(x * 32768.0 + 0.5)
+        v = np.frombuffer(a.tobytes(), '<f4' if b == 4 else '<f8').astype(np.float64)
     elif b == 1:
-        v = (a[:, 0].astype(np.int64) - 128) * 256
+        v = a[:, 0].astype(np.int64) - 128
     elif b == 2:
         v = np.frombuffer(a.tobytes(), '<i2').astype(np.int64)
     elif b == 3:
         v = (a[:, 0].astype(np.int64) | (a[:, 1].astype(np.int64) << 8)
              | (a[:, 2].astype(np.int64) << 16))
         v = np.where(v >= 1 << 23, v - (1 << 24), v)
-        v = (v + 128) >> 8
     else:
-        v = (np.frombuffer(a.tobytes(), '<i4').astype(np.int64) + 32768) >> 16
+        v = np.frombuffer(a.tobytes(), '<i4').astype(np.int64)
+    return to_int16(v, w.kind, w.bits).reshape(n, c)
+
+
+def to_int16(v, kind, bits):
+    """Samples as int16: wider integers and floating point (full scale ±1)
+    rounded to 16 bits, half up; narrower ones widened."""
+    if bits > 8 or kind == 'float':
+        LOSSES.add('wide')
+    if kind == 'float':
+        v = np.floor(v * 32768.0 + 0.5)
+    elif bits > 16:
+        v = (v + (1 << (bits - 17))) >> (bits - 16)
+    elif bits < 16:
+        v = v << (16 - bits)
     # 32768 is full scale rounded up, a step at most: only beyond it is a clip
-    if v.max() > 32768 or v.min() < -32768:
+    if v.size and (v.max() > 32768 or v.min() < -32768):
         LOSSES.add('clipped')
-    return np.clip(v, -32768, 32767).astype(np.int16).reshape(n, c)
+    return np.clip(v, -32768, 32767).astype(np.int16)
+
+
+def read_sample_info(path):
+    """A sample file's header, by what its first bytes say it is: a WAV here,
+    AIFF, FLAC and Ogg Vorbis by samplefiles.py (beside this script) ->
+    WavInfo or samplefiles.SampleInfo, or a string saying why it cannot be
+    read."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(12)
+    except OSError:
+        return 'files it could not open'
+    if head[:4] == b'RIFF' and head[8:12] == b'WAVE':
+        return read_wav_info(path)
+    known = {b'FORM': 'AIFF', b'fLaC': 'FLAC', b'OggS': 'Ogg'}.get(head[:4])
+    if head[:3] == b'ID3':
+        known = 'FLAC'
+    if known:
+        try:
+            import samplefiles
+        except ImportError:
+            return f'{known} samples need samplefiles.py beside sfz2sf2.py'
+        return samplefiles.read_info(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in ('.wav', '.wave'):
+        return 'not a WAV file'
+    return f'{ext[1:].upper() or "extensionless"} samples are not read'
+
+
+def damaged_report():
+    """The report's line for DAMAGED, as a list (empty when none)."""
+    if not DAMAGED:
+        return []
+    names = sorted(os.path.basename(p) for p in DAMAGED)
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return [f"{len(names)} damaged sample files, written as silence ({', '.join(names[:3])}{more})"]
+
+
+def read_sample_frames(w):
+    """The whole of a sample file's audio as int16, shape (frames, channels)."""
+    if isinstance(w, WavInfo):
+        return read_wav_frames(w)
+    import samplefiles
+    if w.lossy:
+        LOSSES.add('lossy')
+    try:
+        v = samplefiles.read_frames(w)
+    except samplefiles.FormatError as e:
+        # its header was sound, so its regions are built; the audio is not
+        if w.path not in DAMAGED:
+            DAMAGED[w.path] = str(e)
+            print(f"  warning: {os.path.basename(w.path)}: {e} — written as silence", flush=True)
+        return np.zeros((w.frames, w.channels), np.int16)
+    return to_int16(v.reshape(-1), w.kind, w.bits).reshape(v.shape)
 
 
 class SampleRec:
@@ -513,7 +584,7 @@ class Pool:
         if key not in self.cache:
             if len(self.cache) >= 2:
                 self.cache.pop(next(iter(self.cache)))
-            self.cache[key] = read_wav_frames(r.wav)
+            self.cache[key] = read_sample_frames(r.wav)
         d = self.cache[key][:, r.chan]
         return d[::-1] if r.reverse else d
 
@@ -776,10 +847,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
         return []
     w = wavs.get(path)
     if w is None:
-        ext = os.path.splitext(path)[1].lower()
-        w = read_wav_info(path) if ext in ('.wav', '.wave') else \
-            f'{ext[1:].upper() or "extensionless"} samples are not read'
-        wavs[path] = w
+        w = wavs[path] = read_sample_info(path)
     if isinstance(w, str):
         gone.note(f'regions on samples it cannot read ({w})')
         return []
@@ -1819,11 +1887,13 @@ def main():
             sys.exit("error: no instrument in it could be converted")
         notes = source_notes(inp)
         writer.losses |= ((tsar.LOSS_8BIT if 'wide' in LOSSES and not args.bits16 else 0)
+                          | (tsar.LOSS_LOSSY_SOURCE if 'lossy' in LOSSES else 0)
                           | (tsar.LOSS_CLIPPED if 'clipped' in LOSSES else 0)
                           | (tsar.LOSS_CHANNELS if 'channels' in LOSSES else 0))
         total = writer.write(out, source=args.source or os.path.basename(inp) or name,
                              notes=notes, name=name,
-                             comment=("Left out: " + "; ".join(report) + ".") if report else '',
+                             comment=("Left out: " + "; ".join(report + damaged_report()) + ".")
+                             if report or DAMAGED else '',
                              software='sfz2sf2 3')
         print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
               f"{total / 1048576:.2f} MiB")

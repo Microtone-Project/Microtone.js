@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SF2TSAR_SOURCE, TSAR_DOCS,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SAMPLEFILES_SOURCE, SF2TSAR_SOURCE, TSAR_DOCS,
   loadConverterRuntime, runConverter, tsarArgv, sfzArgv, buildArgv, progressOf,
 } from "../../src/convert/convert-core.js";
 import {
@@ -40,6 +40,7 @@ sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE)
 sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
 sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
 sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
+sources[SAMPLEFILES_SOURCE] = await readFile(root + SAMPLEFILES_SOURCE);
 for (const d of TSAR_DOCS) sources[d] = await readFile(root + "assets/" + d);   // as the worker installs them
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });

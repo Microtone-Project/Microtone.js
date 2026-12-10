@@ -7,7 +7,7 @@
 //                        differs in case, a 16-bit mono sample with a `smpl`
 //                        loop, two crossfaded velocity layers (xfin/xfout), a
 //                        release-trigger region and a round robin (both left
-//                        out), a missing sample and a FLAC one (reported)
+//                        out), a missing sample and a damaged FLAC one (reported)
 //   Lib/Keys/inc/head.sfzh   the #include'd header (paths relative to piano.sfz)
 //   Lib/Keys/switch.sfz  two keyswitched articulations (sw_last + sw_label),
 //                        the second the default

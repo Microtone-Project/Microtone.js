@@ -4,6 +4,16 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.3.5 (2026-12-10)
+
+**SFZ instruments recorded in AIFF, FLAC or Ogg Vorbis now go into the soundfont library whole**: their samples are read as a WAV's are, where before every region naming one was left out.
+
+- **Add SFZ folder…** reads AIFF and AIFF-C (any bit depth, either byte order, floating point), FLAC and Ogg Vorbis samples, whatever their file names say.
+- Loops and root keys come along: an AIFF's sustain loop and base note, and the loop a FLAC file kept from the WAV or AIFF it was encoded from.
+- A FLAC sample is lossless; an archive built from Ogg Vorbis samples is marked as having a lossy source in the library's **About**.
+- A sample whose audio turns out damaged (a FLAC that fails its checksum, a file cut short) plays silence and is named in the archive's notes, instead of stopping the whole folder.
+- `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.
