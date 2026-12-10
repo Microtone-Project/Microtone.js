@@ -561,6 +561,7 @@
   --radius-lg: 8px;       /* modals, menus, canvas frames, drop zones */
   --weight-button: 400;   /* every button label */
   --weight-proceed: 600;  /* the Proceed label: --weight-button + 200, never less */
+  --hrule-thick: 8px;
 }
 
 /* ── SCRIM ─────────────────────────────────────────────────────────────
@@ -2352,7 +2353,7 @@ button.nota-assign { font-size: 0.85rem; }
   border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.25rem 0.4rem;
 }
 .bank-pack .modal-field:has(textarea) { align-items: flex-start; }
-.files-online { margin-top: 2rem; padding-top: 1rem; border-top: 8px solid var(--border); }
+.files-online { margin-top: 2rem; padding-top: 1rem; border-top: var(--hrule-thick) solid var(--border); }
 .files-online-head { margin: 0 0 0.75rem; font-size: 1rem; color: var(--fg2); }
 .files-online-count { color: var(--dim); font-size: 0.9rem; font-weight: normal; }
 .files-online-blurb { margin: 0 0 0.75rem; color: var(--fg2); }
@@ -2554,7 +2555,7 @@ button.nota-assign { font-size: 0.85rem; }
 }
 /* A layered instrument's layers laid open (item 412): one after another,
    divided by thick rules — not cards — each under its name. */
-.flat-layer { border-top: 6px solid var(--border); margin-top: 1rem; padding-top: 0.5rem; }
+.flat-layer { border-top: var(--hrule-thick) solid var(--border); margin-top: 1rem; padding-top: 0.5rem; }
 .flat-layer-head {
   display: flex; align-items: center; gap: 0.8rem;
   color: var(--accent); font-size: 0.75rem; font-weight: 700;

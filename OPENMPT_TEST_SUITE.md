@@ -2,7 +2,7 @@
 
 A developer's record, not a feature list: how Microtone's converters and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's converter for its format, played by the Taud engine, and compared with libopenmpt's rendering of the original, which passes nearly all of them. Both renders stop where the song ends (libopenmpt's 100 ms fade-out past the end is switched off).
 
-Results as of commit `71b7a27d7e` (2026-12-09), libopenmpt 0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg. Regenerate with `node tools/openmpt-suite.js run --write` and `node tools/openmpt-suite.js doc` (from `microtone-worker/`; the modules are fetched with `node tools/openmpt-suite.js fetch`).
+Results as of commit `dbb307036a` (2026-12-09), libopenmpt 0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg. Regenerate with `node tools/openmpt-suite.js run --write` and `node tools/openmpt-suite.js doc` (from `microtone-worker/`; the modules are fetched with `node tools/openmpt-suite.js fetch`).
 
 ## How a test is judged
 
@@ -29,7 +29,7 @@ The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithe
 | MOD | 23 | 3 | 5 | 15 | 0 |
 | S3M | 22 | 0 | 5 | 17 | 0 |
 | XM | 81 | 31 | 20 | 30 | 0 |
-| IT | 124 | 39 | 28 | 57 | 0 |
+| IT | 124 | 40 | 31 | 53 | 0 |
 
 ## Left unimplemented, and why
 
@@ -205,7 +205,7 @@ Descriptions: [OpenMPT wiki, IT test cases](https://wiki.openmpt.org/Development
 |---|---|---|---|---|---|
 | [Autovibrato-Reset.it](https://resources.openmpt.org/player_tests/it/Autovibrato-Reset.it) | Passes | `8bb6c97159` | 0.1 / 0.2 | 1.00 / 0.99 |  |
 | [Bidi-Loops.it](https://resources.openmpt.org/player_tests/it/Bidi-Loops.it) | Approximate | `8bb6c97159` | 3.0 / 3.0 | 0.82 / 0.82 |  |
-| [BidiPrecision.it](https://resources.openmpt.org/player_tests/it/BidiPrecision.it) | Fails | `8bb6c97159` | 32.2 / 32.2 | 0.44 / 0.44 |  |
+| [BidiPrecision.it](https://resources.openmpt.org/player_tests/it/BidiPrecision.it) | Fails | `8bb6c97159` | 25.4 / 25.4 | 0.67 / 0.67 |  |
 | [CarryCompatGxxPortaWithIns.it](https://resources.openmpt.org/player_tests/it/CarryCompatGxxPortaWithIns.it) | Fails | `8bb6c97159` | 0.3 / 0.9 | 0.23 / 0.96 |  |
 | [CarryNNA.it](https://resources.openmpt.org/player_tests/it/CarryNNA.it) | Fails | `8bb6c97159` | 6.0 / 0.4 | 0.79 / 1.00 |  |
 | [cut-carry.it](https://resources.openmpt.org/player_tests/it/cut-carry.it) | Approximate | `71b7a27d7e` | 5.6 / 5.7 | 0.99 / 0.99 | Fixed: SCx now cuts the note (S $D01x) instead of becoming ScreamTracker's mute S $Cx00, which a later volume brings back. |
@@ -238,17 +238,17 @@ Descriptions: [OpenMPT wiki, IT test cases](https://wiki.openmpt.org/Development
 | [freqreset-noins.it](https://resources.openmpt.org/player_tests/it/freqreset-noins.it) | Passes | `71b7a27d7e` | 0.1 / 0.1 | 1.00 / 1.00 | Fixed: An instrument's sample ranges now start at the pitch word their first key is written in; rounding put some keys half a word below their range, and they played the instrument's base sample. |
 | [globalvol-invalid.it](https://resources.openmpt.org/player_tests/it/globalvol-invalid.it) | Passes | `71b7a27d7e` | 0.0 / 0.0 | 1.00 / 1.00 | Fixed: V81...VFF are out of range and change nothing in Impulse Tracker; they are now dropped instead of setting the global volume to full. |
 | [GlobalVolFirstTick.it](https://resources.openmpt.org/player_tests/it/GlobalVolFirstTick.it) | Approximate | `8bb6c97159` | 3.9 / 3.9 | 1.00 / 1.00 |  |
-| [GlobalVolume-Macro.it](https://resources.openmpt.org/player_tests/it/GlobalVolume-Macro.it) | Approximate | `37aa163666` | 4.9 / 1.1 | 0.90 / 0.99 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated. Unimplemented: Built on the u and v macro letters (left out, see above); libopenmpt's render also varies with volume swing. |
-| [gxsmp.it](https://resources.openmpt.org/player_tests/it/gxsmp.it) | Passes | `71b7a27d7e` | 0.3 / 0.2 | 0.99 / 1.00 | Fixed: A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it. |
-| [gxsmp2.it](https://resources.openmpt.org/player_tests/it/gxsmp2.it) | Approximate | `71b7a27d7e` | 2.2 / 0.3 | 0.94 / 1.00 | Fixed: Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. |
+| [GlobalVolume-Macro.it](https://resources.openmpt.org/player_tests/it/GlobalVolume-Macro.it) | Approximate | `37aa163666` | 5.3 / 1.2 | 0.90 / 0.99 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated. Unimplemented: Built on the u and v macro letters (left out, see above); libopenmpt's render also varies with volume swing. |
+| [gxsmp.it](https://resources.openmpt.org/player_tests/it/gxsmp.it) | Passes | `71b7a27d7e` | 0.3 / 0.3 | 0.99 / 1.00 | Fixed: A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it. |
+| [gxsmp2.it](https://resources.openmpt.org/player_tests/it/gxsmp2.it) | Approximate | `71b7a27d7e` | 2.3 / 0.2 | 0.94 / 1.00 | Fixed: Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. |
 | [gxxtest.it](https://resources.openmpt.org/player_tests/it/gxxtest.it) | Fails | `8bb6c97159` | 0.8 / 7.0 | 0.83 / 0.99 |  |
 | [InitialNoteMemory.it](https://resources.openmpt.org/player_tests/it/InitialNoteMemory.it) | Passes | `8bb6c97159` | 0.0 / 0.0 | 1.00 / 1.00 |  |
 | [InitialNoteMemoryInstrMode.it](https://resources.openmpt.org/player_tests/it/InitialNoteMemoryInstrMode.it) | Passes | `71b7a27d7e` | 0.0 / 0.0 | 1.00 / 1.00 | Fixed: A note without an instrument number, on a channel whose instrument maps it to no sample, now strikes nothing; and a lone instrument number strikes the channel's last note (C-0 at the start) when it names another instrument. |
 | [ins-flt-porta-reset.it](https://resources.openmpt.org/player_tests/it/ins-flt-porta-reset.it) | Passes | `37aa163666` | 0.9 / 0.4 | 0.97 / 1.00 |  |
-| [ins-oc.it](https://resources.openmpt.org/player_tests/it/ins-oc.it) | Fails | `8bb6c97159` | 14.1 / 1.8 | 0.72 / 0.94 |  |
-| [ins-ox.it](https://resources.openmpt.org/player_tests/it/ins-ox.it) | Fails | `8bb6c97159` | 10.1 / 1.6 | 0.61 / 0.95 | Fixed: Improved: without Old Effects an instrument number beside or after a note-off sets only the volume, and a lone one naming the instrument the channel holds only resets the volume. What still differs is not yet investigated. |
-| [ins-xc.it](https://resources.openmpt.org/player_tests/it/ins-xc.it) | Fails | `8bb6c97159` | 16.6 / 1.8 | 0.75 / 0.95 | Accepted: Improved as ins-ox.it. With Compatible Gxx Impulse Tracker also resets the envelopes beside a tone portamento after a note-off and keeps the note released; Taud's instrument byte would lift the key-off and hold the note for ever, so the reset is left out. |
-| [ins-xx.it](https://resources.openmpt.org/player_tests/it/ins-xx.it) | Fails | `8bb6c97159` | 0.5 / 1.5 | 0.62 / 0.96 | Accepted: The loops now play as Impulse Tracker's: the sustain loop forwards while the key is held, then the regular loop over the same span ping-pong after release, from a loop list. What remains is the right side, about 3 dB quieter for the first 150 ms of every strike while the left matches; not traced yet. |
+| [ins-oc.it](https://resources.openmpt.org/player_tests/it/ins-oc.it) | Fails | `8bb6c97159` | 14.1 / 1.8 | 0.78 / 0.94 |  |
+| [ins-ox.it](https://resources.openmpt.org/player_tests/it/ins-ox.it) | Fails | `8bb6c97159` | 10.1 / 1.6 | 0.83 / 0.95 | Fixed: Improved: without Old Effects an instrument number beside or after a note-off sets only the volume, and a lone one naming the instrument the channel holds only resets the volume. What still differs is not yet investigated. |
+| [ins-xc.it](https://resources.openmpt.org/player_tests/it/ins-xc.it) | Fails | `8bb6c97159` | 16.6 / 1.8 | 0.89 / 0.95 | Accepted: Improved as ins-ox.it. With Compatible Gxx Impulse Tracker also resets the envelopes beside a tone portamento after a note-off and keeps the note released; Taud's instrument byte would lift the key-off and hold the note for ever, so the reset is left out. |
+| [ins-xx.it](https://resources.openmpt.org/player_tests/it/ins-xx.it) | Approximate | `dbb307036a` | 0.5 / 1.5 | 0.92 / 0.96 | Accepted: The loops now play as Impulse Tracker's: the sustain loop forwards while the key is held, then the regular loop over the same span ping-pong after release, from a loop list. What remains is the right side, about 3 dB quieter for the first 150 ms of every strike while the left matches; not traced yet. |
 | [InstrAfterMultisamplePorta.it](https://resources.openmpt.org/player_tests/it/InstrAfterMultisamplePorta.it) | Fails | `8bb6c97159` | 39.8 / 39.8 | 0.29 / 0.29 |  |
 | [InstrumentNumberChange.it](https://resources.openmpt.org/player_tests/it/InstrumentNumberChange.it) | Approximate | `71b7a27d7e` | 4.0 / 0.4 | 0.99 / 1.00 | Fixed: An instrument number naming no instrument now voids the cell's note and instrument, and a lone instrument number strikes the last note again when it names another instrument. |
 | [JxxTicks.it](https://resources.openmpt.org/player_tests/it/JxxTicks.it) | Fails | `8bb6c97159` | 0.1 / 0.2 | 0.40 / 0.97 |  |
@@ -287,19 +287,19 @@ Descriptions: [OpenMPT wiki, IT test cases](https://wiki.openmpt.org/Development
 | [PortaResetAfterRetrigger.it](https://resources.openmpt.org/player_tests/it/PortaResetAfterRetrigger.it) | Fails | `8bb6c97159` | 20.9 / 22.8 | 0.34 / 0.38 |  |
 | [PortaSample.it](https://resources.openmpt.org/player_tests/it/PortaSample.it) | Approximate | `37aa163666` | 0.2 / 0.2 | 0.80 / 1.00 |  |
 | [PortaSampleCompat.it](https://resources.openmpt.org/player_tests/it/PortaSampleCompat.it) | Approximate | `37aa163666` | 2.5 / 0.2 | 0.80 / 1.00 |  |
-| [RandomPan.it](https://resources.openmpt.org/player_tests/it/RandomPan.it) | Fails | `8bb6c97159` | 19.0 / 17.0 | 0.94 / 0.80 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
-| [RandomWaveform.it](https://resources.openmpt.org/player_tests/it/RandomWaveform.it) | Fails | `8bb6c97159` | 10.5 / 12.6 | 0.96 / 0.94 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [RandomPan.it](https://resources.openmpt.org/player_tests/it/RandomPan.it) | Fails | `8bb6c97159` | 17.8 / 21.0 | 0.93 / 0.72 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [RandomWaveform.it](https://resources.openmpt.org/player_tests/it/RandomWaveform.it) | Fails | `8bb6c97159` | 10.7 / 13.3 | 0.96 / 0.94 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
 | [ResetEnvNoteOffOldFx.it](https://resources.openmpt.org/player_tests/it/ResetEnvNoteOffOldFx.it) | Fails | `8bb6c97159` | 16.5 / 9.3 | 0.99 / 0.99 |  |
-| [ResetEnvNoteOffOldFx2.it](https://resources.openmpt.org/player_tests/it/ResetEnvNoteOffOldFx2.it) | Fails | `8bb6c97159` | 17.6 / 0.5 | 0.99 / 0.99 |  |
+| [ResetEnvNoteOffOldFx2.it](https://resources.openmpt.org/player_tests/it/ResetEnvNoteOffOldFx2.it) | Approximate | `dbb307036a` | 3.0 / 0.5 | 1.00 / 0.99 |  |
 | [retrig-short.it](https://resources.openmpt.org/player_tests/it/retrig-short.it) | Approximate | `8bb6c97159` | 3.8 / 3.8 | 0.99 / 0.99 |  |
 | [retrig.it](https://resources.openmpt.org/player_tests/it/retrig.it) | Approximate | `8bb6c97159` | 5.2 / 1.6 | 0.89 / 0.93 |  |
 | [s77.it](https://resources.openmpt.org/player_tests/it/s77.it) | Fails | `8bb6c97159` | 10.7 / 0.8 | 0.74 / 1.00 |  |
 | [S7B_StillAppliesFilter.it](https://resources.openmpt.org/player_tests/it/S7B_StillAppliesFilter.it) | Fails | `8bb6c97159` | 39.8 / 39.8 | 0.42 / 0.42 |  |
 | [s7xinsnum.it](https://resources.openmpt.org/player_tests/it/s7xinsnum.it) | Passes | `8bb6c97159` | 0.4 / 0.6 | 0.99 / 0.99 |  |
 | [SampleNumberChange.it](https://resources.openmpt.org/player_tests/it/SampleNumberChange.it) | Passes | `8bb6c97159` | 0.3 / 0.3 | 0.99 / 1.00 |  |
-| [SampleSustainAfterPorta.it](https://resources.openmpt.org/player_tests/it/SampleSustainAfterPorta.it) | Fails | `8bb6c97159` | 0.3 / 0.5 | 0.77 / 0.99 |  |
-| [SampleSustainAfterPortaCompatGxx.it](https://resources.openmpt.org/player_tests/it/SampleSustainAfterPortaCompatGxx.it) | Fails | `8bb6c97159` | 2.9 / 0.4 | 0.79 / 0.99 |  |
-| [SampleSustainAfterPortaInstrMode.it](https://resources.openmpt.org/player_tests/it/SampleSustainAfterPortaInstrMode.it) | Approximate | `71b7a27d7e` | 1.1 / 0.3 | 0.80 / 0.99 | Fixed: Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. |
+| [SampleSustainAfterPorta.it](https://resources.openmpt.org/player_tests/it/SampleSustainAfterPorta.it) | Approximate | `dbb307036a` | 2.6 / 0.5 | 0.99 / 0.99 |  |
+| [SampleSustainAfterPortaCompatGxx.it](https://resources.openmpt.org/player_tests/it/SampleSustainAfterPortaCompatGxx.it) | Approximate | `dbb307036a` | 5.1 / 0.4 | 0.90 / 0.99 |  |
+| [SampleSustainAfterPortaInstrMode.it](https://resources.openmpt.org/player_tests/it/SampleSustainAfterPortaInstrMode.it) | Approximate | `71b7a27d7e` | 4.1 / 0.3 | 0.85 / 0.99 | Fixed: Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. |
 | [sbx-priority.it](https://resources.openmpt.org/player_tests/it/sbx-priority.it) | Fails | `8bb6c97159` | 36.8 / 31.9 | 1.00 / 1.00 |  |
 | [SCx-Reset.it](https://resources.openmpt.org/player_tests/it/SCx-Reset.it) | Fails | `8bb6c97159` | 16.9 / 16.9 | 0.88 / 0.88 | Fixed: Improved: SCx beside a note and a volume-column tone portamento cuts nothing, and a lone instrument number naming the instrument the channel holds no longer looks its sample up again at the slid pitch. What still differs is not yet investigated. |
 | [scx.it](https://resources.openmpt.org/player_tests/it/scx.it) | Approximate | `71b7a27d7e` | 1.6 / 1.9 | 1.00 / 0.94 | Fixed: SCx now cuts the note (S $D01x) instead of muting it, and a lone instrument number after a cut strikes the last note again. |
@@ -307,18 +307,18 @@ Descriptions: [OpenMPT wiki, IT test cases](https://wiki.openmpt.org/Development
 | [SmpInsPanSurround.it](https://resources.openmpt.org/player_tests/it/SmpInsPanSurround.it) | Approximate | `71b7a27d7e` | 4.1 / 3.0 | 1.00 / 1.00 | Fixed: A surround channel (header pan 100, or S91) now plays at the centre, as libopenmpt renders it, and its notes without a default pan go back there. |
 | [StoppedInstrSwap.it](https://resources.openmpt.org/player_tests/it/StoppedInstrSwap.it) | Fails | `8bb6c97159` | 15.7 / 15.7 | 0.65 / 0.65 | Fixed: Improved: an instrument number after a note-off is remembered for the next note without one, and a lone one strikes the last note again when the note has stopped. What still differs is not yet investigated. |
 | [surround-pan.it](https://resources.openmpt.org/player_tests/it/surround-pan.it) | Fails | `37aa163666` | 4.5 / 7.8 | 0.99 / 0.92 | Panbrello on a surround channel is now dropped, but pan swing still moves a note there; in Impulse Tracker a surround channel ignores every pan. |
-| [SusAfterLoop.it](https://resources.openmpt.org/player_tests/it/SusAfterLoop.it) | Approximate | `8bb6c97159` | 2.7 / 1.0 | 0.86 / 0.98 |  |
+| [SusAfterLoop.it](https://resources.openmpt.org/player_tests/it/SusAfterLoop.it) | Passes | `dbb307036a` | 0.8 / 1.0 | 0.99 / 0.98 |  |
 | [SwapNNA.it](https://resources.openmpt.org/player_tests/it/SwapNNA.it) | Fails | `8bb6c97159` | 27.6 / 27.6 | 0.31 / 0.31 |  |
 | [swaptest.it](https://resources.openmpt.org/player_tests/it/swaptest.it) | Fails | `8bb6c97159` | 22.6 / 22.6 | 0.88 / 0.88 |  |
-| [swing1.it](https://resources.openmpt.org/player_tests/it/swing1.it) | Fails | `71b7a27d7e` | 9.3 / 9.3 | 0.99 / 0.99 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [swing1.it](https://resources.openmpt.org/player_tests/it/swing1.it) | Fails | `71b7a27d7e` | 6.2 / 6.2 | 0.99 / 0.99 |  |
 | [swing2.it](https://resources.openmpt.org/player_tests/it/swing2.it) | Passes | `8bb6c97159` | 0.0 / 0.0 | 1.00 / 1.00 |  |
-| [swing3.it](https://resources.openmpt.org/player_tests/it/swing3.it) | Fails | `8bb6c97159` | 7.8 / 7.8 | 0.95 / 0.95 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
-| [swing4.it](https://resources.openmpt.org/player_tests/it/swing4.it) | Fails | `8bb6c97159` | 8.6 / 8.6 | 0.98 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
-| [swing5.it](https://resources.openmpt.org/player_tests/it/swing5.it) | Fails | `8bb6c97159` | 7.7 / 7.7 | 0.98 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [swing3.it](https://resources.openmpt.org/player_tests/it/swing3.it) | Fails | `8bb6c97159` | 8.3 / 8.3 | 0.98 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [swing4.it](https://resources.openmpt.org/player_tests/it/swing4.it) | Fails | `8bb6c97159` | 8.3 / 8.3 | 0.98 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [swing5.it](https://resources.openmpt.org/player_tests/it/swing5.it) | Fails | `8bb6c97159` | 8.1 / 8.1 | 0.97 / 0.97 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
 | [tickdelay.it](https://resources.openmpt.org/player_tests/it/tickdelay.it) | Approximate | `71b7a27d7e` | 0.7 / 5.5 | 1.00 / 1.00 | Accepted: The pans agree once the comparison maps libopenmpt's linear pan law onto Taud's. What remains: the second note's tail ends one 10 ms window sooner than libopenmpt's, and ours carries a faint −57 dB on the right between the notes. |
-| [tremolo.it](https://resources.openmpt.org/player_tests/it/tremolo.it) | Fails | `8bb6c97159` | 8.8 / 1.1 | 0.97 / 0.99 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [tremolo.it](https://resources.openmpt.org/player_tests/it/tremolo.it) | Fails | `8bb6c97159` | 9.0 / 1.1 | 0.97 / 0.99 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
 | [vibrato-oldfx.it](https://resources.openmpt.org/player_tests/it/vibrato-oldfx.it) | Approximate | `8bb6c97159` | 0.4 / 0.5 | 0.85 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
-| [vibrato.it](https://resources.openmpt.org/player_tests/it/vibrato.it) | Passes | `71b7a27d7e` | 0.4 / 0.5 | 0.95 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
+| [vibrato.it](https://resources.openmpt.org/player_tests/it/vibrato.it) | Passes | `71b7a27d7e` | 0.4 / 0.5 | 0.94 / 0.98 | Random by design: libopenmpt's own renders differ from run to run, so this one is not gated.  |
 | [VibratoDouble.it](https://resources.openmpt.org/player_tests/it/VibratoDouble.it) | Passes | `8bb6c97159` | 0.0 / 0.1 | 0.97 / 1.00 |  |
 | [VibratoSweep0.it](https://resources.openmpt.org/player_tests/it/VibratoSweep0.it) | Passes | `8bb6c97159` | 0.0 / 0.0 | 1.00 / 1.00 |  |
 | [vol-env-carry.it](https://resources.openmpt.org/player_tests/it/vol-env-carry.it) | Fails | `8bb6c97159` | 7.2 / 0.2 | 0.83 / 1.00 |  |
