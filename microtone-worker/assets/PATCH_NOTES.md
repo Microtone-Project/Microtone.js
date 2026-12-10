@@ -22,6 +22,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Logic's filter, LFOs and modulation routings, and loop crossfades, are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
 - `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
 
+**The grids paint much faster with Narrow arguments on**: the Timeline and the pattern panes drop to roughly half the frame time they took, close to the plain grid's.
+
+- Fixed: turning on **Narrow arguments** (Settings → User interface) made the grids noticeably slower than the whole-character or 1-cell and 2-cell views, on the website and in the desktop app; every digit changed the canvas' typeface twice, and a row now draws its digits in one go.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.
