@@ -51,10 +51,11 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
     reads amp_random as 0…+x dB, so the region is raised x/2 dB and swung
     ±x/2 dB; pan_random is taken as ±x around the region's pan. An
     instrument whose regions differ takes the largest (reported).
-  * Crossfades (xfin_/xfout_ by velocity or key), amp_velcurve_N, amp_keytrack
-    and the ampeg_vel2* modulations are cut into velocity and key BANDS — a
-    zone each, at the band's middle — since a zone's gain cannot vary inside
-    it in SoundFont 2.
+  * Crossfades (xfin_/xfout_ by velocity or key), amp_velcurve_N, an
+    amp_veltrack other than 100, amp_keytrack and the ampeg_vel2* modulations
+    are cut into velocity and key BANDS — a zone each, at the band's middle —
+    since a zone's gain cannot vary inside it in SoundFont 2. amp_veltrack
+    between 0 and 100 blends in amplitude, as sfizz plays it (velocity_gain).
   * Levels: volume (+ the ARIA group/master/global volumes and amplitude) is
     initialAttenuation, written at 2.5× its centibels because the players SF2
     banks are voiced for (and Microtone's converter) apply 0.4 of it. A
@@ -781,6 +782,27 @@ def velcurve(cx):
     return at
 
 
+def velocity_gain(points, veltrack):
+    """A region's gain at velocity v (0…127) as a function, or None when it
+    is SoundFont's default (amp_veltrack 100 and no amp_velcurve_N: (v/127)²,
+    the default velocity modulator's own curve).
+
+    sfizz's rule (tsvm reference_materials/sfz/sfizz/RegionStateful.cpp
+    `velocityCurve`; the SFZ reference defines only 0 and 100): c(v) is the
+    amp_velcurve_N curve, else (v/127)²; with t = amp_veltrack / 100 the gain
+    is 1 − t·(1 − c) for t ≥ 0 and |t|·(1 − c) below — a blend in AMPLITUDE,
+    so 50 lifts the quietest note to about −6 dB, not to half its decibels;
+    at 0 the curve is ignored."""
+    if points is None and veltrack == 100:
+        return None
+    t = veltrack / 100.0
+
+    def at(v):
+        c = points(v) if points is not None else (v / 127.0) ** 2
+        return 1.0 - t * (1.0 - c) if t >= 0 else -t * (1.0 - c)
+    return at
+
+
 BAND_DB = 1.5        # a band's gain moves at most this far (dB) …
 BAND_TIME = 0.25     # … and its envelope times a quarter octave (~19 %)
 MAX_BANDS = 8        # per region and axis: past it, both tolerances widen
@@ -890,8 +912,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     amp_random = max(0.0, min(24.0, cx.f('amp_random'))) if randoms else 0.0
     pan_random = max(0.0, min(100.0, abs(cx.f('pan_random')))) if randoms else 0.0
     gain_db += amp_random / 2
-    veltrack = cx.f('amp_veltrack', 100.0)
-    curve = velcurve(cx)
+    curve = velocity_gain(velcurve(cx), cx.f('amp_veltrack', 100.0))
     keytrack = cx.f('amp_keytrack')
     keycenter = cx.key('amp_keycenter', 60)
     xfk = (cx.key('xfin_lokey', 0), cx.key('xfin_hikey', 0),
@@ -1031,11 +1052,11 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     if fvt and filt:
         # velocity, linear, unipolar positive → initialFilterFc
         mods.append((0x0002, G['initialFilterFc'], max(-12000, min(12000, fvt)), 0, 0))
-    if veltrack != 100 or curve is not None:
+    if curve is not None:
         # replaces the default velocity → attenuation modulator (§8.4.1,
-        # same source, destination, amount source and transform)
-        amt = 0 if curve is not None else round(960 * veltrack / 100.0)
-        mods.append((0x0502, G['initialAttenuation'], amt, 0, 0))
+        # same source, destination, amount source and transform) by none:
+        # the velocity's gain is the zones' own, cut into bands (vel_sig)
+        mods.append((0x0502, G['initialAttenuation'], 0, 0, 0))
 
     lfo = {}
     if cx.f('pitchlfo_depth') and cx.f('pitchlfo_freq') > 0:

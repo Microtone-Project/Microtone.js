@@ -13,6 +13,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A FLAC sample is lossless; an archive built from Ogg Vorbis samples is marked as having a lossy source in the library's **About**.
 - A sample whose audio turns out damaged (a FLAC that fails its checksum, a file cut short) plays silence and is named in the archive's notes, instead of stopping the whole folder.
 - `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
+- Fixed: an SFZ instrument with a velocity tracking between 0 and 100 % (`amp_veltrack`) played its soft notes far too quietly — at 50 % the softest note came out 42 dB down instead of about 6 — because the amount scaled the decibels rather than the amplitude, as SFZ players do; an `amp_veltrack` beside an `amp_velcurve_N` now scales that curve too. Add such a library again to pick it up.
 
 **Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
 

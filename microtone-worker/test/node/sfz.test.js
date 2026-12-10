@@ -250,3 +250,59 @@ test("sfz2sf2: samples beyond the picked folder — the exit names where they ar
   const made = JSON.parse(new TextDecoder().decode(run([...brass, ...libs], "/orch")));
   assert.equal(made.length, 1);
 });
+
+test("sfz2sf2: amp_veltrack between 0 and 100 blends AMPLITUDE (sfizz), and scales a velcurve", () => {
+  // sfizz RegionStateful.cpp velocityCurve: c = velcurve or (v/127)²,
+  // gain = 1 − t(1 − c) for t ≥ 0, |t|(1 − c) below. At 50 the quietest note
+  // is about −6 dB, where half of the default curve's decibels was −42.
+  const tone = Array.from({ length: 2000 }, (_, i) => Math.round(8000 * Math.sin(i / 10)));
+  const text = (s) => new TextEncoder().encode(s);
+  const lay = (files) => files.forEach((f) => {
+    py.FS.mkdirTree(f.path.slice(0, f.path.lastIndexOf("/")));
+    py.FS.writeFile(f.path, f.bytes);
+  });
+  lay([
+    { path: "/vt/Lib/a.wav", bytes: wav([tone]) },
+    { path: "/vt/Lib/half.sfz", bytes: text("<region> sample=a.wav amp_veltrack=50\n") },
+    { path: "/vt/Lib/neg.sfz", bytes: text("<region> sample=a.wav amp_veltrack=-100\n") },
+    { path: "/vt/Lib/curve.sfz", bytes: text("<region> sample=a.wav amp_velcurve_1=0.2 amp_veltrack=50\n") },
+    { path: "/vt/Lib/off.sfz", bytes: text("<region> sample=a.wav amp_veltrack=0 amp_velcurve_64=0.1\n") },
+    { path: "/vt/Lib/full.sfz", bytes: text("<region> sample=a.wav\n") },
+  ]);
+  const got = JSON.parse(py.runPython(`
+import json, sfz2sf2 as S
+presets, recs, gone, wavs, n = S.collect('/vt/Lib', lambda f: None)
+out = {}
+for p in presets:
+    out[p.name] = [dict(lo=z.gens[S.G['velRange']] & 0xff, hi=z.gens[S.G['velRange']] >> 8,
+                        db=z.gain_db, amt=[m[2] for m in z.mods if m[0] == 0x0502])
+                   for z in p.zones]
+json.dumps(dict(zones=out, f=[S.velocity_gain(None, 50)(v) for v in (1, 64, 127)]))`));
+  const blend = (t, c) => (t >= 0 ? 1 - t * (1 - c) : -t * (1 - c));
+  const db = (g) => 20 * Math.log10(g);
+  assert.deepEqual(got.f.map((x) => +x.toFixed(6)),
+    [1, 64, 127].map((v) => +blend(0.5, (v / 127) ** 2).toFixed(6)));
+  const check = (name, gainAt) => {
+    const zs = got.zones[name];
+    assert.ok(zs.length > 1, `${name}: cut into velocity bands`);
+    assert.ok(zs.every((z) => z.amt.join() === "0"), `${name}: the default velocity modulator replaced by none`);
+    // levels relative to the loudest band, against sfizz's at each band's middle
+    const top = Math.max(...zs.map((z) => z.db));
+    const wants = zs.map((z) => db(gainAt(Math.floor((z.lo + z.hi) / 2))));
+    const topWant = Math.max(...wants);
+    zs.forEach((z, i) => {
+      const want = wants[i] - topWant;
+      assert.ok(Math.abs(z.db - top - want) < 1.6, `${name} ${z.lo}–${z.hi}: ${(z.db - top).toFixed(2)} dB, sfizz ${want.toFixed(2)}`);
+    });
+    return zs;
+  };
+  const half = check("half", (v) => blend(0.5, (v / 127) ** 2));
+  assert.ok(half[0].db - Math.max(...half.map((z) => z.db)) > -7, "the quietest band near −6 dB, not −42");
+  check("neg", (v) => blend(-1, (v / 127) ** 2));
+  const curve = (v) => (v <= 1 ? 0.2 : 0.2 + (0.8 * (v - 1)) / 126);
+  check("curve", (v) => blend(0.5, curve(v)));
+  assert.equal(got.zones.off.length, 1, "amp_veltrack=0 ignores the curve: one zone, flat");
+  assert.deepEqual(got.zones.off[0].amt, [0]);
+  assert.equal(got.zones.full.length, 1, "the default: one zone…");
+  assert.deepEqual(got.zones.full[0].amt, [], "…on the default modulator");
+});
