@@ -46,6 +46,8 @@ void tw_set_master_meter(TaudEngine *e, int on, int scramble, int depth, int spa
 int tw_set_imix(TaudEngine *e, const uint8_t *section, uint32_t len);
 int tw_set_lyrics(TaudEngine *e, const uint8_t *section, uint32_t len);
 void tw_set_pitch_ext(TaudEngine *e, const uint8_t *section, uint32_t len);
+void tw_set_loops(TaudEngine *e, const uint8_t *section, uint32_t len);
+void tw_set_releases(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen);
 void tw_set_imix_meter(TaudEngine *e, int slot, int seat);
 void tw_play(TaudEngine *e);
 void tw_stop(TaudEngine *e);

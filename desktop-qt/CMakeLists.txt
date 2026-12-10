@@ -65,9 +65,12 @@ if(MSVC)
 endif()
 target_compile_definitions(taudengine PRIVATE NDEBUG)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(taudengine PRIVATE -O2 -ffp-contract=off -fno-fast-math)
+  # Apple's clang makes a call to an undeclared function an error; GCC only
+  # warns, so a missing tw_* prototype in enginehost.c failed macOS alone.
+  target_compile_options(taudengine PRIVATE -O2 -ffp-contract=off -fno-fast-math
+    -Werror=implicit-function-declaration)
 elseif(MSVC)
-  target_compile_options(taudengine PRIVATE /O2 /fp:precise)
+  target_compile_options(taudengine PRIVATE /O2 /fp:precise /we4013)
 endif()
 include(CheckIPOSupported)
 check_ipo_supported(RESULT MICROTONE_IPO OUTPUT MICROTONE_IPO_WHY LANGUAGES C)
