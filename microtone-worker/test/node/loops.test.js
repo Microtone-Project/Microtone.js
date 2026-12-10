@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { TRACKER_CHUNK, setSamplingRate } from "../../core/engine/constants.js";
 import { makeInstPatch, writePatchesBlob } from "../../core/engine/inst.js";
+import { engineParts } from "../fixtures/engine-parts.js";
 import {
   buildLoopsSection, parseLoopsSection, loopsGuard, ILUP_RECORD,
   LOOP_FORWARD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
@@ -56,7 +57,7 @@ function makeEngine() {
 const recordEntry = (rec, loops, extra = {}) => ({
   inst: 1, patch: ILUP_RECORD, guard: loopsGuard(fieldsOf(rec)), length: LEN, playStart: 0, loops, ...extra,
 });
-const loop = (start, end, dir, phase, count = 0) => ({ start, end, dir, phase, count });
+const loop = (start, end, dir, phase, count = 0, xfade = 0, power = false) => ({ start, end, dir, phase, count, xfade, power });
 
 /** SusAfterLoop.it's shape: a sustain loop at 1000…1300 behind a loop at
  *  100…600 (it2taud writes the sustain loop into the sixteen-bit fields). */
@@ -77,6 +78,10 @@ test("the section round-trips, and a reader stops at an entry it cannot know", (
   const bytes = buildLoopsSection(entries);
   assert.equal(bytes.length, 16 + 24 + 16 + 12);
   assert.deepEqual(parseLoopsSection(bytes).map(({ version, ...e }) => e), entries);
+  const faded = [recordEntry(rec, [loop(1000, 1300, LOOP_FORWARD, PHASE_ALWAYS, 3, 299, true)])];
+  const fb = buildLoopsSection(faded);
+  assert.deepEqual([fb[16 + 8], fb[16 + 10] | (fb[16 + 11] << 8)], [LOOP_FORWARD | 0x10, 299], "bit 4, then the frames");
+  assert.deepEqual(parseLoopsSection(fb).map(({ version, ...e }) => e), faded);
   const later = Uint8Array.from(bytes);
   later[40 + 6] = 1;                     // the second entry: version 1
   assert.equal(parseLoopsSection(later).length, 1, "the first entry stands");
@@ -196,6 +201,53 @@ test("an always loop the playhead has passed is passed over", () => {
   assert.equal(v0(eng).loopIdx, 2, "past the end of the list");
   assert.equal(v0(eng).activeLoopMode, 0);
   near(v0(eng).samplePos, p + TRACKER_CHUNK, "plays on");
+});
+
+test("a crossfade: each pass that jumps fades in the frames one loop back; the last pass plays the sample as it is", () => {
+  for (const power of [false, true]) {
+    const eng = makeEngine();
+    const P = engineParts(eng);
+    const rec = record({ loopStart: 0, loopEnd: 0, loopMode: 0 });
+    eng.uploadInstrument(1, rec);
+    // 1000…1250 (not a whole number of the sine's 100-frame cycles), crossfaded
+    // over its last 100 frames, two jumps: three passes, then on to the end.
+    eng.setLoops(buildLoopsSection([recordEntry(rec, [loop(1000, 1250, LOOP_FORWARD, PHASE_ALWAYS, 2, 100, power)])]));
+    eng.jamNote(0, 0, C4, 1);
+    run(eng, 1);
+    const v = v0(eng), inst = eng.instruments[1], bin = eng.sampleBin;
+    const s = (i) => (bin[i] - 127.5) / 127.5;
+    let jumps = 0, faded = 0, raw = 0;
+    for (let f = 0; f < 2000; f++) {
+      const p = v.samplePos;
+      assert.equal(p, Math.round(p), "a whole frame each output sample");
+      const out = P.fetchTrackerSample(v, inst, 0);
+      const inFade = p >= 1150 && p < 1250;
+      let want = s(p);
+      if (inFade && jumps < 2) {
+        const w = (p - 1150) / 100;
+        want = power ? s(p) * Math.sqrt(1 - w) + s(p - 250) * Math.sqrt(w) : s(p) * (1 - w) + s(p - 250) * w;
+        faded++;
+      } else if (inFade) raw++;
+      assert.ok(Math.abs(out - want) < 1e-12, `${power ? "equal power" : "linear"}, frame ${f} at ${p}: ${out} ≠ ${want}`);
+      if (v.samplePos < p) jumps++;
+    }
+    assert.equal(jumps, 2);
+    assert.equal(faded, 200, "the two passes that jump are faded");
+    assert.equal(raw, 100, "the third pass is not");
+  }
+});
+
+test("a crossfade is limited to the loop and to the frames before its start; a ping-pong loop has none", () => {
+  const eng = makeEngine();
+  const rec = record({ loopStart: 0, loopEnd: 0, loopMode: 0 });
+  eng.uploadInstrument(1, rec);
+  eng.setLoops(buildLoopsSection([recordEntry(rec, [
+    loop(100, 400, LOOP_FORWARD, PHASE_HELD, 0, 5000), loop(1000, 1100, LOOP_FORWARD, PHASE_HELD, 0, 5000, true),
+    loop(2000, 2300, LOOP_PINGPONG, PHASE_ALWAYS, 0, 50, true)])]));
+  eng.jamNote(0, 0, C4, 1);
+  const L = v0(eng).loopList.loops;
+  assert.deepEqual([L[0].xfade, L[1].xfade, L[2].xfade], [100, 100, 0]);
+  assert.deepEqual([L[0].xfadePower, L[1].xfadePower, L[2].xfadePower], [false, true, false]);
 });
 
 test("an entry whose guard no longer matches is not played; a patch's entry is the patch's", () => {

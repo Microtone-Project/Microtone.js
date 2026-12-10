@@ -18,7 +18,9 @@
 //   U32  play start, frames
 //   n ×  U32 loop start, U32 loop end (exclusive), U8 mode (bits 0…1 direction:
 //        1 forward, 2 ping-pong; bits 2…3 phase: 0 always, 1 held only, 2 after
-//        release only), U8 count (0 = for as long as the phase lasts), U16 RESERVED
+//        release only; bit 4 the crossfade's curve, 0 linear, 1 equal power),
+//        U8 count (0 = for as long as the phase lasts), U16 crossfade, frames
+//        (a forward loop's; 0 = none — engine spec §8.2 "Loop crossfades")
 //
 // A reader stops at an entry it cannot know (a later version, a reserved bit,
 // n > 8), keeping the ones before.
@@ -56,7 +58,8 @@ export function loopsGuard(f) {
 
 /** Entries → the payload (null for none). An entry is `{inst, patch (ILUP_RECORD
  *  for the record), guard, length, playStart, loops: [{start, end, dir, phase,
- *  count}]}`. */
+ *  count, xfade, power}]}` — `xfade` the crossfade in frames (0 or absent: none),
+ *  `power` true for an equal-power one. */
 export function buildLoopsSection(entries) {
   const list = [...(entries ?? [])];
   if (list.length === 0) return null;
@@ -77,8 +80,9 @@ export function buildLoopsSection(entries) {
     for (const l of e.loops) {
       dv.setUint32(o, l.start >>> 0, true);
       dv.setUint32(o + 4, l.end >>> 0, true);
-      out[o + 8] = (l.dir & 3) | ((l.phase & 3) << 2);
+      out[o + 8] = (l.dir & 3) | ((l.phase & 3) << 2) | (l.power ? 0x10 : 0);
       out[o + 9] = l.count ?? 0;
+      dv.setUint16(o + 10, (l.xfade ?? 0) & 0xffff, true);
       o += ILUP_LOOP;
     }
   }
@@ -104,8 +108,11 @@ export function parseLoopsSection(payload) {
     let q = o + ILUP_HEADER, stop = false;
     for (let k = 0; k < n; k++, q += ILUP_LOOP) {
       const mode = payload[q + 8], dir = mode & 3, phase = (mode >> 2) & 3;
-      if (dir === 0 || dir === 3 || phase === 3 || (mode & 0xf0) !== 0 || dv.getUint16(q + 10, true) !== 0) { stop = true; break; }
-      e.loops.push({ start: dv.getUint32(q, true), end: dv.getUint32(q + 4, true), dir, phase, count: payload[q + 9] });
+      if (dir === 0 || dir === 3 || phase === 3 || (mode & 0xe0) !== 0) { stop = true; break; }
+      e.loops.push({
+        start: dv.getUint32(q, true), end: dv.getUint32(q + 4, true), dir, phase, count: payload[q + 9],
+        xfade: dv.getUint16(q + 10, true), power: (mode & 0x10) !== 0,
+      });
     }
     if (stop) break;
     out.push(e);

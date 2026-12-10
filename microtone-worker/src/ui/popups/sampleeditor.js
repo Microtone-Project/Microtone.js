@@ -210,6 +210,11 @@ export function openInstSampleEditor(store, slot) {
       if ("start" in change && l.end <= l.start) l.end = Math.min(max, l.start + 1);
       if ("end" in change && l.start >= l.end) l.start = Math.max(0, l.end - 1);
       l.count = Math.max(0, Math.min(255, Math.round(l.count) || 0));
+      // A crossfade reaches back one loop length from before the end: no longer
+      // than the loop nor than the frames before its start; forward loops only.
+      l.xfade = l.dir === LOOP_FORWARD
+        ? Math.max(0, Math.min(0xffff, l.end - l.start, l.start, Math.round(l.xfade ?? 0) || 0)) : 0;
+      l.power = l.xfade > 0 && !!l.power;
       list.loops[k] = l;
       writeList(list);
     }
@@ -295,7 +300,10 @@ export function openInstSampleEditor(store, slot) {
           phase: select([[PHASE_ALWAYS, t("smp.phaseAlways")], [PHASE_HELD, t("smp.phaseHeld")], [PHASE_RELEASED, t("smp.phaseReleased")]],
             l.phase, (v) => editLoop(k, { phase: v })),
           count: numIn(l.count, 255, (v) => editLoop(k, { count: v })),
+          xfade: numIn(l.xfade ?? 0, 0xffff, (v) => editLoop(k, { xfade: v })),
+          power: select([[0, t("smp.xfadeLinear")], [1, t("smp.xfadePower")]], l.power ? 1 : 0, (v) => editLoop(k, { power: v === 1 })),
         };
+        inputs.xfade.disabled = inputs.power.disabled = l.dir !== LOOP_FORWARD;
         listInputs.push(inputs);
         const rm = document.createElement("button");
         rm.textContent = t("smp.loopRemove");
@@ -307,7 +315,8 @@ export function openInstSampleEditor(store, slot) {
         });
         row.append(n, labelled("smp.loopStart", inputs.start), labelled("smp.loopEnd", inputs.end),
           inputs.dir, labelled("smp.loopPhase", inputs.phase),
-          labelled("smp.loopCount", inputs.count, t("smp.loopCountTitle")), rm);
+          labelled("smp.loopCount", inputs.count, t("smp.loopCountTitle")),
+          labelled("smp.loopXfade", inputs.xfade, t("smp.loopXfadeTitle")), inputs.power, rm);
         listBox.appendChild(row);
       });
     }
@@ -320,9 +329,11 @@ export function openInstSampleEditor(store, slot) {
       if (list === null) return;
       list.loops.forEach((l, k) => {
         const inp = listInputs[k];
-        for (const key of ["start", "end", "dir", "phase", "count"]) {
-          if (document.activeElement !== inp[key] && String(inp[key].value) !== String(l[key])) inp[key].value = l[key];
+        const shown = { ...l, xfade: l.xfade ?? 0, power: l.power ? 1 : 0 };
+        for (const key of ["start", "end", "dir", "phase", "count", "xfade", "power"]) {
+          if (document.activeElement !== inp[key] && String(inp[key].value) !== String(shown[key])) inp[key].value = shown[key];
         }
+        inp.xfade.disabled = inp.power.disabled = l.dir !== LOOP_FORWARD;
       });
     }
 

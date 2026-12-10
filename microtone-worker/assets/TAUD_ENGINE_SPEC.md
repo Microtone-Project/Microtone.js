@@ -1524,6 +1524,20 @@ A loop is **open** in a phase of the note: an *always* loop at any time, a *held
 
 This is Impulse Tracker's sustain loop and loop exactly: the list `[sustain loop, held only]`, `[loop, after release only]`. While the key is held, the playhead passes through a loop that lies before the sustain loop; at key-off the loop takes over even behind the playhead, wrapped into it as its mixer wraps an overshoot (`SoundDrivers/MIX.INC`: by the loop's length, a ping-pong loop by twice it), its ping-pong direction kept (`IT_MUSIC.ASM` `GetLoopInformation` changes the loop and leaves the direction flag, which only a new note resets).
 
+#### Loop crossfades
+
+A forward loop of a list may carry a **crossfade** of *X* frames (File Format §9.23), which the voice mixes as it reads: the loop's sample is never rewritten. With `L = end − start`, *X* is first limited to `L` and to `start` — the frames it fades in lie before the start. While the current loop is that loop, the voice moves forwards, the pass will jump — its repeats are not spent (a count of 0 never is) — and no funk-repeat window moves the loop ([§8.4](#8-4-invert-loop-and-funk-repeat)), a read at position `pos` with `end − X ≤ pos < end` sounds
+
+```
+w   = (pos − (end − X)) ÷ X
+out = s(pos) × (1 − w) + s(pos − L) × w                linear
+out = s(pos) × √(1 − w) + s(pos − L) × √w              equal power
+```
+
+each `s` an interpolated read ([§8.3](#8-3-interpolation)) at that position, bytes modified as any read's are; a funk-repeat crossfade under way then mixes into the result as into any read. At the end the jump lands at `pos − L`, the place the fade has reached, and the first frames after it are outside the fade. A pass that will not jump — the last of a count — plays the sample as it is, on into whatever follows the loop's end: this is what makes a run of counted loops through a recording seamless at both ends of each. A release that ends a *held only* loop in the middle of its crossfade ends the crossfade there. A read through a phase offset (an FM operator's phase modulation) takes `pos` as the offset position it reads.
+
+Linear suits a loop whose two ends are alike, which it keeps at their level; equal power one whose ends are not, which it keeps at their power.
+
 #### One-shot samples
 
 A **one-shot** sample (mode 3) plays to its end whatever the key does. A key-off reaching its voice **MUST** be ignored — the pattern's `$0001`, a delayed one, `S $Dxny`'s key-off and release actions, a New Note Action's or a past-note command's note-off, a layer parent's key-off passed down, an audition's release — so the voice is never in key-off: its envelopes stay in their sustain, and its fadeout never starts. A note cut, a note fade (`$0003`, which starts the fadeout without releasing), a fast fade and a duplicate check still end it, and so does the sample's own end. The rule is the SAMPLE's: it holds for a voice that plays a sample of its own — an instrument record's or an Ixmp patch's, a layer of a layered instrument — and not for an OPL, PSG or formant voice, an FM rack, or a layered instrument's own voice, which take their key-offs whatever their loop-mode bits say.
@@ -2179,4 +2193,4 @@ An implementation conforms when all of the following hold.
 - A play-from-row reset returns every lane to the song's start and keeps the playhead's tempo; a chase walks the song's own path from the song start with every row event and tick pass and nothing mixed, stops at the first arrival, falls back to the cue order when that path never arrives, and keeps the lanes' state while deactivating every voice.
 - A note sounds at its whole pitch, the word and the fine nibble below it (§3.1); a sentinel word takes no fraction.
 - A note whose instrument has a release instrument sounds it once, as background voices of its lane at the note's pitch and struck volume, `held × decay ÷ 16` dB down, at the first event §5.10 says lets it go; a continued note only with KEY; a silent one never with LIVE; a stop, a seek or the polyphony limit never. A release fired from the lane's own note follows the lane's `E`, `F`, `G` and `L` until the lane strikes a new note; a `G` or `L` with no instrument byte, the lane's voice quiet, bends it and triggers nothing.
-- A sample with an `ILup` entry plays its loops in list order, each in its phase and for its count, settling at the trigger, at the release and when a count runs out; an *after release only* loop is taken wherever the playhead is, wrapped into it, and any other loop already passed is passed over (§8.2).
+- A sample with an `ILup` entry plays its loops in list order, each in its phase and for its count, settling at the trigger, at the release and when a count runs out; an *after release only* loop is taken wherever the playhead is, wrapped into it, and any other loop already passed is passed over (§8.2). A forward loop's crossfade mixes the frames one loop length back over the frames before its end on every pass that will jump, never on the one that goes on.

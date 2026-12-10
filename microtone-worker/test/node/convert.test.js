@@ -2171,8 +2171,8 @@ test("it2taud: a sample with a sustain loop and a loop gets an ILup list of both
     loop: { beg: 100, end: 600, pingpong: true }, sus: { beg: 1000, end: 1300 } };
   const one = { data, vol: 64, gv: 64, c5: 8363, sus: { beg: 900, end: 1300 } };
   const listOf = [
-    { start: 1000, end: 1300, dir: LOOP_FORWARD, phase: PHASE_HELD, count: 0 },
-    { start: 100, end: 600, dir: LOOP_PINGPONG, phase: PHASE_RELEASED, count: 0 },
+    { start: 1000, end: 1300, dir: LOOP_FORWARD, phase: PHASE_HELD, count: 0, xfade: 0, power: false },
+    { start: 100, end: 600, dir: LOOP_PINGPONG, phase: PHASE_RELEASED, count: 0, xfade: 0, power: false },
   ];
   const strip = (e) => ({ inst: e.inst, patch: e.patch, length: e.length, playStart: e.playStart, loops: e.loops });
 

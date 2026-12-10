@@ -1724,8 +1724,10 @@ def loops_guard(ptr: int, length: int, play_start: int, loop_start: int,
 
 def encode_ilup_payload(entries) -> bytes:
     """Encode ILup entries — dicts {inst, patch (ILUP_RECORD for the record's own
-    sample), guard, length, play_start, loops: [(start, end, dir, phase, count)]}
-    — as one section payload, version 0, in the order given."""
+    sample), guard, length, play_start, loops: [(start, end, dir, phase, count)
+    or (start, end, dir, phase, count, xfade, equal_power)]} — as one section
+    payload, version 0, in the order given. `xfade` is a forward loop's
+    crossfade in frames, `equal_power` its curve (engine spec §8.2)."""
     out = bytearray()
     for e in entries or ():
         loops = e['loops']
@@ -1734,8 +1736,11 @@ def encode_ilup_payload(entries) -> bytes:
         out += struct.pack('<HHHBBII', e['inst'] & 0x3FF, e.get('patch', ILUP_RECORD) & 0xFFFF,
                            e['guard'] & 0xFFFF, 0, len(loops),
                            e['length'] & 0xFFFFFFFF, e.get('play_start', 0) & 0xFFFFFFFF)
-        for (a, b, d, ph, n) in loops:
-            out += struct.pack('<IIBBH', a, b, (d & 3) | ((ph & 3) << 2), n & 0xFF, 0)
+        for lp in loops:
+            a, b, d, ph, n = lp[:5]
+            xf, power = (lp[5], lp[6]) if len(lp) > 5 else (0, False)
+            out += struct.pack('<IIBBH', a, b, (d & 3) | ((ph & 3) << 2) | (0x10 if power else 0),
+                               n & 0xFF, xf & 0xFFFF)
     return bytes(out)
 
 

@@ -231,6 +231,8 @@ typedef struct {
     int dir;                    /* 1 forward, 2 ping-pong: the voice's loop mode */
     int phase;                  /* LOOP_PHASE_* */
     int count;                  /* repeats before the note goes on; 0 = for the phase */
+    int xfade;                  /* crossfade, frames (forward only; clamped to the loop and its start) */
+    bool xfadePower;            /* equal-power crossfade, else linear */
 } TaudLoop;
 typedef struct TaudLoopList {
     int inst, patch;            /* patch -1 = the record's own sample */

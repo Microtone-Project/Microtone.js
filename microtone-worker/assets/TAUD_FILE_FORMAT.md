@@ -2005,9 +2005,11 @@ Each loop:
 |---|---|
 | `U32` | Loop start, frames |
 | `U32` | Loop end, frames (exclusive, as the record's) |
-| `U8` | Bits 0…1 the **direction**: 1 forward, 2 ping-pong; 0 and 3 **RESERVED**. Bits 2…3 the **phase**: 0 **always**, 1 **held only** (until the note is released), 2 **after release only**; 3 **RESERVED**. Bits 4…7 **RESERVED** (0) |
+| `U8` | Bits 0…1 the **direction**: 1 forward, 2 ping-pong; 0 and 3 **RESERVED**. Bits 2…3 the **phase**: 0 **always**, 1 **held only** (until the note is released), 2 **after release only**; 3 **RESERVED**. Bit 4 the **crossfade curve**: 0 linear, 1 equal power. Bits 5…7 **RESERVED** (0) |
 | `U8` | **Count**: how many times the loop repeats before the note goes on; 0 = for as long as its phase lasts |
-| `U16` | **RESERVED** (0) |
+| `U16` | **Crossfade**, frames: 0 for none |
+
+A forward loop with a **crossfade** fades the frames before its start in over the frames before its end, so its jump back is seamless while the sample stays as it was recorded: only the frames before a jump are mixed, and the pass that goes on past the end plays them unchanged ([Engine Spec §8.2](TAUD_ENGINE_SPEC.md#loop-crossfades)). Its frames come from before the loop start, so a crossfade longer than the loop or than the loop start is played as long as the shorter of the two. A ping-pong loop has none: a writer **MUST** write 0 and clear bit 4, and a reader ignores them. Kontakt keeps a crossfade per loop region in frames, and Logic's EXS24 one per zone in milliseconds with an equal-power switch.
 
 **With an entry**, the record's or patch's sample length, play start, loop start, loop end and loop mode bits 0…2 are not what plays: the entry's length and play start are, and its loops ([Engine Spec §8.2](TAUD_ENGINE_SPEC.md#loop-lists)). The pointer, the sampling rate and everything else stay the record's or patch's. A **one-shot** (loop mode 3) stays a one-shot: its entry's length and play start apply, its loops do not. An entry for a **metainstrument** record (OPL, PSG, formant, layered, FM rack) is **IGNORED**: the section is for a sample a record or patch plays as such.
 
@@ -2095,4 +2097,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-03 | `IRel` — release triggers ([§9.22](#9-22-irel-release-triggers)), RESERVED: an instrument's release instrument, sounded when a note is let go, with its flags, decay and a guard over both names. No player acts on it yet |
 | 2026-12-09 | `IRel` is played ([§9.22](#9-22-irel-release-triggers), [Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)): no longer reserved, and the seventh Project-Data section a player must honour. No byte changes meaning |
 | 2026-12-09 | LFO waveforms ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): auto-vibrato waveforms 5 (square up only) and 6 (square down only); byte 186 bit 7 and an `Ixmp` patch's byte 30 bit 3 start the auto-vibrato **half a cycle on**. A record or patch written before has neither (5 and 6 were undefined), so it sounds as it did |
-| 2026-12-10 | `ILup` — sample loops ([§9.23](#9-23-ilup-sample-loops)): a record's or a patch's sample with a list of up to eight loops, each forward or ping-pong, repeated a number of times, in a **phase** of the note (always, held only, after release only), its geometry in 32 bits, in a guarded entry; the eighth Project-Data section a player must honour. A file without the section is unchanged |
+| 2026-12-10 | `ILup` — sample loops ([§9.23](#9-23-ilup-sample-loops)): a record's or a patch's sample with a list of up to eight loops, each forward or ping-pong, repeated a number of times, in a **phase** of the note (always, held only, after release only), a forward loop crossfaded into its start over a number of frames, linearly or at equal power, its geometry in 32 bits, in a guarded entry; the eighth Project-Data section a player must honour. A file without the section is unchanged |

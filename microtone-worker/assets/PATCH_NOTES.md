@@ -36,6 +36,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - The instrument's sample editor shows the **Loop list** and edits it: each loop's start, end, direction, whether it plays always, while the key is held or after it is let go, and how many times it repeats. **Make a loop list** starts one from the instrument's loop, for any sampled instrument; the waveform draws every loop of the list, here and in Advanced Edit's sample display.
 - A sample keeps its loop list through everything that moves it: renumbering, duplicating or cleaning up instruments, deleting or reordering patches, defragmenting the sample pool, importing instruments from another project and exporting a bank.
 - Exporting to IT writes such a sample's sustain loop and loop again, instead of only one of them.
+- A forward loop in the list can **crossfade**: over the frames you choose before its end, the sound from before its start fades in, linearly or at equal power, so the jump back is seamless without rewriting the sample, and the last time round plays on as recorded. Exporting such a list to IT warns that the crossfade is left out.
 
 ## Version 5.3.2 (2026-12-08)
 

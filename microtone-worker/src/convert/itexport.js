@@ -575,7 +575,7 @@ export function itLoopsOf(src) {
   if (list) {
     const L = list.loops;
     const one = (l) => ({ ls: l.start, le: l.end, pingpong: l.dir === LOOP_PINGPONG });
-    if (L.some((l) => l.count !== 0)) return null;
+    if (L.some((l) => l.count !== 0 || (l.xfade ?? 0) !== 0)) return null;   // IT has no counts, no crossfades
     if (L.length === 0) return { loop: null, sus: null };
     if (L.length === 1 && L[0].phase === PHASE_ALWAYS) return { loop: one(L[0]), sus: null };
     if (L.length === 1 && L[0].phase === PHASE_HELD) return { loop: null, sus: one(L[0]) };

@@ -16,6 +16,12 @@
  * formant source, an FM rack's random phase) sees one loop, as ever. Past
  * the end of the list the loop mode is 0 and the voice plays out.
  *
+ * A forward loop may CROSSFADE (§8.2 "Loop crossfades"): over the last
+ * frames before its end, on a pass that will jump, the frames one loop
+ * length back fade in — the frames before its start — so the jump lands where
+ * the fade has arrived. The sampler mixes it (sampler.c loop_xfade_gain); a
+ * pass that goes on plays the sample as it is.
+ *
  * An entry is guarded by a CRC-16 of the sixteen-bit sample fields it stands
  * in for; an entry whose guard does not match the record or patch as it is
  * now is not attached, and the sample plays its sixteen-bit fields. Entries
@@ -119,13 +125,22 @@ void te_set_loops(TaudEngine *e, const uint8_t *s, size_t len)
             uint32_t a = u32le(q), b = u32le(q + 4);
             int mode = q[8];
             int dir = mode & 0x03, phase = (mode >> 2) & 0x03;
-            if (dir == 0 || dir == 3 || phase == 3 || (mode & 0xf0) != 0 || q[10] != 0 || q[11] != 0) { stop = true; break; }
+            int xfade = q[10] | (q[11] << 8);
+            if (dir == 0 || dir == 3 || phase == 3 || (mode & 0xe0) != 0) { stop = true; break; }
             if (!(b > a) || b > (uint32_t)L.length || L.length < 0) valid = false;
             L.loops[k].start = (int)a;
             L.loops[k].end = (int)b;
             L.loops[k].dir = dir;
             L.loops[k].phase = phase;
             L.loops[k].count = q[9];
+            /* A crossfade reaches back one loop length from the frames before
+             * the end: no longer than the loop, nor than the frames before its
+             * start. A ping-pong loop has none. */
+            if (dir == 1 && b > a) {
+                uint32_t most = b - a < a ? b - a : a;
+                L.loops[k].xfade = (uint32_t)xfade < most ? xfade : (int)most;
+                L.loops[k].xfadePower = (mode & 0x10) != 0;
+            }
         }
         if (stop) break;
         o += ILUP_HEADER + (size_t)n * ILUP_LOOP;
