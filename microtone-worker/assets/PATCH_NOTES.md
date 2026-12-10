@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.3.4 (2026-12-09)
+## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.
 
