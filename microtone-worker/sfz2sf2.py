@@ -6,7 +6,7 @@ beside it. This tool reads one .sfz, or every .sfz under a folder, and writes
 ONE SoundFont 2 file: each .sfz is a preset (named by its path under the
 folder), and a sample several instruments share is stored once.
 
-  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar [--16bit]] [--progress] [-v]
+  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar [--16bit]] [--exs] [--progress] [-v]
 
 INPUT is an .sfz file or a folder. OUT defaults to <input>.sf2. Each sample is
 read from its own file only when it is written, so a library of several
@@ -23,6 +23,12 @@ ROUND ROBINS (seq_length/seq_position) and RANDOM LAYERS (lorand/hirand) become
 alternatives that take turns (Ixmp round-robin or random mode), each built as a
 preset of its own and merged into its program. The licence and read-me files
 beside the instruments become the archive's source notes.
+
+With --exs the instruments are Logic's EXS24 ones (.exs) instead: exs24.py,
+beside this script, reads each as SFZ regions — its samples found by name
+anywhere under INPUT, since an .exs names them by its author's own folders —
+and the rest of the conversion is this script's, unchanged
+(TAUD_CONVERSION_NOTES.md "EXS24 instruments").
 
 What SoundFont 2 can say, it says; the rest is approximated or left out, and
 the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
@@ -1259,37 +1265,51 @@ def release_preset(title, regions, gone, zones_of):
     return p
 
 
-def collect(input_path, progress, turns=False):
+def collect(input_path, progress, turns=False, exs=False):
     """Every .sfz under `input_path` (or that file) → (presets, recs, gone,
     wavs, number of .sfz files). With `turns` (--tsar) a preset's round
     robins or random layers are presets of their own in its `alts`, `mode`
-    saying which (alternatives())."""
+    saying which (alternatives()). With `exs` the instruments are Logic's
+    EXS24 ones (.exs, read by exs24.py) instead, their samples found by name
+    anywhere under the folder."""
+    ext = '.exs' if exs else '.sfz'
     if os.path.isdir(input_path):
         root = input_path.rstrip('/')
         files = []
         for d, dirs, fs in os.walk(root):
             dirs.sort()
             for f in fs:
-                if f.lower().endswith('.sfz'):
+                if f.lower().endswith(ext):
                     files.append(os.path.join(d, f))
         files.sort(key=lambda p: os.path.relpath(p, root).replace(os.sep, '/'))
     else:
         root = os.path.dirname(input_path) or '.'
         files = [input_path]
     if not files:
-        sys.exit("error: no .sfz files found")
+        sys.exit(f"error: no {ext} files found")
+    if exs:
+        import exs24
+        # an .exs names its samples by the folders they had on its author's
+        # Mac: look for them under the folder converted (or, for one file,
+        # the folder above it, where an Audio folder usually sits)
+        index = exs24.SampleIndex(root if os.path.isdir(input_path)
+                                  else os.path.dirname(os.path.abspath(root)))
     gone = Unsupported()
     wavs, recs, rec_of = {}, [], {}
     presets = []
     for n, path in enumerate(files):
         progress(0.05 * n / len(files))
         rel = os.path.relpath(path, root).replace(os.sep, '/')
-        title = rel[:-4] if rel.lower().endswith('.sfz') else rel
+        title = rel[:-4] if rel.lower().endswith(ext) else rel
         sfz_dir = os.path.dirname(path) or '.'
         try:
-            regions = parse_sfz(path, sfz_dir)
+            regions = exs_regions(path, index, gone) if exs else parse_sfz(path, sfz_dir)
         except (OSError, UnicodeError) as e:
             print(f"warning: {rel}: {e}")
+            continue
+        except ValueError as e:        # exs24.ExsError: not an instrument it can read
+            print(f"warning: {rel}: {e}")
+            gone.note('.exs files it cannot read')
             continue
         for r in regions:
             r.ctl['sfz_dir'] = sfz_dir
@@ -1386,6 +1406,19 @@ def collect(input_path, progress, turns=False):
                         head.rel, head.rel_flags, head.rel_decay = rp, rp.rel_flags, rp.rel_decay
             presets.append(head)
     return presets, recs, gone, wavs, len(files)
+
+
+def exs_regions(path, index, gone):
+    """An EXS24 instrument's zones as [Region] (exs24.py), in sfz2sf2's own
+    opcodes: the rest of the conversion cannot tell them from an SFZ's."""
+    import exs24
+    with open(path, 'rb') as fh:
+        x = exs24.read_exs(fh.read())
+    out = []
+    for op, group_key, offset in exs24.regions(x, index, gone.note):
+        ctl = {'default_path': '', 'note_offset': offset, 'octave_offset': 0, 'cc': {}}
+        out.append(Region(op, ctl, group_key))
+    return out
 
 
 def note_name(k):
@@ -1804,6 +1837,10 @@ def main():
     ap.add_argument('--tsar', action='store_true',
                     help="write ONE Taud Sound Archive (.tsar), round robins and "
                          "random layers kept")
+    ap.add_argument('--exs', action='store_true',
+                    help="read Logic's EXS24 instruments (.exs) instead of SFZ "
+                         "ones; their samples are found by name under INPUT "
+                         "(needs exs24.py beside this script)")
     ap.add_argument('--16bit', dest='bits16', action='store_true',
                     help="with --tsar: keep the samples at 16 bits (8 by default)")
     ap.add_argument('--source', default=None,
@@ -1833,13 +1870,20 @@ def main():
                 sys.path.insert(0, d)
         import sf2tsar  # noqa: F401 — fail before the work, not after
     inp = args.input.rstrip('/') if len(args.input) > 1 else args.input
-    stem = inp[:-4] if inp.lower().endswith('.sfz') else inp
-    name = args.name or os.path.basename(stem) or 'SFZ'
+    stem = inp[:-4] if inp.lower().endswith(('.sfz', '.exs')) else inp
+    name = args.name or os.path.basename(stem) or ('EXS24' if args.exs else 'SFZ')
     ext = '.tsar' if args.tsar else '.sf2'
     out = args.output or stem + ext
 
-    presets, recs, gone, wavs, nfiles = collect(inp, progress, turns=args.tsar)
+    presets, recs, gone, wavs, nfiles = collect(inp, progress, turns=args.tsar, exs=args.exs)
     if not presets:
+        if args.exs:
+            import exs24
+            if exs24.missing:
+                # One line the app reads (sflibrary.js): the folders the
+                # instruments' samples were in, most-used first
+                where = sorted(exs24.missing, key=lambda k: (-exs24.missing[k], k))
+                sys.exit("error: samples not in the folder: " + ", ".join(where[:3]))
         if gone.outside:
             # One line the app reads (sflibrary.js): the folders, most-used first
             where = sorted(gone.outside, key=lambda k: (-gone.outside[k], k))
@@ -1854,7 +1898,7 @@ def main():
         report.append("opcodes not converted (regions): " + ", ".join(
             f"{k} ({n})" for k, n in sorted(gone.opcodes.items())))
     summary = (" Left out: " + "; ".join(report) + ".") if report else ""
-    print(f"{inp}: {nfiles} SFZ files, {len(presets)} presets, "
+    print(f"{inp}: {nfiles} {'EXS24' if args.exs else 'SFZ'} files, {len(presets)} presets, "
           f"{sum(1 for w in wavs.values() if not isinstance(w, str))} sample files")
     if lowered:
         print(f"  {lowered} presets lowered so their loudest zone needs no boost")
@@ -1894,7 +1938,7 @@ def main():
                              notes=notes, name=name,
                              comment=("Left out: " + "; ".join(report + damaged_report()) + ".")
                              if report or DAMAGED else '',
-                             software='sfz2sf2 3')
+                             software='sfz2sf2 3' + (' exs24' if args.exs else ''))
         print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
               f"{total / 1048576:.2f} MiB")
         progress(1.0)

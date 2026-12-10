@@ -87,11 +87,16 @@ export const SFZ2SF2_SOURCE = "sfz2sf2.py";
  *  sfz2sf2.py, which imports it when it meets one). */
 export const SAMPLEFILES_SOURCE = "samplefiles.py";
 
+/** The reader of Logic's EXS24 instruments (exs24.py, at the app's root
+ *  beside sfz2sf2.py, which reads a folder of them with --exs). */
+export const EXS24_SOURCE = "exs24.py";
+
 /** argv for sfz2sf2 as the library runs it: ONE Taud Sound Archive of the
  *  whole folder (round robins and random layers kept), a manifest naming it,
- *  and "progress F" lines. `source` is the folder's name as it was picked. */
-export function sfzArgv(inPath, outPath, manifestPath, name, source = name) {
-  return [inPath, "--tsar", "-o", outPath, "--manifest", manifestPath,
+ *  and "progress F" lines. `source` is the folder's name as it was picked;
+ *  `exs` reads its EXS24 instruments instead of its SFZ ones. */
+export function sfzArgv(inPath, outPath, manifestPath, name, source = name, { exs = false } = {}) {
+  return [inPath, "--tsar", ...(exs ? ["--exs"] : []), "-o", outPath, "--manifest", manifestPath,
           "--name", name, "--source", source, "--progress"];
 }
 

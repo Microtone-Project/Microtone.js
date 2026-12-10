@@ -1,6 +1,6 @@
 // The File view's Soundfonts tab — the soundfont library (sflibrary.js):
-// soundfonts added here (.sf2 files, a folder of SFZ instruments, or a Taud
-// Sound Archive as it is) are converted in the background into archives and
+// soundfonts added here (.sf2 files, a folder of SFZ or of EXS24 instruments,
+// or a Taud Sound Archive as it is) are converted in the background into archives and
 // kept in this browser, each with a note its owner can leave on it; New… and
 // Import MIDI… offer them beside the bundled GeneralUser GS. An archive's
 // provenance — what it was made from, its copyright, the notes that came with
@@ -55,7 +55,10 @@ export class SoundfontSection {
     const addSfz = button(t("sf.addSfz"), () => this.addSfz());
     addSfz.title = where ? t("sf.addSfzTitleNative", { folder: where }) : t("sf.addSfzTitle");
     addSfz.disabled = !ok;
-    bar.append(add, addSfz);
+    const addExs = button(t("sf.addExs"), () => this.addSfz(true));
+    addExs.title = where ? t("sf.addExsTitleNative", { folder: where }) : t("sf.addExsTitle");
+    addExs.disabled = !ok;
+    bar.append(add, addSfz, addExs);
     if (where) {
       const show = button(t("files.showFolder"), () => opfs.reveal("soundfonts"));
       show.title = where;
@@ -95,7 +98,7 @@ export class SoundfontSection {
       return a;
     };
     cli.append(script("sf2taudify.py", t("sf.cliLink")), " · ", script("sfz2sf2.py", t("sf.cliLinkSfz")),
-               " · ", script("samplefiles.py", t("sf.cliLinkSamples")));
+               " · ", script("samplefiles.py", t("sf.cliLinkSamples")), " · ", script("exs24.py", t("sf.cliLinkExs")));
     parts.push(cli, el("p", "files-disclaimer", where ? t("sf.disclaimerNative", { folder: where }) : t("sf.disclaimer")));
 
     // Keep a note that is being typed: the table is rebuilt under it.
@@ -117,15 +120,16 @@ export class SoundfontSection {
   async add() {
     // .sfArk and .sfz are offered only to say what to do with them instead
     // const files = await pickFiles(".sf2,.gz,.sfark,.sfz", t("dialog.addSoundfonts"));
-    const files = await pickFiles(".sf2,.gz,.sfz,.tsar", t("dialog.addSoundfonts"));
+    const files = await pickFiles(".sf2,.gz,.sfz,.exs,.tsar", t("dialog.addSoundfonts"));
     if (files.length === 0) return;
     await addSoundfontFiles(files, { confirmReplace });
   }
 
-  async addSfz() {
-    const files = await pickFolder(t("dialog.addSfzFolder"));
+  /** A folder of SFZ instruments, or with `exs` of EXS24 ones. */
+  async addSfz(exs = false) {
+    const files = await pickFolder(t(exs ? "dialog.addExsFolder" : "dialog.addSfzFolder"));
     if (files.length === 0) return;
-    await addSfzFolder(files, { confirmReplace });
+    await addSfzFolder(files, { confirmReplace, exs });
   }
 
   _fontRow(sf, converting = new Set()) {
@@ -192,6 +196,7 @@ export class SoundfontSection {
       row("sf.dName", d.name);
       row("sf.dCopyright", d.copyright);
       row("sf.dContents", t("sf.dCounts", { programs: d.programs, samples: d.samples }));
+      row("sf.dComment", d.comment);   // a conversion's "Left out: …"
       // what the samples lost on the way from their recordings (§3.1): a clear
       // bit is no promise, so nothing set reads "none recorded", never "none"
       const lost = SF_LOSSES.filter((x) => d.losses & x.bit);

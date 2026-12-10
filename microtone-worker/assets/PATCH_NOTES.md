@@ -14,6 +14,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A sample whose audio turns out damaged (a FLAC that fails its checksum, a file cut short) plays silence and is named in the archive's notes, instead of stopping the whole folder.
 - `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
 
+**Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
+
+- Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.
+- The samples are found by name anywhere in the folder you pick, since an `.exs` only remembers where they were on its author's Mac; when none is there, the notice says so and names the folders they were kept in.
+- Logic's filter, LFOs and modulation routings, and loop crossfades, are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
+- `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.
