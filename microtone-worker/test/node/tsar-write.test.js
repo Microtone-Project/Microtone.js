@@ -22,6 +22,9 @@ import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { Document } from "../../src/doc/document.js";
 import { tsarExportable, buildTsarExport } from "../../src/doc/tsarexport.js";
 import { tsarBank } from "../../src/doc/tsarbank.js";
+import { parseLoopsSection, loopsGuard, ILUP_RECORD } from "../../core/format/loops-section.js";
+import { nearestMinifloat } from "../../core/format/samplefit.js";
+import { MINIFLOAT_LUT } from "../../core/engine/minifloat.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const docs = TSAR_DOCU_NAMES.map((name) => ({ name, text: readFileSync(root + "assets/" + name) }));
@@ -137,7 +140,7 @@ test("only sampled and layered instruments go into an archive", () => {
  *  sine, so a loop has something to match), unlooped or with `loop`. */
 function sineArchive(specs) {
   const b = new TsarBuilder();
-  for (const { frames, rate = 44100, loop = null, mode = 1, name } of specs) {
+  for (const { frames, rate = 44100, loop = null, mode = 1, name, env = null } of specs) {
     const data = new Uint8Array(44 + 2 * frames);
     const pcm = new DataView(data.buffer, 44);
     for (let f = 0; f < frames; f++) pcm.setInt16(2 * f, Math.round(20000 * Math.sin(f * 0.05) * (1 - f / (2 * frames))), true);
@@ -149,6 +152,10 @@ function sineArchive(specs) {
     const r = new Uint8Array(256);
     w32(r, 0, 0); w16(r, 4, Math.min(0xffff, frames)); w16(r, 6, rate);
     if (loop) { w16(r, 10, loop[0]); w16(r, 12, loop[1]); r[14] = mode; }
+    if (env) {       // a volume envelope of its own: [[value 0…255, minifloat]…], 8-bit
+      r[14] |= 0x40; w16(r, 15, 0x2000);
+      env.forEach(([v, d], k) => { r[21 + 2 * k] = v; r[22 + 2 * k] = d; });
+    }
     const sections = [];
     if (frames > 0xffff) {
       const g = new Uint8Array(24);
@@ -189,14 +196,38 @@ test("minify: samples 8-bit and at most 65535 frames, cut with a synthesized loo
     const a = await programBank(src, 0, { bpm }), b = await programBank(arc, 0, { bpm });
     assert.deepEqual(b.sampleInstImage, a.sampleInstImage);
   }
-  // long, unlooped: the first 65535 frames, a forward loop near the end, the decay; IGeo gone
+  // long, unlooped: its onset, ONE long loop and a tail that fades; the loop
+  // counted (ILup) so the sound lasts as the recording did; IGeo gone
   const long = await readProgram(arc, 1);
   const r = long.records[0].bytes;
-  assert.equal(r[4] | (r[5] << 8), 65535);
-  assert.equal(r[14] & 3, 1, "a synthesized loop plays forward");
-  assert.ok((r[12] | (r[13] << 8)) > (r[10] | (r[11] << 8)));
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const [len, ls, le] = [u16(r, 4), u16(r, 10), u16(r, 12)];
+  assert.ok(len <= 65535);
+  assert.equal(r[14] & 3, 1, "the loop plays forward");
+  assert.equal(len - le, 2048, "the tail follows the loop");
+  assert.ok(le - ls >= 0.3 * 44100, "one long loop");
+  const head = (await readSample(src, 1)).data, cutData = (await readSample(arc, arc.samples.find((s) => s.name === "long").index)).data;
+  for (const f of [0, 1000, 15000]) assert.equal(cutData[f], ((head[f] >> 8) + 128) & 0xff, "the onset untouched");
+  const [lup] = long.sections.filter((s) => s.fourcc === "ILup").map((s) => parseLoopsSection(s.payload));
+  assert.equal(lup.length, 1);
+  assert.equal(lup[0].patch, ILUP_RECORD);
+  assert.equal(lup[0].guard, loopsGuard({ ptr: u32(r, 0), length: len, playStart: u16(r, 8), loopStart: ls, loopEnd: le, loopMode: r[14] }));
+  assert.deepEqual(lup[0].loops.map((l) => [l.start, l.end, l.dir]), [[ls, le, 1]]);
+  const passes = lup[0].loops[0].count + 1;
+  assert.ok(Math.abs(ls + passes * (le - ls) + 2048 - 100000) <= (le - ls) / 2, "the passes last as long as the recording");
+  assert.ok((r[16] & 0x20) !== 0, "a volume curve gives the level back");
+  const last = [...Array(25).keys()].map((k) => [r[21 + 2 * k], r[22 + 2 * k]]).find(([, d]) => d === 0);
+  assert.equal(last[0], 0, "and ends a note a player that loops forever would hold");
   assert.ok(!long.sections.some((s) => s.fourcc === "IGeo"), "nothing left that 16 bits cannot say");
   assert.ok(long.sections.some((s) => s.fourcc === "IFdt"), "fade times stay, for any tempo");
+  // the import keeps the loop list, guarded over the fields it laid out
+  for (const budget of [undefined, 40000]) {
+    const doc = new Document(await programBank(arc, 1, { bpm: 125, budget }));
+    const [e] = doc.loopEntries();
+    assert.ok(e, `the loop list survives the import (budget ${budget})`);
+    const ri = doc.instruments[1];
+    assert.deepEqual(e.loops.map((l) => [l.start, l.end, l.count]), [[ri.sampleLoopStart, ri.sampleLoopEnd, passes - 1]]);
+  }
   // looped inside the cut: kept, cut at the limit, its loop as it was
   const looped = (await readProgram(arc, 2)).records[0].bytes;
   assert.deepEqual([looped[10] | (looped[11] << 8), looped[12] | (looped[13] << 8)], [20000, 30000]);
@@ -204,6 +235,28 @@ test("minify: samples 8-bit and at most 65535 frames, cut with a synthesized loo
   const full = (await readSample(src, 2)).data;
   const mini = (await readSample(arc, arc.samples.find((s) => s.frames === 65535 && s.name === "looped").index)).data;
   for (const f of [0, 777, 65534]) assert.equal(mini[f], ((full[f] >> 8) + 128) & 0xff);
+});
+
+test("minify: a cut window's curve is laid onto the program's own envelope, which keeps its attack", async () => {
+  // an attack of 0.05 s to full, then held
+  const attack = nearestMinifloat(0.05);
+  const src = await openTsar(await bytesOf(sineArchive([{ frames: 100000, name: "long", env: [[0, attack], [255, 0]] }]).build({ source: "test", name: "Env", docs })));
+  const arc = await openTsar(await bytesOf((await minifyTsar(src)).blob));
+  const r = (await readProgram(arc, 0)).records[0].bytes;
+  assert.equal(r[14] & 0x40, 0x40, "still in 8-bit units");
+  const nodes = [];
+  for (let k = 0, t = 0; k < 25; k++) {
+    nodes.push([t, r[21 + 2 * k]]);
+    if (r[22 + 2 * k] === 0) break;
+    t += MINIFLOAT_LUT[r[22 + 2 * k]];
+  }
+  assert.equal(nodes[0][1], 0, "the attack starts from silence");
+  const top = nodes.find(([t]) => t > 0.04 && t < 0.08);
+  assert.ok(top && top[1] >= 250, `full by the attack's end (${JSON.stringify(nodes.slice(0, 4))})`);
+  // then the recording's fall: a sine whose amplitude falls to half by the end
+  const at = (sec) => { let v = 0; for (const [t, x] of nodes) if (t <= sec) v = x; return v; };
+  assert.ok(at(1.5) < at(0.5) && at(1.5) > 0.6 * at(0.5), "the level falls as the recording's does");
+  assert.equal(nodes[nodes.length - 1][1], 0, "and ends");
 });
 
 test("minify the bundled GeneralUser GS: every program without a sample past the limit imports as it did", async () => {

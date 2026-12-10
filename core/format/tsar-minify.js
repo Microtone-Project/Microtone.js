@@ -8,11 +8,15 @@
 // sample of its own: 8-bit (a 16-bit one by its top byte, as an import takes
 // it), at its own rate — never resampled — and at most 65535 frames. A longer
 // window is cut there: after its loop where its first player's loop ends
-// inside the cut, else with a sustain loop synthesized near its end
-// (samplefit.js synthSustainLoop, sf2taudify's and the import's) and the
-// ten-second decay the import gives a window the length limit cuts. Records
-// and patches are pointed at the new samples; IGeo keeps only a rate 16 bits
-// cannot hold; every other section, the strings and the documents stay, so
+// inside the cut, else as its onset and ONE long loop (minify-loop.js),
+// computed from the samples at their own depth, under curves that give the
+// recording's level and darkening back by the clock, laid onto the program's
+// own envelopes (minify-envelopes.js); a sound that ends plays its loop a
+// counted number of times (an ILup loop list). Where no such loop fits, the
+// old way: a sustain loop synthesized near the end (samplefit.js
+// synthSustainLoop) and the ten-second decay. Records and patches are pointed
+// at the new samples; IGeo keeps only a rate 16 bits cannot hold; ILup's
+// entries are guarded anew; every other section, the strings and the documents stay, so
 // IFdt and IVbt still fit the fades and vibratos to any tempo, and ISrc still
 // says what the source said. Folds are not kept. LOSSY, and permanent: the
 // caller says so before it replaces anything.
@@ -22,20 +26,39 @@
 // it is, its samples whole.
 
 import {
-  readProgram, readSample, readWav, readDocs, splitIxmp, joinIxmp, parseGeometry, locate, spanFrames,
-  recordEnvelopes, decayEnvelopes, TSAR_NO_FOLD, TSAR_LOSS_8BIT, TSAR_LOSS_TRUNCATED, TSAR_LOSS_CUT_AFTER_LOOP,
+  readProgram, readSample, readWav, readDocs, splitIxmp, joinIxmp, parseGeometry, parseFadeTimes, locate, spanFrames,
+  TSAR_NO_FOLD, TSAR_LOSS_8BIT, TSAR_LOSS_TRUNCATED, TSAR_LOSS_CUT_AFTER_LOOP,
 } from "./tsar.js";
 import { ixmpChanByteOffset } from "./taud-const.js";
 import { SAMPLE_LEN_LIMIT, SF2_LOOP_HINT, synthSustainLoop } from "./samplefit.js";
 import { TsarBuilder } from "./tsar-write.js";
+import { longLoop } from "./minify-loop.js";
+import { layCurves } from "./minify-envelopes.js";
+import { ILUP_FOURCC, ILUP_RECORD, LOOP_FORWARD, PHASE_ALWAYS, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
 
-const RECORD_REF = 0xffff;          // IGeo's patch field: the record's own sample
+const RECORD_REF = 0xffff;          // IGeo's (and IFdt's) patch field: the record's own sample
 const PCM_CACHE_BYTES = 96 << 20;   // decoded samples kept between programs
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + b[o + 3] * 0x1000000;
 const w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = (v >> 8) & 0xff; };
 const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0x10000) & 0xffff); };
+
+/** One channel of a span at the sample's own depth, as ±1 floats. */
+function floatSpan(pcm, at, len) {
+  const out = new Float32Array(len), ch = pcm.channels, d = pcm.data;
+  const k = pcm.bits === 16 ? 1 / 32768 : 1 / 128, z = pcm.bits === 16 ? 0 : 128;
+  for (let f = 0; f < len; f++) out[f] = (d[(at.off + f) * ch + at.c] - z) * k;
+  return out;
+}
+
+/** The fields ILup's guard covers, of a user's record or patch as they stand. */
+const guardOf = (u, records) => {
+  const b = u.patch ? u.patch.bytes : records.get(u.slot);
+  return u.patch
+    ? loopsGuard({ ptr: u32(b, 7), length: u16(b, 11), playStart: u16(b, 13), loopStart: u16(b, 15), loopEnd: u16(b, 17), loopMode: b[23] })
+    : loopsGuard({ ptr: u32(b, 0), length: u16(b, 4), playStart: u16(b, 8), loopStart: u16(b, 10), loopEnd: u16(b, 12), loopMode: b[14] });
+};
 
 /**
  * The archive `arc` (openTsar) minified, as a Blob.
@@ -135,7 +158,7 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
       if (!w) {
         let data = spanFrames(await pcmOf(at.n), at, u.len);
         let dataR = r ? spanFrames(await pcmOf(r.n), r, u.len) : null;
-        let synth = null;
+        let synth = null, curve = null, count = null;
         if (data.length > SAMPLE_LEN_LIMIT && oneShot.has(key)) {
           log?.(`'${arc.samples[at.n].name}' ${u.len} frames, a one-shot: kept whole`);
         } else if (data.length > SAMPLE_LEN_LIMIT) {
@@ -147,17 +170,29 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
             b.losses |= TSAR_LOSS_CUT_AFTER_LOOP;     // nothing a note reaches (§3.1)
             log?.(`'${arc.samples[at.n].name}' ${u.len} frames, looped: the first ${SAMPLE_LEN_LIMIT}`);
           } else {
-            const [body, ls, le] = synthSustainLoop(data, SAMPLE_LEN_LIMIT, SF2_LOOP_HINT);
-            data = body;
-            dataR = dataR?.subarray(0, body.length) ?? null;
-            synth = [ls, le];
+            const pc = await pcmOf(at.n);
+            const chans = [floatSpan(pc, at, u.len)];
+            if (r) chans.push(floatSpan(await pcmOf(r.n), r, u.len));
+            const ll = longLoop(chans, pc.rate, { authorLoop: looped ? [u.ls, u.le] : null, limit: SAMPLE_LEN_LIMIT });
+            if (ll) {
+              [data, dataR = null] = ll.chans;
+              synth = [ll.loopStart, ll.loopEnd];
+              curve = { volume: ll.volume, cutoff: ll.cutoff };
+              count = ll.count;
+              log?.(`'${arc.samples[at.n].name}' ${u.len} frames${looped ? ", far loop" : ", unlooped"}: ${ll.report}`);
+            } else {
+              const [body, ls, le] = synthSustainLoop(data, SAMPLE_LEN_LIMIT, SF2_LOOP_HINT);
+              data = body;
+              dataR = dataR?.subarray(0, body.length) ?? null;
+              synth = [ls, le];
+              log?.(`'${arc.samples[at.n].name}' ${u.len} frames${looped ? ", far loop" : ", unlooped"}: synthesized loop and decay`);
+            }
             b.losses |= TSAR_LOSS_TRUNCATED;
-            log?.(`'${arc.samples[at.n].name}' ${u.len} frames${looped ? ", far loop" : ", unlooped"}: synthesized loop and decay`);
           }
         }
         // the recording's own rate (the WAV's: §8), so two windows cut alike are one sample
         const n = b.addSample(dataR ? [data, dataR] : [data], (await pcmOf(at.n)).rate, arc.samples[at.n].name);
-        w = { n, frames: data.length, stereo: dataR !== null, synth };
+        w = { n, frames: data.length, stereo: dataR !== null, synth, curve, count };
         windows.set(key, w);
       }
       const o = places.get(key);
@@ -173,8 +208,7 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
       pl.addr = addr;
       addr += pl.size;
     }
-    const origEnv = recordEnvelopes(records);
-    const decayed = new Map(), patchDecay = new Map(), geoOut = [];
+    const recCurve = new Map(), patchCurve = new Map(), geoOut = [], loopsOut = [];
     const cost = new Map();         // what the import lays out (§5): each distinct window
     for (const u of users) {
       if (!u.parts) continue;
@@ -210,19 +244,37 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
           if (mode !== null) bb[23] = (bb[23] & ~0x07) | mode;
           const so = ixmpChanByteOffset(bb[0]);
           if (so >= 0 && w.stereo) w32(bb, so + 4, pl.addr + len);
-          patchDecay.set(u.patch, w.synth !== null);
+          if (w.synth) patchCurve.set(u.patch, w.curve ?? { decay: true });
         } else {
           const rr = records.get(u.slot);
           w32(rr, 0, pl.addr); w16(rr, 4, len16); w16(rr, 6, rate); w16(rr, 8, ps16); w16(rr, 10, ls16); w16(rr, 12, le16);
           if (mode !== null) rr[14] = (rr[14] & ~0x07) | mode;
-          decayed.set(u.slot, w.synth !== null);
+          if (w.synth) recCurve.set(u.slot, w.curve ?? { decay: true });
         }
+        u.cut = len < u.len;
+        if (w.count) loopsOut.push({ u, length: len, playStart: ps, loops: [{ start: ls, end: le, dir: LOOP_FORWARD, phase: PHASE_ALWAYS, count: w.count, xfade: 0 }] });
       }
     }
-    decayEnvelopes({ records, entries }, origEnv, decayed, patchDecay);
+    const fadeSec = [];
+    for (const s of prog.sections) if (s.fourcc === "IFdt") fadeSec.push(...parseFadeTimes(s.payload));
+    const laid = layCurves(records, entries, recCurve, patchCurve, fadeSec);
+    for (const m of laid.notes) log?.(`'${e.name}': ${m}`);
+    // ILup: the program's own entries follow their samples (a cut window's are
+    // gone with what it cut); ours count the passes of a loop that ends
+    const oldLoops = [];
+    for (const s of prog.sections) if (s.fourcc === ILUP_FOURCC) oldLoops.push(...parseLoopsSection(s.payload));
+    for (const u of users) {
+      const old = oldLoops.find((l) => l.inst === u.slot && l.patch === (u.patch ? u.patch.k : ILUP_RECORD) && l.guard === u.guard0);
+      if (old && !u.cut) loopsOut.push({ u, length: old.length, playStart: old.playStart, loops: old.loops });
+    }
+    const loopsPayload = buildLoopsSection(loopsOut.map(({ u, ...l }) => ({ inst: u.slot, patch: u.patch ? u.patch.k : ILUP_RECORD, guard: guardOf(u, records), ...l })));
 
     const sections = [];
-    let ixDone = false, geoDone = false;
+    let ixDone = false, geoDone = false, loopsDone = false;
+    const loopsSection = () => {
+      loopsDone = true;
+      if (loopsPayload) sections.push({ fourcc: ILUP_FOURCC, payload: loopsPayload });
+    };
     const geoSection = () => {
       geoDone = true;
       if (geoOut.length === 0) return;
@@ -242,11 +294,21 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
         if (kept.length) sections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
       } else if (s.fourcc === "IGeo") {
         if (!geoDone) geoSection();
+      } else if (s.fourcc === ILUP_FOURCC) {
+        if (!loopsDone) loopsSection();
+      } else if (s.fourcc === "IFdt" && laid.fades.length) {
+        // a patch that took a fadeout of its own from its record takes the time with it (§7.4)
+        const add = new Uint8Array(8 * laid.fades.length), dv = new DataView(add.buffer);
+        laid.fades.forEach((f, k) => { dv.setUint16(8 * k, f.slot, true); dv.setUint16(8 * k + 2, f.patch, true); dv.setFloat32(8 * k + 4, f.seconds, true); });
+        const p = new Uint8Array(s.payload.length + add.length);
+        p.set(s.payload); p.set(add, s.payload.length);
+        sections.push({ fourcc: s.fourcc, payload: p });
       } else {
         sections.push({ fourcc: s.fourcc, payload: s.payload });
       }
     }
     if (!geoDone) geoSection();
+    if (!loopsDone) loopsSection();
     b.addProgram({
       name: e.name, records: [...records].map(([slot, bytes]) => ({ slot, bytes })), map, sections,
       bank: e.bank, program: e.program, flags: e.flags,
@@ -334,6 +396,7 @@ async function planProgram(arc, i) {
     const second = u.patch ? u.sptr : (stereoOf.get(`${u.ptr}:${u.len}`) ?? null);
     u.r = second !== null ? locate(arc, lp, second, u.len) : null;
     if (!u.patch) u.sptr = null;
+    u.guard0 = guardOf(u, records);
   }
   return { carry: false, prog, records, entries, users, stereoOf };
 }

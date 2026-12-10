@@ -26,6 +26,7 @@ import {
 } from "./taud-const.js";
 import { parseIxmpSection } from "./taud-parse.js";
 import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven } from "./samplefit.js";
+import { ILUP_FOURCC, ILUP_RECORD, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
 
 export const TSAR_VERSION = 3;
 /** The versions this reader takes: a version 1 program is already fitted (§12);
@@ -984,6 +985,25 @@ function layOut(lp, own, windows) {
     placed.set(key, at);
   }
 
+  // ILup's entries (a minified archive's counted loops), each matched to its
+  // player by the guard over its fields as they stood
+  const fieldGuard = (u) => {
+    const b = u.patch ? u.patch.bytes : lp.records.get(u.slot);
+    return u.patch
+      ? loopsGuard({ ptr: u32(b, 7), length: u16(b, 11), playStart: u16(b, 13), loopStart: u16(b, 15), loopEnd: u16(b, 17), loopMode: b[23] })
+      : loopsGuard({ ptr: u32(b, 0), length: u16(b, 4), playStart: u16(b, 8), loopStart: u16(b, 10), loopEnd: u16(b, 12), loopMode: b[14] });
+  };
+  const oldLoops = [];
+  for (const s of lp.other) if (s.fourcc === ILUP_FOURCC && s.payload) oldLoops.push(...parseLoopsSection(s.payload));
+  const loopOf = new Map();                // user → its ILup entry
+  if (oldLoops.length) {
+    for (const us of own.values()) for (const u of us) {
+      const g = fieldGuard(u);
+      const e = oldLoops.find((l) => l.inst === u.slot && l.patch === (u.patch ? u.patch.k : ILUP_RECORD) && l.guard === g);
+      if (e) loopOf.set(u, e);
+    }
+  }
+
   // Each slot's volume envelope before anything changes, and the records'
   // own windows (a synthesized loop's decay replaces the envelope).
   const origEnv = recordEnvelopes(lp.records);
@@ -1022,13 +1042,43 @@ function layOut(lp, own, windows) {
   }
   decayEnvelopes(lp, origEnv, decayed, patchDecay);
 
+  // the entries follow their windows — scaled with a resample, gone with a
+  // loop the fit had to synthesize — under the patches' places in the bank
+  const loopsOut = [];
+  if (loopOf.size) {
+    const place = new Map();
+    for (const e of lp.entries) e.patches.forEach((p, k) => place.set(p, k));
+    for (const [key, us] of own) {
+      const at = placed.get(key);
+      for (const u of us) {
+        const l = loopOf.get(u);
+        if (!l || at.synth || (u.patch && !place.has(u.patch))) continue;
+        const ratio = at.w.ratio, len = at.length;
+        const sc = (v) => Math.max(0, Math.min(len, ratio === 1 ? v : roundEven(v * ratio)));
+        const loops = l.loops.map((q) => {
+          const [start, end] = scaleLoop(q.start, q.end, ratio, len);
+          return { ...q, start, end, xfade: Math.min(0xffff, sc(q.xfade)) };
+        }).filter((q) => q.end > q.start);
+        if (!loops.length) continue;
+        loopsOut.push({ inst: u.slot, patch: u.patch ? place.get(u.patch) : ILUP_RECORD, guard: fieldGuard(u),
+                        length: Math.min(len, sc(l.length)), playStart: Math.min(len - 1, sc(l.playStart)), loops });
+      }
+    }
+  }
+  const loopsPayload = buildLoopsSection(loopsOut);
+
   for (const [slot, r] of lp.records) image.set(r, SAMPLEBIN_SIZE + slot * RECORD_SIZE);
   // an instrument left with no patch has no entry, and a bank with none no section
   const kept = lp.entries.filter((e) => e.patches.length > 0)
     .map((e) => ({ header: e.header, patches: e.patches.map((p) => p.bytes) }));
   const projSections = [];
+  let loopsDone = false;
   for (const s of lp.other) {
-    if (s.payload !== null) projSections.push(s);
+    if (s.fourcc === ILUP_FOURCC) {
+      if (loopsPayload && !loopsDone) projSections.push({ fourcc: ILUP_FOURCC, payload: loopsPayload });
+      loopsDone = true;
+    }
+    else if (s.payload !== null) projSections.push(s);
     else if (kept.length > 0) projSections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
   }
   return bankParsed(image, projSections);

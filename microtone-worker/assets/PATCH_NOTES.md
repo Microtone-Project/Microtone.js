@@ -38,6 +38,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Exporting to IT writes such a sample's sustain loop and loop again, instead of only one of them.
 - A forward loop in the list can **crossfade**: over the frames you choose before its end, the sound from before its start fades in, linearly or at equal power, so the jump back is seamless without rewriting the sample, and the last time round plays on as recorded. Exporting such a list to IT warns that the crossfade is left out.
 
+**Minified sound archives keep long sounds natural**: a sample that **Minify…** has to cut short now keeps its attack as recorded and sustains on one long, seamless loop that fades and darkens as the recording did, instead of a short loop near the cut that fades out over ten seconds.
+
+- The loop is about half a second, chosen early in the sound, where it repeats most cleanly and has the least noise to bring forward; a sample's own loop is kept where it is long enough and fits.
+- The instrument's own envelopes stay as they were — attack, decay, sustain and its own filter — with the recording's fade, and where needed a filter that dulls the sound as the recording dulled, laid on top.
+- A sound that dies away, such as a bell or a plucked string, now ends when the recording did, at any pitch, instead of ringing on.
+- The loop is made from the sample's full 16-bit recording and only then reduced to 8 bits, which keeps its noise down.
+- Archives minified before keep their old loops, since minifying replaces the file: add the soundfont again and minify it to get the new ones.
+
 ## Version 5.3.2 (2026-12-08)
 
 **Sound archives: minify them, save your own instruments as one, and archives past 4 GB**: an archive in the soundfont library can now be made much smaller, a project's instruments can be saved into the library as an archive, and an archive may now be larger than 4 GB.
