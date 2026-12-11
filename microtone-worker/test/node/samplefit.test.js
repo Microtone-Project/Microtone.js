@@ -155,3 +155,35 @@ test("a sample inside the cap and the budget is left as it is", () => {
   assert.equal(s.ratio, 1);
   assert.equal(s.synthLoop, null);
 });
+
+test("synthesize: a loop the import makes replaces the seam-matched loop and the decay; none leaves the old way, byte for byte", () => {
+  const mk = () => sample("long", tone(100000, 7), 44100, null);
+  const old = mk();
+  fitSamples([old], () => [], { forceSynthLoop: true });
+  assert.ok(old.synthLoop && old.synthDecay !== null, "the old way: a loop and the ten-second decay");
+
+  const none = mk();
+  fitSamples([none], () => [], { forceSynthLoop: true, synthesize: () => null });
+  assert.deepEqual([...none.data], [...old.data]);
+  assert.deepEqual(none.synthLoop, old.synthLoop);
+  assert.equal(none.synthDecay, old.synthDecay);
+  assert.equal(none.ratio, old.ratio);
+
+  const made = mk();
+  const body = new Uint8Array(30000).fill(0x90), curve = { volume: [[0, 1]], cutoff: null };
+  const logs = [];
+  fitSamples([made], () => [], { forceSynthLoop: true, log: (m) => logs.push(m), synthesize: () => ({ chans: [body], loop: [10000, 28000], curve, count: 5, report: "made" }) });
+  assert.equal(made.data, body, "its samples, at their own rate");
+  assert.equal(made.ratio, 1, "not resampled");
+  assert.deepEqual(made.synthLoop, [10000, 28000]);
+  assert.equal(made.synthDecay, null, "no ten-second decay: the curves say how it ends");
+  assert.equal(made.synthCurve, curve);
+  assert.equal(made.synthCount, 5);
+  assert.ok(logs[0].includes("made"));
+
+  // and the pool pass scales its loop with it
+  const squeezed = mk();
+  fitSamples([squeezed], () => [], { forceSynthLoop: true, budget: 12000, synthesize: () => ({ chans: [body], loop: [10000, 28000], curve, count: 5, report: "made" }) });
+  assert.ok(squeezed.ratio < 0.5 && squeezed.data.length <= 12000, `${squeezed.ratio} ${squeezed.data.length}`);
+  assert.ok(squeezed.synthLoop[1] <= squeezed.data.length - 1 && squeezed.synthLoop[0] < squeezed.synthLoop[1]);
+});

@@ -36,6 +36,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Before, an instrument with both Sweep and Rate set played only its Sweep while still showing the Rate. Such an instrument now opens with its Rate cleared, and it sounds exactly as before.
 - Advanced Edit's per-zone auto-vibrato override works the same way.
 
+**A long soundfont sample sustains the way a minified one does**: importing an instrument whose recording is too long for a sample (more than 65535 frames, without room to shrink it whole) now gives it the loop that Minify makes, in place of the old seam-matched loop and ten-second fade.
+
+- The recording's start plays untouched, then one long loop carries the sound, joined by a crossfade; a sound that does not sustain plays the loop as many times as the recording lasted and fades out, so its length stays right at any pitch.
+- The loop is made from the samples at their own depth, not their top byte, and the recording's level and darkening come back through the instrument's own volume and filter envelopes, so a decaying piano or pad no longer freezes bright.
+- It applies to library soundfonts and the bundled GeneralUser GS wherever an archive is imported (Instruments → New…, Import MIDI…, Motif); importing a soundfont file itself still makes the older loop.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.

@@ -26,7 +26,7 @@
 // it is, its samples whole.
 
 import {
-  readProgram, readSample, readWav, readDocs, splitIxmp, joinIxmp, parseGeometry, parseFadeTimes, locate, spanFrames,
+  readProgram, readSample, readWav, readDocs, splitIxmp, joinIxmp, parseGeometry, parseFadeTimes, locate, spanFrames, floatSpan,
   TSAR_NO_FOLD, TSAR_LOSS_8BIT, TSAR_LOSS_TRUNCATED, TSAR_LOSS_CUT_AFTER_LOOP,
 } from "./tsar.js";
 import { ixmpChanByteOffset } from "./taud-const.js";
@@ -43,14 +43,6 @@ const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + b[o + 3] * 0x1000000;
 const w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = (v >> 8) & 0xff; };
 const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0x10000) & 0xffff); };
-
-/** One channel of a span at the sample's own depth, as ±1 floats. */
-function floatSpan(pcm, at, len) {
-  const out = new Float32Array(len), ch = pcm.channels, d = pcm.data;
-  const k = pcm.bits === 16 ? 1 / 32768 : 1 / 128, z = pcm.bits === 16 ? 0 : 128;
-  for (let f = 0; f < len; f++) out[f] = (d[(at.off + f) * ch + at.c] - z) * k;
-  return out;
-}
 
 /** The fields ILup's guard covers, of a user's record or patch as they stand. */
 const guardOf = (u, records) => {

@@ -47,6 +47,11 @@ await py.loadPackage("numpy", { messageCallback: () => {} });
 
 const sf2 = makeStereoSf2();
 const quiet = () => {};
+// Programs with a window the import cannot resample whole (item 419): it is given recipe K's
+// loop (minify-loop.js) where a conversion (sf2bank.py → samplefit.py) still synthesizes the old
+// seam-matched loop under the ten-second decay. They are the one place the import is NOT a
+// conversion's build; "an import of K" below says what it is instead.
+const RECIPE_K = new Set(["oneshot"]);
 
 // The soundfont as the library takes it in: one archive, progress as it goes.
 const progress = [];
@@ -132,7 +137,8 @@ test("sf2tsar: the soundfont as an archive — provenance, a program per preset,
     const bank = await programBank(arc, p.index, { fold: false });
     const doc = new Document(bank);
     const used = doc.sampleList().reduce((n, e) => n + e.len * (1 + (e.chanPtrs?.length ?? 0)), 0);
-    assert.equal(used, p.poolSize, `${p.name}: the pool size is what it takes`);
+    if (RECIPE_K.has(p.name)) assert.ok(used < p.poolSize, `${p.name}: its loop is shorter than the cap the index counts (${used} of ${p.poolSize})`);
+    else assert.equal(used, p.poolSize, `${p.name}: the pool size is what it takes`);
     const fourccs = prog.sections.map((s) => s.fourcc);
     assert.ok(fourccs.includes("IFdt"), `${p.name}: its fades as times`);
     assert.ok(fourccs.includes("IMid"), `${p.name}: its velocity curves`);
@@ -144,6 +150,7 @@ test("a program imported at a tempo is sf2bank's build of the preset at that tem
   for (const bpm of [125, 90]) {
     for (const fold of [false, true]) {
       for (const p of arc.programs) {
+        if (RECIPE_K.has(p.name)) continue;
         const got = await programBank(arc, p.index, { bpm, fold });
         const want = sf2bank(p.bank, p.program, bpm, !fold);
         // a conversion mixes a pair to mono from its 16 bits, an 8-bit
@@ -163,11 +170,29 @@ test("…except where a conversion folds a sub-tick attack: only that preset, on
   const arc = await openTsar(archive);
   const differ = [];
   for (const p of arc.programs) {
+    if (RECIPE_K.has(p.name)) continue;
     if (bankDiff(sf2bank(p.bank, p.program, 300, true), await programBank(arc, p.index, { bpm: 300 })).length) {
       differ.push(p.name);
     }
   }
   assert.deepEqual(differ, ["mono"]);
+});
+
+test("an import of recipe K (item 419): a stereo pair gets one loop for both channels, a fold one for its mix — never a conversion's seam-matched loop", async () => {
+  const arc = await openTsar(archive);
+  const i = arc.programs.find((p) => p.name === "oneshot").index;
+  const logs = [];
+  for (const fold of [false, true]) {
+    const doc = new Document(await programBank(arc, i, { fold, log: (m) => logs.push(m) }));
+    const [e] = doc.sampleList();
+    assert.ok(e.len > 0 && e.len <= 65535);
+    assert.equal(e.chanPtrs?.length ?? 0, fold ? 0 : 1, fold ? "a fold is mono" : "both channels, laid out as one window");
+    const inst = Object.values(doc.instruments).find((x) => x && x.sampleLength === e.len) ?? doc.instruments[1];
+    assert.equal(inst.loopMode & 3, 1, "the loop plays forward");
+    assert.ok(inst.sampleLoopEnd - inst.sampleLoopStart >= 0.2 * inst.samplingRate, "one long loop");
+    assert.ok(doc.loopEntries().length >= 1, "counted: the sound ends as the recording did");
+  }
+  assert.equal(logs.filter((m) => /onset .* loop of/.test(m)).length, 2, logs.join("; "));
 });
 
 test("an archive keeps every sample whole, at its own rate: IGeo says what 16 bits cannot, ISrc keeps the zones", async () => {
@@ -196,6 +221,7 @@ test("a 16-bit archive imports as its 8-bit one does — and folds a pair exactl
   for (const x of arc16.samples) assert.equal((await readSample(arc16, x.index)).bits, 16);
   assert.equal(arc16.losses, 0, "kept whole: nothing lost");
   for (const p of arc8.programs) {
+    if (RECIPE_K.has(p.name)) continue;      // its loop is made from the samples' own depth: a 16-bit archive's differs, by design
     for (const fold of [false, true]) {
       const got = await programBank(arc16, p.index, { fold });
       assert.deepEqual(bankDiff(await programBank(arc8, p.index, { fold }), got, { slack: fold ? 1 : 0 }), [],
