@@ -16,6 +16,7 @@ import {
   SF2TSAR_SOURCE, TSAR_DOCS, loadConverterRuntime, runConverter, sfzArgv,
 } from "../../src/convert/convert-core.js";
 import { openTsar, programBank } from "../../core/format/tsar.js";
+import { parseLoopsSection } from "../../core/format/loops-section.js";
 import { exs } from "../fixtures/exs24.js";
 import { wav } from "../fixtures/sfz.js";
 
@@ -57,7 +58,7 @@ const ZONES = [
   { name: "main", key: 48, lokey: 30, hikey: 60, lovel: 10, hivel: 127, fine: -7, coarse: 2, pan: -20,
     volume: -6, start: 12, end: 3990, loop: true, loopStart: 100, loopEnd: 2100, loopXfade: 9, group: 0, sample: 0 },
   { name: "rr1", key: 62, lokey: 61, hikey: 64, group: 1, sample: 0, loop: true, loopToEnd: true,
-    loopStart: 10, loopEnd: 3000, loopDir: 2 },
+    loopStart: 10, loopEnd: 3000, loopDir: 2, loopXfade: 5 },
   { name: "rr2", key: 62, lokey: 61, hikey: 64, group: 2, sample: 1, end: 4000 },
   { name: "rel", key: 60, lokey: 70, hikey: 72, group: 3, sample: 2, pitch: false },
   { name: "muted", key: 60, group: 4, sample: 0 },
@@ -71,7 +72,7 @@ const ZONES = [
 ];
 const PARAMS = {
   0x07: -4, 0x0e: 1, 0x0f: 3, 0x2d: -12,               // master volume, tune, transpose
-  0x5a: -30, 0x52: 64, 0x53: 127, 0x58: 0, 0x54: 0, 0x51: 127, 0x55: 52,   // velocity, envelope
+  0x5a: -30, 0x52: 64, 0x53: 127, 0x38: 0, 0x54: 0, 0x51: 127, 0x55: 52,   // velocity, envelope
   0x1e: 400, 0x1d: 0,                                  // a closed filter (no switch: older file)
   [0xad + 6]: 6, [0xad + 7]: -12, [0xad + 8]: -1, [0xad + 9]: 250, [0xad + 10]: 250,  // LFO 1 → pitch, no via
   0x16d: 0,                                            // a second-table parameter
@@ -130,15 +131,27 @@ test("exs24: zones, groups and parameters in SFZ's words", () => {
   const got = regionsOf("/exs/Kit/Instruments/Fixture.exs", "/exs/Kit");
   const [main, rr1, rr2, rel, soft, sw, hat, lost] = got.regions;
   assert.equal(got.regions.length, 8, "muted, out-of-range, bent and empty zones left out");
-  assert.deepEqual(main.op, {
+  const { velcurve, rest } = (({ ...o }) => {
+    const v = {};
+    for (const k of Object.keys(o)) if (k.startsWith("amp_velcurve_")) { v[+k.slice(13)] = +o[k]; delete o[k]; }
+    return { velcurve: v, rest: o };
+  })(main.op);
+  assert.deepEqual(rest, {
     sample: "/exs/Kit/Audio/Piano/Piano C3.wav", lokey: "30", hikey: "60", lovel: "10", hivel: "127",
     pitch_keycenter: "48", transpose: "3", tune: "-4",             // zone + instrument tune
-    volume: "-13", pan: "-20",                                     // −6 −3 −4; (−20 + 10) × 2
+    volume: "-13", pan: "-10",                                     // −6 −3 −4; −20 + 10 (a full side is ±100)
     offset: "12", end: "3989",                                     // end: the last frame played
     loop_mode: "loop_continuous", loop_start: "100", loop_end: "2099",
-    ampeg_attack: "10", ampeg_vel2attack: "-9.355081", ampeg_release: "0.28106",   // 10 s × (v/127)⁴
-    amp_veltrack: "50",
+    loop_crossfade: "0.009", loop_crossfade_curve: "gain",         // 9 ms, a linear one
+    ampeg_attack: "10", ampeg_vel2attack: "-9.355081",             // 10 s × (v/127)⁴
+    ampeg_release: "0.976501",                                     // × 69.49 dB ÷ 20: SFZ's fall, Logic's
+    pitchlfo_depth: "300", pitchlfo_freq: "4.854227",              // LFO 1 at 25 %: ±300 cents, the default rate
+    fil_type: "lpf_2p", cutoff: "137.879191",                      // knob 400 → 317.4 Hz × 0.435 (four poles)
   });
+  // Level via Vel −30 (15 dB), the default curve −10: linear in dB along ln(1 + 3x) ÷ ln 4
+  assert.equal(velcurve[127], 1);
+  assert.ok(Math.abs(20 * Math.log10(velcurve[64]) - (-15 * (1 - Math.log1p(3 * 64 / 127) / Math.log(4)))) < 0.05);
+  assert.ok(Math.abs(20 * Math.log10(velcurve[1]) + 14.76) < 0.1);
   assert.equal(main.offset, -12, "Transpose moves zones and pitch: the incoming note");
   assert.equal(main.group, 0);
   assert.equal(rr1.op.seq_length, "2");
@@ -158,13 +171,13 @@ test("exs24: zones, groups and parameters in SFZ's words", () => {
   assert.deepEqual([hat.op.group, hat.op.off_by], ["3", "3"]);
   assert.equal(hat.op.loop_mode, "one_shot");
   assert.equal(hat.op.direction, "reverse");
-  assert.equal(hat.op.ampeg_release, "1.033035", "a group's offset adds to the envelope's time");
+  assert.equal(hat.op.ampeg_release, "3.589132", "a group's offset adds to the envelope's time");
   assert.equal(lost.op.sample, "Gone.wav", "a sample not found keeps its name, for the report");
   assert.deepEqual(got.missing, { Lost: 1 });
-  assert.equal(got.notes["instruments with their filter on (EXS24 filters are not converted)"], 1);
-  assert.equal(got.notes["modulation-matrix routings to pitch"], 1);
+  assert.equal(got.notes["modulation-matrix routings to pitch"], undefined, "LFO 1 → pitch is converted now");
   assert.equal(got.notes["groups selected by pitch bend"], 1);
-  assert.equal(got.notes["loop crossfades"], 1);
+  assert.equal(got.notes["loop crossfades of backward and alternating loops"], 1, "an alternating loop has none");
+  assert.equal(got.notes["loop crossfades"], undefined, "a forward loop's is converted now");
 });
 
 test("exs24: the recorded folder breaks a tie between samples of one name", () => {
@@ -196,7 +209,6 @@ test("sfz2sf2 --exs --tsar: a folder of EXS24 instruments → one archive, round
   // one program per key switch, the zones of no switch in each (as SFZ's)
   assert.deepEqual(arc.programs.map((p) => p.name), ["Instruments/Fixture (Legato)"]);
   assert.match(arc.info.ICMT, /regions whose sample is missing/);
-  assert.match(arc.info.ICMT, /EXS24 filters are not converted/);
   const bank = await programBank(arc, 0);
   assert.ok(bank.ixmp.some((e) => e.mode === 1), "the round robin takes turns (Ixmp mode 1)");
 });
@@ -208,4 +220,42 @@ test("sfz2sf2 --exs: no sample anywhere in the folder — one line naming where 
     script: SFZ2SF2_SOURCE, argv: sfzArgv("/exs2/Lib", "/o.tsar", "/o.json", "Lib", "Lib", { exs: true }),
     inputs: files, output: "/o.json", onLog: quiet, cleanup: ["/o.tsar"],
   }), (err) => err.message === "error: samples not in the folder: Lost", err => err.message);
+});
+
+test("sfz2sf2 --exs --tsar: a zone's loop crossfade becomes the program's ILup entry", async () => {
+  // a looped zone with a 40 ms equal-power crossfade, a sustain loop with a linear one of 20 ms
+  const zones = [
+    { name: "pad", key: 60, lokey: 0, hikey: 59, loop: true, loopPower: true, loopStart: 800, loopEnd: 3000, loopXfade: 40, sample: 0 },
+    { name: "hold", key: 72, lokey: 60, hikey: 127, loop: true, loopToEnd: true, loopStart: 500, loopEnd: 3500, loopXfade: 20, sample: 0 },
+  ];
+  const files = [{ path: "/xf/Lib/Pad.exs", bytes: exs({ name: "Pad", zones, samples: [SAMPLES[0]] }) },
+    { path: "/xf/Lib/Piano C3.wav", bytes: wav([tone(4000, 0.05)]) }];
+  const made = runConverter(py, {
+    script: SFZ2SF2_SOURCE, argv: sfzArgv("/xf/Lib", "/xf.tsar", "/xf.json", "Lib", "Lib", { exs: true }),
+    inputs: files, output: "/xf.json", onLog: quiet,
+    read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/xf.json"))).map((part) => {
+      const bytes = p.FS.readFile(part.file);
+      p.FS.unlink(part.file);
+      return { ...part, bytes };
+    }),
+  });
+  const arc = await openTsar(made[0].bytes);
+  const bank = await programBank(arc, 0);
+  const sec = bank.projSections.find((x) => x.fourcc === "ILup");
+  assert.ok(sec, "the imported bank carries the ILup section");
+  const entries = parseLoopsSection(sec.payload);
+  assert.ok(entries.length >= 1);
+  const loops = entries.flatMap((e) => e.loops);
+  const rate = 44100;                                     // the fixture's WAV rate, which frames come from
+  const want = (ms) => Math.round(ms * rate / 1000);
+  const pad = loops.find((l) => l.power);
+  assert.ok(pad, "the equal-power one");
+  assert.equal(pad.xfade, want(40));
+  assert.equal(pad.dir, 1);
+  assert.equal(pad.phase, 0, "always");
+  const hold = loops.find((l) => !l.power);
+  assert.equal(hold.xfade, want(20));
+  assert.equal(hold.phase, 1, "a sustain loop is held only: the sound plays on past it after the release");
+  assert.equal(pad.end - pad.start, 2200);
+  assert.equal(hold.end - hold.start, 3000);
 });

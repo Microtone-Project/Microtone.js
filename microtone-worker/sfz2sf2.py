@@ -46,6 +46,12 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
     left out. Legato regions, CC-triggered regions and regions held off by a
     controller are left out. Controllers stand where <control>'s set_ccN puts them (0
     otherwise), and every *_ccN / *_onccN modulation is evaluated there.
+  * loop_crossfade (seconds, with --tsar) becomes the loop's crossfade, which
+    an archive keeps as an ILup entry (File Format §9.23): the loop's end
+    mixed with the frames before its start, so its jump is seamless while
+    the sample stays as recorded. loop_crossfade_curve — ours, as xf_velcurve's
+    words — says how: gain (the default: linear) or power (equal power).
+    Only forward loops of unreversed samples; at most 32767 frames.
   * amp_random and pan_random (with --tsar; SF2 has nothing of the kind)
     become the program's volume and pan swing: a level drawn at each note. ARIA
     reads amp_random as 0…+x dB, so the region is raised x/2 dB and swung
@@ -120,7 +126,11 @@ G = dict(startAddrsOffset=0, endAddrsOffset=1, startloopAddrsOffset=2,
          velRange=44, startloopAddrsCoarseOffset=45, initialAttenuation=48,
          endloopAddrsCoarseOffset=50, coarseTune=51, fineTune=52, sampleID=53,
          sampleModes=54, scaleTuning=56, exclusiveClass=57,
-         overridingRootKey=58)
+         overridingRootKey=58,
+         # SF2 has no loop crossfade. Its unused generators 14 and 18 carry one
+         # from here to sf2tsar.py (--tsar only; never into a .sf2 someone keeps):
+         # the crossfade in frames, and 1 where its curve is equal power.
+         loopCrossfade=14, loopCrossfadeCurve=18)
 
 EMU_ATTENUATION_FACTOR = 0.4      # what the players apply to initialAttenuation
 SFZ_DECAY_DB = 160.0 / math.log(10)  # 8 nepers = 69.49 dB: ARIA's decay/release
@@ -173,7 +183,8 @@ fileg_release pitcheg_depth pitcheg_delay pitcheg_attack pitcheg_hold
 pitcheg_decay pitcheg_sustain pitcheg_release label_cc sw_label
 group_label master_label global_label region_label""".split())
 # Read only into an archive (--tsar): the program's swing. Reported otherwise.
-TSAR_READ = frozenset({'amp_random', 'pan_random', 'rt_decay', 'rt_dead'})
+TSAR_READ = frozenset({'amp_random', 'pan_random', 'rt_decay', 'rt_dead',
+                       'loop_crossfade', 'loop_crossfade_curve'})
 # Read, and with nothing SoundFont 2 could do with them: not reported.
 QUIET = set("""polyphony note_polyphony off_mode off_time label_cc group_label
 master_label global_label region_label sw_label key_label hint_ image
@@ -998,6 +1009,19 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
         mode = 0
         gone.note('loops outside their sample (played unlooped)')
 
+    # loop_crossfade (seconds; sfizz, OpenMPT): the loop's end faded into the
+    # frames before its start, which an archive keeps as an ILup crossfade. The
+    # opcode loop_crossfade_curve (gain = linear, power = equal power) is ours.
+    xfade, xfade_power = 0, False
+    if randoms and mode and 'loop_crossfade' in op and not reverse:
+        xfade = int(round(max(0.0, cx.f('loop_crossfade')) * w.rate))
+        if xfade > 32767:              # SF2's generator amounts are signed 16 bits
+            xfade = 32767
+            gone.note('loop crossfades over 32767 frames (held there)')
+        xfade_power = op.get('loop_crossfade_curve', 'gain').strip().lower() == 'power'
+    elif 'loop_crossfade' in op and mode:
+        gone.note('loop crossfades (outside a sound archive, and of reversed samples)')
+
     chans = [0] if w.channels == 1 else [0, 1]
     if w.channels > 2:
         gone.note('samples with more than two channels (first two kept)')
@@ -1132,6 +1156,10 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
                     if le != he:
                         gens[G['endloopAddrsCoarseOffset']], gens[G['endloopAddrsOffset']] = split32k(le - he)
                     gens[G['sampleModes']] = mode
+                    if xfade:
+                        gens[G['loopCrossfade']] = xfade
+                        if xfade_power:
+                            gens[G['loopCrossfadeCurve']] = 1
                 if max(0, min(127, center)) != r.origkey:
                     gens[G['overridingRootKey']] = max(0, min(127, center))
                 if coarse:

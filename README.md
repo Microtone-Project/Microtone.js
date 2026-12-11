@@ -29,10 +29,6 @@ to date.
 
 ### What it does
 
-- **Any tuning, not just the twelve.** Pick a notation preset — 12, 19, 24, 31,
-  41-TET (with Kite glyphs), Shi'er lü, Bohlen–Pierce — or draw your own in the
-  Notation Maker, and the editor snaps entry, display and stepping to its
-  degrees. Retune a whole song between tunings without rewriting it.
 - **Opens what you already have.** `.taud` is the native project; `.mod`,
   `.s3m`, `.xm`, `.it`, `.mon` and AdLib `.ims` and `.sop` are converted on the
   fly, and **Import MIDI…** renders a `.mid` through any soundfont in your
@@ -56,6 +52,10 @@ to date.
   note-stealing rules per instrument, plus metainstruments — a *Layered* kit
   that sounds several instruments side by side, or an *FM Rack* that wires them
   into one another.
+- **Any tuning, not just the twelve.** Pick a notation preset — 12, 19, 24, 31,
+  41-TET (with Kite glyphs), Shi'er lü, Bohlen–Pierce — or draw your own in the
+  Notation Maker, and the editor snaps entry, display and stepping to its
+  degrees. Retune a whole song between tunings without rewriting it.
 - **Your keyboard becomes the instrument.** Forty keys laid out as an isomorphic
   lattice — Bosanquet–Wilson, Wicki–Hayden, Harmonic Table and more — fitted to
   whatever tuning the song is in.

@@ -19,7 +19,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.
 - The samples are found by name anywhere in the folder you pick, since an `.exs` only remembers where they were on its author's Mac; when none is there, the notice says so and names the folders they were kept in.
-- Logic's filter, LFOs and modulation routings, and loop crossfades, are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
+- Logic's own scales were measured, so the low-pass filter (its cutoff, resonance and the 6, 12, 18 and 24 dB models), key, velocity and envelope 2 into the cutoff, Level via Vel with its velocity curve, the envelopes' times and shapes, LFO 1 on the pitch and the volume, and velocity crossfades between layers come across, and a release-trigger group keeps its decay.
+- A loop's crossfade comes across too, linear or equal power as Logic had it, and so does an SFZ instrument's `loop_crossfade`: the sample stays as recorded and the loop's seam is mixed as the note plays, through the loop list the archive keeps.
+- Fixed: a zone's pan came out twice as wide as in Logic, and an envelope's hold time was read from the wrong place.
+- High-pass, band-pass and other filter types, drive, glide, an LFO on the cutoff, other LFO waveforms and the crossfades of backward loops are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
 - `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
 
 **The grids paint much faster with Narrow arguments on**: the Timeline and the pattern panes drop to roughly half the frame time they took, close to the plain grid's.

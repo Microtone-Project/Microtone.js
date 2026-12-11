@@ -66,7 +66,7 @@ export function exs({ name = "Inst", zones = [], groups = [], samples = [], para
     f.u32(20, z.loopStart ?? 0);
     f.u32(24, z.loopEnd ?? 0);
     f.u32(28, z.loopXfade ?? 0);
-    f.u8(33, (z.loop ? 1 : 0) | (z.loopToEnd ? 4 : 0));
+    f.u8(33, (z.loop ? 1 : 0) | (z.loopPower ? 2 : 0) | (z.loopToEnd ? 4 : 0));
     f.u8(34, z.loopDir ?? 0);
     f.i8(80, z.coarse ?? 0);
     f.i32(88, z.group ?? -1);
@@ -77,11 +77,13 @@ export function exs({ name = "Inst", zones = [], groups = [], samples = [], para
     const f = fields(92, be);
     f.i8(0, g.volume ?? 0);
     f.i8(1, g.pan ?? 0);
-    f.u8(3, (g.mute ? 16 : 0) | (g.releaseDecay ? 64 : 0));
+    f.u8(3, (g.mute ? 16 : 0) | (g.releaseDecay ? 64 : 0) | (g.xfadeOff ? 128 : 0));
+    f.u16(16, g.releaseTime ?? 0);
     f.u8(4, g.exclusive ?? 0);
     f.u8(5, g.minvel ?? 0);
     f.u8(6, g.maxvel ?? 127);
     f.u8(32, 128 + (g.velXfade ?? 0));
+    f.u8(33, g.xfadeCurve ?? 0);            // 0 linear dB, 1 linear gain, 2 equal power
     for (let k = 0; k < 4; k++) f.i32(56 + 4 * k, (g.env1 ?? [0, 0, 0, 0])[k]);
     f.u8(73, g.release ? 1 : 0);
     f.u8(75, g.enableNote ?? 0);

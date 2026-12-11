@@ -1,0 +1,229 @@
+// Logic Pro's own numbers (item 416): exs24.py's scales — the filter's cutoff
+// and resonance, key and velocity into the cutoff, Level via Vel and its
+// curve, the envelopes, LFO 1, the velocity crossfade, pan, the release
+// trigger's decay — against what the Sampler did in the measurement job.
+//
+// The instruments the job saved (the user's own Logic Pro 12.4 output), their
+// readings and measurements.json (what analysis/analyse.py found in the
+// bounces) live OUT OF TREE, tsvm reference_materials/exs24/logic-measurements/
+// (EXS24_LOGIC overrides); the test skips where they are not. It runs
+// exs24.py itself, with python3, on those saved instruments.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const dir = (process.env.EXS24_LOGIC || "/home/torvald/Documents/tsvm/reference_materials/exs24/logic-measurements").replace(/\/$/, "") + "/";
+const have = existsSync(dir + "measurements.json");
+const skip = have ? false : "the Logic measurements are not at " + dir;
+const M = have ? JSON.parse(readFileSync(dir + "measurements.json", "utf8")) : null;
+
+let python = true;
+try { execFileSync("python3", ["--version"], { stdio: "ignore" }); } catch { python = false; }
+
+/** exs24.regions of the saved instruments `names`, samples nowhere (a file name stays): {name: {regions, notes}}. */
+function convert(names, expr = "") {
+  const code = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('exs24', ${JSON.stringify(root + "exs24.py")})
+e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
+out = {}
+for n in json.loads(sys.argv[2]):
+    x = e.read_exs(open(sys.argv[1] + n + '.exs', 'rb').read())
+    notes = {}
+    rs = e.regions(x, e.SampleIndex('/nonexistent'), lambda w: notes.__setitem__(w, notes.get(w, 0) + 1))
+    out[n] = {'regions': [op for op, g, o in rs], 'notes': notes}
+${expr}
+print(json.dumps(out))`;
+  return JSON.parse(execFileSync("python3", ["-c", code, dir, JSON.stringify(names)], { encoding: "utf8" }));
+}
+const num = (v) => Number(v);
+const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (±${tol})`);
+const ratio = (a, b, tol, what) => assert.ok(Math.abs(Math.log(a / b)) <= Math.log(1 + tol), `${what}: ${a} vs ${b} (×${1 + tol})`);
+const FACTOR4 = Math.sqrt(2 ** 0.25 - 1);               // four one-pole sections, −3 dB at 0.435 of the corner
+
+test("Logic: the cutoff knob is 20 Hz … 20 kHz, exponential, the corner of four one-pole sections", { skip: skip || !python }, () => {
+  const names = Object.keys(M.cutoffCorner).map((c) => `F1-lp24-cut${String(c).padStart(3, "0")}`);
+  const got = convert(names);
+  for (const c of Object.keys(M.cutoffCorner)) {
+    const r = got[`F1-lp24-cut${String(c).padStart(3, "0")}`].regions[0];
+    if (c === "100") { assert.equal(r.cutoff, undefined, "a wide-open filter is no filter"); continue; }
+    assert.equal(r.fil_type, "lpf_2p");
+    // what is written is the −3 dB point of the whole cascade, 0.435 of the corner measured
+    ratio(num(r.cutoff) / FACTOR4, M.cutoffCorner[c], 0.15, `knob ${c} %`);
+  }
+});
+
+test("Logic: resonance is a ladder's feedback, 0.006 × the knob, held under self-oscillation", { skip: skip || !python }, () => {
+  const names = ["F3-lp24-cut050-reso000", "F3-lp24-cut050-reso025", "F3-lp24-cut050-reso050", "F3-lp24-cut050-reso075", "F3-lp24-cut050-reso100"];
+  const got = convert(names);
+  const dbOf = (k) => 20 * Math.log10((1 + k) / (4 - k));
+  [0, 25, 50, 75, 100].forEach((r, i) => {
+    const op = got[names[i]].regions[0];
+    const k = M.resonanceK["50"][String(r)];
+    if (r === 0) { assert.equal(op.resonance, undefined); return; }
+    near(num(op.resonance), Math.max(0, Math.min(40, dbOf(Math.min(k, 3.93)))), r < 75 ? 1.5 : 4, `resonance ${r} %`);
+  });
+  near(M.resonanceK["50"]["25"], 1.5, 0.1, "k at 25 %");
+  near(M.resonanceK["50"]["50"], 3.0, 0.15, "k at 50 %");
+  assert.ok(M.resonanceK["50"]["100"] < 4 && M.resonanceK["50"]["100"] > 3.85, "held under 4");
+});
+
+test("Logic: key tracking moves the cutoff 10 octaves × depth over 64 keys from key 60; velocity over 127 steps", { skip: skip || !python }, () => {
+  const got = convert(["F4-lp24-cut030-keytrackcutoff-100", "F5-lp24-cut030-veltrackcutoff-50"]);
+  // measured: C3 and C5 sit 1.85 octaves either side of key 60 (the untracked 162 Hz) at depth 100 %
+  const oct = (a, b) => Math.log2(a / b);
+  near(oct(M.keyTracking.C5, M.keyTracking.untracked), 12 / 64 * Math.log2(1000), 0.1, "C5");
+  near(oct(M.keyTracking.untracked, M.keyTracking.C3), 12 / 64 * Math.log2(1000), 0.1, "C3");
+  // the converter bakes it at the zone's middle key (keys 24…108: 66)
+  const k = got["F4-lp24-cut030-keytrackcutoff-100"].regions[0];
+  const base = 20 * 1000 ** 0.3 * FACTOR4;
+  near(Math.log2(num(k.cutoff) / base), 6 / 64 * Math.log2(1000), 0.02, "baked at key 66");
+  // velocity: depth 50 % = 5 octaves at velocity 127, in cents on the cutoff
+  const v = got["F5-lp24-cut030-veltrackcutoff-50"].regions[0];
+  near(num(v.fil_veltrack), 0.5 * 1200 * Math.log2(1000), 1, "fil_veltrack");
+  near(oct(M.velocityCutoff["127"][0], M.velocityCutoff["1"][0]), 0.5 * Math.log2(1000) * 126 / 127, 0.25, "measured 127 vs 1");
+  near(oct(M.velocityCutoff["64"][0], M.velocityCutoff["1"][0]), 0.5 * Math.log2(1000) * 63 / 127, 0.2, "measured 64 vs 1");
+});
+
+test("Logic: Level via Vel is linear in dB along the curved velocity", { skip: skip || !python }, () => {
+  const files = { depth0: "V1-vel-0dB-the-minimum", depth24: "V1-vel-24dB-the-half", depth30curveM10: "V1-vel-30dB-the-default",
+    depth48: "V1-vel-48dB-the-maximum", depth30curve0: "V2-velcurve-000", depth30curveP20: "V2-velcurve-020-maximum",
+    depth30curveM20: "V2-velcurve-M020-minimum" };
+  const got = convert(Object.values(files));
+  const vels = [1, 16, 32, 64, 96, 127];
+  const tol = { depth30curveP20: 1.0, depth30curveM20: 0.7 };
+  for (const [key, name] of Object.entries(files)) {
+    const op = got[name].regions[0];
+    if (key === "depth0") { assert.equal(op.amp_veltrack, "0"); continue; }
+    const at = (v) => {                   // sfz2sf2's own reading: linear between the points
+      const ns = Object.keys(op).filter((k) => k.startsWith("amp_velcurve_")).map((k) => +k.slice(13)).sort((a, b) => a - b);
+      let i = ns.findIndex((n) => n >= v);
+      if (ns[i] === v) return num(op[`amp_velcurve_${v}`]);
+      const [a, b] = [ns[i - 1], ns[i]];
+      return num(op[`amp_velcurve_${a}`]) + (num(op[`amp_velcurve_${b}`]) - num(op[`amp_velcurve_${a}`])) * (v - a) / (b - a);
+    };
+    vels.forEach((v, i) => {
+      // linear interpolation of the gain between points is no worse than the 0.2 dB the points leave
+      near(20 * Math.log10(at(v)), M.velocityLaw[key][i], (tol[key] ?? 0.5) + (v < 8 ? 0.4 : 0), `${key} at ${v}`);
+    });
+  }
+});
+
+test("Logic: envelopes — release 20 dB a time, decay to the sustain in its time, times 10 s × (v/127)⁴", { skip: skip || !python }, () => {
+  const got = convert(["E2"]);
+  const e2 = got.E2.regions[0];
+  near(num(e2.ampeg_attack), 0.977, 0.003, "attack");
+  // SFZ's release is the time to fall 69.49 dB; Logic's falls 20 dB in its time
+  near(num(e2.ampeg_release) * 20 / (160 / Math.log(10)), 0.977, 0.003, "release time");
+  near(M.envelope.releaseDbPerSecond, -20 / 0.977, 0.1, "release rate");
+  near(M.envelope["attackTimeTo0.5"], 0.977, 0.005, "attack, measured");
+  // the sustain: one measured point, −7.0 dB
+  near(20 * Math.log10(num(e2.ampeg_sustain) / 100), M.envelope.sustainDb, 0.1, "sustain level");
+  // the decay reaches it in 977 ms: its dB per second, in SFZ's time for 69.49 dB
+  near(-M.envelope.decayDbPerSecond * num(e2.ampeg_decay), 160 / Math.log(10), 1.0, "decay's rate");
+});
+
+test("Logic: LFO 1 → pitch ±1200 cents at 100 %, the rate parameter in hertz, volume 1 ± depth", { skip: skip || !python }, () => {
+  const names = ["L1-LFO-pitch+1200c-1hz", "L3-LFO-2hz-pitch+1200c-bipolar-sine", "L1-LFO-pitch+1200c-5.15hz", "L1-LFO-pitch+1200c-35hz-fastest",
+    "L1-LFO-volume+100-5.15hz", "L1-LFO-volume+030-5.15hz", "L3-LFO-2hz-pitch+1200c-bipolar-sine-fadein-1000ms",
+    "L3-LFO-2hz-pitch+1200c-bipolar-square", "L3-LFO-2hz-pitch+1200c-unipolar-sine"];
+  const got = convert(names);
+  [["71", 0], ["83", 1], ["99", 2], ["127", 3]].forEach(([raw, i]) => {
+    const op = got[names[i]].regions[0];
+    ratio(num(op.pitchlfo_freq), M.lfoRate[raw].hz, 0.03, `rate ${raw}`);
+    assert.equal(op.pitchlfo_depth, "1200");
+    near(M.lfoRate[raw].cents, 1200, 80, `measured swing ${raw}`);     // the instantaneous frequency's own error
+  });
+  near(num(got[names[4]].regions[0].amplfo_depth), 10 * Math.log10((1 + 0.99) / (1 - 0.99)), 0.01, "100 % volume (held under 1)");
+  near(num(got[names[5]].regions[0].amplfo_depth), 10 * Math.log10(1.3 / 0.7), 0.01, "30 % volume");
+  near(M.lfoVolumeDepth["100"], 1.0, 0.03, "measured, 100 %");
+  near(M.lfoVolumeDepth["30"], 0.3, 0.01, "measured, 30 %");
+  near(num(got[names[6]].regions[0].pitchlfo_delay), 0.7, 0.001, "a 1 s fade-in as a 0.7 s delay");
+  assert.equal(got[names[7]].notes["LFO waveforms other than sine and triangle (played as a triangle)"], 1);
+  assert.equal(got[names[8]].notes["unipolar LFOs (played bipolar)"], 1);
+});
+
+test("Logic: the group's velocity crossfade — the neighbour fades in over the width, 1 − d/w or its root", { skip: skip || !python }, () => {
+  const names = ["Ze-xfade064-lingain", "Ze-xfade064-equpwr", "Ze-xfade127-lingain", "Ze-xfade064-lindb", "Ze-xfade064-off", "Ze-xfade000-equpwr"];
+  const got = convert(names);
+  const gainAt = (op, v) => {                               // sfz2sf2's fade(): in then out, 'gain' linear, 'power' root
+    const f = (x) => (op.xf_velcurve === "gain" ? x : Math.sqrt(x));
+    const lo = num(op.lovel), hi = num(op.hivel);
+    if (v < lo || v > hi) return 0;
+    let g = 1;
+    if (op.xfin_hivel !== undefined) { const a = num(op.xfin_lovel), b = num(op.xfin_hivel); g *= v <= a ? 0 : v < b ? f((v - a) / (b - a)) : 1; }
+    if (op.xfout_hivel !== undefined) { const a = num(op.xfout_lovel), b = num(op.xfout_hivel); g *= v >= b ? 0 : v > a ? f((b - v) / (b - a)) : 1; }
+    return g;
+  };
+  // measured: the saw layer (65…127) at velocities 56 and 64, the square layer (…64) at 72; each relative to its own full level
+  const full = [0.262, 0.32, 0.385];
+  for (const [name, key] of [["Ze-xfade064-lingain", "lingain/64"], ["Ze-xfade064-equpwr", "equpwr/64"], ["Ze-xfade127-lingain", "lingain/127"]]) {
+    const [a, b] = got[name].regions;
+    const m = M.velocityCrossfade[key];
+    near(gainAt(b, 56), m[0][1] / full[0], 0.03, `${name}: saw layer at 56`);
+    near(gainAt(b, 64), m[1][1] / full[1], 0.03, `${name}: saw layer at 64`);
+    near(gainAt(a, 72), m[2][0] / full[2], 0.03, `${name}: square layer at 72`);
+    near(gainAt(a, 56), 1, 1e-9, "the layer's own range is untouched");
+  }
+  const lindb = got["Ze-xfade064-lindb"];
+  assert.equal(lindb.notes["velocity crossfades of the linear-decibel curve (played as a short linear one)"], 2);
+  // linear dB: −0.73 dB a velocity step at width 64: at 64 the saw is 0.92, at 56 0.47
+  near(M.velocityCrossfade["lindb/64"][1][1] / full[1], 0.919, 0.02, "measured linear dB at 64");
+  assert.equal(got["Ze-xfade064-off"].regions[1].xfin_lovel, undefined, "the Off curve crossfades nothing");
+  assert.equal(got["Ze-xfade000-equpwr"].regions[1].xfin_lovel, undefined, "a width of 0 neither");
+});
+
+test("Logic: zone pan runs to ±100, volumes are decibels, a release-trigger group decays 20 dB a Time", { skip: skip || !python }, () => {
+  const got = convert(["Zc-panM050", "Zc-panM100", "Zd-zonevolM12.00-groupvolM12.00", "Zf-reltrig-time300"]);
+  assert.equal(got["Zc-panM050"].regions[0].pan, "-50");
+  assert.equal(got["Zc-panM100"].regions[0].pan, "-100");
+  near(M.pan.M050[0] - M.pan.M050[1], 6.02, 0.05, "half left: the right is 6 dB down, the left untouched");
+  assert.equal(got["Zd-zonevolM12.00-groupvolM12.00"].regions[0].volume, "-24");
+  near(M.volumes["zonevolM12.00-groupvolM12.00"] - M.volumes.none, -24, 0.01, "measured, zone + group");
+  const rel = got["Zf-reltrig-time300"].regions.find((r) => r.trigger === "release");
+  near(num(rel.ampeg_decay) * 20 / (160 / Math.log(10)), 0.3, 0.001, "the decay: Time 300 ms");
+  assert.equal(rel.ampeg_sustain, "0");
+  near(M.releaseTriggerDecay.dbPerSecond, -20 / 0.3, 2, "measured rate");
+  assert.equal(got["Zf-reltrig-time300"].notes["release-triggered groups that decay with time (they do not)"], undefined);
+});
+
+test("Logic: ENV2 into the cutoff, the filter types it does not convert", { skip: skip || !python }, () => {
+  const names = ["F6-lp24-cut010-env2-atk0-dec498-sus0-amount100", "F6-lp24-cut010-env2-atk0-dec498-sus0-amount50",
+    "F2-hp12-creamy", "F2-bp12-edgy", "F2-lp6-lush", "F2-lp12-lush", "F2-lp18-lush", "F7-lp24-cut050-drive050"];
+  const got = convert(names);
+  const full = got[names[0]].regions[0];
+  near(num(full.fileg_depth), 1200 * Math.log2(1000), 1, "depth 100 %");
+  near(num(got[names[1]].regions[0].fileg_depth), 0.5 * 1200 * Math.log2(1000), 1, "depth 50 %");
+  near(num(full.fileg_decay), 0.498, 0.002, "decay 498 ms");
+  assert.equal(full.fileg_sustain, "0");
+  assert.equal(got[names[2]].regions[0].cutoff, undefined);
+  assert.equal(got[names[2]].notes["high-pass, band-pass, band-reject and peak filters"], 1);
+  assert.equal(got[names[3]].notes["high-pass, band-pass, band-reject and peak filters"], 1);
+  // the types differ by their slope: n sections of one corner, each given the cascade's −3 dB point
+  const hz = (i) => num(got[names[i]].regions[0].cutoff);
+  ratio(hz(4), 632.46 * 1, 0.01, "LP 6 dB");
+  ratio(hz(5), 632.46 * Math.sqrt(2 ** 0.5 - 1), 0.01, "LP 12 dB");
+  ratio(hz(6), 632.46 * Math.sqrt(2 ** (1 / 3) - 1), 0.01, "LP 18 dB");
+  assert.equal(got[names[7]].notes["filter drive"], 1);
+  // the measured slopes at knob 50 %: one section to four, from 1 kHz to 2 kHz
+  const fall = (n) => M.typeLevels[n]["1000"] - M.typeLevels[n]["2000"];
+  near(fall("lp6"), 4.8, 0.7, "LP 6 slope");
+  near(fall("lp24"), 19.4, 1.2, "LP 24 slope");
+});
+
+test("Logic: a loop's crossfade is stored in milliseconds, its curve in the zone's mode byte", { skip: skip || !python }, () => {
+  const got = convert(["X-linear", "X-equalpower"]);
+  const lin = got["X-linear"].regions[0], pow = got["X-equalpower"].regions[0];
+  // the job typed 12345 samples at 48 kHz: 257 ms stored, the audio's crossfade 12331-12333 frames long
+  near(num(lin.loop_crossfade) * 48000, 12345, 48, "linear");
+  near(num(pow.loop_crossfade) * 48000, 12345, 48, "equal power");
+  near(M.loopCrossfade["X-linear"].lengthFrames, num(lin.loop_crossfade) * 48000, 12, "measured length");
+  assert.equal(lin.loop_crossfade_curve, "gain");
+  assert.equal(pow.loop_crossfade_curve, "power");
+  assert.equal(lin.loop_mode, "loop_continuous");
+  assert.equal(got["X-linear"].notes["loop crossfades"], undefined);
+});
