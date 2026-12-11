@@ -26,6 +26,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - Fixed: turning on **Narrow arguments** (Settings → User interface) made the grids noticeably slower than the whole-character or 1-cell and 2-cell views, on the website and in the desktop app; every digit changed the canvas' typeface twice, and a row now draws its digits in one go.
 
+**An instrument's auto-vibrato fades in one way at a time**: the Vibrato group's Sweep and Rate sliders become one **Fade-in** slider with a **Time** / **Depth** switch, so a setting can no longer be quietly ignored.
+
+- **Time** is FastTracker 2's Sweep, the ticks a note takes to reach the full vibrato depth; **Depth** is ImpulseTracker's Rate, how much deeper the vibrato grows every tick.
+- Switching between them keeps about the same time to full depth, and a fade-in set to 0 puts the switch back to **Time**.
+- Before, an instrument with both Sweep and Rate set played only its Sweep while still showing the Rate. Such an instrument now opens with its Rate cleared, and it sounds exactly as before.
+- Advanced Edit's per-zone auto-vibrato override works the same way.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.

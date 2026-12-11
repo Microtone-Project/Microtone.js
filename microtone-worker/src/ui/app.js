@@ -459,6 +459,9 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   // …and its instruments' volume envelopes go to 0…255 like its other volumes
   // (§7.2, byte 14 bit 6), an old format-3 project's included.
   store.doc.upgradeVolEnvelopes();
+  // An auto-vibrato fades in by its sweep or its rate, never both (the engine
+  // plays the sweep): the Instruments view shows one.
+  store.doc.settleVibratoFades();
   store.clearMutes(); // per-song UI state (taut finishLoadCommon)
   store.clearFx2();   // …and the second effect to how a project opens
   store.fileName = name;

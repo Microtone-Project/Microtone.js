@@ -26,6 +26,7 @@ import {
 } from "../../doc/metaedit.js";
 import { VEL_SHOWN_MAX, velShown, velStored } from "../../doc/velaxis.js";
 import { volEnvMaxOf } from "../../doc/volenv.js";
+import { VIB_FADE_TIME, VIB_FADE_DEPTH, vibFadeMode, vibFadePair, switchVibFade } from "../../doc/autovib.js";
 import {
   fmOperators, fmProgramOf, fmRecordOf, fmValidate, fmBudget, fmFormula, fmGraph,
   fmWord, fmWordClass, fmWordIndex, fmOperatorsNamed, fmCanAddOperator, fmCanAddWord,
@@ -1449,6 +1450,44 @@ export class InstrumentsView {
     return row;
   }
 
+  /** The auto-vibrato's fade-in: a Time / Depth switch and ONE slider
+   *  (src/doc/autovib.js). Time is FastTracker 2's sweep, Depth
+   *  ImpulseTracker's rate; the slider writes its own and zeroes the other, as
+   *  the engine would only play the sweep of the two. Depth chosen at 0 is
+   *  remembered (`_vibFadeHeld`) until the value is left at 0 again, when the
+   *  switch returns to Time — the file has no flag for it. */
+  vibFadeRows(inst) {
+    const slot = this.selected;
+    const mode = vibFadeMode(inst.vibratoSweep, inst.vibratoRate, this._vibFadeHeld === slot);
+    const depth = mode === VIB_FADE_DEPTH;
+    const bytes = (pair) => [[176, pair.sweep], [188, pair.rate]];   // sweep, rate
+    const toggle = this.selectRow(t("inst.vibFade"), mode,
+      [[VIB_FADE_TIME, t("inst.vibFadeTime")], [VIB_FADE_DEPTH, t("inst.vibFadeDepth")]], (m) => {
+        if (m === mode) return;
+        const cur = this.store.doc.instruments[slot];
+        const pair = switchVibFade(cur.vibratoSweep, cur.vibratoRate, cur.vibratoDepth, m);
+        this._vibFadeHeld = m === VIB_FADE_DEPTH && pair.rate === 0 ? slot : null;
+        if (pair.sweep === cur.vibratoSweep && pair.rate === cur.vibratoRate) this.renderPanel();
+        else this.store.undo.apply(setInstBytesOp(slot, bytes(pair)));
+      }, t("inst.vibFadeTitle"));
+    const slider = this.sliderRow(t(depth ? "inst.vibRate" : "inst.vibSweep"),
+      depth ? inst.vibratoRate : inst.vibratoSweep, 0, 255,
+      (v, gid) => this.applyQuiet(setInstBytesOp(slot, bytes(vibFadePair(mode, v)), gid)),
+      { ann: annHex2, title: t(depth ? "inst.vibRateTitle" : "inst.vibSweepTitle") });
+    // A gesture (a drag let go, a typed number) that leaves Depth at 0 puts the
+    // switch back to Time; mid-drag it stays where it is.
+    if (depth) {
+      const settle = () => {
+        if (this.store.doc.instruments[slot]?.vibratoRate !== 0) return;
+        this._vibFadeHeld = null;
+        this.renderPanel();
+      };
+      slider.querySelector(".sl-range").addEventListener("change", settle);
+      slider.querySelector(".sl-num").addEventListener("change", settle);
+    }
+    return [toggle, slider];
+  }
+
   /** WIDE detune slider spanning the FULL signed 16-bit range (-32768..32767)
    *  on a signed-logarithmic scale — fine control near zero in both directions,
    *  the ±8-octave extremes still reachable — with an editable signed spinner
@@ -1642,8 +1681,7 @@ export class InstrumentsView {
         (v) => this.setField("instrumentFlag", flagWithVibWave(inst.instrumentFlag, v)), t("inst.vibWaveTitle")),
       this.sliderRow(t("inst.vibSpeed"), inst.vibratoSpeed, 0, 255, fSet("vibratoSpeed"), { ann: annHex2, title: t("inst.vibSpeedTitle") }),
       this.sliderRow(t("inst.vibDepth"), inst.vibratoDepth, 0, 255, fSet("vibratoDepth"), { ann: annHex2, title: t("inst.vibDepthTitle") }),
-      this.sliderRow(t("inst.vibSweep"), inst.vibratoSweep, 0, 255, fSet("vibratoSweep"), { ann: annHex2, title: t("inst.vibSweepTitle") }),
-      this.sliderRow(t("inst.vibRate"), inst.vibratoRate, 0, 255, fSet("vibratoRate"), { ann: annHex2, title: t("inst.vibRateTitle") }),
+      ...this.vibFadeRows(inst),
     );
 
     this.group(t("inst.grpNoteActions"),

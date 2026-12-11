@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>auto-vibrato fade-in smoke</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1200px;height:700px"></iframe>
+  <script type="module">
+    // The Vibrato group's fade-in (src/doc/autovib.js): a Time / Depth switch
+    // and ONE slider — Time writes the sweep, Depth the rate, the other kept at
+    // 0; Depth chosen at 0 is held until the value is left at 0 again.
+    const out = [];
+    let failures = 0;
+    const log = (line) => {
+      out.push(line);
+      console.log("SMOKE: " + line);
+      document.getElementById("out").textContent = out.join("\n");
+    };
+    const check = (name, ok, detail = "") => {
+      if (!ok) failures++;
+      log(`${name}${detail ? " (" + detail + ")" : ""}: ${ok ? "ok" : "FAIL"}`);
+    };
+    const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
+
+    (async () => {
+      try {
+        const frame = document.getElementById("app");
+        const win = await new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const w = frame.contentWindow;
+            if (w && w.__microtone?.store.doc) { clearInterval(poll); resolve(w); }
+          }, 100);
+        });
+        const { store, instrumentsView: iv } = win.__microtone;
+        let slot = -1;
+        for (const s of store.doc.usedInstrumentSlots()) {
+          if (!store.doc.instruments[s].isMeta) { slot = s; break; }
+        }
+        const inst = () => store.doc.instruments[slot];
+        iv.visible = true;
+        iv.selected = slot;
+        iv.tab = "general";
+        iv.refresh();
+        const row = (label) => [...iv.panel.querySelectorAll(".slider-row")]
+          .find((r) => r.querySelector(".sl-label")?.textContent === label);
+        const modeBtn = (text) => [...row("Fade-in").querySelectorAll("button")].find((b) => b.textContent === text);
+        const active = () => row("Fade-in").querySelector("button.active")?.textContent;
+        const slide = (label, v) => {
+          const r = row(label).querySelector(".sl-range");
+          r.value = v; fire(r, "input"); fire(r, "change");
+        };
+        const pair = () => [inst().vibratoSweep, inst().vibratoRate];
+
+        // Start from a known state: depth $80, no fade-in.
+        store.undo.apply((await import("../../src/doc/ops.js")).setInstBytesOp(slot, [[187, 0x80], [176, 0], [188, 0]]));
+        check("one slider, one switch, no Rate row while in Time",
+          !!row("Fade-in") && !!row("Sweep (FT2)") && !row("Rate (IT)") && active() === "Time");
+
+        slide("Sweep (FT2)", 64);
+        check("Time writes the sweep", pair().join() === "64,0", pair().join());
+
+        modeBtn("Depth").click();
+        // 64 ticks to depth $80 → rate 128 × 256 ÷ 64 = 512, held at 255.
+        check("switching to Depth keeps the time, within the field", pair().join() === "0,255" &&
+          active() === "Depth" && !!row("Rate (IT)") && !row("Sweep (FT2)"), pair().join());
+
+        slide("Rate (IT)", 32);
+        check("Depth writes the rate", pair().join() === "0,32", pair().join());
+
+        slide("Rate (IT)", 0);
+        check("Depth left at 0 returns to Time", pair().join() === "0,0" && active() === "Time" &&
+          !!row("Sweep (FT2)"), `${pair().join()} ${active()}`);
+
+        modeBtn("Depth").click();
+        check("Depth chosen at 0 is held", active() === "Depth" && pair().join() === "0,0");
+        slide("Rate (IT)", 10);
+        check("…and the next value is a rate", pair().join() === "0,10" && active() === "Depth", pair().join());
+
+        // A typed 0 in the spinner settles back to Time too.
+        const num = row("Rate (IT)").querySelector(".sl-num");
+        num.value = "0"; fire(num, "change");
+        check("a typed 0 returns to Time", active() === "Time" && pair().join() === "0,0", active());
+
+        // A record holding both (an old file) shows Time, and an edit clears the rate.
+        store.undo.apply((await import("../../src/doc/ops.js")).setInstBytesOp(slot, [[176, 20], [188, 30]]));
+        check("both set reads as Time", active() === "Time" && row("Sweep (FT2)").querySelector(".sl-num").value === "20");
+        slide("Sweep (FT2)", 21);
+        check("…and the next edit clears the rate", pair().join() === "21,0", pair().join());
+
+        // Undo walks back through the edits one by one.
+        store.undo.undo();
+        check("undo restores both", pair().join() === "20,30", pair().join());
+      } catch (err) {
+        failures++;
+        log(`ERROR ${err.message}\n${err.stack}`);
+      }
+      log(`FAILURES: ${failures}`);
+    })();
+  </script>
+</body>
+</html>
