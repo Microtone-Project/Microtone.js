@@ -169,7 +169,7 @@ export default {
   "files.saveAs": "Guardar Como…",
   "files.importMidi": "Importar MIDI…",
   "files.demos": "Canciones de muestra...",
-  "files.export": "Exportar",
+  "files.export": "Exportar Taud",
   "files.exportWav": "Exportar audio…",
   "files.colProject": "proyecto",
   "files.colSize": "tamaño",

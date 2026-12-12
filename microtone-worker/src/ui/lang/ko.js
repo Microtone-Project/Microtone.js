@@ -645,7 +645,7 @@ export default {
   "files.import": "Taud/모듈 가져오기…",
   "files.importMidi": "MIDI 가져오기…",
   "files.demos": "데모 곡…",
-  "files.export": "내보내기",
+  "files.export": "Taud 내보내기",
   "files.exportWav": "오디오 내보내기…",
   "files.opfsWarn": "OPFS를 사용할 수 없습니다(사생활 보호 모드?) — 브라우저에 아무것도 저장되지 않으니 내보내기로 작업물을 보관하세요.",
   "files.colProject": "프로젝트",
