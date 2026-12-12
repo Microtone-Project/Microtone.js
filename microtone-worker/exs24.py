@@ -37,7 +37,7 @@ HEADER = 84                     # every block: 20 bytes, its magic, a 64-byte na
 # it read from Logic Pro's own files — tsvm reference_materials/exs24/
 # logic-measurements/, item 416)
 P_MASTER_VOLUME = 0x07          # dB
-P_VOLUME_KEYSCALE = 0x08
+P_VOLUME_KEYSCALE = 0x08        # dB over 60 keys, reaching above and below key 60
 P_COARSE_TUNE = 0x0E            # semitones: pitch only
 P_FINE_TUNE = 0x0F              # cents
 P_GLIDE = 0x14
@@ -51,15 +51,17 @@ P_LFO1_FADE = 0x3C              # ms: > 0 fades in, < 0 fades out (10000 + v ms)
 P_LFO1_RATE = 0x3D              # 35…127, lfo_rate_hz
 P_LFO1_WAVE = 0x3E              # LFO_WAVES
 P_LFO1_UNIPOLAR = 0x14F
+P_LFO2_RATE = 0x3F              # the same scale as LFO 1's
+P_LFO2_WAVE = 0x40
 P_ENV1_HOLD = 0x38              # (0x58 is ENV2's)
 P_ENV1_SUSTAIN = 0x51           # 0…127, sustain_amp
-P_ENV1_ATK_HI_VEL = 0x52        # envelope times: 0…127 (env_seconds)
-P_ENV1_ATK_LO_VEL = 0x53
+P_ENV1_ATK_HI_VEL = 0x52        # envelope times: 0…127 (env_seconds); Logic 12 writes the
+P_ENV1_ATK_LO_VEL = 0x53        # attack to both (older files differ by a hair)
 P_ENV1_DECAY = 0x54
 P_ENV1_RELEASE = 0x55
 P_ENV1_VOLUME_HIGH = 0x59       # dB at the top velocity
 P_ENV1_VEL_SENS = 0x5A          # Level via Vel: −2 × depth in dB, default −60 (30 dB)
-P_VELOCITY_OFFSET = 0x5F
+P_VELOCITY_OFFSET = 0x5F        # added to the velocity before Level via Vel's law
 P_XFADE_AMOUNT = 0x61
 P_RANDOM_PITCH = 0x62
 P_RANDOM_SAMPLE_SEL = 0xA3
@@ -68,7 +70,7 @@ P_ENV1_DELAY = 0x16D
 P_ENV2_ATK_HI_VEL = 0x4D        # ENV2, the filter's: the same scales
 P_ENV2_ATK_LO_VEL = 0x4C
 P_ENV2_DECAY = 0x4E
-P_ENV2_SUSTAIN = 0x4F           # 0…127, linear (0 default)
+P_ENV2_SUSTAIN = 0x4F           # 0…127: (v ÷ 127)² of the travel (0 default)
 P_ENV2_RELEASE = 0x50           # the next id after the sustain: not measured
 P_ENV2_HOLD = 0x58
 P_ENV2_DELAY = 0x16C
@@ -76,9 +78,10 @@ P_ENV2_DELAY = 0x16C
 # The modulation matrix: eleven rows of (destination, source, via, amount at
 # the via's least, at its most); a row is off while its bypass is set.
 MOD_ROWS = [(0xAD + 6 * i, 0xF4 + i) for i in range(10)] + [(0x19B, 0x1A2)]
-SRC_VELOCITY, SRC_KEY, SRC_LFO1, SRC_ENV2 = -3, -4, -12, -14
+SRC_VELOCITY, SRC_KEY, SRC_LFO1, SRC_LFO2, SRC_ENV2 = -3, -4, -12, -11, -14
+DEST_ATTACK = 24                # Env 1 Attack (Amp): milliseconds, see attack_ms
 DEST_SAMPLE_SELECT = 2
-DEST_NAMES = {5: 'glide time', 6: 'pitch', 7: 'filter drive', 8: 'filter cutoff',
+DEST_NAMES = {24: 'envelope attack', 5: 'glide time', 6: 'pitch', 7: 'filter drive', 8: 'filter cutoff',
               9: 'filter resonance', 10: 'volume', 11: 'pan', 36: 'loop position',
               37: 'loop start', 38: 'loop end', 40: 'sample start', 41: 'sample end'}
 
@@ -172,7 +175,7 @@ def read_zone(name, c, e):
     z.vel_on = bool(opts & 8)
     z.key = byte(c, 1)
     z.fine = s8(byte(c, 2))                  # cents
-    z.pan = s8(byte(c, 3))                   # −50…50 a full side
+    z.pan = s8(byte(c, 3))                   # −100…100 a full side
     z.volume = s8(byte(c, 4))                # dB
     z.vol_scale = byte(c, 5)
     z.lokey, z.hikey = byte(c, 6), byte(c, 7, 127)
@@ -389,9 +392,30 @@ VELCURVE_POINTS = (1, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 72, 80, 96, 112, 
 
 
 def sustain_amp(raw):
-    """ENV1's sustain (0…127) as a fraction of full amplitude. One point was
-    measured (90 → −7.0 dB); a power law through it and the ends stands in."""
-    return (max(0, min(127, raw)) / 127.0) ** 2.35
+    """ENV1's sustain (0…127) as a fraction of full amplitude. Measured at ten
+    points, to the whole decibel: 40·log10(v ÷ 127) rounded DOWN (the level
+    steps a decibel at a time), 0 dB at the top — 127 → 0, 90 → −7, 63 → −13,
+    40 → −21 dB. The screen's percentage is (v ÷ 127)², the same number in
+    amplitude."""
+    raw = max(0, min(127, raw))
+    if raw >= 127:
+        return 1.0
+    if raw == 0:
+        return 0.0
+    return 10.0 ** (math.floor(40.0 * math.log10(raw / 127.0) - 0.03) / 20.0)
+
+
+def env2_sustain(raw):
+    """ENV2's sustain as a fraction of the cutoff's travel: the screen's
+    percentage, (v ÷ 127)²."""
+    return (max(0, min(127, raw)) / 127.0) ** 2
+
+
+def attack_ms(lo):
+    """A matrix amount (−1000…1000) on Env 1 Attack, in seconds added at
+    velocity 127 (and in proportion to the velocity): 10 s × (|lo| ÷ 1000)⁴,
+    signed — the envelope times' own law."""
+    return math.copysign(10.0 * (abs(lo) / 1000.0) ** 4, lo)
 
 
 def release_sfz(seconds):
@@ -400,8 +424,10 @@ def release_sfz(seconds):
     return seconds * SFZ_DB / 20.0
 
 
-# LFO 1's rate parameter → hertz, measured at five points (log-linear between)
-LFO_RATE_POINTS = ((35, 0.12), (71, 0.989), (83, 1.999), (99, 5.150), (127, 35.01))
+# an LFO's rate parameter → hertz, read off the screen at seventeen points (log-linear between)
+LFO_RATE_POINTS = ((35, 0.12), (43, 0.2), (50, 0.3), (59, 0.51), (64, 0.68), (71, 0.989), (78, 1.53),
+                   (83, 1.999), (90, 3.0), (95, 4.0), (99, 5.15), (104, 6.8), (110, 9.7),
+                   (117, 14.5), (122, 20.0), (125, 27.5), (127, 35.01))
 LFO_WAVES = {0: 'triangle', 1: 'saw', 3: 'square', 5: 'random', 6: 'smooth random', 7: 'sine'}
 
 
@@ -448,7 +474,7 @@ def regions(x, index, note):
             note('high-pass, band-pass, band-reject and peak filters')
         else:
             filt = {'poles': poles, 'cut': cut, 'reso': reso,
-                    'key': 0.0, 'vel': 0.0, 'env2': 0.0}
+                    'key': 0.0, 'vel': 0.0, 'env2': 0.0, 'lfo': {}}
         if P.get(P_FILTER1_DRIVE, 0):
             note('filter drive')
     if P.get(P_GLIDE, 0):
@@ -456,14 +482,13 @@ def regions(x, index, note):
     if P.get(P_RANDOM_PITCH, 0):
         note('instruments with a random pitch')
     if P.get(P_VELOCITY_OFFSET, 0):
-        note('instruments with a velocity offset')
-    if P.get(P_VOLUME_KEYSCALE, 0):
-        note('instruments whose level follows the key')
+        note('velocity offsets beyond the level (a filter or an attack that follows velocity does not)')
     if P.get(P_RANDOM_SAMPLE_SEL, 0):
         note('instruments with random sample selection')
 
     # the modulation matrix: each row that rests at a depth
-    lfo_pitch = lfo_volume = 0.0
+    lfo_use = {'pitch': {}, 'volume': {}, 'cutoff': {}}     # per target: LFO source → depth
+    attack_vel = 0.0                                       # seconds added at velocity 127
     for dest_id, bypass_id in MOD_ROWS:
         dest, src, via = P.get(dest_id, 0), P.get(dest_id + 1, -1), P.get(dest_id + 2, -1)
         lo, hi = P.get(dest_id + 3, 0), P.get(dest_id + 4, 0)
@@ -476,44 +501,66 @@ def regions(x, index, note):
         depth = lo / 1000.0                    # of the destination's whole range
         if via in (SRC_VELOCITY, SRC_KEY):
             pass
+        elif dest == DEST_ATTACK and src == SRC_VELOCITY:
+            attack_vel += attack_ms(lo)
+            continue
         elif dest == 8 and filt is None:
             continue                           # no filter engaged: nothing to move
         elif dest == 8 and src in (SRC_KEY, SRC_VELOCITY, SRC_ENV2):
             filt[{SRC_KEY: 'key', SRC_VELOCITY: 'vel', SRC_ENV2: 'env2'}[src]] += depth
             continue
-        elif dest == 6 and src == SRC_LFO1:
-            lfo_pitch += depth
+        elif dest == 8 and src in (SRC_LFO1, SRC_LFO2):
+            filt['lfo'][src] = filt['lfo'].get(src, 0.0) + depth
             continue
-        elif dest == 10 and src == SRC_LFO1:
-            lfo_volume += depth
+        elif dest in (6, 10) and src in (SRC_LFO1, SRC_LFO2):
+            use = lfo_use['pitch' if dest == 6 else 'volume']
+            use[src] = use.get(src, 0.0) + depth
             continue
         note('modulation-matrix routings to ' + DEST_NAMES.get(dest, 'other destinations'))
 
-    lfo = {}
-    if lfo_pitch or lfo_volume:
-        rate = lfo_rate_hz(P.get(P_LFO1_RATE, 98))
-        fade = P.get(P_LFO1_FADE, 0)
-        if LFO_WAVES.get(P.get(P_LFO1_WAVE, 0)) not in ('sine', 'triangle'):
+    if filt is not None:
+        lfo_use['cutoff'] = filt['lfo']
+    # an LFO's own settings; one LFO to a target (SoundFont has two LFOs, shared:
+    # the pitch's, and one for the volume and the cutoff together)
+    def lfo_of(target):
+        use = {k: v for k, v in lfo_use[target].items() if v}
+        if not use:
+            return None
+        if len(use) > 1:
+            note('two LFOs on one destination (the deeper one is kept)')
+        src = max(use, key=lambda k: abs(use[k]))
+        wave_id, rate_id = (P_LFO1_WAVE, P_LFO1_RATE) if src == SRC_LFO1 else (P_LFO2_WAVE, P_LFO2_RATE)
+        if LFO_WAVES.get(P.get(wave_id, 0)) not in ('sine', 'triangle'):
             note('LFO waveforms other than sine and triangle (played as a triangle)')
-        if P.get(P_LFO1_UNIPOLAR, 0):
-            note('unipolar LFOs (played bipolar)')
-        if fade < 0:
-            note('LFO fade-outs')
+        if src == SRC_LFO1:
+            if P.get(P_LFO1_UNIPOLAR, 0):
+                note('unipolar LFOs (played bipolar)')
+            fade = P.get(P_LFO1_FADE, 0)
+            if fade < 0:
+                note('LFO fade-outs')
+        else:
+            fade = 0
         # the fade-in's depth grows as (t ÷ time)²: half depth at 0.7 of the time,
         # which SoundFont's delay (full depth after it) stands for
-        delay = 0.7 * fade / 1000.0 if fade > 0 else 0.0
-        if lfo_pitch:
-            lfo['pitchlfo_depth'] = fmt(1200.0 * lfo_pitch)
-            lfo['pitchlfo_freq'] = fmt(rate)
-            if delay:
-                lfo['pitchlfo_delay'] = fmt(delay)
-        if lfo_volume:
-            # the gain swings 1 ± depth: that as the decibels either side of unity
-            a = max(-0.99, min(0.99, abs(lfo_volume)))
-            lfo['amplfo_depth'] = fmt(10.0 * math.log10((1.0 + a) / (1.0 - a)))
-            lfo['amplfo_freq'] = fmt(rate)
-            if delay:
-                lfo['amplfo_delay'] = fmt(delay)
+        return use[src], lfo_rate_hz(P.get(rate_id, 98)), (0.7 * fade / 1000.0 if fade > 0 else 0.0)
+
+    lfo = {}
+    got = lfo_of('pitch')
+    if got:
+        depth, rate, delay = got
+        lfo['pitchlfo_depth'], lfo['pitchlfo_freq'] = fmt(1200.0 * depth), fmt(rate)
+        if delay:
+            lfo['pitchlfo_delay'] = fmt(delay)
+    got = lfo_of('volume')
+    if got:
+        depth, rate, delay = got
+        # the gain swings 1 ± depth: that as the decibels either side of unity
+        a = max(-0.99, min(0.99, abs(depth)))
+        lfo['amplfo_depth'] = fmt(10.0 * math.log10((1.0 + a) / (1.0 - a)))
+        lfo['amplfo_freq'] = fmt(rate)
+        if delay:
+            lfo['amplfo_delay'] = fmt(delay)
+    cut_lfo = lfo_of('cutoff') if filt is not None else None
 
     # the amplifier's velocity law: Level via Vel (−2 × its decibels) along the curve
     vel_db = max(0.0, min(48.0, -sens / 2.0))
@@ -652,8 +699,9 @@ def regions(x, index, note):
             op['ampeg_delay'] = fmt(t('delay'))
         if a_lo:
             op['ampeg_attack'] = fmt(a_lo)
-        if a_hi != a_lo:
-            op['ampeg_vel2attack'] = fmt(a_hi - a_lo)
+        if attack_vel:
+            # the attack grows (or shrinks) in proportion to the velocity, never below 0
+            op['ampeg_vel2attack'] = fmt(max(-a_lo, attack_vel))
         if env['hold']:
             op['ampeg_hold'] = fmt(t('hold'))
         # sustain is a level, decay the time to reach it (a straight line in
@@ -663,8 +711,12 @@ def regions(x, index, note):
             level = sustain_amp(sus)
             op['ampeg_sustain'] = fmt(100.0 * level)
             if env['decay'] + env1_off[1]:
-                fall = min(60.0, -20.0 * math.log10(max(level, 1e-3)))
-                op['ampeg_decay'] = fmt(t('decay', env1_off[1]) * SFZ_DB / fall)
+                # the fall to the sustain takes the decay's time (a straight line in
+                # decibels); a sustain of 0 falls 20 dB in it, as the release does,
+                # and one deeper than 20 dB is held to that rate (not measured)
+                fall = 20.0 if level <= 0 else min(20.0, -20.0 * math.log10(level))
+                if fall > 0:
+                    op['ampeg_decay'] = fmt(t('decay', env1_off[1]) * SFZ_DB / fall)
         rel = t('release', env1_off[3])
         if rel:
             op['ampeg_release'] = fmt(release_sfz(rel))
@@ -672,12 +724,17 @@ def regions(x, index, note):
             # a release-trigger group that decays: 20 dB a "Time", whatever the key's length
             op['ampeg_decay'], op['ampeg_sustain'] = fmt(release_sfz(rel_decay)), '0'
         if vel_db > 0:
+            off = P.get(P_VELOCITY_OFFSET, 0)
             for n in VELCURVE_POINTS:
-                op[f'amp_velcurve_{n}'] = fmt(level_via_vel_gain(vel_db, vel_curve, n))
+                op[f'amp_velcurve_{n}'] = fmt(level_via_vel_gain(vel_db, vel_curve, max(1, min(127, n + off))))
         else:
             op['amp_veltrack'] = '0'
 
         op.update(lfo)
+        if P.get(P_VOLUME_KEYSCALE, 0):
+            # the level follows the key: the parameter's decibels over 60 keys, from key 60
+            op['amp_keytrack'] = fmt(P[P_VOLUME_KEYSCALE] / 60.0)
+            op['amp_keycenter'] = '60'
         if filt is not None:
             # the cutoff at the zone's middle key and the lowest velocity; key
             # tracking moves it 10 octaves × depth over 64 keys from key 60
@@ -690,7 +747,7 @@ def regions(x, index, note):
             if filt['vel']:
                 op['fil_veltrack'] = fmt(filt['vel'] * KNOB_CENTS)
             if filt['env2']:
-                sus2 = max(0, min(127, P.get(P_ENV2_SUSTAIN, 0))) / 127.0
+                sus2 = env2_sustain(P.get(P_ENV2_SUSTAIN, 0))
                 op['fileg_depth'] = fmt(filt['env2'] * KNOB_CENTS)
                 for k, pid in (('delay', P_ENV2_DELAY), ('attack', P_ENV2_ATK_LO_VEL),
                                ('hold', P_ENV2_HOLD), ('release', P_ENV2_RELEASE)):
@@ -700,6 +757,11 @@ def regions(x, index, note):
                     # linear to the sustain in the time: SoundFont's time is the whole 100 %
                     op['fileg_decay'] = fmt(env_seconds(P[P_ENV2_DECAY]) / (1.0 - sus2))
                 op['fileg_sustain'] = fmt(100.0 * sus2)
+            if cut_lfo:
+                depth, rate, delay = cut_lfo
+                op['fillfo_depth'], op['fillfo_freq'] = fmt(depth * KNOB_CENTS), fmt(rate)
+                if delay:
+                    op['fillfo_delay'] = fmt(delay)
         out.append((op, (0, 0, z.group), transpose))
     return out
 

@@ -227,3 +227,120 @@ test("Logic: a loop's crossfade is stored in milliseconds, its curve in the zone
   assert.equal(lin.loop_mode, "loop_continuous");
   assert.equal(got["X-linear"].notes["loop crossfades"], undefined);
 });
+
+// ---------------------------------------------------------------- batch 2
+const have2 = have && existsSync(dir + "measurements2.json");
+const skip2 = have2 ? false : "measurements2.json is not at " + dir;
+const M2 = have2 ? JSON.parse(readFileSync(dir + "measurements2.json", "utf8")) : null;
+const SFZ_DB = 160 / Math.log(10);
+
+test("Logic: ENV1's sustain is (v/127)² of the amplitude, to the whole decibel (rounded down)", { skip: skip2 || !python }, () => {
+  const rows = M2.sustain.filter((r) => r.raw > 0);
+  const got = convert(M2.sustain.map((r) => `S1-sustain${String(r.screenPermille).padStart(4, "0")}`));
+  for (const r of M2.sustain) {
+    const op = got[`S1-sustain${String(r.screenPermille).padStart(4, "0")}`].regions[0];
+    if (r.raw === 127) { assert.equal(op.ampeg_sustain, undefined, "the top is no stage"); continue; }
+    if (r.raw === 0) { assert.equal(op.ampeg_sustain, "0"); continue; }
+    near(20 * Math.log10(num(op.ampeg_sustain) / 100), r.db, 0.05, `raw ${r.raw}`);
+    near(r.screenPermille / 1000, (r.raw / 127) ** 2, 0.002, `the screen's percentage at raw ${r.raw}`);
+  }
+  assert.ok(rows.length >= 9);
+});
+
+test("Logic: ENV1's decay is a straight line in decibels that reaches the sustain in its time; a sustain of 0 falls 20 dB in it", { skip: skip2 || !python }, () => {
+  const names = Object.keys(M2.decay);
+  const got = convert(names);
+  for (const b of names) {
+    const op = got[b].regions[0], m = M2.decay[b];
+    const rate = SFZ_DB / num(op.ampeg_decay);                       // dB a second, as SFZ's time says
+    const measured = -m.dbAt["0.5"] / 0.5;
+    near(rate, measured, 0.04 * measured + 0.05, `${b}: the rate`);
+  }
+});
+
+test("Logic: velocity into Env 1 Attack is a matrix row, 10 s × (amount/1000)⁴ added at velocity 127, in proportion to velocity", { skip: skip2 || !python }, () => {
+  const names = Object.keys(M2.velocityAttack);
+  const got = convert(names);
+  const base = M2.velocityAttack[names[0]].rise10to90[0];            // a 977 ms attack's 10…90 % rise
+  for (const b of names) {
+    const op = got[b].regions[0], m = M2.velocityAttack[b];
+    const attack = (rise) => 0.977 * rise / base;                    // the attack time a rise stands for
+    const v2 = op.ampeg_vel2attack === undefined ? 0 : num(op.ampeg_vel2attack);
+    near(attack(m.rise10to90[2]) - attack(m.rise10to90[0]), v2 * 126 / 127, 0.1 + 0.03 * Math.abs(v2), `${b}: velocity 127 against 1`);
+    near(attack(m.rise10to90[1]) - attack(m.rise10to90[0]), v2 * 63 / 127, 0.1 + 0.03 * Math.abs(v2), `${b}: velocity 64 against 1`);
+    near(num(op.ampeg_attack), 0.977, 0.003, `${b}: the attack at rest`);
+  }
+  near(num(got[names[1]].regions[0].ampeg_vel2attack), 0.998, 0.01, "+998 ms");
+  near(num(got[names[2]].regions[0].ampeg_vel2attack), -0.501, 0.01, "−501 ms");
+  near(num(got[names[3]].regions[0].ampeg_vel2attack), 3.995, 0.02, "+3995 ms");
+});
+
+test("Logic: LFO 1 into the cutoff swings ± amount of the knob's travel; key and velocity depth scale linearly, signed", { skip: skip2 || !python }, () => {
+  const names = Object.keys(M2.lfoCutoff).filter((b) => !b.includes("+050"));
+  const got = convert(names);
+  for (const b of names) {
+    const op = got[b].regions[0], m = M2.lfoCutoff[b];
+    near(num(op.fillfo_depth), (m.row[3] / 1000) * 1200 * Math.log2(1000), 1, `${b}: depth`);
+    near(Math.abs(m.high - m.low) / 2, Math.abs(m.row[3]) / 1000, 0.03, `${b}: the measured swing`);
+  }
+  const k = convert(["K1-keytrack+050", "K1-keytrack-100", "K2-veltrack-050", "K2-veltrack+100"]);
+  // key tracking: the notes' positions are the knob's (0.3) + amount × (key − 60) ÷ 64
+  [[24, 0], [48, 1], [72, 2]].forEach(([key, i]) => {
+    near(M2.keyVelCutoff["K1-keytrack+050"][i], 0.3 + 0.5 * (key - 60) / 64, 0.03, `+50 % at key ${key}`);
+    near(M2.keyVelCutoff["K1-keytrack-100"][i], 0.3 - 1.0 * (key - 60) / 64, 0.06, `−100 % at key ${key}`);
+  });
+  near(num(k["K2-veltrack-050"].regions[0].fil_veltrack), -0.5 * 1200 * Math.log2(1000), 1);
+  near(M2.keyVelCutoff["K2-veltrack+100"][1], 0.3 + 1.0 * 64 / 127, 0.04, "+100 % at velocity 64");
+  near(M2.keyVelCutoff["K2-veltrack-050"][1], 0.3 - 0.5 * 64 / 127, 0.04, "−50 % at velocity 64");
+});
+
+test("Logic: velocity offset, volume key scale, tune and group pan are plain", { skip: skip2 || !python }, () => {
+  const got = convert(["T4-veloffset+30", "T4-veloffset-30", "T5-ampkeyscale+24dB", "T2-coarse+7", "T2-fine+50", "T2-fine-50", "T3-grouppan-100", "T3-grouppan+050", "T1-volume-12dB"]);
+  // level at velocities 1, 64, 127 against the measured (the offset moves the velocity the law sees)
+  const gain = (op, v) => {
+    const pts = Object.keys(op).filter((k) => k.startsWith("amp_velcurve_")).map((k) => +k.slice(13)).sort((a, b) => a - b);
+    const at = pts.find((n) => n >= v);
+    if (at === v) return num(op[`amp_velcurve_${v}`]);
+    const lo = pts[pts.indexOf(at) - 1];
+    return num(op[`amp_velcurve_${lo}`]) + (num(op[`amp_velcurve_${at}`]) - num(op[`amp_velcurve_${lo}`])) * (v - lo) / (at - lo);
+  };
+  for (const [name, key] of [["T4-veloffset+30", "T4-veloffset+30"], ["T4-veloffset-30", "T4-veloffset-30"]]) {
+    [1, 64, 127].forEach((v, i) => near(20 * Math.log10(gain(got[name].regions[0], v)), M2.units.velOffset[key][i], 0.7, `${name} at ${v}`));
+  }
+  const ks = got["T5-ampkeyscale+24dB"].regions[0];
+  assert.equal(ks.amp_keytrack, "0.4");
+  assert.equal(ks.amp_keycenter, "60");
+  [24, 48, 72].forEach((key, i) => near(0.4 * (key - 60), M2.units.keyScale["T5-ampkeyscale+24dB"][i], 0.3, `key ${key}`));
+  assert.equal(got["T2-coarse+7"].regions[0].transpose, "7");
+  assert.equal(got["T2-fine+50"].regions[0].tune, "50");
+  assert.equal(got["T2-fine-50"].regions[0].tune, "-50");
+  assert.equal(got["T3-grouppan-100"].regions[0].pan, "-100");
+  assert.equal(got["T3-grouppan+050"].regions[0].pan, "50");
+  near(M2.units.groupPan["T3-grouppan+050"][0] - M2.units.groupPan["T3-grouppan+050"][1], -6.02, 0.05, "half right: the left 6 dB down");
+  assert.equal(got["T1-volume-12dB"].regions[0].volume, "-12");
+  near(M2.units.volume["T1-volume-12dB"], -12, 0.01, "measured volume");
+});
+
+test("Logic: the LFO rate parameter, read at seventeen points, is interpolated on a logarithmic scale; LFO 2 is the same scale", { skip: skip2 || !python }, () => {
+  const code = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('exs24', ${JSON.stringify(root + "exs24.py")})
+e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
+print(json.dumps([e.lfo_rate_hz(r) for r in json.loads(sys.argv[1])]))`;
+  const rates = JSON.parse(execFileSync("python3", ["-c", code, JSON.stringify(M2.lfoRate.map((r) => r[0]))], { encoding: "utf8" }));
+  M2.lfoRate.forEach(([raw, hz], i) => ratio(rates[i], hz, 0.03, `raw ${raw}`));
+  const got = convert(["R3-lfo2-rate-0.12Hz", "R3-lfo2-rate-2.00Hz", "R3-lfo2-rate-35.0Hz"]);
+  ratio(num(got["R3-lfo2-rate-2.00Hz"].regions[0].pitchlfo_freq), 2.0, 0.03, "LFO 2 at 2 Hz");
+  ratio(num(got["R3-lfo2-rate-35.0Hz"].regions[0].pitchlfo_freq), 35.0, 0.03, "LFO 2 at 35 Hz");
+});
+
+test("Logic: Envelope 2's release is linear in the cutoff's position, the full travel in its time", { skip: skip2 || !python }, () => {
+  const op = convert(["H2-env1-release10000-env2-release977-sustain100"])["H2-env1-release10000-env2-release977-sustain100"].regions[0];
+  // SoundFont's modulation release is the time of a whole-travel change, linear: the same number of seconds
+  near(num(op.fileg_release), 0.977, 0.003, "release time");
+  const pts = M2.env2Release;
+  const slope = (pts[pts.length - 1][1] - pts[0][1]) / (pts[pts.length - 1][0] - pts[0][0]);
+  near(-slope, 1 / 0.977, 0.08, "measured slope, travel a second");
+  // straight: every point within 0.06 of the line through the ends
+  for (const [t, p] of pts) near(p, pts[0][1] + slope * (t - pts[0][0]), 0.06, `position at ${t.toFixed(2)} s`);
+});

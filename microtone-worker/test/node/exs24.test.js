@@ -143,9 +143,9 @@ test("exs24: zones, groups and parameters in SFZ's words", () => {
     offset: "12", end: "3989",                                     // end: the last frame played
     loop_mode: "loop_continuous", loop_start: "100", loop_end: "2099",
     loop_crossfade: "0.009", loop_crossfade_curve: "gain",         // 9 ms, a linear one
-    ampeg_attack: "10", ampeg_vel2attack: "-9.355081",             // 10 s × (v/127)⁴
+    ampeg_attack: "10",                                            // 10 s × (v/127)⁴ (the two attack bytes are one)
     ampeg_release: "0.976501",                                     // × 69.49 dB ÷ 20: SFZ's fall, Logic's
-    pitchlfo_depth: "300", pitchlfo_freq: "4.854227",              // LFO 1 at 25 %: ±300 cents, the default rate
+    pitchlfo_depth: "300", pitchlfo_freq: "4.83471",              // LFO 1 at 25 %: ±300 cents, the default rate
     fil_type: "lpf_2p", cutoff: "137.879191",                      // knob 400 → 317.4 Hz × 0.435 (four poles)
   });
   // Level via Vel −30 (15 dB), the default curve −10: linear in dB along ln(1 + 3x) ÷ ln 4

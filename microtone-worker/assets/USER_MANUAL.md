@@ -86,7 +86,7 @@ and the editor snaps entry, display and stepping to that table's degrees. See
   - **Tuning** — the reference base note (C4 or A4) and its frequency.
   - **Metadata** — song name, composer and copyright.
   - **Layout** — 32 or 64 lanes.
-  - **Notation** — the display pitch table (12-TET, 24-TET, 31-TET, Bohlen-Pierce…), defaulting to **24-TET**. You can change it later in the Project view.
+  - **Notation** — the display pitch table (12-TET, 24-TET, 31-TET, Bohlen-Pierce…), defaulting to **12-TET**. You can change it later in the Project view.
 
 A new project has no samples. Add instruments later from the Instruments view.
 

@@ -4,7 +4,17 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.3.5 (2026-12-10)
+## Version 5.4.0 (2026-12-10)
+
+**Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
+
+- Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.
+- The samples are found by name anywhere in the folder you pick, since an `.exs` only remembers where they were on its author's Mac; when none is there, the notice says so and names the folders they were kept in.
+- Logic's own scales were measured, so the low-pass filter (its cutoff, resonance and the 6, 12, 18 and 24 dB models), key, velocity and envelope 2 into the cutoff, Level via Vel with its velocity curve, the envelopes' times and shapes, LFO 1 on the pitch and the volume, and velocity crossfades between layers come across, and a release-trigger group keeps its decay, the sustain level and how the decay reaches it, velocity into the attack time, an LFO on the cutoff, the second LFO, the LFO rate scale, volume key scaling and the velocity offset now come across.
+- A loop's crossfade comes across too, linear or equal power as Logic had it, and so does an SFZ instrument's `loop_crossfade`: the sample stays as recorded and the loop's seam is mixed as the note plays, through the loop list the archive keeps.
+- Fixed: a zone's pan came out twice as wide as in Logic, and an envelope's hold time was read from the wrong place.
+- High-pass, band-pass and other filter types, drive, glide, an LFO on the cutoff, other LFO waveforms and the crossfades of backward loops are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
+- `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
 
 **SFZ instruments recorded in AIFF, FLAC or Ogg Vorbis now go into the soundfont library whole**: their samples are read as a WAV's are, where before every region naming one was left out.
 
@@ -14,16 +24,6 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A sample whose audio turns out damaged (a FLAC that fails its checksum, a file cut short) plays silence and is named in the archive's notes, instead of stopping the whole folder.
 - `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
 - Fixed: an SFZ instrument with a velocity tracking between 0 and 100 % (`amp_veltrack`) played its soft notes far too quietly — at 50 % the softest note came out 42 dB down instead of about 6 — because the amount scaled the decibels rather than the amplitude, as SFZ players do; an `amp_veltrack` beside an `amp_velcurve_N` now scales that curve too. Add such a library again to pick it up.
-
-**Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
-
-- Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.
-- The samples are found by name anywhere in the folder you pick, since an `.exs` only remembers where they were on its author's Mac; when none is there, the notice says so and names the folders they were kept in.
-- Logic's own scales were measured, so the low-pass filter (its cutoff, resonance and the 6, 12, 18 and 24 dB models), key, velocity and envelope 2 into the cutoff, Level via Vel with its velocity curve, the envelopes' times and shapes, LFO 1 on the pitch and the volume, and velocity crossfades between layers come across, and a release-trigger group keeps its decay.
-- A loop's crossfade comes across too, linear or equal power as Logic had it, and so does an SFZ instrument's `loop_crossfade`: the sample stays as recorded and the loop's seam is mixed as the note plays, through the loop list the archive keeps.
-- Fixed: a zone's pan came out twice as wide as in Logic, and an envelope's hold time was read from the wrong place.
-- High-pass, band-pass and other filter types, drive, glide, an LFO on the cutoff, other LFO waveforms and the crossfades of backward loops are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
-- `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
 
 **The grids paint much faster with Narrow arguments on**: the Timeline and the pattern panes drop to roughly half the frame time they took, close to the plain grid's.
 
