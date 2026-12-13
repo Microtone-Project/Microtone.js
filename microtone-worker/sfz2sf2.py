@@ -816,6 +816,7 @@ def velocity_gain(points, veltrack):
 
 BAND_DB = 1.5        # a band's gain moves at most this far (dB) …
 BAND_TIME = 0.25     # … and its envelope times a quarter octave (~19 %)
+BAND_CENTS = 8.0     # … and its pitch (pitch_veltrack) eight cents
 MAX_BANDS = 8        # per region and axis: past it, both tolerances widen
 
 
@@ -924,6 +925,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     pan_random = max(0.0, min(100.0, abs(cx.f('pan_random')))) if randoms else 0.0
     gain_db += amp_random / 2
     curve = velocity_gain(velcurve(cx), cx.f('amp_veltrack', 100.0))
+    pitch_vt = cx.f('pitch_veltrack')          # cents at velocity 127, in proportion
     keytrack = cx.f('amp_keytrack')
     keycenter = cx.key('amp_keycenter', 60)
     xfk = (cx.key('xfin_lokey', 0), cx.key('xfin_hikey', 0),
@@ -957,7 +959,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
         # times as heard: a few milliseconds either way are not, a fifth is
         return (20 * math.log10(g),) + tuple(
             math.log2(e[k] + 0.01) for k in ('attack', 'decay', 'release', 'hold', 'delay')
-        ) + (20 * math.log10(max(e['sustain'], 0.01) / 100.0),)
+        ) + (20 * math.log10(max(e['sustain'], 0.01) / 100.0), pitch_vt * v / 127.0)
 
     def vel_env(v):
         return {k: max(0.0, env[k] + v2[k] * v / 127.0) if k != 'sustain'
@@ -967,7 +969,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     kb = bands(lokey + shift, hikey + shift, key_gain, (BAND_DB,)) \
         if (keytrack or xfk != (0, 0, 127, 127)) else [(lokey + shift, hikey + shift)]
     kb = [(a - shift, b - shift) for a, b in kb]
-    vb = bands(lovel, hivel, vel_sig, (BAND_DB,) + (BAND_TIME,) * 5 + (BAND_DB,))
+    vb = bands(lovel, hivel, vel_sig, (BAND_DB,) + (BAND_TIME,) * 5 + (BAND_DB, BAND_CENTS))
 
     # pitch
     cents = cx.f('tune') + 100 * cx.f('transpose')
@@ -1162,10 +1164,16 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
                             gens[G['loopCrossfadeCurve']] = 1
                 if max(0, min(127, center)) != r.origkey:
                     gens[G['overridingRootKey']] = max(0, min(127, center))
-                if coarse:
-                    gens[G['coarseTune']] = max(-120, min(120, coarse))
-                if fine:
-                    gens[G['fineTune']] = fine
+                # pitch_veltrack: the band's middle velocity's share of it, on top
+                zc, zf = coarse, fine
+                if pitch_vt:
+                    zcents = cents + pitch_vt * vmid / 127.0
+                    zc = int(round(zcents / 100.0))
+                    zf = int(round(zcents - 100 * zc))
+                if zc:
+                    gens[G['coarseTune']] = max(-120, min(120, zc))
+                if zf:
+                    gens[G['fineTune']] = zf
                 if keytrk != 100:
                     gens[G['scaleTuning']] = max(0, min(1200, keytrk))
                 if len(side_recs) == 1:

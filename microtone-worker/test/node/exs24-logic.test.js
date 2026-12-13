@@ -198,7 +198,8 @@ test("Logic: ENV2 into the cutoff, the filter types it does not convert", { skip
   const full = got[names[0]].regions[0];
   near(num(full.fileg_depth), 1200 * Math.log2(1000), 1, "depth 100 %");
   near(num(got[names[1]].regions[0].fileg_depth), 0.5 * 1200 * Math.log2(1000), 1, "depth 50 %");
-  near(num(full.fileg_decay), 0.498, 0.002, "decay 498 ms");
+  // measured again with batch 3's pitch: the fall from the top to the sustain takes 1.095 × the screen's time
+  near(num(full.fileg_decay), 0.498 * 1.095, 0.002, "decay 498 ms");
   assert.equal(full.fileg_sustain, "0");
   assert.equal(got[names[2]].regions[0].cutoff, undefined);
   assert.equal(got[names[2]].notes["high-pass, band-pass, band-reject and peak filters"], 1);
@@ -343,4 +344,51 @@ test("Logic: Envelope 2's release is linear in the cutoff's position, the full t
   near(-slope, 1 / 0.977, 0.08, "measured slope, travel a second");
   // straight: every point within 0.06 of the line through the ends
   for (const [t, p] of pts) near(p, pts[0][1] + slope * (t - pts[0][0]), 0.06, `position at ${t.toFixed(2)} s`);
+});
+
+// ---------------------------------------------------------------- batch 3
+const have3 = have && existsSync(dir + "measurements3.json");
+const skip3 = have3 ? false : "measurements3.json is not at " + dir;
+const M3 = have3 ? JSON.parse(readFileSync(dir + "measurements3.json", "utf8")) : null;
+
+test("Logic: Envelope 2 into the pitch is the amount in cents, over its own envelope (linear in cents; the decay takes 1.095 × its time)", { skip: skip3 || !python }, () => {
+  const names = Object.keys(M3.env2Pitch);
+  const got = convert(names);
+  for (const b of names) {
+    const op = got[b].regions[0], tr = M3.env2Pitch[b].track.filter(([t]) => t < 0.9);
+    // least squares: cents a second over the first 0.9 s
+    const n = tr.length, mt = tr.reduce((s, [t]) => s + t, 0) / n, mc = tr.reduce((s, [, c]) => s + c, 0) / n;
+    const slope = tr.reduce((s, [t, c]) => s + (t - mt) * (c - mc), 0) / tr.reduce((s, [t]) => s + (t - mt) ** 2, 0);
+    const depth = num(op.pitcheg_depth), T = num(b.includes("attack") ? op.pitcheg_attack : op.pitcheg_decay);
+    near(Math.abs(slope), Math.abs(depth) / T, 0.025 * Math.abs(depth) / T + 3, `${b}: cents a second`);
+    assert.equal(Math.sign(slope), b.includes("attack") ? Math.sign(depth) : -Math.sign(depth), `${b}: the direction`);
+  }
+  near(num(got["P1-env2pitch+600c"].regions[0].pitcheg_depth), 600, 0.01);
+  near(num(got["P1-env2pitch+1200c"].regions[0].pitcheg_depth), 1200, 0.01);
+  near(num(got["P1-env2pitch-300c"].regions[0].pitcheg_depth), -300, 0.01);
+  assert.equal(got["P1-env2pitch+600c"].regions[0].pitcheg_sustain, "0");
+  assert.equal(got["P2-env2pitch-attack977"].regions[0].pitcheg_sustain, "100");
+});
+
+test("Logic: velocity into the pitch is the amount at velocity 127, in proportion; key into the pitch is the amount × key ÷ 127", { skip: skip3 || !python }, () => {
+  const got = convert(["P3-velpitch+600c", "P3-keypitch+600c"]);
+  const v = got["P3-velpitch+600c"].regions[0], k = got["P3-keypitch+600c"].regions[0];
+  [1, 64, 127].forEach((vel, i) => near(num(v.pitch_veltrack) * vel / 127, M3.velKeyPitch.vel[i], 1.5, `velocity ${vel}`));
+  // SFZ: a key's shift is (track − 100) a key from the root, plus the tune
+  [24, 48, 72].forEach((key, i) => near((num(k.pitch_keytrack) - 100) * (key - num(k.pitch_keycenter)) + num(k.tune), M3.velKeyPitch.key[i], 1.5, `key ${key}`));
+});
+
+test("Logic: velocity into the volume adds amount × velocity ÷ 127 to the gain (+50 % is +3.5 dB at 127)", { skip: skip3 || !python }, () => {
+  const op = convert(["V1-velvol+050"])["V1-velvol+050"].regions[0];
+  [1, 64, 127].forEach((v, i) => near(20 * Math.log10(num(op[`amp_velcurve_${v}`])), M3.velVolume[i], 0.1, `velocity ${v}`));
+});
+
+test("Logic: a sustain stops at −40 dB at the deepest; the decay never falls faster than 20 dB in its time", { skip: skip3 || !python }, () => {
+  const names = Object.keys(M3.deepSustain).filter((b) => !b.includes("0.00%"));
+  const got = convert(names);
+  for (const b of names) {
+    const op = got[b].regions[0], m = M3.deepSustain[b];
+    if (!b.startsWith("S5")) near(20 * Math.log10(num(op.ampeg_sustain) / 100), m.plateau, 1.1, `${b}: the plateau`);
+    near(SFZ_DB / num(op.ampeg_decay), m.rate, 0.4, `${b}: the rate`);
+  }
 });

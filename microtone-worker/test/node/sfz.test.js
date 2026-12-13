@@ -306,3 +306,26 @@ json.dumps(dict(zones=out, f=[S.velocity_gain(None, 50)(v) for v in (1, 64, 127)
   assert.equal(got.zones.full.length, 1, "the default: one zone…");
   assert.deepEqual(got.zones.full[0].amt, [], "…on the default modulator");
 });
+
+test("sfz2sf2: pitch_veltrack is the cents at velocity 127, in proportion, as bands of tuning", () => {
+  const tone = Array.from({ length: 2000 }, (_, i) => Math.round(8000 * Math.sin(i / 10)));
+  py.FS.mkdirTree("/pv/Lib");
+  py.FS.writeFile("/pv/Lib/a.wav", wav([tone]));
+  py.FS.writeFile("/pv/Lib/up.sfz", new TextEncoder().encode("<region> sample=a.wav amp_veltrack=0 pitch_veltrack=600 tune=20\n"));
+  py.FS.writeFile("/pv/Lib/none.sfz", new TextEncoder().encode("<region> sample=a.wav\n"));
+  const got = JSON.parse(py.runPython(`
+import json, sfz2sf2 as S
+presets, recs, gone, wavs, n = S.collect('/pv/Lib', lambda f: None)
+out = {}
+for p in presets:
+    out[p.name] = [dict(lo=z.gens[S.G['velRange']] & 0xff, hi=z.gens[S.G['velRange']] >> 8,
+                        cents=100 * z.gens.get(S.G['coarseTune'], 0) + z.gens.get(S.G['fineTune'], 0)) for z in p.zones]
+json.dumps(out)`));
+  assert.equal(got.none.length, 1);
+  assert.equal(got.none[0].cents, 0);
+  assert.ok(got.up.length > 3, "cut into velocity bands");
+  for (const z of got.up) {
+    const mid = Math.floor((z.lo + z.hi) / 2);
+    assert.ok(Math.abs(z.cents - (20 + (600 * mid) / 127)) <= 8, `${z.lo}–${z.hi}: ${z.cents} ¢`);
+  }
+});

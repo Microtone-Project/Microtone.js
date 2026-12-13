@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// The EXS24 measurement job, batch 2 (item 416): the MIDI files its checklist
-// plays, written deterministically, and the checklist.
+// The EXS24 measurement job, batches 2 and 3 (item 416): the MIDI files their checklists
+// play, written deterministically, and the checklists.
 //
 //   node tools/make-exs24-midi.js [OUTDIR]
 //
 // OUTDIR defaults to /media/torvald/Warehouse/_SOUNDFONTS/EXS24-kit. The files
-// go to OUTDIR/midi/, the checklist to OUTDIR/CHECKLIST-2.md. 120 BPM, 480 per
+// go to OUTDIR/midi/, the checklists to OUTDIR/CHECKLIST-2.md and CHECKLIST-3.md. 120 BPM, 480 per
 // quarter: one second is 960 ticks, so a note's time in the checklist is its
 // time in the bounce. Channel 1, note numbers as MIDI says (48 is what the
 // first batch's "C3" was: the user's middle C is C4, the roots were set to it).
@@ -52,6 +52,7 @@ export const MIDI = {
   "keys-c1-c3-c5":  { notes: each([24, 48, 72], [127, 127, 127], 2, 1.5), bounce: 6.5 },
   "vel-1-64-127-long": { notes: [1, 64, 127].map((vel, i) => ({ at: 10 * i, len: 8, key: N, vel })), bounce: 29 },
   "vel-1-64-127":   { notes: each([N, N, N], [1, 64, 127], 2, 1.5), bounce: 6.5 },
+  "repeat30":       { notes: Array.from({ length: 30 }, (_, i) => ({ at: i * 0.5, len: 0.3, key: N, vel: 127 })), bounce: 16 },
   "legato-glide":   { notes: [{ at: 0, len: 6, key: N, vel: 100 }, { at: 1, len: 6, key: N + 12, vel: 100 }], bounce: 9 },
 };
 
@@ -66,4 +67,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   writeFileSync(`${out}/CHECKLIST-2.md`, readFileSync(new URL("./exs24-kit-checklist-2.md", import.meta.url)));
   console.log("CHECKLIST-2.md");
+  writeFileSync(`${out}/CHECKLIST-3.md`, readFileSync(new URL("./exs24-kit-checklist-3.md", import.meta.url)));
+  console.log("CHECKLIST-3.md");
 }
