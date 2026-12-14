@@ -39,6 +39,7 @@ pre {
   display: flex; flex-direction: column; gap: 0.1rem;
   padding: 0.9rem 0.6rem;
   border-right: 1px solid var(--border);
+  height: 100%;
 }
 .ds-nav a { color: var(--fg); text-decoration: none; padding: 0.2rem 0.5rem; border-radius: var(--radius-sm); font-size: 0.9rem; }
 .ds-nav a:hover { background: var(--panel); color: var(--fg); }
@@ -47,7 +48,7 @@ pre {
 .ds-subnav a { font-size: 0.82rem; color: var(--dim); }
 .ds-main { padding: 1.2rem 2rem 5rem; max-width: 74rem; min-width: 0; }
 .ds-main section { margin-bottom: 3.2rem; scroll-margin-top: 3rem; }
-.ds-main h1 { font-size: 1.6rem; margin: 0.4rem 0 0.6rem; }
+.ds-main h1 { font-size: 1.8rem; margin: 0.4rem 0 0.6rem; font-family: Geist; font-weight: 800; }
 .ds-main h2 { font-size: 1.3rem; margin: 0 0 0.8rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--border); }
 .ds-main h3 { font-size: 1.05rem; margin: 1.6rem 0 0.4rem; }
 .ds-main p { line-height: 1.5; max-width: 62rem; }
@@ -83,7 +84,7 @@ pre {
 .ds-label { color: var(--dim); font-size: 0.8rem; margin-right: 0.3rem; align-self: center; }
 
 /* ── rules ── */
-.ds-rule { padding: 0.8rem 1rem; margin-bottom: 0.7rem; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.ds-rule { margin: 1.6rem 0 0.4rem; }
 .ds-rule h3 { margin: 0 0 0.3rem; }
 .ds-rule p { margin: 0.3rem 0; }
 .ds-rule .ds-enf { font-size: 0.8rem; color: var(--dim); }
@@ -196,3 +197,13 @@ pre {
 }
 .ds-toast.on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .ds-toast { transition: none; } }
+
+
+section:not(:first-of-type):not([class]) {
+  border-top: 4px solid var(--fg);
+  padding-top: 0.8rem;
+}
+
+table thead {
+  border-bottom: 2px solid var(--fg);
+}
