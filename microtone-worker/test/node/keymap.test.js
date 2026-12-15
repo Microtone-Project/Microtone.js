@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   ROW_CODES, ROW_INDEX, rowOfCode, resolveKeymap, keymapNote, keymapStats,
   normaliseKeymap, BUILTIN_KEYMAPS, builtinKeymap, DEFAULT_KEYMAP, fitKeymapToPreset,
-  parseTaudkey, buildTaudkey, quoteKeyFields, QUOTE_ACTIONS, QUOTE_DEFAULT,
+  parseTaudkey, buildTaudkey, quoteKeyFields, QUOTE_ACTIONS, QUOTE_DEFAULT, SHIFT_QUOTE_DEFAULT,
   nearestRatio, unitsToCents, keymapHas, keymapClaimsZRow, upperRows,
 } from "../../src/ui/keymap.js";
 import { boardExtent, defaultLegend, BOARD_SIZES } from "../../src/ui/keymapboard.js";
@@ -412,6 +412,8 @@ test("taudkey: malformed input fails with something a human can read", () => {
 
 test("quote key: each setting writes its own sentinel", () => {
   assert.equal(QUOTE_DEFAULT, "cut", "the one sentinel a Z-row map leaves homeless");
+  assert.equal(SHIFT_QUOTE_DEFAULT, "off", "Shift+Quote: key-off beside it");
+  assert.ok(QUOTE_ACTIONS.includes(SHIFT_QUOTE_DEFAULT));
   assert.deepEqual(quoteKeyFields("off"), { note: 0x0001 });
   assert.deepEqual(quoteKeyFields("cut"), { note: 0x0002 });
   assert.deepEqual(quoteKeyFields("fade"), { note: 0x0003 });

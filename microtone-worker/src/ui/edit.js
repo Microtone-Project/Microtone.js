@@ -22,7 +22,7 @@ import {
 } from "../../core/tuning/pitchtables.js";
 import {
   DEFAULT_KEYMAP, keymapHas, keymapNote, keymapClaimsZRow,
-  quoteKeyFields, QUOTE_DEFAULT,
+  quoteKeyFields, QUOTE_DEFAULT, SHIFT_QUOTE_DEFAULT,
 } from "./keymap.js";
 
 export const SUB_NOTE = 0;
@@ -760,7 +760,8 @@ export function capKey(code) {
  *             noteFor(preset), volume?} (item 379), read on the note column
  * @param sub  cursor sub-column, nib nibble index within it
  * @param cell current TaudPlayData (read-only here)
- * @param ctx  {octave, transpose, currentInst, preset, wideCells, lyricContinues} — preset =
+ * @param ctx  {octave, transpose, currentInst, preset, wideCells, lyricContinues,
+ *             quoteKey, shiftQuoteKey} — preset =
  *             active pitch table; wideCells marks a format-v3 project; lyricContinues
  *             says a note here goes on with a lyric instrument's lyrics (no number)
  * @returns null (unhandled) or an action:
@@ -839,8 +840,10 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
     // part of the keymap. It sits one key past where the A row ends, so no map
     // can claim it — which is the point, since a map that claims the Z row
     // takes the sentinels below with it.
+    // Shift+Quote is a second slot of its own (item 425).
     if (code === "Quote") {
-      const fields = quoteKeyFields(ctx.quoteKey ?? QUOTE_DEFAULT);
+      const fields = quoteKeyFields(ev.shiftKey
+        ? ctx.shiftQuoteKey ?? SHIFT_QUOTE_DEFAULT : ctx.quoteKey ?? QUOTE_DEFAULT);
       return fields ? { fields, advanceRow: true } : null;
     }
 

@@ -6,7 +6,7 @@
 import {
   SharedSlot, encodeBlock, decodeBlock, encodeCueBlock, decodeCueBlock,
 } from "./clipshare.js";
-import { DEFAULT_KEYMAP, QUOTE_DEFAULT } from "./keymap.js";
+import { DEFAULT_KEYMAP, QUOTE_DEFAULT, SHIFT_QUOTE_DEFAULT } from "./keymap.js";
 import { envClipToJson, envClipFromJson } from "../doc/envedit.js";
 import { LANE_FLAG_FX2 } from "../../core/format/lane-section.js";
 import { presetForNotation, GM_DRUM_NOTATION } from "../../core/tuning/pitchtables.js";
@@ -46,11 +46,12 @@ export class Store {
     /** #998.3: monitor surround songs through the binaural head model. Default
      *  on — the stereo fold cannot render height at all. Stereo songs ignore it. */
     this.binaural = true;
-    // The jam keyboard's layout, and the Quote key's action — app preferences,
+    // The jam keyboard's layout, and the Quote key's actions — app preferences,
     // not song state: they outlive the document, are never written to the
     // .taud, and keymaplib.js restores both from storage at boot.
     this.keymap = DEFAULT_KEYMAP;
     this.quoteKey = QUOTE_DEFAULT;
+    this.shiftQuoteKey = SHIFT_QUOTE_DEFAULT; // Shift+Quote (item 425)
     /** Draw the keyboard in true columns rather than typewriter-staggered —
      *  for the ortholinear boards whose keys really are in columns. */
     this.keymapOrtho = false;

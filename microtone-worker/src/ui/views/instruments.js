@@ -338,6 +338,7 @@ export class InstrumentsView {
     // something new inside it.
     bar.append(addBtn, smpBtn, importBtn, recBtn, paintBtn, metaBtn);
     this.listEl.appendChild(bar);
+    this._addInstruments = () => addBtn.click(); // the empty panel's own button
     // Only top-level instruments are listed — a metainstrument's sub-instruments
     // are not directly selectable (item 59); edit them via their metainstrument.
     const slots = doc.selectableInstrumentSlots();
@@ -355,6 +356,9 @@ export class InstrumentsView {
     // An undo, a delete or a renumber elsewhere can take a picked slot away.
     for (const p of this.picked) if (!slots.includes(p)) this.picked.delete(p);
     this._listSlots = slots;
+    // No instrument at all (item 426): the panel says so instead of drawing
+    // slot $01's empty record, every field at zero, as if it were one.
+    this._empty = slots.length === 0 && !keepChild;
     for (const slot of slots) {
       const inst = doc.instruments[slot];
       const row = document.createElement("div");
@@ -688,6 +692,7 @@ export class InstrumentsView {
 
   renderTabs() {
     this.tabBar.innerHTML = "";
+    if (this._empty) return;
     const inst = this.store.doc?.instruments[this.selected];
     const metaTab = inst?.isFm ? ["fm", t("inst.tabFm")] : ["meta", t("inst.tabLayers")];
     const envTabs = [["env0", t("inst.tabVolEnv")], ["env1", t("inst.tabPanEnv")],
@@ -740,6 +745,14 @@ export class InstrumentsView {
   renderPanel() {
     const doc = this.store.doc;
     if (!doc) return;
+    if (this._empty) {
+      this.tabBar.hidden = true;
+      this.panel.classList.remove("adv-active");
+      this.panel.innerHTML = "";
+      this.panel.appendChild(this.emptyState());
+      this.mixing.syncTap();
+      return;
+    }
     const inst = doc.instruments[this.selected];
     // Advanced Edit (item 49b): a whole-panel Ixmp patch editor replaces the
     // tab bar + panel until its Back button (metas fall back to the tabs).
@@ -779,6 +792,23 @@ export class InstrumentsView {
     else if (this.tab === "metaopts") this.renderMetaOptions(inst);
     else if (this.tab === "mixing") this.mixing.render(this.panel);
     this.mixing.syncTap();
+  }
+
+  /** What the panel shows while the project has no instruments (item 426):
+   *  what to do about it, and the list's New… to do it with. */
+  emptyState() {
+    const box = document.createElement("div");
+    box.className = "inst-empty";
+    const head = document.createElement("h3");
+    head.textContent = t("inst.emptyTitle");
+    const body = document.createElement("p");
+    body.textContent = t("inst.emptyBody");
+    const add = document.createElement("button");
+    add.textContent = t("inst.add");
+    add.title = t("inst.addTitle");
+    add.addEventListener("click", () => this._addInstruments?.());
+    box.append(head, body, add);
+    return box;
   }
 
   /** A base-record field edit. When `key` is one of the sample-geometry

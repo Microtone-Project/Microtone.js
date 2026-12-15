@@ -75,7 +75,7 @@ from taud_common import (
     encode_cue, finalize_cue_sheet, set_cue_instruction,
     cue_instruction_len, cue_instruction_halt_at,
     deduplicate_patterns, encode_song_entry, compress_blob, build_project_data,
-    TAUD_BPM_MIN, tempo_effect_arg,
+    tempo_effect_arg, speed_bpm_near,
     renumber_patterns_lane_major,
 )
 import opl2taud as opl
@@ -720,18 +720,6 @@ def song_tempo(song: dict, bpm: int) -> float:
 
 # ── Grid ─────────────────────────────────────────────────────────────────────
 
-#: Taud's tick rate is the resolution of every envelope and every per-tick
-#: effect, so the converter buys as many ticks a row as it can: at 800 BPM a
-#: tick is 3.1 ms, against 20 ms at a tracker-ordinary 125.  Not the register's
-#: 1048: the release is a Volume Fadeout, a 12-bit step taken once a TICK
-#: (opl2taud.release_fadeout), so its longest tail is 1024 ticks — 3.2 s here,
-#: 2.4 s at 1048 — and a fifth of the patches in the IMS banks (release rates
-#: 1-3) would lose most of what is left of theirs for a 0.7 ms sharper tick.
-MAX_BPM = 800
-MIN_BPM = TAUD_BPM_MIN
-MAX_TICK_RATE = 127
-
-
 def row_seconds(song: dict, tempo: float) -> float:
     """How long one row lasts at `tempo`, in seconds.  §1: ticks become seconds
     by `ticks per second = bpm × tickBeat ÷ 60`."""
@@ -740,20 +728,13 @@ def row_seconds(song: dict, tempo: float) -> float:
     return 60.0 / (song['tick_beat'] * tempo)
 
 
-def speed_bpm_for(seconds: float):
-    """(ticks per row, BPM) realising a row of `seconds`.
-
-    A Taud row lasts `speed × 2.5 ÷ BPM` seconds, so the pair is one equation
-    with a free parameter — and the parameter is spent on the shortest TICK the
-    MAX_BPM ceiling allows, because the tick is the resolution of every envelope
-    and every per-tick effect the engine has.  An OPL percussive attack is the
-    thing that depends on it: at 800 BPM a tick is 3.1 ms and the attack survives,
-    at 125 it is 20 ms and the attack is smeared over one."""
-    if seconds <= 0:
-        return 6, 125
-    speed = max(1, min(MAX_TICK_RATE, int(MAX_BPM * seconds / 2.5)))
-    bpm = int(round(speed * 2.5 / seconds))
-    return speed, max(MIN_BPM, min(MAX_BPM, bpm))
+def speed_bpm_for(seconds: float, tempo: float):
+    """(ticks per row, BPM) realising a row of `seconds`, the BPM as near the
+    song's own `tempo` as the row allows (taud_common.speed_bpm_near): with four
+    rows a beat, the tempo itself at speed 6.  The chip's envelopes run at its
+    own rate in the engine and pitch moves by fine slides on tick 0, so nothing
+    here wants a shorter tick than that."""
+    return speed_bpm_near(seconds, tempo)
 
 
 def tempo_effect(bpm: int):
@@ -1122,8 +1103,8 @@ def build_cells(song, seq, speed, slot_of, level_of, fallback, num_voices,
     for row in sorted(tempo_rows):
         writes = []
         if row in tempo_rows:
-            new_speed, new_bpm = speed_bpm_for(
-                row_seconds(song, song_tempo(song, tempo_rows[row])))
+            played = song_tempo(song, tempo_rows[row])
+            new_speed, new_bpm = speed_bpm_for(row_seconds(song, played), played)
             if new_speed != cur_speed:
                 writes.append((TOP_A, (new_speed & 0xFF) << 8))
             if new_bpm != cur_bpm:
@@ -1265,7 +1246,7 @@ def assemble_taud(song, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_data=True
 
     rows_per_beat = song['tick_beat']
     tempo = initial_tempo(song)
-    speed, bpm = speed_bpm_for(row_seconds(song, tempo))
+    speed, bpm = speed_bpm_for(row_seconds(song, tempo), tempo)
     vprint(f"  grid: {rows_per_beat} rows a beat, tempo {tempo:g} → speed {speed}, "
            f"{bpm} BPM ({2500.0 / bpm:.1f} ms a tick)")
 

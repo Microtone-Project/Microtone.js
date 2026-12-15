@@ -200,20 +200,36 @@ const delaySlot = (b, o, wide) => effectSlots(wide).find((s) => isNoteDelay(b, o
  * Fold the cell at `src[sOff]` (a row Shorten drops) into the cell at
  * `dst[dOff]` (the row kept above it), filling only what the kept cell leaves
  * empty — the rules above. `timing` ({tick, rowTicks}) times what moves; without
- * it nothing is. Mutates `dst`; returns `{moved, left}`: whether anything moved,
- * and whether the row's key-off, cut or fade found no place (its caller may
- * carry it to the next kept row).
+ * it nothing is. A timing may instead give `since` and `scale` (Shorten's
+ * "speed, then BPM", item 423): the dropped row began `since` OLD ticks into
+ * the kept row, and an old tick is `scale` new ones — every tick offset the row
+ * carries (its delay, its cut) is mapped as a whole, round((since + t) × scale),
+ * so the kept row's own ticks (scaled by scaleTickArgs) and these agree. A
+ * timing with `skipNote` set takes nothing from the row's note column: a note
+ * the merged row is not keeping, or a key-off before the note it keeps
+ * (Shorten keeps the merged row's longest note — songrows.js). Mutates `dst`;
+ * returns `{moved, left}`: whether anything moved, and whether the row's
+ * key-off, cut or fade found no place (its caller may carry it to the next kept
+ * row).
  */
 export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   let moved = false;
   let left = false;
   const slots = effectSlots(wide);
-  const tick = timing ? Math.max(0, timing.tick | 0) : 0;
+  const scaled = timing && timing.scale !== undefined && timing.since !== undefined;
+  /** The new tick of what sat `t` old ticks into this dropped row. */
+  const at = (t) => (scaled ? Math.round((timing.since + t) * timing.scale) : tick + t);
+  const tick = !timing ? 0 : scaled ? Math.max(0, at(0)) : Math.max(0, timing.tick | 0);
   const maxTick = timing ? Math.min(15, (timing.rowTicks | 0) - 1) : 0;
+  // `noteOut`: the row's note part went to another lane (Shorten's spill,
+  // item 423) — its note, its volume and panning columns and its note effects.
+  // Only what belongs to the lane or the song is folded here.
+  const noteOut = timing?.noteOut === true;
+  const skipNote = timing?.skipNote === true || noteOut;
   const srcNote = noteEventAt(src, sOff);
   const dstNote = noteEventAt(dst, dOff);
-  const noteMoves = srcNote && !dstNote;
-  const srcSentinel = sentinelAt(src, sOff);
+  const noteMoves = srcNote && !dstNote && !skipNote;
+  const srcSentinel = skipNote ? 0 : sentinelAt(src, sOff);
   // The src row's own delay: where in it its note sounded.
   const srcDelay = delaySlot(src, sOff, wide);
   const srcX = srcDelay >= 0 ? src[sOff + srcDelay + 2] & 0x0f : 0;
@@ -238,13 +254,13 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
     const ds = delaySlot(dst, dOff, wide);
     const x = ds >= 0 ? dst[dOff + ds + 2] & 0x0f : 0;
     const busy = ds >= 0 && (dst[dOff + ds + 1] & 0x0f) !== 0; // already has an action
-    const y = Math.min(tick + srcX - x, maxTick - x, 15);
+    const y = Math.min(at(srcX) - x, maxTick - x, 15);
     if (action !== undefined && dstIsNote && !busy && y >= 1) {
-      const at = ds >= 0 ? ds : freeSlots()[0];
-      if (at !== undefined) {
-        dst[dOff + at] = EFFECT_S;
-        dst[dOff + at + 1] = (action << 4) | y;
-        dst[dOff + at + 2] = 0xd0 | x;
+      const slot = ds >= 0 ? ds : freeSlots()[0];
+      if (slot !== undefined) {
+        dst[dOff + slot] = EFFECT_S;
+        dst[dOff + slot + 1] = (action << 4) | y;
+        dst[dOff + slot + 2] = 0xd0 | x;
         actionPlaced = true;
         moved = true;
       }
@@ -252,7 +268,7 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   }
   if (srcSentinel && !noteMoves && !actionPlaced) left = true;
 
-  const columnsMove = !srcNote || noteMoves;
+  const columnsMove = (!srcNote || noteMoves) && !noteOut;
   if (columnsMove && !volEmpty(src, sOff, wide) && volEmpty(dst, dOff, wide)) {
     if (wide) {
       dst[dOff + 3] = src[sOff + 3];
@@ -278,14 +294,15 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   const noteLost = srcNote && !noteMoves;
   const carried = slots
     .filter((s) => !effectEmpty(src, sOff + s) &&
+      !(noteOut && effectScope(src[sOff + s], src[sOff + s + 2]) === "note") &&
       !(noteLost && (isNoteDelay(src, sOff + s) ||
         (!srcSentinel && NOTE_BOUND.has(src[sOff + s])))))
     .map((s) => {
       const e = [src[sOff + s], src[sOff + s + 1], src[sOff + s + 2]];
       if (timing && noteMoves && isNoteDelay(src, sOff + s)) {
-        e[2] = 0xd0 | Math.min(srcX + tick, maxTick);       // delayed to its tick
+        e[2] = 0xd0 | Math.min(at(srcX), maxTick);          // delayed to its tick
       } else if (timing && isNoteCut(src, sOff + s)) {
-        e[2] = 0xc0 | Math.min((e[2] & 0x0f) + tick, maxTick); // cut on its tick
+        e[2] = 0xc0 | Math.min(at(e[2] & 0x0f), maxTick);   // cut on its tick
       }
       return e;
     });
@@ -302,13 +319,80 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
     return true;
   };
   if (dstDelay >= 0 && (delay || srcDelay >= 0)) {
-    const x = delay ? delay[2] & 0x0f : Math.min(srcX + tick, maxTick);
+    const x = delay ? delay[2] & 0x0f : Math.min(at(srcX), maxTick);
     dst[dOff + dstDelay + 2] = 0xd0 | (timing ? x : srcX);
     place(carried.filter((e) => !(e[0] === EFFECT_S && (e[2] >>> 4) === 0xd)));
   } else if (!(delay && place([...carried, delay]))) {
     if (!place(carried) && delay) place([delay]);
   }
   return { moved, left };
+}
+
+/**
+ * Whose an effect is (Shorten's spill, item 423): the SONG's (speed, tempo,
+ * flow, global volume, the mixer flags, pattern delays and loops, the Amiga
+ * filter, a ditto, and anything in the symbol range — `:` reads its
+ * neighbour), the LANE's (lane volume `M` `N`, lane pan `P` `S $80xx` `X` `4`
+ * `Z $0xxx`), or else the NOTE's — what acts on the note sounding on the lane.
+ * `hi` is the argument's high byte (an `S`'s or `Z`'s sub-command nibble).
+ */
+export function effectScope(op, hi) {
+  if (op >= 0x24 || op === 0x01 || op === 0x07) return "song";
+  if ([0x0a, 0x0b, 0x0c, 0x1d, 0x1f, 0x20].includes(op)) return "song"; // A B C T V W
+  if ([0x16, 0x17, 0x19, 0x21, 0x04].includes(op)) return "lane";        // M N P X 4
+  if (op === EFFECT_S) {
+    const sub = hi >>> 4;
+    if (sub === 0x0 || sub === 0x6 || sub === 0xb || sub === 0xe) return "song";
+    if (sub === 0x8) return "lane";
+  }
+  if (op === 0x23 && (hi >>> 4) === 0) return "lane"; // Z $0xxx, the spatial slide
+  return "note";
+}
+
+/**
+ * Empty a kept cell's note column and what belonged to its note — the volume
+ * and panning columns, the note delay and anything bound to the note (`G`,
+ * `L`, `O`) — so that a note folded in from a dropped row takes its place
+ * (Shorten keeping the merged row's longest note, item 423). Mutates `b`.
+ */
+export function dropNoteColumn(b, o, wide) {
+  const blank = emptyPatternBytes(wide);
+  for (const k of [0, 1, 2, 3, 4]) b[o + k] = blank[k];
+  if (wide) {
+    b[o + 8] = blank[8];
+    b[o + 9] = blank[9];
+    b[o + 13] = (b[o + 13] & 0x0f) | (blank[13] & 0xf0);
+  }
+  for (const s of effectSlots(wide)) {
+    if (isNoteDelay(b, o + s) || NOTE_BOUND.has(b[o + s])) {
+      b[o + s] = 0; b[o + s + 1] = 0; b[o + s + 2] = 0;
+    }
+  }
+}
+
+/**
+ * Rescale the tick counts of a KEPT row's own effects when a tick changes
+ * length (Shorten's "speed, then BPM", item 423: an old tick is `scale` new
+ * ones): a note delay `S $Dx`, its action `S $Dxny` (y counts from the
+ * delay, so the action keeps its own place: round((x + y) × scale) − x'), and a
+ * cut `S $Cx`. Clamped to `maxTick`, the row's last tick. Mutates `b`.
+ */
+export function scaleTickArgs(b, o, wide, scale, maxTick = 15) {
+  if (scale === 1) return;
+  const top = Math.max(0, Math.min(15, maxTick));
+  for (const s of effectSlots(wide)) {
+    if (b[o + s] !== EFFECT_S) continue;
+    const kind = b[o + s + 2] >>> 4;
+    if (kind !== 0xd && kind !== 0xc) continue;
+    const x = b[o + s + 2] & 0x0f;
+    const nx = Math.min(Math.round(x * scale), top);
+    b[o + s + 2] = (kind << 4) | nx;
+    if (kind === 0xd && (b[o + s + 1] & 0x0f) !== 0) {
+      const y = b[o + s + 1] & 0x0f;
+      const ny = clampInt(Math.round((x + y) * scale) - nx, 1, Math.max(1, top - nx));
+      b[o + s + 1] = (b[o + s + 1] & 0xf0) | ny;
+    }
+  }
 }
 
 /**

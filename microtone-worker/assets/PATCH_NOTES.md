@@ -25,6 +25,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
 - Fixed: an SFZ instrument with a velocity tracking between 0 and 100 % (`amp_veltrack`) played its soft notes far too quietly — at 50 % the softest note came out 42 dB down instead of about 6 — because the amount scaled the decibels rather than the amplitude, as SFZ players do; an `amp_veltrack` beside an `amp_velcurve_N` now scales that curve too. Add such a library again to pick it up.
 
+**A new project starts with instruments to play**: the New Project dialog now begins you with a starter set of fifteen small instruments, the ones Microtone Touch plays.
+
+- Piano, electric piano, bass, pluck, lead, pad and organ in `$01`–`$07`, and a drum kit of eight (kick, snare, closed and open hats, clap, two toms and a rim) in `$08`–`$0F`.
+- **Instruments: None** in the dialog's Layout section starts a project with no instruments, as before.
+- An Instruments view with no instruments says so, with a button to add some, instead of showing an empty instrument's fields all at zero.
+
 **The grids paint much faster with Narrow arguments on**: the Timeline and the pattern panes drop to roughly half the frame time they took, close to the plain grid's.
 
 - Fixed: turning on **Narrow arguments** (Settings → User interface) made the grids noticeably slower than the whole-character or 1-cell and 2-cell views, on the website and in the desktop app; every digit changed the canvas' typeface twice, and a row now draws its digits in one go.
@@ -41,6 +47,28 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - The recording's start plays untouched, then one long loop carries the sound, joined by a crossfade; a sound that does not sustain plays the loop as many times as the recording lasted and fades out, so its length stays right at any pitch.
 - The loop is made from the samples at their own depth, not their top byte, and the recording's level and darkening come back through the instrument's own volume and filter envelopes, so a decaying piano or pad no longer freezes bright.
 - It applies to library soundfonts and the bundled GeneralUser GS wherever an archive is imported (Instruments → New…, Import MIDI…, Motif); importing a soundfont file itself still makes the older loop.
+
+**Shorten song can keep the BPM in a tracker's range**: its **Tempo** choice gains *Speed, then BPM*, which brings the BPM down instead of piling up the speed.
+
+- Where multiplying the speed would take it past its limit, or the song's BPM lies outside 32–255, every speed and every BPM of the song are scaled by one ratio until they fit: a song at 800 BPM shortened by 4 comes out at 200 BPM and the speed it had. Elsewhere it does what *Speed × Factor* does.
+- The ratio is the one that keeps the song's own ticks best, so note delays, cuts and releases stay where they were: a song at 256 BPM shortened by 2 comes out at 255 BPM, a row half a percent long, rather than at 128 BPM with every odd delay rounded.
+- Shorten song no longer drops notes from a busy lane: a note the lane cannot keep in its merged row is played on a free lane, on its own tick, at its lane's volume and position, and ends where it did. Untick **Play the notes a lane cannot keep on free lanes** to leave them out.
+- Without free lanes, the longer of two notes now stays, and a key-off on the kept row gives way to the note after it instead of losing that note.
+- Pitch slides (`E`, `F`) and tone portamentos (`G`, `L`) are rescaled to the merged rows, so a glide ends where it did instead of going two or four times as far in a row with more ticks.
+- Shorten song is under Project → Global Operations, and on the Timeline's row menu.
+
+**AdLib songs open at their own BPM**: an IMS or SOP song now comes in at the tempo it declares wherever its rows allow — 120 BPM at speed 6 for a song at 120 with four rows a beat — instead of near 800 BPM at a high speed.
+
+- It sounds the same as before; only the numbers are the ones the song was written at. A song whose tempo cannot be kept exactly there gets the nearest BPM that keeps its time.
+
+**Shift+' writes a sentinel of its own**: the Keymap tab's keyboard settings gain a choice for Shift+' — the " key — beside the one for '.
+
+- Out of the box ' writes a note cut and " a key-off; either can be a fade, a fast fade, clearing the cell or nothing.
+- The Keymap tab's section headings now look like the Settings tab's and the Instruments view's.
+
+**The File view's buttons come in groups**: the open project, bringing one in, sending it out, and — at the far end — what this browser or folder keeps.
+
+- Save, Import, Import MIDI, Demo songs, Export and Bounce carry an icon.
 
 ## Version 5.3.4 (2026-12-10)
 

@@ -698,6 +698,19 @@ test("note column: the Quote key writes whatever it is configured to", () => {
   );
 });
 
+test("note column: Shift+Quote is a slot of its own (item 425)", () => {
+  const cell = new TaudPlayData();
+  const shift = (c) => interpretEditKey({ code: "Quote", key: '"', shiftKey: true }, SUB_NOTE, 0, cell, c);
+  assert.equal(shift(ctx).fields.note, 0x0001, "key-off out of the box");
+  assert.equal(shift({ ...ctx, keymap: zRowMap }).fields.note, 0x0001, "under a Z-row keymap as well");
+  assert.equal(shift({ ...ctx, quoteKey: "fade", shiftQuoteKey: "fastfade" }).fields.note, 0x0004);
+  assert.equal(shift({ ...ctx, shiftQuoteKey: "none" }), null);
+  assert.equal(
+    interpretEditKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, shiftQuoteKey: "fade" }).fields.note,
+    0x0002, "the unshifted key keeps its own setting",
+  );
+});
+
 test("note column: a deg keymap enters the tuning's own degrees", () => {
   const cell = new TaudPlayData();
   const p41 = pitchTablePresets[410];

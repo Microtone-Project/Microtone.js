@@ -2233,6 +2233,16 @@ button.nota-assign { font-size: 0.85rem; }
 /* ── files view ── */
 .files-host { position: absolute; inset: 0; overflow: auto; padding: 1rem; }
 .files-bar { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+/* The File view's own bar (item 428): its buttons in groups, set apart by a
+   wider gap than the buttons within one (a rule between them would start a
+   wrapped line), the disk's group at the far end; it wraps rather than overflow. */
+.files-bar.files-groups { flex-wrap: wrap; align-items: center; gap: 0.4rem 1.4rem; }
+.files-group { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.files-group-end { margin-left: auto; }
+/* The icon beside a label: .btn-ico's own spacing keys off :only-child, and
+   beside a bare text node the svg IS the only element (as on the welcome screen). */
+.files-group .btn-ico { margin-right: 0.4em; }
+.files-group .btn-ico.after { margin-right: 0; margin-left: 0.35em; }
 .files-warn { color: var(--err-fg); }
 .files-table { border-collapse: collapse; width: 100%; }
 .files-table th, .files-table td {
@@ -2473,7 +2483,11 @@ button.nota-assign { font-size: 0.85rem; }
 .settings-view .side-row { padding: 0.35rem 0.8rem; }
 .set-section { max-width: 52rem; display: flex; flex-direction: column; gap: 0.35rem; }
 .set-section > button { align-self: flex-start; margin-top: 0.4rem; }
-.set-head {
+/* A section's heading: Settings' categories, and the Keymap panel's sections
+   (item 425) — one look for "what follows belongs together", as the
+   Instruments view's .inst-group-head has. */
+.set-head,
+.keymap-section h3 {
   color: var(--accent);
   font-size: 0.75rem;
   font-weight: 700;
@@ -2574,6 +2588,17 @@ button.nota-assign { font-size: 0.85rem; }
   padding-bottom: 0.15rem;
   border-bottom: 1px solid var(--border);
 }
+/* The Instruments view of a project with no instruments (item 426): a note
+   in the middle of the panel, in place of an empty record's zeros. */
+.inst-empty {
+  max-width: 34rem;
+  margin: 4rem auto 0;
+  text-align: center;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.inst-empty h3 { color: var(--fg); font-size: 1.15rem; font-weight: 600; margin: 0 0 0.6rem; }
+.inst-empty p { margin: 0 0 1rem; }
 /* Instrument name row (rename) — sits atop every instrument tab. */
 .inst-name-row {
   display: flex;
@@ -4926,14 +4951,8 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 }
 
 .keymap-section { margin-bottom: 0.9rem; }
-.keymap-section h3 {
-  margin: 0 0 0.35rem;
-  font-size: 0.78rem;
-  font-weight: normal;
-  color: var(--dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
+/* The Quote key's label names the key itself, as a key (item 425). */
+.keymap-keycap { font-family: var(--mono-font); font-weight: 700; color: var(--fg); }
 .keymap-section-body { display: flex; flex-direction: column; gap: 0.3rem; }
 .keymap-field {
   display: flex;

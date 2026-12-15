@@ -187,6 +187,44 @@ TAUD_BPM_MIN = 25
 TAUD_BPM_MAX = 25 + 0x3FF
 
 
+#: Where a converter keeps a tempo it chooses, when the source's own allows:
+#: the range trackers have always had, ST3's 32 up to a byte's 255.
+TAUD_BPM_PLAIN_MIN = 32
+TAUD_BPM_PLAIN_MAX = 255
+#: A row may come out this much longer or shorter than the source's, relative,
+#: for a BPM nearer the one it declares: 0.1 % is at most 180 ms over three
+#: minutes at one tempo, about what an 800 BPM tick rounded to at worst.  Over
+#: the IMS and SOP reference corpora it keeps the declared BPM for 89 % of the
+#: IMS songs and 37 of the 40 SOPs (0.05 % would lose most of the SOPs, whose
+#: tempi are what Note's timer makes of them, 120.04 for 120).
+SPEED_BPM_TOLERANCE = 0.001
+
+
+def speed_bpm_near(seconds: float, tempo: float, max_speed: int = 127):
+    """(ticks per row, BPM) realising a row of `seconds`, at the BPM nearest
+    `tempo` — the tempo the source declares — that the row allows.
+
+    A Taud row lasts `speed × 2.5 ÷ BPM` seconds, so the pair is one equation
+    with a free parameter, and the parameter is spent on the BPM a person reads:
+    with four rows a beat the declared tempo itself at speed 6, with eight at
+    speed 3, and so on. In order, it looks for a row within SPEED_BPM_TOLERANCE
+    of `seconds` (else the least wrong one), a BPM inside
+    TAUD_BPM_PLAIN_MIN…TAUD_BPM_PLAIN_MAX, and the BPM nearest `tempo`."""
+    if seconds <= 0:
+        return 6, 125
+    best = None
+    for speed in range(1, max_speed + 1):
+        exact = speed * 2.5 / seconds
+        bpm = max(TAUD_BPM_MIN + 1, min(TAUD_BPM_MAX, int(round(exact))))
+        err = abs(bpm - exact) / exact
+        key = (err > SPEED_BPM_TOLERANCE, err if err > SPEED_BPM_TOLERANCE else 0.0,
+               not (TAUD_BPM_PLAIN_MIN <= bpm <= TAUD_BPM_PLAIN_MAX),
+               abs(math.log(bpm / tempo)) if tempo > 0 else 0.0, speed)
+        if best is None or key < best[0]:
+            best = (key, speed, bpm)
+    return best[1], best[2]
+
+
 def tempo_effect_arg(bpm: int) -> int:
     """Argument of the `T` effect that sets `bpm` (TAUD_NOTE_EFFECTS.md §T).
 

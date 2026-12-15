@@ -288,6 +288,11 @@ export const BTN_ICON = {
     '<path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/>'),
   /** Export / download (⬇). */
   download: line('<path d="M12 4v10"/><path d="M7.5 9.5 12 14l4.5-4.5"/><path d="M4.5 19.5h15"/>'),
+  /** Save the project — a floppy disk: its shutter at the top, its label below. */
+  save: line('<path d="M5.5 4h10.2L20 8.3v10.2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z"/>' +
+    '<path d="M8 4v4.5h7V4"/><path d="M7.5 20v-5.5h9V20"/>'),
+  /** Bounce to audio — one cycle and a half of a wave. */
+  wave: line('<path d="M2.5 12c1.6-5.5 3.9-5.5 5.5 0s3.9 5.5 5.5 0 3.9-5.5 5.5 0c.7 2.4 1.6 3.6 2.5 3.6"/>'),
   /** Opens in a new tab (↗). */
   external: line('<path d="M13.5 4.5H19.5V10.5"/><path d="M19.5 4.5 11 13"/>' +
     '<path d="M16.5 14v4.5a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5V9a1.5 1.5 0 0 1 1.5-1.5H10"/>'),

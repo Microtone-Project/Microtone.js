@@ -93,6 +93,10 @@ export function rowOfCode(code) {
 // wanted in a hurry — key-off keeps Shift+Z, Delete/Backspace still clear.
 export const QUOTE_ACTIONS = Object.freeze(["cut", "off", "fade", "fastfade", "clear", "none"]);
 export const QUOTE_DEFAULT = "cut";
+/** Shift+Quote is a second slot of its own (item 425), from the same list. Its
+ *  default is key-off, so the two sentinels most often wanted in a hurry sit
+ *  side by side on one key whatever the layout has taken over. */
+export const SHIFT_QUOTE_DEFAULT = "off";
 
 /** Cell fields the Quote key writes, or null when it is inert. Shaped like the
  *  other note-column sentinels in edit.js, clear included. */

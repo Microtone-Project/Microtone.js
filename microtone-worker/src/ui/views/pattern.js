@@ -868,7 +868,7 @@ class PatternPane {
           this.jam.currentInst, !continues),
         rawHex,
         lyricContinues: continues,
-        keymap: this.store.keymap, quoteKey: this.store.quoteKey,
+        keymap: this.store.keymap, quoteKey: this.store.quoteKey, shiftQuoteKey: this.store.shiftQuoteKey,
         wideCells: this.store.doc?.wideCells === true, surround: this.surround() });
     if (!action) return false;
     if (action.fields) {

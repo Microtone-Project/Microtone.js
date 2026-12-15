@@ -1756,7 +1756,7 @@ export class TimelineView {
         preset: entryNotation(store, c.ch, this.patternFor(target.pat), target.rowInCue, jam.currentInst, !continues),
         rawHex,
         lyricContinues: continues,
-        keymap: store.keymap, quoteKey: store.quoteKey,
+        keymap: store.keymap, quoteKey: store.quoteKey, shiftQuoteKey: store.shiftQuoteKey,
         wideCells: store.doc?.wideCells === true, surround: this.surround() });
     if (!action) return false;
 

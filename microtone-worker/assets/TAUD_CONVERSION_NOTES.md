@@ -670,7 +670,7 @@ What is left out is listed in the report: the other filter types and drive, an L
 
 ROL was a step sequencer, and the converter that turned it into an event stream only rescaled the clock — so the **greatest common divisor of every delta time IS the composer's original tick**, and `240 ÷ gcd` is the rows per beat. Every GCD observed across 1128 reference songs divides 240, so the grid is exact and no event is quantised away. Header byte 50 states the same number outright in the 59 files that set it, and it agrees with the GCD in all of them; it is a cross-check, not a shortcut, because the other 1069 leave it zero.
 
-Speed and BPM are then one equation with a free parameter — a row lasts `speed × 2.5 ÷ BPM` seconds — and the parameter is spent on making the **tick as short as an 800 BPM ceiling allows**. The tick is the resolution of every per-tick effect, and the bends of §8.6 are made of them. A typical song lands between 700 and 800 BPM, so its tick is about 3.3 ms rather than 20. (The chip's own envelopes run at its own 49 716 Hz in the engine and do not depend on the tick at all.) A tempo change re-solves the same equation and writes `A` and `T` on two lanes of the same row.
+Speed and BPM are then one equation with a free parameter — a row lasts `speed × 2.5 ÷ BPM` seconds — and the parameter is spent on **the BPM the song declares**: with four rows a beat its own tempo at speed 6, with eight at speed 3, with twelve at speed 2. Where the rows a beat do not divide 24, the speed is the one whose BPM comes nearest the declared tempo. Two things come first. The row must last what the song's row lasts, to within 0.1 %. And the BPM should stay within 32…255, the range trackers have always had. Nothing here needs a short tick. The bends of §8.6 are fine slides, which fire on tick 0, and the chip's own envelopes run at its own 49 716 Hz in the engine. Over the reference corpus 89 % of songs keep their declared BPM. The rest are mostly tempi the multipliers of a tempo event leave fractional, and those land on the nearest BPM that keeps time. A tempo change re-solves the same equation and writes `A` and `T` on two lanes of the same row.
 
 ### 8.2 An OPL patch is an OPL instrument
 
@@ -739,7 +739,7 @@ An `.ims` is a ROL score rescaled onto a 240-tick MIDI grid and has to have the 
 
 Tracks map the same way. The format has twenty of them because a YMF262 in rhythm mode offers fifteen melodic voices plus five percussion ones, and Taud has thirty-two lanes — so track is lane, one to one, with nothing allocated, shared or stolen, which is also how Note plays it. A track Note does not sound is not written: a **mode-0** track is the silent upper half of a four-operator pair, whose events are kept from before the pair was joined, and without rhythm mode tracks 9 and 10 are no channel at all. Trailing tracks with nothing to play are left out.
 
-Speed and BPM are solved as in §8.1, against the same 800 BPM ceiling and for the same reasons: a typical song lands between 700 and 800 BPM, so its tick is about 3.3 ms rather than 20.
+Speed and BPM are solved as in §8.1, for the same reasons: the BPM is the song's own wherever the row allows (a SOP's tempo is what Note's timer makes of it, 120.04 for 120, and lands on 120). 37 of the 40 reference SOPs keep their declared tempo.
 
 ### 9.2 A four-operator instrument stays four operators
 

@@ -351,7 +351,14 @@ export class KeymapView {
         .map((a) => `<option value="${a}">${esc(t(`keymap.quote.${a}`))}</option>`).join("");
       sel.value = this.store.quoteKey;
       sel.addEventListener("change", () => { this.lib.setQuoteKey(sel.value); this._renderPanel(); });
-      body.appendChild(labelled(t("keymap.quoteKey"), sel));
+      body.appendChild(labelled(keyLabel("'"), sel));
+      // …and Shift+' (item 425): a slot of its own, from the same list.
+      const shiftSel = document.createElement("select");
+      shiftSel.innerHTML = QUOTE_ACTIONS
+        .map((a) => `<option value="${a}">${esc(t(`keymap.quote.${a}`))}</option>`).join("");
+      shiftSel.value = this.store.shiftQuoteKey;
+      shiftSel.addEventListener("change", () => { this.lib.setShiftQuoteKey(shiftSel.value); this._renderPanel(); });
+      body.appendChild(labelled(keyLabel('"'), shiftSel));
 
       // Ortholinear boards (Planck, Preonic, most split ergonomic keyboards)
       // put their keys in true columns. Drawing them staggered would be the
@@ -706,9 +713,27 @@ function labelled(text, control) {
   const row = document.createElement("label");
   row.className = "keymap-field";
   const span = document.createElement("span");
-  span.textContent = text;
+  if (typeof text === "string") span.textContent = text;
+  else span.append(text);
   row.append(span, control);
   return row;
+}
+
+/** "The ' writes": the Quote key's label, the key it names (' or ", which
+ *  Shift+' types) set as a key in Motif Mono, bold (item 425). */
+function keyLabel(key) {
+  const frag = document.createDocumentFragment();
+  const parts = t("keymap.quoteKey").split("{key}");
+  parts.forEach((part, i) => {
+    if (i > 0) {
+      const k = document.createElement("b");
+      k.className = "keymap-keycap";
+      k.textContent = key;
+      frag.append(k);
+    }
+    if (part) frag.append(part);
+  });
+  return frag;
 }
 
 function numField(label, value, disabled, onChange) {
