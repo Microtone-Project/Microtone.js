@@ -57,12 +57,18 @@ from midi2taud import (  # noqa: E402
     _RELEASE_PERCEPTUAL_SCALE, GEN_INSTRUMENT, GEN_SAMPLEID,
 )
 from samplefit import capped_frames  # noqa: E402
-from taud_common import build_project_data, atten_cb_to_octet  # noqa: E402
+from taud_common import (build_project_data, atten_cb_to_octet, loops_guard,  # noqa: E402
+                         encode_ilup_payload, LOOP_FORWARD, LOOP_PHASE_ALWAYS,
+                         LOOP_PHASE_HELD)
 import tsar  # noqa: E402
 
 REF_BPM = 125           # the reference tempo, sf2bank.py build's default
 MAX_LAYERS = 4          # sf2bank.py build's default
 MAX_ALTS = 16           # the most alternatives a cell lists (sfz2sf2's MAX_TURNS)
+# sfz2sf2.py carries a loop's crossfade in two generators SoundFont 2.04 leaves
+# unused (14: frames, 18: 1 for equal power); it is the program's ILup entry, and
+# neither belongs to the zone's source (ISrc).
+GEN_LOOP_CROSSFADE, GEN_LOOP_CROSSFADE_CURVE = 14, 18
 REST_RATE = 8000        # the rest sample's rate: any; it is one silent frame
 VERBOSE = False
 
@@ -299,7 +305,7 @@ def zone_source(z):
     """The ISrc entry's zone (tsar.encode_isrc) of zone `z`: what the font
     says, less the generators that name its own records (instrument, sampleID)."""
     src = z.src
-    drop = (GEN_INSTRUMENT, GEN_SAMPLEID)
+    drop = (GEN_INSTRUMENT, GEN_SAMPLEID, GEN_LOOP_CROSSFADE, GEN_LOOP_CROSSFADE_CURVE)
     return {'igen': {k: v for k, v in src['igen'].items() if k not in drop},
             'pgen': {k: v for k, v in src['pgen'].items() if k not in drop},
             'imod': src['imod'], 'pmod': src['pmod'],
@@ -389,15 +395,42 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
             fitted += 1
         return rest_ptr
 
-    igeo, isrc = [], []
+    igeo, isrc, ilup = [], [], []
 
-    def geometry(slot, patch, ms, loop_start, loop_end, zone):
-        """An IGeo entry where `ms` is longer or faster than 16 bits say, and
-        the ISrc entry of `zone`, for record or patch `patch` of `slot`."""
+    def crossfade(slot, patch, ms, zone, loop_start, loop_end, fields):
+        """An ILup entry where `zone` crossfades its forward loop (sfz2sf2 lays
+        the frames and the curve down in two generators the font has no use
+        for). `fields` are the record's or patch's sixteen-bit fields as they
+        stand in the program, which the entry's guard covers: pointer, length,
+        play start, loop start, loop end, loop mode. A loop that holds only
+        until the release (the sustain bit) is a *held only* loop: the sound
+        plays on past it after the release, as the record's own does."""
+        src = getattr(zone, 'src', None)
+        frames = src['igen'].get(GEN_LOOP_CROSSFADE, 0) if src is not None else 0
+        mode = fields[5]
+        if not frames or (mode & 3) != 1 or loop_end - loop_start < 2 or ms.synth_loop is not None:
+            return
+        ilup.append({'inst': slot, 'patch': patch, 'guard': loops_guard(*fields),
+                     'length': len(ms.data), 'play_start': 0,
+                     'loops': [(loop_start, loop_end, LOOP_FORWARD,
+                                LOOP_PHASE_HELD if mode & 4 else LOOP_PHASE_ALWAYS, 0,
+                                min(frames, 0xFFFF),
+                                bool(src['igen'].get(GEN_LOOP_CROSSFADE_CURVE, 0)))]})
+
+    def geometry(slot, patch, ms, loop_start, loop_end, zone, fields=None):
+        """An IGeo entry where `ms` is longer or faster than 16 bits say, the
+        ISrc entry of `zone`, and its loop's ILup entry, for record or patch
+        `patch` of `slot`; `fields` as crossfade() has them."""
+        if fields is not None:
+            crossfade(slot, patch, ms, zone, loop_start, loop_end, fields)
         if tsar.needs_geometry(len(ms.data), 0, loop_start, loop_end, ms.rate):
             igeo.append((slot, patch, len(ms.data), 0, loop_start, loop_end, ms.rate))
         if zone is not None and getattr(zone, 'src', None) is not None:
             isrc.append((slot, patch, zone_source(zone)))
+
+    def patch_fields(d):
+        return (d['sample_ptr'], d['sample_length'], d['play_start'], d['loop_start'],
+                d['loop_end'], d['loop_mode'])
 
     def patch_dict(q, canon, csec, rect=None):
         """Patch `q` as Ixmp writes it under `canon`, its fade and its vibrato
@@ -431,7 +464,11 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         canon = ti.canonical
         csec = fade_seconds(canon.zone)
         base = ti.slot * 256
-        geometry(ti.slot, tsar.FADE_RECORD, canon.ms, canon.loop_start, canon.loop_end, canon.zone)
+        rb = image[base:base + 256]
+        geometry(ti.slot, tsar.FADE_RECORD, canon.ms, canon.loop_start, canon.loop_end, canon.zone,
+                 (struct.unpack_from('<I', rb, 0)[0], struct.unpack_from('<H', rb, 4)[0],
+                  struct.unpack_from('<H', rb, 8)[0], struct.unpack_from('<H', rb, 10)[0],
+                  struct.unpack_from('<H', rb, 12)[0], rb[14]))
         fo = tsar.fade_stored(csec, REF_BPM)
         image[base + 172] = fo & 0xFF
         image[base + 173] = (image[base + 173] & 0xF0) | ((fo >> 8) & 0x0F)
@@ -469,7 +506,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
                             ifdt.append((ti.slot, len(out), sec))
                         if vt is not None:
                             ivbt.append((ti.slot, len(out)) + vt)
-                        geometry(ti.slot, len(out), q.ms, q.loop_start, q.loop_end, q.zone)
+                        geometry(ti.slot, len(out), q.ms, q.loop_start, q.loop_end, q.zone, patch_fields(d))
                     out.append(d)
             turns = any(len(alts) > 1 for _, alts in listed)
         else:
@@ -491,7 +528,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
                     ivbt.append((ti.slot, len(out)) + vt)
                 if stereo_only and p is canon:
                     ifld.append((ti.slot, len(out)))
-                geometry(ti.slot, len(out), p.ms, p.loop_start, p.loop_end, p.zone)
+                geometry(ti.slot, len(out), p.ms, p.loop_start, p.loop_end, p.zone, patch_fields(d))
                 out.append(d)
         if out:
             ixmp[ti.slot] = {'mode': mode, 'patches': out} if turns else out
@@ -525,6 +562,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         sections.append((b'IGeo', tsar.encode_igeo(igeo)))
     if isrc:
         sections.append((b'ISrc', tsar.encode_isrc(isrc)))
+    if ilup:
+        sections.append((b'ILup', encode_ilup_payload(ilup)))
     bank, program = spec.midi if spec.midi is not None else (tsar.NO_BANK, tsar.NO_PROGRAM)
     drum = spec.drum if spec.drum is not None else lead[0] == 'd'
     return writer.add_program(spec.name, records, vpool, spans,

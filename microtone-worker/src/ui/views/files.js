@@ -150,21 +150,30 @@ export class FilesView {
     const page = [];
     const ui = { boxes: new Map() };
 
+    // The bar in four groups, in the order work goes (item 428): this project
+    // (save it), bring one in, send this one out, and — at the far end, as it
+    // is about the DISK rather than the document — everything kept here. The
+    // buttons reached for most carry an icon.
     const bar = document.createElement("div");
-    bar.className = "files-bar";
-    const saveBtn = mkBtn(t("files.save"), () => this.save());
+    bar.className = "files-bar files-groups";
+    const saveBtn = mkBtn("", () => this.save());
+    setIconLabel(saveBtn, "save", t("files.save"));
     const saveAsBtn = mkBtn(t("files.saveAs"), () => this.saveAs());
-    const importBtn = mkBtn(t("files.import"), () => this.import());
-    const importMidiBtn = mkBtn(t("files.importMidi"), async () => {
+    const importBtn = mkBtn("", () => this.import());
+    setIconLabel(importBtn, "folder", t("files.import"));
+    const importMidiBtn = mkBtn("", async () => {
       await this.cb.importMidi(this.folder);
       this.refresh();
     });
+    setIconLabel(importMidiBtn, "music", t("files.importMidi"));
     // Demos are reachable from the welcome screen too, but that screen is gone
     // the moment anything is loaded — this is the way back to them (item 163).
-    const demoBtn = mkBtn(t("files.demos"), () => this.demos());
+    const demoBtn = mkBtn("", () => this.demos());
+    setIconLabel(demoBtn, "demo", t("files.demos"));
     const exportBtn = mkBtn("", () => this.export());
-    setIconLabel(exportBtn, "download", t("files.export"), { after: true });
-    const wavBtn = mkBtn(t("files.exportWav"), () => this.exportWav());
+    setIconLabel(exportBtn, "download", t("files.export"));
+    const wavBtn = mkBtn("", () => this.exportWav());
+    setIconLabel(wavBtn, "wave", t("files.exportWav"));
     const stemsBtn = mkBtn(t("files.exportStems"), () => this.exportStems());
     const modBtn = mkBtn(t("files.exportMod"), () => this.exportMod());
     modBtn.title = t("files.exportModTitle");
@@ -185,7 +194,7 @@ export class FilesView {
     allBtn.disabled = true;
     // doc-scoped actions grey out until something is loaded
     for (const b of [saveBtn, saveAsBtn, exportBtn, wavBtn, stemsBtn, modBtn, itBtn, hubBtn]) b.disabled = !doc;
-    bar.append(saveBtn, saveAsBtn, importBtn, importMidiBtn, demoBtn, exportBtn, wavBtn, stemsBtn, modBtn, itBtn, hubBtn, allBtn);
+    const storage = [allBtn];
     // In a browser: everything it keeps, laid out as the desktop app keeps
     // it, for someone moving over (item 363). The desktop has nothing to move.
     if (!where && opfs.backend === "browser") {
@@ -193,13 +202,20 @@ export class FilesView {
       setIconLabel(deskBtn, "download", t("files.toDesktop"), { after: true });
       deskBtn.title = t("files.toDesktopTitle");
       deskBtn.disabled = !ok;
-      bar.append(deskBtn);
+      storage.push(deskBtn);
     }
     if (where) {
-      const folderBtn = mkBtn(t("files.showFolder"), () => opfs.reveal("projects", this.folder));
+      const folderBtn = mkBtn("", () => opfs.reveal("projects", this.folder));
+      setIconLabel(folderBtn, "folder", t("files.showFolder"));
       folderBtn.title = where;
-      bar.append(folderBtn);
+      storage.push(folderBtn);
     }
+    bar.append(
+      buttonGroup(t("files.groupProject"), [saveBtn, saveAsBtn]),
+      buttonGroup(t("files.groupOpen"), [importBtn, importMidiBtn, demoBtn]),
+      buttonGroup(t("files.groupExport"), [exportBtn, wavBtn, stemsBtn, modBtn, itBtn, hubBtn]),
+      buttonGroup(t(where ? "files.groupStorageNative" : "files.groupStorage"), storage, "files-group-end"),
+    );
     page.push(bar);
 
     if (!ok) {
@@ -1069,6 +1085,17 @@ function mkBtn(label, onClick) {
   b.textContent = label;
   b.addEventListener("click", onClick);
   return b;
+}
+
+/** A run of the bar's buttons that belong together (item 428), named for the
+ *  screen reader; the groups are ruled apart by the stylesheet. */
+function buttonGroup(label, buttons, extra = "") {
+  const g = document.createElement("div");
+  g.className = extra ? `files-group ${extra}` : "files-group";
+  g.setAttribute("role", "group");
+  g.setAttribute("aria-label", label);
+  g.append(...buttons);
+  return g;
 }
 
 /** The same, labelled with a vector icon instead of a symbol (item 107). */

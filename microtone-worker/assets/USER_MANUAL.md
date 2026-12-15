@@ -85,10 +85,16 @@ and the editor snaps entry, display and stepping to that table's degrees. See
   - **Meter** — a time signature and rows-per-beat. These set the two beat divisors (rows/beat and the derived rows/bar) that colour the row highlighting; the **Row highlight** preview shows exactly how the Timeline gutter will band.
   - **Tuning** — the reference base note (C4 or A4) and its frequency.
   - **Metadata** — song name, composer and copyright.
-  - **Layout** — 32 or 64 lanes.
-  - **Notation** — the display pitch table (12-TET, 24-TET, 31-TET, Bohlen-Pierce…), defaulting to **24-TET**. You can change it later in the Project view.
+  - **Layout** — 32 or 64 lanes, the panning model, and the **Instruments** it starts with: the **Starter set** (the default) or **None**.
+  - **Notation** — the display pitch table (12-TET, 24-TET, 31-TET, Bohlen-Pierce…), defaulting to **12-TET**. You can change it later in the Project view.
 
-A new project has no samples. Add instruments later from the Instruments view.
+The **starter set** is fifteen small instruments to begin with: piano, electric
+piano, bass, pluck, lead, pad and organ in slots `$01`–`$07`, and a drum kit of
+eight — kick, snare, closed and open hats, clap, two toms and a rim — in
+`$08`–`$0F`. They are Microtone Touch's own, so a sketch from Touch and a project
+begun here sound alike. With **None** the project starts with no instruments at
+all. Either way, add or replace instruments at any time from the Instruments
+view.
 
 ### Demo songs
 
@@ -3089,6 +3095,10 @@ if you want them changed too.
 
 - **Transpose** — the [Patterns](#patterns-f3) tab's Transpose applied song-wide: the same notation-aware fine/coarse units, and the same skipping of sentinels and percussion instruments. In *Harmonic* mode the whole song is the passage. The song's first note is the one that moves by the interval you enter, and the key is followed through every modulation.
 - **Change instrument** — changes every note referencing one instrument to another.
+- **Lengthen song… / Shorten song…** — the Patterns tab's Lengthen and Shorten, song-wide, closing the gaps: Shorten keeps every *Factor*-th row and folds the rows between into it, merging cues as it goes. Its **Tempo** choice says how the song keeps its tempo. *Speed × Factor* multiplies every speed, so what lay between the kept rows happens on its own tick. *Speed, then BPM* does the same while the speeds fit and every BPM stays within 32–255. Otherwise it also scales every speed and every BPM of the song by one ratio until they do, choosing the ratio that keeps the song's own ticks best, even if a row comes out up to half a percent long for it: a song at 256 BPM shortened by 2 comes out at 255 BPM with every note delay where it was, and one at 800 BPM shortened by 4 at 200 BPM and the speed it had, rather than four times the speed. *Leave it alone* keeps the speed, and the song plays faster.
+  - A lane plays one note a row, so a busy lane can have more notes in a merged row than it can keep. **Play the notes a lane cannot keep on free lanes**, ticked by default, plays them on lanes the song leaves empty, the nearest ones: each on its own tick, at the volume and in the place its lane had (the free lane copies its lane's lane volume and panning commands), ending where it ended before. The song's lane count grows to take those lanes in. Muting or soloing a lane in the mixer does not reach the notes it spilled.
+  - Unticked, or where no lane is free, the note that sounds longer stays (a grace note gives way to the note it leads into), and a key-off on the kept row gives way to the note after it.
+  - Glides are rescaled to the merged rows. A pitch slide (`E`, `F`) moves its amount on every tick but the first of its row, so in a row with more ticks it would go further than it did: Shorten works out how far the rows it merged slid and writes one slide that goes as far over the new row. A tone portamento (`G`, and the one `L` continues) stops at its note, so it keeps its speed where it reached the note, and goes as far as it went where it did not. A portamento after a note the row strikes becomes a slide (a `G` beside the note would make it the portamento's target, and the note would not be struck); one that jumped there in a tick is left out, as before. A `$0000` that recalls a slide or a portamento is written out with the value it recalled.
 
 ## File (F9)
 
@@ -3135,6 +3145,11 @@ offers:
 
 A move always puts the new copy in place before it deletes the old one, so an
 interrupted move leaves two copies, never none.
+
+The buttons above the table come in four groups: the open project (**Save**,
+**Save As…**), bringing one in (**Import Taud/Module…**, **Import MIDI…**,
+**Demo songs…**), sending it out (**Export**, **Bounce…**, stems, MOD, IT, the
+Music Hub), and — at the far end — what this browser keeps.
 
 **Download all** at the end of the button bar puts *every* project in this
 browser into one dated ZIP — the backup browser storage does not otherwise give
@@ -3219,10 +3234,13 @@ while one is running.
 - Instruments from your projects can go into the library too: **Export…** in the Instruments view saves them as a sound archive when you choose that format ([Instruments](#instruments-f5)).
 - Every archive Microtone writes carries the specifications of its format inside it, so that whoever finds the file can read how it is made.
 - A soundfont added before archives is marked *(older format)*. It still works everywhere it did.
-- **Add SFZ folder…** takes a folder of **SFZ instruments** — `.sfz` files and the samples they name — and makes it one sound archive, named after the folder: each `.sfz` in it becomes a preset named by its path there (`Brass/trumpet-SOLO-sustain`), and a sample several instruments share is kept once. Pick the folder the library unpacked into — the whole of it, not one section: many libraries keep their samples in a folder of their own beside the instruments (Virtual Playing Orchestra's `libs`), and a section picked alone has none of them, which the notice then says. Its samples must be WAV files.
+- **Add SFZ folder…** takes a folder of **SFZ instruments** — `.sfz` files and the samples they name — and makes it one sound archive, named after the folder: each `.sfz` in it becomes a preset named by its path there (`Brass/trumpet-SOLO-sustain`), and a sample several instruments share is kept once. Pick the folder the library unpacked into — the whole of it, not one section: many libraries keep their samples in a folder of their own beside the instruments (Virtual Playing Orchestra's `libs`), and a section picked alone has none of them, which the notice then says. Its samples can be WAV, AIFF, FLAC or Ogg Vorbis files.
   - An instrument holds one articulation: a keyswitched instrument becomes one for each switch (`Piano (Soft)`, `Piano (Loud)`), and release samples and anything a controller switches on are left out. **Round robins** and **random layers** are kept: the instrument takes its samples in turn, or at random, as the SFZ asked (the overlap modes of [Advanced Edit](#advanced-edit-ixmp-patches)) — a turn with no sample stays silent, and a random layer's wider ranges come up more often, the sample listed several times over. Crossfades between velocity layers are kept, cut into steps. A random volume or pan (`amp_random`, `pan_random`) becomes the instrument's volume and pan swing, and a vibrato (`pitchlfo_*`) its auto-vibrato.
   - A whole orchestra goes into one archive, however large; the licence and read-me files in the folder go with it, and **About** shows them.
   - Picking a single `.sfz` with **Add soundfont…** points you here instead: its samples are separate files, and only the folder brings them along.
+- **Add EXS folder…** does the same for a folder of **EXS24 instruments** — the `.exs` files of Logic's sampler. Logic Pro's own **Sampler** (which replaced EXS24 in Logic Pro 10.5) keeps the same instruments in the same files, so one button serves both: each `.exs` becomes a preset named by its path in the folder. An `.exs` remembers where its samples were on its author's Mac, which means nothing here, so they are looked for by name anywhere in the folder you pick: pick the folder that holds the instruments and their samples both. Some EXS24 libraries come without their samples; the notice then says none were found, and names the folders they were kept in.
+  - Zones, groups, round robins, key switches, release-trigger groups, loops and their crossfades, levels, pan and tuning come across, as does the sound's shape: the amplifier envelope (its sustain, decay and release as Logic plays them), the low-pass filter with its cutoff and resonance, the second envelope on the filter and on the pitch, and the two LFOs on pitch, volume and cutoff. So do the modulation-matrix routings of velocity and key into the cutoff, the pitch, the volume and the envelope's times. What a SoundFont has no place for is left out and listed under **About** for each archive: glide, random pitch, the other filter types, and controllers such as the mod wheel, which play as if at rest.
+  - Picking a single `.exs` with **Add soundfont…** points you here instead.
 - **sfArk** files (`.sfArk`) are compressed soundfonts Microtone cannot unpack. Unpack one into an `.sf2` with an sfArk extractor (such as `sfarkxtc`) first, and add that.
 - **Add soundfont…** also takes a `.tsar` file as it is — one downloaded from here, or made on a computer — and so does dropping one onto the window or opening it with **Open…**: it goes into the library, and this tab opens.
 - Very large soundfonts (around a gigabyte) are more than a browser can convert. `sf2taudify.py`, linked under the table, does the heavy part of the conversion on a computer (it needs Python 3 and numpy); add the `.taud.sf2.gz` it makes here, and the browser builds the archive from it.
@@ -3463,9 +3481,13 @@ The **`'`** key sits just past the end of the letter rows, where no layout can
 claim it, so it always does the same thing no matter which keyboard you are on.
 Set it to whichever of key-off, note cut, note fade, fast fade or *clear the
 cell* you reach for most — it is under your little finger and it never moves.
+**Shift+`'`** — the `"` on most keyboards — has a setting of its own, from the
+same list: out of the box `'` is a note cut and `"` a key-off, the two you are
+likeliest to want in a hurry. Both are in the Keymap view's app settings, as
+**The `'` writes** and **The `"` writes**.
 
-That setting belongs to the app rather than to a layout: it stays put when you
-switch keymaps, and it is not written into an exported `.taudkey`.
+Both settings belong to the app rather than to a layout: they stay put when you
+switch keymaps, and they are not written into an exported `.taudkey`.
 
 ## Motif (Shift+F7)
 

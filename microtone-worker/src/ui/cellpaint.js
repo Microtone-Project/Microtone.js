@@ -206,13 +206,65 @@ function paintPrefix(ctx, s, x, midY, charW) {
   ctx.font = font;
 }
 
+// Narrow arguments' digits are Motif Transport against a Motif Grid cell, and a
+// canvas pays for every change of ctx.font (the string is parsed, the face
+// looked up) — eight switches a cell, with a measureText after each, made a
+// narrow-arguments grid several times dearer to paint than a plain one. So a
+// caller that paints a whole ROW brackets it with beginArgs() / endArgs(ctx):
+// paintArgs only QUEUES its digits (their slot, ink and alpha) and endArgs
+// draws them all in ONE switch to the transport face. The digits and the grid's
+// glyphs never share a pixel, so the order they reach the canvas in is
+// immaterial; a caller that does not bracket gets each call drawn on the spot,
+// as before.
+let argBatching = false;
+let qn = 0;
+const qText = [], qX = [], qSlot = [], qY = [], qInk = [], qAlpha = [];
+// Where the canvas has letterSpacing, a run of digits of one ink is ONE
+// fillText, spaced out to its slots (a digit's own advance + the gap).
+const hasLetterSpacing = typeof CanvasRenderingContext2D !== "undefined"
+  && "letterSpacing" in CanvasRenderingContext2D.prototype;
+
+/** Start queueing narrow digits (drops anything left unflushed). */
+export function beginArgs() { argBatching = true; qn = 0; }
+
+/** Draw what paintArgs queued, in the transport face, and go back to painting
+ *  at once. The context's font, fill and alpha are left as they were. */
+export function endArgs(ctx) {
+  argBatching = false;
+  if (qn === 0) return;
+  const font = ctx.font, fill = ctx.fillStyle, alpha = ctx.globalAlpha;
+  ctx.font = canvasTransportFont(parseFloat(font) || 13);
+  // Transport is monospaced: every glyph's cell is this wide, centred on its slot
+  const cell = ctx.measureText("0").width;
+  let ink = null, a = alpha, spacing = 0;
+  for (let i = 0; i < qn; i++) {
+    const k = qInk[i];
+    if (k !== ink) { ctx.fillStyle = k; ink = k; }
+    const al = qAlpha[i];
+    if (al !== a) { ctx.globalAlpha = al; a = al; }
+    const text = qText[i], slot = qSlot[i], at = qX[i] + (slot - cell) / 2;
+    if (text.length === 1 || !hasLetterSpacing) {
+      for (let j = 0; j < text.length; j++) ctx.fillText(text[j], at + j * slot, qY[i]);
+    } else {
+      const gap = slot - cell;
+      if (gap !== spacing) { ctx.letterSpacing = gap + "px"; spacing = gap; }
+      ctx.fillText(text, at, qY[i]);
+    }
+  }
+  if (spacing !== 0) ctx.letterSpacing = "0px";
+  ctx.font = font;
+  ctx.fillStyle = fill;
+  ctx.globalAlpha = alpha;
+  qn = 0;
+}
+
 /** Digits `s` from x, one to a slot `arg` characters wide: in the grid's own
  *  face at a whole character (the plain cell, as it always was), else in
  *  Motif Transport at the grid's size and its own proportions, each glyph
  *  centred on a slot narrower than its cell (edit.js ARG_NARROW, item 412) —
  *  only the gaps between the digits shrink. `inks` (optional) colours each
  *  digit; `alphas` its alpha. Used for the instrument as well as the
- *  arguments. */
+ *  arguments. Inside beginArgs()…endArgs() the narrow digits are queued. */
 export function paintArgs(ctx, s, x, midY, charW, arg, inks = null, alphas = null) {
   if (arg === 1 && !inks) { ctx.fillText(s, x, midY); return; }
   if (arg === 1) {
@@ -224,10 +276,23 @@ export function paintArgs(ctx, s, x, midY, charW, arg, inks = null, alphas = nul
     if (alphas) ctx.globalAlpha = 1;
     return;
   }
+  const slot = arg * charW;
+  if (argBatching) {
+    const ink0 = ctx.fillStyle, alpha0 = ctx.globalAlpha;
+    // digits that share an ink and an alpha are one run
+    let from = 0;
+    for (let i = 1; i <= s.length; i++) {
+      if (i < s.length && (inks ? inks[i] === inks[from] : true) && (alphas ? alphas[i] === alphas[from] : true)) continue;
+      qText[qn] = s.slice(from, i); qX[qn] = x + from * slot; qSlot[qn] = slot; qY[qn] = midY;
+      qInk[qn] = inks ? inks[from] : ink0;
+      qAlpha[qn] = alphas ? alphas[from] : alpha0;
+      qn++;
+      from = i;
+    }
+    return;
+  }
   const font = ctx.font;
   ctx.font = canvasTransportFont(parseFloat(font) || 13);
-  const slot = arg * charW;
-  // Transport is monospaced: every glyph's cell is this wide, centred on its slot
   const lead = (slot - ctx.measureText("0").width) / 2;
   for (let i = 0; i < s.length; i++) {
     if (inks) ctx.fillStyle = inks[i];

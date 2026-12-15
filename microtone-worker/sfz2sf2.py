@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""sfz2sf2.py — SFZ instruments (and the WAV samples they name) as one SoundFont.
+"""sfz2sf2.py — SFZ instruments (and the samples they name) as one SoundFont.
 
 An SFZ instrument is a plain-text .sfz file whose regions name sample files
 beside it. This tool reads one .sfz, or every .sfz under a folder, and writes
 ONE SoundFont 2 file: each .sfz is a preset (named by its path under the
 folder), and a sample several instruments share is stored once.
 
-  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar [--16bit]] [--progress] [-v]
+  python3 sfz2sf2.py INPUT [-o OUT.sf2] [--name NAME] [--tsar [--16bit]] [--exs] [--progress] [-v]
 
 INPUT is an .sfz file or a folder. OUT defaults to <input>.sf2. Each sample is
 read from its own file only when it is written, so a library of several
-hundred megabytes never sits in memory whole. Needs numpy.
+hundred megabytes never sits in memory whole. Needs numpy, and for samples
+in AIFF, FLAC or Ogg Vorbis samplefiles.py beside it.
 
 With --tsar the folder becomes ONE Taud Sound Archive (OUT defaults to
 <input>.tsar; TAUD_SOUND_ARCHIVE.md), what Microtone's soundfont library keeps
@@ -22,6 +23,12 @@ ROUND ROBINS (seq_length/seq_position) and RANDOM LAYERS (lorand/hirand) become
 alternatives that take turns (Ixmp round-robin or random mode), each built as a
 preset of its own and merged into its program. The licence and read-me files
 beside the instruments become the archive's source notes.
+
+With --exs the instruments are Logic's EXS24 ones (.exs) instead: exs24.py,
+beside this script, reads each as SFZ regions — its samples found by name
+anywhere under INPUT, since an .exs names them by its author's own folders —
+and the rest of the conversion is this script's, unchanged
+(TAUD_CONVERSION_NOTES.md "EXS24 instruments").
 
 What SoundFont 2 can say, it says; the rest is approximated or left out, and
 the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
@@ -39,15 +46,22 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
     left out. Legato regions, CC-triggered regions and regions held off by a
     controller are left out. Controllers stand where <control>'s set_ccN puts them (0
     otherwise), and every *_ccN / *_onccN modulation is evaluated there.
+  * loop_crossfade (seconds, with --tsar) becomes the loop's crossfade, which
+    an archive keeps as an ILup entry (File Format §9.23): the loop's end
+    mixed with the frames before its start, so its jump is seamless while
+    the sample stays as recorded. loop_crossfade_curve — ours, as xf_velcurve's
+    words — says how: gain (the default: linear) or power (equal power).
+    Only forward loops of unreversed samples; at most 32767 frames.
   * amp_random and pan_random (with --tsar; SF2 has nothing of the kind)
     become the program's volume and pan swing: a level drawn at each note. ARIA
     reads amp_random as 0…+x dB, so the region is raised x/2 dB and swung
     ±x/2 dB; pan_random is taken as ±x around the region's pan. An
     instrument whose regions differ takes the largest (reported).
-  * Crossfades (xfin_/xfout_ by velocity or key), amp_velcurve_N, amp_keytrack
-    and the ampeg_vel2* modulations are cut into velocity and key BANDS — a
-    zone each, at the band's middle — since a zone's gain cannot vary inside
-    it in SoundFont 2.
+  * Crossfades (xfin_/xfout_ by velocity or key), amp_velcurve_N, an
+    amp_veltrack other than 100, amp_keytrack and the ampeg_vel2* modulations
+    are cut into velocity and key BANDS — a zone each, at the band's middle —
+    since a zone's gain cannot vary inside it in SoundFont 2. amp_veltrack
+    between 0 and 100 blends in amplitude, as sfizz plays it (velocity_gain).
   * Levels: volume (+ the ARIA group/master/global volumes and amplitude) is
     initialAttenuation, written at 2.5× its centibels because the players SF2
     banks are voiced for (and Microtone's converter) apply 0.4 of it. A
@@ -62,8 +76,13 @@ the report says what. The rules are written out in TAUD_CONVERSION_NOTES.md
 
 Samples: WAV (PCM 8/16/24/32-bit, float, WAVE_FORMAT_EXTENSIBLE), mono or
 stereo (a stereo file is a linked left/right pair), with the loop and unity
-note of its `smpl` chunk. 24-bit and float samples are rounded to 16 bits.
-Other formats (FLAC, Ogg, AIFF) are reported and their regions left out.
+note of its `smpl` chunk; AIFF and AIFF-C (PCM, float) with the sustain loop
+and base note of their INST chunk; FLAC (any depth), with a `smpl` chunk kept
+as foreign metadata (flac --keep-foreign-metadata); and Ogg Vorbis — each
+read by what its first bytes say, whatever its extension (samplefiles.py).
+Samples wider than 16 bits and floating-point ones (Ogg Vorbis decodes to
+floating point) are rounded to 16 bits. Other formats (Ogg Opus, MP3, …) are
+reported and their regions left out.
 """
 
 import argparse
@@ -83,8 +102,10 @@ VERBOSE = False
 # What the samples lost on the way in, for an archive's header (TAUD_SOUND_ARCHIVE.md
 # §3.1): 'wide' a sample had more than 8 bits (an 8-bit archive is a loss then),
 # 'clipped' floating-point or 32-bit audio went beyond 16 bits' range, 'channels'
-# a sample had more than two channels.
+# a sample had more than two channels, 'lossy' a sample was decoded from Ogg Vorbis.
 LOSSES = set()
+# Sample files whose header read but whose audio did not (written as silence).
+DAMAGED = {}
 
 
 def vprint(*a):
@@ -105,7 +126,11 @@ G = dict(startAddrsOffset=0, endAddrsOffset=1, startloopAddrsOffset=2,
          velRange=44, startloopAddrsCoarseOffset=45, initialAttenuation=48,
          endloopAddrsCoarseOffset=50, coarseTune=51, fineTune=52, sampleID=53,
          sampleModes=54, scaleTuning=56, exclusiveClass=57,
-         overridingRootKey=58)
+         overridingRootKey=58,
+         # SF2 has no loop crossfade. Its unused generators 14 and 18 carry one
+         # from here to sf2tsar.py (--tsar only; never into a .sf2 someone keeps):
+         # the crossfade in frames, and 1 where its curve is equal power.
+         loopCrossfade=14, loopCrossfadeCurve=18)
 
 EMU_ATTENUATION_FACTOR = 0.4      # what the players apply to initialAttenuation
 SFZ_DECAY_DB = 160.0 / math.log(10)  # 8 nepers = 69.49 dB: ARIA's decay/release
@@ -158,7 +183,8 @@ fileg_release pitcheg_depth pitcheg_delay pitcheg_attack pitcheg_hold
 pitcheg_decay pitcheg_sustain pitcheg_release label_cc sw_label
 group_label master_label global_label region_label""".split())
 # Read only into an archive (--tsar): the program's swing. Reported otherwise.
-TSAR_READ = frozenset({'amp_random', 'pan_random', 'rt_decay', 'rt_dead'})
+TSAR_READ = frozenset({'amp_random', 'pan_random', 'rt_decay', 'rt_dead',
+                       'loop_crossfade', 'loop_crossfade_curve'})
 # Read, and with nothing SoundFont 2 could do with them: not reported.
 QUIET = set("""polyphony note_polyphony off_mode off_time label_cc group_label
 master_label global_label region_label sw_label key_label hint_ image
@@ -455,9 +481,8 @@ def read_wav_info(path):
 
 
 def read_wav_frames(w):
-    """The whole of a WAV's audio as int16, shape (frames, channels): 24-bit,
-    32-bit and float samples rounded to 16 bits (half up), 8-bit ones
-    widened."""
+    """The whole of a WAV's audio as int16, shape (frames, channels)
+    (to_int16's rounding)."""
     with open(w.path, 'rb') as f:
         f.seek(w.data_off)
         raw = f.read(w.frames * w.block)
@@ -466,26 +491,90 @@ def read_wav_frames(w):
         return np.zeros((0, c), np.int16)
     a = np.frombuffer(raw, np.uint8, n * w.block).reshape(n, w.block)[:, :c * b]
     a = np.ascontiguousarray(a).reshape(n * c, b)
-    if b > 1 or w.kind == 'float':
-        LOSSES.add('wide')
     if w.kind == 'float':
-        x = np.frombuffer(a.tobytes(), '<f4' if b == 4 else '<f8').astype(np.float64)
-        v = np.floor(x * 32768.0 + 0.5)
+        v = np.frombuffer(a.tobytes(), '<f4' if b == 4 else '<f8').astype(np.float64)
     elif b == 1:
-        v = (a[:, 0].astype(np.int64) - 128) * 256
+        v = a[:, 0].astype(np.int64) - 128
     elif b == 2:
         v = np.frombuffer(a.tobytes(), '<i2').astype(np.int64)
     elif b == 3:
         v = (a[:, 0].astype(np.int64) | (a[:, 1].astype(np.int64) << 8)
              | (a[:, 2].astype(np.int64) << 16))
         v = np.where(v >= 1 << 23, v - (1 << 24), v)
-        v = (v + 128) >> 8
     else:
-        v = (np.frombuffer(a.tobytes(), '<i4').astype(np.int64) + 32768) >> 16
+        v = np.frombuffer(a.tobytes(), '<i4').astype(np.int64)
+    return to_int16(v, w.kind, w.bits).reshape(n, c)
+
+
+def to_int16(v, kind, bits):
+    """Samples as int16: wider integers and floating point (full scale ±1)
+    rounded to 16 bits, half up; narrower ones widened."""
+    if bits > 8 or kind == 'float':
+        LOSSES.add('wide')
+    if kind == 'float':
+        v = np.floor(v * 32768.0 + 0.5)
+    elif bits > 16:
+        v = (v + (1 << (bits - 17))) >> (bits - 16)
+    elif bits < 16:
+        v = v << (16 - bits)
     # 32768 is full scale rounded up, a step at most: only beyond it is a clip
-    if v.max() > 32768 or v.min() < -32768:
+    if v.size and (v.max() > 32768 or v.min() < -32768):
         LOSSES.add('clipped')
-    return np.clip(v, -32768, 32767).astype(np.int16).reshape(n, c)
+    return np.clip(v, -32768, 32767).astype(np.int16)
+
+
+def read_sample_info(path):
+    """A sample file's header, by what its first bytes say it is: a WAV here,
+    AIFF, FLAC and Ogg Vorbis by samplefiles.py (beside this script) ->
+    WavInfo or samplefiles.SampleInfo, or a string saying why it cannot be
+    read."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(12)
+    except OSError:
+        return 'files it could not open'
+    if head[:4] == b'RIFF' and head[8:12] == b'WAVE':
+        return read_wav_info(path)
+    known = {b'FORM': 'AIFF', b'fLaC': 'FLAC', b'OggS': 'Ogg'}.get(head[:4])
+    if head[:3] == b'ID3':
+        known = 'FLAC'
+    if known:
+        try:
+            import samplefiles
+        except ImportError:
+            return f'{known} samples need samplefiles.py beside sfz2sf2.py'
+        return samplefiles.read_info(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in ('.wav', '.wave'):
+        return 'not a WAV file'
+    return f'{ext[1:].upper() or "extensionless"} samples are not read'
+
+
+def damaged_report():
+    """The report's line for DAMAGED, as a list (empty when none)."""
+    if not DAMAGED:
+        return []
+    names = sorted(os.path.basename(p) for p in DAMAGED)
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return [f"{len(names)} damaged sample files, written as silence ({', '.join(names[:3])}{more})"]
+
+
+def read_sample_frames(w):
+    """The whole of a sample file's audio as int16, shape (frames, channels)."""
+    if isinstance(w, WavInfo):
+        return read_wav_frames(w)
+    import samplefiles
+    if w.lossy:
+        LOSSES.add('lossy')
+    try:
+        v = samplefiles.read_frames(w)
+    except samplefiles.FormatError as e:
+        # its header was sound, so its regions are built; the audio is not
+        if w.path not in DAMAGED:
+            DAMAGED[w.path] = str(e)
+            print(f"  warning: {os.path.basename(w.path)}: {e} — written as silence", flush=True)
+        return np.zeros((w.frames, w.channels), np.int16)
+    return to_int16(v.reshape(-1), w.kind, w.bits).reshape(v.shape)
 
 
 class SampleRec:
@@ -513,7 +602,7 @@ class Pool:
         if key not in self.cache:
             if len(self.cache) >= 2:
                 self.cache.pop(next(iter(self.cache)))
-            self.cache[key] = read_wav_frames(r.wav)
+            self.cache[key] = read_sample_frames(r.wav)
         d = self.cache[key][:, r.chan]
         return d[::-1] if r.reverse else d
 
@@ -704,8 +793,30 @@ def velcurve(cx):
     return at
 
 
+def velocity_gain(points, veltrack):
+    """A region's gain at velocity v (0…127) as a function, or None when it
+    is SoundFont's default (amp_veltrack 100 and no amp_velcurve_N: (v/127)²,
+    the default velocity modulator's own curve).
+
+    sfizz's rule (tsvm reference_materials/sfz/sfizz/RegionStateful.cpp
+    `velocityCurve`; the SFZ reference defines only 0 and 100): c(v) is the
+    amp_velcurve_N curve, else (v/127)²; with t = amp_veltrack / 100 the gain
+    is 1 − t·(1 − c) for t ≥ 0 and |t|·(1 − c) below — a blend in AMPLITUDE,
+    so 50 lifts the quietest note to about −6 dB, not to half its decibels;
+    at 0 the curve is ignored."""
+    if points is None and veltrack == 100:
+        return None
+    t = veltrack / 100.0
+
+    def at(v):
+        c = points(v) if points is not None else (v / 127.0) ** 2
+        return 1.0 - t * (1.0 - c) if t >= 0 else -t * (1.0 - c)
+    return at
+
+
 BAND_DB = 1.5        # a band's gain moves at most this far (dB) …
 BAND_TIME = 0.25     # … and its envelope times a quarter octave (~19 %)
+BAND_CENTS = 8.0     # … and its pitch (pitch_veltrack) eight cents
 MAX_BANDS = 8        # per region and axis: past it, both tolerances widen
 
 
@@ -776,10 +887,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
         return []
     w = wavs.get(path)
     if w is None:
-        ext = os.path.splitext(path)[1].lower()
-        w = read_wav_info(path) if ext in ('.wav', '.wave') else \
-            f'{ext[1:].upper() or "extensionless"} samples are not read'
-        wavs[path] = w
+        w = wavs[path] = read_sample_info(path)
     if isinstance(w, str):
         gone.note(f'regions on samples it cannot read ({w})')
         return []
@@ -816,8 +924,8 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     amp_random = max(0.0, min(24.0, cx.f('amp_random'))) if randoms else 0.0
     pan_random = max(0.0, min(100.0, abs(cx.f('pan_random')))) if randoms else 0.0
     gain_db += amp_random / 2
-    veltrack = cx.f('amp_veltrack', 100.0)
-    curve = velcurve(cx)
+    curve = velocity_gain(velcurve(cx), cx.f('amp_veltrack', 100.0))
+    pitch_vt = cx.f('pitch_veltrack')          # cents at velocity 127, in proportion
     keytrack = cx.f('amp_keytrack')
     keycenter = cx.key('amp_keycenter', 60)
     xfk = (cx.key('xfin_lokey', 0), cx.key('xfin_hikey', 0),
@@ -851,7 +959,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
         # times as heard: a few milliseconds either way are not, a fifth is
         return (20 * math.log10(g),) + tuple(
             math.log2(e[k] + 0.01) for k in ('attack', 'decay', 'release', 'hold', 'delay')
-        ) + (20 * math.log10(max(e['sustain'], 0.01) / 100.0),)
+        ) + (20 * math.log10(max(e['sustain'], 0.01) / 100.0), pitch_vt * v / 127.0)
 
     def vel_env(v):
         return {k: max(0.0, env[k] + v2[k] * v / 127.0) if k != 'sustain'
@@ -861,7 +969,7 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     kb = bands(lokey + shift, hikey + shift, key_gain, (BAND_DB,)) \
         if (keytrack or xfk != (0, 0, 127, 127)) else [(lokey + shift, hikey + shift)]
     kb = [(a - shift, b - shift) for a, b in kb]
-    vb = bands(lovel, hivel, vel_sig, (BAND_DB,) + (BAND_TIME,) * 5 + (BAND_DB,))
+    vb = bands(lovel, hivel, vel_sig, (BAND_DB,) + (BAND_TIME,) * 5 + (BAND_DB, BAND_CENTS))
 
     # pitch
     cents = cx.f('tune') + 100 * cx.f('transpose')
@@ -902,6 +1010,19 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     if mode and not (0 <= ls < le <= w.frames):
         mode = 0
         gone.note('loops outside their sample (played unlooped)')
+
+    # loop_crossfade (seconds; sfizz, OpenMPT): the loop's end faded into the
+    # frames before its start, which an archive keeps as an ILup crossfade. The
+    # opcode loop_crossfade_curve (gain = linear, power = equal power) is ours.
+    xfade, xfade_power = 0, False
+    if randoms and mode and 'loop_crossfade' in op and not reverse:
+        xfade = int(round(max(0.0, cx.f('loop_crossfade')) * w.rate))
+        if xfade > 32767:              # SF2's generator amounts are signed 16 bits
+            xfade = 32767
+            gone.note('loop crossfades over 32767 frames (held there)')
+        xfade_power = op.get('loop_crossfade_curve', 'gain').strip().lower() == 'power'
+    elif 'loop_crossfade' in op and mode:
+        gone.note('loop crossfades (outside a sound archive, and of reversed samples)')
 
     chans = [0] if w.channels == 1 else [0, 1]
     if w.channels > 2:
@@ -957,11 +1078,11 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
     if fvt and filt:
         # velocity, linear, unipolar positive → initialFilterFc
         mods.append((0x0002, G['initialFilterFc'], max(-12000, min(12000, fvt)), 0, 0))
-    if veltrack != 100 or curve is not None:
+    if curve is not None:
         # replaces the default velocity → attenuation modulator (§8.4.1,
-        # same source, destination, amount source and transform)
-        amt = 0 if curve is not None else round(960 * veltrack / 100.0)
-        mods.append((0x0502, G['initialAttenuation'], amt, 0, 0))
+        # same source, destination, amount source and transform) by none:
+        # the velocity's gain is the zones' own, cut into bands (vel_sig)
+        mods.append((0x0502, G['initialAttenuation'], 0, 0, 0))
 
     lfo = {}
     if cx.f('pitchlfo_depth') and cx.f('pitchlfo_freq') > 0:
@@ -1037,12 +1158,22 @@ def region_zones(region, wavs, recs, rec_of, gone, excl_of, randoms=False):
                     if le != he:
                         gens[G['endloopAddrsCoarseOffset']], gens[G['endloopAddrsOffset']] = split32k(le - he)
                     gens[G['sampleModes']] = mode
+                    if xfade:
+                        gens[G['loopCrossfade']] = xfade
+                        if xfade_power:
+                            gens[G['loopCrossfadeCurve']] = 1
                 if max(0, min(127, center)) != r.origkey:
                     gens[G['overridingRootKey']] = max(0, min(127, center))
-                if coarse:
-                    gens[G['coarseTune']] = max(-120, min(120, coarse))
-                if fine:
-                    gens[G['fineTune']] = fine
+                # pitch_veltrack: the band's middle velocity's share of it, on top
+                zc, zf = coarse, fine
+                if pitch_vt:
+                    zcents = cents + pitch_vt * vmid / 127.0
+                    zc = int(round(zcents / 100.0))
+                    zf = int(round(zcents - 100 * zc))
+                if zc:
+                    gens[G['coarseTune']] = max(-120, min(120, zc))
+                if zf:
+                    gens[G['fineTune']] = zf
                 if keytrk != 100:
                     gens[G['scaleTuning']] = max(0, min(1200, keytrk))
                 if len(side_recs) == 1:
@@ -1191,37 +1322,51 @@ def release_preset(title, regions, gone, zones_of):
     return p
 
 
-def collect(input_path, progress, turns=False):
+def collect(input_path, progress, turns=False, exs=False):
     """Every .sfz under `input_path` (or that file) → (presets, recs, gone,
     wavs, number of .sfz files). With `turns` (--tsar) a preset's round
     robins or random layers are presets of their own in its `alts`, `mode`
-    saying which (alternatives())."""
+    saying which (alternatives()). With `exs` the instruments are Logic's
+    EXS24 ones (.exs, read by exs24.py) instead, their samples found by name
+    anywhere under the folder."""
+    ext = '.exs' if exs else '.sfz'
     if os.path.isdir(input_path):
         root = input_path.rstrip('/')
         files = []
         for d, dirs, fs in os.walk(root):
             dirs.sort()
             for f in fs:
-                if f.lower().endswith('.sfz'):
+                if f.lower().endswith(ext):
                     files.append(os.path.join(d, f))
         files.sort(key=lambda p: os.path.relpath(p, root).replace(os.sep, '/'))
     else:
         root = os.path.dirname(input_path) or '.'
         files = [input_path]
     if not files:
-        sys.exit("error: no .sfz files found")
+        sys.exit(f"error: no {ext} files found")
+    if exs:
+        import exs24
+        # an .exs names its samples by the folders they had on its author's
+        # Mac: look for them under the folder converted (or, for one file,
+        # the folder above it, where an Audio folder usually sits)
+        index = exs24.SampleIndex(root if os.path.isdir(input_path)
+                                  else os.path.dirname(os.path.abspath(root)))
     gone = Unsupported()
     wavs, recs, rec_of = {}, [], {}
     presets = []
     for n, path in enumerate(files):
         progress(0.05 * n / len(files))
         rel = os.path.relpath(path, root).replace(os.sep, '/')
-        title = rel[:-4] if rel.lower().endswith('.sfz') else rel
+        title = rel[:-4] if rel.lower().endswith(ext) else rel
         sfz_dir = os.path.dirname(path) or '.'
         try:
-            regions = parse_sfz(path, sfz_dir)
+            regions = exs_regions(path, index, gone) if exs else parse_sfz(path, sfz_dir)
         except (OSError, UnicodeError) as e:
             print(f"warning: {rel}: {e}")
+            continue
+        except ValueError as e:        # exs24.ExsError: not an instrument it can read
+            print(f"warning: {rel}: {e}")
+            gone.note('.exs files it cannot read')
             continue
         for r in regions:
             r.ctl['sfz_dir'] = sfz_dir
@@ -1318,6 +1463,19 @@ def collect(input_path, progress, turns=False):
                         head.rel, head.rel_flags, head.rel_decay = rp, rp.rel_flags, rp.rel_decay
             presets.append(head)
     return presets, recs, gone, wavs, len(files)
+
+
+def exs_regions(path, index, gone):
+    """An EXS24 instrument's zones as [Region] (exs24.py), in sfz2sf2's own
+    opcodes: the rest of the conversion cannot tell them from an SFZ's."""
+    import exs24
+    with open(path, 'rb') as fh:
+        x = exs24.read_exs(fh.read())
+    out = []
+    for op, group_key, offset in exs24.regions(x, index, gone.note):
+        ctl = {'default_path': '', 'note_offset': offset, 'octave_offset': 0, 'cc': {}}
+        out.append(Region(op, ctl, group_key))
+    return out
 
 
 def note_name(k):
@@ -1736,6 +1894,10 @@ def main():
     ap.add_argument('--tsar', action='store_true',
                     help="write ONE Taud Sound Archive (.tsar), round robins and "
                          "random layers kept")
+    ap.add_argument('--exs', action='store_true',
+                    help="read Logic's EXS24 instruments (.exs) instead of SFZ "
+                         "ones; their samples are found by name under INPUT "
+                         "(needs exs24.py beside this script)")
     ap.add_argument('--16bit', dest='bits16', action='store_true',
                     help="with --tsar: keep the samples at 16 bits (8 by default)")
     ap.add_argument('--source', default=None,
@@ -1765,13 +1927,20 @@ def main():
                 sys.path.insert(0, d)
         import sf2tsar  # noqa: F401 — fail before the work, not after
     inp = args.input.rstrip('/') if len(args.input) > 1 else args.input
-    stem = inp[:-4] if inp.lower().endswith('.sfz') else inp
-    name = args.name or os.path.basename(stem) or 'SFZ'
+    stem = inp[:-4] if inp.lower().endswith(('.sfz', '.exs')) else inp
+    name = args.name or os.path.basename(stem) or ('EXS24' if args.exs else 'SFZ')
     ext = '.tsar' if args.tsar else '.sf2'
     out = args.output or stem + ext
 
-    presets, recs, gone, wavs, nfiles = collect(inp, progress, turns=args.tsar)
+    presets, recs, gone, wavs, nfiles = collect(inp, progress, turns=args.tsar, exs=args.exs)
     if not presets:
+        if args.exs:
+            import exs24
+            if exs24.missing:
+                # One line the app reads (sflibrary.js): the folders the
+                # instruments' samples were in, most-used first
+                where = sorted(exs24.missing, key=lambda k: (-exs24.missing[k], k))
+                sys.exit("error: samples not in the folder: " + ", ".join(where[:3]))
         if gone.outside:
             # One line the app reads (sflibrary.js): the folders, most-used first
             where = sorted(gone.outside, key=lambda k: (-gone.outside[k], k))
@@ -1786,7 +1955,7 @@ def main():
         report.append("opcodes not converted (regions): " + ", ".join(
             f"{k} ({n})" for k, n in sorted(gone.opcodes.items())))
     summary = (" Left out: " + "; ".join(report) + ".") if report else ""
-    print(f"{inp}: {nfiles} SFZ files, {len(presets)} presets, "
+    print(f"{inp}: {nfiles} {'EXS24' if args.exs else 'SFZ'} files, {len(presets)} presets, "
           f"{sum(1 for w in wavs.values() if not isinstance(w, str))} sample files")
     if lowered:
         print(f"  {lowered} presets lowered so their loudest zone needs no boost")
@@ -1819,12 +1988,14 @@ def main():
             sys.exit("error: no instrument in it could be converted")
         notes = source_notes(inp)
         writer.losses |= ((tsar.LOSS_8BIT if 'wide' in LOSSES and not args.bits16 else 0)
+                          | (tsar.LOSS_LOSSY_SOURCE if 'lossy' in LOSSES else 0)
                           | (tsar.LOSS_CLIPPED if 'clipped' in LOSSES else 0)
                           | (tsar.LOSS_CHANNELS if 'channels' in LOSSES else 0))
         total = writer.write(out, source=args.source or os.path.basename(inp) or name,
                              notes=notes, name=name,
-                             comment=("Left out: " + "; ".join(report) + ".") if report else '',
-                             software='sfz2sf2 3')
+                             comment=("Left out: " + "; ".join(report + damaged_report()) + ".")
+                             if report or DAMAGED else '',
+                             software='sfz2sf2 3' + (' exs24' if args.exs else ''))
         print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
               f"{total / 1048576:.2f} MiB")
         progress(1.0)

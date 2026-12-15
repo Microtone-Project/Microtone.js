@@ -19,6 +19,7 @@ import { emptyPatternBytes } from "./patterntools.js";
 import { presetForNotation, legacyToFine } from "../../core/tuning/pitchtables.js";
 import { widenPattern } from "./upgrade.js";
 import { widenInstrumentVolEnv } from "./volenv.js";
+import { oneVibFadeRecord, oneVibFadeBlob } from "./autovib.js";
 import { buildIxmpSection } from "./ixmpsection.js";
 import { parseNotaPayload, defToPreset, slotForNotationValue } from "./notation.js";
 import {
@@ -1580,6 +1581,42 @@ export class Document {
     }
     if (n > 0) {
       if (this.ixmp.length > 0 && this.projSections.some((x) => x.fourcc === "Ixmp")) {
+        this.setSection("Ixmp", buildIxmpSection(this.ixmp));
+      }
+      this._resetInstrumentCache();
+    }
+    return n;
+  }
+
+  /**
+   * Leave each auto-vibrato with ONE fade-in (src/doc/autovib.js): an
+   * instrument or Ixmp patch with both a sweep (FastTracker 2's) and a rate
+   * (ImpulseTracker's) keeps the sweep and loses the rate — the rate the engine
+   * was ignoring, so nothing plays differently. What opening a project does,
+   * beside upgradeVolEnvelopes, and like it the project is not marked changed.
+   * Returns how many instruments it touched.
+   */
+  settleVibratoFades() {
+    if (this.sampleInstImage === null) return 0;
+    this._rebuildInstRegion();
+    const region = this.sampleInstImage.subarray(SAMPLEBIN_SIZE);
+    const blobs = new Map(this.ixmp.map((e, i) => [e.instId & 0x3ff, i]));
+    let n = 0, patchesMoved = false;
+    for (let s = 0; s < 1024; s++) {
+      const rec = region.subarray(s * 256, (s + 1) * 256);
+      if (rec.every((b) => b === 0)) continue;
+      const out = oneVibFadeRecord(rec);
+      if (out !== rec) rec.set(out);
+      const at = blobs.get(s);
+      const blob = at === undefined ? null : oneVibFadeBlob(this.ixmp[at].blob);
+      if (blob !== null && blob !== this.ixmp[at].blob) {
+        this.ixmp[at] = { ...this.ixmp[at], blob };
+        patchesMoved = true;
+      } else if (out === rec) continue;
+      n++;
+    }
+    if (n > 0) {
+      if (patchesMoved && this.projSections.some((x) => x.fourcc === "Ixmp")) {
         this.setSection("Ixmp", buildIxmpSection(this.ixmp));
       }
       this._resetInstrumentCache();

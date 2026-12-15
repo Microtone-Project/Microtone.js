@@ -11,7 +11,7 @@
 //    | {t:"bnk", id, mode:"list"|"build", bytes, selection?}
 //    | {t:"taudify", id, bytes}   (sf2taudify.py: an .sf2 in, its .taud.sf2.gz out)
 //    | {t:"tsar", id, bytes, source}  (sf2tsar.py: an .sf2 in, its .tsar out)
-//    | {t:"sfz", id, root, name, files: [{path, file}]}
+//    | {t:"sfz", id, root, name, files: [{path, file}], exs?}
 //                                 (sfz2sf2.py --tsar: a folder of SFZ instruments in,
 //                                  ONE .tsar out)
 // out: {t:"status", id, line} / {t:"progress", id, value} stream, then
@@ -19,7 +19,7 @@
 //      | {t:"error", id, message}
 
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SAMPLEFILES_SOURCE, EXS24_SOURCE,
   SF2TSAR_SOURCE, TSAR_DOCS,
   converterFor, loadConverterRuntime, runConverter, buildArgv, taudifyArgv, sfzArgv, tsarArgv,
   progressOf,
@@ -29,7 +29,7 @@ const VENDOR = new URL("../../vendor/", import.meta.url);
 
 let runtimePromise = null; // single-flight boot
 let queue = Promise.resolve(); // one conversion at a time
-let taudifyReady = null;       // numpy + sf2taudify.py + sfz2sf2.py + sf2tsar.py, on the first such job
+let taudifyReady = null;       // numpy + sf2taudify.py + sfz2sf2.py (+ samplefiles.py) + sf2tsar.py, on the first such job
 
 function ensureRuntime(onStatus) {
   if (!runtimePromise) {
@@ -58,9 +58,11 @@ function ensureRuntime(onStatus) {
   return runtimePromise;
 }
 
-/** numpy, sf2taudify.py, sfz2sf2.py and sf2tsar.py, installed once into a
- *  booted runtime. The first two sit at the app's root (they are also the
- *  command-line tools), sf2tsar.py beside this worker. */
+/** numpy, sf2taudify.py, sfz2sf2.py (with samplefiles.py, its AIFF, FLAC
+ *  and Ogg Vorbis readers, and exs24.py, its EXS24 reader) and sf2tsar.py,
+ *  installed once into a booted runtime. The first four sit at the app's
+ *  root (they are also the command-line tools), sf2tsar.py beside this
+ *  worker. */
 function ensureTaudify(py, onStatus) {
   if (!taudifyReady) {
     taudifyReady = (async () => {
@@ -70,6 +72,8 @@ function ensureTaudify(py, onStatus) {
       // §4.3), beside tsar.py, where its writer looks for them
       for (const [name, url] of [[SF2TAUDIFY_SOURCE, `../../${SF2TAUDIFY_SOURCE}`],
                                  [SFZ2SF2_SOURCE, `../../${SFZ2SF2_SOURCE}`],
+                                 [SAMPLEFILES_SOURCE, `../../${SAMPLEFILES_SOURCE}`],
+                                 [EXS24_SOURCE, `../../${EXS24_SOURCE}`],
                                  [SF2TSAR_SOURCE, SF2TSAR_SOURCE],
                                  ...TSAR_DOCS.map((d) => [d, `../../assets/${d}`])]) {
         const res = await fetch(new URL(url, import.meta.url));
@@ -90,7 +94,7 @@ function jobSpec(m) {
     return {
       label: `converting ${m.name}…`,
       script: SFZ2SF2_SOURCE,
-      argv: sfzArgv(`/sfz/${m.root}`, "/out.tsar", "/out.json", m.name, m.root),
+      argv: sfzArgv(`/sfz/${m.root}`, "/out.tsar", "/out.json", m.name, m.root, { exs: !!m.exs }),
       inputs: [],
       mount: { path: "/sfz", blobs: m.files.map((f) => ({ name: f.path, data: f.file })) },
       output: "/out.json",

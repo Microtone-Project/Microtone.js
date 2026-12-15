@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>EXS24 folder → soundfont library smoke</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <!-- Real time only (Pyodide in a worker): node tools/browser-smoke.js
+       test/browser/exs-smoke.html 180. The /hang image keeps load pending. -->
+  <img src="/hang" hidden>
+  <script type="module">
+    // The File view's Add EXS folder… without the picker: an EXS24 instrument
+    // written by test/fixtures/exs24.js, with its samples in a folder of
+    // their own, as Files carrying the webkitRelativePath the folder picker
+    // gives them, through sflibrary.js addSfzFolder({exs}) → convert.js
+    // sfzSoundfonts → the worker (sfz2sf2.py --exs, exs24.py, WORKERFS) →
+    // OPFS as one sound archive, opened and imported as Instruments → New…
+    // does; then the same instrument without its samples (the banner names
+    // the folder they were in) and a lone .exs (the notice).
+    import { exs } from "../fixtures/exs24.js";
+    import { wav } from "../fixtures/sfz.js";
+    import {
+      addSfzFolder, addSoundfontFiles, librarySoundfonts, libraryJobs, onLibraryChange,
+      loadSoundfont, removeSoundfont, soundfontDetails,
+    } from "../../src/ui/sflibrary.js";
+
+    const out = [];
+    let failures = 0;
+    const log = (line) => { out.push(line); document.getElementById("out").textContent = out.join("\n"); };
+    const check = (ok, what) => { if (!ok) failures++; log(`${ok ? "ok  " : "FAIL"} ${what}`); };
+    const tone = (n, f) => Array.from({ length: n }, (_, i) => Math.round(9000 * Math.sin(i * f)));
+    const fileOf = (path, bytes) => {
+      const f = new File([bytes], path.split("/").pop());
+      Object.defineProperty(f, "webkitRelativePath", { value: path });
+      return f;
+    };
+    const instrument = exs({
+      name: "Keys",
+      groups: [{ name: "RR one", enableBy: 2, rr: -1 }, { name: "RR two", enableBy: 2, rr: 0 }],
+      samples: [{ file: "Keys C3 1.wav", frames: 4000, folder: "/Users/someone/Keys Audio" },
+                { file: "Keys C3 2.wav", frames: 4000, folder: "/Users/someone/Keys Audio" }],
+      zones: [{ key: 60, lokey: 0, hikey: 127, group: 0, sample: 0 },
+              { key: 60, lokey: 0, hikey: 127, group: 1, sample: 1 }],
+      params: { 0x55: 40 },
+    });
+    const idle = () => new Promise((resolve) => {
+      const off = onLibraryChange(() => { if (libraryJobs().length === 0) { off(); resolve(); } });
+    });
+
+    (async () => {
+      try {
+        for (const s of await librarySoundfonts()) await removeSoundfont(s.file);
+        const files = [
+          fileOf("Synths/EXS24/Keys.exs", instrument),
+          fileOf("Synths/Audio/Keys Audio/Keys C3 1.wav", wav([tone(4000, 0.05)])),
+          fileOf("Synths/Audio/Keys Audio/Keys C3 2.wav", wav([tone(4000, 0.07)])),
+          fileOf("Synths/LICENSE", new TextEncoder().encode("Public domain.\n")),
+        ];
+        const done = idle();
+        const t0 = performance.now();
+        check(await addSfzFolder(files, { confirmReplace: async () => true, exs: true }) === true, "queued");
+        check(libraryJobs().length === 1 && libraryJobs()[0].title === "Synths", "one job, named after the folder");
+        await done;
+        log(`converted in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+        const sf = await loadSoundfont("Synths.tsar");
+        check(sf?.kind === "tsar" && sf.arc.source === "Synths", "a sound archive, made from the folder");
+        check(sf.arc.programs.map((p) => p.name).join() === "EXS24/Keys", `a program by path: ${sf.arc.programs.map((p) => p.name)}`);
+        check(/Public domain/.test(sf.arc.notes), "the licence travels");
+        const d = await soundfontDetails("Synths.tsar");
+        check(d && "comment" in d, `About has the conversion's comment: ${d?.comment}`);
+        const { tsarBank } = await import("../../src/doc/tsarbank.js");
+        const { doc, roots } = await tsarBank(sf.arc, [0], { bpm: 125 });
+        check(roots.join() === "1", "its program imports");
+        check(doc.ixmp.some((e) => e.mode === 1), "the round robin takes turns");
+
+        // the same folder without its samples: nothing converts, and the
+        // banner names the folder they were in
+        const done2 = idle();
+        await addSfzFolder([fileOf("Bare/Keys.exs", instrument)], { confirmReplace: async () => true, exs: true });
+        await done2;
+        const banner = [...document.querySelectorAll(".banner")].map((b) => b.textContent).join(" | ");
+        check(/Keys Audio/.test(banner) && /not in the folder/.test(banner), `the banner says where: ${banner}`);
+        check(!(await librarySoundfonts()).some((s) => s.title === "Bare"), "nothing stored");
+
+        // a folder with no .exs in it, and a lone .exs: notices, nothing taken
+        const answer = () => new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const dlg = document.querySelector("dialog[open]");
+            if (!dlg) return;
+            clearInterval(poll);
+            const said = dlg.textContent;
+            dlg.querySelector(".act-dismiss, .proceed, button")?.click();
+            resolve(said);
+          }, 50);
+        });
+        let said = answer();
+        check(await addSfzFolder([fileOf("Empty/readme.txt", new Uint8Array(4))], { confirmReplace: async () => true, exs: true }) === false,
+          "a folder without instruments is not queued");
+        check(/\.exs/.test(await said), "…and the notice says there are no .exs files");
+        said = answer();
+        await addSoundfontFiles([new File([instrument], "Keys.exs")], { confirmReplace: async () => true });
+        check(/Add EXS folder/.test(await said), "a lone .exs: a notice points at Add EXS folder…");
+
+        for (const s of await librarySoundfonts()) await removeSoundfont(s.file);
+      } catch (err) {
+        failures++;
+        log("FAIL " + (err?.stack ?? err));
+      }
+      log(`FAILURES: ${failures}`);
+    })();
+  </script>
+</body>
+</html>

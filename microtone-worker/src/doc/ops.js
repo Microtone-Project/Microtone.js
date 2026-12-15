@@ -1414,8 +1414,10 @@ export function setTuningOp(song, baseNote, freq, gestureId = null) {
 /** Structural pattern remap (item 60 cleanup / renumber): swap in a new
  *  patterns array + rewritten cue words + reordered pNam, all in one invertible
  *  step (snapshot swap, like importBankOp). `newPNam` is a payload or null.
- *  The dirty tag triggers a full song re-sync (every pattern + cue changed). */
-export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId = null, tickRate = undefined, editor = undefined) {
+ *  The dirty tag triggers a full song re-sync (every pattern + cue changed).
+ *  `bpm`, like `tickRate`, is Shorten song's (item 423), in the same step. */
+export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId = null, tickRate = undefined,
+  editor = undefined, bpm = undefined, numVoices = undefined) {
   return {
     type: "remapPatterns",
     song, gestureId,
@@ -1431,6 +1433,11 @@ export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId =
       // Shorten song's tempo-keeping speed (×factor) goes in the same step.
       const oldTickRate = tickRate !== undefined ? s.tickRate : undefined;
       if (tickRate !== undefined) s.tickRate = tickRate;
+      const oldBpm = bpm !== undefined ? s.bpm : undefined;
+      if (bpm !== undefined) s.bpm = bpm;
+      // …and the lane count, when its spill reached past it (item 423).
+      const oldVoices = numVoices !== undefined ? s.numVoices : undefined;
+      if (numVoices !== undefined) s.numVoices = numVoices;
       // A plan that moves cues (`cueFrom`, output cue → the cue it came
       // from) carries the cues' own row highlights with them (sEdt, item
       // 388); the inverse puts the section's bytes back.
@@ -1441,11 +1448,12 @@ export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId =
         else doc.restoreSongEditorPayload(editor.payload ?? null);
       }
       doc.dirty = true;
-      return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId, oldTickRate, oldEditor);
+      return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId, oldTickRate, oldEditor, oldBpm, oldVoices);
     },
     dirty: () => [
       { kind: "resync", song },
       ...(tickRate !== undefined ? [{ kind: "scalar", song, key: "tickRate" }] : []),
+      ...(bpm !== undefined ? [{ kind: "scalar", song, key: "bpm" }] : []),
       ...(editor ? [{ kind: "songEditor", song }] : []),
     ],
   };

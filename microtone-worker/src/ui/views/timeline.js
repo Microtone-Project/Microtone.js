@@ -8,7 +8,7 @@ import {
   AZIMUTH_TURN, ELEVATION_QUARTER, SURROUND_SPATIAL, lateralProjection,
 } from "../../../core/engine/spatial.js";
 import { hex2, hex4, fxColonWarns } from "../notenames.js";
-import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette } from "../cellpaint.js";
+import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette, beginArgs, endArgs } from "../cellpaint.js";
 import { paintLaneScope, makeScopeState } from "../lanescope.js";
 import {
   interpretEditKey, capKey, rawNoteView, SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
@@ -1756,7 +1756,7 @@ export class TimelineView {
         preset: entryNotation(store, c.ch, this.patternFor(target.pat), target.rowInCue, jam.currentInst, !continues),
         rawHex,
         lyricContinues: continues,
-        keymap: store.keymap, quoteKey: store.quoteKey,
+        keymap: store.keymap, quoteKey: store.quoteKey, shiftQuoteKey: store.shiftQuoteKey,
         wideCells: store.doc?.wideCells === true, surround: this.surround() });
     if (!action) return false;
 
@@ -2238,7 +2238,8 @@ export class TimelineView {
         continue;
       }
 
-      // cells
+      // cells (narrow arguments: the row's digits are drawn in one font switch)
+      beginArgs();
       for (const { ch, x, w: colW } of strips) {
         const fx2 = this.fx2On(ch);
         // Layers: cursor cell, then the block selection, then the caret — a
@@ -2377,6 +2378,7 @@ export class TimelineView {
             x + 2 + at.fx2 * CHAR_W, y, CHAR_W, RH, fxPal, (warn & 2) !== 0, cell.effect, narrow, argW);
         }
       }
+      endArgs(ctx);
     }
 
     // Mini Mode's cue labels: a row is too short for text, so each cue's

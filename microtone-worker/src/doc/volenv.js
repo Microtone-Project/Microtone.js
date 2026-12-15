@@ -47,9 +47,10 @@ export function widenRecordVolEnv(record) {
   return out;
 }
 
-/** Walk a patch blob (the layout parsePatchesBlob reads) and hand each volume
- *  envelope's first node offset to `fn`. */
-function eachPatchVolEnv(blob, fn) {
+/** Walk a patch blob (the layout parsePatchesBlob reads): `fn(start, volEnvAt)`
+ *  for each patch, `start` its first byte (its 31-byte head) and `volEnvAt` its
+ *  volume envelope's first node, or -1 when it has none. */
+export function eachPatchIn(blob, fn) {
   let o = 0;
   while (o + 31 <= blob.length) {
     const ver = blob[o];
@@ -57,7 +58,9 @@ function eachPatchVolEnv(blob, fn) {
     if ((ver & 0x80) !== 0) p += 15;                 // 'x' block
     if ((ver & 0x02) !== 0) {
       if (p + 54 > blob.length) return;
-      fn(p + 4);                                      // after LOOP + SUSTAIN words
+      fn(o, p + 4);                                   // after LOOP + SUSTAIN words
+    } else {
+      fn(o, -1);
     }
     for (const bit of [0x02, 0x04, 0x08, 0x10]) if ((ver & bit) !== 0) p += 54;
     if ((ver & 0x20) !== 0) {                         // 's' block, last
@@ -74,7 +77,8 @@ function eachPatchVolEnv(blob, fn) {
 export function widenPatchesBlobVolEnv(blob) {
   if (blob === null) return blob;
   let out = blob;
-  eachPatchVolEnv(blob, (at) => {
+  eachPatchIn(blob, (_, at) => {
+    if (at < 0) return;
     if (out === blob) out = Uint8Array.from(blob);
     for (let k = 0; k < 25; k++) out[at + 2 * k] = widenVolume(out[at + 2 * k]);
   });

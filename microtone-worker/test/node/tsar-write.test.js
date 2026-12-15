@@ -237,6 +237,40 @@ test("minify: samples 8-bit and at most 65535 frames, cut with a synthesized loo
   for (const f of [0, 777, 65534]) assert.equal(mini[f], ((full[f] >> 8) + 128) & 0xff);
 });
 
+test("import: a window too long to resample whole is given minify's loop (recipe K) — an import of the original is an import of its minified archive", async () => {
+  const src = await openTsar(await bytesOf(sineArchive([
+    { frames: 100000, name: "long" },                              // unlooped: counted passes, ends as the recording did
+    { frames: 130000, loop: [90000, 110000], name: "far" },        // its own loop lies beyond the cut: it sustains
+  ]).build({ source: "test", name: "K", docs })));
+  const mini = await openTsar(await bytesOf((await minifyTsar(src)).blob));
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const rec = (bank) => bank.sampleInstImage.subarray(SAMPLEBIN_SIZE + 256, SAMPLEBIN_SIZE + 512);
+  for (const i of [0, 1]) {
+    for (const budget of [undefined, 40000]) {
+      const logs = [];
+      const got = await programBank(src, i, { bpm: 125, budget, log: (m) => logs.push(m) });
+      assert.ok(logs.some((m) => /onset .* loop of/.test(m)), `${i}: recipe K made the loop (${logs.join("; ")})`);
+      const r = rec(got);
+      assert.ok(u16(r, 4) <= 65535 && u16(r, 4) > 0);
+      assert.equal(r[14] & 3, 1, "the loop plays forward");
+      assert.ok(u16(r, 12) - u16(r, 10) >= 0.2 * u16(r, 6), "one long loop");
+      assert.ok((r[16] & 0x20) !== 0, "a volume curve gives the recording's level back");   // not the ten-second decay's six segments
+      const doc = new Document(got);
+      const entries = doc.loopEntries();
+      if (i === 0) {
+        assert.equal(entries.length, 1, "the unlooped sound's loop is counted");
+        assert.deepEqual(entries[0].loops.map((l) => [l.start, l.end]), [[u16(r, 10), u16(r, 12)]]);
+        assert.ok(entries[0].loops[0].count >= 1);
+      } else assert.equal(entries.length, 0, "a sustained one is not");
+      if (budget === undefined) {
+        const again = await programBank(mini, i, { bpm: 125, budget });
+        assert.deepEqual(again.sampleInstImage, got.sampleInstImage, `${i}: the minified archive imports as the original does`);
+        assert.deepEqual(again.projSections.map((s) => [s.fourcc, [...s.payload]]), got.projSections.map((s) => [s.fourcc, [...s.payload]]));
+      }
+    }
+  }
+});
+
 test("minify: a cut window's curve is laid onto the program's own envelope, which keeps its attack", async () => {
   // an attack of 0.05 s to full, then held
   const attack = nearestMinifloat(0.05);

@@ -31,6 +31,7 @@ import { velRangeText } from "../../doc/velaxis.js";
 import { hzSpinnerMap } from "../components/hzspinner.js";
 import { ATTEN_DB_MAP, centsMap, sfResoDbMap, widePitchMap } from "../spinmaps.js";
 import { volEnvMaxOf } from "../../doc/volenv.js";
+import { VIB_FADE_TIME, VIB_FADE_DEPTH, vibFadeMode, vibFadePair, switchVibFade } from "../../doc/autovib.js";
 import { themeColors } from "../theme.js";
 import { canvasMonoFont } from "../fonts.js";
 import { unescapeName } from "../../../core/format/names.js";
@@ -570,6 +571,30 @@ export class AdvancedZoneEditor {
     return d;
   }
 
+  /** The patch's auto-vibrato fade-in, as the Vibrato group's (InstrumentsView
+   *  vibFadeRows, src/doc/autovib.js): a Time / Depth choice and ONE number —
+   *  the sweep or the rate, the other kept at 0. Depth chosen at 0 is held for
+   *  this patch until the number is left at 0 again. */
+  vibFadeCtls(p) {
+    const key = `${this.slot}:${this.selIdx}`;
+    const mode = vibFadeMode(p.vibratoSweep, p.vibratoRate, this._vibFadeHeld === key);
+    const depth = mode === VIB_FADE_DEPTH;
+    return [
+      this.sel(t("adv.vibFade"), mode,
+        [[VIB_FADE_TIME, t("inst.vibFadeTime")], [VIB_FADE_DEPTH, t("inst.vibFadeDepth")]], (m) => {
+          const pair = switchVibFade(p.vibratoSweep, p.vibratoRate, p.vibratoDepth, m);
+          this._vibFadeHeld = m === VIB_FADE_DEPTH && pair.rate === 0 ? key : null;
+          if (pair.sweep === p.vibratoSweep && pair.rate === p.vibratoRate) this.render();
+          else this._fields({ vibratoSweep: pair.sweep, vibratoRate: pair.rate });
+        }, t("inst.vibFadeTitle")),
+      this.num(t(depth ? "adv.vibRate" : "adv.vibSweep"), depth ? p.vibratoRate : p.vibratoSweep, 0, 255, (v) => {
+        if (v === 0) this._vibFadeHeld = null;
+        const pair = vibFadePair(mode, v);
+        this._fields({ vibratoSweep: pair.sweep, vibratoRate: pair.rate });
+      }, annHex2, t(depth ? "inst.vibRateTitle" : "inst.vibSweepTitle")),
+    ];
+  }
+
   buildDetail(host, p) {
     // Zone rectangle
     const zone = this.group(host, t("adv.zoneGroup"));
@@ -705,9 +730,8 @@ export class AdvancedZoneEditor {
           [["255", t("adv.vibInherit")], ...VIB_SHAPES.map((w) => [String(w.code), t(w.key)])],
           (v) => this._field("vibratoWaveform", Number(v))),
         this.num(t("adv.vibSpeed"), p.vibratoSpeed, 0, 255, (v) => this._field("vibratoSpeed", v), annHex2),
-        this.num(t("adv.vibSweep"), p.vibratoSweep, 0, 255, (v) => this._field("vibratoSweep", v), annHex2),
         this.num(t("adv.vibDepth"), p.vibratoDepth, 0, 255, (v) => this._field("vibratoDepth", v), annHex2),
-        this.num(t("adv.vibRate"), p.vibratoRate, 0, 255, (v) => this._field("vibratoRate", v), annHex2));
+        ...this.vibFadeCtls(p));
     }
 
     // Extra block ('x'): fadeout / filter / attenuation

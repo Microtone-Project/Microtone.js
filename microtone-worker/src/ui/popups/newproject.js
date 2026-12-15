@@ -7,7 +7,8 @@
 //
 // showNewProject({ fromBank, bankName }) resolves with a settings object or null
 // (cancel). The caller (app.js newProject) turns it into the Document shape.
-//   { name, composer, copyright, lanes(32|64), bpm, tickRate, notation,
+//   { name, composer, copyright, lanes(32|64), starter (bool: the starter
+//     instrument set, item 426), bpm, tickRate, notation,
 //     beatPri, beatSec, timeSigNum, timeSigDen, baseNote, baseFreq }
 
 import { t } from "../i18n.js";
@@ -147,6 +148,11 @@ export function showNewProject({ fromBank = null, bankName = null } = {}) {
                 <button type="button" class="np-chip" data-pan="2">${esc(t("proj.surroundSpatial"))}</button>
               </span></div>
             <p class="np-derived dim" data-f="panhint"></p>
+            ${fromBank ? "" : `<div class="np-field"><span>${esc(t("np.instruments"))}</span>
+              <span class="np-chips" data-f="kit">
+                <button type="button" class="np-chip sel" data-kit="starter" title="${esc(t("np.starterTitle"))}">${esc(t("np.starter"))}</button>
+                <button type="button" class="np-chip" data-kit="none">${esc(t("np.noInstruments"))}</button>
+              </span></div>`}
           </fieldset>
         </div>
         <div class="np-col np-col-right">
@@ -316,6 +322,10 @@ export function showNewProject({ fromBank = null, bankName = null } = {}) {
     function curChan() {
       return dlg.querySelector("[data-chan].sel")?.dataset.chan === "64" ? 64 : 32;
     }
+    /** Start from the starter set (item 426) — never offered over a bank. */
+    function curKit() {
+      return !fromBank && dlg.querySelector("[data-kit].sel")?.dataset.kit !== "none";
+    }
     function curPan() {
       return +(dlg.querySelector("[data-pan].sel")?.dataset.pan ?? 0);
     }
@@ -334,6 +344,9 @@ export function showNewProject({ fromBank = null, bankName = null } = {}) {
       el.addEventListener("click", () => selectChan(el.dataset.chan)));
     dlg.querySelectorAll("[data-pan]").forEach((el) =>
       el.addEventListener("click", () => selectPan(el.dataset.pan)));
+    dlg.querySelectorAll("[data-kit]").forEach((el) =>
+      el.addEventListener("click", () => dlg.querySelectorAll("[data-kit]").forEach((k) =>
+        k.classList.toggle("sel", k === el))));
     dlg.querySelectorAll("[data-note]").forEach((el) =>
       el.addEventListener("click", () => selectNote(+el.dataset.note)));
 
@@ -370,6 +383,7 @@ export function showNewProject({ fromBank = null, bankName = null } = {}) {
         copyright: inp("copy").value,
         channels: curChan(),
         surroundModel: curPan(),
+        starter: curKit(),
         bpm: bpmVal(),
         tickRate: spdVal(),
         notation: NOTE_PRESETS[noteSel].index,

@@ -8,7 +8,7 @@
 // Reference: taut.js VIEW_PATTERN_DETAILS + PREVIEW_CUE_IDX.
 
 import { hex2, fxColonWarns } from "../notenames.js";
-import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette } from "../cellpaint.js";
+import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette, beginArgs, endArgs } from "../cellpaint.js";
 import { transposePatternNotes, transposeUnitKeys } from "../../../core/tuning/pitchtables.js";
 import {
   interpretEditKey, capKey, rawNoteView, SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
@@ -868,7 +868,7 @@ class PatternPane {
           this.jam.currentInst, !continues),
         rawHex,
         lyricContinues: continues,
-        keymap: this.store.keymap, quoteKey: this.store.quoteKey,
+        keymap: this.store.keymap, quoteKey: this.store.quoteKey, shiftQuoteKey: this.store.shiftQuoteKey,
         wideCells: this.store.doc?.wideCells === true, surround: this.surround() });
     if (!action) return false;
     if (action.fields) {
@@ -1170,6 +1170,7 @@ class PatternPane {
         paintPitchPlot(ctx, plot[row], plot[row + 1] ?? null,
           { x: x0, y, w: (g.inst + g.instW + PLOT_CHARS - 7) * CHAR_W, rowH: ROW_H }, C);
       }
+      beginArgs(); // narrow arguments: this row's digits, drawn in one font switch
       const cell = pattern[row];
       const ghost = ghosts[row] ?? null;
       const bend = bends[row] ?? null;
@@ -1223,6 +1224,7 @@ class PatternPane {
         paintFxCell(ctx, cell.effect2, cell.effectArg2,
           x0 + g.fx2At * CHAR_W, y, CHAR_W, ROW_H, fxPal, (warn & 2) !== 0, cell.effect, false, g.arg);
       }
+      endArgs(ctx);
     }
 
     ctx.strokeStyle = C.border;

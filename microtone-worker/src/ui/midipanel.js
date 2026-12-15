@@ -13,6 +13,7 @@ import { t } from "./i18n.js";
 import { looksLikeSurface } from "../midi/ports.js";
 import { pickFile } from "../storage/import-export.js";
 import { showAlert } from "./components/modal.js";
+import { lampButton } from "./components/lampbutton.js";
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -119,14 +120,14 @@ export function buildMidiPanel(link) {
     }
     if (chosen.length) kb.append(el("p", "set-note set-indent", t("midiSetup.mappingNote")));
 
-    const vel = el("label", "modal-field modal-check");
-    const velBox = el("input");
-    velBox.type = "checkbox";
-    velBox.checked = link.velocity();
-    velBox.dataset.key = "velocity";
-    velBox.addEventListener("change", () => link.setVelocity(velBox.checked));
-    vel.append(velBox, el("span", "modal-label", t("midiSetup.velocity")));
-    kb.append(vel, el("p", "set-note midi-hint", t("midiSetup.velocityHint")));
+    const vel = el("div", "set-row");
+    const velLamp = lampButton({
+      label: [t("common.off"), t("common.on")], on: link.velocity(),
+      onChange: (on) => link.setVelocity(on),
+    });
+    velLamp.button.dataset.key = "velocity";
+    vel.append(el("span", "set-label", t("midiSetup.velocity")), velLamp.button);
+    kb.append(vel, el("p", "set-note set-indent", t("midiSetup.velocityHint")));
     root.append(kb);
 
     // ── Control surface ──

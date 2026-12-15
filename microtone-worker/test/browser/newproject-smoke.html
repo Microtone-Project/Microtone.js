@@ -35,9 +35,9 @@
         check("modal opens", !!dlg && dlg.open);
         if (!dlg) throw new Error("no modal");
 
-        // ── default notation is 24-TET ──
+        // ── default notation is 12-TET (NOTATION_DEFAULT, 446edd9) ──
         const selNote = dlg.querySelector(".np-note.sel .np-note-name");
-        check("default notation = 24-TET", selNote && selNote.textContent === "24-TET");
+        check("default notation = 12-TET", selNote && selNote.textContent === "12-TET");
 
         // ── preview grid + blinkenlights rendered ──
         const prevRows = dlg.querySelectorAll(".np-prev-row");
@@ -106,9 +106,19 @@
         note31.click();
         check("31-TET selectable", note31.classList.contains("sel"));
 
+        // ── item 426: the starter instruments, chosen by default ──
+        check("starter set offered and chosen", dlg.querySelector('[data-kit="starter"]')?.classList.contains("sel") === true);
+        const inamText = () => {
+          const s = store.doc?.projSections.find((x) => x.fourcc === "INam");
+          return s ? new TextDecoder().decode(s.payload) : "";
+        };
+
         // ── create ──
+        const before = store.doc;
         dlg.querySelector(".np-ok").click();
+        for (let i = 0; i < 100 && store.doc === before; i++) await sleep(30); // the bank is fetched
         await sleep(80);
+        check("starter set: the pack's instruments are there", /Piano\x1eElectric piano/.test(inamText()) && /Rim/.test(inamText()));
 
         const sm = store.doc.meta.songMeta[0];
         const song = store.doc.songs[0];
@@ -157,8 +167,10 @@
         const korean = "이딴게";
         inp2("name").value = korean;
         inp2("comp").value = "테스터";
+        dlg2.querySelector('[data-kit="none"]').click();
         dlg2.querySelector(".np-ok").click();
         await sleep(80);
+        check("no instruments when None is chosen", inamText() === "");
 
         const sm2 = store.doc.meta.songMeta[0];
         check("Korean name stored ASCII-escaped in memory", /^[\x00-\x7f]*$/.test(sm2.name));

@@ -18,7 +18,7 @@ import { t } from "./i18n.js";
 import { showModal, showAlert, showConfirm } from "./components/modal.js";
 import {
   planInsertRows, planDeleteRows, planInsertCue, planSplitCue, planCutCue,
-  planLengthenSong, planShortenSong, splitPointAt,
+  planLengthenSong, planShortenSong, splitPointAt, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX,
 } from "../doc/songrows.js";
 import { remapPatternsOp } from "../doc/ops.js";
 import { encodeNameTable } from "../doc/cleanup.js";
@@ -144,7 +144,7 @@ function applyPlan(store, plan, failKey) {
   if (!plan.changed) return false;
   store.undo.apply(remapPatternsOp(
     store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null, plan.tickRate,
-    plan.cueFrom ? { cueFrom: plan.cueFrom } : undefined));
+    plan.cueFrom ? { cueFrom: plan.cueFrom } : undefined, plan.bpm, plan.numVoices));
   // Shorten folds rows into the second effect column (a key-off turned into
   // `S $D0ny` beside the note's own effect): show it on those lanes, as the
   // song's own setting, or the key-offs are there but out of sight.
@@ -234,13 +234,23 @@ async function resizeSong(ctx, kind) {
   const { store } = ctx;
   const result = await showModal({
     title: t(`rows.${kind}Title`),
-    body: t(`rows.${kind}Body`),
+    body: t(`rows.${kind}Body`, { lo: SHORTEN_BPM_MIN, hi: SHORTEN_BPM_MAX }),
     fields: [
       { name: "factor", label: t("pat.factor"), type: "number", value: 2, min: 2, max: 16 },
-      // Shorten only: speed × Factor, so the song keeps its tempo and what lay
-      // between the kept rows happens on its own tick (songrows.js).
+      // Shorten only: how the song keeps its tempo — speed × Factor, so what
+      // lay between the kept rows happens on its own tick; or the speed, then
+      // the BPM, so the BPM stays within 32…255 (item 423); or not at all
+      // (songrows.js planShortenSong).
       ...(kind === "shorten"
-        ? [{ name: "keepTempo", label: t("rows.keepTempo"), type: "checkbox", value: true }]
+        ? [{ name: "tempo", label: t("rows.tempo"), type: "select", value: "speed",
+          options: [
+            { value: "speed", label: t("rows.tempoSpeed") },
+            { value: "bpm", label: t("rows.tempoBpm", { lo: SHORTEN_BPM_MIN, hi: SHORTEN_BPM_MAX }) },
+            { value: "none", label: t("rows.tempoNone") },
+          ] },
+          // …and where the notes a lane cannot keep go (item 423): into lanes
+          // the song leaves free, unless this is unticked.
+          { name: "spill", label: t("rows.spill"), type: "checkbox", value: true }]
         : []),
     ],
     okLabel: t("common.apply"),
@@ -249,7 +259,10 @@ async function resizeSong(ctx, kind) {
   const n = Math.min(16, Math.max(2, parseInt(result.factor || "2", 10) | 0));
   const plan = kind === "lengthen"
     ? planLengthenSong(store.song, n, planOpts(store))
-    : planShortenSong(store.song, n, { ...planOpts(store), keepTempo: result.keepTempo !== false });
+    : planShortenSong(store.song, n, {
+      ...planOpts(store), tempo: result.tempo ?? "speed", spill: result.spill !== false,
+      instruments: store.doc.instruments, laneCount: store.doc.is64Channel ? 64 : 32,
+    });
   return applyPlan(store, plan, "rows.noRoom");
 }
 

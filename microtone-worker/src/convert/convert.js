@@ -175,14 +175,15 @@ export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, si
 /**
  * Convert a folder of SFZ instruments with sfz2sf2.py --tsar → [{name, bytes}]:
  * ONE Taud Sound Archive, named `name`, holding every instrument of the folder
- * with its round robins and random layers. `files`
+ * with its round robins and random layers (`exs`: its EXS24 instruments,
+ * sfz2sf2.py --exs, their samples anywhere in the folder). `files`
  * are [{path, file}]: every file of the folder, `path` under `root` as the
  * folder picker gives it (root/sub/x.sfz). The Files are not read here: the
  * worker reads each sample from its File as it gets to it. A worker of its
  * own, as taudifySoundfont.
  */
-export function sfzSoundfonts(files, root, name, { onStatus = null, onProgress = null, signal = null } = {}) {
-  return soundfontJob({ t: "sfz", id: 1, root, name, files }, [], { onStatus, onProgress, signal })
+export function sfzSoundfonts(files, root, name, { exs = false, onStatus = null, onProgress = null, signal = null } = {}) {
+  return soundfontJob({ t: "sfz", id: 1, root, name, files, exs }, [], { onStatus, onProgress, signal })
     .then((m) => m.parts.map((p) => ({ name: p.name, bytes: new Uint8Array(p.bytes) })));
 }
 

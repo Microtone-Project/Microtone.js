@@ -25,8 +25,10 @@ import {
   ixmpPatchLen, ixmpChanByteOffset,
 } from "./taud-const.js";
 import { parseIxmpSection } from "./taud-parse.js";
-import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven } from "./samplefit.js";
-import { ILUP_FOURCC, ILUP_RECORD, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
+import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven, SAMPLE_LEN_LIMIT } from "./samplefit.js";
+import { ILUP_FOURCC, ILUP_RECORD, LOOP_FORWARD, PHASE_ALWAYS, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
+import { longLoop } from "./minify-loop.js";
+import { layCurves } from "./minify-envelopes.js";
 
 export const TSAR_VERSION = 3;
 /** The versions this reader takes: a version 1 program is already fitted (§12);
@@ -835,6 +837,24 @@ export function spanFrames(pcm, at, len, r = null, pcmR = null) {
   return out;
 }
 
+/** One channel of a located span at the sample's own depth, as ±1 floats (a
+ *  16-bit sample's every bit: spanFrames takes its top byte only). With `r`,
+ *  the mean of it and `r`'s span, as a fold plays it (§9.3). */
+export function floatSpan(pcm, at, len, r = null, pcmR = null) {
+  const out = new Float32Array(len);
+  const scale = (p) => (p.bits === 16 ? 1 / 32768 : 1 / 128), zero = (p) => (p.bits === 16 ? 0 : 128);
+  const [k, z] = [scale(pcm), zero(pcm)], ch = pcm.channels, d = pcm.data;
+  if (!r) {
+    for (let f = 0; f < len; f++) out[f] = (d[(at.off + f) * ch + at.c] - z) * k;
+    return out;
+  }
+  const [kR, zR] = [scale(pcmR), zero(pcmR)], chR = pcmR.channels, dR = pcmR.data;
+  for (let f = 0; f < len; f++) {
+    out[f] = 0.5 * ((d[(at.off + f) * ch + at.c] - z) * k + (dR[(r.off + f) * chR + r.c] - zR) * kR);
+  }
+  return out;
+}
+
 /** A patch's bytes with its volume-envelope block set to `block` (54 bytes)
  *  or taken out (null). */
 function withPatchVolEnv(p, block) {
@@ -922,12 +942,16 @@ async function fitPrograms(arc, loose, { budget, log, onProgress }) {
       let w = windows.get(key);
       if (!w) {
         const pcm = await pcmOf(at.n);
-        const data = mix ? spanFrames(pcm, at, u.len, mix, await pcmOf(mix.n)) : spanFrames(pcm, at, u.len);
-        const dataR = r ? spanFrames(await pcmOf(r.n), r, u.len) : null;
+        const pcmMix = mix ? await pcmOf(mix.n) : null, pcmR = r ? await pcmOf(r.n) : null;
+        const data = mix ? spanFrames(pcm, at, u.len, mix, pcmMix) : spanFrames(pcm, at, u.len);
+        const dataR = r ? spanFrames(pcmR, r, u.len) : null;
         w = {
           name: info.name, data, dataR, rate: u.rate,
           loopNative: looping(u) ? [u.ls, u.le] : null,
           loops: new Map(), oneShot: false,
+          // the same span at its own depth, for the loop a long window is given (synthesize)
+          floats: () => (mix ? [floatSpan(pcm, at, u.len, mix, pcmMix)]
+            : r ? [floatSpan(pcm, at, u.len), floatSpan(pcmR, r, u.len)] : [floatSpan(pcm, at, u.len)]),
         };
         windows.set(key, w);
       }
@@ -940,8 +964,16 @@ async function fitPrograms(arc, loose, { budget, log, onProgress }) {
     perProgram.push(own);
   }
   onProgress?.(0.8);
-  fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log });
-  return loose.map((lp, k) => layOut(lp, perProgram[k], windows));
+  // A window too long to be resampled whole gets recipe K's loop (minify-loop.js:
+  // its onset, ONE long loop, the level and the darkening as curves), made from
+  // the samples at their own depth; where none fits, the seam-matched loop
+  // under the ten-second decay (samplefit.js).
+  const synthesize = (w) => {
+    const ll = longLoop(w.floats(), w.rate, { authorLoop: w.loopNative, limit: SAMPLE_LEN_LIMIT });
+    return ll && { chans: ll.chans, loop: [ll.loopStart, ll.loopEnd], curve: { volume: ll.volume, cutoff: ll.cutoff }, count: ll.count, report: ll.report };
+  };
+  fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log, synthesize });
+  return loose.map((lp, k) => layOut(lp, perProgram[k], windows, log));
 }
 
 /** A player that loops: forward or ping-pong, two frames or more. A one-shot's
@@ -950,7 +982,7 @@ const looping = (u) => (u.mode === 1 || u.mode === 2) && u.le - u.ls >= 2;
 
 /** One program's bank: its windows laid out from 0 in the order of their
  *  first place in the virtual pool, its records and patches rewritten. */
-function layOut(lp, own, windows) {
+function layOut(lp, own, windows, log) {
   const image = new Uint8Array(SAMPLEINST_SIZE);
   // First met, in programUsers' order; a window only a record plays goes
   // where its sample lies in the virtual pool, which keeps a conversion's
@@ -1009,6 +1041,7 @@ function layOut(lp, own, windows) {
   const origEnv = recordEnvelopes(lp.records);
   const decayed = new Map();               // slot → the record's window decays
   const patchDecay = new Map();            // patch object → its window decays
+  const recCurve = new Map(), patchCurve = new Map();   // a window given a long loop: its curves (minify-envelopes.js)
   for (const [key, us] of own) {
     const at = placed.get(key);
     for (const u of us) {
@@ -1031,28 +1064,44 @@ function layOut(lp, own, windows) {
         }
         u.patch.bytes = b;
         patchDecay.set(u.patch, at.w.synthDecay !== null);
+        if (at.synth && at.w.synthCurve) patchCurve.set(u.patch, at.w.synthCurve);
       } else {
         const r = lp.records.get(u.slot);
         w32(r, 0, at.offset); w16(r, 4, len); w16(r, 6, rate); w16(r, 8, ps);
         w16(r, 10, Math.min(0xffff, ls)); w16(r, 12, Math.min(0xffff, le));
         if (mode !== null) r[14] = (r[14] & ~0x07) | mode;
         decayed.set(u.slot, at.w.synthDecay !== null);
+        if (at.synth && at.w.synthCurve) recCurve.set(u.slot, at.w.synthCurve);
       }
     }
   }
   decayEnvelopes(lp, origEnv, decayed, patchDecay);
+  // a long loop's curves multiply the instrument's own envelope and darken under its own filter;
+  // the fades are already in the records (looseProgram), so none are left to add
+  if (recCurve.size || patchCurve.size) {
+    for (const m of layCurves(lp.records, lp.entries, recCurve, patchCurve, []).notes) log?.(`'${lp.name}': ${m}`);
+  }
 
   // the entries follow their windows — scaled with a resample, gone with a
   // loop the fit had to synthesize — under the patches' places in the bank
   const loopsOut = [];
-  if (loopOf.size) {
+  const counted = [...placed.values()].some((at) => at.synth && at.w.synthCount);
+  if (loopOf.size || counted) {
     const place = new Map();
     for (const e of lp.entries) e.patches.forEach((p, k) => place.set(p, k));
     for (const [key, us] of own) {
       const at = placed.get(key);
       for (const u of us) {
+        if (at.synth) {
+          // a sound that ends plays its long loop a counted number of times (ILup), as long as the recording
+          if (!at.w.synthCount || (u.patch && !place.has(u.patch))) continue;
+          const ps = u.ps === 0 ? 0 : Math.min(0xffff, Math.max(0, Math.min(at.length - 1, roundEven(u.ps * at.w.ratio))));
+          loopsOut.push({ inst: u.slot, patch: u.patch ? place.get(u.patch) : ILUP_RECORD, guard: fieldGuard(u), length: at.length, playStart: ps,
+                          loops: [{ start: at.synth[0], end: at.synth[1], dir: LOOP_FORWARD, phase: PHASE_ALWAYS, count: at.w.synthCount, xfade: 0 }] });
+          continue;
+        }
         const l = loopOf.get(u);
-        if (!l || at.synth || (u.patch && !place.has(u.patch))) continue;
+        if (!l || (u.patch && !place.has(u.patch))) continue;
         const ratio = at.w.ratio, len = at.length;
         const sc = (v) => Math.max(0, Math.min(len, ratio === 1 ? v : roundEven(v * ratio)));
         const loops = l.loops.map((q) => {
@@ -1081,6 +1130,7 @@ function layOut(lp, own, windows) {
     else if (s.payload !== null) projSections.push(s);
     else if (kept.length > 0) projSections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
   }
+  if (loopsPayload && !loopsDone) projSections.push({ fourcc: ILUP_FOURCC, payload: loopsPayload });   // the archive had no list; the import made one
   return bankParsed(image, projSections);
 }
 

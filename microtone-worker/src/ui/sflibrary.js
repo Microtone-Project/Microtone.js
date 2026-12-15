@@ -18,7 +18,9 @@
 //
 // A folder of SFZ instruments goes in the same way (sfz2sf2.py --tsar): every
 // .sfz in it a program of ONE archive, round robins and random layers kept as
-// alternatives. An .sfArk is not opened (its only decoder is GPL'd): the
+// alternatives; a folder of Logic's EXS24 instruments too (sfz2sf2.py --exs:
+// exs24.py reads each .exs as SFZ regions, its samples found by name anywhere
+// in the folder). An .sfArk is not opened (its only decoder is GPL'd): the
 // banner says how to unpack it into an .sf2 first.
 //
 // Libraries kept before archives (.taud.sf2.gz) still work: New… builds from
@@ -112,14 +114,16 @@ export const SF_LOSSES = Object.freeze([
 ]);
 
 /** A stored archive's provenance (TAUD_SOUND_ARCHIVE.md §4.1) and size:
- *  { source, copyright, notes, name, programs, samples, losses }, or null when the
+ *  { source, copyright, notes, name, comment, programs, samples, losses } —
+ *  `comment` the INFO comment, where a conversion says what it left out —
+ *  or null when the
  *  file is not one (an older soundfont) or cannot be read. */
 export async function soundfontDetails(file) {
   if (!file.endsWith(EXT)) return null;
   try {
     const arc = await openTsar(await opfs.soundfontSource(file));
     return { source: arc.source, copyright: arc.copyright, notes: arc.notes,
-             name: arc.info?.INAM ?? null, programs: arc.programs.length, samples: arc.samples.length,
+             name: arc.info?.INAM ?? null, comment: arc.info?.ICMT ?? null, programs: arc.programs.length, samples: arc.samples.length,
              losses: arc.losses };
   } catch {
     return null;
@@ -256,6 +260,7 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
   for (const f of files) {
     if (/\.sfark$/i.test(f.name)) { await notice(t("sf.sfArkTitle"), t("sf.sfArk", { name: f.name })); continue; }
     if (/\.sfzh?$/i.test(f.name)) { await notice(t("sf.sfzFileTitle"), t("sf.sfzFile", { name: f.name })); continue; }
+    if (/\.exs$/i.test(f.name)) { await notice(t("sf.sfzFileTitle"), t("sf.exsFile", { name: f.name })); continue; }
     const title = soundfontTitle(f.name);
     const file = title + EXT;
     if ((titles.has(title) || jobs.some((j) => j.file === file)) && !(await confirmReplace(title))) continue;
@@ -323,20 +328,22 @@ export async function convertLegacySoundfont(file) {
 }
 
 /**
- * Add a folder of SFZ instruments, as the folder picker gives it (each File's
- * webkitRelativePath = folder/…/name): converted in the background into ONE
- * archive named after the folder. `confirmReplace` as for addSoundfontFiles,
- * asked when the folder — or a part an older library made of it — is in the
- * library already. Resolves once queued: true, or false if declined or there
- * is nothing to convert.
+ * Add a folder of SFZ instruments — or with `exs`, of Logic's EXS24 ones — as
+ * the folder picker gives it (each File's webkitRelativePath =
+ * folder/…/name): converted in the background into ONE archive named after
+ * the folder. `confirmReplace` as for addSoundfontFiles, asked when the
+ * folder — or a part an older library made of it — is in the library
+ * already. Resolves once queued: true, or false if declined or there is
+ * nothing to convert.
  */
-export async function addSfzFolder(files, { confirmReplace }) {
+export async function addSfzFolder(files, { confirmReplace, exs = false }) {
   const rel = (f) => (f.webkitRelativePath || f.name).replace(/\\/g, "/");
   const list = [...files].filter((f) => !rel(f).split("/").some((part) => part.startsWith(".")));
   const root = list.length ? rel(list[0]).split("/")[0] : "";
-  const title = root.replace(/[\\/:*?"<>|]/g, "_").trim() || "SFZ";
-  if (!list.some((f) => /\.sfz$/i.test(f.name))) {
-    await notice(t("sf.noSfzTitle"), t("sf.noSfz", { name: root || t("sf.noSfzFolder") }));
+  const title = root.replace(/[\\/:*?"<>|]/g, "_").trim() || (exs ? "EXS24" : "SFZ");
+  if (!list.some((f) => (exs ? /\.exs$/i : /\.sfz$/i).test(f.name))) {
+    const name = root || t("sf.noSfzFolder");
+    await notice(t(exs ? "sf.noExsTitle" : "sf.noSfzTitle"), t(exs ? "sf.noExs" : "sf.noSfz", { name }));
     return false;
   }
   const ours = (s) => s.title === title || (s.kind === "sf2" && s.title.startsWith(`${title} – `));
@@ -345,7 +352,7 @@ export async function addSfzFolder(files, { confirmReplace }) {
   jobs.filter((j) => j.file === title + EXT).forEach((j) => cancelJob(j.id));
   const parts = list.map((file) => ({ path: rel(file), file }));
   enqueue(title + EXT, title, root, async (opts) => {
-    const made = await sfzSoundfonts(parts, root, title, opts);
+    const made = await sfzSoundfonts(parts, root, title, { ...opts, exs });
     // the parts an older library made of the folder go with its archive
     await retireLegacy(title, true);
     return made;
@@ -430,9 +437,13 @@ function failed(title, err, kind = "convert") {
   // keeping its samples in a sibling folder, picked one section at a time)
   const outside = /samples outside the folder: (.+)$/.exec(msg);
   const where = outside ? outside[1].split(", ")[0] : "";
+  // sfz2sf2.py --exs: no sample an instrument names is anywhere in the folder
+  // (the folders they were recorded in, most-used first)
+  const absent = /samples not in the folder: (.+)$/.exec(msg);
   showBanner({
     text: tooBig ? t("sf.tooBig", { name: title })
       : outside ? t("sf.sfzOutside", { name: title, where, folder: where.split("/").filter((p) => p !== "..")[0] ?? where })
+      : absent ? t("sf.exsMissing", { name: title, where: absent[1] })
       : t(kind === "minify" ? "sf.minifyFailed" : "sf.failed", { name: title, err: msg.replace(/^error: /, "") }),
     actions: [{ label: t("sf.dismiss") }],
   });

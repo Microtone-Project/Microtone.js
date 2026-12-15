@@ -13,6 +13,14 @@
 // samplefit.py describes: { data: Uint8Array (8-bit, $80 = zero), dataR:
 // Uint8Array|null, rate, loopNative: [b, e]|null, oneShot?, name } gaining ratio,
 // synthLoop ([b, e]|null) and synthDecay (seconds|null).
+//
+// `synthesize` (an option, absent in the Python twin) is the import's own way
+// to make a sustain loop (minify-loop.js, recipe K): handed a window that would
+// take the synthesized-loop path, it returns { chans, loop, curve, count,
+// report } — the window's new samples, its loop, the volume/cutoff curves and
+// the loop's count (ILup) — or null where it finds none, and the seam-matched
+// loop and the ten-second decay below stay as the fallback. Without it the
+// two files fit alike, to the byte (samplefit.test.js).
 
 import { MINIFLOAT_LUT as MINUFLOAT_LUT } from "../engine/minifloat.js";
 
@@ -223,11 +231,12 @@ function rescaleRight(ms, transform) {
  * @param loopsOf  (sample) → iterable of [begin, end], every loop an
  *                 instrument plays out of it, in its native frames
  */
-export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSynthLoop = false, log = null } = {}) {
+export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSynthLoop = false, log = null, synthesize = null } = {}) {
   for (const ms of samples) {
     ms.ratio ??= 1.0;
     ms.synthLoop ??= null;
     ms.synthDecay ??= null;
+    if (synthesize) { ms.synthCurve ??= null; ms.synthCount ??= null; }
   }
   const loops = (ms) => (ms.synthLoop !== null ? [ms.synthLoop]
     : [...loopsOf(ms)].map(([b, e]) => [b * ms.ratio, e * ms.ratio]));
@@ -247,7 +256,18 @@ export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSy
       rescaleRight(ms, (d) => resampleU8(d, r));
       ms.ratio *= r;
     };
+    // → the report of the loop `synthesize` made, or null: the old way
     const synthPath = (decay = true) => {
+      const k = synthesize ? synthesize(ms) : null;
+      if (k) {
+        ms.data = k.chans[0];
+        if (ms.dataR) ms.dataR = k.chans[1] ?? null;
+        ms.synthLoop = k.loop;
+        ms.synthDecay = null;
+        ms.synthCurve = k.curve;
+        ms.synthCount = k.count;
+        return k.report;
+      }
       ms.data = resampleU8(ms.data, r32);
       ms.ratio *= r32;
       const [body, ls, le] = synthSustainLoop(ms.data, SAMPLE_LEN_LIMIT, SF2_LOOP_HINT);
@@ -255,6 +275,7 @@ export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSy
       rescaleRight(ms, (d) => resampleU8(d, r32));
       ms.synthLoop = [ls, le];
       ms.synthDecay = decay ? SF2_SYNTH_DECAY_SEC : null;
+      return null;
     };
 
     if (ms.oneShot) {
@@ -265,8 +286,8 @@ export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSy
       fitWhole();
       log?.(`'${ms.name}' ${nativeLen} frames: resampled whole to fit`);
     } else if (!ms.loopNative) {
-      synthPath();
-      log?.(`'${ms.name}' ${nativeLen} frames, unlooped: 32 kHz, synthesized loop and decay`);
+      const k = synthPath();
+      log?.(`'${ms.name}' ${nativeLen} frames, unlooped: ${k ?? "32 kHz, synthesized loop and decay"}`);
     } else if (le32 <= SAMPLE_LEN_LIMIT - 2) {
       const r = loopResampleRatio(r32, loops(ms));
       const resampled = resampleU8(ms.data, r);
@@ -275,11 +296,11 @@ export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSy
       rescaleRight(ms, (d) => resampleU8(d, r).subarray(0, SAMPLE_LEN_LIMIT));
       log?.(`'${ms.name}' ${nativeLen} frames, looped: 32 kHz, first ${ms.data.length} frames`);
     } else if (forceSynthLoop) {
-      synthPath();
-      log?.(`'${ms.name}' ${nativeLen} frames, far loop: 32 kHz, synthesized loop and decay`);
+      const k = synthPath();
+      log?.(`'${ms.name}' ${nativeLen} frames, far loop: ${k ?? "32 kHz, synthesized loop and decay"}`);
     } else if (le32 - ls32 > 0 && (SAMPLE_LEN_LIMIT - ls32) >= LOOP_KEEP_MIN * (le32 - ls32)) {
-      synthPath(false);
-      log?.(`'${ms.name}' ${nativeLen} frames, loop just past the cap: 32 kHz, synthesized loop`);
+      const k = synthPath(false);
+      log?.(`'${ms.name}' ${nativeLen} frames, loop just past the cap: ${k ?? "32 kHz, synthesized loop"}`);
     } else {
       fitWhole();
       log?.(`'${ms.name}' ${nativeLen} frames, far loop: resampled whole to fit`);

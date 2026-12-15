@@ -58,10 +58,10 @@ import {
   TaudPlayData, INST_HALT, INST_HALTAT, INST_PATLEN,
   INST_GOBACK, INST_SKIP, INST_JUMP,
 } from "../../core/engine/state.js";
-import { CUE_EMPTY, MAX_VOICES, NUM_CUES } from "../../core/format/taud-const.js";
+import { CUE_EMPTY, MAX_VOICES, NUM_CUES, NUM_VOICES } from "../../core/format/taud-const.js";
 import { cueInfo } from "./document.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
-import { emptyPatternBytes, cellStride, foldRowInto } from "./patterntools.js";
+import { emptyPatternBytes, cellStride, foldRowInto, scaleTickArgs, dropNoteColumn, effectScope } from "./patterntools.js";
 
 const PAT_MASK = 0x7fff;
 /** Rows in a pattern — the hard ceiling on any cue's length. */
@@ -112,11 +112,169 @@ function speedSetBy(cell, wide) {
   return v;
 }
 
-/** Multiply every `A` speed in a cell image by `k`, clamped to a byte. */
+/** Multiply every `A` speed in a cell image by `k`, rounded, clamped to a byte. */
 function scaleSpeedBytes(b, wide, k) {
   for (const s of wide ? [5, 10] : [5]) {
-    if (b[s] === EFFECT_A && b[s + 2] !== 0) b[s + 2] = Math.min(MAX_ROW_SPEED, b[s + 2] * k);
+    if (b[s] === EFFECT_A && b[s + 2] !== 0) b[s + 2] = clampInt(Math.round(b[s + 2] * k), 1, MAX_ROW_SPEED);
   }
+}
+
+const EFFECT_S = 0x1c; // `S $Dx` delay, `S $Cx` cut
+const EFFECT_T = 0x1d; // tempo, `T $xx00` and the extended `T $FCxx`…`T $FFxx`
+const BPM_LO = 25;
+const BPM_HI = 1048;
+/** Where Shorten's "speed, then BPM" keeps every tempo it writes (item 423):
+ *  the range trackers have always had, ST3's 32 up to a byte's 255. */
+export const SHORTEN_BPM_MIN = 32;
+export const SHORTEN_BPM_MAX = 255;
+
+/** The BPM a `T` argument sets (TAUD_NOTE_EFFECTS.md §T), or 0 for a slide, a
+ *  reserved form or an empty one. */
+function tempoOfArg(lo, hi) {
+  if (hi === 0) return 0;
+  if (lo === 0) return hi + BPM_LO;
+  if (hi >= 0xfc) return Math.min(0x118 + (0xff - hi) * 0xff + lo, BPM_HI);
+  return 0; // reserved
+}
+
+/** The `T` argument [lo, hi] that sets `bpm` (26…1048: 25 has no set form). */
+function tempoArg(bpm) {
+  const v = clampInt(bpm, BPM_LO + 1, BPM_HI);
+  if (v <= 280) return [0, v - BPM_LO];
+  const k = Math.floor((v - 281) / 255);
+  return [v - 280 - 255 * k, 0xff - k];
+}
+
+/** The BPMs the `T`s of this cell set (either slot). */
+function tempiSetBy(cell, wide) {
+  const out = [];
+  for (const s of wide ? [5, 10] : [5]) {
+    const op = wide ? cell.getByteWide(s) : cell.getByte(s);
+    if (op !== EFFECT_T) continue;
+    const v = tempoOfArg(wide ? cell.getByteWide(s + 1) : cell.getByte(s + 1),
+      wide ? cell.getByteWide(s + 2) : cell.getByte(s + 2));
+    if (v) out.push(v);
+  }
+  return out;
+}
+
+/** The tick offsets inside its row a cell's own effects name: a note delay
+ *  `S $Dx` (and its action, `S $Dxny`, y ticks after it) and a cut `S $Cx`. */
+function tickOffsetsOf(cell, wide) {
+  const out = [];
+  for (const s of wide ? [5, 10] : [5]) {
+    const op = wide ? cell.getByteWide(s) : cell.getByte(s);
+    if (op !== EFFECT_S) continue;
+    const lo = wide ? cell.getByteWide(s + 1) : cell.getByte(s + 1);
+    const hi = wide ? cell.getByteWide(s + 2) : cell.getByte(s + 2);
+    const kind = hi >>> 4, x = hi & 0x0f;
+    if (kind === 0xc || kind === 0xd) out.push(x);
+    if (kind === 0xd && (lo & 0x0f)) out.push(x + (lo & 0x0f));
+  }
+  return out;
+}
+
+/** Whether a cell is the blank one (nothing written in it). */
+const BLANK_BYTES = { narrow: null, wide: null };
+function cellIsBlank(cell, wide) {
+  const blank = (BLANK_BYTES[wide ? "wide" : "narrow"] ??= emptyPatternBytes(wide));
+  for (let b = 0; b < cellStride(wide); b++) {
+    if ((wide ? cell.getByteWide(b) : cell.getByte(b)) !== blank[b]) return false;
+  }
+  return true;
+}
+
+/** Multiply every `T` tempo set in a cell image by `k` (slides are left as
+ *  they are: a slide moves the BPM by so much a tick, and the ticks are scaled
+ *  by `k` too, so the BPM it reaches is scaled with them). */
+function scaleTempoBytes(b, wide, k) {
+  for (const s of wide ? [5, 10] : [5]) {
+    if (b[s] !== EFFECT_T) continue;
+    const v = tempoOfArg(b[s + 1], b[s + 2]);
+    if (!v) continue;
+    [b[s + 1], b[s + 2]] = tempoArg(Math.round(v * k));
+  }
+}
+
+/** How far "speed, then BPM" lets a row's length drift from the exact one
+ *  (item 423): half a percent, a BPM in 200 — less than anyone hears as tempo,
+ *  and what buys keeping every tick where it was instead of halving their
+ *  resolution under a song's note delays. */
+export const SHORTEN_TEMPO_TOLERANCE = 0.005;
+/** How much longer or shorter than the best it can have a tick may come out
+ *  for an exact row length instead (see shortenTempoRatio). */
+const SHORTEN_TICK_BAND = Math.log(1.1);
+
+/**
+ * The ratio r Shorten's "speed, then BPM" scales the song's tempo by (item
+ * 423): every speed × factor × r, every BPM × r, so a row lasts factor times
+ * as long as it did and the song keeps its tempo, and a tick lasts 1/r of
+ * what it did. Plain "× factor" is r = 1. Chosen for FIDELITY, in this order:
+ *
+ *   1. every BPM the song sets inside SHORTEN_BPM_MIN…SHORTEN_BPM_MAX, every
+ *      speed inside its field;
+ *   2. every row's length within SHORTEN_TEMPO_TOLERANCE of the exact one;
+ *   3. the song's own tick offsets — where its delays, cuts and folded rows
+ *      fall inside a row, `offsets`, in old ticks — landing as near their
+ *      place as the new ticks allow (the worst miss, to a tenth of an old tick);
+ *   4. a tick within 10 % of the nearest its old length any such r gives
+ *      (SHORTEN_TICK_BAND): a tick that keeps its length keeps every per-tick
+ *      rate — slides, vibratos, and each note's fadeout, which is how a
+ *      converted song carries its releases — and a tenth either way is not
+ *      heard in any of them;
+ *   5. among those, the rows' lengths nearest exact, and then r nearest 1.
+ *
+ * So a song at 256 BPM ÷2 comes out at 255 and its own ticks (a row 0.4 %
+ * long), not at 128 BPM with every odd-tick delay rounded to an even one.
+ * Candidates are the r that make the starting speed a whole number and those
+ * that make a BPM inside the range one. `speeds`/`bpms` are the distinct
+ * values the song sets, the starting ones included.
+ */
+export function shortenTempoRatio(factor, startSpeed, startBpm, speeds, bpms, offsets = []) {
+  const n = factor;
+  const cands = new Set([1]);
+  for (let p = 1; p <= MAX_SONG_SPEED; p++) cands.add(p / (n * startSpeed));
+  for (let q = SHORTEN_BPM_MIN; q <= SHORTEN_BPM_MAX; q++) cands.add(q / startBpm);
+  const EPS = 1e-9;
+  const scored = [];
+  for (const r of cands) {
+    let outside = 0, err = 0;
+    const look = (x, lo, hi, softLo, softHi) => {
+      if (x < lo - 0.5 || x > hi + 0.5) outside += 1000; // the field cannot hold it
+      else if (x < softLo - EPS || x > softHi + EPS) outside++;
+      err = Math.max(err, Math.abs(clampInt(Math.round(x), lo, hi) - x) / x);
+    };
+    let speedErr = 0;
+    look(startSpeed * n * r, 1, MAX_SONG_SPEED, 1, MAX_SONG_SPEED);
+    for (const sp of speeds) look(sp * n * r, 1, MAX_ROW_SPEED, 1, MAX_ROW_SPEED);
+    speedErr = err;
+    err = 0;
+    for (const b of bpms) look(b * r, BPM_LO + 1, BPM_HI, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX);
+    // A row is a speed over a BPM: the worst it can be off by is both at once.
+    const rowErr = (1 + speedErr) * (1 + err) - 1;
+    let tickErr = 0;
+    for (const t of offsets) tickErr = Math.max(tickErr, Math.abs(Math.round(t * r) - t * r) / r);
+    scored.push({ r, rowErr, len: Math.abs(Math.log(r)),
+      score: [outside, rowErr > SHORTEN_TEMPO_TOLERANCE + EPS ? 1 + rowErr : 0, Math.round(tickErr * 10)] });
+  }
+  let top = scored[0].score;
+  for (const c of scored) if (better(c.score, top)) top = c.score;
+  const tied = scored.filter((c) => !better(top, c.score));
+  const nearest = Math.min(...tied.map((c) => c.len));
+  let best = null;
+  for (const c of tied) {
+    if (c.len > nearest + SHORTEN_TICK_BAND + EPS) continue;
+    if (!best || better([c.rowErr, c.len], [best.rowErr, best.len])) best = c;
+  }
+  return best.r;
+}
+
+/** Lexicographic "a before b". */
+function better(a, b) {
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs(a[i] - b[i]) > 1e-12) return a[i] < b[i];
+  }
+  return false;
 }
 
 /** A blank cell — read off the converter's empty-pattern image so "empty" keeps
@@ -395,12 +553,21 @@ export function planLengthenSong(song, factor, opts = {}) {
  * (`S $Dx`), a key-off meeting a note turned into that note's action
  * (`S $D0ny`). Without it the speed is left alone, and the ticks are the
  * merged row's share of them. The outline entry carries `folds` (per kept row,
- * the dropped rows as {abs, tick}), `rowTicks` and `speedScale`; the plan
- * carries the song's new `tickRate`.
+ * the dropped rows as {abs, tick}), `rowTicks`, `speedScale` and `tempoScale`;
+ * the plan carries the song's new `tickRate` (and `bpm`, when it moved).
+ *
+ * `tempo` says how the tempo is kept: "speed" is `keepTempo` (the speed ×
+ * factor, the BPM untouched), "none" leaves both alone, and "bpm" (item 423)
+ * moves the speed and then the BPM by one ratio for the whole song
+ * (shortenTempoRatio), so that every BPM the song sets stays inside
+ * SHORTEN_BPM_MIN…SHORTEN_BPM_MAX: a song at 800 BPM shortened ÷4 comes out
+ * at 200 BPM and the same speed, rather than at 800 and four times the speed.
+ * Where "speed" would already do that, "bpm" is the same plan.
  */
 export function planShortenSong(song, factor, opts = {}) {
   const n = clampInt(factor | 0, 1, PATTERN_ROWS);
-  const keepTempo = opts.keepTempo === true;
+  const mode = opts.tempo ?? (opts.keepTempo === true ? "speed" : "none");
+  const keepTempo = mode === "speed" || mode === "bpm";
   const wide = opts.wide === true;
   const { tail, map } = baseOutline(song);
   const entries = map.entries;
@@ -430,28 +597,40 @@ export function planShortenSong(song, factor, opts = {}) {
   // row takes effect on that row). Flow is not followed: the speed a row is
   // reached at by a jump is the speed above it, as it reads.
   const rowSpeed = new Array(map.totalRows);
-  let speed = song.tickRate > 0 ? song.tickRate : 6;
+  const rowBusy = new Array(map.totalRows).fill(false); // any lane writes anything
+  const rowTicks0 = new Array(map.totalRows);           // tick offsets its cells carry
+  const startSpeed = song.tickRate > 0 ? song.tickRate : 6;
+  const startBpm = song.bpm > 0 ? song.bpm : 125;
+  let speed = startSpeed;
+  const speeds = new Set();          // every speed an `A` sets…
+  const bpms = new Set([startBpm]);  // …and every tempo, for the "bpm" mode
   for (const e of entries) {
     for (let r = 0; r < e.rowLimit; r++) {
+      const abs = e.startRow + r;
       for (let ch = 0; ch < MAX_VOICES; ch++) {
         const p = song.cues[e.cue][ch] & PAT_MASK;
         const cell = p === PAT_MASK ? null : song.patterns[p]?.[r];
         const v = cell ? speedSetBy(cell, wide) : 0;
-        if (v) speed = v;
+        if (v) { speed = v; speeds.add(v); }
+        if (cell && mode === "bpm") {
+          for (const b of tempiSetBy(cell, wide)) bpms.add(b);
+          if (!cellIsBlank(cell, wide)) rowBusy[abs] = true;
+          for (const t of tickOffsetsOf(cell, wide)) (rowTicks0[abs] ??= new Set()).add(t);
+        }
       }
-      rowSpeed[e.startRow + r] = speed;
+      rowSpeed[abs] = speed;
     }
   }
-  const scale = keepTempo ? n : 1;
+  // The rows kept and the ones folded into each, with how far in (old ticks)
+  // each folded row began — none of it depends on the tempo yet.
   const out = [];
   for (let i = 0; i < entries.length;) {
     let k = n;
     while (k > 1 && (n % k !== 0 || !mergeable(i, k))) k--;
     const group = entries.slice(i, i + k);
-    const j = i + k;
     const rows = [];
     const folds = [];
-    const rowTicks = [];
+    const spans = []; // each kept row's length, in old ticks
     let x = 0;
     let since = 0; // ticks from the kept row's start to this row's, at the old speed
     for (const e of group) {
@@ -460,12 +639,13 @@ export function planShortenSong(song, factor, opts = {}) {
         if (x % n === 0) {
           rows.push(abs);
           folds.push([]);
-          rowTicks.push(Math.min(MAX_ROW_SPEED, rowSpeed[abs] * scale));
+          spans.push(0);
           since = 0;
         } else {
-          folds[folds.length - 1].push({ abs, tick: keepTempo ? since : Math.round(since / n) });
+          folds[folds.length - 1].push({ abs, since });
         }
         since += rowSpeed[abs];
+        spans[spans.length - 1] = since;
       }
     }
     const last = group[group.length - 1];
@@ -473,16 +653,61 @@ export function planShortenSong(song, factor, opts = {}) {
       // The LAST cue's place: its end is the group's end, and a jump aimed at
       // any of the others resolves down to it (planRowOutline's newOf).
       inherit: last.cue, limit: rows.length, srcLimit: last.rowLimit,
-      start: group[0].startRow, rows, folds, rowTicks, speedScale: scale,
+      start: group[0].startRow, rows, folds, spans,
       absorbs: group.slice(0, -1).map((e) => e.cue),
     });
-    i = j;
+    i += k;
   }
+  // One ratio for the whole song: speeds × n·ratio, tempi × ratio. What it
+  // has to keep in place: every tick offset a row's cells carry, from where
+  // that row begins inside the row it is kept in or folded into.
+  let ratio = 1;
+  if (mode === "bpm") {
+    const offsets = new Set();
+    const note = (abs, since) => {
+      if (rowBusy[abs] && since > 0) offsets.add(since);
+      for (const t of rowTicks0[abs] ?? []) offsets.add(since + t);
+    };
+    for (const o of out) {
+      o.rows.forEach((abs, j) => {
+        note(abs, 0);
+        for (const f of o.folds[j]) note(f.abs, f.since);
+      });
+    }
+    ratio = shortenTempoRatio(n, startSpeed, startBpm, speeds, bpms, offsets);
+  }
+  const scale = keepTempo ? n * ratio : 1;
+  const tempoScale = keepTempo ? ratio : 1;
+  for (const o of out) {
+    o.rowTicks = o.rows.map((abs) => clampInt(Math.round(rowSpeed[abs] * scale), 1, MAX_ROW_SPEED));
+    o.folds = o.folds.map((list) => list.map((f) => ({
+      abs: f.abs,
+      // An old tick is `ratio` new ones (the "bpm" mode's may be longer).
+      tick: keepTempo ? Math.round(f.since * ratio) : Math.round(f.since / n),
+      since: f.since,
+    })));
+    o.speedScale = scale;
+    o.tempoScale = tempoScale;
+  }
+  // Which note each lane keeps where two meet, and — unless `spill` is false —
+  // the ones it cannot keep, moved into lanes the song leaves free.
+  planShortenLanes(song, out, map, {
+    wide, spill: opts.spill !== false && wide, instruments: opts.instruments ?? null,
+    laneCount: opts.laneCount, rowSpeed,
+  });
   const plan = planRowOutline(song, [...out, ...tail], opts);
+  if (plan) {
+    plan.spilled = out.spilled ?? 0;
+    const top = Math.max(-1, ...(out[0]?.shadowSrc?.keys() ?? [])) + 1;
+    if (top > (song.numVoices || 0)) { plan.numVoices = top; plan.changed = true; }
+  }
   if (plan && keepTempo) {
-    const start = song.tickRate > 0 ? song.tickRate : 6;
-    plan.tickRate = Math.min(MAX_SONG_SPEED, start * n);
+    plan.tickRate = clampInt(Math.round(startSpeed * scale), 1, MAX_SONG_SPEED);
     if (plan.tickRate !== song.tickRate) plan.changed = true;
+    if (tempoScale !== 1) {
+      plan.bpm = clampInt(Math.round(startBpm * tempoScale), BPM_LO, BPM_HI);
+      if (plan.bpm !== song.bpm) plan.changed = true;
+    }
   }
   return plan;
 }
@@ -527,6 +752,604 @@ function layOntoCues(head, srcRows) {
   }
   if (out.length === 0) out.push(blankCue(PATTERN_ROWS));
   return out;
+}
+
+/** Take a kept cell's note part off it — its volume and panning columns and
+ *  its note effects — leaving the lane's and the song's (Shorten's spill: they
+ *  acted on a note now on a shadow lane). The note column is not touched. */
+function stripNotePart(b, wide) {
+  const blank = BLANK_BYTES[wide ? "wide" : "narrow"] ??= emptyPatternBytes(wide);
+  b[3] = blank[3]; b[4] = blank[4];
+  if (wide) { b[8] = blank[8]; b[9] = blank[9]; }
+  for (const s of wide ? [5, 10] : [5]) {
+    if (b[s] && effectScope(b[s], b[s + 2]) === "note") { b[s] = 0; b[s + 1] = 0; b[s + 2] = 0; }
+  }
+}
+
+/** End the note a cell plays at `end.tick` with action `end.n` (`S $Dxny`),
+ *  in its delay's slot or a free one; not when it has an action already. */
+function endNoteAt(b, wide, end, rowTicks) {
+  const slots = wide ? [5, 10] : [5];
+  const ds = slots.find((s) => b[s] === EFFECT_S && (b[s + 2] >>> 4) === 0xd);
+  const x = ds !== undefined ? b[ds + 2] & 0x0f : 0;
+  if (ds !== undefined && (b[ds + 1] & 0x0f)) return;
+  const y = Math.min(end.tick - x, Math.min(15, rowTicks - 1) - x, 15);
+  if (y < 1) return;
+  const at = ds ?? slots.find((s) => !b[s] && !b[s + 1] && !b[s + 2]);
+  if (at === undefined) return;
+  b[at] = EFFECT_S; b[at + 1] = (end.n << 4) | y; b[at + 2] = 0xd0 | x;
+}
+
+/** Whether a cell image glides to its note (`G`, `L`) rather than striking it. */
+function glidesIn(b, wide) {
+  return (wide ? [5, 10] : [5]).some((s) => b[s] === 0x10 || b[s] === 0x15);
+}
+
+/** The note delay `S $Dx` a cell image carries (the first slot that has one), or 0. */
+function delayTicksOf(b, wide) {
+  for (const s of wide ? [5, 10] : [5]) {
+    if (b[s] === EFFECT_S && (b[s + 2] >>> 4) === 0xd) return b[s + 2] & 0x0f;
+  }
+  return 0;
+}
+
+const EFFECT_D = 0x0d, EFFECT_E = 0x0e, EFFECT_F = 0x0f, EFFECT_G = 0x10, EFFECT_L = 0x15;
+/** The glide commands: pitch slides down and up, tone portamento, and its
+ *  continuation with a volume slide. */
+const GLIDE_OPS = new Set([EFFECT_E, EFFECT_F, EFFECT_G, EFFECT_L]);
+const hasGlide = (b, wide) => (wide ? [5, 10] : [5]).some((s) => GLIDE_OPS.has(b[s]));
+/** A glide that reads its effect memory: `E`/`F`/`G` $0000, or any `L`. */
+const glideUsesMemory = (b, wide) => (wide ? [5, 10] : [5]).some((s) =>
+  b[s] === EFFECT_L || ((b[s] === EFFECT_E || b[s] === EFFECT_F || b[s] === EFFECT_G) && !b[s + 1] && !b[s + 2]));
+
+/**
+ * The glides of one merged row on one lane, rescaled (item 423). A coarse
+ * slide (`E`/`F` $0001…$EFFF) and a tone portamento (`G`, and `L`'s) move
+ * their amount on every tick of their row but the first, a fine slide
+ * (`E`/`F` $Fxxx) once on the first: what the rows a merged row took in did
+ * over their own ticks is a DISTANCE, and the merged row covers it over its
+ * own `rowTicks` — so a glide reaches where it reached, when it did, whatever
+ * Factor and Tempo did to the ticks. Copied as written, a slide in a row of
+ * twice the ticks went more than twice as far. Memory recalls ($0000, `L`) are
+ * resolved with the lane's memories as each row played them (`list[k].ef`,
+ * `.g`), and what comes out is always spelled out, since the merged song
+ * remembers other values. A portamento stops at its note, so it is not a
+ * distance like a slide: one that got there (`port`, from following the
+ * lane's pitch) keeps its speed, in the new ticks' length (`oldPerNew`, old
+ * ticks to a new one), and arrives when it did; one that did not covers the
+ * distance it went. `list`: [{c: {b, s (the row's old speed)}, ef, g, port}];
+ * `struck`: the entry whose STRUCK note the merged cell plays, or null — a
+ * portamento then becomes a slide (a G beside a struck note would make the
+ * note its target and never strike it). `startOf(x)`: the tick a portamento's
+ * target note now sounds on. Returns the
+ * effects to write in place of the row's E, F, G and L: a slide (E or F, one
+ * for the net distance; fine where the row has no coarse slide and it fits),
+ * a portamento (G), and an `L`'s volume slide as `D`.
+ */
+function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf) {
+  let coarse = 0, fine = 0, port = 0, portFrom = 0, anyPort = false, anyCoarse = false;
+  // What the lane's pitch says the portamentos did: how far, in how many of
+  // their ticks, and whether they got to the note (null: not known).
+  let moved = 0, used = 0, reached = false, known = true, anyPortSpeed = 0;
+  const out = [];
+  for (const x of list) {
+    const b = x.c.b;
+    const ticks = Math.max(0, x.c.s - 1);
+    for (const s of wide ? [5, 10] : [5]) {
+      const op = b[s], arg = b[s + 1] | (b[s + 2] << 8);
+      if (op === EFFECT_E || op === EFFECT_F) {
+        const raw = arg || x.ef;
+        if (!raw) continue;
+        const sign = op === EFFECT_E ? -1 : 1;
+        if ((raw & 0xf000) === 0xf000) fine += sign * (raw & 0x0fff);
+        else { coarse += sign * raw * ticks; anyCoarse = true; }
+      } else if (op === EFFECT_G || op === EFFECT_L) {
+        const speed = op === EFFECT_G ? (arg || x.g) : x.g;
+        if (op === EFFECT_L) out.push([EFFECT_D, b[s + 1], b[s + 2]]);
+        if (!speed) continue;
+        // The merged cell strikes its note: no portamento may go beside it. A
+        // glide that followed the strike becomes a slide over the distance it
+        // went (where the lane's pitch says), and is otherwise left out.
+        if (struck) {
+          // …but not a portamento that jumped (a tick, or none): that was a
+          // note change without a strike, and a slide smeared over the whole
+          // row is further from it than the note held.
+          if (x.port?.moved && x.port.ticks >= 2) { coarse += x.port.dir * x.port.moved; anyCoarse = true; }
+          continue;
+        }
+        // A portamento to ANOTHER note than the merged cell's (its target was
+        // a row the cell could not keep) is not this row's to time.
+        const word = b[0] | (b[1] << 8);
+        if (anyPort && word >= 0x20) continue;
+        if (!anyPort) portFrom = startOf(x);
+        port += speed * ticks;
+        anyPort = true;
+        if (!anyPortSpeed) anyPortSpeed = speed;
+        if (!x.port) known = false;
+        else if (!reached) { moved += x.port.moved; used += x.port.ticks; reached = x.port.reached; }
+      }
+    }
+  }
+  const slideTicks = rowTicks - 1;
+  if (anyCoarse && slideTicks > 0) {
+    const net = coarse + fine;
+    if (net) {
+      const a = clampInt(Math.round(Math.abs(net) / slideTicks), 1, 0xefff);
+      out.unshift([net < 0 ? EFFECT_E : EFFECT_F, a & 0xff, a >>> 8]);
+    }
+  } else if (fine || coarse) {
+    const net = coarse + fine;
+    if (Math.abs(net) <= 0x0fff) {
+      out.unshift([net < 0 ? EFFECT_E : EFFECT_F, Math.abs(net) & 0xff, 0xf0 | (Math.abs(net) >>> 8)]);
+    } else if (slideTicks > 0) {
+      const a = clampInt(Math.round(Math.abs(net) / slideTicks), 1, 0xefff);
+      out.unshift([net < 0 ? EFFECT_E : EFFECT_F, a & 0xff, a >>> 8]);
+    }
+  }
+  if (anyPort) {
+    // A portamento that got to its note keeps its speed — in the new ticks'
+    // length — so it gets there when it did, and its note stops it as before;
+    // one that did not goes as far as it went, by the end of the row.
+    const span = Math.max(1, rowTicks - 1 - portFrom);
+    // (One already at its note moved nothing: it keeps its own speed.)
+    const speed = known && reached
+      ? (used > 0 ? (moved / used) * oldPerNew : anyPortSpeed * oldPerNew)
+      : (known ? moved : port) / span;
+    const g = clampInt(Math.round(speed), 1, 0xffff);
+    out.unshift([EFFECT_G, g & 0xff, g >>> 8]);
+  }
+  return out;
+}
+
+const SENTINEL_TO_ACTION = { 1: 0, 2: 1, 3: 3 }; // key-off, cut, fade → `S $Dxny`'s n
+const NNA_TO_SENTINEL = { 0: 1, 1: 2, 3: 3, 4: 1 };  // a New Note Action as a sentinel (continue: none)
+
+/** Whether a cell image's note column holds anything. */
+const noteColumnBusy = (b) => b[0] !== 0 || b[1] !== 0 || b[2] !== 0;
+
+/** The tick of `x` old ticks into a cell of merged row `r` of outline entry
+ *  `o` — kept (`fold` null) or folded — exactly as the fold places it. */
+function newTickAt(o, r, fold, x) {
+  const t = !fold
+    ? (o.tempoScale !== 1 ? Math.round(x * o.tempoScale) : x)
+    : (o.tempoScale !== 1 ? Math.round((fold.since + x) * o.tempoScale) : fold.tick + x);
+  return clampInt(t, 0, Math.min(15, (o.rowTicks?.[r] ?? 16) - 1));
+}
+
+/**
+ * Shorten song, lane by lane (item 423): where a merged row has more notes on
+ * a lane than the lane can play — one a row — which stays, and where the rest
+ * go. Sets on every outline entry `laneMarks` (lane → {key, rows: row → mark},
+ * read by planRowOutline's fold: `win`, `skip`, `out`, `keptOut`, `end`) and
+ * `shadows` (shadow lane → {src, rows: row → {bytes, fx}}), and `out.spilled`.
+ *
+ * SPILLING (on unless `spill` is false; format 3 only, where a cell has two
+ * effect slots). A note the lane cannot keep is played on a SHADOW lane — one
+ * the song leaves empty from end to end, the nearest to its lane — which
+ * copies every lane volume and lane pan command of its lane (planRowOutline),
+ * so it sounds where and as loud as its lane does. The note keeps its tick,
+ * spells out the instrument and volume it would have inherited, and takes its
+ * note effects and those of the rows after it up to the next event on its
+ * lane, as the volume and panning columns there — they acted on it. It ends
+ * as it did: the lane's note at its tick by that note's New Note Action
+ * (`S $Dxny` on the lane), it by the next event on its lane — the next note's
+ * New Note Action, or the key-off, cut or fade written there — and a shadow
+ * lane plays one note at a time, so a lane that loses two notes in one row has
+ * two shadows. With spilling the kept row's note always stays: nothing has to
+ * give way. A note is not spilled when its row carries a ditto or a symbol
+ * command, or the next event on its lane is a glide to it, an interrupt
+ * marker or an instrument alone; nor when no lane is free.
+ *
+ * WITHOUT spilling (or where it could not), the note that SOUNDS longest
+ * stays — a grace note gives way to the held note after it, an even run keeps
+ * the kept rows' notes. Only a struck note of the kept note's own instrument
+ * (or of none named) takes its place; a glide target (`G`, `L`) never does — it
+ * is the kept note going on; a kept key-off, cut or fade gives way to any
+ * struck note (the note it ended is still ended, a row late, by the next).
+ * Measured on a MIDI conversion (Route 203) and a tracker module (town).
+ */
+function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount, rowSpeed }) {
+  const rowOwner = new Array(map.totalRows);
+  for (const e of map.entries) for (let r = 0; r < e.rowLimit; r++) rowOwner[e.startRow + r] = e;
+  const bytesAt = (abs, ch) => {
+    const e = rowOwner[abs];
+    if (!e) return null;
+    const p = song.cues[e.cue][ch] & PAT_MASK;
+    const cell = p === PAT_MASK ? null : song.patterns[p]?.[abs - e.startRow];
+    return cell ? cellBytes(cell, wide) : null;
+  };
+  // Any lane the project has room for, past the song's own count too (a
+  // converted song's count is its source's; the plan raises it).
+  const lanes = Math.min(MAX_VOICES, laneCount ?? NUM_VOICES);
+  // Free lanes: nothing in them anywhere in the song.
+  const blank = emptyPatternBytes(wide).subarray(0, cellStride(wide));
+  const isBlank = (b) => b.every((v, k) => v === blank[k]);
+  const free = [];
+  for (let ch = 0; ch < lanes; ch++) {
+    let used = false;
+    for (const w of song.cues) {
+      const p = w[ch] & PAT_MASK;
+      if (p === PAT_MASK || !song.patterns[p]) continue;
+      if (song.patterns[p].some((c) => !isBlank(cellBytes(c, wide)))) { used = true; break; }
+    }
+    if (!used) free.push(ch);
+  }
+  const nnaOf = (slot) => instruments?.[slot]?.newNoteAction ?? 1;
+  const defVolOf = (slot) => {
+    const v = instruments?.[slot]?.defaultNoteVolume;
+    return v === undefined ? null : v || 0x3f;
+  };
+
+  // Every lane's cells in play order, and its note-column events.
+  const plans = [];
+  for (let ch = 0; ch < lanes; ch++) {
+    const cells = []; // {i, r, fold (null = kept), since, b, t (old ticks), g (global row)}
+    let T = 0, g = 0;
+    out.forEach((o, i) => {
+      o.rows.forEach((abs, r) => {
+        const list = [{ abs, fold: null, since: 0 }, ...o.folds[r].map((f) => ({ abs: f.abs, fold: f, since: f.since }))];
+        for (const c of list) {
+          const b = bytesAt(c.abs, ch);
+          if (b) {
+            cells.push({ i, r, fold: c.fold, since: c.since, b, t: T + c.since + delayTicksOf(b, wide), g,
+              s: rowSpeed[c.abs] ?? 6 });
+          }
+        }
+        T += o.spans[r] ?? 0;
+        g++;
+      });
+    });
+    if (!cells.some((c) => noteColumnBusy(c.b) || hasGlide(c.b, wide))) continue;
+    const events = [];
+    let inst = 0, vol = null, pan = null;
+    for (const c of cells) {
+      const b = c.b;
+      // What the lane's next note would inherit: instrument, volume, panning.
+      const vs = wide ? (b[8] >>> 4) & 7 : 3;
+      if (noteColumnBusy(b)) {
+        const word = b[0] | (b[1] << 8);
+        c.ev = { c, word, inst: b[2], glide: glidesIn(b, wide), struck: word >= 0x20 && !glidesIn(b, wide),
+          sentinel: word >= 1 && word <= 3 ? word : 0, laneInst: b[2] || inst, vol, pan };
+        events.push(c.ev);
+        if (b[2]) { inst = b[2]; if (c.ev.struck) vol = defVolOf(b[2]); }
+      }
+      if (wide && vs === 0) vol = b[3];
+      if (wide && (b[8] & 0x0f) === 0) pan = [b[4], b[8] & 0x8f, b[9]];
+    }
+    for (let k = 0; k < events.length; k++) events[k].next = events[k + 1] ?? null;
+    // A note sounds until the next thing in its column that is not a glide.
+    let end = T;
+    for (let k = events.length - 1; k >= 0; k--) {
+      events[k].dur = end - events[k].c.t;
+      if (!events[k].glide) end = events[k].c.t;
+    }
+    plans.push({ ch, cells, events });
+  }
+
+  // Per lane: each merged row's events; the notes it cannot keep.
+  const rowsOf = (events) => {
+    const groups = [];
+    for (const e of events) {
+      const last = groups[groups.length - 1];
+      if (last && last[0].c.i === e.c.i && last[0].c.r === e.c.r) last.push(e);
+      else groups.push([e]);
+    }
+    return groups;
+  };
+  const spillable = (e) => {
+    if (!spill || !e.struck) return false;
+    for (const s of wide ? [5, 10] : [5]) {
+      if (e.c.b[s] && (e.c.b[s] >= 0x24 || e.c.b[s] === 0x07)) return false;
+    }
+    const n = e.next;
+    return !n || n.struck || n.sentinel !== 0;
+  };
+  for (const P of plans) {
+    P.groups = rowsOf(P.events);
+    P.extra = []; // the notes past the first in their row, in time order
+    for (const grp of P.groups) for (const e of grp.slice(1)) if (e.struck) P.extra.push(e);
+    P.need = 0;
+    for (const grp of P.groups) P.need = Math.max(P.need, grp.slice(1).filter(spillable).length);
+  }
+  // Free lanes to the lanes that lose the most notes, nearest first.
+  const pool = free.slice();
+  const shadowsOf = new Map();
+  for (const P of [...plans].sort((a, b) => b.extra.filter(spillable).length - a.extra.filter(spillable).length)) {
+    const want = P.extra.some(spillable) ? P.need : 0;
+    const got = [];
+    while (got.length < want && pool.length) {
+      pool.sort((a, b) => Math.abs(a - P.ch) - Math.abs(b - P.ch) || a - b);
+      got.push(pool.shift());
+    }
+    if (got.length) shadowsOf.set(P.ch, got.sort((a, b) => a - b));
+  }
+
+  // Lay the spilled notes into their shadows, in time order.
+  const marks = new Map(); // `${i}:${ch}:${r}` → mark
+  const markAt = (i, ch, r) => {
+    const k = `${i}:${ch}:${r}`;
+    if (!marks.has(k)) marks.set(k, { win: null, skip: [], out: [], keptOut: false, end: null, glides: null });
+    return marks.get(k);
+  };
+  const shadowCells = new Map(); // `${i}:${lane}` → {src, rows: Map r → {bytes, fx}}
+  const shadowCell = (i, lane, src, r) => {
+    const k = `${i}:${lane}`;
+    if (!shadowCells.has(k)) shadowCells.set(k, { src, rows: new Map() });
+    const rows = shadowCells.get(k).rows;
+    if (!rows.has(r)) rows.set(r, { bytes: blank.slice(), fx: [] });
+    return rows.get(r);
+  };
+  let spilled = 0;
+  for (const P of plans) {
+    const shadows = shadowsOf.get(P.ch) ?? [];
+    const state = shadows.map(() => ({ busy: -1, last: null, endAt: null }));
+    const placed = new Map(); // event → shadow index
+    const failed = new Set();
+    for (const grp of P.groups) {
+      for (const e of grp.slice(1)) {
+        if (!spillable(e)) { if (e.struck) failed.add(e); continue; }
+        const g = e.c.g;
+        // The shadow whose last note this one ends takes it (its own trigger
+        // is that note's New Note Action, as on the lane); else an idle one.
+        let k = state.findIndex((st) => st.last && st.last.next === e && st.endAt && st.endAt.g <= g);
+        if (k < 0) k = state.findIndex((st) => st.busy < g);
+        if (k < 0) { failed.add(e); continue; }
+        const st = state[k];
+        if (st.last && st.last.next === e) st.endAt = null; // ended by this note
+        placed.set(e, k);
+        st.last = e;
+        const n = e.next;
+        st.endAt = n && n.c.g !== g ? { g: n.c.g, e: n } : null;
+        st.busy = n ? n.c.g : Infinity;
+        e.shadow = shadows[k];
+        spilled++;
+      }
+    }
+    // The ends of the spilled notes, now that every shadow is known.
+    for (const [e, k] of placed) {
+      const lane = shadows[k];
+      const n = e.next;
+      const c = e.c, o = out[c.i];
+      const x = newTickAt(o, c.r, c.fold, delayTicksOf(c.b, wide));
+      const cell = shadowCell(c.i, lane, P.ch, c.r);
+      // The note, its instrument and volume spelled out, its panning column.
+      cell.bytes[0] = c.b[0]; cell.bytes[1] = c.b[1]; cell.bytes[2] = c.b[2] || e.laneInst;
+      cell.bytes[13] = (cell.bytes[13] & 0x0f) | (c.b[13] & 0xf0);
+      const vs = (c.b[8] >>> 4) & 7;
+      const volSet = vs === 0 ? c.b[3] : (c.b[2] ? defVolOf(c.b[2]) : e.vol);
+      if (vs !== 3 || c.b[3] !== 0) { cell.bytes[3] = c.b[3]; cell.bytes[8] = (cell.bytes[8] & 0x8f) | (c.b[8] & 0x70); }
+      else if (volSet !== null && volSet !== undefined) { cell.bytes[3] = volSet; cell.bytes[8] &= 0x8f; }
+      if ((c.b[8] & 0x0f) !== 3 || c.b[4] !== 0 || c.b[9] !== 0) {
+        cell.bytes[4] = c.b[4]; cell.bytes[8] = (cell.bytes[8] & 0x70) | (c.b[8] & 0x8f); cell.bytes[9] = c.b[9];
+      } else if (e.pan) {
+        cell.bytes[4] = e.pan[0]; cell.bytes[8] = (cell.bytes[8] & 0x70) | e.pan[1]; cell.bytes[9] = e.pan[2];
+      }
+      // Its delay — and, ended in this row, its end as the note's action.
+      let action = null;
+      const own = (wide ? [5, 10] : [5]).find((s) => c.b[s] === EFFECT_S && (c.b[s + 2] >>> 4) === 0xd);
+      if (own !== undefined && (c.b[own + 1] & 0x0f)) {
+        const y = c.b[own + 1] & 0x0f;
+        action = [c.b[own + 1] >>> 4, newTickAt(o, c.r, c.fold, delayTicksOf(c.b, wide) + y) - x];
+      }
+      const sameLane = n && placed.get(n) === k;
+      if (!action && n && !sameLane && n.c.i === c.i && n.c.r === c.r) {
+        const nx = newTickAt(o, n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
+        const act = n.sentinel ? SENTINEL_TO_ACTION[n.sentinel] : (nnaOf(cell.bytes[2]) === 2 ? null : nnaOf(cell.bytes[2]));
+        if (act !== null && act !== undefined && nx > x) action = [act, nx - x];
+      }
+      if (x > 0 || action) {
+        cell.fx.push([EFFECT_S, action ? ((action[0] << 4) | Math.max(1, Math.min(15, action[1]))) : 0, 0xd0 | x]);
+      }
+      for (const s of wide ? [5, 10] : [5]) {
+        if (!c.b[s] || effectScope(c.b[s], c.b[s + 2]) !== "note") continue;
+        if (c.b[s] === EFFECT_S && (c.b[s + 2] >>> 4) === 0xd) continue; // the delay, written above
+        if (GLIDE_OPS.has(c.b[s])) continue; // the glide pass writes these
+        const fx = [c.b[s], c.b[s + 1], c.b[s + 2]];
+        if (fx[0] === EFFECT_S && (fx[2] >>> 4) === 0xc) fx[2] = 0xc0 | newTickAt(o, c.r, c.fold, fx[2] & 0x0f);
+        cell.fx.push(fx);
+      }
+      // Its end in a later row: the next event's key-off, cut or fade, or
+      // its own New Note Action, on the next event's tick.
+      if (n && !sameLane && !(n.c.i === c.i && n.c.r === c.r)) {
+        const word = n.sentinel || NNA_TO_SENTINEL[nnaOf(cell.bytes[2])];
+        if (word) {
+          const end = shadowCell(n.c.i, lane, P.ch, n.c.r);
+          if (!noteColumnBusy(end.bytes)) {
+            end.bytes[0] = word; end.bytes[1] = 0; end.bytes[2] = 0;
+            const nx = newTickAt(out[n.c.i], n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
+            if (nx > 0) end.fx.unshift([EFFECT_S, 0, 0xd0 | nx]);
+          }
+        }
+      }
+      c.dest = lane;
+      // A key-off, cut or fade that ended it leaves the lane with it.
+      if (n && n.sentinel && n.c.fold) markAt(n.c.i, P.ch, n.c.r).out.push(n.c.since);
+      // It leaves the lane — and so does what acted on it after: the note
+      // effects and the volume and panning columns of the rows up to the next
+      // event, which go with it to its shadow.
+      if (c.fold) markAt(c.i, P.ch, c.r).out.push(c.since);
+      const from = P.cells.indexOf(c);
+      for (let q = from + 1; q < P.cells.length && P.cells[q] !== n?.c; q++) {
+        const m = P.cells[q];
+        if ((wide ? [5, 10] : [5]).some((s) => m.b[s] >= 0x24 || m.b[s] === 0x07)) continue;
+        const into = shadowCell(m.i, lane, P.ch, m.r);
+        const mo = out[m.i];
+        const vsm = (m.b[8] >>> 4) & 7;
+        if ((vsm !== 3 || m.b[3] !== 0) && ((into.bytes[8] >>> 4) & 7) === 3 && into.bytes[3] === 0) {
+          into.bytes[3] = m.b[3]; into.bytes[8] = (into.bytes[8] & 0x8f) | (m.b[8] & 0x70);
+        }
+        if (((m.b[8] & 0x0f) !== 3 || m.b[4] !== 0 || m.b[9] !== 0) && (into.bytes[8] & 0x0f) === 3 && into.bytes[4] === 0) {
+          into.bytes[4] = m.b[4]; into.bytes[8] = (into.bytes[8] & 0x70) | (m.b[8] & 0x8f); into.bytes[9] = m.b[9];
+        }
+        for (const s of wide ? [5, 10] : [5]) {
+          if (!m.b[s] || effectScope(m.b[s], m.b[s + 2]) !== "note") continue;
+          if (GLIDE_OPS.has(m.b[s])) continue; // the glide pass writes these
+          const fx = [m.b[s], m.b[s + 1], m.b[s + 2]];
+          if (fx[0] === EFFECT_S && (fx[2] >>> 4) === 0xc) fx[2] = 0xc0 | newTickAt(mo, m.r, m.fold, fx[2] & 0x0f);
+          into.fx.push(fx);
+        }
+        if (m.fold) markAt(m.i, P.ch, m.r).out.push(m.since);
+        else markAt(m.i, P.ch, m.r).keptOut = true;
+        m.dest = lane;
+      }
+    }
+    // The lane's own note in a row it spilled from ends on the first spilled
+    // note's tick, by its New Note Action — as the spilled note's trigger
+    // ended it there.
+    for (const grp of P.groups) {
+      const first = grp.find((e) => placed.has(e));
+      const holder = grp[0];
+      if (!first || holder.sentinel || !(holder.struck || holder.glide)) continue;
+      const nna = nnaOf(holder.laneInst);
+      if (nna === 2) continue;
+      const o = out[first.c.i];
+      markAt(first.c.i, P.ch, first.c.r).end = { n: nna, tick: newTickAt(o, first.c.r, first.c.fold, delayTicksOf(first.c.b, wide)) };
+    }
+    // Rows that kept every note but one without spilling: the note that
+    // sounds longest stays (see above).
+    for (const grp of P.groups) {
+      const lost = grp.slice(1).filter((e) => e.struck && !placed.has(e));
+      const kept = grp[0].c.fold === null ? grp[0] : null;
+      if (!kept || !lost.length || grp.some((e) => placed.has(e))) continue;
+      if (!kept.struck && !kept.sentinel) continue;
+      let best = kept.struck ? kept : null;
+      for (const e of lost) {
+        if (best === kept && e.inst !== 0 && e.inst !== kept.inst) continue;
+        if (!best || e.dur > best.dur) best = e;
+      }
+      if (best && best !== kept) {
+        const m = markAt(best.c.i, P.ch, best.c.r);
+        m.win = best.c.since;
+        for (const e of grp) if (e.c.fold && e.c.since < best.c.since) m.skip.push(e.c.since);
+      }
+    }
+  }
+  // The glides, rescaled to the merged rows (see shortenGlides).
+  // Tone mode (the song table's `ff`): in note-word units (linear) the lane's
+  // pitch can be followed through its portamentos; in Hz it is not.
+  const toneMode = (song.globalFlags ?? 0) & 3;
+  for (const P of plans) {
+    const mem = { ef: 0, g: 0 };
+    // The lane's pitch and portamento target, followed row by row (note-word
+    // units; null where it cannot be known), so that each portamento says how
+    // far it went and whether it got there (`port`).
+    let pitch = null, target = null;
+    const groups = new Map(); // `${i}:${r}:${dest}` → [{c, ef, g, port}] (the memories it plays with)
+    for (const c of P.cells) {
+      const k = `${c.i}:${c.r}:${c.dest ?? "lane"}`;
+      if (!groups.has(k)) groups.set(k, []);
+      const entry = { c, ef: mem.ef, g: mem.g, port: null };
+      groups.get(k).push(entry);
+      const b = c.b;
+      const word = b[0] | (b[1] << 8);
+      const glides = glidesIn(b, wide);
+      if (word >= 0x20) {
+        const p = word + (wide ? (b[13] >>> 4) / 16 : 0);
+        if (glides) target = p; else { pitch = p; target = null; }
+      }
+      const ticks = Math.max(0, c.s - 1);
+      for (const s of wide ? [5, 10] : [5]) {
+        const op = b[s], arg = b[s + 1] | (b[s + 2] << 8);
+        if (op === EFFECT_E || op === EFFECT_F) {
+          const raw = arg || mem.ef;
+          if (arg) mem.ef = arg;
+          if (pitch === null || !raw) continue;
+          if (toneMode !== 0) { pitch = null; continue; } // periods or Hz: not followed
+          const sign = op === EFFECT_E ? -1 : 1;
+          pitch += sign * ((raw & 0xf000) === 0xf000 ? (raw & 0x0fff) : raw * ticks);
+        } else if (op === EFFECT_G || op === EFFECT_L) {
+          const speed = op === EFFECT_G ? (arg || mem.g) : mem.g;
+          if (op === EFFECT_G && arg) mem.g = arg;
+          if (toneMode === 2 || pitch === null || target === null || !speed) continue;
+          const dist = Math.abs(target - pitch);
+          // Within half a tick's move counts as there: rounding leaves many a
+          // portamento a step short of its note, and the next tick ends it.
+          const reached = speed * ticks >= dist - speed / 2;
+          entry.port = { moved: Math.min(dist, speed * ticks), ticks: reached ? Math.ceil(dist / speed) : ticks, reached,
+            dir: Math.sign(target - pitch) };
+          pitch = reached ? target : pitch + Math.sign(target - pitch) * speed * ticks;
+          if (reached) target = null;
+        }
+      }
+    }
+    // What the merged lane will remember, row by row: a recall it leaves as
+    // written must recall what the original did.
+    const kept = { ef: 0, g: 0 };
+    const remember = (fxs) => {
+      for (const [op, lo, hi] of fxs) {
+        const arg = lo | (hi << 8);
+        if ((op === EFFECT_E || op === EFFECT_F) && arg) kept.ef = arg;
+        if (op === EFFECT_G && arg) kept.g = arg;
+      }
+    };
+    const fxOf = (b) => (wide ? [5, 10] : [5]).map((sl) => [b[sl], b[sl + 1], b[sl + 2]]);
+    for (const [k, list] of groups) {
+      const [i, r, dest] = k.split(":");
+      const lane = dest === "lane";
+      if (!list.some((x) => hasGlide(x.c.b, wide))) {
+        if (lane && !(markAt(+i, P.ch, +r).keptOut)) for (const x of list) remember(fxOf(x.c.b));
+        continue;
+      }
+      const o = out[+i];
+      const rowTicks = o.rowTicks?.[+r] ?? list[0].c.s;
+      // A row as it stood, alone, at its own speed, recalling what the
+      // original recalled: nothing to rescale.
+      const live = list.filter((x) => hasGlide(x.c.b, wide));
+      const only = live[0];
+      if (lane && live.length === 1 && only.c.fold === null && rowTicks === only.c.s &&
+          (!glideUsesMemory(only.c.b, wide) || (only.ef === kept.ef && only.g === kept.g))) {
+        remember(fxOf(only.c.b));
+        continue;
+      }
+      // The note the merged cell plays: a struck one is no portamento's
+      // target, and a G written beside it would make it one.
+      const m = lane ? marks.get(`${i}:${P.ch}:${r}`) : null;
+      const holder = lane
+        ? (m?.win !== null && m?.win !== undefined
+          ? list.find((x) => x.c.fold?.since === m.win)
+          : list.find((x) => noteColumnBusy(x.c.b) && !(x.c.fold && m?.skip.includes(x.c.since))))
+        : list.find((x) => x.c === P.cells.find((c) => c.dest === +dest && c.i === +i && c.r === +r && noteColumnBusy(c.b)));
+      const struck = !!holder && (holder.c.b[0] | (holder.c.b[1] << 8)) >= 0x20 && !glidesIn(holder.c.b, wide);
+      const fx = shortenGlides(list, rowTicks, (o.spans?.[+r] ?? rowTicks) / rowTicks, wide, struck ? holder : null, (x) => {
+        const d = delayTicksOf(x.c.b, wide);
+        return noteColumnBusy(x.c.b) ? newTickAt(o, +r, x.c.fold, d) : 0;
+      });
+      if (lane) {
+        markAt(+i, P.ch, +r).glides = fx;
+        remember(fx);
+      } else {
+        const cell = shadowCells.get(`${i}:${dest}`)?.rows.get(+r);
+        if (cell) cell.fx.push(...fx);
+      }
+    }
+  }
+
+  // Hand the marks and the shadows to the outline.
+  for (const [k, m] of marks) {
+    const [i, ch, r] = k.split(":").map(Number);
+    const o = out[i];
+    o.laneMarks ??= new Map();
+    if (!o.laneMarks.has(ch)) o.laneMarks.set(ch, { key: "", rows: new Map() });
+    o.laneMarks.get(ch).rows.set(r, m);
+  }
+  for (const o of out) {
+    for (const lm of o.laneMarks?.values() ?? []) {
+      lm.key = [...lm.rows].sort((a, b) => a[0] - b[0]).map(([r, m]) =>
+        `${r}:${m.win ?? ""}:${m.skip.join(",")}:${m.out.join(",")}:${m.keptOut ? 1 : 0}:${m.end ? `${m.end.n}@${m.end.tick}` : ""}` +
+        `:${m.glides ? m.glides.map((f) => f.join(".")).join("/") : ""}`).join(";");
+    }
+  }
+  const shadowSrc = new Map();
+  for (const [src, list] of shadowsOf) for (const lane of list) shadowSrc.set(lane, src);
+  out.forEach((o, i) => {
+    o.shadowSrc = shadowSrc; // every entry mirrors its lanes' lane commands
+    o.shadows = new Map();
+    for (const lane of shadowSrc.keys()) {
+      const sc = shadowCells.get(`${i}:${lane}`);
+      if (sc) o.shadows.set(lane, sc);
+    }
+  });
+  out.spilled = spilled;
 }
 
 /**
@@ -575,7 +1398,8 @@ export function planRowOutline(song, outline, {
       const f = folds?.[j];
       return f && f.some((x) => x.ref) ? `${refKey(r)}+${f.map((x) => `${refKey(x.ref)}@${x.tick}`).join("+")}` : refKey(r);
     }).join(",");
-    return o.speedScale > 1 || o.rowTicks ? `${body}|x${o.speedScale ?? 1}|${(o.rowTicks ?? []).join(".")}` : body;
+    return (o.speedScale ?? 1) !== 1 || o.rowTicks
+      ? `${body}|x${o.speedScale ?? 1}|t${o.tempoScale ?? 1}|${(o.rowTicks ?? []).join(".")}` : body;
   };
 
   // ── which patterns are still spoken for, and which are now free ──
@@ -604,23 +1428,26 @@ export function planRowOutline(song, outline, {
 
   // ── the distinct sequences the rebuilt cues need, in play order ──
   const seqs = new Map();               // key → refs
-  const seqFolds = new Map();           // key → {folds, rowTicks, speedScale} (Shorten)
+  const seqFolds = new Map();           // key → {folds, rowTicks, speedScale, tempoScale} (Shorten)
   const order = [];                     // keys, first-seen order
   const slotKeys = outline.map(() => new Map()); // output cue → ch → key
   outline.forEach((o, i) => {
     if (o.rows === null) return;
     for (let ch = 0; ch < MAX_VOICES; ch++) {
+      if (o.shadowSrc?.has(ch)) continue; // a shadow lane is built below
       const refs = o.rows.map((abs) => cellRef(abs, ch));
       const folds = o.folds
-        ? o.folds.map((list) => list.map((f) => ({ ref: cellRef(f.abs, ch), tick: f.tick })))
+        ? o.folds.map((list) => list.map((f) => ({ ref: cellRef(f.abs, ch), tick: f.tick, since: f.since })))
         : null;
       if (refs.every((r) => r === null) && !(folds && folds.some((f) => f.some((x) => x.ref)))) {
         continue; // this lane plays nothing here
       }
-      const key = keyOf(refs, folds, o);
+      const marks = o.laneMarks?.get(ch) ?? null;
+      const key = keyOf(refs, folds, o) + (marks ? `|m${marks.key}` : "");
       if (!seqs.has(key)) {
         seqs.set(key, refs);
-        seqFolds.set(key, { folds, rowTicks: o.rowTicks ?? null, speedScale: o.speedScale ?? 1 });
+        seqFolds.set(key, { folds, rowTicks: o.rowTicks ?? null, speedScale: o.speedScale ?? 1,
+          tempoScale: o.tempoScale ?? 1, marks: marks?.rows ?? null });
         order.push(key);
       }
       slotKeys[i].set(ch, key);
@@ -660,7 +1487,7 @@ export function planRowOutline(song, outline, {
   const blank = blankCell(wide);
   for (const [key, idx] of alloc) {
     const refs = seqs.get(key);
-    const { folds = null, rowTicks = null, speedScale = 1 } = seqFolds.get(key) ?? {};
+    const { folds = null, rowTicks = null, speedScale = 1, tempoScale = 1, marks = null } = seqFolds.get(key) ?? {};
     const built = new Array(PATTERN_ROWS);
     let pending = null; // a sentinel the row above could not keep (foldRowInto)
     for (let r = 0; r < PATTERN_ROWS; r++) {
@@ -669,15 +1496,42 @@ export function planRowOutline(song, outline, {
       const ref = r < refs.length ? refs[r] : null;
       const cell = ref ? song.patterns[ref.pat]?.[ref.row] : null;
       built[r] = cloneCell(cell ?? blank, wide);
-      if (r >= refs.length || !(folds || speedScale > 1)) continue;
+      if (r >= refs.length || !(folds || speedScale !== 1 || tempoScale !== 1)) continue;
       const fold = (folds?.[r] ?? []).filter((f) => f.ref && song.patterns[f.ref.pat]?.[f.ref.row]);
       const bytes = cellBytes(built[r], wide);
       const was = bytes.slice();
-      pending = foldRowInto(bytes, 0, fold.map((f) => ({
-        src: cellBytes(song.patterns[f.ref.pat][f.ref.row], wide), off: 0,
-        timing: rowTicks ? { tick: f.tick, rowTicks: rowTicks[r] } : null,
-      })), wide, pending);
-      if (speedScale > 1) scaleSpeedBytes(bytes, wide, speedScale);
+      // A tick of another length (item 423): the kept row's own delays and
+      // cuts first, so the rows folded into it meet them in the new ticks.
+      if (rowTicks && tempoScale !== 1) scaleTickArgs(bytes, 0, wide, tempoScale, rowTicks[r] - 1);
+      // What planShortenLanes decided for this lane's row (item 423): a note
+      // from a dropped row that outlasts the kept one takes its place (`win`,
+      // and the notes before it go: `skip`); rows whose note part went to a
+      // shadow lane (`out`, `keptOut`); the lane's note ended where a spilled
+      // one starts (`end`).
+      const mark = marks?.get(r) ?? null;
+      if (mark?.win !== null && mark?.win !== undefined) dropNoteColumn(bytes, 0, wide);
+      if (mark?.keptOut) stripNotePart(bytes, wide);
+      pending = foldRowInto(bytes, 0, fold.map((f) => {
+        const timing = !rowTicks ? null : tempoScale !== 1 && f.since !== undefined
+          ? { since: f.since, scale: tempoScale, rowTicks: rowTicks[r] }
+          : { tick: f.tick, rowTicks: rowTicks[r] };
+        if (timing && mark?.skip.includes(f.since)) timing.skipNote = true;
+        if (timing && mark?.out.includes(f.since)) timing.noteOut = true;
+        return { src: cellBytes(song.patterns[f.ref.pat][f.ref.row], wide), off: 0, timing };
+      }), wide, pending);
+      if (mark?.end && rowTicks) endNoteAt(bytes, wide, mark.end, rowTicks[r]);
+      // Its glides rescaled to the merged row's ticks (shortenGlides).
+      if (mark?.glides) {
+        const slots = wide ? [5, 10] : [5];
+        for (const sl of slots) if (GLIDE_OPS.has(bytes[sl])) { bytes[sl] = 0; bytes[sl + 1] = 0; bytes[sl + 2] = 0; }
+        for (const fx of mark.glides) {
+          const at = slots.find((q) => !bytes[q] && !bytes[q + 1] && !bytes[q + 2]);
+          if (at === undefined) break;
+          bytes[at] = fx[0]; bytes[at + 1] = fx[1]; bytes[at + 2] = fx[2];
+        }
+      }
+      if (speedScale !== 1) scaleSpeedBytes(bytes, wide, speedScale);
+      if (tempoScale !== 1) scaleTempoBytes(bytes, wide, tempoScale);
       if (wide && !(was[10] || was[11] || was[12]) && (bytes[10] || bytes[11] || bytes[12])) fx2Keys.add(key);
       if (bytes.some((v, b) => v !== was[b])) {
         for (let b = 0; b < bytes.length; b++) {
@@ -724,9 +1578,73 @@ export function planRowOutline(song, outline, {
     return words;
   });
 
-  const changed = alloc.size > 0 || cues.length !== oldCount ||
-    cues.some((w, i) => w.some((v, ch) => v !== song.cues[i][ch]));
+  // ── shadow lanes (Shorten's spill, item 423) ──
+  // Each copies its lane's lane commands — volume, pan — row for row, so it
+  // sounds where and as loud as the lane, and plays the notes the lane could
+  // not keep (planShortenLanes), in the slots those commands leave.
   const fx2Lanes = new Set();
+  const shadowPats = new Map(); // content → number
+  let shadowAlloc = 0;
+  const inUse = new Set();
+  for (const w of cues) for (let ch = 0; ch < MAX_VOICES; ch++) if ((w[ch] & PAT_MASK) !== CUE_EMPTY) inUse.add(w[ch] & PAT_MASK);
+  let nextFree = 0;
+  const freeNumber = () => {
+    while (nextFree <= 0x7ffe && (patterns[nextFree] || inUse.has(nextFree))) nextFree++;
+    return nextFree <= 0x7ffe ? nextFree++ : -1;
+  };
+  outline.forEach((o, i) => {
+    if (!o.shadowSrc?.size || o.rows === null) return;
+    for (const [lane, src] of o.shadowSrc) {
+      const srcKey = slotKeys[i].get(src);
+      const srcPat = srcKey !== undefined ? patterns[alloc.get(srcKey)] : null;
+      const content = o.shadows?.get(lane)?.rows ?? new Map();
+      const rows = [];
+      let any = false;
+      for (let r = 0; r < PATTERN_ROWS; r++) {
+        const item = r < o.limit ? content.get(r) : null;
+        const b = item ? item.bytes.slice() : cellBytes(blank, wide);
+        const slots = [5, 10];
+        if (srcPat && r < o.limit) {
+          const lb = cellBytes(srcPat[r], wide);
+          for (const sl of slots) {
+            if (lb[sl] && effectScope(lb[sl], lb[sl + 2]) === "lane") {
+              const at = slots.find((q) => !b[q] && !b[q + 1] && !b[q + 2]);
+              if (at === undefined) break;
+              b[at] = lb[sl]; b[at + 1] = lb[sl + 1]; b[at + 2] = lb[sl + 2];
+            }
+          }
+        }
+        for (const fx of item?.fx ?? []) {
+          const at = slots.find((q) => !b[q] && !b[q + 1] && !b[q + 2]);
+          if (at === undefined) break;
+          b[at] = fx[0]; b[at + 1] = fx[1]; b[at + 2] = fx[2];
+        }
+        if (b[10] || b[11] || b[12]) fx2Lanes.add(lane);
+        if (b.some((v, k) => v !== cellBytes(blank, wide)[k])) any = true;
+        rows.push(b);
+      }
+      if (!any) continue;
+      const sig = rows.map((b) => b.join(",")).join(";");
+      let num = shadowPats.get(sig);
+      if (num === undefined) {
+        num = freeNumber();
+        if (num < 0) return; // no numbers left: the lane goes without
+        shadowPats.set(sig, num);
+        const built = rows.map((b) => {
+          const c = new TaudPlayData();
+          for (let k = 0; k < b.length; k++) c.setByteWide(k, b[k]);
+          return c;
+        });
+        for (let q = patterns.length; q < num; q++) patterns[q] = null;
+        patterns[num] = built;
+        shadowAlloc++;
+      }
+      cues[i][lane] = (cues[i][lane] & 0x8000) | (num & PAT_MASK);
+    }
+  });
+
+  const changed = alloc.size > 0 || shadowAlloc > 0 || cues.length !== oldCount ||
+    cues.some((w, i) => w.some((v, ch) => v !== song.cues[i][ch]));
   for (const m of slotKeys) for (const [ch, key] of m) if (fx2Keys.has(key)) fx2Lanes.add(ch);
   // Which cue each output cue came from, for what is kept per cue beside the
   // cue list (its own row highlights, sEdt; item 388): −1 for a new one.

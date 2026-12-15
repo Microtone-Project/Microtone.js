@@ -15,9 +15,10 @@
 // the others and lets it volunteer. Writing it is the Keymap tab's job, as one
 // undoable document edit.
 //
-// Two preferences, both app-level:
+// Four preferences, all app-level:
 //   microtone-keymap       the active layout's name (built-in or saved)
 //   microtone-quotekey     what the Quote key writes (keymap.js QUOTE_ACTIONS)
+//   microtone-shiftquotekey  …and what Shift+Quote writes (item 425)
 //   microtone-keymaportho  draw the board in columns, for ortholinear keyboards
 //
 // Private-mode browsers throw on localStorage and have no OPFS; every access
@@ -27,7 +28,7 @@
 import * as opfs from "../storage/opfs.js";
 import { sanitiseName } from "../audio/stem-export.js";
 import {
-  BUILTIN_KEYMAPS, DEFAULT_KEYMAP, QUOTE_ACTIONS, QUOTE_DEFAULT,
+  BUILTIN_KEYMAPS, DEFAULT_KEYMAP, QUOTE_ACTIONS, QUOTE_DEFAULT, SHIFT_QUOTE_DEFAULT,
   buildTaudkey, parseTaudkey, fitKeymapToPreset, normaliseKeymap,
 } from "./keymap.js";
 
@@ -36,6 +37,7 @@ export { KEYMAP_FOURCC };
 
 export const KEYMAP_PREF = "microtone-keymap";
 export const QUOTE_PREF = "microtone-quotekey";
+export const SHIFT_QUOTE_PREF = "microtone-shiftquotekey";
 export const ORTHO_PREF = "microtone-keymaportho";
 const EXT = ".taudkey";
 
@@ -255,6 +257,15 @@ export class KeymapLibrary {
     return clean;
   }
 
+  /** What Shift+Quote writes: a slot of its own, from the same list (item 425). */
+  setShiftQuoteKey(action) {
+    const clean = QUOTE_ACTIONS.includes(action) ? action : SHIFT_QUOTE_DEFAULT;
+    this.store.shiftQuoteKey = clean;
+    savePref(SHIFT_QUOTE_PREF, clean);
+    this.store.emit?.("keymap");
+    return clean;
+  }
+
   /**
    * Re-apply the layout against a (possibly new) tuning, and honour one that
    * volunteers for the song: the layout the PROJECT carries first, then one
@@ -301,7 +312,7 @@ export class KeymapLibrary {
     return text !== null && spec != null && text === buildTaudkey(spec);
   }
 
-  /** Restore both preferences at boot. */
+  /** Restore the preferences at boot. */
   async init(preset) {
     await this.refresh();
     this.chosenName = loadPref(KEYMAP_PREF) ?? DEFAULT_KEYMAP.name;
@@ -310,6 +321,7 @@ export class KeymapLibrary {
     // for a later layout of that name to pick up.
     if (!this.find(this.chosenName)) this.chosenName = DEFAULT_KEYMAP.name;
     this.setQuoteKey(loadPref(QUOTE_PREF) ?? QUOTE_DEFAULT);
+    this.setShiftQuoteKey(loadPref(SHIFT_QUOTE_PREF) ?? SHIFT_QUOTE_DEFAULT);
     this.setOrtho(loadPref(ORTHO_PREF) === "1");
     this.setActive(this.find(this.chosenName) ?? DEFAULT_KEYMAP, preset, false);
     this._ready = true;

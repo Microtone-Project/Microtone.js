@@ -459,6 +459,9 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   // …and its instruments' volume envelopes go to 0…255 like its other volumes
   // (§7.2, byte 14 bit 6), an old format-3 project's included.
   store.doc.upgradeVolEnvelopes();
+  // An auto-vibrato fades in by its sweep or its rate, never both (the engine
+  // plays the sweep): the Instruments view shows one.
+  store.doc.settleVibratoFades();
   store.clearMutes(); // per-song UI state (taut finishLoadCommon)
   store.clearFx2();   // …and the second effect to how a project opens
   store.fileName = name;
@@ -605,13 +608,30 @@ store.on("status", updateStatus); // e.g. project rename
 store.on("view", updateHint);     // per-view contextual hint (item 78)
 updateHint();                     // initial no-doc prompt
 
+/** The starter set a new project begins with (item 426): Microtone Touch's
+ *  instrument pack — seven melodic instruments and an eight-piece kit, small
+ *  and synthesised — as the committed .tsii. Null when it cannot be had (the
+ *  project then starts empty, as it did before there was one). */
+async function loadStarterBank() {
+  try {
+    const res = await fetch(new URL("../../assets/MicrotoneTouch.tsii", import.meta.url));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bank = parseTaud(new Uint8Array(await res.arrayBuffer()));
+    return bank.kind === "tsii" ? bank : null;
+  } catch (err) {
+    console.warn("The starter instruments could not be loaded:", err);
+    return null;
+  }
+}
+
 /** New Project wizard — optionally seeded from a .tsii instrument bank. */
-async function newProject({ fromBank = null, bankName = null } = {}) {
-  const result = await showNewProject({ fromBank, bankName });
+async function newProject({ fromBank: givenBank = null, bankName = null } = {}) {
+  const result = await showNewProject({ fromBank: givenBank, bankName });
   if (!result) return;
   if (store.doc?.dirty) {
     if (!(await showConfirm(t("confirm.discard")))) return;
   }
+  const fromBank = givenBank ?? (result.starter ? await loadStarterBank() : null);
   const is64 = result.channels === 64;
   const chans = is64 ? 64 : 32;
   const projName = result.name || "untitled";

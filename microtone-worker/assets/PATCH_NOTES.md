@@ -4,6 +4,72 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.4.0 (2026-12-10)
+
+**Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
+
+- Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.
+- The samples are found by name anywhere in the folder you pick, since an `.exs` only remembers where they were on its author's Mac; when none is there, the notice says so and names the folders they were kept in.
+- Logic's own scales were measured, so the low-pass filter (its cutoff, resonance and the 6, 12, 18 and 24 dB models), key, velocity, envelope 2 and both LFOs into the cutoff, Level via Vel with its velocity curve and offset, volume key scaling, the envelopes' times and shapes (the sustain level, how the decay reaches it, velocity into the amplifier envelope's delay, attack, hold, decay and release times), the LFOs' rate scale on the pitch and the volume, the pitch envelope, velocity and key into the pitch, velocity into the volume, and velocity crossfades between layers come across, and a release-trigger group keeps its decay.
+- A loop's crossfade comes across too, linear or equal power as Logic had it, and so does an SFZ instrument's `loop_crossfade`: the sample stays as recorded and the loop's seam is mixed as the note plays, through the loop list the archive keeps.
+- Fixed: a zone's pan came out twice as wide as in Logic, and an envelope's hold time was read from the wrong place.
+- High-pass, band-pass and other filter types, drive, glide, an LFO on the cutoff, other LFO waveforms and the crossfades of backward loops are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
+- `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
+
+**SFZ instruments recorded in AIFF, FLAC or Ogg Vorbis now go into the soundfont library whole**: their samples are read as a WAV's are, where before every region naming one was left out.
+
+- **Add SFZ folder…** reads AIFF and AIFF-C (any bit depth, either byte order, floating point), FLAC and Ogg Vorbis samples, whatever their file names say.
+- Loops and root keys come along: an AIFF's sustain loop and base note, and the loop a FLAC file kept from the WAV or AIFF it was encoded from.
+- A FLAC sample is lossless; an archive built from Ogg Vorbis samples is marked as having a lossy source in the library's **About**.
+- A sample whose audio turns out damaged (a FLAC that fails its checksum, a file cut short) plays silence and is named in the archive's notes, instead of stopping the whole folder.
+- `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
+- Fixed: an SFZ instrument with a velocity tracking between 0 and 100 % (`amp_veltrack`) played its soft notes far too quietly — at 50 % the softest note came out 42 dB down instead of about 6 — because the amount scaled the decibels rather than the amplitude, as SFZ players do; an `amp_veltrack` beside an `amp_velcurve_N` now scales that curve too. Add such a library again to pick it up.
+
+**A new project starts with instruments to play**: the New Project dialog now begins you with a starter set of fifteen small instruments, the ones Microtone Touch plays.
+
+- Piano, electric piano, bass, pluck, lead, pad and organ in `$01`–`$07`, and a drum kit of eight (kick, snare, closed and open hats, clap, two toms and a rim) in `$08`–`$0F`.
+- **Instruments: None** in the dialog's Layout section starts a project with no instruments, as before.
+- An Instruments view with no instruments says so, with a button to add some, instead of showing an empty instrument's fields all at zero.
+
+**The grids paint much faster with Narrow arguments on**: the Timeline and the pattern panes drop to roughly half the frame time they took, close to the plain grid's.
+
+- Fixed: turning on **Narrow arguments** (Settings → User interface) made the grids noticeably slower than the whole-character or 1-cell and 2-cell views, on the website and in the desktop app; every digit changed the canvas' typeface twice, and a row now draws its digits in one go.
+
+**An instrument's auto-vibrato fades in one way at a time**: the Vibrato group's Sweep and Rate sliders become one **Fade-in** slider with a **Time** / **Depth** switch, so a setting can no longer be quietly ignored.
+
+- **Time** is FastTracker 2's Sweep, the ticks a note takes to reach the full vibrato depth; **Depth** is ImpulseTracker's Rate, how much deeper the vibrato grows every tick.
+- Switching between them keeps about the same time to full depth, and a fade-in set to 0 puts the switch back to **Time**.
+- Before, an instrument with both Sweep and Rate set played only its Sweep while still showing the Rate. Such an instrument now opens with its Rate cleared, and it sounds exactly as before.
+- Advanced Edit's per-zone auto-vibrato override works the same way.
+
+**A long soundfont sample sustains the way a minified one does**: importing an instrument whose recording is too long for a sample (more than 65535 frames, without room to shrink it whole) now gives it the loop that Minify makes, in place of the old seam-matched loop and ten-second fade.
+
+- The recording's start plays untouched, then one long loop carries the sound, joined by a crossfade; a sound that does not sustain plays the loop as many times as the recording lasted and fades out, so its length stays right at any pitch.
+- The loop is made from the samples at their own depth, not their top byte, and the recording's level and darkening come back through the instrument's own volume and filter envelopes, so a decaying piano or pad no longer freezes bright.
+- It applies to library soundfonts and the bundled GeneralUser GS wherever an archive is imported (Instruments → New…, Import MIDI…, Motif); importing a soundfont file itself still makes the older loop.
+
+**Shorten song can keep the BPM in a tracker's range**: its **Tempo** choice gains *Speed, then BPM*, which brings the BPM down instead of piling up the speed.
+
+- Where multiplying the speed would take it past its limit, or the song's BPM lies outside 32–255, every speed and every BPM of the song are scaled by one ratio until they fit: a song at 800 BPM shortened by 4 comes out at 200 BPM and the speed it had. Elsewhere it does what *Speed × Factor* does.
+- The ratio is the one that keeps the song's own ticks best, so note delays, cuts and releases stay where they were: a song at 256 BPM shortened by 2 comes out at 255 BPM, a row half a percent long, rather than at 128 BPM with every odd delay rounded.
+- Shorten song no longer drops notes from a busy lane: a note the lane cannot keep in its merged row is played on a free lane, on its own tick, at its lane's volume and position, and ends where it did. Untick **Play the notes a lane cannot keep on free lanes** to leave them out.
+- Without free lanes, the longer of two notes now stays, and a key-off on the kept row gives way to the note after it instead of losing that note.
+- Pitch slides (`E`, `F`) and tone portamentos (`G`, `L`) are rescaled to the merged rows, so a glide ends where it did instead of going two or four times as far in a row with more ticks.
+- Shorten song is under Project → Global Operations, and on the Timeline's row menu.
+
+**AdLib songs open at their own BPM**: an IMS or SOP song now comes in at the tempo it declares wherever its rows allow — 120 BPM at speed 6 for a song at 120 with four rows a beat — instead of near 800 BPM at a high speed.
+
+- It sounds the same as before; only the numbers are the ones the song was written at. A song whose tempo cannot be kept exactly there gets the nearest BPM that keeps its time.
+
+**Shift+' writes a sentinel of its own**: the Keymap tab's keyboard settings gain a choice for Shift+' — the " key — beside the one for '.
+
+- Out of the box ' writes a note cut and " a key-off; either can be a fade, a fast fade, clearing the cell or nothing.
+- The Keymap tab's section headings now look like the Settings tab's and the Instruments view's.
+
+**The File view's buttons come in groups**: the open project, bringing one in, sending it out, and — at the far end — what this browser or folder keeps.
+
+- Save, Import, Import MIDI, Demo songs, Export and Bounce carry an icon.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.
