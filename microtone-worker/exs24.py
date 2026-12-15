@@ -81,9 +81,29 @@ MOD_ROWS = [(0xAD + 6 * i, 0xF4 + i) for i in range(10)] + [(0x19B, 0x1A2)]
 SRC_VELOCITY, SRC_KEY, SRC_LFO1, SRC_LFO2, SRC_ENV2 = -3, -4, -12, -11, -14
 DEST_ATTACK = 24                # Env 1 Attack (Amp): milliseconds, see attack_ms
 DEST_SAMPLE_SELECT = 2
-DEST_NAMES = {24: 'envelope attack', 5: 'glide time', 6: 'pitch', 7: 'filter drive', 8: 'filter cutoff',
-              9: 'filter resonance', 10: 'volume', 11: 'pan', 36: 'loop position',
-              37: 'loop start', 38: 'loop end', 40: 'sample start', 41: 'sample end'}
+# Env 1's times (Amp) that a velocity row can move, by destination number: SFZ's name for each
+ENV1_TIME_DESTS = {33: 'delay', 24: 'attack', 50: 'hold', 25: 'decay', 26: 'release'}
+# the destination menu, read off the screen in Logic Pro 12.4's Sampler (the numbers are the file's)
+DEST_NAMES = {
+    1: 'filter 1 cutoff', 2: 'sample select', 4: 'sample start later', 5: 'glide time', 6: 'pitch',
+    7: 'filter 1 drive', 8: 'filter 1 cutoff', 9: 'filter 1 resonance', 10: 'volume', 11: 'pan',
+    12: 'relative volume', 13: 'relative volume', 15: 'LFO 1 fade', 16: 'LFO 1 rate',
+    17: 'LFO 2 rate', 18: 'LFO 3 rate', 20: 'envelope 2 attack', 21: 'envelope 2 decay',
+    22: 'envelope 2 release', 23: 'all envelope times', 24: 'envelope attack',
+    25: 'envelope decay', 26: 'envelope release', 28: 'hold', 30: 'articulation ID',
+    31: 'filter 1 cutoff', 32: 'envelope 2 delay', 33: 'envelope delay', 34: 'bit resolution',
+    36: 'loop position', 37: 'loop start', 38: 'loop end', 40: 'sample start', 41: 'sample end',
+    42: 'pitch', 43: 'LFO 2 fade', 44: 'LFO 3 fade', 45: 'LFO 1 phase', 46: 'LFO 2 phase',
+    47: 'LFO 3 phase', 49: 'envelope 2 hold', 50: 'envelope hold', 51: 'envelope 3 delay',
+    52: 'envelope 3 attack', 53: 'envelope 3 hold', 54: 'envelope 3 decay',
+    55: 'envelope 3 release', 56: 'filter 2 cutoff', 57: 'filter 2 drive', 58: 'filter 2 cutoff',
+    59: 'filter 2 resonance', 60: 'filter blend', 61: 'envelope 2 attack curve',
+    62: 'filter 2 resonance', 63: 'envelope attack curve', 64: 'envelope 2 attack curve',
+    65: 'envelope 3 attack curve', 66: 'envelope time', 67: 'envelope 2 time',
+    68: 'envelope 3 time', 69: 'envelope 3 attack', 70: 'LFO 4 fade', 71: 'LFO 4 rate',
+    72: 'LFO 4 phase', 73: 'LFO 4 rate', 74: 'envelope 4 delay', 75: 'envelope 4 attack',
+    76: 'envelope 4 hold', 77: 'envelope 4 decay', 78: 'envelope 4 release',
+    79: 'envelope 4 attack curve', 80: 'envelope 4 time'}
 
 AUDIO_EXT = ('.wav', '.aif', '.aiff', '.aifc', '.flac', '.ogg', '.caf')
 
@@ -419,20 +439,22 @@ def env2_sustain(raw):
     return (max(0, min(127, raw)) / 127.0) ** 2
 
 
-# a pitch amount (the matrix's `lo`, −1000…1000) in cents, as the screen shows it:
-# measured at three points, the rest interpolated (a placeholder until the
-# stored values are read against the screen's)
-PITCH_AMOUNT_POINTS = ((0, 0.0), (804, 300.0), (921, 600.0), (1000, 1200.0))
+# a pitch amount (the matrix's `lo`, −1000…1000) in cents, as the screen shows it
+# and the engine applies it (measured at thirty stored values, within a cent):
+# 1200·x ÷ (12 − 11·x) with x = |lo| ÷ 1000, a hyperbola through 0 and 1200, which
+# lands on a whole number of semitones when it falls within 2.1 % of one
+PITCH_SNAP = 0.021
 
 
 def pitch_amount_cents(lo):
     """The cents a matrix amount `lo` on the pitch stands for (odd: a negative
     amount is the positive's mirror)."""
-    a, pts = abs(lo), PITCH_AMOUNT_POINTS
-    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-        if a <= x1:
-            return math.copysign(y0 + (y1 - y0) * (a - x0) / (x1 - x0), lo)
-    return math.copysign(pts[-1][1], lo)
+    x = min(1.0, abs(lo) / 1000.0)
+    c = 1200.0 * x / (12.0 - 11.0 * x)
+    semis = round(c / 100.0)
+    if semis and abs(c - 100.0 * semis) <= PITCH_SNAP * 100.0 * semis:
+        c = 100.0 * semis
+    return math.copysign(c, lo)
 
 
 def attack_ms(lo):
@@ -512,7 +534,7 @@ def regions(x, index, note):
 
     # the modulation matrix: each row that rests at a depth
     lfo_use = {'pitch': {}, 'volume': {}, 'cutoff': {}}     # per target: LFO source → depth
-    attack_vel = 0.0                                       # seconds added at velocity 127
+    env1_vel = {}                                          # Env 1's times: seconds added at velocity 127
     pitch_env = pitch_vel = pitch_key = 0.0                # cents: ENV2 at its peak, at velocity 127, key ÷ 127
     vol_vel = 0.0                                          # gain added at velocity 127
     for dest_id, bypass_id in MOD_ROWS:
@@ -527,8 +549,11 @@ def regions(x, index, note):
         depth = lo / 1000.0                    # of the destination's whole range
         if via in (SRC_VELOCITY, SRC_KEY):
             pass
-        elif dest == DEST_ATTACK and src == SRC_VELOCITY:
-            attack_vel += attack_ms(lo)
+        elif dest in ENV1_TIME_DESTS and src == SRC_VELOCITY:
+            # every envelope time's amount reads the same off the screen (+500 is 625 ms),
+            # so the attack's law (measured) stands for the rest
+            k = ENV1_TIME_DESTS[dest]
+            env1_vel[k] = env1_vel.get(k, 0.0) + attack_ms(lo)
             continue
         elif dest == 8 and filt is None:
             continue                           # no filter engaged: nothing to move
@@ -751,27 +776,37 @@ def regions(x, index, note):
             op['ampeg_delay'] = fmt(t('delay'))
         if a_lo:
             op['ampeg_attack'] = fmt(a_lo)
-        if attack_vel:
-            # the attack grows (or shrinks) in proportion to the velocity, never below 0
-            op['ampeg_vel2attack'] = fmt(max(-a_lo, attack_vel))
+        # a time grows (or shrinks) in proportion to the velocity, never below 0
+        if env1_vel.get('attack'):
+            op['ampeg_vel2attack'] = fmt(max(-a_lo, env1_vel['attack']))
+        if env1_vel.get('delay'):
+            op['ampeg_vel2delay'] = fmt(max(-t('delay'), env1_vel['delay']))
         if env['hold']:
             op['ampeg_hold'] = fmt(t('hold'))
+        if env1_vel.get('hold'):
+            op['ampeg_vel2hold'] = fmt(max(-t('hold'), env1_vel['hold']))
         # sustain is a level, decay the time to reach it (a straight line in
         # decibels, so SFZ's time is the one for its own decibels' fall)
         sus = max(0, min(127, env['sustain'] + env1_off[2]))
         if sus != 127:
             level = sustain_amp(sus)
             op['ampeg_sustain'] = fmt(100.0 * level)
-            if env['decay'] + env1_off[1]:
+            if env['decay'] + env1_off[1] or env1_vel.get('decay'):
                 # the fall to the sustain takes the decay's time (a straight line in
                 # decibels); a sustain of 0 falls 20 dB in it, as the release does,
                 # and one deeper than 20 dB is held to that rate (not measured)
                 fall = 20.0 if level <= 0 else min(20.0, -20.0 * math.log10(level))
                 if fall > 0:
-                    op['ampeg_decay'] = fmt(t('decay', env1_off[1]) * SFZ_DB / fall)
+                    if env['decay'] + env1_off[1]:
+                        op['ampeg_decay'] = fmt(t('decay', env1_off[1]) * SFZ_DB / fall)
+                    if env1_vel.get('decay'):
+                        op['ampeg_vel2decay'] = fmt(max(-t('decay', env1_off[1]), env1_vel['decay'])
+                                                    * SFZ_DB / fall)
         rel = t('release', env1_off[3])
         if rel:
             op['ampeg_release'] = fmt(release_sfz(rel))
+        if env1_vel.get('release'):
+            op['ampeg_vel2release'] = fmt(release_sfz(max(-rel, env1_vel['release'])))
         if rel_decay:
             # a release-trigger group that decays: 20 dB a "Time", whatever the key's length
             op['ampeg_decay'], op['ampeg_sustain'] = fmt(release_sfz(rel_decay)), '0'

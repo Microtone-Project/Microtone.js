@@ -392,3 +392,38 @@ test("Logic: a sustain stops at −40 dB at the deepest; the decay never falls f
     near(SFZ_DB / num(op.ampeg_decay), m.rate, 0.4, `${b}: the rate`);
   }
 });
+
+test("Logic: a pitch amount's stored value is 1200·x ÷ (12 − 11x) cents, snapping to whole semitones within 2.1 %", { skip: skip3 || !python }, () => {
+  assert.ok(M3.pitchAmount && M3.pitchAmount.length === 30);
+  const code = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('exs24', ${JSON.stringify(root + "exs24.py")})
+e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
+print(json.dumps([e.pitch_amount_cents(v) for v in json.loads(sys.argv[1])]))`;
+  const got = JSON.parse(execFileSync("python3", ["-c", code, JSON.stringify(M3.pitchAmount.map((r) => r[0]))], { encoding: "utf8" }));
+  M3.pitchAmount.forEach(([lo, cents], i) => near(Math.round(got[i]), cents, 1, `stored ${lo}`));
+  // and the files the user saved by hand: the stored amounts of 600, 1200 and −300 ¢
+  const f = convert(["P1-env2pitch+600c", "P1-env2pitch-300c"]);
+  near(num(f["P1-env2pitch+600c"].regions[0].pitcheg_depth), 600, 0.01);
+  near(num(f["P1-env2pitch-300c"].regions[0].pitcheg_depth), -300, 0.01);
+});
+
+// ---- batch 4: the destination menu, read off the screen (readings-5.txt) ----
+const have5 = existsSync(dir + "probes4/D3-targets-21to30.exs");
+const skip5 = have5 ? false : "probes4 is not at " + dir;
+
+test("Logic: velocity into Env 1's delay, hold, decay and release read 625 ms at +500, as the attack does", { skip: skip5 || !python }, () => {
+  // each probe's row 1…10 is Velocity → destination 10k+1 … 10k+10 at 500, row 2 off; the template
+  // has no sustain below the top, so the decay row has nothing to move
+  const got = convert(["probes4/D3-targets-21to30", "probes4/D4-targets-31to40", "probes4/D5-targets-41to50"]);
+  const d3 = got["probes4/D3-targets-21to30"].regions[0], d4 = got["probes4/D4-targets-31to40"].regions[0];
+  const d5 = got["probes4/D5-targets-41to50"].regions[0];
+  near(num(d3.ampeg_vel2attack), 0.625, 0.001, "destination 24, Env 1 Attack");
+  near(num(d4.ampeg_vel2delay), 0.625, 0.001, "destination 33, Env 1 Delay");
+  near(num(d5.ampeg_vel2hold), 0.625, 0.001, "destination 50, Env 1 Hold");
+  // a release is SFZ's time to fall its own decibels: Logic's time is the fall of 20 (release_sfz)
+  near(num(d3.ampeg_vel2release), 0.625 * (160 / Math.log(10)) / 20, 0.001, "destination 26, Env 1 Release");
+  assert.equal(d3.ampeg_vel2decay, undefined, "no sustain below the top: nothing to decay to");
+  assert.equal(got["probes4/D5-targets-41to50"].notes["modulation-matrix routings to envelope hold"], undefined, "hold is converted");
+  assert.ok(got["probes4/D5-targets-41to50"].notes["modulation-matrix routings to envelope 2 hold"], "Env 2's is named, not converted");
+});

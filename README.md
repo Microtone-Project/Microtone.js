@@ -34,10 +34,13 @@ to date.
   fly, and **Import MIDI…** renders a `.mid` through any soundfont in your
   library. A General MIDI bank and an AdLib bank ship with the app, so an import
   sounds without you hunting for one first.
-- **Bring your sample libraries.** SoundFont 2 files and whole folders of SFZ
-  instruments go into a library once, as sound archives (`.tsar`) that keep
-  every sample at full length and rate — an SFZ instrument's round robins and
-  random layers included, played as zones that take turns. Instruments → New…,
+- **Bring your sample libraries.** SoundFont 2 files, whole folders of SFZ
+  instruments and Logic's EXS24 and Sampler instruments (`.exs`: one format, the
+  Sampler that replaced EXS24 writes the same files) go into a library once, as
+  sound archives (`.tsar`) that keep every sample at full length and rate — round
+  robins and random layers included, played as zones that take turns. An `.exs`
+  arrives with its envelopes, filter, LFOs and velocity and key routings, read
+  from measurements of Logic itself. Instruments → New…,
   Import MIDI… and Motif take instruments straight from it, each fitted into
   the eight-bit sample pool only as it comes into a project.
 - **Space, not merely width.** A song chooses stereo, planar 360° or the full

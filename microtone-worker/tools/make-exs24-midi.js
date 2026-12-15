@@ -5,7 +5,7 @@
 //   node tools/make-exs24-midi.js [OUTDIR]
 //
 // OUTDIR defaults to /media/torvald/Warehouse/_SOUNDFONTS/EXS24-kit. The files
-// go to OUTDIR/midi/, the checklists to OUTDIR/CHECKLIST-2.md and CHECKLIST-3.md. 120 BPM, 480 per
+// go to OUTDIR/midi/, the checklists to OUTDIR/CHECKLIST-2.md … CHECKLIST-5.md. 120 BPM, 480 per
 // quarter: one second is 960 ticks, so a note's time in the checklist is its
 // time in the bounce. Channel 1, note numbers as MIDI says (48 is what the
 // first batch's "C3" was: the user's middle C is C4, the roots were set to it).
@@ -69,4 +69,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log("CHECKLIST-2.md");
   writeFileSync(`${out}/CHECKLIST-3.md`, readFileSync(new URL("./exs24-kit-checklist-3.md", import.meta.url)));
   console.log("CHECKLIST-3.md");
+  writeFileSync(`${out}/CHECKLIST-4.md`, readFileSync(new URL("./exs24-kit-checklist-4.md", import.meta.url)));
+  console.log("CHECKLIST-4.md");
+  writeFileSync(`${out}/CHECKLIST-5.md`, readFileSync(new URL("./exs24-kit-checklist-5.md", import.meta.url)));
+  console.log("CHECKLIST-5.md");
 }
