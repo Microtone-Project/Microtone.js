@@ -404,7 +404,10 @@ def zone_zones(x, I, z, g, index, infos, bank, gone, excl):
 
 def instrument_presets(x, title, index, infos, bank, gone):
     """One .exs as Presets: one per key-switched articulation (or one), its
-    round-robin groups turns, its release-trigger groups a release instrument."""
+    round-robin groups turns, its release-trigger groups a release instrument,
+    the groups a controller enables away from its rest its CONTROLLER LAYERS
+    (one per controller range, and release or not: tsar_common.Control), the
+    file's own blocks (parameters …) its source words (ISrc kind 4)."""
     I = Instrument(x, gone)
     classes = {}
 
@@ -417,13 +420,14 @@ def instrument_presets(x, title, index, infos, bank, gone):
         return x.groups[z.group] if 0 <= z.group < len(x.groups) else None
 
     live = []                          # (zone, group) a note can play
+    gated = []                         # (zone, group) a controller away from its rest enables
     for z in x.zones:
         g = group_of(z)
         if g is not None:
             if g.mute:
                 continue
             if g.enable_by == 3 and not (g.cc_lo <= 0 <= g.cc_hi):
-                gone.note('groups held off by a controller')
+                gated.append((z, g))
                 continue
             if g.enable_by in (4, 5, 6, 7):
                 gone.note({4: 'groups selected by pitch bend', 5: 'groups selected by MIDI channel',
@@ -480,6 +484,16 @@ def instrument_presets(x, title, index, infos, bank, gone):
             zs = compile_all(rel)
             if zs:
                 head.rel = Preset(f"{name} (release)", zs)
+        by = {}
+        for z, g in gated:
+            how = tsar.CTL_RELEASE if g.release else tsar.CTL_NOTE
+            by.setdefault((how, (tsar.CTL_SRC_CC, g.cc, g.cc_lo, g.cc_hi)), []).append((z, g))
+        for (how, cond), pairs in by.items():
+            zs = compile_all(pairs)
+            if zs:
+                head.ctl.append(tsar_common.Control(Preset(name, zs), how, [cond]))
+        if x.own_blocks:
+            head.sources = [tsar.SourceBytes(tsar.ISRC_EXS_FILE, 255, b''.join(x.own_blocks))]
         presets.append(head)
     return presets
 
@@ -523,7 +537,8 @@ def program_specs(presets, gone):
                 p.name, [(q.bank, q.program) if q is not None else None for q in [p] + p.alts],
                 mode=p.mode, midi=p.midi, drum=tsar_common.drum_kit(p),
                 label=p.name.rsplit('/', 1)[-1],
-                release=(p.rel.bank, p.rel.program) if p.rel is not None else None)
+                release=(p.rel.bank, p.rel.program) if p.rel is not None else None,
+                controls=tsar_common.preset_controls(p), sources=p.sources)
             for p in presets]
 
 
@@ -549,7 +564,7 @@ def main():
         print("  left out: " + line)
     tsar_common.write_archive(out, presets, bank, gone, args, name, program_specs,
                               args.source or os.path.basename(inp) or name,
-                              tsar_common.source_notes(inp), 'exs2tsar 2')
+                              tsar_common.source_notes(inp), 'exs2tsar 3')
 
 
 if __name__ == '__main__':

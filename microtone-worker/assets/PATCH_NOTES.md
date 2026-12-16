@@ -23,6 +23,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A loop's crossfade comes across too, linear or equal power as Logic had it, and so does an SFZ instrument's `loop_crossfade`: the sample stays as recorded and the loop's seam is mixed as the note plays, through the loop list the archive keeps.
 - Fixed: a zone's pan came out twice as wide as in Logic, and an envelope's hold time was read from the wrong place.
 - High-pass, band-pass and other filter types, drive, glide, an LFO on the cutoff, other LFO waveforms and the crossfades of backward loops are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
+- Sounds an SFZ or EXS instrument plays only under a controller — pedal-down piano samples, pedal noises, a layer the mod wheel or aftertouch brings in — are no longer thrown away when its folder is added: the archive keeps them, unheard for now, so that the folder will not need adding again once Microtone plays controllers. Instruments imported from it are unchanged.
+- Fixed: an SFZ region meant only for aftertouch (`lochanaft`, `lopolyaft`) sounded on every note.
 
 **SFZ instruments recorded in AIFF, FLAC or Ogg Vorbis now go into the soundfont library whole**: their samples are read as a WAV's are, where before every region naming one was left out.
 

@@ -191,13 +191,18 @@ def needs_geometry(length, play_start, loop_start, loop_end, rate) -> bool:
 ISRC_SF2 = 1                    # a SoundFont 2 zone: its generators and modulators
 ISRC_SFZ = 2                    # an SFZ region: its opcodes, as text
 ISRC_EXS = 3                    # an EXS24 zone: its zone block, then its group's
+ISRC_EXS_FILE = 4               # an EXS24 file's own blocks (parameters …), the program's
+ISRC_SFZ_FILE = 5               # an SFZ file's <curve> headers, as text, the program's
+ISRC_BYTE_KINDS = (ISRC_SFZ, ISRC_EXS, ISRC_EXS_FILE, ISRC_SFZ_FILE)
+ISRC_PROGRAM = 0                # an ISrc entry's slot for what the whole program was made from
 
 
 class SourceBytes:
-    """A source zone told in its own bytes (ISrc kinds 2 and 3, spec §7.9):
+    """A source zone told in its own bytes (ISrc kinds 2…5, spec §7.9):
     `kind`, the sample's original `key` (0…127, or 255), and `data` — an SFZ
-    region's opcodes as UTF-8 `opcode=value` lines, or an EXS24 zone's block
-    followed by its group's."""
+    region's opcodes as UTF-8 `opcode=value` lines, an EXS24 zone's block
+    followed by its group's, an EXS24 file's own blocks, or an SFZ file's
+    <curve> headers."""
     __slots__ = ('kind', 'key', 'data')
 
     def __init__(self, kind, key, data):
@@ -262,7 +267,7 @@ def decode_isrc(payload: bytes):
         if kind == ISRC_SF2:
             zones.append({'igen': dict(gens[:gi]), 'pgen': dict(gens[gi:]), 'imod': mods[:mi],
                           'pmod': mods[mi:], 'key': key, 'correction': corr})
-        elif kind in (ISRC_SFZ, ISRC_EXS) and gi:
+        elif kind in ISRC_BYTE_KINDS and gi:
             body = b''.join(struct.pack('<HH', *g) for g in gens)
             (n,) = struct.unpack_from('<I', body, 0)
             zones.append(SourceBytes(kind, key, body[4:4 + n]))
@@ -307,6 +312,47 @@ def encode_irel(entries) -> bytes:
         out += struct.pack('<6H', slot & 0x3FF, rel & 0x3FF, flags & 0x0003,
                            max(0, min(0xFFFF, int(decay))), guard & 0xFFFF, 0)
     return bytes(out)
+
+
+# ICtl (spec §7.10): the program's CONTROLLER LAYERS — instruments of its own
+# that sound only where a controller says (an SFZ region under locc/hicc or
+# on_locc, an EXS24 group a controller enables), kept for an engine that
+# plays controllers. Today's import leaves them out.
+
+CTL_NOTE = 0                    # sounds on a note-on while every condition holds
+CTL_RELEASE = 1                 # sounds as a note is let go while every condition holds
+CTL_MOVE = 2                    # sounds when a controller moves into a trigger condition
+CTL_SRC_CC = 0                  # a MIDI control change, `number` its controller
+CTL_SRC_CHANNEL_AT = 1          # channel aftertouch
+CTL_SRC_POLY_AT = 2             # polyphonic aftertouch: the note's own key
+CTL_TRIGGER = 0x80              # source bit: a move into this range is what sounds it
+
+
+def encode_ictl(entries) -> bytes:
+    """[(owner slot, layer slot, how, release flags, release decay,
+    [(source, number, lo, hi)])] -> an ICtl payload, in the order given."""
+    out = bytearray()
+    for owner, slot, how, flags, decay, conds in entries:
+        out += struct.pack('<HHBBHB', owner & 0x3FF, slot & 0x3FF, how & 0xFF, flags & 0xFF,
+                           max(0, min(0xFFFF, int(decay))), len(conds))
+        for src, num, lo, hi in conds:
+            out += struct.pack('<4B', src & 0xFF, num & 0xFF, max(0, min(127, lo)),
+                               max(0, min(127, hi)))
+    return bytes(out)
+
+
+def decode_ictl(payload: bytes):
+    """-> [(owner, slot, how, flags, decay, [(source, number, lo, hi)])]."""
+    out, p = [], 0
+    while p + 9 <= len(payload):
+        owner, slot, how, flags, decay, n = struct.unpack_from('<HHBBHB', payload, p)
+        p += 9
+        conds = [struct.unpack_from('<4B', payload, p + 4 * k) for k in range(n)]
+        p += 4 * n
+        if p > len(payload):
+            break
+        out.append((owner & 0x3FF, slot & 0x3FF, how, flags, decay, conds))
+    return out
 
 
 def encode_imid(curves, key_curve, chokes=()) -> bytes:

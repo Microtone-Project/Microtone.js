@@ -25,6 +25,7 @@ import {
   ixmpPatchLen, ixmpChanByteOffset,
 } from "./taud-const.js";
 import { parseIxmpSection } from "./taud-parse.js";
+import { parseReleaseSection } from "./release-section.js";
 import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven, SAMPLE_LEN_LIMIT } from "./samplefit.js";
 import { ILUP_FOURCC, ILUP_RECORD, LOOP_FORWARD, PHASE_ALWAYS, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
 import { longLoop } from "./minify-loop.js";
@@ -63,7 +64,7 @@ export function tsarLossesWord(losses) {
 }
 /** The archive-only sections (§7.4, §7.5): an import reads them and does not
  *  carry them into a project. */
-export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld", "IVbt", "IGeo", "ISrc"]);
+export const TSAR_ONLY_SECTIONS = Object.freeze(["IFdt", "IMid", "IFld", "IVbt", "IGeo", "ISrc", "ICtl"]);
 
 const RECORD_SIZE = 256;
 const FADE_RECORD = 0xffff;
@@ -621,8 +622,10 @@ export function parseGeometry(payload) {
  *  amount, amtSrc, trans]], pmod, key, correction }; an SFZ region as
  *  { kind: "sfz", key, text } (its opcodes, a line each); an EXS24 zone as
  *  { kind: "exs", key, blocks } (its block and its group's, as the file has
- *  them); null for a kind this reader does not know. Nothing imports these:
- *  they are kept for a later engine. */
+ *  them); an EXS24 file's own blocks as { kind: "exsFile", blocks }, an SFZ
+ *  file's curves as { kind: "sfzFile", text } — those two on slot 0, the
+ *  program's own; null for a kind this reader does not know. Nothing imports
+ *  these: they are kept for a later engine. */
 export function parseSourceZones(payload) {
   if (payload.length < 2) return [];
   const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -645,14 +648,15 @@ export function parseSourceZones(payload) {
     if (kind === 1) {
       zones.push({ igen: new Map(gens.slice(0, gi)), pgen: new Map(gens.slice(gi)),
                    imod: mods.slice(0, mi), pmod: mods.slice(mi), key, correction });
-    } else if ((kind === 2 || kind === 3) && gi) {
+    } else if (kind >= 2 && kind <= 5 && gi) {
       // a source's own words: a byte string in the generator words (U32 length, its bytes)
       const at = p - 4 * (gi + gp) - 10 * (mi + mp);
       const n = dv.getUint32(at, true);
       const data = payload.slice(at + 4, at + 4 + Math.min(n, 4 * gi - 4));
-      zones.push(kind === 2
-        ? { kind: "sfz", key, text: new TextDecoder().decode(data) }
-        : { kind: "exs", key, blocks: data });
+      const words = { 2: "sfz", 3: "exs", 4: "exsFile", 5: "sfzFile" }[kind];
+      zones.push(kind === 2 || kind === 5
+        ? { kind: words, key, text: new TextDecoder().decode(data) }
+        : { kind: words, key, blocks: data });
     } else {
       zones.push(null);
     }
@@ -664,6 +668,84 @@ export function parseSourceZones(payload) {
                zone: zones[dv.getUint16(p + 4, true)] ?? null });
   }
   return out;
+}
+
+// ── controller layers (§7.10) ───────────────────────────────────────────────
+
+export const TSAR_CTL_NOTE = 0;        // sounds on a note-on while every condition holds
+export const TSAR_CTL_RELEASE = 1;     // sounds as a note is let go while every condition holds
+export const TSAR_CTL_MOVE = 2;        // sounds when a controller moves into a trigger condition
+export const TSAR_CTL_SRC_CC = 0;
+export const TSAR_CTL_SRC_CHANNEL_AT = 1;
+export const TSAR_CTL_SRC_POLY_AT = 2;
+export const TSAR_CTL_TRIGGER = 0x80;
+
+/** ICtl payload (§7.10) → [{owner, slot, how, flags, decay, conds: [{source,
+ *  number, lo, hi, trigger}]}]. Nothing imports these yet: they are kept for
+ *  an engine that plays controllers. */
+export function parseControlLayers(payload) {
+  const out = [];
+  let p = 0;
+  while (p + 9 <= payload.length) {
+    const n = payload[p + 8];
+    if (p + 9 + 4 * n > payload.length) break;
+    const conds = [];
+    for (let k = 0; k < n; k++) {
+      const q = p + 9 + 4 * k;
+      conds.push({ source: payload[q] & 0x7f, trigger: (payload[q] & TSAR_CTL_TRIGGER) !== 0,
+                   number: payload[q + 1], lo: payload[q + 2], hi: payload[q + 3] });
+    }
+    out.push({ owner: u16(payload, p) & 0x3ff, slot: u16(payload, p + 2) & 0x3ff, how: payload[p + 4],
+               flags: payload[p + 5], decay: u16(payload, p + 6), conds });
+    p += 9 + 4 * n;
+  }
+  return out;
+}
+
+/** The instruments a layered record or an FM rack names (its table's slots). */
+function recordSources(r) {
+  if ((r[3] & 0x80) === 0) return [];
+  const type = r[0] >> 4;
+  if (type !== 0 && type !== 4) return [];
+  const out = [];
+  for (let n = 0, o = 4; n < r[1] && o + 10 <= 256; n++, o += 10) {
+    const s = r[o] | (((r[o + 8] >> 6) & 3) << 8);
+    if (s >= 1) out.push(s);
+  }
+  return out;
+}
+
+/** The slots of a program only its controller layers reach (§7.10): what an
+ *  import leaves out. `records` Map(slot → bytes), `sections` the program's. */
+export function controlLayerSlots(records, sections) {
+  const ctl = sections.find((s) => s.fourcc === "ICtl");
+  if (!ctl) return new Set();
+  const reach = (roots) => {
+    const seen = new Set();
+    const todo = [...roots];
+    while (todo.length) {
+      const s = todo.pop();
+      if (seen.has(s) || !records.has(s)) continue;
+      seen.add(s);
+      todo.push(...recordSources(records.get(s)));
+    }
+    return seen;
+  };
+  const roots = [1];
+  const rel = sections.find((s) => s.fourcc === "IRel");
+  if (rel) for (const e of parseReleaseSection(rel.payload).values()) roots.push(e.release);
+  const own = reach(roots);
+  const out = new Set();
+  for (const s of reach(parseControlLayers(ctl.payload).map((e) => e.slot))) if (!own.has(s)) out.add(s);
+  return out;
+}
+
+/** INam with the names of `slots` blanked and the table cut after its last name. */
+function namesWithout(payload, slots) {
+  const names = new TextDecoder().decode(payload).split("\x1e");
+  for (const s of slots) if (s < names.length) names[s] = "";
+  while (names.length > 1 && names.at(-1) === "") names.pop();
+  return new TextEncoder().encode(names.join("\x1e"));
 }
 
 // ── version 2: a program read loose, fitted, laid out (§9.4) ─────────────────
@@ -704,8 +786,12 @@ function archiveTimes(sections, tempo) {
 async function looseProgram(arc, i, tempo, fold) {
   const prog = await readProgram(arc, i);
   const t = archiveTimes(prog.sections, tempo);
+  // A controller layer (§7.10) is not imported: its slots are left out
+  // before anything is fitted, and the program is what it was without them.
+  const ctl = controlLayerSlots(new Map(prog.records.map((r) => [r.slot, r.bytes])), prog.sections);
   const records = new Map();
   for (const { slot, bytes } of prog.records) {
+    if (ctl.has(slot)) continue;
     const r = Uint8Array.from(bytes);
     const fo = t.recFade.get(slot);
     if (fo !== undefined) { r[172] = fo & 0xff; r[173] = (r[173] & 0xf0) | ((fo >> 8) & 0x0f); }
@@ -731,12 +817,15 @@ async function looseProgram(arc, i, tempo, fold) {
   const entries = [], other = [], stereoOf = new Map();
   for (const s of prog.sections) {
     if (s.fourcc !== "Ixmp") {
-      if (!TSAR_ONLY_SECTIONS.includes(s.fourcc)) other.push({ fourcc: s.fourcc, payload: Uint8Array.from(s.payload) });
+      if (TSAR_ONLY_SECTIONS.includes(s.fourcc)) continue;
+      const payload = s.fourcc === "INam" && ctl.size ? namesWithout(s.payload, ctl) : Uint8Array.from(s.payload);
+      other.push({ fourcc: s.fourcc, payload });
       continue;
     }
     if (!other.some((o) => o.fourcc === "Ixmp")) other.push({ fourcc: "Ixmp", payload: null });   // its place
     for (const e of splitIxmp(s.payload)) {
       const slot = e.header[0] | ((e.header[3] & 0x03) << 8);
+      if (ctl.has(slot)) continue;
       const patches = [];
       e.patches.forEach((p, k) => {
         const fo = t.patchFade.get(`${slot}:${k}`);

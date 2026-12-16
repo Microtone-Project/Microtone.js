@@ -16,7 +16,10 @@ import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
   CONVERTER_SOURCES, SF2BANK_SOURCE, SOUNDFONT_SOURCES, TSAR_DOCS, loadConverterRuntime, runConverter, sfzJob,
 } from "../../src/convert/convert-core.js";
-import { openTsar, programBank, readProgram, parseSourceZones } from "../../core/format/tsar.js";
+import {
+  openTsar, programBank, readProgram, parseSourceZones, parseControlLayers,
+  TSAR_CTL_NOTE, TSAR_CTL_RELEASE, TSAR_CTL_SRC_CC,
+} from "../../core/format/tsar.js";
 import { parseLoopsSection } from "../../core/format/loops-section.js";
 import { exs } from "../fixtures/exs24.js";
 import { wav } from "../fixtures/sfz.js";
@@ -217,7 +220,7 @@ exs24.SampleIndex('/exs/Kit').find(s)`);
 test("exs2tsar: a folder of EXS24 instruments → one archive, round robins as turns", async () => {
   const arc = await openTsar(new Blob([archiveOf(library(), "/exs/Kit")]));
   assert.equal(arc.source, "Kit");
-  assert.equal(arc.info.ISFT, "exs2tsar 2");
+  assert.equal(arc.info.ISFT, "exs2tsar 3");
   assert.match(arc.notes, /Free to use/, "the read-me travels");
   assert.deepEqual(arc.programs.map((p) => p.name), ["Instruments/Fixture (Legato)"]);
   assert.match(arc.info.ICMT, /zones whose sample is missing/);
@@ -225,10 +228,16 @@ test("exs2tsar: a folder of EXS24 instruments → one archive, round robins as t
   assert.ok(bank.ixmp.some((e) => e.mode === 1), "the round robin takes turns (Ixmp mode 1)");
   // each zone keeps the EXS24 zone it was compiled from, its block and its group's (ISrc kind 3)
   const isrc = (await readProgram(arc, 0)).sections.find((x) => x.fourcc === "ISrc");
-  const zones = parseSourceZones(isrc.payload).map((e) => e.zone);
+  const entries = parseSourceZones(isrc.payload);
+  const zones = entries.filter((e) => e.slot !== 0).map((e) => e.zone);
   assert.ok(zones.every((z) => z.kind === "exs"));
   const magic = (b, at) => String.fromCharCode(...b.subarray(at + 16, at + 20));
   assert.equal(magic(zones[0].blocks, 0), "TBOS", "the zone's block as the file has it");
+  // and the file's own blocks — its instrument and parameter blocks — once, on slot 0 (kind 4)
+  const own = entries.filter((e) => e.slot === 0);
+  assert.equal(own.length, 1);
+  assert.equal(own[0].zone.kind, "exsFile");
+  assert.equal(magic(own[0].zone.blocks, 0), "TBOS", "whole blocks, as the file has them");
 }); 
 
 test("exs2tsar: no sample anywhere in the folder — one line naming where they were", () => {
@@ -262,4 +271,43 @@ test("exs2tsar: a zone's loop crossfade becomes the program's ILup entry", async
   assert.equal(hold.phase, 1, "a sustain loop is held only: the sound plays on past it after the release");
   assert.equal(pad.end - pad.start, 2200);
   assert.equal(hold.end - hold.start, 3000);
+});
+
+test("exs2tsar: groups a controller enables away from its rest become controller layers (ICtl), left out of an import", async () => {
+  const groups = [
+    { name: "Plain" },                                          // 0
+    { name: "Pedal down", enableBy: 3, cc: 64, ccLo: 64, ccHi: 127 },   // 1: held off at rest
+    { name: "Pedal up", enableBy: 3, cc: 64, ccLo: 0, ccHi: 63 },       // 2: plays at rest
+    { name: "Down, let go", enableBy: 3, cc: 64, ccLo: 64, ccHi: 127, release: true },   // 3
+  ];
+  const plain = [
+    { name: "a", key: 60, lokey: 0, hikey: 63, group: 0, sample: 0 },
+    { name: "up", key: 60, lokey: 64, hikey: 127, group: 2, sample: 1 },
+  ];
+  const down = [
+    { name: "down", key: 60, group: 1, sample: 2 },
+    { name: "down off", key: 60, group: 3, sample: 2 },
+  ];
+  const samples = [SAMPLES[0], SAMPLES[1], SAMPLES[2]];
+  const audio = [{ path: "Piano C3.wav", bytes: wav([tone(4000, 0.05)]) }, { path: "Piano C3 2.wav", bytes: wav([tone(4000, 0.06)]) },
+    { path: "Click.wav", bytes: wav([tone(3000, 0.3)]) }];
+  const lib = (dir, zones) => [{ path: `${dir}/P.exs`, bytes: exs({ name: "P", zones, groups, samples, params: PARAMS }) },
+    ...audio.map((a) => ({ path: `${dir}/${a.path}`, bytes: a.bytes }))];
+  const withCtl = await openTsar(new Blob([archiveOf(lib("/ctl/A", [...plain, ...down]), "/ctl/A", "A")]));
+  const without = await openTsar(new Blob([archiveOf(lib("/ctl/B", plain), "/ctl/B", "B")]));
+  assert.doesNotMatch(withCtl.info.ICMT ?? "", /held off by a controller/, "nothing is left out for it any more");
+  assert.equal(withCtl.programs[0].poolSize, without.programs[0].poolSize, "a controller layer costs the program nothing");
+  const prog = await readProgram(withCtl, 0);
+  const ctl = parseControlLayers(prog.sections.find((s) => s.fourcc === "ICtl").payload);
+  assert.deepEqual(ctl.map((e) => [e.owner, e.how, e.conds.map((c) => [c.source, c.trigger, c.number, c.lo, c.hi])]),
+    [[1, TSAR_CTL_NOTE, [[TSAR_CTL_SRC_CC, false, 64, 64, 127]]], [1, TSAR_CTL_RELEASE, [[TSAR_CTL_SRC_CC, false, 64, 64, 127]]]]);
+  assert.ok(ctl.every((e) => e.slot >= 0x100), "in the auxiliary bin");
+  const slots = new Set(prog.records.map((r) => r.slot));
+  assert.ok(ctl.every((e) => slots.has(e.slot)), "each layer is a record of the program");
+  // its zones keep their source words, as every zone does
+  const isrc = parseSourceZones(prog.sections.find((s) => s.fourcc === "ISrc").payload);
+  assert.ok(ctl.every((e) => isrc.some((z) => z.slot === e.slot && z.zone?.kind === "exs")));
+  // today's import is the program without them, to the byte
+  const json = (b) => JSON.stringify(b, (k, v) => (v instanceof Uint8Array ? Array.from(v).join(",") : v));
+  assert.equal(json(await programBank(withCtl, 0)), json(await programBank(without, 0)));
 });

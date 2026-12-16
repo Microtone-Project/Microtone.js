@@ -62,10 +62,14 @@ def aria_fall(seconds):
     return seconds * 100.0 / SFZ_DECAY_DB
 
 
-def region_source(op, key):
+def region_source(op, key, ctl=None):
     """What a region says, for ISrc: its opcodes after inheritance, one
-    `opcode=value` line each (tsar.ISRC_SFZ)."""
+    `opcode=value` line each (tsar.ISRC_SFZ) — then, where a <control> set
+    a controller's initial value, `<control>` and those opcodes as written."""
     text = ''.join(f"{k}={v}\n" for k, v in op.items())
+    sets = (ctl or {}).get('set')
+    if sets:
+        text += '<control>\n' + ''.join(f"{k}={v}\n" for k, v in sets.items())
     return tsar.SourceBytes(tsar.ISRC_SFZ, key if 0 <= key <= 127 else 255, text.encode('utf-8'))
 
 
@@ -297,7 +301,7 @@ def region_zones(region, cx, excl_of, gone, bank, infos):
 
     excl = excl_of(cx)
     one_shot = mode_raw == 'one_shot'
-    src = region_source(op, center)
+    src = region_source(op, center, region.ctl)
 
     zones = []
     for ka, kb_ in kb:
@@ -380,7 +384,8 @@ def program_specs(presets, gone):
                 mode=p.mode, midi=p.midi, drum=tsar_common.drum_kit(p),
                 label=p.name.rsplit('/', 1)[-1], weights=p.weights, swing=swing_of(p, gone),
                 release=(p.rel.bank, p.rel.program) if p.rel is not None else None,
-                release_flags=p.rel_flags, release_decay=p.rel_decay)
+                release_flags=p.rel_flags, release_decay=p.rel_decay,
+                controls=tsar_common.preset_controls(p), sources=p.sources)
             for p in presets]
 
 
@@ -395,7 +400,7 @@ def main():
     bank = tsar_common.Bank()
     presets, gone, _nfiles, report = sfz.read_folder(inp, progress, Compiler(bank))
     tsar_common.write_archive(out, presets, bank, gone, args, name, program_specs,
-                  args.source or os.path.basename(inp) or name, tsar_common.source_notes(inp), 'sfz2tsar 2')
+                  args.source or os.path.basename(inp) or name, tsar_common.source_notes(inp), 'sfz2tsar 3')
 
 
 if __name__ == '__main__':

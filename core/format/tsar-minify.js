@@ -27,6 +27,7 @@
 
 import {
   readProgram, readSample, readWav, readDocs, splitIxmp, joinIxmp, parseGeometry, parseFadeTimes, locate, spanFrames, floatSpan,
+  controlLayerSlots,
   TSAR_NO_FOLD, TSAR_LOSS_8BIT, TSAR_LOSS_TRUNCATED, TSAR_LOSS_CUT_AFTER_LOOP,
 } from "./tsar.js";
 import { ixmpChanByteOffset } from "./taud-const.js";
@@ -129,6 +130,8 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
       continue;
     }
     const { prog, records, entries, users, stereoOf } = plan;
+    // a controller layer's players (§7.10) are kept, and cost an import nothing
+    const ctl = controlLayerSlots(records, prog.sections);
 
     // Each player's place: in its sample's part, or a window of its own.
     const places = new Map();       // key → { first (old address), size, sample, ... }
@@ -215,13 +218,13 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
         w32(records.get(u.slot), 0, ptr);
       }
       const k = `${ptr}:${u.len}`;
-      cost.set(k, Math.max(cost.get(k) ?? 0, u.len * (u.r ? 2 : 1)));
+      if (!ctl.has(u.slot)) cost.set(k, Math.max(cost.get(k) ?? 0, u.len * (u.r ? 2 : 1)));
     }
     for (const pl of places.values()) {
       if (!pl.w) continue;
       const { w } = pl;
       const len = w.frames;
-      cost.set(`w${pl.addr}`, pl.size);
+      if (pl.users.some((u) => !ctl.has(u.slot))) cost.set(`w${pl.addr}`, pl.size);
       for (const u of pl.users) {
         const ps = u.ps === 0 ? 0 : Math.max(0, Math.min(len - 1, u.ps));
         let ls, le, mode = null;

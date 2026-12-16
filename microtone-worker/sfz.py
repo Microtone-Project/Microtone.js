@@ -25,7 +25,9 @@ import struct
 import sys
 
 from tsar_common import (Preset, Unsupported, expand, left_out,  # noqa: F401
-                         REL_KEY, REL_LIVE, MAX_TURNS, source_notes)
+                         REL_KEY, REL_LIVE, MAX_TURNS, source_notes, Control)
+from tsar import (CTL_NOTE, CTL_RELEASE, CTL_MOVE, CTL_SRC_CC, CTL_SRC_CHANNEL_AT,
+                  CTL_SRC_POLY_AT, CTL_TRIGGER, SourceBytes, ISRC_SFZ_FILE)
 
 
 VERBOSE = False
@@ -73,6 +75,7 @@ offset end count loop_mode loop_start loop_end direction delay group off_by
 trigger sw_lokey sw_hikey sw_last sw_default sw_label sw_up sw_down
 sw_previous seq_length seq_position lorand hirand lochan hichan locc hicc
 lohdcc hihdcc lobend hibend on_locc on_hicc on_lohdcc on_hihdcc
+lochanaft hichanaft lopolyaft hipolyaft
 xfin_lokey xfin_hikey xfout_lokey xfout_hikey xfin_lovel xfin_hivel
 xfout_lovel xfout_hivel xf_keycurve xf_velcurve amp_veltrack amp_velcurve
 amp_keytrack amp_keycenter ampeg_delay ampeg_attack ampeg_hold ampeg_decay
@@ -212,12 +215,14 @@ def canonical(name):
 def parse_sfz(path, root_dir):
     """-> [Region]: every <region> with the opcodes it inherits from <global>,
     <master> and <group> (later levels win), plus the <control> state in
-    force where it stands."""
+    force where it stands: its `cc` values, its `set` opcodes as written
+    (set_ccN, set_hdccN), and the file's <curve> headers (`curves`, one list
+    for the whole file: [{opcode: value}])."""
     text = preprocess(path, root_dir, {})
     regions = []
     levels = {'global': {}, 'master': {}, 'group': {}}
     control = {'default_path': '', 'note_offset': 0, 'octave_offset': 0,
-               'cc': {}}
+               'cc': {}, 'set': {}, 'curves': []}
     cur = None                         # the dict opcodes go to, or None
     ids = {'global': 0, 'master': 0, 'group': 0}
     for name, value in tokens(text):
@@ -226,7 +231,7 @@ def parse_sfz(path, root_dir):
                 op = {}
                 for lv in ('global', 'master', 'group'):
                     op.update(levels[lv])
-                ctl = dict(control, cc=dict(control['cc']))
+                ctl = dict(control, cc=dict(control['cc']), set=dict(control['set']))
                 regions.append(Region(op, ctl, (ids['global'], ids['master'],
                                                  ids['group'])))
                 cur = op               # the region's own opcodes go on top
@@ -241,7 +246,10 @@ def parse_sfz(path, root_dir):
             elif name == 'control':
                 control['default_path'] = ''        # ARIA: a new <control> resets it
                 cur = 'control'
-            else:                      # curve, effect, midi, sample: not ours
+            elif name == 'curve':      # kept for ISrc: *_curveccN name them
+                cur = {}
+                control['curves'].append(cur)
+            else:                      # effect, midi, sample: not ours
                 cur = None
             continue
         key = canonical(name)
@@ -255,6 +263,7 @@ def parse_sfz(path, root_dir):
                 if m:
                     v = num(value)
                     control['cc'][int(m.group(2))] = v * 127 if m.group(1) else v
+                    control['set'][key] = value
             continue
         if cur is None:
             continue
@@ -372,17 +381,73 @@ class Ctx:
 
 RELEASE_TRIGGERS = ('release', 'release_key')
 
+GATE_CC = re.compile(r'^(on_)?(lo|hi)(hd)?cc(\d+)$')
+GATE_AT = {'lochanaft': (CTL_SRC_CHANNEL_AT, 'lo'), 'hichanaft': (CTL_SRC_CHANNEL_AT, 'hi'),
+           'lopolyaft': (CTL_SRC_POLY_AT, 'lo'), 'hipolyaft': (CTL_SRC_POLY_AT, 'hi')}
 
-def region_active(cx, region, gone, turns=False, release=False):
+
+class Gate:
+    """What a region's controller opcodes say (sfzformat.com: locc/hicc,
+    lohdcc/hihdcc, on_locc/on_hicc …, lochanaft/hichanaft,
+    lopolyaft/hipolyaft): `conds` the controller layer's conditions
+    (tsar_common.ControlSpec's words, a range on 0…127 inclusive, sorted;
+    one that every value meets left out), `held_off` whether a controller
+    at its initial value keeps the region silent, `moved` whether a
+    controller's MOVE sounds it (on_*)."""
+    __slots__ = ('conds', 'held_off', 'moved')
+
+    def __init__(self, cx):
+        ranges = {}                    # (source, number) → [lo, hi, lo limit, hi limit]
+        for k, v in cx.op.items():
+            m = GATE_CC.match(k)
+            if m:
+                trig, side = bool(m.group(1)), m.group(2)
+                src = CTL_SRC_CC | (CTL_TRIGGER if trig else 0)
+                key = (src, int(m.group(4)))
+                lim = num(v) * (127 if m.group(3) else 1)
+            elif k in GATE_AT:
+                src, side = GATE_AT[k]
+                key, lim = (src, 0), num(v)
+            else:
+                continue
+            r = ranges.setdefault(key, [0, 127, 0.0, 127.0])
+            if side == 'lo':
+                r[0], r[2] = max(r[0], math.ceil(lim - 1e-9)), max(r[2], lim)
+            else:
+                r[1], r[3] = min(r[1], math.floor(lim + 1e-9)), min(r[3], lim)
+        self.moved = any(src & CTL_TRIGGER for src, _ in ranges)
+        self.held_off = False
+        for (src, n), (lo, hi, llim, hlim) in ranges.items():
+            if src & CTL_TRIGGER:
+                continue
+            val = cx.cc.get(n, 0) if src == CTL_SRC_CC else 0
+            if val < llim or val > hlim:
+                self.held_off = True
+        self.conds = tuple(sorted((src, n, lo, hi) for (src, n), (lo, hi, _, _) in ranges.items()
+                                  if src & CTL_TRIGGER or (lo, hi) != (0, 127)))
+
+    @property
+    def gated(self):
+        return self.held_off or self.moved
+
+
+def region_active(cx, region, gone, turns=False, release=False, controls=False):
     """Whether a region sounds on a plain note-on with the controllers at
-    their initial values. A region that never does is counted in `gone`.
-    With `turns` a round robin or random layer after the first is
+    their initial values. A region that never does is counted in `gone` —
+    but one a controller holds off or sounds is left silently to
+    controller_layers(). With `turns` a round robin or random layer after the first is
     active too: alternatives() sorts them into turns, and a release region is
     left to the release pass. With `release`, whether it sounds as a plain
-    note is let go instead (no turns: its first round robin and random layer)."""
+    note is let go instead (no turns: its first round robin and random layer).
+    With `controls` the controllers are not asked (controller_layers asks
+    them), and a region a controller's move sounds takes any trigger."""
     op = cx.op
     trig = op.get('trigger', 'attack').strip().lower()
-    if release:
+    if not controls and Gate(cx).gated:
+        return False
+    if controls and Gate(cx).moved:
+        pass
+    elif release:
         if trig not in RELEASE_TRIGGERS:
             return False
         turns = False
@@ -390,10 +455,6 @@ def region_active(cx, region, gone, turns=False, release=False):
         return False
     elif trig not in ('attack', 'first'):
         gone.note(f'trigger={trig} regions')
-        return False
-    if any(k in op for k in ('on_locc', 'on_hicc')) or \
-            any(re.match(r'^on_(lo|hi)(hd)?cc\d+$', k) for k in op):
-        gone.note('regions triggered by a controller')
         return False
     if not turns and int(num(op.get('seq_position', 1), 1)) != 1:
         gone.note('round-robin regions after the first')
@@ -407,15 +468,6 @@ def region_active(cx, region, gone, turns=False, release=False):
     if not (num(op.get('lobend', -8192), -8192) <= 0 <= num(op.get('hibend', 8192), 8192)):
         gone.note('regions for a bent pitch')
         return False
-    for k, v in op.items():
-        m = re.match(r'^(lo|hi)(hd)?cc(\d+)$', k)
-        if not m:
-            continue
-        val = cx.cc.get(int(m.group(3)), 0)
-        lim = num(v) * (127 if m.group(2) else 1)
-        if (m.group(1) == 'lo' and val < lim) or (m.group(1) == 'hi' and val > lim):
-            gone.note('regions held off by a controller')
-            return False
     if 'sw_down' in op or 'sw_previous' in op:
         gone.note('regions under a held key switch (sw_down, sw_previous)')
         return False
@@ -607,6 +659,8 @@ def collect(input_path, progress, compile_region):
             r.ctl['sfz_dir'] = sfz_dir
             r.ctl['sfz_root'] = root
             for k in r.op:
+                if GATE_CC.match(k) or k in GATE_AT:
+                    continue                   # a controller layer's (Gate)
                 fam, cc = opcode_family(k)
                 if fam in QUIET or fam.startswith(('hint_', 'label_')):
                     continue
@@ -651,50 +705,108 @@ def collect(input_path, progress, compile_region):
         if switches:
             order = sorted(switches, key=lambda k: (k != default_sw, k))
             variants = [(k, f"{title} ({switches[k] or note_name(k)})") for k in order]
+        def zones_of(r):
+            return compile_region(r, Ctx(r), excl_of, gone)
+
+        sources = curve_sources(regions)
         for sw, ptitle in variants:
-            active = []
-            for r in regions:
-                cx = Ctx(r)
-                if sw is not None and 'sw_last' in r.op and note_value(r.op['sw_last']) != sw:
-                    continue
-                if not region_active(cx, r, gone, True):
-                    continue
-                active.append(r)
-            groups, mode, weights = alternatives(active, gone)
-            made = []          # a preset per turn; None for a turn that sounds nothing
-            for k, rs in enumerate(groups):
-                zones = []
-                for r in rs:
-                    zones += compile_region(r, Ctx(r), excl_of, gone)
-                p = None
-                if zones:
-                    p = Preset(f"{ptitle} \u27f3{k + 1}", zones)
-                    p.regions = list(rs)
-                made.append(p)
-            lead = next((k for k, p in enumerate(made) if p is not None), None)
-            if lead is None:
+            mine = [r for r in regions
+                    if not (sw is not None and 'sw_last' in r.op and note_value(r.op['sw_last']) != sw)]
+            active = [r for r in mine if region_active(Ctx(r), r, gone, True)]
+            head = turn_presets(ptitle, active, gone, zones_of)
+            if head is None:
                 print(f"warning: {ptitle}: nothing it plays could be converted")
                 continue
-            # A cycle may start anywhere: the first turn that plays leads it
-            made = made[lead:] + made[:lead]
-            if weights is not None:
-                weights = weights[lead:] + weights[:lead]
-            head = made[0]
-            head.name = ptitle
-            if len(made) > 1:
-                head.alts, head.mode, head.weights = made[1:], mode, weights
             # The regions sounded as a note is let go: its release instrument.
-            rel_regions = [r for r in regions
-                           if not (sw is not None and 'sw_last' in r.op
-                                   and note_value(r.op['sw_last']) != sw)
-                           and region_active(Ctx(r), r, gone, release=True)]
+            rel_regions = [r for r in mine if region_active(Ctx(r), r, gone, release=True)]
             if rel_regions:
-                rp = release_preset(ptitle, rel_regions, gone,
-                                    lambda r: compile_region(r, Ctx(r), excl_of, gone))
+                rp = release_preset(ptitle, rel_regions, gone, zones_of)
                 if rp is not None:
                     head.rel, head.rel_flags, head.rel_decay = rp, rp.rel_flags, rp.rel_decay
+            head.ctl = controller_layers(ptitle, mine, gone, zones_of)
+            head.sources = sources
             presets.append(head)
     return presets, gone, len(files)
+
+
+def turn_presets(ptitle, regions, gone, zones_of):
+    """`regions` (those a note plays) as a Preset named `ptitle` whose `alts`
+    are its other turns (alternatives()), or None when none of them converts."""
+    groups, mode, weights = alternatives(regions, gone)
+    made = []          # a preset per turn; None for a turn that sounds nothing
+    for k, rs in enumerate(groups):
+        zones = []
+        for r in rs:
+            zones += zones_of(r)
+        p = None
+        if zones:
+            p = Preset(f"{ptitle} \u27f3{k + 1}", zones)
+            p.regions = list(rs)
+        made.append(p)
+    lead = next((k for k, p in enumerate(made) if p is not None), None)
+    if lead is None:
+        return None
+    # A cycle may start anywhere: the first turn that plays leads it
+    made = made[lead:] + made[:lead]
+    if weights is not None:
+        weights = weights[lead:] + weights[:lead]
+    head = made[0]
+    head.name = ptitle
+    if len(made) > 1:
+        head.alts, head.mode, head.weights = made[1:], mode, weights
+    return head
+
+
+def controller_layers(ptitle, regions, gone, zones_of):
+    """The regions of `regions` a controller holds off at rest or sounds by
+    its move, as the instrument's CONTROLLER LAYERS (TAUD_SOUND_ARCHIVE.md
+    §7.10): one per distinct (how it sounds, conditions), in the order of
+    their first region — a note-on layer with its turns, a release layer
+    as a release instrument, a move's layer as one instrument. -> [Control]"""
+    by = {}
+    for r in regions:
+        cx = Ctx(r)
+        g = Gate(cx)
+        if not g.gated:
+            continue
+        trig = cx.op.get('trigger', 'attack').strip().lower()
+        if g.moved:
+            how, ok = CTL_MOVE, region_active(cx, r, gone, True, controls=True)
+        elif trig in RELEASE_TRIGGERS:
+            how, ok = CTL_RELEASE, region_active(cx, r, gone, release=True, controls=True)
+        else:
+            how, ok = CTL_NOTE, region_active(cx, r, gone, True, controls=True)
+        if ok:
+            by.setdefault((how, g.conds), []).append(r)
+    out = []
+    for (how, conds), rs in by.items():
+        if how == CTL_NOTE:
+            head = turn_presets(ptitle, rs, gone, zones_of)
+            if head is not None:
+                out.append(Control(head, how, list(conds)))
+        elif how == CTL_RELEASE:
+            rp = release_preset(ptitle, rs, gone, zones_of)
+            if rp is not None:
+                out.append(Control(rp, how, list(conds), rp.rel_flags, rp.rel_decay))
+        else:
+            zones = []
+            for r in rs:
+                zones += zones_of(r)
+            if zones:
+                p = Preset(ptitle, zones)
+                p.regions = list(rs)
+                out.append(Control(p, how, list(conds)))
+    return out
+
+
+def curve_sources(regions):
+    """The file's <curve> headers as the program's own source words (ISrc
+    kind 5): `<curve>` and an `opcode=value` line each, in file order."""
+    curves = regions[0].ctl.get('curves') if regions else None
+    if not curves:
+        return []
+    text = ''.join('<curve>\n' + ''.join(f"{k}={v}\n" for k, v in c.items()) for c in curves)
+    return [SourceBytes(ISRC_SFZ_FILE, 255, text.encode('utf-8'))]
 
 
 def note_name(k):

@@ -42,7 +42,15 @@ layers, built as presets of their own): they are merged into one program
 whose overlapping patches take turns (Ixmp mode 1 or 2) — every turn's every
 patch, cut into cells where the turns' rectangles differ, with a silent REST
 where a turn plays nothing (merge_turns). It may also have a RELEASE
-instrument (ProgramSpec.release).
+instrument (ProgramSpec.release), and CONTROLLER LAYERS (ProgramSpec.controls):
+what the source sounds only where a controller says — an SFZ region under
+locc/hicc or on_locc, an EXS24 group a controller enables — built as
+instruments of their own in the auxiliary bin, after everything else, named
+by the program's ICtl section (TAUD_SOUND_ARCHIVE.md §7.10). Nothing reaches
+them from slot 1 and today's import leaves them out: they are kept, samples
+and source words, for an engine that plays controllers (item 422). They cost
+nothing in the program's pool size, and the program's own instruments, pool
+and sections are what they would be without them.
 """
 import argparse
 import array
@@ -70,6 +78,8 @@ from taud_common import (build_project_data, atten_cb_to_octet, loops_guard,  # 
                          encode_ilup_payload, LOOP_FORWARD, LOOP_PHASE_ALWAYS,
                          LOOP_PHASE_HELD)
 import tsar  # noqa: E402
+from tsar import (CTL_RELEASE, CTL_TRIGGER, CTL_SRC_CC, CTL_SRC_CHANNEL_AT,  # noqa: E402
+                  CTL_SRC_POLY_AT)
 
 REF_BPM = 125           # the reference tempo, sf2bank.py build's default
 MAX_LAYERS = 4          # sf2bank.py build's default
@@ -97,15 +107,58 @@ class ProgramSpec:
     `release` the (bank, program) preset sounded as a note is let go — an
     SFZ's release regions — built into the program as its RELEASE INSTRUMENT
     (in the auxiliary bin, after the program's layers; the IRel section,
-    TAUD_FILE_FORMAT.md §9.22, with `release_flags` and `release_decay`)."""
+    TAUD_FILE_FORMAT.md §9.22, with `release_flags` and `release_decay`).
+    `controls` its controller layers, each a ControlSpec. `sources` the
+    program's own source words (tsar.SourceBytes: an EXS24 file's own blocks,
+    an SFZ file's curves), its ISrc entries at slot 0."""
     __slots__ = ('name', 'alts', 'mode', 'midi', 'drum', 'label', 'weights', 'swing',
-                 'release', 'release_flags', 'release_decay')
+                 'release', 'release_flags', 'release_decay', 'controls', 'sources')
 
     def __init__(self, name, alts, mode=0, midi=None, drum=None, label=None, weights=None,
-                 swing=None, release=None, release_flags=0, release_decay=0):
+                 swing=None, release=None, release_flags=0, release_decay=0,
+                 controls=(), sources=()):
         self.name, self.alts, self.mode, self.midi, self.drum = name, alts, mode, midi, drum
         self.label, self.weights, self.swing = label, weights, swing
         self.release, self.release_flags, self.release_decay = release, release_flags, release_decay
+        self.controls, self.sources = list(controls), list(sources)
+
+
+class ControlSpec:
+    """One controller layer of a program (TAUD_SOUND_ARCHIVE.md §7.10): `alts`
+    and `mode`/`weights` as a ProgramSpec's (its own turns), `how`
+    (tsar.CTL_NOTE, CTL_RELEASE, CTL_MOVE), `conds` [(source, number, lo,
+    hi)] (source | tsar.CTL_TRIGGER for a move that sounds it), and for a
+    release layer its IRel-style `flags` and `decay`; `label` its name."""
+    __slots__ = ('alts', 'mode', 'weights', 'how', 'conds', 'flags', 'decay', 'label')
+
+    def __init__(self, alts, how, conds, mode=0, weights=None, flags=0, decay=0, label=''):
+        self.alts, self.how, self.conds, self.mode, self.weights = alts, how, conds, mode, weights
+        self.flags, self.decay, self.label = flags, decay, label
+
+
+def control_label(how, conds):
+    """A controller layer's name after its program's: '(CC 64 64…127)',
+    '(release, CC 64 0…63)', '(on CC 64 64…127)'."""
+    words = []
+    for src, num, lo, hi in conds:
+        what = {CTL_SRC_CC: f"CC {num}", CTL_SRC_CHANNEL_AT: "aftertouch",
+                CTL_SRC_POLY_AT: "key aftertouch"}.get(src & 0x7F, f"source {src & 0x7F}")
+        words.append(("on " if src & CTL_TRIGGER else "") + f"{what} {lo}\u2026{hi}")
+    return "(" + ", ".join((["release"] if how == CTL_RELEASE else []) + words) + ")"
+
+
+def preset_controls(p, label=None):
+    """A reader's Preset `p`'s controller layers (its `ctl`) as ControlSpecs,
+    named after `label` (default: the preset's own name's last part)."""
+    base = label or p.name.rsplit('/', 1)[-1]
+    out = []
+    for c in p.ctl:
+        out.append(ControlSpec([(q.bank, q.program) if q is not None else None
+                                for q in [c.head] + c.head.alts],
+                               c.how, c.conds, mode=c.head.mode, weights=c.head.weights,
+                               flags=c.flags, decay=c.decay,
+                               label=f"{base} {control_label(c.how, c.conds)}"))
+    return out
 
 
 def preset_key(bank, prog):
@@ -320,6 +373,68 @@ def zone_source(z):
             'key': src['key'], 'correction': src['correction']}
 
 
+def control_layers(spec, presets, ckeys, layer_insts, meta_records, slot_name, cells, cellmode):
+    """The program's controller layers (spec.controls; `ckeys` their turns'
+    preset keys) laid into the auxiliary bin after everything the program's
+    own instruments take — each its layers, then its own instrument — and
+    added to `layer_insts`, `meta_records` and `slot_name` (allocate_slots'
+    shapes), their turns' cells to `cells`/`cellmode`. -> [(slot, ControlSpec)]
+    for ICtl. A layer that would pass $3FF is left out, with a warning."""
+    if not spec.controls:
+        return []
+    chosen, order, made = {}, [], []
+    for c, ks in zip(spec.controls, ckeys):
+        lead = next((k for k in ks if k is not None), None)
+        if lead is None or not presets.get(lead, (None, []))[1]:
+            continue
+        layers = presets[lead][1]
+        if len(ks) > 1:
+            layers, cs = merge_turns([presets[k][1] if k is not None else [] for k in ks])
+            for i in cs:
+                cellmode[i] = (c.mode, c.weights)
+            cells.update(cs)
+        if not layers:
+            continue
+        key = ('ctl', len(order))
+        chosen[key] = (c.label, layers)
+        order.append(key)
+        made.append(c)
+    if not order:
+        return []
+    insts, metas, names, tops = allocate_slots(chosen, order)
+    used = [ti.slot for ti in layer_insts] + [m[0] for m in meta_records] + [0xFF]
+    nxt = max(used) + 1
+    out = []
+    for key, c in zip(order, made):
+        top = tops.get(key, 0)
+        if not top:
+            continue
+        meta = next((m for m in metas if m[0] == top), None)
+        mine = [ti for ti in insts if (ti.slot in {ls for ls, _ in meta[2]} if meta else ti.slot == top)]
+        if nxt + len(mine) - (0 if meta else 1) > 0x3FF:
+            print(f"warning: {spec.name}: the auxiliary bin is full, controller layer "
+                  f"{control_label(c.how, c.conds)} left out")
+            break
+        renum = {}
+        if meta:
+            for ti in mine:
+                renum[ti.slot] = nxt
+                nxt += 1
+        renum[top] = nxt
+        nxt += 1
+        for ti in mine:
+            name = names.pop(ti.slot)
+            ti.slot = renum[ti.slot]
+            slot_name[ti.slot] = name
+            layer_insts.append(ti)
+        if meta:
+            names.pop(top)
+            meta_records.append((renum[top], meta[1], [(renum[ls], r) for ls, r in meta[2]]))
+        slot_name[renum[top]] = c.label
+        out.append((renum[top], c))
+    return out
+
+
 def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
     """Build `spec` into `writer`, its samples unfitted (8- or 16-bit). -> the
     program's number, or None when the preset has nothing that plays."""
@@ -337,7 +452,9 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
     imid = make_imid(zones)
     grid = full_grid()
     rkey = preset_key(*spec.release) if spec.release is not None else None
-    built = list(dict.fromkeys([k for k in keys if k is not None] + ([rkey] if rkey else [])))
+    ckeys = [[None if a is None else preset_key(*a) for a in c.alts] for c in spec.controls]
+    built = list(dict.fromkeys([k for k in keys if k is not None] + ([rkey] if rkey else [])
+                               + [k for ks in ckeys for k in ks if k is not None]))
     presets = build_presets(sf, built, {k: grid for k in built}, None, {}, max_layers,
                             False, True)
     name0, layers0 = presets[lead]
@@ -346,12 +463,14 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
     # whose turns are listed patch by patch (merge_turns). Nothing a turn
     # plays is left out.
     cells = {}
+    cellmode = {}          # id(layer) → (mode, weights) of the turns its cells list
     if turned:
         layers0, cells = merge_turns([presets[k][1] if k is not None else [] for k in keys])
+        for i in cells:
+            cellmode[i] = (spec.mode, spec.weights)
     if not layers0:
         print(f"warning: {spec.name}: nothing in it plays")
         return None
-    mode = spec.mode if turned else 0
 
     chosen = {lead: (name0, layers0)}
     if rkey is not None and presets.get(rkey, (None, []))[1]:
@@ -359,13 +478,12 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
     else:
         rkey = None
     layer_insts, meta_records, slot_name, note_slot = allocate_slots(chosen, list(chosen))
-    rel_slot, rel_ids = 0, set()
+    rel_slot = 0
     if rkey is not None:
         # The release instrument is no note's to strike: it goes to the
         # auxiliary bin, after every layer (a layered one, record and all).
         rel_slot = max([0xFF] + [ti.slot for ti in layer_insts]) + 1
         top = note_slot[rkey]
-        rel_ids = {id(ti) for ti in presets[rkey][1]}
         if any(m[0] == top for m in meta_records):
             meta_records = [(rel_slot, n, l) if s == top else (s, n, l) for s, n, l in meta_records]
         else:
@@ -373,6 +491,16 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
                 if ti.slot == top:
                     ti.slot = rel_slot
         slot_name[rel_slot] = slot_name.pop(top)
+    # What the program's own instruments play: its pool size counts these alone.
+    own_pool, own_loops = set(), {}
+    own_insts = {id(ti) for ti in layer_insts}
+    for ti in layer_insts:
+        for p in ti.patches:
+            own_pool.add(id(p.ms))
+            if p.loop_mode and p.loop_end - p.loop_start >= 2:
+                own_loops.setdefault(id(p.ms), set()).add((p.loop_start, p.loop_end))
+    ictl = control_layers(spec, presets, ckeys, layer_insts, meta_records, slot_name,
+                          cells, cellmode)
     pool, seen = [], set()
     for ti in layer_insts:
         for p in ti.patches:
@@ -384,22 +512,22 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
     # What the program takes in a Taud pool once an import has capped its
     # samples (samplefit.capped_frames, before any pool step): the index's
     # pool size (spec §4.1). The loops are the ones the fit keeps whole.
-    loops = {}
-    for ti in layer_insts:
-        for p in ti.patches:
-            if p.loop_mode and p.loop_end - p.loop_start >= 2:
-                loops.setdefault(id(p.ms), set()).add((p.loop_start, p.loop_end))
-    fitted = sum(capped_frames(len(ms.data), ms.rate, ms.loop_native, loops.get(id(ms), ()), True)
-                 * (2 if ms.data_r else 1) for ms in pool)
-    rest_ptr = None
+    # A controller layer's samples are not imported: they cost nothing.
+    fitted = sum(capped_frames(len(ms.data), ms.rate, ms.loop_native, own_loops.get(id(ms), ()), True)
+                 * (2 if ms.data_r else 1) for ms in pool if id(ms) in own_pool)
+    rest_ptr, rest_counted = None, False
 
-    def rest_at():
-        """The pool address of the rest's silent frame, laid after the pool."""
-        nonlocal rest_ptr, fitted
+    def rest_at(own):
+        """The pool address of the rest's silent frame, laid after the pool;
+        counted in the pool size once one of the program's `own`
+        instruments (not a controller layer) plays it."""
+        nonlocal rest_ptr, fitted, rest_counted
         if rest_ptr is None:
             rest_ptr = len(vpool)
             vpool.append(0 if bits == 16 else 0x80)
             spans.append((rest_ptr, 1, 1, REST_RATE, '(rest)'))
+        if own and not rest_counted:
+            rest_counted = True
             fitted += 1
         return rest_ptr
 
@@ -485,7 +613,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         if spec.swing is not None:
             image[base + 174], image[base + 181] = spec.swing
         out = []
-        if turned and id(ti) not in rel_ids:
+        tmode, tweights = cellmode.get(id(ti), (0, None))
+        if id(ti) in cells:
             # Each cell's turns as patch dicts, the cells merged where they
             # agree, each cell's alternatives listed together (§9.11).
             secs, vibs = {}, {}
@@ -499,11 +628,11 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
                         d, sec, vt = patch_dict(q, canon, csec, rect)
                         secs[id(d)], vibs[id(d)] = sec, vt
                         ds.append(d)
-                listed.append((rect, cell_alternatives(ds, mode, spec.weights)))
+                listed.append((rect, cell_alternatives(ds, tmode, tweights)))
             for rect, alts in merged_runs([c for c in listed if c[1]]):
                 for d in alts:
                     if d is None:
-                        d = rest_patch(rect, rest_at())
+                        d = rest_patch(rect, rest_at(id(ti) in own_insts))
                     else:
                         sec, vt, q = secs[id(d)], vibs[id(d)], sources[id(d)]
                         d = dict(d)
@@ -537,7 +666,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
                 geometry(ti.slot, len(out), p.ms, p.loop_start, p.loop_end, p.zone, patch_fields(d))
                 out.append(d)
         if out:
-            ixmp[ti.slot] = {'mode': mode, 'patches': out} if turns else out
+            ixmp[ti.slot] = {'mode': tmode, 'patches': out} if turns else out
         records[ti.slot] = bytes(image[base:base + 256])
     for meta_slot, _n, _l in meta_records:
         base = meta_slot * 256
@@ -546,7 +675,9 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         print(f"warning: {spec.name}: nothing in it plays")
         return None
 
-    inst_names, smp_names = build_inst_names(slot_name, pool)
+    # SNam names the program's own pool (a controller layer's samples are
+    # named in the archive's sample index, tsSI): what it was without them
+    inst_names, smp_names = build_inst_names(slot_name, [ms for ms in pool if id(ms) in own_pool])
     inst_names[1] = spec.label or spec.name
     irel = None
     if rel_slot:
@@ -554,12 +685,19 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         guard = tsar.release_guard(inst_names[1].encode('utf-8', 'replace'),
                                    inst_names[rel_slot].encode('utf-8', 'replace'))
         irel = tsar.encode_irel([(1, rel_slot, spec.release_flags, spec.release_decay, guard)])
+    for slot, c in ictl:
+        inst_names[slot] = c.label or f"{inst_names[1]} {control_label(c.how, c.conds)}"
+    for src in spec.sources:
+        isrc.append((tsar.ISRC_PROGRAM, tsar.FADE_RECORD, src))
     sections = _sections(build_project_data(instrument_names=inst_names,
                                             sample_names=smp_names,
                                             ixmp_patches=ixmp or None))
     sections += [(b'IFdt', tsar.encode_ifdt(ifdt)), (b'IMid', imid)]
     if irel is not None:
         sections.append((b'IRel', irel))
+    if ictl:
+        sections.append((b'ICtl', tsar.encode_ictl(
+            [(1, slot, c.how, c.flags, c.decay, c.conds) for slot, c in ictl])))
     if ivbt:
         sections.append((b'IVbt', tsar.encode_ivbt(ivbt)))
     if ifld:
@@ -819,22 +957,38 @@ class Preset:
     `zones` what its lead turn compiled to, `alts` the other turns (a Preset,
     or None for a turn that sounds nothing), `mode` 1 round robin / 2 random,
     `weights` the random turns' chances; `regions` what it was compiled from;
-    `rel` its release instrument with `rel_flags` and `rel_decay`. `bank`,
-    `program` and `midi` are the writer's to give."""
+    `rel` its release instrument with `rel_flags` and `rel_decay`; `ctl` its
+    controller layers (Control); `sources` its file's own source words
+    (ProgramSpec.sources). `bank`, `program` and `midi` are the writer's to
+    give."""
     __slots__ = ('name', 'zones', 'bank', 'program', 'alts', 'mode', 'midi', 'weights',
-                 'regions', 'rel', 'rel_flags', 'rel_decay')
+                 'regions', 'rel', 'rel_flags', 'rel_decay', 'ctl', 'sources')
 
     def __init__(self, name, zones):
         self.name, self.zones, self.alts, self.mode = name, zones, [], 0
         self.bank = self.program = self.midi = self.weights = None
         self.regions = []
         self.rel, self.rel_flags, self.rel_decay = None, 0, 0
+        self.ctl, self.sources = [], []
+
+
+class Control:
+    """A reader's controller layer: `head` a Preset (with its own `alts`,
+    `mode`, `weights`), sounded `how` under `conds` (ControlSpec's words),
+    a release layer with `flags` and `decay`."""
+    __slots__ = ('head', 'how', 'conds', 'flags', 'decay')
+
+    def __init__(self, head, how, conds, flags=0, decay=0):
+        self.head, self.how, self.conds, self.flags, self.decay = head, how, conds, flags, decay
 
 
 def expand(presets):
     """Presets with their alternatives after each — the turns that sound
-    something — and then its release instrument."""
-    return [q for p in presets for q in [p] + (p.alts or []) + [p.rel] if q is not None]
+    something — then its release instrument, then its controller layers."""
+    return [q for p in presets
+            for q in [p] + (p.alts or []) + [p.rel]
+            + [r for c in p.ctl for r in [c.head] + (c.head.alts or [])]
+            if q is not None]
 
 
 def read_text(path):

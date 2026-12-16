@@ -77,7 +77,7 @@ test("sfz2tsar: a folder → one archive, an instrument per .sfz by its path, th
   assert.deepEqual(arc.programs.map((p) => p.name),
     ["Keys/piano", "Keys/switch (Loud)", "Keys/switch (Soft)", "Pads/pad"],
     "every .sfz in path order; a keyswitched one per switch, the default first");
-  assert.equal(arc.info.ISFT, "sfz2tsar 2");
+  assert.equal(arc.info.ISFT, "sfz2tsar 3");
   assert.match(arc.info.ICMT, /1 regions whose sample is missing/);
   assert.match(arc.info.ICMT, /a FLAC file without its STREAMINFO/, "a damaged FLAC is reported, its region left out");
   const progress = log.map(progressOf).filter((f) => f !== null);

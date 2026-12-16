@@ -148,7 +148,7 @@ class Sample:
 
 
 class Exs:
-    __slots__ = ('name', 'zones', 'groups', 'samples', 'params')
+    __slots__ = ('name', 'zones', 'groups', 'samples', 'params', 'own_blocks')
 
 
 def blocks(data):
@@ -289,8 +289,11 @@ def read_exs(data):
     order of their blocks: that is what a zone's indexes count."""
     x = Exs()
     x.name, x.zones, x.groups, x.samples, x.params = '', [], [], [], {}
+    x.own_blocks = []                  # every block not a zone's, group's or sample's, whole
     seen = False
     for typ, name, c, e, raw in blocks(data):
+        if typ not in (T_ZONE, T_GROUP, T_SAMPLE):
+            x.own_blocks.append(raw)
         if typ == T_INSTRUMENT:
             x.name, seen = name, True
         elif typ == T_ZONE:

@@ -21,7 +21,8 @@ import {
 import {
   openTsar, readProgram, readSample, programBank, programBanks, fadeStored, isTsar, programAt, bankParsed,
   parseGeometry, parseSourceZones, readDocs, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
-  TSAR_LOSS_8BIT, TSAR_LOSS_CHANNELS, TSAR_LOSS_TRUNCATED,
+  TSAR_LOSS_8BIT, TSAR_LOSS_CHANNELS, TSAR_LOSS_TRUNCATED, parseControlLayers, controlLayerSlots,
+  TSAR_CTL_NOTE, TSAR_CTL_RELEASE, TSAR_CTL_MOVE, TSAR_CTL_SRC_CC, TSAR_CTL_SRC_CHANNEL_AT,
 } from "../../core/format/tsar.js";
 import { gunzipSync } from "node:zlib";
 import { parseTaud } from "../../core/format/taud-parse.js";
@@ -842,4 +843,62 @@ test("SFZ: release regions become the program's release instrument (IRel), carri
     const sounding = eng.playheads[0].trackerState.backgroundVoices.filter((v) => v.active && v.instrumentId === e.release);
     assert.equal(sounding.length, 1, `trim ${trim}: the release sounds`);
   }
+});
+
+test("SFZ: what a controller holds off or sounds becomes the program's controller layers (ICtl), left out of an import", async () => {
+  // a pedal piano: pedal-up notes at rest, pedal-down notes (a round robin of
+  // their own), a pedal-down release, the pedal's own noise sounded by its
+  // move, and a region only aftertouch reaches
+  const own = `<control> set_cc1=10
+<curve> curve_index=7 v000=0 v127=1
+<group> pitch_keycenter=60
+<region> sample=a hicc64=63 lokey=0 hikey=63 seq_length=2 seq_position=1
+<region> sample=b hicc64=63 lokey=0 hikey=63 seq_length=2 seq_position=2
+<region> sample=c lokey=64 hikey=127
+<region> sample=d trigger=release
+`.replaceAll(/sample=(\w)/g, "sample=$1.wav");
+  const gated = `<region> sample=b locc64=64
+<region> sample=c locc64=64 seq_length=2 seq_position=2
+<region> sample=d trigger=release locc64=64 rt_decay=6
+<region> sample=e on_locc64=64 on_hicc64=127 lokey=0 hikey=127
+<region> sample=e lochanaft=100 lokey=0 hikey=30
+`.replaceAll(/sample=(\w)/g, "sample=$1.wav");
+  const names = ["a", "b", "c", "d", "e"];
+  const withCtl = await archiveOf("CtlA", folder("CtlA", { piano: own + gated }, names));
+  const without = await archiveOf("CtlB", folder("CtlB", { piano: own }, names));
+  assert.doesNotMatch(withCtl.info.ICMT ?? "", /controller|chanaft/, `nothing left out for them: ${withCtl.info.ICMT}`);
+  assert.equal(withCtl.programs[0].poolSize, without.programs[0].poolSize, "a controller layer costs the program nothing");
+  const prog = await readProgram(withCtl, 0);
+  const layers = parseControlLayers(prog.sections.find((s) => s.fourcc === "ICtl").payload);
+  const cond = (src, n, lo, hi, trigger = false) => [src, trigger, n, lo, hi];
+  assert.deepEqual(layers.map((e) => [e.how, e.conds.map((c) => [c.source, c.trigger, c.number, c.lo, c.hi])]), [
+    [TSAR_CTL_NOTE, [cond(TSAR_CTL_SRC_CC, 64, 64, 127)]],
+    [TSAR_CTL_RELEASE, [cond(TSAR_CTL_SRC_CC, 64, 64, 127)]],
+    [TSAR_CTL_MOVE, [cond(TSAR_CTL_SRC_CC, 64, 64, 127, true)]],
+    [TSAR_CTL_NOTE, [cond(TSAR_CTL_SRC_CHANNEL_AT, 0, 100, 127)]],
+  ]);
+  assert.equal(layers[1].decay, 96, "the release layer's rt_decay, as IRel keeps it");
+  const records = new Map(prog.records.map((r) => [r.slot, r.bytes]));
+  const left = controlLayerSlots(records, prog.sections);
+  assert.ok(layers.every((e) => e.slot >= 0x100 && left.has(e.slot)), "in the auxiliary bin, reached from nothing of the program's own");
+  // the source words: each region's, its <control> under it; the file's curves on slot 0
+  const isrc = parseSourceZones(prog.sections.find((s) => s.fourcc === "ISrc").payload);
+  for (const e of layers) assert.ok(isrc.some((z) => z.slot === e.slot || left.has(z.slot)), "a layer's zones keep their regions");
+  assert.ok(isrc.some((z) => left.has(z.slot) && /^on_locc64=64$/m.test(z.zone.text)));
+  assert.ok(isrc.filter((z) => z.slot !== 0).every((z) => /<control>\nset_cc1=10\n$/.test(z.zone.text)));
+  const file = isrc.filter((z) => z.slot === 0);
+  assert.deepEqual(file.map((z) => [z.zone.kind, z.zone.text]), [["sfzFile", "<curve>\ncurve_index=7\nv000=0\nv127=1\n"]]);
+  // today's import — alone, and through New… with the release — is the program without them, to the byte
+  const json = (b) => JSON.stringify(b, (k, v) => (v instanceof Uint8Array ? Array.from(v).join(",") : v));
+  for (const bpm of [125, 90]) assert.equal(json(await programBank(withCtl, 0, { bpm })), json(await programBank(without, 0, { bpm })));
+  const a = await tsarBank(withCtl, [0], { bpm: 125 }), b = await tsarBank(without, [0], { bpm: 125 });
+  assert.deepEqual(a.roots, b.roots);
+  assert.ok(Buffer.from(a.doc.toBytes()).equals(Buffer.from(b.doc.toBytes())), "the same project bytes");
+  // a minified archive keeps them, and they still cost nothing
+  const { minifyTsar } = await import("../../core/format/tsar-minify.js");
+  const mA = await openTsar((await minifyTsar(withCtl)).blob), mB = await openTsar((await minifyTsar(without)).blob);
+  assert.equal(mA.programs[0].poolSize, mB.programs[0].poolSize);
+  const kept = await readProgram(mA, 0);
+  assert.deepEqual(parseControlLayers(kept.sections.find((s) => s.fourcc === "ICtl").payload), layers);
+  assert.equal(json(await programBank(mA, 0, { bpm: 125 })), json(await programBank(mB, 0, { bpm: 125 })));
 });
