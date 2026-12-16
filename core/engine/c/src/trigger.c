@@ -730,6 +730,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->attackRampSamples = inst_is_chip(inst) ? 0 : e->attackRampSamples;
     voice->autoVibPhase = 0;
     voice->autoVibTicksSinceTrigger = 0;
+    memset(&voice->autoVibSmooth, 0, sizeof voice->autoVibSmooth);
     voice->nesDpcmCounter = 63;
     memset(&voice->right, 0, sizeof voice->right);
     voice->right.nesDpcmCounter = 63;
@@ -833,9 +834,11 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     } else {
         voice->formant = NULL;
     }
-    if (voice->vibratoRetrig) voice->vibratoLfoPos = 0;
-    if (voice->tremoloRetrig) voice->tremoloLfoPos = 0;
-    if (voice->panbrelloRetrig) voice->panbrelloLfoPos = 0;
+    /* A restart sets smooth random out from the middle line again, as it
+     * puts every other shape back at its start. */
+    if (voice->vibratoRetrig) { voice->vibratoLfoPos = 0; memset(&voice->vibratoSmooth, 0, sizeof voice->vibratoSmooth); }
+    if (voice->tremoloRetrig) { voice->tremoloLfoPos = 0; memset(&voice->tremoloSmooth, 0, sizeof voice->tremoloSmooth); }
+    if (voice->panbrelloRetrig) { voice->panbrelloLfoPos = 0; memset(&voice->panbrelloSmooth, 0, sizeof voice->panbrelloSmooth); }
 }
 
 /* What a trigger of (instId, note) sounds on the foreground voice: only an FM
@@ -991,6 +994,7 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->fadeoutMixStep = src->fadeoutMixStep;
     v->autoVibPhase = src->autoVibPhase;
     v->autoVibTicksSinceTrigger = src->autoVibTicksSinceTrigger;
+    v->autoVibSmooth = src->autoVibSmooth;
     v->currentCutoff = src->currentCutoff;
     v->currentResonance = src->currentResonance;
     v->filterSfMode = src->filterSfMode;

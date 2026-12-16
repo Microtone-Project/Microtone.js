@@ -69,7 +69,8 @@
 #define LFO_SAW_UP 3
 #define LFO_SAW_DOWN 4
 #define LFO_RANDOM 5
-#define LFO_WAVES 6
+#define LFO_SMOOTH_RANDOM 6
+#define LFO_WAVES 7
 
 #define DEQ_LOW_SHELF_BAND 0
 #define DEQ_HIGH_SHELF_BAND 1
@@ -490,13 +491,15 @@ typedef struct {
     double *dryBuf;
 } ImxCtx;
 
-/* One LFO: a U32 phase, a waveform, and (for S&H) its own random stream. */
+/* One LFO: a U32 phase, a waveform, and (for the randoms) its own random
+ * stream: `held` the value drawn at the last wrap, and for smooth random
+ * `from` the value it glides from towards `held` over the cycle. */
 typedef struct {
     TaudImxLfoParams p;
     int64_t phase, inc;
     int kSync, kBpm, kFs;
     int64_t kRate;
-    double held;
+    double held, from;
     uint32_t rng;
 } ImxLfo;
 
@@ -508,8 +511,43 @@ static void lfo_init(ImxLfo *l)
     l->rng = 0x9e3779b9u;
 }
 
-static void lfo_configure(ImxLfo *l, const TaudImxLfoParams *p) { l->p = *p; l->kSync = -1; }
-static void lfo_reset(ImxLfo *l) { l->phase = 0; l->held = 0; l->rng = 0x9e3779b9u; }
+static void lfo_draw(ImxLfo *l);
+static double lfo_value(const ImxLfo *l);
+
+/* A change of waveform INTO smooth random sets it out from where the LFO
+ * stands, towards a fresh target. */
+static void lfo_configure(ImxLfo *l, const TaudImxLfoParams *p)
+{
+    bool was = l->p.wave == LFO_SMOOTH_RANDOM;
+    double at = lfo_value(l);
+    l->p = *p;
+    l->kSync = -1;
+    if (p->wave == LFO_SMOOTH_RANDOM && !was) { l->from = at; lfo_draw(l); }
+}
+
+/* Smooth random sets out from 0 towards its first draw at once; random holds
+ * 0 for its first cycle, as it always did. */
+static void lfo_reset(ImxLfo *l)
+{
+    l->phase = 0; l->held = 0; l->from = 0; l->rng = 0x9e3779b9u;
+    if (l->p.wave == LFO_SMOOTH_RANDOM) lfo_draw(l);
+}
+
+/* A retrigger puts the phase back to 0; smooth random glides on from the value
+ * it had reached, towards the same target, so it never jumps. */
+static void lfo_retrigger(ImxLfo *l)
+{
+    if (l->p.wave == LFO_SMOOTH_RANDOM) l->from = lfo_value(l);
+    l->phase = 0;
+}
+
+/* A wrap: random holds a fresh value, smooth random heads for one from the
+ * value it had arrived at. */
+static void lfo_wrap(ImxLfo *l)
+{
+    if (l->p.wave == LFO_SMOOTH_RANDOM) { l->from = l->held; lfo_draw(l); }
+    else if (l->p.wave == LFO_RANDOM) lfo_draw(l);
+}
 
 /* Phase increment per sample (lfoIncrement): floor(R·2^16 / fs) in Hz mode,
  * floor(2^51·bpm / (5·P·fs)) in sync mode, at most 2^31 − 1. */
@@ -550,7 +588,7 @@ static void lfo_step(ImxLfo *l)
 {
     int64_t next = l->phase + l->inc;
     if (next >= TWO32I) {
-        if (l->p.wave == LFO_RANDOM) lfo_draw(l);
+        lfo_wrap(l);
         l->phase = next - TWO32I;
     } else {
         l->phase = next;
@@ -561,7 +599,7 @@ static void lfo_skip(ImxLfo *l, int n)
 {
     int64_t total = l->phase + l->inc * n;
     int64_t wraps = total >> 32, i;
-    if (l->p.wave == LFO_RANDOM) for (i = 0; i < wraps; i++) lfo_draw(l);
+    for (i = 0; i < wraps; i++) lfo_wrap(l);
     l->phase = total - wraps * TWO32I;
 }
 
@@ -574,6 +612,7 @@ static double lfo_value(const ImxLfo *l)
     case LFO_SQUARE: return ph < 0.5 ? 1 : -1;
     case LFO_SAW_UP: return 2 * ph - 1;
     case LFO_SAW_DOWN: return 1 - 2 * ph;
+    case LFO_SMOOTH_RANDOM: return l->from + (l->held - l->from) * (0.5 - 0.5 * js_cos(PI * ph));
     default: return l->held;
     }
 }
@@ -1487,8 +1526,8 @@ static void unis_reset(ImxUnison *s)
 
 static void unis_retrigger(ImxUnison *s)
 {
-    if (s->p.u.unis.detuneLfo.retrigger) s->lfoD.phase = 0;
-    if (s->p.u.unis.widthLfo.retrigger) s->lfoW.phase = 0;
+    if (s->p.u.unis.detuneLfo.retrigger) lfo_retrigger(&s->lfoD);
+    if (s->p.u.unis.widthLfo.retrigger) lfo_retrigger(&s->lfoW);
 }
 
 static void unis_skip(ImxUnison *s, int frames, const ImxCtx *ctx)

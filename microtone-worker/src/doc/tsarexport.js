@@ -138,3 +138,38 @@ export function buildTsarExport(doc, slots, meta) {
   }
   return b.build(meta);
 }
+
+/** The instruments of `doc` an archive of the whole bank offers as programs
+ *  (§10): every one in use that no other is built from — a layered
+ *  instrument's layers go in with it, not beside it — in slot order, split
+ *  into those that can go into an archive and those that cannot. */
+export function bankTsarSlots(doc) {
+  const used = doc.usedInstrumentSlots().sort((a, b) => a - b);
+  const parts = new Set();
+  for (const s of used) for (const c of bankExportClosure(doc, [s])) if (c !== s) parts.add(c);
+  const roots = used.filter((s) => !parts.has(s));
+  return { slots: roots.filter((s) => tsarExportable(doc, s)), left: roots.filter((s) => !tsarExportable(doc, s)) };
+}
+
+/**
+ * An instrument bank (a parsed .tsii, or a project) as a Taud Sound Archive,
+ * every instrument a program (bankTsarSlots): how the soundfont library takes
+ * a .tsii, and how Microtone Touch's pack is offered beside the soundfonts.
+ * What cannot go into an archive is named in its comment. `meta` as for
+ * buildTsarExport. Returns { blob, programs, left: [names] }; throws when no
+ * instrument can go in.
+ */
+export function buildBankTsar(bank, meta) {
+  const doc = bank instanceof Document ? bank : new Document(bank);
+  const { slots, left } = bankTsarSlots(doc);
+  const names = left.map((s) => unescapeName(doc.instrumentName(s)) || `Instrument ${s}`);
+  if (slots.length === 0) {
+    const err = new Error("no instrument in it can go into a sound archive (only sampled and layered ones can)");
+    err.noPrograms = true;
+    throw err;
+  }
+  const comment = names.length
+    ? `Left out, as a sound archive holds only sampled and layered instruments: ${names.join(", ")}.` : "";
+  const blob = buildTsarExport(doc, slots, { ...meta, comment: [meta.comment, comment].filter(Boolean).join("\n") });
+  return { blob, programs: slots.length, left: names };
+}

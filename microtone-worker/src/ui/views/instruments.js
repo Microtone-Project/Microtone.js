@@ -47,7 +47,7 @@ import { AdvancedZoneEditor } from "./instadvanced.js";
 import { TOTAL_VOICES } from "../../../core/engine/constants.js";
 import { Lamp, liveBrightnessByKey } from "../lamp.js";
 import { showImportInstruments, importFromSf2 } from "../popups/importinst.js";
-import { getSoundfont, getBundledSoundfont } from "../soundfont.js";
+import { getSoundfont, getBundledSoundfont, getTouchSoundfont } from "../soundfont.js";
 import { librarySoundfonts, loadSoundfont } from "../sflibrary.js";
 import {
   envActiveCount, envAddNode, envRemoveNode, envFollowTailSustain, envClampWrap,
@@ -3583,20 +3583,24 @@ function oplGraphFrame(f) {
 /** What the list row and the detail header say this instrument IS. An FM rack
  *  carries its operator count, because that is the number that tells you what
  *  you are looking at ("FM·4" is a patch; "FM·1" is a sample with extra steps). */
-/** New…'s soundfonts when the File view's library holds any: the bundled
- *  GeneralUser GS first (when deployed), then the library's, each with its
- *  note. Null when the library is empty — New… then goes as it always did. */
+/** New…'s soundfonts: the bundled GeneralUser GS first (when deployed), then
+ *  Microtone Touch's instruments, then the File view's library, each with its
+ *  note. Null when there is only one to choose — New… then goes as it always
+ *  did. */
 async function newInstrumentSoundfonts() {
-  const lib = await librarySoundfonts();
-  if (lib.length === 0) return null;
+  const [lib, bundled, touch] = await Promise.all([librarySoundfonts(), getBundledSoundfont(), getTouchSoundfont()]);
   const choices = [];
-  const bundled = await getBundledSoundfont();
   if (bundled) choices.push({ id: "", label: t("sf.builtIn"), load: async () => bundled });
+  if (touch) choices.push({ id: TOUCH_CHOICE, label: t("sf.touchBuiltIn"), note: t("sf.touchNote"), load: async () => touch });
   for (const sf of lib) {
     choices.push({ id: sf.file, label: sf.title, note: sf.note, load: () => loadSoundfont(sf.file) });
   }
-  return choices;
+  return choices.length > 1 ? choices : null;
 }
+
+/** Microtone Touch's id among New…'s choices: no library file can have it
+ *  (they all end in .tsar or .sf2.gz). */
+const TOUCH_CHOICE = ":touch";
 
 const SF_CHOICE_KEY = "microtone-new-inst-soundfont";
 

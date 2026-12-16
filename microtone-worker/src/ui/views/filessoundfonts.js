@@ -1,8 +1,9 @@
 // The File view's Soundfonts tab — the soundfont library (sflibrary.js):
 // soundfonts added here (.sf2 files, a folder of SFZ or of EXS24 instruments,
-// or a Taud Sound Archive as it is) are converted in the background into archives and
-// kept in this browser, each with a note its owner can leave on it; New… and
-// Import MIDI… offer them beside the bundled GeneralUser GS. An archive's
+// an instrument bank (.tsii), or a Taud Sound Archive as it is) are converted
+// in the background into archives and kept in this browser, each with a note
+// its owner can leave on it; New… and Import MIDI… offer them beside the
+// bundled GeneralUser GS (and New… beside Microtone Touch's instruments). An archive's
 // provenance — what it was made from, its copyright, the notes that came with
 // its source — is a button's dialog away.
 //
@@ -119,7 +120,7 @@ export class SoundfontSection {
   async add() {
     // .sfArk and .sfz are offered only to say what to do with them instead
     // const files = await pickFiles(".sf2,.gz,.sfark,.sfz", t("dialog.addSoundfonts"));
-    const files = await pickFiles(".sf2,.gz,.sfz,.exs,.tsar", t("dialog.addSoundfonts"));
+    const files = await pickFiles(".sf2,.gz,.sfz,.exs,.tsar,.tsii", t("dialog.addSoundfonts"));
     if (files.length === 0) return;
     await addSoundfontFiles(files, { confirmReplace });
   }

@@ -116,6 +116,7 @@ static inline size_t te_image_pool_size(size_t len)
 #define LFO_WAVE_RAMP_UP 4
 #define LFO_WAVE_SQUARE_UP 5
 #define LFO_WAVE_SQUARE_DOWN 6
+#define LFO_WAVE_SMOOTH_RANDOM 7
 #define LFO_WAVE_HALF 8
 #define LFO_STEPS_PER_ENTRY 17
 #define AUTOVIB_PHASE_STEPS 1024
@@ -818,6 +819,15 @@ typedef struct {
 
 typedef struct TaudVoice TaudVoice;
 
+/* One LFO's smooth random (LFO_WAVE_SMOOTH_RANDOM, spec §6.2): a fresh target
+ * each half cycle, eased into from the value last read. All zero = fresh:
+ * the next read sets out from the middle line. */
+typedef struct TaudSmoothRandom {
+    int half;       /* the half cycle last read, plus one; 0 = none yet */
+    int from, to;   /* where this half cycle set out from, and where it heads */
+    int last;       /* the value last read */
+} TaudSmoothRandom;
+
 typedef struct {
     int count;
     TaudVoice *voices[FM_MAX_OPERATORS];
@@ -953,6 +963,7 @@ struct TaudVoice {
     int attackRampSamples;
     int autoVibPhase;
     int64_t autoVibTicksSinceTrigger;
+    TaudSmoothRandom autoVibSmooth;
 
     uint32_t activeSamplePtr;
     int activeSampleLength, activeSamplePlayStart, activeSampleLoopStart, activeSampleLoopEnd;
@@ -1038,13 +1049,16 @@ struct TaudVoice {
 
     bool vibratoActive;
     int vibratoLfoPos, vibratoWave;
+    TaudSmoothRandom vibratoSmooth;
     bool vibratoRetrig;
     int vibratoFineShift;
     bool tremoloActive;
     int tremoloLfoPos, tremoloWave;
+    TaudSmoothRandom tremoloSmooth;
     bool tremoloRetrig;
     bool panbrelloActive;
     int panbrelloLfoPos, panbrelloWave;
+    TaudSmoothRandom panbrelloSmooth;
     bool panbrelloRetrig;
     int panbrelloOffset;
     bool glissandoOn;
@@ -1907,8 +1921,8 @@ extern const int32_t FINETUNE_OFFSET[16];
 extern const double META_MIX_GAIN[256];
 void te_build_tables(TaudEngine *e);
 int te_advance_lfo_phase(int pos, int speed);
-int te_lfo_sample(TaudEngine *e, int pos, int wave);
-int te_lfo_sample_wide(TaudEngine *e, int pos, int wave);
+int te_lfo_sample(TaudEngine *e, int pos, int wave, TaudSmoothRandom *smooth);
+int te_lfo_sample_wide(TaudEngine *e, int pos, int wave, TaudSmoothRandom *smooth);
 double te_atten_gain_of(int octet);
 double te_note_val_to_amiga_period(double noteVal);
 int te_amiga_period_to_note_val(double period);

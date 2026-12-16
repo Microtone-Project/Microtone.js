@@ -211,7 +211,8 @@ function slideNibbles(xy) {
  *  vibrato bends DOWN first: its sine and square are Taud's half a cycle on,
  *  and its ramp Taud's ramp down from the middle line; its tremolo goes up
  *  first, as Taud's. It has no random ($3 is a square), no one-sided square
- *  and no ramp up: those, and a phase the other way, are the nearest. */
+ *  and no ramp up: those, and a phase the other way, are the nearest (a sine
+ *  for either random). */
 function ptLfoNibble(arg, pitch, rounded) {
   const W = LFO_WAVE;
   const { wave, keep } = lfoWaveOfCommand(arg);
@@ -221,7 +222,7 @@ function ptLfoNibble(arg, pitch, rounded) {
     x = shape;
     if (half !== pitch) rounded();
   } else {
-    x = shape === W.RAMP_UP ? 1 : shape === W.RANDOM ? 0 : 2;
+    x = shape === W.RAMP_UP ? 1 : shape === W.RANDOM || shape === W.SMOOTH_RANDOM ? 0 : 2;
     rounded();
   }
   return x | (keep ? 4 : 0);

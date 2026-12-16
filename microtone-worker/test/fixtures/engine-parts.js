@@ -26,7 +26,7 @@
 //   P.opl / P.psg              a chip channel keyed by hand
 //   P.samplemod                the sample-modification decoders
 //   P.table(name)              a table of the engine's (SNES_GAUSS, MOD_SIN_TABLE, …)
-//   P.lfoSampleWide, P.advanceLfoPhase, P.equalLoudness, P.encodeSN3D,
+//   P.lfoSampleWide, P.lfoReset, P.advanceLfoPhase, P.equalLoudness, P.encodeSN3D,
 //   P.sampleChannelLayout/Angles, P.hrirTable, and P.pow / P.exp — the
 //   engine's own, for a reference formula that must agree to the bit
 
@@ -181,7 +181,10 @@ export function engineParts(eng = new TaudEngine()) {
       const n = mem.dv.getInt32(box, true);
       return Arr.from(new Arr(x.memory.buffer, p, n));
     },
+    /** One LFO read; smooth random (wave 7) keeps its course between reads
+     *  in the parts' own state, which lfoReset() makes fresh. */
     lfoSampleWide(pos, wave) { return x.tw_part_lfo_sample_wide(e, pos, wave); },
+    lfoReset() { x.tw_part_lfo_reset(); },
     advanceLfoPhase(pos, speed) { return x.tw_part_advance_lfo_phase(pos, speed); },
 
     // ── formant.c ──

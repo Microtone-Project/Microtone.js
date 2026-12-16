@@ -481,17 +481,19 @@ LFO_RANDOM = 3
 LFO_RAMP_UP = 4            # from the trough
 LFO_SQUARE_UP = 5          # up for half a cycle, then the note (Impulse Tracker's)
 LFO_SQUARE_DOWN = 6        # down for half a cycle, then the note (Scream Tracker 3's)
+LFO_SMOOTH_RANDOM = 7      # a fresh target each half cycle, eased into
 LFO_HALF = 8
 
 
 def lfo_s_arg(sub: int, wave: int, keep: bool = False) -> int:
     """The S argument that selects LFO waveform `wave` for S $3 (vibrato),
     $4 (tremolo) or $5 (panbrello): the nibble's low bits the shape (bit 3 the
-    second set: ramp up, square up only, square down only), bit 2 `keep` (the
-    phase carries over a new note), the low byte's bit 7 LFO_HALF."""
+    second set: ramp up, square up only, square down only, smooth random),
+    bit 2 `keep` (the phase carries over a new note), the low byte's bit 7
+    LFO_HALF."""
     shape = wave & 7
-    x = shape if shape <= 3 else {LFO_RAMP_UP: 8, LFO_SQUARE_UP: 9, LFO_SQUARE_DOWN: 0xA}[shape]
-    half = 0x80 if (wave & LFO_HALF) and shape != LFO_RANDOM else 0
+    x = shape if shape <= 3 else 4 + shape   # ramp up $8 … smooth random $B
+    half = 0x80 if (wave & LFO_HALF) and shape not in (LFO_RANDOM, LFO_SMOOTH_RANDOM) else 0
     return (sub << 12) | ((x | (4 if keep else 0)) << 8) | half
 
 

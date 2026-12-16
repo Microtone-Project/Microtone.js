@@ -358,6 +358,53 @@ test("a chain's output does not depend on how the bus is cut into spans", () => 
   }
 });
 
+test("unison's smooth random LFO glides between the held random's values, the same at any span size", () => {
+  /** The unison alone, its detune swept by `wave`: the detune it sets every
+   *  control period, and the output, at `chunk`-frame spans; noteOn at `retrig`. */
+  const run = (wave, chunk, retrig = []) => {
+    const b = M.defaultImixBlock(1);
+    b.equipment.unis = { ...M.defaultEquipment("unis"), detune: 50,
+      detuneLfo: { wave, retrigger: retrig.length > 0, sync: false, rate: 4 * M.FX16, depth: 1 } };
+    const ch = P.imixChain(b, FS, 2, true);
+    const cents = [], out = [];
+    const buf = new Float64Array(2 * 512);
+    for (let s = 0; s < FS; s += chunk) {
+      if (retrig.includes(s)) ch.noteOn();
+      for (let n = 0; n < chunk; n++) { const v = 0.4 * Math.sin((s + n) * 0.031); buf[n] = v; buf[512 + n] = -v; }
+      ch.process(buf, 512, 0, chunk, 125, true);
+      for (let n = 0; n < chunk; n++) out.push(buf[n], buf[512 + n]);
+      cents.push(ch.unisonNow().curCents);
+    }
+    ch.free();
+    return { cents, out };
+  };
+  const a = run(M.IMX_LFO_SMOOTH_RANDOM, 128);
+  for (const chunk of [37 * 2 + 6, 500]) {
+    const c = run(M.IMX_LFO_SMOOTH_RANDOM, chunk).out;
+    for (let i = 0; i < Math.min(a.out.length, c.length); i++) if (a.out[i] !== c[i]) assert.fail(`span ${chunk}, sample ${i}: ${a.out[i]} / ${c[i]}`);
+  }
+  assert.deepEqual(run(M.IMX_LFO_SMOOTH_RANDOM, 128).out, a.out, "one stream, one course");
+  // the detune, read a chunk (2.7 ms) apart: held random jumps at its wraps,
+  // smooth random never moves far — at 4 Hz a glide takes 94 readings
+  const steps = (xs) => xs.slice(1).map((x, i) => Math.abs(x - xs[i]));
+  const held = run(M.IMX_LFO_RANDOM, 128).cents;
+  assert.ok(Math.max(...steps(held)) > 10, `the held random jumps (${Math.max(...steps(held)).toFixed(2)} c)`);
+  assert.ok(Math.max(...steps(a.cents)) < 3, `smooth random glides (${Math.max(...steps(a.cents)).toFixed(2)} c)`);
+  assert.ok(Math.max(...a.cents) - Math.min(...a.cents) > 20, "and wanders");
+  assert.notEqual(a.cents[0], 50, "from the start, not after a cycle held at rest");
+  const r = run(M.IMX_LFO_SMOOTH_RANDOM, 128, [128 * 40, 128 * 200]).cents;
+  assert.ok(Math.max(...steps(r)) < 3, `a retrigger glides on from where it was (${Math.max(...steps(r)).toFixed(2)} c)`);
+});
+
+test("a block with a smooth random LFO round-trips", () => {
+  const b = fullBlock(4);
+  b.equipment.unis.detuneLfo = { wave: M.IMX_LFO_SMOOTH_RANDOM, retrigger: false, sync: false, rate: 2 * M.FX16, depth: 0.4 };
+  const { blocks, problems } = parseImixSection(buildImixSection([b]));
+  assert.deepEqual(problems, []);
+  assert.equal(blocks.get(4).equipment.unis.detuneLfo.wave, M.IMX_LFO_SMOOTH_RANDOM);
+  assert.equal(M.IMX_LFO_WAVES, 7);
+});
+
 test("a chain fed silence goes idle — exactly zero — after every delay inside it has drained", () => {
   const b = M.defaultImixBlock(1);
   b.equipment.verb = { ...M.defaultEquipment("verb"), decay: 0.3 };

@@ -22,4 +22,5 @@ export const VIB_SHAPES = Object.freeze([
   { code: LFO_WAVE.SQUARE_UP, key: "inst.vibSquareUpOnly", glyph: MOTIF.WAVE_SQUARE_UP_ONLY },
   { code: LFO_WAVE.SQUARE_DOWN, key: "inst.vibSquareDownOnly", glyph: MOTIF.WAVE_SQUARE_DOWN_ONLY },
   { code: LFO_WAVE.RANDOM, key: "inst.vibRandom", glyph: MOTIF.WAVE_RANDOM },
+  { code: LFO_WAVE.SMOOTH_RANDOM, key: "inst.vibSmoothRandom", glyph: MOTIF.WAVE_SMOOTH_RANDOM },
 ]);

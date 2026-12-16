@@ -126,7 +126,7 @@ const octavesOfQ = (q) => (2 * Math.asinh(1 / (2 * q))) / Math.LN2;
 /** The LFO waveforms' glyphs, in IMX_LFO_* order (Motif Grid; two periods
  *  each, as the vibrato's buttons show them). */
 const LFO_GLYPH = [MOTIF.WAVE_SINE, MOTIF.WAVE_TRIANGLE, MOTIF.WAVE_SQUARE,
-  MOTIF.WAVE_RAMP_UP, MOTIF.WAVE_RAMP_DOWN, MOTIF.WAVE_RANDOM];
+  MOTIF.WAVE_RAMP_UP, MOTIF.WAVE_RAMP_DOWN, MOTIF.WAVE_RANDOM, MOTIF.WAVE_SMOOTH_RANDOM];
 
 /** The unit each equipment's name is looked up under. */
 const NAME_KEY = {

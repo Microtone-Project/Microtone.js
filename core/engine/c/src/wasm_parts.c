@@ -404,8 +404,15 @@ double tw_part_equal_loudness_db(const TaudEngine *e, double f)
 
 /* ── tables.c ── */
 
+/* One LFO read on its own: smooth random keeps its course in the parts' own
+ * state, which tw_part_lfo_reset makes fresh. */
+static TaudSmoothRandom partSmooth;
+
 TW_EXPORT(tw_part_lfo_sample_wide)
-int tw_part_lfo_sample_wide(TaudEngine *e, int pos, int wave) { return te_lfo_sample_wide(e, pos, wave); }
+int tw_part_lfo_sample_wide(TaudEngine *e, int pos, int wave) { return te_lfo_sample_wide(e, pos, wave, &partSmooth); }
+
+TW_EXPORT(tw_part_lfo_reset)
+void tw_part_lfo_reset(void) { memset(&partSmooth, 0, sizeof partSmooth); }
 
 TW_EXPORT(tw_part_advance_lfo_phase)
 int tw_part_advance_lfo_phase(int pos, int speed) { return te_advance_lfo_phase(pos, speed); }

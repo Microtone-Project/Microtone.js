@@ -1319,11 +1319,11 @@ ProTracker `E5x` maps to Taud `S $2x00` with the same index meaning.
 | $8 | Ramp up | Yes |
 | $9 | Square, up only | Yes |
 | $A | Square, down only | Yes |
+| $B | Smooth random | Yes |
 | $C | Ramp up | No |
 | $D | Square, up only | No |
 | $E | Square, down only | No |
-
-`$B` and `$F` are reserved: write `$8` or `$C`.
+| $F | Smooth random | No |
 
 `$yy` bit 7 (`$80`) starts the shape **half a cycle on**; its other bits are reserved, write 0. Each shape, as it plays:
 
@@ -1339,9 +1339,12 @@ ProTracker `E5x` maps to Taud `S $2x00` with the same index meaning.
 | `S $3280` | Square, down first |
 | `S $3900` | Square, up for half a cycle, then on the note |
 | `S $3A00` | Square, down for half a cycle, then on the note |
-| `S $3300` | Random |
+| `S $3300` | Random: a fresh value every tick, whatever the speed |
+| `S $3B00` | Smooth random: wanders from one random value to the next, two a cycle, eased in and out at the speed's pace |
 
 A positive LFO raises the pitch.
+
+Smooth random is the shape of a synthesiser's "smooth random" LFO, such as Logic's: a vibrato that drifts like a singer's rather than one that wobbles like a machine, a tremolo that breathes, a panbrello that wanders. With `$B` each new note sets it out from the note's own pitch again; with `$F` it carries on from wherever it had wandered.
 
 **Compatibility.** Every tracker's shapes have an exact command:
 
@@ -1354,7 +1357,7 @@ A positive LFO raises the pitch.
 
 ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
 
-**Implementation.** Store `vibrato_waveform` = 4, 5 or 6 when `$x & $8` (by `$x & $3`: 0 and 3 give 4, 1 gives 5, 2 gives 6), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick. Half a cycle on reads the table at `(index + 32) & 63` ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0`.
+**Implementation.** Store `vibrato_waveform` = 4, 5, 6 or 7 when `$x & $8` (by `$x & $3`: 0 gives 4, 1 gives 5, 2 gives 6, 3 gives 7), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick; smooth random draws one each half cycle and eases into it, keeping its course in state of its own ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). Half a cycle on reads the table at `(index + 32) & 63`, and does nothing to either random. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0` and the smooth random's course.
 
 ## S $4xyy — Tremolo LFO waveform
 

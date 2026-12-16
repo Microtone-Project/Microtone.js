@@ -10,6 +10,7 @@
 // plain GeneralUser-GS.sf2 stays as a fallback for trees without the build.
 
 import { pickFile } from "../storage/import-export.js";
+import { parseTaud } from "../../core/format/taud-parse.js";
 import { t } from "./i18n.js";
 import { openTsar, isTsar } from "../../core/format/tsar.js";
 import { gunzipSync } from "../../core/vendor/fflate.esm.js";
@@ -50,6 +51,32 @@ export async function getBundledSoundfont() {
   }
   return bundled;
 }
+
+let touch;          // undefined = not tried, null = unavailable, else {kind: "tsar", name, blob, arc}
+
+/** Microtone Touch's instrument pack as a sound archive, offered beside the
+ *  bundled soundfont (Instruments → New…): the committed .tsii every new
+ *  project starts with (app.js loadStarterBank), made into an archive here
+ *  in memory — fifteen small programs, so there is no file of it to keep in
+ *  step with the pack. Null when the pack cannot be had. */
+export async function getTouchSoundfont() {
+  if (touch !== undefined) return touch;
+  touch = null;
+  try {
+    const res = await fetch(new URL("../../assets/MicrotoneTouch.tsii", import.meta.url));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const pack = parseTaud(new Uint8Array(await res.arrayBuffer()));
+    const { buildBankTsar } = await import("../doc/tsarexport.js");
+    const { blob } = buildBankTsar(pack, { source: "MicrotoneTouch.tsii", name: TOUCH_SOUNDFONT });
+    touch = { kind: "tsar", name: TOUCH_SOUNDFONT, blob, arc: await openTsar(blob) };
+  } catch (err) {
+    console.warn("Microtone Touch's instruments could not be offered:", err);
+  }
+  return touch;
+}
+
+/** The name Microtone Touch's pack goes by as a soundfont. */
+export const TOUCH_SOUNDFONT = "Microtone Touch";
 
 /** Ask the user for an .sf2; null on cancel. The pick is cached for reuse. */
 export async function pickUserSoundfont({ archives = false } = {}) {

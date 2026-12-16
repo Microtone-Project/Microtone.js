@@ -147,5 +147,6 @@ test("chain declarations say what is wrong with them", () => {
   assert.match(c(`limiter: { mix: 0.5 }`), /no option "mix"/);
   assert.match(c(`unison: { voices: 9 }`), /voices must be 2…8/);
   assert.match(c(`unison: { detune_lfo: { rate: 1, period_ticks: 4 } }`), /rate \(Hz\) or its period in ticks, not both/);
+  assert.match(c(`unison: { detune_lfo: { waveform: "smooth" } }`), /"random", "smooth_random"/);
   assert.match(err(`instrument S { wave: "sine", chain: "ROOM" }`), /chain is a chain .* not string/);
 });

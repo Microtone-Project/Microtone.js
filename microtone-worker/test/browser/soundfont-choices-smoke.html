@@ -1,0 +1,92 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>soundfont choices smoke</title></head>
+<body>
+<!-- Instruments → New… offers Microtone Touch's pack beside the bundled
+     GeneralUser GS (soundfont.js getTouchSoundfont), lists its fifteen
+     programs and imports one; the auto-vibrato's shapes include smooth
+     random, drawn in Motif Grid's U+F04C.
+     node tools/browser-smoke.js test/browser/soundfont-choices-smoke.html -->
+<pre id="out"></pre>
+<iframe id="app" src="../../index.html?load=assets/demo_projects/Daisy_bell.taud&view=instruments" style="width:1400px;height:860px;border:0"></iframe>
+<img src="/hang" alt="">
+<script type="module">
+const out = document.getElementById("out");
+let failures = 0;
+const log = (s) => { out.textContent += s + "\n"; };
+const check = (ok, what) => { log((ok ? "ok   " : "FAIL ") + what); if (!ok) failures++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 20000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (performance.now() > end) return null;
+    await sleep(100);
+  }
+}
+
+try {
+  const frame = document.getElementById("app");
+  const win = await until(() => frame.contentWindow?.__microtone?.store.doc && frame.contentWindow?.__microtone.instrumentsView && frame.contentWindow);
+  check(!!win, "the app opened a project in the Instruments view");
+  const d = win.document;
+
+  // the auto-vibrato's shapes: twelve buttons, the last smooth random
+  const iv = win.__microtone.instrumentsView;
+  iv.selected = win.__microtone.store.doc.usedInstrumentSlots()[0];
+  iv.tab = "general";
+  iv.refresh();
+  const waves = await until(() => {
+    const btns = [...d.querySelectorAll("button.wave-btn")];
+    return btns.length ? btns : null;
+  });
+  check(waves?.length === 12, `twelve vibrato shapes (${waves?.length})`);
+  const smooth = waves?.find((b) => b.title === "smooth random");
+  check(!!smooth && smooth.textContent === "", "smooth random has its own glyph");
+  if (smooth) {
+    check(await win.document.fonts.load(`16px "Motif Grid"`, "").then((f) => f.length > 0), "Motif Grid is loaded for it");
+    const r = d.createRange(); r.selectNodeContents(smooth);
+    check(r.getBoundingClientRect().width > 10, `the glyph has ink width (${r.getBoundingClientRect().width.toFixed(1)} px)`);
+  }
+
+  // New…: the picker offers Microtone Touch
+  const add = [...d.querySelectorAll(".side-toolbar-inst button")].find((b) => b.textContent === "New…");
+  check(!!add, "New… is there");
+  add.click();
+  const pick = await until(() => d.querySelector("dialog.import-modal .import-source select"));
+  check(!!pick, "New… opens on a choice of soundfonts");
+  const labels = pick ? [...pick.options].map((o) => o.textContent) : [];
+  log("     choices: " + labels.join(" | "));
+  check(labels[0] === "GeneralUser GS (built in)" && labels[1] === "Microtone Touch (built in)", "GeneralUser GS, then Microtone Touch");
+  pick.value = [...pick.options].find((o) => o.textContent.startsWith("Microtone Touch")).value;
+  pick.dispatchEvent(new Event("change"));
+  const rows = await until(() => {
+    const r = [...d.querySelectorAll("dialog.import-modal .import-row:not(.dim)")];
+    return r.length >= 15 ? r : null;
+  });
+  check(rows?.length === 15, `fifteen programs (${rows?.length})`);
+  const names = rows ? rows.map((r) => r.querySelector(".name")?.textContent) : [];
+  log("     programs: " + names.join(", "));
+  check(names[0] === "Piano" && names[14] === "Rim", "Piano first, Rim last");
+  const note = d.querySelector("dialog.import-modal .import-source-note");
+  check(note && !note.hidden && /starter set/.test(note.textContent), "its note says what it is");
+
+  // import the Pad
+  const before = win.__microtone.store.doc.usedInstrumentSlots().length;
+  const padRow = rows.find((r) => r.querySelector(".name")?.textContent === "Pad");
+  padRow.querySelector("input[type=checkbox]").click();
+  d.querySelector("dialog.import-modal .modal-buttons .proceed").click();
+  const after = await until(() => {
+    const n = win.__microtone.store.doc.usedInstrumentSlots().length;
+    return n > before ? n : null;
+  });
+  check(after === before + 1, `one instrument came in (${before} → ${after})`);
+  const doc = win.__microtone.store.doc;
+  const pad = doc.usedInstrumentSlots().find((s) => doc.instrumentName(s) === "Pad");
+  check(pad !== undefined, "it is the Pad");
+} catch (err) {
+  check(false, "threw: " + (err?.stack ?? err));
+}
+log(`FAILURES: ${failures}`);
+</script>
+</body></html>

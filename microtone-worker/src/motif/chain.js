@@ -80,7 +80,7 @@ const DEQ_BAND = {
  *  HS), and where each sits in the piece's fixed band list. */
 const DEQ_BANDS = { low_shelf: 0, bell_1: 2, bell_2: 3, bell_3: 4, bell_4: 5, high_shelf: 1 };
 const LFO = {
-  waveform: oneOf({ sine: 0, triangle: 1, square: 2, saw_up: 3, saw_down: 4, random: 5 }),
+  waveform: oneOf({ sine: 0, triangle: 1, square: 2, saw_up: 3, saw_down: 4, random: 5, smooth_random: 6 }),
   rate: ranged("lfoHz", FX16, " Hz"), period_ticks: ranged("lfoQt", TICK_QT, " ticks"),
   depth: ranged("lfoDepth"), restart: bool,
 };

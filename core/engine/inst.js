@@ -39,10 +39,15 @@ function makeEnv(defaultValue) {
 
 /** LFO waveforms — S $3x/$4x/$5x and an instrument's auto-vibrato (engine
  *  spec §6.2; the C engine's LFO_WAVE_*). HALF starts the shape half a cycle
- *  on: sine down first, a ramp from the middle line, a square from the trough. */
+ *  on: sine down first, a ramp from the middle line, a square from the trough.
+ *  The two randoms have no phase, and ignore it. */
 export const LFO_WAVE = Object.freeze({
-  SINE: 0, RAMP_DOWN: 1, SQUARE: 2, RANDOM: 3, RAMP_UP: 4, SQUARE_UP: 5, SQUARE_DOWN: 6, HALF: 8,
+  SINE: 0, RAMP_DOWN: 1, SQUARE: 2, RANDOM: 3, RAMP_UP: 4, SQUARE_UP: 5, SQUARE_DOWN: 6, SMOOTH_RANDOM: 7,
+  HALF: 8,
 });
+
+/** Is `wave` (an LFO_WAVE code) one of the randoms, which HALF does not move? */
+export const lfoWaveIsRandom = (wave) => (wave & 7) === LFO_WAVE.RANDOM || (wave & 7) === LFO_WAVE.SMOOTH_RANDOM;
 
 /** Byte 186's auto-vibrato waveform: bits 2…4 the shape, bit 7 HALF. */
 export function vibWaveOfFlag(flag) {
@@ -54,7 +59,7 @@ export function flagWithVibWave(flag, wave) {
   return (flag & ~0x9c) | ((wave & 7) << 2) | ((wave & LFO_WAVE.HALF) << 4);
 }
 
-const LFO_SECOND_SET = [LFO_WAVE.RAMP_UP, LFO_WAVE.SQUARE_UP, LFO_WAVE.SQUARE_DOWN, LFO_WAVE.RAMP_UP];
+const LFO_SECOND_SET = [LFO_WAVE.RAMP_UP, LFO_WAVE.SQUARE_UP, LFO_WAVE.SQUARE_DOWN, LFO_WAVE.SMOOTH_RANDOM];
 
 /** The waveform an S $3x/$4x/$5x command selects, from its 16-bit argument:
  *  `{ wave, keep }`, keep = bit 2 (the phase carries over a new note). */
@@ -68,8 +73,8 @@ export function lfoWaveOfCommand(arg) {
  *  OR in `sub << 12`. */
 export function lfoCommandBits(wave, keep = false) {
   const shape = wave & 7;
-  const x = shape <= 3 ? shape : shape === LFO_WAVE.RAMP_UP ? 8 : shape === LFO_WAVE.SQUARE_UP ? 9 : 0xa;
-  return ((x | (keep ? 4 : 0)) << 8) | ((wave & LFO_WAVE.HALF) && shape !== LFO_WAVE.RANDOM ? 0x80 : 0);
+  const x = shape <= 3 ? shape : 4 + shape;   // the second set: ramp up $8 … smooth random $B
+  return ((x | (keep ? 4 : 0)) << 8) | ((wave & LFO_WAVE.HALF) && !lfoWaveIsRandom(wave) ? 0x80 : 0);
 }
 
 /**

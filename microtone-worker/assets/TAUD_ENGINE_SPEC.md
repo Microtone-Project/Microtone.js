@@ -1396,14 +1396,32 @@ An 8-bit speed byte therefore spans the same rate range as a 4-bit nibble with 1
 | 4 — ramp up | `(index << 2) − $7F`, the ramp down negated | from the trough |
 | 5 — square up only | `+$7F` for the first half, 0 for the second | above the note, then on it (Impulse Tracker's) |
 | 6 — square down only | `−$7F` for the first half, 0 for the second | below the note, then on it (Scream Tracker 3's) |
+| 7 — smooth random | A fresh random target each half cycle, eased into from the value last read (below) | from the middle line |
 
-A positive value raises the pitch, the volume or the pan's right-hand side. Waveform 7 reads as 3.
+A positive value raises the pitch, the volume or the pan's right-hand side.
+
+**Smooth random.** Waveform 3 jumps to a fresh value on every tick, whatever the speed; waveform 7 wanders, at the speed's pace — a synthesiser's "smooth random" LFO. Each LFO that can play it (a lane's vibrato, tremolo and panbrello, a voice's auto-vibrato) keeps four integers of its own: `half` (which half cycle it last read, plus one; 0 = none yet), `from`, `to` and `last`, all 0 when the LFO is fresh. A read at table index `index` (the phase scale's, as above) is:
+
+```
+h = (index >> 5) + 1                      # the half cycle: entries 0…31, 32…63
+if h ≠ half:
+    from = last
+    to   = (rand() & $FF) − $80           # the same draw as waveform 3
+    half = h
+k    = index & 31
+last = from + ((to − from) × ($7F − SINE[16 + k])) ÷ 254     # ÷ truncates towards zero
+return last
+```
+
+`SINE` is the 64-entry table of waveform 0, read a quarter cycle on: `$7F − SINE[16 + k]` runs from 0 to 253 along a half cosine, so the value leaves `from` and arrives at `to` with no slope at either end, and a half cycle that begins sets out from exactly where the last one stopped — the curve never jumps and never turns a corner. A target is drawn only where the half cycle changes, so at speed 0 the value stays where it set out; two draws a cycle give it as many turns as the sine has crests and troughs at the same speed. A fresh LFO's first read draws its first target and returns 0, so it sets out from the middle line. The half-cycle bit does nothing to it, as to waveform 3.
+
+What makes an LFO fresh is what puts every other shape back at its start: a voice's trigger and a `Q` retrigger for the auto-vibrato, and for a lane's three a new note while that LFO restarts on one (`S $3x` and friends with bit 2 of `x` clear). A lane whose LFO keeps its phase across notes keeps its course too. An NNA ghost carries its auto-vibrato's course with it, as it carries the phase.
 
 **Half a cycle on.** Every waveform but random may also be read **half a cycle on**: the index is `(index + 32) & 63` before the table is read, so the shape starts where it would otherwise be halfway through — the sine down first, the ramp down and the ramp up from the middle line, the square from the trough (and the one-sided squares on the note). It is part of the waveform, applied where the table is read and never where the phase is reset: a phase that carries over a note keeps its place, and switching between a shape and its half-cycle twin moves the sound at once. 32 entries is exactly half a cycle on both phase scales (544 of 1088 steps, 512 of 1024), so the shift is exact. On random it does nothing. It is what gives the trackers' shapes exactly: ProTracker's and FastTracker 2's vibrato bends the pitch down first in all three shapes (its ramp is the ramp down from the middle line), and FastTracker 2's auto-vibrato ramps start on the middle line.
 
-`S $3x`, `S $4x` and `S $5x` select waveforms 4, 5 and 6 with bit 3 of `x` (`$8`, `$9`, `$A`; `$C`, `$D`, `$E` with no restart on a note; `$B` and `$F` are reserved and read as `$8` and `$C`), and half a cycle on with bit 7 of the argument's low byte ([Note Effects](TAUD_NOTE_EFFECTS.md)). An instrument's auto-vibrato selects its waveform with its own field, and half a cycle on with a bit beside it ([File Format §7.1](TAUD_FILE_FORMAT.md), byte 186; an `Ixmp` patch's byte 30).
+`S $3x`, `S $4x` and `S $5x` select waveforms 4, 5, 6 and 7 with bit 3 of `x` (`$8`, `$9`, `$A`, `$B`; `$C`, `$D`, `$E`, `$F` with no restart on a note), and half a cycle on with bit 7 of the argument's low byte ([Note Effects](TAUD_NOTE_EFFECTS.md)). An instrument's auto-vibrato selects its waveform with its own field, and half a cycle on with a bit beside it ([File Format §7.1](TAUD_FILE_FORMAT.md), byte 186; an `Ixmp` patch's byte 30).
 
-Waveform 3 is genuinely random and is the reason some songs never render bit-identically twice ([§13](#13-determinism)).
+Waveforms 3 and 7 are genuinely random and are the reason some songs never render bit-identically twice ([§13](#13-determinism)).
 
 ### 6.3 Scheduled events
 
@@ -2064,7 +2082,7 @@ Hz:    inc = floor(R · 2^16 / fs)                     R the 16.16 rate in hertz
 sync:  inc = floor(2^51 · bpm / (5 · P · fs))          P the 16.16 period in quarter ticks
 ```
 
-(the second needs 64-bit integers), capped at 2³¹ − 1. A tick is `fs × 2.5 ÷ bpm` samples and a quarter tick a quarter of it. The waveform at phase `φ = phase ÷ 2³²`: sine `sin 2πφ`; triangle `4φ` / `2 − 4φ` / `4φ − 4` over the quarters; square `+1` then `−1`; saw up `2φ − 1`; saw down `1 − 2φ`; random — a value held for a cycle, drawn at each wrap as `2 · x ÷ 2³² − 1` from the LFO's own xorshift32 (13, 17, 5) seeded with `$9E3779B9` at reset. A retrigger sets the phase to 0. The modulated parameter is `value × (1 + depth × lfo)`, clamped to its range, re-evaluated every **16 samples** on a free-running per-piece counter.
+(the second needs 64-bit integers), capped at 2³¹ − 1. A tick is `fs × 2.5 ÷ bpm` samples and a quarter tick a quarter of it. The waveform at phase `φ = phase ÷ 2³²`: sine `sin 2πφ`; triangle `4φ` / `2 − 4φ` / `4φ − 4` over the quarters; square `+1` then `−1`; saw up `2φ − 1`; saw down `1 − 2φ`; random — a value held for a cycle, drawn at each wrap as `2 · x ÷ 2³² − 1` from the LFO's own xorshift32 (13, 17, 5) seeded with `$9E3779B9` at reset; **smooth random** — the same draws, glided between: `from + (held − from) × (1 − cos πφ) ÷ 2`, where `held` is the last value drawn and `from` the value the LFO set out from, so it arrives at each draw as its cycle ends and never jumps. At each wrap smooth random sets `from` to `held` and draws again. A reset sets `from` and `held` to 0 and, on smooth random, draws at once (so it sets out from 0 straight away, where random holds 0 for its first cycle); a change of waveform to smooth random sets `from` to the LFO's value of that moment and draws. A retrigger sets the phase to 0; on smooth random it first sets `from` to the value of that moment, so the glide carries on from there to the same target. The cosine is the engine's own (`js_cos`), so the curve is the same bits everywhere. The modulated parameter is `value × (1 + depth × lfo)`, clamped to its range, re-evaluated every **16 samples** on a free-running per-piece counter.
 
 **`itrm`** multiplies by `10^(dB ÷ 20)`.
 

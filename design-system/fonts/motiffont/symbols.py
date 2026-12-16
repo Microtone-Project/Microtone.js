@@ -441,6 +441,27 @@ def wave_random(c):
     return stroke(nodes, c.nib, "vcut", "vcut")
 
 
+SMOOTH_RANDOM_LEVELS = (0.0, 0.85, -0.75, 0.4)
+
+
+def wave_smooth_random(c):
+    """Smooth random: a fresh level each half period, eased into by a half
+    cosine as the engine eases (so the curve is flat at every level and turns
+    no corner), from the middle line where a fresh LFO starts and back to it
+    at the edge, so that two copies join."""
+    a = WAVE_AMP
+    levels = [MID + a * v for v in SMOOTH_RANDOM_LEVELS] + [MID + a * SMOOTH_RANDOM_LEVELS[0]]
+    seg = 1200 / (len(levels) - 1)
+
+    def at(t):
+        i = min(int(t * (len(levels) - 1)), len(levels) - 2)
+        f = t * (len(levels) - 1) - i
+        e = (1 - math.cos(math.pi * f)) / 2
+        return (seg * (i + f), levels[i] + (levels[i + 1] - levels[i]) * e)
+
+    return stroke(sample(at, 0.0, 1.0, 64), c.nib, "vcut", "vcut")
+
+
 # ── the table ──────────────────────────────────────────────────────────────
 # (code point, glyph name, advance in cells, design)
 
@@ -494,6 +515,7 @@ GRID_PUA = [
     (0xF049, "uniF049", 2, wave_square_down),
     (0xF04A, "uniF04A", 2, wave_square_up_only),
     (0xF04B, "uniF04B", 2, wave_square_down_only),
+    (0xF04C, "uniF04C", 2, wave_smooth_random),
 ]
 
 

@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
 import { EffectOp } from "../../core/engine/tables.js";
+import { LFO_WAVE, lfoWaveOfCommand, lfoCommandBits } from "../../core/engine/inst.js";
+import { setRandomSource, makeSeededRandom } from "../../core/engine/rng.js";
 import { engineParts } from "../fixtures/engine-parts.js";
 
 const STEPS = 17; // phase steps per table entry (1088 = 64 × 17)
@@ -27,6 +29,8 @@ test("S $3x, S $4x and S $5x read one encoding: bit 3 the ramp up, bit 2 no rest
     [0x0, 0, true], [0x1, 1, true], [0x2, 2, true], [0x3, 3, true],
     [0x4, 0, false], [0x5, 1, false], [0x6, 2, false], [0x7, 3, false],
     [0x8, 4, true], [0xc, 4, false],
+    [0x9, 5, true], [0xd, 5, false], [0xa, 6, true], [0xe, 6, false],
+    [0xb, 7, true], [0xf, 7, false],
   ];
   for (const [x, wave, restart] of cases) {
     for (const [sub, w, r] of [[3, "vibratoWave", "vibratoRetrig"], [4, "tremoloWave", "tremoloRetrig"],
@@ -36,4 +40,84 @@ test("S $3x, S $4x and S $5x read one encoding: bit 3 the ramp up, bit 2 no rest
       assert.equal(!!v[r], restart, `S $${sub.toString(16)}${x.toString(16)}: ${r}`);
     }
   }
+});
+
+test("the page's encoding of a waveform is the engine's, smooth random ($B, $F) included", () => {
+  for (let wave = 0; wave < 16; wave++) {
+    for (const keep of [false, true]) {
+      const bits = lfoCommandBits(wave, keep);
+      const back = lfoWaveOfCommand(bits);
+      const random = (wave & 7) === LFO_WAVE.RANDOM || (wave & 7) === LFO_WAVE.SMOOTH_RANDOM;
+      assert.equal(back.wave, random ? wave & 7 : wave, `wave ${wave}: the randoms drop the half cycle`);
+      assert.equal(back.keep, keep);
+    }
+  }
+  assert.equal(lfoCommandBits(LFO_WAVE.SMOOTH_RANDOM), 0xb00);
+  assert.equal(lfoCommandBits(LFO_WAVE.SMOOTH_RANDOM, true), 0xf00);
+});
+
+/** Smooth random read `ticks` times at `speed`, from a fresh state, and the
+ *  phase each read was at. */
+function smoothWalk(P, speed, ticks, wave = LFO_WAVE.SMOOTH_RANDOM) {
+  P.lfoReset();
+  const out = [];
+  let pos = 0;
+  for (let i = 0; i < ticks; i++) {
+    out.push({ pos, v: P.lfoSampleWide(pos, wave) });
+    pos = P.advanceLfoPhase(pos, speed);
+  }
+  return out;
+}
+
+test("smooth random sets out from the middle line and eases to a fresh target each half cycle", () => {
+  const P = engineParts();
+  const walk = smoothWalk(P, STEPS, 64 * 8);       // one table entry a tick, eight cycles
+  assert.equal(walk[0].v, 0, "a fresh LFO starts on the middle line");
+  const half = (pos) => Math.floor(pos / STEPS) >> 5;
+  const targets = [];
+  for (let i = 1; i < walk.length; i++) {
+    const { pos, v } = walk[i], prev = walk[i - 1];
+    assert.ok(v >= -0x80 && v <= 0x7f, `in range at tick ${i}`);
+    // the steepest step of a half cosine over 32 entries, across the full range
+    assert.ok(Math.abs(v - prev.v) <= Math.ceil(255 * Math.sin(Math.PI / 32)), `no jump at tick ${i}: ${prev.v} → ${v}`);
+    if (half(pos) !== half(prev.pos)) {
+      assert.equal(v, prev.v, `a new half cycle sets out from where the last one stopped (tick ${i})`);
+      targets.push(prev.v);
+    }
+  }
+  assert.ok(new Set(targets).size > 8, `it wanders: ${targets.join(" ")}`);
+});
+
+test("smooth random's course is the stream's, at any speed, and the half-cycle bit moves nothing", () => {
+  /** Parts on an engine whose stream starts at `seed`. */
+  const seeded = (seed) => {
+    setRandomSource(makeSeededRandom(seed));
+    try { return engineParts(new TaudEngine()); } finally { setRandomSource(Math.random); }
+  };
+  for (const speed of [5, 17, 100, 255]) {
+    const a = smoothWalk(seeded(7), speed, 400);
+    const b = smoothWalk(seeded(7), speed, 400, LFO_WAVE.SMOOTH_RANDOM | LFO_WAVE.HALF);
+    for (const { v } of a) assert.ok(v >= -0x80 && v <= 0x7f);
+    assert.deepEqual(b.map((x) => x.v), a.map((x) => x.v), `speed ${speed}: HALF moves nothing`);
+    assert.deepEqual(smoothWalk(seeded(7), speed, 400).map((x) => x.v), a.map((x) => x.v),
+      `speed ${speed}: one seed, one course`);
+  }
+  const still = smoothWalk(seeded(7), 0, 50);
+  assert.ok(still.every(({ v }) => v === 0), "at speed 0 it stays where it set out");
+});
+
+test("an auto-vibrato of smooth random keeps its course on the voice, and an NNA ghost carries it on", () => {
+  const P = engineParts();
+  const v = P.voice();
+  v.activeVibratoWaveform = LFO_WAVE.SMOOTH_RANDOM;
+  v.activeVibratoSpeed = 64;     // a cycle every 16 ticks
+  v.activeVibratoDepth = 255;
+  const deltas = [];
+  for (let i = 0; i < 40; i++) deltas.push(P.advanceAutoVibrato(v));
+  assert.equal(deltas[0], 0, "from the middle line");
+  assert.ok(deltas.some((d) => d !== 0), "and away from it");
+  assert.ok(v.autoVibSmooth.half !== 0, "the course is the voice's");
+  const g = P.ghostVoice(v, 0);
+  assert.deepEqual([g.autoVibSmooth.half, g.autoVibSmooth.from, g.autoVibSmooth.to, g.autoVibSmooth.last],
+    [v.autoVibSmooth.half, v.autoVibSmooth.from, v.autoVibSmooth.to, v.autoVibSmooth.last]);
 });

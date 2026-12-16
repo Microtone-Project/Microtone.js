@@ -139,7 +139,8 @@ export const IMX_LFO_SQUARE = 2;
 export const IMX_LFO_SAW_UP = 3;
 export const IMX_LFO_SAW_DOWN = 4;
 export const IMX_LFO_RANDOM = 5;
-export const IMX_LFO_WAVES = 6;
+export const IMX_LFO_SMOOTH_RANDOM = 6;
+export const IMX_LFO_WAVES = 7;
 
 /** 16.16 fixed point: one unit. */
 export const FX16 = 65536;

@@ -189,8 +189,8 @@ function fineSlide(letter, m, linear, rounded) {
 
 /** Impulse Tracker's LFO waveform (S3x/S4x/S5x, a sample's Vit) for a Taud
  *  LFO_WAVE code: IT's sine (up first), ramp down (from the crest), square (up
- *  only) and random are Taud's exactly; every other shape is the nearest, and
- *  `exact` false. */
+ *  only) and random are Taud's exactly; every other shape is the nearest (the
+ *  smooth random IT's random), and `exact` false. */
 function itLfoWave(wave) {
   const W = LFO_WAVE;
   switch (wave) {
@@ -200,6 +200,7 @@ function itLfoWave(wave) {
     case W.RANDOM: case W.RANDOM | W.HALF: return { x: 3, exact: true };
   }
   const shape = wave & 7;
+  if (shape === W.SMOOTH_RANDOM) return { x: 3, exact: false };   // IT's random, unsmoothed
   return { x: shape === W.SINE ? 0 : shape === W.RAMP_DOWN || shape === W.RAMP_UP ? 1 : 2, exact: false };
 }
 

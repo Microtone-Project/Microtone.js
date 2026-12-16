@@ -195,13 +195,34 @@ void te_build_tables(TaudEngine *e)
 
 int te_advance_lfo_phase(int pos, int speed) { return (pos + speed) % LFO_PHASE_STEPS; }
 
-/* `wave` is LFO_WAVE_* (0…6), plus LFO_WAVE_HALF to read the shape half a
+static int lfo_random_byte(TaudEngine *e) { return ((int)(te_random(e) * 256) & 0xff) - 0x80; }
+
+/* Smooth random at table entry `idx` (spec §6.2): each half cycle (32
+ * entries) heads for a fresh random target, setting out from the value last
+ * read and eased by a half cosine — the sine table read a quarter cycle on —
+ * so it neither jumps nor turns a corner. A target is drawn only where the
+ * half cycle changes, or on the first read after a reset. */
+static int lfo_smooth_random(TaudEngine *e, int idx, TaudSmoothRandom *s)
+{
+    int half = (idx >> 5) + 1;
+    if (s->half != half) {
+        s->from = s->last;
+        s->to = lfo_random_byte(e);
+        s->half = half;
+    }
+    s->last = s->from + ((s->to - s->from) * (0x7f - MOD_SIN_TABLE[16 + (idx & 31)])) / 254;
+    return s->last;
+}
+
+/* `wave` is LFO_WAVE_* (0…7), plus LFO_WAVE_HALF to read the shape half a
  * cycle on (spec §6.2): sine down first, the ramps from the middle line, the
  * square from the trough. 32 entries is half the table exactly, on both phase
- * scales. Random has no phase and ignores it. */
-int te_lfo_sample(TaudEngine *e, int pos, int wave)
+ * scales. The randoms have no phase and ignore it; smooth random keeps its
+ * course in `smooth`, the LFO's own. */
+int te_lfo_sample(TaudEngine *e, int pos, int wave, TaudSmoothRandom *smooth)
 {
     int idx = ((unsigned)pos >> 2) & 0x3f;
+    if ((wave & 7) == LFO_WAVE_SMOOTH_RANDOM) return lfo_smooth_random(e, idx, smooth);
     if (wave & LFO_WAVE_HALF) idx = (idx + 32) & 0x3f;
     switch (wave & 7) {
     case LFO_WAVE_SINE: return MOD_SIN_TABLE[idx];
@@ -210,13 +231,13 @@ int te_lfo_sample(TaudEngine *e, int pos, int wave)
     case LFO_WAVE_RAMP_UP: return (idx << 2) - 0x7f;   /* ramp down negated */
     case LFO_WAVE_SQUARE_UP: return idx < 32 ? 0x7f : 0;
     case LFO_WAVE_SQUARE_DOWN: return idx < 32 ? -0x7f : 0;
-    default: return ((int)(te_random(e) * 256) & 0xff) - 0x80;   /* 3, and 7 */
+    default: return lfo_random_byte(e);   /* 3 */
     }
 }
 
-int te_lfo_sample_wide(TaudEngine *e, int pos, int wave)
+int te_lfo_sample_wide(TaudEngine *e, int pos, int wave, TaudSmoothRandom *smooth)
 {
-    return te_lfo_sample(e, (pos / LFO_STEPS_PER_ENTRY) << 2, wave);
+    return te_lfo_sample(e, (pos / LFO_STEPS_PER_ENTRY) << 2, wave, smooth);
 }
 
 double te_atten_gain_of(int octet) { return octet <= 0 ? 1.0 : META_MIX_GAIN[octet & 0xff]; }

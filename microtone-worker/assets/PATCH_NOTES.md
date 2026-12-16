@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.4.0 (2026-12-16)
+## Version 5.4.0 (2026-12-17)
 
 **Two gigabits of sample RAM**: a project's sample memory now grows from 8 MB up to 256 MB as you fill it, so big multisampled instruments, whole soundfont banks and long recordings fit without being squeezed down.
 
@@ -51,6 +51,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Piano, electric piano, bass, pluck, lead, pad and organ in `$01`–`$07`, and a drum kit of eight (kick, snare, closed and open hats, clap, two toms and a rim) in `$08`–`$0F`.
 - **Instruments: None** in the dialog's Layout section starts a project with no instruments, as before.
 - An Instruments view with no instruments says so, with a button to add some, instead of showing an empty instrument's fields all at zero.
+- Instruments → **New…** offers the same fifteen as **Microtone Touch**, beside the built-in GeneralUser GS and your soundfont library, so any of them can be brought into a project that started without them.
+- **Add soundfont…** in File → Soundfonts also takes an instrument bank (`.tsii`) and keeps it as a sound archive, each of its instruments one that **New…** offers; FM racks, chip, formant and lyric instruments cannot go into an archive, and **About** names any it left out.
 
 **The grids paint much faster with Narrow arguments on**: the Timeline and the pattern panes drop to roughly half the frame time they took, close to the plain grid's.
 
@@ -62,6 +64,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Switching between them keeps about the same time to full depth, and a fade-in set to 0 puts the switch back to **Time**.
 - Before, an instrument with both Sweep and Rate set played only its Sweep while still showing the Rate. Such an instrument now opens with its Rate cleared, and it sounds exactly as before.
 - Advanced Edit's per-zone auto-vibrato override works the same way.
+
+**A new LFO shape, smooth random**: vibrato, tremolo, panbrello and an instrument's auto-vibrato can wander from one random value to the next instead of wobbling, like a synthesiser's smooth random LFO.
+
+- It glides to a fresh random value twice a cycle, at the speed you set, with no jumps and no corners, so a vibrato drifts like a singer's and a tremolo breathes.
+- Write `S $3B00` (vibrato), `S $4B00` (tremolo) or `S $5B00` (panbrello); `$F` in place of `$B` carries the drift on across notes instead of setting out from each new note's own pitch.
+- The Instruments view's vibrato shapes gain a button for it, and so does Advanced Edit's per-zone override.
+- The Mixing tab's unison LFOs (detune and width) gain it too, beside their held **Random**: the same random values, glided between instead of stepped. In a Motif chain it is `waveform: "smooth_random"`.
+- Exported to Impulse Tracker it becomes IT's random, and to ProTracker a sine.
 
 **A long soundfont sample sustains the way a minified one does**: importing an instrument whose recording is too long for a sample (more than 65535 frames, without room to shrink it whole) now gives it the loop that Minify makes, in place of the old seam-matched loop and ten-second fade.
 

@@ -116,6 +116,7 @@ static void restart_voice(TaudEngine *e, TaudVoice *v)
     v->fadeoutMixStep = 0.0;
     v->autoVibPhase = 0;
     v->autoVibTicksSinceTrigger = 0;
+    memset(&v->autoVibSmooth, 0, sizeof v->autoVibSmooth);
     v->filterY1 = 0.0; v->filterY2 = 0.0; v->filterX1 = 0.0; v->filterX2 = 0.0;
     v->right.filterY1 = 0.0; v->right.filterY2 = 0.0;
     v->right.filterX1 = 0.0; v->right.filterX2 = 0.0;
@@ -640,7 +641,7 @@ void te_apply_tracker_tick(TaudEngine *e)
         /* Vibrato (H/U). */
         pitchToMixer = voice->noteVal;
         if (voice->vibratoActive) {
-            int sine = te_lfo_sample_wide(e, voice->vibratoLfoPos, voice->vibratoWave);
+            int sine = te_lfo_sample_wide(e, voice->vibratoLfoPos, voice->vibratoWave, &voice->vibratoSmooth);
             int pitchDelta = asr32(sine * voice->mem.huDepth, voice->vibratoFineShift);
             pitchToMixer = dclamp(voice->noteVal + pitchDelta, 0x20, 0xffff);
             voice->vibratoLfoPos = te_advance_lfo_phase(voice->vibratoLfoPos, voice->mem.huSpeed);
@@ -665,7 +666,7 @@ void te_apply_tracker_tick(TaudEngine *e)
 
         /* Tremolo (R). */
         if (voice->tremoloActive) {
-            int sine = te_lfo_sample_wide(e, voice->tremoloLfoPos, voice->tremoloWave);
+            int sine = te_lfo_sample_wide(e, voice->tremoloLfoPos, voice->tremoloWave, &voice->tremoloSmooth);
             int volDelta = asr32(sine * voice->mem.rDepth, 9);
             voice->rowVolume = iclamp(voice->noteVolume + volDelta * e->volStep, 0, e->volMax);
             voice->tremoloLfoPos = te_advance_lfo_phase(voice->tremoloLfoPos, voice->mem.rSpeed);
@@ -673,7 +674,7 @@ void te_apply_tracker_tick(TaudEngine *e)
 
         /* Panbrello (Y). */
         if (voice->panbrelloActive) {
-            int sine = te_lfo_sample_wide(e, voice->panbrelloLfoPos, voice->panbrelloWave);
+            int sine = te_lfo_sample_wide(e, voice->panbrelloLfoPos, voice->panbrelloWave, &voice->panbrelloSmooth);
             voice->panbrelloOffset = asr32(sine * voice->mem.yDepth, 7);
             voice->panbrelloLfoPos = te_advance_lfo_phase(voice->panbrelloLfoPos, voice->mem.ySpeed);
         } else {

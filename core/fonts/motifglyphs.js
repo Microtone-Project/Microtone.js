@@ -62,6 +62,7 @@ export const MOTIF = Object.freeze({
   WAVE_SQUARE_DOWN: "\uF049",
   WAVE_SQUARE_UP_ONLY: "\uF04A",
   WAVE_SQUARE_DOWN_ONLY: "\uF04B",
+  WAVE_SMOOTH_RANDOM: "\uF04C",
 });
 
 /** Unicode's own accidentals, one cell (Unicode 18.0 for the last five). */

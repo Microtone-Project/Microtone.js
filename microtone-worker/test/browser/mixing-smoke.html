@@ -212,7 +212,9 @@ function painted(cv) {
 
   // ── 3b. item 247: the LFO's waveform pushbuttons and the mix tool's DC ──
   const waveBtns = [...unitEl("unis").querySelectorAll(".mst-seg button.wave-btn")];
-  check(waveBtns.length === 12, "the unison's two LFOs have six waveform pushbuttons each", String(waveBtns.length));
+  check(waveBtns.length === 14, "the unison's two LFOs have seven waveform pushbuttons each", String(waveBtns.length));
+  check(waveBtns[6].title === "Smooth random" && waveBtns[6].textContent === "\uF04C\uF04C",
+    "…the seventh is smooth random, in its own glyph", waveBtns[6].title);
   check(waveBtns[1].title === "Triangle" && waveBtns[1].textContent === "\uF045\uF045",
     "…the second draws a triangle in Motif Grid", waveBtns[1].title);
   check(win.getComputedStyle(waveBtns[1]).fontFamily.includes("Motif Grid"), "…in the grid's face",

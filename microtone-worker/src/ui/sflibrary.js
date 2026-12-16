@@ -48,6 +48,7 @@ import {
 } from "../../core/format/tsar.js";
 import { TSAR_DOCU_NAMES } from "../../core/format/tsar-write.js";
 import { minifyTsar } from "../../core/format/tsar-minify.js";
+import { parseTaud } from "../../core/format/taud-parse.js";
 import { gunzipSync } from "../../core/vendor/fflate.esm.js";
 import { showBanner } from "./components/banner.js";
 import { showNotice } from "./components/modal.js";
@@ -84,7 +85,7 @@ export function showSoundfontLibrary() { showLibrary?.(); }
 
 /** The name a soundfont is shown under: its file name without the extensions. */
 export function soundfontTitle(name) {
-  return name.replace(/(\.taud)?\.sf2(\.gz)?$/i, "").replace(/\.tsar(\.gz)?$/i, "");
+  return name.replace(/(\.taud)?\.sf2(\.gz)?$/i, "").replace(/\.(tsar|tsii)(\.gz)?$/i, "");
 }
 
 /** The stored soundfonts, by name: [{ file, title, kind: "tsar"|"sf2", size,
@@ -268,6 +269,10 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
     let bytes;
     try {
       bytes = /\.gz$/i.test(f.name) ? await gunzipBlob(f) : new Uint8Array(await f.arrayBuffer());
+      // An instrument bank (.tsii) is made into an archive here, every
+      // instrument a program (tsarexport.js buildBankTsar): what is left out
+      // is said in the archive's comment.
+      if (/\.tsii(\.gz)?$/i.test(f.name)) bytes = await bankArchive(bytes, title, f.name);
       if (isTsar(bytes)) await openTsar(bytes);   // whole enough to read: else it says why
       else if (!isSf2(bytes)) throw new Error(t("sf.notSf2"));
     } catch (err) {
@@ -289,6 +294,20 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
     taken++;
   }
   return taken;
+}
+
+/** An instrument bank's bytes (.tsii) as an archive's (§10), named `title`. */
+async function bankArchive(bytes, title, source) {
+  let bank;
+  try { bank = parseTaud(bytes); } catch { bank = null; }
+  if (bank?.kind !== "tsii") throw new Error(t("sf.notTsii"));
+  const { buildBankTsar } = await import("../doc/tsarexport.js");
+  try {
+    const { blob } = buildBankTsar(bank, { source, name: title, docs: await tsarDocs() });
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch (err) {
+    throw err.noPrograms ? new Error(t("sf.tsiiNone")) : err;
+  }
 }
 
 /** The older soundfont(s) of `title` (a .taud.sf2.gz, or the parts a folder

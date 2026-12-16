@@ -20,8 +20,9 @@ import { minifyTsar } from "../../core/format/tsar-minify.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { Document } from "../../src/doc/document.js";
-import { tsarExportable, buildTsarExport } from "../../src/doc/tsarexport.js";
+import { tsarExportable, buildTsarExport, bankTsarSlots, buildBankTsar } from "../../src/doc/tsarexport.js";
 import { tsarBank } from "../../src/doc/tsarbank.js";
+import { widenInstrumentVolEnv } from "../../src/doc/volenv.js";
 import { parseLoopsSection, loopsGuard, ILUP_RECORD } from "../../core/format/loops-section.js";
 import { nearestMinifloat } from "../../core/format/samplefit.js";
 import { MINIFLOAT_LUT } from "../../core/engine/minifloat.js";
@@ -134,6 +135,39 @@ test("only sampled and layered instruments go into an archive", () => {
   const fm = demo("Eighth.taud");   // every instrument an FM rack
   assert.deepEqual(fm.selectableInstrumentSlots().filter((s) => tsarExportable(fm, s)), []);
   assert.throws(() => buildTsarExport(fm, [fm.selectableInstrumentSlots()[0]], { source: "x", docs }));
+});
+
+test("an instrument bank as an archive: Microtone Touch's pack, each instrument a program that imports as it was", async () => {
+  const pack = parseTaud(new Uint8Array(readFileSync(root + "assets/MicrotoneTouch.tsii")));
+  const doc = new Document(parseTaud(new Uint8Array(readFileSync(root + "assets/MicrotoneTouch.tsii"))));
+  const { blob, programs, left } = buildBankTsar(pack, { source: "MicrotoneTouch.tsii", name: "Microtone Touch", docs });
+  assert.equal(programs, 15);
+  assert.deepEqual(left, []);
+  const arc = await openTsar(await bytesOf(blob));
+  assert.equal(arc.info.INAM, "Microtone Touch");
+  assert.equal(arc.info.ICMT ?? "", "", "nothing left out, nothing said");
+  assert.deepEqual(arc.programs.map((p) => p.name),
+    ["Piano", "Electric piano", "Bass", "Pluck", "Lead", "Pad", "Organ",
+     "Kick", "Snare", "Closed hat", "Open hat", "Clap", "Low tom", "High tom", "Rim"]);
+  const { doc: bank, roots } = await tsarBank(arc, arc.programs.map((p) => p.index));
+  const image = (d) => d.sampleInstImage;
+  const record = (d, slot) => d._writerInput().sampleInstImage.subarray(SAMPLEBIN_SIZE + slot * 256, SAMPLEBIN_SIZE + slot * 256 + 256);
+  for (const [k, slot] of doc.usedInstrumentSlots().sort((a, b) => a - b).entries()) {
+    const a = doc.instruments[slot], b = bank.instruments[roots[k]];
+    assert.deepEqual(image(bank).subarray(b.samplePtr, b.samplePtr + b.sampleLength),
+      image(doc).subarray(a.samplePtr, a.samplePtr + a.sampleLength), `${slot}: its sample`);
+    // its volume envelope 8-bit, as an import into a project makes it (volenv.js)
+    const want = widenInstrumentVolEnv(Uint8Array.from(record(doc, slot)), null).record;
+    assert.deepEqual(record(bank, roots[k]).subarray(4), want.subarray(4), `${slot}: its record, but where its sample lies`);
+  }
+});
+
+test("a bank's archive: a layered instrument's layers go in with it, and what cannot go in is named", () => {
+  const fm = demo("Eighth.taud");   // every instrument an FM rack
+  const { slots, left } = bankTsarSlots(fm);
+  assert.deepEqual(slots, []);
+  assert.ok(left.length > 0 && left.every((s) => fm.instruments[s].isFm), "only the racks, never their operators");
+  assert.throws(() => buildBankTsar(fm, { source: "Eighth.taud", docs }), (err) => err.noPrograms === true);
 });
 
 /** A program of one record playing `frames` frames of a 16-bit sample (a

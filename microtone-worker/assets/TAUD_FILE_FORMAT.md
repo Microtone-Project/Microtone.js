@@ -506,7 +506,7 @@ At the default 50 Hz tick rate: stored 1 ≈ 20.5 s, stored 32 ≈ 640 ms, store
 | Bits | Field |
 |---|---|
 | `Nnn` (0…1, 5) | New Note Action: 0 = key-off, 1 = note cut, 2 = continue, 3 = note fade, 4 = release (see below) |
-| `www` (2…4) | Auto-vibrato waveform: 0 = sine, 1 = ramp down, 2 = square, 3 = random, 4 = ramp up, 5 = square up only, 6 = square down only; 7 reads as 3 ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)) |
+| `www` (2…4) | Auto-vibrato waveform: 0 = sine, 1 = ramp down, 2 = square, 3 = random, 4 = ramp up, 5 = square up only, 6 = square down only, 7 = smooth random ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)) |
 | `H` (7) | The auto-vibrato waveform starts **half a cycle on**: the sine down first, a ramp from the middle line, a square from the trough. Ignored with random |
 | `R` (6) | On retrigger (`Q`): 0 = note cut, the note restarts in place; 1 = follow the New Note Action, the outgoing sound ghosted as a fresh note would ghost it ([Engine Specification §5.7](TAUD_ENGINE_SPEC.md)) |
 
@@ -1722,7 +1722,7 @@ Band 0 is a low shelf, band 1 a high shelf, bands 2…5 bells. Each band is a **
 | +20 | `LFO` | The detune's LFO, 12 bytes |
 | +32 | `LFO` | The width's LFO, 12 bytes |
 
-An **LFO** record: `U8` waveform (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down, 5 random sample-and-hold), `U8` flags (bit 0 **trigger on note**: every note of the instrument restarts the cycle; bit 1 **sync**: the rate is a period in quarter ticks), `U16` **RESERVED**, `U32` rate — 16.16 **hertz** (0.01…40) when not synced, a 16.16 period in **quarter ticks** (1…4096; a tick is four) when synced — and `F32` depth, 0…1.
+An **LFO** record: `U8` waveform (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down, 5 random sample-and-hold, 6 smooth random — the same random values glided between), `U8` flags (bit 0 **trigger on note**: every note of the instrument restarts the cycle; bit 1 **sync**: the rate is a period in quarter ticks), `U16` **RESERVED**, `U32` rate — 16.16 **hertz** (0.01…40) when not synced, a 16.16 period in **quarter ticks** (1…4096; a tick is four) when synced — and `F32` depth, 0…1.
 
 **`verb` — reverb** (24 bytes; wet/dry)
 
@@ -2107,3 +2107,5 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-09 | LFO waveforms ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): auto-vibrato waveforms 5 (square up only) and 6 (square down only); byte 186 bit 7 and an `Ixmp` patch's byte 30 bit 3 start the auto-vibrato **half a cycle on**. A record or patch written before has neither (5 and 6 were undefined), so it sounds as it did |
 | 2026-12-10 | `ILup` — sample loops ([§9.23](#9-23-ilup-sample-loops)): a record's or a patch's sample with a list of up to eight loops, each forward or ping-pong, repeated a number of times, in a **phase** of the note (always, held only, after release only), a forward loop crossfaded into its start over a number of frames, linearly or at equal power, its geometry in 32 bits, in a guarded entry; the eighth Project-Data section a player must honour. A file without the section is unchanged |
 | 2026-12-16 | The sample pool is 8, 16, 32, 64, 128 or 256 MiB ([§3](#3-sample-and-instrument-image)), read off the image's length, the instrument bin right after it; a file with the 8 MiB pool is unchanged. A metainstrument is recognised by **bit 31** of its sample pointer alone ([§7](#7-instrument-records)); writers still put `$FFFF` in its high half. A formant instrument and its lyric recipes, whose pointers are 24 bits, are made from the first 16 MiB ([§7.6](#pool-references)) |
+| 2026-12-16 | LFO waveform 7, **smooth random** ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): byte 186's `www` and an `Ixmp` patch's byte 30, and `S $3B`/`$3F` (and the same for `S $4x`, `S $5x`), which were reserved. Waveform 7 read as random before, and no writer made it |
+| 2026-12-17 | `IMix` LFO waveform 6, **smooth random** ([§9.15](#9-15-imix-instrument-mixing-chains), [Engine Spec §12.4](TAUD_ENGINE_SPEC.md#12-4-instrument-mixing-chains)). A reader that predates it finds the waveform undefined and drops the block as invalid, so the instruments play dry there |
