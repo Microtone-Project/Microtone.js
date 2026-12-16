@@ -3110,7 +3110,7 @@ button.nota-assign { font-size: 0.85rem; }
 /* ▶ hears the row's instrument before it is imported (item 387). */
 .import-row .import-play { padding: 0 0.4rem; min-width: 1.8rem; line-height: 1.3; }
 .import-source { margin-bottom: 0.6rem; }
-.import-source-note { margin: 0.3rem 0 0; font-style: italic; }
+.import-source-note, .import-replace-note { margin: 0.3rem 0 0; font-style: italic; }
 .import-error { color: var(--err-fg); margin: 0.4rem 0 0; }
 
 /* ── import progress popup (conversion spinner + streaming log) ── */

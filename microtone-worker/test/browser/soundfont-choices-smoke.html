@@ -3,7 +3,8 @@
 <body>
 <!-- Instruments → New… offers Microtone Touch's pack beside the bundled
      GeneralUser GS (soundfont.js getTouchSoundfont), lists its fifteen
-     programs and imports one; the auto-vibrato's shapes include smooth
+     programs and imports one, then Replaces one of the song's instruments
+     with another (item 424); the auto-vibrato's shapes include smooth
      random, drawn in Motif Grid's U+F04C.
      node tools/browser-smoke.js test/browser/soundfont-choices-smoke.html -->
 <pre id="out"></pre>
@@ -84,6 +85,39 @@ try {
   const doc = win.__microtone.store.doc;
   const pad = doc.usedInstrumentSlots().find((s) => doc.instrumentName(s) === "Pad");
   check(pad !== undefined, "it is the Pad");
+
+  // Replace (item 424): the song's first instrument becomes Touch's Piano, in its own slot
+  const store = win.__microtone.store;
+  const target = doc.usedInstrumentSlots().find((s) => s <= 0xff && s !== pad);
+  const oldName = doc.instrumentName(target);
+  const usedBefore = doc.usedInstrumentSlots().filter((s) => s <= 0xff);
+  add.click();
+  const pick2 = await until(() => d.querySelector("dialog.import-modal .import-source select"));
+  pick2.value = [...pick2.options].find((o) => o.textContent.startsWith("Microtone Touch")).value;
+  pick2.dispatchEvent(new Event("change"));
+  const rows2 = await until(() => {
+    const r = [...d.querySelectorAll("dialog.import-modal .import-row:not(.dim)")];
+    return r.length >= 15 ? r : null;
+  });
+  const replace = d.querySelector("dialog.import-modal .import-opt select");
+  check(replace && replace.value === "", "Replace offers itself, set to nothing");
+  replace.value = String(target);
+  replace.dispatchEvent(new Event("change"));
+  const proceed = d.querySelector("dialog.import-modal .modal-buttons .proceed");
+  check(proceed.textContent === "Replace", `Proceed says Replace (${proceed.textContent})`);
+  const rnote = d.querySelector("dialog.import-modal .import-replace-note");
+  check(rnote && !rnote.hidden && /Only the zones/.test(rnote.textContent), `the song plays it: trimmed (${rnote?.textContent})`);
+  const box = (name) => rows2.find((r) => r.querySelector(".name")?.textContent === name).querySelector("input[type=checkbox]");
+  box("Bass").click();
+  box("Piano").click();
+  check(!box("Bass").checked && box("Piano").checked && !proceed.disabled, "one program at a time");
+  proceed.click();
+  const done = await until(() => (doc.instrumentName(target) === "Piano" ? true : null));
+  check(done, `$${target.toString(16)} ${oldName} → ${doc.instrumentName(target)}`);
+  check(JSON.stringify(doc.usedInstrumentSlots().filter((s) => s <= 0xff)) === JSON.stringify(usedBefore),
+    "no instrument number came or went");
+  store.undo.undo();
+  check(doc.instrumentName(target) === oldName, "one undo brings it back");
 } catch (err) {
   check(false, "threw: " + (err?.stack ?? err));
 }

@@ -26,6 +26,8 @@ import { addSoundfontFiles } from "../sflibrary.js";
 import { openTsar, programBank, TSAR_NO_BANK, TSAR_NO_PROGRAM, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT }
   from "../../../core/format/tsar.js";
 import { tsarBank } from "../../doc/tsarbank.js";
+import { slotDemand } from "../../doc/cleanup.js";
+import { planReplaceInstrument, replaceInstrumentOp, replaceBudget, trimBankTo } from "../../doc/replaceinst.js";
 import { foldLevels } from "../../doc/levelfold.js";
 import { renderInstrumentPreview } from "../../../core/audio/offline-render.js";
 import { SamplePreview } from "../samplepreview.js";
@@ -268,11 +270,13 @@ function stereoTag() {
  * picked programs are imported as they are (tsarBank). With `libraryFile`
  * (the File it was picked as) a Save to library button also keeps the
  * soundfont in the File view's library — converted in the background, whether
- * or not anything is imported now.
+ * or not anything is imported now. The Replace choice (`replaceSlot` opens on
+ * one) puts ONE picked program in place of an instrument of the project's,
+ * with only the zones that instrument's notes reach (replaceinst.js).
  */
 export function importFromSf2(store, fileName, sf2Bytes,
                               { choices = null, initial = null, onChoose = null, libraryFile = null,
-                                tsar = null } = {}) {
+                                tsar = null, replaceSlot = null } = {}) {
   let arc = tsar;                  // the archive up, when the source is one
   return new Promise((resolve) => {
     const dlg = document.createElement("dialog");
@@ -320,12 +324,28 @@ export function importFromSf2(store, fileName, sf2Bytes,
     stereoBox.type = "checkbox";
     stereoLab.title = t("import.sf2StereoTitle");
     stereoLab.append(stereoBox, document.createTextNode(" " + t("import.sf2Stereo")));
+    // Replace (item 424): one program in place of one of the project's
+    // instruments, bringing only what that instrument's notes reach.
+    const replaceLab = el("label", "import-opt", t("import.replaceLabel") + " ");
+    replaceLab.title = t("import.replaceTitle");
+    const replacePick = document.createElement("select");
+    replacePick.append(new Option(t("import.replaceNone"), ""));
+    for (const s of store.doc.usedInstrumentSlots().filter((x) => x >= 1 && x <= 0xff)) {
+      const name = store.doc.instrumentName(s);
+      replacePick.append(new Option(`$${s.toString(16).toUpperCase().padStart(2, "0")}${name ? " " + name : ""}`, String(s)));
+    }
+    if (replaceSlot !== null && [...replacePick.options].some((o) => o.value === String(replaceSlot))) {
+      replacePick.value = String(replaceSlot);
+    }
+    replaceLab.append(replacePick);
+    const replaceNote = el("p", "import-replace-note dim", "");
+    const target = () => (replacePick.value === "" ? null : Number(replacePick.value));
     const errEl = el("p", "import-error", "");
     errEl.hidden = true;
     const { row: btnRow, proceed: okBtn, cancel: cancelBtn, alternatives: [saveBtn] } = actionRow({
       cancel: true,
       alternatives: libraryFile ? [{ label: t("sf.saveToLibrary"), title: t("sf.saveToLibraryTitle") }] : [],
-      proceed: { label: "Import", disabled: true },
+      proceed: { label: t("common.import"), disabled: true },
     });
     saveBtn?.addEventListener("click", async () => {
       saveBtn.disabled = true;
@@ -336,7 +356,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
       else saveBtn.disabled = false;
     });
 
-    dlg.append(h, ...(choices ? [source] : []), bar, list, stereoLab, statusEl, errEl, btnRow);
+    dlg.append(h, ...(choices ? [source] : []), bar, list, stereoLab, replaceLab, replaceNote, statusEl, errEl, btnRow);
     document.body.appendChild(dlg);
     const preview = new SamplePreview(() => store.audio?.context ?? null);
     const finish = (result) => { preview.dispose(); dlg.close(); dlg.remove(); resolve(result); };
@@ -353,8 +373,29 @@ export function importFromSf2(store, fileName, sf2Bytes,
     const updateTally = () => {
       const n = picked().length;
       tally.textContent = `${n} selected`;
-      okBtn.disabled = n === 0;
+      okBtn.disabled = n === 0 || (target() !== null && n !== 1);
     };
+    // A replacement takes one program: ticking a row unticks the rest.
+    const showReplace = () => {
+      const slot = target();
+      allBtn.disabled = slot !== null;
+      okBtn.textContent = slot === null ? t("common.import") : t("import.replaceGo");
+      replaceNote.hidden = slot === null;
+      if (slot === null) return;
+      const name = `$${slot.toString(16).toUpperCase().padStart(2, "0")}`;
+      replaceNote.textContent = slotDemand(store.doc, slot)
+        ? t("import.replaceTrim", { slot: name })
+        : t("import.replaceWhole", { slot: name });
+      const on = rows.filter((r) => r.box.checked);
+      for (const r of on.slice(1)) r.box.checked = false;
+      updateTally();
+    };
+    replacePick.addEventListener("change", showReplace);
+    list.addEventListener("change", (e) => {
+      if (target() === null || !e.target.checked) return;
+      for (const r of rows) if (r.box !== e.target) r.box.checked = false;
+      updateTally();
+    });
     const applyFilter = () => {
       const q = filter.value.trim().toLowerCase();
       for (const r of rows) {
@@ -474,6 +515,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
     } else {
       listPresets();
     }
+    showReplace();
 
     okBtn.addEventListener("click", async (e) => {
       e.preventDefault();
@@ -484,6 +526,32 @@ export function importFromSf2(store, fileName, sf2Bytes,
       try {
         const bpm = bpmNow();
         let src, topLevel;
+        const slot = target();
+        if (slot !== null) {
+          // what the instrument's notes reach, and the room it leaves: an
+          // archive's program is cut to it before a sample is read
+          const demand = slotDemand(store.doc, slot);
+          if (arc) {
+            ({ doc: src, roots: topLevel } = await tsarBank(arc, selection,
+              { bpm, fold: !stereoBox.checked, budget: replaceBudget(store.doc, slot), demands: [demand],
+                onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
+          } else {
+            const tsii = await buildSf2Bank(sf2Bytes, selection, { bpm, stereo: stereoBox.checked, onStatus: status });
+            src = new Document(foldLevels(parseTaud(tsii)));
+            topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
+            trimBankTo(src, topLevel[0], demand);
+          }
+          const plan = planReplaceInstrument(store.doc, slot, src, topLevel[0]);
+          if (plan.error) {
+            errEl.textContent = plan.error;
+            errEl.hidden = false;
+            okBtn.disabled = false;
+            return;
+          }
+          store.undo.apply(replaceInstrumentOp(plan));
+          finish({ firstSlot: slot, count: plan.imp.insts.length });
+          return;
+        }
         if (arc) {
           // the programs as they are, one bank, in the order listed
           // fitted into the room the project's pool has left (§9.4)

@@ -32,6 +32,10 @@ import { foldLevels } from "./levelfold.js";
  * @param opts.onProgress  (fraction) => void
  * @param opts.trim a Document whose song plays program k on slot k + 1 (the
  *          tpif over an empty bank): keep only the patches it can strike
+ * @param opts.demands in place of `trim`: per program, in the order given, the
+ *          triggers it must answer (cleanup.js slotDemand: what a project
+ *          plays on the instrument the program replaces), or null to keep
+ *          the program whole
  * @param opts.budget the pool bytes the programs may take together (§9.4):
  *          the free space of the project they go to; a whole pool by default
  * @param opts.keepLevels leave the attenuation where the archive has it
@@ -43,15 +47,19 @@ import { foldLevels } from "./levelfold.js";
  *          whose programs are imported as they are, or a budget too small
  *          for the programs' own instruments).
  */
-export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, budget = POOL_MAX, keepLevels = false } = {}) {
+export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, demands = null,
+                                                budget = POOL_MAX, keepLevels = false } = {}) {
   const bank = new Document(bankParsed(new Uint8Array(SAMPLEINST_SIZE)));
   const roots = [];
   const levels = keepLevels ? (b) => b : foldLevels;
-  const demands = trim ? collectCellDemands(trim) : null;
+  const song = trim ? collectCellDemands(trim) : null;
+  // program k's triggers, as its own slot 1's; null = keep it whole
   const demandOf = (k) => {
-    const d = demands.get(k + 1);
+    const d = song ? song.get(k + 1) : demands?.[k];
+    if (!song && !d) return null;
     return new Map(d ? [[1, copyDemand(d)]] : []);
   };
+  const trims = song !== null || (demands ?? []).some(Boolean);
   let sources;
   if (arc.version === 1) {
     // already fitted: each as it is, then trimmed as a bank
@@ -59,8 +67,9 @@ export async function tsarBank(arc, programs, { bpm = null, fold = false, onProg
     for (const [k, i] of programs.entries()) {
       onProgress?.(0.5 * k / programs.length);
       const src = new Document(levels(await programBank(arc, i, { bpm, fold })));
-      if (demands) {
-        const cut = planIxmpCleanup(src, { demands: demandOf(k) });
+      const d = demandOf(k);
+      if (d) {
+        const cut = planIxmpCleanup(src, { demands: d });
         if (!cut.noop) cleanupBankOp(cut).apply(src);
       }
       sources.push(src);
@@ -68,14 +77,14 @@ export async function tsarBank(arc, programs, { bpm = null, fold = false, onProg
   } else {
     const banks = await programBanks(arc, programs, {
       bpm, fold, budget, onProgress: (f) => onProgress?.(0.9 * f),
-      trim: demands ? (k, lp) => trimLoose(lp, demandOf(k)) : null,
+      trim: trims ? (k, lp) => { const d = demandOf(k); if (d) trimLoose(lp, d); } : null,
     });
     sources = banks.map((b) => new Document(levels(b)));
   }
   for (const [k, src] of sources.entries()) {
     const plan = planImport(bank, src, [1]);
     if (plan.error) {
-      throw Object.assign(new Error(`${arc.programs[i].name}: ${plan.error}`),
+      throw Object.assign(new Error(`${arc.programs[programs[k]]?.name ?? `#${programs[k]}`}: ${plan.error}`),
         { pool: plan.error.startsWith("Sample pool full") });
     }
     applyPlan(bank, plan);

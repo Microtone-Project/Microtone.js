@@ -1081,6 +1081,18 @@ function expandMetaDemands(doc, demands) {
   }
 }
 
+/** Everything the document can demand of `slot` — its own notes, and what
+ *  reaches it as a metainstrument's layer or another instrument's release
+ *  (expandMetaDemands) — as a demand of its own; null when nothing plays it.
+ *  A replacement (replaceinst.js) trims the incoming program to it. */
+export function slotDemand(doc, slot) {
+  const demands = collectCellDemands(doc);
+  expandMetaDemands(doc, demands);
+  const d = demands.get(slot & 0x3ff);
+  if (!d || (d.pairs.size === 0 && d.wildVolNotes.size === 0 && d.wildNoteVols.size === 0 && !d.wildBoth)) return null;
+  return copyDemand(d);
+}
+
 /** Note probes that see every distinct answer resolvePatch can give `patches`:
  *  one inside each band the patch pitch boundaries cut. */
 function noteProbes(patches) {
@@ -1555,7 +1567,8 @@ export function planDeleteInstrument(doc, slot, opts = {}) {
  * not be one of the instruments going. Same plan shape as planDeleteInstrument,
  * with `slots` for `from`.
  */
-export function planDeleteInstruments(doc, slots, { freeSamples = false, reassignTo = null, deleteLowChildren = false } = {}) {
+export function planDeleteInstruments(doc, slots, { freeSamples = false, reassignTo = null, deleteLowChildren = false,
+                                                     keepReferences = false } = {}) {
   if (!doc.sampleInstImage) return { error: "This project has no sample+instrument image." };
   const primary = [...new Set([...slots].map((x) => x & 0x3ff))];
   if (primary.length === 0) return { error: "No instruments selected." };
@@ -1578,23 +1591,27 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
   const rewiredMetas = [];
   const emptiedMetas = [];
   const pitchChanges = []; // a repacked table keeps its survivors' pitch extensions (§9.18)
+  // With `keepReferences` (a replacement, replaceinst.js) the PRIMARY slots
+  // are about to be filled again: a metainstrument layering one, or a formant
+  // instrument singing through one, keeps pointing at it.
+  const rewireSet = keepReferences ? new Set([...deleteSet].filter((x) => !primary.includes(x))) : deleteSet;
   for (const o of doc.usedInstrumentSlots()) {
     if (deleteSet.has(o)) continue;
     const oi = doc.instruments[o];
     // A formant instrument whose OPL source goes sings its own sample again.
-    if (oi.isFormant && deleteSet.has(oi.formant.srcInst)) {
+    if (oi.isFormant && rewireSet.has(oi.formant.srcInst)) {
       remapFormantSource(image.subarray(recOff(o), recOff(o) + 256), () => undefined);
       rewiredMetas.push(o);
       continue;
     }
-    if (!oi.metaLayers || !oi.metaLayers.some((l) => deleteSet.has(l.instIdx & 0x3ff))) continue;
+    if (!oi.metaLayers || !oi.metaLayers.some((l) => rewireSet.has(l.instIdx & 0x3ff))) continue;
     // A type-4 rack is addressed BY POSITION, so a doomed operator is MUTED in
     // place rather than repacked out — compacting the table would slide every
     // operator after it under a word of the algorithm that meant another one.
     const fm = oi.isFm;
     const kept = fm
-      ? oi.metaLayers.map((l) => (deleteSet.has(l.instIdx & 0x3ff) ? { ...l, instIdx: 0 } : l))
-      : oi.metaLayers.filter((l) => !deleteSet.has(l.instIdx & 0x3ff));
+      ? oi.metaLayers.map((l) => (rewireSet.has(l.instIdx & 0x3ff) ? { ...l, instIdx: 0 } : l))
+      : oi.metaLayers.filter((l) => !rewireSet.has(l.instIdx & 0x3ff));
     // A rack whose PRINCIPAL operator is gone sounds nothing at all (§5.5.1), so
     // it is emptied like a layer table with nothing left in it.
     const dead = fm ? kept[0].instIdx === 0 : kept.length === 0;

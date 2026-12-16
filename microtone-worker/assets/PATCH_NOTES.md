@@ -15,6 +15,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A formant instrument, and the lyrics it sings, are still made from samples in the first 16 MB of the memory; the formant editor only offers those, and new material for it is placed there.
 - Online projects can now be up to 20 MB each, up from 10.
 
+**Replace an instrument with a soundfont program, bringing only what the song plays**: Instruments → **New…** (and **Import…** of a soundfont) has a **Replace** choice that puts the program you pick in place of one of the project's instruments.
+
+- Every note that played the old instrument plays the new one, in the same number; layered instruments and FM racks built on it keep it.
+- Only the zones and velocity layers those notes can reach come in, and from the soundfont library the rest of the program is never even read — so a sampled piano with thousands of zones costs only the notes the song uses. If nothing plays the instrument yet, the whole program comes in.
+- The old instrument's samples are freed in the same step, and its mixing chain stays unless the new instrument brings its own. One undo puts the old instrument back.
+
 **Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
 
 - Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.

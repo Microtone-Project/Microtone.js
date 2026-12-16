@@ -172,10 +172,11 @@ function freeExtents(census, regions = [], exempt = []) {
 
 /** The bytes of `doc`'s pool no sample, channel or region holds: what an
  *  import into it may take (a Taud Sound Archive's fit, TAUD_SOUND_ARCHIVE.md
- *  §9.4, is given it as its budget). */
-export function poolFreeBytes(doc) {
+ *  §9.4, is given it as its budget). `freeing` ([{ptr, len}]) counts spans an
+ *  edit in the same step gives back (a replaced instrument's samples). */
+export function poolFreeBytes(doc, freeing = []) {
   if (!doc.sampleInstImage) return POOL_MAX;
-  return freeExtents(doc.sampleList(), doc.sampleRegions()).reduce((n, e) => n + e.len, 0);
+  return freeExtents(doc.sampleList(), doc.sampleRegions(), freeing).reduce((n, e) => n + e.len, 0);
 }
 
 /** Merge {ptr,len} extents into ascending, non-touching ones. */
@@ -231,8 +232,11 @@ function remapMetaLayerSlots(rec, slotMap) {
  *   writeSnam: boolean,
  *   slotMap: Map<srcSlot, destSlot>, newSampleBytes, dedupedSamples,
  * }
+ * `at` (Map srcSlot → destSlot) pins a selected top-level instrument to a slot
+ * of the destination's, which must be empty (a replacement empties it first:
+ * replaceinst.js); everything else takes slots as usual.
  */
-export function planImport(destDoc, srcDoc, selectedSlots) {
+export function planImport(destDoc, srcDoc, selectedSlots, { at = null } = {}) {
   // The source's loop lists (§9.23), as they stand there (re-anchored).
   const srcLoops = typeof srcDoc.loopEntries === "function" ? srcDoc.loopEntries() : null;
   if (destDoc.sampleInstImage === null) {
@@ -266,10 +270,17 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
   //    range only once the auxiliary one is full ──
   const taken = new Set(destDoc.usedInstrumentSlots());
   const slotMap = new Map();
+  for (const [srcSlot, dest] of at ?? []) {
+    if (!topLevel.has(srcSlot)) continue;
+    if (taken.has(dest)) return { error: `Instrument slot $${dest.toString(16).toUpperCase().padStart(2, "0")} is not empty.` };
+    taken.add(dest);
+    slotMap.set(srcSlot, dest);
+  }
   let low = 1, high = 1023;
   const nextLow = () => { while (low <= 255 && taken.has(low)) low++; return low <= 255 ? low : null; };
   const nextHigh = () => { while (high >= 256 && taken.has(high)) high--; return high >= 256 ? high : null; };
   for (const srcSlot of ordered) {
+    if (slotMap.has(srcSlot)) continue;
     const dest = topLevel.has(srcSlot) ? nextLow() : (nextHigh() ?? nextLow());
     if (dest === null) {
       return {

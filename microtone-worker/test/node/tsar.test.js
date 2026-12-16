@@ -29,11 +29,16 @@ import { gunzipSync } from "node:zlib";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif } from "../../src/doc/document.js";
 import { tsarBank, tsarPoolNeed, tsarSelection } from "../../src/doc/tsarbank.js";
+import { planReplaceInstrument, replaceInstrumentOp, replaceBudget } from "../../src/doc/replaceinst.js";
+import { slotDemand } from "../../src/doc/cleanup.js";
+import { planImport, poolFreeBytes } from "../../src/doc/bankmerge.js";
+import { importBankOp, setMetaRecordOp } from "../../src/doc/ops.js";
+import { UndoStack } from "../../src/doc/undo.js";
 import { foldLevels } from "../../src/doc/levelfold.js";
 import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { makeStereoSf2 } from "../fixtures/sf2.js";
 import { TaudEngine } from "../../core/engine/engine.js";
-import { parsePatchesBlob, patchVibratoInherits } from "../../core/engine/inst.js";
+import { parsePatchesBlob, patchVibratoInherits, buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
 import { wav } from "../fixtures/sfz.js";
 import { normalGain, lowered, octetEighths, nearestOctet } from "../../core/format/sample-gain.js";
 import { minifyTsar } from "../../core/format/tsar-minify.js";
@@ -802,6 +807,65 @@ test("tsarBank trim: only the patches the song can strike come in, every alterna
   assert.equal(cut.instruments[1].patchMode, 1, "still a round robin");
   const bytes = (doc) => doc.sampleList().reduce((n, e) => n + e.len, 0);
   assert.ok(bytes(cut) < bytes(whole), `${bytes(cut)} < ${bytes(whole)} pool bytes`);
+});
+
+test("replace an instrument: only what its notes reach comes in, trimmed before the build, into its own slot", async () => {
+  const arc = await archiveOf("Zones", folder("Zones", {
+    keys: `<region> lokey=0 hikey=59 pitch_keycenter=48 sample=a.wav
+<group> lokey=60 hikey=71 pitch_keycenter=64 seq_length=2
+<region> seq_position=1 sample=b.wav
+<region> seq_position=2 sample=c.wav
+<group>
+<region> lokey=72 hikey=127 pitch_keycenter=84 sample=d.wav
+`,
+  }, ["a", "b", "c", "d"]));
+  // a project whose song plays keys 64 and 66 on $01, which holds the whole program…
+  const play = smf([[0, 0]], [[0, 64, 100, 0, 96], [0, 66, 80, 96, 96]]);
+  const tpif = runConverter(py, {
+    script: "midi2taud.py",
+    argv: buildArgv({ isMidi: true, inPath: "/in.mid", rpb: null, sf2Path: "/z.tsar", tsar: true, outPath: "/out.tpif" }),
+    inputs: [{ path: "/in.mid", bytes: play }, { path: "/z.tsar", bytes: arc.bytes }],
+    output: "/out.tpif", cleanup: ["/out.tpif.json"], onLog: quiet,
+  });
+  const song = parseTaud(tpif);
+  const project = new Document(combineTpif(bankParsed(new Uint8Array(SAMPLEINST_SIZE)), song));
+  const whole = await tsarBank(arc, [0], { bpm: 125, fold: true });
+  new UndoStack(project).apply(importBankOp(planImport(project, whole.doc, whole.roots)));
+  assert.ok(project.usedInstrumentSlots().includes(1));
+  // …and a layered instrument in $02 that sounds $01 as its layer
+  new UndoStack(project).apply(setMetaRecordOp(2, buildMetaRecord([makeMetaLayer(1, 0xff, 0, 0, 0xffff, 0, 0x3f)])));
+  const at = (k) => 0x5000 + ((k - 60) * 4096) / 12;
+  const covering = (doc, slot, k) => doc.instruments[slot].extraPatches.filter((p) => p.pitchStart <= at(k) && at(k) <= p.pitchEnd).length;
+  const poolBytes = (doc) => doc.sampleList().reduce((n, e) => n + e.len, 0);
+  const before = { patches: project.instruments[1].extraPatches.length, pool: poolBytes(project) };
+  assert.ok(covering(project, 1, 30) + covering(project, 1, 100) > 0, "the whole program is in");
+
+  const demand = slotDemand(project, 1);
+  assert.ok(demand, "the song plays $01");
+  assert.equal(slotDemand(project, 9), null, "nothing plays $09");
+  const budget = replaceBudget(project, 1);
+  assert.ok(budget > poolFreeBytes(project), "the old instrument's samples count as room");
+  const src = await tsarBank(arc, [0], { bpm: 125, fold: true, demands: [demand], budget });
+  const plan = planReplaceInstrument(project, 1, src.doc, src.roots[0]);
+  assert.equal(plan.error, undefined, plan.error);
+  assert.deepEqual(project.instruments[1].extraPatches.length, before.patches, "planning shows nothing");
+  const undo = new UndoStack(project);
+  undo.apply(replaceInstrumentOp(plan));
+  assert.equal(covering(project, 1, 30) + covering(project, 1, 100), 0, "the zones nothing plays stayed out");
+  assert.equal(covering(project, 1, 64), 2, "the struck key keeps both turns");
+  assert.ok(poolBytes(project) < before.pool, `the old samples went: ${poolBytes(project)} < ${before.pool}`);
+  assert.deepEqual(project.instruments[2].metaLayers.map((l) => l.instIdx & 0x3ff), [1], "the layer still sounds $01");
+  assert.deepEqual(project.usedInstrumentSlots().filter((s) => s <= 0xff), [1, 2], "into $01, nothing beside it");
+  // a reload sees the same
+  const again = new Document(parseTaud(project.toBytes()));
+  assert.equal(covering(again, 1, 64), 2);
+  assert.equal(covering(again, 1, 30) + covering(again, 1, 100), 0);
+  undo.undo();
+  assert.equal(project.instruments[1].extraPatches.length, before.patches, "one undo brings the old one back");
+  assert.equal(poolBytes(project), before.pool);
+  undo.redo();
+  assert.equal(covering(project, 1, 64), 2, "and redo the new");
+  assert.equal(planReplaceInstrument(project, 9, src.doc, src.roots[0]).error, "That instrument slot is empty.");
 });
 
 test("tsarSelection: a MIDI address finds its program as sf2bank finds a preset", () => {
