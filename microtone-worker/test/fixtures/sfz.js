@@ -1,4 +1,4 @@
-// A small SFZ library for sfz2sf2.py, as the folder picker would hand it over
+// A small SFZ library for sfz.py and sfz2tsar.py, as the folder picker would hand it over
 // ([{ path, bytes }] under "Lib/"), touching the corners of the format:
 //
 //   Lib/Keys/piano.sfz   <control> default_path and #define, an #include'd

@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""exs24.py — Logic's EXS24 / Sampler instruments (.exs) read as SFZ regions.
+"""exs24.py — Logic's EXS24 / Sampler instruments (.exs) read (Microtone.js).
+
+The EXS24 boundary's READER: read_exs() turns an .exs file into its own
+model — zones, groups, samples and the instrument's parameters, as the file
+says them, each zone and group keeping its block's bytes — and SampleIndex
+finds the samples again. What the parameters MEAN is said here too, in
+Logic's own scales (measured: env_seconds, sustain_amp, cutoff_hz, …).
+src/convert/exs2tsar.py compiles the instruments into a Taud Sound Archive.
 
 An EXS24 instrument, like an SFZ one, is a definition file whose zones name
 sample files kept elsewhere. Unlike SFZ it is binary, and it names each sample
 by the ABSOLUTE path it had on its author's Mac; the samples are found again
 by file name under the folder being converted (the folder the path names
-counting for a tie). sfz2sf2.py --exs reads a folder of them through this
-module: every zone becomes an SFZ region (opcodes in sfz2sf2's own words),
-so the conversion rules — levels, envelopes, round robins, release
-triggers, the archive — are sfz2sf2's, written once.
+counting for a tie).
 
-  python3 exs24.py INSTRUMENT.exs [--root FOLDER]      prints it as SFZ text
+  python3 exs24.py INSTRUMENT.exs      prints what it reads
 
 The format is Apple's and undocumented. The layout read here is the one
 ConvertWithMoss (Jürgen Moßgraber, LGPL-3) reads — a behaviour reference
 only, nothing of its code is in this file; its EXS reader is kept in tsvm
 reference_materials/exs24/ with a README citing each field — checked on the
-instruments of three free libraries. Where it gives a value scale this
-module says so; where nobody publishes one (the filter's cutoff, the LFOs)
-the parameter is left out and named in the report. The rules are written
-out in TAUD_CONVERSION_NOTES.md ("EXS24 instruments").
+instruments of three free libraries. The rules are written out in
+TAUD_CONVERSION_NOTES.md ("EXS24 instruments").
 
 Needs nothing beyond the standard library.
 """
@@ -127,14 +129,14 @@ def cstr(b):
 
 
 class Zone:
-    __slots__ = ('name', 'pitch', 'oneshot', 'reverse', 'vel_on', 'key', 'fine', 'pan',
+    __slots__ = ('raw', 'name', 'pitch', 'oneshot', 'reverse', 'vel_on', 'key', 'fine', 'pan',
                  'volume', 'vol_scale', 'lokey', 'hikey', 'lovel', 'hivel', 'start', 'end',
                  'loop_start', 'loop_end', 'loop_xfade', 'loop_power', 'loop_tune', 'loop_on',
                  'loop_to_end', 'loop_dir', 'coarse', 'group', 'sample')
 
 
 class Group:
-    __slots__ = ('name', 'volume', 'pan', 'mute', 'exclusive', 'minvel', 'maxvel',
+    __slots__ = ('raw', 'name', 'volume', 'pan', 'mute', 'exclusive', 'minvel', 'maxvel',
                  'random_offset', 'release', 'release_decay', 'vel_xfade', 'env1',
                  'enable_by', 'enable_note', 'rr_pos', 'cc', 'cc_lo', 'cc_hi',
                  'start_note', 'end_note', 'articulation', 'xfade_curve', 'xfade_off',
@@ -150,7 +152,8 @@ class Exs:
 
 
 def blocks(data):
-    """(type, name, content, '<' or '>') for every block of an .exs file."""
+    """(type, name, content, '<' or '>', the whole block) for every block of
+    an .exs file."""
     p, n = 0, len(data)
     while p < n:
         if p + HEADER > n:
@@ -169,7 +172,8 @@ def blocks(data):
             raise ExsError(f'not an EXS block ({magic!r})')
         if p + HEADER + size > n:
             raise ExsError('truncated block')
-        yield tf & 0x0F, cstr(data[p + 20:p + 84]), data[p + HEADER:p + HEADER + size], e
+        yield (tf & 0x0F, cstr(data[p + 20:p + 84]), data[p + HEADER:p + HEADER + size], e,
+               data[p:p + HEADER + size])
         p += HEADER + size
 
 
@@ -286,13 +290,15 @@ def read_exs(data):
     x = Exs()
     x.name, x.zones, x.groups, x.samples, x.params = '', [], [], [], {}
     seen = False
-    for typ, name, c, e in blocks(data):
+    for typ, name, c, e, raw in blocks(data):
         if typ == T_INSTRUMENT:
             x.name, seen = name, True
         elif typ == T_ZONE:
             x.zones.append(read_zone(name, c, e))
+            x.zones[-1].raw = raw
         elif typ == T_GROUP:
             x.groups.append(read_group(name, c, e))
+            x.groups[-1].raw = raw
         elif typ == T_SAMPLE:
             x.samples.append(read_sample(name, c, e))
         elif typ == T_PARAMS:
@@ -357,7 +363,6 @@ def env_seconds(v):
 # instruments are out of tree, tsvm reference_materials/exs24/
 # logic-measurements/; TAUD_CONVERSION_NOTES.md §7.10 gives the evidence).
 
-SFZ_DB = 160.0 / math.log(10)       # sfz2sf2's decay / release: 8 nepers (ARIA's)
 KNOB_OCTAVES = math.log2(1000.0)    # a cutoff knob's whole travel, 20 Hz … 20 kHz
 KNOB_CENTS = 1200.0 * KNOB_OCTAVES  # … and a modulation of 100 % moves it by all of it
 
@@ -405,10 +410,6 @@ def level_via_vel_gain(depth_db, curve, v):
     """Level via Vel's gain at velocity v: linear in decibels along the curved
     velocity, 0 dB at 127 and −depth at the least."""
     return 10.0 ** (-depth_db * (1.0 - vel_curve_u(curve, v / 127.0)) / 20.0)
-
-
-# the points an instrument's velocity gain is handed to sfz2sf2 at (amp_velcurve_N)
-VELCURVE_POINTS = (1, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 72, 80, 96, 112, 127)
 
 
 def sustain_amp(raw):
@@ -464,10 +465,9 @@ def attack_ms(lo):
     return math.copysign(10.0 * (abs(lo) / 1000.0) ** 4, lo)
 
 
-def release_sfz(seconds):
-    """An envelope's release time as SFZ's: Logic's is the time to fall 20 dB
-    (the fall goes on, in decibels, for 60), SFZ's the time to fall SFZ_DB."""
-    return seconds * SFZ_DB / 20.0
+# Env 1's release (and a release-trigger group's decay) is the time the level
+# takes to fall 20 dB; the fall goes on, in decibels, for 60.
+RELEASE_FALL_DB = 20.0
 
 
 # an LFO's rate parameter → hertz, read off the screen at seventeen points (log-linear between)
@@ -486,412 +486,25 @@ def lfo_rate_hz(raw):
     return f0 * (f1 / f0) ** ((raw - r0) / (r1 - r0))
 
 
-def fmt(v):
-    s = f"{v:.6f}".rstrip('0').rstrip('.')
-    return s if s not in ('', '-0') else '0'
-
-
-def regions(x, index, note):
-    """Exs -> [(opcodes, group key, note_offset)]: every zone as an SFZ
-    region in sfz2sf2's terms. `index` finds a sample (SampleIndex); `note`
-    is told what is left out. A zone whose sample is not found keeps the
-    sample's file name, so sfz2sf2 reports it missing; the folders such
-    samples were recorded in are counted in `missing`."""
-    P = x.params
-    out = []
-
-    # instrument-wide
-    master_db = P.get(P_MASTER_VOLUME, 0) + P.get(P_ENV1_VOLUME_HIGH, 0)
-    transpose = P.get(P_TRANSPOSE, 0)
-    coarse_all, fine_all = P.get(P_COARSE_TUNE, 0), P.get(P_FINE_TUNE, 0)
-    sens = P.get(P_ENV1_VEL_SENS, -60)        # dB from the top velocity to the bottom
-    env = {
-        'delay': P.get(P_ENV1_DELAY, 0), 'attack_hi': P.get(P_ENV1_ATK_HI_VEL, 0),
-        'attack_lo': P.get(P_ENV1_ATK_LO_VEL, 0), 'hold': P.get(P_ENV1_HOLD, 0),
-        'decay': P.get(P_ENV1_DECAY, 0), 'sustain': P.get(P_ENV1_SUSTAIN, 127),
-        'release': P.get(P_ENV1_RELEASE, 0),
-    }
-    # the filter: an older file carries no switch for it, so a closed one counts as on
-    filt = None
-    cut, reso = P.get(P_FILTER1_CUTOFF, 1000), P.get(P_FILTER1_RESO, 0)
-    if P.get(P_FILTER1_TOGGLE, 1) > 0 and (cut < 1000 or reso > 0):
-        poles = FILTER_POLES.get(P.get(P_FILTER1_MODEL, FILTER_DEFAULT_MODEL))
-        if poles is None:
-            note('high-pass, band-pass, band-reject and peak filters')
-        else:
-            filt = {'poles': poles, 'cut': cut, 'reso': reso,
-                    'key': 0.0, 'vel': 0.0, 'env2': 0.0, 'lfo': {}}
-        if P.get(P_FILTER1_DRIVE, 0):
-            note('filter drive')
-    if P.get(P_GLIDE, 0):
-        note('instruments with glide')
-    if P.get(P_RANDOM_PITCH, 0):
-        note('instruments with a random pitch')
-    if P.get(P_VELOCITY_OFFSET, 0):
-        note('velocity offsets beyond the level (a filter or an attack that follows velocity does not)')
-    if P.get(P_RANDOM_SAMPLE_SEL, 0):
-        note('instruments with random sample selection')
-
-    # the modulation matrix: each row that rests at a depth
-    lfo_use = {'pitch': {}, 'volume': {}, 'cutoff': {}}     # per target: LFO source → depth
-    env1_vel = {}                                          # Env 1's times: seconds added at velocity 127
-    pitch_env = pitch_vel = pitch_key = 0.0                # cents: ENV2 at its peak, at velocity 127, key ÷ 127
-    vol_vel = 0.0                                          # gain added at velocity 127
-    for dest_id, bypass_id in MOD_ROWS:
-        dest, src, via = P.get(dest_id, 0), P.get(dest_id + 1, -1), P.get(dest_id + 2, -1)
-        lo, hi = P.get(dest_id + 3, 0), P.get(dest_id + 4, 0)
-        if dest == 0 or src == -1 or P.get(bypass_id, 0) or dest == DEST_SAMPLE_SELECT:
-            continue
-        # the depth is `lo` until the via source moves it towards `hi`: a
-        # controller (the wheel …) rests at 0, velocity and key do not
-        if lo == 0 and (hi == 0 or via not in (SRC_VELOCITY, SRC_KEY)):
-            continue
-        depth = lo / 1000.0                    # of the destination's whole range
-        if via in (SRC_VELOCITY, SRC_KEY):
-            pass
-        elif dest in ENV1_TIME_DESTS and src == SRC_VELOCITY:
-            # every envelope time's amount reads the same off the screen (+500 is 625 ms),
-            # so the attack's law (measured) stands for the rest
-            k = ENV1_TIME_DESTS[dest]
-            env1_vel[k] = env1_vel.get(k, 0.0) + attack_ms(lo)
-            continue
-        elif dest == 8 and filt is None:
-            continue                           # no filter engaged: nothing to move
-        elif dest == 8 and src in (SRC_KEY, SRC_VELOCITY, SRC_ENV2):
-            filt[{SRC_KEY: 'key', SRC_VELOCITY: 'vel', SRC_ENV2: 'env2'}[src]] += depth
-            continue
-        elif dest == 8 and src in (SRC_LFO1, SRC_LFO2):
-            filt['lfo'][src] = filt['lfo'].get(src, 0.0) + depth
-            continue
-        elif dest == 6 and src == SRC_ENV2:
-            pitch_env += pitch_amount_cents(lo)
-            continue
-        elif dest == 6 and src == SRC_VELOCITY:
-            pitch_vel += pitch_amount_cents(lo)
-            continue
-        elif dest == 6 and src == SRC_KEY:
-            pitch_key += pitch_amount_cents(lo)
-            continue
-        elif dest == 10 and src == SRC_VELOCITY:
-            vol_vel += depth                   # the gain is 1 + depth × velocity ÷ 127
-            continue
-        elif dest in (6, 10) and src in (SRC_LFO1, SRC_LFO2):
-            use = lfo_use['pitch' if dest == 6 else 'volume']
-            use[src] = use.get(src, 0.0) + depth
-            continue
-        note('modulation-matrix routings to ' + DEST_NAMES.get(dest, 'other destinations'))
-
-    def env2_shape():
-        """Envelope 2's times and sustain as SFZ's (the filter's and the pitch's share them)."""
-        out = {}
-        sus2 = env2_sustain(P.get(P_ENV2_SUSTAIN, 0))
-        for k, pid in (('delay', P_ENV2_DELAY), ('attack', P_ENV2_ATK_LO_VEL),
-                       ('hold', P_ENV2_HOLD), ('release', P_ENV2_RELEASE)):
-            if P.get(pid, 0):
-                out[k] = fmt(env_seconds(P[pid]))
-        if P.get(P_ENV2_DECAY, 0) and sus2 < 1.0:
-            # linear to the sustain in the time: SoundFont's time is the whole 100 %
-            out['decay'] = fmt(ENV2_DECAY_STRETCH * env_seconds(P[P_ENV2_DECAY]) / (1.0 - sus2))
-        out['sustain'] = fmt(100.0 * sus2)
-        return out
-
-    if filt is not None:
-        lfo_use['cutoff'] = filt['lfo']
-    # an LFO's own settings; one LFO to a target (SoundFont has two LFOs, shared:
-    # the pitch's, and one for the volume and the cutoff together)
-    def lfo_of(target):
-        use = {k: v for k, v in lfo_use[target].items() if v}
-        if not use:
-            return None
-        if len(use) > 1:
-            note('two LFOs on one destination (the deeper one is kept)')
-        src = max(use, key=lambda k: abs(use[k]))
-        wave_id, rate_id = (P_LFO1_WAVE, P_LFO1_RATE) if src == SRC_LFO1 else (P_LFO2_WAVE, P_LFO2_RATE)
-        if LFO_WAVES.get(P.get(wave_id, 0)) not in ('sine', 'triangle'):
-            note('LFO waveforms other than sine and triangle (played as a triangle)')
-        if src == SRC_LFO1:
-            if P.get(P_LFO1_UNIPOLAR, 0):
-                note('unipolar LFOs (played bipolar)')
-            fade = P.get(P_LFO1_FADE, 0)
-            if fade < 0:
-                note('LFO fade-outs')
-        else:
-            fade = 0
-        # the fade-in's depth grows as (t ÷ time)²: half depth at 0.7 of the time,
-        # which SoundFont's delay (full depth after it) stands for
-        return use[src], lfo_rate_hz(P.get(rate_id, 98)), (0.7 * fade / 1000.0 if fade > 0 else 0.0)
-
-    lfo = {}
-    got = lfo_of('pitch')
-    if got:
-        depth, rate, delay = got
-        lfo['pitchlfo_depth'], lfo['pitchlfo_freq'] = fmt(1200.0 * depth), fmt(rate)
-        if delay:
-            lfo['pitchlfo_delay'] = fmt(delay)
-    got = lfo_of('volume')
-    if got:
-        depth, rate, delay = got
-        # the gain swings 1 ± depth: that as the decibels either side of unity
-        a = max(-0.99, min(0.99, abs(depth)))
-        lfo['amplfo_depth'] = fmt(10.0 * math.log10((1.0 + a) / (1.0 - a)))
-        lfo['amplfo_freq'] = fmt(rate)
-        if delay:
-            lfo['amplfo_delay'] = fmt(delay)
-    cut_lfo = lfo_of('cutoff') if filt is not None else None
-
-    # the amplifier's velocity law: Level via Vel (−2 × its decibels) along the curve
-    vel_db = max(0.0, min(48.0, -sens / 2.0))
-    vel_curve = P.get(P_AMP_VEL_CURVE, -10)
-
-    rr = sorted({g.rr_pos for g in x.groups if g.enable_by == 2})
-    for zi, z in enumerate(x.zones):
-        if z.sample < 0 or z.sample >= len(x.samples):
-            continue                   # an empty zone: plays nothing in Logic
-        g = x.groups[z.group] if 0 <= z.group < len(x.groups) else None
-        if g is not None and g.mute:
-            continue
-        s = x.samples[z.sample]
-        op = {}
-        path = index.find(s)
-        if path is None:
-            op['sample'] = s.file
-            where = s.folder.replace('\\', '/').rstrip('/').rsplit('/', 1)[-1] or s.file
-            missing[where] = missing.get(where, 0) + 1
-        else:
-            op['sample'] = path
-
-        lokey, hikey = z.lokey, z.hikey
-        lovel, hivel = (z.lovel, z.hivel) if z.vel_on else (0, 127)
-        volume, pan = z.volume + master_db, z.pan
-        env1_off = (0, 0, 0, 0)
-        rel_decay = 0.0
-        if g is not None:
-            volume += g.volume
-            pan += g.pan
-            if g.exclusive:
-                op['group'] = op['off_by'] = str(g.exclusive)
-            if g.release:
-                op['trigger'] = 'release'
-                if g.release_decay and g.release_time:
-                    rel_decay = g.release_time / 1000.0
-            # a group's ranges limit its zones' (0 = no limit)
-            if hivel < g.minvel or lovel > g.maxvel or hikey < g.start_note or lokey > g.end_note:
-                continue
-            if g.minvel:
-                lovel = max(lovel, g.minvel)
-            if g.maxvel:
-                hivel = min(hivel, g.maxvel)
-            if g.start_note:
-                lokey = max(lokey, g.start_note)
-            if g.end_note:
-                hikey = min(hikey, g.end_note)
-            if g.vel_xfade > 0 and (g.minvel or g.maxvel != 127):
-                note('group velocity crossfades')
-            if g.random_offset:
-                note('groups with a random sample offset')
-            env1_off = g.env1
-            if g.enable_by == 1:
-                op['sw_last'] = str(g.enable_note)
-                op['sw_label'] = g.name
-            elif g.enable_by == 2 and len(rr) > 1:
-                op['seq_length'] = str(len(rr))
-                op['seq_position'] = str(rr.index(g.rr_pos) + 1)
-            elif g.enable_by == 3:
-                op[f'locc{g.cc}'], op[f'hicc{g.cc}'] = str(g.cc_lo), str(g.cc_hi)
-            elif g.enable_by in (4, 5, 6, 7):
-                note({4: 'groups selected by pitch bend', 5: 'groups selected by MIDI channel',
-                      6: 'groups selected by articulation', 7: 'groups selected by tempo'}
-                     [g.enable_by])
-                continue
-        if lokey > hikey or lovel > hivel:
-            continue
-        op['lokey'], op['hikey'] = str(lokey), str(hikey)
-        op['lovel'], op['hivel'] = str(max(1, lovel)), str(hivel)
-        # the group's velocity crossfade: each zone's range grows by its width
-        # at either end, the neighbour fading in over it (gain: 1 − d ÷ width,
-        # equal power: its square root; the linear-dB curve, −48 dB × d ÷ width,
-        # is played as a linear fade a quarter as wide)
-        if g is not None and g.vel_xfade > 0 and not g.xfade_off and (lovel > 1 or hivel < 127):
-            width, curve = g.vel_xfade, ('power' if g.xfade_curve == 2 else 'gain')
-            if g.xfade_curve == 0:
-                note('velocity crossfades of the linear-decibel curve (played as a short linear one)')
-                width = max(1, round(width / 4))
-            # the ramps keep their whole width where it runs past the ends (a
-            # negative or over-127 point is arithmetic only, in sfz2sf2's fade)
-            if lovel > 1:
-                op['lovel'] = str(max(1, lovel - width))
-                op['xfin_lovel'], op['xfin_hivel'] = str(lovel - width), str(lovel)
-            if hivel < 127:
-                op['hivel'] = str(min(127, hivel + width))
-                op['xfout_lovel'], op['xfout_hivel'] = str(hivel), str(hivel + width)
-            op['xf_velcurve'] = curve
-        op['pitch_keycenter'] = str(z.key)
-        if not z.pitch:
-            op['pitch_keytrack'] = '0'
-        if z.coarse + coarse_all:
-            op['transpose'] = str(z.coarse + coarse_all)
-        if z.fine + fine_all:
-            op['tune'] = str(z.fine + fine_all)
-        if volume:
-            op['volume'] = str(volume)
-        if pan:
-            op['pan'] = fmt(max(-100, min(100, pan)))         # −100 a full side, as SFZ's
-        if z.vol_scale:
-            note('zones with a volume key scale')
-
-        # where it plays
-        if z.start:
-            op['offset'] = str(z.start)
-        if z.end and (not s.frames or z.end < s.frames):
-            op['end'] = str(z.end - 1)       # SFZ's end is the last frame played
-        if z.reverse:
-            op['direction'] = 'reverse'
-        if z.loop_on:
-            op['loop_mode'] = 'loop_sustain' if z.loop_to_end else 'loop_continuous'
-            if z.loop_end > z.loop_start:
-                op['loop_start'] = str(z.loop_start)
-                op['loop_end'] = str(z.loop_end - 1)
-            if z.loop_dir == 1:
-                op['loop_type'] = 'backward'
-            elif z.loop_dir == 2:
-                op['loop_type'] = 'alternate'
-            if z.loop_xfade:
-                # milliseconds in the file; a loop played forward only (a backward
-                # or alternating one is reported and played forward, uncrossfaded)
-                if z.loop_dir == 0:
-                    op['loop_crossfade'] = fmt(z.loop_xfade / 1000.0)
-                    op['loop_crossfade_curve'] = 'power' if z.loop_power else 'gain'
-                else:
-                    note('loop crossfades of backward and alternating loops')
-            if z.loop_tune:
-                note('loops tuned apart from their zone')
-        else:
-            op['loop_mode'] = 'one_shot' if z.oneshot else 'no_loop'
-
-        # the amplifier: the instrument's envelope, a group's offsets added
-        def t(k, off=0):
-            return env_seconds(env[k] + off)
-        a_lo, a_hi = t('attack_lo', env1_off[0]), t('attack_hi', env1_off[0])
-        if env['delay']:
-            op['ampeg_delay'] = fmt(t('delay'))
-        if a_lo:
-            op['ampeg_attack'] = fmt(a_lo)
-        # a time grows (or shrinks) in proportion to the velocity, never below 0
-        if env1_vel.get('attack'):
-            op['ampeg_vel2attack'] = fmt(max(-a_lo, env1_vel['attack']))
-        if env1_vel.get('delay'):
-            op['ampeg_vel2delay'] = fmt(max(-t('delay'), env1_vel['delay']))
-        if env['hold']:
-            op['ampeg_hold'] = fmt(t('hold'))
-        if env1_vel.get('hold'):
-            op['ampeg_vel2hold'] = fmt(max(-t('hold'), env1_vel['hold']))
-        # sustain is a level, decay the time to reach it (a straight line in
-        # decibels, so SFZ's time is the one for its own decibels' fall)
-        sus = max(0, min(127, env['sustain'] + env1_off[2]))
-        if sus != 127:
-            level = sustain_amp(sus)
-            op['ampeg_sustain'] = fmt(100.0 * level)
-            if env['decay'] + env1_off[1] or env1_vel.get('decay'):
-                # the fall to the sustain takes the decay's time (a straight line in
-                # decibels); a sustain of 0 falls 20 dB in it, as the release does,
-                # and one deeper than 20 dB is held to that rate (not measured)
-                fall = 20.0 if level <= 0 else min(20.0, -20.0 * math.log10(level))
-                if fall > 0:
-                    if env['decay'] + env1_off[1]:
-                        op['ampeg_decay'] = fmt(t('decay', env1_off[1]) * SFZ_DB / fall)
-                    if env1_vel.get('decay'):
-                        op['ampeg_vel2decay'] = fmt(max(-t('decay', env1_off[1]), env1_vel['decay'])
-                                                    * SFZ_DB / fall)
-        rel = t('release', env1_off[3])
-        if rel:
-            op['ampeg_release'] = fmt(release_sfz(rel))
-        if env1_vel.get('release'):
-            op['ampeg_vel2release'] = fmt(release_sfz(max(-rel, env1_vel['release'])))
-        if rel_decay:
-            # a release-trigger group that decays: 20 dB a "Time", whatever the key's length
-            op['ampeg_decay'], op['ampeg_sustain'] = fmt(release_sfz(rel_decay)), '0'
-        if vel_db > 0 or vol_vel:
-            off = P.get(P_VELOCITY_OFFSET, 0)
-            for n in VELCURVE_POINTS:
-                g = level_via_vel_gain(vel_db, vel_curve, max(1, min(127, n + off))) if vel_db > 0 else 1.0
-                # Velocity → Volume: the gain moves by amount × velocity ÷ 127 (measured: +50 %
-                # is +3.5 dB at 127, +1.9 at 64; the rows' own law, as the LFO's)
-                op[f'amp_velcurve_{n}'] = fmt(g * max(0.0, 1.0 + vol_vel * n / 127.0))
-        else:
-            op['amp_veltrack'] = '0'
-
-        op.update(lfo)
-        if P.get(P_VOLUME_KEYSCALE, 0):
-            # the level follows the key: the parameter's decibels over 60 keys, from key 60
-            op['amp_keytrack'] = fmt(P[P_VOLUME_KEYSCALE] / 60.0)
-            op['amp_keycenter'] = '60'
-        if pitch_key:
-            # the shift is amount × key ÷ 127, from key 0: a track of that many cents more a
-            # key, and the zone's own root's share of it as a tune
-            per_key = pitch_key / 127.0
-            op['pitch_keytrack'] = fmt(100.0 * (1.0 if z.pitch else 0.0) + per_key)
-            op['tune'] = fmt(float(op.get('tune', 0)) + per_key * z.key)
-        if pitch_vel:
-            op['pitch_veltrack'] = fmt(pitch_vel)
-        if pitch_env:
-            op['pitcheg_depth'] = fmt(pitch_env)
-            for k, v in env2_shape().items():
-                op['pitcheg_' + k] = v
-        if filt is not None:
-            # the cutoff at the zone's middle key and the lowest velocity; key
-            # tracking moves it 10 octaves × depth over 64 keys from key 60
-            mid = (lokey + hikey) / 2.0
-            pos = filt['cut'] + 1000.0 * filt['key'] * (mid - 60.0) / 64.0
-            op['fil_type'] = 'lpf_2p'
-            op['cutoff'] = fmt(cutoff_hz(pos) * minus3db_factor(filt['poles']))
-            if filt['reso'] > 0:
-                op['resonance'] = fmt(resonance_db(filt['reso']))
-            if filt['vel']:
-                op['fil_veltrack'] = fmt(filt['vel'] * KNOB_CENTS)
-            if filt['env2']:
-                op['fileg_depth'] = fmt(filt['env2'] * KNOB_CENTS)
-                for k, v in env2_shape().items():
-                    op['fileg_' + k] = v
-            if cut_lfo:
-                depth, rate, delay = cut_lfo
-                op['fillfo_depth'], op['fillfo_freq'] = fmt(depth * KNOB_CENTS), fmt(rate)
-                if delay:
-                    op['fillfo_delay'] = fmt(delay)
-        out.append((op, (0, 0, z.group), transpose))
-    return out
-
-
-missing = {}                           # recorded sample folder -> zones, of the last calls
-
-
-def to_sfz(x, rs):
-    lines = [f"// {x.name} — from an EXS24 instrument (exs24.py)", "<control>"]
-    offs = {r[2] for r in rs}
-    if offs and offs != {0}:
-        lines.append(f"note_offset={next(iter(offs))}")
-    lines.append("<group>")
-    for op, _g, _o in rs:
-        lines.append("<region> " + " ".join(f"{k}={v}" for k, v in op.items()))
-    return "\n".join(lines) + "\n"
-
-
 def main():
     import argparse
-    ap = argparse.ArgumentParser(description="An EXS24 instrument as SFZ text.")
-    ap.add_argument('input', help="an .exs file")
-    ap.add_argument('--root', default=None,
-                    help="the folder its samples are found under (default: the .exs's folder's parent)")
+    ap = argparse.ArgumentParser(description="An EXS24 instrument as exs24.py reads it.")
+    ap.add_argument('file')
+    ap.add_argument('--root', default=None, help="the folder to find its samples in")
     args = ap.parse_args()
-    with open(args.input, 'rb') as fh:
+    with open(args.file, 'rb') as fh:
         x = read_exs(fh.read())
-    root = args.root or os.path.dirname(os.path.dirname(os.path.abspath(args.input)))
-    notes = {}
-    rs = regions(x, SampleIndex(root), lambda w: notes.__setitem__(w, notes.get(w, 0) + 1))
-    sys.stdout.write(to_sfz(x, rs))
-    for w, n in sorted(notes.items()):
-        print(f"// left out: {n} {w}", file=sys.stderr)
-    for f, n in sorted(missing.items()):
-        print(f"// missing: {n} zones' samples from {f}", file=sys.stderr)
+    index = SampleIndex(args.root) if args.root else None
+    print(f"{x.name}: {len(x.zones)} zones, {len(x.groups)} groups, {len(x.samples)} samples")
+    for k in sorted(x.params):
+        print(f"  param {k:#05x} = {x.params[k]}")
+    for g in x.groups:
+        print(f"  group {g.name!r}: " + ", ".join(f"{k} {getattr(g, k)}" for k in Group.__slots__[2:]))
+    for z in x.zones:
+        s = x.samples[z.sample] if 0 <= z.sample < len(x.samples) else None
+        found = index.find(s) if (index and s) else None
+        print(f"  zone {z.name!r}: " + ", ".join(f"{k} {getattr(z, k)}" for k in Zone.__slots__[2:])
+              + (f" -> {found or s.file}" if s else ""))
 
 
 if __name__ == '__main__':

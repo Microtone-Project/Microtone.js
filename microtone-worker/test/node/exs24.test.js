@@ -1,9 +1,11 @@
-// exs24.py — Logic's EXS24 / Sampler instruments (.exs) read as SFZ regions,
-// and sfz2sf2.py --exs, the File view's Add EXS folder…, run under Pyodide
-// as the app runs it, on instruments test/fixtures/exs24.js writes byte by
-// byte: both byte orders, the parameter tables, what a zone, its group and
-// the instrument's parameters say in SFZ's words, the samples found by name
-// where the instrument's own paths lead nowhere, and the archive.
+// exs24.py — Logic's EXS24 / Sampler instruments (.exs) read into their own
+// model — and exs2tsar.py, which compiles that model into a Taud Sound
+// Archive (the File view's Add EXS folder…), run under Pyodide as the app
+// runs them, on instruments test/fixtures/exs24.js writes byte by byte: both
+// byte orders, the parameter tables, what a zone, its group and the
+// instrument's parameters become in the archive's zones (seconds, cents,
+// centibels: nothing of SFZ or SoundFont 2 between), the samples found by
+// name where the instrument's own paths lead nowhere, and the archive.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,10 +14,9 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SAMPLEFILES_SOURCE, EXS24_SOURCE,
-  SF2TSAR_SOURCE, TSAR_DOCS, loadConverterRuntime, runConverter, sfzArgv,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SOUNDFONT_SOURCES, TSAR_DOCS, loadConverterRuntime, runConverter, sfzJob,
 } from "../../src/convert/convert-core.js";
-import { openTsar, programBank } from "../../core/format/tsar.js";
+import { openTsar, programBank, readProgram, parseSourceZones } from "../../core/format/tsar.js";
 import { parseLoopsSection } from "../../core/format/loops-section.js";
 import { exs } from "../fixtures/exs24.js";
 import { wav } from "../fixtures/sfz.js";
@@ -24,11 +25,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const sources = {};
 for (const name of CONVERTER_SOURCES) sources[name] = await readFile(root + "vendor/converters/" + name);
 sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE);
-sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
-sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
-sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
-sources[SAMPLEFILES_SOURCE] = await readFile(root + SAMPLEFILES_SOURCE);
-sources[EXS24_SOURCE] = await readFile(root + EXS24_SOURCE);
+for (const [name, path] of SOUNDFONT_SOURCES) sources[name] = await readFile(root + path);
 for (const d of TSAR_DOCS) sources[d] = await readFile(root + "assets/" + d);
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });
@@ -87,19 +84,40 @@ function lay(files) {
   }
 }
 
-/** exs24.regions over the instrument at `path`, samples under `under`:
- *  [{op, offset}], the notes and the missing folders. */
-function regionsOf(path, under) {
-  return JSON.parse(py.runPython(`
-import json, exs24
-exs24.missing.clear()
-notes = {}
-x = exs24.read_exs(open(${JSON.stringify(path)}, 'rb').read())
-rs = exs24.regions(x, exs24.SampleIndex(${JSON.stringify(under)}),
-                   lambda w: notes.__setitem__(w, notes.get(w, 0) + 1))
-json.dumps(dict(name=x.name, regions=[dict(op=op, group=g[2], offset=o) for op, g, o in rs],
-                notes=notes, missing=exs24.missing))`));
-}
+// The model exs24 reads, and what exs2tsar compiles of it: per program (an
+// articulation), its zones' physical fields, its turns, its release
+// instrument; the report's notes and the folders of the samples not found.
+py.runPython(`
+import json
+def exs_model(path):
+    import exs24
+    x = exs24.read_exs(open(path, 'rb').read())
+    pick = lambda o: {k: getattr(o, k) for k in o.__slots__ if k != 'raw'}
+    return json.dumps(dict(name=x.name, zones=[pick(z) for z in x.zones],
+                           groups=[pick(g) for g in x.groups], samples=[pick(s) for s in x.samples],
+                           params={hex(k): v for k, v in sorted(x.params.items())}))
+
+def exs_zones(path, under):
+    import tsar_common, exs24, exs2tsar
+    exs2tsar.missing.clear()
+    bank, gone = tsar_common.Bank(), tsar_common.Unsupported()
+    x = exs24.read_exs(open(path, 'rb').read())
+    ps = exs2tsar.instrument_presets(x, 'Fixture', exs24.SampleIndex(under), {}, bank, gone)
+    def zd(z):
+        return dict(sample=z.sample.name, keys=[z.keylo, z.keyhi], vels=[z.vello, z.velhi],
+                    root=z.rootkey, cents=z.tune_cents, scale=z.scale, pan=z.pan, modes=z.modes,
+                    loop=[z.loop_abs_start, z.loop_abs_end], window=[z.a_start, z.a_end],
+                    reversed=z.sample.reverse, xfade=z.xfade, atten=z.atten_cb, curve=list(z.curve),
+                    attack=z.env_attack, release=z.env_release, vib=[z.vib_cents, z.vib_hz],
+                    cutoff=z.filter_fc, excl=z.excl_class, src=len(z.src.data))
+    return json.dumps(dict(
+        programs=[dict(name=p.name, zones=[zd(z) for z in p.zones], mode=p.mode,
+                       alts=[[zd(z) for z in q.zones] for q in p.alts if q is not None],
+                       rel=None if p.rel is None else [zd(z) for z in p.rel.zones]) for p in ps],
+        notes=gone.notes, missing=exs2tsar.missing))
+`);
+const modelOf = (path) => JSON.parse(py.globals.get("exs_model")(path));
+const zonesOf = (path, under) => JSON.parse(py.globals.get("exs_zones")(path, under));
 
 const library = () => [
   { path: "/exs/Kit/Instruments/Fixture.exs", bytes: instrument() },
@@ -111,73 +129,78 @@ const library = () => [
   { path: "/exs/Kit/README.md", bytes: new TextEncoder().encode("Free to use.\n") },
 ];
 
-test("exs24: the blocks in either byte order, both parameter tables", () => {
-  lay([{ path: "/x/le.exs", bytes: instrument(false) }, { path: "/x/be.exs", bytes: instrument(true) }]);
-  const le = regionsOf("/x/le.exs", "/nowhere");
-  const be = regionsOf("/x/be.exs", "/nowhere");
-  assert.equal(le.name, "Fixture");
-  assert.deepEqual(be, le, "a big-endian file reads the same");
-  const params = JSON.parse(py.runPython(`
-import json, exs24
-x = exs24.read_exs(open('/x/le.exs', 'rb').read())
-json.dumps({hex(k): v for k, v in sorted(x.params.items())})`));
-  assert.equal(params["0x2d"], -12, "signed, from the byte table");
-  assert.equal(params["0x16d"], 0, "an id past $FF, from the pair list");
-  assert.equal(params["0x7"], -4);
+/** The archive the library's job makes of `dir`. */
+const archiveOf = (inputs, dir, name = "Kit") => runConverter(py, {
+  ...sfzJob(dir, "/out.tsar", "/out.json", name, name, { exs: true }),
+  inputs, output: "/out.tsar", onLog: quiet, cleanup: ["/out.json"],
 });
 
-test("exs24: zones, groups and parameters in SFZ's words", () => {
+test("exs24: the blocks in either byte order, both parameter tables", () => {
+  lay([{ path: "/x/le.exs", bytes: instrument(false) }, { path: "/x/be.exs", bytes: instrument(true) }]);
+  const le = modelOf("/x/le.exs");
+  assert.equal(le.name, "Fixture");
+  assert.deepEqual(modelOf("/x/be.exs"), le, "a big-endian file reads the same");
+  assert.equal(le.params["0x2d"], -12, "signed, from the byte table");
+  assert.equal(le.params["0x16d"], 0, "an id past $FF, from the pair list");
+  assert.equal(le.params["0x7"], -4);
+  assert.equal(le.zones.length, ZONES.length);
+  assert.equal(le.samples[1].file, "Piano C3 2.wav", "the full name, not the header's cut one");
+});
+
+test("exs2tsar: a zone, its group and the instrument's parameters as the archive's zones", () => {
   lay(library());
-  const got = regionsOf("/exs/Kit/Instruments/Fixture.exs", "/exs/Kit");
-  const [main, rr1, rr2, rel, soft, sw, hat, lost] = got.regions;
-  assert.equal(got.regions.length, 8, "muted, out-of-range, bent and empty zones left out");
-  const { velcurve, rest } = (({ ...o }) => {
-    const v = {};
-    for (const k of Object.keys(o)) if (k.startsWith("amp_velcurve_")) { v[+k.slice(13)] = +o[k]; delete o[k]; }
-    return { velcurve: v, rest: o };
-  })(main.op);
-  assert.deepEqual(rest, {
-    sample: "/exs/Kit/Audio/Piano/Piano C3.wav", lokey: "30", hikey: "60", lovel: "10", hivel: "127",
-    pitch_keycenter: "48", transpose: "3", tune: "-4",             // zone + instrument tune
-    volume: "-13", pan: "-10",                                     // −6 −3 −4; −20 + 10 (a full side is ±100)
-    offset: "12", end: "3989",                                     // end: the last frame played
-    loop_mode: "loop_continuous", loop_start: "100", loop_end: "2099",
-    loop_crossfade: "0.009", loop_crossfade_curve: "gain",         // 9 ms, a linear one
-    ampeg_attack: "10",                                            // 10 s × (v/127)⁴ (the two attack bytes are one)
-    ampeg_release: "0.976501",                                     // × 69.49 dB ÷ 20: SFZ's fall, Logic's
-    pitchlfo_depth: "300", pitchlfo_freq: "4.83471",              // LFO 1 at 25 %: ±300 cents, the default rate
-    fil_type: "lpf_2p", cutoff: "137.879191",                      // knob 400 → 317.4 Hz × 0.435 (four poles)
-  });
+  const got = zonesOf("/exs/Kit/Instruments/Fixture.exs", "/exs/Kit");
+  assert.equal(got.programs.length, 1, "one key switch: one articulation");
+  const p = got.programs[0];
+  assert.equal(p.name, "Fixture (Legato)");
+  assert.equal(p.mode, 1, "two round-robin groups: turns");
+  const all = [p.zones, ...p.alts].flat();
+  const main = all.find((z) => z.sample === "Piano C3" && z.keys[0] === 42);
+  // Transpose −12 moves the zones and keeps the pitch: keys 30…60 answer notes 42…72
+  assert.deepEqual(main.keys, [42, 72]);
+  assert.equal(main.root, 60);
+  assert.deepEqual(main.vels, [10, 127]);
+  assert.equal(main.cents, 296, "zone + instrument: 3 semitones and −4 cents");
+  assert.ok(Math.abs(main.atten - 130) < 1e-9, "−6 −3 −4 dB");
+  assert.equal(main.pan, -50, "−20 + 10 of ±100, a full side 500");
+  assert.deepEqual(main.window, [12, 3990]);
+  assert.equal(main.modes, 1);
+  assert.deepEqual(main.loop, [100, 2100]);
+  assert.deepEqual(main.xfade, [Math.round(0.009 * 44100), false], "9 ms, a linear one");
+  assert.equal(main.attack, 10, "10 s × (v/127)⁴ (the two attack bytes are one)");
+  assert.ok(Math.abs(main.release - 0.2810596432774488 * 5) < 1e-12,
+    "Logic's release is the time of a 20 dB fall: five times it for the builder's 100 dB");
+  assert.deepEqual([main.vib[0], +main.vib[1].toFixed(5)], [300, 4.83471], "LFO 1 at 25 %: ±300 cents, the default rate");
+  assert.ok(Math.abs(main.cutoff - 1200 * Math.log2(137.87919131187385 / 8.176)) < 1e-9,
+    "knob 400 → 317.4 Hz × 0.435 (four poles)");
   // Level via Vel −30 (15 dB), the default curve −10: linear in dB along ln(1 + 3x) ÷ ln 4
-  assert.equal(velcurve[127], 1);
-  assert.ok(Math.abs(20 * Math.log10(velcurve[64]) - (-15 * (1 - Math.log1p(3 * 64 / 127) / Math.log(4)))) < 0.05);
-  assert.ok(Math.abs(20 * Math.log10(velcurve[1]) + 14.76) < 0.1);
-  assert.equal(main.offset, -12, "Transpose moves zones and pitch: the incoming note");
-  assert.equal(main.group, 0);
-  assert.equal(rr1.op.seq_length, "2");
-  assert.equal(rr1.op.seq_position, "1");
-  assert.equal(rr2.op.seq_position, "2");
-  assert.equal(rr1.op.loop_mode, "loop_sustain", "play to end on release");
-  assert.equal(rr1.op.loop_type, "alternate");
-  assert.equal(rr2.op.sample, "/exs/Kit/Audio/Piano/Piano C3 2.wav", "the full name, not the header's cut one");
-  assert.equal(rr2.op.end, undefined, "an end at the sample's length is no end");
-  assert.equal(rr2.op.loop_mode, "no_loop");
-  assert.equal(rel.op.trigger, "release");
-  assert.equal(rel.op.pitch_keytrack, "0");
-  assert.equal(rel.op.sample, "/exs/Kit/Audio/Click.wav", "another extension when the name is not there");
-  assert.deepEqual([soft.op.lokey, soft.op.hikey, soft.op.lovel, soft.op.hivel], ["40", "50", "1", "64"],
-    "the group's ranges limit the zone's");
-  assert.deepEqual([sw.op.sw_last, sw.op.sw_label], ["24", "Legato"]);
-  assert.deepEqual([hat.op.group, hat.op.off_by], ["3", "3"]);
-  assert.equal(hat.op.loop_mode, "one_shot");
-  assert.equal(hat.op.direction, "reverse");
-  assert.equal(hat.op.ampeg_release, "3.589132", "a group's offset adds to the envelope's time");
-  assert.equal(lost.op.sample, "Gone.wav", "a sample not found keeps its name, for the report");
+  const db = (v) => -main.curve[v - 1] / 10;
+  assert.ok(Math.abs(db(127)) < 1e-9);
+  assert.ok(Math.abs(db(64) - (-15 * (1 - Math.log1p((3 * 64) / 127) / Math.log(4)))) < 1e-9);
+  assert.ok(Math.abs(db(1) + 14.76) < 0.1);
+  assert.ok(main.src > 84, "its source is the zone's block and its group's");
+
+  const rr = [p.zones, ...p.alts].map((zs) => zs.filter((z) => z.keys[0] === 73).map((z) => z.sample));
+  assert.deepEqual(rr, [["Piano C3"], ["Piano C3 2"]], "a round-robin group a turn each");
+  const rr1 = all.find((z) => z.keys[0] === 73 && z.sample === "Piano C3");
+  assert.equal(rr1.modes, 3, "play to end on release: a loop held until the key lifts");
+  assert.equal(rr1.xfade, null, "an alternating loop has no crossfade");
+  const rr2 = all.find((z) => z.sample === "Piano C3 2");
+  assert.deepEqual(rr2.window, [0, 4000], "an end at the sample's length is the sample's end");
+  assert.equal(rr2.modes, 0);
+  const soft = all.find((z) => z.root === 48);
+  assert.deepEqual([soft.keys, soft.vels], [[52, 62], [1, 64]], "the group's ranges limit the zone's");
+  const hat = all.find((z) => z.excl);
+  assert.equal(hat.excl, 1, "an exclusive group is a choke class");
+  assert.ok(hat.release > 100 && hat.reversed, "one shot, reversed");
+  assert.equal(p.rel.length, 1, "the release-trigger group is the release instrument");
+  assert.equal(p.rel[0].sample, "Click", "another extension when the name is not there");
+  assert.equal(p.rel[0].scale, 0, "Pitch off: no key tracking");
   assert.deepEqual(got.missing, { Lost: 1 });
-  assert.equal(got.notes["modulation-matrix routings to pitch"], undefined, "LFO 1 → pitch is converted now");
+  assert.equal(got.notes["zones whose sample is missing"], 1);
+  assert.equal(got.notes["modulation-matrix routings to pitch"], undefined, "LFO 1 → pitch is converted");
   assert.equal(got.notes["groups selected by pitch bend"], 1);
-  assert.equal(got.notes["loop crossfades of backward and alternating loops"], 1, "an alternating loop has none");
-  assert.equal(got.notes["loop crossfades"], undefined, "a forward loop's is converted now");
+  assert.equal(got.notes["backward and alternating loops (played forward)"], 1);
 });
 
 test("exs24: the recorded folder breaks a tie between samples of one name", () => {
@@ -191,38 +214,31 @@ exs24.SampleIndex('/exs/Kit').find(s)`);
   assert.equal(pick(""), "/exs/Kit/Audio/Piano/Piano C3.wav", "no folder: the first in path order");
 });
 
-test("sfz2sf2 --exs --tsar: a folder of EXS24 instruments → one archive, round robins as turns", async () => {
-  const made = runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv("/exs/Kit", "/out.tsar", "/out.json", "Kit", "Kit", { exs: true }),
-    inputs: library(), output: "/out.json", onLog: quiet,
-    read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => {
-      const bytes = p.FS.readFile(part.file);
-      p.FS.unlink(part.file);
-      return { ...part, bytes };
-    }),
-  });
-  assert.equal(made.length, 1);
-  const arc = await openTsar(made[0].bytes);
+test("exs2tsar: a folder of EXS24 instruments → one archive, round robins as turns", async () => {
+  const arc = await openTsar(new Blob([archiveOf(library(), "/exs/Kit")]));
   assert.equal(arc.source, "Kit");
-  assert.equal(arc.info.ISFT, "sfz2sf2 3 exs24");
+  assert.equal(arc.info.ISFT, "exs2tsar 2");
   assert.match(arc.notes, /Free to use/, "the read-me travels");
-  // one program per key switch, the zones of no switch in each (as SFZ's)
   assert.deepEqual(arc.programs.map((p) => p.name), ["Instruments/Fixture (Legato)"]);
-  assert.match(arc.info.ICMT, /regions whose sample is missing/);
+  assert.match(arc.info.ICMT, /zones whose sample is missing/);
   const bank = await programBank(arc, 0);
   assert.ok(bank.ixmp.some((e) => e.mode === 1), "the round robin takes turns (Ixmp mode 1)");
-});
+  // each zone keeps the EXS24 zone it was compiled from, its block and its group's (ISrc kind 3)
+  const isrc = (await readProgram(arc, 0)).sections.find((x) => x.fourcc === "ISrc");
+  const zones = parseSourceZones(isrc.payload).map((e) => e.zone);
+  assert.ok(zones.every((z) => z.kind === "exs"));
+  const magic = (b, at) => String.fromCharCode(...b.subarray(at + 16, at + 20));
+  assert.equal(magic(zones[0].blocks, 0), "TBOS", "the zone's block as the file has it");
+}); 
 
-test("sfz2sf2 --exs: no sample anywhere in the folder — one line naming where they were", () => {
+test("exs2tsar: no sample anywhere in the folder — one line naming where they were", () => {
   const files = [{ path: "/exs2/Lib/a.exs", bytes: exs({ zones: [{ sample: 0 }], samples: [SAMPLES[3]] }) },
     { path: "/exs2/Lib/b.exs", bytes: new TextEncoder().encode("not an instrument") }];
-  assert.throws(() => runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv("/exs2/Lib", "/o.tsar", "/o.json", "Lib", "Lib", { exs: true }),
-    inputs: files, output: "/o.json", onLog: quiet, cleanup: ["/o.tsar"],
-  }), (err) => err.message === "error: samples not in the folder: Lost", err => err.message);
+  assert.throws(() => archiveOf(files, "/exs2/Lib", "Lib"),
+    (err) => err.message === "error: samples not in the folder: Lost", (err) => err.message);
 });
 
-test("sfz2sf2 --exs --tsar: a zone's loop crossfade becomes the program's ILup entry", async () => {
+test("exs2tsar: a zone's loop crossfade becomes the program's ILup entry", async () => {
   // a looped zone with a 40 ms equal-power crossfade, a sustain loop with a linear one of 20 ms
   const zones = [
     { name: "pad", key: 60, lokey: 0, hikey: 59, loop: true, loopPower: true, loopStart: 800, loopEnd: 3000, loopXfade: 40, sample: 0 },
@@ -230,24 +246,12 @@ test("sfz2sf2 --exs --tsar: a zone's loop crossfade becomes the program's ILup e
   ];
   const files = [{ path: "/xf/Lib/Pad.exs", bytes: exs({ name: "Pad", zones, samples: [SAMPLES[0]] }) },
     { path: "/xf/Lib/Piano C3.wav", bytes: wav([tone(4000, 0.05)]) }];
-  const made = runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv("/xf/Lib", "/xf.tsar", "/xf.json", "Lib", "Lib", { exs: true }),
-    inputs: files, output: "/xf.json", onLog: quiet,
-    read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/xf.json"))).map((part) => {
-      const bytes = p.FS.readFile(part.file);
-      p.FS.unlink(part.file);
-      return { ...part, bytes };
-    }),
-  });
-  const arc = await openTsar(made[0].bytes);
+  const arc = await openTsar(new Blob([archiveOf(files, "/xf/Lib", "Lib")]));
   const bank = await programBank(arc, 0);
   const sec = bank.projSections.find((x) => x.fourcc === "ILup");
   assert.ok(sec, "the imported bank carries the ILup section");
-  const entries = parseLoopsSection(sec.payload);
-  assert.ok(entries.length >= 1);
-  const loops = entries.flatMap((e) => e.loops);
-  const rate = 44100;                                     // the fixture's WAV rate, which frames come from
-  const want = (ms) => Math.round(ms * rate / 1000);
+  const loops = parseLoopsSection(sec.payload).flatMap((e) => e.loops);
+  const want = (ms) => Math.round((ms * 44100) / 1000);   // the fixture's WAV rate
   const pad = loops.find((l) => l.power);
   assert.ok(pad, "the equal-power one");
   assert.equal(pad.xfade, want(40));

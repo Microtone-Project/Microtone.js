@@ -31,7 +31,7 @@ import { parseTaud } from "../../core/format/taud-parse.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { CUE_EMPTY, MAX_VOICES } from "../../core/format/taud-const.js";
 import { emptyPatternBytes } from "../../src/doc/patterntools.js";
-import { INST_JUMP, INST_GOBACK } from "../../core/engine/state.js";
+import { INST_JUMP, INST_GOBACK, TaudPlayData } from "../../core/engine/state.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const load = (name) => new Document(parseTaud(readFileSync(corpusDir + name)));
@@ -234,6 +234,16 @@ test("insert inside a cue pushes the whole song down through the grid", () => {
   assert.equal(now[now.length - 1], was[was.length - 1] + 6);
 });
 
+/** WHEN's last cue breaks out of the song with `C $0000` (lane 0, row 38):
+ *  once rows after it move into a cue of their own, the break needs a `B` to
+ *  the song's new end to go on leaving the song — on lane 1, its free slot. */
+function leavesSong(want, cueCount) {
+  const at = want.findLastIndex((row) => row.split("|")[0].slice(10, 12) === "0c");
+  const lanes = want[at].split("|");
+  lanes[1] = `000000c0c00b${(cueCount & 0xff).toString(16).padStart(2, "0")}${(cueCount >> 8).toString(16).padStart(2, "0")}`;
+  want[at] = lanes.join("|");
+}
+
 test("…and spills into a new cue when the last one is already full", () => {
   const doc = load("WHEN.taud"); // every cue is a full 64 rows
   const song0 = doc.songs[0];
@@ -243,6 +253,7 @@ test("…and spills into a new cue when the last one is already full", () => {
   const song = applyPlan(doc, planInsertRows(song0, 70, 5, {}));
   const want = before.slice();
   want.splice(70, 0, ...new Array(5).fill(blankRow()));
+  leavesSong(want, was.length + 1);
   assert.deepEqual(linear(song), want);
   assert.deepEqual(limits(song), [...was, 5]);
 });
@@ -900,6 +911,10 @@ for (const name of ["town.taud", "WHEN.taud", "flourish.taud"]) {
         { wide, patternNames: doc._nameTable("pNam") }));
       const want = [];
       for (const row of before) { want.push(row); for (let k = 1; k < n; k++) want.push(blankRow()); }
+      // A break out of the song that is no longer in its last cue says so:
+      // ×3 splits WHEN's last cue in three and its row 38 (114) is in the
+      // second; ×2 leaves it (76) in the last.
+      if (name === "WHEN.taud" && n === 3) leavesSong(want, limits(song).length);
       assert.deepEqual(linear(song, wide), want);
       assert.ok(limits(song).every((l) => l <= PATTERN_ROWS));
     });
@@ -1307,6 +1322,52 @@ test("Shorten song rescales the glides to the merged rows' ticks (item 423)", ()
   assert.deepEqual(fx(3), [[0x10, Math.round(0x200 / 5)]], "a portamento that fell short covers its distance");
   // $5300 → $5500 gets there in its 2 ticks: it keeps its speed and arrives as it did.
   assert.deepEqual(fx(4), [[0x10, 0x100]], "a portamento that got there keeps its speed");
+});
+
+test("Shorten and Lengthen song point the rows' own jumps (B, C) at the music they led to (item 423)", () => {
+  for (const [kind, n] of [["shorten", 2], ["lengthen", 2], ["lengthen", 3]]) {
+    const doc = load("town.taud");
+    doc.upgradeToWideCells();
+    const song0 = doc.songs[0];
+    const map0 = song0.songMap();
+    const last = map0.entries[map0.entries.length - 1];
+    // Route 203's loop, here: from the last cue's row 31, B to cue 1 on lane 1
+    // and C to its row 32 on lane 2 — the two combine from any lanes.
+    const cell = (cue, ch, r) => song0.patterns[song0.cues[cue][ch] & 0x7fff][r];
+    // Patterns of their own on those lanes, or every cue playing them would jump.
+    for (const ch of [1, 2]) {
+      const p = song0.patterns.length;
+      song0.patterns[p] = song0.patterns[song0.cues[last.cue][ch] & 0x7fff].map((x) => {
+        const c = new TaudPlayData();
+        for (let k = 0; k < 16; k++) c.setByteWide(k, x.getByteWide(k));
+        return c;
+      });
+      song0.cues[last.cue][ch] = (song0.cues[last.cue][ch] & 0x8000) | p;
+    }
+    cell(last.cue, 1, 31).setByteWide(10, 0x0b); cell(last.cue, 1, 31).setByteWide(11, 1);
+    cell(last.cue, 2, 31).setByteWide(10, 0x0c); cell(last.cue, 2, 31).setByteWide(11, 32);
+    const rows0 = rowBytes(song0, true);
+    const target = rows0[map0.entries[1].startRow + 32];
+    const plan = kind === "shorten"
+      ? planShortenSong(song0, n, { wide: true, tempo: "speed", spill: false })
+      : planLengthenSong(song0, n, { wide: true });
+    const song = applyPlan(doc, plan);
+    let b = null, c = null;
+    for (const e of song.songMap().entries) for (let r = 0; r < e.rowLimit; r++) for (let ch = 0; ch < MAX_VOICES; ch++) {
+      const p = song.cues[e.cue][ch] & 0x7fff;
+      const x = p === CUE_EMPTY ? null : song.patterns[p]?.[r];
+      for (const o of [5, 10]) {
+        if (x?.getByteWide(o) === 0x0b) b = x.getByteWide(o + 1) | (x.getByteWide(o + 2) << 8);
+        if (x?.getByteWide(o) === 0x0c) c = x.getByteWide(o + 1) | (x.getByteWide(o + 2) << 8);
+      }
+    }
+    assert.ok(b !== null, `${kind} ×${n}: the jump is still there`);
+    const landed = rowBytes(song, true)[song.songMap().entries[b].startRow + (c ?? 0)];
+    // Where it lands, every lane strikes what it struck.
+    for (let ch = 0; ch < 14; ch++) {
+      assert.deepEqual([...landed[ch].slice(0, 3)], [...target[ch].slice(0, 3)], `${kind} ×${n}: lane ${ch} where it lands`);
+    }
+  }
 });
 
 test("Shorten song with speed, then BPM scales A, T and the song's own pair (item 423)", () => {

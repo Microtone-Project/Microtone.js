@@ -1,4 +1,4 @@
-// samplefiles.py — the AIFF, FLAC and Ogg Vorbis readers sfz2sf2.py reads an
+// samplefiles.py — the WAV, AIFF, FLAC and Ogg Vorbis readers sfz.py reads an
 // SFZ instrument's samples with, run under Pyodide as the app runs them:
 // AIFF/AIFF-C written by test/fixtures/samplefiles.js in every layout the
 // reader takes; FLAC and Ogg Vorbis committed in test/fixtures/samples/ (made
@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SAMPLEFILES_SOURCE, SF2TSAR_SOURCE, TSAR_DOCS,
-  loadConverterRuntime, runConverter, sfzArgv,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SOUNDFONT_SOURCES, TSAR_DOCS,
+  loadConverterRuntime, runConverter, sfzJob,
 } from "../../src/convert/convert-core.js";
-import { openTsar, TSAR_LOSS_8BIT, TSAR_LOSS_LOSSY_SOURCE } from "../../core/format/tsar.js";
+import { openTsar, readProgram, readSample, TSAR_LOSS_8BIT, TSAR_LOSS_LOSSY_SOURCE } from "../../core/format/tsar.js";
 import { wav } from "../fixtures/sfz.js";
 import { signals, aiff } from "../fixtures/samplefiles.js";
 
@@ -27,10 +27,7 @@ const fixtures = root + "test/fixtures/samples/";
 const sources = {};
 for (const name of CONVERTER_SOURCES) sources[name] = await readFile(root + "vendor/converters/" + name);
 sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE);
-sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
-sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
-sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
-sources[SAMPLEFILES_SOURCE] = await readFile(root + SAMPLEFILES_SOURCE);
+for (const [name, path] of SOUNDFONT_SOURCES) sources[name] = await readFile(root + path);
 for (const d of TSAR_DOCS) sources[d] = await readFile(root + "assets/" + d);
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });
@@ -157,7 +154,7 @@ test("samplefiles: what it does not read says what it is", () => {
   assert.ok(probe(oggOpus).error, "an Ogg stream that is not Vorbis");
 });
 
-// ── through sfz2sf2 ────────────────────────────────────────────────────────
+// ── through sfz2tsar ────────────────────────────────────────────────────────
 
 const text = (s) => new TextEncoder().encode(s);
 
@@ -177,26 +174,37 @@ async function library(kind) {
   return Object.entries(files).map(([path, bytes]) => ({ path: "/sfz/" + path, bytes }));
 }
 
-function sf2Of(inputs) {
-  return runConverter(py, { script: SFZ2SF2_SOURCE, argv: ["/sfz/Lib", "-o", "/out.sf2"],
-    inputs, output: "/out.sf2", onLog: () => {} });
+/** The archive the library's job makes of /sfz/Lib, as what it plays: every program
+ *  (less its ISrc, which quotes each region's own `sample=`) and every sample. */
+async function playedOf(inputs) {
+  const bytes = runConverter(py, { ...sfzJob("/sfz/Lib", "/out.tsar", "/out.json", "Lib", "Lib"),
+    inputs, output: "/out.tsar", onLog: () => {}, cleanup: ["/out.json"] });
+  const arc = await openTsar(new Blob([bytes]));
+  const programs = [];
+  for (let i = 0; i < arc.programs.length; i++) {
+    const p = await readProgram(arc, i);
+    programs.push({ ...p, sections: p.sections.filter((x) => x.fourcc !== "ISrc") });
+  }
+  const samples = [];
+  for (let n = 0; n < arc.samples.length; n++) samples.push(await readSample(arc, n));
+  return { programs, samples, losses: arc.losses };
 }
 
-test("sfz2sf2: a library in FLAC or AIFF makes the SoundFont its WAVs make", async () => {
-  const fromWav = sf2Of(await library("wav"));
+test("sfz2tsar: a library in FLAC or AIFF makes the archive its WAVs make", async () => {
+  const fromWav = await playedOf(await library("wav"));
   for (const kind of ["flac", "aif"]) {
-    const other = sf2Of((await library(kind)).filter((f) => !f.path.endsWith(".wav")));
-    assert.equal(Buffer.compare(Buffer.from(other), Buffer.from(fromWav)), 0, `${kind}: byte for byte`);
+    const other = await playedOf((await library(kind)).filter((f) => !f.path.endsWith(".wav")));
+    assert.deepEqual(other, fromWav, `${kind}: the same programs and samples`);
   }
 });
 
-test("sfz2sf2 --tsar: an Ogg Vorbis sample is a lossy source (§3.1)", async () => {
+test("sfz2tsar: an Ogg Vorbis sample is a lossy source (§3.1)", async () => {
   const inputs = [
     { path: "/sfz/Ogg/tone.ogg", bytes: await readFile(fixtures + "tone.ogg") },
     { path: "/sfz/Ogg/o.sfz", bytes: text("<region> sample=tone.ogg\n") },
   ];
   const made = runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv("/sfz/Ogg", "/out.tsar", "/out.json", "Ogg", "Ogg"),
+    ...sfzJob("/sfz/Ogg", "/out.tsar", "/out.json", "Ogg", "Ogg"),
     inputs, output: "/out.json", onLog: () => {},
     read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => p.FS.readFile(part.file)),
   });
@@ -205,7 +213,7 @@ test("sfz2sf2 --tsar: an Ogg Vorbis sample is a lossy source (§3.1)", async () 
   assert.equal(arc.losses, TSAR_LOSS_8BIT | TSAR_LOSS_LOSSY_SOURCE);
 });
 
-test("sfz2sf2: a sample whose header reads but whose audio is damaged is silence, and reported", async () => {
+test("sfz2tsar: a sample whose header reads but whose audio is damaged is silence, and reported", async () => {
   const bad = Uint8Array.from(await readFile(fixtures + "mono16-loop.flac"));
   bad[bad.length - 300] ^= 0x5a;
   const log = [];
@@ -214,7 +222,7 @@ test("sfz2sf2: a sample whose header reads but whose audio is damaged is silence
     { path: "/sfz/Bad/b.sfz", bytes: text("<region> sample=mono.flac key=60\n") },
   ];
   const made = runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv("/sfz/Bad", "/out.tsar", "/out.json", "Bad", "Bad"),
+    ...sfzJob("/sfz/Bad", "/out.tsar", "/out.json", "Bad", "Bad"),
     inputs, output: "/out.json", onLog: (l) => log.push(l),
     read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => p.FS.readFile(part.file)),
   });

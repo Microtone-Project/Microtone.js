@@ -97,8 +97,7 @@ export class SoundfontSection {
       a.download = name;
       return a;
     };
-    cli.append(script("sf2taudify.py", t("sf.cliLink")), " · ", script("sfz2sf2.py", t("sf.cliLinkSfz")),
-               " · ", script("samplefiles.py", t("sf.cliLinkSamples")), " · ", script("exs24.py", t("sf.cliLinkExs")));
+    cli.append(script("sf2taudify.py", t("sf.cliLink")));
     parts.push(cli, el("p", "files-disclaimer", where ? t("sf.disclaimerNative", { folder: where }) : t("sf.disclaimer")));
 
     // Keep a note that is being typed: the table is rebuilt under it.

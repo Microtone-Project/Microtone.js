@@ -59,7 +59,7 @@ import {
   INST_GOBACK, INST_SKIP, INST_JUMP,
 } from "../../core/engine/state.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_CUES, NUM_VOICES } from "../../core/format/taud-const.js";
-import { cueInfo } from "./document.js";
+import { cueInfo, scaleBeat } from "./document.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
 import { emptyPatternBytes, cellStride, foldRowInto, scaleTickArgs, dropNoteColumn, effectScope } from "./patterntools.js";
 
@@ -524,7 +524,9 @@ export function planLengthenSong(song, factor, opts = {}) {
       });
     }
   }
-  return planRowOutline(song, [...out, ...tail], opts);
+  const plan = planRowOutline(song, [...out, ...tail], opts);
+  if (plan) plan.beatScale = { mul: n }; // the row highlights go with the rows
+  return plan;
 }
 
 /**
@@ -581,6 +583,15 @@ export function planShortenSong(song, factor, opts = {}) {
     else if (f.type === INST_GOBACK) targets.add(e.cue - f.arg);
     else if (f.type === INST_SKIP) targets.add(e.cue + f.arg);
   }
+  // …and where the rows' own `B` and `C` lead (cue → rows): a run may take a
+  // cue in only where those rows fall on its grid, kept rows a jump can land
+  // on (planRowOutline points the jumps there).
+  const landings = new Map();
+  for (const j of rowJumps(song, map, wide)) {
+    if (j.cue === null) continue;
+    if (!landings.has(j.cue)) landings.set(j.cue, []);
+    landings.get(j.cue).push(j.row);
+  }
   const ends = (e) => infos.get(e.cue).isHalt || infos.get(e.cue).flow !== null;
   /** Can entries[i … i+k−1] merge? Equal lengths that divide evenly, no jump
    *  landing inside, nothing ending before the last. */
@@ -590,6 +601,7 @@ export function planShortenSong(song, factor, opts = {}) {
     if ((len * k) % n !== 0) return false;
     for (let j = i + 1; j < i + k; j++) {
       if (entries[j].rowLimit !== len || targets.has(entries[j].cue) || ends(entries[j - 1])) return false;
+      if ((landings.get(entries[j].cue) ?? []).some((x) => ((j - i) * len + x) % n !== 0)) return false;
     }
     return true;
   };
@@ -697,6 +709,7 @@ export function planShortenSong(song, factor, opts = {}) {
   });
   const plan = planRowOutline(song, [...out, ...tail], opts);
   if (plan) {
+    plan.beatScale = { div: n }; // the row highlights go with the rows
     plan.spilled = out.spilled ?? 0;
     const top = Math.max(-1, ...(out[0]?.shadowSrc?.keys() ?? [])) + 1;
     if (top > (song.numVoices || 0)) { plan.numVoices = top; plan.changed = true; }
@@ -710,6 +723,23 @@ export function planShortenSong(song, factor, opts = {}) {
     }
   }
   return plan;
+}
+
+/**
+ * The editor state a row plan carries into remapPatternsOp (item 423): the
+ * cues' own row highlights follow their cues (`cueFrom`), Lengthen and Shorten
+ * scale them and the song's own pair (`beats`, the song's in force — sMet's, or
+ * 4/16) with the rows, and the marker follows its row.
+ */
+export function editorForPlan(doc, song, plan, beats) {
+  const marker = doc.songMarker(song);
+  const scale = plan.beatScale ?? null;
+  return {
+    cueFrom: plan.cueFrom,
+    scale: scale ?? undefined,
+    beats: scale && beats ? { pri: scaleBeat(beats.pri, scale), sec: scaleBeat(beats.sec, scale) } : undefined,
+    marker: marker !== null && plan.newRowOf ? plan.newRowOf(marker) ?? undefined : undefined,
+  };
 }
 
 /**
@@ -897,6 +927,44 @@ function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf) {
       : (known ? moved : port) / span;
     const g = clampInt(Math.round(speed), 1, 0xffff);
     out.unshift([EFFECT_G, g & 0xff, g >>> 8]);
+  }
+  return out;
+}
+
+const EFFECT_B = 0x0b, EFFECT_C = 0x0c;
+
+/**
+ * Every row of the song (top to bottom, as the song map reads it) that jumps
+ * with `B` (to a cue) or `C` (to a row of the next cue), the two combined as
+ * the engine combines them — on any lanes, the lowest lane's argument winning
+ * each (TAUD_NOTE_EFFECTS.md, B and C). [{abs, cue (where it lands), row}]
+ * with the lanes and slots that carry them: {b: [ch, slot] | null, c: …}.
+ */
+function rowJumps(song, map, wide) {
+  const out = [];
+  for (const e of map.entries) {
+    for (let r = 0; r < e.rowLimit; r++) {
+      let b = null, c = null;
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        const p = song.cues[e.cue][ch] & PAT_MASK;
+        const cell = p === PAT_MASK ? null : song.patterns[p]?.[r];
+        if (!cell) continue;
+        for (const s of wide ? [5, 10] : [5]) {
+          const op = wide ? cell.getByteWide(s) : cell.getByte(s);
+          if (op !== EFFECT_B && op !== EFFECT_C) continue;
+          const arg = wide ? cell.getByteWide(s + 1) | (cell.getByteWide(s + 2) << 8) : cell.getByte(s + 1) | (cell.getByte(s + 2) << 8);
+          if (op === EFFECT_B && !b) b = { ch, slot: s, arg };
+          if (op === EFFECT_C && !c) c = { ch, slot: s, arg };
+        }
+      }
+      if (!b && !c) continue;
+      const cue = b ? b.arg : e.cue + 1;
+      const dest = map.entries[cue];
+      // A `C` past the destination's rows starts it at row 0. A jump past the
+      // song's last cue (a `C` in it, a `B` beyond) leaves the song: `cue` null.
+      const row = !c || !dest || c.arg >= dest.rowLimit ? 0 : c.arg;
+      out.push({ abs: e.startRow + r, from: e.cue, cue: dest ? cue : null, row, b, c });
+    }
   }
   return out;
 }
@@ -1643,13 +1711,132 @@ export function planRowOutline(song, outline, {
     }
   });
 
+  // ── the rows' own jumps (`B` to a cue, `C` to a row of the next) ──
+  // They name cues and rows of the song as it WAS; each is pointed at where
+  // that music is now, and given the half it needs where the other no longer
+  // says it (a `C` whose landing is not the next cue gets a `B`, a `B` that no
+  // longer lands on row 0 a `C`). A pattern played by cues that now need
+  // different targets is copied for them.
+  const newPos = new Map(); // old absolute row → [output cue, row]
+  outline.forEach((o, i) => {
+    if (o.rows === null) {
+      if (o.inherit !== null && o.start >= 0) for (let r = 0; r < o.limit; r++) if (!newPos.has(o.start + r)) newPos.set(o.start + r, [i, r]);
+      return;
+    }
+    o.rows.forEach((abs, r) => { if (abs >= 0 && !newPos.has(abs)) newPos.set(abs, [i, r]); });
+  });
+  outline.forEach((o, i) => {
+    o.folds?.forEach((list, r) => { for (const f of list) if (!newPos.has(f.abs)) newPos.set(f.abs, [i, r]); });
+  });
+  const where = (abs) => {
+    for (let a = abs; a < map.totalRows; a++) if (newPos.has(a)) return newPos.get(a);
+    return null;
+  };
+  // Past the end of the song: the cue after the last one a row went to.
+  let songEnd = 0;
+  for (const [i] of newPos.values()) songEnd = Math.max(songEnd, i + 1);
+  const jumpEdits = new Map(); // `${i}:${ch}` → [{r, op, arg}] (arg null: take it out)
+  const slotsOf = wide ? [5, 10] : [5];
+  const cellOf = (i, ch, r) => {
+    const p = cues[i]?.[ch] & PAT_MASK;
+    return p === undefined || p === CUE_EMPTY ? null : patterns[p]?.[r] ?? null;
+  };
+  const freeSlotIn = (c) => c && slotsOf.some((q) => {
+    const g = (k) => (wide ? c.getByteWide(k) : c.getByte(k));
+    return !g(q) && !g(q + 1) && !g(q + 2);
+  });
+  for (const j of rowJumps(song, map, wide)) {
+    const at = newPos.get(j.abs);
+    const to = j.cue === null ? [songEnd, 0] : where(map.entries[j.cue].startRow + j.row);
+    if (!at || !to) continue;
+    const [ji, jr] = at, [ti, tr] = to;
+    // A lone `B` or `C` is the jump itself and stays; beside the other each
+    // says only what the other cannot (a `B` to the next cue is redundant).
+    const needB = (j.b && !j.c) || ti !== ji + 1, needC = (j.c && !j.b) || tr !== 0;
+    const add = (op, arg, carrier) => {
+      // The carrier's lane, else any lane of the row with a slot free: the
+      // two combine from any lanes.
+      let ch = carrier?.ch;
+      if (arg !== null && (ch === undefined || !(carrier && carrier.op === op) && !freeSlotIn(cellOf(ji, ch, jr)))) {
+        ch = [...Array(MAX_VOICES).keys()].find((q) => freeSlotIn(cellOf(ji, q, jr)));
+      }
+      if (ch === undefined) return;
+      const k = `${ji}:${ch}`;
+      if (!jumpEdits.has(k)) jumpEdits.set(k, []);
+      jumpEdits.get(k).push({ r: jr, op, arg });
+    };
+    const bAt = j.b && { ...j.b, op: EFFECT_B }, cAt = j.c && { ...j.c, op: EFFECT_C };
+    if (needB && (!j.b || j.b.arg !== ti)) add(EFFECT_B, ti, bAt ?? cAt);
+    if (!needB && j.b) add(EFFECT_B, null, bAt);
+    // A `C` that is there names its row whatever it is; one is added only
+    // where a row other than 0 needs naming.
+    if (j.c ? j.c.arg !== tr : needC) add(EFFECT_C, tr, cAt ?? bAt);
+  }
+  if (jumpEdits.size) {
+    const slots = wide ? [5, 10] : [5];
+    const apply = (cells, edits) => {
+      for (const { r, op, arg } of edits) {
+        const c = cells[r];
+        if (!c) continue;
+        const get = (k) => (wide ? c.getByteWide(k) : c.getByte(k));
+        const set = (k, v) => (wide ? c.setByteWide(k, v) : c.setByte(k, v));
+        const at = slots.find((q) => get(q) === op) ?? (arg === null ? undefined : slots.find((q) => !get(q) && !get(q + 1) && !get(q + 2)));
+        if (at === undefined) continue;
+        if (arg === null) { set(at, 0); set(at + 1, 0); set(at + 2, 0); continue; }
+        set(at, op); set(at + 1, arg & 0xff); set(at + 2, (arg >>> 8) & 0xff);
+      }
+    };
+    // Who plays each pattern, and what each of them needs written in it.
+    const users = new Map(); // pattern → [{i, ch, sig}]
+    cues.forEach((w, i) => {
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        const p = w[ch] & PAT_MASK;
+        if (p === CUE_EMPTY || !patterns[p]) continue;
+        const ed = jumpEdits.get(`${i}:${ch}`) ?? [];
+        if (!users.has(p)) users.set(p, []);
+        users.get(p).push({ i, ch, ed, sig: JSON.stringify(ed) });
+      }
+    });
+    for (const [p, list] of users) {
+      const sigs = [...new Set(list.map((u) => u.sig))];
+      if (sigs.length === 1 && sigs[0] === "[]") continue;
+      const plain = sigs.includes("[]") ? "[]" : sigs[0]; // keeps the number
+      for (const sig of sigs) {
+        const who = list.filter((u) => u.sig === sig);
+        if (sig === "[]") continue;
+        const cells = patterns[p].map((c) => (c ? cloneCell(c, wide) : c));
+        apply(cells, who[0].ed);
+        let num = p;
+        if (sig !== plain) {
+          num = freeNumber();
+          if (num < 0) continue;
+          for (let q = patterns.length; q < num; q++) patterns[q] = null;
+        }
+        patterns[num] = cells;
+        for (const u of who) {
+          cues[u.i][u.ch] = (cues[u.i][u.ch] & 0x8000) | (num & PAT_MASK);
+          if (wide && cells.some((c) => c && (c.getByteWide(10) || c.getByteWide(11) || c.getByteWide(12)))) fx2Lanes.add(u.ch);
+        }
+        shadowAlloc++;
+      }
+    }
+  }
+
+  // Where an old absolute row is now (the marker follows its music).
+  const starts = [];
+  outline.reduce((at, o, i) => { starts[i] = at; return at + o.limit; }, 0);
+  const newRowOf = (abs) => {
+    const p = where(Math.max(0, abs));
+    return p ? starts[p[0]] + p[1] : null;
+  };
+
   const changed = alloc.size > 0 || shadowAlloc > 0 || cues.length !== oldCount ||
     cues.some((w, i) => w.some((v, ch) => v !== song.cues[i][ch]));
   for (const m of slotKeys) for (const [ch, key] of m) if (fx2Keys.has(key)) fx2Lanes.add(ch);
   // Which cue each output cue came from, for what is kept per cue beside the
   // cue list (its own row highlights, sEdt; item 388): −1 for a new one.
   const cueFrom = outline.map((o) => (o.inherit === null || o.inherit === undefined ? -1 : o.inherit));
-  return { patterns, cues, pNam: names, changed, cueFrom, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
+  return { patterns, cues, pNam: names, changed, cueFrom, newRowOf, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
 }
 
 /**

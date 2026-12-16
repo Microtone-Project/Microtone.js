@@ -16,9 +16,9 @@
 // already made on a computer (one too large to transform in a browser) goes
 // through the build alone.
 //
-// A folder of SFZ instruments goes in the same way (sfz2sf2.py --tsar): every
+// A folder of SFZ instruments goes in the same way (sfz2tsar.py): every
 // .sfz in it a program of ONE archive, round robins and random layers kept as
-// alternatives; a folder of Logic's EXS24 instruments too (sfz2sf2.py --exs:
+// alternatives; a folder of Logic's EXS24 instruments too (exs2tsar.py:
 // exs24.py reads each .exs as SFZ regions, its samples found by name anywhere
 // in the folder). An .sfArk is not opened (its only decoder is GPL'd): the
 // banner says how to unpack it into an .sf2 first.
@@ -356,14 +356,16 @@ export async function addSfzFolder(files, { confirmReplace, exs = false }) {
     // the parts an older library made of the folder go with its archive
     await retireLegacy(title, true);
     return made;
-  });
+  }, { tooBig: "sf.tooBigFolder" });
   return true;
 }
 
 /** Queue a conversion: `run({signal, onProgress})` → [{name, bytes}], the
  *  archive(s) it made, stored under `name` + .tsar. `kind` "minify" for a
- *  minification (its label), `readyText(made)` the banner when it is done. */
-function enqueue(file, title, source, run, { kind = "convert", readyText = null } = {}) {
+ *  minification (its label), `readyText(made)` the banner when it is done,
+ *  `tooBig` the banner's key when the browser runs out of memory (what to run
+ *  on a computer instead). */
+function enqueue(file, title, source, run, { kind = "convert", readyText = null, tooBig = "sf.tooBig" } = {}) {
   const job = { id: nextJob++, file, title, kind, state: "queued", progress: 0, abort: new AbortController() };
   jobs.push(job);
   changed();
@@ -405,7 +407,7 @@ function enqueue(file, title, source, run, { kind = "convert", readyText = null 
       run = null;
       jobs = jobs.filter((j) => j !== job);
       changed();
-      if (err?.name !== "AbortError") failed(title, err, kind);
+      if (err?.name !== "AbortError") failed(title, err, kind, tooBig);
     }
   });
 }
@@ -429,19 +431,19 @@ async function store(file, bytes, source) {
 /** A banner saying why `title` did not make it in. Running out of memory —
  *  a soundfont of a gigabyte or so does, in a browser's wasm — says what to
  *  do instead. */
-function failed(title, err, kind = "convert") {
+function failed(title, err, kind = "convert", tooBigKey = "sf.tooBig") {
   const msg = String(err?.message ?? err);
   console.error(`soundfont ${title}:`, err);
   const tooBig = /MemoryError|out of memory|Out of memory|RangeError|Array buffer allocation|memory access out of bounds/i.test(msg);
-  // sfz2sf2.py: every sample lies beyond the picked folder (an orchestra
+  // sfz.py: every sample lies beyond the picked folder (an orchestra
   // keeping its samples in a sibling folder, picked one section at a time)
   const outside = /samples outside the folder: (.+)$/.exec(msg);
   const where = outside ? outside[1].split(", ")[0] : "";
-  // sfz2sf2.py --exs: no sample an instrument names is anywhere in the folder
+  // exs2tsar.py: no sample an instrument names is anywhere in the folder
   // (the folders they were recorded in, most-used first)
   const absent = /samples not in the folder: (.+)$/.exec(msg);
   showBanner({
-    text: tooBig ? t("sf.tooBig", { name: title })
+    text: tooBig ? t(tooBigKey, { name: title })
       : outside ? t("sf.sfzOutside", { name: title, where, folder: where.split("/").filter((p) => p !== "..")[0] ?? where })
       : absent ? t("sf.exsMissing", { name: title, where: absent[1] })
       : t(kind === "minify" ? "sf.minifyFailed" : "sf.failed", { name: title, err: msg.replace(/^error: /, "") }),

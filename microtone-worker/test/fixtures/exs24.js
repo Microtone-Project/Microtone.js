@@ -1,5 +1,5 @@
 // EXS24 instruments (.exs) written byte by byte, for exs24.py and
-// sfz2sf2.py --exs. The block layout is the one exs24.py reads (tsvm
+// exs2tsar.py. The block layout is the one exs24.py reads (tsvm
 // reference_materials/exs24/README.md): an 84-byte header — byte order,
 // version 1.0, type; the content's size; an index; flags; the magic "TBOS"
 // (big-endian "SOBT"); a 64-byte name — then the content.

@@ -18,7 +18,7 @@ import { t } from "./i18n.js";
 import { showModal, showAlert, showConfirm } from "./components/modal.js";
 import {
   planInsertRows, planDeleteRows, planInsertCue, planSplitCue, planCutCue,
-  planLengthenSong, planShortenSong, splitPointAt, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX,
+  planLengthenSong, planShortenSong, splitPointAt, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX, editorForPlan,
 } from "../doc/songrows.js";
 import { remapPatternsOp } from "../doc/ops.js";
 import { encodeNameTable } from "../doc/cleanup.js";
@@ -142,9 +142,10 @@ const planOpts = (store) => ({
 function applyPlan(store, plan, failKey) {
   if (!plan) { showAlert(t(failKey)); return false; }
   if (!plan.changed) return false;
+  const editor = editorForPlan(store.doc, store.songIndex, plan, store.beats());
   store.undo.apply(remapPatternsOp(
     store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null, plan.tickRate,
-    plan.cueFrom ? { cueFrom: plan.cueFrom } : undefined, plan.bpm, plan.numVoices));
+    editor, plan.bpm, plan.numVoices));
   // Shorten folds rows into the second effect column (a key-off turned into
   // `S $D0ny` beside the note's own effect): show it on those lanes, as the
   // song's own setting, or the key-offs are there but out of sight.

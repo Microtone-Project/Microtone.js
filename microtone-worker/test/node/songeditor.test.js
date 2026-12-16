@@ -16,7 +16,7 @@ import {
   editorMarker, setEditorMarker, remapEditorCues, EDITOR_FLAG_BEATS,
 } from "../../core/format/song-editor-section.js";
 import { remapPatternsOp } from "../../src/doc/ops.js";
-import { planInsertCue } from "../../src/doc/songrows.js";
+import { planInsertCue, planLengthenSong, planShortenSong, editorForPlan } from "../../src/doc/songrows.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
@@ -127,4 +127,35 @@ test("the store: a cue's own highlights over the song's, each division on its ow
   assert.equal(heard, 1, "said once");
   store.transportBeats = true;
   assert.equal(store.doc.transportBeats(0), true);
+});
+
+test("Lengthen and Shorten song scale the row highlights and move the marker with the rows (item 423)", () => {
+  const doc = load();
+  const song = doc.songs[0];
+  doc.meta.songMeta[0] = { ...(doc.meta.songMeta[0] ?? { notation: 120, name: "", composer: "", copyright: "" }), beatPri: 4, beatSec: 16 };
+  doc.setCueBeats(0, [1], 3, 12);
+  const at = song.songMap().entries[1].startRow + 5;
+  doc.setSongMarker(0, at);
+  const undo = new UndoStack(doc, () => {});
+  const wide = doc.wideCells;
+  const beats = () => ({ pri: doc.meta.songMeta[0].beatPri, sec: doc.meta.songMeta[0].beatSec });
+  const run = (plan) => undo.apply(remapPatternsOp(0, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null,
+    plan.tickRate, editorForPlan(doc, 0, plan, beats()), plan.bpm, plan.numVoices));
+
+  run(planLengthenSong(doc.songs[0], 2, { wide }));
+  assert.deepEqual(beats(), { pri: 8, sec: 32 }, "the song's own, ×2");
+  const own = [...doc.cueBeatsMap(0).values()];
+  assert.ok(own.length >= 1 && own.every((b) => b.pri === 6 && b.sec === 24), "cue 1's own (and its parts'), ×2");
+  assert.equal(doc.songMarker(0), at * 2, "the marker stays on its row's music");
+
+  run(planShortenSong(doc.songs[0], 2, { wide, spill: false }));
+  assert.deepEqual(beats(), { pri: 4, sec: 16 });
+  assert.deepEqual([...doc.cueBeatsMap(0).values()].map((b) => [b.pri, b.sec]), [[3, 12]]);
+  assert.equal(doc.songMarker(0), at);
+
+  undo.undo();
+  undo.undo();
+  assert.deepEqual(beats(), { pri: 4, sec: 16 });
+  assert.deepEqual(doc.cueBeats(0, 1), { pri: 3, sec: 12 });
+  assert.equal(doc.songMarker(0), at);
 });

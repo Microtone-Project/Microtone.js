@@ -618,8 +618,11 @@ export function parseGeometry(payload) {
 
 /** ISrc payload (§7.9) → [{slot, patch (null = the record's own), zone}]: a
  *  SoundFont zone as { igen: Map(oper → word), pgen, imod: [[src, dest,
- *  amount, amtSrc, trans]], pmod, key, correction }, null for a kind this
- *  reader does not know. Nothing imports these: they are kept for a later engine. */
+ *  amount, amtSrc, trans]], pmod, key, correction }; an SFZ region as
+ *  { kind: "sfz", key, text } (its opcodes, a line each); an EXS24 zone as
+ *  { kind: "exs", key, blocks } (its block and its group's, as the file has
+ *  them); null for a kind this reader does not know. Nothing imports these:
+ *  they are kept for a later engine. */
 export function parseSourceZones(payload) {
   if (payload.length < 2) return [];
   const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -639,8 +642,20 @@ export function parseSourceZones(payload) {
       mods.push([dv.getUint16(p, true), dv.getUint16(p + 2, true), dv.getInt16(p + 4, true),
                  dv.getUint16(p + 6, true), dv.getUint16(p + 8, true)]);
     }
-    zones.push(kind === 1 ? { igen: new Map(gens.slice(0, gi)), pgen: new Map(gens.slice(gi)),
-                              imod: mods.slice(0, mi), pmod: mods.slice(mi), key, correction } : null);
+    if (kind === 1) {
+      zones.push({ igen: new Map(gens.slice(0, gi)), pgen: new Map(gens.slice(gi)),
+                   imod: mods.slice(0, mi), pmod: mods.slice(mi), key, correction });
+    } else if ((kind === 2 || kind === 3) && gi) {
+      // a source's own words: a byte string in the generator words (U32 length, its bytes)
+      const at = p - 4 * (gi + gp) - 10 * (mi + mp);
+      const n = dv.getUint32(at, true);
+      const data = payload.slice(at + 4, at + 4 + Math.min(n, 4 * gi - 4));
+      zones.push(kind === 2
+        ? { kind: "sfz", key, text: new TextDecoder().decode(data) }
+        : { kind: "exs", key, blocks: data });
+    } else {
+      zones.push(null);
+    }
   }
   const out = [];
   for (; p + 6 <= payload.length; p += 6) {

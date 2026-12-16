@@ -258,6 +258,14 @@ const LOOP_ANCHORS = new WeakMap();
  *  none. */
 export const DRUM_KIT_ZONES = 8;
 
+/** A row highlight (rows to a beat or a bar) with the rows ×`mul` or ÷`div`:
+ *  a byte, and at least one row. */
+export function scaleBeat(v, { mul = 0, div = 0 } = {}) {
+  if (mul) return Math.min(255, v * mul);
+  if (div) return Math.max(1, Math.round(v / div));
+  return v;
+}
+
 export class Document {
   /** Build from the structure parseTaud returns. */
   constructor(parsed) {
@@ -1054,6 +1062,16 @@ export class Document {
     const next = new Map(map);
     next.set(song, remapEditorCues(map.get(song), cueFrom));
     this.setSection(SONG_EDITOR_FOURCC, buildSongEditorSection(next));
+  }
+
+  /** Lengthen/Shorten song (item 423): every cue's own row highlights scaled
+   *  ({mul} or {div}, scaleBeat) and the marker moved to `marker` (an
+   *  absolute row; undefined leaves it, null clears it). */
+  reshapeSongEditor(song, scale, marker) {
+    return this._editSongEditor(song, (e) => {
+      if (scale) for (const r of e.cues.values()) { if (r.pri) r.pri = scaleBeat(r.pri, scale); if (r.sec) r.sec = scaleBeat(r.sec, scale); }
+      if (marker !== undefined && editorMarker(e) !== null) setEditorMarker(e, marker);
+    });
   }
 
   /** Song `idx` was removed: its editor state goes, and later songs' move down. */

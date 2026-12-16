@@ -1441,11 +1441,25 @@ export function remapPatternsOp(song, newPatterns, newCues, newPNam, gestureId =
       // A plan that moves cues (`cueFrom`, output cue → the cue it came
       // from) carries the cues' own row highlights with them (sEdt, item
       // 388); the inverse puts the section's bytes back.
+      // Lengthen and Shorten scale the row highlights with the rows (`scale`,
+      // {mul} or {div}: every cue's own, and the song's own sMet pair as
+      // `beats`), and every row command moves the marker with its row
+      // (`marker`); the inverse puts all of it back.
       let oldEditor;
       if (editor) {
         oldEditor = { payload: doc.songEditorPayload() };
         if (editor.cueFrom) doc.remapSongEditorCues(song, editor.cueFrom);
         else doc.restoreSongEditorPayload(editor.payload ?? null);
+        if (editor.scale || editor.marker !== undefined) doc.reshapeSongEditor(song, editor.scale ?? null, editor.marker);
+        if (editor.beats) {
+          const sm = doc.meta.songMeta[song];
+          oldEditor.beats = sm ? { pri: sm.beatPri | 0, sec: sm.beatSec | 0 } : { pri: 0, sec: 0 };
+          const m = sm ?? (doc.meta.songMeta[song] =
+            { notation: 120, beatPri: 0, beatSec: 0, name: "", composer: "", copyright: "" });
+          m.beatPri = editor.beats.pri;
+          m.beatSec = editor.beats.sec;
+          doc.smetEdited = true;
+        }
       }
       doc.dirty = true;
       return remapPatternsOp(song, oldPatterns, oldCues, oldPNam, gestureId, oldTickRate, oldEditor, oldBpm, oldVoices);

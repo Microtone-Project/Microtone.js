@@ -1,0 +1,977 @@
+#!/usr/bin/env python3
+"""tsar_common.py — the Taud Sound Archive builder every soundfont reader
+shares (Microtone.js).
+
+A reader turns its format into a soundfont MODEL — midi2taud's SF2: presets
+of zones, sample headers, and the frames they point into — and this module
+builds each preset into a PROGRAM of the archive: the instrument the bank
+build (sf2bank.py build, midi2taud's canonical zone → Taud mapping) makes of
+that preset alone, its pool laid out as the program's virtual pool, every
+sample it plays an archive sample stored once (TAUD_SOUND_ARCHIVE.md §10).
+Like sf2bank.py, it only ORCHESTRATES midi2taud's functions, so there is
+still exactly one zone → Taud mapping.
+
+    sf2tsar.py   an .sf2 file          (midi2taud.parse_sf2)
+    sfz2tsar.py  a folder of .sfz      (sfz.py, in memory: no SoundFont file)
+    exs2tsar.py  a folder of .exs      (exs24.py → sfz.py's regions)
+
+The samples go in as the source has them: every frame, at their own rate,
+8-bit — the top byte of each 16-bit frame, as a conversion takes it — or
+16-bit. Nothing is resampled, cut or looped: a sample longer or faster than
+a record's 16-bit fields hold has its geometry whole in the program's IGeo
+section, and an import fits it (samplefit.py's rules, run by the app as
+core/format/samplefit.js), so a program imported at a tempo is the bank
+sf2bank.py builds of that preset at that tempo. Each record and patch also
+keeps the zone it was made from — generators, modulators and sample header —
+in the ISrc section, for what a later engine can do that today's cannot.
+Stereo pairs stay stereo: one two-channel sample, whose mono fold the reader
+computes (the mean of its channels).
+
+The fades are written for the reference tempo (REF_BPM) and carried as times
+in each program's IFdt section, and each program's IMid section holds what a
+MIDI conversion reads from the preset: its velocity → note-volume curves and
+its exclusive classes. A pitch LFO, which the build writes as auto-vibrato in
+ticks, is carried the same way as a fade: its rate and delay in the IVbt
+section, so an import at any tempo runs it as the preset does. A patch whose
+release differs from its instrument's gets an 'x' block even where the two
+round to one fadeout at REF_BPM, so an import at any tempo fades it as the
+preset does.
+
+A program may have ALTERNATIVES (an SFZ instrument's round robins or random
+layers, built as presets of their own): they are merged into one program
+whose overlapping patches take turns (Ixmp mode 1 or 2) — every turn's every
+patch, cut into cells where the turns' rectangles differ, with a silent REST
+where a turn plays nothing (merge_turns). It may also have a RELEASE
+instrument (ProgramSpec.release).
+"""
+import argparse
+import array
+import json
+import math
+import os
+import re
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+for d in (os.path.join(HERE, '..', '..', 'vendor', 'converters'), os.path.join(HERE, '..', '..'), HERE):
+    d = os.path.normpath(d)
+    if os.path.isdir(d) and d not in sys.path:
+        sys.path.append(d)
+
+import midi2taud  # noqa: E402
+from midi2taud import (  # noqa: E402
+    parse_sf2, key_to_noteval, build_presets, allocate_slots, build_sample_inst_bin,
+    build_inst_names, resolve_preset, _preset_vel_axes, _zone_filter_sf, _zone_vibrato,
+    _RELEASE_PERCEPTUAL_SCALE, GEN_INSTRUMENT, GEN_SAMPLEID,
+)
+from samplefit import capped_frames  # noqa: E402
+from taud_common import (build_project_data, atten_cb_to_octet, loops_guard,  # noqa: E402
+                         encode_ilup_payload, LOOP_FORWARD, LOOP_PHASE_ALWAYS,
+                         LOOP_PHASE_HELD)
+import tsar  # noqa: E402
+
+REF_BPM = 125           # the reference tempo, sf2bank.py build's default
+MAX_LAYERS = 4          # sf2bank.py build's default
+MAX_ALTS = 16           # the most alternatives a cell lists (sfz.py's MAX_TURNS)
+REST_RATE = 8000        # the rest sample's rate: any; it is one silent frame
+VERBOSE = False
+
+
+def vprint(*a):
+    if VERBOSE:
+        print(*a)
+
+
+class ProgramSpec:
+    """One program to build: `alts` the SF2 (bank, program) presets it is made
+    of — the first the program itself, any others its round-robin or random
+    alternatives (`mode` 1 or 2), None for a turn that sounds nothing — named
+    `name`, at the MIDI address `midi` ((bank, program) or None). `weights`
+    (random mode) the turns' chances, in any unit; None = equal. `label`
+    names its instrument (slot 1) where that is not the name: an SFZ program
+    named by its path is labelled by its last part (§7.3). `swing` is
+    (volume swing, pan swing) for every instrument the program sounds through
+    (record bytes 174 and 181) — what an SFZ's amp_random and pan_random
+    become; None leaves them 0, as a SoundFont has nothing of the kind.
+    `release` the (bank, program) preset sounded as a note is let go — an
+    SFZ's release regions — built into the program as its RELEASE INSTRUMENT
+    (in the auxiliary bin, after the program's layers; the IRel section,
+    TAUD_FILE_FORMAT.md §9.22, with `release_flags` and `release_decay`)."""
+    __slots__ = ('name', 'alts', 'mode', 'midi', 'drum', 'label', 'weights', 'swing',
+                 'release', 'release_flags', 'release_decay')
+
+    def __init__(self, name, alts, mode=0, midi=None, drum=None, label=None, weights=None,
+                 swing=None, release=None, release_flags=0, release_decay=0):
+        self.name, self.alts, self.mode, self.midi, self.drum = name, alts, mode, midi, drum
+        self.label, self.weights, self.swing = label, weights, swing
+        self.release, self.release_flags, self.release_decay = release, release_flags, release_decay
+
+
+def preset_key(bank, prog):
+    """sf2bank.py build's key: anything from bank 128 IS a drum kit."""
+    return ('d', prog) if bank == 128 else ('m', bank, prog)
+
+
+_GRID = None
+
+
+def full_grid():
+    """sf2bank.py build's uniform histogram: every key at every volume."""
+    global _GRID
+    if _GRID is None:
+        _GRID = {(key_to_noteval(k), v6): 1 for k in range(128) for v6 in range(64)}
+    return _GRID
+
+
+def fade_seconds(z):
+    """midi2taud _zone_fadeout's time, before it becomes ticks."""
+    return tsar.f32(max(0.02, _RELEASE_PERCEPTUAL_SCALE * z.env_release))
+
+
+def make_imid(zones):
+    """The IMid payload of a preset's RAW zones: each key's note-volume axis
+    (midi2taud _preset_vel_axes, VelAxis.fwd8) and the exclusive classes."""
+    axes = _preset_vel_axes(zones)
+    curves, at, key_curve = [], {}, []
+    for ax in axes:
+        k = at.get(id(ax))
+        if k is None:
+            k = at[id(ax)] = len(curves)
+            curves.append(ax.fwd8)
+        key_curve.append(k)
+    chokes = []
+    if any(getattr(z, 'excl_class', 0) for z in zones):
+        c = lambda v: max(0, min(127, int(v)))  # noqa: E731
+        chokes = [(c(z.keylo), c(z.keyhi), c(z.vello), c(z.velhi), int(z.excl_class) & 0xFFFF)
+                  for z in zones]
+    return tsar.encode_imid(curves, key_curve, chokes)
+
+
+def _extra_of(z, fadeout):
+    """The 'x' block midi2taud's Patch.to_ixmp_dict writes for zone `z`."""
+    sf_s, cut_s, res_s, _ = _zone_filter_sf(z)
+    return {'fadeout': fadeout, 'filter_sf_mode': sf_s, 'default_cutoff': cut_s,
+            'default_resonance': res_s, 'initial_attenuation': atten_cb_to_octet(z.atten_cb)}
+
+
+def _sections(project_data):
+    """build_project_data's block → [(fourcc, payload)]."""
+    out, p = [], 16
+    while p + 8 <= len(project_data):
+        (n,) = struct.unpack_from('<I', project_data, p + 4)
+        out.append((project_data[p:p + 4], project_data[p + 8:p + 8 + n]))
+        p += 8 + n
+    return out
+
+
+def repeats(weights, cap=MAX_ALTS):
+    """Whole counts whose shares come nearest `weights`' (each at least 1, at
+    most `cap` in all): how many times a cell lists each alternative, since
+    the engine draws among the listed ones evenly (§9.11). Equal weights ->
+    all 1; 1 : 3 -> [1, 3]."""
+    n, total = len(weights), float(sum(weights))
+    w = [x / total for x in weights]
+    best = None
+    for t in range(n, max(n, cap) + 1):
+        c = [max(1, round(x * t)) for x in w]
+        err = max(abs(ci / sum(c) - x) for ci, x in zip(c, w))
+        if best is None or err < best[0] - 1e-12:
+            best = (err, c)
+        if err < 0.01:
+            break
+    return best[1]
+
+
+def layer_cells(members):
+    """One layer of every turn (None where a turn has no such layer) cut into
+    CELLS: the key x volume rectangles between every boundary any turn's
+    patches have. -> [(rect, (patch or None per turn))] for every cell some
+    turn plays in, in key then volume order. A layer's patches are disjoint,
+    so each turn has at most one patch in a cell."""
+    ks, vs = set(), set()
+    for m in members:
+        for p in (m.patches if m is not None else ()):
+            ks |= {p.rect[0], p.rect[1] + 1}
+            vs |= {p.rect[2], p.rect[3] + 1}
+    ks, vs = sorted(ks), sorted(vs)
+    ki, vi = {k: i for i, k in enumerate(ks)}, {v: i for i, v in enumerate(vs)}
+    grid = {}
+    for t, m in enumerate(members):
+        for p in (m.patches if m is not None else ()):
+            for i in range(ki[p.rect[0]], ki[p.rect[1] + 1]):
+                for j in range(vi[p.rect[2]], vi[p.rect[3] + 1]):
+                    grid.setdefault((i, j), [None] * len(members))[t] = p
+    return [((ks[i], ks[i + 1] - 1, vs[j], vs[j + 1] - 1), tuple(grid[(i, j)]))
+            for i, j in sorted(grid)]
+
+
+def merge_turns(turn_layers):
+    """The turns' layers as ONE program's: layer L of the program is layer L
+    of every turn that has one (a turn without plays a rest there), carried
+    by the first such turn's instrument, which keeps its record and its
+    canonical; its patch list becomes every patch any turn plays on it (its
+    meta rectangle, its share of the pool, the loops the pool is fitted to).
+    -> (layers, {id(layer): its cells})."""
+    width = max(len(ls) for ls in turn_layers)
+    layers, cells = [], {}
+    for li in range(width):
+        members = [ls[li] if li < len(ls) else None for ls in turn_layers]
+        carrier = next(m for m in members if m is not None)
+        cs = layer_cells(members)
+        if not cs:
+            continue
+        carrier.patches = list({id(p): p for _, turn in cs for p in turn if p is not None}.values())
+        layers.append(carrier)
+        cells[id(carrier)] = cs
+    return layers, cells
+
+
+def _shape(d):
+    """A patch dict without its rectangle: what two cells must share to merge."""
+    return json.dumps({k: v for k, v in d.items()
+                       if k not in ('pitch_start', 'pitch_end', 'volume_start', 'volume_end')},
+                      sort_keys=True)
+
+
+def cell_alternatives(turn, mode, weights):
+    """A cell's turns (patch dicts, None for a rest) -> the list a trigger
+    there takes its turns among. Round robin: the turns' shortest period (a
+    region every turn plays is one patch, played every time; two of a
+    six-turn cycle alternating stay two). Random: equal alternatives merged,
+    their weights summed, then each listed as often as its share asks
+    (repeats). A cell left with nothing but a rest lists nothing."""
+    shapes = [None if d is None else _shape(d) for d in turn]
+    if mode == 1:
+        n = len(turn)
+        per = next(q for q in range(1, n + 1)
+                   if n % q == 0 and all(shapes[i] == shapes[i % q] for i in range(n)))
+        out = list(turn[:per])
+    else:
+        w = list(weights) if weights else [1.0] * len(turn)
+        order, total = [], {}
+        for d, sh, x in zip(turn, shapes, w):
+            if sh not in total:
+                order.append((sh, d))
+                total[sh] = 0.0
+            total[sh] += x
+        counts = repeats([total[sh] for sh, _ in order]) if len(order) > 1 else [1]
+        out = [d for (sh, d), c in zip(order, counts) for _ in range(c)]
+    return [] if all(d is None for d in out) else out
+
+
+def rest_patch(rect, ptr):
+    """A turn that sounds nothing: one frame of the pool's silence, under a
+    volume envelope held at zero, so the trigger takes its turn and nothing
+    is heard (§9.11)."""
+    return {'pitch_start': rect[0], 'pitch_end': rect[1],
+            'volume_start': rect[2], 'volume_end': rect[3],
+            'sample_ptr': ptr, 'sample_length': 1, 'play_start': 0,
+            'loop_start': 0, 'loop_end': 0, 'sampling_rate': REST_RATE,
+            'sample_detune': 0, 'loop_mode': 0, 'default_pan': 0xFF,
+            'default_note_volume': 0, 'vibrato_speed': 0, 'vibrato_sweep': 0,
+            'vibrato_depth': 0, 'vibrato_rate': 0, 'vibrato_waveform': 0xFF,
+            'vol_env': {'loop': 1 << 13, 'sustain': 0, 'nodes': [(0, 0)]}}
+
+
+def merged_runs(cells):
+    """Cells with their alternatives -> the fewest rectangles: runs along the
+    keys within each volume band, then runs of bands with the same runs.
+    -> [(rect, alternatives)] in key then volume order."""
+    sig = lambda alts: tuple(None if d is None else _shape(d) for d in alts)  # noqa: E731
+    bands = {}
+    for rect, alts in cells:
+        bands.setdefault((rect[2], rect[3]), []).append((rect[0], rect[1], alts))
+    rows = []
+    for (v0, v1), cs in sorted(bands.items()):
+        cs.sort(key=lambda c: c[0])
+        row = []
+        for k0, k1, alts in cs:
+            if row and row[-1][1] + 1 == k0 and sig(row[-1][2]) == sig(alts):
+                row[-1][1] = k1
+            else:
+                row.append([k0, k1, alts])
+        rows.append((v0, v1, row))
+    last, runs = {}, []
+    for v0, v1, row in rows:
+        for k0, k1, alts in row:
+            key = (k0, k1, sig(alts))
+            o = last.get(key)
+            if o is not None and o[1] + 1 == v0:
+                o[1] = v1               # the band above continues this run
+            else:
+                last[key] = o = [v0, v1, k0, k1, alts]
+                runs.append(o)
+    return sorted((((k0, k1, v0, v1), alts) for v0, v1, k0, k1, alts in runs),
+                  key=lambda r: (r[0][0], r[0][2]))
+
+
+def zone_source(z):
+    """The ISrc entry's zone (tsar.encode_isrc) of zone `z`: a reader's own
+    words (tsar.SourceBytes) as they are; an SF2 zone what the font says,
+    less the generators that name its own records (instrument, sampleID)."""
+    src = z.src
+    if isinstance(src, tsar.SourceBytes):
+        return src
+    drop = (GEN_INSTRUMENT, GEN_SAMPLEID)
+    return {'igen': {k: v for k, v in src['igen'].items() if k not in drop},
+            'pgen': {k: v for k, v in src['pgen'].items() if k not in drop},
+            'imod': src['imod'], 'pmod': src['pmod'],
+            'key': src['key'], 'correction': src['correction']}
+
+
+def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
+    """Build `spec` into `writer`, its samples unfitted (8- or 16-bit). -> the
+    program's number, or None when the preset has nothing that plays."""
+    keys = [None if a is None else preset_key(*a) for a in spec.alts]
+    lead = keys[0]
+    res = resolve_preset(sf, lead, None) if lead is not None else None
+    if res is None:
+        print(f"warning: {spec.name}: no such preset")
+        return None
+    zones = list(res[1])
+    for k in keys[1:]:
+        r = resolve_preset(sf, k, None) if k is not None else None
+        if r is not None:
+            zones += list(r[1])           # every turn's keys have their curves and chokes
+    imid = make_imid(zones)
+    grid = full_grid()
+    rkey = preset_key(*spec.release) if spec.release is not None else None
+    built = list(dict.fromkeys([k for k in keys if k is not None] + ([rkey] if rkey else [])))
+    presets = build_presets(sf, built, {k: grid for k in built}, None, {}, max_layers,
+                            False, True)
+    name0, layers0 = presets[lead]
+    turned = len(keys) > 1
+    # Alternatives: every turn's layers merged, layer by layer, into cells
+    # whose turns are listed patch by patch (merge_turns). Nothing a turn
+    # plays is left out.
+    cells = {}
+    if turned:
+        layers0, cells = merge_turns([presets[k][1] if k is not None else [] for k in keys])
+    if not layers0:
+        print(f"warning: {spec.name}: nothing in it plays")
+        return None
+    mode = spec.mode if turned else 0
+
+    chosen = {lead: (name0, layers0)}
+    if rkey is not None and presets.get(rkey, (None, []))[1]:
+        chosen[rkey] = presets[rkey]
+    else:
+        rkey = None
+    layer_insts, meta_records, slot_name, note_slot = allocate_slots(chosen, list(chosen))
+    rel_slot, rel_ids = 0, set()
+    if rkey is not None:
+        # The release instrument is no note's to strike: it goes to the
+        # auxiliary bin, after every layer (a layered one, record and all).
+        rel_slot = max([0xFF] + [ti.slot for ti in layer_insts]) + 1
+        top = note_slot[rkey]
+        rel_ids = {id(ti) for ti in presets[rkey][1]}
+        if any(m[0] == top for m in meta_records):
+            meta_records = [(rel_slot, n, l) if s == top else (s, n, l) for s, n, l in meta_records]
+        else:
+            for ti in layer_insts:
+                if ti.slot == top:
+                    ti.slot = rel_slot
+        slot_name[rel_slot] = slot_name.pop(top)
+    pool, seen = [], set()
+    for ti in layer_insts:
+        for p in ti.patches:
+            if id(p.ms) not in seen:
+                seen.add(id(p.ms))
+                pool.append(p.ms)
+    vpool, image, spans = build_sample_inst_bin(sf, pool, layer_insts, meta_records, None,
+                                                REF_BPM, fit=False, bits=bits)
+    # What the program takes in a Taud pool once an import has capped its
+    # samples (samplefit.capped_frames, before any pool step): the index's
+    # pool size (spec §4.1). The loops are the ones the fit keeps whole.
+    loops = {}
+    for ti in layer_insts:
+        for p in ti.patches:
+            if p.loop_mode and p.loop_end - p.loop_start >= 2:
+                loops.setdefault(id(p.ms), set()).add((p.loop_start, p.loop_end))
+    fitted = sum(capped_frames(len(ms.data), ms.rate, ms.loop_native, loops.get(id(ms), ()), True)
+                 * (2 if ms.data_r else 1) for ms in pool)
+    rest_ptr = None
+
+    def rest_at():
+        """The pool address of the rest's silent frame, laid after the pool."""
+        nonlocal rest_ptr, fitted
+        if rest_ptr is None:
+            rest_ptr = len(vpool)
+            vpool.append(0 if bits == 16 else 0x80)
+            spans.append((rest_ptr, 1, 1, REST_RATE, '(rest)'))
+            fitted += 1
+        return rest_ptr
+
+    igeo, isrc, ilup = [], [], []
+
+    def crossfade(slot, patch, ms, zone, loop_start, loop_end, fields):
+        """An ILup entry where `zone` crossfades its forward loop (its `xfade`:
+        frames, equal power). `fields` are the record's or patch's sixteen-bit fields as they
+        stand in the program, which the entry's guard covers: pointer, length,
+        play start, loop start, loop end, loop mode. A loop that holds only
+        until the release (the sustain bit) is a *held only* loop: the sound
+        plays on past it after the release, as the record's own does."""
+        xf = getattr(zone, 'xfade', None)
+        mode = fields[5]
+        if xf is None or not xf[0] or (mode & 3) != 1 or loop_end - loop_start < 2 \
+                or ms.synth_loop is not None:
+            return
+        ilup.append({'inst': slot, 'patch': patch, 'guard': loops_guard(*fields),
+                     'length': len(ms.data), 'play_start': 0,
+                     'loops': [(loop_start, loop_end, LOOP_FORWARD,
+                                LOOP_PHASE_HELD if mode & 4 else LOOP_PHASE_ALWAYS, 0,
+                                min(xf[0], 0xFFFF), bool(xf[1]))]})
+
+    def geometry(slot, patch, ms, loop_start, loop_end, zone, fields=None):
+        """An IGeo entry where `ms` is longer or faster than 16 bits say, the
+        ISrc entry of `zone`, and its loop's ILup entry, for record or patch
+        `patch` of `slot`; `fields` as crossfade() has them."""
+        if fields is not None:
+            crossfade(slot, patch, ms, zone, loop_start, loop_end, fields)
+        if tsar.needs_geometry(len(ms.data), 0, loop_start, loop_end, ms.rate):
+            igeo.append((slot, patch, len(ms.data), 0, loop_start, loop_end, ms.rate))
+        if zone is not None and getattr(zone, 'src', None) is not None:
+            isrc.append((slot, patch, zone_source(zone)))
+
+    def patch_fields(d):
+        return (d['sample_ptr'], d['sample_length'], d['play_start'], d['loop_start'],
+                d['loop_end'], d['loop_mode'])
+
+    def patch_dict(q, canon, csec, rect=None):
+        """Patch `q` as Ixmp writes it under `canon`, its fade and its vibrato
+        carried for any tempo. -> (dict, its release in seconds or None, its
+        vibrato's (Hz, delay) or None)."""
+        d = q.to_ixmp_dict(canon, REF_BPM, None)
+        sources[id(d)] = q
+        if rect is not None:
+            d['pitch_start'], d['pitch_end'], d['volume_start'], d['volume_end'] = rect
+        sec = fade_seconds(q.zone)
+        if 'extra' in d:
+            d['extra']['fadeout'] = tsar.fade_stored(sec, REF_BPM)
+        elif sec != csec:
+            d['extra'] = _extra_of(q.zone, tsar.fade_stored(sec, REF_BPM))
+        return d, (sec if 'extra' in d else None), vib_times(q.zone, d)
+
+    def vib_times(z, d=None):
+        """The (Hz, delay) an IVbt entry keeps for zone `z`'s auto-vibrato —
+        for a patch `d`, only where it overrides the record's."""
+        if _zone_vibrato(z, REF_BPM) is None:
+            return None
+        if d is not None and d.get('vibrato_waveform', 0xFF) == 0xFF:
+            return None
+        return tsar.f32(z.vib_hz), tsar.f32(z.vib_delay)
+
+    ixmp, ifdt, ifld, ivbt, records = {}, [], [], [], {}
+    sources = {}           # id(patch dict) → the Patch it was made from
+    for ti in layer_insts:
+        if not ti.usable:
+            continue
+        canon = ti.canonical
+        csec = fade_seconds(canon.zone)
+        base = ti.slot * 256
+        rb = image[base:base + 256]
+        geometry(ti.slot, tsar.FADE_RECORD, canon.ms, canon.loop_start, canon.loop_end, canon.zone,
+                 (struct.unpack_from('<I', rb, 0)[0], struct.unpack_from('<H', rb, 4)[0],
+                  struct.unpack_from('<H', rb, 8)[0], struct.unpack_from('<H', rb, 10)[0],
+                  struct.unpack_from('<H', rb, 12)[0], rb[14]))
+        fo = tsar.fade_stored(csec, REF_BPM)
+        image[base + 172] = fo & 0xFF
+        image[base + 173] = (image[base + 173] & 0xF0) | ((fo >> 8) & 0x0F)
+        ifdt.append((ti.slot, tsar.FADE_RECORD, csec))
+        vt = vib_times(canon.zone)
+        if vt is not None:
+            ivbt.append((ti.slot, tsar.FADE_RECORD) + vt)
+        if spec.swing is not None:
+            image[base + 174], image[base + 181] = spec.swing
+        out = []
+        if turned and id(ti) not in rel_ids:
+            # Each cell's turns as patch dicts, the cells merged where they
+            # agree, each cell's alternatives listed together (§9.11).
+            secs, vibs = {}, {}
+            listed = []
+            for rect, turn in cells.get(id(ti), []):
+                ds = []
+                for q in turn:
+                    if q is None:
+                        ds.append(None)
+                    else:
+                        d, sec, vt = patch_dict(q, canon, csec, rect)
+                        secs[id(d)], vibs[id(d)] = sec, vt
+                        ds.append(d)
+                listed.append((rect, cell_alternatives(ds, mode, spec.weights)))
+            for rect, alts in merged_runs([c for c in listed if c[1]]):
+                for d in alts:
+                    if d is None:
+                        d = rest_patch(rect, rest_at())
+                    else:
+                        sec, vt, q = secs[id(d)], vibs[id(d)], sources[id(d)]
+                        d = dict(d)
+                        d['pitch_start'], d['pitch_end'], d['volume_start'], d['volume_end'] = rect
+                        if sec is not None:
+                            ifdt.append((ti.slot, len(out), sec))
+                        if vt is not None:
+                            ivbt.append((ti.slot, len(out)) + vt)
+                        geometry(ti.slot, len(out), q.ms, q.loop_start, q.loop_end, q.zone, patch_fields(d))
+                    out.append(d)
+            turns = any(len(alts) > 1 for _, alts in listed)
+        else:
+            turns = False
+            if ti.is_meta_layer:
+                emitted = ti.patches
+            else:          # midi2taud build_ixmp's rule for a standalone instrument
+                emitted = [p for p in ti.patches
+                           if p is not canon or (p.ms.stereo and p.ms.data_r)]
+            # A standalone instrument's canonical is emitted only to carry its
+            # second channel (midi2taud build_ixmp): folded, it is the record's
+            # own sound again, and IFld (spec §7.6) tells an import to drop it.
+            stereo_only = not ti.is_meta_layer
+            for p in emitted:
+                d, sec, vt = patch_dict(p, canon, csec)
+                if sec is not None:
+                    ifdt.append((ti.slot, len(out), sec))
+                if vt is not None:
+                    ivbt.append((ti.slot, len(out)) + vt)
+                if stereo_only and p is canon:
+                    ifld.append((ti.slot, len(out)))
+                geometry(ti.slot, len(out), p.ms, p.loop_start, p.loop_end, p.zone, patch_fields(d))
+                out.append(d)
+        if out:
+            ixmp[ti.slot] = {'mode': mode, 'patches': out} if turns else out
+        records[ti.slot] = bytes(image[base:base + 256])
+    for meta_slot, _n, _l in meta_records:
+        base = meta_slot * 256
+        records[meta_slot] = bytes(image[base:base + 256])
+    if 1 not in records:
+        print(f"warning: {spec.name}: nothing in it plays")
+        return None
+
+    inst_names, smp_names = build_inst_names(slot_name, pool)
+    inst_names[1] = spec.label or spec.name
+    irel = None
+    if rel_slot:
+        inst_names[rel_slot] = f"{inst_names[1]} (release)"
+        guard = tsar.release_guard(inst_names[1].encode('utf-8', 'replace'),
+                                   inst_names[rel_slot].encode('utf-8', 'replace'))
+        irel = tsar.encode_irel([(1, rel_slot, spec.release_flags, spec.release_decay, guard)])
+    sections = _sections(build_project_data(instrument_names=inst_names,
+                                            sample_names=smp_names,
+                                            ixmp_patches=ixmp or None))
+    sections += [(b'IFdt', tsar.encode_ifdt(ifdt)), (b'IMid', imid)]
+    if irel is not None:
+        sections.append((b'IRel', irel))
+    if ivbt:
+        sections.append((b'IVbt', tsar.encode_ivbt(ivbt)))
+    if ifld:
+        sections.append((b'IFld', tsar.encode_ifld(ifld)))
+    if igeo:
+        sections.append((b'IGeo', tsar.encode_igeo(igeo)))
+    if isrc:
+        sections.append((b'ISrc', tsar.encode_isrc(isrc)))
+    if ilup:
+        sections.append((b'ILup', encode_ilup_payload(ilup)))
+    bank, program = spec.midi if spec.midi is not None else (tsar.NO_BANK, tsar.NO_PROGRAM)
+    drum = spec.drum if spec.drum is not None else lead[0] == 'd'
+    return writer.add_program(spec.name, records, vpool, spans,
+                              sections, bank=bank, program=program,
+                              flags=tsar.FLAG_DRUM_KIT if drum else 0, pool_size=fitted)
+
+
+# ── The zone a reader compiles to ───────────────────────────────────────────
+# An SF2 reader's zones are midi2taud's own (SFZone, the SoundFont's words up to
+# the builder). Every other reader keeps its format's own words until it
+# compiles a zone, and compiles it to THIS: midi2taud's "builder's zone", every
+# quantity physical, nothing of SoundFont 2 in it.
+
+ENV_MAX_SEC = 2.0 ** (8000 / 1200.0)    # a release so long a note-off barely touches it (a one-shot's)
+ATT_SILENT_CB = 1440.0                   # 144 dB down: silence, as far as an attenuation goes
+
+
+class Zone:
+    """One zone as the Taud builder reads it (midi2taud, "The builder's zone"):
+    keys, velocities, a sample (FileSample) and its window and loop, pitch,
+    level, envelopes, filter, LFO — in seconds, cents, centibels and Hz. Its
+    velocity law is `curve`, an AttCurve (centibels per velocity, the level's
+    fall from its loudest), and the cutoff follows velocity by `fil_veltrack`
+    cents at velocity 127. `src` is what the zone was compiled from
+    (tsar.SourceBytes), which the program keeps in ISrc."""
+    __slots__ = ('keylo', 'keyhi', 'vello', 'velhi', 'sample', 'a_start', 'a_end',
+                 'loop_abs_start', 'loop_abs_end', 'modes', 'pair', 'stereo', 'rate', 'name',
+                 'rootkey', 'tune_cents', 'scale', 'pan',
+                 'env_delay', 'env_attack', 'env_hold', 'env_decay', 'env_sustain_cb',
+                 'env_release', 'atten_cb', 'filter_fc', 'filter_q', 'fil_veltrack',
+                 'm_delay', 'm_attack', 'm_hold', 'm_decay', 'm_sustain_pc', 'm_release',
+                 'me2pitch', 'me2filt', 'vib_cents', 'vib_hz', 'vib_delay', 'excl_class',
+                 'xfade', 'src', 'curve')
+
+    def __init__(self, sample, keylo, keyhi, vello, velhi):
+        self.keylo, self.keyhi, self.vello, self.velhi = keylo, keyhi, vello, velhi
+        self.sample, self.rate, self.name = sample, sample.rate, sample.name
+        self.a_start, self.a_end = 0, sample.frames
+        self.loop_abs_start = self.loop_abs_end = 0
+        self.modes, self.pair, self.stereo = 0, None, False
+        self.rootkey, self.tune_cents, self.scale, self.pan = 60, 0.0, 100.0, None
+        self.env_delay = self.env_attack = self.env_hold = self.env_decay = 0.0
+        self.env_sustain_cb, self.env_release = 0.0, 0.0
+        self.atten_cb, self.filter_fc, self.filter_q, self.fil_veltrack = 0.0, 13500.0, 0.0, 0.0
+        self.m_delay = self.m_attack = self.m_hold = self.m_decay = self.m_release = 0.0
+        self.m_sustain_pc, self.me2pitch, self.me2filt = 0.0, 0.0, 0.0
+        self.vib_cents, self.vib_hz, self.vib_delay = 0.0, 0.0, 0.0
+        self.excl_class, self.xfade, self.src = 0, None, None
+        self.curve = FLAT_CURVE
+
+    @property
+    def vel_curve(self):
+        return self.curve
+
+    def atten_at(self, vel):
+        return self.atten_cb + self.curve[vel - 1]
+
+    def filter_at(self, vel):
+        return self.filter_fc + self.fil_veltrack * vel / 127.0, self.me2filt
+
+    @property
+    def filter_varies(self):
+        return bool(self.fil_veltrack) and self.filter_fc < 13500
+
+    def env_seconds(self, **times):
+        """Set envelope times (env_* or m_*), never below 0."""
+        for k, v in times.items():
+            setattr(self, k, max(0.0, v))
+
+
+def att_curve(gain):
+    """A velocity law as the builder's AttCurve: `gain(v)`, linear amplitude
+    at velocity 1…127, as centibels below 1 (silence held at ATT_SILENT_CB)."""
+    out = []
+    for v in range(1, 128):
+        g = gain(v)
+        out.append(min(ATT_SILENT_CB, -200.0 * math.log10(g)) if g > 0 else ATT_SILENT_CB)
+    return midi2taud.AttCurve(out)
+
+
+FLAT_CURVE = midi2taud.AttCurve([0.0] * 127)
+
+
+def cb_of_db(db):
+    """Decibels of gain as the builder's attenuation (centibels below unity)."""
+    return -10.0 * db
+
+
+def abs_cents(hz):
+    """A frequency as absolute cents (0 = 8.176 Hz, MIDI key 0), the builder's cutoff."""
+    return 1200.0 * math.log2(max(hz, 1e-6) / 8.176)
+
+
+class FileSample:
+    """A channel of a sample file — maybe played backwards — as the builder
+    reads a zone's sample: uid, name, rate, frames, read(start, n) (16-bit,
+    silence outside the file), at(pos). Decoded when first read
+    (samplefiles.Decoded)."""
+    __slots__ = ('uid', 'name', 'rate', 'frames', 'info', 'chan', 'reverse', 'decoded')
+
+    def read(self, start, n):
+        import numpy as np
+        d = self.decoded.channel(self.info, self.chan, self.reverse)
+        out = np.zeros(max(0, n), dtype='<i2')
+        a, b = max(0, start), min(self.frames, start + n)
+        if a < b:
+            out[a - start:b - start] = d[a:b]
+        arr = array.array('h')
+        arr.frombytes(out.tobytes())
+        if sys.byteorder == 'big':
+            arr.byteswap()
+        return arr
+
+    def at(self, pos):
+        return (self.uid, pos)
+
+
+class Samples:
+    """The FileSamples of one conversion, one per (file, channel, direction)."""
+
+    def __init__(self):
+        import samplefiles
+        self.decoded = samplefiles.Decoded()
+        self.made = {}
+
+    def get(self, info, chan, reverse=False, name=None):
+        key = (info.path, chan, reverse)
+        s = self.made.get(key)
+        if s is None:
+            s = FileSample()
+            s.uid, s.info, s.chan, s.reverse = len(self.made), info, chan, reverse
+            s.name = name or os.path.splitext(os.path.basename(info.path))[0]
+            s.rate, s.frames, s.decoded = info.rate, info.frames, self.decoded
+            self.made[key] = s
+        return s
+
+
+class Bank:
+    """The soundfont model of a reader that is not SF2: `presets` {(bank,
+    program): (name, [Zone])}, numbered as add() gives them (128 to a bank,
+    bank 128 — a SoundFont's drums — left out), its zones' stereo pairs its
+    own (a stereo file is one zone, `pair` set)."""
+
+    def __init__(self):
+        self.presets, self.samples, self._n = {}, Samples(), 0
+
+    def add(self, name, zones):
+        """A preset of `zones` named `name` -> its (bank, program)."""
+        bank, prog = divmod(self._n, 128)
+        if bank >= 128:
+            bank += 1
+        self._n += 1
+        self.presets[(bank, prog)] = (name, zones)
+        return bank, prog
+
+    def stereo_zones(self, zones, keep_stereo=False):
+        for z in zones:
+            z.stereo = bool(keep_stereo and z.pair is not None)
+        return zones
+
+    def close(self):
+        self.samples.decoded.clear()
+
+
+# ── Bands, instruments, the report ───────────────────────────────────────────
+# A source zone is cut into bands only where a Taud patch cannot follow it: its
+# level along the KEYS (a key scaling, key crossfades), and its envelope times
+# and pitch along the VELOCITIES. Its level along the velocities is the zone's
+# own curve, which the note volume plays.
+BAND_DB = 1.5        # a key band's gain moves at most this far (dB) …
+BAND_TIME = 0.25     # … a velocity band's envelope times a quarter octave (~19 %)
+BAND_CENTS = 8.0     # … and its pitch eight cents
+MAX_BANDS = 8        # per zone and axis: past it, the tolerances widen
+
+
+def bands(lo, hi, sig, tol):
+    """[lo, hi] cut where sig(v) — a tuple of numbers, or None where nothing
+    sounds — moves further than `tol` (per component) from where its band
+    began; at most MAX_BANDS of them, the tolerance widened until it is so.
+    -> [(a, b)]"""
+    while True:
+        out = _bands(lo, hi, sig, tol)
+        if len(out) <= MAX_BANDS or all(t > 1e6 for t in tol):
+            return out
+        tol = tuple(t * 1.5 for t in tol)
+
+
+def _bands(lo, hi, sig, tol):
+    out = []
+    a = first = None
+    for v in range(lo, hi + 1):
+        s = sig(v)
+        if s is None:
+            if a is not None:
+                out.append((a, v - 1))
+                a = None
+            continue
+        if a is None:
+            a, first = v, s
+            continue
+        if any(abs(x - y) > t for x, y, t in zip(s, first, tol)):
+            out.append((a, v - 1))
+            a, first = v, s
+    if a is not None:
+        out.append((a, hi))
+    return out
+
+
+# IRel's flags (TAUD_FILE_FORMAT.md §9.22): KEY = sounds as the key lifts, the
+# pedal notwithstanding; LIVE = no release after a note already silent.
+REL_KEY, REL_LIVE = 0x0001, 0x0002
+MAX_TURNS = 16       # alternatives kept per instrument
+
+
+class Unsupported:
+    """What a conversion left out, counted for the report."""
+
+    def __init__(self):
+        self.opcodes = {}
+        self.notes = {}
+        # missing samples whose path leads OUT of the folder converted, by
+        # the first folder they enter there ('../libs'): the folder holding
+        # them was left out of the pick, not lost
+        self.outside = {}
+
+    def opcode(self, name):
+        self.opcodes[name] = self.opcodes.get(name, 0) + 1
+
+    def note(self, what):
+        self.notes[what] = self.notes.get(what, 0) + 1
+
+
+def left_out(gone):
+    """The report's lines for what a conversion left out (Unsupported)."""
+    report = [f"{n} {what}" for what, n in sorted(gone.notes.items())]
+    if gone.opcodes:
+        report.append("opcodes not converted (regions): " + ", ".join(
+            f"{k} ({n})" for k, n in sorted(gone.opcodes.items())))
+    return report
+
+
+class Preset:
+    """An instrument (or one articulation of it) as a reader gathers it:
+    `zones` what its lead turn compiled to, `alts` the other turns (a Preset,
+    or None for a turn that sounds nothing), `mode` 1 round robin / 2 random,
+    `weights` the random turns' chances; `regions` what it was compiled from;
+    `rel` its release instrument with `rel_flags` and `rel_decay`. `bank`,
+    `program` and `midi` are the writer's to give."""
+    __slots__ = ('name', 'zones', 'bank', 'program', 'alts', 'mode', 'midi', 'weights',
+                 'regions', 'rel', 'rel_flags', 'rel_decay')
+
+    def __init__(self, name, zones):
+        self.name, self.zones, self.alts, self.mode = name, zones, [], 0
+        self.bank = self.program = self.midi = self.weights = None
+        self.regions = []
+        self.rel, self.rel_flags, self.rel_decay = None, 0, 0
+
+
+def expand(presets):
+    """Presets with their alternatives after each — the turns that sound
+    something — and then its release instrument."""
+    return [q for p in presets for q in [p] + (p.alts or []) + [p.rel] if q is not None]
+
+
+def read_text(path):
+    """A text file, as UTF-8 (a BOM dropped) or else Latin-1."""
+    with open(path, 'rb') as fh:
+        b = fh.read()
+    try:
+        return b.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return b.decode('latin-1')
+
+
+NOTE_FILE = re.compile(r'licen[cs]e|read[ _-]?me|copying|copyright|credits|about|eula|terms',
+                       re.I)
+
+
+def source_notes(inp):
+    """The licence and read-me files beside the instruments — in the folder
+    and its own folders, one level down — each headed by its name, as they
+    are (TAUD_SOUND_ARCHIVE.md §4.1: never shortened)."""
+    root = inp if os.path.isdir(inp) else (os.path.dirname(inp) or '.')
+    found = []
+    for d, dirs, fs in os.walk(root):
+        dirs.sort()
+        rel_d = os.path.relpath(d, root)
+        if rel_d != '.' and os.sep in rel_d:
+            dirs[:] = []
+            continue
+        for f in sorted(fs):
+            if NOTE_FILE.search(f) and os.path.splitext(f)[1].lower() in ('', '.txt', '.md', '.text', '.nfo'):
+                path = os.path.join(d, f)
+                try:
+                    text = read_text(path)
+                except OSError:
+                    continue
+                rel = os.path.relpath(path, root).replace(os.sep, '/')
+                found.append(f"== {rel} ==\n" + text.replace('\r\n', '\n').replace('\r', '\n').strip())
+    return '\n\n'.join(found)
+
+
+def drum_kit(p):
+    """An instrument plays a drum KIT (TAUD_SOUND_ARCHIVE.md §5) when no zone
+    follows the keyboard's pitch and it has zones on 8 keys or more."""
+    keys = set()
+    for z in p.zones:
+        if z.scale != 0:
+            return False
+        keys.add((z.keylo, z.keyhi))
+    return len(keys) >= 8
+
+
+def add_programs(writer, sf, specs=None, progress=lambda f: None,
+                 max_layers=MAX_LAYERS, bits=8):
+    """Build every program of `specs` (default: every preset of `sf`, in bank
+    and program order) from the soundfont model `sf` (midi2taud.SF2) into
+    `writer`, its samples 8- or 16-bit. -> how many were made."""
+    if specs is None:
+        specs = [ProgramSpec(sf.presets[(b, p)][0], [(b, p)], midi=(b, p))
+                 for (b, p) in sorted(sf.presets)]
+    made = 0
+    for i, spec in enumerate(specs):
+        progress(i / max(1, len(specs)))
+        if build_program(sf, spec, writer, max_layers, bits) is not None:
+            made += 1
+    progress(1.0)
+    return made
+
+
+def progress_printer(enabled):
+    """-> f(fraction) printing 'progress F' lines (0 <= F <= 1), at most one
+    per whole percent, when `enabled` (the app reads them); else silent."""
+    shown = [-1]
+
+    def progress(f):
+        if enabled and int(f * 100) > shown[0]:
+            shown[0] = int(f * 100)
+            print(f"progress {f:.2f}", flush=True)
+    return progress
+
+
+def new_writer(out):
+    """A TsarWriter at the reference tempo, its scratch files beside `out`."""
+    return tsar.TsarWriter(ref_bpm=REF_BPM, tmp_dir=os.path.dirname(os.path.abspath(out)))
+
+
+def write_archive(out, presets, bank, gone, args, name, program_specs, source, notes, software):
+    """Every instrument of `presets` (Preset, their zones in `bank`) into
+    the archive at `out`, a program each, as program_specs(presets, gone)
+    describes them. -> how many programs were made (0 exits)."""
+    import samplefiles
+    progress = progress_printer(args.progress)
+    for p in expand(presets):               # the model's own numbering
+        p.bank, p.program = bank.add(p.name, p.zones)
+    for i, p in enumerate(presets):         # the archive's MIDI addresses
+        b, prog = divmod(i, 128)
+        p.midi = (b + (1 if b >= 128 else 0), prog)
+    specs = program_specs(presets, gone)
+    turns = sum(len(p.alts) for p in presets)   # every turn after the first, the silent ones too
+    print(f"{name}: {len(presets)} instruments" + (f" (+{turns} turns)" if turns else "")
+          + f", {sum(len(z) for _, z in bank.presets.values())} zones, "
+          f"{len(bank.samples.made)} samples")
+    writer = new_writer(out)
+    try:
+        made = add_programs(writer, bank, specs, progress=lambda f: progress(0.05 + 0.9 * f),
+                            bits=16 if args.bits16 else 8)
+    finally:
+        bank.close()
+    if not made:
+        sys.exit("error: no instrument in it could be converted")
+    L = samplefiles.LOSSES
+    writer.losses |= ((tsar.LOSS_8BIT if 'wide' in L and not args.bits16 else 0)
+                      | (tsar.LOSS_LOSSY_SOURCE if 'lossy' in L else 0)
+                      | (tsar.LOSS_CLIPPED if 'clipped' in L else 0)
+                      | (tsar.LOSS_CHANNELS if 'channels' in L else 0))
+    left = left_out(gone) + samplefiles.damaged_report()
+    total = writer.write(out, source=source, notes=notes, name=name,
+                         comment=("Left out: " + "; ".join(left) + ".") if left else '',
+                         software=software)
+    print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
+          f"{total / 1048576:.2f} MiB")
+    progress(1.0)
+    if args.manifest:
+        with open(args.manifest, 'w', encoding='utf-8') as fh:
+            json.dump([{'name': name, 'file': out}], fh, ensure_ascii=False)
+    return made
+
+
+def arguments(what):
+    """The command line of a folder driver (sfz2tsar, exs2tsar)."""
+    ap = argparse.ArgumentParser(description=f"{what} instruments → Taud Sound Archive.")
+    ap.add_argument('input', help="an instrument file, or a folder of them")
+    ap.add_argument('-o', '--output', default=None, help="default <input>.tsar")
+    ap.add_argument('--name', default=None, help="the archive's name (INAM)")
+    ap.add_argument('--source', default=None,
+                    help="the source's name in the provenance (default the input's name)")
+    ap.add_argument('--16bit', dest='bits16', action='store_true',
+                    help="keep the samples at 16 bits (8 by default, what an import plays)")
+    ap.add_argument('--manifest', default=None,
+                    help="write a JSON list naming the archive: [{\"name\": …, \"file\": …}]")
+    ap.add_argument('--progress', action='store_true',
+                    help="print 'progress F' lines (0 <= F <= 1) as it works")
+    ap.add_argument('-v', '--verbose', action='store_true')
+    return ap.parse_args()

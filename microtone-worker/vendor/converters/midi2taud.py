@@ -1525,12 +1525,71 @@ def _zone_vibrato(z, bpm0):
 
 
 class SFSampleHdr:
+    """One SF2 sample header, and the SAMPLE OBJECT the Taud builder reads an
+    SF2 zone's sample through (see "The builder's zone" below): `uid`, `name`,
+    `rate`, `frames`, read(start, n) — frames counted from the header's own
+    start, read from the smpl chunk wherever they lie (a zone's offsets may
+    reach outside its header, SF2 lets them) — and at(pos), the place's
+    identity (its address in the chunk). `index` is its place in the shdr
+    table, `chunk` the SmplChunk; stype and link are SF2's alone (stereo
+    pairing: merge_stereo_zones)."""
     __slots__ = ('name', 'start', 'end', 'loopstart', 'loopend', 'rate',
-                 'origkey', 'correction', 'link', 'stype')
+                 'origkey', 'correction', 'link', 'stype', 'index', 'chunk')
 
+    @property
+    def uid(self):
+        return self.index
+
+    @property
+    def frames(self):
+        return self.end - self.start
+
+    def read(self, start: int, n: int) -> array.array:
+        return self.chunk.read_frames(self.start + start, n)
+
+    def at(self, pos: int):
+        return self.start + pos
+
+
+# ── The builder's zone ────────────────────────────────────────────────────────
+# What build_presets, the layer partition, Patch, MonoSample and the record
+# writers read of a zone — the contract a soundfont READER compiles its own
+# zones to (SFZone is SF2's; Microtone's archive drivers have their own for SFZ
+# and EXS24, src/convert/tsar_common.py Zone). Every quantity is physical:
+#   keylo, keyhi, vello, velhi   MIDI keys and velocities 0…127
+#   sample                       a sample object: uid, name, rate, frames,
+#                                read(start, n) -> array('h') of 16-bit frames,
+#                                at(pos) -> a hashable identity of that place
+#   a_start, a_end               the window played, frames of `sample`
+#   loop_abs_start, loop_abs_end the loop, frames of `sample`
+#   modes                        0 no loop, 1 loop, 3 loop until the key is let go
+#   pair, stereo                 None, or (left sample, right sample, the right
+#                                window's start) with stereo = kept as two channels
+#   rate, name                   the sample's rate (Hz) and name
+#   rootkey, tune_cents, scale   the key it sounds unshifted at, cents, cents a key
+#   pan                          None, or −500 (left) … +500 (right)
+#   env_delay/attack/hold        seconds
+#   env_decay, env_release       seconds the level takes to fall 100 dB (linear in dB)
+#   env_sustain_cb               the sustain level, centibels below the peak
+#   atten_cb                     the level, centibels below unity (negative: a boost)
+#   filter_fc, filter_q          low-pass cutoff in absolute cents (13500 = open),
+#                                resonance in centibels
+#   m_delay…m_release, m_sustain_pc   the modulation envelope: seconds, and its
+#                                sustain as tenths of a percent below the peak
+#   me2pitch, me2filt            cents at that envelope's peak
+#   vib_cents, vib_hz, vib_delay the pitch LFO: depth, rate, delay
+#   excl_class                   0, or a choke group
+#   xfade                        None, or (frames, equal power) of the loop's crossfade
+#   src                          what the zone was read from, for an archive's ISrc
+#   vel_curve                    a hashable velocity → attenuation curve: SF2's
+#                                modulators, or an AttCurve table (VelAxis)
+#   atten_at(vel), filter_at(vel) -> (filter_fc, me2filt), filter_varies
+# and the soundfont (`sf`) offers presets {(bank, program): (name, zones)} and
+# stereo_zones(zones, keep_stereo), its own pairing of left and right.
 
 class SFZone:
-    """One effective preset×instrument zone (post combination)."""
+    """One effective preset×instrument zone (post combination): SF2's zone for
+    the builder (above), its velocity laws the SoundFont's modulators."""
     __slots__ = ('keylo', 'keyhi', 'vello', 'velhi', 'sample', 'rootkey',
                  'tune_cents', 'modes', 'pan', 'scale', 'a_start', 'a_end',
                  'loop_abs_start', 'loop_abs_end', 'pair', 'stereo', 'rate', 'name',
@@ -1559,7 +1618,22 @@ class SFZone:
                  # (global zone, then the zone's own), their modulators (a local one
                  # supersedes an identical global one, SF2.04 §9.5.1), and the sample
                  # header's original key and pitch correction
-                 'src')
+                 'src', 'xfade')
+
+    @property
+    def vel_curve(self):
+        return self.vel_atten_mods
+
+    def atten_at(self, vel: int) -> float:
+        return _zone_atten_at(self, vel)
+
+    def filter_at(self, vel: int):
+        return _eval_zone_filter_at(self, vel)
+
+    @property
+    def filter_varies(self) -> bool:
+        fc_mods, me2_mods = self.vel_filter_mods
+        return bool(fc_mods or me2_mods)
 
 
 def _zone_mods(glob, local):
@@ -1570,20 +1644,48 @@ def _zone_mods(glob, local):
     return [m for m in glob if (m[0], m[1], m[3]) not in same] + list(local)
 
 
-class SF2:
-    __slots__ = ('presets', 'shdrs', 'file', 'smpl_off', 'smpl_size')
+class SmplChunk:
+    """The 16-bit frames of an SF2 file's smpl chunk, read where they lie.
+    `count` is how many there are."""
+    __slots__ = ('file', 'off', 'count')
+
+    def __init__(self, f, off: int, nbytes: int):
+        self.file, self.off, self.count = f, off, nbytes // 2
 
     def read_frames(self, start_frame: int, n_frames: int) -> array.array:
-        """Read n_frames of 16-bit PCM starting at absolute frame index."""
-        n_avail = max(0, min(n_frames, self.smpl_size // 2 - start_frame))
+        n_avail = max(0, min(n_frames, self.count - start_frame))
         a = array.array('h')
         if n_avail <= 0:
             return a
-        self.file.seek(self.smpl_off + start_frame * 2)
+        self.file.seek(self.off + start_frame * 2)
         a.frombytes(self.file.read(n_avail * 2))
         if sys.byteorder == 'big':
             a.byteswap()
         return a
+
+    def close(self):
+        self.file.close()
+
+
+class SF2:
+    """A soundfont as the converter reads it: `presets` {(bank, program):
+    (name, [SFZone])}, `shdrs` [SFSampleHdr], whose start/end/loop points
+    are absolute frames of `frames` — the one stream of 16-bit samples, any
+    object with read_frames(start, n) -> array('h'), `count` and close():
+    an SF2 file's smpl chunk (SmplChunk). Each zone's sample is its header
+    (SFSampleHdr, whose `chunk` is that stream)."""
+    __slots__ = ('presets', 'shdrs', 'frames')
+
+    def read_frames(self, start_frame: int, n_frames: int) -> array.array:
+        """Read n_frames of 16-bit PCM starting at absolute frame index."""
+        return self.frames.read_frames(start_frame, n_frames)
+
+    def stereo_zones(self, zones: list, keep_stereo: bool = False) -> list:
+        """A preset's zones with their left/right pairs joined (merge_stereo_zones)."""
+        return merge_stereo_zones(zones, keep_stereo)
+
+    def close(self):
+        self.frames.close()
 
 
 def _gen_amount(oper: int, raw: int) -> int:
@@ -1923,7 +2025,7 @@ class VelAxis:
     __slots__ = ('att', 'fwd', 'fwd8', 'rep')
 
     def __init__(self, mods):
-        att = [_mod_sum_at(mods, v) for v in range(1, 128)]
+        att = [_curve_att(mods, v) for v in range(1, 128)]
         top = min(att)
         self.att = [0.0] + [a - top for a in att]
         lvl = [0.0] + [63.0 * 10.0 ** (-a / 200.0) for a in self.att[1:]]
@@ -1955,6 +2057,18 @@ class VelAxis:
         no note volume does (a sliver of velocities too narrow for the 6-bit axis)."""
         xs = [x for x in range(64) if vlo <= self.rep[x] <= vhi]
         return (xs[0], xs[-1]) if xs else None
+
+
+class AttCurve(tuple):
+    """A velocity → attenuation curve as a TABLE: centibels for velocities 1…127
+    (a reader's own velocity law, where SF2's is its modulators). Hashable, so it
+    names its axis as a modulator tuple does."""
+    __slots__ = ()
+
+
+def _curve_att(curve, vel: int) -> float:
+    """Curve `curve` (an AttCurve, or SF2 modulators) at velocity 1…127, centibels."""
+    return curve[vel - 1] if isinstance(curve, AttCurve) else _mod_sum_at(curve, vel)
 
 
 _AXIS_CACHE = {}
@@ -1993,8 +2107,8 @@ def _preset_vel_axes(zones: list) -> list:
         weight, layered = {}, False
         for z in zones:
             if z.keylo <= key <= z.keyhi:
-                weight[z.vel_atten_mods] = (weight.get(z.vel_atten_mods, 0)
-                                            + z.velhi - z.vello + 1)
+                weight[z.vel_curve] = (weight.get(z.vel_curve, 0)
+                                       + z.velhi - z.vello + 1)
                 layered = layered or z.vello > 1 or z.velhi < 127
         if not weight:
             axes.append(default)
@@ -2052,12 +2166,8 @@ def parse_sf2(path: str) -> SF2:
     if not smpl_size:
         sys.exit("error: SF2 has no smpl chunk (sample data)")
 
-    sf = SF2()
-    sf.file = f
-    sf.smpl_off, sf.smpl_size = smpl_off, smpl_size
-
     shdr_data = pdta['shdr']
-    sf.shdrs = []
+    shdrs = []
     for i in range(len(shdr_data) // 46 - 1):    # last record is EOS sentinel
         s = SFSampleHdr()
         off = i * 46
@@ -2070,7 +2180,8 @@ def parse_sf2(path: str) -> SF2:
         s.link, s.stype = struct.unpack_from('<HH', shdr_data, off+42)
         if s.rate == 0:
             s.rate = 8363
-        sf.shdrs.append(s)
+        s.index = i
+        shdrs.append(s)
 
     # Modulators (imod/pmod) are optional per chunk presence; default to empty so
     # banks without them parse unchanged. Used for SF2 velocity→filter modulators
@@ -2090,8 +2201,7 @@ def parse_sf2(path: str) -> SF2:
     # Presets
     phdr, pbag, pgen = pdta['phdr'], pdta['pbag'], pdta['pgen']
     n_pre = len(phdr) // 38 - 1
-    sf.presets = {}
-    scale_warned = False
+    rows = []
     for i in range(n_pre):
         off = i * 38
         pname = phdr[off:off+20].split(b'\x00')[0].decode('latin-1',
@@ -2100,8 +2210,27 @@ def parse_sf2(path: str) -> SF2:
             pname = long_names[i]
         preset, bank, bag0 = struct.unpack_from('<HHH', phdr, off+20)
         bag1 = struct.unpack_from('<H', phdr, (i+1)*38 + 24)[0]
-        pglob, pglob_m, pzones = _parse_bags(pbag, pgen, pmod, bag0, bag1, GEN_INSTRUMENT)
+        rows.append((pname, bank, preset,
+                     _parse_bags(pbag, pgen, pmod, bag0, bag1, GEN_INSTRUMENT)))
+    return assemble_sf2(shdrs, inst_zones, rows, SmplChunk(f, smpl_off, smpl_size))
 
+
+def assemble_sf2(shdrs: list, inst_zones: list, rows: list, frames) -> SF2:
+    """A soundfont's zones from what its pdta says: `shdrs` [SFSampleHdr],
+    `inst_zones` per instrument (global generators, global modulators,
+    [(zone generators, zone modulators)]) as _parse_bags gives them, `rows`
+    per preset (name, bank, program, (the same of its own zones, each naming
+    an instrument)), and `frames` (SF2's doc) the samples the headers point
+    into. Generators are {oper: amount} with the amounts as SF2 reads them
+    (_gen_amount); a modulator is (src, dest, amount, amtsrc, trans)."""
+    sf = SF2()
+    sf.frames, sf.shdrs = frames, shdrs
+    for s in shdrs:
+        s.chunk = frames
+    n_inst = len(inst_zones)
+    sf.presets = {}
+    scale_warned = False
+    for pname, bank, preset, (pglob, pglob_m, pzones) in rows:
         zones = []
         for pz_raw, pz_mods in pzones:
             pz = dict(pglob); pz.update(pz_raw)
@@ -2131,7 +2260,7 @@ def parse_sf2(path: str) -> SF2:
                 z = SFZone()
                 z.keylo, z.keyhi = klo, khi
                 z.vello, z.velhi = vlo, vhi
-                z.sample = si
+                z.sample = s
                 rk = iz.get(GEN_ROOTKEY, -1)
                 z.rootkey = rk if 0 <= rk <= 127 else \
                             (s.origkey if s.origkey <= 127 else 60)
@@ -2211,13 +2340,19 @@ def parse_sf2(path: str) -> SF2:
                 z.a_end   = (s.end + iz.get(GEN_END_OFF, 0)
                              + 32768 * iz.get(GEN_END_COARSE, 0))
                 z.a_start = max(0, z.a_start)
-                z.a_end   = max(z.a_start, min(z.a_end, sf.smpl_size // 2))
+                z.a_end   = max(z.a_start, min(z.a_end, frames.count))
                 z.loop_abs_start = (s.loopstart + iz.get(GEN_STARTLOOP_OFF, 0)
                                     + 32768 * iz.get(GEN_STARTLOOP_COARSE, 0))
                 z.loop_abs_end   = (s.loopend + iz.get(GEN_ENDLOOP_OFF, 0)
                                     + 32768 * iz.get(GEN_ENDLOOP_COARSE, 0))
+                # positions within the zone's own sample (the builder's zone)
+                z.a_start -= s.start
+                z.a_end -= s.start
+                z.loop_abs_start -= s.start
+                z.loop_abs_end -= s.start
                 z.pair = None
                 z.stereo = False
+                z.xfade = None
                 z.rate = s.rate
                 z.name = s.name
                 z.src = {'igen': iz, 'pgen': pz,
@@ -2253,7 +2388,7 @@ def resolve_preset(sf: SF2, inst_key, perc_force):
     return None
 
 
-def merge_stereo_zones(zones: list, shdrs: list, keep_stereo: bool = False) -> list:
+def merge_stereo_zones(zones: list, keep_stereo: bool = False) -> list:
     """Collapse L/R zone pairs into single zones. Two flavours are merged:
       (1) LINKED stereo — samples are each other's sampleLink with L/R types;
       (2) PAN stereo — two MONO-typed zones with the same key/vel rect and
@@ -2271,14 +2406,14 @@ def merge_stereo_zones(zones: list, shdrs: list, keep_stereo: bool = False) -> l
     for i, z in enumerate(zones):
         if i in used:
             continue
-        s = shdrs[z.sample]
+        s = z.sample
         partner = None
-        if s.stype in (2, 4) and 0 <= s.link < len(shdrs):
+        if s.stype in (2, 4):
             for j in range(i + 1, len(zones)):
                 if j in used:
                     continue
                 z2 = zones[j]
-                if (z2.sample == s.link
+                if (z2.sample.index == s.link
                         and (z2.keylo, z2.keyhi, z2.vello, z2.velhi)
                             == (z.keylo, z.keyhi, z.vello, z.velhi)
                         and z2.modes == z.modes
@@ -2290,7 +2425,7 @@ def merge_stereo_zones(zones: list, shdrs: list, keep_stereo: bool = False) -> l
                 if j in used:
                     continue
                 z2 = zones[j]
-                if (z2.sample != z.sample
+                if (z2.sample is not z.sample
                         and z2.pan is not None and abs(z2.pan) >= 400
                         and (z.pan < 0) != (z2.pan < 0)        # opposite sides
                         and (z2.keylo, z2.keyhi, z2.vello, z2.velhi)
@@ -2333,7 +2468,7 @@ def apply_exclusive_class(song, sf, perc_force):
         zones = zone_cache.get(n.inst_key)
         if zones is None:
             res = resolve_preset(sf, n.inst_key, perc_force)
-            zones = merge_stereo_zones(res[1], sf.shdrs) if res else []  # mono view: only rects/classes are read here
+            zones = merge_stereo_zones(res[1]) if res else []  # mono view: only rects/classes are read here
             zone_cache[n.inst_key] = zones
         # SF2 zone selection: first zone whose key/velocity rect contains the note.
         for z in zones:
@@ -2430,9 +2565,9 @@ class MonoSample:
     __slots__ = ('pair', 'stereo', 'a_start', 'frames', 'rate', 'name',
                  'data', 'data_r', 'offset', 'offset_r',
                  'ratio', 'loop_native', 'synth_loop', 'synth_decay',
-                 'pcm', 'pcm_r', 'sidx')
+                 'pcm', 'pcm_r', 'smp')
     def __init__(self, z: SFZone):
-        self.pair    = z.pair                    # None or (idxL, idxR, b_start)
+        self.pair    = z.pair                    # None or (left, right, right's start)
         self.stereo  = bool(getattr(z, 'stereo', False)) and z.pair is not None
         self.data_r  = None
         self.offset_r = 0
@@ -2460,13 +2595,13 @@ class MonoSample:
         self.synth_loop  = None
         self.synth_decay = None
         self.pcm = self.pcm_r = None   # the 16-bit frames, kept only for an archive
-        self.sidx    = z.sample                  # its sample header (an archive pools it whole)
+        self.smp     = z.sample                  # its sample (an archive pools it whole)
 
     def key(self):
         # The stereo flag is part of the identity: the same pair rendered as one
         # mono mix and as two channels are different pool contents.
-        return (self.pair[0], self.pair[1], self.a_start, self.frames, self.stereo) \
-            if self.pair else (-1, -1, self.a_start, self.frames, False)
+        return (self.pair[0].uid, self.pair[1].uid, self.smp.at(self.a_start), self.frames,
+                self.stereo) if self.pair else (-1, -1, self.smp.at(self.a_start), self.frames, False)
 
     def render(self, sf: SF2, keep16: bool = False):
         """The 8-bit data (and with `keep16` the 16-bit frames it is the top
@@ -2475,8 +2610,8 @@ class MonoSample:
             return
         n = min(self.frames, 1 << 24)            # hard sanity cap (16M frames)
         if self.pair:
-            la = sf.read_frames(self.a_start, n)
-            ra = sf.read_frames(self.pair[2], n)
+            la = self.smp.read(self.a_start, n)
+            ra = self.pair[1].read(self.pair[2], n)
             m  = min(len(la), len(ra))
             if self.stereo:
                 self.data   = bytes(((la[i] >> 8) + 128) & 0xFF for i in range(m))
@@ -2489,7 +2624,7 @@ class MonoSample:
                 if keep16:
                     self.pcm = mix
         else:
-            la = sf.read_frames(self.a_start, n)
+            la = self.smp.read(self.a_start, n)
             self.data = bytes(((s >> 8) + 128) & 0xFF for s in la)
             if keep16:
                 self.pcm = la
@@ -2795,9 +2930,8 @@ def _split_layer_velocity_bands(items: list, trig: dict) -> list:
         plo, phi, vlo, vhi = rect
         played = [v6 for v6 in v6s if vlo <= v6 <= vhi]
         xs = played or list(range(vlo, vhi + 1))
-        fc_mods, me2_mods = z.vel_filter_mods
-        filtered = bool(played) and bool(fc_mods or me2_mods)
-        atten = {x: _zone_atten_at(z, ax.rep[x]) - ax.att[ax.rep[x]] for x in xs}
+        filtered = bool(played) and z.filter_varies
+        atten = {x: z.atten_at(ax.rep[x]) - ax.att[ax.rep[x]] for x in xs}
         if not filtered and max(atten.values()) - min(atten.values()) <= GAIN_BAND_TOL_CB:
             a = atten[xs[len(xs) // 2]]
             if atten_cb_to_octet(a) != atten_cb_to_octet(z.atten_cb):
@@ -2815,8 +2949,8 @@ def _split_layer_velocity_bands(items: list, trig: dict) -> list:
             vel = ax.rep[(grp[0] + grp[-1]) // 2]
             zc = copy.copy(z)                       # __slots__ shallow copy, band-local
             if filtered:
-                zc.filter_fc, zc.me2filt = _eval_zone_filter_at(z, vel)
-            zc.atten_cb = _zone_atten_at(z, vel) - ax.att[vel]
+                zc.filter_fc, zc.me2filt = z.filter_at(vel)
+            zc.atten_cb = z.atten_at(vel) - ax.att[vel]
             out.append(((plo, phi, b_lo, b_hi), zc, ms))
     return out
 
@@ -2839,7 +2973,7 @@ def build_presets(sf: SF2, slot_keys: list, triggers: dict, perc_force,
             continue
         name, zones = res
         axes = _preset_vel_axes(zones)          # from the raw zones — see its docstring
-        zones = merge_stereo_zones(zones, sf.shdrs, keep_stereo)
+        zones = sf.stereo_zones(zones, keep_stereo)
         trig = triggers.get(ik, {})
         layer_items, dropped, unreachable = _partition_layers(zones, registry,
                                                               max_layers, axes)
@@ -3282,34 +3416,50 @@ def _whole_pool(sf: SF2, pool: list, bits: int):
         spans.append((off, len(chans[0]), len(chans), rate, name))
         return off
 
-    def whole(idx, frames):
-        """Sample header `idx` read whole, padded with silence to `frames`."""
-        h = sf.shdrs[idx]
-        a = conv(sf.read_frames(h.start, max(0, h.end - h.start)))
+    def whole(h, frames, have=None):
+        """Sample `h` read whole, padded with silence to `frames`.
+        `have`: its frames as the pool sample already holds them (8- or
+        16-bit, as `bits`), where its window IS the whole header — used as
+        they are, not read again (a reader whose frames are decoded from
+        their files, sfz2tsar's, would decode each a second time)."""
+        if have is not None and len(have) == h.frames == frames:
+            return array.array('h' if bits == 16 else 'B', have)
+        a = conv(h.read(0, max(0, h.frames)))
         a.extend([silence] * (frames - len(a)))
         return a
+
+    def held(ms, right, offset, n, frames):
+        """`ms`'s frames (its right channel's if `right`) when its window,
+        at `offset`, is all `frames` of its header; else None."""
+        if offset != 0 or n != frames:
+            return None
+        if bits == 16:
+            return ms.pcm_r if right else ms.pcm
+        return ms.data_r if right else ms.data
 
     for ms in pool:
         n = len(ms.data)
         if ms.pair and ms.stereo and ms.data_r:
-            hl, hr = sf.shdrs[ms.pair[0]], sf.shdrs[ms.pair[1]]
-            frames = max(hl.end - hl.start, hr.end - hr.start)
-            ol, orr = ms.a_start - hl.start, ms.pair[2] - hr.start
+            hl, hr = ms.pair[0], ms.pair[1]
+            frames = max(hl.frames, hr.frames)
+            ol, orr = ms.a_start, ms.pair[2]
             if 0 <= ol and ol + n <= frames and 0 <= orr and orr + n <= frames:
-                key = ('s', ms.pair[0], ms.pair[1])
+                key = ('s', hl.uid, hr.uid)
                 if key not in at:
-                    at[key] = put([whole(ms.pair[0], frames), whole(ms.pair[1], frames)],
+                    at[key] = put([whole(ms.pair[0], frames, held(ms, False, ol, n, frames)),
+                                   whole(ms.pair[1], frames, held(ms, True, orr, n, frames))],
                                   hl.rate, hl.name)
                 ms.offset, ms.offset_r = at[key] + ol, at[key] + frames + orr
                 continue
         elif not ms.pair:
-            h = sf.shdrs[ms.sidx]
-            frames = h.end - h.start
-            o = ms.a_start - h.start
+            h = ms.smp
+            frames = h.frames
+            o = ms.a_start
             if 0 <= o and o + n <= frames:
-                key = ('m', ms.sidx)
+                key = ('m', h.uid)
                 if key not in at:
-                    at[key] = put([whole(ms.sidx, frames)], h.rate, h.name)
+                    at[key] = put([whole(h, frames, held(ms, False, o, n, frames))],
+                                  h.rate, h.name)
                 ms.offset = at[key] + o
                 continue
         chans = [ms.pcm if bits == 16 else array.array('B', ms.data)]
@@ -5094,7 +5244,7 @@ def run_single(args) -> None:
     pool = build_pool(layer_insts)
 
     taud = assemble_taud(sf, song, layer_insts, meta_records, slot_name, pool, args)
-    sf.file.close()
+    sf.close()
 
     with open(args.output, 'wb') as f:
         f.write(taud)
@@ -5166,7 +5316,7 @@ def run_directory(args) -> None:
     vprint(f"building shared .tsii (reference BPM {ref_bpm0})…")
     tsii = assemble_tsii(sf, pool, layer_insts, meta_records, slot_name,
                          ref_bpm0, args)
-    sf.file.close()
+    sf.close()
 
     sf_stem = os.path.splitext(os.path.basename(args.soundfont))[0]
     tsii_path = os.path.join(out_dir, sf_stem + '.tsii')

@@ -15,8 +15,8 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, SF2TAUDIFY_SOURCE, SFZ2SF2_SOURCE, SAMPLEFILES_SOURCE, SF2TSAR_SOURCE, TSAR_DOCS,
-  loadConverterRuntime, runConverter, tsarArgv, sfzArgv, buildArgv, progressOf,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, SOUNDFONT_SOURCES, SF2TSAR_SOURCE, TSAR_DOCS,
+  loadConverterRuntime, runConverter, tsarArgv, sfzJob, buildArgv, progressOf,
 } from "../../src/convert/convert-core.js";
 import {
   openTsar, readProgram, readSample, programBank, programBanks, fadeStored, isTsar, programAt, bankParsed,
@@ -37,10 +37,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const sources = {};
 for (const name of CONVERTER_SOURCES) sources[name] = await readFile(root + "vendor/converters/" + name);
 sources[SF2BANK_SOURCE] = await readFile(root + "src/convert/" + SF2BANK_SOURCE);
-sources[SF2TSAR_SOURCE] = await readFile(root + "src/convert/" + SF2TSAR_SOURCE);
-sources[SF2TAUDIFY_SOURCE] = await readFile(root + SF2TAUDIFY_SOURCE);
-sources[SFZ2SF2_SOURCE] = await readFile(root + SFZ2SF2_SOURCE);
-sources[SAMPLEFILES_SOURCE] = await readFile(root + SAMPLEFILES_SOURCE);
+for (const [name, path] of SOUNDFONT_SOURCES) sources[name] = await readFile(root + path);
 for (const d of TSAR_DOCS) sources[d] = await readFile(root + "assets/" + d);   // as the worker installs them
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });
@@ -404,9 +401,9 @@ const kit = () => [
   { path: "/sfz/Kit/LICENSE.txt", bytes: text("Free for all.\r\nNo warranty.\r\n") },
 ];
 
-test("sfz2sf2 --tsar: round robins and random layers become turns — Ixmp round robin and random", async () => {
+test("sfz2tsar: round robins and random layers become turns — Ixmp round robin and random", async () => {
   const made = runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv("/sfz/Kit", "/out.tsar", "/out.json", "Kit", "Kit"),
+    ...sfzJob("/sfz/Kit", "/out.tsar", "/out.json", "Kit", "Kit"),
     inputs: kit(), output: "/out.json", onLog: quiet,
     read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => {
       const bytes = p.FS.readFile(part.file);
@@ -450,10 +447,10 @@ const folder = (name, sfz, samples) => [
   ...Object.entries(sfz).map(([f, body]) => ({ path: `/sfz/${name}/${f}.sfz`, bytes: text(body) })),
 ];
 
-/** The archive sfz2sf2 --tsar makes of a folder, open; its bytes as `bytes`. */
+/** The archive sfz2tsar makes of a folder, open; its bytes as `bytes`. */
 async function archiveOf(name, inputs) {
   const made = runConverter(py, {
-    script: SFZ2SF2_SOURCE, argv: sfzArgv(`/sfz/${name}`, "/out.tsar", "/out.json", name, name),
+    ...sfzJob(`/sfz/${name}`, "/out.tsar", "/out.json", name, name),
     inputs, output: "/out.json", onLog: quiet,
     read: (p) => JSON.parse(new TextDecoder().decode(p.FS.readFile("/out.json"))).map((part) => {
       const bytes = p.FS.readFile(part.file);
@@ -511,7 +508,7 @@ const TURNS = {
 `,
 };
 
-test("sfz2sf2 --tsar: a turn that plays nothing is a rest, and the engine hears silence", async () => {
+test("sfz2tsar: a turn that plays nothing is a rest, and the engine hears silence", async () => {
   const arc = await archiveOf("Turns", folder("Turns", TURNS, ["a", "b", "c"]));
   const i = arc.programs.findIndex((p) => p.name === "rest");
   const { patches, strike, voice } = await striker(arc, i);
@@ -527,7 +524,7 @@ test("sfz2sf2 --tsar: a turn that plays nothing is a rest, and the engine hears 
   assert.ok(arc.samples.some((s) => s.frames === 1 && s.name === "(rest)"), "one silent frame, stored once");
 });
 
-test("sfz2sf2 --tsar: turns split differently are cut into cells — nothing a turn plays is left out", async () => {
+test("sfz2tsar: turns split differently are cut into cells — nothing a turn plays is left out", async () => {
   const arc = await archiveOf("Turns", folder("Turns", TURNS, ["a", "b", "c"]));
   const i = arc.programs.findIndex((p) => p.name === "split");
   const { patches, strike } = await striker(arc, i);
@@ -545,7 +542,7 @@ test("sfz2sf2 --tsar: turns split differently are cut into cells — nothing a t
   assert.equal(all.length, 6, `three cells of two turns: ${all.length}`);
 });
 
-test("sfz2sf2 --tsar: round robins of different lengths turn on their common cycle", async () => {
+test("sfz2tsar: round robins of different lengths turn on their common cycle", async () => {
   const arc = await archiveOf("Turns", folder("Turns", TURNS, ["a", "b", "c"]));
   const i = arc.programs.findIndex((p) => p.name === "cycles");
   const bank = await programBank(arc, i, { bpm: 125 });
@@ -562,7 +559,7 @@ test("sfz2sf2 --tsar: round robins of different lengths turn on their common cyc
   assert.equal(new Set([a, b, c]).size, 3);
 });
 
-test("sfz2sf2 --tsar: uneven random ranges keep their chances through the engine's draw", async () => {
+test("sfz2tsar: uneven random ranges keep their chances through the engine's draw", async () => {
   const arc = await archiveOf("Kit", kit());
   const { patches, strike } = await striker(arc, 0, 7);
   const got = strike(Array(800).fill(keyOf(patches, 42)));
@@ -574,7 +571,7 @@ test("sfz2sf2 --tsar: uneven random ranges keep their chances through the engine
   assert.ok(share > 0.18 && share < 0.32, `the quarter's sample about a quarter of the time: ${share}`);
 });
 
-test("sfz2sf2 --tsar: its losses — more than two channels, 8 bits of 24; full scale rounded up is no clip", async () => {
+test("sfz2tsar: its losses — more than two channels, 8 bits of 24; full scale rounded up is no clip", async () => {
   const full = Array(4000).fill(32767.99);       // 24-bit $7FFFFD: 32768 at 16 bits, a step over
   const arc = await archiveOf("Wide", [
     { path: "/sfz/Wide/w.wav", bytes: wav([full, full, full], { rate: 32000, bits: 24 }) },

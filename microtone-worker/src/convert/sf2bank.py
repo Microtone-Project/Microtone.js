@@ -49,10 +49,10 @@ def cmd_list(args):
     out = [
         {"bank": bank, "program": prog, "name": sf.presets[(bank, prog)][0],
          "stereo": any(z.pair is not None
-                       for z in merge_stereo_zones(sf.presets[(bank, prog)][1], sf.shdrs))}
+                       for z in merge_stereo_zones(sf.presets[(bank, prog)][1]))}
         for (bank, prog) in sorted(sf.presets)
     ]
-    sf.file.close()
+    sf.close()
     with open(args.output, "w") as f:
         json.dump(out, f)
     print(f"{len(out)} presets")
@@ -92,7 +92,7 @@ def cmd_build(args):
     pool = build_pool(layer_insts)
     tsii = assemble_tsii(sf, pool, layer_insts, meta_records, slot_name,
                          args.bpm, conv_args)
-    sf.file.close()
+    sf.close()
 
     with open(args.output, "wb") as f:
         f.write(tsii)

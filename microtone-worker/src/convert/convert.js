@@ -173,10 +173,10 @@ export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, si
 }
 
 /**
- * Convert a folder of SFZ instruments with sfz2sf2.py --tsar → [{name, bytes}]:
+ * Convert a folder of SFZ instruments with sfz2tsar.py → [{name, bytes}]:
  * ONE Taud Sound Archive, named `name`, holding every instrument of the folder
  * with its round robins and random layers (`exs`: its EXS24 instruments,
- * sfz2sf2.py --exs, their samples anywhere in the folder). `files`
+ * exs2tsar.py, their samples anywhere in the folder). `files`
  * are [{path, file}]: every file of the folder, `path` under `root` as the
  * folder picker gives it (root/sub/x.sfz). The Files are not read here: the
  * worker reads each sample from its File as it gets to it. A worker of its

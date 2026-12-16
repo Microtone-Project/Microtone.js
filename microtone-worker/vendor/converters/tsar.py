@@ -188,10 +188,28 @@ def needs_geometry(length, play_start, loop_start, loop_end, rate) -> bool:
 # (SoundFont 2.04 §8.1.2, §8.2), at the instrument level and the preset level
 # as the font had them, and its sample header's original key and correction.
 
-ISRC_SF2 = 1                    # the only kind there is: a SoundFont 2 zone
+ISRC_SF2 = 1                    # a SoundFont 2 zone: its generators and modulators
+ISRC_SFZ = 2                    # an SFZ region: its opcodes, as text
+ISRC_EXS = 3                    # an EXS24 zone: its zone block, then its group's
+
+
+class SourceBytes:
+    """A source zone told in its own bytes (ISrc kinds 2 and 3, spec §7.9):
+    `kind`, the sample's original `key` (0…127, or 255), and `data` — an SFZ
+    region's opcodes as UTF-8 `opcode=value` lines, or an EXS24 zone's block
+    followed by its group's."""
+    __slots__ = ('kind', 'key', 'data')
+
+    def __init__(self, kind, key, data):
+        self.kind, self.key, self.data = kind, key, bytes(data)
 
 
 def _isrc_zone(z) -> bytes:
+    if isinstance(z, SourceBytes):
+        # a byte string in the zone's generator words: U32 length, bytes, zeros to the word
+        body = struct.pack('<I', len(z.data)) + z.data
+        body += bytes(-len(body) % 4)
+        return struct.pack('<BBbBHHHH', z.kind, z.key & 0xFF, 0, 0, len(body) // 4, 0, 0, 0) + body
     igen, pgen = sorted(z['igen'].items()), sorted(z['pgen'].items())
     imod, pmod = list(z['imod']), list(z['pmod'])
     out = bytearray(struct.pack('<BBbBHHHH', ISRC_SF2, z.get('key', 255) & 0xFF,
@@ -241,9 +259,15 @@ def decode_isrc(payload: bytes):
         p += 4 * (gi + gp)
         mods = [struct.unpack_from('<HHhHH', payload, p + 10 * k) for k in range(mi + mp)]
         p += 10 * (mi + mp)
-        zones.append({'igen': dict(gens[:gi]), 'pgen': dict(gens[gi:]), 'imod': mods[:mi],
-                      'pmod': mods[mi:], 'key': key, 'correction': corr}
-                     if kind == ISRC_SF2 else None)
+        if kind == ISRC_SF2:
+            zones.append({'igen': dict(gens[:gi]), 'pgen': dict(gens[gi:]), 'imod': mods[:mi],
+                          'pmod': mods[mi:], 'key': key, 'correction': corr})
+        elif kind in (ISRC_SFZ, ISRC_EXS) and gi:
+            body = b''.join(struct.pack('<HH', *g) for g in gens)
+            (n,) = struct.unpack_from('<I', body, 0)
+            zones.append(SourceBytes(kind, key, body[4:4 + n]))
+        else:
+            zones.append(None)
     out = []
     while p + 6 <= len(payload):
         slot, patch, k = struct.unpack_from('<HHH', payload, p)

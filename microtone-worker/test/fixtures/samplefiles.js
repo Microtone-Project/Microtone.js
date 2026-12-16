@@ -1,4 +1,4 @@
-// Sample files besides WAV, for samplefiles.py (and sfz2sf2.py through it).
+// Sample files besides WAV, for samplefiles.py (and sfz.py through it).
 //
 // AIFF and AIFF-C are written here (aiff()). FLAC and Ogg Vorbis need their
 // encoders, so they are COMMITTED in test/fixtures/samples/, made from the WAVs

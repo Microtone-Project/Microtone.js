@@ -30,7 +30,7 @@ export const CONVERTER_SOURCES = [
   "taud_common.py", "mod2taud.py", "s3m2taud.py", "it2taud.py",
   "xm2taud.py", "mon2taud.py", "midi2taud.py",
   // the Taud Sound Archive's reader and writer: midi2taud converts through an
-  // archive, sf2tsar.py and sfz2sf2.py --tsar make one
+  // archive, sf2tsar.py, sfz2tsar.py and exs2tsar.py make one
   "tsar.py",
   // the sample fit (cap at 65535 frames, then the pool): midi2taud's, and
   // core/format/samplefit.js's twin, which an archive import runs
@@ -60,6 +60,18 @@ export const SF2TAUDIFY_SOURCE = "sf2taudify.py";
  *  library keeps. Installed with the taudify job's files. */
 export const SF2TSAR_SOURCE = "sf2tsar.py";
 
+/** The archive builder every soundfont reader shares (src/convert/
+ *  tsar_common.py): a reader's soundfont model in, programs out. */
+export const TSAR_COMMON_SOURCE = "tsar_common.py";
+
+/** SFZ instruments → Taud Sound Archive (src/convert/sfz2tsar.py): sfz.py's
+ *  zones handed to tsar_common in memory — no SoundFont file between. */
+export const SFZ2TSAR_SOURCE = "sfz2tsar.py";
+
+/** Logic's EXS24 instruments → Taud Sound Archive (src/convert/exs2tsar.py):
+ *  exs24.py reads them as sfz.py's regions, then it is sfz2tsar's. */
+export const EXS2TSAR_SOURCE = "exs2tsar.py";
+
 /** The format's documents every archive carries (TAUD_SOUND_ARCHIVE.md §4.3),
  *  in microtone-worker/assets/: installed beside tsar.py, where its writer
  *  finds them (it finds the repository's own copies on a command line). */
@@ -77,27 +89,43 @@ export function taudifyArgv(inPath, outPath) {
   return [inPath, "-o", outPath, "--progress"];
 }
 
-/** The SFZ reader (sfz2sf2.py, at the app's root, also a command-line tool):
- *  a folder of .sfz instruments and their samples → soundfonts, through
- *  sf2taudify's transform in the same run (it imports it). */
-export const SFZ2SF2_SOURCE = "sfz2sf2.py";
+/** The SFZ reader (sfz.py, at the app's root): a folder of .sfz instruments
+ *  read in SFZ's own words, for sfz2tsar.py to compile. */
+export const SFZ_SOURCE = "sfz.py";
 
-/** The readers of the sample files besides WAV that an SFZ instrument may
- *  name — AIFF, FLAC, Ogg Vorbis (samplefiles.py, at the app's root beside
- *  sfz2sf2.py, which imports it when it meets one). */
+/** The sample-file reader every instrument reader uses — WAV, AIFF, FLAC,
+ *  Ogg Vorbis (samplefiles.py, at the app's root). */
 export const SAMPLEFILES_SOURCE = "samplefiles.py";
 
-/** The reader of Logic's EXS24 instruments (exs24.py, at the app's root
- *  beside sfz2sf2.py, which reads a folder of them with --exs). */
+/** The reader of Logic's EXS24 instruments (exs24.py, at the app's root),
+ *  for exs2tsar.py to compile. */
 export const EXS24_SOURCE = "exs24.py";
 
-/** argv for sfz2sf2 as the library runs it: ONE Taud Sound Archive of the
- *  whole folder (round robins and random layers kept), a manifest naming it,
- *  and "progress F" lines. `source` is the folder's name as it was picked;
- *  `exs` reads its EXS24 instruments instead of its SFZ ones. */
-export function sfzArgv(inPath, outPath, manifestPath, name, source = name, { exs = false } = {}) {
-  return [inPath, "--tsar", ...(exs ? ["--exs"] : []), "-o", outPath, "--manifest", manifestPath,
-          "--name", name, "--source", source, "--progress"];
+/** Every script a soundfont job (sf2tsar, sfz2tsar, exs2tsar, sf2taudify)
+ *  may run or import, with its path under the app's root: the
+ *  worker installs them all beside the converters on the first such job
+ *  (and the tests as it does). numpy is the job's, loaded with them. */
+export const SOUNDFONT_SOURCES = [
+  [SF2TAUDIFY_SOURCE, SF2TAUDIFY_SOURCE],
+  [SFZ_SOURCE, SFZ_SOURCE],
+  [SAMPLEFILES_SOURCE, SAMPLEFILES_SOURCE],
+  [EXS24_SOURCE, EXS24_SOURCE],
+  [TSAR_COMMON_SOURCE, `src/convert/${TSAR_COMMON_SOURCE}`],
+  [SF2TSAR_SOURCE, `src/convert/${SF2TSAR_SOURCE}`],
+  [SFZ2TSAR_SOURCE, `src/convert/${SFZ2TSAR_SOURCE}`],
+  [EXS2TSAR_SOURCE, `src/convert/${EXS2TSAR_SOURCE}`],
+];
+
+/** The script and argv the library runs for a folder of instruments: ONE
+ *  Taud Sound Archive of the whole folder (round robins and random layers
+ *  kept), a manifest naming it, and "progress F" lines — sfz2tsar.py, or
+ *  exs2tsar.py when `exs` (its EXS24 instruments instead of its SFZ ones).
+ *  `source` is the folder's name as it was picked. */
+export function sfzJob(inPath, outPath, manifestPath, name, source = name, { exs = false } = {}) {
+  return {
+    script: exs ? EXS2TSAR_SOURCE : SFZ2TSAR_SOURCE,
+    argv: [inPath, "-o", outPath, "--manifest", manifestPath, "--name", name, "--source", source, "--progress"],
+  };
 }
 
 /** The fraction in one of sf2taudify's "progress F" lines, or null. */

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""samplefiles.py — sample files besides WAV: AIFF and AIFF-C, FLAC, Ogg Vorbis.
+"""samplefiles.py — sample files: WAV, AIFF and AIFF-C, FLAC, Ogg Vorbis.
 
-sfz2sf2.py reads WAV itself; a region whose sample is one of these comes here
-(and so, in time, will an EXS24 instrument's). Pure Python and numpy, no
-codec library: it runs where sfz2sf2.py does, on a command line and under
-Pyodide alike, and gives the same samples in both.
+Every soundfont reader that names sample files (sfz.py for SFZ, exs2tsar.py for
+EXS24) reads them here: read_sample_info / read_sample_frames / Decoded at the
+end of this file, any format by what its bytes say. Pure Python and numpy, no
+codec library: it runs on a command line and under Pyodide alike, and gives the
+same samples in both.
 
   read_info(path)  -> SampleInfo (rate, channels, frames, loop, unity …) or a
                       string saying why the file cannot be read; reads the
@@ -1532,6 +1533,188 @@ def imdct(X):
 
 
 # ------------------------------------------------------------------ command line
+
+
+# ── Every sample file as 16 bits (WAV included) ───────────────────────────────
+# What a soundfont reader asks for (sfz.py, exs2tsar.py): a file's header by what
+# its bytes say (read_sample_info), its audio as int16 (read_sample_frames: wider
+# and floating-point samples rounded half up, to_int16), and what that cost the
+# samples — LOSSES ('wide' more than 16 bits, 'clipped' beyond full scale,
+# 'lossy' an Ogg Vorbis source, 'channels' more than two, which the caller adds)
+# and DAMAGED (files whose header read but whose audio did not: silence).
+
+LOSSES = set()
+DAMAGED = {}
+
+
+class WavInfo:
+    __slots__ = ('path', 'rate', 'channels', 'frames', 'kind', 'bits',
+                 'data_off', 'block', 'loop', 'unity')
+
+
+def read_wav_info(path):
+    """The header of a WAV file, without its samples -> WavInfo, or a string
+    saying why it cannot be read."""
+    with open(path, 'rb') as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b'RIFF' or head[8:12] != b'WAVE':
+            return 'not a WAV file'
+        size = os.fstat(f.fileno()).st_size
+        w = WavInfo()
+        w.path, w.loop, w.unity = path, None, None
+        fmt = data = None
+        pos = 12
+        while pos + 8 <= size:
+            f.seek(pos)
+            ch = f.read(8)
+            if len(ch) < 8:
+                break
+            cid, n = ch[:4], struct.unpack_from('<I', ch, 4)[0]
+            if cid == b'fmt ':
+                fmt = f.read(min(n, 40))
+            elif cid == b'data':
+                data = (pos + 8, min(n, size - pos - 8))
+            elif cid == b'smpl' and n >= 36:
+                body = f.read(min(n, 36 + 24 * 8))
+                unity, fraction = struct.unpack_from('<II', body, 12)
+                w.unity = unity if unity <= 127 else None
+                loops = struct.unpack_from('<I', body, 28)[0]
+                for k in range(min(loops, (len(body) - 36) // 24)):
+                    _, ltype, ls, le = struct.unpack_from('<IIII', body, 36 + 24 * k)
+                    if le > ls:        # dwEnd is the LAST sample of the loop
+                        w.loop = (ls, le + 1)
+                        break
+            pos += 8 + n + (n & 1)
+        if fmt is None or data is None or len(fmt) < 16:
+            return 'no fmt or data chunk'
+        tag, chans, rate, _, block, bits = struct.unpack_from('<HHIIHH', fmt)
+        if tag == 0xFFFE and len(fmt) >= 26:
+            tag = struct.unpack_from('<H', fmt, 24)[0]   # SubFormat GUID's first word
+        if tag == 1 and bits in (8, 16, 24, 32):
+            w.kind = 'int'
+        elif tag == 3 and bits in (32, 64):
+            w.kind = 'float'
+        else:
+            return f'sample format {tag}/{bits}-bit not supported'
+        if not 1 <= chans or rate <= 0 or block < chans * bits // 8:
+            return 'bad fmt chunk'
+        w.rate, w.channels, w.bits, w.block = rate, chans, bits, block
+        w.data_off = data[0]
+        w.frames = data[1] // block
+        if w.loop and not (0 <= w.loop[0] < w.loop[1] <= w.frames):
+            w.loop = None
+        return w
+
+
+def read_wav_frames(w):
+    """The whole of a WAV's audio as int16, shape (frames, channels)
+    (to_int16's rounding)."""
+    with open(w.path, 'rb') as f:
+        f.seek(w.data_off)
+        raw = f.read(w.frames * w.block)
+    n, c, b = w.frames, w.channels, w.bits // 8
+    if n == 0:
+        return np.zeros((0, c), np.int16)
+    a = np.frombuffer(raw, np.uint8, n * w.block).reshape(n, w.block)[:, :c * b]
+    a = np.ascontiguousarray(a).reshape(n * c, b)
+    if w.kind == 'float':
+        v = np.frombuffer(a.tobytes(), '<f4' if b == 4 else '<f8').astype(np.float64)
+    elif b == 1:
+        v = a[:, 0].astype(np.int64) - 128
+    elif b == 2:
+        v = np.frombuffer(a.tobytes(), '<i2').astype(np.int64)
+    elif b == 3:
+        v = (a[:, 0].astype(np.int64) | (a[:, 1].astype(np.int64) << 8)
+             | (a[:, 2].astype(np.int64) << 16))
+        v = np.where(v >= 1 << 23, v - (1 << 24), v)
+    else:
+        v = np.frombuffer(a.tobytes(), '<i4').astype(np.int64)
+    return to_int16(v, w.kind, w.bits).reshape(n, c)
+
+
+def to_int16(v, kind, bits):
+    """Samples as int16: wider integers and floating point (full scale ±1)
+    rounded to 16 bits, half up; narrower ones widened."""
+    if bits > 8 or kind == 'float':
+        LOSSES.add('wide')
+    if kind == 'float':
+        v = np.floor(v * 32768.0 + 0.5)
+    elif bits > 16:
+        v = (v + (1 << (bits - 17))) >> (bits - 16)
+    elif bits < 16:
+        v = v << (16 - bits)
+    # 32768 is full scale rounded up, a step at most: only beyond it is a clip
+    if v.size and (v.max() > 32768 or v.min() < -32768):
+        LOSSES.add('clipped')
+    return np.clip(v, -32768, 32767).astype(np.int16)
+
+
+def read_sample_info(path):
+    """A sample file's header, by what its first bytes say it is, whatever
+    its name -> WavInfo or SampleInfo, or a string saying why it cannot be
+    read."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(12)
+    except OSError:
+        return 'files it could not open'
+    kind = sniff(head)
+    if kind == 'wav':
+        return read_wav_info(path)
+    if kind is not None:
+        return read_info(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in ('.wav', '.wave'):
+        return 'not a WAV file'
+    return f'{ext[1:].upper() or "extensionless"} samples are not read'
+
+
+def damaged_report():
+    """The report's line for DAMAGED, as a list (empty when none)."""
+    if not DAMAGED:
+        return []
+    names = sorted(os.path.basename(p) for p in DAMAGED)
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return [f"{len(names)} damaged sample files, written as silence ({', '.join(names[:3])}{more})"]
+
+
+def read_sample_frames(w):
+    """The whole of a sample file's audio as int16, shape (frames, channels)."""
+    if isinstance(w, WavInfo):
+        return read_wav_frames(w)
+    if w.lossy:
+        LOSSES.add('lossy')
+    try:
+        v = read_frames(w)
+    except FormatError as e:
+        # its header was sound, so its zones are built; the audio is not
+        if w.path not in DAMAGED:
+            DAMAGED[w.path] = str(e)
+            print(f"  warning: {os.path.basename(w.path)}: {e} — written as silence", flush=True)
+        return np.zeros((w.frames, w.channels), np.int16)
+    return to_int16(v.reshape(-1), w.kind, w.bits).reshape(v.shape)
+
+
+class Decoded:
+    """Sample files decoded to 16 bits when first asked for, the last `keep`
+    of them kept: a converter reads a file's channels one after another,
+    and an instrument's zones in their files' order."""
+
+    def __init__(self, keep=2):
+        self.keep, self.cache = keep, {}
+
+    def channel(self, info, chan, reverse=False):
+        """Channel `chan` of `info`'s file (reversed when `reverse`), int16."""
+        key = info.path
+        if key not in self.cache:
+            if len(self.cache) >= self.keep:
+                self.cache.pop(next(iter(self.cache)))
+            self.cache[key] = read_sample_frames(info)
+        d = self.cache[key][:, chan]
+        return d[::-1] if reverse else d
+
+    def clear(self):
+        self.cache.clear()
 
 
 def main():

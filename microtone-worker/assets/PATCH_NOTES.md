@@ -4,17 +4,16 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.4.0 (2026-12-10)
+## Version 5.4.0 (2026-12-16)
 
 **Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
 
 - Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.
 - The samples are found by name anywhere in the folder you pick, since an `.exs` only remembers where they were on its author's Mac; when none is there, the notice says so and names the folders they were kept in.
-- Logic's own scales were measured, so the low-pass filter (its cutoff, resonance and the 6, 12, 18 and 24 dB models), key, velocity, envelope 2 and both LFOs into the cutoff, Level via Vel with its velocity curve and offset, volume key scaling, the envelopes' times and shapes (the sustain level, how the decay reaches it, velocity into the amplifier envelope's delay, attack, hold, decay and release times), the LFOs' rate scale on the pitch and the volume, the pitch envelope, velocity and key into the pitch, velocity into the volume, and velocity crossfades between layers come across, and a release-trigger group keeps its decay.
+- Logic's own scales were measured, so the low-pass filter (its cutoff, resonance and the 6, 12, 18 and 24 dB models), key, velocity and envelope 2 into the cutoff, Level via Vel with its velocity curve and offset, volume key scaling, the envelopes' times and shapes (the sustain level, how the decay reaches it, velocity into the amplifier envelope's delay, attack, hold, decay and release times), the LFOs' rate scale on the pitch, the pitch envelope, velocity and key into the pitch, velocity into the volume, and velocity crossfades between layers come across, and a release-trigger group keeps its decay.
 - A loop's crossfade comes across too, linear or equal power as Logic had it, and so does an SFZ instrument's `loop_crossfade`: the sample stays as recorded and the loop's seam is mixed as the note plays, through the loop list the archive keeps.
 - Fixed: a zone's pan came out twice as wide as in Logic, and an envelope's hold time was read from the wrong place.
 - High-pass, band-pass and other filter types, drive, glide, an LFO on the cutoff, other LFO waveforms and the crossfades of backward loops are not converted; the archive's **About** now shows its comment, where a conversion lists what it left out.
-- `exs24.py` can be downloaded beside `sfz2sf2.py`, whose new `--exs` option converts a folder of EXS24 instruments on a computer.
 
 **SFZ instruments recorded in AIFF, FLAC or Ogg Vorbis now go into the soundfont library whole**: their samples are read as a WAV's are, where before every region naming one was left out.
 
@@ -22,8 +21,18 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Loops and root keys come along: an AIFF's sustain loop and base note, and the loop a FLAC file kept from the WAV or AIFF it was encoded from.
 - A FLAC sample is lossless; an archive built from Ogg Vorbis samples is marked as having a lossy source in the library's **About**.
 - A sample whose audio turns out damaged (a FLAC that fails its checksum, a file cut short) plays silence and is named in the archive's notes, instead of stopping the whole folder.
-- `samplefiles.py`, the reader behind it, can be downloaded beside `sfz2sf2.py` for converting libraries on a computer.
 - Fixed: an SFZ instrument with a velocity tracking between 0 and 100 % (`amp_veltrack`) played its soft notes far too quietly — at 50 % the softest note came out 42 dB down instead of about 6 — because the amount scaled the decibels rather than the amplitude, as SFZ players do; an `amp_veltrack` beside an `amp_velcurve_N` now scales that curve too. Add such a library again to pick it up.
+
+**SFZ and EXS24 instruments are converted in their own terms, and large libraries convert whole**: a folder of instruments now goes straight into its sound archive, read as SFZ or as Logic wrote it, instead of being turned into a SoundFont on the way.
+
+- Fixed: a folder whose samples came to more than 4 GB, such as a multisampled piano in two microphone positions, could not be converted at all, although each of its instruments converted on its own; the SoundFont the folder passed through cannot hold that much.
+- Velocity now plays an instrument the way the instrument says: its own velocity curve (`amp_veltrack`, `amp_velcurve_N`, velocity crossfades, or Logic's Level via Vel and Velocity → Volume) decides each note's volume, where before a SoundFont's standard curve did and the rest was patched on in steps.
+- An instrument written louder than full scale (an SFZ `volume` above 0, Logic's Velocity → Volume at high velocities) now plays that much louder, up to +24 dB; before, the whole instrument was turned down to fit a SoundFont.
+- A stereo SFZ sample keeps its `pan` and `position`, and a Logic decay longer than about 100 seconds is no longer cut short.
+- LFOs on the volume or the filter, which a sound archive cannot carry, are now listed in the archive's notes instead of disappearing without a word.
+- A folder converts faster (a synth library of 600 samples took less than half the time), and one too large for a single SoundFont is no longer built in parts.
+- In a browser, a library this large is still limited by the memory a web page can have; when it runs out, the notice now names `sfz2tsar.py` and `exs2tsar.py`, which make the archive on a computer.
+- `sfz2sf2.py`, which turned a folder of SFZ (or EXS24) instruments into a SoundFont, is gone, and with it the converter downloads it needed.
 
 **A new project starts with instruments to play**: the New Project dialog now begins you with a starter set of fifteen small instruments, the ones Microtone Touch plays.
 
@@ -55,6 +64,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Shorten song no longer drops notes from a busy lane: a note the lane cannot keep in its merged row is played on a free lane, on its own tick, at its lane's volume and position, and ends where it did. Untick **Play the notes a lane cannot keep on free lanes** to leave them out.
 - Without free lanes, the longer of two notes now stays, and a key-off on the kept row gives way to the note after it instead of losing that note.
 - Pitch slides (`E`, `F`) and tone portamentos (`G`, `L`) are rescaled to the merged rows, so a glide ends where it did instead of going two or four times as far in a row with more ticks.
+- Lengthen song and Shorten song now scale the row highlights (the song's and each cue's) with the rows, and keep the marker on its row's music.
+- Fixed: after Lengthen song, Shorten song or inserting and deleting rows, a song's `B` and `C` jumps still named the old cue numbers and rows, so a song that loops jumped back to the wrong place; they now follow the music they led to.
 - Shorten song is under Project → Global Operations, and on the Timeline's row menu.
 
 **AdLib songs open at their own BPM**: an IMS or SOP song now comes in at the tempo it declares wherever its rows allow — 120 BPM at speed 6 for a song at 120 with four rows a beat — instead of near 800 BPM at a high speed.

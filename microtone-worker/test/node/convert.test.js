@@ -809,22 +809,22 @@ for label, ik, key in (("snare", ('d', 0), 40), ("horns", ('m', 0, 60), 54)):
     sf = M.parse_sf2('/gu.sf2')
     nv = M.key_to_noteval(key)
     layers = M.build_presets(sf, [ik], {ik: {(nv, x): 1 for x in range(64)}}, None, {}, 4)[ik][1]
-    sf.file.close()
+    sf.close()
     ref = M.parse_sf2('/gu.sf2')                  # unmerged: build_presets merged its own
     raw = M.resolve_preset(ref, ik, None)[1]
     axis = M._preset_vel_axes(raw)[key]
-    zones = [z for z in M.merge_stereo_zones(list(raw), ref.shdrs) if z.keylo <= key <= z.keyhi]
-    ref.file.close()
+    zones = [z for z in M.merge_stereo_zones(list(raw)) if z.keylo <= key <= z.keyhi]
+    ref.close()
     same, err = 0, []
     for x in range(1, 64):
         vel = axis.rep[x]
-        want = {z.sample: -M._zone_atten_at(z, vel) / 10 for z in zones if z.vello <= vel <= z.velhi}
+        want = {z.sample.index: -M._zone_atten_at(z, vel) / 10 for z in zones if z.vello <= vel <= z.velhi}
         got = {}
         for ti in layers:
             p = next((p for p in ti.patches
                       if p.rect[0] <= nv <= p.rect[1] and p.rect[2] <= x <= p.rect[3]), None)
             if p:
-                got[p.zone.sample] = (20 * math.log10(x / 63) + 20 * math.log10(
+                got[p.zone.sample.index] = (20 * math.log10(x / 63) + 20 * math.log10(
                     META_GAIN[atten_cb_to_octet(p.zone.atten_cb)]))
         if sorted(got) == sorted(want):
             same += 1
@@ -970,8 +970,8 @@ for key, (_name, zones) in orig.presets.items():
             continue                 # a synthesized loop replaced the original
         checked += 1
         worst = max(worst, abs(1200 * math.log2((bz.rate / Lb) / (oz.rate / L))))
-orig.file.close()
-bundled.file.close()
+orig.close()
+bundled.close()
 json.dumps({"checked": checked, "worst": worst})`));
       assert.ok(r.checked > 2000, `checked ${r.checked} looped zones`);
       assert.ok(r.worst < 0.1, `a looped zone is ${r.worst.toFixed(2)} cents off its original`);
