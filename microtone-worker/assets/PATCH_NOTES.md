@@ -116,6 +116,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - Save, Import, Import MIDI, Demo songs, Export and Bounce carry an icon.
 
+**Exported Impulse Tracker modules play in Schism Tracker**: an instrument whose envelope moves faster than a tick no longer goes silent there.
+
+- Fixed: notes of an exported `.it` could be cut short in Schism Tracker, and OpenMPT's *Find MPT Hacks* said two envelope points shared a tick, because an envelope segment shorter than half a tick was rounded to no time at all. Envelope points that land on one tick are now merged into the one the envelope holds from that tick on, so a quick decay into the sustain level comes out as that level.
+
 ## Version 5.3.4 (2026-12-10)
 
 **Release instruments: an instrument can sound a second one as its note is let go**: a piano's dampers, a guitar's fret squeak, the breath at the end of a horn note — set once on the instrument, and heard wherever its notes end.

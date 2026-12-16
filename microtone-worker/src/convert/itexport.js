@@ -619,26 +619,56 @@ function itEnvelope(nodes, loopWord, susWord, kind, tps, counts) {
   }
   // Each segment rounded to whole ticks on its own: an imported envelope's
   // segments were whole ticks, and come back as exactly those.
+  const ticks = [];
   let tick = 0;
   let clipped = false;
   for (let i = 0; i < count; i++) {
     if (tick > ENV_TICK_MAX) { tick = ENV_TICK_MAX; clipped = true; }
-    out[6 + i * 3] = value(nodes[i].value) & 0xff;
-    dv.setUint16(7 + i * 3, tick, true);
+    ticks.push(tick);
     tick += Math.round(minifloatToDouble(nodes[i].offset) * tps);
   }
   if (clipped) counts.envelopeLength++;
   const node = (w, shift) => Math.min((w >>> shift) & 0x1f, count - 1);
+  const points = [node(loopWord, 8), node(loopWord, 0), node(susWord, 8), node(susWord, 0)];
+  const pinned = [...(loopWord & 0x20 ? points.slice(0, 2) : []), ...(susWord & 0x20 ? points.slice(2) : [])];
+  const { keep, at } = itEnvelopeNodes(ticks, pinned);
+  for (let k = 0; k < keep.length; k++) {
+    out[6 + k * 3] = value(nodes[keep[k]].value) & 0xff;
+    dv.setUint16(7 + k * 3, at[k], true);
+  }
   let flags = 1;
   if (loopWord & 0x20) flags |= 2;
   if (susWord & 0x20) flags |= 4;
   if (loopWord & 0x40) flags |= 8;               // carry
   if (kind === "filter") flags |= 0x80;
+  // Every old node index → the kept node that stands for it.
+  const mapped = (i) => keep.findIndex((k) => k >= i);
   out[0] = flags;
-  out[1] = count;
-  out[2] = node(loopWord, 8); out[3] = node(loopWord, 0);
-  out[4] = node(susWord, 8); out[5] = node(susWord, 0);
+  out[1] = keep.length;
+  out[2] = mapped(points[0]); out[3] = mapped(points[1]);
+  out[4] = mapped(points[2]); out[5] = mapped(points[3]);
   return { bytes: out, on: true };
+}
+
+/**
+ * Which envelope nodes an IT envelope keeps, and their ticks. A segment
+ * shorter than half a tick rounds to none, putting several nodes on one tick:
+ * Impulse Tracker plays that, but Schism cuts the note and OpenMPT calls it a
+ * hack ("two envelope points may not share the same tick"). Of the nodes on
+ * one tick, IT keeps the LAST (the value the envelope holds from that tick on)
+ * and any node an enabled loop or sustain point names (`pinned`: the value a
+ * hold sits at), a tick apart. An envelope left with one node gets a second, the same value
+ * a tick later, as the importer's flat envelope has two.
+ */
+export function itEnvelopeNodes(ticks, pinned) {
+  const keep = [];
+  for (let i = 0; i < ticks.length; i++) {
+    if (i === ticks.length - 1 || ticks[i + 1] !== ticks[i] || pinned.includes(i)) keep.push(i);
+  }
+  const at = [];
+  for (const i of keep) at.push(at.length ? Math.max(ticks[i], at[at.length - 1] + 1) : ticks[i]);
+  if (keep.length === 1) { keep.push(keep[0]); at.push(at[0] + 1); }
+  return { keep, at };
 }
 
 /** IT's cutoff (0…127) for a SoundFont cutoff in absolute cents, by the

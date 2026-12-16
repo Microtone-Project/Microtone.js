@@ -28,7 +28,7 @@ import { UndoStack } from "../../src/doc/undo.js";
 import { importBankOp } from "../../src/doc/ops.js";
 import { planCreateOpl } from "../../src/doc/bankmerge.js";
 import { defaultOplRecord } from "../../src/doc/opledit.js";
-import { exportItSong, exportItSongs, itFileName } from "../../src/convert/itexport.js";
+import { exportItSong, exportItSongs, itFileName, itEnvelopeNodes } from "../../src/convert/itexport.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -410,6 +410,30 @@ test("the record's fields are IT's, envelopes timed at the song's tempo", () => 
   assert.equal(ins.env[2].flags & 0x80, 0);
   assert.equal(it.samples[0].vol, 32, "default note volume");
   assert.equal(it.samples[0].flags & 0x10, 0x10, "forward loop");
+});
+
+test("no two envelope nodes share a tick: a sub-tick segment keeps its last node", () => {
+  // 3.9 ms segments at 50 ticks a second round to no tick (Schism cuts the
+  // note on such an envelope; OpenMPT calls it a hack).
+  const exported = (env) => {
+    const doc = project({
+      patterns: { 0: { 0: { note: C4, inst: 1 } } }, cues: [[0]], bpm: 125,
+      instruments: [{ ...inst1, vol: envelope(env) }],
+    });
+    return readIt(exportItSong(doc, 0).bytes).instruments[0].env[0];
+  };
+  const decay = [[63, 0.004], [61, 0.004], [59, 0.004], [56, 0]];
+  assert.deepEqual(exported({ nodes: decay, sus: [3, 3] }),
+    { flags: 5, num: 2, lpb: 0, lpe: 0, slb: 0, sle: 0, nodes: [[57, 0], [57, 1]] },
+    "a run alone: its last node, held, and a second the same");
+  assert.deepEqual(exported({ nodes: [[0, 0.1], ...decay.slice(0, 3), [56, 0.02], [0, 0]], sus: [4, 4] }).nodes,
+    [[0, 0], [57, 5], [0, 6]], "a run mid-envelope: its last node on the run's tick");
+  const e = exported({ nodes: [[0, 0.1], [63, 0.004], [40, 0.2], [0, 0]], sus: [1, 1] });
+  assert.deepEqual([e.slb, e.sle, e.nodes], [1, 1, [[0, 0], [64, 5], [41, 6], [0, 15]]],
+    "a sustain point inside a run keeps its node, the run's last a tick later, the rest where they were");
+  // The rule alone: strictly rising ticks, every kept index pinned or last of its tick.
+  assert.deepEqual(itEnvelopeNodes([0, 0, 0, 4, 4, 9], [1]), { keep: [1, 2, 4, 5], at: [0, 1, 4, 9] });
+  assert.deepEqual(itEnvelopeNodes([0, 3, 6], []), { keep: [0, 1, 2], at: [0, 3, 6] }, "whole ticks unchanged");
 });
 
 test("a SoundFont filter becomes IT's by the frequency it means", () => {
