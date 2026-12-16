@@ -21,7 +21,7 @@
 import {
   ILUP_RECORD, buildLoopsSection, parseLoopsSection, loopsGuard,
 } from "../../core/format/loops-section.js";
-import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { instBinOffset } from "../../core/format/taud-const.js";
 import { parsePatchesBlob } from "../../core/engine/inst.js";
 
 /** A record whose own sample a list may belong to: not a metainstrument
@@ -57,7 +57,7 @@ export function loopSamplesOf(instruments, slots) {
 
 const geomKey = (f) => `${f.length}:${f.playStart}:${f.loopStart}:${f.loopEnd}:${f.loopMode & 7}`;
 /** The PCM an entry plays: its 32-bit length from the pointer. */
-const pcmOf = (bin, ptr, length) => bin.subarray(Math.min(ptr, SAMPLEBIN_SIZE), Math.min(ptr + length, SAMPLEBIN_SIZE));
+const pcmOf = (bin, ptr, length) => bin.subarray(Math.min(ptr, bin.length), Math.min(ptr + length, bin.length));
 const sameBytes = (a, b) => {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -148,5 +148,5 @@ export function bankLoopsPayload(anchors, image, ixmp, decode, slots) {
     instruments[slot] = inst;
   }
   const samples = loopSamplesOf(instruments, slots);
-  return buildLoopsSection(anchoredEntries(anchors, samples, image.subarray(0, SAMPLEBIN_SIZE)));
+  return buildLoopsSection(anchoredEntries(anchors, samples, image.subarray(0, instBinOffset(image))));
 }

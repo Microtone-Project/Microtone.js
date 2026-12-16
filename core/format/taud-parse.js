@@ -9,7 +9,7 @@ import {
   TAUD_VERSION_MASK, TAUD_XHDR_FLAG,
   TAUD_KIND_MASK, TAUD_KIND_FULL, TAUD_KIND_SAMPLEINST, TAUD_KIND_PATTERN,
   TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
-  SAMPLEINST_SIZE, SAMPLEBIN_SIZE,
+  SAMPLEINST_SIZE, SAMPLEBIN_SIZE, INSTBIN_SIZE, imagePoolSize,
   PATTERN_SIZE,
   patternSizeFor,
   NUM_VOICES, MAX_VOICES, CUE_SIZE, CUE_SIZE_64, NUM_CUES, NUM_CUES_64,
@@ -134,7 +134,7 @@ export function parseSMetSection(payload) {
  * @returns parsed structure:
  * {
  *   kind: 'taud'|'tsii'|'tpif', fmtVer, is64Channel, signature,
- *   sampleInstImage: Uint8Array(8650752)|null,   // decompressed; samples [0,8M) + inst records [8M,+256K)
+ *   sampleInstImage: Uint8Array|null,   // decompressed; a pool of 8…256 MiB (imagePoolSize) + inst records (256K)
  *   songs: [{ numVoices, numPats, bpm, tickRate, tuningBaseNote, tuningFreq,
  *             globalFlags, globalVolume, mixingVolume, numCuesStored, surroundModel,
  *             patterns: Uint8Array(512)[],       // raw pattern images
@@ -197,10 +197,12 @@ export function parseTaud(file) {
   let sampleInstImage = null;
   if (kind !== "tpif" && compSize > 0) {
     sampleInstImage = decomp(file.subarray(TAUD_HEADER_SIZE, TAUD_HEADER_SIZE + compSize), SAMPLEINST_SIZE);
-    if (sampleInstImage.length !== SAMPLEINST_SIZE) {
+    // The pool is 8…256 MiB, read off the image's length (§3, item 427).
+    const size = imagePoolSize(sampleInstImage.length) + INSTBIN_SIZE;
+    if (sampleInstImage.length !== size) {
       // Tolerate short images (pad) — the device treats missing tail as zeros.
-      const full = new Uint8Array(SAMPLEINST_SIZE);
-      full.set(sampleInstImage.subarray(0, Math.min(sampleInstImage.length, SAMPLEINST_SIZE)));
+      const full = new Uint8Array(size);
+      full.set(sampleInstImage.subarray(0, Math.min(sampleInstImage.length, size)));
       sampleInstImage = full;
     }
   }

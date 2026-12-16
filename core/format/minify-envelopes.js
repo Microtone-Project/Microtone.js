@@ -280,7 +280,7 @@ export function layCurves(records, entries, recCurve, patchCurve, fades) {
   // the records first: what their patches inherit, before and after
   const before = new Map(), after = new Map();
   for (const [slot, r] of records) {
-    if (u16(r, 2) === 0xffff) continue;            // a metainstrument plays no sample of its own
+    if ((r[3] & 0x80) !== 0) continue;             // a metainstrument plays no sample of its own
     const b = { vol: recordVol(r), filter: recordFilter(r) };
     before.set(slot, b);
     const c = recCurve.get(slot);

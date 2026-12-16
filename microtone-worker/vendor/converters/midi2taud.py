@@ -30,7 +30,7 @@ Usage:
   Instrument Image (<soundfont>.tsii) holding the instrument bank for all the songs,
   plus one Pattern Image (<song>.tpif) per MIDI carrying just that song's patterns.
   A .tpif is played by first loading its companion .tsii. The shared bank spans the
-  UNION of every song's instruments, so the 8 MB sample / 255 slot budgets are shared
+  UNION of every song's instruments, so the 256 MB sample / 255 slot budgets are shared
   too (overflow degrades exactly as in single-file mode). Instrument fadeouts encode
   SF2 release times in seconds but the engine fades per song-tick (rate ∝ BPM), so the
   shared image targets the mean of the songs' initial tempos; pass --fadeout for a
@@ -174,7 +174,8 @@ from taud_common import (
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     TAUD_KIND_FULL, TAUD_KIND_SAMPLEINST, TAUD_KIND_PATTERN,
-    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT,
+    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
+    is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     MAX_VOICES, CUE_SIZE_64, NUM_CUES_64, XHDR_FLAG, EMPTY_CUE_64,
     CUE_EMPTY, EMPTY_CUE, finalize_cue_sheet, set_cue_instruction,
@@ -3440,9 +3441,10 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
                           fadeout_override, bpm0: int, force_synth_loop: bool = False,
                           fit: bool = True, bits: int = 8):
     """Render & pool every used MonoSample (with the 65535-byte per-sample
-    and 8 MB global caps), write the 256-byte normal-instrument records for every
+    and 256 MB global caps), write the 256-byte normal-instrument records for every
     layer instrument, then the Metainstrument records. Returns the raw
-    SAMPLEINST_SIZE image.
+    image: the smallest pool of 8…256 MB that holds the samples, then the
+    INSTBIN_SIZE records.
 
     `fit` False (a Taud Sound Archive's build, TAUD_SOUND_ARCHIVE.md §10): the
     samples are pooled as the SoundFont has them — every frame, at their own
@@ -3470,8 +3472,8 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
                 zone_loops.setdefault(id(p.ms), set()).add((p.loop_start, p.loop_end))
 
     if fit:
-        # The per-sample 65535-frame cap and the 8 MB pool (samplefit.py).
-        fit_samples(pool, lambda ms: zone_loops.get(id(ms), ()), SAMPLEBIN_SIZE,
+        # The per-sample 65535-frame cap and the 256 MB pool (samplefit.py).
+        fit_samples(pool, lambda ms: zone_loops.get(id(ms), ()), SAMPLE_POOL_MAX,
                     force_synth_loop, vprint)
         sample_bin = _fitted_pool(pool)
     else:
@@ -3582,20 +3584,20 @@ def _whole_pool(sf: SF2, pool: list, bits: int, lazy: bool = False):
 
 
 def _fitted_pool(pool: list) -> bytearray:
-    """The 8 MB pool of the fitted samples, laid end to end. Sets each
-    sample's offsets; a sample that does not fit is cut (or loses its second
-    channel)."""
-    sample_bin = bytearray(SAMPLEBIN_SIZE)
+    """The pool of the fitted samples, laid end to end — the smallest of
+    8…256 MB that holds them (item 427). Sets each sample's offsets; a sample
+    that does not fit is cut (or loses its second channel)."""
+    sample_bin = bytearray()
     pos = 0
     for ms in pool:
         # A stereo sample needs room for BOTH spans; if only one fits it falls
         # back to mono rather than pointing channel 2 at someone else's bytes.
         need = len(ms.data) * (2 if ms.data_r else 1)
-        if ms.data_r and pos + need > SAMPLEBIN_SIZE:
+        if ms.data_r and pos + need > SAMPLE_POOL_MAX:
             vprint(f"  warning: pool full, '{ms.name}' falls back to mono")
             ms.data_r = None
             ms.stereo = False
-        n = min(len(ms.data), SAMPLEBIN_SIZE - pos)
+        n = min(len(ms.data), SAMPLE_POOL_MAX - pos)
         if n < len(ms.data):
             vprint(f"  warning: pool full, truncating '{ms.name}'")
             ms.data = ms.data[:n]
@@ -3612,6 +3614,7 @@ def _fitted_pool(pool: list) -> bytearray:
             ms.offset_r = pos
             pos += n
     vprint(f"  sample pool: {len(pool)} sample(s), {pos} bytes")
+    sample_bin += bytes(pool_size_for(pos) - len(sample_bin))
     return sample_bin
 
 
@@ -4652,7 +4655,7 @@ def build_sampleinst_blob(sf: SF2, pool: list, layer_insts: list,
     sampleinst_raw = build_sample_inst_bin(sf, pool, layer_insts, meta_records,
                                            args.fadeout, bpm0,
                                            force_synth_loop=args.force_synth_loop)
-    assert len(sampleinst_raw) == SAMPLEINST_SIZE
+    assert is_image_size(len(sampleinst_raw))
     return compress_blob(sampleinst_raw, "sample+inst bin")
 
 
@@ -4914,7 +4917,7 @@ def main():
                          'the whole keyboard after import and the editor decides what '
                          'to remove (Housekeeping > Cleanup instrument patches). Turn '
                          'it on for the smallest possible file, or when the untrimmed '
-                         'pool overflows the 8 MB budget (which resamples EVERY sample '
+                         'pool overflows the 256 MB budget (which resamples EVERY sample '
                          'down, costing quality song-wide)')
     ap.add_argument('--bend-epsilon', type=float, default=4.0,
                     help='Pitch-bend simplification threshold in cents '
@@ -4963,7 +4966,7 @@ def main():
                          '(two pool spans joined by an Ixmp stereo patch) instead '
                          'of mixing them down to mono. Doubles the pool cost of '
                          'every stereo instrument, so a large bank may end up '
-                         'resampled harder to fit the 8 MB budget')
+                         'resampled harder to fit the 256 MB budget')
     ap.add_argument('--realign-tempo', '--realign', nargs='?', const='auto',
                     default=None, type=_realign_target, metavar='BPM',
                     dest='realign_tempo',

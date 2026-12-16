@@ -23,7 +23,7 @@ import { planImport, applyPlan } from "./bankmerge.js";
 import { planBankExport, bankExportClosure } from "./cleanup.js";
 import { bankParsed, splitIxmp, TSAR_FLAG_DRUM_KIT } from "../../core/format/tsar.js";
 import { TsarBuilder } from "../../core/format/tsar-write.js";
-import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE, ixmpChanByteOffset } from "../../core/format/taud-const.js";
+import { SAMPLEINST_SIZE, instBinOffset, ixmpChanByteOffset } from "../../core/format/taud-const.js";
 import { META_TYPE_LAYERED } from "../../core/engine/inst.js";
 import { unescapeName } from "../../core/format/names.js";
 
@@ -57,7 +57,7 @@ export function tsarProgramOf(doc, slot) {
   const w = bank._writerInput();
   const image = w.sampleInstImage;
   const records = bank.usedInstrumentSlots().sort((a, b) => a - b).map((s) => ({
-    slot: s, bytes: image.slice(SAMPLEBIN_SIZE + s * RECORD_SIZE, SAMPLEBIN_SIZE + (s + 1) * RECORD_SIZE),
+    slot: s, bytes: image.slice(instBinOffset(image) + s * RECORD_SIZE, instBinOffset(image) + (s + 1) * RECORD_SIZE),
   }));
   const sections = w.projSections.filter((s) => /^[IS]/.test(s.fourcc) && s.payload.length > 0)
     .map((s) => ({ fourcc: s.fourcc, payload: Uint8Array.from(s.payload) }));

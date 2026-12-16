@@ -1,7 +1,7 @@
 """samplefit.py — fitting SoundFont samples into a Taud sample pool.
 
 A Taud sample is at most 65535 frames (an instrument's length and loop fields
-are 16-bit) and a bank's samples share one 8 MiB pool. A SoundFont's are
+are 16-bit) and a bank's samples share one pool of at most 256 MiB. A SoundFont's are
 neither. These are the rules that make one fit — moved here from midi2taud's
 build_sample_inst_bin, which calls them for a .sf2 conversion; a Taud Sound
 Archive keeps its samples as the SoundFont had them, and the app fits a
@@ -52,7 +52,7 @@ The rules (TAUD_CONVERSION_NOTES.md §7.4, TAUD_SOUND_ARCHIVE.md §9.4):
 """
 
 from taud_common import (
-    SAMPLE_LEN_LIMIT, SAMPLEBIN_SIZE, resample_bandlimited, loop_resample_ratio,
+    SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, resample_bandlimited, loop_resample_ratio,
     scale_loop, nearest_minifloat,
 )
 
@@ -168,7 +168,7 @@ def _quiet(msg):
     pass
 
 
-def fit_samples(samples, loops_of, budget: int = SAMPLEBIN_SIZE,
+def fit_samples(samples, loops_of, budget: int = SAMPLE_POOL_MAX,
                 force_synth_loop: bool = False, log=_quiet):
     """Fit every sample of `samples` (the module's description) to the 65535-frame
     cap, then all of them together into `budget` bytes. In place."""

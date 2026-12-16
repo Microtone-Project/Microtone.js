@@ -16,7 +16,7 @@ The key words **MUST**, **SHOULD**, **MAY** and their negations are used as in [
 
 | Resource | Limit | What happens when you exceed it |
 |---|---|---|
-| Sample pool | 8 MiB total | Every sample is resampled down globally ([§1.2](#1-2-samples)) |
+| Sample pool | 256 MiB total (8 MiB, doubled as the samples need) | Every sample is resampled down globally ([§1.2](#1-2-samples)) |
 | One sample | 65 535 bytes | That sample alone is resampled further |
 | Directly addressable instruments | 255 (`$01`…`$FF`) | Conversion fails, or instruments are dropped |
 | Auxiliary instruments | 768 (`$100`…`$3FF`) | Reachable only as Metainstrument entries (layers, or a rack's operators) |
@@ -40,7 +40,7 @@ Stereo sources are stored **split**, not interleaved: the whole left channel fol
 
 **Pool overflow** is handled in two passes, and the order matters:
 
-1. If the sum of all samples exceeds 8 MiB, **every** sample is resampled down by the same ratio, and each instrument's sampling-rate field is adjusted by the same ratio so pitch is preserved. This costs bandwidth song-wide, which is why options that shrink the pool are worth taking before the overflow does it for you.
+1. The samples are laid into the smallest pool of 8, 16, 32, 64, 128 or 256 MiB that holds them. If their sum exceeds 256 MiB, **every** sample is resampled down by the same ratio, and each instrument's sampling-rate field is adjusted by the same ratio so pitch is preserved. This costs bandwidth song-wide, which is why options that shrink the pool are worth taking before the overflow does it for you.
 2. Any individual sample still over the 65 535-byte cap is then resampled further on its own.
 
 Both passes invalidate sample-offset effect arguments (`O`), so those **MUST** be rescaled by the same ratio — per instrument slot when the second pass resampled only some samples. A converter that resamples but forgets the offsets will start long samples in the wrong place, which usually sounds like a drum loop losing its downbeat.
@@ -553,7 +553,7 @@ A converter **MUST** therefore resolve each zone's velocity curve by the SoundFo
 
 A preset needing more than one layer becomes a **Layered Metainstrument** (type 0 — the family's other kind, the type-4 FM Rack, is never produced by a conversion): the note references the meta slot and the engine fans out one voice per matching layer. This is what makes SoundFont's simultaneous layering and detune stacks actually sound; before Metainstruments existed, overlapping zones had to be dropped. Single-layer presets stay plain instruments. Layer sub-instruments are allocated in the **auxiliary bin**, so they do not consume the 255 directly-addressable slots.
 
-By default the full zone map is kept as Ixmp patches, so imported instruments stay playable across the whole keyboard rather than only where this song happened to play them. Trimming to triggered patches is available for the smallest file — and is worth using when the untrimmed pool overflows 8 MiB, since that overflow resamples *every* sample and costs quality song-wide.
+By default the full zone map is kept as Ixmp patches, so imported instruments stay playable across the whole keyboard rather than only where this song happened to play them. Trimming to triggered patches is available for the smallest file — and is worth using when the untrimmed pool overflows 256 MiB, since that overflow resamples *every* sample and costs quality song-wide — and a smaller pool makes a smaller project.
 
 Stereo SF2 samples are mixed to mono by default; an option keeps them as genuine stereo pairs at double the pool cost.
 
@@ -606,7 +606,7 @@ Whole-song looping rounds its loop end **up to the next bar line** by default, s
 
 Pointing the converter at a **directory** compiles every MIDI in it against one SoundFont into the split format: a single shared `.tsii` holding the bank for all the songs, plus one `.tpif` per MIDI carrying just that song's patterns.
 
-The shared bank spans the **union** of every song's instruments, so the 8 MiB pool and the 255-slot budget are shared too, and overflow degrades exactly as in single-file mode. A `.tsii` plus its `.tpif` combine to precisely the `.taud` that a single-file conversion of the same MIDI would have produced — which is the property the conversion tests pin.
+The shared bank spans the **union** of every song's instruments, so the 256 MiB pool and the 255-slot budget are shared too, and overflow degrades exactly as in single-file mode. A `.tsii` plus its `.tpif` combine to precisely the `.taud` that a single-file conversion of the same MIDI would have produced — which is the property the conversion tests pin.
 
 ### 7.9 SFZ instruments
 

@@ -51,7 +51,7 @@ int tw_oom(const TaudEngine *e) { return e->oom ? 1 : 0; }
 
 /**
  * Install a sample+instrument image. `pool` is the sample pool up to its last
- * non-zero byte (a read past `poolLen` is the zero the full 8 MB pool holds
+ * non-zero byte (a read past `poolLen` is the zero the full pool holds
  * there) in a malloc'd buffer the engine ADOPTS — NULL with poolLen 0 for an
  * empty pool. `inst` is `instCount` 256-byte records; the slots past them are
  * cleared. Every instrument's extra patches are dropped: they point into the
@@ -121,25 +121,31 @@ void tw_set_instrument_imix_id(TaudEngine *e, int slot, int id)
 TW_EXPORT(tw_bump_imix_gen)
 void tw_bump_imix_gen(TaudEngine *e) { e->imixGen++; }
 
-/** Grow the engine's own sample pool to the full SAMPLE_BIN_TOTAL bytes (the
- *  tail zero) and return it, writable: for a host that writes samples in
- *  place. NULL when there is no memory for it. */
+/** Grow the engine's own sample pool to at least `size` bytes (8 MiB when
+ *  0; at most SAMPLE_BIN_TOTAL), the tail zero, and return it, writable: for
+ *  a host that writes samples in place. NULL when there is no memory for it. */
 TW_EXPORT(tw_sample_pool_full)
-uint8_t *tw_sample_pool_full(TaudEngine *e)
+uint8_t *tw_sample_pool_full(TaudEngine *e, uint32_t size)
 {
-    if (e->ownPool == NULL || e->samplePoolLen < SAMPLE_BIN_TOTAL || e->sampleBin != e->ownPool) {
-        uint8_t *full = (uint8_t *)calloc(1, SAMPLE_BIN_TOTAL);
+    size_t want = size == 0 ? SAMPLE_POOL_MIN : size > SAMPLE_BIN_TOTAL ? SAMPLE_BIN_TOTAL : size;
+    if (want < e->samplePoolLen) want = e->samplePoolLen;
+    if (e->ownPool == NULL || e->samplePoolLen < want || e->sampleBin != e->ownPool) {
+        uint8_t *full = (uint8_t *)calloc(1, want);
         if (full == NULL) { e->oom = true; return NULL; }
         if (e->sampleBin != NULL && e->samplePoolLen > 0) {
-            memcpy(full, e->sampleBin, e->samplePoolLen < SAMPLE_BIN_TOTAL ? e->samplePoolLen : SAMPLE_BIN_TOTAL);
+            memcpy(full, e->sampleBin, e->samplePoolLen < want ? e->samplePoolLen : want);
         }
         free(e->ownPool);
         e->ownPool = full;
         e->sampleBin = full;
-        e->samplePoolLen = SAMPLE_BIN_TOTAL;
+        e->samplePoolLen = want;
     }
     return e->ownPool;
 }
+
+/** How many bytes of pool the engine holds (reads past them are 0). */
+TW_EXPORT(tw_sample_pool_len)
+uint32_t tw_sample_pool_len(const TaudEngine *e) { return (uint32_t)e->samplePoolLen; }
 
 /* ── an instrument's runtime state, as its JavaScript methods wrote it ── */
 

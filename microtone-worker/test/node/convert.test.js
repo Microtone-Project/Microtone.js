@@ -919,6 +919,44 @@ json.dumps({
   assert.deepEqual(r.slide, [44, 49], "a loop past the data slides back, keeping its length");
 });
 
+test("converters: the pool grows past 8 MiB instead of resampling (item 427)", () => {
+  const r = JSON.parse(py.runPython(`
+import json
+import xm2taud
+from taud_common import (pool_size_for, image_pool_size, is_image_size, SAMPLEBIN_SIZE,
+                         SAMPLE_POOL_MAX, INSTBIN_SIZE)
+M = 1024 * 1024
+rule = [image_pool_size(n) // M for n in (0, 8 * M + INSTBIN_SIZE, 8 * M + 99, 16 * M + INSTBIN_SIZE,
+                                          16 * M + 1, 256 * M + INSTBIN_SIZE, 999 * M)]
+sizes = [pool_size_for(n) // M for n in (0, 8 * M, 8 * M + 1, 100 * M, 256 * M)]
+proxies = [None]
+for k in range(200):                  # 200 × 60000 frames: 11.4 MiB, more than 8 MiB
+    s = xm2taud._XMSampleProxy()
+    for a in s.__slots__:
+        setattr(s, a, 0)
+    s.name, s.pingpong, s.has_pan_env = 'n%d' % k, False, False
+    s.vol_env_pts = s.pan_env_pts = None
+    s.sample_data = bytes([16 + k % 200]) * 60000
+    s.length, s.loop_begin, s.loop_end = 60000, 0, 0
+    s.c2spd, s.flags, s.volume, s.panning, s.nna = 22050, 0, 64, 128, 1
+    proxies.append(s)
+blob, offsets, ratios = xm2taud.build_sample_inst_bin_xm(proxies[:256])
+pool = image_pool_size(len(blob))
+rec = blob[pool + 200 * 256:pool + 201 * 256]
+u32 = lambda o: rec[o] | (rec[o + 1] << 8) | (rec[o + 2] << 16) | (rec[o + 3] << 24)
+u16 = lambda o: rec[o] | (rec[o + 1] << 8)
+json.dumps({"rule": rule, "sizes": sizes, "whole": is_image_size(len(blob)), "pool": pool // M,
+            "ptr": u32(0), "len": u16(4), "rate": u16(6), "byte": blob[u32(0)],
+            "ratios": sorted(set(ratios.values()))})`));
+  assert.deepEqual(r.rule, [8, 8, 8, 16, 16, 256, 256], "the size rule is the engine's (imagePoolSize)");
+  assert.deepEqual(r.sizes, [8, 8, 16, 128, 256]);
+  assert.ok(r.whole, "the image is a whole pool and the instrument bin");
+  assert.equal(r.pool, 16, "11.4 MiB of samples: the 16 MiB pool");
+  assert.equal(r.ptr, 199 * 60000, "the last sample lies past 8 MiB…");
+  assert.deepEqual([r.len, r.rate, r.byte], [60000, 22050, 16 + 199], "…whole, at its own rate");
+  assert.deepEqual(r.ratios, [1], "nothing was resampled");
+});
+
 test("xm2taud: a sample over the length cap keeps its single-cycle loop in tune", () => {
   const r = JSON.parse(py.runPython(`
 import json

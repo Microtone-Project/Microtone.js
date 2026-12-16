@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { poolMap, claimsIn, POOL_SIZE } from "../../src/doc/poolmap.js";
+import { poolMap, claimsIn, POOL_SIZE as POOL_MAX } from "../../src/doc/poolmap.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, sampleSpans } from "../../src/doc/document.js";
 import { planDeleteSample } from "../../src/doc/cleanup.js";
@@ -16,6 +16,9 @@ import { planDuplicateSample } from "../../src/doc/bankmerge.js";
 import { importBankOp, cleanupBankOp } from "../../src/doc/ops.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+
+/** The pool the corpus files and these fixtures have: 8 MiB (item 427). */
+const POOL_SIZE = SAMPLEBIN_SIZE;
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const load = (f) => new Document(parseTaud(readFileSync(corpusDir + f)));
@@ -210,5 +213,6 @@ test("poolMap: claims carry the census row, so a click on the map finds the list
   }
   const spans = census.flatMap(sampleSpans);
   assert.equal(m.claims.length, spans.length, "one claim per pool span");
-  assert.equal(SAMPLEBIN_SIZE, POOL_SIZE);
+  assert.equal(POOL_MAX, 256 * 1048576);   // the address space: the largest pool
+  assert.equal(m.poolSize, SAMPLEBIN_SIZE); // the document's own
 });

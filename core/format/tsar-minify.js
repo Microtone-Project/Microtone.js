@@ -335,7 +335,7 @@ async function planProgram(arc, i) {
                      patches: en.patches.map((bytes, k) => ({ k, bytes })) });
     }
   }
-  const formant = [...records.values()].some((r) => u16(r, 2) === 0xffff && (r[0] >> 4) === 1);
+  const formant = [...records.values()].some((r) => (r[3] & 0x80) !== 0 && (r[0] >> 4) === 1);
   const other = prog.sections.some((s) => s.fourcc === "ILyr" || s.fourcc === "SRgn");
   const wide = entries.some((en) => en.patches.some((p) => {
     const so = ixmpChanByteOffset(p.bytes[0]);
@@ -361,7 +361,7 @@ async function planProgram(arc, i) {
   for (const slot of [...new Set([...records.keys(), ...bySlot.keys()])].sort((x, y) => x - y)) {
     const own = [];
     const r = records.get(slot);
-    if (r && u16(r, 2) !== 0xffff) {
+    if (r && (r[3] & 0x80) === 0) {
       const g = geo.get(`${slot}:r`);
       own.push({ slot, patch: null, ptr: u32(r, 0), len: g ? g.length : u16(r, 4),
                  ps: g ? g.playStart : u16(r, 8), ls: g ? g.loopStart : u16(r, 10), le: g ? g.loopEnd : u16(r, 12),

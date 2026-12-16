@@ -259,12 +259,20 @@ TaudError te_parse_taud(const uint8_t *file, size_t len, TaudDoc *doc)
         doc->sampleInstImage = te_decompress(file + TAUD_HEADER_SIZE, compSize, SAMPLEINST_SIZE, &outLen);
         if (doc->sampleInstImage == NULL) { err = TAUD_ERR_DECOMPRESS; goto fail; }
         /* Trim the pool to its last non-zero byte and slide the instrument
-         * bin down behind it; reads past the trimmed end are 0, as before. */
+         * bin down behind it; reads past the trimmed end are 0, as before.
+         * The pool is 8…256 MiB, read off the image's length (§3). */
         {
-            size_t used = SAMPLE_BIN_TOTAL;
+            size_t poolSize = te_image_pool_size(outLen);
+            size_t used = poolSize;
             uint8_t *shrunk;
+            if (outLen < poolSize + INSTBIN_SIZE) {
+                uint8_t *grown = (uint8_t *)realloc(doc->sampleInstImage, poolSize + INSTBIN_SIZE);
+                if (grown == NULL) { err = TAUD_ERR_NOMEM; goto fail; }
+                memset(grown + outLen, 0, poolSize + INSTBIN_SIZE - outLen);
+                doc->sampleInstImage = grown;
+            }
             while (used > 0 && doc->sampleInstImage[used - 1] == 0) used--;
-            memmove(doc->sampleInstImage + used, doc->sampleInstImage + SAMPLE_BIN_TOTAL, INSTBIN_SIZE);
+            memmove(doc->sampleInstImage + used, doc->sampleInstImage + poolSize, INSTBIN_SIZE);
             shrunk = (uint8_t *)realloc(doc->sampleInstImage, used + INSTBIN_SIZE);
             if (shrunk != NULL) doc->sampleInstImage = shrunk;
             doc->samplePoolLen = used;

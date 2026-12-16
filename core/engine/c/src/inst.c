@@ -514,7 +514,8 @@ void te_inst_set_lyric(TaudInst *inst, const TaudLyricEntry *entry)
 
 static void load_record(TaudInst *inst, const uint8_t *b);
 
-/** Load a full 256-byte record; detects the Metainstrument sentinel. */
+/** Load a full 256-byte record; detects the Metainstrument sentinel (bit 31
+ *  of the sample pointer, file format §7: no pool reaches 2 GiB). */
 void te_inst_load_record(TaudInst *inst, const uint8_t *b)
 {
     load_record(inst, b);
@@ -526,15 +527,15 @@ static void load_record(TaudInst *inst, const uint8_t *b)
     uint32_t sp = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
     inst->cutoffOverride = -1;
     inst->resonanceOverride = -1;
-    if (((sp >> 16) & 0xffff) == 0xffff && ((b[0] >> 4) & 0x0f) == META_TYPE_OPL) {
+    if ((sp & 0x80000000u) != 0 && ((b[0] >> 4) & 0x0f) == META_TYPE_OPL) {
         load_opl_record(inst, b);
         return;
     }
-    if (((sp >> 16) & 0xffff) == 0xffff && ((b[0] >> 4) & 0x0f) == META_TYPE_PSG) {
+    if ((sp & 0x80000000u) != 0 && ((b[0] >> 4) & 0x0f) == META_TYPE_PSG) {
         load_psg_record(inst, b);
         return;
     }
-    if (((sp >> 16) & 0xffff) == 0xffff && ((b[0] >> 4) & 0x0f) == META_TYPE_FORMANT) {
+    if ((sp & 0x80000000u) != 0 && ((b[0] >> 4) & 0x0f) == META_TYPE_FORMANT) {
         load_formant_record(inst, b);
         return;
     }
@@ -544,7 +545,7 @@ static void load_record(TaudInst *inst, const uint8_t *b)
     inst->psg = NULL;
     te_retire(inst->engine, inst->formant, sizeof *inst->formant);
     inst->formant = NULL;
-    if (((sp >> 16) & 0xffff) == 0xffff) {
+    if ((sp & 0x80000000u) != 0) {
         int type = (b[0] >> 4) & 0x0f;
         bool fm = type == META_TYPE_FM;
         int rawCount = (sp >> 8) & 0xff;

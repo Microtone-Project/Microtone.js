@@ -21,10 +21,11 @@
 //
 // Pure and DOM-free: the document model, the ops and the tests all read it.
 
-import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { POOL_MAX } from "../../core/format/taud-const.js";
 
-/** The pool's address space: [0, POOL_SIZE). */
-export const POOL_SIZE = SAMPLEBIN_SIZE;
+/** The largest pool's address space, [0, POOL_SIZE): 256 MiB (item 427). A
+ *  document's own pool is `doc.poolSize`, 8…256 MiB; the allocator grows it. */
+export const POOL_SIZE = POOL_MAX;
 
 /** Fixed part of one `SRgn` entry: ptr, len, rate, channels, flags. */
 const ENTRY_HEAD = 12;
@@ -45,8 +46,9 @@ export const DEFAULT_RATE = 32000;
  *
  * A truncated tail stops the walk (the section is a concatenation, so a short
  * last entry means the file was cut, not that the earlier ones are suspect).
+ * `poolSize` is the document's pool (`doc.poolSize`); the largest by default.
  */
-export function parseRegionPayload(payload) {
+export function parseRegionPayload(payload, poolSize = POOL_SIZE) {
   const out = [];
   if (!payload || payload.length === 0) return out;
   const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -64,7 +66,7 @@ export function parseRegionPayload(payload) {
     const name = dec.decode(payload.subarray(p + ENTRY_HEAD, end));
     p = end + 1;
     if (len > 0 && chan >= 1 && chan <= MAX_REGION_CHANNELS &&
-        ptr + len * chan <= POOL_SIZE) {
+        ptr + len * chan <= poolSize) {
       out.push({ ptr, len, rate, chan, name });
     }
   }
@@ -147,16 +149,17 @@ export function largestFreeRun(censusSpans, regionList) {
  * The extent is 0 … the last occupied byte. Claims that fall outside the pool
  * (the junk instrument records every module conversion leaves behind, pointing
  * hundreds of megabytes past the end) are skipped, or the "whole memory" would
- * be mostly imaginary. Returns null for a pool with nothing in it.
+ * be mostly imaginary. `poolSize` is the document's own pool (`doc.poolSize`).
+ * Returns null for a pool with nothing in it.
  *
  * `rate` is 0 on purpose: a hundred samples at a hundred rates have no single
  * one between them, and a window cut out of this takes the rate of whatever
  * sample it lands in instead.
  */
-export function wholeMemoryRegion(censusSpans, regionList = []) {
+export function wholeMemoryRegion(censusSpans, regionList = [], poolSize = POOL_SIZE) {
   let end = 0;
   for (const s of [...censusSpans, ...regionList.flatMap(regionSpans)]) {
-    if (s.ptr < 0 || s.ptr + s.len > POOL_SIZE) continue;
+    if (s.ptr < 0 || s.ptr + s.len > poolSize) continue;
     end = Math.max(end, s.ptr + s.len);
   }
   if (end <= 0) return null;

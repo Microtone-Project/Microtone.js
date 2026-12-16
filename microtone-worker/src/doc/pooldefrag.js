@@ -3,7 +3,7 @@
 //
 // WHY IT IS NEEDED. A pool span's length is fixed once allocated and the
 // allocator is first-fit (bankmerge.js freeExtents), so a project that has had
-// samples replaced, instruments deleted and kits pruned ends up with its 8 MB
+// samples replaced, instruments deleted and kits pruned ends up with its pool
 // in ribbons: plenty free in total, no single run big enough for the next
 // import. Housekeeping frees bytes; it never MOVES any. This is the other half.
 //
@@ -30,14 +30,15 @@
 // re-uploads the pool, and applyPlan already knows what to do with every field.
 // Pure and DOM-free.
 
-import { SAMPLEBIN_SIZE, ixmpChanByteOffset, ixmpPatchLen } from "../../core/format/taud-const.js";
+import { POOL_MAX, ixmpChanByteOffset, ixmpPatchLen } from "../../core/format/taud-const.js";
 import { sampleSpans } from "./document.js";
 import { regionSpans, buildRegionPayload, largestFreeRun } from "./sampleregions.js";
 import { retargetFormantRecord } from "./formantedit.js";
 import { lyricsWithRecipes } from "./lyricedit.js";
 
-/** The pool's address space: [0, POOL_SIZE). */
-export const POOL_SIZE = SAMPLEBIN_SIZE;
+/** The largest pool's address space, [0, POOL_SIZE): 256 MiB (item 427). A
+ *  document's own pool is `doc.poolSize`. */
+export const POOL_SIZE = POOL_MAX;
 
 const u32At = (b, o) =>
   ((b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) >>> 0) + b[o + 3] * 0x1000000;
@@ -147,6 +148,7 @@ export function planPoolDefrag(doc) {
 
   const census = doc.sampleList();
   const regions = doc.sampleRegions();
+  const POOL = doc.poolSize;   // this document's pool, 8…256 MiB
 
   // Spans that straddle the end of the pool are the one shape this refuses.
   // They are junk instrument records (every module conversion leaves a few),
@@ -158,8 +160,8 @@ export function planPoolDefrag(doc) {
   for (const e of census) {
     for (const sp of sampleSpans(e)) {
       if (sp.len <= 0) continue;
-      if (sp.ptr >= POOL_SIZE || sp.ptr + sp.len <= 0) continue; // wholly outside: not ours
-      if (sp.ptr < 0 || sp.ptr + sp.len > POOL_SIZE) { straddling++; continue; }
+      if (sp.ptr >= POOL || sp.ptr + sp.len <= 0) continue; // wholly outside: not ours
+      if (sp.ptr < 0 || sp.ptr + sp.len > POOL) { straddling++; continue; }
       spans.push(sp);
     }
   }
@@ -169,7 +171,7 @@ export function planPoolDefrag(doc) {
   }
   for (const r of regions) {
     for (const sp of regionSpans(r)) {
-      if (sp.len > 0 && sp.ptr >= 0 && sp.ptr + sp.len <= POOL_SIZE) spans.push(sp);
+      if (sp.len > 0 && sp.ptr >= 0 && sp.ptr + sp.len <= POOL) spans.push(sp);
     }
   }
 

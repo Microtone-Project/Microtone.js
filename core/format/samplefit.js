@@ -1,8 +1,8 @@
 // Fitting SoundFont samples into a Taud sample pool — the JavaScript twin of
 // microtone-worker/vendor/converters/samplefit.py (TAUD_SOUND_ARCHIVE.md §9.4).
 //
-// A Taud sample is at most 65535 frames and a bank's samples share one 8 MiB
-// pool; a Taud Sound Archive keeps its samples as the SoundFont had them, and
+// A Taud sample is at most 65535 frames and a bank's samples share one pool
+// of at most 256 MiB (item 427); a Taud Sound Archive keeps its samples as the SoundFont had them, and
 // an import fits a program with the rules a .sf2 conversion fits a bank with
 // (midi2taud build_sample_inst_bin calls the Python file). The two files are
 // ONE set of rules: same branches, same arithmetic in the same order, Python's
@@ -25,7 +25,8 @@
 import { MINIFLOAT_LUT as MINUFLOAT_LUT } from "../engine/minifloat.js";
 
 export const SAMPLE_LEN_LIMIT = 65535;
-export const SAMPLEBIN_BYTES = 8 * 1024 * 1024;
+/** The largest pool (file format §3): a fit's budget unless told less. */
+export const SAMPLEBIN_BYTES = 256 * 1024 * 1024;
 export const SF2_RESAMPLE_FLOOR_HZ = 32000;
 export const LOOP_KEEP_MIN = 0.5;
 export const SF2_SYNTH_DECAY_SEC = 10.0;

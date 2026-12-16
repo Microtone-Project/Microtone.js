@@ -6,7 +6,7 @@ import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif, BANK_SECTIONS } from "../doc/document.js";
 import { tsarBank, tsarPoolNeed } from "../doc/tsarbank.js";
 import { bankParsed } from "../../core/format/tsar.js";
-import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { SAMPLEINST_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
 import { DocSync } from "../doc/sync.js";
 import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
@@ -251,7 +251,7 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
       // anyway — then whatever is still too big is shrunk to fit, as the .sf2
       // path does (TAUD_SOUND_ARCHIVE.md §9.4).
       const songDoc = new Document(combineTpif(bankParsed(new Uint8Array(SAMPLEINST_SIZE)), song));
-      const trim = trimPatches || tsarPoolNeed(sf2.arc, programs) > SAMPLEBIN_SIZE;
+      const trim = trimPatches || tsarPoolNeed(sf2.arc, programs) > POOL_MAX;
       if (trim && !trimPatches) progress.log(t("midi.tsarTrimmed"));
       const made = await tsarBank(sf2.arc, programs,
         { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples, trim: trim ? songDoc : null })
@@ -673,7 +673,7 @@ async function newProject({ fromBank: givenBank = null, bankName = null } = {}) 
     fmtVer: wide ? 3 : 2,
     is64Channel: is64,
     signature: appSignature(), // the Qt desktop build names its OS (TAUD_FILE_FORMAT.md §2.2)
-    sampleInstImage: fromBank ? fromBank.sampleInstImage : new Uint8Array(8650752),
+    sampleInstImage: fromBank ? fromBank.sampleInstImage : new Uint8Array(SAMPLEINST_SIZE),
     songs: [{
       numVoices: chans,
       numPats: patterns.length,

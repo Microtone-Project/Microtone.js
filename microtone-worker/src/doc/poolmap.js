@@ -6,18 +6,19 @@
 // overlapping byte ranges of one recording with different lengths and loops and
 // get two rows; a deleted sample leaves a hole the list cannot mention; a junk
 // instrument record (every S3M/IT conversion has a few, up at slots $1FD–$1FF)
-// claims a pointer nowhere near the 8 MB pool and still gets a row that looks
+// claims a pointer nowhere near the pool and still gets a row that looks
 // exactly like a real sample. This module resolves the census back onto the
 // address line so all of that becomes visible.
 //
 // Pure and DOM-free — the Samples view's memory panel draws it, tests read it.
 
-import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { SAMPLEBIN_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
 import { sampleSpans } from "./document.js";
 import { regionSpans } from "./sampleregions.js";
 
-/** The pool's address space: [0, POOL_SIZE). */
-export const POOL_SIZE = SAMPLEBIN_SIZE;
+/** The largest pool's address space, [0, POOL_SIZE): 256 MiB (item 427). A
+ *  document's own pool is `doc.poolSize`, 8…256 MiB — the map's `poolSize`. */
+export const POOL_SIZE = POOL_MAX;
 
 /** Merge [{ptr,len}] into ascending non-overlapping extents. */
 function merged(spans) {
@@ -32,7 +33,7 @@ function merged(spans) {
 }
 
 /** Bytes covered by two or more of `spans` (a depth sweep, not a byte loop —
- *  the pool is 8 MB and this runs on every refresh of the panel). */
+ *  the pool is 8…256 MiB and this runs on every refresh of the panel). */
 function overlappedBytes(spans) {
   const ev = [];
   for (const s of spans) { ev.push([s.ptr, 1], [s.ptr + s.len, -1]); }
@@ -68,7 +69,7 @@ function assignLanes(claims) {
  *  Housekeeping's pool sweep zeroes what it frees, so a hole reading all-zero
  *  is genuinely reclaimed and one reading otherwise is not yet.
  *
- *  The free tail of a small project is most of 8 MB and this runs on every
+ *  The free tail of a small project is most of its pool and this runs on every
  *  panel refresh, so the aligned interior is walked a WORD at a time and only
  *  the words that turn out to be non-zero are re-read byte-wise. */
 function countNonZero(bin, from, to) {
@@ -97,7 +98,7 @@ function countNonZero(bin, from, to) {
  * @param doc      the Document (its `sampleBin` is read only when scanning).
  * @param census   a sampleList() result to reuse (the view already has one).
  * @param scanBytes read the free bytes to tell a swept hole from a stale one.
- *                  Off makes the map arithmetic-only (no 8 MB walk).
+ *                  Off makes the map arithmetic-only (no walk of the pool).
  *
  * Returns:
  *   claims   [{index, chan, ptr, len, end, lane, outside, overlaps[], entry}]
@@ -109,13 +110,14 @@ function countNonZero(bin, from, to) {
  *            byte count below counts it.
  *   used     merged extents actually claimed or reserved, ascending
  *   holes    [{ptr, len, stale}] free gaps BELOW the high-water mark
- *   outside  the claims that fall outside [0, POOL_SIZE) — dangling pointers
+ *   outside  the claims that fall outside [0, poolSize) — dangling pointers
  *   stats    the numbers the panel prints
  */
 export function poolMap(doc, { census = null, regions = null, scanBytes = true } = {}) {
   const list = census ?? doc?.sampleList() ?? [];
   const regionList = regions ?? doc?.sampleRegions?.() ?? [];
   const bin = scanBytes ? (doc?.sampleBin ?? null) : null;
+  const POOL = doc?.poolSize ?? doc?.sampleBin?.length ?? SAMPLEBIN_SIZE;   // this document's pool, 8…256 MiB
 
   const claims = [];
   for (const e of list) {
@@ -123,7 +125,7 @@ export function poolMap(doc, { census = null, regions = null, scanBytes = true }
       claims.push({
         index: e.index, chan: sp.chan, ptr: sp.ptr, len: sp.len, end: sp.ptr + sp.len,
         entry: e, lane: 0, overlaps: [],
-        outside: sp.ptr < 0 || sp.ptr + sp.len > POOL_SIZE,
+        outside: sp.ptr < 0 || sp.ptr + sp.len > POOL,
       });
     }
   }
@@ -148,7 +150,7 @@ export function poolMap(doc, { census = null, regions = null, scanBytes = true }
   const regionRects = [];
   for (const r of regionList) {
     for (const sp of regionSpans(r)) {
-      if (sp.ptr < 0 || sp.ptr + sp.len > POOL_SIZE) continue;
+      if (sp.ptr < 0 || sp.ptr + sp.len > POOL) continue;
       regionRects.push({
         index: r.index ?? 0, chan: sp.chan, ptr: sp.ptr, len: sp.len,
         end: sp.ptr + sp.len, entry: r,
@@ -169,13 +171,13 @@ export function poolMap(doc, { census = null, regions = null, scanBytes = true }
     if (u.ptr > pos) holes.push({ ptr: pos, len: u.ptr - pos, stale: countNonZero(bin, pos, u.ptr) });
     pos = u.ptr + u.len;
   }
-  const tailStale = countNonZero(bin, highWater, POOL_SIZE);
+  const tailStale = countNonZero(bin, highWater, POOL);
 
   const usedBytes = used.reduce((n, u) => n + u.len, 0);
   const claimedBytes = inPool.reduce((n, c) => n + c.len, 0);
   const regionBytes = regionRects.reduce((n, r) => n + r.len, 0);
   return {
-    poolSize: POOL_SIZE,
+    poolSize: POOL, poolMax: POOL_MAX,
     claims, regions: regionRects, used, holes, outside, lanes, highWater,
     stats: {
       entries: list.length,
@@ -193,8 +195,8 @@ export function poolMap(doc, { census = null, regions = null, scanBytes = true }
       holeBytes: holes.reduce((n, h) => n + h.len, 0),
       staleBytes: holes.reduce((n, h) => n + h.stale, 0) + tailStale,
       tailStale,
-      tailFree: POOL_SIZE - highWater,
-      freeBytes: POOL_SIZE - usedBytes,
+      tailFree: POOL - highWater,
+      freeBytes: POOL - usedBytes,
       outsideCount: outside.length,
       scanned: bin !== null,
     },

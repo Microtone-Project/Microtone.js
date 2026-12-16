@@ -28,6 +28,9 @@ import { importBankOp, cleanupBankOp, deleteInstrumentOp } from "../../src/doc/o
 import { poolMap } from "../../src/doc/poolmap.js";
 import { UndoStack } from "../../src/doc/undo.js";
 
+/** The pool the corpus files have: 8 MiB (POOL_SIZE is the largest, 256). */
+const POOL = 8 * 1048576;
+
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const load = (f) => new Document(parseTaud(readFileSync(corpusDir + f)));
 const enc = (s) => new TextEncoder().encode(s);
@@ -102,15 +105,18 @@ test("SRgn: entries that cannot be true are dropped, not repaired", () => {
     out.set(nb, 12);
     return out;
   };
-  const rows = parseRegionPayload(concat([
+  const payload = concat([
     entry(0, 0, 1, 1, "empty"),                        // no bytes
-    entry(POOL_SIZE - 10, 100, 1, 1, "over"),          // off the end
+    entry(POOL - 10, 100, 1, 1, "over"),               // off the end
     entry(0, 5000000, 1, 2, "twochan"),                // ×2 runs off
     entry(100, 10, 1, MAX_REGION_CHANNELS + 1, "chans"),
     entry(100, 10, 1, 0, "nochans"),
     entry(100, 10, 1, 1, "fine"),
-  ]));
-  assert.deepEqual(rows.map((r) => r.name), ["fine"]);
+  ]);
+  // …of an 8 MiB pool; in a 16 MiB one (item 427) the two channels fit
+  assert.deepEqual(parseRegionPayload(payload, POOL).map((r) => r.name), ["fine"]);
+  assert.deepEqual(parseRegionPayload(payload, 2 * POOL).map((r) => r.name), ["twochan", "fine", "over"]);
+  assert.equal(POOL_SIZE, 256 * 1048576, "with no pool named, the largest");
 });
 
 test("SRgn: a truncated tail stops the walk, keeping what came before", () => {
@@ -164,12 +170,13 @@ test("wholeMemoryRegion: junk records pointing outside the pool do not stretch i
   // megabytes past the 8 MB pool. Counting them would make "the whole memory"
   // almost entirely imaginary.
   const doc = load("4THSYM.taud");
+  assert.equal(doc.poolSize, POOL);
   const spans = doc.sampleList().flatMap(sampleSpans);
-  assert.ok(spans.some((s) => s.ptr + s.len > POOL_SIZE), "the junk records are there");
-  const whole = wholeMemoryRegion(spans, []);
-  assert.ok(whole.len <= POOL_SIZE);
+  assert.ok(spans.some((s) => s.ptr + s.len > POOL), "the junk records are there");
+  const whole = wholeMemoryRegion(spans, [], doc.poolSize);
+  assert.ok(whole.len <= POOL);
   assert.equal(whole.len, Math.max(...spans
-    .filter((s) => s.ptr >= 0 && s.ptr + s.len <= POOL_SIZE)
+    .filter((s) => s.ptr >= 0 && s.ptr + s.len <= POOL)
     .map((s) => s.ptr + s.len)));
 });
 

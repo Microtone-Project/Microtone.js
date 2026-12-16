@@ -709,7 +709,7 @@ export class AudioSystem {
     const buf = bytes.slice().buffer;
     this._post({ t: CMD.UPLOAD_INSTRUMENT, slot, bytes: buf }, [buf]);
   }
-  /** Replace the whole 8650752-byte sample+inst image (bank import/undo).
+  /** Replace the whole sample+inst image (pool 8…256 MiB + 256 KiB; bank import/undo).
    *  Clears all uploaded Ixmp patch state — re-send the blobs afterwards. */
   uploadSampleInstImage(image) {
     const buf = image.slice().buffer;

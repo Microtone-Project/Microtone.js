@@ -16,9 +16,17 @@ export function decomp(bytes, expectedSize) {
     bytes.length >= 4 &&
     bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd
   ) {
-    return expectedSize
-      ? zstdDecompress(bytes, new Uint8Array(expectedSize))
-      : zstdDecompress(bytes);
+    if (!expectedSize) return zstdDecompress(bytes);
+    // `expectedSize` is the least the section holds (a short one comes back
+    // zero-padded to it); a sample image may hold more (a pool of 16…256 MiB,
+    // item 427), which the frame's content size says.
+    const size = zstdContentSize(bytes);
+    try {
+      return zstdDecompress(bytes, new Uint8Array(Math.max(size ?? 0, expectedSize)));
+    } catch (e) {
+      if (size !== null) throw e;
+      return zstdDecompress(bytes);   // no content size, and more than the hint
+    }
   }
   throw new Error(
     `taud: unknown compression magic ${bytes[0]?.toString(16)} ${bytes[1]?.toString(16)}`
@@ -30,4 +38,18 @@ export function decomp(bytes, expectedSize) {
  *  time into the gzip header and toBytes() stops being deterministic. */
 export function comp(bytes) {
   return gzipSync(bytes, { mtime: 0 });
+}
+
+/** The content size a Zstandard frame header declares (RFC 8878 §3.1.1.1),
+ *  or null when it declares none. */
+export function zstdContentSize(b) {
+  if (b.length < 6) return null;
+  const fhd = b[4];
+  const fcsFlag = fhd >>> 6, single = (fhd >>> 5) & 1, did = fhd & 3;
+  let o = 5 + (single ? 0 : 1) + [0, 1, 2, 4][did];
+  const n = fcsFlag === 0 ? (single ? 1 : 0) : [0, 2, 4, 8][fcsFlag];
+  if (n === 0 || o + n > b.length) return null;
+  let v = 0;
+  for (let i = n - 1; i >= 0; i--) v = v * 256 + b[o + i];
+  return n === 2 ? v + 256 : v;
 }

@@ -26,7 +26,7 @@
 
 import { instantiateEngine } from "./wasm-module.js";
 import {
-  SAMPLE_BIN_TOTAL, SAMPLING_RATE, TRACKER_CHUNK, MAX_VOICES, NUM_VOICES, CUE_BYTES, CUE_BYTES_64,
+  imagePoolSize, SAMPLING_RATE, TRACKER_CHUNK, MAX_VOICES, NUM_VOICES, CUE_BYTES, CUE_BYTES_64,
   JAM_VOICES, JAM_VOICE_BASE, TOTAL_VOICES,
 } from "./constants.js";
 import { engineSeed } from "./rng.js";
@@ -502,13 +502,14 @@ export class WasmTaudEngine {
 
   // ── content upload ──
 
-  /** Install a DECOMPRESSED sample+instrument image: 8 MB of samples, then up
-   *  to 1024 256-byte instrument records. Returns the bytes taken (0 when the
-   *  image is too short to be one). */
+  /** Install a DECOMPRESSED sample+instrument image: a pool of 8…256 MiB
+   *  (imagePoolSize), then up to 1024 256-byte instrument records. Returns the
+   *  bytes taken (0 when the image is too short to be one). */
   uploadSampleInstBlob(image) {
     const x = this._x;
-    if (image.length < SAMPLE_BIN_TOTAL + 65536) return 0;
-    let n = SAMPLE_BIN_TOTAL;
+    const poolSize = imagePoolSize(image.length);
+    if (image.length < poolSize + 65536) return 0;
+    let n = poolSize;
     while (n > 0 && image[n - 1] === 0) n--;
     let pool = 0;
     if (n > 0) {
@@ -516,8 +517,8 @@ export class WasmTaudEngine {
       if (!pool) throw new Error("taud engine: out of memory");
       this._u8().set(image.subarray(0, n), pool);
     }
-    const instCount = Math.min(1024, Math.trunc((image.length - SAMPLE_BIN_TOTAL) / 256));
-    const inst = this._put(image.subarray(SAMPLE_BIN_TOTAL, SAMPLE_BIN_TOTAL + instCount * 256));
+    const instCount = Math.min(1024, Math.trunc((image.length - poolSize) / 256));
+    const inst = this._put(image.subarray(poolSize, poolSize + instCount * 256));
     x.tw_upload_sample_inst(this._e, pool, n, inst, instCount);
     return image.length;
   }

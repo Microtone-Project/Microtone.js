@@ -2,7 +2,7 @@
 
 A TSAR is a library of ready-made Taud instruments ("programs") and the WAV
 samples they play — 8-bit, or 16-bit, at their own rate and length, unbounded
-by the 8 MiB sample pool and the 65535-frame sample
+by the sample pool (8…256 MiB) and the 65535-frame sample
 (microtone-worker/assets/TAUD_SOUND_ARCHIVE.md). A program is a `.tsii` bank
 with its pool left out: its records at local slots (its own instrument in
 slot 1), its I/S sections verbatim, and a SAMPLE MAP saying where each archive

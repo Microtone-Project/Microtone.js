@@ -46,6 +46,7 @@ import {
 } from "../../core/engine/formant.js";
 import { estimatePeriod, resolveLoopRegion } from "./looptune.js";
 import { regionBytes } from "./sampleregions.js";
+import { FORMANT_POOL_LIMIT } from "../../core/format/taud-const.js";
 
 const C4_HZ = 261.6255653005986;
 /** The rate the engine is assumed to run at while judging (the browser's). */
@@ -99,7 +100,10 @@ export function spanOf(entries) {
 /** Every sample AND every region in the pool, as one span: "all samples". */
 export function poolSpan(doc) {
   const parts = [...doc.sampleList(), ...doc.sampleRegions().map((r) => ({ ptr: r.ptr, len: regionBytes(r) }))];
-  return spanOf(parts.filter((e) => e.len > 0));
+  // A formant instrument's pointers are 24-bit (§7.6): what lies past the
+  // first 16 MiB is out of its reach, and a region running past is cut there.
+  return spanOf(parts.filter((e) => e.len > 0 && e.ptr < FORMANT_POOL_LIMIT)
+    .map((e) => ({ ...e, len: Math.min(e.len, FORMANT_POOL_LIMIT - e.ptr) })));
 }
 
 const pad2 = (n) => String(n).padStart(2, "0");

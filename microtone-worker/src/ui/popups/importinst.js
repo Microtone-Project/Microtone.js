@@ -12,7 +12,7 @@
 // (src/doc/tsarbank.js), the fades fitted to the song's tempo.
 
 import { parseTaud } from "../../../core/format/taud-parse.js";
-import { SAMPLEBIN_SIZE } from "../../../core/format/taud-const.js";
+import { POOL_MAX } from "../../../core/format/taud-const.js";
 import { sampleSpans } from "../../doc/document.js";
 import { Document } from "../../doc/document.js";
 import { bankInventory, planImport, poolFreeBytes } from "../../doc/bankmerge.js";
@@ -159,7 +159,7 @@ export async function importFromBank(store, fileName, fileBytes) {
     const info = document.createElement("p");
     info.className = "dim";
     info.textContent =
-      `Project: ${fmtBytes(poolUsed)} of ${fmtBytes(SAMPLEBIN_SIZE)} pool used · ` +
+      `Project: ${fmtBytes(poolUsed)} of ${fmtBytes(store.doc.poolSize)} pool used (it grows to ${fmtBytes(POOL_MAX)}) · ` +
       `${freeLow} free note-addressable slots ($01–$FF)`;
     const errEl = document.createElement("p");
     errEl.className = "import-error";

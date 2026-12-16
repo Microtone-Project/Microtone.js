@@ -159,23 +159,25 @@ static void reapply_analysis(MtHost *h)
     tw_set_analysis(h->e, h->analysisKind, h->analysisKind < 0 ? 0 : h->analysisLayout);
 }
 
-/* uploadSampleInstBlob: the pool trimmed to its last non-zero byte and handed
- * over (the engine owns it), then up to 1024 records. */
+/* uploadSampleInstBlob: the pool (8…256 MiB, read off the image's length:
+ * te_image_pool_size) trimmed to its last non-zero byte and handed over (the
+ * engine owns it), then up to 1024 records. */
 static void upload_sample_inst(TaudEngine *e, const uint8_t *image, uint32_t len)
 {
-    uint32_t n = SAMPLE_BIN_TOTAL;
+    uint32_t poolSize = (uint32_t)te_image_pool_size(len);
+    uint32_t n = poolSize;
     uint8_t *pool = NULL;
     int instCount;
-    if (len < (uint32_t)SAMPLE_BIN_TOTAL + 65536u) return;
+    if (len < poolSize + 65536u) return;
     while (n > 0 && image[n - 1] == 0) n--;
     if (n > 0) {
         pool = (uint8_t *)malloc(n);
         if (pool == NULL) return;
         memcpy(pool, image, n);
     }
-    instCount = (int)((len - SAMPLE_BIN_TOTAL) / 256);
+    instCount = (int)((len - poolSize) / 256);
     if (instCount > 1024) instCount = 1024;
-    tw_upload_sample_inst(e, pool, n, image + SAMPLE_BIN_TOTAL, instCount);
+    tw_upload_sample_inst(e, pool, n, image + poolSize, instCount);
 }
 
 /* ── a growable reply ── */

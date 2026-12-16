@@ -19,10 +19,63 @@ export const TAUD_KIND_PATTERN = 0xc0;    // .tpif
 export const TAUD_HEADER_SIZE = 32; // magic(8) + version(1) + numSongs(1) + compSize(4) + projOff(4) + sig(14)
 export const TAUD_SONG_ENTRY = 32;
 
-// Sample+instrument image: 8 MB sample pool + 256 K instrument bin.
+// Sample+instrument image (§3): a sample pool of 8, 16, 32, 64, 128 or 256 MiB
+// (item 427), then the 256 K instrument bin. SAMPLEBIN_SIZE / SAMPLEINST_SIZE
+// are the SMALLEST pool and its image — what every file before item 427 has
+// and what a new project starts with; a document's own pool is
+// `imagePoolSize(image.length)`, its instrument bin at that offset.
 export const SAMPLEBIN_SIZE = 8388608;
 export const INSTBIN_SIZE = 262144; // 1024 inst × 256 bytes
 export const SAMPLEINST_SIZE = SAMPLEBIN_SIZE + INSTBIN_SIZE; // 8650752
+import { SAMPLE_BIN_TOTAL, SAMPLE_POOL_SIZES, imagePoolSize } from "../engine/constants.js";
+export { SAMPLE_POOL_SIZES, imagePoolSize };
+/** The largest pool any image may have: 256 MiB, two gigabits. */
+export const POOL_MAX = SAMPLE_BIN_TOTAL;
+/** Formant instruments and lyric recipes point into the pool with 24 bits
+ *  (§7.6, §9.17): everything they are made from ends at or below $FFFFFF, the
+ *  largest a pool range's (exclusive) end can say — the first 16 MiB. */
+export const FORMANT_POOL_LIMIT = 0xffffff;
+/** The smallest pool of 8…256 MiB holding `bytes`; null past 256 MiB. */
+export function poolSizeFor(bytes) {
+  for (const n of SAMPLE_POOL_SIZES) if (bytes <= n) return n;
+  return null;
+}
+/** The instrument bin's offset in an image (= its pool size). */
+export const instBinOffset = (image) => imagePoolSize(image.length);
+/**
+ * `image` with a pool of at least `bytes` (8…256 MiB, a power of two): the
+ * same array when it already has one, else a new image with the pool copied,
+ * zeros after it, and the instrument bin moved to the new pool's end. Throws
+ * past 256 MiB.
+ */
+export function growImage(image, bytes) {
+  const have = imagePoolSize(image.length);
+  if (bytes <= have) return image;
+  const want = poolSizeFor(bytes);
+  if (want === null) throw new Error(`taud: ${bytes} bytes will not fit the ${POOL_MAX / 1048576} MiB sample pool`);
+  const out = new Uint8Array(want + INSTBIN_SIZE);
+  out.set(image.subarray(0, have));
+  out.set(image.subarray(have, Math.min(image.length, have + INSTBIN_SIZE)), want);
+  return out;
+}
+/**
+ * `image` cut to the smallest pool that holds its last non-zero pool byte (or
+ * `keep` bytes, if more): what a save writes, so a pool that was emptied does
+ * not stay large. The same array when nothing shrinks.
+ */
+export function trimImage(image, keep = 0) {
+  const have = imagePoolSize(image.length);
+  if (have === SAMPLEBIN_SIZE) return image;
+  let used = have;
+  while (used > keep && image[used - 1] === 0) used--;
+  // `keep` may name a junk record's span far past any pool: never grow
+  const want = poolSizeFor(Math.min(have, Math.max(used, keep, 1)));
+  if (want >= have) return image;
+  const out = new Uint8Array(want + INSTBIN_SIZE);
+  out.set(image.subarray(0, want));
+  out.set(image.subarray(have, have + INSTBIN_SIZE), want);
+  return out;
+}
 export const INST_RECORD_SIZE = 256;
 export const NUM_INSTRUMENTS = 1024;
 

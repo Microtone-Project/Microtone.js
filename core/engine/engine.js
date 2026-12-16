@@ -18,7 +18,7 @@ import { WasmTaudEngine, WasmPlayhead, WasmTrackerState } from "./wasm-engine.js
 import {
   ReflectMemory, defineStructFields, viewClass, extendView, fieldOffset, recordSize,
 } from "./wasm-reflect.js";
-import { SAMPLE_BIN_TOTAL, MAX_VOICES, TRACKER_CHUNK } from "./constants.js";
+import { SAMPLE_POOL_MIN, SAMPLE_BIN_TOTAL, imagePoolSize, MAX_VOICES, TRACKER_CHUNK } from "./constants.js";
 import {
   SURROUND_STEREO, SURROUND_SPATIAL, foldAzimuthToPan, voiceAzimuth, voiceElevation,
 } from "./spatial.js";
@@ -354,8 +354,9 @@ export class TaudEngine extends WasmTaudEngine {
     const n = super.uploadSampleInstBlob(image);
     if (n !== 0) {
       this._records.fill(0);
-      const count = Math.min(1024, Math.trunc((image.length - SAMPLE_BIN_TOTAL) / 256));
-      this._records.set(image.subarray(SAMPLE_BIN_TOTAL, SAMPLE_BIN_TOTAL + count * 256));
+      const poolSize = imagePoolSize(image.length);
+      const count = Math.min(1024, Math.trunc((image.length - poolSize) / 256));
+      this._records.set(image.subarray(poolSize, poolSize + count * 256));
     }
     return n;
   }
@@ -368,12 +369,13 @@ export class TaudEngine extends WasmTaudEngine {
     super.uploadInstrument(slot, rec);
   }
 
-  /** The raw sample+instrument image: the 8 MB pool, then the 1024 records as
-   *  uploaded. */
+  /** The raw sample+instrument image: the pool (8…256 MiB, the smallest that
+   *  holds what the engine has), then the 1024 records as uploaded. */
   captureSampleInstImage() {
-    const out = new Uint8Array(SAMPLE_BIN_TOTAL + 1024 * 256);
-    out.set(this.sampleBin);
-    out.set(this._records.subarray(0, 1024 * 256), SAMPLE_BIN_TOTAL);
+    const pool = this.sampleBin;
+    const out = new Uint8Array(pool.length + 1024 * 256);
+    out.set(pool);
+    out.set(this._records.subarray(0, 1024 * 256), pool.length);
     return out;
   }
 
@@ -450,15 +452,22 @@ export class TaudEngine extends WasmTaudEngine {
   }
 
   /**
-   * The whole 8 MB sample pool, writable. The engine keeps only the pool up to
-   * its last non-zero byte; asking for this grows it to full size first, so a
-   * test may poke samples in directly. A view on the module's memory: take it
+   * The whole sample pool, writable: 8 MiB, or the smallest of 16…256 MiB
+   * that holds what the engine has. The engine keeps only the pool up to its
+   * last non-zero byte; asking for this grows it to full size first, so a test
+   * may poke samples in directly. A view on the module's memory: take it
    * afresh after anything that uploads.
    */
-  get sampleBin() {
-    const p = this._x.tw_sample_pool_full(this._e) >>> 0;
+  get sampleBin() { return this.samplePool(0); }
+
+  /** The pool as sampleBin gives it, grown to at least `size` bytes first. */
+  samplePool(size) {
+    const held = this._x.tw_sample_pool_len(this._e) >>> 0;
+    let want = SAMPLE_POOL_MIN;
+    while (want < Math.max(held, size) && want < SAMPLE_BIN_TOTAL) want *= 2;
+    const p = this._x.tw_sample_pool_full(this._e, want) >>> 0;
     if (!p) throw new Error("taud engine: out of memory");
-    return new Uint8Array(this._x.memory.buffer, p, SAMPLE_BIN_TOTAL);
+    return new Uint8Array(this._x.memory.buffer, p, want);
   }
 
   // ── per-voice readbacks (engine.js's, read off the views) ──

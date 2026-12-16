@@ -104,6 +104,39 @@ SAMPLEBIN_SIZE   = SAMPLE_BANK_SIZE * SAMPLE_BANK_COUNT   # 8 MB
 # the file image is a flat 1024-record array uploaded straight into instruments[].
 INSTBIN_SIZE     = INST_RECORD_SIZE * 1024   # 262144 = 256K
 SAMPLEINST_SIZE  = SAMPLEBIN_SIZE + INSTBIN_SIZE          # 8650752 = 8448 kB
+# The pool is 8, 16, 32, 64, 128 or 256 MiB (item 427; TAUD_FILE_FORMAT.md §3), the
+# instrument bin right after it. SAMPLEBIN_SIZE / SAMPLEINST_SIZE above are the
+# SMALLEST pool and its image — every file before item 427 has them; a converter
+# lays its samples into the smallest pool that holds them (pool_size_for) and fits
+# them into SAMPLE_POOL_MAX before it resamples anything for room.
+SAMPLE_POOL_MAX  = 256 * 1024 * 1024
+SAMPLE_POOL_SIZES = tuple(m * 1024 * 1024 for m in (8, 16, 32, 64, 128, 256))
+# Formant instruments and lyric recipes point into the pool with 24 bits (§7.6,
+# §9.17): everything they are made of ends at or below $FFFFFF.
+FORMANT_POOL_LIMIT = 0xFFFFFF
+
+
+def pool_size_for(n: int) -> int:
+    """The smallest pool of 8…256 MiB holding `n` bytes (256 MiB past it)."""
+    for size in SAMPLE_POOL_SIZES:
+        if n <= size:
+            return size
+    return SAMPLE_POOL_MAX
+
+
+def image_pool_size(length: int) -> int:
+    """The pool size of a decompressed image `length` bytes long: the largest of
+    8…256 MiB SMALLER than the image — 8 MiB for a short one (§3). Twin of
+    core/engine/constants.js imagePoolSize and the C te_image_pool_size."""
+    n = SAMPLE_POOL_MAX
+    while n > SAMPLEBIN_SIZE and n >= length:
+        n //= 2
+    return n
+
+
+def is_image_size(length: int) -> bool:
+    """True when `length` is a whole image: a pool of 8…256 MiB + the bin."""
+    return length - INSTBIN_SIZE in SAMPLE_POOL_SIZES
 PATTERN_ROWS     = 64
 CELL_BYTES       = 16                   # the wide cell (format 3, §5.5)
 PATTERN_BYTES    = PATTERN_ROWS * CELL_BYTES   # 1024

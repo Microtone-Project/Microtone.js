@@ -18,7 +18,7 @@
 import { themeColors, pickInk } from "../theme.js";
 import { canvasMonoFont } from "../fonts.js";
 import { unescapeName } from "../../../core/format/names.js";
-import { poolMap, claimsIn, POOL_SIZE } from "../../doc/poolmap.js";
+import { poolMap, claimsIn } from "../../doc/poolmap.js";
 import { TOTAL_VOICES } from "../../../core/engine/constants.js";
 import { t } from "../i18n.js";
 import { uiDpr, localPoint } from "../zoom.js";
@@ -164,8 +164,9 @@ export class PoolPanel {
     const runs = [...this.map.holes.map((h) => h.len), s.tailFree];
     this.stats.textContent = t("pool.stats", {
       used: fmtBytes(s.usedBytes),
-      total: fmtBytes(POOL_SIZE),
-      pct: ((s.usedBytes / POOL_SIZE) * 100).toFixed(1),
+      total: fmtBytes(this.map.poolSize),
+      max: fmtBytes(this.map.poolMax),
+      pct: ((s.usedBytes / this.map.poolSize) * 100).toFixed(1),
       spans: s.spans,
       rows: s.entries,
       free: fmtBytes(s.freeBytes),
@@ -290,7 +291,7 @@ export class PoolPanel {
       y += h + AXIS_H + BAND_GAP;
       return b;
     };
-    add("pool", 0, POOL_SIZE, POOL_H);
+    add("pool", 0, map.poolSize, POOL_H);
     const lanes = Math.min(Math.max(1, map.lanes), MAX_LANES);
     add("used", 0, Math.max(map.highWater, 1), lanes * LANE_H, { lanes });
     // The zoom window is a handful of the selected sample's own lengths, so a
@@ -300,8 +301,8 @@ export class PoolPanel {
     if (sel) {
       const span = Math.max(sel.len * 6, 2048);
       let from = Math.round(sel.ptr + sel.len / 2 - span / 2);
-      from = Math.max(0, Math.min(from, POOL_SIZE - span));
-      const to = Math.min(POOL_SIZE, from + span);
+      from = Math.max(0, Math.min(from, map.poolSize - span));
+      const to = Math.min(map.poolSize, from + span);
       const win = claimsIn(map, from, to - from);
       const ll = localLanes(win);
       add("zoom", Math.max(0, from), to, ll.count * (ZOOM_LANE_H + LOOP_H),
@@ -353,25 +354,27 @@ export class PoolPanel {
     ctx.textAlign = "left";
   }
 
-  /** Band 1 — the whole 8 MB, so "how much is left" needs no arithmetic. */
+  /** Band 1 — the whole pool (8…256 MiB), so "how much is left" needs no
+   *  arithmetic. */
   drawPool(ctx, b, C) {
     const map = this.map;
     ctx.fillStyle = C.poolFree;
     ctx.fillRect(b.x, b.y, b.w, b.h);
     ctx.fillStyle = C.poolUsed;
     for (const u of map.used) {
-      ctx.fillRect(b.xOf(u.ptr), b.y, Math.max(1, (u.len / POOL_SIZE) * b.w), b.h);
+      ctx.fillRect(b.xOf(u.ptr), b.y, Math.max(1, (u.len / map.poolSize) * b.w), b.h);
     }
     // Regions (item 175) are used memory NOTHING claims, so they are drawn over
     // the merged extents rather than beside them: at this scale a 4 MB
     // recording is most of the strip, and it must not read as claimed samples.
     ctx.fillStyle = C.poolRegion;
     for (const r of map.regions) {
-      ctx.fillRect(b.xOf(r.ptr), b.y, Math.max(1, (r.len / POOL_SIZE) * b.w), b.h);
+      ctx.fillRect(b.xOf(r.ptr), b.y, Math.max(1, (r.len / map.poolSize) * b.w), b.h);
     }
-    // megabyte gridlines: the only ruler this scale can carry
+    // eighths of the pool (a megabyte each in an 8 MiB one): the only ruler
+    // this scale can carry
     ctx.fillStyle = C.border;
-    for (let mb = 1; mb < 8; mb++) ctx.fillRect(Math.round(b.xOf(mb * 1048576)), b.y, 1, b.h);
+    for (let k = 1; k < 8; k++) ctx.fillRect(Math.round(b.xOf(k * map.poolSize / 8)), b.y, 1, b.h);
     ctx.fillStyle = C.accent;
     for (const c of this.selClaims()) {
       if (c.outside) continue;
@@ -388,7 +391,7 @@ export class PoolPanel {
     }
     this.caption(ctx, b, C, t("pool.bandPool"),
       t("pool.highWater", { at: hexAddr(map.highWater) }));
-    this.axis(ctx, b, C, "0x0", hexAddr(POOL_SIZE));
+    this.axis(ctx, b, C, "0x0", hexAddr(map.poolSize));
   }
 
   /** Band 2 — 0 … high-water, one lane per overlap. The map proper. */
@@ -523,7 +526,7 @@ export class PoolPanel {
       const pos = audio.getVoiceSamplePos(vi);
       if (!(ptr >= 0) || !(pos >= 0)) continue;
       const addr = ptr + pos;
-      if (addr < 0 || addr > POOL_SIZE) continue;
+      if (addr < 0 || addr > this.map.poolSize) continue;
       for (const b of this.bands) {
         if (addr < b.from || addr > b.to) continue;
         ctx.fillRect(Math.round(b.xOf(addr)), b.y - 2, 2, b.h + 4);

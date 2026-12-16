@@ -618,7 +618,7 @@ export class SamplesView {
     // synthetic one is a view: it reserves nothing, is never written, and
     // holds index 0 so adding or dropping a real recording cannot shuffle it
     // out from under the selection.
-    const whole = wholeMemoryRegion(this.list.flatMap(sampleSpans), doc.sampleRegions());
+    const whole = wholeMemoryRegion(this.list.flatMap(sampleSpans), doc.sampleRegions(), doc.poolSize);
     this.regions = [...(whole ? [whole] : []), ...doc.sampleRegions()];
     if (this.selRegion >= this.regions.length) this.selRegion = -1;
 
@@ -705,7 +705,7 @@ export class SamplesView {
     if (this.mapVisible()) {
       this.poolWave.setScope(region
         ? { kind: "region", ptr: region.ptr, len: regionBytes(region) }
-        : { kind: "pool", ptr: 0, len: POOL_SIZE });
+        : { kind: "pool", ptr: 0, len: this.store.doc?.poolSize ?? POOL_SIZE });
       this.poolWave.refresh(this.selRegion < 0 ? this.selected : -1);
       // The map FOLLOWS the list: picking a row while the whole pool is on
       // screen has to bring that row into view, or selecting sample 20 leaves

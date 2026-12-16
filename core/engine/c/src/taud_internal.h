@@ -54,9 +54,22 @@
 #define SF_FILTER_GLIDE_SEC (64.0 / 44100.0)
 #define PITCH_GLIDE_FULL_RATIO 0.014545334937523746
 
-#define SAMPLE_BIN_TOTAL 8388608
+/* The sample pool (item 427): 8, 16, 32, 64, 128 or 256 MiB, the instrument
+ * bin right after it (file format §3). SAMPLE_POOL_MIN is the pool every file
+ * before item 427 has; SAMPLE_BIN_TOTAL is the largest any may have, and so
+ * the ceiling every pool address is clamped to. */
+#define SAMPLE_POOL_MIN 8388608
+#define SAMPLE_BIN_TOTAL 268435456
 #define INSTBIN_SIZE 262144
-#define SAMPLEINST_SIZE (SAMPLE_BIN_TOTAL + INSTBIN_SIZE)
+#define SAMPLEINST_SIZE (SAMPLE_POOL_MIN + INSTBIN_SIZE)
+/** The pool size of a decompressed image `len` bytes long: the largest of
+ *  8…256 MiB that is SMALLER than the image (§3) — 8 MiB for a short one. */
+static inline size_t te_image_pool_size(size_t len)
+{
+    size_t n = SAMPLE_BIN_TOTAL;
+    while (n > SAMPLE_POOL_MIN && n >= len) n >>= 1;
+    return n;
+}
 #define NUM_VOICES 32
 #define MAX_VOICES 64
 /* The jam bank (item 140): voices of the editor's own above the lanes, which
@@ -1614,7 +1627,7 @@ typedef struct TaudEngine {
 
     /* The sample pool, BORROWED from the parsed document and trimmed to its
      * last non-zero byte: a read at or past samplePoolLen is 0, which is
-     * exactly what the untrimmed 8 MB pool holds there. */
+     * exactly what the untrimmed pool holds there. */
     const uint8_t *sampleBin;
     size_t samplePoolLen;
     TaudInst *instruments;      /* NUM_INST_SLOTS */

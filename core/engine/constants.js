@@ -158,11 +158,21 @@ export function setSamplingRate(rate) {
   for (const fn of rateListeners) fn(rate);
 }
 
-// Sample bin: 8 MB total (banking is a device-protocol concern; the JS engine
-// addresses the pool directly, as the Kotlin playback path does).
-export const SAMPLE_BANK_SIZE = 524288;
-export const SAMPLE_BANK_COUNT = 16;
-export const SAMPLE_BIN_TOTAL = SAMPLE_BANK_SIZE * SAMPLE_BANK_COUNT;
+// The sample pool (item 427; file format §3): 8, 16, 32, 64, 128 or 256 MiB,
+// the instrument bin right after it. SAMPLE_POOL_MIN is the pool every file
+// before item 427 has; SAMPLE_BIN_TOTAL the largest any may have (2 Gbit).
+export const SAMPLE_POOL_MIN = 8388608;
+export const SAMPLE_BIN_TOTAL = 268435456;
+export const SAMPLE_POOL_SIZES = Object.freeze([8, 16, 32, 64, 128, 256].map((m) => m * 1048576));
+/** The pool size of a decompressed image `len` bytes long: the largest of
+ *  8…256 MiB SMALLER than the image — 8 MiB for a short one (§3). The C
+ *  engine's te_image_pool_size and taud_common.py's image_pool_size are its
+ *  twins. */
+export function imagePoolSize(len) {
+  let n = SAMPLE_BIN_TOTAL;
+  while (n > SAMPLE_POOL_MIN && n >= len) n /= 2;
+  return n;
+}
 
 // Lanes / voices. Physical voice & cue storage is always sized MAX_VOICES;
 // 32-lane playback leaves the upper half inactive.

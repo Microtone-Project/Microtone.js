@@ -1482,7 +1482,7 @@ An instrument with the key-lift flag treats key-off as a true MIDI key release: 
 
 ### 8.1 Reading a sample
 
-Sample data is unsigned 8-bit with `$80` as zero; a byte converts to `(b − 127.5) ÷ 127.5`. Reads clamp the index into the sample and clamp the pool address into the 8 MiB pool, so a malformed pointer cannot read out of bounds.
+Sample data is unsigned 8-bit with `$80` as zero; a byte converts to `(b − 127.5) ÷ 127.5`. Reads clamp the index into the sample and clamp the pool address into the pool — 8 to 256 MiB, as the image says (File Format §3) — and a byte past the end of the pool reads as `$00`, so a malformed pointer cannot read out of bounds.
 
 If the instrument has an active **invert-loop** mask ([§8.4](#8-4-invert-loop-and-funk-repeat)) and a non-empty loop region, a byte inside the loop whose mask bit is set is XOR-ed with `$FF` before conversion. The loop that indexes the mask is the voice's active loop ([§8.4](#8-4-invert-loop-and-funk-repeat)); funk repeat's walk does not move it.
 

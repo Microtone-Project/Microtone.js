@@ -792,7 +792,8 @@ export function buildMetaRecord(layers, {
   const fm = type === META_TYPE_FM;
   const use = layers.slice(0, fm ? FM_MAX_OPERATORS : META_MAX_LAYERS);
   const b = new Uint8Array(256);
-  // samplePtr high 16 bits = 0xFFFF is the Metainstrument sentinel; the low
+  // samplePtr bit 31 is the Metainstrument sentinel (§7), and a writer puts
+  // $FFFF in the high 16 bits, as every record before item 427 has; the low
   // bytes carry the flags (byte 0) and the layer count (byte 1) instead.
   // Bit 0: strict layering (type 0) or Easy Mode (type 4) — one bit, two kinds.
   // Bit 2, in a rack only: random phase (§7.7) — every trigger starts the
@@ -1294,19 +1295,19 @@ export class TaudInst {
   }
 
   /** Load a full 256-byte record; detects the Metainstrument sentinel
-   *  (samplePtr high 16 bits == 0xFFFF) and parses its layer table — which for
+   *  (samplePtr bit 31, file format §7; writers put $FFFF in the high half) and parses its layer table — which for
    *  a type-4 record is an operator rack followed by an RPN program (§7.7). */
   loadRecord(b) {
     this.cutoffOverride = -1;
     this.resonanceOverride = -1;
     const sp = ((b[0] & 0xff) | ((b[1] & 0xff) << 8) | ((b[2] & 0xff) << 16)) + (b[3] & 0xff) * 0x1000000;
-    if (((sp >>> 16) & 0xffff) === 0xffff && ((b[0] >>> 4) & 0x0f) === META_TYPE_OPL) {
+    if ((b[3] & 0x80) !== 0 && ((b[0] >>> 4) & 0x0f) === META_TYPE_OPL) {
       this.loadOplRecord(b);
-    } else if (((sp >>> 16) & 0xffff) === 0xffff && ((b[0] >>> 4) & 0x0f) === META_TYPE_PSG) {
+    } else if ((b[3] & 0x80) !== 0 && ((b[0] >>> 4) & 0x0f) === META_TYPE_PSG) {
       this.loadPsgRecord(b);
-    } else if (((sp >>> 16) & 0xffff) === 0xffff && ((b[0] >>> 4) & 0x0f) === META_TYPE_FORMANT) {
+    } else if ((b[3] & 0x80) !== 0 && ((b[0] >>> 4) & 0x0f) === META_TYPE_FORMANT) {
       this.loadFormantRecord(b);
-    } else if (((sp >>> 16) & 0xffff) === 0xffff) {
+    } else if ((b[3] & 0x80) !== 0) {
       this.oplRaw = null;
       this.opl = null;
       this.psgRaw = null;

@@ -11,7 +11,7 @@
 // empty); bit 15 is one bit of the cue's packed instruction word, so a pattern
 // remap must preserve it.
 
-import { CUE_EMPTY, PATTERN_SIZE, SAMPLEBIN_SIZE, TAUD_VERSION } from "../../core/format/taud-const.js";
+import { CUE_EMPTY, PATTERN_SIZE, TAUD_VERSION, instBinOffset, trimImage } from "../../core/format/taud-const.js";
 import { TaudInst, writePatchesBlob, buildMetaRecord, layerNote } from "../../core/engine/inst.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { rowVolumeFromDefault, narrowVolAxis } from "./columns.js";
@@ -510,7 +510,7 @@ export function planBankCleanup(doc) {
 
   // Cleaned image: zero the removed instrument records.
   const image = doc.sampleInstImage.slice();
-  for (const s of unused) image.fill(0, SAMPLEBIN_SIZE + s * 256, SAMPLEBIN_SIZE + (s + 1) * 256);
+  for (const s of unused) image.fill(0, instBinOffset(image) + s * 256, instBinOffset(image) + (s + 1) * 256);
 
   // Item 147: the survivors' unreachable patches go too, and their samples with
   // them. `used` is the keep-set, so the removed instruments' blobs drop here
@@ -529,7 +529,7 @@ export function planBankCleanup(doc) {
     ...doc.sampleRegions().flatMap(regionSpans)
       .map((sp) => ({ ptr: sp.ptr, len: sp.len, chan: sp.chan, key: sp.ptr + ":" + sp.len })),
   ].sort((a, b) => a.ptr - b.ptr);
-  const pool = image.subarray(0, SAMPLEBIN_SIZE);
+  const pool = image.subarray(0, instBinOffset(image));
   let freedSampleBytes = 0;
   const zeroRange = (from, to) => {
     for (let i = from; i < to; i++) if (pool[i] !== 0) { pool[i] = 0; freedSampleBytes++; }
@@ -539,7 +539,7 @@ export function planBankCleanup(doc) {
     if (sp.ptr > cursor) zeroRange(cursor, sp.ptr);
     cursor = Math.max(cursor, sp.ptr + sp.len);
   }
-  zeroRange(cursor, SAMPLEBIN_SIZE);
+  zeroRange(cursor, pool.length);
 
   // INam: blank removed slots' names.
   const inamArr = doc._nameTable("INam").slice();
@@ -557,7 +557,8 @@ export function planBankCleanup(doc) {
   while (snamArr.length && snamArr[snamArr.length - 1] === "") snamArr.pop();
 
   return {
-    image, inam: encodeNameTable(inamArr), snam: encodeNameTable(snamArr),
+    // A cleanup that empties the pool's top gives the pool back (item 427).
+    image: trimImage(image, cursor), inam: encodeNameTable(inamArr), snam: encodeNameTable(snamArr),
     ixmp: prune.ixmp, report: prune.report,
     // A removed instrument's lyrics go with it (item 280).
     ilyr: lyricsWithSlots(doc, (s) => (used.has(s) ? s : null)),
@@ -623,7 +624,7 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
   const dropped = doc.usedInstrumentSlots().filter((s) => !keep.has(s));
 
   const image = doc.sampleInstImage.slice();
-  for (const s of dropped) image.fill(0, SAMPLEBIN_SIZE + s * 256, SAMPLEBIN_SIZE + (s + 1) * 256);
+  for (const s of dropped) image.fill(0, instBinOffset(image) + s * 256, instBinOffset(image) + (s + 1) * 256);
 
   const census = censusForSlots(instAt, keep);
   const keptRegions = regions ? doc.sampleRegions() : [];
@@ -631,13 +632,13 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
     ...census,
     ...keptRegions.flatMap(regionSpans).map((sp) => ({ ptr: sp.ptr, len: sp.len })),
   ].sort((a, b) => a.ptr - b.ptr);
-  const pool = image.subarray(0, SAMPLEBIN_SIZE);
+  const pool = image.subarray(0, instBinOffset(image));
   let cursor = 0;
   for (const sp of keepSpans) {
     if (sp.ptr > cursor) pool.fill(0, cursor, sp.ptr);
     cursor = Math.max(cursor, sp.ptr + sp.len);
   }
-  pool.fill(0, Math.min(cursor, SAMPLEBIN_SIZE), SAMPLEBIN_SIZE);
+  pool.fill(0, Math.min(cursor, pool.length), pool.length);
   const sampleBytes = census.reduce((n, sp) => n + sp.len, 0);
 
   const inamArr = doc._nameTable("INam").slice();
@@ -669,7 +670,7 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
     // own pool and patches.
     ILup: bankLoopsPayload(doc.loopAnchorsNow(), image, ixmp, (slot) => {
       const inst = new TaudInst(slot);
-      inst.loadRecord(image.subarray(SAMPLEBIN_SIZE + slot * 256, SAMPLEBIN_SIZE + (slot + 1) * 256));
+      inst.loadRecord(image.subarray(instBinOffset(image) + slot * 256, instBinOffset(image) + (slot + 1) * 256));
       return inst;
     }, [...keep]),
   };
@@ -690,7 +691,8 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
     fmtVer: TAUD_VERSION, // a bank is the same in a v2 and a v3 file (§5.5)
     is64Channel: false,
     signature: doc.signature,
-    sampleInstImage: image,
+    // The smallest pool that holds what the bank keeps (item 427).
+    sampleInstImage: trimImage(image, cursor),
     songs: [],
     projSections,
     ixmp,
@@ -784,7 +786,8 @@ export function planRenumberInstruments(doc, moves, { remapPatterns = false } = 
 
   const newSlot = (k) => map.get(k) ?? k;
   const image = doc.sampleInstImage.slice();
-  const recOff = (slot) => SAMPLEBIN_SIZE + slot * 256;
+  const binAt = instBinOffset(image);
+  const recOff = (slot) => binAt + slot * 256;
   const lifted = new Map();
   for (const from of map.keys()) lifted.set(from, image.slice(recOff(from), recOff(from) + 256));
   for (const from of map.keys()) image.fill(0, recOff(from), recOff(from) + 256);
@@ -1147,7 +1150,7 @@ export function reachablePatchSets(doc, demands = collectCellDemands(doc)) {
  * doc.sampleList()/censusForSlots need to see the post-prune census.
  */
 function planPatchPrune(doc, keepSlots = null, demands = undefined) {
-  const instRegion = doc.sampleInstImage.subarray(SAMPLEBIN_SIZE);
+  const instRegion = doc.sampleInstImage.subarray(doc.poolSize);
   const hasRecord = (slot) =>
     !instRegion.subarray(slot * 256, (slot + 1) * 256).every((b) => b === 0);
   const reachableBySlot = reachablePatchSets(doc, demands);
@@ -1240,7 +1243,7 @@ export function planIxmpCleanup(doc, { demands = undefined } = {}) {
   const newKeys = new Set(newCensus.map((e) => e.ptr + ":" + e.len));
 
   const image = doc.sampleInstImage.slice();
-  const pool = image.subarray(0, SAMPLEBIN_SIZE);
+  const pool = image.subarray(0, instBinOffset(image));
   let freedSampleBytes = 0;
   for (const e of oldCensus) {
     if (newKeys.has(e.ptr + ":" + e.len)) continue;
@@ -1322,7 +1325,8 @@ export function planDeleteSample(doc, sample) {
 
   const key = sample.ptr + ":" + sample.len;
   const image = doc.sampleInstImage.slice();
-  const recOff = (s) => SAMPLEBIN_SIZE + s * 256;
+  const binAt = instBinOffset(image);
+  const recOff = (s) => binAt + s * 256;
 
   // Ixmp: drop every patch bound to this sample. A patch that carries it as an
   // EXTRA channel carries it as its first one too (a census entry is keyed by
@@ -1386,7 +1390,7 @@ export function planDeleteSample(doc, sample) {
   const oldNameByKey = new Map(oldCensus.map((e) => [e.ptr + ":" + e.len, e.name]));
   const newCensus = oldCensus.filter((e) => e.ptr + ":" + e.len !== key);
 
-  const pool = image.subarray(0, SAMPLEBIN_SIZE);
+  const pool = image.subarray(0, instBinOffset(image));
   // Region bytes are kept alongside the surviving census (item 175): a window
   // cut out of a long recording can be deleted without taking the recording
   // with it.
@@ -1563,8 +1567,9 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
   const deleteSet = new Set([...primary, ...autoChildren]);
   if (deleteLowChildren) for (const c of lowChildren) deleteSet.add(c.slot);
 
-  const recOff = (x) => SAMPLEBIN_SIZE + x * 256;
   const image = doc.sampleInstImage.slice();
+  const binAt = instBinOffset(image);
+  const recOff = (x) => binAt + x * 256;
   for (const x of deleteSet) image.fill(0, recOff(x), recOff(x) + 256);
 
   // Rewire surviving metainstruments: repack any layer that pointed at a deleted
@@ -1629,7 +1634,7 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
   // Free sample bytes only the removed instruments used.
   let freedSampleBytes = 0, freedSamples = 0;
   if (freeSamples) {
-    const pool = image.subarray(0, SAMPLEBIN_SIZE);
+    const pool = image.subarray(0, instBinOffset(image));
     // A window cut out of a pool region (item 175) is the RECORDING's audio,
     // not the instrument's: deleting the instrument must not take it with them.
     const reserved = mergedIntervals(doc.sampleRegions().flatMap(regionSpans));

@@ -72,7 +72,8 @@ from taud_common import (
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
-    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT,
+    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
+    image_pool_size, is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     MAX_VOICES, CUE_SIZE_64, NUM_CUES_64, XHDR_FLAG,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, NOTE_NOTEFADE, TAUD_C4,
@@ -2419,7 +2420,7 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         sample_detune, nna, dct, dca.
     All optional; missing keys default to neutral values.
 
-    Returns (bin_bytes[SAMPLEINST_SIZE], offsets_dict, slot_ratios) where
+    Returns (bin_bytes[pool + INSTBIN_SIZE], offsets_dict, slot_ratios) where
     slot_ratios maps Taud slot index → effective TOP_O scale (combined
     global × per-sample resample ratio).
     """
@@ -2451,13 +2452,13 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         s.c5_speed    = max(1, round(s.c5_speed * r))
         return r
 
-    # ── Pass 1: global pool-overflow resample (8 MB cap) ────────────────────
+    # ── Pass 1: global pool-overflow resample (256 MB cap) ──────────────────
     total = sum(len(s.sample_data) + len(getattr(s, 'sample_data_r', b''))
                 for _, s in pcm_list)
     global_ratio = 1.0
     global_eff = {}           # id(s) → the ratio pass 1 actually applied to s
-    if total > SAMPLEBIN_SIZE:
-        global_ratio = SAMPLEBIN_SIZE / total
+    if total > SAMPLE_POOL_MAX:
+        global_ratio = SAMPLE_POOL_MAX / total
         vprint(f"  info: sample bin overflow ({total} bytes); resampling all by {global_ratio:.4f}")
         for _, s in pcm_list:
             if id(s) in global_eff:
@@ -2489,7 +2490,9 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         slot_ratios[slot_idx] = global_eff.get(id(s), 1.0) * per_sample_ratio.get(id(s), 1.0)
     ratio = slot_ratios
 
-    sample_bin = bytearray(SAMPLEBIN_SIZE)
+    # Laid out end to end, then padded to the smallest pool (8…256 MiB, item
+    # 427) that holds what was written — shared samples are written once.
+    sample_bin = bytearray()
     offsets    = {}
     pos        = 0
     # IT use_instruments mode points many Taud instrument slots at the same
@@ -2525,7 +2528,7 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
             if id(s) in written_r:
                 offsets_r[idx] = written_r[id(s)]
             continue
-        n = min(len(s.sample_data), SAMPLEBIN_SIZE - pos)
+        n = min(len(s.sample_data), SAMPLE_POOL_MAX - pos)
         if n <= 0:
             vprint(f"  warning: sample bin full, dropping '{s.name}'")
             offsets[idx] = 0; s.length = 0; continue
@@ -2546,7 +2549,7 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         # cannot fit, the sample degrades to mono rather than to garbage.
         right = getattr(s, 'sample_data_r', b'')
         if right:
-            nr = min(n, SAMPLEBIN_SIZE - pos)
+            nr = min(n, SAMPLE_POOL_MAX - pos)
             if nr < n:
                 vprint(f"  warning: sample bin full, '{s.name}' falls back to mono")
                 s.sample_data_r = b''
@@ -2555,6 +2558,8 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
                 written_r[id(s)] = pos
                 offsets_r[idx] = pos
                 pos += nr
+
+    sample_bin += bytes(pool_size_for(pos) - len(sample_bin))
 
     # 256-byte instrument layout (terranmon.txt:2001+).
     INST_STRIDE = 256
@@ -3677,7 +3682,7 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
         extras_offsets = {}
         extras_offsets_r = {}
 
-    assert len(sampleinst_raw) == SAMPLEINST_SIZE
+    assert is_image_size(len(sampleinst_raw))
 
     compressed   = compress_blob(sampleinst_raw, "sample+inst bin")
     comp_size    = len(compressed)
@@ -3799,7 +3804,7 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
                 loops = _it_loop_list(s)
                 if not loops:
                     continue
-                base = SAMPLEBIN_SIZE + slot * 256
+                base = image_pool_size(len(sampleinst_raw)) + slot * 256
                 ptr, slen, _rate, play, ls, le, fl = struct.unpack_from('<IHHHHHB', sampleinst_raw, base)
                 loop_lists.append({'inst': slot, 'patch': ILUP_RECORD,
                                    'guard': loops_guard(ptr, slen, play, ls, le, fl),

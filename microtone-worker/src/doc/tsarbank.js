@@ -17,7 +17,7 @@
 import { Document } from "./document.js";
 import { planImport, applyPlan } from "./bankmerge.js";
 import { programBank, programBanks, bankParsed, programAt, looseBank } from "../../core/format/tsar.js";
-import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { SAMPLEINST_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
 import { collectCellDemands, copyDemand, planIxmpCleanup } from "./cleanup.js";
 import { cleanupBankOp } from "./ops.js";
 
@@ -37,7 +37,7 @@ import { cleanupBankOp } from "./ops.js";
  *          whose programs are imported as they are, or a budget too small
  *          for the programs' own instruments).
  */
-export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, budget = SAMPLEBIN_SIZE } = {}) {
+export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, budget = POOL_MAX } = {}) {
   const bank = new Document(bankParsed(new Uint8Array(SAMPLEINST_SIZE)));
   const roots = [];
   const demands = trim ? collectCellDemands(trim) : null;

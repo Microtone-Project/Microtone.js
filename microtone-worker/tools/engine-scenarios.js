@@ -33,7 +33,7 @@ import {
   buildLoopsSection, loopsGuard, ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG,
   PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
 } from "../core/format/loops-section.js";
-import { setSamplingRate, TRACKER_CHUNK, SAMPLE_BIN_TOTAL } from "../core/engine/constants.js";
+import { setSamplingRate, TRACKER_CHUNK, imagePoolSize } from "../core/engine/constants.js";
 import { setRandomSource, makeSeededRandom } from "../core/engine/rng.js";
 import { loadIntoEngine } from "../core/audio/offline-render.js";
 import { fillSnapshotInto } from "../core/worklet/engine-commands.js";
@@ -138,7 +138,7 @@ class Run {
     const image = this.doc.sampleInstImage;
     const out = [];
     for (let s = 1; s < 1024; s++) {
-      const o = SAMPLE_BIN_TOTAL + s * 256;
+      const o = imagePoolSize(image.length) + s * 256;
       if (o + 256 > image.length) break;
       let any = false;
       for (let k = 0; k < 256 && !any; k++) any = image[o + k] !== 0;
@@ -148,7 +148,7 @@ class Run {
   }
 
   record(slot) {
-    const o = SAMPLE_BIN_TOTAL + slot * 256;
+    const o = imagePoolSize(this.doc.sampleInstImage.length) + slot * 256;
     return this.doc.sampleInstImage.slice(o, o + 256);
   }
 }
@@ -568,7 +568,7 @@ export const SCENARIOS = {
       // base detune, every layer and every zone moved off the 4096-TET grid,
       // and one layer table reaching for another sixteen octaves.
       const image = doc.sampleInstImage;
-      const recOf = (slot) => image.subarray(SAMPLE_BIN_TOTAL + slot * 256, SAMPLE_BIN_TOTAL + (slot + 1) * 256);
+      const recOf = (slot) => image.subarray(imagePoolSize(image.length) + slot * 256, imagePoolSize(image.length) + (slot + 1) * 256);
       const blobs = new Map(doc.ixmp.map((e) => [e.instId, e.blob]));
       const entries = [];
       let tables = 0, first = -1;
@@ -665,7 +665,7 @@ export const SCENARIOS = {
     script(r) {
       const { eng, doc } = r;
       const image = doc.sampleInstImage;
-      const recOf = (slot) => image.subarray(SAMPLE_BIN_TOTAL + slot * 256, SAMPLE_BIN_TOTAL + (slot + 1) * 256);
+      const recOf = (slot) => image.subarray(imagePoolSize(image.length) + slot * 256, imagePoolSize(image.length) + (slot + 1) * 256);
       const blobs = new Map(doc.ixmp.map((e) => [e.instId, e.blob]));
       const listFor = (f, k) => {
         if (f.sampleLength < 64) return null;
@@ -735,7 +735,7 @@ export const SCENARIOS = {
       // a rack's sub-steps, its low-pass, an operator's filter at the rack's
       // rate and a chip operator held over a frame are all the engine's.
       const image = doc.sampleInstImage;
-      const recOf = (slot) => image.subarray(SAMPLE_BIN_TOTAL + slot * 256, SAMPLE_BIN_TOTAL + (slot + 1) * 256);
+      const recOf = (slot) => image.subarray(imagePoolSize(image.length) + slot * 256, imagePoolSize(image.length) + (slot + 1) * 256);
       const kindOf = (slot) => { const b = recOf(slot); return b[2] === 0xff && b[3] === 0xff ? b[0] >> 4 : -1; };
       const used = r.usedInstruments();
       const opl = used.find((s) => kindOf(s) === 8), psg = used.find((s) => kindOf(s) === 9);

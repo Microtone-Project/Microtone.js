@@ -6,6 +6,15 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 ## Version 5.4.0 (2026-12-16)
 
+**Two gigabits of sample RAM**: a project's sample memory now grows from 8 MB up to 256 MB as you fill it, so big multisampled instruments, whole soundfont banks and long recordings fit without being squeezed down.
+
+- A new project still starts with 8 MB. When an import, a recording, a copy or a conversion needs more room, the memory doubles — 16, 32, 64, 128, then 256 MB — and everything already in it stays where it was; undo gives the room back, and so do Housekeeping and **Defragment sample memory** when they empty the top of it.
+- Modules, MIDI files and soundfont programs are no longer resampled to fit 8 MB: their samples keep their full quality until the 256 MB are full.
+- The Samples view's **Memory** panel shows the memory the project has now and how far it can grow, with a gridline at every eighth.
+- A project that never needs more than 8 MB is saved exactly as before and opens in every earlier version; a bigger one needs this version or later.
+- A formant instrument, and the lyrics it sings, are still made from samples in the first 16 MB of the memory; the formant editor only offers those, and new material for it is placed there.
+- Online projects can now be up to 20 MB each, up from 10.
+
 **Logic's EXS24 instruments can go into the soundfont library**: a new **Add EXS folder…** in File → Soundfonts makes a folder of `.exs` instruments and their samples into one sound archive, as **Add SFZ folder…** does for SFZ.
 
 - Each `.exs` becomes an instrument with its zones, velocity layers, round robins, key switches, release-trigger groups, amplifier envelope, levels and tuning.

@@ -42,7 +42,8 @@ to date.
   arrives with its envelopes, filter, LFOs and velocity and key routings, read
   from measurements of Logic itself. Instruments → New…,
   Import MIDI… and Motif take instruments straight from it, each fitted into
-  the eight-bit sample pool only as it comes into a project.
+  the eight-bit sample pool only as it comes into a project — and that pool is
+  **two gigabits** of sample RAM: 256 MB, grown from 8 MB as a project fills it.
 - **Space, not merely width.** A song chooses stereo, planar 360° or the full
   sphere, and the pan column carries a real angle. Export stereo, quadraphonic,
   5.1, 7.1 or ambisonic B-format (first to third order, AmbiX with ADM

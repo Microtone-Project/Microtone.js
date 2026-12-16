@@ -21,7 +21,7 @@
 // and tsar-write.js (a project's instruments, a minified archive).
 
 import {
-  SAMPLEBIN_SIZE, SAMPLEINST_SIZE, TAUD_VERSION_WIDE, CAPTURE_SIGNATURE,
+  SAMPLEBIN_SIZE, SAMPLEINST_SIZE, INSTBIN_SIZE, POOL_MAX, poolSizeFor, TAUD_VERSION_WIDE, CAPTURE_SIGNATURE,
   ixmpPatchLen, ixmpChanByteOffset,
 } from "./taud-const.js";
 import { parseIxmpSection } from "./taud-parse.js";
@@ -447,7 +447,7 @@ export async function programBank(arc, i, opts = {}) {
  *   fitted (`program.entries[…].patches`, a version 2 archive only; looseBank
  *   gives it as a bank without samples to decide with).
  */
-export async function programBanks(arc, programs, { bpm = null, fold = false, budget = SAMPLEBIN_SIZE, trim = null, log = null, onProgress = null } = {}) {
+export async function programBanks(arc, programs, { bpm = null, fold = false, budget = POOL_MAX, trim = null, log = null, onProgress = null } = {}) {
   const tempo = bpm ?? arc.refBpm;
   if (arc.version === 1) {
     const out = [];
@@ -717,7 +717,7 @@ async function looseProgram(arc, i, tempo, fold) {
   // program whose samples are also reached some other way — a formant
   // instrument's slots, a lyric recipe, a pool region — is not imported yet,
   // rather than imported with pointers into nothing.
-  const formant = [...records.values()].some((r) => u16(r, 2) === 0xffff && (r[0] >> 4) === 1);
+  const formant = [...records.values()].some((r) => (r[3] & 0x80) !== 0 && (r[0] >> 4) === 1);
   const other24 = prog.sections.find((s) => s.fourcc === "ILyr" || s.fourcc === "SRgn");
   if (formant || other24) {
     throw new Error(`tsar: program ${arc.programs[i].name} plays samples through ${formant ? "a formant instrument" : other24.fourcc}, which this version cannot import from an archive yet`);
@@ -784,8 +784,8 @@ function programUsers(lp) {
   for (const slot of slots) {
     const own = [];
     const r = lp.records.get(slot);
-    const g = r && u16(r, 2) !== 0xffff ? lp.geo.get(`${slot}:r`) : null;   // not a metainstrument
-    const len = !r || u16(r, 2) === 0xffff ? 0 : g ? g.length : u16(r, 4);
+    const g = r && (r[3] & 0x80) === 0 ? lp.geo.get(`${slot}:r`) : null;   // not a metainstrument
+    const len = !r || (r[3] & 0x80) !== 0 ? 0 : g ? g.length : u16(r, 4);
     if (len > 0) own.push({
       slot, patch: null, ptr: u32(r, 0), len, ps: g ? g.playStart : u16(r, 8),
       ls: g ? g.loopStart : u16(r, 10), le: g ? g.loopEnd : u16(r, 12),
@@ -998,7 +998,14 @@ const looping = (u) => (u.mode === 1 || u.mode === 2) && u.le - u.ls >= 2;
 /** One program's bank: its windows laid out from 0 in the order of their
  *  first place in the virtual pool, its records and patches rewritten. */
 function layOut(lp, own, windows, log) {
-  const image = new Uint8Array(SAMPLEINST_SIZE);
+  // The smallest pool (8…256 MiB, item 427) that holds the program's windows.
+  let need = 0;
+  for (const key of own.keys()) {
+    const w = windows.get(key);
+    need += w.data.length * (w.dataR ? 2 : 1);
+  }
+  const POOL = poolSizeFor(Math.min(need, POOL_MAX));
+  const image = new Uint8Array(POOL + INSTBIN_SIZE);
   // First met, in programUsers' order; a window only a record plays goes
   // where its sample lies in the virtual pool, which keeps a conversion's
   // order (§9.4) — before the first window of a sample that lies after it.
@@ -1014,8 +1021,8 @@ function layOut(lp, own, windows, log) {
   for (const key of order) {
     const w = windows.get(key);
     let dataR = w.dataR;
-    if (dataR && pos + 2 * w.data.length > SAMPLEBIN_SIZE) dataR = null;   // falls back to mono
-    const n = Math.min(w.data.length, SAMPLEBIN_SIZE - pos);
+    if (dataR && pos + 2 * w.data.length > POOL) dataR = null;   // falls back to mono
+    const n = Math.min(w.data.length, POOL - pos);
     let synth = w.synthLoop;
     if (synth && n < w.data.length) {
       const le = Math.min(n - 1, synth[1]);
@@ -1131,7 +1138,7 @@ function layOut(lp, own, windows, log) {
   }
   const loopsPayload = buildLoopsSection(loopsOut);
 
-  for (const [slot, r] of lp.records) image.set(r, SAMPLEBIN_SIZE + slot * RECORD_SIZE);
+  for (const [slot, r] of lp.records) image.set(r, POOL + slot * RECORD_SIZE);
   // an instrument left with no patch has no entry, and a bank with none no section
   const kept = lp.entries.filter((e) => e.patches.length > 0)
     .map((e) => ({ header: e.header, patches: e.patches.map((p) => p.bytes) }));

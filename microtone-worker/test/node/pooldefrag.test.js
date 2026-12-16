@@ -107,7 +107,8 @@ test("defrag packs the pool and frees the holes into the tail run", () => {
   assert.equal(after.stats.usedBytes, before.stats.usedBytes, "the same bytes are still claimed");
   assert.equal(after.highWater, before.stats.usedBytes, "…and they start at 0");
   assert.equal(after.stats.tailStale, 0, "what the compaction vacated is wiped");
-  assert.equal(after.stats.freeBytes, POOL_SIZE - before.stats.usedBytes);
+  assert.equal(after.stats.freeBytes, doc.poolSize - before.stats.usedBytes);
+  assert.equal(after.poolSize, before.poolSize, "an 8 MiB pool stays 8 MiB");
 });
 
 test("the song renders bit-identically after a defrag", () => {

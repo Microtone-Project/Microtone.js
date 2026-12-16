@@ -13,7 +13,7 @@ import {
 } from "../../core/format/pitch-ext-section.js";
 import {
   CUE_EMPTY, KEYMAP_FOURCC, MAX_VOICES, NUM_VOICES, PATTERN_SIZE, PATTERN_SIZE_WIDE,
-  SAMPLEBIN_SIZE, TAUD_VERSION_WIDE,
+  SAMPLEBIN_SIZE, TAUD_VERSION_WIDE, imagePoolSize, growImage, poolSizeFor, POOL_MAX, INSTBIN_SIZE,
 } from "../../core/format/taud-const.js";
 import { emptyPatternBytes } from "./patterntools.js";
 import { presetForNotation, legacyToFine } from "../../core/tuning/pitchtables.js";
@@ -29,7 +29,7 @@ import { defaultMastering } from "../../core/engine/mastering.js";
 import {
   IMIX_FOURCC, IMCN_FOURCC, parseImixSection, buildImixSection, freeImixId, imixWithFolded,
 } from "../../core/format/imix-section.js";
-import { parseRegionPayload } from "./sampleregions.js";
+import { parseRegionPayload, regionSpans } from "./sampleregions.js";
 import {
   ILYR_FOURCC, parseLyricSection, buildLyricSection, lyricRecipeSpans,
 } from "../../core/format/lyric-section.js";
@@ -276,7 +276,7 @@ export class Document {
     this.wideCells = (parsed.fmtVer ?? 2) >= TAUD_VERSION_WIDE;
     this.is64Channel = parsed.is64Channel;
     this.signature = parsed.signature;
-    this.sampleInstImage = parsed.sampleInstImage; // Uint8Array(8650752) | null
+    this.sampleInstImage = parsed.sampleInstImage; // Uint8Array(pool 8…256 MiB + 256 KiB) | null
     this.songs = parsed.songs.map((s) => new Song(s, this.wideCells));
     this.projSections = parsed.projSections.map((s) => ({
       fourcc: s.fourcc,
@@ -308,9 +308,56 @@ export class Document {
 
   get channelCount() { return this.is64Channel ? MAX_VOICES : NUM_VOICES; }
 
-  /** The 8 MB sample pool region of the image (view, not a copy). */
+  /** The sample pool region of the image (view, not a copy): 8…256 MiB. */
   get sampleBin() {
-    return this.sampleInstImage?.subarray(0, SAMPLEBIN_SIZE) ?? null;
+    return this.sampleInstImage?.subarray(0, this.poolSize) ?? null;
+  }
+
+  /** The pool's size, 8…256 MiB (item 427; file format §3) — also where the
+   *  instrument bin starts in the image. 8 MiB with no image. */
+  get poolSize() {
+    return this.sampleInstImage ? imagePoolSize(this.sampleInstImage.length) : SAMPLEBIN_SIZE;
+  }
+
+  /** Grow the pool (8 → 16 → … → 256 MiB, by reallocation) until it holds
+   *  `bytes`: the image is replaced, the instrument bin moving to the new
+   *  pool's end. Nothing when it already does. Throws past 256 MiB. */
+  growPool(bytes) {
+    if (this.sampleInstImage === null || bytes <= this.poolSize) return;
+    this._rebuildInstRegion();
+    this.sampleInstImage = growImage(this.sampleInstImage, bytes);
+  }
+
+  /** Cut the pool to the smallest of 8…256 MiB that holds every sample and
+   *  region, when nothing above that is left but zeros (applyPlan, after a
+   *  deletion or a defrag). A claim past the pool's end (a junk record) does
+   *  not count. */
+  fitPool() {
+    const have = this.poolSize;
+    if (this.sampleInstImage === null || have === SAMPLEBIN_SIZE) return;
+    let need = 0;
+    const spans = [...this.sampleList().flatMap(sampleSpans), ...this.sampleRegions().flatMap(regionSpans)];
+    for (const sp of spans) if (sp.len > 0 && sp.ptr + sp.len <= have) need = Math.max(need, sp.ptr + sp.len);
+    const want = poolSizeFor(need);
+    if (want >= have) return;
+    const top = this.sampleInstImage.subarray(want, have);
+    for (let i = 0; i < top.length; i++) if (top[i] !== 0) return;
+    this.resizePool(want);
+  }
+
+  /** The pool at exactly `size` bytes (one of 8…256 MiB): grown, or cut —
+   *  what an undo of a growing step, or a compacting cleanup, does. */
+  resizePool(size) {
+    if (this.sampleInstImage === null) return;
+    const want = poolSizeFor(size) ?? POOL_MAX;
+    const have = this.poolSize;
+    if (want === have) return;
+    if (want > have) { this.growPool(want); return; }
+    this._rebuildInstRegion();
+    const out = new Uint8Array(want + INSTBIN_SIZE);
+    out.set(this.sampleInstImage.subarray(0, want));
+    out.set(this.sampleInstImage.subarray(have, have + INSTBIN_SIZE), want);
+    this.sampleInstImage = out;
   }
 
   /**
@@ -322,7 +369,7 @@ export class Document {
     if (this._instruments === null) {
       const insts = new Array(1024);
       const usedSlots = new Set();
-      const instRegion = this.sampleInstImage?.subarray(SAMPLEBIN_SIZE) ?? null;
+      const instRegion = this.sampleInstImage?.subarray(this.poolSize) ?? null;
       const rec = new Uint8Array(256);
       for (let s = 0; s < 1024; s++) {
         const inst = new TaudInst(s);
@@ -1153,8 +1200,11 @@ export class Document {
   sampleRegions() {
     const sec = this.projSections.find((s) => s.fourcc === "SRgn");
     const payload = sec ? sec.payload : null;
-    if (!this._srgnCache || this._srgnCache.payload !== payload) {
-      this._srgnCache = { payload, regions: payload ? parseRegionPayload(payload) : [] };
+    // A region past the end of the pool is dropped (§9.9): the pool's size is
+    // part of the key, since a plan may grow it (item 427).
+    const poolSize = this.poolSize;
+    if (!this._srgnCache || this._srgnCache.payload !== payload || this._srgnCache.poolSize !== poolSize) {
+      this._srgnCache = { payload, poolSize, regions: payload ? parseRegionPayload(payload, poolSize) : [] };
     }
     return this._srgnCache.regions;
   }
@@ -1502,7 +1552,7 @@ export class Document {
 
   _rebuildInstRegion() {
     if (!this._instrumentsEdited || this.sampleInstImage === null) return;
-    const instRegion = this.sampleInstImage.subarray(SAMPLEBIN_SIZE);
+    const instRegion = this.sampleInstImage.subarray(this.poolSize);
     for (const s of this._editedSlots) {
       instRegion.set(this.instRecordBytes(s), s * 256);
     }
@@ -1584,7 +1634,7 @@ export class Document {
   upgradeVolEnvelopes() {
     if (!this.wideCells || this.sampleInstImage === null) return 0;
     this._rebuildInstRegion();
-    const region = this.sampleInstImage.subarray(SAMPLEBIN_SIZE);
+    const region = this.sampleInstImage.subarray(this.poolSize);
     const blobs = new Map(this.ixmp.map((e, i) => [e.instId & 0x3ff, i]));
     let n = 0;
     for (let s = 0; s < 1024; s++) {
@@ -1617,7 +1667,7 @@ export class Document {
   settleVibratoFades() {
     if (this.sampleInstImage === null) return 0;
     this._rebuildInstRegion();
-    const region = this.sampleInstImage.subarray(SAMPLEBIN_SIZE);
+    const region = this.sampleInstImage.subarray(this.poolSize);
     const blobs = new Map(this.ixmp.map((e, i) => [e.instId & 0x3ff, i]));
     let n = 0, patchesMoved = false;
     for (let s = 0; s < 1024; s++) {

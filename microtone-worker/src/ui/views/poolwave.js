@@ -103,7 +103,7 @@ export class PoolWave {
     this.onSelectSample = onSelectSample;
     this.onSlice = onSlice;
     this.selected = -1;          // selected census row (drawn in the accent)
-    this.scope = { kind: "pool", ptr: 0, len: POOL_SIZE };
+    this.scope = { kind: "pool", ptr: 0, len: store.doc?.poolSize ?? POOL_SIZE };
     this.zoom = 10;              // index into ZOOMS
     this.zoomTouched = false;    // once the user has zoomed, stop auto-fitting
     this.hoverByte = -1;
@@ -241,8 +241,9 @@ export class PoolWave {
 
   /** Bytes the view spans, clamped into the pool. */
   range() {
-    const from = Math.max(0, Math.min(this.scope.ptr | 0, POOL_SIZE - 1));
-    const to = Math.max(from + 1, Math.min(from + (this.scope.len | 0), POOL_SIZE));
+    const pool = this.store.doc?.poolSize ?? POOL_SIZE;   // the document's own, 8…256 MiB
+    const from = Math.max(0, Math.min(this.scope.ptr | 0, pool - 1));
+    const to = Math.max(from + 1, Math.min(from + (this.scope.len | 0), pool));
     return { from, to };
   }
 

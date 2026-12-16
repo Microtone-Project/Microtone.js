@@ -15,7 +15,7 @@
 
 import { pitchTableOf, splitPitchDelta } from "../../core/format/pitch-ext-section.js";
 import { fitOffset } from "./pitchedit.js";
-import { SAMPLEBIN_SIZE, ixmpPatchLen, ixmpChanByteOffset } from "../../core/format/taud-const.js";
+import { POOL_MAX, FORMANT_POOL_LIMIT, ixmpPatchLen, ixmpChanByteOffset } from "../../core/format/taud-const.js";
 import {
   parsePatchesBlob, TaudInst, buildMetaRecord, makeMetaLayer, META_MAX_LAYERS,
   META_TYPE_FM, FM_MAX_OPERATORS, FM_BUDGET_BYTES, defaultFmProgram, fmRecordBytes,
@@ -139,7 +139,7 @@ export function bankInventory(srcDoc) {
   });
 }
 
-// Free extents of the destination pool: [0, SAMPLEBIN_SIZE) minus the merged
+// Free extents of the destination pool: [0, POOL_MAX) minus the merged
 // [ptr, ptr+len) intervals of every census sample AND every pool region (item
 // 175). A region's bytes are claimed by nothing — that is what makes it a
 // region — so without this line a 4 MB recording loaded into memory is simply
@@ -148,11 +148,15 @@ export function bankInventory(srcDoc) {
 // `exempt` puts spans BACK: planReplaceSample hands it the target's own old
 // spans, so a sample cut out of a region can still be rewritten over the bytes
 // it already occupies instead of being exiled to the end of the pool.
+//
+// The extents run to the LARGEST pool (256 MiB, item 427), not the document's
+// own: first fit keeps a project low, and applyPlan grows the pool when a
+// sample lands past its end.
 function freeExtents(census, regions = [], exempt = []) {
   const ivs = [
     ...census.flatMap(sampleSpans), // a stereo entry occupies its extra channels' spans too
     ...regions.flatMap(regionSpans),
-  ].map((e) => [e.ptr, Math.min(e.ptr + e.len, SAMPLEBIN_SIZE)])
+  ].map((e) => [e.ptr, Math.min(e.ptr + e.len, POOL_MAX)])
     .sort((a, b) => a[0] - b[0]);
   const free = [];
   let pos = 0;
@@ -160,9 +164,9 @@ function freeExtents(census, regions = [], exempt = []) {
     if (a > pos) free.push({ ptr: pos, len: a - pos });
     pos = Math.max(pos, b);
   }
-  if (pos < SAMPLEBIN_SIZE) free.push({ ptr: pos, len: SAMPLEBIN_SIZE - pos });
+  if (pos < POOL_MAX) free.push({ ptr: pos, len: POOL_MAX - pos });
   if (exempt.length === 0) return free;
-  const back = exempt.map((e) => ({ ptr: e.ptr, len: Math.min(e.len, SAMPLEBIN_SIZE - e.ptr) }));
+  const back = exempt.map((e) => ({ ptr: e.ptr, len: Math.min(e.len, POOL_MAX - e.ptr) }));
   return mergeExtents([...free, ...back]);
 }
 
@@ -170,7 +174,7 @@ function freeExtents(census, regions = [], exempt = []) {
  *  import into it may take (a Taud Sound Archive's fit, TAUD_SOUND_ARCHIVE.md
  *  §9.4, is given it as its budget). */
 export function poolFreeBytes(doc) {
-  if (!doc.sampleInstImage) return SAMPLEBIN_SIZE;
+  if (!doc.sampleInstImage) return POOL_MAX;
   return freeExtents(doc.sampleList(), doc.sampleRegions()).reduce((n, e) => n + e.len, 0);
 }
 
@@ -288,10 +292,14 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
   let newSampleBytes = 0, dedupedSamples = 0;
 
   const wantKeys = [];
+  const formantKeys = new Set();   // spans a formant instrument points at: below 16 MiB
   for (const srcSlot of ordered) {
     const inst = srcDoc.instruments[srcSlot];
     if (!inst.isMeta && inst.sampleLength > 0) wantKeys.push([inst.samplePtr, inst.sampleLength]);
-    for (const sp of formantInstSpans(inst)) wantKeys.push([sp.ptr, sp.len]);
+    for (const sp of formantInstSpans(inst)) {
+      wantKeys.push([sp.ptr, sp.len]);
+      formantKeys.add(sampleKey(sp.ptr, sp.len));
+    }
     for (const p of inst.extraPatches ?? []) {
       if (p.sampleLength > 0) {
         // Each channel of a stereo patch is its own pool span and travels with
@@ -303,12 +311,14 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
   for (const [ptr, len] of wantKeys) {
     const key = sampleKey(ptr, len);
     if (sampleMap.has(key)) continue;
-    const end = Math.min(ptr + len, SAMPLEBIN_SIZE);
+    const end = Math.min(ptr + len, srcPool.length);
     if (end <= ptr) { sampleMap.set(key, 0); continue; } // degenerate pointer — keep silent-sample semantics
     const bytes = srcPool.subarray(ptr, end);
+    const limit = formantKeys.has(key) ? FORMANT_POOL_LIMIT : POOL_MAX;
 
     let destPtr = null;
     for (const e of destCensus) {
+      if (e.ptr + e.len > limit) continue;
       if (e.len === bytes.length && bytesEqual(destPool.subarray(e.ptr, e.ptr + e.len), bytes)) {
         destPtr = e.ptr;
         dedupedSamples++;
@@ -317,11 +327,12 @@ export function planImport(destDoc, srcDoc, selectedSlots) {
     }
     if (destPtr === null) {
       for (const ns of newSamples) {
+        if (ns.ptr + ns.bytes.length > limit) continue;
         if (bytesEqual(ns.bytes, bytes)) { destPtr = ns.ptr; ns.srcKeys.push(key); dedupedSamples++; break; }
       }
     }
     if (destPtr === null) {
-      const ext = extents.find((x) => x.len >= bytes.length);
+      const ext = extents.find((x) => x.len >= bytes.length && x.ptr + bytes.length <= limit);
       if (!ext) {
         return { error: `Sample pool full: needs ${bytes.length} more bytes and no free extent is large enough.` };
       }
@@ -596,11 +607,13 @@ export function planMultiSampleImport(destDoc, items) {
   const ptrs = [];
   const ptrsR = [];
   for (const it of items) {
-    const left = placeChannel(it.pcm, it.nameBytes);
+    // `limit`: a sample a formant instrument will take over stays where its
+    // 24-bit pointers reach (FORMANT_POOL_LIMIT).
+    const left = placeChannel(it.pcm, it.nameBytes, it.limit);
     if (left.error) return { error: left.error };
     ptrs.push(left.ptr);
     if (it.pcmR) {
-      const right = placeChannel(it.pcmR, new Uint8Array(0));
+      const right = placeChannel(it.pcmR, new Uint8Array(0), it.limit);
       if (right.error) return { error: right.error };
       ptrsR.push(right.ptr);
     } else {
@@ -668,6 +681,7 @@ export function planMultiSampleImport(destDoc, items) {
  * nameBytes)` reuses an identical span if the pool (or this batch) already
  * holds one, else first-fits a free extent, and returns {ptr} or {error}.
  * `nameBytes` names a NEW span only — a deduped one keeps its existing name.
+ * `limit` (default the largest pool) is where the span must end by.
  * `snam(anyName)` is the plan's {snamNames, writeSnam}: the SNam identity map,
  * whose payload is rebuilt from the real census after apply.
  */
@@ -677,17 +691,19 @@ function poolPlacer(destDoc) {
   const extents = freeExtents(destCensus, destDoc.sampleRegions());
   const samples = [];
   let newSampleBytes = 0, dedupedSamples = 0;
-  const place = (pcm, nameBytes) => {
+  const place = (pcm, nameBytes, limit = POOL_MAX) => {
     for (const e of destCensus) {
+      if (e.ptr + e.len > limit) continue;
       if (e.len === pcm.length && bytesEqual(destPool.subarray(e.ptr, e.ptr + e.len), pcm)) {
         dedupedSamples++;
         return { ptr: e.ptr };
       }
     }
     for (const ns of samples) {
+      if (ns.ptr + ns.bytes.length > limit) continue;
       if (bytesEqual(ns.bytes, pcm)) { dedupedSamples++; return { ptr: ns.ptr }; }
     }
-    const ext = extents.find((x) => x.len >= pcm.length);
+    const ext = extents.find((x) => x.len >= pcm.length && x.ptr + pcm.length <= limit);
     if (!ext) {
       return { error: `Sample pool full: needs ${pcm.length} more bytes and no free extent is large enough.` };
     }
@@ -895,13 +911,25 @@ function carveExtent(extents, ptr, len) {
   return true;
 }
 
-/** First-fit `len` bytes out of the free-extent list; null when nothing fits. */
-function carveFirstFit(extents, len) {
-  const e = extents.find((x) => x.len >= len);
+/** First-fit `len` bytes out of the free-extent list, ending at or below
+ *  `limit`; null when nothing fits. */
+function carveFirstFit(extents, len, limit = POOL_MAX) {
+  const e = extents.find((x) => x.len >= len && x.ptr + len <= limit);
   if (!e) return null;
   const ptr = e.ptr;
   carveExtent(extents, ptr, len);
   return ptr;
+}
+
+/** The sampleKeys of every span `doc`'s formant instruments point at — their
+ *  sources, their slots' noise, their lyric recipes: 24-bit pointers (§7.6,
+ *  §9.17), so whatever moves them keeps them below FORMANT_POOL_LIMIT. */
+function formantBoundKeys(doc) {
+  const keys = new Set();
+  for (const inst of doc.instruments) {
+    for (const sp of formantInstSpans(inst)) keys.add(sampleKey(sp.ptr, sp.len));
+  }
+  return keys;
 }
 
 /** [ptr, ptr+len) minus the `holes` intervals, as a list of {ptr, len}. */
@@ -978,8 +1006,10 @@ export function planReplaceSample(destDoc, sample, { pcm, pcmR = null, rate, nam
     return { error: "Another sample shares these pool bytes — only an edit that keeps the length can be applied in place." };
   }
   const extents = freeExtents(others, destDoc.sampleRegions(), oldSpans);
+  // A formant instrument's sample stays where its 24-bit pointers reach.
+  const limit = formantBoundKeys(destDoc).has(sampleKey(sample.ptr, oldLen)) ? FORMANT_POOL_LIMIT : POOL_MAX;
   const alloc = (preferPtr) =>
-    (carveExtent(extents, preferPtr, newLen) ? preferPtr : carveFirstFit(extents, newLen));
+    (preferPtr + newLen <= limit && carveExtent(extents, preferPtr, newLen) ? preferPtr : carveFirstFit(extents, newLen, limit));
   const newPtrs = [alloc(sample.ptr)];
   if (newChanCount === 2) newPtrs.push(alloc(oldSpans[1].ptr));
   if (newPtrs.some((p) => p === null)) {
@@ -2405,6 +2435,8 @@ export function planDuplicateInstruments(destDoc, slots) {
 export function captureBankState(doc, plan) {
   doc.instruments; // ensure decoded (slot state lives on the TaudInst objects)
   return {
+    // A plan may grow the pool (item 427); undo gives the size back.
+    poolSize: doc.poolSize,
     spans: plan.samples.map((s) => ({
       ptr: s.ptr,
       bytes: Uint8Array.from(doc.sampleBin.subarray(s.ptr, s.ptr + s.bytes.length)),
@@ -2423,7 +2455,9 @@ export function captureBankState(doc, plan) {
 }
 
 export function restoreBankState(doc, state) {
+  if (state.poolSize !== undefined) doc.resizePool(Math.max(state.poolSize, ...state.spans.map((s) => s.ptr + s.bytes.length)));
   for (const span of state.spans) doc.sampleBin.set(span.bytes, span.ptr);
+  if (state.poolSize !== undefined) doc.resizePool(state.poolSize);
   for (const s of state.slots) {
     doc.instruments[s.slot].loadRecord(s.record);
     doc.instruments[s.slot].extraPatches = s.patches;
@@ -2438,6 +2472,7 @@ export function restoreBankState(doc, state) {
 }
 
 export function applyPlan(doc, plan) {
+  doc.growPool(plan.samples.reduce((n, s) => Math.max(n, s.ptr + s.bytes.length), 0));
   for (const s of plan.samples) doc.sampleBin.set(s.bytes, s.ptr);
   for (const it of plan.insts) {
     const inst = doc.instruments[it.destSlot];
@@ -2504,6 +2539,8 @@ export function applyPlan(doc, plan) {
       plan.snamNames.get(sampleKey(e.ptr, e.len)) ?? new Uint8Array(0));
     doc.setSection("SNam", joinNameTable(names));
   }
+  // A plan that frees the top of the pool (a deletion, a defrag) gives it back.
+  doc.fitPool();
   doc.dirty = true;
 }
 
@@ -2557,8 +2594,8 @@ export function planImportRegion(destDoc, { channels, rate, nameBytes = new Uint
     return { error: "Every channel of a region must be the same length." };
   }
   const total = len * chans.length;
-  if (total > SAMPLEBIN_SIZE) {
-    return { error: `Recording too long: ${total} bytes, and the whole pool is ${SAMPLEBIN_SIZE}.` };
+  if (total > POOL_MAX) {
+    return { error: `Recording too long: ${total} bytes, and the whole pool is ${POOL_MAX}.` };
   }
 
   const regions = destDoc.sampleRegions();

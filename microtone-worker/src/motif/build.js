@@ -35,7 +35,7 @@ import { FORMANT_RANGE_NONE, FORMANT_DEFAULT_FADEOUT } from "../doc/formantedit.
 import { IMIX_FOURCC, buildImixSection, freeImixId } from "../../core/format/imix-section.js";
 import { escapeNonAscii } from "../../core/format/names.js";
 import { LINEAR_FREQ_C4_HZ } from "../../core/engine/constants.js";
-import { SAMPLEBIN_SIZE, SAMPLEINST_SIZE, CAPTURE_SIGNATURE } from "../../core/format/taud-const.js";
+import { SAMPLEINST_SIZE, CAPTURE_SIGNATURE, FORMANT_POOL_LIMIT } from "../../core/format/taud-const.js";
 import { Document } from "../doc/document.js";
 import { planIxmpCleanup, planBankCleanup, encodeNameTable } from "../doc/cleanup.js";
 import { cleanupBankOp, importBankOp } from "../doc/ops.js";
@@ -269,7 +269,7 @@ export async function buildProject(source, host) {
 
   // ── per-instrument overrides, before cleanup (they decide what is reachable) ──
   progress("instruments", 0);
-  const recOf = (slot) => doc.sampleInstImage.subarray(SAMPLEBIN_SIZE + slot * 256, SAMPLEBIN_SIZE + (slot + 1) * 256);
+  const recOf = (slot) => doc.sampleInstImage.subarray(doc.poolSize + slot * 256, doc.poolSize + (slot + 1) * 256);
   const layersOf = (slot) => {
     const inst = doc.instruments[slot];
     return inst.isMeta ? inst.metaLayers.filter((l) => l.instIdx >= 1).map((l) => l.instIdx & 0x3ff) : [slot];
@@ -292,7 +292,7 @@ export async function buildProject(source, host) {
       });
       // The layers kept keep their pitch extensions (§9.18).
       const ipit = doc.pitchExtPayloadAfter([{ slot: i.slot, record, groups: { table: pitchTableOf(keep) } }]);
-      doc.sampleInstImage.set(record, SAMPLEBIN_SIZE + i.slot * 256);
+      doc.sampleInstImage.set(record, doc.poolSize + i.slot * 256);
       if (ipit !== undefined) doc.setPitchExtPayload(ipit);
     }
     doc._resetInstrumentCache();
@@ -527,7 +527,8 @@ async function assembleBank(score, { sf2Bank, pack, log, fine = false }) {
       // 128 frames: its rate at C4, 128 × 261.63 Hz, fits the record's 16 bits
       const pcm = waveform(i.formantSource.wave, FORMANT_CYCLE);
       const rate = Math.round(LINEAR_FREQ_C4_HZ * FORMANT_CYCLE);
-      const plan = planSampleImport(work, { nameBytes: utf8(i.name ?? i.id), pcm, rate, detune: 0, loop: true });
+      const plan = planSampleImport(work, { nameBytes: utf8(i.name ?? i.id), pcm, rate, detune: 0, loop: true,
+        limit: FORMANT_POOL_LIMIT });   // a formant instrument's 24-bit pointers (§7.6)
       if (plan.error) throw new MotifError(`instrument ${i.id}: ${plan.error}`);
       importBankOp(plan).apply(work);
       i.slot = plan.insts[0].destSlot;
@@ -540,7 +541,7 @@ async function assembleBank(score, { sf2Bank, pack, log, fine = false }) {
         ptr: w.samplePtr, len: w.sampleLength, rate,
         playStart: w.sampleLoopStart, loopStart: w.sampleLoopStart, loopEnd: w.sampleLoopEnd, loopMode: w.loopMode & 0x07,
       }, { nna: 0, dct: DCT_LANE, fadeout: FORMANT_DEFAULT_FADEOUT, percussion: i.percussion });
-      work.sampleInstImage.set(record, SAMPLEBIN_SIZE + i.slot * 256);
+      work.sampleInstImage.set(record, work.poolSize + i.slot * 256);
       work._resetInstrumentCache();
     } else {
       // made from nothing in the pool: sung from the chip, its noises the generator's
@@ -600,7 +601,7 @@ function placeRecord(work, i, record) {
   let slot = 1;
   while (slot <= 255 && taken.has(slot)) slot++;
   if (slot > 255) throw new MotifError(`instrument ${i.id}: no free instrument slots left in $01–$FF`);
-  work.sampleInstImage.set(record, SAMPLEBIN_SIZE + slot * 256);
+  work.sampleInstImage.set(record, work.poolSize + slot * 256);
   work._resetInstrumentCache();
   const parts = splitNameTable(sectionOf(work, "INam") ?? null);
   while (parts.length <= slot) parts.push(new Uint8Array(0));
@@ -631,7 +632,7 @@ function giveEnvelope(work, i) {
 function writeRecord(doc, slot, inst) {
   const rec = new Uint8Array(256);
   for (let k = 0; k < 256; k++) rec[k] = inst.getByteNormal(k);
-  doc.sampleInstImage.set(rec, SAMPLEBIN_SIZE + slot * 256);
+  doc.sampleInstImage.set(rec, doc.poolSize + slot * 256);
   doc._resetInstrumentCache();
 }
 

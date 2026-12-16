@@ -103,12 +103,16 @@ Fourteen bytes naming the producer, used for diagnostics only and otherwise **IG
 
 ## 3. Sample and instrument image
 
-One compressed blob that decompresses to exactly **8 650 752 bytes**:
+One compressed blob that decompresses to exactly *N* + **262 144 bytes**, where *N*, the **pool size**, is one of 8, 16, 32, 64, 128 or 256 MiB:
 
 | Range | Size | Contents |
 |---|---|---|
-| `$000000`–`$7FFFFF` | 8 MiB | Sample pool — raw unsigned 8-bit PCM, no headers |
-| `$800000`–`$83FFFF` | 256 KiB | Instrument bin — 1024 records of 256 bytes |
+| `0`…*N* − 1 | *N* | Sample pool — raw unsigned 8-bit PCM, no headers |
+| *N*…*N* + `$3FFFF` | 256 KiB | Instrument bin — 1024 records of 256 bytes |
+
+With the smallest pool — what every file had before larger ones existed, and still the size of most — that is **8 650 752 bytes**: the pool at `$000000`–`$7FFFFF`, the instrument bin at `$800000`–`$83FFFF`. The largest pool, 256 MiB, is two gigabits of sample memory.
+
+A reader finds *N* from the decompressed length: it is the **largest of the six sizes that is smaller than the image**. A writer **MUST** write the whole image, *N* + 262 144 bytes, and **SHOULD** choose the smallest pool that holds every byte its instruments, patches and regions ([§9.9](#9-9-srgn-sample-pool-regions)) point at. A reader that only knows the 8 MiB pool reads a larger image wrongly, which is why a writer **SHOULD NOT** write a larger pool than it needs. A player **MAY** hold a pool smaller than 256 MiB and read the bytes past its end as zero; nothing in the image may point past *N*.
 
 The sample pool is a flat byte array. Nothing in it is self-describing: an instrument record (or Ixmp patch) supplies the pointer, length and loop points of every sample, and two instruments **MAY** address overlapping spans. Sample data is unsigned, with `$80` as the zero level.
 
@@ -118,7 +122,7 @@ The instrument bin holds records for instrument indices 0…1023:
 - **1…255** — directly addressable: a pattern cell's 8-bit instrument byte selects these.
 - **256…1023** — the **auxiliary bin**, reachable only as a Metainstrument layer (a 10-bit index). Pattern cells cannot address it. It exists so that layered instruments do not consume the scarce directly-addressable slots.
 
-A decoder **SHOULD** tolerate a short image by zero-padding to the full size; older files sometimes carry fewer than 1024 records. A `.tpif` has no image at all, and its instruments come from the bank already resident.
+A decoder **SHOULD** tolerate a short image by zero-padding to the full size; older files sometimes carry fewer than 1024 records. The rule for *N* above is what makes that safe: a short image keeps the pool its length says, and only its records are missing. A `.tpif` has no image at all, and its instruments come from the bank already resident.
 
 ## 4. Song table
 
@@ -398,7 +402,7 @@ A cue is *empty* when every lane word is `$7FFF` and both instruction words are 
 
 Each instrument occupies 256 bytes in the instrument bin. Envelopes are described by three independent regions per envelope, and the record carries two pitch-or-filter envelope slots, which is what lets a single instrument hold both.
 
-If the record's `U32` at offset 0 has its high 16 bits equal to `$FFFF` — a value no real sample pointer can take, since the 8 MiB pool caps pointers at `$7FFFFF` — the record is a **Metainstrument** and bytes 0…3 are reinterpreted per [§7.4](#7-4-metainstrument-records). Three kinds keep this byte map for everything but their first four bytes and their second pitch/filter slot: the OPL and PSG instruments ([§7.8](#7-8-metainstrument-type-8-opl-instruments), [§7.9](#7-9-metainstrument-type-9-psg-instruments)), which have no sample, and the formant instrument ([§7.6](#7-6-metainstrument-type-1-formant-instruments)), whose sample is a glottal source.
+If the record's `U32` at offset 0 has its **bit 31** set — a value no real sample pointer can take, since no pool reaches 2 GiB — the record is a **Metainstrument** and bytes 0…3 are reinterpreted per [§7.4](#7-4-metainstrument-records). Three kinds keep this byte map for everything but their first four bytes and their second pitch/filter slot: the OPL and PSG instruments ([§7.8](#7-8-metainstrument-type-8-opl-instruments), [§7.9](#7-9-metainstrument-type-9-psg-instruments)), which have no sample, and the formant instrument ([§7.6](#7-6-metainstrument-type-1-formant-instruments)), whose sample is a glottal source.
 
 ### 7.1 Byte map
 
@@ -631,7 +635,7 @@ Types 1, 8 and 9 are the kinds with no table. Everything this section says about
 | 3 | `U8` | Sentinel — **MUST** be `$FF` |
 | 4 | — | Entry records, 10 bytes each |
 
-Bytes 0…3 alias the base record's sample pointer, and the two `$FF` sentinels are what put `$FFFF` in its high half. In byte 0: `t` is the **type**, `P` marks the instrument as percussion, and `s` selects **strict layering** (a type-0 rule, [§7.5](#7-5-metainstrument-type-0-layered-instruments)); in a type-4 rack the same bit is the **Easy Mode** mark, an editor's note that players ignore, and a rack gives bit 2 a meaning of its own, **random phase** ([§7.7](#7-7-metainstrument-type-4-fm-operator-racks)). Bits 2 and 3 are otherwise clear. Legacy files leave byte 0 as `$00`, which is why type 0 is the Layered kind.
+Bytes 0…3 alias the base record's sample pointer, and the two `$FF` sentinels are what put `$FFFF` in its high half. A reader tests **bit 31 alone** — byte 3's bit 7 ([§7](#7-instrument-records)) — so the other fifteen bits of bytes 2 and 3 are free for a later version to give a meaning; until one does, a writer **MUST** write `$FF` in both, which is what a reader that tests for `$FFFF` (every reader before pools larger than 8 MiB existed) looks for. In byte 0: `t` is the **type**, `P` marks the instrument as percussion, and `s` selects **strict layering** (a type-0 rule, [§7.5](#7-5-metainstrument-type-0-layered-instruments)); in a type-4 rack the same bit is the **Easy Mode** mark, an editor's note that players ignore, and a rack gives bit 2 a meaning of its own, **random phase** ([§7.7](#7-7-metainstrument-type-4-fm-operator-racks)). Bits 2 and 3 are otherwise clear. Legacy files leave byte 0 as `$00`, which is why type 0 is the Layered kind.
 
 Each entry — a *layer* in a type-0 record, an *operator* in a type-4 one:
 
@@ -854,6 +858,8 @@ Bytes +11…+16 name the span of the pool the instrument is **made from**. Playb
 Any other **empty** range — end ≤ start — says the instrument is made from **nothing in the pool**: it is sung from its source instrument, and every consonant that reads noise sounds the generator. Such a record **SHOULD** have no source sample (length 0, pointer 0) and no slot sample, so it claims no pool bytes, and a writer **SHOULD** write `$800000` for both ends. It is how a formant instrument is made in a project with no samples at all, from an OPL or a PSG instrument. For the Duplicate Check, two such records are made from the same range.
 
 #### Pool references
+
+**Every pool pointer of a type-1 record is 24 bits** — the source's, the pool range's and the consonant slots', like a lyric recipe's ([§9.17](#9-17-ilyr-lyric-instruments)) — so a formant instrument is made from the **first 16 MiB** of the pool: everything it points at **MUST** end at or below `$FFFFFF`, the largest end its pool range can say, whatever the pool's size ([§3](#3-sample-and-instrument-image)). An editor that places or moves the samples a formant instrument uses keeps them there.
 
 A type-1 record points into the pool at up to **four** places — the source and the three slots — where every other record points at one; a lyric instrument's `ILyr` entry adds one for each of its recipes ([§9.17](#9-17-ilyr-lyric-instruments)). Each is a span of the census exactly as an instrument's sample is ([§9.4](#9-4-snam-sample-name-table)): a producer deriving the census **MUST** count all four, and an editor that moves, frees or copies pool bytes **MUST** follow all four. Bytes 0…3 are the header, never a pointer: an editor that writes a moved sample's pointer there destroys the record.
 
@@ -1334,7 +1340,7 @@ Everything else is naming, display and editor state — including `INtn` ([§9.2
 
 A **region** is a span of the sample pool that carries a name and a rate and that **no instrument claims**.
 
-It exists because `sample length` (bytes 4–5 of an instrument record, and the same field in an Ixmp patch) is a `U16`: no instrument and no patch can address more than 65535 bytes, so the deduplicated census of spans that `SNam` is ordered by ([§9.4](#9-4-snam-sample-name-table)) has no way to describe a recording longer than that. The pool is 8 MB. This section is how a producer says *these bytes are one long recording, and the instruments are windows cut out of it*.
+It exists because `sample length` (bytes 4–5 of an instrument record, and the same field in an Ixmp patch) is a `U16`: no instrument and no patch can address more than 65535 bytes, so the deduplicated census of spans that `SNam` is ordered by ([§9.4](#9-4-snam-sample-name-table)) has no way to describe a recording longer than that. The pool is 8 to 256 MiB ([§3](#3-sample-and-instrument-image)). This section is how a producer says *these bytes are one long recording, and the instruments are windows cut out of it*.
 
 The payload is a repetition of entries:
 
@@ -1795,7 +1801,7 @@ An entry naming an instrument that is not a formant instrument is **IGNORED**, a
 
 A recipe is the noise one consonant reads, wherever it is said in the lyrics: 12 bytes laid out as a consonant slot of the tract block ([§7.6](#7-6-metainstrument-type-1-formant-instruments)), its first byte the consonant id it is for — `U8` id, `U24` pool pointer, `U16` length, `U16` offset, `U16` rate, `S8` tilt, `U8` gain — meaning what they mean there: a sample, or with no sample the engine's noise generator through the recipe's tilt and gain. The first recipe for an id is the one read; a consonant with no recipe sounds the generator at unity, untilted. Only the consonants that read noise use one.
 
-The recipes point into the pool like a record's slots: each is a span of the census ([§9.4](#9-4-snam-sample-name-table)), and an editor that moves, frees or copies pool bytes **MUST** follow them as it follows the record's own pointers.
+The recipes point into the pool like a record's slots, with the same 24-bit pointers, so they too lie in the first 16 MiB ([§7.6](#pool-references)): each is a span of the census ([§9.4](#9-4-snam-sample-name-table)), and an editor that moves, frees or copies pool bytes **MUST** follow them as it follows the record's own pointers.
 
 #### The syllables
 
@@ -2024,6 +2030,8 @@ An entry whose version a reader does not know, or with a reserved bit set, or wi
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
 
 - The magic matches and the version byte names a known version and a defined container kind.
+- The sample and instrument image decompresses to a pool of 8, 16, 32, 64, 128 or 256 MiB plus 262 144 bytes, and no pointer in the file reaches past that pool.
+- Every metainstrument record's bytes 2 and 3 are `$FF`.
 - The header's `x` bit and the presence of an `xHDR` section agree.
 - `Project Data offset` is 0 if and only if there is no Project Data.
 - Every song's pattern count is non-zero and its tick rate is non-zero.
@@ -2098,3 +2106,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-09 | `IRel` is played ([§9.22](#9-22-irel-release-triggers), [Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)): no longer reserved, and the seventh Project-Data section a player must honour. No byte changes meaning |
 | 2026-12-09 | LFO waveforms ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): auto-vibrato waveforms 5 (square up only) and 6 (square down only); byte 186 bit 7 and an `Ixmp` patch's byte 30 bit 3 start the auto-vibrato **half a cycle on**. A record or patch written before has neither (5 and 6 were undefined), so it sounds as it did |
 | 2026-12-10 | `ILup` — sample loops ([§9.23](#9-23-ilup-sample-loops)): a record's or a patch's sample with a list of up to eight loops, each forward or ping-pong, repeated a number of times, in a **phase** of the note (always, held only, after release only), a forward loop crossfaded into its start over a number of frames, linearly or at equal power, its geometry in 32 bits, in a guarded entry; the eighth Project-Data section a player must honour. A file without the section is unchanged |
+| 2026-12-16 | The sample pool is 8, 16, 32, 64, 128 or 256 MiB ([§3](#3-sample-and-instrument-image)), read off the image's length, the instrument bin right after it; a file with the 8 MiB pool is unchanged. A metainstrument is recognised by **bit 31** of its sample pointer alone ([§7](#7-instrument-records)); writers still put `$FFFF` in its high half. A formant instrument and its lyric recipes, whose pointers are 24 bits, are made from the first 16 MiB ([§7.6](#pool-references)) |

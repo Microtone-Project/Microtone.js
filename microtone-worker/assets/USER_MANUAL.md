@@ -1683,15 +1683,24 @@ SoundFont import with **Import stereo instruments in stereo** ticked.
 ### Sample memory
 
 The list is a census of *samples*, not a map of *memory*. It shows one row per
-distinct claim — a pointer into the 8 MB sample pool and a length — which is the
+distinct claim — a pointer into the sample pool and a length — which is the
 right unit for naming, editing and exporting, and it deliberately says nothing
 about where those bytes are or who else is reading them. **Memory** in the
 toolbar opens a panel that shows the pool itself. It stays open until you turn
 it off, and it never changes anything: it only reports.
 
+The pool is **two gigabits** of sample memory — 256 MB — but a project only
+holds as much of it as it needs. A new project's pool is 8 MB, the size every
+project had before; when an import, a recording or a copy needs more, the pool
+doubles (16, 32, 64, 128, then 256 MB) and keeps everything where it was.
+Undoing the step gives the room back, and so do Housekeeping's cleanup and
+**Defragment sample memory** when they leave the top of the pool empty. A
+project with an 8 MB pool is saved exactly as before; a bigger one opens only in
+this version of Microtone or later.
+
 Three strips, top to bottom:
 
-- **The whole pool** — all 8 MB at once, with megabyte gridlines, so how much room is left needs no arithmetic. A tick marks the selected sample, and a rule marks the high-water mark (the end of the last claimed byte).
+- **The whole pool** — all of it at once, with a gridline every eighth, so how much room is left needs no arithmetic; the line above the strips also says how far the pool can grow. A tick marks the selected sample, and a rule marks the high-water mark (the end of the last claimed byte).
 - **The claimed range** — 0 up to the high-water mark, one block per pool span. This is the map proper. Samples that overlap each other are drawn on separate lines, so a second line anywhere means two rows really are reading the same bytes.
 - **Around the selected sample** — a few sample-lengths of neighbourhood, where names fit and each block carries a thin bar showing the loop region that row declares. This is where "these two rows are one recording" becomes obvious.
 
@@ -1708,7 +1717,7 @@ Underneath, the panel names what it found — and these are the things worth
 knowing about, because none of them are visible from the list:
 
 - **Overlapping samples.** Two rows can be different windows onto one recording: the same bytes with different lengths, loop points or rates. Editing either one rewrites the other, which is why the Sample Lab refuses to *change the length* of a sample whose bytes another sample overlaps. A stereo sample's own two channels are not an overlap — it is one sample occupying two spans.
-- **Samples pointing outside the pool.** Almost every module conversion leaves a few junk instrument records behind, usually up at the top of the slot range, whose sample pointers land far outside 8 MB. They appear in the list looking like ordinary samples and they play nothing. [Housekeeping](#housekeeping) drops them.
+- **Samples pointing outside the pool.** Almost every module conversion leaves a few junk instrument records behind, usually up at the top of the slot range, whose sample pointers land far outside the pool. They appear in the list looking like ordinary samples and they play nothing. [Housekeeping](#housekeeping) drops them.
 - **Gaps.** Deleting a sample, or replacing one with something that no longer fits its old span, leaves a hole. A new sample is fitted into the first hole big enough for it, so holes are reused rather than wasted — but a pool full of small holes can refuse a large sample while showing plenty free, and the panel gives you the largest run so you can see that coming. **Defragment sample memory** in [Housekeeping](#housekeeping) closes them all up into one run at the top.
 - **Leftover audio.** Freeing bytes does not always blank them, and bytes nothing points at still travel inside the project file. Housekeeping sweeps them.
 
@@ -1756,7 +1765,7 @@ The ordinary way to fill a project is one sample per instrument: import a file,
 it becomes an instrument. There is another way, and it is what the map is for.
 
 An instrument's sample length is a **16-bit** field: 65535 bytes, about two
-seconds at 32 kHz, is the most any single instrument can play. The pool is 8 MB.
+seconds at 32 kHz, is the most any single instrument can play. The pool is up to 256 MB.
 So instead of importing sounds one at a time, you can load a handful of very
 long recordings straight into memory — a whole breakbeat, a take of a solo, a
 field recording — and cut every instrument you need out of them afterwards.
@@ -1809,7 +1818,7 @@ resampling are still reversible.
   - **Import N chunks** lands every kept chunk as its own sample + instrument, named `name 1…N`, in a single undo step.
 - **Chord…** opens the [chord maker](#the-chord-maker) on the take.
 - **Mono / Stereo** — a stereo file or recording opens as a stereo take: two lanes, and every tool applies to both channels (Normalise uses one shared factor, so the image survives; transient detection listens to the mono fold). The **→ Mono** button folds the take down to one channel, halving what it will cost in the pool; **→ Stereo** splits a mono take back into a pair. Both are ordinary Lab edits — Ctrl+Z undoes them.
-- **Rate and the frame budget** — the info line always shows what will land in the pool: each chunk is resampled to the target rate (32 kHz ceiling — the pool is 8 MB and a sample can hold 65535 frames, and 32 kHz is also the rate the TSVM device plays the file back at) with a band-limited Kaiser-sinc resampler (the same kernel the converters use), and anything still longer than 65535 frames is squeezed to fit with the rate following, preserving pitch. Both steps are irreversible once imported, which is exactly why the Lab shows them first — crop or chop until the numbers read the way you want.
+- **Rate and the frame budget** — the info line always shows what will land in the pool: each chunk is resampled to the target rate (32 kHz ceiling — a sample can hold 65535 frames, and 32 kHz is also the rate the TSVM device plays the file back at) with a band-limited Kaiser-sinc resampler (the same kernel the converters use), and anything still longer than 65535 frames is squeezed to fit with the rate following, preserving pitch. Both steps are irreversible once imported, which is exactly why the Lab shows them first — crop or chop until the numbers read the way you want.
 - **In the Samples view itself** — with Settings → User interface → **Sample Lab in the Samples view** on, the Lab IS the Samples view's picture of the selected sample, with no dialog around it. Its **Revert** drops the edits made there and puts the sample back as it is; **Replace** and **Import as new** commit as below, and the Lab starts again on what is there now.
 - **Committing** — **Import as new** always mints new samples and instruments. **Replace** appears when the Lab was opened on a sample already in the project and writes the edit back over it, carrying every instrument bound to it along; see [Samples](#samples-f4) for what it will and will not do in place. When the Lab opened on a pooled sample, its loop region is shaded on the waveform and moves with your edits, so you can see where Replace will leave it.
 
@@ -3569,9 +3578,9 @@ the keyboard as you go on writing. The song can sound a shade different from a
 conversion through an `.sf2` itself, which shapes each instrument around the
 notes the song plays. With **Trim unused patches** each instrument keeps only
 the zones the song plays — and that happens by itself, with a line in the log,
-when the instruments whole would not fit the 8 MB pool. A song whose
-instruments do not fit even then (forty or so of them, say) has to come in
-through an `.sf2`, which shrinks the samples to fit.
+when the instruments whole would not fit the 256 MB pool. A song whose
+instruments do not fit even then has to come in through an `.sf2`, which
+shrinks the samples to fit.
 
 A few options shape the conversion:
 
@@ -3579,13 +3588,13 @@ A few options shape the conversion:
 - **Realign tempo grid** (*Off* by default) — for a MIDI whose declared tempo has nothing to do with the music inside it. These files play at the right speed but are written on the wrong grid: a beat comes out 1.2 or 1.35 quarter notes long, so bar lines land mid-phrase, the row highlighting bands against nothing, and no rows-per-beat setting can rescue it. Turning this on rescales the whole timeline onto the real tempo. Nothing plays faster or slower and no note moves against another — only the grid underneath them changes, so the imported song ends up with bars and beats where the music has bars and beats. *Detect it from the note timing* works the beat out from where the notes actually fall, and the import log says which tempo it settled on and what the other readings of the same grid were; a file already on its own grid is left completely untouched, and one whose notes sit on no grid at all is refused rather than guessed at. **…or the real tempo** takes a number instead and wins over the detector — that is the box to use when you know what the piece is really at, and it is the only thing that helps when the timing is fine and the tempo *number* alone is wrong, since that mistake leaves no trace in the notes for anything to find. If the grid is right but the playing is sloppy, that is **Quantise timing** below; the two work together, in that order.
 - **Keep duplicate patterns** (off by default) — the converter normally stores one copy of each distinct pattern and points every cue that repeats it at that same copy, so a song that plays the same bar eight times spends one pattern on it (and a column that is silent all the way through costs exactly one for the whole song). That is compact, but it also means editing such a pattern in one cue changes it in every cue that shares it — the [Patterns](#patterns-f3) view names the cues that would follow along. Tick this box and each cue gets its own private patterns, so the import behaves like something you tracked by hand. The music is note-for-note identical either way; only the pattern count differs, and duplicates cost almost nothing on disk because they compress away.
 - **Quantise timing** (*Off* by default) — snaps every note onset onto a beat grid. A MIDI that was **played** rather than stepped in carries its performance in the sub-row note delays the converter writes, and quantising throws those away: swing, flams, grace notes and any deliberate push or drag go with the mistakes. That is why it is off. When a sloppy take is what you have, *Auto* snaps to the subdivision the piece already uses, *Tracker rows* snaps to the pattern grid itself (after which no note needs a delay at all), and the fractions snap to a fixed beat division. Both ends of every note are snapped, the onset and the release, so a quantised note lasts a whole number of grid steps rather than keeping the ragged release it was played with. Notes shorter than half a step stay as short as the grid can hold them, so a drum hit or a grace note is not fattened into a sixteenth; where that leaves two strikes of the same key on one grid point, they become the one strike they now are.
-- **Import stereo instruments in stereo** (off by default) — SoundFont instruments built from a stereo sample pair normally arrive mixed down to mono. Tick this to keep both channels as a [stereo sample](#stereo-samples); it doubles what each such instrument costs in the 8 MB pool, so a big bank may end up resampled harder to fit. The same option appears on the **Import MIDI…** dialog and on the SoundFont preset picker (Instruments → Import…).
+- **Import stereo instruments in stereo** (off by default) — SoundFont instruments built from a stereo sample pair normally arrive mixed down to mono. Tick this to keep both channels as a [stereo sample](#stereo-samples); it doubles what each such instrument costs in the pool, so a big bank makes a bigger project. The same option appears on the **Import MIDI…** dialog and on the SoundFont preset picker (Instruments → Import…).
 - **Trim unused patches** (off by default) — each SoundFont preset is imported with its **whole** key/velocity zone map, so an imported instrument stays playable across the entire keyboard, not just at the notes this particular song happens to use. The extra zones are inert: the song sounds exactly the same either way. Tick the box to keep only the zones the song triggers, which makes the bank considerably smaller. You can always trim later with **Project → Housekeeping → Cleanup instrument patches**.
 
-  One caveat worth knowing, through an `.sf2`: the converter's sample pool is capped at 8 MB, and
+  One caveat worth knowing, through an `.sf2`: the converter's sample pool is capped at 256 MB, and
   when a bank overflows it, *every* sample is resampled down to fit — costing
-  audio quality across the whole song. Most MIDIs stay well under the cap
-  untrimmed, but a preset-heavy one (say 30+ distinct instruments) may not.
+  audio quality across the whole song. Almost every MIDI stays well under the cap
+  untrimmed; trimming still makes the project much smaller.
   If the import log reports `sample pool overflow`, re-import with **Trim
   unused patches** ticked.
 

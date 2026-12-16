@@ -37,7 +37,7 @@ const slotAt = (i) => B + FB_SLOTS + i * FORMANT_SLOT_BYTES;
 
 /** Is this raw 256-byte record a type-1 formant instrument? */
 export function isFormantRecord(rec) {
-  return rec[2] === 0xff && rec[3] === 0xff && (rec[0] >>> 4) === META_TYPE_FORMANT;
+  return (rec[3] & 0x80) !== 0 && (rec[0] >>> 4) === META_TYPE_FORMANT;
 }
 
 /**

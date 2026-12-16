@@ -6,8 +6,8 @@ Usage:
 
 Limits:
     - Up to 20 XM channels (excess unused).
-    - Sample bin is 8 MB (8388608 bytes); if all samples together exceed
-      this, every sample is globally resampled down (with c2spd adjusted)
+    - The sample pool grows from 8 MB up to 256 MB; if all samples together
+      exceed that, every sample is globally resampled down (with c2spd adjusted)
       so pitch is preserved, mirroring it2taud / mod2taud. Any individual
       sample whose 8-bit-mono form still exceeds the u16 length cap
       (SAMPLE_LEN_LIMIT bytes) is then resampled selectively to fit, and
@@ -56,7 +56,7 @@ from taud_common import (
     dnv_from_volume64, pt_slide_nibbles, pt_volume_slide,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
-    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT,
+    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
@@ -1464,12 +1464,12 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
         s.c2spd       = max(1, round(s.c2spd * r))
         return r
 
-    # ── Pass 1: global pool-overflow resample (8 MB cap) ────────────────────
+    # ── Pass 1: global pool-overflow resample (256 MB cap) ──────────────────
     total = sum(len(s.sample_data) for _, s in pcm_list)
     global_ratio = 1.0
     global_eff = {}           # id(s) → the ratio pass 1 actually applied to s
-    if total > SAMPLEBIN_SIZE:
-        global_ratio = SAMPLEBIN_SIZE / total
+    if total > SAMPLE_POOL_MAX:
+        global_ratio = SAMPLE_POOL_MAX / total
         vprint(f"  info: sample bin overflow ({total} bytes); "
                f"resampling all by {global_ratio:.4f}")
         for _, s in pcm_list:
@@ -1503,11 +1503,13 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
         slot_ratios[slot_idx] = global_eff.get(id(s), 1.0) * per_sample_ratio.get(id(s), 1.0)
     ratio = slot_ratios
 
-    sample_bin = bytearray(SAMPLEBIN_SIZE)
+    # The smallest pool (8…256 MiB, item 427) that holds them all.
+    pool_size = pool_size_for(sum(len(s.sample_data) for _, s in pcm_list))
+    sample_bin = bytearray(pool_size)
     offsets = {}
     pos = 0
     for idx, s in pcm_list:
-        n = min(len(s.sample_data), SAMPLEBIN_SIZE - pos)
+        n = min(len(s.sample_data), pool_size - pos)
         if n <= 0:
             vprint(f"  warning: sample bin full, dropping '{s.name}'")
             offsets[idx] = 0

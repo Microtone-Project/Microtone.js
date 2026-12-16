@@ -20,7 +20,14 @@ test("engine constants import and are sane", async () => {
   assert.equal(c.SAMPLING_RATE, 48000); // 32000→48000, the browser's own rate (item 108)
   assert.equal(c.TRACKER_CHUNK, 128); // 512→128 for the AudioWorklet callback budget (bit-exact; see constants.js)
   assert.equal(c.MAX_VOICES, 64);
-  assert.equal(c.SAMPLE_BIN_TOTAL, 8 * 1024 * 1024);
+  // the pool: 8 MiB to start, 256 MiB at most (item 427), read off the image
+  assert.equal(c.SAMPLE_POOL_MIN, 8 * 1024 * 1024);
+  assert.equal(c.SAMPLE_BIN_TOTAL, 256 * 1024 * 1024);
+  const bin = 256 * 1024;
+  for (const [len, pool] of [[0, 8], [8 * 1048576 + bin, 8], [8 * 1048576 + 100, 8], [9 * 1048576, 8],
+    [16 * 1048576 + bin, 16], [16 * 1048576 + 1, 16], [256 * 1048576 + bin, 256], [999 * 1048576, 256]]) {
+    assert.equal(c.imagePoolSize(len), pool * 1048576, `an image of ${len} bytes`);
+  }
   assert.equal(c.PATTERN_EMPTY, 0x7fff);
 });
 

@@ -1166,7 +1166,7 @@ export default {
   // 샘플 메모리 패널 (항목 166)
   "pool.toggle": "메모리",
   "pool.toggleTitle": "샘플 풀을 메모리로 표시 — 각 항목의 바이트가 실제로 어디에 있는지, 어떤 항목이 바이트를 공유하는지, 어디가 비어 있는지",
-  "pool.stats": "{total} 중 {used} 사용 ({pct}%) · {rows}개 항목, {spans}개 구간 · 여유 {free}, 최대 연속 {largest}",
+  "pool.stats": "{total} 중 {used} 사용 ({pct}%, 차는 대로 {max}까지 늘어남) · {rows}개 항목, {spans}개 구간 · 여유 {free}, 최대 연속 {largest}",
   "pool.bandPool": "전체 풀",
   "pool.bandUsed": "사용 영역 · {n}개 구간",
   "pool.bandZoom": "샘플 {idx} 주변",
@@ -1185,7 +1185,7 @@ export default {
   "pool.legendFree": "여유",
   "pool.legendStale": "잔여 데이터",
   "pool.noteOverlap": "샘플 {n}개가 다른 샘플의 바이트와 겹칩니다 — 풀의 {b}가 두 번 이상 점유되어, 한쪽을 편집하면 다른 쪽도 바뀝니다.",
-  "pool.noteOutside": "샘플 {n}개가 8 MB 풀 바깥을 가리킵니다 ({list}) — 모듈 변환이 남기는 묵은 악기 레코드입니다. 소리가 나지 않으며 정리 기능이 제거합니다.",
+  "pool.noteOutside": "샘플 {n}개가 풀 바깥을 가리킵니다 ({list}) — 모듈 변환이 남기는 묵은 악기 레코드입니다. 소리가 나지 않으며 정리 기능이 제거합니다.",
   "pool.noteHoles": "최고 사용 지점 아래에 빈 구간 {n}개, 합계 {b} (최대 {largest}) — 새 샘플은 들어갈 수 있는 첫 구간에 배치됩니다. 프로젝트 \u2192 정리 \u2192 샘플 메모리 조각 모음을 실행하면 빈틈이 위쪽 한 구간으로 합쳐집니다.",
   "pool.noteStale": "여유 공간 중 {b}에 삭제된 샘플의 오디오가 남아 있습니다 — 정리 기능이 지우며, 그전까지는 프로젝트 용량을 차지합니다.",
   "pool.notePacked": "0부터 빈틈없이 배치됨: 구간 {n}개, 빈 공간 없음, 공유 없음.",

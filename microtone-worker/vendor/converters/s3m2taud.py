@@ -7,8 +7,8 @@ Usage:
 Limits:
     - Up to 20 S3M channels (excess disabled; hard error if pattern count
       × channel count > 4095).
-    - Sample bin is 8 MB (8388608 bytes); if all samples together exceed
-      this, every sample is globally resampled down (with c2spd adjusted)
+    - The sample pool grows from 8 MB up to 256 MB; if all samples together
+      exceed that, every sample is globally resampled down (with c2spd adjusted)
       so pitch is preserved.
     - AdLib melody instruments become Taud OPL instruments (Metainstrument type
       8): the instrument's twelve register bytes, played by the engine's own
@@ -58,7 +58,7 @@ from taud_common import (
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
-    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE,
+    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
@@ -623,7 +623,7 @@ def warn_st3_quirks(patterns: list, order_list: list, num_channels: int) -> None
 def build_sample_inst_bin(instruments: list) -> tuple:
     """
     Returns (bin_bytes[786432], offsets_list, slot_ratios).
-    Resamples globally if total exceeds SAMPLEBIN_SIZE; slot_ratios maps Taud
+    Resamples globally if total exceeds SAMPLE_POOL_MAX; slot_ratios maps Taud
     slot → the ratio that slot's sample was resampled by (for TOP_O
     rescaling), and slot 0 — an O before any instrument byte — gets the pass's
     nominal ratio.
@@ -634,8 +634,8 @@ def build_sample_inst_bin(instruments: list) -> tuple:
     total = sum(len(inst.sample_data) for _, inst in pcm_insts)
     ratio = 1.0
     slot_ratios = {}
-    if total > SAMPLEBIN_SIZE:
-        ratio = SAMPLEBIN_SIZE / total
+    if total > SAMPLE_POOL_MAX:
+        ratio = SAMPLE_POOL_MAX / total
         vprint(f"  info: sample bin overflow ({total} bytes); resampling all by {ratio:.4f}")
         slot_ratios[0] = ratio
         for i, inst in pcm_insts:
@@ -648,11 +648,13 @@ def build_sample_inst_bin(instruments: list) -> tuple:
             inst.c2spd        = max(1, round(inst.c2spd * r))
             slot_ratios[i + 1] = r
 
-    sample_bin = bytearray(SAMPLEBIN_SIZE)
+    # The smallest pool (8…256 MiB, item 427) that holds them all.
+    pool_size  = pool_size_for(sum(len(inst.sample_data) for _, inst in pcm_insts))
+    sample_bin = bytearray(pool_size)
     offsets    = {}
     pos        = 0
     for idx, inst in pcm_insts:
-        n = min(len(inst.sample_data), SAMPLEBIN_SIZE - pos)
+        n = min(len(inst.sample_data), pool_size - pos)
         if n <= 0:
             vprint(f"  warning: sample bin full, dropping '{inst.name}'")
             offsets[idx] = 0
@@ -1091,7 +1093,7 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
     # Build sample+instrument bin (shared across subsongs)
     vprint("  building sample/instrument bin…")
     sampleinst_raw, _offsets, sample_ratio = build_sample_inst_bin(instruments)
-    assert len(sampleinst_raw) == SAMPLEINST_SIZE
+    assert is_image_size(len(sampleinst_raw))
     compressed = compress_blob(sampleinst_raw, "sample+inst bin")
     comp_size  = len(compressed)
 

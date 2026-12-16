@@ -16,14 +16,13 @@ import { tuningRatioOf } from "../../core/engine/tables.js";
 import { wideNoteWord, wideNoteFine } from "../../core/engine/state.js";
 import { widenVolume } from "../doc/upgrade.js";
 import {
-  SAMPLEBIN_SIZE, INST_RECORD_SIZE, PATTERN_SIZE_WIDE, CUE_EMPTY, MAX_VOICES,
+  imagePoolSize, INST_RECORD_SIZE, PATTERN_SIZE_WIDE, CUE_EMPTY, MAX_VOICES,
 } from "../../core/format/taud-const.js";
 
 /** How long a note is held for its bounce. */
 export const BOUNCE_SECONDS = 2;
 
 const REF_LEN = 256;                       // the reference square: 128 high, 128 low
-const REF_PTR = SAMPLEBIN_SIZE - REF_LEN;  // parked at the very top of the pool copy
 const REF_PEAK = 127 / 128;                // a u8 $FF / $01 sample point
 const NO_INTERP = 1 << 2;                  // song flags `rrr` = 1: no interpolation
 
@@ -34,6 +33,8 @@ const NO_INTERP = 1 << 2;                  // song flags `rrr` = 1: no interpola
  */
 export function bounceImage(image, refSlot) {
   const out = image.slice();
+  const pool = imagePoolSize(out.length);
+  const REF_PTR = pool - REF_LEN;          // parked at the very top of the pool copy
   for (let i = 0; i < REF_LEN; i++) out[REF_PTR + i] = i < REF_LEN / 2 ? 0xff : 0x01;
   const rec = new Uint8Array(INST_RECORD_SIZE);
   const dv = new DataView(rec.buffer);
@@ -50,7 +51,7 @@ export function bounceImage(image, refSlot) {
   rec[183] = 0xff;
   rec[186] = 1;                            // NNA: note cut
   rec[196] = 0xff;                         // default note volume: full
-  out.set(rec, SAMPLEBIN_SIZE + refSlot * INST_RECORD_SIZE);
+  out.set(rec, pool + refSlot * INST_RECORD_SIZE);
   return out;
 }
 

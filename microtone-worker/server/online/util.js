@@ -11,7 +11,7 @@ export const PROJECT_LIMIT = 8;
 
 /** Per-file ceiling. Real projects stay well under half of it; the ceiling is
  *  there so a slot cannot be used to park something that is not a song. */
-export const SIZE_LIMIT = 10 * 1024 * 1024;
+export const SIZE_LIMIT = 20 * 1024 * 1024;
 
 /** Microtone Touch sketches (.mtsk) have slots of their own, many more of
  *  them: a sketch carries no samples, and its patterns are 64 KiB before

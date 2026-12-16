@@ -535,7 +535,7 @@ export class OnlineSection {
   }
 
   /** An online project's bytes and ETag, with a progress bar while they
-   *  arrive — up to 10 MB, where a silent pause would read as a hang. Null
+   *  arrive — up to 20 MB, where a silent pause would read as a hang. Null
    *  if they could not be had, the popup then saying why. (The popup is the
    *  busy sign here, so the heading's spinner stays out of it.) */
   async fetchProject(p, titleKey) {

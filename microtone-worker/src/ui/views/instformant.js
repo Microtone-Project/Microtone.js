@@ -52,9 +52,11 @@ import { noteToStr } from "../notenames.js";
 import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { showAlert } from "../components/modal.js";
+import { FORMANT_POOL_LIMIT } from "../../../core/format/taud-const.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const POOL_END = 0x800000;
+// The farthest a formant instrument's 24-bit pool range reaches (§7.6).
+const POOL_END = FORMANT_POOL_LIMIT;
 const hex6 = (n) => "$" + (n >>> 0).toString(16).toUpperCase().padStart(6, "0");
 const fmtBytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(2) + " MB"
   : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B");
@@ -445,10 +447,11 @@ export function renderFormantTab(view, inst) {
   const [alo, ahi] = poolSpan(doc);
   const items = [["all", t("fmt.rangeAllItems"), alo, ahi],
     ["none", t("fmt.rangeNone"), FORMANT_RANGE_NONE, FORMANT_RANGE_NONE]];
-  const sampleItems = census.map((e) => [`s${e.ptr}:${e.len}`,
+  const reach = (e, len) => e.ptr + len <= FORMANT_POOL_LIMIT;   // 24-bit pointers
+  const sampleItems = census.filter((e) => reach(e, e.len)).map((e) => [`s${e.ptr}:${e.len}`,
     `${String(e.index).padStart(3, "0")} ${unescapeName(e.name) || t("smp.namePlaceholder")} · ${fmtBytes(e.len)} · ${hex6(e.ptr)}`,
     e.ptr, e.ptr + e.len]);
-  const regionItems = regions.map((r, i) => [`r${r.ptr}:${r.len}`,
+  const regionItems = regions.map((r, i) => [r, i]).filter(([r]) => reach(r, r.len)).map(([r, i]) => [`r${r.ptr}:${r.len}`,
     `R${String(i).padStart(2, "0")} ${unescapeName(r.name) || t("rgn.namePlaceholder")} · ${fmtBytes(r.len)} · ${hex6(r.ptr)}`,
     r.ptr, r.ptr + r.len]);
   const all = [...items, ...sampleItems, ...regionItems];
