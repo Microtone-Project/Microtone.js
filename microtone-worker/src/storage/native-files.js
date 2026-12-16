@@ -132,6 +132,20 @@ export async function writeSoundfont(name, bytes) {
   await writeBytes("soundfonts", name, bytes);
 }
 
+/** The URL a converter writes a soundfont into, a piece at a time, from its
+ *  worker (src/convert/storefile.py): a sound archive of gigabytes never
+ *  passes through the page. */
+export function soundfontStoreBase() {
+  return `${BASE}/soundfonts`;
+}
+
+/** The soundfont `from` (a path in the store, where a converter wrote it)
+ *  moved to `name`, in place of any soundfont of that name. */
+export async function adoptSoundfont(from, name) {
+  if (await stat("soundfonts", name)) await removePath("soundfonts", name);
+  await move("soundfonts", from, name);
+}
+
 export async function readSoundfontIndex() {
   try {
     const index = JSON.parse(new TextDecoder().decode(await readBytes("soundfonts", SOUNDFONT_INDEX)));

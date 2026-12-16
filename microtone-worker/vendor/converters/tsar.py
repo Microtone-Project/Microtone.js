@@ -432,13 +432,16 @@ class TsarWriter:
     WAV files wait in a temporary file until the archive is written, so a
     library of hundreds of megabytes is never held twice."""
 
-    def __init__(self, ref_bpm: int = 125, tmp_dir: str = None):
+    def __init__(self, ref_bpm: int = 125, tmp_dir: str = None, tmp=None):
+        """`tmp`: the file the samples wait in (anything with write, and with
+        seek and read unless the archive's own file can append it — see
+        write()); default a temporary file in `tmp_dir`."""
         self.ref_bpm = int(ref_bpm)
         self.losses = 0            # the header's losses (§3.1): OR in what was done to a sample
         self.programs = []
         self.samples = []          # [(frames, channels, fold, name, wav length, bits)]
         self._by_hash = {}
-        self._tmp = tempfile.TemporaryFile(dir=tmp_dir)
+        self._tmp = tmp if tmp is not None else tempfile.TemporaryFile(dir=tmp_dir)
 
     def add_sample(self, channels, rate: int, name: str = '') -> int:
         """A sample of `channels` (unsigned byte strings of one length, or
@@ -515,10 +518,13 @@ class TsarWriter:
 
     def write(self, path: str, source: str, copyright: str = '', notes: str = '',
               name: str = '', comment: str = '', software: str = 'tsar.py 3',
-              docs=None) -> int:
+              docs=None, out=None) -> int:
         """Write the archive: version 3, an RF64 form (spec §2). `docs`
         [(name, bytes)] are its DOCU chunks (§4.3); None takes
-        default_docs(). -> its size in bytes."""
+        default_docs(). `out`: the file to write it to instead of `path` —
+        anything with write and tell, written from start to end; one with
+        append_file(tmp) takes the samples' temporary file whole. -> its
+        size in bytes."""
         if not source:
             raise ValueError("an archive must name its source")
         src = source.encode('utf-8')[:0xFFFF]
@@ -568,7 +574,8 @@ class TsarWriter:
             si += struct.pack('<QIBBI', off, frames, nch, 0, fold) + _str16(sname)
         assert len(pi) == pi_len and len(si) == si_len
         list_len = lambda n: struct.pack('<I', 0xFFFFFFFF if n > CHUNK_MAX else n)
-        with open(path, 'wb') as fh:
+        fh = out if out is not None else open(path, 'wb')
+        try:
             fh.write(b'RF64' + struct.pack('<I', 0xFFFFFFFF) + b'TSAR')
             fh.write(_chunk(b'ds64', ds))
             fh.write(_chunk(b'tsHD', hd) + _chunk(b'tsPV', pv) + info)
@@ -577,15 +584,20 @@ class TsarWriter:
             for p in self.programs:
                 fh.write(_chunk(b'tsPR', p.payload))
             fh.write(b'LIST' + list_len(wavs_len) + b'wavs')
-            self._tmp.seek(0)
-            while True:
-                block = self._tmp.read(1 << 20)
-                if not block:
-                    break
-                fh.write(block)
+            if hasattr(fh, 'append_file'):
+                fh.append_file(self._tmp)
+            else:
+                self._tmp.seek(0)
+                while True:
+                    block = self._tmp.read(1 << 20)
+                    if not block:
+                        break
+                    fh.write(block)
             for d in docus:
                 fh.write(_chunk(b'DOCU', d))
             assert fh.tell() == total
+        finally:
+            fh.close()
         self._tmp.close()
         return total
 

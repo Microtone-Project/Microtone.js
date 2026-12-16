@@ -11,11 +11,12 @@
 //    | {t:"bnk", id, mode:"list"|"build", bytes, selection?}
 //    | {t:"taudify", id, bytes}   (sf2taudify.py: an .sf2 in, its .taud.sf2.gz out)
 //    | {t:"tsar", id, bytes, source}  (sf2tsar.py: an .sf2 in, its .tsar out)
-//    | {t:"sfz", id, root, name, files: [{path, file}], exs?}
+//    | {t:"sfz", id, root, name, files: [{path, file}], exs?, store?}
 //                                 (sfz2tsar.py, or exs2tsar.py with `exs`: a folder
 //                                  of instruments in, ONE .tsar out)
 // out: {t:"status", id, line} / {t:"progress", id, value} stream, then
-//      {t:"done", id, bytes, programs?} | {t:"done", id, parts: [{name, bytes}]} (sfz)
+//      {t:"done", id, bytes, programs?} | {t:"done", id, parts: [{name, bytes} | {name, stored}]} (sfz:
+//      `stored`, with `store`, the path in the shell's store the archive was written to)
 //      | {t:"error", id, message}
 
 import {
@@ -89,11 +90,14 @@ function jobSpec(m) {
     // each one (WORKERFS): an orchestra's samples never sit in memory whole.
     return {
       label: `converting ${m.name}…`,
-      ...sfzJob(`/sfz/${m.root}`, "/out.tsar", "/out.json", m.name, m.root, { exs: !!m.exs }),
+      // on the desktop the archive goes straight into the shell's store (its name there)
+      ...sfzJob(`/sfz/${m.root}`, m.store ? `${m.name}.tsar` : "/out.tsar", "/out.json", m.name, m.root,
+                { exs: !!m.exs, store: m.store ?? null }),
       inputs: [],
       mount: { path: "/sfz", blobs: m.files.map((f) => ({ name: f.path, data: f.file })) },
       output: "/out.json",
       read: (py) => JSON.parse(new TextDecoder().decode(py.FS.readFile("/out.json"))).map((part) => {
+        if (part.stored) return { name: part.name, stored: part.file };
         const bytes = py.FS.readFile(part.file);
         py.FS.unlink(part.file);
         return { name: part.name, bytes };
@@ -235,8 +239,8 @@ self.onmessage = (e) => {
       status(spec.label);
       const out = runConverter(py, { ...spec, onLog: log, release: true });
       if (m.t === "sfz") {
-        const parts = out.map((p) => ({ name: p.name, bytes: p.bytes.slice().buffer }));
-        self.postMessage({ t: "done", id: m.id, parts }, parts.map((p) => p.bytes));
+        const parts = out.map((p) => (p.stored ? p : { name: p.name, bytes: p.bytes.slice().buffer }));
+        self.postMessage({ t: "done", id: m.id, parts }, parts.filter((p) => p.bytes).map((p) => p.bytes));
         return;
       }
       if (out.programs) {

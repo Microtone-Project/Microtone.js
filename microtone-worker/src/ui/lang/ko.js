@@ -815,7 +815,7 @@ export default {
   "sf.minifyNoGain": "{name}은(는) 줄여도 더 작아지지 않아 그대로 두었습니다.",
   "sf.minifyFailed": "{name}을(를) 줄이지 못했습니다: {err}",
   "sf.tooBig": "{name}은(는) 브라우저에서 변환하기에 너무 큽니다. 무거운 부분은 컴퓨터에서 sf2taudify.py로 하고, 만들어진 .taud.sf2.gz를 여기에 추가하면 나머지는 브라우저에서 합니다.",
-  "sf.tooBigFolder": "{name}은(는) 브라우저에서 변환하기에 너무 큽니다. 컴퓨터에서 Microtone 소스 코드의 sfz2tsar.py(EXS24 악기는 exs2tsar.py)로 아카이브를 만든 뒤, 만들어진 .tsar를 여기에 추가하세요.",
+  "sf.tooBigFolder": "{name}은(는) 브라우저에서 변환하기에 너무 큽니다. 데스크톱 앱에서는 변환할 수 있고, 컴퓨터에서 Microtone 소스 코드의 sfz2tsar.py(EXS24 악기는 exs2tsar.py)로 아카이브를 만든 뒤, 만들어진 .tsar를 여기에 추가하세요.",
   "sf.sfzOutside": "{name}의 악기들은 고른 폴더 밖의 {where}에서 샘플을 가져오므로 하나도 변환하지 못했습니다. {name}와(과) {folder}를 함께 담은 폴더를 대신 고르세요.",
   "sf.exsMissing": "{name}의 악기들이 연주하는 샘플이 고른 폴더 안에 없어서(원래 {where} 같은 이름의 폴더에 있던 샘플들입니다) 하나도 변환하지 못했습니다. 악기와 샘플을 함께 담은 폴더를 고르세요. 샘플 없이 배포되는 EXS24 라이브러리도 있습니다.",
   "sf.notSf2": "SoundFont(.sf2)나 사운드 아카이브(.tsar) 파일이 아닙니다",

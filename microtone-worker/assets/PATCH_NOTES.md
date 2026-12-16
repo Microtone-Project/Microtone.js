@@ -31,7 +31,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A stereo SFZ sample keeps its `pan` and `position`, and a Logic decay longer than about 100 seconds is no longer cut short.
 - LFOs on the volume or the filter, which a sound archive cannot carry, are now listed in the archive's notes instead of disappearing without a word.
 - A folder converts faster (a synth library of 600 samples took less than half the time), and one too large for a single SoundFont is no longer built in parts.
-- In a browser, a library this large is still limited by the memory a web page can have; when it runs out, the notice now names `sfz2tsar.py` and `exs2tsar.py`, which make the archive on a computer.
+- In the desktop app, a library of several gigabytes now converts in the app itself: the archive is written straight into the Soundfonts folder as it is made, and only one sample is held in memory at a time (a 2.1 GB, 1759-sample piano library: about 750 MB at most).
+- In a browser, a library this large is still limited by the memory a web page can have; when it runs out, the notice now names `sfz2tsar.py` and `exs2tsar.py`, which make the archive on a computer, or the desktop app does it.
 - `sfz2sf2.py`, which turned a folder of SFZ (or EXS24) instruments into a SoundFont, is gone, and with it the converter downloads it needed.
 
 **A new project starts with instruments to play**: the New Project dialog now begins you with a starter set of fifteen small instruments, the ones Microtone Touch plays.

@@ -387,7 +387,9 @@ void FileStore::handle(const QHttpServerRequest &request, QHttpServerResponder &
     say(responder, Status::BadRequest, QStringLiteral("the store itself cannot be changed"));
     return;
   }
-  const bool creating = method == Method::Put || query.hasQueryItem(QStringLiteral("mkdir"));
+  const bool creating = method == Method::Put || query.hasQueryItem(QStringLiteral("mkdir")) ||
+                        query.hasQueryItem(QStringLiteral("append")) ||
+                        query.hasQueryItem(QStringLiteral("appendFrom"));
   if (creating && !info.exists()) {
     for (const QString &n : names) {
       if (!portableName(n)) {
@@ -449,6 +451,59 @@ void FileStore::handle(const QHttpServerRequest &request, QHttpServerResponder &
       }
       if (!QDir().mkpath(path)) {
         say(responder, Status::InternalServerError, QStringLiteral("cannot make the folder"));
+        return;
+      }
+      responder.write(appHeaders(), Status::NoContent);
+      return;
+    }
+    // A file written a piece at a time: a sound archive the page's converter
+    // makes is gigabytes, more than a webview's worker can hold or send at
+    // once (src/convert/storefile.py). `append` adds the body to the file's
+    // end (making it); `appendFrom=<path>` adds another file of this store,
+    // copied here, never through the page.
+    if (query.hasQueryItem(QStringLiteral("append")) || query.hasQueryItem(QStringLiteral("appendFrom"))) {
+      if (info.isDir()) {
+        say(responder, Status::Conflict, QStringLiteral("a folder is there"));
+        return;
+      }
+      QString from;
+      if (query.hasQueryItem(QStringLiteral("appendFrom"))) {
+        const QStringList fromNames =
+            query.queryItemValue(QStringLiteral("appendFrom"), QUrl::FullyDecoded).split(u'/', Qt::SkipEmptyParts);
+        from = top + u'/' + fromNames.join(u'/');
+        if (fromNames.isEmpty() || !inside(top, from) || !QFileInfo(from).isFile()) {
+          say(responder, Status::BadRequest, QStringLiteral("not a file in the store"));
+          return;
+        }
+      }
+      QDir().mkpath(info.absolutePath());
+      QFile out(path);
+      if (!out.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        say(responder, Status::InternalServerError, QStringLiteral("cannot write it: %1").arg(out.errorString()));
+        return;
+      }
+      if (from.isEmpty()) {
+        const QByteArray body = request.body();
+        if (out.write(body) != body.size()) {
+          say(responder, Status::InternalServerError, QStringLiteral("cannot write it: %1").arg(out.errorString()));
+          return;
+        }
+      } else {
+        QFile in(from);
+        if (!in.open(QIODevice::ReadOnly)) {
+          say(responder, Status::InternalServerError, QStringLiteral("cannot read it"));
+          return;
+        }
+        while (!in.atEnd()) {
+          const QByteArray block = in.read(qint64(1) << 22);
+          if (block.isEmpty() || out.write(block) != block.size()) {
+            say(responder, Status::InternalServerError, QStringLiteral("cannot write it: %1").arg(out.errorString()));
+            return;
+          }
+        }
+      }
+      if (!out.flush()) {
+        say(responder, Status::InternalServerError, QStringLiteral("cannot write it: %1").arg(out.errorString()));
         return;
       }
       responder.write(appHeaders(), Status::NoContent);

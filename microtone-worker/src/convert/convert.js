@@ -180,11 +180,13 @@ export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, si
  * are [{path, file}]: every file of the folder, `path` under `root` as the
  * folder picker gives it (root/sub/x.sfz). The Files are not read here: the
  * worker reads each sample from its File as it gets to it. A worker of its
- * own, as taudifySoundfont.
+ * own, as taudifySoundfont. With `store` (the desktop's soundfont store,
+ * opfs.soundfontStoreBase) the worker writes the archive there itself and a
+ * part is {name, stored}: its path in the store, under converting/.
  */
-export function sfzSoundfonts(files, root, name, { exs = false, onStatus = null, onProgress = null, signal = null } = {}) {
-  return soundfontJob({ t: "sfz", id: 1, root, name, files, exs }, [], { onStatus, onProgress, signal })
-    .then((m) => m.parts.map((p) => ({ name: p.name, bytes: new Uint8Array(p.bytes) })));
+export function sfzSoundfonts(files, root, name, { exs = false, store = null, onStatus = null, onProgress = null, signal = null } = {}) {
+  return soundfontJob({ t: "sfz", id: 1, root, name, files, exs, store }, [], { onStatus, onProgress, signal })
+    .then((m) => m.parts.map((p) => (p.stored ? p : { name: p.name, bytes: new Uint8Array(p.bytes) })));
 }
 
 function soundfontJob(message, transfer, { onStatus, onProgress, signal }) {

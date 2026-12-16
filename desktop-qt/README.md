@@ -202,6 +202,15 @@ theme, the cues view and the polyphony carry over from before the file.
   That module has the same functions, over `/api/files` on the shell's own
   server, behind the same per-launch token, and writes only from the page's
   own origin. A rename or a folder move is a real one, not a copy.
+- **A file written a piece at a time.** A soundfont converted from a folder
+  of SFZ or EXS24 instruments can be gigabytes, more than the page's worker
+  can hold in its wasm32 memory or send in one message. So on the desktop the
+  converter writes its archive straight into the soundfont store from its
+  worker, under `converting/` (`microtone-worker/src/convert/storefile.py`,
+  synchronous requests): `POST …?append` adds the request's body to a file,
+  `POST …?appendFrom=<path>` adds another file of the same store, copied by
+  the shell, never through the page. The page then moves the finished archive
+  into place and indexes it.
 - **Names every system can hold.** The folder may be synced between Windows,
   macOS and Linux. So a name the store CREATES may not have `<>:"|?*` or
   control characters, a trailing dot or space, or be CON, PRN and the like.

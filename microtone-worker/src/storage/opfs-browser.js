@@ -192,6 +192,24 @@ export async function soundfontFile(name) {
  *  openTsar): here the File itself, which slices. */
 export const soundfontSource = soundfontFile;
 
+/** Where a converter may write a soundfont itself: nowhere in a browser
+ *  (null) — its archive comes back to the page as bytes. */
+export function soundfontStoreBase() {
+  return null;
+}
+
+/** The soundfont `from` (a path under the soundfonts folder) moved to
+ *  `name`, in place of any soundfont of that name. */
+export async function adoptSoundfont(from, name) {
+  const dir = await projectsDir(true, SOUNDFONT_DIR);
+  const parts = from.split("/");
+  let sub = dir;
+  for (const p of parts.slice(0, -1)) sub = await sub.getDirectoryHandle(p);
+  const file = await (await sub.getFileHandle(parts.at(-1))).getFile();
+  await writeSoundfont(name, file);
+  await sub.removeEntry(parts.at(-1));
+}
+
 export async function removeSoundfont(name) {
   try {
     const dir = await projectsDir(false, SOUNDFONT_DIR);

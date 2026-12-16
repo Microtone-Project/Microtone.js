@@ -215,3 +215,65 @@ test("sfz2tsar: pitch_veltrack is the cents at velocity 127, in proportion, as b
     assert.ok(Math.abs(z.cents - (20 + (600 * mid) / 127)) < 1e-9, `${z.vels}: ${z.cents} ¢`);
   }
 });
+
+test("sfz2tsar --store (the desktop): the archive is written into the shell's store a piece at a time, the same archive", () => {
+  // The shell's file store as storefile.py sees it (desktop-qt/src/filestore.cpp):
+  // PUT makes a file, ?append adds the body, ?appendFrom another file, DELETE.
+  const files = new Map();
+  const log = [];
+  const pathOf = (u) => decodeURIComponent(u.split("?")[0].replace(/^\/api\/files\/soundfonts\//, ""));
+  globalThis.XMLHttpRequest = class {
+    open(method, url, async) { this.method = method; this.url = url; this.async = async; }
+    send(body) {
+      assert.equal(this.async, false, "synchronous: a worker's converter waits for each");
+      const [path, query = ""] = [pathOf(this.url), this.url.split("?")[1] ?? ""];
+      log.push(`${this.method} ${path}${query ? "?" + query.split("=")[0] : ""}`);
+      const bytes = body ? Uint8Array.from(body) : new Uint8Array(0);
+      if (this.method === "PUT") files.set(path, bytes);
+      else if (this.method === "DELETE") files.delete(path);
+      else if (query === "append") files.set(path, Buffer.concat([files.get(path) ?? new Uint8Array(0), bytes]));
+      else if (query.startsWith("appendFrom=")) {
+        files.set(path, Buffer.concat([files.get(path), files.get(decodeURIComponent(query.slice(11)))]));
+      }
+      this.status = 204;
+      this.responseText = "";
+    }
+  };
+  try {
+    const inputs = library();
+    const made = JSON.parse(new TextDecoder().decode(runConverter(py, {
+      ...sfzJob("/sfz/Lib", "Lib.tsar", "/out.json", "Lib", "Lib", { store: "/api/files/soundfonts" }),
+      inputs, output: "/out.json", onLog: () => {},
+    })));
+    assert.deepEqual(made, [{ name: "Lib", file: "converting/Lib.tsar", stored: true }]);
+    assert.deepEqual([...files.keys()], ["converting/Lib.tsar"], "the samples' file is gone, the archive waits under converting/");
+    assert.ok(log.some((l) => l === "POST converting/Lib.tsar?appendFrom"), "the samples appended by the shell, not through the page");
+    const [inMemory] = archiveOf(library(), "/sfz/Lib");
+    assert.equal(Buffer.compare(Buffer.from(files.get("converting/Lib.tsar")), Buffer.from(inMemory)), 0,
+      "byte for byte the archive made in memory");
+  } finally {
+    delete globalThis.XMLHttpRequest;
+  }
+});
+
+test("sfz2tsar: a region is compiled once, and never answered with another's zones", () => {
+  // An id is only an object's while it lives: a finished file's regions are
+  // let go, and a later region may get one of their ids. The compile cache
+  // holds the region itself, so a stale entry is never taken for it.
+  lay(library());
+  const got = JSON.parse(py.runPython(`
+import json, tsar_common, sfz, sfz2tsar
+bank = tsar_common.Bank()
+c = sfz2tsar.Compiler(bank)
+gone = tsar_common.Unsupported()
+regions = sfz.parse_sfz('/sfz/Lib/Pads/pad.sfz', '/sfz/Lib/Pads')
+for r in regions:
+    r.ctl['sfz_dir'], r.ctl['sfz_root'] = '/sfz/Lib/Pads', '/sfz/Lib'
+r = regions[0]
+c.made[id(r)] = (object(), ['a zone of a region that is gone'])
+zs = c(r, sfz.Ctx(r), lambda cx: 0, gone)
+again = c(r, sfz.Ctx(r), lambda cx: 0, gone)
+json.dumps([[z.sample.name for z in zs], [z is y for z, y in zip(zs, again)]])`));
+  assert.deepEqual(got[0], ["pad"], "its own zone, not the stale entry");
+  assert.deepEqual(got[1], [true], "and the same zone the second time");
+});

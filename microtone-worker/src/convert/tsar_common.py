@@ -686,6 +686,9 @@ class FileSample:
     def at(self, pos):
         return (self.uid, pos)
 
+    def readable(self, start, n):
+        return max(0, n)                 # read() gives silence past the file's ends
+
 
 class Samples:
     """The FileSamples of one conversion, one per (file, channel, direction)."""
@@ -920,7 +923,9 @@ def new_writer(out):
 def write_archive(out, presets, bank, gone, args, name, program_specs, source, notes, software):
     """Every instrument of `presets` (Preset, their zones in `bank`) into
     the archive at `out`, a program each, as program_specs(presets, gone)
-    describes them. -> how many programs were made (0 exits)."""
+    describes them. With `args.store` (the desktop shell's store, below) the
+    archive is written there instead. -> how many programs were made (0
+    exits)."""
     import samplefiles
     progress = progress_printer(args.progress)
     for p in expand(presets):               # the model's own numbering
@@ -933,30 +938,66 @@ def write_archive(out, presets, bank, gone, args, name, program_specs, source, n
     print(f"{name}: {len(presets)} instruments" + (f" (+{turns} turns)" if turns else "")
           + f", {sum(len(z) for _, z in bank.presets.values())} zones, "
           f"{len(bank.samples.made)} samples")
-    writer = new_writer(out)
+    files = StoreTarget(args.store, out) if getattr(args, 'store', None) else None
+    writer = tsar.TsarWriter(ref_bpm=REF_BPM, tmp=files.tmp) if files else new_writer(out)
     try:
         made = add_programs(writer, bank, specs, progress=lambda f: progress(0.05 + 0.9 * f),
                             bits=16 if args.bits16 else 8)
+        if not made:
+            sys.exit("error: no instrument in it could be converted")
+        total = finish_archive(writer, out, args, gone, name, source, notes, software,
+                               files.out if files else None)
+    except BaseException:
+        if files:
+            files.discard()
+        raise
     finally:
         bank.close()
-    if not made:
-        sys.exit("error: no instrument in it could be converted")
+    if files:
+        files.tmp.remove()
+        out = files.out.path
+    print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
+          f"{total / 1048576:.2f} MiB")
+    progress(1.0)
+    if args.manifest:
+        with open(args.manifest, 'w', encoding='utf-8') as fh:
+            json.dump([{'name': name, 'file': out, 'stored': bool(files)}], fh, ensure_ascii=False)
+    return made
+
+
+def finish_archive(writer, out, args, gone, name, source, notes, software, target=None):
+    """The losses, the report and the archive written (to `target` when one
+    is given, else to `out`). -> its size in bytes."""
+    import samplefiles
     L = samplefiles.LOSSES
     writer.losses |= ((tsar.LOSS_8BIT if 'wide' in L and not args.bits16 else 0)
                       | (tsar.LOSS_LOSSY_SOURCE if 'lossy' in L else 0)
                       | (tsar.LOSS_CLIPPED if 'clipped' in L else 0)
                       | (tsar.LOSS_CHANNELS if 'channels' in L else 0))
     left = left_out(gone) + samplefiles.damaged_report()
-    total = writer.write(out, source=source, notes=notes, name=name,
-                         comment=("Left out: " + "; ".join(left) + ".") if left else '',
-                         software=software)
-    print(f"  -> {out}: {made} programs, {len(writer.samples)} samples, "
-          f"{total / 1048576:.2f} MiB")
-    progress(1.0)
-    if args.manifest:
-        with open(args.manifest, 'w', encoding='utf-8') as fh:
-            json.dump([{'name': name, 'file': out}], fh, ensure_ascii=False)
-    return made
+    return writer.write(out, source=source, notes=notes, name=name,
+                        comment=("Left out: " + "; ".join(left) + ".") if left else '',
+                        software=software, out=target)
+
+
+class StoreTarget:
+    """Where an archive goes in the desktop shell's store (`--store`, an
+    /api/files/<store> URL; storefile.py): `out`, the archive, and `tmp`,
+    the file its samples wait in, both under converting/ — out of the
+    library's sight until the page moves the archive into place — and
+    both taken away if the conversion fails."""
+
+    def __init__(self, base, name):
+        import storefile
+        self.out = storefile.StoreFile(base, f"converting/{name}")
+        self.tmp = storefile.StoreFile(base, f"converting/{name}.wavs")
+
+    def discard(self):
+        for f in (self.tmp, self.out):
+            try:
+                f.remove()
+            except OSError:
+                pass
 
 
 def arguments(what):
@@ -973,5 +1014,9 @@ def arguments(what):
                     help="write a JSON list naming the archive: [{\"name\": …, \"file\": …}]")
     ap.add_argument('--progress', action='store_true',
                     help="print 'progress F' lines (0 <= F <= 1) as it works")
+    ap.add_argument('--store', default=None,
+                    help="write the archive into the desktop shell's store at this URL "
+                         "(/api/files/soundfonts; under Pyodide in the app): OUT is its "
+                         "name there, under converting/")
     ap.add_argument('-v', '--verbose', action='store_true')
     return ap.parse_args()

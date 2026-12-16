@@ -351,8 +351,18 @@ export async function addSfzFolder(files, { confirmReplace, exs = false }) {
   if ((stored.some(ours) || jobs.some((j) => j.file === title + EXT)) && !(await confirmReplace(title))) return false;
   jobs.filter((j) => j.file === title + EXT).forEach((j) => cancelJob(j.id));
   const parts = list.map((file) => ({ path: rel(file), file }));
+  // On the desktop the converter writes the archive into the store itself,
+  // under converting/: an archive of gigabytes never passes through the page.
+  const storeBase = opfs.soundfontStoreBase();
   enqueue(title + EXT, title, root, async (opts) => {
-    const made = await sfzSoundfonts(parts, root, title, { ...opts, exs });
+    let made;
+    try {
+      made = await sfzSoundfonts(parts, root, title, { ...opts, exs, store: storeBase });
+    } catch (err) {
+      // a cancelled (ended) or failed converter leaves its parts behind
+      if (storeBase) for (const f of [`${CONVERTING}/${title}${EXT}`, `${CONVERTING}/${title}${EXT}.wavs`]) await opfs.removeSoundfont(f);
+      throw err;
+    }
     // the parts an older library made of the folder go with its archive
     await retireLegacy(title, true);
     return made;
@@ -386,11 +396,13 @@ function enqueue(file, title, source, run, { kind = "convert", readyText = null,
         job.kind = "minify";
         job.progress = 0;
         changed();
-        for (const part of made) part.bytes = await minified(part.bytes, part.name, job.abort.signal, onProgress);
+        // (an archive the converter wrote into the store is kept as made)
+        for (const part of made) if (part.bytes) part.bytes = await minified(part.bytes, part.name, job.abort.signal, onProgress);
       }
       for (const part of made) {
         await retireLegacy(part.name);
-        await store(part.name + EXT, part.bytes, source);
+        if (part.stored) await adopt(part.name + EXT, part.stored, source);
+        else await store(part.name + EXT, part.bytes, source);
       }
       jobs = jobs.filter((j) => j !== job);
       changed();
@@ -419,6 +431,21 @@ function notice(title, body) {
 
 async function store(file, bytes, source) {
   await opfs.writeSoundfont(file, bytes);
+  await indexed(file, source);
+}
+
+/** Where a converter writes an archive into the store itself (the desktop:
+ *  opfs.soundfontStoreBase), until it is done and moved into place. */
+const CONVERTING = "converting";
+
+/** An archive a converter wrote into the store (`from`, under converting/)
+ *  moved into place as `file`, and indexed. */
+async function adopt(file, from, source) {
+  await opfs.adoptSoundfont(from, file);
+  await indexed(file, source);
+}
+
+async function indexed(file, source) {
   const index = await opfs.readSoundfontIndex();
   const title = soundfontTitle(file);
   const note = carriedNotes.get(title);

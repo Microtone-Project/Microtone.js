@@ -831,7 +831,7 @@ export default {
   "sf.minifyNoGain": "{name} is already as small as minifying would make it, so it is kept as it was.",
   "sf.minifyFailed": "{name} could not be minified: {err}",
   "sf.tooBig": "{name} is too large to convert in a browser. sf2taudify.py does the heavy part on a computer; add the .taud.sf2.gz it makes here and the rest is done in the browser.",
-  "sf.tooBigFolder": "{name} is too large to convert in a browser. On a computer, sfz2tsar.py from Microtone's source code (exs2tsar.py for EXS24 instruments) makes the archive; add the .tsar it makes here.",
+  "sf.tooBigFolder": "{name} is too large to convert in a browser. The desktop app converts it, or on a computer sfz2tsar.py from Microtone's source code (exs2tsar.py for EXS24 instruments) makes the archive; add the .tsar it makes here.",
   "sf.sfzOutside": "{name}'s instruments take their samples from {where}, outside the folder you picked, so none of them could be converted. Pick the folder that holds both {name} and {folder} instead.",
   "sf.exsMissing": "The samples {name}'s instruments play are not in the folder you picked (they were kept in folders named {where}), so none of them could be converted. Pick the folder that holds the instruments and their samples both; some EXS24 libraries come without their samples.",
   "sf.notSf2": "not a soundfont (.sf2) or a sound archive (.tsar)",

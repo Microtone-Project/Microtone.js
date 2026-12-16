@@ -77,11 +77,14 @@ class Compiler:
         self.bank, self.infos, self.made = bank, {}, {}
 
     def __call__(self, region, cx, excl_of, gone):
-        # a region plays in every turn it belongs to: compiled (and reported) once
-        zs = self.made.get(id(region))
-        if zs is None:
-            zs = self.made[id(region)] = region_zones(region, cx, excl_of, gone, self.bank, self.infos)
-        return list(zs)
+        # a region plays in every turn it belongs to: compiled (and reported)
+        # once. The cache holds the region too: an id is only an object's while
+        # the object lives, and a finished file's regions are let go.
+        got = self.made.get(id(region))
+        if got is None or got[0] is not region:
+            got = self.made[id(region)] = (region, region_zones(region, cx, excl_of, gone,
+                                                                self.bank, self.infos))
+        return list(got[1])
 
 
 class SfzZone(Zone):

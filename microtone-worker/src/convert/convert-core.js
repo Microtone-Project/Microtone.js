@@ -68,6 +68,11 @@ export const TSAR_COMMON_SOURCE = "tsar_common.py";
  *  zones handed to tsar_common in memory — no SoundFont file between. */
 export const SFZ2TSAR_SOURCE = "sfz2tsar.py";
 
+/** A file in the desktop shell's store, written a piece at a time from the
+ *  worker (src/convert/storefile.py): where a converter given `--store`
+ *  writes its archive, which then never passes through the page. */
+export const STOREFILE_SOURCE = "storefile.py";
+
 /** Logic's EXS24 instruments → Taud Sound Archive (src/convert/exs2tsar.py):
  *  exs24.py reads them as sfz.py's regions, then it is sfz2tsar's. */
 export const EXS2TSAR_SOURCE = "exs2tsar.py";
@@ -114,17 +119,21 @@ export const SOUNDFONT_SOURCES = [
   [SF2TSAR_SOURCE, `src/convert/${SF2TSAR_SOURCE}`],
   [SFZ2TSAR_SOURCE, `src/convert/${SFZ2TSAR_SOURCE}`],
   [EXS2TSAR_SOURCE, `src/convert/${EXS2TSAR_SOURCE}`],
+  [STOREFILE_SOURCE, `src/convert/${STOREFILE_SOURCE}`],
 ];
 
 /** The script and argv the library runs for a folder of instruments: ONE
  *  Taud Sound Archive of the whole folder (round robins and random layers
  *  kept), a manifest naming it, and "progress F" lines — sfz2tsar.py, or
  *  exs2tsar.py when `exs` (its EXS24 instruments instead of its SFZ ones).
- *  `source` is the folder's name as it was picked. */
-export function sfzJob(inPath, outPath, manifestPath, name, source = name, { exs = false } = {}) {
+ *  `source` is the folder's name as it was picked. With `store` (the
+ *  desktop's soundfont store, opfs.soundfontStoreBase) the archive is
+ *  written there, `outPath` its name in it, under converting/. */
+export function sfzJob(inPath, outPath, manifestPath, name, source = name, { exs = false, store = null } = {}) {
   return {
     script: exs ? EXS2TSAR_SOURCE : SFZ2TSAR_SOURCE,
-    argv: [inPath, "-o", outPath, "--manifest", manifestPath, "--name", name, "--source", source, "--progress"],
+    argv: [inPath, "-o", outPath, "--manifest", manifestPath, "--name", name, "--source", source, "--progress",
+           ...(store ? ["--store", store] : [])],
   };
 }
 

@@ -1550,6 +1550,10 @@ class SFSampleHdr:
     def at(self, pos: int):
         return self.start + pos
 
+    def readable(self, start: int, n: int) -> int:
+        """How many frames read(start, n) gives (the chunk may end first)."""
+        return max(0, min(n, self.chunk.count - (self.start + start)))
+
 
 # ── The builder's zone ────────────────────────────────────────────────────────
 # What build_presets, the layer partition, Patch, MonoSample and the record
@@ -1559,6 +1563,7 @@ class SFSampleHdr:
 #   keylo, keyhi, vello, velhi   MIDI keys and velocities 0…127
 #   sample                       a sample object: uid, name, rate, frames,
 #                                read(start, n) -> array('h') of 16-bit frames,
+#                                readable(start, n) -> how many read gives,
 #                                at(pos) -> a hashable identity of that place
 #   a_start, a_end               the window played, frames of `sample`
 #   loop_abs_start, loop_abs_end the loop, frames of `sample`
@@ -2603,32 +2608,115 @@ class MonoSample:
         return (self.pair[0].uid, self.pair[1].uid, self.smp.at(self.a_start), self.frames,
                 self.stereo) if self.pair else (-1, -1, self.smp.at(self.a_start), self.frames, False)
 
-    def render(self, sf: SF2, keep16: bool = False):
+    def render(self, sf: SF2, keep16: bool = False, lazy: bool = False):
         """The 8-bit data (and with `keep16` the 16-bit frames it is the top
-        byte of: a 16-bit archive keeps those)."""
-        if self.data is not None and (self.pcm is not None or not keep16):
+        byte of: a 16-bit archive keeps those). `lazy` (an archive's build,
+        _whole_pool's lazy pool): nothing is read — data and data_r are
+        FrameCounts, as long as the frames would be — and frames_of() reads
+        them when the archive's writer takes them, one sample at a time."""
+        if lazy:
+            if self.data is None:
+                n = min(self.frames, 1 << 24)
+                if self.pair:
+                    m = min(self.smp.readable(self.a_start, n), self.pair[1].readable(self.pair[2], n))
+                    self.data = FrameCount(m)
+                    self.data_r = FrameCount(m) if self.stereo else None
+                else:
+                    self.data = FrameCount(self.smp.readable(self.a_start, n))
+                self.frames = len(self.data)
             return
+        if self.data is not None and not isinstance(self.data, FrameCount) \
+                and (self.pcm is not None or not keep16):
+            return
+        self.data, self.data_r, self.pcm, self.pcm_r = self.frames_of(keep16)
+        self.frames = len(self.data)
+
+    def frames_of(self, keep16: bool = False):
+        """(data, data_r, pcm, pcm_r) as render keeps them: the 8-bit frames,
+        the right channel's, and with `keep16` the 16-bit frames they are the
+        top byte of (None where there is none)."""
         n = min(self.frames, 1 << 24)            # hard sanity cap (16M frames)
+        data_r = pcm = pcm_r = None
         if self.pair:
             la = self.smp.read(self.a_start, n)
             ra = self.pair[1].read(self.pair[2], n)
             m  = min(len(la), len(ra))
             if self.stereo:
-                self.data   = bytes(((la[i] >> 8) + 128) & 0xFF for i in range(m))
-                self.data_r = bytes(((ra[i] >> 8) + 128) & 0xFF for i in range(m))
+                data   = bytes(((la[i] >> 8) + 128) & 0xFF for i in range(m))
+                data_r = bytes(((ra[i] >> 8) + 128) & 0xFF for i in range(m))
                 if keep16:
-                    self.pcm, self.pcm_r = la[:m], ra[:m]
+                    pcm, pcm_r = la[:m], ra[:m]
             else:
                 mix = array.array('h', ((la[i] + ra[i]) >> 1 for i in range(m)))
-                self.data = bytes(((s >> 8) + 128) & 0xFF for s in mix)
+                data = bytes(((s >> 8) + 128) & 0xFF for s in mix)
                 if keep16:
-                    self.pcm = mix
+                    pcm = mix
         else:
             la = self.smp.read(self.a_start, n)
-            self.data = bytes(((s >> 8) + 128) & 0xFF for s in la)
+            data = bytes(((s >> 8) + 128) & 0xFF for s in la)
             if keep16:
-                self.pcm = la
-        self.frames = len(self.data)
+                pcm = la
+        return data, data_r, pcm, pcm_r
+
+
+class FrameCount:
+    """A pooled sample's frames not read yet (MonoSample.render(lazy=True)):
+    only how many there are."""
+    __slots__ = ('n',)
+
+    def __init__(self, n: int):
+        self.n = n
+
+    def __len__(self):
+        return self.n
+
+
+class Lazy:
+    """`n` frames of a pool that read(), a function, gives when asked."""
+    __slots__ = ('n', 'read')
+
+    def __init__(self, n: int, read):
+        self.n, self.read = n, read
+
+    def __len__(self):
+        return self.n
+
+
+class LazyPool:
+    """An archive's virtual pool whose frames are read when the writer takes
+    a slice of it (TsarWriter.add_program takes each sample's channels by
+    their spans): `typecode` 'B' or 'h' as the array it stands for, its parts
+    (Lazy) laid end to end — so a program of gigabytes is never held whole."""
+
+    def __init__(self, bits: int):
+        self.typecode = 'h' if bits == 16 else 'B'
+        self.parts, self.starts, self.size = [], [], 0
+
+    def __len__(self):
+        return self.size
+
+    def extend(self, part):
+        if len(part):
+            self.starts.append(self.size)
+            self.parts.append(part)
+            self.size += len(part)
+
+    def append(self, value):
+        tc = self.typecode
+        self.extend(Lazy(1, lambda: array.array(tc, [value])))
+
+    def __getitem__(self, sl):
+        a, b = sl.start, sl.stop
+        out = array.array(self.typecode)
+        i = max(0, bisect.bisect_right(self.starts, a) - 1)
+        while i < len(self.parts) and self.starts[i] < b:
+            s0, part = self.starts[i], self.parts[i]
+            lo, hi = max(a, s0), min(b, s0 + len(part))
+            if lo < hi:
+                got = part.read()
+                out.extend(got if (lo, hi) == (s0, s0 + len(part)) else got[lo - s0:hi - s0])
+            i += 1
+        return out
 
 
 class Patch:
@@ -3369,7 +3457,7 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
     Trades the genuine sustain loop for full bandwidth + a 10 s decay — useful for
     banks of multi-second far-loop instruments (e.g. Timbres of Heaven)."""
     for ms in pool:
-        ms.render(sf, keep16=not fit and bits == 16)
+        ms.render(sf, keep16=not fit and bits == 16, lazy=not fit)
 
     # Every loop a zone plays out of each pooled sample, in native frames. A
     # resample picks the ratio that keeps the SHORTEST of them a whole number of
@@ -3387,22 +3475,24 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
                     force_synth_loop, vprint)
         sample_bin = _fitted_pool(pool)
     else:
-        sample_bin, spans = _whole_pool(sf, pool, bits)
+        sample_bin, spans = _whole_pool(sf, pool, bits, lazy=True)
     inst_bin = _instrument_records(sf, layer_insts, meta_records, fadeout_override, bpm0)
     if not fit:
         return sample_bin, inst_bin, spans
     return bytes(sample_bin) + bytes(inst_bin)
 
 
-def _whole_pool(sf: SF2, pool: list, bits: int):
+def _whole_pool(sf: SF2, pool: list, bits: int, lazy: bool = False):
     """The SoundFont's samples that `pool` plays, each whole and once, laid end
     to end in a pool of any size whose addresses count frames (the archive's
     virtual pool, TAUD_SOUND_ARCHIVE.md §7.2): a pooled sample is a WINDOW of
     one, its offsets set to where the window lies. A stereo pair is one
     two-channel sample (channel by channel); a window outside its sample
     header, and a pair mixed to mono, is laid out as itself.
+    `lazy` (the pool's samples rendered lazily): a LazyPool, each part read
+    when the writer takes it — the same frames, one sample at a time.
     -> (pool, [(address, frames, channels, rate, name)])"""
-    out = array.array('h' if bits == 16 else 'B')
+    out = LazyPool(bits) if lazy else array.array('h' if bits == 16 else 'B')
     spans, at = [], {}
     silence = 0 if bits == 16 else 0x80
 
@@ -3422,16 +3512,36 @@ def _whole_pool(sf: SF2, pool: list, bits: int):
         16-bit, as `bits`), where its window IS the whole header — used as
         they are, not read again (a reader whose frames are decoded from
         their files, sfz2tsar's, would decode each a second time)."""
+        if lazy:
+            return Lazy(frames, lambda: read_whole(h, frames))
         if have is not None and len(have) == h.frames == frames:
             return array.array('h' if bits == 16 else 'B', have)
+        return read_whole(h, frames)
+
+    def read_whole(h, frames):
         a = conv(h.read(0, max(0, h.frames)))
         a.extend([silence] * (frames - len(a)))
         return a
 
+    def window(ms, right):
+        """`ms`'s own frames (its right channel's if `right`), as the pool keeps them."""
+        if not lazy:
+            if bits == 16:
+                return ms.pcm_r if right else ms.pcm
+            return array.array('B', ms.data_r if right else ms.data)
+        n = len(ms.data)
+
+        def read():
+            data, data_r, pcm, pcm_r = ms.frames_of(bits == 16)
+            if bits == 16:
+                return pcm_r if right else pcm
+            return array.array('B', data_r if right else data)
+        return Lazy(n, read)
+
     def held(ms, right, offset, n, frames):
         """`ms`'s frames (its right channel's if `right`) when its window,
         at `offset`, is all `frames` of its header; else None."""
-        if offset != 0 or n != frames:
+        if lazy or offset != 0 or n != frames:
             return None
         if bits == 16:
             return ms.pcm_r if right else ms.pcm
@@ -3462,9 +3572,9 @@ def _whole_pool(sf: SF2, pool: list, bits: int):
                                   h.rate, h.name)
                 ms.offset = at[key] + o
                 continue
-        chans = [ms.pcm if bits == 16 else array.array('B', ms.data)]
+        chans = [window(ms, False)]
         if ms.data_r:
-            chans.append(ms.pcm_r if bits == 16 else array.array('B', ms.data_r))
+            chans.append(window(ms, True))
         ms.offset = put(chans, ms.rate, ms.name)
         if ms.data_r:
             ms.offset_r = ms.offset + n
