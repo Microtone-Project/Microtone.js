@@ -8,8 +8,9 @@ INFO notices as the archive's source notes, its MIDI addresses.
 
     sf2tsar.py IN.sf2 [-o OUT.tsar] [--16bit] [--copyright TEXT] [--progress] [-v]
 
-The samples go in as the soundfont has them, 8-bit (the top byte of each
-frame) or with --16bit all sixteen bits; see tsar_common.py for what a
+The samples go in as the soundfont has them, 8-bit (raised to full scale,
+then the top byte of each frame, the players attenuated by as much) or with
+--16bit all sixteen bits; see tsar_common.py for what a
 program holds.
 """
 import argparse

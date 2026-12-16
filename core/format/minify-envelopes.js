@@ -17,6 +17,7 @@
 
 import { MINIFLOAT_LUT } from "../engine/minifloat.js";
 import { nearestMinifloat, synthDecayVolEnv } from "./samplefit.js";
+import { lowered } from "./sample-gain.js";
 
 const BLOCK = 54;                      // LOOP word, SUSTAIN word, 25 nodes
 const PRESENT = 0x2000, WRAP = 0x20, CARRY = 0x40, ROLE_FILTER = 0x80;
@@ -326,4 +327,58 @@ export function layCurves(records, entries, recCurve, patchCurve, fades) {
     }
   }
   return { fades: addFades, notes: [...new Set(notes)] };
+}
+
+/**
+ * Takes back the gains a program's samples were raised by (sample-gain.js,
+ * TAUD_SOUND_ARCHIVE.md §8.1): each record's and patch's initial attenuation
+ * lowered by its sample's. A patch that played its record's attenuation and
+ * now differs from it gets an `x` block of its own: the record's fadeout,
+ * filter and the lowered attenuation, its fadeout time with it (as layCurves
+ * gives one). In place.
+ * @param records Map(slot → 256-byte record)
+ * @param entries [{slot, patches: [{k, bytes}]}] (Ixmp), bytes replaced
+ * @param recGain Map(slot → eighths), patchGain Map(patch object → eighths):
+ *        the gain of what each plays; a player not named (or null: its
+ *        sample is silent) is left as it is
+ * @param fades the program's IFdt entries (parseFadeTimes), and any added
+ * @returns the IFdt entries to add: [{slot, patch, seconds}]
+ */
+export function lowerAttenuation(records, entries, recGain, patchGain, fades) {
+  const recFadeSec = new Map(), patchHasFade = new Set();
+  for (const f of fades) {
+    if (f.patch === null) { if (!recFadeSec.has(f.slot)) recFadeSec.set(f.slot, f.seconds); }
+    else patchHasFade.add(`${f.slot}:${f.patch}`);
+  }
+  const old = new Map();
+  for (const [slot, r] of records) {
+    old.set(slot, r[251]);
+    const g = recGain.get(slot);
+    if (g) r[251] = lowered(r[251], g);
+  }
+  const add = [];
+  for (const e of entries) {
+    const r = records.get(e.slot);
+    const recOld = old.get(e.slot) ?? 0, recNew = r ? r[251] : 0;
+    for (const p of e.patches) {
+      const g = patchGain.get(p);
+      if (g === undefined || g === null) continue;
+      const q = patchParts(p.bytes);
+      if (q.x) {
+        if (g) { q.x[14] = lowered(q.x[14], g); p.bytes = joinPatch(q); }
+        continue;
+      }
+      const octet = lowered(recOld, g);
+      if (octet === recNew || !r) continue;
+      const f = recordFilter(r);
+      q.x = new Uint8Array(15);
+      q.x[0] = f.sf ? 1 : 0;
+      w16(q.x, 8, r[172] | ((r[173] & 0x0f) << 8)); w16(q.x, 10, f.cutoff); w16(q.x, 12, f.res);
+      q.x[14] = octet;
+      p.bytes = joinPatch(q);
+      const sec = recFadeSec.get(e.slot);
+      if (sec !== undefined && !patchHasFade.has(`${e.slot}:${p.k}`)) add.push({ slot: e.slot, patch: p.k, seconds: sec });
+    }
+  }
+  return add;
 }

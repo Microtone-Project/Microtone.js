@@ -16,33 +16,35 @@
 //                        5 Hz, 0.5 s delay), 43–85 the modulation LFO (40
 //                        cents, 3 Hz, no delay), 86–127 the vibrato LFO 300
 //                        cents deep (a sound effect, not a vibrato)
-// Deterministic: the noise is an LCG, not Math.random.
+// Deterministic: the noise is an LCG, not Math.random. `level` scales every
+// sample (20000: about −2 dBFS at its loudest; 30000 clips it at full scale).
 
 const FULL_RANGE = 0x7f00;
 
-function tone(n, freq, rate, envEnd, seed) {
+function tone(n, freq, rate, envEnd, seed, level = 20000) {
   const out = new Int16Array(n);
   let s = seed >>> 0;
+  const noise = level === 20000 ? 60 : (60 * level) / 20000;   // the noise follows the level
   for (let i = 0; i < n; i++) {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     const env = Math.max(0, 1 - i / envEnd) ** 2;
-    const x = 20000 * env * (Math.sin((2 * Math.PI * freq * i) / rate) +
-      0.3 * Math.sin((2 * Math.PI * freq * 2.01 * i) / rate)) + ((s >>> 16) / 65536 - 0.5) * 60;
+    const x = level * env * (Math.sin((2 * Math.PI * freq * i) / rate) +
+      0.3 * Math.sin((2 * Math.PI * freq * 2.01 * i) / rate)) + ((s >>> 16) / 65536 - 0.5) * noise;
     out[i] = Math.max(-32768, Math.min(32767, Math.round(x)));
   }
   return out;
 }
 
 /** The SoundFont's bytes. */
-export function makeStereoSf2({ vibrato = false } = {}) {
+export function makeStereoSf2({ vibrato = false, level = 20000 } = {}) {
   const samples = [ // name, data, rate, link, type (1 mono, 2 right, 4 left)
-    ["A(L)", tone(100000, 440, 44100, 110000, 1), 44100, 1, 4],
-    ["A(R)", tone(100000, 443, 44100, 90000, 2), 44100, 0, 2],
-    ["B(L)", tone(80000, 220, 32000, 100000, 3), 32000, 3, 4],
-    ["B(R)", tone(80000, 331, 32000, 90000, 4), 32000, 2, 2],
-    ["C(L)", tone(20000, 500, 32000, 18000, 5), 32000, 0, 1],
-    ["C(R)", tone(20000, 505, 32000, 12000, 6), 32000, 0, 1],
-    ["D", tone(12000, 600, 32000, 12000, 7), 32000, 0, 1],
+    ["A(L)", tone(100000, 440, 44100, 110000, 1, level), 44100, 1, 4],
+    ["A(R)", tone(100000, 443, 44100, 90000, 2, level), 44100, 0, 2],
+    ["B(L)", tone(80000, 220, 32000, 100000, 3, level), 32000, 3, 4],
+    ["B(R)", tone(80000, 331, 32000, 90000, 4, level), 32000, 2, 2],
+    ["C(L)", tone(20000, 500, 32000, 18000, 5, level), 32000, 0, 1],
+    ["C(R)", tone(20000, 505, 32000, 12000, 6, level), 32000, 0, 1],
+    ["D", tone(12000, 600, 32000, 12000, 7, level), 32000, 0, 1],
   ];
   const smplParts = [];
   const shdr = [];

@@ -26,6 +26,7 @@ import { addSoundfontFiles } from "../sflibrary.js";
 import { openTsar, programBank, TSAR_NO_BANK, TSAR_NO_PROGRAM, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT }
   from "../../../core/format/tsar.js";
 import { tsarBank } from "../../doc/tsarbank.js";
+import { foldLevels } from "../../doc/levelfold.js";
 import { renderInstrumentPreview } from "../../../core/audio/offline-render.js";
 import { SamplePreview } from "../samplepreview.js";
 
@@ -492,7 +493,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
         } else {
           const tsii = await buildSf2Bank(sf2Bytes, selection,
             { bpm, stereo: stereoBox.checked, onStatus: status });
-          src = new Document(parseTaud(tsii));
+          src = new Document(foldLevels(parseTaud(tsii)));
           topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
         }
         const plan = planImport(store.doc, src, topLevel);

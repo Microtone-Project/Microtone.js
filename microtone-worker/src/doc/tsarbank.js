@@ -12,7 +12,9 @@
 // first loses the Ixmp patches that song never strikes — Housekeeping's patch
 // cleanup, run on the program alone with the song's triggers for its slot —
 // before anything is fitted, so the fit shrinks no sample the song does not
-// need room for.
+// need room for. Each program's attenuation is then folded into the knobs a
+// person turns — Global Volume, or a layer's Mix Volume — its players brought
+// to unity (levelfold.js) — except for Motif, whose songs keep their bytes.
 
 import { Document } from "./document.js";
 import { planImport, applyPlan } from "./bankmerge.js";
@@ -20,6 +22,7 @@ import { programBank, programBanks, bankParsed, programAt, looseBank } from "../
 import { SAMPLEINST_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
 import { collectCellDemands, copyDemand, planIxmpCleanup } from "./cleanup.js";
 import { cleanupBankOp } from "./ops.js";
+import { foldLevels } from "./levelfold.js";
 
 /**
  * @param arc       an open archive (openTsar)
@@ -31,15 +34,19 @@ import { cleanupBankOp } from "./ops.js";
  *          tpif over an empty bank): keep only the patches it can strike
  * @param opts.budget the pool bytes the programs may take together (§9.4):
  *          the free space of the project they go to; a whole pool by default
+ * @param opts.keepLevels leave the attenuation where the archive has it
+ *          (Motif: a program builds the bytes it always did) rather than
+ *          folding it into Global Volume / Mix Volume (levelfold.js)
  * @returns {Promise<{doc: Document, roots: number[]}>} the bank, and the slot
  *          each program's instrument landed in. A pool that cannot take a
  *          program throws an Error with `pool: true` (a version 1 archive,
  *          whose programs are imported as they are, or a budget too small
  *          for the programs' own instruments).
  */
-export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, budget = POOL_MAX } = {}) {
+export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, budget = POOL_MAX, keepLevels = false } = {}) {
   const bank = new Document(bankParsed(new Uint8Array(SAMPLEINST_SIZE)));
   const roots = [];
+  const levels = keepLevels ? (b) => b : foldLevels;
   const demands = trim ? collectCellDemands(trim) : null;
   const demandOf = (k) => {
     const d = demands.get(k + 1);
@@ -51,7 +58,7 @@ export async function tsarBank(arc, programs, { bpm = null, fold = false, onProg
     sources = [];
     for (const [k, i] of programs.entries()) {
       onProgress?.(0.5 * k / programs.length);
-      const src = new Document(await programBank(arc, i, { bpm, fold }));
+      const src = new Document(levels(await programBank(arc, i, { bpm, fold })));
       if (demands) {
         const cut = planIxmpCleanup(src, { demands: demandOf(k) });
         if (!cut.noop) cleanupBankOp(cut).apply(src);
@@ -63,7 +70,7 @@ export async function tsarBank(arc, programs, { bpm = null, fold = false, onProg
       bpm, fold, budget, onProgress: (f) => onProgress?.(0.9 * f),
       trim: demands ? (k, lp) => trimLoose(lp, demandOf(k)) : null,
     });
-    sources = banks.map((b) => new Document(b));
+    sources = banks.map((b) => new Document(levels(b)));
   }
   for (const [k, src] of sources.entries()) {
     const plan = planImport(bank, src, [1]);

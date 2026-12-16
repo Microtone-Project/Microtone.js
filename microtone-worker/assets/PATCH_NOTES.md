@@ -6,7 +6,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 ## Version 5.4.0 (2026-12-17)
 
-**Two gigabits of sample RAM**: a project's sample memory now grows from 8 MB up to 256 MB as you fill it, so big multisampled instruments, whole soundfont banks and long recordings fit without being squeezed down.
+**Two gigabits of sample memory**: a project's sample memory now grows from 8 MB up to 256 MB as you fill it, so big multisampled instruments, whole soundfont banks and long recordings fit without being squeezed down.
 
 - A new project still starts with 8 MB. When an import, a recording, a copy or a conversion needs more room, the memory doubles — 16, 32, 64, 128, then 256 MB — and everything already in it stays where it was; undo gives the room back, and so do Housekeeping and **Defragment sample memory** when they empty the top of it.
 - Modules, MIDI files and soundfont programs are no longer resampled to fit 8 MB: their samples keep their full quality until the 256 MB are full.
@@ -45,6 +45,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - In the desktop app, a library of several gigabytes now converts in the app itself: the archive is written straight into the Soundfonts folder as it is made, and only one sample is held in memory at a time (a 2.1 GB, 1759-sample piano library: about 750 MB at most).
 - In a browser, a library this large is still limited by the memory a web page can have; when it runs out, the notice now names `sfz2tsar.py` and `exs2tsar.py`, which make the archive on a computer, or the desktop app does it.
 - `sfz2sf2.py`, which turned a folder of SFZ (or EXS24) instruments into a SoundFont, is gone, and with it the converter downloads it needed.
+
+**Quietly recorded soundfonts keep their detail**: a sample library recorded well below full scale no longer turns to noise in the soundfont library — each sample is brought up to full scale before it is stored in 8 bits, and the instrument is turned down by as much, so it plays at the level it always had.
+
+- This happens when a soundfont, an SFZ folder or an EXS folder is added, and when a 16-bit library is minified.
+- The soft layers of a multisampled piano now sound like a piano played softly instead of a hiss; before, a sample peaking 40 dB down kept barely one step of its 8 bits.
+- A library added before this version keeps the samples it was stored with: add it again to get them back with their detail.
+- An instrument from the library now comes into a project with its level on its **Global volume** (a layered one: its layers' **mix**), and its zones as loud as they go: a quiet library arrives with a low Global volume that one turn brings up, instead of thousands of zones each turned down where no control reaches them.
 
 **A new project starts with instruments to play**: the New Project dialog now begins you with a starter set of fifteen small instruments, the ones Microtone Touch plays.
 

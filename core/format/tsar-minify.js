@@ -5,8 +5,9 @@
 //
 // Every window a program plays (§9.4 step 1: a span of one channel of one
 // sample, with its second channel where a patch plays it in stereo) becomes a
-// sample of its own: 8-bit (a 16-bit one by its top byte, as an import takes
-// it), at its own rate — never resampled — and at most 65535 frames. A longer
+// sample of its own: 8-bit (a 16-bit one raised to full scale and taken by its
+// top byte, its players' attenuation lowered by as much: sample-gain.js), at
+// its own rate — never resampled — and at most 65535 frames. A longer
 // window is cut there: after its loop where its first player's loop ends
 // inside the cut, else as its onset and ONE long loop (minify-loop.js),
 // computed from the samples at their own depth, under curves that give the
@@ -34,7 +35,8 @@ import { ixmpChanByteOffset } from "./taud-const.js";
 import { SAMPLE_LEN_LIMIT, SF2_LOOP_HINT, synthSustainLoop } from "./samplefit.js";
 import { TsarBuilder } from "./tsar-write.js";
 import { longLoop } from "./minify-loop.js";
-import { layCurves } from "./minify-envelopes.js";
+import { layCurves, lowerAttenuation } from "./minify-envelopes.js";
+import { normalGain, gainOf, raise16 } from "./sample-gain.js";
 import { ILUP_FOURCC, ILUP_RECORD, LOOP_FORWARD, PHASE_ALWAYS, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
 
 const RECORD_REF = 0xffff;          // IGeo's (and IFdt's) patch field: the record's own sample
@@ -91,6 +93,58 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
 
   const b = new TsarBuilder({ refBpm: arc.refBpm });
   b.losses = arc.losses;            // the original's, and what this adds (§3.1)
+
+  // A 16-bit sample is raised to full scale before its top byte is taken, and
+  // its players' attenuation lowered by as much (sample-gain.js, §8.1): one
+  // gain for the samples a window plays together, as near full scale as
+  // every program's players of them can take back.
+  const parent = new Map();
+  const find = (n) => { while (parent.has(n)) n = parent.get(n); return n; };
+  for (const plan of plans) {
+    if (plan.carry) continue;
+    for (const u of plan.users) {
+      if (!u.r) continue;
+      const x = find(u.at.n), y = find(u.r.n);
+      if (x !== y) parent.set(y, x);
+    }
+  }
+  const members = new Map(), octets = new Map();      // group → its samples, its players' octets
+  for (const n of extent.keys()) {
+    const k = find(n);
+    if (!members.has(k)) { members.set(k, []); octets.set(k, new Set()); }
+    members.get(k).push(n);
+  }
+  for (const plan of plans) {
+    if (plan.carry) continue;
+    for (const u of plan.users) {
+      const pb = u.patch?.bytes;
+      octets.get(find(u.at.n)).add(pb && (pb[0] & 0x80) ? pb[31 + 14] : plan.records.get(u.slot)?.[251] ?? 0);
+    }
+  }
+  const gains = new Map();          // group → { g: eighths (null: silent), gain: linear }
+  const gainFor = async (n) => {
+    const k = find(n);
+    let x = gains.get(k);
+    if (x) return x;
+    let peak = 0, wide = true;
+    for (const m of members.get(k)) {
+      const pc = await pcmOf(m);
+      if (pc.bits !== 16) { wide = false; break; }
+      const [lo, hi] = extent.get(m), d = pc.data;
+      for (let i = lo * pc.channels; i < hi * pc.channels; i++) { const v = d[i] < 0 ? -d[i] : d[i]; if (v > peak) peak = v; }
+    }
+    const g = !wide ? 0 : peak === 0 ? null : normalGain(peak, [...octets.get(k)]);
+    gains.set(k, (x = { g, gain: g ? gainOf(g) : 1 }));
+    return x;
+  };
+  /** A span's 8-bit frames: a 16-bit one raised by `gain` (linear) before its top byte is taken. */
+  const frames8 = (pc, at, len, gain) => {
+    if (gain === 1 || pc.bits !== 16) return spanFrames(pc, at, len);
+    const out = new Uint8Array(len), ch = pc.channels, d = pc.data;
+    for (let f = 0; f < len; f++) out[f] = ((raise16(d[(at.off + f) * ch + at.c], gain) >> 8) + 128) & 0xff;
+    return out;
+  };
+
   const pcm = new Map();
   let pcmBytes = 0;
   const pcmOf = async (n) => {
@@ -110,9 +164,10 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
     if (!p) {
       const s = arc.samples[n];
       const [lo, hi] = extent.get(n);
+      const { gain } = await gainFor(n);
       const pc = await pcmOf(n);
       const chans = [];
-      for (let c = 0; c < s.channels; c++) chans.push(spanFrames(pc, { c, off: lo }, hi - lo));
+      for (let c = 0; c < s.channels; c++) chans.push(frames8(pc, { c, off: lo }, hi - lo, gain));
       parts.set(n, (p = { n: b.addSample(chans, pc.rate, s.name), lo, frames: hi - lo, channels: s.channels }));
     }
     return p;
@@ -151,8 +206,9 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
       const key = windowKey(u);
       let w = windows.get(key);
       if (!w) {
-        let data = spanFrames(await pcmOf(at.n), at, u.len);
-        let dataR = r ? spanFrames(await pcmOf(r.n), r, u.len) : null;
+        const { gain } = await gainFor(at.n);
+        let data = frames8(await pcmOf(at.n), at, u.len, gain);
+        let dataR = r ? frames8(await pcmOf(r.n), r, u.len, gain) : null;
         let synth = null, curve = null, count = null;
         if (data.length > SAMPLE_LEN_LIMIT && oneShot.has(key)) {
           log?.(`'${arc.samples[at.n].name}' ${u.len} frames, a one-shot: kept whole`);
@@ -168,6 +224,7 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
             const pc = await pcmOf(at.n);
             const chans = [floatSpan(pc, at, u.len)];
             if (r) chans.push(floatSpan(await pcmOf(r.n), r, u.len));
+            if (gain !== 1) for (const x of chans) for (let f = 0; f < x.length; f++) x[f] *= gain;
             const ll = longLoop(chans, pc.rate, { authorLoop: looped ? [u.ls, u.le] : null, limit: SAMPLE_LEN_LIMIT });
             if (ll) {
               [data, dataR = null] = ll.chans;
@@ -254,6 +311,13 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
     for (const s of prog.sections) if (s.fourcc === "IFdt") fadeSec.push(...parseFadeTimes(s.payload));
     const laid = layCurves(records, entries, recCurve, patchCurve, fadeSec);
     for (const m of laid.notes) log?.(`'${e.name}': ${m}`);
+    // the gains the samples were raised by, taken back by their players
+    const recGain = new Map(), patchGain = new Map();
+    for (const u of users) {
+      const { g } = await gainFor(u.at.n);
+      if (u.patch) patchGain.set(u.patch, g); else recGain.set(u.slot, g);
+    }
+    const addFades = [...laid.fades, ...lowerAttenuation(records, entries, recGain, patchGain, [...fadeSec, ...laid.fades])];
     // ILup: the program's own entries follow their samples (a cut window's are
     // gone with what it cut); ours count the passes of a loop that ends
     const oldLoops = [];
@@ -291,10 +355,10 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
         if (!geoDone) geoSection();
       } else if (s.fourcc === ILUP_FOURCC) {
         if (!loopsDone) loopsSection();
-      } else if (s.fourcc === "IFdt" && laid.fades.length) {
+      } else if (s.fourcc === "IFdt" && addFades.length) {
         // a patch that took a fadeout of its own from its record takes the time with it (§7.4)
-        const add = new Uint8Array(8 * laid.fades.length), dv = new DataView(add.buffer);
-        laid.fades.forEach((f, k) => { dv.setUint16(8 * k, f.slot, true); dv.setUint16(8 * k + 2, f.patch, true); dv.setFloat32(8 * k + 4, f.seconds, true); });
+        const add = new Uint8Array(8 * addFades.length), dv = new DataView(add.buffer);
+        addFades.forEach((f, k) => { dv.setUint16(8 * k, f.slot, true); dv.setUint16(8 * k + 2, f.patch, true); dv.setFloat32(8 * k + 4, f.seconds, true); });
         const p = new Uint8Array(s.payload.length + add.length);
         p.set(s.payload); p.set(add, s.payload.length);
         sections.push({ fourcc: s.fourcc, payload: p });

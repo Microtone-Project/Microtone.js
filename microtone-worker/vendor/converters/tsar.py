@@ -515,15 +515,18 @@ class TsarWriter:
 
     def add_program(self, name: str, records: dict, pool, spans, sections=(),
                     bank: int = NO_BANK, program: int = NO_PROGRAM, flags: int = 0,
-                    pool_size: int = None) -> int:
+                    pool_size: int = None, quantise=None) -> int:
         """One program: `records` {slot: 256 bytes} with slot 1 present; `pool`
         its virtual pool as the records' pointers see it, one item a frame
         (bytes-like, or an array('h') of 16-bit frames); `spans` [(address,
         frames, channels, rate, name)] — every sample it plays, channel by
         channel at its address; `sections` [(fourcc, payload)]; `pool_size`
         the bytes it takes in a Taud pool once fitted (spec §4.1; default the
-        virtual pool's end). -> the program's number."""
-        if 1 not in records:
+        virtual pool's end). `quantise(address, channels)` (a 16-bit pool):
+        the channels as the archive stores them, 8-bit byte strings — called
+        for each span before `records` and `sections`, which may then be
+        functions of no argument that give them. -> the program's number."""
+        if not callable(records) and 1 not in records:
             raise ValueError(f"program '{name}': no record in slot 1")
         mp = []
         multi = False
@@ -531,7 +534,9 @@ class TsarWriter:
             if frames <= 0:
                 continue
             chans = [pool[addr + k * frames:addr + (k + 1) * frames] for k in range(nch)]
-            if sample_bits(pool) == 8:
+            if quantise is not None:
+                chans = quantise(addr, chans)
+            elif sample_bits(pool) == 8:
                 chans = [bytes(c) for c in chans]
             mp.append((addr, self.add_sample(chans, rate, sname), frames * nch))
             multi = multi or nch > 1
@@ -540,6 +545,12 @@ class TsarWriter:
                 raise ValueError(f"program '{name}': map entries overlap at ${a1:06X}")
         if mp and mp[-1][0] + mp[-1][2] > U32_MAX:
             raise ValueError(f"program '{name}': map runs past 2^32 frames")
+        if callable(sections):            # first: making them may rewrite the records
+            sections = sections()
+        if callable(records):
+            records = records()
+        if 1 not in records:
+            raise ValueError(f"program '{name}': no record in slot 1")
         p = _Program()
         p.name, p.bank, p.program = name, bank, program
         p.flags = flags | (FLAG_MULTICHANNEL if multi else 0)

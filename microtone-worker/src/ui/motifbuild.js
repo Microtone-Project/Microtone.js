@@ -69,7 +69,7 @@ export function startMotifBuild(source, { resolveSoundfont, resolvePack, onProgr
               return;
             }
             if (sf2.kind === "tsar") {
-              const { doc } = await tsarBank(sf2.arc, tsarSelection(sf2.arc, m.selection), { bpm: m.bpm, fold: true });
+              const { doc } = await tsarBank(sf2.arc, tsarSelection(sf2.arc, m.selection), { bpm: m.bpm, fold: true, keepLevels: true });
               if (settled) return;
               const bank = { sampleInstImage: doc.sampleInstImage, ixmp: doc.ixmp, projSections: doc.projSections };
               worker.postMessage({ t: "bank", bank }, [bank.sampleInstImage.buffer]);

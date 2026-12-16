@@ -177,7 +177,8 @@ function sineArchive(specs) {
   for (const { frames, rate = 44100, loop = null, mode = 1, name, env = null } of specs) {
     const data = new Uint8Array(44 + 2 * frames);
     const pcm = new DataView(data.buffer, 44);
-    for (let f = 0; f < frames; f++) pcm.setInt16(2 * f, Math.round(20000 * Math.sin(f * 0.05) * (1 - f / (2 * frames))), true);
+    // at full scale: a minify keeps it as it is (a quieter one is raised, TAUD_SOUND_ARCHIVE.md §8.1)
+    for (let f = 0; f < frames; f++) pcm.setInt16(2 * f, Math.round(32767 * Math.sin(f * 0.05) * (1 - f / (2 * frames))), true);
     // a 16-bit WAV, as a soundfont's archive keeps one (--16bit)
     const head = wavFile8([new Uint8Array(0)], rate);
     data.set(head.subarray(0, 44));

@@ -22,7 +22,8 @@ instruments become the archive's source notes. The rules are
 TAUD_CONVERSION_NOTES.md "SFZ instruments".
 
 The samples go in as the files have them, every frame at its own rate, 8-bit
-(the top byte) or with --16bit sixteen bits; wider ones are rounded to 16
+(raised to full scale, then the top byte; tsar_common.Normaliser) or with
+--16bit sixteen bits; wider ones are rounded to 16
 bits on the way (samplefiles.to_int16), and the archive's header says what
 was lost.
 """

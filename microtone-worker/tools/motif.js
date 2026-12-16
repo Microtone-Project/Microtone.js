@@ -84,7 +84,7 @@ async function sf2Bank(selection, { bpm, soundfont }) {
     // an archive's programs, mono, fades fitted to the song: what the app does
     try {
       const arc = await openTsar(bytes);
-      const { doc } = await tsarBank(arc, tsarSelection(arc, selection), { bpm, fold: true });
+      const { doc } = await tsarBank(arc, tsarSelection(arc, selection), { bpm, fold: true, keepLevels: true });
       return { sampleInstImage: doc.sampleInstImage, ixmp: doc.ixmp, projSections: doc.projSections };
     } catch (err) {
       throw new MotifError(err.message);

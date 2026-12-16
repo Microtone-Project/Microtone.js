@@ -16,12 +16,14 @@ still exactly one zone → Taud mapping.
     exs2tsar.py  a folder of .exs      (exs24.py → sfz.py's regions)
 
 The samples go in as the source has them: every frame, at their own rate,
-8-bit — the top byte of each 16-bit frame, as a conversion takes it — or
-16-bit. Nothing is resampled, cut or looped: a sample longer or faster than
+8-bit — raised to full scale, then the top byte of each 16-bit frame, every
+record and patch that plays it attenuated by as much (Normaliser; spec
+§8.1) — or 16-bit, as they came. Nothing is resampled, cut or looped: a sample longer or faster than
 a record's 16-bit fields hold has its geometry whole in the program's IGeo
 section, and an import fits it (samplefit.py's rules, run by the app as
 core/format/samplefit.js), so a program imported at a tempo is the bank
-sf2bank.py builds of that preset at that tempo. Each record and patch also
+sf2bank.py builds of that preset at that tempo (but for a sample below full
+scale, which keeps its bits under a lower attenuation). Each record and patch also
 keeps the zone it was made from — generators, modulators and sample header —
 in the ISrc section, for what a later engine can do that today's cannot.
 Stereo pairs stay stereo: one two-channel sample, whose mono fold the reader
@@ -206,6 +208,116 @@ def _extra_of(z, fadeout):
     sf_s, cut_s, res_s, _ = _zone_filter_sf(z)
     return {'fadeout': fadeout, 'filter_sf_mode': sf_s, 'default_cutoff': cut_s,
             'default_resonance': res_s, 'initial_attenuation': atten_cb_to_octet(z.atten_cb)}
+
+
+# ── An 8-bit sample brought to full scale (TAUD_SOUND_ARCHIVE.md §8.1) ──────
+# Before its top byte is taken a sample is raised to full scale, and every
+# record and patch that plays it has its initial attenuation lowered by as
+# much: the program sounds at its source's level, its samples with every bit
+# 8 bits have. core/format/sample-gain.js is the same rule (minifying an
+# archive); tsar.test.js "the gain rule" runs both. Gains count
+# eighths of a decibel, which the decibel octet table holds exactly.
+
+OCTET_UNITY = 159
+
+try:
+    import numpy as _np
+except ImportError:            # the pure-Python path gives the same bytes
+    _np = None
+
+
+def octet_eighths(o):
+    """An attenuation octet's level in eighths of a decibel (File Format
+    §7.10); octet 0, the unset sentinel, is unity."""
+    if o == 0:
+        return 0
+    if o >= 232:
+        return 192 - 4 * (255 - o)
+    if o >= 208:
+        return 96 - 2 * (231 - o)
+    if o >= 112:
+        return 48 - (207 - o)
+    if o >= 88:
+        return -48 - 2 * (111 - o)
+    if o >= 64:
+        return -96 - 4 * (87 - o)
+    if o >= 2:
+        return -192 - 8 * (63 - o)
+    return -688
+
+
+def nearest_octet(e):
+    """The octet (1…255) nearest a level in eighths; a tie goes to the louder."""
+    best, best_d = 1, None
+    for o in range(1, 256):
+        d = abs(octet_eighths(o) - e)
+        if best_d is None or d <= best_d:
+            best, best_d = o, d
+    return best
+
+
+def _miss(o, g):
+    e = octet_eighths(o) - g
+    return abs(octet_eighths(nearest_octet(e)) - e)
+
+
+def gain_of(g):
+    """The linear amplitude of `g` eighths of a decibel."""
+    return 10.0 ** (g / 160.0)
+
+
+def normal_gain(peak, octets):
+    """The gain in eighths of a decibel a sample whose largest 16-bit
+    magnitude is `peak` is raised by before its top byte is taken: of the
+    eight largest that keep the peak within 32767, the one that leaves the
+    fewest eighths untaken back over the players' `octets` (each counted
+    once); a tie goes to the larger. 0 for silence or a peak within an eighth."""
+    if not peak > 0:
+        return 0
+    room = math.floor(160.0 * math.log10(32767.0 / peak))
+    while room > 0 and peak * gain_of(room) > 32767:
+        room -= 1
+    if room < 1:
+        return 0
+    os_ = sorted({OCTET_UNITY if o == 0 else o for o in octets})
+    best, best_miss = room, None
+    for g in range(room, max(1, room - 7) - 1, -1):
+        m = sum(_miss(o, g) for o in os_)
+        if best_miss is None or m < best_miss:
+            best, best_miss = g, m
+    return best
+
+
+def lowered(octet, g):
+    """A player's attenuation octet once its sample is raised by `g` eighths."""
+    if g == 0:
+        return octet
+    return nearest_octet(octet_eighths(OCTET_UNITY if octet == 0 else octet) - g)
+
+
+def raised_bytes(chans, g):
+    """16-bit channels (array('h')) raised by `g` eighths — half away from
+    zero, held to 16 bits — as their top bytes (unsigned, $80 the zero)."""
+    if g == 0:
+        return [bytes(((x >> 8) + 128) & 0xFF for x in c) for c in chans]
+    k = gain_of(g)
+    out = []
+    if _np is not None:            # the same arithmetic, binary64 elementwise
+        for c in chans:
+            v = _np.frombuffer(c, dtype=_np.int16).astype(_np.float64) * k
+            r = _np.where(v >= 0, _np.floor(v + 0.5), -_np.floor(-v + 0.5))
+            r = _np.clip(r, -32768, 32767).astype(_np.int32)
+            out.append((((r >> 8) + 128) & 0xFF).astype(_np.uint8).tobytes())
+        return out
+    for c in chans:
+        b = bytearray(len(c))
+        for i, x in enumerate(c):
+            v = x * k
+            r = math.floor(v + 0.5) if v >= 0 else -math.floor(-v + 0.5)
+            r = 32767 if r > 32767 else (-32768 if r < -32768 else r)
+            b[i] = ((r >> 8) + 128) & 0xFF
+        out.append(bytes(b))
+    return out
 
 
 def _sections(project_data):
@@ -507,8 +619,10 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
             if id(p.ms) not in seen:
                 seen.add(id(p.ms))
                 pool.append(p.ms)
+    # An 8-bit archive's samples are read at 16 bits and brought to full
+    # scale as the writer takes them (normal_gain, spec §8.1).
     vpool, image, spans = build_sample_inst_bin(sf, pool, layer_insts, meta_records, None,
-                                                REF_BPM, fit=False, bits=bits)
+                                                REF_BPM, fit=False, bits=16)
     # What the program takes in a Taud pool once an import has capped its
     # samples (samplefit.capped_frames, before any pool step): the index's
     # pool size (spec §4.1). The loops are the ones the fit keeps whole.
@@ -524,7 +638,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         nonlocal rest_ptr, fitted, rest_counted
         if rest_ptr is None:
             rest_ptr = len(vpool)
-            vpool.append(0 if bits == 16 else 0x80)
+            vpool.append(0)
             spans.append((rest_ptr, 1, 1, REST_RATE, '(rest)'))
         if own and not rest_counted:
             rest_counted = True
@@ -592,11 +706,13 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
 
     ixmp, ifdt, ifld, ivbt, records = {}, [], [], [], {}
     sources = {}           # id(patch dict) → the Patch it was made from
+    rec_fade = {}          # slot → (its canonical zone, its fade in seconds)
     for ti in layer_insts:
         if not ti.usable:
             continue
         canon = ti.canonical
         csec = fade_seconds(canon.zone)
+        rec_fade[ti.slot] = (canon.zone, csec)
         base = ti.slot * 256
         rb = image[base:base + 256]
         geometry(ti.slot, tsar.FADE_RECORD, canon.ms, canon.loop_start, canon.loop_end, canon.zone,
@@ -689,30 +805,140 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         inst_names[slot] = c.label or f"{inst_names[1]} {control_label(c.how, c.conds)}"
     for src in spec.sources:
         isrc.append((tsar.ISRC_PROGRAM, tsar.FADE_RECORD, src))
-    sections = _sections(build_project_data(instrument_names=inst_names,
-                                            sample_names=smp_names,
-                                            ixmp_patches=ixmp or None))
-    sections += [(b'IFdt', tsar.encode_ifdt(ifdt)), (b'IMid', imid)]
-    if irel is not None:
-        sections.append((b'IRel', irel))
-    if ictl:
-        sections.append((b'ICtl', tsar.encode_ictl(
-            [(1, slot, c.how, c.flags, c.decay, c.conds) for slot, c in ictl])))
-    if ivbt:
-        sections.append((b'IVbt', tsar.encode_ivbt(ivbt)))
-    if ifld:
-        sections.append((b'IFld', tsar.encode_ifld(ifld)))
-    if igeo:
-        sections.append((b'IGeo', tsar.encode_igeo(igeo)))
-    if isrc:
-        sections.append((b'ISrc', tsar.encode_isrc(isrc)))
-    if ilup:
-        sections.append((b'ILup', encode_ilup_payload(ilup)))
+    norm = Normaliser(records, ixmp, spans) if bits == 8 else None
+
+    def sections():
+        if norm is not None:
+            ifdt.extend(norm.apply(rec_fade))
+        out = _sections(build_project_data(instrument_names=inst_names,
+                                           sample_names=smp_names,
+                                           ixmp_patches=ixmp or None))
+        out += [(b'IFdt', tsar.encode_ifdt(ifdt)), (b'IMid', imid)]
+        if irel is not None:
+            out.append((b'IRel', irel))
+        if ictl:
+            out.append((b'ICtl', tsar.encode_ictl(
+                [(1, slot, c.how, c.flags, c.decay, c.conds) for slot, c in ictl])))
+        if ivbt:
+            out.append((b'IVbt', tsar.encode_ivbt(ivbt)))
+        if ifld:
+            out.append((b'IFld', tsar.encode_ifld(ifld)))
+        if igeo:
+            out.append((b'IGeo', tsar.encode_igeo(igeo)))
+        if isrc:
+            out.append((b'ISrc', tsar.encode_isrc(isrc)))
+        if ilup:
+            out.append((b'ILup', encode_ilup_payload(ilup)))
+        return out
     bank, program = spec.midi if spec.midi is not None else (tsar.NO_BANK, tsar.NO_PROGRAM)
     drum = spec.drum if spec.drum is not None else lead[0] == 'd'
-    return writer.add_program(spec.name, records, vpool, spans,
+    return writer.add_program(spec.name, (lambda: records), vpool, spans,
                               sections, bank=bank, program=program,
-                              flags=tsar.FLAG_DRUM_KIT if drum else 0, pool_size=fitted)
+                              flags=tsar.FLAG_DRUM_KIT if drum else 0, pool_size=fitted,
+                              quantise=norm.quantise if norm is not None
+                              else (lambda _a, chans: list(chans)))
+
+
+class Normaliser:
+    """A program's samples brought to full scale as the writer takes them
+    (normal_gain, spec §8.1), and its records' and patches' attenuation
+    lowered by as much once it has (apply). `records` {slot: 256 bytes},
+    `ixmp` {slot: [patch dict] or {'mode', 'patches'}} — rewritten in place;
+    `spans` the virtual pool's [(address, frames, channels, rate, name)]."""
+
+    def __init__(self, records, ixmp, spans):
+        self.records, self.ixmp = records, ixmp
+        self.spans = sorted((a, a + f * c) for a, f, c, _r, _n in spans)
+        self.starts = [a for a, _e in self.spans]
+        self.gains = {}                  # span address → eighths (None: silent)
+        self.octets = {}                 # span address → its players' octets
+        for slot, r in records.items():
+            if (r[3] & 0x80) == 0 and struct.unpack_from('<H', r, 4)[0] > 0:
+                self._player(struct.unpack_from('<I', r, 0)[0], r[251])
+        for slot, e in ixmp.items():
+            for d in (e['patches'] if isinstance(e, dict) else e):
+                rec = records.get(slot)
+                own = d['extra']['initial_attenuation'] if 'extra' in d else (rec[251] if rec else 0)
+                self._player(d['sample_ptr'], own)
+
+    def span_of(self, ptr):
+        import bisect
+        i = bisect.bisect_right(self.starts, ptr) - 1
+        if i >= 0 and ptr < self.spans[i][1]:
+            return self.spans[i][0]
+        return None
+
+    def _player(self, ptr, octet):
+        at = self.span_of(ptr)
+        if at is not None:
+            self.octets.setdefault(at, set()).add(octet)
+
+    def quantise(self, addr, chans):
+        """16-bit channels -> their 8-bit bytes, raised by the span's gain."""
+        if _np is not None:
+            peak = max((int(_np.abs(_np.frombuffer(c, dtype=_np.int16).astype(_np.int32)).max())
+                        for c in chans if len(c)), default=0)
+        else:
+            peak = max((max(max(c), -min(c)) for c in chans if len(c)), default=0)
+        g = normal_gain(peak, sorted(self.octets.get(addr, ()))) if peak else None
+        self.gains[addr] = g
+        return raised_bytes(chans, g or 0)
+
+    def gain(self, ptr):
+        at = self.span_of(ptr)
+        return self.gains.get(at) if at is not None else None
+
+    def apply(self, rec_fade):
+        """Rewrite the records and patches; `rec_fade` {slot: (canonical
+        zone, fade seconds)}. -> the IFdt entries the patches given an 'x'
+        block of their own need: (slot, patch, seconds)."""
+        old, new = {}, {}
+        for slot, r in list(self.records.items()):
+            old[slot] = r[251]
+            if (r[3] & 0x80) != 0:
+                continue
+            g = self.gain(struct.unpack_from('<I', r, 0)[0])
+            if g:
+                b = bytearray(r)
+                b[251] = lowered(r[251], g)
+                self.records[slot] = bytes(b)
+        for slot, r in self.records.items():
+            new[slot] = r[251]
+        fades = []
+        for slot, e in self.ixmp.items():
+            patches = e['patches'] if isinstance(e, dict) else e
+            memo = {}
+            for k, d in enumerate(patches):
+                if id(d) not in memo:
+                    memo[id(d)] = self._patch(d, old.get(slot, 0), new.get(slot, 0), rec_fade.get(slot))
+                nd, given = memo[id(d)]
+                patches[k] = nd
+                if given:
+                    fades.append((slot, k, rec_fade[slot][1]))
+        return fades
+
+    def _patch(self, d, rec_old, rec_new, fade):
+        """Patch dict `d` as its sample's gain leaves it -> (dict, whether it
+        was given an 'x' block of its own)."""
+        g = self.gain(d['sample_ptr'])
+        if g is None:                    # silent (a rest): what it inherits is no matter
+            return d, False
+        if 'extra' in d:
+            if not g:
+                return d, False
+            nd = dict(d)
+            nd['extra'] = dict(d['extra'], initial_attenuation=lowered(d['extra']['initial_attenuation'], g))
+            return nd, False
+        octet = lowered(rec_old, g)
+        if octet == rec_new or fade is None:
+            return d, False
+        # it played its record's attenuation: an 'x' block of its own, the
+        # record's fadeout, filter and attenuation with it (midi2taud's for
+        # a zone like its canonical)
+        zone, sec = fade
+        nd = dict(d)
+        nd['extra'] = dict(_extra_of(zone, tsar.fade_stored(sec, REF_BPM)), initial_attenuation=octet)
+        return nd, True
 
 
 # ── The zone a reader compiles to ───────────────────────────────────────────

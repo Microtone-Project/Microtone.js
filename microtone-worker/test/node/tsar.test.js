@@ -20,6 +20,7 @@ import {
 } from "../../src/convert/convert-core.js";
 import {
   openTsar, readProgram, readSample, programBank, programBanks, fadeStored, isTsar, programAt, bankParsed,
+  splitIxmp, joinIxmp,
   parseGeometry, parseSourceZones, readDocs, TSAR_FLAG_MULTICHANNEL, TSAR_FLAG_DRUM_KIT, TSAR_ONLY_SECTIONS,
   TSAR_LOSS_8BIT, TSAR_LOSS_CHANNELS, TSAR_LOSS_TRUNCATED, parseControlLayers, controlLayerSlots,
   TSAR_CTL_NOTE, TSAR_CTL_RELEASE, TSAR_CTL_MOVE, TSAR_CTL_SRC_CC, TSAR_CTL_SRC_CHANNEL_AT,
@@ -28,11 +29,14 @@ import { gunzipSync } from "node:zlib";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document, combineTpif } from "../../src/doc/document.js";
 import { tsarBank, tsarPoolNeed, tsarSelection } from "../../src/doc/tsarbank.js";
+import { foldLevels } from "../../src/doc/levelfold.js";
 import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { makeStereoSf2 } from "../fixtures/sf2.js";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { parsePatchesBlob, patchVibratoInherits } from "../../core/engine/inst.js";
 import { wav } from "../fixtures/sfz.js";
+import { normalGain, lowered, octetEighths, nearestOctet } from "../../core/format/sample-gain.js";
+import { minifyTsar } from "../../core/format/tsar-minify.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const sources = {};
@@ -43,7 +47,9 @@ for (const d of TSAR_DOCS) sources[d] = await readFile(root + "assets/" + d);   
 const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 await py.loadPackage("numpy", { messageCallback: () => {} });
 
-const sf2 = makeStereoSf2();
+// Its samples at full scale: an archive stores them as a conversion has them
+// (a quieter sample is raised to full scale, §8.1 — "a quiet soundfont" below).
+const sf2 = makeStereoSf2({ level: 30000 });
 const quiet = () => {};
 // Programs with a window the import cannot resample whole (item 419): it is given recipe K's
 // loop (minify-loop.js) where a conversion (sf2bank.py → samplefit.py) still synthesizes the old
@@ -227,6 +233,185 @@ test("a 16-bit archive imports as its 8-bit one does — and folds a pair exactl
       assert.deepEqual(bankDiff(sf2bank(p.bank, p.program, 125, !fold), got), [], `${p.name}${fold ? ", folded" : ""}: a conversion's`);
     }
   }
+});
+
+// ── A quiet soundfont: its samples raised to full scale (§8.1) ──
+
+/** Program `i` of `bank` (a parsed bank) struck at C4 on slot 1: the mix bus's
+ *  first `chunks` chunks, both sides, as floats. */
+function hear(bank, chunks = 6) {
+  const eng = new TaudEngine();
+  eng.uploadSampleInstBlob(bank.sampleInstImage);
+  for (const e of bank.ixmp) eng.uploadInstrumentPatches(e.instId & 0x3ff, e.blob, e.mode);
+  eng.setMasterVolume(0, 255);
+  const vi = eng.jamVoice(0);
+  eng.jamNote(0, vi, 0x5000, 1);
+  const out = [];
+  const ts = eng.playheads[0].trackerState;
+  for (let k = 0; k < chunks; k++) {
+    eng.renderChunk(0);
+    out.push(...ts.mixLeft, ...ts.mixRight);
+  }
+  return Float64Array.from(out);
+}
+const rms = (x) => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+/** How far `x` lies from `ideal`, in dB below `ideal`'s own level. */
+const errDb = (x, ideal) => 20 * Math.log10(rms(x.map((v, k) => v - ideal[k])) / rms(ideal));
+
+const QUIET = 400, LOUD = 20000;   // −34 dB apart, noise and all (fixtures/sf2.js)
+const quietSf2 = makeStereoSf2({ level: QUIET }), loudSf2 = makeStereoSf2({ level: LOUD });
+const quietArchive = (bits16 = false) => runConverter(py, {
+  script: SF2TSAR_SOURCE, argv: [...tsarArgv("/q.sf2", "/q.tsar", "Quiet.sf2"), ...(bits16 ? ["--16bit"] : [])],
+  inputs: [{ path: "/q.sf2", bytes: quietSf2 }], output: "/q.tsar", onLog: quiet,
+});
+const buildOf = (bytes, bank, program) => parseTaud(runConverter(py, {
+  script: SF2BANK_SOURCE,
+  argv: ["build", "/in.sf2", "/sel.json", "/out.tsii", "--bpm", "125", "--stereo"],
+  inputs: [{ path: "/in.sf2", bytes },
+           { path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify([[bank, program]])) }],
+  output: "/out.tsii", onLog: quiet,
+}));
+
+test("the gain rule: tsar_common.py's and sample-gain.js's are one", () => {
+  py.runPython("import tsar_common");
+  const cases = [];
+  for (const peak of [0, 1, 7, 100, 520, 4096, 16384, 29000, 32000, 32500, 32767, 32768]) {
+    for (const os of [[159], [0], [159, 87], [52, 183, 207], [1], [255], [64, 120, 200], [30, 31, 63]]) cases.push([peak, os]);
+  }
+  const got = JSON.parse(py.runPython(`import json, tsar_common as t
+json.dumps([[t.normal_gain(p, o), [t.lowered(x, t.normal_gain(p, o)) for x in o]] for p, o in ${JSON.stringify(cases)}])`));
+  cases.forEach(([peak, os], k) => {
+    const g = normalGain(peak, os);
+    assert.deepEqual(got[k], [g, os.map((o) => lowered(o, g))], `peak ${peak}, octets ${os}`);
+  });
+  const levels = JSON.parse(py.runPython(`import json, tsar_common as t
+json.dumps([t.octet_eighths(o) for o in range(256)] + [t.nearest_octet(e) for e in range(-700, 200)])`));
+  assert.deepEqual(levels, [...Array.from({ length: 256 }, (_, o) => octetEighths(o)),
+                            ...Array.from({ length: 900 }, (_, k) => nearestOctet(k - 700))]);
+  // the table's edges, as File Format §7.10 gives them
+  assert.deepEqual([255, 232, 231, 208, 207, 159, 112, 111, 88, 87, 64, 63, 2, 1, 0].map((o) => octetEighths(o) / 8),
+    [24, 12.5, 12, 6.25, 6, 0, -5.875, -6, -11.75, -12, -23.5, -24, -85, -86, 0]);
+  assert.equal(normalGain(32767, [159]), 0, "already at full scale: no gain");
+  assert.equal(normalGain(0, [159]), 0, "silence: no gain");
+});
+
+test("a quiet soundfont: its 8-bit archive raises every sample to full scale and its players' attenuation takes it back", async () => {
+  const arc = await openTsar(quietArchive());
+  for (const x of arc.samples) {
+    const { data } = await readSample(arc, x.index);
+    const peak = data.reduce((m, v) => Math.max(m, Math.abs(v - 128)), 0);
+    assert.ok(peak >= 113, `${x.name}: at full scale within the octet table's step (peak ${peak} of 128)`);
+  }
+  for (const p of arc.programs) {
+    if (RECIPE_K.has(p.name)) continue;
+    const got = await programBank(arc, p.index, { bpm: 125 });
+    const plain = buildOf(quietSf2, p.bank, p.program);
+    const ideal = hear(buildOf(loudSf2, p.bank, p.program)).map((v) => (v * QUIET) / LOUD);
+    const a = hear(got), b = hear(plain);
+    // a quiet sample's top byte is mostly rounding: its level is the recording's, not the conversion's
+    assert.ok(Math.abs(20 * Math.log10(rms(a) / rms(ideal))) < 0.2, `${p.name}: the level the recording has (${rms(a)} vs ${rms(ideal)})`);
+    assert.ok(errDb(a, ideal) < errDb(b, ideal) - 20,
+      `${p.name}: its 8 bits whole — ${errDb(a, ideal).toFixed(1)} dB of error against a conversion's ${errDb(b, ideal).toFixed(1)}`);
+    const rec = got.sampleInstImage[SAMPLEBIN_SIZE + 256 + 251];
+    assert.ok(octetEighths(rec) <= -30 * 8, `${p.name}: its record ${(octetEighths(rec) / 8)} dB`);
+  }
+});
+
+test("a quiet 16-bit archive minified: every sample raised before its top byte is taken, its players' attenuation lowered as much", async () => {
+  const arc16 = await openTsar(quietArchive(true));
+  const { blob } = await minifyTsar(arc16);
+  const arc = await openTsar(new Uint8Array(await blob.arrayBuffer()));
+  for (const x of arc.samples) {
+    const { data, bits } = await readSample(arc, x.index);
+    assert.equal(bits, 8);
+    const peak = data.reduce((m, v) => Math.max(m, Math.abs(v - 128)), 0);
+    assert.ok(peak >= 113, `${x.name}: peak ${peak} of 128`);
+  }
+  for (const p of arc.programs) {
+    if (RECIPE_K.has(p.name)) continue;
+    // the 16-bit archive's own import takes the top byte of its quiet samples
+    const a = hear(await programBank(arc, p.index, { bpm: 125 })), b = hear(await programBank(arc16, p.index, { bpm: 125 }));
+    const ideal = hear(buildOf(loudSf2, p.bank, p.program)).map((v) => (v * QUIET) / LOUD);
+    assert.ok(Math.abs(20 * Math.log10(rms(a) / rms(ideal))) < 0.2, `${p.name}: the level the recording has (${rms(a)} vs ${rms(ideal)})`);
+    assert.ok(errDb(a, ideal) < errDb(b, ideal) - 20, `${p.name}: ${errDb(a, ideal).toFixed(1)} dB against ${errDb(b, ideal).toFixed(1)}`);
+  }
+});
+
+test("an import folds the attenuation into the knob: Global Volume, or the layers' Mix Volume — the loudest player at unity, the level kept", async () => {
+  const arc = await openTsar(quietArchive());
+  const dB = (o) => octetEighths(o) / 8;
+  /** Every player's attenuation octet under `slot`, and the knob over it (dB). */
+  const players = (doc, slot, knob = 0) => {
+    const inst = doc.instruments[slot];
+    if (inst.isMeta) return inst.metaLayers.flatMap((l) => players(doc, l.instIdx & 0x3ff, knob + dB(l.mixOctet)));
+    const gv = knob + 20 * Math.log10(inst.instGlobalVolume / 255);
+    const os = (inst.extraPatches ?? []).filter((q) => q.sampleLength > 0)
+      .map((q) => (q.hasExtra ? q.extraInitialAttenOctet : inst.initialAttenOctet));
+    if (inst.sampleLength > 0) os.push(inst.initialAttenOctet);
+    return os.map((o) => ({ att: dB(o), knob: gv }));
+  };
+  for (const p of arc.programs) {
+    const kept = (await tsarBank(arc, [p.index], { bpm: 125, keepLevels: true })).doc;
+    const { doc } = await tsarBank(arc, [p.index], { bpm: 125 });
+    const was = players(kept, 1), now = players(doc, 1);
+    assert.equal(now.length, was.length);
+    assert.ok(Math.max(...was.map((x) => x.att)) <= -30, `${p.name}: a quiet program's players are well down`);
+    // at unity within one step of the knob, never past it: Global Volume is
+    // rounded up (5 is 1.9 dB above 4), a mix octet to the table's step there
+    const root = doc.instruments[1];
+    const step = root.isMeta ? 1 : -20 * Math.log10((root.instGlobalVolume - 1) / root.instGlobalVolume);
+    const loud = Math.max(...now.map((x) => x.att));
+    assert.ok(loud <= 0 && loud >= -step - 1 / 16, `${p.name}: its loudest player at unity, within a step of its knob (${loud} dB)`);
+    now.forEach((x, k) => assert.ok(Math.abs(x.att + x.knob - was[k].att - was[k].knob) <= 0.125,
+      `${p.name}: player ${k} at the level it had (${x.att + x.knob} vs ${was[k].att + was[k].knob})`));
+    assert.ok(now.every((x) => x.knob <= -30), `${p.name}: the knob carries the level`);
+    if (root.isMeta) {
+      assert.ok(root.metaLayers.every((l) => dB(l.mixOctet) <= -30), `${p.name}: in its layers' mix`);
+      assert.ok(root.metaLayers.every((l) => doc.instruments[l.instIdx & 0x3ff].instGlobalVolume === 255), `${p.name}: not in a layer's own Global Volume`);
+    } else assert.ok(root.instGlobalVolume < 10, `${p.name}: in its Global Volume (${root.instGlobalVolume})`);
+    const a = hear(doc), b = hear(kept);
+    assert.ok(Math.abs(20 * Math.log10(rms(a) / rms(b))) < 0.15, `${p.name}: sounds as loud (${rms(a)} vs ${rms(b)})`);
+    // once is all: a folded bank folded again is left as it is
+    const once = foldLevels(await programBank(arc, p.index, { bpm: 125 }));
+    const twice = foldLevels(bankParsed(Uint8Array.from(once.sampleInstImage),
+      once.projSections.map((x) => ({ ...x, payload: Uint8Array.from(x.payload) }))));
+    assert.deepEqual(Buffer.from(twice.sampleInstImage), Buffer.from(once.sampleInstImage), `${p.name}: folded twice is folded once`);
+    assert.deepEqual(twice.ixmp.map((e) => Buffer.from(e.blob)), once.ixmp.map((e) => Buffer.from(e.blob)), `${p.name}: its patches too`);
+  }
+
+  // A layered instrument (none of this soundfont's is): "mono" at slot 300
+  // under two layers at 0 and −1 dB. A layer voice reads its own record's
+  // Global Volume, never the metainstrument's — the layers' mix takes it.
+  const mono = arc.programs.find((p) => p.name === "mono");
+  const layered = async () => {
+    const b = await programBank(arc, mono.index, { bpm: 125 });
+    const img = Uint8Array.from(b.sampleInstImage), at = (s) => SAMPLEBIN_SIZE + s * 256;
+    img.copyWithin(at(300), at(1), at(2));
+    const meta = new Uint8Array(256);
+    meta[1] = 2; meta[2] = 0xff; meta[3] = 0xff;
+    for (const [n, mix] of [[0, 159], [1, 151]]) {
+      const o = 4 + 10 * n;
+      meta.set([300 & 0xff, mix, 0, 0, 0, 0, 0xff, 0xff, (300 >> 8) << 6, 63], o);
+    }
+    img.set(meta, at(1));
+    const sections = b.projSections.map((x) => {
+      if (x.fourcc !== "Ixmp") return { ...x, payload: Uint8Array.from(x.payload) };
+      const es = splitIxmp(x.payload);
+      for (const e of es) { e.header[0] = 300 & 0xff; e.header[3] = (e.header[3] & ~3) | (300 >> 8); }
+      return { fourcc: "Ixmp", payload: joinIxmp(es) };
+    });
+    return bankParsed(img, sections);
+  };
+  const keptL = await layered(), doc = new Document(foldLevels(await layered()));
+  const was = players(new Document(keptL), 1), now = players(doc, 1);
+  const mixes = doc.instruments[1].metaLayers.map((l) => dB(l.mixOctet));
+  assert.ok(mixes[0] <= -30 && Math.abs(mixes[1] - mixes[0] + 1) <= 0.125, `the layers' mix took it, a decibel apart still (${mixes})`);
+  assert.equal(doc.instruments[300].instGlobalVolume, 255, "the layer's own Global Volume as it was");
+  const loud = Math.max(...now.map((x) => x.att));
+  assert.ok(loud <= 0 && loud >= -1 - 1 / 16, `its loudest player at unity, within the mix's step (${loud} dB)`);
+  now.forEach((x, k) => assert.ok(Math.abs(x.att + x.knob - was[k].att - was[k].knob) <= 0.125, `layer player ${k} at the level it had`));
+  const a = hear(doc), b = hear(keptL);
+  assert.ok(Math.abs(20 * Math.log10(rms(a) / rms(b))) < 0.15, `layered: sounds as loud (${rms(a)} vs ${rms(b)})`);
 });
 
 test("programs fitted together into a budget: every sample shrunk by one ratio, as a conversion's pool pass", async () => {
@@ -654,7 +839,7 @@ melody(s, 0, "C3:8@45 G3:8@30")
   });
   const viaArc = await buildProject(src, {
     sf2Bank: async (selection, { bpm }) => {
-      const { doc } = await tsarBank(arc, tsarSelection(arc, selection), { bpm, fold: true });
+      const { doc } = await tsarBank(arc, tsarSelection(arc, selection), { bpm, fold: true, keepLevels: true });
       return { sampleInstImage: doc.sampleInstImage, ixmp: doc.ixmp, projSections: doc.projSections };
     },
   });
@@ -688,7 +873,7 @@ melody(s, 0, "C3:8@45 G3:8@30")
 // ── A SoundFont's pitch LFO: auto-vibrato, fitted to the tempo like a fade ──
 
 test("a SoundFont's pitch LFO becomes auto-vibrato, and an archive fits it to the song's tempo", async () => {
-  const vsf2 = makeStereoSf2({ vibrato: true });
+  const vsf2 = makeStereoSf2({ vibrato: true, level: 30000 });   // at full scale: stored as it is (§8.1)
   const varc = await openTsar(runConverter(py, {
     script: SF2TSAR_SOURCE, argv: tsarArgv("/v.sf2", "/v.tsar", "vibrato.sf2"),
     inputs: [{ path: "/v.sf2", bytes: vsf2 }], output: "/v.tsar", onLog: quiet,
