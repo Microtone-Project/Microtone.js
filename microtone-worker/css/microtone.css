@@ -5119,5 +5119,5 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 .kmaker-rows { justify-content: flex-start; }
 .kmaker-stage { margin: 0.6rem 0 0.3rem; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
 .kmaker-board { display: block; cursor: pointer; }
-.kmaker-modal .kmaker-notes { margin: 0.3rem 0 0.1rem; }
+.kmaker-modal .kmaker-notes, .kmaker-modal .kmaker-notation { margin: 0.3rem 0 0.1rem; }
 .kmaker-modal .kmaker-reach { font-size: 0.85rem; margin: 0 0 0.5rem; }

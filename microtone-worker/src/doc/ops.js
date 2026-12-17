@@ -24,6 +24,7 @@ import { IREL_FOURCC } from "../../core/format/release-section.js";
 import { ILUP_RECORD } from "../../core/format/loops-section.js";
 import { entriesForSlot } from "./loops.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_VOICES, NUM_CUES, NUM_CUES_64 } from "../../core/format/taud-const.js";
+import { buildNotaPayload, notationValueForSlot, validateDef, freeNotationSlot } from "./notation.js";
 
 /**
  * Run several ops as ONE undo step — the combinator, not an op of its own.
@@ -929,6 +930,43 @@ function setSongNotation(doc, song, notation) {
     (doc.meta.songMeta[song] = { notation: 120, beatPri: 4, beatSec: 16, name: "", composer: "", copyright: "" });
   sm.notation = notation;
   doc.smetEdited = true;
+}
+
+/** Install custom notations (a whole `nota` payload) and make `notation` the
+ *  song's, in one step — the Keymap Maker's "Make layout and notation" (item
+ *  437). The notes are not touched: the notation only spells them. An undo
+ *  gives back the section and the song's sMet state to the byte (`meta`, as
+ *  captureSongMeta took it, is how the inverse carries the latter). */
+export function setSongNotationOp(song, payload, notation, gestureId = null, meta = undefined) {
+  return {
+    type: "setSongNotation",
+    song, payload, notation, gestureId,
+    apply(doc) {
+      const i = doc.projSections.findIndex((s) => s.fourcc === "nota");
+      const prev = i >= 0 ? doc.projSections[i].payload : null;
+      const was = captureSongMeta(doc, song);
+      doc.setSection("nota", payload);
+      if (meta !== undefined) restoreSongMeta(doc, song, meta);
+      else setSongNotation(doc, song, notation);
+      doc.dirty = true;
+      return setSongNotationOp(song, prev, was.entry?.notation ?? 120, gestureId, was);
+    },
+    dirty: () => [{ kind: "section", fourcc: "nota" }, { kind: "songNotation", song }],
+  };
+}
+
+/**
+ * The op that adds `def` (no slot yet) to `doc`'s custom notations, in the
+ * first free slot, and makes it song `song`'s notation — one undo step
+ * (ops.js setSongNotationOp). Null when every slot is taken or the
+ * definition is not valid.
+ */
+export function addNotationOp(doc, def, song) {
+  const defs = doc.customNotations();
+  const slot = freeNotationSlot(defs);
+  if (slot < 0 || validateDef(def).length > 0) return null;
+  const payload = buildNotaPayload([...defs, { ...def, slot }]);
+  return setSongNotationOp(song, payload, notationValueForSlot(slot));
 }
 
 /** Bulk note restore (the inverse of a retune): sets each {pat,row} note back,

@@ -16,11 +16,13 @@
 //             what that tuning really has: 13-TET has no diatonic scale (its
 //             patent fifth gives a limma of −1), so there it is not offered —
 //             greyed, not hidden, so the reason it is missing can be read.
-//   "any"     12-EDO SEMITONES, the unit the Double-Deck pianos are written in,
-//             so the layout works in every tuning by playing the note nearest
-//             each key. A MOS scale's L and s define an equal tuning of their
-//             own (5L 2s at 3:1 is 17-TET), and its keys are written as
-//             fractions of a semitone that land on that tuning exactly.
+//   "any"     12-EDO SEMITONES played at EXACTLY their pitch (keymap.js unit
+//             "exact", item 437): the layout does not consult the song's
+//             notation at all, so it sounds the same in every tuning system,
+//             on that tuning's grid or off it. A MOS scale's L and s define
+//             an equal tuning of their own (5L 2s at 3:1 is 17-TET), and its
+//             keys are written as fractions of a semitone that are that
+//             tuning's pitches — heard as such even in a 12-TET song.
 //
 // Scales come in three kinds. The DIATONIC ones are built on the tuning's own
 // chain of fifths (intervals.js edoSteps — the derivation the generalised
@@ -47,7 +49,7 @@
 //
 // Pure and Node-testable — no DOM, no storage.
 
-import { isAbsolute } from "../../core/tuning/pitchtables.js";
+import { isAbsolute, quantiseNote } from "../../core/tuning/pitchtables.js";
 import { edoSteps } from "../../core/tuning/intervals.js";
 import { ROW_CODES, ROW_INDEX, ROW_ORDER, normaliseKeymap } from "./keymap.js";
 
@@ -84,7 +86,8 @@ export const ANY_MOS_SIZES = Object.freeze([
 
 /**
  * What a scale is counted in.
- *   unit    the keymap unit the layout is written in ("deg" or "semi")
+ *   unit    the keymap unit the layout is written in ("deg", "semi" or
+ *           "exact")
  *   n       steps per period of the frame (the tuning's degrees, or 12)
  *   cents   how wide that period is
  *   octave  is the period an octave — the diatonic scales need one
@@ -95,7 +98,7 @@ export const ANY_MOS_SIZES = Object.freeze([
  * 12-EDO semitones and snaps back onto itself.
  */
 export function makerFrame(mode, preset) {
-  if (mode === "any") return { mode, unit: "semi", n: 12, cents: 1200, octave: true, usable: true };
+  if (mode === "any") return { mode, unit: "exact", n: 12, cents: 1200, octave: true, usable: true };
   const n = preset?.table?.length ?? 0;
   if (n === 0) return { mode, unit: "deg", n: 0, cents: 0, octave: false, usable: false };
   if (isAbsolute(preset)) return { mode, unit: "semi", n: 12, cents: 1200, octave: true, usable: true };
@@ -435,3 +438,98 @@ export function rowStepOf(settings, notesPerPeriod) {
   const v = settings.rowStep;
   return Number.isFinite(v) && v >= 1 ? Math.round(v) : notesPerPeriod;
 }
+
+// ── a MOS tuning's own notation (item 437) ──
+//
+// A MOS made for any tuning system is an equal tuning of its own — 5L 2s at
+// 3:1 is 17-TET — and "Make layout and notation" (the Keymap Maker) and the
+// Notation Maker's MOS workshop write it out as a custom notation: the equal
+// division of the equave, its degrees named FROM THE SCALE.
+//
+// The scale's notes are the naturals. 5L 2s in the octave is the diatonic, and
+// keeps standard notation whatever mode was picked: C D E F G A B on its
+// Ionian, the way the Xenharmonic Wiki's 5L 2s page notates it (tsvm
+// reference_materials/xenharmonics/). Every other pattern is named by letters
+// from A, spelling the MODE picked from the notation's degree 0 upward (the
+// user's choice, 2026-12-18, over diamond-mos notation — which the wiki will
+// not serve to a fetch, and whose & and @ Motif Grid does not draw anyway).
+//
+// The degrees between two naturals are spelled by the CHROMA, L − s: a sharp
+// raises a natural by one chroma, a flat lowers one (double, triple: 17-TET's
+// Db sits one step above C, its C♯ two, exactly as the built-in 17-TET has
+// them), and where no number of chromas lands on a degree, Kite's ups and
+// downs add single steps — at most two, which reaches every degree: c ≤ 4 in
+// every ratio on offer. Of the spellings a degree has, the fewest ticks win,
+// then the fewest chromas, then a sharp over a flat; a spelling that steps
+// past a neighbouring natural (E♯, F♭) only where nothing else reaches.
+// Names never cross the period (the cell's digit counts periods), so the
+// degrees above the top natural are spelled up from it.
+
+const NOTA_EQUAVE = Object.freeze({
+  octave: 0x1000, tritave: quantiseNote(4096 * Math.log2(3)), fifth: quantiseNote(4096 * Math.log2(3 / 2)),
+});
+/** Chromas → the symbol DSL's accidental: ♭♭♭ … ♯♯♯♯ (Motif Grid has no
+ *  quadruple flat). */
+const CHROMA_ACC = Object.freeze({ "-3": "T", "-2": "B", "-1": "b", 0: "-", 1: "#", 2: "x", 3: "3", 4: "4" });
+/** Steps → the symbol DSL's Kite tick, down two … up two. */
+const STEP_TICK = Object.freeze({ "-2": "D", "-1": "d", 0: "", 1: "u", 2: "U" });
+
+/** Does this MOS keep standard notation? The diatonic in the octave. */
+export const mosIsDiatonic = (a, b, equave) => a === 5 && b === 2 && equave === "octave";
+
+/**
+ * The notation a MOS made for any tuning system defines — a custom notation
+ * definition (doc/notation.js shape, without its slot), or null when the
+ * settings make no scale there.
+ *
+ *   mos  { a, b, L, s, mode, equave } — as scaleOf takes it, equave one of
+ *        EQUAVES (the "any" frame's own choices)
+ */
+export function mosNotation(mos) {
+  const { a, b, L, s } = mos ?? {};
+  const equave = EQUAVES.includes(mos?.equave) ? mos.equave : "octave";
+  if (!(a >= 1 && b >= 1 && L > s && s >= 1)) return null;
+  const modes = mosModes(a, b);
+  const diatonic = mosIsDiatonic(a, b, equave);
+  const word = diatonic ? "LLsLLLs" : modes[Math.min(Math.max(mos.mode | 0, 0), modes.length - 1)];
+  const letters = diatonic ? "CDEFGAB" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const n = a * L + b * s, c = L - s, k = word.length;
+  const at = [0];
+  for (const ch of word) at.push(at[at.length - 1] + (ch === "L" ? L : s));
+  // at[k] = n: the next period's first natural, which bounds the top gap but
+  // names nothing in this period.
+  const best = new Array(n).fill(null);
+  for (let j = 0; j < k; j++) {
+    for (let m = -3; m <= 4; m++) {
+      for (let tick = -2; tick <= 2; tick++) {
+        const d = at[j] + m * c + tick;
+        if (d < 0 || d >= n) continue;
+        // Inside the natural's own gaps: above it up to the next natural,
+        // below it down to the one before (none below the first).
+        const inside = d === at[j] || (d > at[j] ? d < at[j + 1] : j > 0 && d > at[j - 1]);
+        const cost = (inside ? 0 : 1000) + Math.abs(tick) * 10 + Math.abs(m) + (m < 0 ? 0.5 : 0);
+        if (best[d] === null || cost < best[d].cost) best[d] = { cost, j, m, tick };
+      }
+    }
+  }
+  if (best.some((x) => x === null)) return null;
+  const ticked = best.some((x) => x.tick !== 0);
+  const syms = best.map(({ j, m, tick }) =>
+    (ticked ? STEP_TICK[tick] || "." : " ") + letters[j] + CHROMA_ACC[m]);
+  const interval = NOTA_EQUAVE[equave];
+  const table = [];
+  for (let i = 0; i < n; i++) table.push(quantiseNote((i * interval) / n));
+  return { flags: 0, interval, base: 0, name: mosNotationName({ a, b, L, s, mode: mos.mode | 0, equave }, n),
+    table, syms };
+}
+
+/** "5L 2s 3:1, 17-EDO" — the pattern, the ratio, the mode where the names
+ *  follow it, and the equal division it makes. ASCII, like a layout's name:
+ *  a notation's name is drawn in fonts that may not carry ⟨ ⟩. */
+function mosNotationName({ a, b, L, s, mode, equave }, n) {
+  const eq = equave === "octave" ? "" : `<${{ tritave: "3/1", fifth: "3/2" }[equave]}>`;
+  const ed = { octave: "EDO", tritave: "EDT", fifth: "EDF" }[equave];
+  const m = mosIsDiatonic(a, b, equave) ? "" : ` mode ${mode + 1}`;
+  return `${a}L ${b}s${eq} ${L}:${s}${m}, ${n}-${ed}`;
+}
+

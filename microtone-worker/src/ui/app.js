@@ -1100,6 +1100,7 @@ const VIEW_SPEC = {
     host: { id: "projectHost" },
     make: (el) => new ProjectView(store, el, {
       editSong: (i) => editSongInteractive(i),
+      jam, // the Notation Maker's MOS workshop auditions on it
     }),
   },
   files: {

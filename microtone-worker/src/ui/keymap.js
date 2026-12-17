@@ -43,7 +43,9 @@
 // the document holds is this module's own .taudkey TEXT, and this module neither
 // knows nor cares that it does.
 
-import { semiToNoteInTable, noteForDegree, nearestDegreeIndex, isAbsolute } from "../../core/tuning/pitchtables.js";
+import {
+  semiToNote, semiToNoteInTable, noteForDegree, nearestDegreeIndex, isAbsolute,
+} from "../../core/tuning/pitchtables.js";
 import { edoSteps } from "../../core/tuning/intervals.js";
 
 // ── the physical rows ──
@@ -113,7 +115,14 @@ export function quoteKeyFields(action) {
 
 // ── the spec ──
 
-export const UNITS = Object.freeze(["deg", "semi"]);
+/** What a key's number counts:
+ *   deg    degrees of the song's tuning system
+ *   semi   12-EDO semitones, played as the NEAREST note of the song's tuning
+ *          (the Double-Deck pianos: a piano in every tuning)
+ *   exact  12-EDO semitones, played at EXACTLY that pitch whatever the song's
+ *          tuning — the Keymap Maker's "any tuning system" (item 437): a 17-TET
+ *          MOS layout plays 17-TET in a 12-TET song, off its grid or not. */
+export const UNITS = Object.freeze(["deg", "semi", "exact"]);
 
 /** What a SILENCED key is written as — in a .taudkey file, and in the editor's
  *  own fields. Declared up here because normaliseKeymap reads it, and that runs
@@ -178,7 +187,7 @@ export function upperRows(rows) {
  * active row, with overrides replacing individual entries outright. The value's
  * meaning is the spec's `unit`: degrees of the active table, or 12-EDO
  * semitones (which may be fractional — that is how Double-Deck Piano 24 keeps
- * its quarter-tone deck).
+ * its quarter-tone deck, and an `exact` MOS layout its own equal tuning).
  */
 export function resolveKeymap(spec) {
   const s = normaliseKeymap(spec);
@@ -244,36 +253,45 @@ export function keymapClaimsZRow(spec) {
 }
 
 /**
- * Note word key `code` plays at `octave` under `spec`, or null when the map
- * does not claim that key. `deg` goes through the tuning's own degrees; `semi`
- * through the snap-a-semitone path (semiToNoteInTable), which is what makes the
- * Double-Deck pianos pianos in any tuning.
- *
- * `shift` is the keyboard's own transposition (Shift+Alt+←/→), in the layout's
- * unit: a degree of the tuning on a `deg` layout, a semitone on a `semi` one.
- * It moves every key by the same step, so the layout's shape — and every hand
- * shape on it — is untouched.
+ * The note word `value` (in `unit`) is at `octave`: a degree of the tuning, a
+ * semitone snapped to its nearest degree (semiToNoteInTable, which is what
+ * makes the Double-Deck pianos pianos in any tuning), or a semitone at its own
+ * pitch — to the sixteenth on a 65536-TET song's grid, and nothing about the
+ * notation consulted but that.
  */
-export function keymapNote(spec, code, octave, preset, resolved = null, shift = 0) {
-  const map = resolved ?? resolvedKeymap(spec);
-  if (!map.has(code)) return null;
-  const value = map.get(code) + shift;
-  const unit = UNITS.includes(spec?.unit) ? spec.unit : "deg";
+export function unitNote(unit, octave, value, preset) {
+  if (unit === "exact") return semiToNote(octave, value, !!preset?.fine);
   return unit === "semi"
     ? semiToNoteInTable(octave, value, preset)
     : noteForDegree(octave, value, preset);
 }
 
 /**
+ * Note word key `code` plays at `octave` under `spec`, or null when the map
+ * does not claim that key (unitNote says how a value becomes a note).
+ *
+ * `shift` is the keyboard's own transposition (Shift+Alt+←/→), in the layout's
+ * unit: a degree of the tuning on a `deg` layout, a semitone on the others.
+ * It moves every key by the same step, so the layout's shape — and every hand
+ * shape on it — is untouched.
+ */
+export function keymapNote(spec, code, octave, preset, resolved = null, shift = 0) {
+  const map = resolved ?? resolvedKeymap(spec);
+  if (!map.has(code)) return null;
+  const unit = UNITS.includes(spec?.unit) ? spec.unit : "deg";
+  return unitNote(unit, octave, map.get(code) + shift, preset);
+}
+
+/**
  * How many steps of a keyboard transposition make exactly one period of the
- * octave keys — 12 on a `semi` layout, the table's length on a degree layout —
+ * octave keys — 12 on a semitone layout, the table's length on a degree one —
  * so that transposing by it plays exactly what one octave up plays. 0 where no
  * whole number of steps does: the Raw notation (a degree is one 4096-TET unit)
  * and an absolute table (ProTracker pitch), whose degrees do not repeat.
  */
 export function keymapPeriod(spec, preset) {
   const unit = UNITS.includes(spec?.unit) ? spec.unit : "deg";
-  if (unit === "semi") return 12;
+  if (unit !== "deg") return 12;
   if (!preset || !preset.table?.length || isAbsolute(preset)) return 0;
   return preset.table.length;
 }
@@ -290,7 +308,9 @@ export const unitsToCents = (units) => (units * 1200) / 4096;
  *
  *   reachable / total  distinct degrees of the period the board can play. This
  *                      is the headline: a layout that reaches 9 of 12 has three
- *                      pitch classes you simply cannot type.
+ *                      pitch classes you simply cannot type. An `exact` layout
+ *                      plays its own pitches, not the tuning's degrees: there
+ *                      `total` is 0 and `reachable` counts distinct notes.
  *   duplicates         keys that repeat a note another key already plays —
  *                      wasted on a small board, deliberate "note doublings" on
  *                      a big one.
@@ -316,7 +336,7 @@ export function keymapStats(spec, preset, octave = 4) {
     if (highest === null || note > highest) highest = note;
     degrees.add(nearestDegreeIndex(note, preset).index);
   }
-  const total = preset?.table?.length ?? 0;
+  const total = s.unit === "exact" ? 0 : preset?.table?.length ?? 0;
   const base = keymapNote(s, s.origin.code, octave, preset, map);
   return {
     reachable: total > 0 ? degrees.size : notes.size,
@@ -339,9 +359,7 @@ export function keymapStats(spec, preset, octave = 4) {
  *  does there rather than an idealised step. */
 function axisCents(s, preset, octave, map, step, base) {
   if (base === null || step === 0) return 0;
-  const moved = s.unit === "semi"
-    ? semiToNoteInTable(octave, map.get(s.origin.code) + step, preset)
-    : noteForDegree(octave, map.get(s.origin.code) + step, preset);
+  const moved = unitNote(s.unit, octave, map.get(s.origin.code) + step, preset);
   return unitsToCents(moved - base);
 }
 
@@ -607,7 +625,7 @@ export function fitKeymapToPreset(spec, preset) {
 // .scl, which the notation importer already reads.
 
 export const TAUDKEY_MAGIC = "TAUDKEY";
-export const TAUDKEY_VERSION = 2;
+export const TAUDKEY_VERSION = 3;
 
 /**
  * The oldest version that can read `s` correctly.
@@ -617,8 +635,10 @@ export const TAUDKEY_VERSION = 2;
  * its split is not a slightly different keyboard, it is the wrong keyboard on
  * twenty of its keys, silently. So a file says 2 only when it actually carries
  * a split, and everything else still writes — and still reads — as version 1.
+ * The `exact` unit is 3: a version 2 reader refuses a unit it does not know,
+ * and a number it would play as a degree is worse than no layout at all.
  */
-const versionFor = (s) => (s.upper !== 0 ? 2 : 1);
+const versionFor = (s) => (s.unit === "exact" ? 3 : s.upper !== 0 ? 2 : 1);
 
 /** Serialise a spec. Round-trips through parseTaudkey unchanged. */
 export function buildTaudkey(spec) {
@@ -680,7 +700,7 @@ export function parseTaudkey(text) {
     switch (key) {
       case "name": spec.name = rest; break;
       case "unit":
-        if (!UNITS.includes(rest)) throw new Error(`unknown unit "${rest}" (deg or semi)`);
+        if (!UNITS.includes(rest)) throw new Error(`unknown unit "${rest}" (deg, semi or exact)`);
         spec.unit = rest;
         break;
       case "rows": {

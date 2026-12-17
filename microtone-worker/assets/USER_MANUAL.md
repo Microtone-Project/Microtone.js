@@ -3371,7 +3371,7 @@ you are in. All three take four rows, the bottom one included (see
 The panel on the right is where a layout is built, and the readout below it is
 the part worth reading:
 
-- **Degrees reached** — how many of the tuning's notes the board can play. `12 of 12` is a layout you can write anything in; `9 of 12` means three notes you cannot type at all.
+- **Degrees reached** — how many of the tuning's notes the board can play. `12 of 12` is a layout you can write anything in; `9 of 12` means three notes you cannot type at all. A layout whose **Step unit** is *Semitones (12-EDO), exact pitch* plays its own pitches rather than the tuning's notes, so it shows how many different notes it plays instead.
 - **Span** — the lowest and highest note on the board.
 - **Sideways** and **Between rows** — what each axis is worth, in cents and as the nearest plain interval, so a layout can be thought about as fifths and thirds rather than degree counts.
 - **Between hands** — the same measurement for the split, and only shown once there is one. See [Two hands, two registers](#two-hands-two-registers).
@@ -3400,7 +3400,7 @@ A generalised keyboard puts every note of the tuning under your hands, which is 
 - **Scale only** puts a note of the scale on every key: each row runs up the scale one key at a time, and the notes outside the scale are not on the board at all, so you cannot play a wrong one.
 
 
-- **Made for** decides what the layout is written in. Choose the **song's own tuning system** and the layout is written in its degrees, so it is exact; only the scales that tuning system really has are on offer, and the rest are greyed out rather than hidden, so you can see what it lacks. 13-TET, for instance, has no pentatonic or heptatonic scale, and Bohlen–Pierce, which repeats at the tritave rather than the octave, has only MOS scales. Choose **Any tuning system** and the layout is written in semitones, like the Double-Deck pianos: it works in every tuning system, each key playing the nearest note.
+- **Made for** decides what the layout is written in. Choose the **song's own tuning system** and the layout is written in its degrees, so it is exact; only the scales that tuning system really has are on offer, and the rest are greyed out rather than hidden, so you can see what it lacks. 13-TET, for instance, has no pentatonic or heptatonic scale, and Bohlen–Pierce, which repeats at the tritave rather than the octave, has only MOS scales. Choose **Any tuning system** and the layout is written in semitones and plays exactly those pitches, whatever the song's tuning system: 5L 2s at 3:1 plays 17-TET in a 12-TET song, and the major scale plays 12-TET's major scale in a 31-TET song. A key that falls between two of the song's notes sounds between them, and the note it writes into a pattern is shown as lying off the song's grid.
 - **Pentatonic** and **Heptatonic** are built on the tuning system's own fifths, so D Dorian in 31-TET is the meantone Dorian and in 17-TET the much brighter one that 17-TET's fifths give. Pentatonic comes as major or minor. Heptatonic comes in all seven modes: Ionian (major), Dorian, Phrygian, Lydian, Mixolydian, Aeolian (minor) and Locrian.
 - **MOS** (moment of symmetry) scales are any number of large and small steps, spread as evenly as they will go: the major scale is the MOS with five large steps and two small ones, *5L 2s*. Pick the pattern, then how wide the two steps are. In a tuning system the sizes have to fill its octave exactly, so the list shows just the sizes that do: 5L 2s in 31-TET is 5 and 3 degrees, and nothing else. In any tuning system you pick a ratio instead, and every ratio makes an equal tuning of its own: 5L 2s at 2:1 is 12-TET, at 3:1 17-TET, at 3:2 19-TET. **Mode** says which note of the pattern the scale starts on: the first mode has its large steps first, the last its small steps first. The modes are numbered, and only 5L 2s in the octave has names for them, Lydian to Locrian. When the two counts share a factor, the pattern repeats within the octave: 4L 2s is two runs of LLs, each half an octave, and in 12-TET 3L 3s at 3:1 is the augmented scale and 4L 4s at 2:1 the octatonic (diminished) scale. The list marks these with how many times they repeat. Such a scale has only as many modes as one repeat has notes.
 - **Equave** is the interval a MOS scale repeats at. It is usually the octave, but a MOS can just as well repeat at the **tritave** (3/1, the interval Bohlen–Pierce repeats at) or the **fifth** (3/2); the Xenharmonic Wiki writes these as 6L 3s⟨3/1⟩, and the layout's name as 6L 3s<3/1>. In a tuning system the equave is the nearest whole number of its degrees, and the list says how far that is from the true interval: in 12-TET the tritave is 19 degrees, 2.0 ¢ flat, while in Bohlen–Pierce it is exactly 13, and the tritave is where the dialog starts. A tuning system that repeats at some other interval also offers its own period. In any tuning system a ratio makes an equal division of the equave rather than of the octave: 6L 3s⟨3/1⟩ at 2:1 is 15-EDT, fifteen equal steps of the tritave. The rows of the layout are an equave apart, unless you set **Up a row** otherwise.
@@ -3408,7 +3408,15 @@ A generalised keyboard puts every note of the tuning under your hands, which is 
 - **Tonic** is the note the scale starts on, in the keyboard's current octave. For a piano the lowest white row starts on it; with **Scale only**, the A row. **Up a deck** (for a piano) or **Up a row** is how many notes of the scale each white row, or each row, starts above the one below it. The default is a whole octave, so every row starts on the tonic; set it to 10 and each row carries on where the one below ends, so no note is doubled. **Rows** picks the rows the layout uses, the bottom one included.
 - The picture shows the board as it will play, in the song's notation. Click a key to hear it, or play it on your keyboard: while the dialog is open, the keys play the layout in the picture rather than the one in use, so you can try a scale before you make it (except while you type a name or a number). Below the picture are the scale's notes, its steps, and how many degrees the board reaches.
 
-**Make layout** saves the result as a new layout of your own, named after its scale, and puts it on the keyboard. It is an ordinary layout from then on: nudge single keys, rename it, export it or embed it in the project like any other. A layout made in the song's own tuning system is named after that tuning system too, since its degrees mean something only there; you can tie it to that tuning system with **Use for**.
+**Make layout** saves the result as a new layout of your own, named after its scale, and puts it on the keyboard.
+
+**Make layout and notation**, offered for a MOS scale in **Any tuning system** while a song is open, also writes out the equal tuning the scale makes as a notation of the project and makes it the song's (see [A MOS scale's own notation](#a-mos-scale-s-own-notation)). The layout is then written in that notation's degrees, so every key lands on a note the notation names, and the tonic moves to the notation's note nearest the one you picked: D, in 17-TET, is three steps above C rather than 200 ¢. Undo gives the song its old notation back. Only how the notes are spelled changes: notes already in the song keep their pitch.
+
+#### A MOS scale's own notation
+
+A MOS scale made for any tuning system is an equal tuning of its own, and its notation names that tuning's steps from the scale. The scale's notes are the natural notes. 5L 2s in the octave is the diatonic scale and keeps standard notation, C D E F G A B, whichever mode you picked, as the Xenharmonic Wiki writes it; its 17- and 19-step notations are exactly the built-in 17-TET and 19-TET. Any other pattern is lettered from A, following the mode you picked: 4L 3s in its first mode, LLsLsLs, names its notes A B C D E F G.
+
+The steps between two natural notes are named by sharps and flats, each worth one *chroma*, a large step less a small one: at 3:1 a sharp is two steps and a flat lowers by two, so in 17-TET D♭ sits one step above C and C♯ two. Where no number of chromas lands on a step, Kite's up and down ticks add single steps, at most two either way (27-TET, 5:1, has a ♭ with an up tick, and a ♯ with a down one). Names never reach past the period: the steps above its top natural note are named up from it. The notation is called after its scale, ratio and size, for instance *5L 2s 3:1, 17-EDO*, or *6L 3s<3/1> 2:1 mode 1, 15-EDT* for one that repeats at the tritave. It is an ordinary layout from then on: nudge single keys, rename it, export it or embed it in the project like any other. A layout made in the song's own tuning system is named after that tuning system too, since its degrees mean something only there; you can tie it to that tuning system with **Use for**.
 
 ### Unequal temperaments
 
@@ -3458,9 +3466,10 @@ rows *are* the whole board, and moving the whole board is what **Origin value**
 already does — so the field only appears once there are three, and the layout
 remembers the number if you switch a row off and back on.
 
-A layout using the split is written as a version-2 `.taudkey`; everything else
-still writes version 1, so a file only becomes unreadable to an older build when
-it actually uses something that build has no word for.
+A layout using the split is written as a version-2 `.taudkey`, and one in exact
+semitones (what **Keymap Maker…** makes for any tuning system) as version 3;
+everything else still writes version 1, so a file only becomes unreadable to an
+older build when it actually uses something that build has no word for.
 
 ### Sending a layout with the song
 
@@ -3758,8 +3767,9 @@ the Retune target list like any built-in preset. Custom notations are
 display-and-entry only: they change how notes are written and stepped, never
 how anything sounds.
 
-Three ways to fill a slot:
+Four ways to fill a slot:
 
+- **MOS…** — make a notation from a MOS scale, in the same dialog as the Keymap's [Making a layout from a scale](#making-a-layout-from-a-scale), with only *Any tuning system* and *MOS* to choose. Pick the pattern, the equave and the two step sizes, and the notation is the equal tuning they make (5L 2s at 3:1 is 17 equal steps of the octave), named from the scale; see [A MOS scale's own notation](#a-mos-scale-s-own-notation). Try it on the board, then **Make notation** puts it in the first free slot, to edit and save like any other.
 - **Import .scl…** — load a [Scala scale file](https://www.huygens-fokker.org/scala/scl_format.html). The scale's last pitch becomes the period (octave, tritave, anything), the other pitches become the degrees, and every degree gets an automatic name.
 - **Click an empty slot** — start from a 12-equal seed and reshape it by hand.
 - **Import .taudnot…** — load a definition exported from another project.

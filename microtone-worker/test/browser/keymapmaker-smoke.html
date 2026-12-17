@@ -188,6 +188,85 @@
     d13.querySelector(".act-cancel").click();
     ok((await p) === null, "Cancel makes nothing");
 
+    // ── Make layout and notation (item 437) ──
+    // Any tuning system + MOS: the MOS's own equal tuning is installed as a
+    // notation, made the song's, and the layout is written in its degrees —
+    // one undo step for the notation.
+    view.show?.();
+    await sleep(100);
+    const makerBtn2 = [...view.root.querySelectorAll(".keymap-libactions button")]
+      .find((b) => b.textContent.startsWith("Keymap Maker"));
+    makerBtn2.click();
+    await sleep(250);
+    const dn = doc.querySelector("dialog.kmaker-modal");
+    const segs = (i) => [...dn.querySelectorAll(".kmaker-form > .modal-field .mst-seg")][i].querySelectorAll("button");
+    const both = dn.querySelector(".kmaker-with-notation");
+    segs(0)[1].click(); await sleep(50);
+    segs(1)[1].click(); await sleep(50);
+    ok(both && both.hidden, "no notation to make for a heptatonic scale");
+    segs(1)[2].click(); await sleep(50);
+    const vis = () => [...dn.querySelectorAll(".kmaker-form select")].filter((x) => !x.closest("[hidden]"));
+    const [eqS, patS, sizeS, modeS] = vis();
+    eqS.value = "octave"; eqS.dispatchEvent(new win.Event("change"));
+    patS.value = "5,2"; patS.dispatchEvent(new win.Event("change"));
+    sizeS.value = "3,1"; sizeS.dispatchEvent(new win.Event("change"));
+    modeS.value = "1"; modeS.dispatchEvent(new win.Event("change"));
+    const tonicS = vis().find((x) => x.options.length === 12);
+    tonicS.value = "2"; tonicS.dispatchEvent(new win.Event("change"));
+    await sleep(100);
+    ok(!both.hidden && !both.disabled, "Any tuning system + MOS offers Make layout and notation");
+    const nline = dn.querySelector(".kmaker-notation");
+    ok(!nline.hidden && nline.textContent.includes("5L 2s 3:1, 17-EDO"), `the notation it makes is named (${nline.textContent.trim()})`);
+    const order = [...dn.querySelectorAll(".modal-buttons button")].map((b) => b.className);
+    ok(order.indexOf("act-alt kmaker-with-notation") === order.length - 2, `it sits just before Proceed (${order})`);
+    const customBefore = store.doc.customNotations().length;
+    both.click();
+    await sleep(400);
+    ok(!doc.querySelector("dialog.kmaker-modal"), "it closes the dialog");
+    ok(store.doc.customNotations().length === customBefore + 1, "the notation is in the project");
+    ok(store.pitchPreset.name === "5L 2s 3:1, 17-EDO", `and is the song's (${store.pitchPreset.name})`);
+    const madeN = view.draft;
+    ok(madeN.unit === "deg" && madeN.name.includes("(5L 2s 3:1, 17-EDO)") && lib.user.has(madeN.name),
+      `the layout is in its degrees and says so (${madeN.unit}, ${madeN.name})`);
+    const origin = nearestDegreeIndex(keymapNote(madeN, madeN.origin.code, 4, store.pitchPreset), store.pitchPreset);
+    ok(origin.index === 3 && !origin.offGrid, `D is the tonic, on the grid: degree 3 of 17 (${origin.index})`);
+    store.undo.undo();
+    await sleep(100);
+    ok(store.doc.customNotations().length === customBefore && store.pitchPreset.index === preset.index,
+      `one undo gives the song its notation back (${store.pitchPreset.name})`);
+    await lib.remove(madeN.name);
+
+    // ── the Notation Maker's MOS workshop ──
+    const pv = M.projectView;
+    pv.show();
+    await sleep(200);
+    [...pv.root.querySelectorAll("button")].find((b) => b.textContent === "Notation Maker…").click();
+    await sleep(250);
+    const nd = doc.querySelector("dialog.nota-modal");
+    nd.querySelector('[data-f="mos"]').click();
+    await sleep(250);
+    const wd = doc.querySelector("dialog.kmaker-modal");
+    ok(wd && wd.querySelector("h3").textContent === "MOS notation", "MOS… opens the workshop");
+    const wsegs = (i) => [...wd.querySelectorAll(".kmaker-form > .modal-field .mst-seg")][i].querySelectorAll("button");
+    ok(wsegs(0)[0].disabled && wsegs(0)[1].classList.contains("active"), "only Any tuning system");
+    ok(wsegs(1)[0].disabled && wsegs(1)[1].disabled && wsegs(1)[2].classList.contains("active"), "only MOS");
+    ok(!wd.querySelector(".kmaker-with-notation") && wd.querySelector(".modal-buttons .proceed").textContent === "Make notation",
+      "Make notation is the one thing it makes");
+    const wv = [...wd.querySelectorAll(".kmaker-form select")].filter((x) => !x.closest("[hidden]"));
+    wv[1].value = "5,2"; wv[1].dispatchEvent(new win.Event("change"));
+    wv[2].value = "3,2"; wv[2].dispatchEvent(new win.Event("change"));
+    await sleep(100);
+    ok(wd.querySelector("input.kmaker-name").value === "5L 2s 3:2, 19-EDO", `named by its scale (${wd.querySelector("input.kmaker-name").value})`);
+    wd.querySelector(".modal-buttons .proceed").click();
+    await sleep(250);
+    ok(!doc.querySelector("dialog.kmaker-modal"), "the workshop closes");
+    const selSlot = nd.querySelector(".nota-slot.sel .nota-slot-name")?.textContent;
+    ok(selSlot === "5L 2s 3:2, 19-EDO", `the new notation is in a slot, selected (${selSlot})`);
+    ok(nd.querySelectorAll(".nota-degrees tbody tr").length === 19, "with its nineteen degrees");
+    ok(store.doc.customNotations().length === customBefore, "nothing reaches the project before Save");
+    nd.querySelector('[data-f="cancel"]').click();
+    await sleep(100);
+
     await lib.remove(made.name);
     await lib.refresh();
     lib.setActive(lib.find("Double-Deck Piano 12"));

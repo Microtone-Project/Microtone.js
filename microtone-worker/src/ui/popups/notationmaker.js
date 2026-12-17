@@ -23,6 +23,11 @@
 //     expressed — its base is 0x3000, two octaves below C4, because the
 //     offsets are unsigned. The "No interval" chip switches modes.
 //
+// MOS… is the MOS workshop (item 437): the Keymap Maker with only Any tuning
+// system + MOS active, which hands back the equal tuning a MOS defines, its
+// degrees named from the scale (keymapscale.js mosNotation) — a new
+// definition in the first free slot, edited and saved like any other.
+//
 // An interval-less definition may also be SPELLED (item 374, nota flags bit
 // 5): each degree is named by up to five ASCII characters of its own — a drum
 // kit's "Kick1" — shown as written across the note column, with no octave
@@ -35,6 +40,7 @@ import { showModal, showAlert, showConfirm } from "../components/modal.js";
 import { pickFile, download } from "../../storage/import-export.js";
 import { setSectionOp } from "../../doc/ops.js";
 import { noteGlyph } from "../components/noteglyph.js";
+import { showKeymapMaker } from "./keymapmaker.js";
 import { mapSpinner } from "../components/spinner.js";
 import { fineCentsMap } from "../spinmaps.js";
 import { MOTIF, motifCells } from "../../../core/fonts/motifglyphs.js";
@@ -135,7 +141,8 @@ function seedDef(slot) {
   return def;
 }
 
-export function showNotationMaker(store) {
+/** @param opts.jam  the jam keyboard, for the MOS workshop's auditions */
+export function showNotationMaker(store, { jam = null } = {}) {
   return new Promise((resolve) => {
     const doc = store.doc;
     // Local working copy — nothing touches the document until Save.
@@ -153,6 +160,7 @@ export function showNotationMaker(store) {
           <div class="nota-left-btns">
             <button data-f="importScl">${esc(t("nota.importScl"))}</button>
             <button data-f="importNot">${esc(t("nota.importTaudnot"))}</button>
+            <button data-f="mos" title="${esc(t("nota.mosTitle"))}">${esc(t("nota.mos"))}</button>
           </div>
         </div>
         <div class="nota-editor" data-f="editor"></div>
@@ -638,6 +646,22 @@ export function showNotationMaker(store) {
         defs.push(d);
         sel = defs.length - 1;
       }
+      renderAll();
+    });
+
+    $("mos").addEventListener("click", async () => {
+      const s = firstFreeSlot();
+      if (s < 0) { showAlert(t("nota.noFreeSlot")); return; }
+      const made = await showKeymapMaker({
+        purpose: "notation", notationSlot: s,
+        preset: store.pitchPreset, hasSong: true, octave: jam?.octave ?? 4, rows: ["Q", "A"],
+        ortho: store.keymapOrtho === true,
+        play: jam ? (code, note) => jam.hold(code, note, true) : null,
+        stop: jam ? (code) => jam.up(code, true) : null,
+      });
+      if (!made?.notation) return;
+      defs.push({ ...made.notation, slot: s });
+      sel = defs.length - 1;
       renderAll();
     });
 

@@ -15,6 +15,19 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: the notes of a layered release instrument went through its layers' chains instead of the release instrument's own.
 - A song that already has chains on its layers sounds different from before: it now sounds the way those chains say.
 
+**Keymap Maker layouts for any tuning system now play their exact pitches**: a MOS scale's step sizes are heard as the tuning they make, whatever the song is written in.
+
+- Fixed: a MOS layout made for any tuning system played the song's nearest notes, so in a 12-TET song every choice of large and small steps sounded the same 12-TET scale. Each choice now plays its own equal tuning (5L 2s at 3:1 is 17-TET, at 3:2 19-TET) in any song, and a key between two of the song's notes sounds between them.
+- The same holds for the pentatonic and heptatonic scales made for any tuning system: they play 12-TET's scales whatever the song's tuning system. A layout made for the song's own tuning system is unchanged.
+- Such layouts save as a newer kind of `.taudkey` file that earlier versions do not open; a song carrying one opens in them with your own layout instead.
+- Fixed: the upper deck of Double-Deck Piano 24 played 12-TET notes in a 12-TET song instead of the quarter tones between them.
+
+**A MOS scale's own notation, in two clicks**: the Keymap Maker and the Notation Maker can write out the equal tuning a MOS scale makes as a notation, named from the scale.
+
+- **Make layout and notation**, beside Make layout for a MOS scale made for any tuning system, adds the scale's equal tuning to the project as a notation, makes it the song's, and writes the layout in its steps, so every key plays a note the notation names. One undo takes it all back.
+- The Notation Maker has a new **MOS…** button: the same dialog, with only any tuning system and MOS scales to choose, that makes the notation alone, ready to edit and save.
+- 5L 2s keeps standard note names (its 17- and 19-step notations are the built-in 17-TET and 19-TET); other scales are lettered from A along the mode you picked. The steps between are named with sharps and flats worth the scale's chroma, and with up and down ticks where those cannot reach.
+
 ## Version 5.4.1 (2026-12-18)
 
 **A harmonic filter for every instrument's mixing chain**: the Mixing tab has a new first piece of equipment that takes chosen harmonics out of every note, or lifts them, following each note's own pitch.

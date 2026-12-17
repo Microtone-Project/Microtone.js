@@ -63,7 +63,7 @@ export class ProjectView {
   constructor(store, host, cb = {}) {
     this.store = store;
     this.host = host;
-    this.cb = cb; // { editSong(index) } — the app's per-song metadata modal
+    this.cb = cb; // { editSong(index) } — the app's per-song metadata modal; { jam }
     this.visible = false;
     // Undo-coalescing key for a burst of typing in a project-string field
     // (item 157): held while the field has focus, so "everything I typed in
@@ -320,7 +320,7 @@ export class ProjectView {
     makerBtn.style.marginLeft = "0.4rem";
     makerBtn.addEventListener("click", async () => {
       const { showNotationMaker } = await import("../popups/notationmaker.js");
-      await showNotationMaker(this.store);
+      await showNotationMaker(this.store, { jam: this.cb.jam ?? null });
       this.refresh();
     });
     notationRow.appendChild(makerBtn);

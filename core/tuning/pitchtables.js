@@ -474,9 +474,12 @@ export function resolveNoteSymbol(note, preset) {
   return { tick: token[0], letter: token[1], acc: token[2], octave, offGrid };
 }
 
-/** 12-EDO note word for semitone offset from C at `octave` (C4 = MIDDLE_C). */
-export function semiToNote(octave, semi) {
-  const val = MIDDLE_C + (octave - 4) * 4096 + Math.round((semi * 4096) / 12);
+/** 12-EDO note word for semitone offset from C at `octave` (C4 = MIDDLE_C),
+ *  to the 4096-TET unit — or, `fine`, to the sixteenth (a wide cell's
+ *  65536-TET grid, where every whole semitone is 12-TET's own fine degree). */
+export function semiToNote(octave, semi, fine = false) {
+  const steps = (semi * 4096) / 12;
+  const val = MIDDLE_C + (octave - 4) * 4096 + (fine ? quantiseNote(steps) : Math.round(steps));
   return Math.min(Math.max(val, 0x20), 0xffff);
 }
 
@@ -493,10 +496,12 @@ export function semiToNote(octave, semi) {
  * keyboard that APPROXIMATES a tuning and one that plays its actual degrees.
  */
 export function semiToNoteInTable(octave, semi, preset) {
-  // 12-TET's 4096-TET table IS semiToNote's rounding; its 65536-TET view is
-  // not, so that one goes through the table like any other tuning.
-  if (!preset || preset.table.length === 0 || (preset.index === 120 && !preset.fine)) {
-    return semiToNote(octave, semi);
+  // 12-TET's tables ARE semiToNote's rounding — the 4096-TET one to the unit,
+  // the 65536-TET view to the sixteenth — so a fractional semitone (Double-Deck
+  // Piano 24's quarter tones, a MOS layout's 17-TET steps) sounds exactly
+  // there instead of snapping back onto 12-TET (item 437).
+  if (!preset || preset.table.length === 0 || preset.index === 120) {
+    return semiToNote(octave, semi, !!preset?.fine);
   }
   // An absolute (`interval: 0`) table — e.g. ProTracker pitch — has no period
   // lattice, so the period-wrap loop below would spin forever (pos -= 0). Map

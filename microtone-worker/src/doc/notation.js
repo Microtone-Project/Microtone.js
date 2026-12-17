@@ -648,6 +648,12 @@ export function defToPreset(def) {
  * the degrees are absolute notes rather than one period's worth, so there is
  * no period for them to fit inside.
  */
+/** The first custom-notation slot `defs` leaves free, or -1. */
+export function freeNotationSlot(defs) {
+  for (let slot = 0; slot < NOTA_SLOTS; slot++) if (!defs.some((d) => d.slot === slot)) return slot;
+  return -1;
+}
+
 export function validateDef(def) {
   const issues = [];
   const t = def.table;

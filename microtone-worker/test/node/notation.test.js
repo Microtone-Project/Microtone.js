@@ -451,3 +451,43 @@ test("the built-in notations' 65536-TET tables come from their definitions", () 
   // …and the Pythagorean twelve are their ratios: 3/2 is 2396 − 1/16.
   assert.equal(finePreset(pitchTablePresets[10121]).table[7], Math.round(65536 * Math.log2(1.5)) / 16);
 });
+
+test("addNotationOp: a MOS notation in the first free slot, made the song's, one undo step (item 437)", async () => {
+  const { addNotationOp } = await import("../../src/doc/ops.js");
+  const { freeNotationSlot } = await import("../../src/doc/notation.js");
+  const { mosNotation } = await import("../../src/ui/keymapscale.js");
+  const doc = new Document(parseTaud(readFileSync(new URL("../../assets/demo_projects/Daisy_bell.taud", import.meta.url))));
+  const before = Buffer.from(doc.toBytes());
+  const notationBefore = doc.meta.songMeta[0]?.notation;
+  const undo = new UndoStack(doc);
+  // A slot already taken stays: the new one goes into the first free one.
+  undo.apply(setSectionOp("nota", buildNotaPayload([{ ...sclToDef(parseScl(BP_SCL), 0), slot: 0, name: "BP" }])));
+  const mid = Buffer.from(doc.toBytes());
+  assert.equal(freeNotationSlot(doc.customNotations()), 1);
+
+  const def = mosNotation({ a: 5, b: 2, L: 3, s: 1, mode: 1, equave: "octave" });
+  const op = addNotationOp(doc, def, 0);
+  let dirty = null;
+  const u2 = new UndoStack(doc, (d) => { dirty = d; });
+  u2.apply(op);
+  assert.deepEqual(doc.customNotations().map((d) => [d.slot, d.name]), [[0, "BP"], [1, "5L 2s 3:1, 17-EDO"]]);
+  assert.equal(doc.meta.songMeta[0].notation, notationValueForSlot(1));
+  assert.deepEqual(presetForNotation(notationValueForSlot(1), doc).sym, pitchTablePresets[170].sym);
+  assert.ok(dirty.some((tg) => tg.kind === "songNotation" && tg.song === 0), "the page follows the song's notation");
+  const reloaded = new Document(parseTaud(doc.toBytes()));
+  assert.equal(reloaded.meta.songMeta[0].notation, notationValueForSlot(1), "saved with the song");
+
+  u2.undo();
+  assert.equal(doc.meta.songMeta[0]?.notation, notationBefore, "undo gives the notation back");
+  assert.ok(Buffer.from(doc.toBytes()).equals(mid), "undo byte-exact");
+  u2.redo();
+  assert.equal(doc.meta.songMeta[0].notation, notationValueForSlot(1), "redo");
+  u2.undo();
+  undo.undo();
+  assert.ok(Buffer.from(doc.toBytes()).equals(before));
+
+  // Every slot taken: nothing to add.
+  const full = Array.from({ length: 16 }, (_, slot) => ({ ...sclToDef(parseScl(BP_SCL), 0), slot }));
+  undo.apply(setSectionOp("nota", buildNotaPayload(full)));
+  assert.equal(addNotationOp(doc, def, 0), null);
+});

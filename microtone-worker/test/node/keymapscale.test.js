@@ -7,25 +7,28 @@ import {
   makerFrame, kindAvailable, scaleOf, scaleOffsets, makeScaleKeymap,
   mosPatterns, mosModes, mosSizes, defaultMosSize, rowStepOf, HEPTA_MODES,
   scaleChroma, pianoAvailable, arrangementOf,
-  naturalEquave, equaveChoices, equaveSteps,
+  naturalEquave, equaveChoices, equaveSteps, mosNotation,
 } from "../../src/ui/keymapscale.js";
+import { validateDef } from "../../src/doc/notation.js";
 import {
   ROW_CODES, builtinKeymap, resolveKeymap, keymapNote, keymapStats, parseTaudkey, buildTaudkey,
 } from "../../src/ui/keymap.js";
-import { pitchTablePresets, nearestDegreeIndex } from "../../core/tuning/pitchtables.js";
+import {
+  pitchTablePresets, nearestDegreeIndex, finePreset, semiToNoteInTable, noteForDegree,
+} from "../../core/tuning/pitchtables.js";
 
 const P = pitchTablePresets;
 const tuning = (idx) => makerFrame("tuning", P[idx]);
 const ANY = makerFrame("any");
 const rowValues = (spec, row) => ROW_CODES[row].map((c) => spec.overrides[c]);
 
-test("the frames: degrees of the song's tuning, or semitones for any", () => {
+test("the frames: degrees of the song's tuning, or exact semitones for any", () => {
   assert.deepEqual(tuning(310), { mode: "tuning", unit: "deg", n: 31, cents: 1200, octave: true, usable: true });
   assert.equal(tuning(35130).octave, false, "Bohlen–Pierce repeats at the tritave");
   // ProTracker's absolute table steps a semitone per entry: counted as 12-EDO.
   assert.deepEqual(tuning(1), { mode: "tuning", unit: "semi", n: 12, cents: 1200, octave: true, usable: true });
   assert.equal(tuning(0).usable, false, "a Raw song has no degrees to count");
-  assert.deepEqual(ANY, { mode: "any", unit: "semi", n: 12, cents: 1200, octave: true, usable: true });
+  assert.deepEqual(ANY, { mode: "any", unit: "exact", n: 12, cents: 1200, octave: true, usable: true });
 });
 
 test("what each tuning can play — and what it cannot is still asked about, not hidden", () => {
@@ -176,7 +179,7 @@ test("any tuning: semitones, and a MOS lands on the equal tuning it defines", ()
   const spec = makeScaleKeymap({
     kind: "mos", mos: { a: 5, b: 2, L: 3, s: 1, mode: 1 }, tonic: 2, rows: ["A"], name: "x",
   }, ANY);
-  assert.equal(spec.unit, "semi");
+  assert.equal(spec.unit, "exact");
   const step = 12 / 17;
   const expect = [0, 3, 6, 7, 10, 13, 16, 17, 20, 23].map((k) => Math.round((2 + k * step) * 1e6) / 1e6);
   assert.deepEqual(rowValues(spec, "A"), expect);
@@ -185,10 +188,61 @@ test("any tuning: semitones, and a MOS lands on the equal tuning it defines", ()
   const degrees = ROW_CODES.A.map((code) => nearestDegreeIndex(keymapNote(spec, code, 4, P[170]), P[170]));
   assert.deepEqual(degrees.map((d) => d.period * 17 + d.index),
     [0, 3, 6, 7, 10, 13, 16, 17, 20, 23].map((k) => 3 + k));
-  assert.equal(keymapStats(spec, P[170], 4).reachable, 7);
+  // Exact pitches, not 17-TET's degrees: the readout counts the ten notes.
+  assert.deepEqual([keymapStats(spec, P[170], 4).reachable, keymapStats(spec, P[170], 4).total], [10, 0]);
   // …and the diatonic in semitones is the 12-TET scale, played as such in 12-TET.
   const c = makeScaleKeymap({ kind: "hepta", hepta: "aeolian", tonic: 9, rows: ["A"] }, ANY);
   assert.deepEqual(rowValues(c, "A"), [9, 11, 12, 14, 16, 17, 19, 21, 23, 24]);
+});
+
+test("any tuning ignores the song's notation: every step size is its own tuning, in every song", () => {
+  // Item 437: 5L 2s (Ionian, LLsLLLs) made for any tuning system snapped to the
+  // song's nearest notes, so in a 12-TET song every L:s played 12-TET. The
+  // layout is in exact semitones now: the same pitches whatever the song's
+  // tuning, wide (65536-TET) or narrow, equal or not, octave or tritave, Raw.
+  const songs = [
+    ["12-TET", finePreset(P[120]), 0.02], ["31-TET", finePreset(P[310]), 0.02],
+    ["Bohlen–Pierce", finePreset(P[35130]), 0.02], ["Raw", finePreset(P[0]), 0.02],
+    ["12-TET, 4096-TET", P[120], 0.15], ["no song", undefined, 0.15],
+  ];
+  for (const [L, s] of [[2, 1], [3, 1], [3, 2], [5, 2], [4, 1]]) {
+    const spec = makeScaleKeymap({
+      kind: "mos", mos: { a: 5, b: 2, L, s, mode: 1 }, tonic: 0, rows: ["A"], arrangement: "inkey",
+    }, ANY);
+    const step = 1200 / (5 * L + 2 * s);
+    const want = [0, L, 2 * L, 2 * L + s, 3 * L + s, 4 * L + s, 5 * L + s, 5 * L + 2 * s].map((k) => k * step);
+    let wide = null;
+    for (const [name, preset, tol] of songs) {
+      const notes = ROW_CODES.A.slice(0, 8).map((code) => keymapNote(spec, code, 4, preset));
+      assert.equal(notes[0], 0x5000, `${L}:${s} in ${name}: the tonic is C4`);
+      notes.forEach((n, i) => {
+        const c = (n - 0x5000) * 1200 / 4096;
+        assert.ok(Math.abs(c - want[i]) < tol, `${L}:${s} in ${name}, note ${i}: ${c} ¢, not ${want[i]}`);
+      });
+      if (preset?.fine) {
+        if (wide === null) wide = notes;
+        else assert.deepEqual(notes, wide, `${L}:${s}: ${name} plays what 12-TET plays`);
+      }
+    }
+    // Its own pitches, not the song's degrees: the readout counts notes.
+    const st = keymapStats(spec, finePreset(P[310]), 4);
+    assert.equal(st.total, 0);
+    assert.equal(st.reachable, 10);
+  }
+  // The diatonic made for any tuning is 12-EDO in a 31-TET song too, not meantone.
+  const major = makeScaleKeymap({ kind: "hepta", hepta: "ionian", tonic: 0, rows: ["A"], arrangement: "inkey" }, ANY);
+  assert.equal(keymapNote(major, "KeyD", 4, finePreset(P[310])) - 0x5000, Math.round(65536 / 3) / 16, "E is 400 ¢, not 31-TET's 387");
+});
+
+test("semitones in a wide 12-TET song: whole ones on the grid, fractions where they are", () => {
+  // The `semi` unit (the Double-Deck pianos) still plays the NEAREST note of
+  // the song's tuning — and 12-TET's nearest, at 65536-TET, is the pitch
+  // itself, as at 4096-TET; the fine view used to snap it to a semitone.
+  const W12 = finePreset(P[120]);
+  for (let i = -13; i <= 25; i++) assert.equal(semiToNoteInTable(4, i, W12), noteForDegree(4, i, W12), `semitone ${i}`);
+  const dd = builtinKeymap("Double-Deck Piano 24");
+  const q = new Set(ROW_CODES.Q.map((code) => keymapNote(dd, code, 4, W12) % (4096 / 12)));
+  assert.ok([...q].some((r) => Math.abs(r - 4096 / 24) < 1 / 16), "a key halfway between two 12-TET degrees");
 });
 
 test("piano: the major scale in semitones IS Double-Deck Piano 12", () => {
@@ -307,4 +361,62 @@ test("a made layout round-trips through a .taudkey", () => {
     kind: "mos", mos: { a: 5, b: 2, L: 5, s: 2, mode: 3 }, tonic: 0, rows: ["A"], name: "y",
   }, ANY);
   assert.deepEqual(parseTaudkey(buildTaudkey(any)), any);
+  // Exact pitches are a version 3 file: a version 2 reader refuses it rather
+  // than play its semitones as the song's degrees. Nothing else moves up.
+  assert.match(buildTaudkey(any), /^TAUDKEY 3$/m);
+  assert.match(buildTaudkey(any), /^unit\s+exact$/m);
+  assert.match(buildTaudkey(spec), /^TAUDKEY 1$/m);
+  assert.match(buildTaudkey(builtinKeymap("Double-Deck Piano 12")), /^TAUDKEY 1$/m);
+});
+
+// ── a MOS's own notation (item 437) ──
+
+test("a MOS notation: 5L 2s keeps standard names, and its 17- and 19-TET are the built-ins'", () => {
+  for (const [L, s, idx] of [[3, 1, 170], [3, 2, 190], [2, 1, 120]]) {
+    for (const mode of [0, 1, 3, 6]) {
+      const def = mosNotation({ a: 5, b: 2, L, s, mode, equave: "octave" });
+      assert.deepEqual(def.syms, P[idx].sym, `${L}:${s} mode ${mode + 1} is spelled as the built-in ${P[idx].name}`);
+      assert.equal(def.interval, 0x1000);
+      assert.deepEqual(def.table, P[idx].table.map((_, i) => Math.round((i * 65536) / P[idx].table.length) / 16));
+      assert.deepEqual(validateDef(def), []);
+    }
+  }
+  assert.equal(mosNotation({ a: 5, b: 2, L: 3, s: 1, mode: 1, equave: "octave" }).name, "5L 2s 3:1, 17-EDO");
+});
+
+test("a MOS notation: ups and downs only where no number of chromas lands", () => {
+  // 27-EDO (5:1): the chroma is 4 steps, so two degrees in each large step
+  // need a tick; every unmarked name then takes the Kite dot.
+  const def = mosNotation({ a: 5, b: 2, L: 5, s: 1, mode: 1, equave: "octave" });
+  assert.deepEqual(def.syms.slice(0, 6), [".C-", ".Db", "uDb", "dC#", ".C#", ".D-"]);
+  assert.equal(def.name, "5L 2s 5:1, 27-EDO");
+  // E♯ and F♭ only where nothing inside the gap reaches: never in 17-TET.
+  assert.ok(!mosNotation({ a: 5, b: 2, L: 3, s: 1, mode: 1, equave: "octave" }).syms.includes(" E#"));
+});
+
+test("a MOS notation: other patterns spell the chosen mode from A, in their own equave", () => {
+  const sym = (m) => mosNotation(m).syms;
+  // 4L 3s at 3:1 is 15-EDO; mode 1 is LLsLsLs — A B C D E F G on it.
+  const m1 = mosNotation({ a: 4, b: 3, L: 3, s: 1, mode: 0, equave: "octave" });
+  assert.equal(m1.name, "4L 3s 3:1 mode 1, 15-EDO");
+  const naturals = m1.syms.map((x, i) => [x, i]).filter(([x]) => x.endsWith("-")).map(([x, i]) => `${x.trim()}${i}`);
+  assert.deepEqual(naturals, ["A-0", "B-3", "C-6", "D-7", "E-10", "F-11", "G-14"]);
+  assert.notDeepEqual(sym({ a: 4, b: 3, L: 3, s: 1, mode: 2, equave: "octave" }), m1.syms, "another mode, other names");
+  // 6L 3s⟨3/1⟩ at 2:1: 15 equal steps of the tritave, letters A…I.
+  const bp = mosNotation({ a: 6, b: 3, L: 2, s: 1, mode: 0, equave: "tritave" });
+  assert.equal(bp.interval, Math.round(65536 * Math.log2(3)) / 16);
+  assert.equal(bp.table.length, 15);
+  assert.equal(bp.name, "6L 3s<3/1> 2:1 mode 1, 15-EDT");
+  assert.deepEqual(validateDef(bp), []);
+  // Every degree named, and named once, in every pattern and ratio on offer.
+  for (const p of mosPatterns()) {
+    for (const [L, s] of mosSizes(p.a, p.b, ANY)) {
+      for (const equave of ["octave", "tritave", "fifth"]) {
+        const d = mosNotation({ a: p.a, b: p.b, L, s, mode: 0, equave });
+        assert.ok(d, `${p.a}L ${p.b}s ${L}:${s} ${equave}`);
+        assert.equal(new Set(d.syms).size, d.table.length, `${d.name}: a name per degree`);
+        assert.deepEqual(validateDef(d), [], d.name);
+      }
+    }
+  }
 });

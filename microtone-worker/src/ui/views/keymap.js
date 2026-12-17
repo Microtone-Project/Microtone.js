@@ -30,6 +30,8 @@ import { showModal, showNotice } from "../components/modal.js";
 import { lampButton } from "../components/lampbutton.js";
 import { showKeymapManual } from "../popups/keymapmanual.js";
 import { showKeymapMaker } from "../popups/keymapmaker.js";
+import { freeNotationSlot } from "../../doc/notation.js";
+import { addNotationOp } from "../../doc/ops.js";
 import {
   resolveKeymap, keymapNote, keymapStats,
   normaliseKeymap, buildTaudkey, parseTaudkey, nearestRatio, upperRows,
@@ -419,9 +421,12 @@ export class KeymapView {
   }
 
   /** Build a layout from a scale (the Keymap Maker) — saved as a new layout
-   *  of the user's own and put on the keyboard. */
+   *  of the user's own and put on the keyboard. With "Make layout and
+   *  notation" the MOS's own notation is installed first and made the song's,
+   *  one undo step (item 437), so the layout's degrees are that notation's. */
   async _maker() {
-    const spec = await showKeymapMaker({
+    const doc = this.store.doc;
+    const made = await showKeymapMaker({
       preset: this.preset,
       hasSong: !!this.store.doc,
       octave: this.jam.octave,
@@ -432,8 +437,15 @@ export class KeymapView {
       // tracked, or its release would never stop the note.
       play: (code, note) => this.jam.hold(code, note, true),
       stop: (code) => this.jam.up(code, true),
+      notationSlot: doc ? freeNotationSlot(doc.customNotations()) : -1,
     });
-    if (!spec) return;
+    if (!made) return;
+    if (made.notation && this.store.doc === doc) {
+      const op = addNotationOp(doc, made.notation, this.store.songIndex);
+      if (!op) return;
+      this.store.undo.apply(op);
+    }
+    const spec = made.layout;
     this.draft = normaliseKeymap({ ...spec, name: this.lib.uniqueName(spec.name) });
     this.draftIsBuiltin = false;
     this.selected = null;
