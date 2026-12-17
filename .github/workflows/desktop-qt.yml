@@ -25,24 +25,42 @@
 # Linux's bare tree).
 #
 # RELEASES. The version is microtone-worker/package.json's, and bumping it is
-# what ships: a push to master whose version has no v<version> release yet
-# builds for the "stable" update channel, signs the updates with the updater
-# key (the TAURI_SIGNING_PRIVATE_KEY secrets — the Tauri build's key, which
-# its copies trust), uploads everything to a draft release with its
-# desktop.json, and publishes it as "latest" once every platform is in.
-# Installed copies ask https://microtone.cc/api/desktop/update
-# (server/desktop-update.js), which sends them to
-#   https://github.com/<repo>/releases/latest/download/desktop.json
-# The release also carries latest.json, the BRIDGE for Tauri copies up to
-# 5.0.5: they read GitHub's latest release's latest.json (compiled into them),
-# and this one is v5.0.6's own, so they update to the last Tauri build, which
-# then moves them on through the site (desktop-qt/README.md, "Updates").
-# Every other push to master builds and tests, and keeps artifacts only.
+# what ships: a push to master whose version has no v<version> tag yet builds
+# for the "stable" update channel, signs the updates with the updater key (the
+# TAURI_SIGNING_PRIVATE_KEY secrets — the Tauri build's key, which its copies
+# trust), and puts the release on the CDN (item 423: Cloudflare R2 behind
+# https://cdn.microtone.cc, desktop-qt/tools/cdn-publish.js — the files, the
+# release's desktop.json, and desktop/stable.json last; the two newest
+# releases are kept), then tags v<version>. Installed copies from 5.4.1 on
+# ask https://microtone.cc/api/desktop/update?feed=cdn (server/
+# desktop-update.js), which sends them to the CDN's stable.json; when the
+# site cannot answer they ask the CDN, then its mirror (build.microtone.cc,
+# which the backup machine keeps — out of this tree) themselves.
 #
-# By hand, "publish-preview" signs the build and puts it, with its
-# desktop.json, on the desktop-preview pre-release (never "latest"), which
-# the testers' copies update from; "channel" is the channel the build itself
-# asks (preview; stable once, to move the testers' copies to the releases).
+# GITHUB_BRIDGE (5.4.1) is the LAST release on GitHub's releases page, as
+# well: copies before it ask without feed=cdn and are sent to GitHub's latest
+# release (until 2027-02-01, server/desktop-update.js GITHUB_ENDS), so they
+# update to the bridge, which knows the CDN. The bridge release also carries
+# latest.json, the bridge for Tauri copies up to 5.0.5: they read GitHub's
+# latest release's latest.json (compiled into them), and this one is v5.0.6's
+# own, so they update to the last Tauri build, which then moves them on
+# through the site (desktop-qt/README.md, "Updates").
+#
+# Then the storefronts: itch.io through butler (BUTLER_API_KEY; vars.ITCH_TARGET)
+# and Gumroad (GUMROAD_ACCESS_TOKEN; vars.GUMROAD_PRODUCT_ID,
+# desktop-qt/tools/storefront-gumroad.js), each skipped, with a note, while its
+# secret is not set. Every other push to master builds and tests, and keeps
+# artifacts only.
+#
+# The CDN's secrets: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (an R2 API
+# token with Object Read & Write on the bucket) and R2_ENDPOINT
+# (https://<account id>.r2.cloudflarestorage.com); vars.R2_BUCKET the bucket.
+#
+# By hand, "publish-preview" signs the build and puts it on the CDN's preview
+# channel (desktop/preview.json — and, for the bridge's version, on GitHub's
+# desktop-preview pre-release too, never "latest"), which the testers' copies
+# update from; "channel" is the channel the build itself asks (preview;
+# stable once, to move the testers' copies to the releases).
 name: Desktop (Qt)
 
 on:
@@ -76,6 +94,8 @@ concurrency:
 
 env:
   UPDATE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'stable' }}
+  # The last version released on GitHub as well as on the CDN (above).
+  GITHUB_BRIDGE: "5.4.1"
 
 jobs:
   # Whether this run releases (a push to master with no v<version> release
@@ -105,6 +125,14 @@ jobs:
           echo "release=$release" >> "$GITHUB_OUTPUT"
           if [ "$release" = true ] || [ "$PREVIEW" = true ]; then echo "sign=true" >> "$GITHUB_OUTPUT"; else echo "sign=false" >> "$GITHUB_OUTPUT"; fi
           echo "version $version, release $release, channel $UPDATE_CHANNEL"
+          # A version before the bridge is never released again.
+          if [ "$release" = true ] && node -e '
+            const n = (v) => v.split(/[.-]/).slice(0, 3).map(Number);
+            const [a, b] = [n(process.argv[1]), n(process.argv[2])];
+            process.exit((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0 ? 0 : 1)' "$version" "$GITHUB_BRIDGE"; then
+            echo "::error::$version is older than the GitHub bridge ($GITHUB_BRIDGE): nothing to release"
+            exit 1
+          fi
 
   windows:
     needs: version
@@ -608,11 +636,24 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Publish
+      - name: Publish on the CDN
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node desktop-qt/tools/cdn-publish.js preview dist "$VERSION"
+      # Testers' copies before the bridge know only GitHub's pre-release.
+      - name: Publish on GitHub (the bridge's version only)
+        if: needs.version.outputs.version == env.GITHUB_BRIDGE
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -627,9 +668,10 @@ jobs:
             "dist/Microtone-$v-linux-x86_64.AppImage"{,.sig} "dist/Microtone-$v-linux-amd64.deb"{,.sig} \
             "dist/Microtone-$v-linux-x86_64.rpm"{,.sig} dist/desktop.json
 
-  # The release: a push to master whose version has no release yet. A draft
-  # first, published (as "latest") only once everything is on it, so no copy
-  # sees half a release.
+  # The release: a push to master whose version has no tag yet. The CDN
+  # first (its stable.json last of all, so no copy sees half a release), then
+  # the tag that marks it released — or, for the bridge, the GitHub release,
+  # a draft until everything is on it.
   release:
     needs: [version, windows, macos, linux]
     if: needs.version.outputs.release == 'true'
@@ -638,11 +680,25 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Publish on the CDN
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          node desktop-qt/tools/cdn-publish.js release dist "$VERSION" | tee cdn.txt
+          { echo "### On the CDN"; echo '```'; cat cdn.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: The bridge for the Tauri build's copies
+        if: needs.version.outputs.version == env.GITHUB_BRIDGE
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -657,7 +713,8 @@ jobs:
               if (!p.url || !p.signature) throw new Error(`${k} has no file or signature`);
             console.log("bridge: 5.0.6 for", Object.keys(m.platforms).join(", "));'
           cp bridge/latest.json dist/latest.json
-      - name: Release
+      - name: Release on GitHub (the bridge only)
+        if: needs.version.outputs.version == env.GITHUB_BRIDGE
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -673,3 +730,68 @@ jobs:
             "dist/Microtone-$v-linux-x86_64.AppImage"{,.sig} "dist/Microtone-$v-linux-amd64.deb"{,.sig} \
             "dist/Microtone-$v-linux-x86_64.rpm"{,.sig} dist/desktop.json dist/latest.json
           gh release edit "v$v" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      # Past the bridge, the tag alone says the version is released (the
+      # version job looks for it).
+      - name: Tag
+        if: needs.version.outputs.version != env.GITHUB_BRIDGE
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
+
+  # The storefronts, once the release is out. A failure here leaves the
+  # release as it is; rerun this job.
+  storefronts:
+    needs: [version, release]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      # One channel per download (itch.io tells the platform from the
+      # channel's name); butler sends only what changed.
+      - name: itch.io
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET || 'curioustorvald/microtone' }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::warning::BUTLER_API_KEY is not set: nothing pushed to itch.io"
+            echo "### itch.io: skipped (no BUTLER_API_KEY)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          v="$VERSION"
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          butler/butler -V
+          push() {  # <channel> <file>
+            mkdir -p "itch/$1" && cp "dist/$2" "itch/$1/"
+            butler/butler push "itch/$1" "$ITCH_TARGET:$1" --userversion "$v"
+          }
+          push windows "Microtone-$v-windows-x64-setup.exe"
+          push mac "Microtone-$v-macos.dmg"
+          push linux-appimage "Microtone-$v-linux-x86_64.AppImage"
+          push linux-deb "Microtone-$v-linux-amd64.deb"
+          push linux-rpm "Microtone-$v-linux-x86_64.rpm"
+          echo "### itch.io: $v pushed to $ITCH_TARGET" >> "$GITHUB_STEP_SUMMARY"
+      - name: Gumroad
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GUMROAD_ACCESS_TOKEN: ${{ secrets.GUMROAD_ACCESS_TOKEN }}
+          GUMROAD_PRODUCT_ID: ${{ vars.GUMROAD_PRODUCT_ID }}
+        run: |
+          if [ -z "$GUMROAD_ACCESS_TOKEN" ] || [ -z "$GUMROAD_PRODUCT_ID" ]; then
+            echo "::warning::GUMROAD_ACCESS_TOKEN or vars.GUMROAD_PRODUCT_ID is not set: nothing sent to Gumroad"
+            echo "### Gumroad: skipped (no token or product)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node desktop-qt/tools/storefront-gumroad.js dist "$VERSION" | tee gumroad.txt
+          { echo "### Gumroad"; echo '```'; cat gumroad.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

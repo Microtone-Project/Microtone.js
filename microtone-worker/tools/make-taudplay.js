@@ -172,7 +172,7 @@ const PACKAGE_JSON = (version) => JSON.stringify({
   license: "LGPL-3.0-or-later",
   author: "CuriousTorvald",
   keywords: ["taud", "tracker", "microtone", "audio", "webaudio", "chiptune", "module", "wasm"],
-  repository: { type: "git", url: "https://github.com/curioustorvald/microtone-taudplay" },
+  repository: { type: "git", url: "git+https://github.com/Microtone-Project/microtone-taudplay.git" },
   engines: { node: ">=22" },
   scripts: { test: "node --test" },
 }, null, 2) + "\n";

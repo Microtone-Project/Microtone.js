@@ -5,6 +5,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -30,6 +31,9 @@ namespace microtone {
 namespace {
 
 constexpr char kSite[] = "https://microtone.cc/api/desktop/update";
+/** Where the releases are when the site cannot say (item 423): the CDN, then
+ *  its mirror. Each holds <channel>.json and the files it names. */
+constexpr const char *kFeeds[] = {"https://cdn.microtone.cc/desktop", "https://build.microtone.cc/desktop"};
 const QString kCurrent = QStringLiteral(MICROTONE_VERSION);
 
 /** Where a person downloads a release, when the manifest does not say. */
@@ -88,17 +92,21 @@ Updater::Updater(const QString &dataDir, QObject *parent) : QObject(parent) {
   page_ = defaultPage(channel_);
   testRun_ = qEnvironmentVariable("MICROTONE_UPDATE_TEST") == u"run";
   testSudo_ = qEnvironmentVariable("MICROTONE_UPDATE_TEST") == u"sudo";
-  manifest_ = qEnvironmentVariable("MICROTONE_UPDATE_URL");
-  if (manifest_ == u"none") {
-    manifest_.clear();
-  } else if (manifest_.isEmpty()) {
+  const QString asked = qEnvironmentVariable("MICROTONE_UPDATE_URL").trimmed();
+  if (asked == u"none") {
+    manifests_.clear();
+  } else if (!asked.isEmpty()) {
+    manifests_ = asked.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+  } else {
     QUrl url(QString::fromLatin1(kSite));
     QUrlQuery q;
     q.addQueryItem(QStringLiteral("channel"), channel_);
+    q.addQueryItem(QStringLiteral("feed"), QStringLiteral("cdn"));
     q.addQueryItem(QStringLiteral("version"), kCurrent);
     q.addQueryItem(QStringLiteral("platform"), platformName());
     url.setQuery(q);
-    manifest_ = url.toString(QUrl::FullyEncoded);
+    manifests_ << url.toString(QUrl::FullyEncoded);
+    for (const char *feed : kFeeds) manifests_ << QString::fromLatin1(feed) + u'/' + channel_ + QStringLiteral(".json");
   }
 
   if (testRun_) {
@@ -144,7 +152,7 @@ Updater::Updater(const QString &dataDir, QObject *parent) : QObject(parent) {
     updatable_ = !kind_.isEmpty();
 #endif
   }
-  if (manifest_.isEmpty()) qInfo("updates: not asked for (MICROTONE_UPDATE_URL=none)");
+  if (manifests_.isEmpty()) qInfo("updates: not asked for (MICROTONE_UPDATE_URL=none)");
   else
     qInfo("updates: %s, channel %s", updatable_ ? qUtf8Printable(QStringLiteral("this copy can update itself (%1)").arg(kind_))
                                                 : "this copy does not update itself: it is told of new versions",
@@ -157,7 +165,7 @@ QJsonObject Updater::describe() const {
                      {QStringLiteral("channel"), channel_},
                      {QStringLiteral("updatable"), updatable_},
                      {QStringLiteral("kind"), kind_},
-                     {QStringLiteral("asks"), !manifest_.isEmpty()}};
+                     {QStringLiteral("asks"), !manifests_.isEmpty()}};
 }
 
 QJsonObject Updater::status() const {
@@ -212,30 +220,44 @@ QStringList Updater::platformKeys() const {
 }
 
 void Updater::check() {
-  if (manifest_.isEmpty() || state_ == u"checking" || state_ == u"downloading" || state_ == u"ready") return;
+  if (manifests_.isEmpty() || state_ == u"checking" || state_ == u"downloading" || state_ == u"ready") return;
   setState(QStringLiteral("checking"));
-  QNetworkRequest request{QUrl(manifest_)};
+  ask(0);
+}
+
+void Updater::ask(int i) {
+  QNetworkRequest request{QUrl(manifests_.at(i))};
   request.setHeader(QNetworkRequest::UserAgentHeader, QByteArray("Microtone-desktop/") + MICROTONE_VERSION);
   request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
   request.setTransferTimeout(30000);
   QNetworkReply *reply = net_.get(request);
-  connect(reply, &QNetworkReply::finished, this, [this, reply] {
+  connect(reply, &QNetworkReply::finished, this, [this, reply, i] {
     reply->deleteLater();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status == 404) {  // no release on this channel has a manifest (yet)
+    if (status == 404) {  // no release on this channel has a manifest (yet): an answer, not a failure
       setState(QStringLiteral("none"));
       return;
     }
+    QString failed;
+    QJsonObject m;
     if (reply->error() != QNetworkReply::NoError) {
-      setState(QStringLiteral("error"), QStringLiteral("could not ask for updates: %1").arg(reply->errorString()));
+      failed = QStringLiteral("could not ask for updates: %1").arg(reply->errorString());
+    } else {
+      m = QJsonDocument::fromJson(reply->readAll()).object();
+      if (m.value(QStringLiteral("version")).toString().isEmpty())
+        failed = QStringLiteral("the update manifest is not one");
+    }
+    if (!failed.isEmpty()) {
+      if (i + 1 < manifests_.size()) {
+        qInfo("updates: %s (%s); asking %s", qUtf8Printable(failed), qUtf8Printable(manifests_.at(i)),
+              qUtf8Printable(manifests_.at(i + 1)));
+        ask(i + 1);
+      } else {
+        setState(QStringLiteral("error"), failed);
+      }
       return;
     }
-    const QJsonObject m = QJsonDocument::fromJson(reply->readAll()).object();
     const QString version = m.value(QStringLiteral("version")).toString();
-    if (version.isEmpty()) {
-      setState(QStringLiteral("error"), QStringLiteral("the update manifest is not one"));
-      return;
-    }
     if (!newer(version, kCurrent)) {
       setState(QStringLiteral("none"));
       return;
@@ -253,7 +275,11 @@ void Updater::check() {
       const QUrl page(m.value(QStringLiteral("page")).toString());
       page_ = page.isValid() && (page.scheme() == u"https" || page.scheme() == u"http") ? page.toString()
                                                                                        : defaultPage(channel_);
-      url_ = url;
+      sources_ = {url};
+      for (const QJsonValue &mirror : entry.value(QStringLiteral("mirrors")).toArray()) {
+        const QString where = mirror.toString();
+        if (!where.isEmpty() && !sources_.contains(where)) sources_ << where;
+      }
       signature_ = signature.toUtf8();
       qInfo("updates: %s is out (this is %s)", qUtf8Printable(version), qUtf8Printable(kCurrent));
       setState(QStringLiteral("available"));
@@ -276,16 +302,26 @@ void Updater::download() {
                        : kind_ == u"rpm"    ? QStringLiteral("Microtone-%1.rpm").arg(version_)
                                             : QStringLiteral("Microtone-%1-update").arg(version_);
 #endif
-  const QString path = dir_ + u'/' + name;
+  file_ = dir_ + u'/' + name;
+  progress_ = 0;
+  setState(QStringLiteral("downloading"));
+  fetch(0);
+}
+
+void Updater::fetch(int i) {
+  source_ = i;
+  const QString path = file_;
   delete out_;
   out_ = new QFile(path, this);
   if (!out_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     setState(QStringLiteral("error"), QStringLiteral("cannot write %1").arg(path));
     return;
   }
-  progress_ = 0;
-  setState(QStringLiteral("downloading"));
-  QNetworkRequest request{QUrl(url_)};
+  if (i > 0) {
+    progress_ = 0;
+    emit changed();
+  }
+  QNetworkRequest request{QUrl(sources_.at(i))};
   request.setHeader(QNetworkRequest::UserAgentHeader, QByteArray("Microtone-desktop/") + MICROTONE_VERSION);
   // GitHub's API asset links (Tauri's latest.json) answer the file itself only so.
   request.setRawHeader("Accept", "application/octet-stream");
@@ -303,7 +339,7 @@ void Updater::download() {
       emit changed();
     }
   });
-  connect(reply_, &QNetworkReply::finished, this, [this, path] {
+  connect(reply_, &QNetworkReply::finished, this, [this, path, i] {
     QNetworkReply *reply = reply_;
     reply->deleteLater();
     out_->write(reply->readAll());
@@ -311,11 +347,16 @@ void Updater::download() {
     out_->close();
     if (reply->error() != QNetworkReply::NoError || !written) {
       QFile::remove(path);
-      setState(QStringLiteral("error"), QStringLiteral("could not download the update: %1")
-                                            .arg(written ? reply->errorString() : out_->errorString()));
+      const QString why = written ? reply->errorString() : out_->errorString();
+      if (written && i + 1 < sources_.size()) {
+        qInfo("updates: could not download from %s (%s); trying %s", qUtf8Printable(sources_.at(i)), qUtf8Printable(why),
+              qUtf8Printable(sources_.at(i + 1)));
+        fetch(i + 1);
+        return;
+      }
+      setState(QStringLiteral("error"), QStringLiteral("could not download the update: %1").arg(why));
       return;
     }
-    file_ = path;
     verifyAndPrepare();
   });
 }
@@ -328,6 +369,12 @@ void Updater::verifyAndPrepare() {
   QString trusted;
   if (!key || !minisign::verifyFile(*key, file_, signature_, &why, &trusted)) {
     QFile::remove(file_);
+    if (key && source_ + 1 < sources_.size()) {  // one place's copy is bad: another's may not be
+      qInfo("updates: the download from %s is not signed by Microtone (%s); trying %s", qUtf8Printable(sources_.at(source_)),
+            qUtf8Printable(why), qUtf8Printable(sources_.at(source_ + 1)));
+      fetch(source_ + 1);
+      return;
+    }
     file_.clear();
     setState(QStringLiteral("error"), QStringLiteral("the download is not signed by Microtone (%1)").arg(why));
     return;

@@ -10,43 +10,72 @@
 // sends people. The keys are the ones the Tauri updater looks for too, so the
 // Tauri build's copies install from the same manifest.
 //
+// The CDN's releases (item 423) are written by cdn-publish.js through
+// `releaseManifest()` below, with the files under a base address, `mirrors`
+// (ours alone, as `page` is) and a page of their own.
+//
 // Node only, no dependencies (the repository's rule).
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
-const [dist, version, tag, notes = `Microtone ${version}.`] = process.argv.slice(2);
-if (!dist || !version || !tag) {
-  console.error("usage: release-manifest.js <dist> <version> <tag> [notes]");
-  process.exit(2);
-}
-
-const repo = process.env.GITHUB_REPOSITORY || "Microtone-Project/Microtone.js";
-const releases = `https://github.com/${repo}/releases`;
-const entry = (file) => ({
-  url: `${releases}/download/${tag}/${file}`,
-  signature: readFileSync(join(dist, `${file}.sig`), "utf8").trim(),
+/** The files of a release, by what they are. `sig`: an update, signed. */
+export const releaseFiles = (version) => ({
+  windows: { file: `Microtone-${version}-windows-x64-setup.exe`, sig: true, label: "Windows 10 and later, installer" },
+  mac: { file: `Microtone-${version}-macos.app.tar.gz`, sig: true, label: "macOS update (the app updates itself with this)" },
+  dmg: { file: `Microtone-${version}-macos.dmg`, sig: false, label: "macOS 13 and later, disk image" },
+  appimage: { file: `Microtone-${version}-linux-x86_64.AppImage`, sig: true, label: "Linux, AppImage" },
+  deb: { file: `Microtone-${version}-linux-amd64.deb`, sig: true, label: "Linux, .deb (Debian, Ubuntu)" },
+  rpm: { file: `Microtone-${version}-linux-x86_64.rpm`, sig: true, label: "Linux, .rpm (Fedora, openSUSE)" },
 });
 
-const win = entry(`Microtone-${version}-windows-x64-setup.exe`);
-const mac = entry(`Microtone-${version}-macos.app.tar.gz`);
-const appimage = entry(`Microtone-${version}-linux-x86_64.AppImage`);
+/**
+ * The manifest. `url(file)` → where the file is; `mirrors(file)` → more
+ * places with it (may be empty). A platform whose file is not in <dist> is
+ * left out when `partial` (a backup build that could make only some), else an
+ * error.
+ */
+export function releaseManifest(dist, version, { notes = `Microtone ${version}.`, page, url, mirrors = () => [], partial = false, read = readFileSync } = {}) {
+  const files = releaseFiles(version);
+  const entry = (what) => {
+    const { file } = files[what];
+    let signature;
+    try {
+      signature = read(join(dist, `${file}.sig`), "utf8").trim();
+    } catch (err) {
+      if (partial && err.code === "ENOENT") return null;
+      throw err;
+    }
+    const more = mirrors(file);
+    return more.length ? { url: url(file), signature, mirrors: more } : { url: url(file), signature };
+  };
+  const win = entry("windows"), mac = entry("mac"), appimage = entry("appimage"), deb = entry("deb"), rpm = entry("rpm");
+  const platforms = {};
+  const put = (keys, e) => { if (e) for (const k of keys) platforms[k] = e; };
+  put(["windows-x86_64", "windows-x86_64-nsis"], win);
+  put(["darwin-universal", "darwin-aarch64", "darwin-x86_64"], mac);
+  put(["linux-x86_64", "linux-x86_64-appimage"], appimage);
+  put(["linux-x86_64-deb"], deb);
+  put(["linux-x86_64-rpm"], rpm);
+  if (Object.keys(platforms).length === 0) throw new Error(`no signed update of ${version} in ${dist}`);
+  return { version, notes, pub_date: new Date().toISOString(), page, platforms };
+}
 
-const manifest = {
-  version,
-  notes,
-  pub_date: new Date().toISOString(),
-  page: `${releases}/tag/${tag}`,
-  platforms: {
-    "windows-x86_64": win,
-    "windows-x86_64-nsis": win,
-    "darwin-universal": mac,
-    "darwin-aarch64": mac,
-    "darwin-x86_64": mac,
-    "linux-x86_64": appimage,
-    "linux-x86_64-appimage": appimage,
-    "linux-x86_64-deb": entry(`Microtone-${version}-linux-amd64.deb`),
-    "linux-x86_64-rpm": entry(`Microtone-${version}-linux-x86_64.rpm`),
-  },
-};
-writeFileSync(join(dist, "desktop.json"), JSON.stringify(manifest, null, 1));
-console.log(`desktop.json: ${version}, ${Object.keys(manifest.platforms).length} platforms, ${manifest.page}`);
+function main() {
+  const [dist, version, tag, notes = `Microtone ${version}.`] = process.argv.slice(2);
+  if (!dist || !version || !tag) {
+    console.error("usage: release-manifest.js <dist> <version> <tag> [notes]");
+    process.exit(2);
+  }
+  const repo = process.env.GITHUB_REPOSITORY || "Microtone-Project/Microtone.js";
+  const releases = `https://github.com/${repo}/releases`;
+  const manifest = releaseManifest(dist, version, {
+    notes,
+    page: `${releases}/tag/${tag}`,
+    url: (file) => `${releases}/download/${tag}/${file}`,
+  });
+  writeFileSync(join(dist, "desktop.json"), JSON.stringify(manifest, null, 1));
+  console.log(`desktop.json: ${version}, ${Object.keys(manifest.platforms).length} platforms, ${manifest.page}`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();

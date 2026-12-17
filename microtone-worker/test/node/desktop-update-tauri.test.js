@@ -5,9 +5,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHANNELS, TAURI_MOVES, UPDATE_PATH, desktopUpdate } from "../../server/desktop-update.js";
+import { CHANNELS, GITHUB_ENDS, TAURI_MOVES, UPDATE_PATH, desktopUpdate } from "../../server/desktop-update.js";
 
-const ask = (query, options) => desktopUpdate(new Request(`https://microtone.cc${UPDATE_PATH}?${query}`), options);
+// The old feed answers until GITHUB_ENDS: these ask on a day before it.
+const now = Date.UTC(2026, 11, 17);
+const ask = (query, options) => desktopUpdate(new Request(`https://microtone.cc${UPDATE_PATH}?${query}`), { now, ...options });
 
 test("a Tauri copy on stable hears nothing new until the switch", () => {
   const res = ask("channel=stable&from=tauri&version=5.0.6&platform=windows-x86_64-nsis", { tauriMoves: false });
@@ -37,7 +39,7 @@ test("the new app's own copies are not held back", () => {
 
 test("the switch is thrown: Tauri copies are moving to the new app", () => {
   assert.equal(TAURI_MOVES, true);
-  const res = desktopUpdate(new Request(`https://microtone.cc${UPDATE_PATH}?channel=stable&from=tauri&version=5.0.6`));
+  const res = desktopUpdate(new Request(`https://microtone.cc${UPDATE_PATH}?channel=stable&from=tauri&version=5.0.6`), { now });
   assert.equal(res.status, 302);
   assert.equal(res.headers.get("location"), CHANNELS.stable);
 });
@@ -52,6 +54,13 @@ test("the address Tauri 5.0.6 asks is answered here", () => {
     .replace("{{arch}}", "x86_64").replace("{{bundle_type}}", "appimage");
   const url = new URL(asked);
   assert.equal(url.pathname, UPDATE_PATH);
-  assert.equal(desktopUpdate(new Request(asked), { tauriMoves: false }).status, 204);
-  assert.equal(desktopUpdate(new Request(asked), { tauriMoves: true }).headers.get("location"), CHANNELS.stable);
+  assert.equal(desktopUpdate(new Request(asked), { now, tauriMoves: false }).status, 204);
+  assert.equal(desktopUpdate(new Request(asked), { now, tauriMoves: true }).headers.get("location"), CHANNELS.stable);
+});
+
+test("a Tauri copy stays on the old feed (feed=cdn is not its word), and after 2027-02-01 hears 204", () => {
+  const res = ask("channel=stable&from=tauri&feed=cdn&version=5.0.6");
+  assert.equal(res.headers.get("location"), CHANNELS.stable);
+  const late = desktopUpdate(new Request(`https://microtone.cc${UPDATE_PATH}?channel=stable&from=tauri&version=5.0.6`), { now: GITHUB_ENDS });
+  assert.equal(late.status, 204);  // Tauri's "nothing new"
 });

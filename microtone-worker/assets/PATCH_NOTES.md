@@ -23,6 +23,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - The row also says when it is starting the converter, reading the instrument files, writing the archive and putting it in the library.
 - Fixed: an SFZ instrument whose random layers missed each other by a hair (one ending at 0.500, the next starting at 0.501) went silent on about one note in seventeen, and one whose layers overlapped by as little played two samples at once as often; such slips are now taken as the layers meeting. Add the SFZ folder again to rebuild its archive.
 
+**The desktop app updates from Microtone's own servers**: new versions now come from cdn.microtone.cc, with build.microtone.cc as a second source, instead of GitHub's releases page.
+
+- A copy that cannot reach one of them asks the next, and a download that fails or does not pass its signature check is fetched again from the other.
+- This is the last version published on GitHub's releases page: older copies update to it first, and it then offers whatever is newer. Update before 1 February 2027 — copies older than 5.4.1 are not offered updates after that day.
+
 ## Version 5.4.0 (2026-12-17)
 
 **Two gigabits of sample memory**: a project's sample memory now grows from 8 MB up to 256 MB as you fill it, so big multisampled instruments, whole soundfont banks and long recordings fit without being squeezed down.

@@ -373,18 +373,30 @@ person says **Download**, and nothing is installed until the app quits:
 **Restart now** (after the page's own unsaved-work question) quits it,
 **When I quit** waits.
 
-- **Where it asks:** `https://microtone.cc/api/desktop/update?channel=…`.
-  The site redirects to the channel's manifest on GitHub
+- **Where it asks:** `https://microtone.cc/api/desktop/update?channel=…&feed=cdn`.
+  The site redirects to the channel's manifest on the CDN
   (`server/desktop-update.js`), so the releases can move without stranding
-  installed copies. `stable` is the latest release's `desktop.json` (5.1.0
-  on). `preview` is the `desktop-preview` pre-release's. The channel is a
-  build option (`-DMICROTONE_UPDATE_CHANNEL`, default `stable`); CI builds
-  `stable`, and a preview run by hand asks for `preview` (or `stable`).
+  installed copies: `https://cdn.microtone.cc/desktop/stable.json`, the
+  newest release's `desktop.json`, or `preview.json`. When the site cannot
+  answer (no connection, a server error, not a manifest) the shell asks
+  `https://cdn.microtone.cc/desktop/<channel>.json` itself, then the mirror's,
+  `https://build.microtone.cc/desktop/<channel>.json`; a 404 from any of them
+  means "no release" and ends it. The channel is a build option
+  (`-DMICROTONE_UPDATE_CHANNEL`, default `stable`); CI builds `stable`, and a
+  preview run by hand asks for `preview` (or `stable`).
+- **The two feeds** (item 423). Copies before 5.4.1 ask without `feed=cdn`
+  and are sent to GitHub's latest release, where the releases stopped at the
+  bridge, 5.4.1 (the workflow's `GITHUB_BRIDGE`): they update to it, and it
+  offers what the CDN has. The site answers them until 2027-02-01
+  (`GITHUB_ENDS`); then they hear "nothing new" (Qt: 404, Tauri: 204).
 - **The manifest is the Tauri updater's `latest.json` shape** (version, notes,
   pub_date, platforms → url + signature; `windows-x86_64`,
   `darwin-universal`/`-aarch64`/`-x86_64`, `linux-x86_64-appimage`/`-deb`/
   `-rpm`, the keys Tauri's updater looks for too). Ours alone: `page`, where a
-  person downloads the release. Downloads are fetched with
+  person downloads the release (on the CDN, the release's `index.html`), and
+  an entry's `mirrors`, more places with the same file — tried in order when
+  `url` fails or its file does not pass the signature check. Downloads are
+  fetched with
   `Accept: application/octet-stream`, which GitHub's API asset links (Tauri's
   manifest has those) need.
 - **Signed with the Tauri build's updater key.** `src/updatekey.h` is
@@ -431,16 +443,38 @@ person says **Download**, and nothing is installed until the app quits:
   the shell refuses. `MICROTONE_UPDATE_URL=none` asks nothing at all.
 - **Releasing: raise `"version"` in `microtone-worker/package.json` and push
   to master.** `.github/workflows/desktop-qt.yml` builds every push to
-  master, and when the version has no `v<version>` release yet it signs the
+  master, and when the version has no `v<version>` tag yet it signs the
   installer, the `.app.tar.gz`, the AppImage, the `.deb` and the `.rpm` with
   the `TAURI_SIGNING_PRIVATE_KEY` secrets (`tauri signer sign
   --app-version`), checks each signature with `minisign-check` against the
-  built-in key, uploads them with the `.dmg`, their `desktop.json`
-  (`tools/release-manifest.js`) and the Tauri bridge's `latest.json` (below)
-  to a draft, and publishes it as "latest" once everything is in.
+  built-in key, and puts them with the `.dmg` on the CDN
+  (`tools/cdn-publish.js release`), then tags `v<version>`. Then it pushes
+  the installers and packages to itch.io (butler) and Gumroad
+  (`tools/storefront-gumroad.js`), each skipped while its secret is unset.
+- **The CDN** is Cloudflare R2 behind `https://cdn.microtone.cc`, written
+  through the AWS CLI (secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+  `R2_ENDPOINT`; variable `R2_BUCKET`). Under `desktop/`: `stable.json`,
+  `preview.json`, `versions.json` (what is kept), `<version>/` (the files,
+  their `.sig`, `desktop.json`, `SHA256SUMS`, `index.html`) and `preview/`.
+  A release's files go first, its manifest next, `stable.json` after them,
+  and only then are releases older than the two newest removed. Every
+  manifest names the mirror's copy of each file in `mirrors`.
+- **The mirror** is `https://build.microtone.cc`, kept by the backup
+  machine (its scripts are not in this tree): `cdn-publish.js mirror <dir>
+  --archive <dir>` copies what the CDN keeps over plain HTTPS, checked
+  against each release's `SHA256SUMS`, archives every release for good, and
+  removes nothing unless the CDN answered whole. The backup machine can also
+  build and publish the Linux packages when GitHub is down
+  (`cdn-publish.js release … --partial`).
+- **GitHub's releases page ends at the bridge** (5.4.1). Its release is made
+  as before: the same files with a GitHub `desktop.json`
+  (`tools/release-manifest.js`) and the Tauri bridge's `latest.json` (below),
+  a draft until everything is in, then "latest". Past it the workflow
+  releases on the CDN only.
 - **Publishing a preview is by hand:** run "Desktop (Qt)" with
-  *publish-preview* ticked. The same, onto the `desktop-preview` pre-release
-  (never "latest"). Its *channel* is the channel the build asks: `preview`;
+  *publish-preview* ticked: onto the CDN's `preview` channel (and, for the
+  bridge's version, GitHub's `desktop-preview` pre-release too, never
+  "latest"). Its *channel* is the channel the build asks: `preview`;
   `stable` once, to move the testers' copies on to the releases.
 - `MICROTONE_UPDATE_URL`, `MICROTONE_UPDATE_KEY`, `MICROTONE_UPDATE_TEST=run`
   and `MICROTONE_UPDATE_TEST=sudo` (a package install through `sudo -n`, for
@@ -450,8 +484,9 @@ Tested:
 - `tools/update-test.js` (the test signs its own updates in Node, in
   minisign's format), run on Linux in test mode: offered a few seconds after
   start; nothing downloaded until asked; signature good; Restart now quits;
-  the update runs with `/P /R`; an update signed by another key is refused and
-  never runs.
+  the update runs with `/P /R`; the manifest comes from the next address when
+  the first does not answer, and the update from the entry's mirror when its
+  `url` is missing; an update signed by another key is refused and never runs.
 - In CI, for real:
   - Windows reinstalls through the NSIS installer and starts again;
   - macOS swaps a copy of the bundle for a marked one and starts again;
@@ -464,8 +499,10 @@ Tested:
   container (2026-11-19): the AppImage on openSUSE Tumbleweed (FUSE), the
   .deb in Ubuntu 22.04, the notice on a dev build.
 - `test/node/desktop-updates.test.js` (the banner flow, the unsaved-work
-  question) and `desktop-update.test.js` (the redirect, the key pinned to
-  Tauri's).
+  question), `desktop-update.test.js` (the redirect, both feeds, the date,
+  the key pinned to Tauri's), `desktop-cdn.test.js` (the CDN's layout, what
+  is kept, the order, the AWS CLI's arguments, the mirror) and
+  `desktop-storefront.test.js` (Gumroad's upload).
 - `tools/minisign-check` against Tauri-made signatures: good, a tampered file,
   another key, an edited trusted comment, a 50 MB file; and the real release.
 
@@ -476,7 +513,7 @@ this build's `desktop.json`, which the Tauri updater installs: the move is
 thrown on the site, not by a release (thrown 2026-11-26, after the move
 was tried on Windows and macOS from a real 5.0.6 copy through the preview
 channel: `MICROTONE_UPDATE_URL=https://microtone.cc/api/desktop/update?channel=preview&from=tauri`). Tauri copies up to 5.0.5 read GitHub's
-latest release's `latest.json`, so every release carries v5.0.6's own
+latest release's `latest.json`, so every GitHub release carries v5.0.6's own
 (fetched by the workflow, its version checked): they update to 5.0.6 first,
 and no copy skips its checks. 5.0.6 declines the update on macOS before 13,
 and on Windows, once this build is installed beside it, says it is the old

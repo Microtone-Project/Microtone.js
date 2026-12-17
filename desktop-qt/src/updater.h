@@ -1,16 +1,21 @@
-// Updates. The app asks https://microtone.cc/api/desktop/update (the site
-// redirects to the channel's manifest on GitHub: server/desktop-update.js),
-// which has the Tauri updater's latest.json shape —
+// Updates. The app asks https://microtone.cc/api/desktop/update with
+// feed=cdn (the site redirects to the channel's manifest on the CDN,
+// cdn.microtone.cc: server/desktop-update.js; a copy before 5.4.1 asked
+// without it and was sent to GitHub), and when the site cannot answer, the
+// CDN itself and then its mirror (build.microtone.cc) — a 404 from any of
+// them is "no release", and stops there. The manifest has the Tauri updater's
+// latest.json shape —
 //
 //   { "version", "notes", "pub_date", "page",
-//     "platforms": { "windows-x86_64": { "url", "signature" },
+//     "platforms": { "windows-x86_64": { "url", "signature", "mirrors"? },
 //                    "darwin-universal" | "darwin-aarch64" | "darwin-x86_64": …,
 //                    "linux-x86_64-appimage" | "linux-x86_64-deb" |
 //                    "linux-x86_64-rpm" | "linux-x86_64": … } }
 //
 // — so at the switch one release can move the Tauri copies over and update
-// these ("page", where a person downloads the release, is ours; Tauri reads
-// past it). Nothing is downloaded until the person says so (the page's banner,
+// these ("page", where a person downloads the release, and "mirrors", more
+// places with the same file, tried in order when "url" fails or does not pass
+// the signature check, are ours; Tauri reads past them). Nothing is downloaded until the person says so (the page's banner,
 // src/ui/desktopupdates.js); a download is checked against the updater key
 // (minisign.h, updatekey.h) before anything is done with it; and it is
 // installed only when the app quits — "Restart now" quits it — so an update
@@ -45,9 +50,10 @@
 //   POST /api/desktop/updates?check | ?download | ?install=quit | ?install=now
 // state: idle, checking, none, available, downloading, ready, error.
 //
-// MICROTONE_UPDATE_URL=<manifest url> and MICROTONE_UPDATE_KEY=<public key>
-// (tests: a local manifest, a key of their own); MICROTONE_UPDATE_URL=none
-// asks nothing. MICROTONE_UPDATE_TEST=run makes any copy updatable, the
+// MICROTONE_UPDATE_URL=<manifest url> [<another> …] and
+// MICROTONE_UPDATE_KEY=<public key> (tests: a local manifest, a key of their
+// own; several addresses are asked as the compiled ones are, in order);
+// MICROTONE_UPDATE_URL=none asks nothing. MICROTONE_UPDATE_TEST=run makes any copy updatable, the
 // download a program run at quit as the Windows installer is (with /P, /R);
 // MICROTONE_UPDATE_TEST=sudo has a .deb/.rpm install use `sudo -n` where it
 // would ask pkexec (CI, where nobody types a password).
@@ -95,10 +101,14 @@ class Updater : public QObject {
 
  private:
   void setState(const QString &state, const QString &error = {});
+  /** Ask the `i`th of manifests_; the next one when it cannot answer. */
+  void ask(int i);
+  /** Download from the `i`th of sources_; the next one when it fails. */
+  void fetch(int i);
   void verifyAndPrepare();
 
   QString dir_;        // <app data>/update
-  QString manifest_;   // where to ask; empty: nowhere
+  QStringList manifests_;  // where to ask, in order; empty: nowhere
   QString channel_;
   QString kind_;       // installer, bundle, appimage, deb, rpm; empty: a copy that does not update itself
   QString appImage_;   // the running AppImage's file
@@ -109,7 +119,9 @@ class Updater : public QObject {
 
   QString state_ = QStringLiteral("idle");
   QString error_;
-  QString version_, notes_, url_;
+  QString version_, notes_;
+  QStringList sources_;  // the update's url, then its mirrors
+  int source_ = 0;       // the one being downloaded
   QByteArray signature_;
   double progress_ = 0;
   QString file_;       // the verified download

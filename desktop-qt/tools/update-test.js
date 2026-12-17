@@ -9,8 +9,11 @@
 //
 //   run      (any system; the default off macOS and Windows) the app in its
 //            test mode: the "update" is a script, run at quit as the Windows
-//            installer is; checked: it ran, with /P /R. Then a forged update
-//            (signed by another key) is refused, and nothing runs.
+//            installer is; checked: it ran, with /P /R. The first address
+//            asked for the manifest does not answer and the manifest's url is
+//            missing, so the next address and the entry's mirror are what
+//            serve it (the CDN's fallbacks). Then a forged update (signed by
+//            another key) is refused, and nothing runs.
 //   mac      the executable inside a Microtone.app: a copy of the bundle in a
 //            folder of the test's is the installed app, and the update is that
 //            bundle again, marked; checked: the marked bundle took its place,
@@ -90,12 +93,23 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 const PAGE = "https://example.invalid/microtone/releases/99.0.0";
-function release(key, platform, bytes, name, signer = key) {
+function release(key, platform, bytes, name, signer = key, { mirrored = false } = {}) {
   files.set(`/${name}`, bytes);
+  const entry = mirrored
+    ? { url: `${base}/gone/${name}`, signature: signer.sign(bytes, name), mirrors: [`${base}/${name}`] }
+    : { url: `${base}/${name}`, signature: signer.sign(bytes, name) };
   files.set("/desktop.json", Buffer.from(JSON.stringify({
     version: "99.0.0", notes: "the update test", pub_date: new Date().toISOString(), page: PAGE,
-    platforms: { [platform]: { url: `${base}/${name}`, signature: signer.sign(bytes, name) } },
+    platforms: { [platform]: entry },
   })));
+}
+/** An address nothing answers at: a port just closed. */
+async function deadAddress() {
+  const probe = createServer();
+  await new Promise((r) => probe.listen(0, "127.0.0.1", r));
+  const { port } = probe.address();
+  await new Promise((r) => probe.close(r));
+  return `http://127.0.0.1:${port}/desktop.json`;
 }
 
 /** Linux: the processes whose environment has `name=value`. */
@@ -177,12 +191,17 @@ try {
     const script = process.platform === "win32"
       ? Buffer.from(`@echo %* > "${marker}"\r\n`)
       : Buffer.from(`#!/bin/sh\necho "$@" > "${marker}"\n`);
-    release(key, process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : "linux-x86_64", script, "update");
-    let page = await launch(exe, { MICROTONE_UPDATE_TEST: "run", MICROTONE_UPDATE_KEY: key.pub });
+    release(key, process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : "linux-x86_64",
+      script, "update", key, { mirrored: true });
+    let page = await launch(exe, { MICROTONE_UPDATE_TEST: "run", MICROTONE_UPDATE_KEY: key.pub,
+      MICROTONE_UPDATE_URL: `${await deadAddress()} ${base}/desktop.json` });
     if (await cycle(page)) {
       for (let i = 0; i < 40 && !existsSync(marker); i++) await sleep(250);
       const ran = existsSync(marker) ? readFileSync(marker, "utf8").trim() : null;
       check("the update ran at quit, as an installer is (/P /R)", ran === "/P /R", ran);
+      const log = (out.log ?? []).join("\n");
+      check("the manifest came from the next address when the first did not answer", /; asking http:\/\/127\.0\.0\.1:\d+\/desktop\.json/.test(log), out.log);
+      check("the update came from the mirror when its url failed", /could not download from \S+\/gone\/update .*; trying \S+\/update/.test(log), out.log);
     }
     page.close();
 
