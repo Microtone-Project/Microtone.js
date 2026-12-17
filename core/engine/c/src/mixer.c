@@ -146,6 +146,84 @@ static inline double attack_gain(const TaudEngine *e, int attackRampSamples)
     return 0.5 - 0.5 * js_cos((PI * elapsed) / e->attackRampSamples);
 }
 
+/* The bus a voice mixes into (item 217), or NULL for the plain path (engine
+ * spec §12.4 Routing): the chain of the instrument the NOTE named; a layer's
+ * voice first through its layer's chain — the layer bus that feeds the named
+ * instrument's, or, where the named instrument has none, the layer's own bus.
+ * A layer without a chain goes straight into the named instrument's. */
+static inline TaudImixBus *voice_route(const TaudEngine *e, const TaudVoice *v)
+{
+    TaudImixBus *named;
+    if (e->imixCount == 0) return NULL;
+    named = e->imixRoutes[(v->displayInst != 0 ? v->displayInst : v->instrumentId) & 0x3ff];
+    if (v->layerInst != 0) {
+        int layer = v->layerInst & 0x3ff, k, c = e->imixLayerCount[layer];
+        if (named == NULL) return e->imixRoutes[layer];
+        for (k = 0; k < c; k++) {
+            TaudImixBus *b = e->imixLayerRoutes[e->imixLayerFirst[layer] + k];
+            if (b->outlet == named) return b;
+        }
+    }
+    return named;
+}
+
+/* The voices struck as layers since the buses last ran: each restarts the
+ * LFOs of the bus it now mixes into (a note on a named instrument does that
+ * through imixTrig). */
+static void mark_struck_routes(TaudEngine *e)
+{
+    int i;
+    for (i = 0; i < TOTAL_VOICES; i++) {
+        TaudVoice *v = &e->voices[i];
+        if (v->imixStruck) {
+            TaudImixBus *r = voice_route(e, v);
+            v->imixStruck = false;
+            if (r != NULL) r->struck = true;
+        }
+    }
+    for (i = 0; i < e->bgCount; i++) {
+        TaudVoice *v = e->bg[i];
+        if (v->imixStruck) {
+            TaudImixBus *r = voice_route(e, v);
+            v->imixStruck = false;
+            if (r != NULL) r->struck = true;
+        }
+    }
+    e->imixStruckPending = 0;
+}
+
+void te_imix_clear_struck(TaudEngine *e)
+{
+    int i;
+    if (e->imixStruckPending == 0) return;
+    for (i = 0; i < TOTAL_VOICES; i++) e->voices[i].imixStruck = false;
+    for (i = 0; i < e->bgCount; i++) e->bg[i]->imixStruck = false;
+    e->imixStruckPending = 0;
+}
+
+static bool bus_names_slot(const TaudImixBus *bus, int slot)
+{
+    int k;
+    for (k = 0; k < bus->nSlots; k++) if (bus->slots[k] == slot) return true;
+    return false;
+}
+
+/* The bus a Mixing tab seat meters for `slot`: the instrument's own, or —
+ * where only a layer bus of it is fed this span (§12.4 Routing) — the first
+ * such one. */
+static TaudImixBus *tap_bus(const TaudEngine *e, int slot)
+{
+    TaudImixBus *own = e->imixRoutes[slot];
+    int b;
+    if (own != NULL && own->fed) return own;
+    for (b = 0; b < e->imixCount; b++) {
+        TaudImixBus *bus = e->imixList[b];
+        if (bus->outlet != NULL && bus->fed && bus_names_slot(bus, slot)) return bus;
+    }
+    if (own != NULL) return own;
+    return e->imixLayerCount[slot] > 0 ? e->imixLayerRoutes[e->imixLayerFirst[slot]] : NULL;
+}
+
 /* Every instrument bus runs its chain over [n0, n1) and joins the mix —
  * the stereo accumulators, or the object bus channel for channel — scaled by
  * the song's global gain, in ascending slot order (runImixBuses). A bus whose
@@ -159,9 +237,11 @@ static void run_imix_buses(TaudEngine *e, int n0, int n1)
      * every instrument on the block shares. Two seats (one per split pane)
      * may meter two buses, or both the same one. */
     TaudImixTap *meterA = e->imixMeters[0], *meterB = e->imixMeters[1];
-    const TaudImixBus *busA = meterA != NULL ? e->imixRoutes[meterA->slot & 0x3ff] : NULL;
-    const TaudImixBus *busB = meterB != NULL ? e->imixRoutes[meterB->slot & 0x3ff] : NULL;
+    const TaudImixBus *busA = meterA != NULL ? tap_bus(e, meterA->slot & 0x3ff) : NULL;
+    const TaudImixBus *busB = meterB != NULL ? tap_bus(e, meterB->slot & 0x3ff) : NULL;
     int b, k, n, c;
+    if (e->imixStruckPending > 0) mark_struck_routes(e);
+    /* Layer buses come first in the list: each has run before its outlet. */
     for (b = 0; b < e->imixCount; b++) {
         TaudImixBus *bus = e->imixList[b];
         TaudImxChain *chain = bus->chain;
@@ -171,6 +251,7 @@ static void run_imix_buses(TaudEngine *e, int n0, int n1)
         for (k = 0; k < bus->nSlots; k++) {
             if (e->imixTrig[bus->slots[k]] != 0) { e->imixTrig[bus->slots[k]] = 0; hit = true; }
         }
+        if (bus->struck) { bus->struck = false; hit = true; }
         if (hit) te_imx_chain_note_on(chain);
         /* A metered bus with a harmonic filter keeps the voices dry beside it
          * (from the next span on) for the tab to draw the filter's input. */
@@ -202,7 +283,16 @@ static void run_imix_buses(TaudEngine *e, int n0, int n1)
             te_imx_chain_set_probes(chain, NULL, NULL);
             if (ta != NULL) te_imix_tap_push_post(ta, bus, n0, n1);
             if (tb != NULL) te_imix_tap_push_post(tb, bus, n0, n1);
-            if (spatial == NULL) {
+            if (bus->outlet != NULL) {
+                /* A layer bus: into the named instrument's, channel for
+                 * channel (the same layout), ahead of every song-level gain. */
+                double *o = bus->outlet->sb.data;
+                for (c = 0; c < bus->nch; c++) {
+                    int off = c * TRACKER_CHUNK;
+                    for (n = n0; n < n1; n++) o[off + n] += d[off + n];
+                }
+                bus->outlet->fed = true;
+            } else if (spatial == NULL) {
                 for (n = n0; n < n1; n++) {
                     e->accL[n] += d[n] * gainSpan[n];
                     e->accR[n] += d[TRACKER_CHUNK + n] * gainSpan[n];
@@ -261,39 +351,30 @@ static void finish_span(TaudEngine *e, int n0, int n1)
     }
 }
 
-/* The bus a voice mixes into (item 217), or NULL for the plain path: the
- * chain of the instrument the NOTE named — a metainstrument's, not its
- * layer's. */
-static inline TaudImixBus *voice_route(const TaudEngine *e, const TaudVoice *v)
-{
-    if (e->imixCount == 0) return NULL;
-    return e->imixRoutes[(v->displayInst != 0 ? v->displayInst : v->instrumentId) & 0x3ff];
-}
-
 /* A voice on its way into a bus whose block holds the harmonic filter
  * (item 411, engine spec §12.4 `harm`): its sample, filtered by its own root.
  * `rate` is the playback rate it read the sample at. The taps keep the dry
  * sample; only what goes into the bus is this. */
-static inline void harm_voice(TaudEngine *e, const TaudImixBus *route, TaudVoice *v, double rate,
-                              double *sL, double *sR)
+static inline void harm_voice(TaudEngine *e, const TaudImixBus *route, struct TaudHarmVoice **state, TaudVoice *v,
+                              double rate, double *sL, double *sR)
 {
     const TaudHarmCfg *h = route->harm;
     double x[2], f0;
     int nch;
-    uint32_t was = v->harm != NULL ? v->harm->epoch : 0;
-    if (!te_harm_ready(&v->harm, h, route->harmEpoch)) { e->oom = true; return; }
-    if (was != route->harmEpoch) v->harm->born = ++e->harmBirths;
+    uint32_t was = (*state) != NULL ? (*state)->epoch : 0;
+    if (!te_harm_ready(state, h, route->harmEpoch)) { e->oom = true; return; }
+    if (was != route->harmEpoch) (*state)->born = ++e->harmBirths;
     /* Two channels only where the voice read a stereo sample's two. */
     nch = v->activeChanCount == 2 && v->fmRig == NULL && v->opl == NULL && v->psg == NULL && v->formant == NULL ? 2 : 1;
-    f0 = te_harm_root(h, v->harm, rate, e->rate, v->activeSamplingRate, v->activeSampleDetune);
+    f0 = te_harm_root(h, (*state), rate, e->rate, v->activeSamplingRate, v->activeSampleDetune);
     x[0] = *sL;
     x[1] = *sR;
-    te_harm_process(h, v->harm, f0, nch, x);
+    te_harm_process(h, (*state), f0, nch, x);
     *sL = x[0];
     *sR = nch == 2 ? x[1] : x[0];
     /* Metered: the root of the newest note, for the Mixing tab. */
-    if (route->dry != NULL && v->harm->born >= ((TaudImixBus *)route)->rootBorn) {
-        ((TaudImixBus *)route)->rootBorn = v->harm->born;
+    if (route->dry != NULL && (*state)->born >= ((TaudImixBus *)route)->rootBorn) {
+        ((TaudImixBus *)route)->rootBorn = (*state)->born;
         ((TaudImixBus *)route)->root = f0;
     }
 }
@@ -494,8 +575,16 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 double hL = sL, hR = sR;
                 route->fed = true;
                 if (route->harm != NULL) {
-                    harm_voice(e, route, voice, readRate, &hL, &hR);
+                    harm_voice(e, route, &voice->harm, voice, readRate, &hL, &hR);
                     if (route->dry != NULL) dry_add(e, route, voice, sL, sR, perVoiceGain, lGain, rGain, rampGain, n);
+                }
+                if (route->outlet != NULL && route->outlet->harm != NULL) {
+                    /* The named instrument's filter is a voice's too: after
+                     * the layer's, on the way into the layer's bus. */
+                    TaudImixBus *o = route->outlet;
+                    double iL = hL, iR = hR;
+                    harm_voice(e, o, &voice->harmOuter, voice, readRate, &hL, &hR);
+                    if (o->dry != NULL) dry_add(e, o, voice, iL, iR, perVoiceGain, lGain, rGain, rampGain, n);
                 }
                 if (spatial == NULL) {
                     route->sb.data[n] += hL * perVoiceGain * lGain * rampGain;
@@ -599,8 +688,14 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 double hL = sL, hR = sR;
                 route->fed = true;
                 if (route->harm != NULL) {
-                    harm_voice(e, route, bg, readRate, &hL, &hR);
+                    harm_voice(e, route, &bg->harm, bg, readRate, &hL, &hR);
                     if (route->dry != NULL) dry_add(e, route, bg, sL, sR, bvol, lGain, rGain, rampGain, n);
+                }
+                if (route->outlet != NULL && route->outlet->harm != NULL) {
+                    TaudImixBus *o = route->outlet;
+                    double iL = hL, iR = hR;
+                    harm_voice(e, o, &bg->harmOuter, bg, readRate, &hL, &hR);
+                    if (o->dry != NULL) dry_add(e, o, bg, iL, iR, bvol, lGain, rGain, rampGain, n);
                 }
                 if (spatial == NULL) {
                     route->sb.data[n] += hL * bvol * lGain * rampGain;

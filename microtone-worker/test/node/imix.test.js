@@ -14,7 +14,7 @@ import {
   imixWithFolded, imixCarryFolds,
 } from "../../core/format/imix-section.js";
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK } from "../../core/engine/constants.js";
+import { TRACKER_CHUNK, imagePoolSize } from "../../core/engine/constants.js";
 import { TaudInst, buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { loadIntoEngine, renderSong } from "../../core/audio/offline-render.js";
@@ -422,12 +422,12 @@ test("a chain fed silence goes idle — exactly zero — after every delay insid
 
 // ── the engine ──────────────────────────────────────────────────────────────
 
-async function render(prep, seconds = 6) {
+async function render(prep, seconds = 6, tweak = null) {
   setRandomSource(makeSeededRandom(1));
   try {
     const doc = parseTaud(await readFile(DEMO));
     const eng = new TaudEngine();
-    loadIntoEngine(eng, doc, 0);
+    loadIntoEngine(eng, tweak ? tweak(doc) : doc, 0);
     prep?.(eng);
     return renderSong(eng, seconds);
   } finally { setRandomSource(null); }
@@ -460,6 +460,95 @@ test("an engaged chain changes the instruments that name it, deterministically",
   let pp = 0, pa = 0;
   for (let i = 0; i < plain.f32.length; i++) { pp += plain.f32[i] ** 2; pa += a.f32[i] ** 2; }
   assert.ok(Math.abs(10 * Math.log10(pa / pp) + 12) < 0.5, "−12 dB of trim on every instrument is −12 dB of mix");
+});
+
+// ── Layers' chains (engine spec §12.4 Routing) ──
+// A layered note's voice passes its LAYER's chain, then the named
+// metainstrument's, then the mix; either may be missing. Huygens' Clock has
+// five layered instruments over eleven layers, none shared; in its first 20
+// seconds $1, $3, $4 and $7 sound (only $4 in the first 6).
+const LAYER_SECONDS = 20;
+
+/** Each listed slot names a trim-only block of its dB, nothing else a block. */
+const trims = (dbOf) => (eng) => {
+  const ids = new Map();
+  for (const db of Object.values(dbOf)) if (!ids.has(db)) ids.set(db, ids.size + 1);
+  eng.setImix([...ids].map(([db, id]) => {
+    const b = M.defaultImixBlock(id);
+    b.equipment.itrm = { ...M.defaultEquipment("itrm"), gainDb: db };
+    return b;
+  }));
+  for (let s = 1; s < 1024; s++) eng.instruments[s].imixId = 0;
+  for (const [s, db] of Object.entries(dbOf)) eng.instruments[+s].imixId = ids.get(db);
+  eng.imixGen++;
+};
+const maxDiff = (a, b) => { assert.equal(a.length, b.length); let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m; };
+async function huygensLayers() {
+  const doc = new Document(parseTaud(await readFile(DEMO)));
+  const parents = new Map();
+  for (const s of doc.usedInstrumentSlots()) {
+    const kids = [...doc.instruments[s].linkedSlots];
+    if (kids.length > 0) parents.set(s, kids);
+  }
+  return parents;
+}
+const each = (slots, db) => Object.fromEntries(slots.map((s) => [s, db]));
+
+test("a layer's chain is heard: its notes pass it, then the named instrument's, then the mix", async () => {
+  const parents = await huygensLayers();
+  const ps = [...parents.keys()], ks = [...parents.values()].flat();
+  assert.equal(ks.length, 11);
+  const plain = await render(null, LAYER_SECONDS);
+  const kidsOnly = await render(trims(each(ks, -7)), LAYER_SECONDS);
+  const parentsOnly = await render(trims(each(ps, -7)), LAYER_SECONDS);
+  assert.ok(maxDiff(plain.f32, kidsOnly.f32) > 1e-3, "the layers' chains are heard");
+  // Every voice of a layered note is a layer's: −7 dB on every layer is −7 dB
+  // on every layered instrument.
+  assert.ok(maxDiff(kidsOnly.f32, parentsOnly.f32) < 1e-6, "layers −7 = metainstruments −7");
+  // In series: −5 on the metainstruments after −7 on their layers is −12.
+  const both = await render(trims({ ...each(ps, -5), ...each(ks, -7) }), LAYER_SECONDS);
+  const parents12 = await render(trims(each(ps, -12)), LAYER_SECONDS);
+  assert.ok(maxDiff(both.f32, parents12.f32) < 1e-6, "layer then metainstrument");
+  // A layer without a chain goes straight into its metainstrument's.
+  const some = await render(trims({ ...each(ps, -5), [ks[0]]: -7 }), LAYER_SECONDS);
+  const someRef = await render(trims({ ...each(ps.slice(1), -5), ...each(parents.get(ps[0]), -5), [ks[0]]: -12 }), LAYER_SECONDS);
+  assert.ok(maxDiff(some.f32, someRef.f32) < 1e-6, "an unchained layer is its metainstrument's");
+  // …and a chain on the metainstruments only is what it always was: the
+  // golden digests of the @imix variants with unchained layers did not move.
+});
+
+test("a layer under two metainstruments with chains has a bus into each", async () => {
+  const parents = await huygensLayers();
+  // $4's first layer, put under $3 as well: both sound in the first 20 s.
+  const p1 = 4, p2 = 3;
+  const shared = parents.get(p1)[0];
+  const doc = parseTaud(await readFile(DEMO));
+  const base = imagePoolSize(doc.sampleInstImage.length);
+  const rec = (s) => doc.sampleInstImage.slice(base + s * 256, base + s * 256 + 256);
+  // p2's first layer becomes `layer`: its index in entry 0 (bytes 4, 12).
+  const relayer = (eng, layer) => {
+    const r = rec(p2);
+    r[4] = layer & 0xff;
+    r[12] = (r[12] & 0x3f) | (((layer >>> 8) & 3) << 6);
+    eng.uploadInstrument(p2, r);
+  };
+  const COPY = 900;
+  // A copy at another slot sounds the same only without the song's pitch
+  // extensions (§9.18, by slot), so both sides go without them.
+  const bare = (d) => ({ ...d, pitchExt: [] });
+  const dbs = { [p1]: -6, [p2]: -3, [shared]: -10 };
+  // The same layer under both…
+  const a = await render((eng) => { relayer(eng, shared); trims(dbs)(eng); }, LAYER_SECONDS, bare);
+  // …against a copy of it, chain and all, under the second.
+  const b = await render((eng) => {
+    eng.uploadInstrument(COPY, rec(shared));
+    for (const e of doc.ixmp) if (e.instId === shared) eng.uploadInstrumentPatches(COPY, e.blob, e.mode | 0);
+    relayer(eng, COPY);
+    trims({ ...dbs, [COPY]: -10 })(eng);
+  }, LAYER_SECONDS, bare);
+  assert.ok(same(a.f32, b.f32), "one bus per metainstrument it feeds, to the bit");
+  const c = await render((eng) => { relayer(eng, shared); trims({ ...dbs, [p2]: -20 })(eng); }, LAYER_SECONDS, bare);
+  assert.ok(maxDiff(a.f32, c.f32) > 1e-3, "the second metainstrument's chain is heard after the layer's");
 });
 
 test("the chain is pushed through loadIntoEngine from a parsed file", async () => {

@@ -16,6 +16,8 @@ import assert from "node:assert/strict";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { TRACKER_CHUNK, setSamplingRate } from "../../core/engine/constants.js";
 import { buildReleaseSection, releaseGuard, IREL_KEY, IREL_LIVE } from "../../core/format/release-section.js";
+import { buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
+import * as IMX from "../../core/engine/imix.js";
 
 setSamplingRate(32000);
 
@@ -242,4 +244,42 @@ test("a new note on the lane stops the last release following", () => {
   const r = run([[2, KEY_OFF], [4, 0x5400], [5, 0, [OP_F, 0x0020]]], 6, { relLoop: true });
   const first = releaseVoices(r.eng).find((v) => v.sourceChannel === 0);
   assert.equal(first.noteVal, 0x5000);
+});
+
+test("a LAYERED release instrument names its voices: each through its layer's chain, then its own (§12.4 Routing)", () => {
+  const RELL = 3;
+  const names = te.encode(["", "Lead", "Rel", "RelL"].join("\x1e"));
+  const rel = buildReleaseSection(new Map([[LEAD, { release: RELL, flags: 0, decay: 0, guard: releaseGuard("Lead", "RelL") }]]));
+  /** Lane 0's C4 let go at row 2; the device output of rows 0…4, and the
+   *  release voice. `trims` = slot → dB, a trim-only chain each. */
+  const go = (trims = {}) => {
+    const eng = makeEngine();
+    eng.uploadInstrument(RELL, buildMetaRecord([makeMetaLayer(REL, 159, 0, 0, 0xffff, 0, 0x3f)]));
+    eng.setReleases(rel, names);
+    const slots = Object.keys(trims);
+    eng.setImix(slots.map((slot, i) => {
+      const b = IMX.defaultImixBlock(i + 1);
+      b.equipment.itrm = { ...IMX.defaultEquipment("itrm"), gainDb: trims[slot] };
+      return b;
+    }));
+    slots.forEach((slot, i) => { eng.instruments[+slot].imixId = i + 1; });
+    eng.imixGen++;
+    loadRows(eng, [[2, KEY_OFF]]);
+    const buf = new Uint8Array(TRACKER_CHUNK * 2);
+    const out = [];
+    let voice;
+    for (let i = 0; i < Math.ceil((ROW * 4) / TRACKER_CHUNK); i++) {
+      eng.renderChunk(0, buf);
+      out.push(...buf);
+      voice ??= releaseVoices(eng)[0];
+    }
+    return { out, voice: voice && { displayInst: voice.displayInst, layerInst: voice.layerInst } };
+  };
+  const plain = go();
+  assert.ok(plain.voice, "the release sounds");
+  assert.equal(plain.voice.displayInst, RELL, "named by the release instrument");
+  assert.equal(plain.voice.layerInst, REL, "sounding its layer");
+  const differs = (a, b) => a.out.some((x, i) => x !== b.out[i]);
+  assert.ok(differs(plain, go({ [RELL]: -20 })), "the release instrument's chain is heard");
+  assert.ok(differs(plain, go({ [REL]: -20 })), "so is its layer's");
 });

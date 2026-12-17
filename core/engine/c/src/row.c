@@ -287,6 +287,7 @@ void te_apply_tracker_row(TaudEngine *e)
                 const TaudPatch *newPatch;
                 newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
                 voice->instrumentId = row->instrment;
+                voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
                 newInst = &e->instruments[voice->instrumentId];
                 apply_instrument_change(e, voice, newInst, newPatch, false, false);
             }
@@ -334,6 +335,7 @@ void te_apply_tracker_row(TaudEngine *e)
                     const TaudPatch *newPatch;
                     newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
                     voice->instrumentId = row->instrment;
+                    voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
                     newInst = &e->instruments[voice->instrumentId];
                     apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
                 }

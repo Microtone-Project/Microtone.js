@@ -398,6 +398,7 @@ void te_reset_params(TaudEngine *e)
         it->lyricPos = 0;
         it->instrumentId = 0;
         it->displayInst = 0;
+        it->layerInst = 0;
         it->activePatchIndex = -1;
         it->samplePos = 0.0;
         it->playbackRate = 1.0;

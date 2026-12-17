@@ -244,10 +244,10 @@
     "the harmonic filter on sounding notes: edited, bypassed and back, metered": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 910,
-      "f32": "5b541acedda30ee5bd4070fde76923349de6b3802555a0aed39537197c4f3238",
-      "u8": "cf3c5c4aa09f8974a81843c40e1d563e773973616fdf92174f448257959b07d6",
-      "notes": "45760c38ba45b9811247778a8804ec2f7d5e3c853d0fa68d80778d5da02740e7",
-      "peak": 0.75
+      "f32": "3ff704cf26614fb2bbdaec234c2bbd40b74c9dae5f71fc52de807b2349fb8785",
+      "u8": "241daea4b7b2679e6cd4bdab54aafabf3e5b65a007b1e849812fdb4adacafc46",
+      "notes": "bc3e6ee1bbc861aa6a5400c6d1a2be4bfd4e47fc5be497956610c5c832747aa4",
+      "peak": 0.948
     }
   }
 }

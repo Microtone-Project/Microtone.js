@@ -4,6 +4,17 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.4.2 (2026-12-18)
+
+**Every layer of a layered instrument has a mixing chain that works**: a chain on a layer is now heard, ahead of the layered instrument's own chain, as its Mixing tab always suggested.
+
+- Fixed: a mixing chain on one of a layered instrument's layers did nothing, and its Mixing tab showed no signal coming in; only the layered instrument's own chain was heard.
+- A layer's notes go through the layer's chain first, then through the layered instrument's, so each layer can be shaped on its own and the whole sound together. Either chain may be left empty.
+- A layer used by two layered instruments keeps a separate copy of its chain for each.
+- A harmonic filter on the layered instrument now filters each layer's notes too, after the layer's own.
+- Fixed: the notes of a layered release instrument went through its layers' chains instead of the release instrument's own.
+- A song that already has chains on its layers sounds different from before: it now sounds the way those chains say.
+
 ## Version 5.4.1 (2026-12-18)
 
 **A harmonic filter for every instrument's mixing chain**: the Mixing tab has a new first piece of equipment that takes chosen harmonics out of every note, or lifts them, following each note's own pitch.

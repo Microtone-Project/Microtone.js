@@ -2594,79 +2594,213 @@ void te_imix_free_routes(TaudEngine *e)
     e->imixList = NULL;
     e->imixCount = e->imixCap = 0;
     memset(e->imixRoutes, 0, sizeof e->imixRoutes);
+    free(e->imixLayerRoutes);
+    e->imixLayerRoutes = NULL;
+    memset(e->imixLayerCount, 0, sizeof e->imixLayerCount);
+}
+
+/* A bus for `slot` on `block`, feeding `outletSlot`'s bus (0: the mix): the
+ * old one when it survives — same first slot, same outlet, same render
+ * target — its chain only re-set; else a new one. NULL when out of memory. */
+static TaudImixBus *bus_take(TaudEngine *e, TaudImixBus **old, int oldCount, int slot, int outletSlot,
+                             const TaudImixBlock *block, uintptr_t renderer, int nch)
+{
+    TaudImixBus *bus = NULL;
+    int i;
+    for (i = 0; i < oldCount; i++) {
+        TaudImixBus *o = old[i];
+        if (o != NULL && o->slot == slot && o->outletSlot == outletSlot) {
+            if (o->renderer == renderer && o->nch == nch) { bus = o; old[i] = NULL; }
+            break;
+        }
+    }
+    if (bus != NULL) {
+        bus->blockId = block->id;
+        te_imx_chain_set_block(bus->chain, block);
+    } else {
+        bus = bus_new(e, slot, block);
+        if (bus == NULL) return NULL;
+    }
+    /* Its harmonic filter, under a new epoch when it has just come into
+     * circuit — which clears every voice's state as it next passes. */
+    {
+        bool fresh;
+        bus->harm = te_imx_chain_harm(bus->chain, &fresh);
+        if (bus->harm != NULL && (fresh || bus->harmEpoch == 0)) {
+            if (++e->harmEpochNext == 0) e->harmEpochNext = 1;
+            bus->harmEpoch = e->harmEpochNext;
+        }
+    }
+    bus->outlet = NULL;
+    bus->outletSlot = outletSlot;
+    bus->struck = false;
+    bus->nSlots = 0;
+    return bus;
+}
+
+static bool bus_list_push(TaudEngine *e, TaudImixBus *bus)
+{
+    if (e->imixCount == e->imixCap) {
+        int nc = e->imixCap == 0 ? 8 : e->imixCap * 2;
+        TaudImixBus **nl = (TaudImixBus **)realloc(e->imixList, sizeof *nl * (size_t)nc);
+        if (nl == NULL) return false;
+        e->imixList = nl;
+        e->imixCap = nc;
+    }
+    e->imixList[e->imixCount++] = bus;
+    return true;
+}
+
+static bool bus_has_slot(const TaudImixBus *bus, int slot)
+{
+    int k;
+    for (k = 0; k < bus->nSlots; k++) if (bus->slots[k] == slot) return true;
+    return false;
+}
+
+/* The engaged block a slot names, or NULL. */
+static const TaudImixBlock *engaged_block(const TaudEngine *e, int slot)
+{
+    int id = inst_imix_id(&e->instruments[slot]);
+    const TaudImixBlock *block = id != 0 ? e->imixBlocks[id] : NULL;
+    return block != NULL && te_imix_block_engaged(block) ? block : NULL;
+}
+
+/* A layer L under a metainstrument whose bus is `outlet` (§12.4 Routing). */
+typedef struct { int layer, outletSlot; TaudImixBus *outlet; } LayerPair;
+
+static int layer_pair_cmp(const void *pa, const void *pb)
+{
+    const LayerPair *a = (const LayerPair *)pa, *b = (const LayerPair *)pb;
+    if (a->layer != b->layer) return a->layer - b->layer;
+    return a->outletSlot - b->outletSlot;
 }
 
 /* Rebuild the route table from the blocks and the instruments. A slot gets a
  * bus when its record names a block that exists and is engaged; in bus mode
  * the first slot naming the block makes the bus and every later one joins it.
  * A bus that survives — same first slot, same render target — keeps its
- * chain and is only re-set. */
+ * chain and is only re-set.
+ *
+ * Then the LAYER buses (engine spec §12.4 Routing): a layer whose block is
+ * engaged, under a layered metainstrument that has a bus, gets a bus of its
+ * own (or its block's, in bus mode) feeding that metainstrument's — one per
+ * outlet. They run first, in (layer, outlet) order; the instruments' own
+ * buses follow in ascending slot order, as they always did. A layer under a
+ * metainstrument WITHOUT a bus mixes into its own instrument bus, and a
+ * layer without one into the metainstrument's, so neither needs a layer bus. */
 void te_sync_imix_routes(TaudEngine *e)
 {
     TaudImixBus **old = e->imixList;
     int oldCount = e->imixCount, i, slot;
-    TaudImixBus *oldBySlot[1024];
     TaudImixBus *shared[256];
+    TaudImixBus **tops = NULL, **layerBuses = NULL;
+    int nTops = 0, nLayerBuses = 0;
+    LayerPair *pairs = NULL;
+    int nPairs = 0, capPairs = 0;
     uintptr_t renderer = current_renderer(e);
     int nch = e->spatial == NULL ? 2 : e->spatial->numChannels;
     e->imixSyncedGen = e->imixGen;
     e->imixRenderer = renderer;
-    memset(oldBySlot, 0, sizeof oldBySlot);
     memset(shared, 0, sizeof shared);
-    for (i = 0; i < oldCount; i++) oldBySlot[old[i]->slot] = old[i];
     e->imixList = NULL;
     e->imixCount = e->imixCap = 0;
     memset(e->imixRoutes, 0, sizeof e->imixRoutes);
+    free(e->imixLayerRoutes);
+    e->imixLayerRoutes = NULL;
+    memset(e->imixLayerCount, 0, sizeof e->imixLayerCount);
+
+    /* The instruments' own buses, ascending by slot. */
+    tops = (TaudImixBus **)malloc(sizeof *tops * 1024);
+    if (tops == NULL) { e->oom = true; goto done; }
     for (slot = 1; slot < 1024; slot++) {
-        int id = inst_imix_id(&e->instruments[slot]);
-        const TaudImixBlock *block;
+        const TaudImixBlock *block = engaged_block(e, slot);
         TaudImixBus *bus;
-        if (id == 0) continue;
-        block = e->imixBlocks[id];
-        if (block == NULL || !te_imix_block_engaged(block)) continue;
-        if (block->bus && shared[id] != NULL) {
-            if (!bus_add_slot(shared[id], slot)) e->oom = true;
+        if (block == NULL) continue;
+        if (block->bus && shared[block->id & 0xff] != NULL) {
+            if (!bus_add_slot(shared[block->id & 0xff], slot)) e->oom = true;
             continue;
         }
-        bus = oldBySlot[slot];
-        if (bus != NULL && bus->renderer == renderer && bus->nch == nch) {
-            oldBySlot[slot] = NULL;
-            bus->blockId = id;
-            te_imx_chain_set_block(bus->chain, block);
-        } else {
-            bus = bus_new(e, slot, block);
-            if (bus == NULL) { e->oom = true; continue; }
-        }
-        /* Its harmonic filter, under a new epoch when it has just come into
-         * circuit — which clears every voice's state as it next passes. */
-        {
-            bool fresh;
-            bus->harm = te_imx_chain_harm(bus->chain, &fresh);
-            if (bus->harm != NULL && (fresh || bus->harmEpoch == 0)) {
-                if (++e->harmEpochNext == 0) e->harmEpochNext = 1;
-                bus->harmEpoch = e->harmEpochNext;
-            }
-        }
-        bus->nSlots = 0;
+        bus = bus_take(e, old, oldCount, slot, 0, block, renderer, nch);
+        if (bus == NULL) { e->oom = true; continue; }
         if (!bus_add_slot(bus, slot)) e->oom = true;
-        if (block->bus) shared[id] = bus;
-        if (e->imixCount == e->imixCap) {
-            int nc = e->imixCap == 0 ? 8 : e->imixCap * 2;
-            TaudImixBus **nl = (TaudImixBus **)realloc(e->imixList, sizeof *nl * (size_t)nc);
-            if (nl == NULL) { bus_free(bus); e->oom = true; continue; }
-            e->imixList = nl;
-            e->imixCap = nc;
-        }
-        /* Made in ascending slot order: the order the buses join the mix. */
-        e->imixList[e->imixCount++] = bus;
+        if (block->bus) shared[block->id & 0xff] = bus;
+        tops[nTops++] = bus;
     }
-    for (i = 0; i < e->imixCount; i++) {
-        TaudImixBus *bus = e->imixList[i];
+    for (i = 0; i < nTops; i++) {
         int k;
-        for (k = 0; k < bus->nSlots; k++) e->imixRoutes[bus->slots[k]] = bus;
+        for (k = 0; k < tops[i]->nSlots; k++) e->imixRoutes[tops[i]->slots[k]] = tops[i];
     }
-    for (slot = 0; slot < 1024; slot++) bus_free(oldBySlot[slot]);
+
+    /* Every (layer with a block, metainstrument with a bus) pair. */
+    for (slot = 1; slot < 1024; slot++) {
+        const TaudInst *inst = &e->instruments[slot];
+        TaudImixBus *outlet = e->imixRoutes[slot];
+        int k;
+        if (outlet == NULL || inst->meta == NULL || inst->meta->type != META_TYPE_LAYERED) continue;
+        for (k = 0; k < inst->meta->count; k++) {
+            int layer = inst->meta->layers[k].instIdx;
+            if (layer <= 0 || layer >= 1024 || engaged_block(e, layer) == NULL) continue;
+            if (nPairs == capPairs) {
+                int nc = capPairs == 0 ? 16 : capPairs * 2;
+                LayerPair *np = (LayerPair *)realloc(pairs, sizeof *np * (size_t)nc);
+                if (np == NULL) { e->oom = true; break; }
+                pairs = np;
+                capPairs = nc;
+            }
+            pairs[nPairs].layer = layer;
+            pairs[nPairs].outlet = outlet;
+            pairs[nPairs].outletSlot = outlet->slot;
+            nPairs++;
+        }
+    }
+    if (nPairs > 0) {
+        int n = 0;
+        qsort(pairs, (size_t)nPairs, sizeof *pairs, layer_pair_cmp);
+        layerBuses = (TaudImixBus **)malloc(sizeof *layerBuses * (size_t)nPairs);
+        e->imixLayerRoutes = (TaudImixBus **)malloc(sizeof *e->imixLayerRoutes * (size_t)nPairs);
+        if (layerBuses == NULL || e->imixLayerRoutes == NULL) {
+            /* Out of memory: the layers go without their buses. */
+            e->oom = true;
+            free(e->imixLayerRoutes);
+            e->imixLayerRoutes = NULL;
+            nPairs = 0;
+        }
+        for (i = 0; i < nPairs; i++) {
+            const LayerPair *pr = &pairs[i];
+            const TaudImixBlock *block = engaged_block(e, pr->layer);
+            TaudImixBus *bus = NULL;
+            int j;
+            /* The same pair twice (a layer listed twice): one entry. */
+            if (i > 0 && pairs[i - 1].layer == pr->layer && pairs[i - 1].outlet == pr->outlet) continue;
+            /* In bus mode, the bus its block already has into this outlet. */
+            if (block->bus) {
+                for (j = 0; j < nLayerBuses; j++) {
+                    if (layerBuses[j]->outlet == pr->outlet && layerBuses[j]->blockId == block->id) { bus = layerBuses[j]; break; }
+                }
+            }
+            if (bus == NULL) {
+                bus = bus_take(e, old, oldCount, pr->layer, pr->outletSlot, block, renderer, nch);
+                if (bus == NULL) { e->oom = true; continue; }
+                bus->outlet = pr->outlet;
+                layerBuses[nLayerBuses++] = bus;
+            }
+            if (!bus_has_slot(bus, pr->layer) && !bus_add_slot(bus, pr->layer)) e->oom = true;
+            if (e->imixLayerCount[pr->layer] == 0) e->imixLayerFirst[pr->layer] = n;
+            e->imixLayerCount[pr->layer]++;
+            e->imixLayerRoutes[n++] = bus;
+        }
+    }
+
+    /* The order they run in: every layer bus before the bus it feeds. */
+    for (i = 0; i < nLayerBuses; i++) if (!bus_list_push(e, layerBuses[i])) { bus_free(layerBuses[i]); e->oom = true; }
+    for (i = 0; i < nTops; i++) if (!bus_list_push(e, tops[i])) { bus_free(tops[i]); e->oom = true; }
+done:
+    for (i = 0; i < oldCount; i++) bus_free(old[i]);
     free(old);
+    free(tops);
+    free(layerBuses);
+    free(pairs);
 }
 
 /* The project's blocks (setImix): replaces the whole set. */
@@ -2683,8 +2817,12 @@ void te_set_imix(TaudEngine *e, const TaudImixBlock *blocks, int count)
 void te_imix_reset_chains(TaudEngine *e)
 {
     int i;
-    for (i = 0; i < e->imixCount; i++) te_imx_chain_reset(e->imixList[i]->chain);
+    for (i = 0; i < e->imixCount; i++) {
+        te_imx_chain_reset(e->imixList[i]->chain);
+        e->imixList[i]->struck = false;
+    }
     memset(e->imixTrig, 0, sizeof e->imixTrig);
+    te_imix_clear_struck(e);
 }
 
 /* ── readings for the Mixing tab's meters ── */

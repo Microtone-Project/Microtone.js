@@ -121,6 +121,7 @@ static void restart_voice(TaudEngine *e, TaudVoice *v)
     v->right.filterY1 = 0.0; v->right.filterY2 = 0.0;
     v->right.filterX1 = 0.0; v->right.filterX2 = 0.0;
     if (v->harm != NULL) v->harm->epoch = 0;
+    if (v->harmOuter != NULL) v->harmOuter->epoch = 0;
     v->right.bitcrusherCounter = 0;
     v->right.bitcrusherHeld = 0.0;
     v->right.nesDpcmCounter = 63;

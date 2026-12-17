@@ -881,6 +881,11 @@ struct TaudVoice {
     bool forward;
     int instrumentId;
     int displayInst;
+    /* The layer a layered metainstrument resolved this voice's note to, or 0
+     * (engine spec §12.4 Routing: the layer's chain, then the named one's). */
+    int layerInst;
+    /* Struck as a layer since the buses last ran: its route's LFOs restart. */
+    bool imixStruck;
     int sourceChannel;
     int activePatchIndex;
 
@@ -1132,8 +1137,11 @@ struct TaudVoice {
 
     /* The harmonic filter's state (imix.c, engine spec §12.4 `harm`): made
      * the first time the voice passes through one, and kept with the voice
-     * object for its next note (te_voice_init leaves it, cleared). */
+     * object for its next note (te_voice_init leaves it, cleared). `harmOuter`
+     * is the second one's, where a layer's chain and the named instrument's
+     * both filter (§12.4 Routing): the named one's, after the layer's. */
     struct TaudHarmVoice *harm;
+    struct TaudHarmVoice *harmOuter;
 
     /* Pool bookkeeping (not engine state). */
     bool pooled;
@@ -1482,9 +1490,17 @@ struct TaudImixTap;
 /* One bus on the playhead (InstrumentBus): a chunk of channel-major binary64
  * in the song's own channel layout — `sb` is filled the way the master object
  * bus is, through the same renderer gains — and the chain that runs over it.
- * In bus mode `slots` lists every instrument sharing it, ascending. */
-typedef struct {
+ * In bus mode `slots` lists every instrument sharing it, ascending.
+ *
+ * A LAYER bus (§12.4 Routing) carries the voices of layers a metainstrument
+ * with a chain of its own resolved notes to: its output goes into `outlet`,
+ * that metainstrument's bus, instead of the mix. One per (layer's bus,
+ * outlet): a layer under two metainstruments with different chains has two. */
+typedef struct TaudImixBus {
     int slot;
+    struct TaudImixBus *outlet; /* NULL: the mix */
+    int outletSlot;             /* outlet->slot, or 0 */
+    bool struck;                /* a layer note struck through it since it last ran */
     int *slots;
     int nSlots, capSlots;
     int blockId;
@@ -1839,6 +1855,12 @@ typedef struct TaudEngine {
     uint64_t harmBirths;        /* notes that have started through a harmonic filter */
     uintptr_t imixRenderer;
     TaudImixBus *imixRoutes[IMX_ROUTE_SLOTS];
+    /* The layer buses (§12.4 Routing), by layer slot: imixLayerRoutes[
+     * imixLayerFirst[L] … + imixLayerCount[L]) are L's, one per outlet. */
+    TaudImixBus **imixLayerRoutes;
+    int32_t imixLayerFirst[IMX_ROUTE_SLOTS];
+    uint16_t imixLayerCount[IMX_ROUTE_SLOTS];
+    int imixStruckPending;      /* voices with imixStruck set */
     TaudImixBus **imixList;     /* ascending by slot */
     int imixCount, imixCap;
     uint8_t imixTrig[IMX_ROUTE_SLOTS];  /* a note started on the slot since its bus last ran */
@@ -1946,6 +1968,7 @@ void te_set_lyrics(TaudEngine *e, const TaudLyricEntry *entries, int count);
 void te_sync_imix_routes(TaudEngine *e);
 void te_imix_free_routes(TaudEngine *e);
 void te_imix_reset_chains(TaudEngine *e);
+void te_imix_clear_struck(TaudEngine *e);
 void te_set_cue_position(TaudEngine *e, int pos);
 void te_reset_play_state(TaudEngine *e);
 void te_set_tracker_row(TaudEngine *e, int row);

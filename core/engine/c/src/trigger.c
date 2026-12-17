@@ -283,6 +283,7 @@ static void seed_child_lane_context(TaudVoice *child, const TaudVoice *voice, in
 
 static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, const TaudInst *inst,
                             int rowVolOverride, int seedVol);
+static void strike_layer(TaudEngine *e, TaudVoice *v, int layer);
 
 static bool fm_sounds(TaudEngine *e, const TaudMetaLayer *o, double noteVal, int seedVol)
 {
@@ -436,6 +437,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     voice->isLayerChild = false;
     voice->metaForeground = true;
     voice->metaForegroundDetune = l0->detune + l0->dDetune;
+    strike_layer(e, voice, l0->instIdx);
     for (k = 1; k < nLayers; k++) {
         const TaudMetaLayer *lk = layers[k];
         TaudVoice *child = te_voice_alloc(e);
@@ -445,6 +447,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         child->isLayerChild = true;
         child->sourceChannel = vi;
         child->displayInst = voice->displayInst;
+        strike_layer(e, child, lk->instIdx);
         child->layerRelDetune = te_layer_note(lk, noteVal) - te_layer_note(l0, noteVal);
         child->layerFixedNote = lk->fixedPitch ? pitch_of(lk, noteVal) : -1;
         child->pitchExcess = excess_of(lk, noteVal);
@@ -461,6 +464,15 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         te_bg_push(e, child);
     }
     te_cap_background_voices(e);
+}
+
+/* A voice of a layered metainstrument's note: it sounds layer `layer`, whose
+ * chain it passes through before the named instrument's (engine spec §12.4
+ * Routing), and that route's LFOs restart for it when the buses next run. */
+static void strike_layer(TaudEngine *e, TaudVoice *v, int layer)
+{
+    v->layerInst = layer;
+    if (!v->imixStruck) { v->imixStruck = true; e->imixStruckPending++; }
 }
 
 static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, const TaudInst *inst,
@@ -627,6 +639,9 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
         const TaudMetaLayer *l = layers[k];
         r = release_voice(e, src, vi, l->instIdx, pitch_of(l, noteVal), vol, &seed);
         if (r == NULL) break;
+        /* Named by the release instrument, through its layer's chain first. */
+        r->displayInst = instId;
+        strike_layer(e, r, l->instIdx);
         r->pitchExcess = excess_of(l, noteVal);
         r->layerMixGain = META_MIX_GAIN[l->mixOctet & 0xff];
         r->activeAttenGain *= gain;
@@ -779,6 +794,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->currentResonance = voice->activeDefaultResonance;
     voice->filterY1 = 0.0; voice->filterY2 = 0.0; voice->filterX1 = 0.0; voice->filterX2 = 0.0;
     if (voice->harm != NULL) voice->harm->epoch = 0;    /* the harmonic filter, as the voice's own */
+    if (voice->harmOuter != NULL) voice->harmOuter->epoch = 0;
     voice->filterCutoffCached = -1;
     voice->filterResonanceCached = -1;
     voice->sfCents = NAN; voice->sfCentsLeft = 0; voice->sfQLeft = 0; /* a new note's filter lands at once */
@@ -809,6 +825,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->filterEnvOn = true;
     voice->metaForeground = false;
     voice->metaForegroundDetune = 0;
+    voice->layerInst = 0;       /* a layered metainstrument's trigger names the layer after this */
     voice->fmRig = NULL;
     /* The OPL channel (item 209): keyed on here, carried or fresh. */
     if (inst->opl != NULL) {
@@ -951,6 +968,7 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->elevStep = src->elevStep; v->elevLeft = src->elevLeft;
     v->instrumentId = src->instrumentId;
     v->displayInst = src->displayInst;
+    v->layerInst = src->layerInst;
     v->samplePos = src->samplePos;
     v->playbackRate = src->playbackRate;
     v->currentPlaybackRate = src->currentPlaybackRate;
@@ -1010,6 +1028,10 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
         struct TaudHarmVoice *h = v->harm;
         v->harm = src->harm;
         ((TaudVoice *)src)->harm = h;
+        if (h != NULL) h->epoch = 0;
+        h = v->harmOuter;
+        v->harmOuter = src->harmOuter;
+        ((TaudVoice *)src)->harmOuter = h;
         if (h != NULL) h->epoch = 0;
     }
     v->filterY2 = src->filterY2;
