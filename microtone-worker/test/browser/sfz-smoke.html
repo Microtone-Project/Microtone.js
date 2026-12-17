@@ -35,8 +35,8 @@
           Object.defineProperty(f, "webkitRelativePath", { value: path });
           return f;
         });
-        const progress = [];
-        onJobProgress((job) => progress.push(job.progress));
+        const progress = [], steps = new Set();
+        onJobProgress((job) => { progress.push(job.progress); if (job.step) steps.add(job.step.step); });
         const idle = () => new Promise((resolve) => {
           const off = onLibraryChange(() => { if (libraryJobs().length === 0) { off(); resolve(); } });
         });
@@ -51,6 +51,8 @@
         check(lib.length === 1 && lib[0].file === "Lib.tsar" && lib[0].kind === "tsar", `stored: ${lib.map((s) => s.file)}`);
         check(lib[0]?.source === "Lib", "made from the folder");
         check(progress.length > 0 && progress.at(-1) > 0.5, `progress reported: ${progress.length} steps, last ${progress.at(-1)}`);
+        check(["start", "files", "program", "samples", "write", "store"].every((s) => steps.has(s)),
+          `and what it was doing: ${[...steps]}`);
         const sf = await loadSoundfont("Lib.tsar");
         check(sf.kind === "tsar" && sf.arc.source === "Lib", "a sound archive, made from the folder");
         check(sf.arc.programs.map((p) => p.name).join() === "Keys/piano,Keys/switch (Loud),Keys/switch (Soft),Pads/pad",

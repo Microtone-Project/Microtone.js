@@ -778,6 +778,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->currentCutoff = voice->activeDefaultCutoff;
     voice->currentResonance = voice->activeDefaultResonance;
     voice->filterY1 = 0.0; voice->filterY2 = 0.0; voice->filterX1 = 0.0; voice->filterX2 = 0.0;
+    if (voice->harm != NULL) voice->harm->epoch = 0;    /* the harmonic filter, as the voice's own */
     voice->filterCutoffCached = -1;
     voice->filterResonanceCached = -1;
     voice->sfCents = NAN; voice->sfCentsLeft = 0; voice->sfQLeft = 0; /* a new note's filter lands at once */
@@ -1003,6 +1004,14 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->filterB0 = src->filterB0;
     v->filterB1 = src->filterB1;
     v->filterY1 = src->filterY1;
+    /* The note's harmonic filter goes on with it; the lane's voice takes the
+     * ghost's (cleared) for whatever it plays next. */
+    {
+        struct TaudHarmVoice *h = v->harm;
+        v->harm = src->harm;
+        ((TaudVoice *)src)->harm = h;
+        if (h != NULL) h->epoch = 0;
+    }
     v->filterY2 = src->filterY2;
     v->filterIsBiquad = src->filterIsBiquad;
     v->filterBqB02 = src->filterBqB02;

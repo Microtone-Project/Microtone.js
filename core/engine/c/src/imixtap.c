@@ -16,15 +16,15 @@
 #define TAP_POST 1
 
 /* The pieces whose input is rung, in the readout's order (IMX_TAP_STAGES). */
-static const int TAP_STAGES[IMX_TAP_STAGE_COUNT] = { IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2 };
+static const int TAP_STAGES[IMX_TAP_STAGE_COUNT] = { IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2, IMX_HARM };
 
 /* Fold one frame of a bus to the stereo pair the meters read: the pair
  * itself, or — for an ambisonic or a binaural scene — the coincident cardioid
  * pair W ± Y (imxMeterPair). The binaural decode is not called: its
  * convolution history belongs to the master bus. */
-static void meter_pair(const TaudImixBus *bus, int n, double out[2])
+static void meter_pair_of(const TaudImixBus *bus, const TaudSpatialBus *sb, int n, double out[2])
 {
-    const double *d = bus->sb.data;
+    const double *d = sb->data;
     if (bus->stereo || bus->nch == 2) {
         out[0] = d[n];
         out[1] = d[TRACKER_CHUNK + n];
@@ -46,6 +46,8 @@ static void meter_pair(const TaudImixBus *bus, int n, double out[2])
     }
 }
 
+static void meter_pair(const TaudImixBus *bus, int n, double out[2]) { meter_pair_of(bus, &bus->sb, n, out); }
+
 static void clear_interval(TaudImixTap *t)
 {
     int k;
@@ -54,6 +56,7 @@ static void clear_interval(TaudImixTap *t)
     memset(t->sumSq, 0, sizeof t->sumSq);
     memset(t->clip, 0, sizeof t->clip);
     t->frames = 0;
+    t->harmRoot = 0.0;
     memset(&t->gr, 0, sizeof t->gr);
     t->gr.expdLvl = -120;
     for (k = 0; k < IMX_COMP_MAX_BANDS; k++) t->gr.compLvl[k] = -120;
@@ -156,6 +159,22 @@ void te_imix_tap_stage_in(TaudImixTap *t, int kind, int n0, int n1)
     t->stageWrite[k] = w;
 }
 
+/* The harmonic filter's input: the bus's voices summed dry (bus->dry), rung
+ * as the other pieces' inputs are, and the root of the newest note. */
+void te_imix_tap_harm_in(TaudImixTap *t, const TaudImixBus *bus, int n0, int n1)
+{
+    double pair[2];
+    float *ring = t->stageRings[IMX_TAP_STAGE_COUNT - 1];
+    int n, w = t->stageWrite[IMX_TAP_STAGE_COUNT - 1];
+    for (n = n0; n < n1; n++) {
+        meter_pair_of(bus, bus->dry, n, pair);
+        ring[w] = (float)((pair[0] + pair[1]) * 0.5);
+        w = (w + 1) & (IMX_RING_FRAMES - 1);
+    }
+    t->stageWrite[IMX_TAP_STAGE_COUNT - 1] = w;
+    t->harmRoot = bus->root;
+}
+
 /* …and as it leaves, with the chain's gain reductions over the span. */
 void te_imix_tap_push_post(TaudImixTap *t, const TaudImixBus *bus, int n0, int n1)
 {
@@ -226,6 +245,7 @@ static void fill_seat(TaudImixTap *t, float *b)
     for (i = 0; i < IMX_TSH_MAX_BANDS; i++) b[SNAP_IM_TSH1 + i] = (float)t->gr.tsh1[i];
     b[SNAP_IM_EXPD_GR] = (float)t->gr.expd;
     b[SNAP_IM_EXPD_LVL] = (float)t->gr.expdLvl;
+    b[SNAP_IM_HARM_ROOT] = (float)t->harmRoot;
     for (k = 0; k < IMX_TAP_STAGE_COUNT; k++) {
         b[SNAP_IM_STAGE_WRITE + k] = (float)t->stageWrite[k];
         memcpy(b + SNAP_IM_STAGE_RINGS + k * SNAP_IM_RING_FRAMES, t->stageRings[k], sizeof t->stageRings[k]);

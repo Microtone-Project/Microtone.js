@@ -20,6 +20,11 @@
 // identifier and place: no reader knows it yet, so a block holding one keeps
 // it as unknown equipment.)
 //
+// One piece is not in the pipeline: the HARMONIC FILTER (`harm`, item 411)
+// filters each VOICE on its way into the bus, by that voice's own root, so a
+// chord's notes never cut each other's harmonics. It comes ahead of either
+// order, and is listed first in IMX_EQUIPMENT.
+//
 // ── Where it sits in the gain structure ──
 // The bus is fed every per-voice gain the mixer applies (note and lane volume,
 // envelopes, fadeout, instrument global volume, swing, the lane fader, the
@@ -71,6 +76,8 @@ export const IMX_DLAY = "dlay";
 export const IMX_VERB = "verb";
 export const IMX_LIMI = "limi";
 export const IMX_MXTL = "mxtl";
+/** The harmonic filter (item 411): per voice, ahead of the pipeline. */
+export const IMX_HARM = "harm";
 
 /** The two pipelines, indexed by the block's order nibble. */
 export const IMX_PIPELINES = Object.freeze([
@@ -80,13 +87,16 @@ export const IMX_PIPELINES = Object.freeze([
     IMX_UNIS, IMX_SATU, IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL]),
 ]);
 
-/** Every known identifier, in pipeline-0 order. */
-export const IMX_EQUIPMENT = IMX_PIPELINES[0];
+/** The pieces that run on each voice before its bus: not in either order. */
+export const IMX_VOICE_STAGE = Object.freeze([IMX_HARM]);
+
+/** Every known identifier: the voices' pieces, then pipeline 0. */
+export const IMX_EQUIPMENT = Object.freeze([...IMX_VOICE_STAGE, ...IMX_PIPELINES[0]]);
 
 /** Equipment whose wet/dry byte means something. Everything else MUST carry 0
  *  there — a mix control on a trim or a limiter is a contradiction (§9.15). */
 export const IMX_WET_APPLICABLE = Object.freeze(new Set([
-  IMX_EXPD, IMX_TSH1, IMX_COMP, IMX_UNIS, IMX_SATU, IMX_DLAY, IMX_VERB,
+  IMX_EXPD, IMX_TSH1, IMX_COMP, IMX_UNIS, IMX_SATU, IMX_DLAY, IMX_VERB, IMX_HARM,
 ]));
 
 /** Highest equipment payload version this reader understands (all are 0). */
@@ -94,6 +104,12 @@ export const IMX_KNOWN_VERSION = 0;
 
 /** IMix ids are a byte, and 0 means "no chain". */
 export const IMX_MAX_ID = 255;
+
+/** The harmonic filter's harmonics at most, and where its gains may lie
+ *  (besides −∞, the harmonic removed). */
+export const IMX_HARM_MAX = 128;
+/** How wide its filters are at width 1, against the root. */
+export const IMX_HARM_BANDWIDTH = 0.05;
 
 // Equaliser band shapes (§9.15). Value = the wire byte.
 export const IMX_EQ_HIGH_PASS = 0;
@@ -201,7 +217,23 @@ export const IMX_RANGE = Object.freeze({
   limGainDb: [-12, 24],
   mxGainDb: [-24, 24],
   mxWidth: [0, 2],
+  harmGainDb: [-96, 24],
+  harmWidth: [0.1, 10],
+  harmStretch: [0, 0.05],
+  harmCents: [-2400, 2400],
+  // The editor's "up to" (the recipe's count); not a field of the record.
+  harmCount: [1, IMX_HARM_MAX],
 });
+
+/** One harmonic's gain as the file holds it: −∞ kept (the harmonic removed),
+ *  NaN as 0, anything else a binary32 inside −96…+24. */
+export function harmGain(v) {
+  if (v === -Infinity) return -Infinity;
+  const x = +v;
+  if (Number.isNaN(x)) return 0;
+  const [lo, hi] = IMX_RANGE.harmGainDb;
+  return Math.fround(x < lo ? lo : x > hi ? hi : x);
+}
 
 
 const imxClamp = (v, key, fallback) => {
@@ -352,6 +384,8 @@ export function defaultEquipment(id) {
     };
     case IMX_LIMI: return { ...base, truePeak: false, ceilingDb: -1, releaseMs: 60, gainDb: 0 };
     case IMX_MXTL: return { ...base, swap: false, invL: false, invR: false, removeDc: false, gainDb: 0, width: 1 };
+    // No harmonics: in, and changing nothing until some are given a gain.
+    case IMX_HARM: return { ...base, gains: [], width: 1, stretch: 0, cents: 0, recipe: "" };
     default: throw new Error(`imix: unknown equipment ${id}`);
   }
 }
@@ -536,6 +570,14 @@ export function normaliseEquipment(id, e) {
       out.removeDc = !!e.removeDc;
       out.gainDb = imxClamp(+e.gainDb, "mxGainDb", 0);
       out.width = imxClamp(+e.width, "mxWidth", 1);
+      break;
+    case IMX_HARM:
+      out.gains = (Array.isArray(e.gains) ? e.gains.slice(0, IMX_HARM_MAX) : []).map(harmGain);
+      out.width = imxClamp(+e.width, "harmWidth", 1);
+      out.stretch = imxClamp(+e.stretch, "harmStretch", 0);
+      out.cents = imxClamp(+e.cents, "harmCents", 0);
+      // The editor's text, never the player's (§9.15): kept as it came.
+      out.recipe = typeof e.recipe === "string" ? e.recipe : "";
       break;
     default:
       throw new Error(`imix: unknown equipment ${id}`);
@@ -958,7 +1000,7 @@ export function imixBlockMap(blocks) {
 export const IMX_RING_FRAMES = 2048;
 /** The pieces whose INPUT the tap also rings (mono), for the spectra drawn
  *  inside their units — in this order in the readout and the snapshot. */
-export const IMX_TAP_STAGES = Object.freeze([IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2]);
+export const IMX_TAP_STAGES = Object.freeze([IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2, IMX_HARM]);
 /** How many Mixing-tab taps the engine keeps at once: one per split pane, so
  *  two panes can each meter an instrument of their own. */
 export const IMX_METER_SEATS = 2;
@@ -983,6 +1025,9 @@ export function makeImixMeterReadout() {
     ring: null, ringPre: null,
     // The unison's live detune (cents; −1 = it did not run) and width.
     unisCents: -1, unisWidth: 0,
+    // The harmonic filter: the root of the newest note on the bus (Hz; 0 =
+    // none). Its input, the voices dry, is its IMX_TAP_STAGES ring.
+    harmRoot: 0,
     stageWrite: new Int32Array(IMX_TAP_STAGES.length), stageRings: null,
   };
 }

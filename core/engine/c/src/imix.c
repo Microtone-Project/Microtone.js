@@ -13,6 +13,10 @@
  *   order 0: itrm → expd → equ1 → deq1 → tsh1 → comp → equ2 → deq2 → unis → satu → dlay → verb → limi → mxtl
  *   order 1: itrm → expd → equ1 → deq1 → tsh1 → comp → equ2 → deq2 → unis → satu → verb → dlay → limi → mxtl
  *
+ * …and ahead of either, outside the pipeline, the harmonic filter (`harm`,
+ * item 411): it runs on each VOICE that mixes into the bus, by that voice's
+ * own root, as the mixer adds it (te_harm_process; mixer.c).
+ *
  * Everything that accumulates (an LFO's phase, a pitch shifter's sweep, a tape
  * delay's glide, its wow and flutter) is integer arithmetic on 16.16
  * quantities, held here in int64_t where the JS holds exact binary64
@@ -76,10 +80,10 @@
 #define DEQ_HIGH_SHELF_BAND 1
 
 static const char FOURCC[IMX_KINDS][5] = {
-    "itrm", "expd", "equ1", "deq1", "tsh1", "comp", "equ2", "deq2", "unis", "satu", "dlay", "verb", "limi", "mxtl"
+    "itrm", "expd", "equ1", "deq1", "tsh1", "comp", "equ2", "deq2", "unis", "satu", "dlay", "verb", "limi", "mxtl", "harm"
 };
 
-static const int PIPELINES[2][IMX_KINDS] = {
+static const int PIPELINES[2][IMX_PIPE_LEN] = {
     { IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2,
       IMX_UNIS, IMX_SATU, IMX_DLAY, IMX_VERB, IMX_LIMI, IMX_MXTL },
     { IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2,
@@ -90,7 +94,7 @@ static const int PIPELINES[2][IMX_KINDS] = {
 static bool wet_applicable(int k)
 {
     return k == IMX_EXPD || k == IMX_TSH1 || k == IMX_COMP || k == IMX_UNIS || k == IMX_SATU || k == IMX_DLAY
-        || k == IMX_VERB;
+        || k == IMX_VERB || k == IMX_HARM;
 }
 
 static bool is_cut_shape(int shape) { return shape == EQ_HIGH_PASS || shape == EQ_LOW_PASS; }
@@ -152,7 +156,7 @@ static const double DEQ_DEFAULT_FREQS[IMX_DEQ_BANDS] = { 100, 8000, 250, 1000, 3
  * normaliseEquipment); false on a contradiction. */
 static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipment *e)
 {
-    static const size_t FIXED[IMX_KINDS] = { 8, 48, 0, 296, 0, 0, 0, 296, 44, 24, 32, 24, 20, 16 };
+    static const size_t FIXED[IMX_KINDS] = { 8, 48, 0, 296, 0, 0, 0, 296, 44, 24, 32, 24, 20, 16, 0 };
     int i;
     if (FIXED[k] != 0 && len != FIXED[k]) return false;
     if (!wet_applicable(k) && p[1] != 0) return false;
@@ -338,6 +342,25 @@ static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipme
         e->u.dlay.wow = clampf(rd_f32(p + 24), 0, 1, 0.2);
         e->u.dlay.driveDb = clampf(rd_f32(p + 28), 0, 24, 3);
         return true;
+    case IMX_HARM: {
+        /* k gains, then the editor's recipe (U16 length + its bytes), which
+         * playback never reads. */
+        int n = p[4];
+        size_t g;
+        if (len < 22 || n > IMX_HARM_MAX || len < 22 + 4 * (size_t)n) return false;
+        g = 20 + 4 * (size_t)n;
+        if (len != 22 + 4 * (size_t)n + ((size_t)p[g] | ((size_t)p[g + 1] << 8))) return false;
+        e->u.harm.n = n;
+        e->u.harm.width = clampf(rd_f32(p + 8), 0.1, 10, 1);
+        e->u.harm.stretch = clampf(rd_f32(p + 12), 0, 0.05, 0);
+        e->u.harm.cents = clampf(rd_f32(p + 16), -2400, 2400, 0);
+        for (i = 0; i < n; i++) {
+            double v = rd_f32(p + 20 + 4 * (size_t)i);
+            /* −∞ removes the harmonic; anything else is clamped to −96…+24. */
+            e->u.harm.gainDb[i] = v == -INFINITY ? -INFINITY : isnan(v) ? 0.0f : (float)(v < -96 ? -96 : v > 24 ? 24 : v);
+        }
+        return true;
+    }
     case IMX_LIMI:
         e->u.lim.truePeak = (p[4] & 1) != 0;
         e->u.lim.ceilingDb = clampf(rd_f32(p + 8), -24, 0, -1);
@@ -2027,6 +2050,10 @@ struct TaudImxChain {
     /* The Mixing tab's taps metering this chain's bus while it runs (two when
      * both seats meter one bus), or NULL. */
     struct TaudImixTap *probe[2];
+    /* The harmonic filter the bus's voices run (made the first time it is in
+     * circuit), whether it is, and whether it has just come in. */
+    TaudHarmCfg *harm;
+    bool harmOn, harmFresh;
 };
 
 static void *make_stage(TaudImxChain *c, int k)
@@ -2167,6 +2194,7 @@ void te_imx_chain_free(TaudImxChain *c)
     int k;
     if (c == NULL) return;
     for (k = 0; k < IMX_KINDS; k++) free_stage(k, c->stage[k]);
+    free(c->harm);
     free(c->dryBuf);
     free(c);
 }
@@ -2181,7 +2209,7 @@ void te_imx_chain_set_block(TaudImxChain *c, const TaudImixBlock *b)
     memset(was, 0, sizeof was);
     for (i = 0; i < c->nActive; i++) was[c->active[i]] = true;
     c->nActive = 0;
-    for (i = 0; i < IMX_KINDS; i++) {
+    for (i = 0; i < IMX_PIPE_LEN; i++) {
         int k = order[i];
         const TaudImxEquipment *e = &b->eq[k];
         if (!e->present || e->bypass) continue;     /* bypassed equipment is not processed at all */
@@ -2197,6 +2225,29 @@ void te_imx_chain_set_block(TaudImxChain *c, const TaudImixBlock *b)
         memory += stage_memory(k, c->stage[k]);
     }
     c->idleAfter = memory + (int)js_round(IMX_IDLE_MARGIN_SEC * c->rate);
+    /* The harmonic filter is the voices', not the bus's: kept here for them. */
+    {
+        const TaudImxEquipment *h = &b->eq[IMX_HARM];
+        bool on = h->present && !h->bypass;
+        if (on && c->harm == NULL) {
+            c->harm = (TaudHarmCfg *)calloc(1, sizeof *c->harm);
+            if (c->harm == NULL) { c->oom = true; on = false; }
+        }
+        if (on) {
+            te_harm_configure(c->harm, h, c->rate);
+            if (!c->harmOn) c->harmFresh = true;
+        }
+        c->harmOn = on;
+    }
+}
+
+/* The harmonic filter the bus's voices pass through, or NULL; `fresh` says it
+ * has come (back) into circuit since the last call. */
+const TaudHarmCfg *te_imx_chain_harm(TaudImxChain *c, bool *fresh)
+{
+    *fresh = c->harmFresh;
+    c->harmFresh = false;
+    return c->harmOn ? c->harm : NULL;
 }
 
 /* Clear every delay line, envelope and phase (a transport reset). */
@@ -2277,6 +2328,203 @@ void te_imx_chain_process(TaudImxChain *c, double *data, int stride, int n0, int
     }
 }
 
+/* ── the harmonic filter (item 411; engine spec §12.4 `harm`) ─────────────
+ * Not a stage of the chain: every voice mixing into a bus whose block holds
+ * it in circuit is filtered by its own root as the mixer adds it. Harmonic n
+ * is turned down to 0 Hz by its own phase, smoothed by two one-poles a
+ * twentieth of the root wide (× the width), turned back up and added in at
+ * its amount — a notch (or a peak) that follows the note through every
+ * slide and vibrato with nothing to recompute. The harmonics run in series,
+ * ascending. A recording's partial is seldom exactly where the note says, and
+ * the notch is only as deep as it is on target: each harmonic's FREQUENCY
+ * LOOP reads how fast the harmonic it holds still turns and moves itself
+ * there, by up to half its width — once the filter has settled, or it would
+ * chase the filter's own onset. */
+
+#define HARM_BW 0.3141592653589793      /* 2π · 0.05 */
+#define HARM_TWO32 4294967296.0
+#define HARM_ST 11                      /* doubles per harmonic */
+#define HARM_SETTLE 4.0                 /* the loop listens after this many time constants */
+#define HARM_P_FLOOR 1e-14              /* the loop listens only above this power */
+
+void te_harm_configure(TaudHarmCfg *h, const TaudImxEquipment *e, int fs)
+{
+    double wet = 1.0 - e->dry / 255.0;
+    double b = e->u.harm.stretch;
+    int k;
+    if (!h->built) {
+        for (k = 0; k <= 4096; k++) h->sinT[k] = js_sin((6.283185307179586 * k) / 4096.0);
+        h->built = true;
+    }
+    h->n = e->u.harm.n;
+    for (k = 0; k < h->n; k++) {
+        double g = e->u.harm.gainDb[k];
+        int n = k + 1;
+        h->a[k] = g == -INFINITY ? -wet : (te_db_to_gain(g) - 1.0) * wet;
+        h->m[k] = (double)n * sqrt(1.0 + b * (double)(n * n));
+    }
+    h->kA = (HARM_BW * e->u.harm.width) / fs;
+    h->kL = 0.025 * e->u.harm.width;
+    h->kF = 0.1 * fs;
+    h->cents = e->u.harm.cents;
+    h->hiLim = 0.45 * fs;
+    h->fadeBand = 0.05 * fs;
+    h->fs = fs;
+}
+
+/* The root of a voice that read its sample at `rate` (engine spec §12.4):
+ * the pitch it plays, 0 when it has none. */
+double te_harm_root(const TaudHarmCfg *h, TaudHarmVoice *hv, double rate, int fs, int samplingRate, double detune)
+{
+    double f0;
+    if (!(samplingRate > 0)) return 0.0;
+    if (h->cents != hv->powCents || detune != hv->powDet) {
+        hv->powCents = h->cents;
+        hv->powDet = detune;
+        hv->powVal = js_pow(2.0, h->cents / 1200.0 - detune / 4096.0);
+    }
+    f0 = (((LINEAR_FREQ_C4_HZ * fabs(rate)) * fs) / samplingRate) * hv->powVal;
+    return isfinite(f0) ? f0 : 0.0;
+}
+
+static void harm_clear(TaudHarmVoice *hv)
+{
+    memset(hv->theta, 0, sizeof(uint32_t) * (size_t)hv->cap);
+    memset(hv->live, 0, (size_t)hv->cap);
+    memset(hv->st, 0, sizeof(double) * HARM_ST * (size_t)hv->cap);
+    hv->f0Key = NAN;
+    hv->kAKey = NAN;
+}
+
+/* Make the voice's state big enough for `h` and cleared for `epoch` when it
+ * was cleared for another. False when out of memory: the voice then passes
+ * unfiltered. */
+bool te_harm_ready(TaudHarmVoice **hvp, const TaudHarmCfg *h, uint32_t epoch)
+{
+    TaudHarmVoice *hv = *hvp;
+    if (hv == NULL) {
+        hv = (TaudHarmVoice *)calloc(1, sizeof *hv);
+        if (hv == NULL) return false;
+        hv->powCents = hv->powDet = NAN;
+        *hvp = hv;
+    }
+    if (hv->cap < h->n) {
+        int cap = h->n < 16 ? 16 : h->n;
+        uint32_t *th = (uint32_t *)realloc(hv->theta, sizeof(uint32_t) * (size_t)cap);
+        uint8_t *lv;
+        double *st;
+        if (th == NULL) return false;
+        hv->theta = th;
+        lv = (uint8_t *)realloc(hv->live, (size_t)cap);
+        if (lv == NULL) return false;
+        hv->live = lv;
+        st = (double *)realloc(hv->st, sizeof(double) * HARM_ST * (size_t)cap);
+        if (st == NULL) return false;
+        hv->st = st;
+        /* The harmonics this growth adds hold nothing yet. */
+        memset(hv->theta + hv->cap, 0, sizeof(uint32_t) * (size_t)(cap - hv->cap));
+        memset(hv->live + hv->cap, 0, (size_t)(cap - hv->cap));
+        memset(hv->st + HARM_ST * (size_t)hv->cap, 0, sizeof(double) * HARM_ST * (size_t)(cap - hv->cap));
+        hv->cap = cap;
+    }
+    if (hv->epoch != epoch) {
+        harm_clear(hv);
+        hv->epoch = epoch;
+    }
+    return true;
+}
+
+void te_harm_free(TaudHarmVoice *hv)
+{
+    if (hv == NULL) return;
+    free(hv->theta);
+    free(hv->live);
+    free(hv->st);
+    free(hv);
+}
+
+/* One sample of a voice: x[0] (and x[1] when nch is 2) filtered in place,
+ * the voice's root being f0. */
+void te_harm_process(const TaudHarmCfg *h, TaudHarmVoice *hv, double f0, int nch, double *x)
+{
+    const double *T = h->sinT;
+    double y0 = x[0], y1 = nch == 2 ? x[1] : 0.0;
+    double alpha;
+    int k;
+    if (f0 != hv->f0Key || h->kA != hv->kAKey) {
+        hv->f0Key = f0;
+        hv->kAKey = h->kA;
+        hv->alpha = 1.0 - js_exp(-(h->kA * f0));
+    }
+    alpha = hv->alpha;
+    for (k = 0; k < h->n; k++) {
+        double a = h->a[k], f, w, c, s, q, aw, p, cross, pw;
+        double *st = hv->st + HARM_ST * (size_t)k;
+        uint32_t th, tc;
+        int j;
+        if (a != 0.0) {
+            f = h->m[k] * f0 + st[9];
+            if (f > 0.0 && f < h->hiLim) goto active;
+        }
+        /* Not active: held, and holding nothing. */
+        if (hv->live[k]) {
+            hv->live[k] = 0;
+            memset(st, 0, sizeof(double) * HARM_ST);
+        }
+        continue;
+    active:
+        hv->live[k] = 1;
+        w = (h->hiLim - f) / h->fadeBand;
+        if (w > 1.0) w = 1.0;
+        th = hv->theta[k];
+        j = (int)(th >> 20);
+        q = (double)(th & 0xfffffu) / 1048576.0;
+        s = T[j] + (T[j + 1] - T[j]) * q;
+        tc = th + 0x40000000u;
+        j = (int)(tc >> 20);
+        q = (double)(tc & 0xfffffu) / 1048576.0;
+        c = T[j] + (T[j + 1] - T[j]) * q;
+        aw = a * w;
+        /* In series: each harmonic is taken from what the ones below it left,
+         * so a removed harmonic is an exact zero of the whole and no other
+         * harmonic's filter can leak it back in. Channel 0: */
+        {
+            double zr = y0 * c, zi = -(y0 * s), vr = st[2], vi = st[3];
+            st[0] = st[0] + alpha * (zr - st[0]);
+            st[1] = st[1] + alpha * (zi - st[1]);
+            st[2] = st[2] + alpha * (st[0] - st[2]);
+            st[3] = st[3] + alpha * (st[1] - st[3]);
+            p = 2.0 * (st[2] * c - st[3] * s);
+            y0 = y0 + aw * p;
+            cross = st[3] * vr - st[2] * vi;                    /* Im(v · conj(v before)) */
+            pw = st[2] * st[2] + st[3] * st[3];
+        }
+        if (nch == 2) {
+            double zr = y1 * c, zi = -(y1 * s), vr = st[6], vi = st[7];
+            st[4] = st[4] + alpha * (zr - st[4]);
+            st[5] = st[5] + alpha * (zi - st[5]);
+            st[6] = st[6] + alpha * (st[4] - st[6]);
+            st[7] = st[7] + alpha * (st[5] - st[7]);
+            p = 2.0 * (st[6] * c - st[7] * s);
+            y1 = y1 + aw * p;
+            cross = cross + (st[7] * vr - st[6] * vi);
+            pw = pw + (st[6] * st[6] + st[7] * st[7]);
+        }
+        hv->theta[k] = th + (uint32_t)floor((f * HARM_TWO32) / h->fs);
+        /* The frequency loop: v turning means the partial is off by that much
+         * — move toward it, never past half the width from the note's. */
+        st[8] = st[8] + alpha * (pw - st[8]);
+        st[10] = st[10] + alpha;                /* how settled the harmonic's filter is */
+        if (st[8] > HARM_P_FLOOR && st[10] > HARM_SETTLE) {
+            double lim = h->kL * f0;
+            double d = st[9] + (h->kF * alpha) * (cross / st[8]);
+            st[9] = d > lim ? lim : d < -lim ? -lim : d;
+        }
+    }
+    x[0] = y0;
+    if (nch == 2) x[1] = y1;
+}
+
 /* ── buses and routing (InstrumentBus, syncImixRoutes) ───────────────────── */
 
 /* Which render target the master bus is built on: none (the stereo model),
@@ -2293,6 +2541,7 @@ static void bus_free(TaudImixBus *bus)
 {
     if (bus == NULL) return;
     te_imx_chain_free(bus->chain);
+    free(bus->dry);
     free(bus->slots);
     free(bus);
 }
@@ -2387,6 +2636,16 @@ void te_sync_imix_routes(TaudEngine *e)
         } else {
             bus = bus_new(e, slot, block);
             if (bus == NULL) { e->oom = true; continue; }
+        }
+        /* Its harmonic filter, under a new epoch when it has just come into
+         * circuit — which clears every voice's state as it next passes. */
+        {
+            bool fresh;
+            bus->harm = te_imx_chain_harm(bus->chain, &fresh);
+            if (bus->harm != NULL && (fresh || bus->harmEpoch == 0)) {
+                if (++e->harmEpochNext == 0) e->harmEpochNext = 1;
+                bus->harmEpoch = e->harmEpochNext;
+            }
         }
         bus->nSlots = 0;
         if (!bus_add_slot(bus, slot)) e->oom = true;

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
   CONVERTER_SOURCES, SF2BANK_SOURCE, SOUNDFONT_SOURCES, TSAR_DOCS,
-  loadConverterRuntime, runConverter, sfzJob, progressOf,
+  loadConverterRuntime, runConverter, sfzJob, progressOf, progressStepOf,
 } from "../../src/convert/convert-core.js";
 import { openTsar, readProgram, parseSourceZones } from "../../core/format/tsar.js";
 import { makeSfzLibrary, wav } from "../fixtures/sfz.js";
@@ -44,7 +44,7 @@ import json
 def zones_of(folder):
     import tsar_common, sfz, sfz2tsar
     bank = tsar_common.Bank()
-    presets, gone, n = sfz.collect(folder, lambda f: None, sfz2tsar.Compiler(bank))
+    presets, gone, n = sfz.collect(folder, lambda f, *step, **fields: None, sfz2tsar.Compiler(bank))
     def zd(z):
         return dict(sample=z.sample.name, stereo=z.pair is not None, rate=z.rate,
                     keys=[z.keylo, z.keyhi], vels=[z.vello, z.velhi], root=z.rootkey,
@@ -83,6 +83,18 @@ test("sfz2tsar: a folder → one archive, an instrument per .sfz by its path, th
   const progress = log.map(progressOf).filter((f) => f !== null);
   assert.ok(progress.length >= 2 && progress.every((f, i) => i === 0 || f >= progress[i - 1]), `${progress}`);
   assert.equal(progress.at(-1), 1);
+  // …and what it is doing: the files read, each instrument by name, its
+  // samples counted, then the archive written (filessoundfonts.js words them)
+  const steps = log.map(progressStepOf).filter(Boolean);
+  const kinds = [...new Set(steps.map((s) => s.step))];
+  assert.deepEqual(kinds, ["files", "program", "samples", "write"], JSON.stringify(steps));
+  assert.deepEqual(steps.filter((s) => s.step === "program").map((s) => `${s.n}/${s.total} ${s.name}`),
+    ["1/4 piano", "2/4 switch (Loud)", "3/4 switch (Soft)", "4/4 pad"]);
+  const last = steps.filter((s) => s.step === "samples" && s.n === 4).at(-1);
+  assert.ok(last.sample === last.samples && last.samples > 0, JSON.stringify(last));
+  assert.equal(progressStepOf("progress 0.50"), null, "a bare line says nothing");
+  assert.equal(progressStepOf("progress 0.50 {not json}"), null);
+  assert.equal(progressOf('progress 0.5000 {"step":"write"}'), 0.5);
   // each zone keeps the region it was compiled from, in SFZ's words (ISrc kind 2)
   const isrc = (await readProgram(arc, 3)).sections.find((x) => x.fourcc === "ISrc");
   const zone = parseSourceZones(isrc.payload)[0].zone;
@@ -276,4 +288,37 @@ again = c(r, sfz.Ctx(r), lambda cx: 0, gone)
 json.dumps([[z.sample.name for z in zs], [z is y for z, y in zip(zs, again)]])`));
   assert.deepEqual(got[0], ["pad"], "its own zone, not the stale entry");
   assert.deepEqual(got[1], [true], "and the same zone the second time");
+});
+
+test("the lazy pool addresses past 2^31 frames under Pyodide (wasm32: len() stops at 2^31 − 1)", () => {
+  // Ivy Audio's Piano in 162 lays 2.2 × 10^9 frames in one program's virtual
+  // pool; len() of a pool that size raised OverflowError here. Two samples
+  // of 1.5 × 10^9 frames, never read, then one that is.
+  const got = JSON.parse(py.runPython(`
+import array, json, midi2taud
+class H:
+    def __init__(s, uid, frames, pcm=None):
+        s.uid, s.frames, s.rate, s.name, s.pcm = uid, frames, 48000, 's%d' % uid, pcm
+    def read(s, at, n):
+        assert s.pcm is not None, 'a sample read that should not be'
+        return array.array('h', s.pcm)
+class MS:
+    def __init__(s, h):
+        s.smp, s.pair, s.a_start, s.data = h, None, 0, midi2taud.FrameCount(h.frames)
+        s.data_r, s.rate, s.name = None, h.rate, h.name
+big = 1500000000
+pool = [MS(H(1, big)), MS(H(2, big)), MS(H(3, 4, [1, -2, 3, -4]))]
+out, spans = midi2taud._whole_pool(None, pool, 16, lazy=True)
+try:
+    len(out); has_len = True
+except TypeError:
+    has_len = False
+json.dumps(dict(offsets=[m.offset for m in pool], size=out.size, has_len=has_len,
+                spans=[s[:2] for s in spans], tail=list(out[2 * big:2 * big + 4])))
+`));
+  assert.deepEqual(got.offsets, [0, 1500000000, 3000000000]);
+  assert.equal(got.size, 3000000004);
+  assert.equal(got.has_len, false, "LazyPool has no len(): its size is .size");
+  assert.deepEqual(got.spans, [[0, 1500000000], [1500000000, 1500000000], [3000000000, 4]]);
+  assert.deepEqual(got.tail, [1, -2, 3, -4]);
 });

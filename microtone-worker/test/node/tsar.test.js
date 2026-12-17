@@ -762,6 +762,47 @@ test("sfz2tsar: uneven random ranges keep their chances through the engine's dra
   assert.ok(share > 0.18 && share < 0.32, `the quarter's sample about a quarter of the time: ${share}`);
 });
 
+test("sfz2tsar: random ranges that miss each other by a sliver meet; a stretch meant silent stays a rest", async () => {
+  const arc = await archiveOf("Gaps", folder("Gaps", {
+    // the author's slip the SFZ reference warns of: 0.1 % of notes silent in
+    // a player — once a turn in seventeen, before the seam was closed
+    gap: `<group> key=60 pitch_keytrack=0
+<region> hirand=0.500 sample=a.wav
+<region> lorand=0.501 sample=b.wav
+`,
+    // the same slip the other way: 0.1 % of notes doubled
+    overlap: `<group> key=60 pitch_keytrack=0
+<region> hirand=0.501 sample=a.wav
+<region> lorand=0.500 sample=b.wav
+`,
+    // a narrow range with a sample of its own is a rare variant, kept
+    rare: `<group> key=60 pitch_keytrack=0
+<region> hirand=0.995 sample=a.wav
+<region> lorand=0.995 sample=b.wav
+`,
+    // silent half the time on purpose: the rest keeps its share
+    half: `<region> key=60 pitch_keytrack=0 lorand=0.5 sample=a.wav
+`,
+  }, ["a", "b"]));
+  const program = (name) => striker(arc, arc.programs.findIndex((p) => p.name === name), 7);
+  for (const name of ["gap", "overlap"]) {
+    const s = await program(name);
+    assert.equal(s.patches.size, 1, `${name}: one layer — no note sounds two samples`);
+    const all = [...s.patches.values()].flat();
+    assert.equal(all.filter((q) => q.sampleLength === 1).length, 0, `${name}: no rest listed`);
+    assert.equal(all.length, 2, `${name}: a and b, once each`);
+    const got = s.strike(Array(400).fill(keyOf(s.patches, 60)));
+    assert.ok(!got.includes("rest"), `${name}: every note sounds`);
+    assert.equal(new Set(got).size, 2, `${name}: both samples drawn`);
+  }
+  const rare = await program("rare");
+  assert.equal(new Set([...rare.patches.values()].flat().map((q) => q.samplePtr)).size, 2, "the rare variant is listed");
+  const half = await program("half");
+  const h = half.strike(Array(400).fill(keyOf(half.patches, 60)));
+  const share = h.filter((x) => x === "rest").length / h.length;
+  assert.ok(share > 0.4 && share < 0.6, `silent about half the time: ${share}`);
+});
+
 test("sfz2tsar: its losses — more than two channels, 8 bits of 24; full scale rounded up is no clip", async () => {
   const full = Array(4000).fill(32767.99);       // 24-bit $7FFFFD: 32768 at 16 bits, a step over
   const arc = await archiveOf("Wide", [

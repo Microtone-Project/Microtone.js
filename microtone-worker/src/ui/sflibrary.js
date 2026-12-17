@@ -56,11 +56,12 @@ import { t } from "./i18n.js";
 import { pref } from "./prefs.js";
 
 const EXT = ".tsar";
+const PROGRESS_EVERY_MS = 200;   // a job's label moves at most this often for a count alone
 const LEGACY_EXT = ".taud.sf2.gz";   // the library before archives: read, never written
 
 const listeners = new Set();
 const progressListeners = new Set();
-let jobs = [];          // [{ id, file, title, state: "queued"|"converting", progress, abort }]
+let jobs = [];          // [{ id, file, title, state: "queued"|"converting", progress, step, abort }]
 let nextJob = 1;
 let queue = Promise.resolve();
 let showLibrary = null; // set by the app: open the File view on this tab
@@ -74,7 +75,10 @@ export function libraryChangedElsewhere() { changed(); }
 /** Call `fn` whenever the library or its queue changes. Returns an unsubscribe. */
 export function onLibraryChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
-/** Call `fn(job)` when only a running job's progress moved. */
+/** Call `fn(job)` when only a running job's progress moved: its `progress`
+ *  (0…1) and its `step`, what it is doing ({step, …}: a converter's
+ *  progress line, convert-core.js progressStepOf, or minifyTsar's; "store"
+ *  while the archive goes into the library; null when nothing is said). */
 export function onJobProgress(fn) { progressListeners.add(fn); return () => progressListeners.delete(fn); }
 
 /** The app's way to the Soundfonts tab, for a banner's Show button. */
@@ -204,9 +208,9 @@ export async function minifySoundfont(file) {
     const arc = await openTsar(src);
     const { blob, cut } = await minifyTsar(arc, {
       docs: arc.version >= 3 ? [] : await tsarDocs(),
-      onProgress: (f) => {
+      onProgress: (f, step) => {
         if (signal.aborted) throw new DOMException("minify stopped", "AbortError");
-        onProgress(f);
+        onProgress(f, step);
       },
     });
     console.info(`soundfont ${title}: minified ${src.size} → ${blob.size} bytes, ${cut} samples cut`);
@@ -229,9 +233,9 @@ async function minified(bytes, title, signal, onProgress) {
   const size = bytes.size ?? bytes.length;
   const { blob, cut } = await minifyTsar(arc, {
     docs: arc.version >= 3 ? [] : await tsarDocs(),
-    onProgress: (f) => {
+    onProgress: (f, step) => {
       if (signal.aborted) throw new DOMException("minify stopped", "AbortError");
-      onProgress(f);
+      onProgress(f, step);
     },
   });
   console.info(`soundfont ${title}: minified on import ${size} → ${blob.size} bytes, ${cut} samples cut`);
@@ -395,7 +399,7 @@ export async function addSfzFolder(files, { confirmReplace, exs = false }) {
  *  `tooBig` the banner's key when the browser runs out of memory (what to run
  *  on a computer instead). */
 function enqueue(file, title, source, run, { kind = "convert", readyText = null, tooBig = "sf.tooBig" } = {}) {
-  const job = { id: nextJob++, file, title, kind, state: "queued", progress: 0, abort: new AbortController() };
+  const job = { id: nextJob++, file, title, kind, state: "queued", progress: 0, step: null, abort: new AbortController() };
   jobs.push(job);
   changed();
   queue = queue.then(async () => {
@@ -404,8 +408,15 @@ function enqueue(file, title, source, run, { kind = "convert", readyText = null,
     changed();
     const t0 = performance.now();
     try {
-      const onProgress = (value) => {
+      // Told at every sample or zone: the views hear of it when the whole
+      // percent or the program moves, or every PROGRESS_EVERY_MS
+      let told = { at: 0, pct: -1, key: "" };
+      const onProgress = (value, step = null) => {
         job.progress = value;
+        job.step = step;
+        const pct = Math.floor(value * 100), key = `${step?.step}/${step?.n}`, now = performance.now();
+        if (pct === told.pct && key === told.key && now - told.at < PROGRESS_EVERY_MS) return;
+        told = { at: now, pct, key };
         for (const fn of progressListeners) fn(job);
       };
       const made = await run({ signal: job.abort.signal, onProgress });
@@ -414,10 +425,13 @@ function enqueue(file, title, source, run, { kind = "convert", readyText = null,
       if (kind === "convert" && minifyOnImport()) {
         job.kind = "minify";
         job.progress = 0;
+        job.step = null;
         changed();
         // (an archive the converter wrote into the store is kept as made)
         for (const part of made) if (part.bytes) part.bytes = await minified(part.bytes, part.name, job.abort.signal, onProgress);
       }
+      // a big archive takes a while to write into the library
+      onProgress(1, { step: "store" });
       for (const part of made) {
         await retireLegacy(part.name);
         if (part.stored) await adopt(part.name + EXT, part.stored, source);

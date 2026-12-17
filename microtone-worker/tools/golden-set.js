@@ -62,11 +62,15 @@ export const GOLDEN_SET = {
   // with hysteresis and hold on the first block; on the second an RMS
   // expander through its key filter, shutting below a floor of its own.
   "Huygens_clock@imixexpd": { file: "assets/demo_projects/Huygens_clock.taud", imix: "expd" },
+  // Item 411: …and with the harmonic filter on every voice — the first block
+  // taking the even harmonics out, the second lifting the third, a stretched
+  // series a fifth below the note, part dry.
+  "Huygens_clock@imixharm": { file: "assets/demo_projects/Huygens_clock.taud", imix: "harm" },
 };
 
 /** The equipment defined after item 217, which joins only the entries made
  *  for it. */
-const LATER = new Set([IMX.IMX_TSH1, IMX.IMX_EXPD]);
+const LATER = new Set([IMX.IMX_TSH1, IMX.IMX_EXPD, IMX.IMX_HARM]);
 
 /**
  * The chain the @imix variants install: every piece of equipment, a few
@@ -74,7 +78,7 @@ const LATER = new Set([IMX.IMX_TSH1, IMX.IMX_EXPD]);
  * a retriggering LFO and the tempo-synced delay are all exercised. Instruments
  * alternate between two blocks, the second with the other pipeline order.
  */
-export function goldenImixBlocks(bus = false, tsh = false, expd = false) {
+export function goldenImixBlocks(bus = false, tsh = false, expd = false, harm = false) {
   const make = (id, order) => {
     const b = IMX.defaultImixBlock(id);
     b.order = order;
@@ -112,13 +116,21 @@ export function goldenImixBlocks(bus = false, tsh = false, expd = false) {
         ? { ...IMX.defaultEquipment(IMX.IMX_EXPD), threshDb: -30, floorDb: -30, rangeDb: 30, hysteresisDb: 6, holdMs: 30, releaseMs: 80 }
         : { ...IMX.defaultEquipment(IMX.IMX_EXPD), detector: 1, threshDb: -24, floorDb: -40, ratio: 3, rangeDb: 30, keyFilter: true, keyLowCut: 150, keyHighCut: 6000, dry: 20 };
     }
+    if (harm) {
+      const gains = [];
+      if (order === 0) for (let n = 1; n <= 24; n++) gains.push(n % 2 === 0 ? -Infinity : 0);
+      else gains.push(0, -6, 9, 0, -12);
+      b.equipment.harm = order === 0
+        ? { ...IMX.defaultEquipment(IMX.IMX_HARM), gains }
+        : { ...IMX.defaultEquipment(IMX.IMX_HARM), gains, width: 2, stretch: 0.0004, cents: -702, dry: 40 };
+    }
     return b;
   };
   return [make(1, 0), make(2, 1)];
 }
 
-function installGoldenImix(eng, bus, tsh, expd) {
-  eng.setImix(goldenImixBlocks(bus, tsh, expd));
+function installGoldenImix(eng, bus, tsh, expd, harm) {
+  eng.setImix(goldenImixBlocks(bus, tsh, expd, harm));
   for (let s = 1; s < 1024; s++) eng.setInstrumentImixId(s, (s & 1) === 1 ? 1 : 2);
 }
 
@@ -135,7 +147,7 @@ export async function renderGoldenPcm(entry) {
     const eng = new TaudEngine(GOLDEN_RATE);
     loadIntoEngine(eng, doc, 0);
     if (entry.monitor !== undefined) eng.setMonitorMode(0, entry.monitor);
-    if (entry.imix) installGoldenImix(eng, entry.imix === "bus", entry.imix === "tsh", entry.imix === "expd");
+    if (entry.imix) installGoldenImix(eng, entry.imix === "bus", entry.imix === "tsh", entry.imix === "expd", entry.imix === "harm");
     return renderSong(eng, GOLDEN_SECONDS);
   } finally {
     setRandomSource(null);

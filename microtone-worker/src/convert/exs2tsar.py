@@ -517,7 +517,7 @@ def collect(inp, progress, bank):
         sys.exit("error: no .exs files found")
     gone, infos, presets = Unsupported(), {}, []
     for n, path in enumerate(files):
-        progress(0.05 * n / len(files))
+        progress(0.05 * n / len(files), 'files', n=n + 1, total=len(files))
         rel = os.path.relpath(path, root).replace(os.sep, '/')
         title = rel[:-4] if rel.lower().endswith('.exs') else rel
         try:

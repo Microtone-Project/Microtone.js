@@ -2687,14 +2687,15 @@ class LazyPool:
     """An archive's virtual pool whose frames are read when the writer takes
     a slice of it (TsarWriter.add_program takes each sample's channels by
     their spans): `typecode` 'B' or 'h' as the array it stands for, its parts
-    (Lazy) laid end to end — so a program of gigabytes is never held whole."""
+    (Lazy) laid end to end — so a program of gigabytes is never held whole.
+    Its length is `size`, and it has no len() ON PURPOSE: len() must fit a
+    C ssize_t, which under Pyodide (wasm32) stops at 2^31 - 1, and a big
+    library's program passes that (Ivy Audio's Piano in 162: 2.2 × 10^9
+    frames; the virtual pool has room for 2^32)."""
 
     def __init__(self, bits: int):
         self.typecode = 'h' if bits == 16 else 'B'
         self.parts, self.starts, self.size = [], [], 0
-
-    def __len__(self):
-        return self.size
 
     def extend(self, part):
         if len(part):
@@ -3502,7 +3503,7 @@ def _whole_pool(sf: SF2, pool: list, bits: int, lazy: bool = False):
         return a if bits == 16 else array.array('B', (((x >> 8) + 128) & 0xFF for x in a))
 
     def put(chans, rate, name):
-        off = len(out)
+        off = out.size if lazy else len(out)
         for c in chans:
             out.extend(c)
         spans.append((off, len(chans[0]), len(chans), rate, name))

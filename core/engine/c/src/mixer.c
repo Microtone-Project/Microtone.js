@@ -3,6 +3,7 @@
  * The voices sum in binary64; the pair narrows to binary32 (the mix bus)
  * exactly once per frame, then mastering, clamp and (optionally) dither. */
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -171,11 +172,29 @@ static void run_imix_buses(TaudEngine *e, int n0, int n1)
             if (e->imixTrig[bus->slots[k]] != 0) { e->imixTrig[bus->slots[k]] = 0; hit = true; }
         }
         if (hit) te_imx_chain_note_on(chain);
+        /* A metered bus with a harmonic filter keeps the voices dry beside it
+         * (from the next span on) for the tab to draw the filter's input. */
+        if ((busA == bus || busB == bus) && bus->harm != NULL) {
+            if (bus->dry == NULL) {
+                bus->dry = (TaudSpatialBus *)calloc(1, sizeof *bus->dry);
+                if (bus->dry != NULL) memcpy(bus->dry, &bus->sb, offsetof(TaudSpatialBus, data));
+                bus->rootBorn = 0;
+                bus->root = 0.0;
+            }
+        } else if (bus->dry != NULL) {
+            free(bus->dry);
+            bus->dry = NULL;
+        }
         if (te_imx_chain_idle(chain) && !bus->fed) {
             te_imx_chain_process(chain, d, TRACKER_CHUNK, n0, n1, e->bpm, false);
         } else {
             TaudImixTap *ta = busA == bus ? meterA : NULL;
             TaudImixTap *tb = busB == bus ? meterB : NULL;
+            if (bus->dry != NULL) {
+                if (ta != NULL) te_imix_tap_harm_in(ta, bus, n0, n1);
+                if (tb != NULL) te_imix_tap_harm_in(tb, bus, n0, n1);
+                for (c = 0; c < bus->nch; c++) memset(bus->dry->data + c * TRACKER_CHUNK + n0, 0, sizeof(double) * (size_t)(n1 - n0));
+            }
             if (ta != NULL) te_imix_tap_push_pre(ta, bus, n0, n1);
             if (tb != NULL) te_imix_tap_push_pre(tb, bus, n0, n1);
             te_imx_chain_set_probes(chain, ta, tb);
@@ -249,6 +268,50 @@ static inline TaudImixBus *voice_route(const TaudEngine *e, const TaudVoice *v)
 {
     if (e->imixCount == 0) return NULL;
     return e->imixRoutes[(v->displayInst != 0 ? v->displayInst : v->instrumentId) & 0x3ff];
+}
+
+/* A voice on its way into a bus whose block holds the harmonic filter
+ * (item 411, engine spec §12.4 `harm`): its sample, filtered by its own root.
+ * `rate` is the playback rate it read the sample at. The taps keep the dry
+ * sample; only what goes into the bus is this. */
+static inline void harm_voice(TaudEngine *e, const TaudImixBus *route, TaudVoice *v, double rate,
+                              double *sL, double *sR)
+{
+    const TaudHarmCfg *h = route->harm;
+    double x[2], f0;
+    int nch;
+    uint32_t was = v->harm != NULL ? v->harm->epoch : 0;
+    if (!te_harm_ready(&v->harm, h, route->harmEpoch)) { e->oom = true; return; }
+    if (was != route->harmEpoch) v->harm->born = ++e->harmBirths;
+    /* Two channels only where the voice read a stereo sample's two. */
+    nch = v->activeChanCount == 2 && v->fmRig == NULL && v->opl == NULL && v->psg == NULL && v->formant == NULL ? 2 : 1;
+    f0 = te_harm_root(h, v->harm, rate, e->rate, v->activeSamplingRate, v->activeSampleDetune);
+    x[0] = *sL;
+    x[1] = *sR;
+    te_harm_process(h, v->harm, f0, nch, x);
+    *sL = x[0];
+    *sR = nch == 2 ? x[1] : x[0];
+    /* Metered: the root of the newest note, for the Mixing tab. */
+    if (route->dry != NULL && v->harm->born >= ((TaudImixBus *)route)->rootBorn) {
+        ((TaudImixBus *)route)->rootBorn = v->harm->born;
+        ((TaudImixBus *)route)->root = f0;
+    }
+}
+
+/* Metered and filtered: the voice's dry sample into the bus's shadow, the
+ * way it would have gone into the bus itself (the filter's input, drawn by
+ * the Mixing tab). */
+static inline void dry_add(TaudEngine *e, TaudImixBus *route, TaudVoice *v, double sL, double sR,
+                           double gain, double lGain, double rGain, double rampGain, int n)
+{
+    if (e->spatial == NULL) {
+        route->dry->data[n] += sL * gain * lGain * rampGain;
+        route->dry->data[TRACKER_CHUNK + n] += sR * gain * rGain * rampGain;
+    } else {
+        const double *g = te_spatial_voice_gains(e, v);
+        te_spatial_bus_add_source(route->dry, n, sL * gain, g, 0, rampGain);
+        if (v->activeChanCount == 2) te_spatial_bus_add_source(route->dry, n, sR * gain, g, e->spatial->numChannels, rampGain);
+    }
 }
 
 /* The stem tap: one more entry in the chunk's log. */
@@ -361,7 +424,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
             TaudVoice *voice = &e->voices[vi];
             TaudInst *inst;
             TaudImixBus *route;
-            double pair[2], sL, sR, instGv, swingScale, effEnvVol, fade, faderGain, perVoiceGain, vol;
+            double pair[2], sL, sR, instGv, swingScale, effEnvVol, fade, faderGain, perVoiceGain, vol, readRate;
             double lGain = 0.0, rGain = 0.0, rampGain;
             if (!voice->active || isnan(voice->faderCur)) {
                 /* Nothing sounding (or nothing glided yet): the fader is
@@ -372,6 +435,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
             if (!voice->active || (voice->fader == 255 && voice->faderCur == 255)) continue;
             inst = &e->instruments[voice->instrumentId];
             te_advance_sample_mod_extended(e, voice, spt);
+            readRate = voice->currentPlaybackRate;
             render_voice_pair(e, voice, inst, e->interpolationMode, spt, pair, n);
             sL = pair[0];
             sR = pair[1];
@@ -425,15 +489,22 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
              * the song's global gain — which the bus's output gets instead. */
             route = voice_route(e, voice);
             if (route != NULL) {
+                /* The bus hears the voice through its harmonic filter; the
+                 * analysis bus below, like the taps above, the dry sample. */
+                double hL = sL, hR = sR;
                 route->fed = true;
+                if (route->harm != NULL) {
+                    harm_voice(e, route, voice, readRate, &hL, &hR);
+                    if (route->dry != NULL) dry_add(e, route, voice, sL, sR, perVoiceGain, lGain, rGain, rampGain, n);
+                }
                 if (spatial == NULL) {
-                    route->sb.data[n] += sL * perVoiceGain * lGain * rampGain;
-                    route->sb.data[TRACKER_CHUNK + n] += sR * perVoiceGain * rGain * rampGain;
+                    route->sb.data[n] += hL * perVoiceGain * lGain * rampGain;
+                    route->sb.data[TRACKER_CHUNK + n] += hR * perVoiceGain * rGain * rampGain;
                 } else {
                     const double *g = te_spatial_voice_gains(e, voice);
-                    te_spatial_bus_add_source(&route->sb, n, sL * perVoiceGain, g, 0, rampGain);
+                    te_spatial_bus_add_source(&route->sb, n, hL * perVoiceGain, g, 0, rampGain);
                     if (voice->activeChanCount == 2) {
-                        te_spatial_bus_add_source(&route->sb, n, sR * perVoiceGain, g, spatial->numChannels, rampGain);
+                        te_spatial_bus_add_source(&route->sb, n, hR * perVoiceGain, g, spatial->numChannels, rampGain);
                     }
                 }
             } else if (spatial == NULL) {
@@ -461,7 +532,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
             TaudInst *inst;
             TaudImixBus *route;
             int bgFader;
-            double pair[2], sL, sR, instGv, swingScale, effEnvVol, fade, faderGain, vol;
+            double pair[2], sL, sR, instGv, swingScale, effEnvVol, fade, faderGain, vol, readRate;
             double lGain = 0.0, rGain = 0.0, rampGain;
             if (bg->fmOperator) continue;
             srcVoice = bg->sourceChannel >= 0 && bg->sourceChannel < TOTAL_VOICES ? &e->voices[bg->sourceChannel] : NULL;
@@ -471,6 +542,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
             if (bgFader == 255 && bg->faderCur == 255) continue; /* muted, glide finished */
             inst = &e->instruments[bg->instrumentId];
             if (bg->isLayerChild) te_advance_sample_mod_extended(e, bg, spt);
+            readRate = bg->currentPlaybackRate;
             render_voice_pair(e, bg, inst, e->interpolationMode, spt, pair, n);
             sL = pair[0];
             sR = pair[1];
@@ -524,15 +596,20 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 double bvol = effEnvVol * fade *
                     (bg->opl != NULL && bg->fmRig == NULL ? 1.0 : bg->currentMixVolume) *
                     swingScale * instGv * faderGain * bg->layerMixGain * bg->activeAttenGain;
+                double hL = sL, hR = sR;
                 route->fed = true;
+                if (route->harm != NULL) {
+                    harm_voice(e, route, bg, readRate, &hL, &hR);
+                    if (route->dry != NULL) dry_add(e, route, bg, sL, sR, bvol, lGain, rGain, rampGain, n);
+                }
                 if (spatial == NULL) {
-                    route->sb.data[n] += sL * bvol * lGain * rampGain;
-                    route->sb.data[TRACKER_CHUNK + n] += sR * bvol * rGain * rampGain;
+                    route->sb.data[n] += hL * bvol * lGain * rampGain;
+                    route->sb.data[TRACKER_CHUNK + n] += hR * bvol * rGain * rampGain;
                 } else {
                     const double *g = te_spatial_voice_gains(e, bg);
-                    te_spatial_bus_add_source(&route->sb, n, sL * bvol, g, 0, rampGain);
+                    te_spatial_bus_add_source(&route->sb, n, hL * bvol, g, 0, rampGain);
                     if (bg->activeChanCount == 2) {
-                        te_spatial_bus_add_source(&route->sb, n, sR * bvol, g, spatial->numChannels, rampGain);
+                        te_spatial_bus_add_source(&route->sb, n, hR * bvol, g, spatial->numChannels, rampGain);
                     }
                 }
             } else if (spatial == NULL) {

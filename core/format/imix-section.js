@@ -28,7 +28,7 @@
 import {
   IMX_EQUIPMENT, IMX_WET_APPLICABLE, IMX_KNOWN_VERSION, IMX_MAX_ID,
   IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_EQU2, IMX_COMP, IMX_DEQ1, IMX_DEQ2, IMX_TSH1, IMX_SATU,
-  IMX_UNIS, IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL,
+  IMX_UNIS, IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_HARM_MAX,
   IMX_EQ_MAX_BANDS, IMX_EQ_SHAPES, IMX_SLOPES, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS, IMX_DEQ_BANDS,
   IMX_SAT_CURVES, IMX_UNIS_MIN_VOICES, IMX_UNIS_MAX_VOICES, IMX_LFO_WAVES,
   isCutShape, normaliseImixBlock, normaliseEquipment,
@@ -45,6 +45,43 @@ const EQ_BAND = 16;
 const COMP_BAND = 28;
 const TSH_BAND = 24;
 const DEQ_BAND = 48;
+/** The harmonic filter's recipe is the editor's UTF-8, behind a U16 length. */
+const IMIX_RECIPE_MAX = 0xffff;
+
+// UTF-8 by hand: this module is bundled into the audio worklet, whose global
+// scope may have no TextEncoder (and the bundle is one scope: long names).
+function imixUtf8Encode(str) {
+  const out = [];
+  for (const ch of str) {
+    const c = ch.codePointAt(0);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return Uint8Array.from(out);
+}
+/** Lenient, as TextDecoder is: a malformed sequence reads as U+FFFD. */
+function imixUtf8Decode(b) {
+  let s = "";
+  let i = 0;
+  while (i < b.length) {
+    const x = b[i];
+    if (x < 0x80) { s += String.fromCharCode(x); i++; continue; }
+    const need = x >= 0xc2 && x < 0xe0 ? 1 : x >= 0xe0 && x < 0xf0 ? 2 : x >= 0xf0 && x < 0xf5 ? 3 : 0;
+    let c = x & (need === 1 ? 0x1f : need === 2 ? 0x0f : 0x07);
+    let ok = need > 0 && i + need < b.length;
+    for (let k = 1; ok && k <= need; k++) {
+      if ((b[i + k] & 0xc0) !== 0x80) ok = false;
+      else c = (c << 6) | (b[i + k] & 63);
+    }
+    const min = need === 1 ? 0x80 : need === 2 ? 0x800 : 0x10000;
+    if (!ok || c < min || c > 0x10ffff || (c >= 0xd800 && c < 0xe000)) { s += "\ufffd"; i++; continue; }
+    s += String.fromCodePoint(c);
+    i += need + 1;
+  }
+  return s;
+}
 
 /** The size of a known version-0 payload, or null when it depends on a count
  *  that has to be read first (equ, comp, tsh). */
@@ -204,6 +241,21 @@ function decodeEquipment(id, p) {
         ...common, swap: (p[4] & 1) !== 0, invL: (p[4] & 2) !== 0, invR: (p[4] & 4) !== 0,
         removeDc: (p[4] & 8) !== 0, gainDb: f32(8), width: f32(12),
       };
+    case IMX_HARM: {
+      if (p.length < 22) fail("harm payload is too short");
+      const n = p[4];
+      if (n > IMX_HARM_MAX) fail(`harm declares ${n} harmonics; at most ${IMX_HARM_MAX}`);
+      if (p.length < 22 + 4 * n) fail(`harm payload is too short for its ${n} harmonics`);
+      const g = 20 + 4 * n;
+      const len = p[g] | (p[g + 1] << 8);
+      if (p.length !== 22 + 4 * n + len) fail(`harm payload size disagrees with its ${n} harmonics and recipe`);
+      const gains = [];
+      for (let i = 0; i < n; i++) gains.push(f32(20 + 4 * i));
+      return {
+        ...common, width: f32(8), stretch: f32(12), cents: f32(16), gains,
+        recipe: imixUtf8Decode(p.subarray(g + 2, g + 2 + len)),
+      };
+    }
     default:
       fail(`no decoder for ${id}`);
   }
@@ -403,6 +455,21 @@ export function encodeEquipment(id, eIn) {
       w.u8((e.swap ? 1 : 0) | (e.invL ? 2 : 0) | (e.invR ? 4 : 0) | (e.removeDc ? 8 : 0)); w.zeros(3);
       w.f32(e.gainDb); w.f32(e.width);
       break;
+    case IMX_HARM: {
+      w.u8(e.gains.length); w.zeros(3);
+      w.f32(e.width); w.f32(e.stretch); w.f32(e.cents);
+      for (const g of e.gains) w.f32(g);
+      let text = imixUtf8Encode(e.recipe);
+      // A recipe longer than its length field can say is cut at a character.
+      if (text.length > IMIX_RECIPE_MAX) {
+        let end = IMIX_RECIPE_MAX;
+        while (end > 0 && (text[end] & 0xc0) === 0x80) end--;
+        text = text.subarray(0, end);
+      }
+      w.u8(text.length); w.u8(text.length >>> 8);
+      for (const x of text) w.u8(x);
+      break;
+    }
     default: throw new Error(`imix: no encoder for ${id}`);
   }
   return w.bytes();

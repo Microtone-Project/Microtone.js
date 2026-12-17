@@ -24,6 +24,7 @@ import {
   SF2TSAR_SOURCE, TSAR_DOCS,
   converterFor, loadConverterRuntime, runConverter, buildArgv, taudifyArgv, sfzJob, tsarArgv,
   progressOf,
+  progressStepOf,
 } from "./convert-core.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url);
@@ -224,16 +225,19 @@ self.onmessage = (e) => {
   const m = e.data;
   if (!["convert", "sf2", "bnk", "taudify", "tsar", "sfz"].includes(m.t)) return;
   const status = (line) => self.postMessage({ t: "status", id: m.id, line });
-  // sf2taudify's "progress F" lines become progress messages.
+  // The converters' "progress F [{step…}]" lines become progress messages.
   const log = (line) => {
     const value = progressOf(line);
     if (value === null) status(line);
-    else self.postMessage({ t: "progress", id: m.id, value });
+    else self.postMessage({ t: "progress", id: m.id, value, step: progressStepOf(line) });
   };
   queue = queue.then(async () => {
     try {
       const spec = jobSpec(m); // validate the request before paying for boot
       m.bytes = null;          // the spec holds the input; runConverter lets it go once on MEMFS
+      // a soundfont's job says it is starting the converter (Python, numpy:
+      // seconds before its first line)
+      if (m.t === "tsar" || m.t === "sfz") self.postMessage({ t: "progress", id: m.id, value: 0, step: { step: "start" } });
       const py = await ensureRuntime(status);
       if (m.t === "taudify" || m.t === "tsar" || m.t === "sfz") await ensureTaudify(py, status);
       status(spec.label);

@@ -252,10 +252,24 @@ export class SoundfontSection {
 
 function jobLabel(job) {
   const minify = job.kind === "minify";
-  return job.state === "converting"
-    ? t(minify ? "sf.minifying" : "sf.converting", { pct: `${Math.round(job.progress * 100)}%` })
-    : t(minify ? "sf.minifyQueued" : "sf.queued");
+  if (job.state !== "converting") return t(minify ? "sf.minifyQueued" : "sf.queued");
+  // floored: a long last step must not read 100 % while it runs
+  const state = t(minify ? "sf.minifying" : "sf.converting", { pct: `${Math.floor(job.progress * 100)}%` });
+  const step = stepText(job.step);
+  return step ? t("sf.jobStep", { state, step }) : state;
 }
+
+/** What a running job says it is doing (sflibrary.js onJobProgress's
+ *  `step`), in words, or "" for a step these do not know. */
+function stepText(step) {
+  const key = STEP_KEYS[step?.step];
+  return key ? t(key, step) : "";
+}
+
+const STEP_KEYS = {
+  start: "sf.stepStart", files: "sf.stepFiles", program: "sf.stepProgram", samples: "sf.stepSamples",
+  plan: "sf.stepPlan", zones: "sf.stepZones", write: "sf.stepWrite", store: "sf.stepStore",
+};
 
 const mib = (n) => `${(n / 1048576).toFixed(1)} M`;
 

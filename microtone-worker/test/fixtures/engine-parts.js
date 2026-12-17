@@ -19,6 +19,7 @@
 //
 //   P.binaural(sphere, rate)   the head (channelGains, decode(bus, frames))
 //   P.imixChain(block, …)      an instrument mixing chain (process, readGr)
+//   P.harmFilter(block, …)     a chain's harmonic filter on one voice (process, root)
 //   P.masterChain(params, …)   the mastering chain, the pair or a bus (process, processPlanar)
 //   P.analysisTap(target, model) the master strip's tap, with a bus of its own
 //   P.masterMeter(rate, opts)  the Mastering view's tap (push, bin, drain, census)
@@ -292,6 +293,40 @@ export function engineParts(eng = new TaudEngine()) {
           return { curCents: mem.dv.getFloat64(scratchPtr, true), curWidth: mem.dv.getFloat64(scratchPtr + 8, true) };
         },
         free() { x.tw_part_imix_chain_free(c); x.free(buf); x.free(grPtr); },
+      };
+    },
+    /** The harmonic filter of `block` (its `harm`) with one voice's state:
+     *  process(data, nch, frames, f0) filters planar Float64 data in place,
+     *  f0 a root per frame (a number, a Float64Array or a function of the
+     *  frame); root(rate, samplingRate, detune) the root a voice reading at
+     *  `rate` has; set(block) new settings, the state kept; clear() a new
+     *  note; free(). */
+    harmFilter(block, rate = SAMPLING_RATE) {
+      const withBytes = (b, fn) => {
+        const bytes = buildImixSection([{ ...b, id: b.id || 1 }]);
+        const q = x.malloc(bytes.length) >>> 0;
+        new Uint8Array(x.memory.buffer, q, bytes.length).set(bytes);
+        try { return fn(q, bytes.length); } finally { x.free(q); }
+      };
+      const h = withBytes(block, (q, n) => x.tw_part_harm_new(q, n, rate)) >>> 0;
+      if (!h) throw new Error("no harmonic filter in the block (or out of memory)");
+      return {
+        $ptr: h,
+        process(data, nch, frames, f0) {
+          const q = x.malloc(nch * frames * 8) >>> 0;
+          const r = x.malloc(frames * 8) >>> 0;
+          new Float64Array(x.memory.buffer, q, nch * frames).set(data.subarray(0, nch * frames));
+          const roots = new Float64Array(x.memory.buffer, r, frames);
+          for (let i = 0; i < frames; i++) roots[i] = typeof f0 === "number" ? f0 : typeof f0 === "function" ? f0(i) : f0[i];
+          const ok = x.tw_part_harm_process(h, q, nch, frames, r);
+          data.set(new Float64Array(x.memory.buffer, q, nch * frames));
+          x.free(q); x.free(r);
+          if (!ok) throw new Error("out of memory");
+        },
+        root(playRate, samplingRate, detune = 0) { return x.tw_part_harm_root(h, playRate, samplingRate, detune); },
+        set(b) { withBytes(b, (q, n) => x.tw_part_harm_set(h, q, n)); },
+        clear() { x.tw_part_harm_clear(h); },
+        free() { x.tw_part_harm_free(h); },
       };
     },
     /** An LFO's phase increment per sample (16.16 per sample, as the file's rate). */

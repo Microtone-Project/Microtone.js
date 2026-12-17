@@ -47,9 +47,13 @@ test("minify: a one-shot is never cut — its loop points are no loop; kept whol
   const src = await openTsar(await bytesOf(sineArchive([
     { frames: 90000, loop: [20000, 30000], mode: 3, name: "oneshot" },
   ]).build({ source: "test", docs })));
-  const logs = [];
-  const { blob, cut } = await minifyTsar(src, { log: (m) => logs.push(m) });
+  const logs = [], told = [];
+  const { blob, cut } = await minifyTsar(src, { log: (m) => logs.push(m), onProgress: (f, step) => told.push([f, step]) });
   assert.equal(cut, 0, logs.join("; "));
+  // what it is doing, as it goes (the library's job label): never backwards
+  assert.deepEqual(told.map(([, s]) => s.step), ["plan", "program", "zones", "write"]);
+  assert.deepEqual(told[2][1], { step: "zones", n: 1, total: 1, name: src.programs[0].name, zone: 1, zones: 1 });
+  assert.ok(told.every(([f], i) => i === 0 || f >= told[i - 1][0]) && told.at(-1)[0] === 1, JSON.stringify(told));
   const arc = await openTsar(await bytesOf(blob));
   assert.equal(arc.losses, TSAR_LOSS_8BIT, "nothing cut: no truncation, no cut after a loop");
   assert.deepEqual(arc.samples.map((s) => s.frames), [90000], "the whole one-shot");

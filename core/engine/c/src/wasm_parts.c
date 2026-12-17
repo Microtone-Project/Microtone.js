@@ -234,6 +234,80 @@ int tw_part_imix_chain_set_block(TaudImxChain *c, const uint8_t *payload, int le
 TW_EXPORT(tw_part_imix_chain_free)
 void tw_part_imix_chain_free(TaudImxChain *c) { te_imx_chain_free(c); }
 
+/* The harmonic filter (item 411) of the first valid block of `payload`, with
+ * one voice's state, run by hand: a root per frame, one or two channels. */
+typedef struct { TaudHarmCfg cfg; TaudHarmVoice *hv; uint32_t epoch; } HarmPart;
+
+TW_EXPORT(tw_part_harm_new)
+HarmPart *tw_part_harm_new(const uint8_t *payload, int len, int rate)
+{
+    TaudImixBlock *blocks = NULL;
+    HarmPart *h = NULL;
+    int n = te_imix_parse_section(payload, (size_t)len, &blocks);
+    if (n > 0 && blocks[0].eq[IMX_HARM].present) {
+        h = (HarmPart *)calloc(1, sizeof *h);
+        if (h != NULL) {
+            te_harm_configure(&h->cfg, &blocks[0].eq[IMX_HARM], rate);
+            h->epoch = 1;
+        }
+    }
+    free(blocks);
+    return h;
+}
+
+/* New settings from the first valid block of `payload`, the voice's state
+ * kept (as an edit while a note sounds). */
+TW_EXPORT(tw_part_harm_set)
+int tw_part_harm_set(HarmPart *h, const uint8_t *payload, int len)
+{
+    TaudImixBlock *blocks = NULL;
+    int n = te_imix_parse_section(payload, (size_t)len, &blocks), ok = 0;
+    if (n > 0 && blocks[0].eq[IMX_HARM].present) {
+        te_harm_configure(&h->cfg, &blocks[0].eq[IMX_HARM], h->cfg.fs);
+        ok = 1;
+    }
+    free(blocks);
+    return ok;
+}
+
+/* `frames` frames of planar data (channel c at c · frames), filtered in
+ * place; f0[i] the root at frame i. 0 when out of memory. */
+TW_EXPORT(tw_part_harm_process)
+int tw_part_harm_process(HarmPart *h, double *data, int nch, int frames, const double *f0)
+{
+    int i;
+    if (!te_harm_ready(&h->hv, &h->cfg, h->epoch)) return 0;
+    for (i = 0; i < frames; i++) {
+        double x[2];
+        x[0] = data[i];
+        x[1] = nch == 2 ? data[frames + i] : 0.0;
+        te_harm_process(&h->cfg, h->hv, f0[i], nch, x);
+        data[i] = x[0];
+        if (nch == 2) data[frames + i] = x[1];
+    }
+    return 1;
+}
+
+/* The root of a voice that read its sample at `rate` (engine spec §12.4). */
+TW_EXPORT(tw_part_harm_root)
+double tw_part_harm_root(HarmPart *h, double rate, int samplingRate, double detune)
+{
+    if (!te_harm_ready(&h->hv, &h->cfg, h->epoch)) return -1;
+    return te_harm_root(&h->cfg, h->hv, rate, h->cfg.fs, samplingRate, detune);
+}
+
+/* A new note: the voice's state cleared. */
+TW_EXPORT(tw_part_harm_clear)
+void tw_part_harm_clear(HarmPart *h) { h->epoch++; }
+
+TW_EXPORT(tw_part_harm_free)
+void tw_part_harm_free(HarmPart *h)
+{
+    if (h == NULL) return;
+    te_harm_free(h->hv);
+    free(h);
+}
+
 TW_EXPORT(tw_part_imix_chain_reset)
 void tw_part_imix_chain_reset(TaudImxChain *c) { te_imx_chain_reset(c); }
 

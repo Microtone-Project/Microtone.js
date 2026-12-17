@@ -515,7 +515,7 @@ class TsarWriter:
 
     def add_program(self, name: str, records: dict, pool, spans, sections=(),
                     bank: int = NO_BANK, program: int = NO_PROGRAM, flags: int = 0,
-                    pool_size: int = None, quantise=None) -> int:
+                    pool_size: int = None, quantise=None, progress=None) -> int:
         """One program: `records` {slot: 256 bytes} with slot 1 present; `pool`
         its virtual pool as the records' pointers see it, one item a frame
         (bytes-like, or an array('h') of 16-bit frames); `spans` [(address,
@@ -525,12 +525,18 @@ class TsarWriter:
         virtual pool's end). `quantise(address, channels)` (a 16-bit pool):
         the channels as the archive stores them, 8-bit byte strings — called
         for each span before `records` and `sections`, which may then be
-        functions of no argument that give them. -> the program's number."""
+        functions of no argument that give them. `progress(k, count)` is
+        called before the k-th of its `count` samples is read (reading a
+        lazy pool's sample is where a big program's time goes). -> the
+        program's number."""
         if not callable(records) and 1 not in records:
             raise ValueError(f"program '{name}': no record in slot 1")
         mp = []
         multi = False
-        for addr, frames, nch, rate, sname in sorted(spans):
+        ordered = sorted(spans)
+        for k, (addr, frames, nch, rate, sname) in enumerate(ordered):
+            if progress is not None:
+                progress(k, len(ordered))
             if frames <= 0:
                 continue
             chans = [pool[addr + k * frames:addr + (k + 1) * frames] for k in range(nch)]

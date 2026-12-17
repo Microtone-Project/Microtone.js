@@ -1130,6 +1130,11 @@ struct TaudVoice {
 
     double panLawPan, panLawL, panLawR;
 
+    /* The harmonic filter's state (imix.c, engine spec §12.4 `harm`): made
+     * the first time the voice passes through one, and kept with the voice
+     * object for its next note (te_voice_init leaves it, cleared). */
+    struct TaudHarmVoice *harm;
+
     /* Pool bookkeeping (not engine state). */
     bool pooled;
     bool marked;
@@ -1358,11 +1363,16 @@ double te_master_chain_lim_gr(const TaudMasterChain *c);
 /* ── instrument mixing chains (imix.js, imix-section.js) ───────────────── */
 
 /* The equipment, in pipeline-0 order; pipeline 1 swaps the delay and the
- * reverb. The index is this port's; the file names each by its FourCC. */
+ * reverb. The index is this port's; the file names each by its FourCC. The
+ * harmonic filter (item 411) is not in the pipeline: it runs on each voice,
+ * before the bus (te_harm_process), and is numbered after the pipeline's
+ * IMX_PIPE_LEN pieces. */
 enum {
     IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_DEQ1, IMX_TSH1, IMX_COMP, IMX_EQU2, IMX_DEQ2,
-    IMX_UNIS, IMX_SATU, IMX_DLAY, IMX_VERB, IMX_LIMI, IMX_MXTL, IMX_KINDS
+    IMX_UNIS, IMX_SATU, IMX_DLAY, IMX_VERB, IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_KINDS
 };
+#define IMX_PIPE_LEN IMX_HARM
+#define IMX_HARM_MAX 128
 #define IMX_EQ_MAX_BANDS 8
 #define IMX_COMP_MAX_BANDS 6
 #define IMX_TSH_MAX_BANDS 6
@@ -1400,6 +1410,8 @@ typedef struct {
         struct { bool sync, pingPong, pingRight; uint32_t time; float feedback, highCut, lowCut, wow, driveDb; } dlay;
         struct { bool truePeak; float ceilingDb, releaseMs, gainDb; } lim;
         struct { bool swap, invL, invR, removeDc; float gainDb, width; } mx;
+        /* gainDb[k] is harmonic k + 1's; −∞ removes it. */
+        struct { int n; float width, stretch, cents; float gainDb[IMX_HARM_MAX]; } harm;
     } u;
 } TaudImxEquipment;
 
@@ -1414,6 +1426,36 @@ typedef struct {
 
 typedef struct TaudImxChain TaudImxChain;
 
+/* A block's harmonic filter as the voices run it (engine spec §12.4 `harm`):
+ * per harmonic its amount a (0 = left alone) and multiple m, and what the
+ * root and the bandwidth are computed with. */
+typedef struct {
+    int n;
+    double a[IMX_HARM_MAX], m[IMX_HARM_MAX];
+    double kA;                  /* (0.3141592653589793 · width) / fs */
+    double kL;                  /* the lock range against the root: 0.025 · width */
+    double kF;                  /* the frequency loop's gain: 0.1 · fs */
+    double cents;               /* the root offset, cents */
+    double hiLim, fadeBand;     /* 0.45 fs, 0.05 fs */
+    int fs;
+    bool built;                 /* sinT made (once per allocation) */
+    double sinT[4097];          /* sin((2π · i) / 4096) */
+} TaudHarmCfg;
+
+/* One voice's harmonic filter: per harmonic a U32 phase, per channel the
+ * complex states u and v, and the frequency loop's power P and correction
+ * δ (Hz); `live` says which harmonics hold state. */
+typedef struct TaudHarmVoice {
+    uint32_t epoch;             /* the bus's harmEpoch it was cleared for; 0 = clear it */
+    int cap;
+    uint32_t *theta;
+    double *st;                 /* [cap][u, v of channel 0, u, v of channel 1 (re, im), P, δ, age] */
+    uint8_t *live;
+    double f0Key, kAKey, alpha; /* the bandwidth's cache */
+    uint64_t born;              /* when its note started (e->harmBirths), for the tab */
+    double powCents, powDet, powVal;  /* the root's cache */
+} TaudHarmVoice;
+
 /* One voice's contribution to one frame, as the stem exporter routes it: the
  * lane it belongs to (a ghost's is the lane that spawned it), the instrument
  * the pattern named and the one actually sounding, and its Ixmp patch. */
@@ -1426,7 +1468,7 @@ typedef struct TaudStemEntry {
 
 #define IMX_RING_FRAMES 2048
 #define IMX_METER_SEATS 2
-#define IMX_TAP_STAGE_COUNT 6   /* EQU1, DEQ1, TSH1, COMP, EQU2, DEQ2 */
+#define IMX_TAP_STAGE_COUNT 7   /* EQU1, DEQ1, TSH1, COMP, EQU2, DEQ2, HARM */
 
 /* A chain's gain reductions over a span (InstrumentChain.readGr). */
 typedef struct {
@@ -1452,6 +1494,17 @@ typedef struct {
     TaudSpatialBus sb;          /* sb.data is the bus; sb.numChannels = nch */
     TaudImxChain *chain;
     bool fed;
+    /* The block's harmonic filter while it is in circuit, or NULL; a new
+     * epoch (engine-wide, never 0) each time it comes into circuit, which
+     * clears every voice's state as it next passes. */
+    const TaudHarmCfg *harm;
+    uint32_t harmEpoch;
+    /* While a Mixing tab meters this bus and its harmonic filter is in: the
+     * voices summed DRY, as they would have gone into `sb` (the filter's
+     * input, for the tab's picture), and the root of the newest note. */
+    TaudSpatialBus *dry;
+    uint64_t rootBorn;
+    double root;
 } TaudImixBus;
 
 /* Slots a route table covers: the 1024 bank slots and the audition slot. */
@@ -1471,6 +1524,12 @@ void te_imx_chain_process(TaudImxChain *c, double *data, int stride, int n0, int
 void te_imx_chain_set_probes(TaudImxChain *c, struct TaudImixTap *a, struct TaudImixTap *b);
 void te_imx_chain_read_gr(const TaudImxChain *c, TaudImxGr *out);
 bool te_imx_chain_unison_now(const TaudImxChain *c, double *cents, double *width);
+const TaudHarmCfg *te_imx_chain_harm(TaudImxChain *c, bool *fresh);
+void te_harm_configure(TaudHarmCfg *h, const TaudImxEquipment *e, int fs);
+double te_harm_root(const TaudHarmCfg *h, TaudHarmVoice *hv, double rate, int fs, int samplingRate, double detune);
+bool te_harm_ready(TaudHarmVoice **hvp, const TaudHarmCfg *h, uint32_t epoch);
+void te_harm_process(const TaudHarmCfg *h, TaudHarmVoice *hv, double f0, int nch, double *x);
+void te_harm_free(TaudHarmVoice *hv);
 
 /* What the Mixing tab draws for ONE instrument's bus: level figures on both
  * sides of the chain, the chain's gain reductions, a stereo ring after the
@@ -1491,6 +1550,7 @@ typedef struct TaudImixTap {
     const TaudImixBus *bus;
     bool unisLive;
     double unisCents, unisWidth;
+    double harmRoot;            /* the root of the newest note on the bus, Hz; 0 = none */
 } TaudImixTap;
 
 /* imixtap.c */
@@ -1499,6 +1559,7 @@ void te_imix_tap_reset_all(TaudImixTap *t);
 void te_imix_tap_push_pre(TaudImixTap *t, const TaudImixBus *bus, int n0, int n1);
 void te_imix_tap_stage_in(TaudImixTap *t, int kind, int n0, int n1);
 void te_imix_tap_push_post(TaudImixTap *t, const TaudImixBus *bus, int n0, int n1);
+void te_imix_tap_harm_in(TaudImixTap *t, const TaudImixBus *bus, int n0, int n1);
 void te_fill_imix_meters(struct TaudEngine *e, float *f);
 void te_tp_coef(double h[TP_PHASES * TP_TAPS]);
 double te_tp_push(TaudTruePeakProbe *pr, const double *coef, double v);
@@ -1774,6 +1835,8 @@ typedef struct TaudEngine {
      * rebuilt whenever imixGen moves or the render target changes. */
     const TaudImixBlock *imixBlocks[256];
     unsigned imixGen, imixSyncedGen;
+    uint32_t harmEpochNext;     /* the last epoch a bus's harmonic filter was given */
+    uint64_t harmBirths;        /* notes that have started through a harmonic filter */
     uintptr_t imixRenderer;
     TaudImixBus *imixRoutes[IMX_ROUTE_SLOTS];
     TaudImixBus **imixList;     /* ascending by slot */

@@ -199,7 +199,7 @@ function soundfontJob(message, transfer, { onStatus, onProgress, signal }) {
     w.onmessage = (e) => {
       const m = e.data;
       if (m.t === "status") onStatus?.(m.line);
-      else if (m.t === "progress") onProgress?.(m.value);
+      else if (m.t === "progress") onProgress?.(m.value, m.step ?? null);
       else if (m.t === "done") { end(); resolve(m); }
       else if (m.t === "error") { end(); reject(new Error(m.message)); }
     };

@@ -2061,7 +2061,7 @@ An instrument whose record names an `IMix` block (byte 255; **Taud File Format**
 
 **The two modes.** A block's mode decides what its instruments share. In **separate** mode (the status byte's `b` clear) every instrument naming the block has a bus and an instance of the chain of its own, with the same parameters: a compressor on one never reacts to another. In **bus** mode (`b` set) every instrument naming the block mixes into **one** bus, and one instance of the chain runs over their sum — a group bus: the compressor hears all of them together, and they share one delay line and one reverb. A block named by a single instrument sounds the same either way, bit for bit. Each playhead has its own buses and instances in both modes. Changing a block's mode keeps the bus of its lowest-numbered instrument, with its state, so a tail already ringing carries on.
 
-**The gain structure.** A voice adds to its bus exactly what it would add to the master — every per-voice gain, the pan law (or, in a planar or spatial song, its gains into the song's channel layout) and the ramps — **except** the playhead's global × mixing × master volume. The bus's output is multiplied by that product as it is added to the master. The chain is an insert ahead of the master fader.
+**The gain structure.** A voice adds to its bus exactly what it would add to the master — every per-voice gain, the pan law (or, in a planar or spatial song, its gains into the song's channel layout) and the ramps — **except** the playhead's global × mixing × master volume. The bus's output is multiplied by that product as it is added to the master. The chain is an insert ahead of the master fader. A block's harmonic filter is the one piece that is not on the bus: it filters each voice on its way there (`harm`, below).
 
 **The bus** is in the song's channel layout: the stereo pair in a stereo song, the object bus's channels of [§11](#11-the-spatial-model) in a planar or spatial one, filled with the same gains the voice would have put on the master bus. It is **stereo** — the stereo-only behaviour below applies — when it has two channels that are a left/right pair (a stereo song, or the device's own stereo render of a surround one). On any other bus the channel swap, the unison's spread and the delay's ping-pong are skipped, and the mix tool's width is surround width on an ambisonic bus (its channel 0 being W, as on the object bus) and skipped on any other; every filter runs on every channel with identical coefficients; every dynamics detector reads all channels linked, as [§12.3](#12-3-multichannel-delivery)'s do.
 
@@ -2083,6 +2083,48 @@ sync:  inc = floor(2^51 · bpm / (5 · P · fs))          P the 16.16 period in 
 ```
 
 (the second needs 64-bit integers), capped at 2³¹ − 1. A tick is `fs × 2.5 ÷ bpm` samples and a quarter tick a quarter of it. The waveform at phase `φ = phase ÷ 2³²`: sine `sin 2πφ`; triangle `4φ` / `2 − 4φ` / `4φ − 4` over the quarters; square `+1` then `−1`; saw up `2φ − 1`; saw down `1 − 2φ`; random — a value held for a cycle, drawn at each wrap as `2 · x ÷ 2³² − 1` from the LFO's own xorshift32 (13, 17, 5) seeded with `$9E3779B9` at reset; **smooth random** — the same draws, glided between: `from + (held − from) × (1 − cos πφ) ÷ 2`, where `held` is the last value drawn and `from` the value the LFO set out from, so it arrives at each draw as its cycle ends and never jumps. At each wrap smooth random sets `from` to `held` and draws again. A reset sets `from` and `held` to 0 and, on smooth random, draws at once (so it sets out from 0 straight away, where random holds 0 for its first cycle); a change of waveform to smooth random sets `from` to the LFO's value of that moment and draws. A retrigger sets the phase to 0; on smooth random it first sets `from` to the value of that moment, so the glide carries on from there to the same target. The cosine is the engine's own (`js_cos`), so the curve is the same bits everywhere. The modulated parameter is `value × (1 + depth × lfo)`, clamped to its range, re-evaluated every **16 samples** on a free-running per-piece counter.
+
+**`harm`.** Every voice that mixes into a bus whose block holds the harmonic filter in circuit — in either mode — passes through a filter of its **own** on the way: each channel of the voice (one, or a stereo sample's two) as it leaves the voice, after the voice's own filter and colouring and before every gain the mixer applies, so what the voice adds to the bus is computed from the filtered sample where it would have used the sample. The dry taps below keep the unfiltered one. The filter takes each harmonic of the voice's **root** out of the sound, and puts back as much of it as the harmonic's gain says.
+
+The root at a sample is
+
+```
+f₀ = 261.6255653005986 · |r| · fs / S · 2^(c / 1200 − d / 4096)
+```
+
+evaluated left to right, the power the engine's own — `r` the playback rate the voice read that sample at (every pitch movement and the song's tuning are in it, [§3.2](#3-2-playback-rate)), `S` the rate of its sample (a chip's or a formant source's C2SPD), `d` the sample's detune and `c` the root offset. A detune is how a sample is tuned to the note, so the root is the pitch the voice **plays**, not the recording's. A voice with no rate or no sample rate has no root and passes unfiltered.
+
+Harmonic `n` (1…k) has the **amount** `a = (10^(G ÷ 20) − 1) · (1 − dry ÷ 255)`, `G` its gain (`a = −(1 − dry ÷ 255)` at −∞), and the multiple `m = n · √(1 + B · n²)` (`B` the stretch, the square root exact). An active harmonic keeps a U32 phase `θ`, per channel two complex states `u` and `v`, and three numbers of its own: a power `P`, a **correction** `δ` in hertz and an **age** — all 0 to begin with. At a sample its frequency is `f = m · f₀ + δ`, and it is **active** when `a ≠ 0` and `0 < f < 0.45 fs`, weighted `ω = min(1, (0.45 fs − f) / (0.05 fs))` — so a harmonic gliding up to the top of the band fades out of the filter rather than leaving it at a stroke. A harmonic that is not active is held: its states, `P`, `δ` and age are cleared to 0 and its phase does not move. Each sample, with
+
+```
+α = 1 − e^(−(0.3141592653589793 · W / fs) · f₀)            W the width; 0.3141… = 2π · 0.05
+s = T[j] + (T[j + 1] − T[j]) · q     j = θ >> 20, q = (θ & $FFFFF) / 2^20
+c = the same at θ + 2^30 (mod 2^32)
+T[i] = sin((6.283185307179586 · i) / 4096), i = 0…4096, the engine's own sine
+```
+
+every channel `x` of the voice becomes `y`, starting at `y = x` and, for each active harmonic in ascending `n` — **in series**, each taking its harmonic from what the ones below it have left —
+
+```
+z = (y · c, −(y · s))                    the running sample turned down by the harmonic's phase
+u ← u + α · (z − u),  v ← v + α · (u − v)   componentwise
+y ← y + (a · ω) · (2 · (v_re · c − v_im · s))
+```
+
+after which `θ ← θ + floor(f · 2^32 / fs)` (mod 2^32), evaluated left to right. `v` is the harmonic as heard turned down to 0 Hz and smoothed, and `2 · Re(v · e^(iθ))` that harmonic turned back up; taking it away is a notch that follows the note — through a slide, a vibrato, an envelope — with nothing to recompute. Its width is constant in hertz, a twentieth of the root at width 1, so every harmonic is cut alike and its neighbours are left alone; in series a removed harmonic is an exact zero of the whole, which no other harmonic's filter can leak back.
+
+A recording's partials are seldom exactly where its note says — a sample a few cents out of tune, a string's own stretch — and a notch is only as deep as it is on target. So each harmonic **finds** its partial: when `v` still turns, the partial is off by as much, and the harmonic moves there. After the channels, with `v′` each channel's `v` before this sample's update,
+
+```
+X = Σ over the channels of Im(v · conj(v′)) = v_im · v′_re − v_re · v′_im
+Q = Σ over the channels of |v|²
+P ← P + α · (Q − P),  age ← age + α
+if P > 10^−14 and age > 4:  δ ← clamp(δ + ((0.1 · fs) · α) · (X / P), −0.025 · W · f₀, +0.025 · W · f₀)
+```
+
+— a frequency-locked loop that listens only once the harmonic's filter has settled (four of its time constants: before that `v` turns as the filter fills, and the loop would chase it), and reaches half the filter's width from the note's harmonic and no further. A partial within reach is taken out some 60 dB deep whether the recording is in tune or a few cents out; one beyond it — far out of tune — is not chased, and a wider filter reaches further. A notch needs a few dozen periods of the root to close, as any filter that can tell neighbouring harmonics apart does: a narrower width cuts deeper and later.
+
+A voice's states and phases are cleared when it triggers a note or retriggers one — not by a glide or a slide — and whenever the filter comes (back) into circuit, as any piece's. An NNA ghost takes its note's on with it. A layer child is filtered by its own root, through the chain of the instrument the note named ([Routing](#12-4-instrument-mixing-chains)); an FM rack by the root of the voice it sounds on.
 
 **`itrm`** multiplies by `10^(dB ÷ 20)`.
 

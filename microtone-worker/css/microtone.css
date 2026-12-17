@@ -4848,6 +4848,25 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 .imx-spectrum { cursor: crosshair; }
 .imx-transfer { height: 150px; }
 .imx-unison { height: 74px; }
+/* The harmonic filter's levels are drawn with the pointer: the canvas owns
+   the gesture. */
+.imx-harm { height: 150px; cursor: crosshair; touch-action: none; }
+.imx-harm-pick { display: flex; gap: 0.3rem; min-width: 0; }
+/* The preset's stepper (the control enhancer's wrap) shares the row with the
+   expression instead of filling it. */
+.mst-row .imx-harm-pick > .mt-pick, .imx-harm-pick > select { width: auto; flex: 0 1 13rem; min-width: 0; }
+.imx-harm-expr {
+  flex: 1 1 8rem;
+  min-width: 0;
+  font-family: var(--code-font);
+  background: var(--panel-2);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.1rem 0.3rem;
+}
+.imx-harm-status { margin: 0.1rem 0 0.2rem; }
+.imx-harm-status.imx-harm-error { color: var(--err-fg); }
 /* A threshold strip is dragged sideways, on a finger too: the canvas owns the
    gesture, as a drag grip does. */
 .imx-thresh { cursor: ew-resize; touch-action: none; margin-bottom: 0.2rem; }

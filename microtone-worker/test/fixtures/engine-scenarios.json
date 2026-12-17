@@ -134,7 +134,7 @@
       "chunks": 660,
       "f32": "c8245a9088af742b9e4f87cf756b843035105b3b91ad68d71139f35f9c76b69b",
       "u8": "12036a3f854e099f98420bd02f620ed3f62766f8a46e07a1094c37680d416e74",
-      "notes": "02f112453a1bfa752f8da726c7cb737e350627bba8ce8a86cb272af195db4de9",
+      "notes": "ebc51d836982443f57569c162022e632c13cf911d7bc8039823d6e5989da2771",
       "peak": 0.412
     },
     "the master strip metering a surround song, field and speakers": {
@@ -150,7 +150,7 @@
       "chunks": 1140,
       "f32": "8f5ace67e0cbac05eb783ac322a9231c4e142cea91ea6003def741ac1447564f",
       "u8": "b73d09e6e6c7d6877f6ac1a3783efc2bdda29f9941483622dd45d4112ae53b92",
-      "notes": "77c7a32dfa01518970b8d167dbd7fa34d96902bb02d8a7dc7cedc225edc093da",
+      "notes": "29fcdf98814cb40c36604d99df61393a804c82aa9f572a2596af7334f9f3f446",
       "peak": 0.716
     },
     "chains, mastering and lyrics pushed again under playback": {
@@ -190,7 +190,7 @@
       "chunks": 760,
       "f32": "a7759223a6fcc8136ecedbe4251d90561361469325309f5dddfa81eca8e52a23",
       "u8": "b5369c0afb611ab5e4d44934613af61fc560d808cc5243f86a8c0f3e01e64b5c",
-      "notes": "0cd8f7122bff821a9a871181f9ebf1a063317fbf100192c1b40c41e88e19a0e2",
+      "notes": "9081f9b069a6612a81d8282798270fe4f30847dbcf0a0901a44afb3dad60aaab",
       "peak": 0.944
     },
     "device-sized spans: play, jam over it, stop, spin down": {
@@ -240,6 +240,14 @@
       "u8": "f2db8c4569ef16abbf8ed66257606bd2b98cc5565d8c3124d0aaf559d56ab056",
       "notes": "970385e469ef30f288774be459110cfc5f9cf59700edd8e71f3fd174001f0a6f",
       "peak": 0.932
+    },
+    "the harmonic filter on sounding notes: edited, bypassed and back, metered": {
+      "file": "assets/demo_projects/Huygens_clock.taud",
+      "chunks": 910,
+      "f32": "5b541acedda30ee5bd4070fde76923349de6b3802555a0aed39537197c4f3238",
+      "u8": "cf3c5c4aa09f8974a81843c40e1d563e773973616fdf92174f448257959b07d6",
+      "notes": "45760c38ba45b9811247778a8804ec2f7d5e3c853d0fa68d80778d5da02740e7",
+      "peak": 0.75
     }
   }
 }

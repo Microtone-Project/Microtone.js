@@ -582,15 +582,49 @@ def alternatives(regions, gone):
     bounds = sorted({min(1.0, max(0.0, num(r.op.get(k, d)))) for r in regions
                      for k, d in (('lorand', 0.0), ('hirand', 1.0))} | {0.0, 1.0})
     stretches = [(a, b) for a, b in zip(bounds, bounds[1:]) if b > a]
-    if len(stretches) > 1:
-        if len(stretches) > MAX_TURNS:
-            gone.note(f'random layers past the {MAX_TURNS}th')
-            stretches = stretches[:MAX_TURNS]
-        turns = [[r for r in regions
-                  if num(r.op.get('lorand', 0.0)) <= a and num(r.op.get('hirand', 1.0)) >= b]
-                 for a, b in stretches]
-        return turns, 2, [b - a for a, b in stretches]
-    return [regions], 0, None
+    if len(stretches) <= 1:
+        return [regions], 0, None
+    turns = [[r for r in regions
+              if num(r.op.get('lorand', 0.0)) <= a and num(r.op.get('hirand', 1.0)) >= b]
+             for a, b in stretches]
+    stretches, turns = close_seams(stretches, turns, gone)
+    if len(stretches) == 1:
+        return turns, 0, None
+    if len(stretches) > MAX_TURNS:
+        gone.note(f'random layers past the {MAX_TURNS}th')
+        stretches, turns = stretches[:MAX_TURNS], turns[:MAX_TURNS]
+    return turns, 2, [b - a for a, b in stretches]
+
+
+RAND_SEAM = 0.01   # the widest gap or overlap between random ranges taken as a slip
+
+
+def close_seams(stretches, turns, gone):
+    """The random range's stretches without its SEAMS: a stretch at most
+    RAND_SEAM wide that brings no region of its own — every region in it
+    plays beside it too — is where two ranges failed to meet. `hirand=0.500`
+    beside `lorand=0.501` leaves a gap where nothing plays, `hirand=0.501`
+    beside `lorand=0.500` an overlap where both do; authoring tools write
+    both, and sfzformat.com warns of the first. Taken literally, a seam is
+    a 0.1 % chance of a silent or a doubled note, which a turn listed even
+    once beside the others' would make far likelier (tsar_common.repeats),
+    so it is left out and its sliver of chance goes to the rest in
+    proportion. A narrow stretch with a region of its own (a rare variant,
+    on purpose) stays. -> (stretches, turns), never empty."""
+    keep = []
+    for i, ((a, b), turn) in enumerate(zip(stretches, turns)):
+        near = set()
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(turns):
+                near |= {id(r) for r in turns[j]}
+        if b - a <= RAND_SEAM + 1e-9 and all(id(r) in near for r in turn):
+            continue
+        keep.append(i)
+    if not keep:
+        return stretches, turns
+    if len(keep) < len(stretches):
+        gone.note(f'random ranges that missed each other by at most {RAND_SEAM} (closed)')
+    return [stretches[i] for i in keep], [turns[i] for i in keep]
 
 
 def release_preset(title, regions, gone, zones_of):
@@ -646,7 +680,7 @@ def collect(input_path, progress, compile_region):
     gone = Unsupported()
     presets = []
     for n, path in enumerate(files):
-        progress(0.05 * n / len(files))
+        progress(0.05 * n / len(files), 'files', n=n + 1, total=len(files))
         rel = os.path.relpath(path, root).replace(os.sep, '/')
         title = rel[:-4] if rel.lower().endswith(ext) else rel
         sfz_dir = os.path.dirname(path) or '.'

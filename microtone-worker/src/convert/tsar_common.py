@@ -330,16 +330,21 @@ def _sections(project_data):
     return out
 
 
-def repeats(weights, cap=MAX_ALTS):
+def repeats(weights, cap=MAX_ALTS, droppable=None):
     """Whole counts whose shares come nearest `weights`' (each at least 1, at
     most `cap` in all): how many times a cell lists each alternative, since
     the engine draws among the listed ones evenly (§9.11). Equal weights ->
-    all 1; 1 : 3 -> [1, 3]."""
+    all 1; 1 : 3 -> [1, 3]. An alternative marked in `droppable` (a REST)
+    may get 0 where its share is nearer none than one listing: a sliver of
+    the random range no region covers (`hirand=0.500` beside `lorand=0.501`,
+    a 0.1 % chance of silence in an SFZ player) must not become one turn in
+    seventeen. A sounding alternative is never dropped."""
     n, total = len(weights), float(sum(weights))
     w = [x / total for x in weights]
+    floor = [0 if droppable and droppable[i] else 1 for i in range(n)]
     best = None
     for t in range(n, max(n, cap) + 1):
-        c = [max(1, round(x * t)) for x in w]
+        c = [max(f, round(x * t)) for x, f in zip(w, floor)]
         err = max(abs(ci / sum(c) - x) for ci, x in zip(c, w))
         if best is None or err < best[0] - 1e-12:
             best = (err, c)
@@ -420,7 +425,8 @@ def cell_alternatives(turn, mode, weights):
                 order.append((sh, d))
                 total[sh] = 0.0
             total[sh] += x
-        counts = repeats([total[sh] for sh, _ in order]) if len(order) > 1 else [1]
+        counts = repeats([total[sh] for sh, _ in order],
+                         droppable=[d is None for _, d in order]) if len(order) > 1 else [1]
         out = [d for (sh, d), c in zip(order, counts) for _ in range(c)]
     return [] if all(d is None for d in out) else out
 
@@ -547,9 +553,11 @@ def control_layers(spec, presets, ckeys, layer_insts, meta_records, slot_name, c
     return out
 
 
-def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
-    """Build `spec` into `writer`, its samples unfitted (8- or 16-bit). -> the
-    program's number, or None when the preset has nothing that plays."""
+def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8, progress=None):
+    """Build `spec` into `writer`, its samples unfitted (8- or 16-bit);
+    `progress(k, count)` before each of its samples is read (the writer's).
+    -> the program's number, or None when the preset has nothing that
+    plays."""
     keys = [None if a is None else preset_key(*a) for a in spec.alts]
     lead = keys[0]
     res = resolve_preset(sf, lead, None) if lead is not None else None
@@ -637,7 +645,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
         instruments (not a controller layer) plays it."""
         nonlocal rest_ptr, fitted, rest_counted
         if rest_ptr is None:
-            rest_ptr = len(vpool)
+            rest_ptr = vpool.size            # a LazyPool: no len() (midi2taud.py)
             vpool.append(0)
             spans.append((rest_ptr, 1, 1, REST_RATE, '(rest)'))
         if own and not rest_counted:
@@ -836,7 +844,7 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8):
                               sections, bank=bank, program=program,
                               flags=tsar.FLAG_DRUM_KIT if drum else 0, pool_size=fitted,
                               quantise=norm.quantise if norm is not None
-                              else (lambda _a, chans: list(chans)))
+                              else (lambda _a, chans: list(chans)), progress=progress)
 
 
 class Normaliser:
@@ -1266,32 +1274,67 @@ def drum_kit(p):
     return len(keys) >= 8
 
 
-def add_programs(writer, sf, specs=None, progress=lambda f: None,
+def add_programs(writer, sf, specs=None, progress=lambda f, step=None, **fields: None,
                  max_layers=MAX_LAYERS, bits=8):
     """Build every program of `specs` (default: every preset of `sf`, in bank
     and program order) from the soundfont model `sf` (midi2taud.SF2) into
-    `writer`, its samples 8- or 16-bit. -> how many were made."""
+    `writer`, its samples 8- or 16-bit. `progress` is told which program, and
+    which of its samples, it is at (progress_printer's steps 'program' and
+    'samples'): a program of a thousand recordings takes many minutes. -> how
+    many were made."""
     if specs is None:
         specs = [ProgramSpec(sf.presets[(b, p)][0], [(b, p)], midi=(b, p))
                  for (b, p) in sorted(sf.presets)]
     made = 0
+    total = max(1, len(specs))
     for i, spec in enumerate(specs):
-        progress(i / max(1, len(specs)))
-        if build_program(sf, spec, writer, max_layers, bits) is not None:
+        here = dict(n=i + 1, total=len(specs), name=spec.label or spec.name)
+        progress(i / total, 'program', **here)
+
+        def samples(k, count, i=i, here=here):
+            progress((i + k / max(1, count)) / total, 'samples', sample=k + 1, samples=count, **here)
+        if build_program(sf, spec, writer, max_layers, bits, progress=samples) is not None:
             made += 1
     progress(1.0)
     return made
 
 
-def progress_printer(enabled):
-    """-> f(fraction) printing 'progress F' lines (0 <= F <= 1), at most one
-    per whole percent, when `enabled` (the app reads them); else silent."""
-    shown = [-1]
+def scaled(progress, lo, hi):
+    """`progress` (progress_printer's) with its fraction mapped onto lo…hi."""
+    return lambda f, step=None, **fields: progress(lo + (hi - lo) * f, step, **fields)
 
-    def progress(f):
-        if enabled and int(f * 100) > shown[0]:
-            shown[0] = int(f * 100)
-            print(f"progress {f:.2f}", flush=True)
+
+PROGRESS_EVERY = 0.25      # seconds between two lines that only move a count
+
+
+def progress_printer(enabled):
+    """-> progress(fraction, step=None, **fields) printing 'progress F' lines
+    (0 <= F <= 1) when `enabled` (the app reads them, convert-core.js
+    progressOf); else silent. A STEP says what is being done, its fields
+    after the fraction as one JSON object — {"step": "samples", "n": 2,
+    "total": 3, "name": …, "sample": 140, "samples": 1761} — which the page
+    words (filessoundfonts.js): 'files' (n of total read), 'program' (n of
+    total, name), 'samples' (that, at sample of samples), 'write' (the
+    archive written). A line is printed when the whole percent moves, when
+    the step or its program changes, or when only a count moved and
+    PROGRESS_EVERY has passed: a thousand quick samples are not a thousand
+    lines, one slow one is never hidden for long."""
+    import time
+    last = {'pct': -1, 'key': None, 'at': 0.0, 'detail': None}
+
+    def progress(f, step=None, **fields):
+        if not enabled:
+            return
+        f = min(1.0, max(0.0, f))
+        pct = int(f * 100)
+        key = (step, fields.get('n'))
+        detail = json.dumps(dict(step=step, **fields), ensure_ascii=False,
+                            separators=(',', ':')) if step else None
+        now = time.monotonic()
+        if pct > last['pct'] or key != last['key'] \
+                or (detail != last['detail'] and now - last['at'] >= PROGRESS_EVERY):
+            last.update(pct=max(pct, last['pct']), key=key, at=now, detail=detail)
+            print(f"progress {f:.4f}" + (f" {detail}" if detail else ''), flush=True)
     return progress
 
 
@@ -1321,10 +1364,11 @@ def write_archive(out, presets, bank, gone, args, name, program_specs, source, n
     files = StoreTarget(args.store, out) if getattr(args, 'store', None) else None
     writer = tsar.TsarWriter(ref_bpm=REF_BPM, tmp=files.tmp) if files else new_writer(out)
     try:
-        made = add_programs(writer, bank, specs, progress=lambda f: progress(0.05 + 0.9 * f),
+        made = add_programs(writer, bank, specs, progress=scaled(progress, 0.05, 0.95),
                             bits=16 if args.bits16 else 8)
         if not made:
             sys.exit("error: no instrument in it could be converted")
+        progress(0.95, 'write')
         total = finish_archive(writer, out, args, gone, name, source, notes, software,
                                files.out if files else None)
     except BaseException:

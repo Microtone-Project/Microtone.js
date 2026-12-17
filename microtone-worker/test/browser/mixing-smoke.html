@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>instrument mixing chains (items 217, 247, 261)</title>
+<!doctype html><meta charset="utf-8"><title>instrument mixing chains (items 217, 247, 261, 411)</title>
 <pre id="out">running… (needs a real audio-capable browser; ~12s)</pre>
 <img src="/hang" hidden>
 <iframe id="app" src="../../index.html?load=assets/demo_projects/Huygens_clock.taud" style="width:1500px;height:1100px"></iframe>
@@ -64,7 +64,7 @@ function painted(cv) {
   check(!!store.doc.imixBlock(1), "…and writes its block");
   check(store.undo.undoStack.length === undoBefore + 1, "one undo step",
     `${undoBefore} → ${store.undo.undoStack.length}`);
-  check(doc.querySelectorAll(".imx-unit").length === 14, "fourteen pieces of equipment",
+  check(doc.querySelectorAll(".imx-unit").length === 15, "fifteen pieces of equipment",
     String(doc.querySelectorAll(".imx-unit").length));
   check([...doc.querySelectorAll(".imx-unit")].every((u) => u.classList.contains("mst-off")),
     "…none of them in the chain yet");
@@ -521,6 +521,70 @@ function painted(cv) {
     check(cb.length === store.doc.imixBlock(1).equipment.comp.bands.length, "the compressor has a button per band", String(cb.length));
     check(!!comp.querySelector(".imx-bandbar button.lamp-btn[aria-pressed=\"true\"]"), "…and its band is on");
   }
+  // ── 5b. item 411: the harmonic filter ─────────────────────────────────────
+  {
+    const harm = unitEl("harm");
+    check(doc.querySelector(".imx-unit")?.dataset.equipment === "harm", "the harmonic filter is the rack's first unit");
+    if (harm.classList.contains("folded")) harm.querySelector(".fold-toggle").click();
+    await sleep(60);
+    const [whichSel, levelSel] = [...harm.querySelectorAll(".imx-harm-pick select")];
+    const [whichIn] = [...harm.querySelectorAll(".imx-harm-expr")];
+    const status = harm.querySelector(".imx-harm-status");
+    check(!!whichSel && !!levelSel && !!whichIn, "two rows of preset and expression");
+    whichSel.value = "even";
+    whichSel.dispatchEvent(new Event("change"));
+    await sleep(80);
+    const h1 = store.doc.imixBlock(1).equipment.harm;
+    check(!!h1 && h1.bypass === true && h1.gains[1] === -Infinity && h1.gains[0] === 0,
+      "picking Even writes the gains (inserting the filter, switched off)", JSON.stringify(h1?.gains?.slice(0, 4)));
+    check(h1?.recipe === "n % 2 == 0\n-inf\n32", "…and the recipe the tab shows", JSON.stringify(h1?.recipe));
+    check(whichIn.value === "n % 2 == 0" && /16 filters per sounding note/.test(status.textContent),
+      "the expression and the cost per note show", `${whichIn.value} | ${status.textContent}`);
+    const before = store.undo.undoStack.length;
+    whichIn.value = "n %";
+    whichIn.dispatchEvent(new Event("change"));
+    await sleep(60);
+    check(status.classList.contains("imx-harm-error") && /^Harmonics: /.test(status.textContent),
+      "an expression that does not evaluate is said", status.textContent);
+    check(store.undo.undoStack.length === before && store.doc.imixBlock(1).equipment.harm.recipe === h1.recipe,
+      "…and changes nothing");
+    whichIn.value = "n % 2 == 0";
+    whichIn.dispatchEvent(new Event("change"));
+    await sleep(60);
+    check(!status.classList.contains("imx-harm-error"), "a good one clears it");
+    sw("harm").click();
+    await sleep(120);
+    check(store.doc.imixBlock(1).equipment.harm.bypass === false, "its switch puts it in circuit");
+    let root = 0, rung = false;
+    for (let i = 0; i < 60 && !(root > 0 && rung); i++) {
+      const q = store.audio.readImixMeter(makeImixMeterReadout());
+      root = q.harmRoot;
+      rung = !!q.stageRings?.[IMX_TAP_STAGES.indexOf("harm")].some((v) => v !== 0);
+      if (!(root > 0 && rung)) await sleep(100);
+    }
+    check(root > 20 && root < 10000, "the snapshot carries the newest note's root", String(root));
+    check(rung, "…and the voices, dry, the filter's input");
+    await sleep(200);
+    const cv = harm.querySelector("canvas.imx-harm");
+    check(painted(cv), "the harmonic filter's plot painted");
+    // Draw: a press on the third column, half way down its scale.
+    const rr = cv.getBoundingClientRect();
+    const zoom = rr.width / cv.clientWidth;
+    const colW = (cv.clientWidth - 34 - 6) / 32;
+    const x = rr.left + (34 + 2.5 * colW) * zoom, y = rr.top + (8 + 0.5 * (150 - 8 - 16 - 16)) * zoom;
+    const undoAt = store.undo.undoStack.length;
+    const pe = (type) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 9, button: 0 }));
+    pe("pointerdown"); pe("pointerup");
+    await sleep(80);
+    const h2 = store.doc.imixBlock(1).equipment.harm;
+    check(h2.recipe === "" && Math.abs(h2.gains[2] - -12) <= 1 && h2.gains[1] === -Infinity,
+      "drawing a level replaces the recipe and keeps the rest", JSON.stringify({ r: h2.recipe, g: h2.gains.slice(0, 4) }));
+    check(store.undo.undoStack.length === undoAt + 1, "…as one undo step");
+    check(whichSel.value === "drawn" && whichIn.value === "", "the rows say the levels are drawn by hand",
+      `${whichSel.value} | ${whichIn.value}`);
+    check(parseTaud(store.doc.toBytes()).imix.find((b) => b.id === 1)?.equipment.harm?.gains[1] === -Infinity, "a save carries the gains");
+  }
+
   doc.getElementById("stopBtn")?.click();
   store.audio.stop(0);
   await sleep(100);

@@ -35,7 +35,7 @@
 import {
   IMX_PIPELINES, IMX_WET_APPLICABLE, IMX_RANGE, FX16,
   IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_EQU2, IMX_COMP, IMX_DEQ1, IMX_DEQ2, IMX_TSH1, IMX_SATU, IMX_UNIS,
-  IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL,
+  IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_VOICE_STAGE, IMX_HARM_MAX,
   IMX_EQ_SHAPES, IMX_EQ_MAX_BANDS, IMX_EQ_BELL, IMX_SLOPES, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS,
   IMX_DEQ_BANDS, IMX_SAT_CURVES, IMX_UNIS_MIN_VOICES, IMX_UNIS_MAX_VOICES,
   IMX_LFO_WAVES, IMX_RING_FRAMES, IMX_TAP_STAGES,
@@ -53,6 +53,10 @@ import {
   trackCursor, drawCursor, drawBarRules,
 } from "./imixplots.js";
 import { setImixOp, setInstFieldOp, setSectionOp, compositeOp } from "../../doc/ops.js";
+import {
+  HARM_WHICH_PRESETS, HARM_LEVEL_PRESETS, HARM_DEFAULT_COUNT, splitRecipe, joinRecipe, evaluateRecipe, presetOf,
+  harmFilterCount,
+} from "../../doc/harmrecipe.js";
 import { IMCN_FOURCC } from "../../../core/format/imix-section.js";
 import { unescapeName, escapeNonAscii } from "../../../core/format/names.js";
 import { MOTIF } from "../../../core/fonts/motifglyphs.js";
@@ -133,8 +137,14 @@ const NAME_KEY = {
   [IMX_ITRM]: "imix.itrm", [IMX_EXPD]: "imix.expd", [IMX_EQU1]: "imix.equ1", [IMX_DEQ1]: "imix.deq1",
   [IMX_TSH1]: "imix.tsh1", [IMX_COMP]: "imix.comp", [IMX_EQU2]: "imix.equ2", [IMX_DEQ2]: "imix.deq2",
   [IMX_UNIS]: "imix.unis", [IMX_SATU]: "imix.satu", [IMX_DLAY]: "imix.dlay",
-  [IMX_VERB]: "imix.verb", [IMX_LIMI]: "imix.limi", [IMX_MXTL]: "imix.mxtl",
+  [IMX_VERB]: "imix.verb", [IMX_LIMI]: "imix.limi", [IMX_MXTL]: "imix.mxtl", [IMX_HARM]: "imix.harm",
 };
+
+/** The harmonic filter's plot: its gain axis (dB, top and floor; under the
+ *  floor is −∞, the harmonic removed). */
+const HARM_TOP_DB = 24;
+const HARM_FLOOR_DB = -48;
+const HARM_PLOT_H = 150;
 
 export class MixingPanel {
   constructor(view) {
@@ -379,7 +389,8 @@ export class MixingPanel {
     grid.className = "imx-grid";
     const rack = document.createElement("div");
     rack.className = "imx-rack";
-    for (const id of IMX_PIPELINES[block.order]) rack.appendChild(this.unit(id));
+    // The harmonic filter first: it acts on each voice, ahead of either order.
+    for (const id of [...IMX_VOICE_STAGE, ...IMX_PIPELINES[block.order]]) rack.appendChild(this.unit(id));
     grid.append(rack, this.buildMonitors());
     this.root.appendChild(grid);
     this.curveChain = new InstrumentChain(block, SAMPLING_RATE, 2, true);
@@ -545,6 +556,7 @@ export class MixingPanel {
       case IMX_DLAY: this.bodyDelay(body); break;
       case IMX_LIMI: this.bodyLim(body); break;
       case IMX_MXTL: this.bodyMix(body); break;
+      case IMX_HARM: this.bodyHarm(body); break;
     }
     return box;
   }
@@ -1101,6 +1113,334 @@ export class MixingPanel {
   // ── controls ──
 
   /** A number row bound to equipment field `key`. */
+  // ── the harmonic filter (item 411) ──
+
+  /** How many harmonics the plot and the "up to" show: the recipe's count,
+   *  or — drawn by hand — as many as are drawn, and at least the session's. */
+  harmCols() {
+    const e = this.eqp(IMX_HARM);
+    const r = splitRecipe(e.recipe);
+    if (r) return r.count;
+    return clamp(Math.max(e.gains.length, this._harmCols ?? HARM_DEFAULT_COUNT), 1, IMX_HARM_MAX);
+  }
+
+  /** Work the recipe in the two fields out and put its gains in the piece;
+   *  an expression that does not evaluate is said, and nothing changes. */
+  applyHarmRecipe(which, level, count) {
+    const w = which.trim() === "" ? "true" : which;
+    const l = level.trim() === "" ? "-inf" : level;
+    const res = evaluateRecipe(w, l, count);
+    if (res.error) {
+      const msg = res.n > 0 ? t("imix.harmErrorAt", { error: res.error, n: res.n }) : res.error;
+      this._harmError = t(res.which ? "imix.harmErrorWhich" : "imix.harmErrorLevel", { error: msg });
+      for (const c of this.controls) c.refresh();
+      return;
+    }
+    this._harmError = null;
+    this.editEquipment(IMX_HARM, (x) => { x.gains = res.gains; x.recipe = joinRecipe(w, l, count); }, "recipe");
+    for (const c of this.controls) c.refresh();
+  }
+
+  bodyHarm(body) {
+    const id = IMX_HARM;
+    const hint = document.createElement("p");
+    hint.className = "mst-hint";
+    hint.textContent = t("imix.harmHint");
+    const cv = document.createElement("canvas");
+    cv.className = "mst-canvas imx-harm";
+    cv.title = t("imix.harmDrawHint");
+    const plot = { canvas: cv, cols: null, colsWet: null, paint: (C, live, dt) => this.drawHarm(cv, plot, C, live, dt) };
+    this.plots.push(plot);
+    this.harmDrawing(cv);
+
+    const recipe = () => splitRecipe(this.eqp(id).recipe);
+    const fields = {};
+    const exprRow = (labelKey, titleKey, presets, prefix, key) => {
+      const row = document.createElement("div");
+      row.className = "mst-row mst-row-choice imx-harm-row";
+      const lab = document.createElement("span");
+      lab.className = "mst-lab";
+      lab.textContent = t(labelKey);
+      const sel = document.createElement("select");
+      sel.title = t(titleKey);
+      const opt = (value, text, disabled = false) => {
+        const o = document.createElement("option");
+        o.value = value;
+        o.textContent = text;
+        o.disabled = disabled;
+        sel.appendChild(o);
+      };
+      for (const [pid] of presets) opt(pid, t(`${prefix}.${pid}`));
+      opt("", t("imix.harmExpr"));
+      opt("drawn", t("imix.harmDrawn"), true);
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "imx-harm-expr";
+      input.spellcheck = false;
+      input.title = t(titleKey);
+      input.setAttribute("aria-label", t(labelKey));
+      const box = document.createElement("div");
+      box.className = "imx-harm-pick";
+      box.append(sel, input);
+      row.append(lab, box);
+      const commit = () => {
+        const r = recipe();
+        this.applyHarmRecipe(fields.which.value, fields.level.value, r ? r.count : this.harmCols());
+      };
+      sel.addEventListener("change", () => {
+        const hit = presets.find(([pid]) => pid === sel.value);
+        if (hit) input.value = hit[1];
+        else if (sel.value === "") { input.focus(); return; }
+        commit();
+      });
+      input.addEventListener("change", commit);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") input.blur();
+        else if (e.key === "Escape") { this._harmError = null; input.blur(); for (const c of this.controls) c.refresh(); }
+        e.stopPropagation(); // typing an expression is not playing the keyboard
+      });
+      fields[key] = input;
+      this.controls.push({
+        refresh: () => {
+          const r = recipe();
+          const text = r ? r[key] : "";
+          if (document.activeElement !== input && input.value !== text && !this._harmError) input.value = text;
+          const ph = r ? "" : t("imix.harmDrawnPlaceholder");
+          if (input.placeholder !== ph) input.placeholder = ph;
+          const v = r ? presetOf(presets, text) ?? "" : this.eqp(id).gains.length > 0 ? "drawn" : "";
+          if (sel.value !== v) sel.value = v;
+        },
+      });
+      return row;
+    };
+
+    // "Up to": the recipe's count; drawn, how many columns there are (fewer
+    // than are drawn cuts the rest off).
+    const upTo = this.numRow("imix.harmUpTo", "harmCount", () => this.harmCols(), (v) => {
+      const k = clamp(Math.round(v), 1, IMX_HARM_MAX);
+      const r = recipe();
+      if (r) { this.applyHarmRecipe(r.which, r.level, k); return; }
+      this._harmCols = k;
+      if (this.eqp(id).gains.length > k) this.editEquipment(id, (x) => { x.gains = x.gains.slice(0, k); }, "upTo");
+      else this.paintPlots(false, 0);
+    }, { digits: 0 });
+    upTo.title = t("imix.harmUpToTitle");
+
+    const status = document.createElement("p");
+    status.className = "mst-hint imx-harm-status";
+    this.controls.push({
+      refresh: () => {
+        const e = this.eqp(id);
+        const n = harmFilterCount(e.gains);
+        const text = this._harmError ?? (n === 0 ? t("imix.harmNone") : t("imix.harmCount", { n }));
+        if (status.textContent !== text) status.textContent = text;
+        status.classList.toggle("imx-harm-error", !!this._harmError);
+        status.title = this._harmError ? "" : t("imix.harmCountTitle");
+      },
+    });
+
+    body.append(
+      hint,
+      cv,
+      exprRow("imix.harmWhich", "imix.harmWhichTitle", HARM_WHICH_PRESETS, "imix.harmWhich", "which"),
+      exprRow("imix.harmLevel", "imix.harmLevelTitle", HARM_LEVEL_PRESETS, "imix.harmLevel", "level"),
+      upTo,
+      status,
+      this.num(id, "imix.width", "width", "harmWidth", { digits: 2, log: true }),
+      this.num(id, "imix.harmStretch", "stretch", "harmStretch", { digits: 4 }),
+      this.num(id, "imix.harmCents", "cents", "harmCents", { unit: "¢", digits: 0 }),
+    );
+  }
+
+  /** The plot's geometry: where harmonic k's column is, where a gain sits. */
+  harmGeom(w, h) {
+    const padL = 34, padR = 6, top = 8, bottom = 16, floorH = 16;
+    const cols = this.harmCols();
+    const plotH = h - top - bottom - floorH;
+    const colW = (w - padL - padR) / cols;
+    const yOf = (db) => top + ((HARM_TOP_DB - clamp(db, HARM_FLOOR_DB, HARM_TOP_DB)) / (HARM_TOP_DB - HARM_FLOOR_DB)) * plotH;
+    return { padL, padR, top, bottom, floorH, cols, plotH, colW, yOf, floorY: top + plotH, baseY: h - bottom };
+  }
+
+  /** Drawing the gains with the pointer: across the columns, below the floor
+   *  to remove a harmonic, with Shift to leave it alone. One drag is one undo
+   *  step, and it replaces the recipe. */
+  harmDrawing(cv) {
+    let last = null;
+    const at = (e) => {
+      const p = localPoint(cv, e);
+      const g = this.harmGeom(cv.clientWidth, HARM_PLOT_H);
+      const k = clamp(Math.floor((p.x - g.padL) / g.colW), 0, g.cols - 1);
+      let db;
+      if (e.shiftKey) db = 0;
+      else if (p.y > g.floorY) db = -Infinity;
+      else {
+        db = HARM_TOP_DB - ((p.y - g.top) / g.plotH) * (HARM_TOP_DB - HARM_FLOOR_DB);
+        db = Math.round(db * 2) / 2;
+        if (Math.abs(db) < 1) db = 0;     // the 0 dB line holds the pointer
+      }
+      return { k, db };
+    };
+    const paint = (from, to) => {
+      this._harmError = null;
+      this.editEquipment(IMX_HARM, (x) => {
+        const gains = x.gains.slice();
+        const [a, b] = from.k <= to.k ? [from, to] : [to, from];
+        for (let k = a.k; k <= b.k; k++) {
+          while (gains.length <= k) gains.push(0);
+          const tt = b.k === a.k ? 1 : (k - a.k) / (b.k - a.k);
+          gains[k] = a.db === -Infinity || b.db === -Infinity
+            ? (tt < 0.5 ? a.db : b.db)
+            : Math.round((a.db + (b.db - a.db) * tt) * 2) / 2;
+        }
+        while (gains.length > 0 && gains[gains.length - 1] === 0) gains.pop();
+        x.gains = gains;
+        x.recipe = "";
+      }, "draw");
+      for (const c of this.controls) c.refresh();
+    };
+    cv.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
+      this._harmCols = this.harmCols();
+      this.beginGesture();
+      last = at(e);
+      paint(last, last);
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!last) return;
+      const here = at(e);
+      if (here.k === last.k && here.db === last.db) return;
+      paint(last, here);
+      last = here;
+    });
+    const end = () => { if (last) { last = null; this.endGesture(); } };
+    cv.addEventListener("pointerup", end);
+    cv.addEventListener("pointercancel", end);
+  }
+
+  /** The gains as bars on their own scale; while the bus runs, the voices'
+   *  spectrum dry and after the filter, laid out by the newest note's root
+   *  so each column is that note's harmonic. */
+  drawHarm(cv, plot, C, live, dt) {
+    const box = this.ctxFor(cv, HARM_PLOT_H);
+    if (!box) return;
+    const { ctx, w, h } = box;
+    const g = this.harmGeom(w, h);
+    const e = this.eqp(IMX_HARM);
+    const on = this.inCircuit(IMX_HARM);
+    ctx.fillStyle = C.meterBg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.font = canvasMonoFont(9);
+    // Gain rules and their labels, and the floor under which is −∞.
+    ctx.textAlign = "right";
+    for (const db of [24, 12, 0, -12, -24, -36, -48]) {
+      const y = Math.round(g.yOf(db)) + 0.5;
+      ctx.fillStyle = db === 0 ? C.dim : C.border;
+      ctx.fillRect(g.padL, y, w - g.padL - g.padR, 1);
+      if (db % 24 === 0) { ctx.fillStyle = C.dim; ctx.fillText(fmtDb(db, 0), g.padL - 4, y + 3); }
+    }
+    ctx.fillStyle = C.dim;
+    ctx.fillText("−∞", g.padL - 4, g.baseY - 1);
+
+    // The spectra, while the bus runs and its newest note has a root.
+    const r = this.readout;
+    const k = IMX_TAP_STAGES.indexOf(IMX_HARM);
+    const fed = live && on && r.stageRings !== null && r.harmRoot > 0;
+    const span = w - g.padL - g.padR;
+    if (!plot.cols || plot.cols.length !== span) {
+      plot.cols = new Float64Array(span).fill(SPEC_MIN_DB);
+      plot.colsWet = new Float64Array(span).fill(SPEC_MIN_DB);
+      plot.binsDry = new Float64Array(IMX_RING_FRAMES >> 1);
+      plot.binsWet = new Float64Array(IMX_RING_FRAMES >> 1);
+    }
+    if (fed) {
+      this.spectrum(r.stageRings[k], r.stageWrite[k], plot.binsDry);
+      this.spectrum(r.ringPre, r.write, plot.binsWet);
+    }
+    const binHz = SAMPLING_RATE / IMX_RING_FRAMES;
+    const fall = (SPEC_RELEASE_DB_S * dt) / 1000;
+    const step = (cols, bins) => {
+      for (let x = 0; x < span; x++) {
+        let tgt = SPEC_MIN_DB;
+        if (fed) {
+          const f0 = (x / g.colW + 0.5) * r.harmRoot, f1 = ((x + 1) / g.colW + 0.5) * r.harmRoot;
+          const k0 = Math.max(1, Math.floor(f0 / binHz)), k1 = Math.min(bins.length - 1, Math.ceil(f1 / binHz));
+          for (let b = k0; b <= k1; b++) if (bins[b] > tgt) tgt = bins[b];
+        }
+        const cur = cols[x];
+        cols[x] = tgt > cur ? cur + (tgt - cur) * SPEC_ATTACK : Math.max(tgt, cur - fall);
+      }
+    };
+    step(plot.cols, plot.binsDry);
+    step(plot.colsWet, plot.binsWet);
+    const ySpec = (db) => g.top + (1 - frac(db, SPEC_MIN_DB, SPEC_MAX_DB)) * g.plotH;
+    const stroke = (cols, ink, width) => {
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (let x = 0; x < span; x++) {
+        const y = ySpec(cols[x]);
+        if (x === 0) ctx.moveTo(g.padL + x, y); else ctx.lineTo(g.padL + x, y);
+      }
+      ctx.stroke();
+    };
+    // The gains: a bar from 0 dB to each, down to the bottom for −∞.
+    const y0 = g.yOf(0);
+    const bw = Math.max(1, g.colW - (g.colW >= 6 ? 2 : 0));
+    ctx.fillStyle = on ? C.accent : C.dim;
+    ctx.globalAlpha = 0.85;
+    for (let i = 0; i < g.cols; i++) {
+      const db = e.gains[i] ?? 0;
+      const x = g.padL + i * g.colW + (g.colW - bw) / 2;
+      if (db === 0) { ctx.fillRect(x, Math.round(y0) - 1, bw, 2); continue; }
+      const y = db === -Infinity ? g.baseY : g.yOf(db);
+      ctx.fillRect(x, Math.min(y, y0), bw, Math.max(1, Math.abs(y - y0)));
+    }
+    ctx.globalAlpha = 1;
+    // Over the bars: the voices dry as a shade, and after the filter as a line.
+    const any = plot.cols.some((v) => v > SPEC_MIN_DB);
+    if (any) {
+      ctx.fillStyle = C.fg;
+      ctx.globalAlpha = 0.18;
+      ctx.beginPath();
+      ctx.moveTo(g.padL, g.floorY);
+      for (let x = 0; x < span; x++) ctx.lineTo(g.padL + x, ySpec(plot.cols[x]));
+      ctx.lineTo(g.padL + span - 1, g.floorY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      stroke(plot.colsWet, C.meter, 1.5);
+    }
+
+    // Harmonic numbers under the columns, as many as fit.
+    let every = 1;
+    while (every * g.colW < 16) every *= 2;
+    ctx.textAlign = "center";
+    ctx.fillStyle = C.dim;
+    for (let i = 0; i < g.cols; i++) {
+      const n = i + 1;
+      if (n !== 1 && n % every !== 0) continue;
+      ctx.fillText(String(n), g.padL + (i + 0.5) * g.colW, h - 4);
+    }
+    // What the lines are, and whose harmonics the columns are.
+    if (any) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = C.fg;
+      const hz = r.harmRoot > 0 ? r.harmRoot : 0;
+      const label = hz > 0 ? t("imix.harmRoot", { hz: hz.toFixed(hz < 100 ? 2 : 1) }) : "";
+      ctx.fillText(label, w - g.padR - 2, g.top + 9);
+      ctx.fillStyle = C.fg;
+      ctx.globalAlpha = 0.6;
+      ctx.fillText(t("imix.harmDry"), w - g.padR - 2, g.top + 20);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.meter;
+      ctx.fillText(t("imix.harmWet"), w - g.padR - 2, g.top + 31);
+    }
+    ctx.textAlign = "left";
+  }
+
   num(id, labelKey, key, rangeKey, opts) {
     return this.numRow(labelKey, rangeKey, () => this.eqp(id)[key] ?? 0,
       (v) => this.editEquipment(id, (x) => { x[key] = v; }, key), opts);

@@ -538,6 +538,40 @@ export const SCENARIOS = {
       r.render(60);
     },
   },
+  // Item 411: the harmonic filter on every voice of two chains, metered;
+  // edited under sounding notes (the voices' states kept), bypassed and put
+  // back (cleared), then alone in its block, then unmetered.
+  "the harmonic filter on sounding notes: edited, bypassed and back, metered": {
+    file: DEMO("Huygens_clock"),
+    script(r) {
+      const { eng } = r;
+      r.taps = true;
+      const used = r.usedInstruments();
+      const blocks = goldenImixBlocks(false, false, false, true);
+      eng.setImix(blocks);
+      for (const slot of used) eng.setInstrumentImixId(slot, (slot & 1) + 1);
+      eng.setImixMeter(0, used[0], 0);
+      eng.setImixMeter(0, used[used.length - 1], 1);
+      playFromTop(r);
+      r.render(300);
+      blocks[0].equipment.harm.gains = blocks[0].equipment.harm.gains.map((g, i) => (i % 3 === 2 ? -9 : g));
+      blocks[1].equipment.harm.width = 0.5;
+      eng.setImix(blocks);
+      r.render(150);
+      blocks[0].equipment.harm.bypass = true;
+      eng.setImix(blocks);
+      r.render(100);
+      blocks[0].equipment.harm.bypass = false;
+      eng.setImix(blocks);
+      r.render(150);
+      for (const b of blocks) for (const id of Object.keys(b.equipment)) if (id !== "harm") delete b.equipment[id];
+      eng.setImix(blocks);
+      r.render(150);
+      eng.setImixMeter(0, -1, 0);
+      eng.setImixMeter(0, -1, 1);
+      r.render(60);
+    },
+  },
   "chains, mastering and lyrics pushed again under playback": {
     file: DEMO("Daisy_bell"),
     script(r) {

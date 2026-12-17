@@ -60,7 +60,11 @@ const guardOf = (u, records) => {
  * @param opts.docs  [{name, text}] the documents to carry when the archive
  *        has none of its own (a version 2 one); its own are kept as they are
  * @param opts.software  its ISFT (the program that wrote it)
- * @param opts.onProgress (fraction) => void
+ * @param opts.onProgress (fraction, step) => void; `step` says what is
+ *        being done, as a converter's progress lines do (convert-core.js
+ *        progressStepOf): {step: "plan", n, total, name} while it reads which
+ *        samples each program plays, {step: "zones", n, total, name, zone,
+ *        zones} while it lays out program n's, {step: "write"} at the end
  * @param opts.log (message) => void: what was cut, and how
  * @returns {Promise<{blob: Blob, cut: number, carried: number}>} `cut` how
  *          many windows were longer than 65535 frames, `carried` how many
@@ -77,7 +81,7 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
     else extent.set(at.n, [at.off, at.off + len]);
   };
   for (const i of arc.programs.keys()) {
-    onProgress?.(0.2 * i / arc.programs.length);
+    onProgress?.(0.2 * i / arc.programs.length, { step: "plan", n: i + 1, total: arc.programs.length, name: arc.programs[i].name });
     const plan = await planProgram(arc, i);
     if (!plan.carry) {
       for (const u of plan.users) { reach(u.at, u.len); if (u.r) reach(u.r, u.len); }
@@ -176,8 +180,9 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
   let cut = 0, carried = 0;
 
   for (const [i, plan] of plans.entries()) {
-    onProgress?.(0.2 + 0.8 * i / plans.length);
     const e = arc.programs[i];
+    const here = { n: i + 1, total: plans.length, name: e.name };
+    onProgress?.(0.2 + 0.8 * i / plans.length, { step: "program", ...here });
     if (plan.carry) {
       await carry(arc, b, i, plan.prog);
       carried++;
@@ -190,7 +195,9 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
 
     // Each player's place: in its sample's part, or a window of its own.
     const places = new Map();       // key → { first (old address), size, sample, ... }
-    for (const u of users) {
+    for (const [k, u] of users.entries()) {
+      // a zone reads its samples, and a long one is cut: where the time goes
+      onProgress?.(0.2 + 0.8 * (i + k / users.length) / plans.length, { step: "zones", ...here, zone: k + 1, zones: users.length });
       if (whole(u.at.n) && (!u.r || whole(u.r.n))) {
         u.parts = [];
         for (const [at, ptr] of [[u.at, u.ptr], ...(u.r && u.patch ? [[u.r, u.sptr]] : [])]) {
@@ -375,8 +382,8 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
     });
   }
 
+  onProgress?.(1, { step: "write" });
   const own = arc.version >= 3 ? await readDocs(arc) : [];
-  onProgress?.(1);
   const blob = b.build({
     source: arc.source, copyright: arc.copyright, notes: arc.notes,
     name: arc.info.INAM ?? "", comment: arc.info.ICMT ?? "", software,

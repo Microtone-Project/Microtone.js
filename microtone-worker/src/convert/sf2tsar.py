@@ -109,12 +109,13 @@ def main():
     writer = tsar_common.new_writer(out)
     sf = midi2taud.parse_sf2(args.input)
     try:
-        made = tsar_common.add_programs(writer, sf, progress=lambda f: progress(0.95 * f),
+        made = tsar_common.add_programs(writer, sf, progress=tsar_common.scaled(progress, 0, 0.95),
                                         max_layers=args.max_layers, bits=16 if args.bits16 else 8)
     finally:
         sf.close()
     if not made:
         sys.exit("error: no preset in it could be converted")
+    progress(0.95, 'write')
     if not args.bits16:
         writer.losses |= tsar.LOSS_8BIT      # a SoundFont's samples have 16 bits (§3.1)
     strings = info_strings(info)

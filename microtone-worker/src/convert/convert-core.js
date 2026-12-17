@@ -137,10 +137,25 @@ export function sfzJob(inPath, outPath, manifestPath, name, source = name, { exs
   };
 }
 
-/** The fraction in one of sf2taudify's "progress F" lines, or null. */
+const PROGRESS_LINE = /^progress ([0-9.]+)(?: (\{.*\}))?$/;
+
+/** The fraction in one of the converters' "progress F" lines, or null. */
 export function progressOf(line) {
-  const m = /^progress ([0-9.]+)$/.exec(line.trim());
+  const m = PROGRESS_LINE.exec(line.trim());
   return m ? Math.min(1, Number(m[1])) : null;
+}
+
+/** What a "progress F {…}" line says is being done (tsar_common.py
+ *  progress_printer): {step, …its fields}, or null when it says nothing. */
+export function progressStepOf(line) {
+  const m = PROGRESS_LINE.exec(line.trim());
+  if (!m?.[2]) return null;
+  try {
+    const step = JSON.parse(m[2]);
+    return step && typeof step.step === "string" ? step : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Microtone.js's own BNK→bank driver (src/convert/bnkbank.py) — installed

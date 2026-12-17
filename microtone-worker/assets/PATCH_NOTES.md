@@ -4,6 +4,25 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.4.1 (2026-12-18)
+
+**A harmonic filter for every instrument's mixing chain**: the Mixing tab has a new first piece of equipment that takes chosen harmonics out of every note, or lifts them, following each note's own pitch.
+
+- Pick which harmonics (every one, odd, even, every third, primes, octaves, all but the root) and how much (remove, −6, −12 or −24 dB, a −6 dB per octave slope, +6 dB), or write either as a Motif expression in `n`, the harmonic's number: `n % 2 == 0` for the even ones, `contains([3, 5, 7], n)` for a list, `-6 * log2(n)` for a slope. Up to 128 harmonics.
+- Or draw the levels by hand on the plot: drag across the bars, and below the floor to remove a harmonic.
+- Each note is filtered by its own pitch before it joins the chain, so the two notes of an interval never cut each other's harmonics, and the filter follows a note through slides, vibrato and pitch envelopes.
+- Real recordings are rarely exactly in tune with their notes: each harmonic finds its partial within half the filter's width, so a sample a few cents out of tune is filtered as deeply as one that is spot on. **Width** widens that reach; **Stretch** moves the harmonics onto a piano's or a bell's stretched partials; **Root offset** moves the root itself.
+- While the song plays, the plot shows the instrument's sound before and after the filter, laid out by the harmonics of its newest note.
+- Each filtered harmonic costs a little computing power for every note that sounds; the tab says how many filters a note takes.
+- Motif chains take it too, as `harmonic_filter`.
+- A song saved with a harmonic filter plays in earlier versions without it.
+
+**Soundfont conversions say what they are doing**: a soundfont being added to the library, or minified, now shows which instrument it is on and how many of its samples are done, instead of a percentage that could sit still for many minutes.
+
+- The bar moves with every sample, so a library of a few large instruments (a multisampled piano of a thousand recordings) no longer looks frozen halfway.
+- The row also says when it is starting the converter, reading the instrument files, writing the archive and putting it in the library.
+- Fixed: an SFZ instrument whose random layers missed each other by a hair (one ending at 0.500, the next starting at 0.501) went silent on about one note in seventeen, and one whose layers overlapped by as little played two samples at once as often; such slips are now taken as the layers meeting. Add the SFZ folder again to rebuild its archive.
+
 ## Version 5.4.0 (2026-12-17)
 
 **Two gigabits of sample memory**: a project's sample memory now grows from 8 MB up to 256 MB as you fill it, so big multisampled instruments, whole soundfont banks and long recordings fit without being squeezed down.

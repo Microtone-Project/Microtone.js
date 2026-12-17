@@ -1599,7 +1599,7 @@ A file **SHOULD** hold at most one `PMtf`. An editor that does not build Motif p
 
 ### 9.15 `IMix` — instrument mixing chains
 
-The **mixing chains** an instrument's voices pass through before they join the master: equalisers, dynamics, an expander or gate, a transient shaper, a saturator, a unison, a tape delay, a reverb, a limiter and a mix tool, in a fixed order. Their behaviour is specified in full in the **Engine Specification** §12.4; this section is the byte layout.
+The **mixing chains** an instrument's voices pass through before they join the master: a harmonic filter, equalisers, dynamics, an expander or gate, a transient shaper, a saturator, a unison, a tape delay, a reverb, a limiter and a mix tool, in a fixed order. Their behaviour is specified in full in the **Engine Specification** §12.4; this section is the byte layout.
 
 Instrument-scoped (the `I` prefix), so a `.tsii` bank carries the chains of its instruments. An instrument names its chain in **byte 255** of its record ([§7.1](#7-1-byte-map)); 0 there means it has none. Two or more instruments **MAY** name the same block: they then share its **settings**, and the block's **mode** says whether they share its **bus**. In **separate** mode each runs its **own** instance of the chain; in **bus** mode their voices sum into **one** bus and the chain runs once over the sum (Engine Specification §12.4). Like `sMst`, this section is one a conforming *player* **MUST** honour ([§9.8](#9-8-reading-project-data-on-a-device-that-ignores-it)). The blocks' names, which a player never needs, are `IMcn`'s ([§9.16](#9-16-imcn-mixing-chain-names)).
 
@@ -1631,11 +1631,26 @@ Every payload begins with four **common bytes**:
 | 0 | `itrm` → `expd` → `equ1` → `deq1` → `tsh1` → `comp` → `equ2` → `deq2` → `unis` → `satu` → `dlay` → `verb` → `limi` → `mxtl` |
 | 1 | `itrm` → `expd` → `equ1` → `deq1` → `tsh1` → `comp` → `equ2` → `deq2` → `unis` → `satu` → `verb` → `dlay` → `limi` → `mxtl` |
 
-Every other value is **RESERVED**. So is the identifier `tsh2`, for a second transient shaper between `comp` and `equ2`: until it is defined, a reader treats it as unknown equipment (below). A block holds only the equipment that has been **touched** — inserted into the chain at some point; equipment it does not hold is not in the chain. **Equipment does not retire once touched**: a writer **MUST** keep a piece in its block for as long as the block exists, bypassed rather than removed, and an equipment identifier, once defined, is never withdrawn or given another meaning. Blocks, on the other hand, **are** retired: a block no instrument names **SHOULD** be dropped, and an editor **MUST** do so only when it saves — never as a side effect of an edit, so an instrument taken off a chain and put back finds it as it was.
+Every other value is **RESERVED**. So is the identifier `tsh2`, for a second transient shaper between `comp` and `equ2`: until it is defined, a reader treats it as unknown equipment (below). One piece stands outside the pipeline: the **harmonic filter** `harm` acts on each **voice**, by that voice's own root, before the voice joins the bus — ahead of `itrm` in either order (Engine Specification §12.4). A block holds only the equipment that has been **touched** — inserted into the chain at some point; equipment it does not hold is not in the chain. **Equipment does not retire once touched**: a writer **MUST** keep a piece in its block for as long as the block exists, bypassed rather than removed, and an equipment identifier, once defined, is never withdrawn or given another meaning. Blocks, on the other hand, **are** retired: a block no instrument names **SHOULD** be dropped, and an editor **MUST** do so only when it saves — never as a side effect of an edit, so an instrument taken off a chain and put back finds it as it was.
 
 #### The equipment
 
 All floats are IEEE **binary32**, little-endian; every quantity that **accumulates** — an LFO's rate, a delay time — is a `U32` in **16.16 fixed point**. A reader **MUST** clamp a value outside its range rather than reject the block. Offsets are within the payload, so +0…+3 are the common bytes. "Wet/dry" says whether the dry amount means anything.
+
+**`harm` — harmonic filter** (22 + 4 × *k* + *L* bytes; wet/dry)
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | Harmonic count *k*, 0…128 |
+| +5 | `Byte[3]` | **RESERVED** |
+| +8 | `F32` | Width — 0.1…10: the bandwidth of every harmonic's filter, 1 being a twentieth of the root — and so how far each reaches to find its partial in a recording that is out of tune |
+| +12 | `F32` | Stretch *B* — 0…0.05: partial *n* sits at *n* × √(1 + *B* *n*²) × the root, as a stiff string's do; 0 is the exact multiples |
+| +16 | `F32` | Root offset, cents — −2400…+2400: where the root sits against the note the voice plays |
+| +20 | `F32 × k` | The gain of harmonics 1…*k*, dB — −∞, or −96…+24 (a value under −96 is clamped to −96; −∞ is the harmonic removed). 0 leaves a harmonic alone, and so does every harmonic past *k* |
+| +20 + 4*k* | `U16` | *L*, the length of the recipe |
+| +22 + 4*k* | `Byte[L]` | The **recipe**, UTF-8: the editor's, not the player's (below) |
+
+The recipe is how an editor wrote the gains, so that it can show them again as they were written — an editor's own text, which this format does not define and a player **MUST** ignore. An editor that does not understand a recipe **MUST** write it back unchanged unless it rewrites the gains, and **SHOULD** empty it when it does. Microtone's is three lines: two expressions of the **Taud Motif Language** in `n`, the harmonic's number — which harmonics are filtered (true or false), and by how many decibels — and the highest harmonic they are evaluated for. Gains drawn by hand have none.
 
 **`itrm` — input trim** (8 bytes; no wet/dry)
 
@@ -1768,7 +1783,7 @@ An **LFO** record: `U8` waveform (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw 
 
 #### Reading a block
 
-Any **contradictory** configuration makes a block **INVALID**: an id of 0; two blocks under one id; an undefined pipeline order; an equipment list that names a piece twice or disagrees with the records that follow it; a known payload of the wrong size for its version and counts; a dry amount on equipment that has no wet/dry; an undefined shape, slope, curve, detector (the compressor's or the expander's) or waveform; a slope on a shape that has none; an equaliser of more than 8 bands, a compressor or a transient shaper of 0 or more than 6, a unison of fewer than 2 voices or more than 8; crossovers that are not strictly ascending; a linked dynamic-EQ band whose sense fields differ from its act fields; an expander's floor above its threshold. A reader **MUST NOT** play an invalid block: the instruments that name it play as if they had none, and a reader **SHOULD** say so. A block that cannot even be delimited ends the walk.
+Any **contradictory** configuration makes a block **INVALID**: an id of 0; two blocks under one id; an undefined pipeline order; an equipment list that names a piece twice or disagrees with the records that follow it; a known payload of the wrong size for its version and counts; a dry amount on equipment that has no wet/dry; an undefined shape, slope, curve, detector (the compressor's or the expander's) or waveform; a slope on a shape that has none; an equaliser of more than 8 bands, a compressor or a transient shaper of 0 or more than 6, a unison of fewer than 2 voices or more than 8, a harmonic filter of more than 128 harmonics; crossovers that are not strictly ascending; a linked dynamic-EQ band whose sense fields differ from its act fields; an expander's floor above its threshold. A reader **MUST NOT** play an invalid block: the instruments that name it play as if they had none, and a reader **SHOULD** say so. A block that cannot even be delimited ends the walk.
 
 Equipment a reader does not know — an unknown identifier, or a known one at a payload version above the one it understands — **MUST** be skipped by playback, **SHOULD** be reported once when the file is opened, and **MUST** be written back unchanged by an editor that saves the block. A block holding nothing but unknown or bypassed equipment changes nothing.
 

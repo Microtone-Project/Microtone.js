@@ -10,16 +10,17 @@
 
 import {
   IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_EQU2, IMX_COMP, IMX_DEQ1, IMX_DEQ2, IMX_TSH1, IMX_SATU, IMX_UNIS, IMX_VERB, IMX_DLAY,
-  IMX_LIMI, IMX_MXTL, IMX_RANGE, IMX_EQ_MAX_BANDS, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS, IMX_UNIS_MIN_VOICES,
+  IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_HARM_MAX, IMX_RANGE, IMX_EQ_MAX_BANDS, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS, IMX_UNIS_MIN_VOICES,
   IMX_UNIS_MAX_VOICES, IMX_WET_APPLICABLE, FX16, defaultEquipment, defaultCompBand, defaultTshBand,
   defaultCrossovers, normaliseEquipment, isCutShape,
 } from "../../core/engine/imix.js";
 import { asList, fail } from "./values.js";
 import { str, bool, int, num, oneOf, any, readOptions } from "./options.js";
+import { evaluateRecipe, joinRecipe, HARM_DEFAULT_COUNT } from "../doc/harmrecipe.js";
 
 /** The pieces by the name a program gives them, in the chain's own order. */
 export const CHAIN_PIECES = Object.freeze({
-  input_trim: IMX_ITRM, expander: IMX_EXPD, equaliser_1: IMX_EQU1, dynamic_eq_1: IMX_DEQ1, transient_shaper_1: IMX_TSH1, compressor: IMX_COMP,
+  harmonic_filter: IMX_HARM, input_trim: IMX_ITRM, expander: IMX_EXPD, equaliser_1: IMX_EQU1, dynamic_eq_1: IMX_DEQ1, transient_shaper_1: IMX_TSH1, compressor: IMX_COMP,
   equaliser_2: IMX_EQU2, dynamic_eq_2: IMX_DEQ2, unison: IMX_UNIS, saturator: IMX_SATU,
   tape_delay: IMX_DLAY, reverb: IMX_VERB, limiter: IMX_LIMI, mix_tool: IMX_MXTL,
 });
@@ -117,6 +118,10 @@ const PIECE = {
   [IMX_MXTL]: {
     on: bool, gain: ranged("mxGainDb"), width: ranged("mxWidth"), swap: bool, invert_left: bool,
     invert_right: bool, remove_dc: bool,
+  },
+  [IMX_HARM]: {
+    on: bool, mix, harmonics: any, level: any, up_to: int(1, IMX_HARM_MAX), gains: any,
+    width: ranged("harmWidth"), stretch: ranged("harmStretch"), root_offset: ranged("harmCents"),
   },
 };
 PIECE[IMX_EQU2] = PIECE[IMX_EQU1];
@@ -228,10 +233,62 @@ function pieceOf(id, v, what) {
       for (const [k, to] of [["gain", "gainDb"], ["width", "width"], ["swap", "swap"], ["invert_left", "invL"],
         ["invert_right", "invR"], ["remove_dc", "removeDc"]]) if (o[k] !== undefined) e[to] = o[k];
       break;
+    case IMX_HARM:
+      harmOf(e, o, what);
+      break;
     default: throw fail(`internal error: no piece ${id}`);
   }
   if (!IMX_WET_APPLICABLE.has(id)) e.dry = 0;
   return normaliseEquipment(id, e);
+}
+
+/** A harmonic's level written in a list of gains: dB, or none (removed). */
+const harmLevel = (v, what) => {
+  if (v === null) return -Infinity;
+  const [lo, hi] = IMX_RANGE.harmGainDb;
+  if (typeof v !== "number" || !Number.isFinite(v)) throw fail(`${what} must be a number of dB, or none to remove the harmonic`);
+  if (v < lo || v > hi) throw fail(`${what} must be ${lo}…${hi} dB (or none to remove it), not ${v}`);
+  return v;
+};
+
+/**
+ * The harmonic filter, in the tab's words: `harmonics` and `level` — each the
+ * function writer's expression in n (a string), or `harmonics` a list of
+ * harmonic numbers and `level` a number of dB — worked out up to `up_to`, as
+ * the tab works them out (so the tab shows the same recipe); or `gains`, the
+ * levels drawn by hand (none removes a harmonic).
+ */
+function harmOf(e, o, what) {
+  for (const [k, to] of [["width", "width"], ["stretch", "stretch"], ["root_offset", "cents"]]) if (o[k] !== undefined) e[to] = o[k];
+  if (o.gains !== undefined) {
+    if (o.harmonics !== undefined || o.level !== undefined || o.up_to !== undefined) {
+      throw fail(`${what}: give its gains, or harmonics and a level, not both`);
+    }
+    const list = asList(o.gains, `${what}'s gains`);
+    if (list.length > IMX_HARM_MAX) throw fail(`${what} has at most ${IMX_HARM_MAX} gains, not ${list.length}`);
+    e.gains = list.map((g, i) => harmLevel(g, `${what}'s gain ${i + 1}`));
+    e.recipe = "";
+    return;
+  }
+  if (o.harmonics === undefined && o.level === undefined) return;
+  let which = "true", count = o.up_to;
+  if (typeof o.harmonics === "string") which = o.harmonics;
+  else if (o.harmonics !== undefined) {
+    const ns = asList(o.harmonics, `${what}'s harmonics`).map((n, i) => {
+      if (!Number.isInteger(n) || n < 1 || n > IMX_HARM_MAX) throw fail(`${what}'s harmonic ${i + 1} must be a whole number 1…${IMX_HARM_MAX}, not ${n}`);
+      return n;
+    });
+    which = `contains([${ns.join(", ")}], n)`;
+    count ??= Math.max(...ns);
+  }
+  let level = "-inf";
+  if (typeof o.level === "string") level = o.level;
+  else if (o.level !== undefined) level = String(harmLevel(o.level, `${what}'s level`)).replace("-Infinity", "-inf");
+  count ??= HARM_DEFAULT_COUNT;
+  const r = evaluateRecipe(which, level, count);
+  if (r.error) throw fail(`${what}'s ${r.which ? "harmonics" : "level"}: ${r.error}${r.n ? ` (at n = ${r.n})` : ""}`);
+  e.gains = r.gains;
+  e.recipe = joinRecipe(which, level, count);
 }
 
 /**
