@@ -32,7 +32,7 @@ console.warn = (...args) => { warnings.push(args.join(" ")); warn.apply(console,
     const bytes = new Uint8Array(await (await fetch("../../assets/demo_projects/Temjin_speaki.taud")).arrayBuffer());
     const doc = new Document(parseTaud(bytes));
     // A full sample pool of 8-bit PCM — two detuned partials and a little
-    // noise, a new pitch every 64 KiB — which level 19 has to work at, so a
+    // noise, a new pitch every 64 KiB — which the save level has to work at, so a
     // save that blocked would be unmistakable.
     let x = 7;
     for (let i = 0; i < 8 * 1024 * 1024; i++) {

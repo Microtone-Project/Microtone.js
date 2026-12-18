@@ -6,18 +6,20 @@
 // `zstd -<level>` or Python's zstandard writes for the same input.
 //
 // An app reaches it through zstdCompressAll, which does the work in a module
-// worker: level 19 takes about a second on a large song, and neither save may
-// stall the page while it runs. A manual save also reports its progress
-// (compressParts), which the status bar shows in place of the unsaved dot. The worker starts on the first save and stops
-// once saves stop coming, which is also what gives back its memory — a
-// WebAssembly memory never shrinks, and level 19 on a full sample image takes
-// it to about 100 MB. Where there is no Worker (Node, the tests) the same encoder
-// runs in the calling thread.
+// worker: the higher the level, the longer it takes (level 19 is about half a
+// second on a large song), and neither save may stall the page while it runs.
+// A manual save also reports its progress (compressParts), which the status
+// bar shows in place of the unsaved dot. The worker starts on the first save
+// and stops once saves stop coming, which is also what gives back its memory —
+// a WebAssembly memory never shrinks, and a high level on a full sample image
+// takes it to about 100 MB. Where there is no Worker (Node, the tests) the same
+// encoder runs in the calling thread.
 
-/** Autosave: as fast as the gzip it replaces, about a tenth smaller. */
-export const ZSTD_LEVEL_AUTOSAVE = 9;
-/** Save, Save As, export, upload: slower, about a sixth smaller than gzip. */
-export const ZSTD_LEVEL_SAVE = 19;
+/** Autosave: the lightest level, so a copy is written almost at once. */
+export const ZSTD_LEVEL_AUTOSAVE = 3;
+/** Save, Save As, export, upload: a middle level, several times faster than 19
+ *  for 5–16 % more bytes on the demo songs (Huygens' Clock: 0.5 s → 50 ms). */
+export const ZSTD_LEVEL_SAVE = 7;
 
 // ── the encoder, in the thread that loads it ──
 
@@ -43,7 +45,7 @@ async function instantiate() {
 }
 
 /** Bytes per step of a streamed frame: about 30 progress updates for a full
- *  sample image, each a few tens of milliseconds of level-19 work. */
+ *  sample image, each a few tens of milliseconds of save-level work. */
 export const ZSTD_STEP = 256 * 1024;
 
 class ZstdEncoder {
@@ -58,7 +60,7 @@ class ZstdEncoder {
    * With `onStep`, the frame is streamed instead, ZSTD_STEP bytes at a time,
    * and `onStep(n)` hears of each step's `n` bytes as it finishes — the only
    * way a save can show how far it has got. A streamed frame is not byte for
-   * byte the one-shot frame (its blocks end where its steps do; at level 19,
+   * byte the one-shot frame (its blocks end where its steps do; at the save level,
    * under a tenth of a percent either way), but it is just as fixed by input
    * and level.
    */

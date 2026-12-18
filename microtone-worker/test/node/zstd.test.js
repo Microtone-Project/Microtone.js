@@ -92,7 +92,7 @@ test("a streamed frame is the same bytes every time, and within half a percent o
   zstd.compress(songish(5000), ZSTD_LEVEL_AUTOSAVE); // a one-shot in between changes nothing
   assert.ok(same(a, zstd.compress(image, ZSTD_LEVEL_SAVE, step)));
   const oneShot = zstd.compress(image, ZSTD_LEVEL_SAVE);
-  // Measured at level 19: −0.03 % (WHEN) to +0.09 % (this one).
+  // Measured at the save level (7): +0.39 % here; at 19 it was −0.03 % to +0.09 %.
   assert.ok(Math.abs(a.length - oneShot.length) <= oneShot.length / 200,
     `streamed ${a.length}, one-shot ${oneShot.length}`);
 });
@@ -132,13 +132,13 @@ test("the frame header records the content size (a frame with no checksum)", asy
   }
 });
 
-test("level 19 is smaller than level 9, which is smaller than gzip", async () => {
+test("the save level is smaller than the autosave level, which is smaller than gzip", async () => {
   const doc = parseTaud(temjin);
   const zstd = await loadZstd();
   const gz = comp(doc.sampleInstImage).length;
-  const z9 = zstd.compress(doc.sampleInstImage, ZSTD_LEVEL_AUTOSAVE).length;
-  const z19 = zstd.compress(doc.sampleInstImage, ZSTD_LEVEL_SAVE).length;
-  assert.ok(z19 < z9 && z9 < gz, `gzip ${gz}, zstd-9 ${z9}, zstd-19 ${z19}`);
+  const za = zstd.compress(doc.sampleInstImage, ZSTD_LEVEL_AUTOSAVE).length;
+  const zs = zstd.compress(doc.sampleInstImage, ZSTD_LEVEL_SAVE).length;
+  assert.ok(zs < za && za < gz, `gzip ${gz}, zstd-${ZSTD_LEVEL_AUTOSAVE} ${za}, zstd-${ZSTD_LEVEL_SAVE} ${zs}`);
 });
 
 // writeTaudWith is writeTaud with a different compressor: given gzip it must
