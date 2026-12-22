@@ -19,6 +19,7 @@ import * as opfs from "../storage/opfs.js";
 import { downloadBlob } from "../storage/import-export.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { decodeProjectString, encodeProjectString } from "../../core/format/names.js";
+import { loadErrorText } from "./loaderror.js";
 
 export const PACK_EXT = ".tsii";
 
@@ -125,7 +126,7 @@ export async function addPackFiles(files, { confirmReplace, failed = () => {} })
       bytes = new Uint8Array(await f.arrayBuffer());
       pack = readPackStrings(bytes);
     } catch (err) {
-      failed(f.name, err);
+      failed(f.name, new Error(await loadErrorText(err, bytes)));
       continue;
     }
     if (stored.has(file) && !(await confirmReplace(packTitle(file)))) continue;

@@ -95,7 +95,7 @@ A file whose magic does not match is **INVALID**.
 
 A version-2 reader **MUST** accept version-1 files and translate their cue images into the version-2 layout on load (see [§6.3](#6-3-legacy-version-1-cue-sheet)). Writers **SHOULD** emit version 3; an editor **SHOULD** upgrade a legacy file to it as it opens it ([§5.2](#upgrading-a-legacy-song)).
 
-Version numbers above 3 are unassigned; a decoder that does not recognise a version **MUST** stop rather than guess.
+Version numbers above 3 are unassigned; a decoder that does not recognise a version **MUST** stop rather than guess. It can still say which application wrote the file, where the file does ([§9.24](#9-24-xver-saving-application)).
 
 ### 2.2 Signature
 
@@ -1163,7 +1163,7 @@ Both are the same container with parts omitted.
 
 - The song count is 0 and there is no song table.
 - The version byte's kind bits are `10`.
-- Project Data carries only instrument- and sample-scoped sections — those whose FourCC begins with `I` or `S` — and, **OPTIONALLY**, `PNam`, `PCpr` and `PMsg` (§9.2).
+- Project Data carries only instrument- and sample-scoped sections — those whose FourCC begins with `I` or `S` — and, **OPTIONALLY**, `PNam`, `PCpr` and `PMsg` (§9.2), and `xVer` ([§9.24](#9-24-xver-saving-application)).
 
 A `.tsii` that is an instrument pack in its own right **MAY** carry `PNam`, `PCpr` and `PMsg`: the pack's name, copyright notice and message, encoded as §9.2 describes. They belong to the PACK, not to any project: they are not the strings of the project the bank was taken from, and a reader that loads a `.tsii` into a project, or starts a project from one, **MUST NOT** take them as that project's. No other `P` section **MAY** appear in a `.tsii`.
 
@@ -1171,7 +1171,7 @@ A `.tsii` that is an instrument pack in its own right **MAY** carry `PNam`, `PCp
 
 - The compressed size of the sample and instrument image is 0 and the image is absent.
 - The version byte's kind bits are `11`.
-- Project Data carries only pattern- and song-scoped sections — those whose FourCC begins with `p` or `s`.
+- Project Data carries only pattern- and song-scoped sections — those whose FourCC begins with `p` or `s` — and the file's own, `xHDR` and `xVer`.
 
 The intended use case is compiling a collection of MIDI files against one SoundFont: the SoundFont becomes one `.tsii`, and each MIDI becomes a `.tpif`. Loading a `.tpif` applies it over whatever bank is currently resident, so the two must be loaded in order. A `.tsii` plus a `.tpif` combine to exactly the `.taud` that a single-file conversion of the same source would have produced.
 
@@ -1199,6 +1199,7 @@ FourCC prefixes indicate scope, and `.tsii`/`.tpif` splitting relies on them:
 | `p` | Pattern |
 | `S` | Sample |
 | `s` | Song |
+| `x` | The file itself |
 
 Following FourCC are reserved and **MUST NOT** be used: `RIFF`, `RIFX`, `LIST`, `FORM`, `PROP`, `JUNK`, `PAD `, `CAT `, and `INFO`.
 
@@ -2040,6 +2041,15 @@ A forward loop with a **crossfade** fades the frames before its start in over th
 
 An entry whose version a reader does not know, or with a reserved bit set, or with *n* above 8, has a meaning a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. A writer **SHOULD** therefore write version-0 entries before any later version's. Two entries naming one record, or one patch, are **INVALID**, and so is a loop whose end is not past its start or past the sample length.
 
+### 9.24 `xVer` — saving application
+
+The application that last saved the file, and its version: UTF-8 text, the application's name, one space and the version, as numbers separated by dots — `Microtone 5.4.3`. A pre-release suffix **MAY** follow the numbers (`6.0.0-beta.1`). A terminating `NUL` is **OPTIONAL**. Any of the three container kinds **MAY** carry it. The header's signature ([§2.2](#2-2-signature)) says what first made a file and is usually kept from save to save; this section says what wrote the bytes at hand.
+
+It is for **diagnostics only**: it never changes what a file means, a player **MUST** ignore it, and a reader **MUST NOT** refuse a file for what it says. Its use is when reading fails. A reader that cannot read a file, and finds a later version of its own application named here, **SHOULD** tell the person so along with the error, because updating is the likely remedy. The header's Project Data offset leads to it without decompressing anything, so it can be read off a file whose sections cannot be. Versions are compared number by number (`5.4.10` is after `5.4.3`), and only between versions of one application. A file without the section, which is every file written before it was defined, says nothing about its version.
+
+- A writer **SHOULD** make it the first section, where damage further on does not hide it.
+- A writer that saves an existing file **SHOULD** replace the section with its own. An editor that finds a **later version of itself** named **SHOULD** leave that one in place: it carries the sections it does not know through a save unchanged ([§9](#9-project-data)), so the file still holds what only the later version understands.
+
 ## 10. Validity checklist
 
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
@@ -2124,3 +2134,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-16 | The sample pool is 8, 16, 32, 64, 128 or 256 MiB ([§3](#3-sample-and-instrument-image)), read off the image's length, the instrument bin right after it; a file with the 8 MiB pool is unchanged. A metainstrument is recognised by **bit 31** of its sample pointer alone ([§7](#7-instrument-records)); writers still put `$FFFF` in its high half. A formant instrument and its lyric recipes, whose pointers are 24 bits, are made from the first 16 MiB ([§7.6](#pool-references)) |
 | 2026-12-16 | LFO waveform 7, **smooth random** ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): byte 186's `www` and an `Ixmp` patch's byte 30, and `S $3B`/`$3F` (and the same for `S $4x`, `S $5x`), which were reserved. Waveform 7 read as random before, and no writer made it |
 | 2026-12-17 | `IMix` LFO waveform 6, **smooth random** ([§9.15](#9-15-imix-instrument-mixing-chains), [Engine Spec §12.4](TAUD_ENGINE_SPEC.md#12-4-instrument-mixing-chains)). A reader that predates it finds the waveform undefined and drops the block as invalid, so the instruments play dry there |
+| 2026-12-22 | `xVer` — the application that last saved the file, and its version ([§9.24](#9-24-xver-saving-application)), so that a reader that fails on a file can say it comes from a later version. Nothing a player reads changed |

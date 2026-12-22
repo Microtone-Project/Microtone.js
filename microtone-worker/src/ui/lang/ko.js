@@ -377,6 +377,7 @@ export default {
   "status.importFailed": "{name} 가져오기 실패: {err}",
   "status.parseError": "구문 분석 오류: {err}",
   "status.parseErrorIn": "{name} 구문 분석 오류: {err}",
+  "status.newerVersion": "더 새로운 버전의 Microtone에서 저장한 파일입니다(파일: {made}, 현재: {own}). Microtone을 업데이트한 뒤 다시 여세요.",
   "status.tpifNeedsBank": "{name}에는 패턴만 있습니다 — 짝이 되는 .tsii 뱅크를 선택하세요",
   "status.noBankIn": "{name}에는 샘플+악기 뱅크가 없습니다",
   // ── 시작 화면 ──
@@ -861,7 +862,6 @@ export default {
   "ipack.colPack": "팩",
   "ipack.colSaved": "저장한 시각",
   "ipack.none": "아직 악기 팩이 없습니다 — 악기 보기의 내보내기…가 이곳에 저장합니다",
-  "ipack.notPack": "{name}은(는) 악기 팩이 아닙니다: {err}",
   "ipack.importShort": "가져오기",
   "ipack.import": "이 팩의 악기를 열린 프로젝트로 가져옵니다",
   "ipack.importNoProject": "가져올 프로젝트를 먼저 여세요",

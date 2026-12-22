@@ -53,6 +53,7 @@ import { gunzipSync } from "../../core/vendor/fflate.esm.js";
 import { showBanner } from "./components/banner.js";
 import { showNotice } from "./components/modal.js";
 import { t } from "./i18n.js";
+import { loadErrorText } from "./loaderror.js";
 import { pref } from "./prefs.js";
 
 const EXT = ".tsar";
@@ -303,8 +304,12 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
 /** An instrument bank's bytes (.tsii) as an archive's (§10), named `title`. */
 async function bankArchive(bytes, title, source) {
   let bank;
-  try { bank = parseTaud(bytes); } catch { bank = null; }
-  if (bank?.kind !== "tsii") throw new Error(t("sf.notTsii"));
+  try {
+    bank = parseTaud(bytes);
+  } catch (err) {
+    throw new Error(await loadErrorText(err, bytes));
+  }
+  if (bank.kind !== "tsii") throw new Error(t("sf.notTsii"));
   const { buildBankTsar } = await import("../doc/tsarexport.js");
   try {
     const { blob } = buildBankTsar(bank, { source, name: title, docs: await tsarDocs() });

@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
 import { comp, decomp } from "../../core/format/compress.js";
+import { decompress } from "../../core/vendor/fzstd.esm.js";
 import {
   loadZstd, zstdCompressAll, ZSTD_LEVEL_AUTOSAVE, ZSTD_LEVEL_SAVE, ZSTD_STEP,
 } from "../../core/format/zstd.js";
@@ -21,7 +22,7 @@ import { withSaveProgress, saveInProgress } from "../../src/ui/saveprogress.js";
 
 const demoDir = fileURLToPath(new URL("../../assets/demo_projects/", import.meta.url));
 const temjin = new Uint8Array(await readFile(demoDir + "Temjin_speaki.taud"));
-const ambi = new Uint8Array(await readFile(demoDir + "WHEN_AMBI.taud"));
+const huygens = new Uint8Array(await readFile(demoDir + "Huygens_clock.taud")); // format 3
 
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
 const isZstd = (b) => ZSTD_MAGIC.every((m, i) => b[i] === m);
@@ -64,6 +65,19 @@ for (const n of [0, 1, 37, 131071, 131072, 131073, 2 * 131072, SAMPLEINST_SIZE])
     }
   });
 }
+
+// VENDOR-VERSIONS.md, "fzstd carries one patch": upstream compares the output
+// buffer with a number, which spells it out as a string — a 256 MiB image
+// threw "Invalid string length" in V8, and every load took several times longer.
+test("fzstd never turns the output buffer into a string", async () => {
+  const src = songish(300000);
+  const out = new Uint8Array(src.length);
+  for (const f of ["toString", "valueOf", "join", Symbol.toPrimitive]) {
+    out[f] = () => { throw new Error(`the buffer's ${String(f)} was called: re-apply the patch`); };
+  }
+  decompress((await loadZstd()).compress(src, ZSTD_LEVEL_SAVE), out);
+  assert.ok(same(out.subarray(), src)); // a view, without the traps
+});
 
 // The streamed frame a save that shows its progress writes: every step a
 // whole ZSTD_STEP but the last, an exact multiple of steps, a single step.
@@ -145,7 +159,7 @@ test("the save level is smaller than the autosave level, which is smaller than g
 // write the very same file, for every container kind.
 for (const kind of ["taud", "tsii", "tpif"]) {
   test(`writeTaudWith(gzip) writes exactly what writeTaud writes — .${kind}`, async () => {
-    for (const bytes of [temjin, ambi]) {
+    for (const bytes of [temjin, huygens]) {
       const parsed = { ...parseTaud(bytes), kind };
       const viaAsync = await writeTaudWith(parsed, async (raw) => raw.map((b) => comp(b)));
       assert.ok(same(viaAsync, writeTaud(parsed)));
@@ -154,7 +168,7 @@ for (const kind of ["taud", "tsii", "tpif"]) {
 }
 
 test("a zstd save parses back to the same document as a gzip one", async () => {
-  for (const bytes of [temjin, ambi]) {
+  for (const bytes of [temjin, huygens]) {
     const parsed = parseTaud(bytes);
     const packed = await writeTaudWith(parsed, (raw) => zstdCompressAll(raw, ZSTD_LEVEL_SAVE));
     const gz = writeTaud(parsed);

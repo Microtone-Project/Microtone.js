@@ -20,6 +20,7 @@ import { importBankOp } from "../../doc/ops.js";
 import { pickFile } from "../../storage/import-export.js";
 import { listSf2Presets, buildSf2Bank, listBnkPresets, buildBnkBank } from "../../convert/convert.js";
 import { t } from "../i18n.js";
+import { loadErrorText } from "../loaderror.js";
 import { actionRow } from "../components/actions.js";
 import { showModal, showAlert } from "../components/modal.js";
 import { addSoundfontFiles } from "../sflibrary.js";
@@ -84,7 +85,7 @@ export async function importFromBank(store, fileName, fileBytes) {
     if (parsed.kind === "tpif") throw new Error("a .tpif carries patterns only — no instruments");
     src = new Document(parsed);
   } catch (err) {
-    showAlert(t("import.cantRead", { name: file.name, err: err.message }));
+    showAlert(t("import.cantRead", { name: file.name, err: await loadErrorText(err, fileBytes) }));
     return null;
   }
   const inventory = bankInventory(src);

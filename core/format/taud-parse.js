@@ -6,7 +6,7 @@
 
 import {
   TAUD_MAGIC, PROJ_MAGIC,
-  TAUD_VERSION_MASK, TAUD_XHDR_FLAG,
+  TAUD_VERSION_MASK, TAUD_VERSION_WIDE, TAUD_XHDR_FLAG,
   TAUD_KIND_MASK, TAUD_KIND_FULL, TAUD_KIND_SAMPLEINST, TAUD_KIND_PATTERN,
   TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
   SAMPLEINST_SIZE, SAMPLEBIN_SIZE, INSTBIN_SIZE, imagePoolSize,
@@ -129,6 +129,28 @@ export function parseSMetSection(payload) {
 }
 
 /**
+ * The Project-Data sections of a container's bytes, [{fourcc, payload}] in file
+ * order, the payloads views of `file`: none when it carries no Project Data,
+ * and a section cut short by the end of the file ends the list.
+ */
+export function projectDataSections(file) {
+  const sections = [];
+  const projOff = u32(file, 14);
+  if (projOff === 0 || projOff + 16 > file.length) return sections;
+  for (let i = 0; i < 8; i++) if (file[projOff + i] !== PROJ_MAGIC[i]) return sections;
+  let p = projOff + 16;
+  while (p + 8 <= file.length) {
+    const fc = fourcc(file, p);
+    const secLen = u32(file, p + 4);
+    const payload = p + 8;
+    if (payload + secLen > file.length) break;
+    sections.push({ fourcc: fc, payload: file.subarray(payload, payload + secLen) });
+    p = payload + secLen;
+  }
+  return sections;
+}
+
+/**
  * Parse a Taud container.
  * @param {Uint8Array} file
  * @returns parsed structure:
@@ -159,7 +181,6 @@ export function parseTaud(file) {
   const version = file[8];
   const numSongs = file[9];
   const compSize = u32(file, 10);
-  const projOff = u32(file, 14);
   let signature = "";
   for (let i = 18; i < 32; i++) signature += String.fromCharCode(file[i]);
 
@@ -170,24 +191,13 @@ export function parseTaud(file) {
     kindBits === TAUD_KIND_FULL ? "taud" : null;
   if (kind === null) throw new Error(`taud: invalid container kind bits 0b01`);
   const fmtVer = version & TAUD_VERSION_MASK;
+  // §2.1: a version this reader does not know is stopped at, not guessed at.
+  if (fmtVer > TAUD_VERSION_WIDE) {
+    throw new Error(`taud: format version ${fmtVer} is newer than this reader knows (${TAUD_VERSION_WIDE})`);
+  }
 
   // ── Project Data sections (walked first: the xHDR 64-ch flag changes the cue stride) ──
-  const projSections = [];
-  if (projOff !== 0 && projOff + 16 <= file.length) {
-    let prjOk = true;
-    for (let i = 0; i < 8; i++) if (file[projOff + i] !== PROJ_MAGIC[i]) { prjOk = false; break; }
-    if (prjOk) {
-      let p = projOff + 16;
-      while (p + 8 <= file.length) {
-        const fc = fourcc(file, p);
-        const secLen = u32(file, p + 4);
-        const payload = p + 8;
-        if (payload + secLen > file.length) break;
-        projSections.push({ fourcc: fc, payload: file.subarray(payload, payload + secLen) });
-        p = payload + secLen;
-      }
-    }
-  }
+  const projSections = projectDataSections(file);
   const findSec = (fc) => projSections.find((s) => s.fourcc === fc);
 
   const is64Channel =

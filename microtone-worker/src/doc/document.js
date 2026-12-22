@@ -49,6 +49,7 @@ import {
   IREL_FOURCC, parseReleaseSection, buildReleaseSection, releaseGuard,
 } from "../../core/format/release-section.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
+import { stampFileVersion } from "../../core/format/version-section.js";
 import { comp } from "../../core/format/compress.js";
 import { zstdCompressAll } from "../../core/format/zstd.js";
 
@@ -264,6 +265,14 @@ export function scaleBeat(v, { mul = 0, div = 0 } = {}) {
   if (mul) return Math.min(255, v * mul);
   if (div) return Math.max(1, Math.round(v / div));
   return v;
+}
+
+/** Who saves: {app, version}, which toSaveBytes writes into every file (§9.24)
+ *  — null, and files say nothing, until the app has told it (app.js; the
+ *  command-line tools never do, so their builds stay the same bytes). */
+let savedBy = null;
+export function setSavedBy(app, version) {
+  savedBy = version ? { app, version } : null;
 }
 
 export class Document {
@@ -1709,9 +1718,14 @@ export class Document {
    *
    * `onProgress(done, total)`, for a save that shows its progress, follows the
    * compression in bytes of input (zstdCompressAll).
+   *
+   * The file says which version saved it (setSavedBy), for the error an older
+   * one may meet on it.
    */
   toSaveBytes(level, onProgress = null) {
-    return writeTaudWith(this._writerInput(), (raw) =>
+    const input = this._writerInput();
+    if (savedBy) input.projSections = stampFileVersion(input.projSections, savedBy);
+    return writeTaudWith(input, (raw) =>
       zstdCompressAll(raw, level, onProgress).catch((err) => {
         console.warn(`Save: Zstandard unavailable (${err.message}); writing gzip`);
         return raw.map((bytes) => comp(bytes));

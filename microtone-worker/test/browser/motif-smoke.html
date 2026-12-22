@@ -222,6 +222,8 @@ song { title: "Twice", bars: 2, bar_rows: 8, tuning: "12-TET" }
         const t1 = performance.now();
         await view.runBuild();
         await waitFor(() => store.doc && view.job === null && view.origin === "doc" && store.doc.dirty, 600000);
+        // …but for the version the app puts in what it saves, which the command line does not
+        (await win.eval(`import("${new URL("../../src/doc/document.js", location.href)}")`)).setSavedBy(null, null);
         const built = await store.doc.toSaveBytes(19);
         const want = await fetchBytes("../../assets/demo_projects/Huygens_clock.taud");
         let same = built.length === want.length;

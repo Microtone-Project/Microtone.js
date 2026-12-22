@@ -9,7 +9,15 @@ worklet — compression is a load/save-time concern only.
 | `fzstd.esm.js` | fzstd | 0.1.1 | https://unpkg.com/fzstd@0.1.1/esm/index.mjs | zstd decompress (load path; TSVM's "gzip" namespace actually writes zstd frames) |
 | `zstd-compress.wasm.js` | Zstandard (BSD-3-Clause) | 1.5.7 | https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz | zstd COMPRESS, for saves: built here, see below |
 
-To update fflate or fzstd: re-download from the URL, bump this table, run `node --test test/node/` from `microtone-worker/`.
+To update fflate or fzstd: re-download from the URL, bump this table, re-apply fzstd's patch below, run `node --test test/node/` from `microtone-worker/`.
+
+**fzstd carries one patch**: `rzfh` compares its `w` with `=== 1` and `!== 1`
+where upstream has `== 1` and `!= 1`. `w` is the output buffer when a caller
+passes one, and comparing a typed array with a number first writes the whole
+array out as a string: some 70 ms and tens of megabytes for an 8 MiB sample
+image, and past V8's string limit (`Invalid string length`) for a 256 MiB one,
+which Chromium and the desktop app therefore could not open. `zstd.test.js`
+fails without it.
 
 ## zstd-compress.wasm.js — built here, not downloaded
 

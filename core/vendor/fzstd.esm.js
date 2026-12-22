@@ -100,14 +100,17 @@ var rzfh = function (dat, w) {
         }
         if (ws > 2145386496)
             err(1);
-        var buf = new u8((w == 1 ? (fss || ws) : w ? 0 : ws) + 12);
+        // Microtone patch (VENDOR-VERSIONS.md): === and !==, not == and !=. `w` may
+        // be the output buffer, and comparing a typed array with a number spells
+        // the whole array as a string first.
+        var buf = new u8((w === 1 ? (fss || ws) : w ? 0 : ws) + 12);
         buf[0] = 1, buf[4] = 4, buf[8] = 8;
         return {
             b: bt + fsb,
             y: 0,
             l: 0,
             d: di,
-            w: (w && w != 1) ? w : buf.subarray(12),
+            w: (w && w !== 1) ? w : buf.subarray(12),
             e: ws,
             o: new i32(buf.buffer, 0, 3),
             u: fss,

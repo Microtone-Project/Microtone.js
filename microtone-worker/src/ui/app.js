@@ -3,7 +3,7 @@
 // + Cues + Files views. Samples/Instruments/Project views come with M7.
 
 import { parseTaud } from "../../core/format/taud-parse.js";
-import { Document, combineTpif, BANK_SECTIONS } from "../doc/document.js";
+import { Document, combineTpif, setSavedBy, BANK_SECTIONS } from "../doc/document.js";
 import { tsarBank, tsarPoolNeed } from "../doc/tsarbank.js";
 import { bankParsed } from "../../core/format/tsar.js";
 import { SAMPLEINST_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
@@ -42,7 +42,7 @@ import { showHelp } from "./popups/help.js";
 import { showAbout } from "./popups/about.js";
 import { showWarmthSplash } from "./popups/warmth.js";
 import { showNewProject } from "./popups/newproject.js";
-import { showModal, showNotice, showConfirm } from "./components/modal.js";
+import { showModal, showNotice, showConfirm, showAlert } from "./components/modal.js";
 import * as opfs from "../storage/opfs.js";
 import { carryOverFromOpfs, oldAppCopy, oldAppTold } from "../storage/carry-over.js";
 import { startDesktopUpdates } from "./desktopupdates.js";
@@ -71,6 +71,8 @@ import { initI18n, applyDom, t, pickerLangs, changeLang, onLangChange, currentLa
 import { escapeNonAscii, unescapeName } from "../../core/format/names.js";
 import { ZSTD_LEVEL_SAVE, ZSTD_LEVEL_AUTOSAVE } from "../../core/format/zstd.js";
 import { appSignature } from "../../core/format/taud-const.js";
+import { appVersion } from "./popups/about.js";
+import { FILE_APP, newerVersionNote } from "./loaderror.js";
 import { withSaveProgress, saveInProgress } from "./saveprogress.js";
 import { loadCanvasFonts, refreshCanvasFont } from "./fonts.js";
 import { startControlEnhancer } from "./components/spinner.js";
@@ -98,6 +100,7 @@ applyDom(); // translate the static index.html chrome
 
 const $ = (id) => document.getElementById(id);
 applyPolyphony(); // offline renders follow it from the start (item 355)
+appVersion().then((v) => setSavedBy(FILE_APP, v)); // every file saved from here on says so
 // The person's settings that shape the grids (item 412), before any view is
 // built: the arguments' width, and what a project opens with.
 setNarrowArguments(pref("interface.narrow_arguments"));
@@ -321,6 +324,15 @@ function loadPath(path, bytes) {
   return loadBytes(name, bytes, { folder });
 }
 
+/** A Taud file that would not open: the status bar says what broke (`key`),
+ *  and, when a newer Microtone saved the file, a notice says that too. */
+async function openFailed(name, err, bytes, key) {
+  console.error(`APP: ${name} would not open:`, err);
+  $("stFile").textContent = t(key, { name, err: err.message });
+  const note = await newerVersionNote(bytes);
+  if (note !== null) showAlert(t("import.cantRead", { name, err: `${err.message}. ${note}` }));
+}
+
 async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = false,
                                         rpb = null,
                                         trimPatches = false, stereoSamples = false,
@@ -380,7 +392,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   try {
     parsed ??= parseTaud(bytes);
   } catch (err) {
-    $("stFile").textContent = t("status.parseError", { err: err.message });
+    await openFailed(name, err, bytes, "status.parseError");
     return;
   }
 
@@ -428,10 +440,11 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
       $("stFile").textContent = t("status.tpifNeedsBank", { name });
       const bankFile = await pickFile(".tsii,.taud", t("dialog.tpifBank", { name }));
       if (!bankFile) return;
+      const bankBytes = new Uint8Array(await bankFile.arrayBuffer());
       try {
-        bank = parseTaud(new Uint8Array(await bankFile.arrayBuffer()));
+        bank = parseTaud(bankBytes);
       } catch (err) {
-        $("stFile").textContent = t("status.parseErrorIn", { name: bankFile.name, err: err.message });
+        await openFailed(bankFile.name, err, bankBytes, "status.parseErrorIn");
         return;
       }
       if (!bank.sampleInstImage) {
@@ -449,19 +462,28 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   if (store.doc?.dirty) {
     if (!(await showConfirm(t("confirm.discardNamed", { name: store.fileName ?? t("common.currentProject") })))) return false;
   }
+  // Built whole before the open project is let go: a file that parses and
+  // still cannot be made a project of leaves that one as it is.
+  let doc;
+  const openedVersion = parsed.fmtVer ?? 2;
+  try {
+    doc = new Document(parsed);
+    // Format 3 is the only format the editor writes (file format §5.1): a
+    // version-1/2 project widens as it opens, its notes onto the 65536-TET grid.
+    // The file itself is untouched until it is saved.
+    if (!doc.wideCells) doc.upgradeToWideCells();
+    // …and its instruments' volume envelopes go to 0…255 like its other volumes
+    // (§7.2, byte 14 bit 6), an old format-3 project's included.
+    doc.upgradeVolEnvelopes();
+    // An auto-vibrato fades in by its sweep or its rate, never both (the engine
+    // plays the sweep): the Instruments view shows one.
+    doc.settleVibratoFades();
+  } catch (err) {
+    await openFailed(name, err, bytes, "status.parseError");
+    return;
+  }
   store.audio?.stop(0);
-  store.doc = new Document(parsed);
-  // Format 3 is the only format the editor writes (file format §5.1): a
-  // version-1/2 project widens as it opens, its notes onto the 65536-TET grid.
-  // The file itself is untouched until it is saved.
-  const openedVersion = store.doc.fmtVer ?? 2;
-  if (!store.doc.wideCells) store.doc.upgradeToWideCells();
-  // …and its instruments' volume envelopes go to 0…255 like its other volumes
-  // (§7.2, byte 14 bit 6), an old format-3 project's included.
-  store.doc.upgradeVolEnvelopes();
-  // An auto-vibrato fades in by its sweep or its rate, never both (the engine
-  // plays the sweep): the Instruments view shows one.
-  store.doc.settleVibratoFades();
+  store.doc = doc;
   store.clearMutes(); // per-song UI state (taut finishLoadCommon)
   store.clearFx2();   // …and the second effect to how a project opens
   store.fileName = name;

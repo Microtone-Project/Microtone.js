@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Load error smoke: a file from a newer Microtone says so, and a 256 MiB bank opens</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <!-- Run in real time (tools/browser-smoke.js); /hang keeps `load` pending. -->
+  <img src="/hang" hidden>
+  <iframe id="app" src="../../index.html?lang=en" style="width:1200px;height:700px"></iframe>
+  <script type="module">
+    import { readFileVersion, XVER_FOURCC, encodeFileVersion } from "../../core/format/version-section.js";
+    import { writeTaudWith } from "../../core/format/taud-write.js";
+    import { parseTaud } from "../../core/format/taud-parse.js";
+    import { zstdCompressAll, ZSTD_LEVEL_AUTOSAVE } from "../../core/format/zstd.js";
+
+    const out = [];
+    const log = (line) => {
+      out.push(line);
+      console.log("SMOKE: " + line);
+      document.getElementById("out").textContent = out.join("\n");
+    };
+    const waitFor = (fn, ms = 60000) => new Promise((resolve, reject) => {
+      const t0 = Date.now();
+      const poll = setInterval(() => {
+        let v; try { v = fn(); } catch { v = null; }
+        if (v) { clearInterval(poll); resolve(v); }
+        else if (Date.now() - t0 > ms) { clearInterval(poll); reject(new Error("timeout")); }
+      }, 50);
+    });
+    const zstd = (raw) => zstdCompressAll(raw, ZSTD_LEVEL_AUTOSAVE);
+    /** A .tsii of an empty `pool`-byte bank, saved by Microtone `version`. */
+    const bank = (version, pool = 8 * 1048576) => writeTaudWith({
+      kind: "tsii", fmtVer: 2, is64Channel: false, signature: "Microtone.js  ",
+      sampleInstImage: new Uint8Array(pool + 262144), songs: [],
+      projSections: version ? [{ fourcc: XVER_FOURCC, payload: encodeFileVersion({ app: "Microtone", version }) }] : [],
+    }, zstd);
+    const broken = (file) => { const b = file.slice(); b.fill(0xff, 36, 60); return b; };
+
+    (async () => {
+      try {
+        const own = (await (await fetch("../../package.json")).json()).version;
+        const frame = document.getElementById("app");
+        const win = await waitFor(() => frame.contentWindow?.__microtone ? frame.contentWindow : null);
+        const { store, loadBytes } = win.__microtone;
+        const $ = (sel) => win.document.querySelector(sel);
+        const alertText = () => $("dialog.modal[open]")?.textContent ?? "";
+        const dismiss = () => $("dialog.modal[open] .act-dismiss").click();
+
+        // ── What the app saves names its version ──
+        const demo = new Uint8Array(await (await fetch("../../assets/demo_projects/Eighth.taud")).arrayBuffer());
+        await loadBytes("Eighth.taud", demo, { quietUpgrade: true });
+        const doc = store.doc;
+        const by = readFileVersion(await doc.toSaveBytes(ZSTD_LEVEL_AUTOSAVE));
+        log(`a save by ${own} says ${by?.app} ${by?.version} → ${by?.app === "Microtone" && by.version === own ? "ok" : "FAIL"}`);
+
+        // ── A file that will not load, from a newer version: a notice names both ──
+        const newer = broken(await bank("99.1.0"));
+        await loadBytes("future.tsii", newer);
+        const said = await waitFor(alertText, 5000).catch(() => "");
+        const status = $("#stFile").textContent;
+        const told = said.includes("99.1.0") && said.includes(own) && said.includes("future.tsii");
+        log(`opened: "${said}" → ${told ? "ok" : "FAIL"}`);
+        log(`status bar: "${status}" → ${status.startsWith("parse error: ") ? "ok" : "FAIL"}`);
+        log(`the open project stays → ${store.doc === doc ? "ok" : "FAIL"}`);
+        dismiss();
+
+        // ── …imported into a project ──
+        const { importFromBank } = await win.eval(`import("${new URL("../../src/ui/popups/importinst.js", location.href)}")`);
+        await importFromBank(store, "future.tsii", newer);
+        const imported = alertText();
+        log(`imported: "${imported}" → ${imported.includes("99.1.0") && imported.includes(own) ? "ok" : "FAIL"}`);
+        dismiss();
+
+        // ── One that is merely broken blames nothing ──
+        for (const v of [null, own, "1.0.0"]) {
+          await loadBytes("broken.tsii", broken(await bank(v)));
+          await new Promise((r) => setTimeout(r, 200));
+          const quiet = !$("dialog.modal[open]") && $("#stFile").textContent.startsWith("parse error: ");
+          log(`broken, saved by ${v ?? "nobody"}: no notice → ${quiet ? "ok" : "FAIL"}`);
+        }
+
+        // ── A bank of the largest pool opens (it was "Invalid string length") ──
+        const big = await bank(own, 256 * 1048576);
+        const t0 = performance.now();
+        const parsed = parseTaud(big);
+        log(`a 256 MiB bank opens: ${parsed.sampleInstImage.length} bytes, ${Math.round(performance.now() - t0)} ms → ` +
+          `${parsed.sampleInstImage.length === 256 * 1048576 + 262144 ? "ok" : "FAIL"}`);
+
+        log(`FAILURES: ${out.filter((l) => l.endsWith("FAIL")).length}`);
+      } catch (err) {
+        log("ERROR: " + err.message + "\n" + err.stack);
+        log("FAILURES: 1");
+      }
+    })();
+  </script>
+</body>
+</html>

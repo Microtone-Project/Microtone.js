@@ -54,7 +54,9 @@
 #
 # The CDN's secrets: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (an R2 API
 # token with Object Read & Write on the bucket) and R2_ENDPOINT
-# (https://<account id>.r2.cloudflarestorage.com); vars.R2_BUCKET the bucket.
+# (https://<account id>.r2.cloudflarestorage.com, without the bucket's name);
+# vars.R2_BUCKET the bucket: a repository VARIABLE, not a secret (saved as a
+# secret it reads as empty here, and nothing is published).
 #
 # By hand, "publish-preview" signs the build and puts it on the CDN's preview
 # channel (desktop/preview.json — and, for the bridge's version, on GitHub's
@@ -678,6 +680,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # Named, bash runs with pipefail; the runner's default shell does not, and
+    # a failed publish piped into tee passed for a release (5.4.1, 5.4.2).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
@@ -697,6 +704,21 @@ jobs:
         run: |
           node desktop-qt/tools/cdn-publish.js release dist "$VERSION" | tee cdn.txt
           { echo "### On the CDN"; echo '```'; cat cdn.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # What an installed copy will ask for, asked before the version is marked
+      # released: the manifest is this version's, and every file it names is there.
+      - name: The CDN answers with it
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          curl -fsS --retry 5 --retry-all-errors -o live.json https://cdn.microtone.cc/desktop/stable.json
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync("live.json", "utf8"));
+            if (m.version !== process.env.VERSION) throw new Error(`the CDN offers ${m.version}, not ${process.env.VERSION}`);
+            console.log([...new Set(Object.values(m.platforms).map((p) => p.url))].join("\n"));' > urls.txt
+          while read -r url; do
+            curl -fsSI --retry 5 --retry-all-errors -o /dev/null "$url"
+            echo "there: $url"
+          done < urls.txt
       - name: The bridge for the Tauri build's copies
         if: needs.version.outputs.version == env.GITHUB_BRIDGE
         env:
@@ -746,6 +768,9 @@ jobs:
     needs: [version, release]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash  # with pipefail, as in the release job
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4

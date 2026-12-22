@@ -3178,6 +3178,7 @@ current state of it.
 - **Save** (**Ctrl+S**) writes the current project into OPFS — or, for an [online project](#online-projects), back online; **Save As…** writes it into OPFS under a new name, in the folder on show.
 - While a project has **unsaved changes**, a dot sits after its name in the status bar. During a save, that dot becomes a **progress bar**; the project is compressed in the background, so you can keep working, and anything you change while the bar is up stays unsaved — the dot comes back — until you save again.
 - The app **autosaves** 45 seconds after your last edit. If the browser closes with unsaved work, the next visit offers to recover it; declining discards the autosave. A clean save removes its autosave.
+- Every project and instrument pack you save records the version of Microtone that saved it. If a file will not open and a newer version than yours saved it, the error says so and names both versions: update Microtone, then open it again.
 
 ### Online projects
 

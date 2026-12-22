@@ -107,7 +107,7 @@ export class InstrumentPackSection {
     const bad = [];
     await addPackFiles(files, {
       confirmReplace: (title) => showModal({ title: t("sf.replaceAsk", { name: title }), okLabel: t("sf.replace") }),
-      failed: (name, err) => bad.push(t("ipack.notPack", { name, err: err.message ?? String(err) })),
+      failed: (name, err) => bad.push(t("import.cantRead", { name, err: err.message })),
     });
     if (bad.length) showAlert(bad.join("\n"));
   }
