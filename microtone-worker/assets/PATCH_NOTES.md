@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.4.2 (2026-12-18)
+## Version 5.4.2 (2026-12-22)
 
 **Every layer of a layered instrument has a mixing chain that works**: a chain on a layer is now heard, ahead of the layered instrument's own chain, as its Mixing tab always suggested.
 
