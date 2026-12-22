@@ -14,8 +14,9 @@
 // where everything is on offer and nothing depends on the song's notation.
 //
 // Two arrangements (keymapscale.js makeScaleKeymap): a piano — the scale on a
-// white row, a black key over every large step — or the scale only, every key
-// in key. A scale with one step size has no black keys, so Piano greys out.
+// white row, a black key over every large step, drawn as the piano it is — or
+// the scale only, every key in key. A scale with one step size has no black
+// keys, so Piano greys out.
 //
 // The result is a NEW layout of the user's own (the tab names it uniquely and
 // saves it); nothing here touches the document.
@@ -26,21 +27,22 @@
 // layout in ITS degrees — the scale on that notation's grid, spelled by it, the
 // tonic moved to its nearest degree — for the caller to install and make the
 // song's. Opened from the Notation Maker (`purpose: "notation"`) it is the
-// MOS workshop: the same form with only Any tuning system and MOS active, the
-// board shown in the notation being made, and "Make notation" alone.
+// MOS workshop: a MOS in any tuning system is the only thing it makes, so the
+// form does not ask what for or what kind; the board is shown in the notation
+// being made, and "Make notation" is the one action.
 
 import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { lampButton } from "../components/lampbutton.js";
 import { noteGlyph } from "../components/noteglyph.js";
 import { noteLabel } from "./keymapmanual.js";
-import { paintKeymapBoard, boardExtent, defaultLegend } from "../keymapboard.js";
-import { keymapNote, keymapStats, unitNote } from "../keymap.js";
+import { paintKeymapBoard, boardExtent, capAt, defaultLegend } from "../keymapboard.js";
+import { keymapNote, keymapStats, unitNote, pianoRow, PIANO_ROW } from "../keymap.js";
 import {
-  makerFrame, kindAvailable, scaleOf, scaleOffsets, makeScaleKeymap, rowStepOf,
+  makerFrame, kindAvailable, scaleOf, scaleOffsets, makeScaleKeymap, rowStepOf, deckStepOf,
   mosPatterns, mosModes, mosSizes, defaultMosSize, scaleChroma, pianoAvailable, arrangementOf,
-  equaveChoices, equaveOf, equaveSteps, equaveCents, naturalEquave, mosNotation,
-  SCALE_KINDS, PENTA_MODES, HEPTA_MODES, ARRANGEMENTS, BLACK_KEYS,
+  equaveChoices, equaveOf, equaveSteps, equaveCents, naturalEquave, mosNotation, mosIsDiatonic, mosHomeMode,
+  SCALE_KINDS, PENTA_MODES, HEPTA_MODES, ARRANGEMENTS, BLACK_KEYS, DIATONIC_MODES,
 } from "../keymapscale.js";
 import {
   noteForDegree, semiToNote, pitchTablePresets, finePreset,
@@ -49,9 +51,6 @@ import { defToPreset, validateDef } from "../../doc/notation.js";
 import { uiDpr, toLayout } from "../zoom.js";
 
 const TET12 = pitchTablePresets[120];
-/** 5L 2s's modes in mosModes' order, by the names the major scale's modes
- *  have — only in the octave: 5L 2s⟨3/1⟩ has no Lydian. */
-const DIATONIC_BRIGHTNESS = ["lydian", "ionian", "mixolydian", "dorian", "aeolian", "phrygian", "locrian"];
 const ROWS = ["N", "Q", "A", "Z"];
 
 /** The settings last used, so the dialog opens where it was left this session. */
@@ -168,20 +167,21 @@ export function showKeymapMaker({
       el("p", "dim", t(forNotation ? "kmaker.notationIntro" : "kmaker.intro")));
     const form = el("div", "modal-form kmaker-form");
 
-    // ── the frame ──
+    // ── the frame, and below it the kind of scale: neither is a question in
+    // the notation workshop, whose notations are MOSes made for any tuning
+    // system (update() sees to it), so there the form starts at the MOS ──
     const modeSeg = segmented([
       ["tuning", t("kmaker.frame.tuning", { tuning: preset.name })],
       ["any", t("kmaker.frame.any")],
     ], (v) => { s.mode = v; update(); }, t("kmaker.frame"));
     modeSeg.enable("tuning", tuningUsable);
-    form.append(row(t("kmaker.frame"), modeSeg.seg));
     const frameHint = el("p", "modal-hint kmaker-hint", "");
-    form.append(frameHint);
+    if (!forNotation) form.append(row(t("kmaker.frame"), modeSeg.seg), frameHint);
 
     // ── the scale ──
     const kindSeg = segmented(SCALE_KINDS.map((k) => [k, t(`kmaker.kind.${k}`), t(`kmaker.kindTitle.${k}`)]),
       (v) => { s.kind = v; update(); }, t("kmaker.scale"));
-    form.append(row(t("kmaker.scale"), kindSeg.seg));
+    if (!forNotation) form.append(row(t("kmaker.scale"), kindSeg.seg));
 
     const pentaSeg = segmented(PENTA_MODES.map((m) => [m, t(`kmaker.penta.${m}`)]),
       (v) => { s.penta = v; update(); }, t("kmaker.mode"));
@@ -197,7 +197,8 @@ export function showKeymapMaker({
     const patternSel = el("select");
     patternSel.addEventListener("change", () => {
       const [a, b] = patternSel.value.split(",").map(Number);
-      s.mos = { ...s.mos, a, b, mode: 0 };
+      const equave = equaveOf(s.mos.equave, makerFrame(s.mode, preset));
+      s.mos = { ...s.mos, a, b, mode: mosHomeMode(a, b, equave) };
       update();
     });
     const patternRow = row(t("kmaker.pattern"), patternSel, t("kmaker.patternTitle"));
@@ -297,11 +298,10 @@ export function showKeymapMaker({
       if (forNotation) { s.mode = "any"; s.kind = "mos"; }
       const frame = makerFrame(s.mode, preset);
       modeSeg.set(s.mode);
-      frameHint.textContent = forNotation ? t("kmaker.frameHint.notation")
-        : s.mode === "tuning" ? t("kmaker.frameHint.tuning", { tuning: preset.name })
+      frameHint.textContent = s.mode === "tuning" ? t("kmaker.frameHint.tuning", { tuning: preset.name })
         : tuningUsable ? t("kmaker.frameHint.any") : t("kmaker.frameHint.anyOnly");
 
-      for (const k of SCALE_KINDS) kindSeg.enable(k, kindAvailable(k, frame) && (!forNotation || k === "mos"));
+      for (const k of SCALE_KINDS) kindSeg.enable(k, kindAvailable(k, frame));
       if (!kindAvailable(s.kind, frame)) s.kind = SCALE_KINDS.find((k) => kindAvailable(k, frame)) ?? s.kind;
       kindSeg.set(s.kind);
 
@@ -323,16 +323,11 @@ export function showKeymapMaker({
       blackRow.hidden = arr !== "piano" || !ch || ch.c === ch.s;
       blackSeg.set(s.blackKeys);
       const k = scale?.steps.length ?? 7;
-      stepInput.value = String(rowStepOf(s, k));
-      const rs = rowStepOf(s, k);
       const unit = arr === "piano" ? "deck" : "row";
+      const rs = arr === "piano" ? deckStepOf(s, k) : rowStepOf(s, k);
+      stepInput.value = String(rs);
       stepRow.querySelector(".modal-label").textContent = t(`kmaker.${unit}Step`);
-      stepNote.textContent = rs === k ? (s.kind === "mos" && scale
-        ? t(`kmaker.${unit}StepNote.equave`, { equave: t(`kmaker.equaveNoun.${scale.equave}`) })
-        : t(`kmaker.${unit}StepNote.period`))
-        : rs === 10 ? t(`kmaker.${unit}StepNote.run`)
-        : rs < 10 ? t(`kmaker.${unit}StepNote.overlap`, { n: 10 - rs })
-        : t(`kmaker.${unit}StepNote.gap`, { n: rs - 10 });
+      stepNote.textContent = stepNoteText(unit, rs, k, scale);
       for (const [name, lamp] of lamps) lamp.setOn(s.rows.includes(name));
 
       // The notation this MOS defines, and the layout in its degrees: what
@@ -351,6 +346,25 @@ export function showKeymapMaker({
       }
       describe(frame, scale);
       paint();
+    }
+
+    /** What starting each row (deck) `rs` scale notes above the last one means
+     *  for a scale of `k`. */
+    function stepNoteText(unit, rs, k, scale) {
+      const equave = scale && t(`kmaker.equaveNoun.${scale.equave}`);
+      if (rs === k) {
+        return s.kind === "mos" && scale ? t(`kmaker.${unit}StepNote.equave`, { equave }) : t(`kmaker.${unit}StepNote.period`);
+      }
+      // A scale longer than a piano's row of white keys: it needs the
+      // keyboard above to finish, which only four rows (or three) have.
+      if (unit === "deck" && k > PIANO_ROW && rs === PIANO_ROW && scale) {
+        const rows = ROWS.filter((r) => s.rows.includes(r)).reverse();
+        const two = rows.some((r) => pianoRow(r, rows[0]).deck > 0);
+        return t(two ? "kmaker.deckStepNote.wrap" : "kmaker.deckStepNote.wrapOneDeck", { equave, n: k });
+      }
+      if (rs === PIANO_ROW) return t(`kmaker.${unit}StepNote.run`);
+      return rs < PIANO_ROW ? t(`kmaker.${unit}StepNote.overlap`, { n: PIANO_ROW - rs })
+        : t(`kmaker.${unit}StepNote.gap`, { n: rs - PIANO_ROW });
     }
 
     /** The notation the MOS defines (keymapscale.js mosNotation), as the preset
@@ -419,9 +433,9 @@ export function showKeymapMaker({
       // Numbered, not called bright or dark: outside the diatonic those words
       // describe nothing anyone hears. The diatonic's own modes keep their names.
       const modes = mosModes(s.mos.a, s.mos.b);
-      const diatonic = s.mos.a === 5 && s.mos.b === 2 && eq === "octave";
+      const diatonic = mosIsDiatonic(s.mos.a, s.mos.b, eq);
       fillSelect(mosModeSel, modes.map((w, i) => [i, diatonic
-        ? t("kmaker.mosModeNamed", { i: i + 1, word: w, name: t(`kmaker.hepta.${DIATONIC_BRIGHTNESS[i]}`) })
+        ? t("kmaker.mosModeNamed", { i: i + 1, word: w, name: t(`kmaker.hepta.${DIATONIC_MODES[i]}`) })
         : t("kmaker.mosModeOption", { i: i + 1, word: w })]));
       s.mos.mode = Math.min(s.mos.mode, modes.length - 1);
       mosModeSel.value = String(s.mos.mode);
@@ -537,19 +551,9 @@ export function showKeymapMaker({
     }
 
     // ── audition: a click on a cap sounds it ──
-    function capAt(x, y) {
-      const a = layout.get("KeyA") ?? layout.get("KeyQ"), b = layout.get("KeyS") ?? layout.get("KeyW");
-      const pitch = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 40;
-      let best = null, bestD = (pitch * 0.6) ** 2;
-      for (const [code, pt] of layout) {
-        const d = (pt.x - x) ** 2 + (pt.y - y) ** 2;
-        if (d < bestD) { bestD = d; best = code; }
-      }
-      return best;
-    }
     canvas.addEventListener("pointerdown", (e) => {
       if (!shown || !play) return;
-      const code = capAt(toLayout(e.offsetX), toLayout(e.offsetY));
+      const code = capAt(layout, toLayout(e.offsetX), toLayout(e.offsetY));
       const note = code && keymapNote(shown, code, octave, boardPreset());
       if (!code || note === null) return;
       play(code, note);

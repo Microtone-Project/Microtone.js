@@ -20,12 +20,13 @@
 // happens keeps its words until it is opened again, but for Language… itself.
 
 import { AudioSystem } from "../core/audio/audio-system.js";
-import { pitchTablePresets, nearestDegreeIndex, noteForDegree } from "../core/tuning/pitchtables.js";
+import { nearestDegreeIndex, noteForDegree } from "../core/tuning/pitchtables.js";
 import { buildBank, PRESETS, DRUMS, presetById } from "../core/sketch/pack.js";
-import { LAYOUTS, fitLayout } from "./lattice.js";
+import { BOARDS, fitBoard } from "./piano.js";
 import {
   newSketch, normaliseSketch, toTaudDoc, patternBytes, patternSlot, emptySection, sketchDigest, isBlank,
   LANES, ROWS, MAX_SECTIONS, NOTE_OFF, TUNINGS, FX, FX_IDS, tuningById,
+  MOS_TUNING, tuningOf, setSketchTuning,
 } from "./sketch.js";
 import { Keyboard, originPeriod } from "./keyboard.js";
 import { Grid } from "./grid.js";
@@ -36,6 +37,7 @@ import { fitBrand, initMenu } from "./topbar.js";
 import { initSplit } from "./split.js";
 import { THEMES, themeChoice, setTheme, initTheme } from "./theme.js";
 import { openAbout } from "./about.js";
+import { openMosBuilder } from "./mosbuilder.js";
 import { t, tHtml, html, initLang, setLang, langChoice, LANGS } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
@@ -77,7 +79,7 @@ const stored = load(STORE_KEY, (raw) => raw, () => null);
 const untitled = () => Object.assign(newSketch(), { name: t("sketch.untitled") });
 let sketch = stored ? normaliseSketch(stored) : untitled();
 const prefs = load(PREFS_KEY, (p) => ({
-  layout: LAYOUTS.some((l) => l.id === p?.layout) ? p.layout : "wicki",
+  layout: BOARDS.some((l) => l.id === p?.layout) ? p.layout : "wicki",
   size: Number.isFinite(p?.size) ? Math.min(48, Math.max(20, p.size)) : 30,
   octaves: p?.octaves && typeof p.octaves === "object" ? p.octaves : {},
   across: p?.across === true, // the harmonic table's and the degree run's turn
@@ -146,7 +148,7 @@ function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
 }
 
-const tuning = () => pitchTablePresets[tuningById(sketch.tuning).notation];
+const tuning = () => tuningOf(sketch).preset;
 const lanePreset = (l = ui.lane) => presetById(sketch.lanes[l].preset);
 const octaveFor = (preset) => prefs.octaves[preset.id] ?? preset.octave;
 
@@ -175,7 +177,7 @@ const keyboard = new Keyboard($("keys"), {
 function configureKeyboard() {
   const p = lanePreset();
   const tu = tuning();
-  const layout = fitLayout(prefs.layout, tu.table.length, tu.interval);
+  const layout = fitBoard(prefs.layout, tu);
   // Octaves across: the harmonic table's rows of major thirds close on the
   // octave, and the degree run lays its run across and stacks its strips.
   // Fat fingers are the harmonic table's alone: its corners are triads.
@@ -268,6 +270,9 @@ function tuningName(id) {
   const tu = tuningById(id);
   return /^\d+$/.test(tu.id) ? t("tuning.edo", { n: tu.id }) : t(`tuning.${tu.id}`);
 }
+/** …and what the sketch is in: a MOS goes by its own name, the same in every
+ *  language. */
+const sketchTuningName = () => (sketch.tuning === MOS_TUNING ? tuningOf(sketch).name : tuningName(sketch.tuning));
 
 let toastTimer = 0;
 function toast(text) {
@@ -371,13 +376,13 @@ function addSection() {
   selectSection(at);
 }
 
-/** Retune every melodic note to the nearest degree of the new tuning: the
- *  melody keeps its note words as nearly as the new grid allows. (Between
+/** Retune every melodic note to the nearest degree of the new tuning — an id
+ *  of TUNINGS, or a MOS: the melody keeps its note words as nearly as the new grid allows. (Between
  *  A-ak and Hyang-ak nothing moves at all: same degrees, another reference.) */
-function setTuning(id) {
-  const to = pitchTablePresets[tuningById(id).notation];
+function setTuning(next) {
   edit(() => {
-    sketch.tuning = id;
+    setSketchTuning(sketch, next);
+    const to = tuning();
     for (const sec of sketch.sections) {
       sec.cells.forEach((lane, l) => {
         if (presetById(sketch.lanes[l].preset).kit) return;
@@ -396,9 +401,8 @@ function setTuning(id) {
 /** Say so when the chosen layout cannot work on this tuning and the board has
  *  fallen back to the degree run. */
 function warnUnfit() {
-  const tu = tuning();
-  if (fitLayout(prefs.layout, tu.table.length, tu.interval) !== prefs.layout) {
-    toast(t("keys.unfit", { layout: layoutName(prefs.layout), tuning: tuningName(sketch.tuning) }));
+  if (fitBoard(prefs.layout, tuning()) !== prefs.layout) {
+    toast(t("keys.unfit", { layout: layoutName(prefs.layout), tuning: sketchTuningName() }));
   }
 }
 
@@ -429,7 +433,7 @@ async function startAudio() {
 
 /** The transport's copy: reloaded only when its shape changed. */
 function syncAudio() {
-  const key = `${ui.loopSection ? ui.section : "song"}|${sketch.sections.length}|${sketch.loop}|${sketch.tuning}`;
+  const key = `${ui.loopSection ? ui.section : "song"}|${sketch.sections.length}|${sketch.loop}|${tuningOf(sketch).name}`;
   if (key === audioDocKey) return;
   const row = playing ? audio.getTrackerRow() : 0;
   const cue = playing && !ui.loopSection ? audio.getCuePosition() : 0;
@@ -750,8 +754,10 @@ function openTempoSheet() {
 }
 
 function openTuningSheet() {
+  const inMos = sketch.tuning === MOS_TUNING;
   showSheet(`
     <h2>${tHtml("tuning.title")}</h2>
+    <button type="button" class="tbtn mos-chip" data-mos aria-pressed="${inMos}">${inMos ? `${esc(sketchTuningName())}…` : tHtml("mos.build")}</button>
     <div class="chips">${TUNINGS.map((tu) => `
       <button type="button" class="tbtn" data-tuning="${tu.id}" aria-pressed="${tu.id === sketch.tuning}">${esc(tuningName(tu.id))}</button>`).join("")}
     </div>
@@ -760,6 +766,10 @@ function openTuningSheet() {
     body.querySelectorAll("[data-tuning]").forEach((b) => b.addEventListener("click", () => {
       closeSheet();
       if (b.dataset.tuning !== sketch.tuning) setTuning(b.dataset.tuning);
+    }));
+    body.querySelector("[data-mos]").addEventListener("click", () => openMosBuilder(showSheet, sketch.mos, (mos) => {
+      closeSheet();
+      setTuning(mos);
     }));
   });
 }
@@ -857,7 +867,9 @@ const docs = {
   },
   open: replaceSketch,
   newSketch: () => keepOrDiscard(docs, () => {
-    replaceSketch(Object.assign(untitled(), { bpm: sketch.bpm, tuning: sketch.tuning }), null);
+    const next = Object.assign(untitled(), { bpm: sketch.bpm });
+    setSketchTuning(next, sketch.mos ?? sketch.tuning);
+    replaceSketch(next, null);
   }),
   covered(on) {
     $("app").inert = on;
@@ -891,7 +903,7 @@ function relabel() {
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 
-for (const l of LAYOUTS) {
+for (const l of BOARDS) {
   const o = document.createElement("option");
   o.value = l.id;
   $("layoutSel").append(o);
@@ -923,7 +935,7 @@ initMenu($("menu"), $("menuBtn"), {
   before() {
     showText($("menuCap"), menuCaption());
     showText($("menuBpm"), String(sketch.bpm));
-    showText($("menuTuning"), tuningName(sketch.tuning));
+    showText($("menuTuning"), sketchTuningName());
     showText($("menuTheme"), t(`theme.${themeChoice()}`));
     showText($("menuLang"), langLabel(langChoice()));
     // About… lives on the wordmark; the menu offers it only while the bar

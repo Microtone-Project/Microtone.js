@@ -16,7 +16,7 @@
     // and Make layout saves a new layout of the user's own whose keys are the
     // scale's notes.
     import { keymapNote } from "../../src/ui/keymap.js";
-    import { nearestDegreeIndex, pitchTablePresets } from "../../core/tuning/pitchtables.js";
+    import { nearestDegreeIndex, pitchTablePresets, finePreset } from "../../core/tuning/pitchtables.js";
 
     const out = [];
     const log = (l) => { out.push(l); console.log("SMOKE: " + l); document.getElementById("out").textContent = out.join("\n"); };
@@ -247,9 +247,9 @@
     await sleep(250);
     const wd = doc.querySelector("dialog.kmaker-modal");
     ok(wd && wd.querySelector("h3").textContent === "MOS notation", "MOS… opens the workshop");
-    const wsegs = (i) => [...wd.querySelectorAll(".kmaker-form > .modal-field .mst-seg")][i].querySelectorAll("button");
-    ok(wsegs(0)[0].disabled && wsegs(0)[1].classList.contains("active"), "only Any tuning system");
-    ok(wsegs(1)[0].disabled && wsegs(1)[1].disabled && wsegs(1)[2].classList.contains("active"), "only MOS");
+    const wlabels = [...wd.querySelectorAll(".kmaker-form > .modal-field:not([hidden]) > .modal-label")].map((x) => x.textContent);
+    ok(!wlabels.includes("Made for") && !wlabels.includes("Scale") && !wd.querySelector('.mst-seg[aria-label="Scale"], .mst-seg[aria-label="Made for"]'),
+      `it asks neither what for nor what kind: a MOS is all it makes (${wlabels.join(", ")})`);
     ok(!wd.querySelector(".kmaker-with-notation") && wd.querySelector(".modal-buttons .proceed").textContent === "Make notation",
       "Make notation is the one thing it makes");
     const wv = [...wd.querySelectorAll(".kmaker-form select")].filter((x) => !x.closest("[hidden]"));
@@ -266,6 +266,69 @@
     ok(store.doc.customNotations().length === customBefore, "nothing reaches the project before Save");
     nd.querySelector('[data-f="cancel"]').click();
     await sleep(100);
+
+    // ── a MOS longer than a row of keys: 12L 7s wraps onto the upper keyboard ──
+    M.split.reveal("keymap");
+    await sleep(200);
+    [...view.root.querySelectorAll(".keymap-libactions button")].find((b) => b.textContent.startsWith("Keymap Maker")).click();
+    await sleep(250);
+    const dw = doc.querySelector("dialog.kmaker-modal");
+    const dseg = (label) => dw.querySelector(`.mst-seg[aria-label="${label}"]`).querySelectorAll("button");
+    dseg("Made for")[1].click(); await sleep(50);
+    dseg("Scale")[2].click(); await sleep(50);
+    dseg("Keys")[0].click(); await sleep(50);
+    for (const b of dw.querySelectorAll(".kmaker-rows button")) if (b.getAttribute("aria-pressed") !== "true") b.click();
+    const pick = (i, v) => {
+      const sel = [...dw.querySelectorAll(".kmaker-form select")].filter((x) => !x.closest("[hidden]"))[i];
+      sel.value = v; sel.dispatchEvent(new win.Event("change"));
+    };
+    pick(0, "octave"); pick(1, "12,7"); pick(2, "2,1");
+    await sleep(100);
+    const own = [...dw.querySelectorAll(".kmaker-notation .note-glyph .ng-note")].map((x) => x.textContent.trim());
+    const line = dw.querySelector(".kmaker-notation").textContent;
+    ok(own.length === 19 && own.every((x) => /^[A-G]/.test(x)) && line.includes("12L 7s 2:1 mode 2, 31-EDO"),
+      `it starts on mode 2, its nineteen notes spelled in standard notation (${line})`);
+    const stepField = dw.querySelector(".kmaker-step input");
+    ok(stepField.value === "10", `twelve large and seven small: the upper keyboard carries on after ten (${stepField.value})`);
+    ok([...dw.querySelectorAll(".kmaker-hint")].some((x) => x.textContent.includes("19 white keys")), "and the form says so");
+    dw.querySelector(".modal-buttons .proceed").click();
+    await sleep(400);
+    const long = view.draft;
+    ok(long.piano?.cycle === 19 && long.piano?.deck === 10 && lib.user.has(long.name), `saved as a piano (${JSON.stringify(long.piano)})`);
+    const lp = finePreset(pitchTablePresets[120]);
+    const up = (code) => keymapNote(long, code, 4, lp);
+    ok(Math.abs(up("KeyP") - up("KeyZ") - 0x1000) < 0.1, "bottom left to top right is one octave");
+    ok(view._layout.get("KeyQ").y < view._layout.get("KeyZ").y && view._layout.get("KeyS").black === true,
+      "two keyboards on the board, black keys and all");
+
+    // The strip under a grid draws it too, and a click there is the key it is on.
+    M.split.reveal("timeline");
+    await sleep(150);
+    const bar = M.keymapBar;
+    if (!bar.visible) bar.toggle();
+    bar.frame();
+    await sleep(100);
+    store.record = false;
+    const s1 = bar._layout.get("KeyS");
+    bar._onPointer({ offsetX: s1.x, offsetY: s1.y });
+    ok(M.jam.held.has("KeyS"), "a click on a black key plays the black key");
+    win.dispatchEvent(new win.PointerEvent("pointerup"));
+    const z = bar._layout.get("KeyZ");
+    bar._onPointer({ offsetX: z.x, offsetY: z.y });
+    ok(M.jam.held.has("KeyZ"), "and a click below it the white one");
+    win.dispatchEvent(new win.PointerEvent("pointerup"));
+    bar.toggle();
+
+    // Start from: a layout placed key by key brings its keys with it.
+    M.split.reveal("keymap");
+    await sleep(200);
+    const from = [...view.panelEl.querySelectorAll("select")][0];
+    from.value = "Double-Deck Piano 12"; from.dispatchEvent(new win.Event("change"));
+    await sleep(200);
+    ok(view.draft.piano === null && Object.keys(view.draft.overrides).length === 40
+      && keymapNote(view.draft, "KeyX", 4, preset) > keymapNote(view.draft, "KeyZ", 4, preset),
+      "Start from the Double-Deck piano gives its keys, not one note on all of them");
+    await lib.remove(long.name);
 
     await lib.remove(made.name);
     await lib.refresh();

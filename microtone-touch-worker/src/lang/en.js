@@ -68,7 +68,7 @@ export default {
   "keys.lane": "Lane {n}",
   "keys.unfit": "{layout} does not work on {tuning}; the keyboard plays a degree run instead.",
 
-  // ── keyboard layouts (lattice.js LAYOUTS) — the name, and the picker's short form ──
+  // ── keyboard layouts (piano.js BOARDS) — the name, and the picker's short form ──
   "layout.wicki": "Wicki–Hayden",
   "layout.wicki.short": "Wicki",
   "layout.bosanquet": "Bosanquet–Wilson",
@@ -77,6 +77,8 @@ export default {
   "layout.harmonic.short": "Harmonic",
   "layout.step": "Degree run",
   "layout.step.short": "Run",
+  "layout.piano": "Stacked piano",
+  "layout.piano.short": "Piano",
 
   // ── tunings (sketch.js TUNINGS) ──
   "tuning.edo": "{n}-TET",
@@ -149,6 +151,18 @@ export default {
   "tempo.loop": "At the end of the song, loop back to A",
   "tuning.title": "Temperament",
   "tuning.moves": "Notes already written move to the nearest step of the new tuning system.",
+  "mos.title": "Moment of symmetry",
+  "mos.build": "Moment of symmetry…",
+  "mos.intro": "A scale of large (L) and small (s) steps, spread as evenly as they go, the way the major scale spreads five whole tones and two semitones. Its notes are the white keys of the stacked piano.",
+  "mos.equave": "Repeats at the",
+  "mos.equave.octave": "Octave",
+  "mos.equave.tritave": "Tritave",
+  "mos.equave.fifth": "Fifth",
+  "mos.steps": "Steps",
+  "mos.notes": "{n} notes",
+  "mos.sizes": "Sizes, L:s",
+  "mos.mode": "Mode",
+  "mos.use": "Use this scale",
   "theme.title": "Theme",
   "theme.system": "System",
   "theme.dark": "Dark",

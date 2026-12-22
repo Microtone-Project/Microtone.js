@@ -7,7 +7,7 @@ import {
   makerFrame, kindAvailable, scaleOf, scaleOffsets, makeScaleKeymap,
   mosPatterns, mosModes, mosSizes, defaultMosSize, rowStepOf, HEPTA_MODES,
   scaleChroma, pianoAvailable, arrangementOf,
-  naturalEquave, equaveChoices, equaveSteps, mosNotation,
+  naturalEquave, equaveChoices, equaveSteps, mosNotation, deckStepOf,
 } from "../../src/ui/keymapscale.js";
 import { validateDef } from "../../src/doc/notation.js";
 import {
@@ -72,8 +72,10 @@ test("the diatonic follows the tuning's own chain of fifths", () => {
     { steps: [2, 2, 1, 2, 2, 2, 1], period: 12, unitPerStep: 1, word: null, equave: "octave" });
 });
 
-test("MOS patterns: four to twelve notes, multi-period ones included", () => {
-  const ps = mosPatterns();
+test("MOS patterns: four to twelve notes, multi-period ones included, and 12L 7s", () => {
+  const all = mosPatterns();
+  assert.deepEqual(all.at(-1), { a: 12, b: 7, size: 19, periods: 1 }, "the meantone chromatic, past the rest");
+  const ps = all.slice(0, -1);
   const find = (a, b) => ps.find((p) => p.a === a && p.b === b);
   assert.equal(find(5, 2).periods, 1);
   assert.ok(ps.every((p) => p.size >= 4 && p.size <= 12 && p.a + p.b === p.size));
@@ -367,6 +369,39 @@ test("a made layout round-trips through a .taudkey", () => {
   assert.match(buildTaudkey(any), /^unit\s+exact$/m);
   assert.match(buildTaudkey(spec), /^TAUDKEY 1$/m);
   assert.match(buildTaudkey(builtinKeymap("Double-Deck Piano 12")), /^TAUDKEY 1$/m);
+});
+
+// ── a scale longer than a row: the piano wraps onto its upper keyboard ──
+
+test("12L 7s: the nineteen notes run on from the lower keyboard to the upper", () => {
+  const mos = { a: 12, b: 7, L: 2, s: 1, mode: 0 };
+  const settings = { kind: "mos", mos, tonic: 0, rows: ["N", "Q", "A", "Z"] };
+  assert.deepEqual(mosSizes(12, 7, tuning(310)), [[2, 1]], "31-TET plays it, one way");
+  assert.equal(mosSizes(12, 7, tuning(120)).length, 0, "and 12-TET does not");
+  assert.equal(mosModes(12, 7).length, 19);
+  const spec = makeScaleKeymap(settings, tuning(310));
+  assert.deepEqual(spec.piano, { base: "Z", cycle: 19, deck: 10 });
+  const offs = scaleOffsets(scaleOf(settings, tuning(310)));
+  assert.deepEqual([...rowValues(spec, "Z"), ...rowValues(spec, "Q")], [...offs, 31],
+    "bottom left to top right is the whole scale, note by note, and the tonic it ends on");
+  // Every degree of 31-TET has a key on the lower and upper keyboards together.
+  const st = keymapStats(spec, finePreset(P[310]));
+  assert.equal(st.reachable, 31);
+});
+
+test("a deck starts a period up, but never leaves a gap: at most its ten white keys", () => {
+  for (const [k, want] of [[5, 5], [7, 7], [10, 10], [11, 10], [12, 10], [19, 10]]) {
+    assert.equal(deckStepOf({ rowStep: null }, k), want, `${k} notes`);
+  }
+  assert.equal(deckStepOf({ rowStep: 12 }, 19), 12, "a step the user picked is the user's");
+  assert.equal(rowStepOf({ rowStep: null }, 12), 12, "a plain row is a period up, as it was");
+});
+
+test("a piano says it is one, and how its keyboards join; the scale alone does not", () => {
+  const s = { kind: "hepta", hepta: "ionian", tonic: 0, rows: ["Q", "A"] };
+  assert.deepEqual(makeScaleKeymap(s, tuning(120)).piano, { base: "A", cycle: 7, deck: 7 });
+  assert.equal(makeScaleKeymap({ ...s, arrangement: "inkey" }, tuning(120)).piano, null);
+  assert.deepEqual(makeScaleKeymap({ ...s, rowStep: 4 }, tuning(120)).piano, { base: "A", cycle: 7, deck: 4 });
 });
 
 // ── a MOS's own notation (item 437) ──

@@ -25,6 +25,11 @@ import {
 } from "../core/sketch/mtsk.js";
 import { EffectOp } from "../core/engine/tables.js";
 import { DRUMS, PRESETS, presetById } from "../core/sketch/pack.js";
+import { pitchTablePresets } from "../core/tuning/pitchtables.js";
+import { mosNotation, mosName, mosFromName, normaliseMos } from "../core/tuning/mos.js";
+import {
+  buildNotaPayload, parseNotaPayload, defToPreset, notationValueForSlot, isCustomNotation, slotForNotationValue,
+} from "../core/format/notation-section.js";
 
 export const LANES = 8;
 export const ROWS = 64;
@@ -54,6 +59,65 @@ export const TUNINGS = Object.freeze([
 ].map(Object.freeze));
 export const DEFAULT_TUNING = "12";
 export const tuningById = (id) => TUNINGS.find((t) => t.id === id) ?? tuningById(DEFAULT_TUNING);
+
+/**
+ * …and any moment-of-symmetry scale (core/tuning/mos.js): a sketch whose
+ * `tuning` is MOS_TUNING carries which one as `mos`, `{ a, b, L, s, mode,
+ * equave }`. It plays in the equal division the scale's steps make, spelled by
+ * the scale's own notation — its notes the plain letters, so the piano's white
+ * keys — which travels in the file as a custom notation (§9.7, slot 0), at
+ * concert pitch. Its NAME says which MOS it is, and is how a sketch read back
+ * knows.
+ */
+export const MOS_TUNING = "mos";
+const mosTunings = new Map(); // name → the tuning, its pitch table and payload
+
+export function mosTuning(mos) {
+  const name = mosName(mos);
+  let tuning = mosTunings.get(name);
+  if (!tuning) {
+    const def = { ...mosNotation(mos), slot: 0 };
+    tuning = Object.freeze({
+      id: MOS_TUNING, notation: notationValueForSlot(0), name, ...CONCERT,
+      preset: defToPreset(def), nota: buildNotaPayload([def]),
+    });
+    mosTunings.set(name, tuning);
+  }
+  return tuning;
+}
+
+/** The tuning a sketch is in: one of TUNINGS, or its MOS's own — either way
+ *  with its pitch table, `preset`. */
+export function tuningOf(sketch) {
+  if (sketch.tuning === MOS_TUNING && sketch.mos) return mosTuning(sketch.mos);
+  const tuning = tuningById(sketch.tuning);
+  return { ...tuning, preset: pitchTablePresets[tuning.notation] };
+}
+
+/** Put a sketch in a tuning: an id of TUNINGS, or a MOS. `mos` is there only
+ *  while it is the tuning, so every other sketch is stored as it always was. */
+export function setSketchTuning(sketch, tuning) {
+  delete sketch.mos;
+  if (typeof tuning === "string") {
+    sketch.tuning = tuning;
+  } else {
+    sketch.tuning = MOS_TUNING;
+    sketch.mos = normaliseMos(tuning);
+  }
+}
+
+/** The MOS a file's custom notation says it is, or null: named as one, and
+ *  with that one's very degrees (a name alone is only a name). */
+function mosOfFile(file) {
+  if (!isCustomNotation(file.notation) || !file.nota) return null;
+  const slot = slotForNotationValue(file.notation);
+  const def = parseNotaPayload(file.nota).find((d) => d.slot === slot);
+  const mos = def && mosFromName(def.name);
+  if (!mos) return null;
+  const own = mosNotation(mos);
+  return own.interval === def.interval && own.table.length === def.table.length
+    && own.table.every((v, i) => v === def.table[i]) ? mos : null;
+}
 
 /** The handful of effects — Slide, Vibrato, Roll and Fade, as the language
  *  names them (lang/*.js fx.<id>). `args` are the light / medium / strong
@@ -108,6 +172,7 @@ export function normaliseSketch(obj) {
   else if (TUNINGS.some((t) => t.notation === obj.notation)) {
     s.tuning = TUNINGS.find((t) => t.notation === obj.notation).id; // a sketch from before tuning ids
   }
+  if (obj.tuning === MOS_TUNING && normaliseMos(obj.mos)) setSketchTuning(s, obj.mos);
   s.loop = obj.loop !== false;
   if (Array.isArray(obj.lanes)) {
     s.lanes = s.lanes.map((dflt, l) => {
@@ -207,7 +272,7 @@ export function sketchFields(sketch, bank) {
       else emptyPattern(patterns, at);
     }
   }
-  const tuning = tuningById(sketch.tuning);
+  const tuning = tuningOf(sketch);
   return {
     name: sketch.name,
     bpm: sketch.bpm,
@@ -215,6 +280,7 @@ export function sketchFields(sketch, bank) {
     sections: sketch.sections.length,
     notation: tuning.notation,
     tuning: { baseNote: tuning.baseNote, freq: tuning.freq },
+    ...(tuning.nota ? { nota: tuning.nota } : null),
     patterns,
   };
 }
@@ -286,11 +352,13 @@ export function sketchFromFile(bytes, bank) {
   }));
   const tuning = TUNINGS.find((t) => t.notation === file.notation &&
     t.baseNote === file.tuning.baseNote && t.freq === file.tuning.freq);
+  const mos = mosOfFile(file);
   return normaliseSketch({
     v: SKETCH_VERSION,
     name: file.name || "Sketch",
     bpm: file.bpm,
-    tuning: tuning?.id,
+    tuning: mos ? MOS_TUNING : tuning?.id,
+    mos,
     notation: file.notation, // no exact match: the nearest by notation alone
     loop: file.loop,
     lanes,

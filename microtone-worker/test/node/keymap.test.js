@@ -7,10 +7,14 @@ import {
   parseTaudkey, buildTaudkey, quoteKeyFields, QUOTE_ACTIONS, QUOTE_DEFAULT, SHIFT_QUOTE_DEFAULT,
   nearestRatio, unitsToCents, keymapHas, keymapClaimsZRow, upperRows,
 } from "../../src/ui/keymap.js";
-import { boardExtent, defaultLegend, BOARD_SIZES } from "../../src/ui/keymapboard.js";
+import {
+  boardExtent, defaultLegend, BOARD_SIZES, PIANO_SIZES, pianoGeometry, capAt, shiftCaps,
+} from "../../src/ui/keymapboard.js";
+import { mosNotation } from "../../core/tuning/mos.js";
+import { defToPreset } from "../../src/doc/notation.js";
 import { semiToNoteInTable } from "../../src/ui/edit.js";
 import { TWO_ROW_PIANO } from "../fixtures/tworowpiano.js";
-import { pitchTablePresets, noteForDegree } from "../../core/tuning/pitchtables.js";
+import { pitchTablePresets, noteForDegree, finePreset } from "../../core/tuning/pitchtables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
 
 const P12 = pitchTablePresets[120];
@@ -747,4 +751,137 @@ test("keymap: the Double-Deck pianos are pianos in every tuning", () => {
   const dd12 = builtinKeymap("Double-Deck Piano 12");
   assert.equal(keymapNote(dd12, "KeyQ", 4, P31), keymapNote(dd12, "KeyZ", 5, P31));
   assert.equal(keymapNote(dd12, "KeyP", 4, P31), keymapNote(dd12, "Slash", 5, P31));
+});
+
+// ── Moment of Symmetry: a piano of the tuning's own naturals ──
+
+const MOSP = builtinKeymap("Moment of Symmetry");
+/** The preset a MOS's own notation makes, as an open song would have it. */
+const mosPreset = (mos) => finePreset(defToPreset({ ...mosNotation({ equave: "octave", mode: 0, ...mos }), slot: 0 }));
+const played = (spec, preset, row) => ROW_CODES[row].map((c) => {
+  const v = resolveKeymap(spec).get(c);
+  return v === undefined ? null : v;
+});
+
+test("keymap: Moment of Symmetry is the Double-Deck piano in 12-TET", () => {
+  const fitted = fitKeymapToPreset(MOSP, P12);
+  const dd12 = builtinKeymap("Double-Deck Piano 12");
+  assert.deepEqual([...resolveKeymap(fitted).keys()].sort(), [...resolveKeymap(dd12).keys()].sort());
+  for (const code of resolveKeymap(dd12).keys()) {
+    assert.equal(keymapNote(fitted, code, 4, P12), keymapNote(dd12, code, 4, P12), code);
+    assert.equal(keymapNote(MOSP, code, 4, P12), keymapNote(dd12, code, 4, P12), `${code}, unfitted`);
+  }
+  assert.deepEqual(fitted.piano, { base: "Z", cycle: 7, deck: 7 });
+  assert.deepEqual(BUILTIN_KEYMAPS.filter((k) => k.piano).map((k) => k.name), ["Moment of Symmetry"]);
+});
+
+test("keymap: its white keys are the tuning's naturals, its black keys the sharps", () => {
+  // The names on the keys, read back through the tuning's own symbols.
+  const names = (preset, row) => {
+    const fitted = fitKeymapToPreset(MOSP, preset);
+    return played(fitted, preset, row).map((d) =>
+      (d === null ? "." : preset.sym[((d % preset.table.length) + preset.table.length) % preset.table.length].trim().replace(/^\./, "")));
+  };
+  for (const idx of [120, 170, 190, 220, 310, 410, 530]) {
+    const p = pitchTablePresets[idx];
+    assert.equal(names(p, "Z").join(" "), "C- D- E- F- G- A- B- C- D- E-", p.name);
+    assert.equal(names(p, "A").join(" "), ". C# D# . F# G# A# . C# D#", p.name);
+  }
+  // Bohlen–Pierce: nine naturals to the tritave (4L 5s), and four black keys.
+  const bp = pitchTablePresets[35130];
+  assert.equal(names(bp, "Z").join(" "), "C- D- E- F- G- H- J- A- B- C-");
+  assert.equal(played(fitKeymapToPreset(MOSP, bp), bp, "A").filter((v) => v !== null).length, 4);
+  // A MOS's own notation: its scale on the white keys, whatever its size.
+  const m53 = mosPreset({ a: 5, b: 3, L: 3, s: 1 });
+  assert.equal(names(m53, "Z").join(" "), "A- B- C- D- E- F- G- H- A- B-");
+  // …and in 12L 7s's, which is 31-TET's, the scale's nineteen, not the seven
+  // naturals: 31-TET itself has those.
+  const m127 = mosPreset({ a: 12, b: 7, L: 2, s: 1, mode: 1 });
+  assert.equal([...names(m127, "Z"), ...names(m127, "Q")].join(" "),
+    "C- C# Dp D- D# Ep E- Fp F- F# Gp G- G# Ap A- A# Bp B- Cp C-");
+  assert.deepEqual(fitKeymapToPreset(MOSP, m127).piano, { base: "Z", cycle: 19, deck: 10 });
+  // Every one of them reaches the whole tuning, where one black key a step does.
+  for (const [p, n] of [[m53, 18], [m127, 31]]) {
+    const st = keymapStats(fitKeymapToPreset(MOSP, p), p);
+    assert.equal(st.total, n);
+    assert.ok(st.reachable >= (n === 31 ? 31 : 13), `${p.name}: ${st.reachable}`);
+  }
+});
+
+test("keymap: naturals of one size leave no large step; no such scale keeps the 12-EDO piano", () => {
+  const five = fitKeymapToPreset(MOSP, P5);
+  assert.deepEqual(played(five, P5, "Z"), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "5-TET is all white keys");
+  assert.ok(played(five, P5, "A").every((v) => v === null));
+  const P10 = pitchTablePresets[100];
+  assert.deepEqual(played(fitKeymapToPreset(MOSP, P10), P10, "A").slice(0, 4), [-1, 1, 3, 5], "10-TET's lie between");
+  // 16-TET's naturals step by 3, 2 and 1; 13-TET names only three; neither is
+  // a scale of two sizes. ProTracker's table and a Raw song have no period.
+  for (const p of [pitchTablePresets[160], pitchTablePresets[130], PT, RAW, undefined]) {
+    assert.equal(fitKeymapToPreset(MOSP, p), MOSP, p?.name ?? "no preset");
+  }
+});
+
+test("taudkey: the piano look travels, raises no version, and a bad one is no piano", () => {
+  const text = buildTaudkey(MOSP);
+  assert.match(text, /^TAUDKEY 1$/m);
+  assert.match(text, /^piano\s+Z 7 7$/m);
+  assert.deepEqual(parseTaudkey(text), MOSP);
+  assert.doesNotMatch(buildTaudkey(builtinKeymap("Double-Deck Piano 12")), /^piano/m);
+  for (const bad of ["piano Z", "piano Y 7 7", "piano Z 0 7", "piano Z x 7"]) {
+    assert.equal(parseTaudkey(text.replace(/^piano.*$/m, bad)).piano, null, bad);
+  }
+});
+
+test("board: a piano is one keyboard on two rows and two on four", () => {
+  const S = PIANO_SIZES.full;
+  const four = fitKeymapToPreset(MOSP, P12);
+  const two = normaliseKeymap({ ...four, rows: ["A", "Z"] });
+  const three = normaliseKeymap({ ...four, rows: ["Q", "A", "Z"] });
+  assert.equal(boardExtent(two).h, S.pad * 2 + S.h);
+  assert.equal(boardExtent(four).h, S.pad * 2 + S.h * 2 + S.gap);
+  assert.equal(boardExtent(three).h, boardExtent(four).h, "a third row is a second keyboard's white keys");
+  const g = pianoGeometry(four);
+  const key = (code) => g.keys.find((k) => k.code === code);
+  assert.ok(key("KeyQ").b < key("KeyZ").t, "the number and Q rows' keyboard stands above the other");
+  assert.equal((key("KeyS").l + key("KeyS").r) / 2, key("KeyX").l, "S stands on the line between Z and X");
+  assert.ok(key("KeyA").silent && key("KeyF").silent, "nothing below C, nothing between E and F");
+  assert.deepEqual(g.keys.filter((k) => k.tonic).map((k) => k.code).sort(), ["Comma", "KeyI", "KeyQ", "KeyZ"], "the four C's");
+  assert.deepEqual(g.wraps, [], "an octave fits in a row");
+  // The letter is the larger print, on every key of either size.
+  for (const Z of Object.values(PIANO_SIZES)) assert.ok(Z.key > Z.note && Z.bkey > Z.bnote);
+});
+
+test("board: a cycle longer than ten white keys is marked where it wraps", () => {
+  const m127 = mosPreset({ a: 12, b: 7, L: 2, s: 1 });
+  const four = fitKeymapToPreset(MOSP, m127);
+  const g = pianoGeometry(four);
+  const key = (code) => g.keys.find((k) => k.code === code);
+  assert.equal(g.wraps.length, 1);
+  const [{ from, to }] = g.wraps;
+  assert.equal(from.x, key("Slash").r, "off the end of the lower keyboard");
+  assert.equal(to.x, key("KeyQ").l, "into the start of the upper one");
+  assert.ok(from.y > key("Slash").t && to.y < key("KeyQ").b);
+  assert.deepEqual(g.keys.filter((k) => k.tonic).map((k) => k.code).sort(), ["KeyP", "KeyZ"], "bottom left and top right");
+  // One keyboard has nowhere to wrap to, and a deck step of its own is no wrap.
+  assert.equal(pianoGeometry(normaliseKeymap({ ...four, rows: ["A", "Z"] })).wraps.length, 0);
+  assert.equal(pianoGeometry(normaliseKeymap({ ...four, piano: { ...four.piano, deck: 12 } })).wraps.length, 0);
+});
+
+test("board: a click finds the key it is on — a black one over the white below it", () => {
+  const box = (l, t, r, b) => ({ l, t, r, b });
+  const layout = new Map([
+    ["KeyZ", { x: 10, y: 30, box: box(0, 0, 20, 40), black: false }],
+    ["KeyX", { x: 30, y: 30, box: box(20, 0, 40, 40), black: false }],
+    ["KeyS", { x: 20, y: 10, box: box(14, 0, 26, 20), black: true }],
+  ]);
+  assert.equal(capAt(layout, 18, 5), "KeyS");
+  assert.equal(capAt(layout, 18, 30), "KeyZ");
+  assert.equal(capAt(layout, 22, 30), "KeyX");
+  assert.equal(capAt(layout, 50, 30), null);
+  assert.equal(capAt(shiftCaps(layout, 100), 18, 105), "KeyS", "painted lower, found lower");
+  // Hex caps: the nearest centre, within six tenths of a cap.
+  const hex = new Map([["KeyA", { x: 0, y: 0 }], ["KeyS", { x: 40, y: 0 }]]);
+  assert.equal(capAt(hex, 15, 0), "KeyA");
+  assert.equal(capAt(hex, 90, 0), null);
+  assert.equal(capAt(new Map(), 0, 0), null);
 });

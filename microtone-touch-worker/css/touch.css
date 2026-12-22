@@ -689,7 +689,17 @@ button, select, input { font: inherit; color: inherit; }
 }
 .chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); gap: 8px; }
 .chips .tbtn { justify-content: flex-start; }
-.chips .tbtn[aria-pressed="true"] { background: var(--cursor); }
+.chips .tbtn[aria-pressed="true"], .mos-chip[aria-pressed="true"] { background: var(--cursor); }
+/* The scale builder (src/mosbuilder.js): three or many small choices in a row,
+ * and a picker with its name before it. */
+.chips.thirds { grid-template-columns: repeat(3, 1fr); }
+.chips.tight { grid-template-columns: repeat(auto-fill, minmax(3.4em, 1fr)); }
+.chips.thirds .tbtn, .chips.tight .tbtn { justify-content: center; }
+.sheet .field { display: grid; grid-template-columns: minmax(6em, auto) 1fr; align-items: center; gap: 8px; }
+.sheet .field[hidden] { display: none; }
+.sheet .field .tsel { height: 42px; max-width: none; width: 100%; min-width: 0; }
+.mos-made { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.mos-made .note { color: var(--fg); font-size: 17px; }
 .fx-grid { display: grid; grid-template-columns: 6em repeat(3, 1fr); gap: 6px; align-items: center; }
 /* About (src/about.js), after the tracker's own .about-modal. */
 .about { display: grid; gap: 10px; }

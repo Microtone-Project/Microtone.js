@@ -1,9 +1,9 @@
 # Microtone Touch
 
-A phone sketchpad for the notes a piano cannot play: an isomorphic keyboard in
-4- to 53-tone equal temperaments, Bohlen–Pierce, or Shi'er lü at the Chinese
-a-ak (C 262 Hz) and Korean hyang-ak (C 311 Hz) pitches, eight lanes of preset
-instruments, a pattern grid
+A phone sketchpad for the notes a piano cannot play: an isomorphic keyboard or a
+stack of pianos in 4- to 53-tone equal temperaments, Bohlen–Pierce, Shi'er lü at
+the Chinese a-ak (C 262 Hz) and Korean hyang-ak (C 311 Hz) pitches, or any
+moment-of-symmetry scale, eight lanes of preset instruments, a pattern grid
 cut down to notes and a handful of effects — and sketches kept on the phone or
 online, where Microtone opens them as ordinary projects.
 
@@ -90,6 +90,8 @@ missing.
 | `../core/sketch/pack.js` | The instrument pack, synthesised (no samples are shipped) — in `core/` because Microtone builds it too, to open a sketch |
 | `../core/sketch/mtsk.js` | The `.mtsk` file, and the Taud song a sketch plays as |
 | `src/lattice.js` | Isomorphic layouts, derived from each tuning's own fifth, each turned so the head key's octaves stand in a vertical column (or lie in a row); the degree run's strips; the fat-finger touch zones |
+| `src/piano.js` | The stacked piano: white keys on the tuning's natural notes, black keys split where a step holds more than one, a period from each keyboard to the next; and `BOARDS`, every layout on offer |
+| `src/mosbuilder.js` | Temperament… → Moment of symmetry…: the scale builder (the scales themselves are `../core/tuning/mos.js`, which the tracker's Keymap Maker uses too) |
 | `src/keyboard.js` | The canvas keyboard and drum pads, multi-touch; one fat-finger touch is told to the app as one finger per key |
 | `src/grid.js` | The pattern grid |
 | `src/notes.js` | Note names as text, in Motif Grid — the tracker's grid font, from `../core/fonts/`, so quarter-tone accidentals and Kite's ticks read as themselves |
@@ -97,6 +99,28 @@ missing.
 | `src/library.js` | Sketches kept on this phone (IndexedDB) |
 | `src/files.js` | The Files panel and the Load… sheet: both places' sketches, opened, renamed, copied, deleted |
 | `src/split.js` | The splitter, the stacked / side-by-side knob and the hand knob |
+
+## The piano
+
+The last layout in the picker is not a lattice. `src/piano.js` takes the degrees
+the tuning's notation writes as plain letters as its white keys (12L 7s, which is
+spelled as 31-TET is and has only seven of those, takes its scale's) and puts every
+degree between them on black ones: one key in a step of two degrees, and in a
+wider step a key split across, its front the lower note. The keyboards stand one
+above another, each a period above the one below, so a column is one note in
+every octave. A scale with more notes than fit across goes on at the left end of
+the next keyboard, and the period then spans that group of keyboards; the keys
+narrow, if they must, until a whole period is on the board, since the octave
+buttons move by whole periods.
+
+It needs at least four natural notes and no more than four notes between two of
+them. 4-, 6-, 13- and 18-TET name too few, 36-TET and up crowd too many, and the
+board falls back to the degree run there, as it does for the lattices that do not
+work. Every scale the builder makes has one.
+
+A sketch in a moment-of-symmetry scale keeps the scale (`sketch.mos`), and its
+`.mtsk` carries the scale's own notation as a `nota` block; the notation's name
+says which scale it is, which is how a sketch read back knows.
 
 ## The board's own options
 

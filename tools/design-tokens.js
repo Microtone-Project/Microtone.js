@@ -46,6 +46,7 @@ const GROUPS = [
   [/^cv-pool-/, "Canvas: sample memory"],
   [/^cv-(wave|env|play-cursor|live)/, "Canvas: samples and envelopes"],
   [/^cv-/, "Canvas: pattern grids"],
+  [/^key-/, "Canvas: keymap"],
   [/^code-/, "Motif editor"],
 ];
 const groupOf = (name) => GROUPS.find(([re]) => re.test(name))?.[1] ?? "Other";

@@ -31,7 +31,7 @@
 import { t } from "./i18n.js";
 import { themeColors, onThemeChange } from "./theme.js";
 import { pitchTablePresets } from "../../core/tuning/pitchtables.js";
-import { paintKeymapBoard, boardExtent, BOARD_SIZES } from "./keymapboard.js";
+import { paintKeymapBoard, boardExtent, capAt, shiftCaps, BOARD_SIZES } from "./keymapboard.js";
 import { DEFAULT_KEYMAP, keymapHas } from "./keymap.js";
 import { TRANSPOSE_MAX, OCTAVE_MIN, OCTAVE_MAX } from "./jam.js";
 import { uiDpr, toLayout } from "./zoom.js";
@@ -225,12 +225,12 @@ export class KeymapBar {
       spec, preset: this.preset, octave: this.jam.octave, shift,
       w, h: bh, size: "compact", held, ground: false, ortho,
     });
-    this._layout = new Map([...caps].map(([code, p]) => [code, { x: p.x, y: p.y + top }]));
+    this._layout = shiftCaps(caps, top);
     this._syncButtons();
   }
 
   _onPointer(e) {
-    const code = this._capAt(toLayout(e.offsetX), toLayout(e.offsetY));
+    const code = capAt(this._layout, toLayout(e.offsetX), toLayout(e.offsetY));
     // A cap the layout leaves unclaimed is painted, but it is not a piano key —
     // and as note entry it would reach the note column's sentinels instead.
     if (!code || !keymapHas(this.spec, code)) return;
@@ -240,16 +240,5 @@ export class KeymapBar {
       const release = () => { this.jam.up(code); window.removeEventListener("pointerup", release); };
       window.addEventListener("pointerup", release);
     }
-  }
-
-  _capAt(x, y) {
-    const a = this._layout.get("KeyA"), b = this._layout.get("KeyS");
-    const pitch = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 30;
-    let best = null, bestD = (pitch * 0.6) ** 2;
-    for (const [code, pt] of this._layout) {
-      const d = (pt.x - x) ** 2 + (pt.y - y) ** 2;
-      if (d < bestD) { bestD = d; best = code; }
-    }
-    return best;
   }
 }

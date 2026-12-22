@@ -115,7 +115,14 @@
     "cv-font": "Motif Grid: the tracker grids, the chord and notation makers, the keymap, and every note written as a symbol (noteglyph.js).",
     "mono-font": "Motif Mono: what is typed or read as a value — hex and number fields, indexes, readouts, key names, canvas labels (fonts.js canvasMonoFont).",
     "transport-font": "Motif Transport: the transport readouts (Oct, Inst, Step, Cue, Row, BPM, Spd), 10% narrower.",
-    "code-font": "Motif Code: the Motif editor and its panels, the manual's code."
+    "code-font": "Motif Code: the Motif editor and its panels, the manual's code.",
+    "key-natural": "Keymap drawn as a piano: the fill of a white key.",
+    "key-natural-ink": "Keymap drawn as a piano: a white key's letter and note name.",
+    "key-natural-off": "Keymap drawn as a piano: a white key's note name when it is off the song's grid, and the bar that marks the tonic.",
+    "key-accidental": "Keymap drawn as a piano: the fill of a black key.",
+    "key-accidental-ink": "Keymap drawn as a piano: a black key's letter and note name.",
+    "key-accidental-off": "Keymap drawn as a piano: a black key's note name when it is off the song's grid.",
+    "key-edge": "Keymap drawn as a piano: the 1px edge round every key."
   },
   "contrast": [
     [
@@ -199,6 +206,30 @@
       "code-fg",
       [
         "code-bg"
+      ]
+    ],
+    [
+      "key-natural-ink",
+      [
+        "key-natural"
+      ]
+    ],
+    [
+      "key-natural-off",
+      [
+        "key-natural"
+      ]
+    ],
+    [
+      "key-accidental-ink",
+      [
+        "key-accidental"
+      ]
+    ],
+    [
+      "key-accidental-off",
+      [
+        "key-accidental"
       ]
     ]
   ],

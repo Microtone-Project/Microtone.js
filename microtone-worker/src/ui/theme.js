@@ -72,6 +72,10 @@ const VAR_KEYS = {
   poolRegion: "--cv-pool-region",
   poolC0: "--cv-pool-c0", poolC1: "--cv-pool-c1", poolC2: "--cv-pool-c2",
   poolC3: "--cv-pool-c3", poolC4: "--cv-pool-c4",
+  // canvas: a keymap drawn as a piano (keymapboard.js)
+  keyNatural: "--key-natural", keyNaturalInk: "--key-natural-ink", keyNaturalOff: "--key-natural-off",
+  keyAccidental: "--key-accidental", keyAccidentalInk: "--key-accidental-ink",
+  keyAccidentalOff: "--key-accidental-off", keyEdge: "--key-edge",
 };
 
 let _cache = null;

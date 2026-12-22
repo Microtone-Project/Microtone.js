@@ -195,6 +195,17 @@
   --cv-pool-c3: #8f5fc9;     /* violet */
   --cv-pool-c4: #b9c2cf;     /* pale — see the note on the fifth */
 
+  /* A keymap drawn as a piano (the Moment of Symmetry layouts): its white
+   * keys and its black ones, each with an ink, and an ink for a note off the
+   * song's grid and the mark on the tonic. */
+  --key-natural: #c9ced8;
+  --key-natural-ink: #16181d;
+  --key-natural-off: #8c3d00;
+  --key-accidental: #2c313c;
+  --key-accidental-ink: #c9ced8;
+  --key-accidental-off: #ffc043;
+  --key-edge: #0d0f12;
+
   --brand: #ff4362;
   --brand2: #eeeeee;
 
@@ -287,6 +298,14 @@
   --cv-pool-c3: #9f70d8;
   --cv-pool-c4: #c3ccd8;
 
+  --key-natural: #d0d4db;
+  --key-natural-ink: #1d1f24;
+  --key-natural-off: #8c3d00;
+  --key-accidental: #24262b;
+  --key-accidental-ink: #d0d4db;
+  --key-accidental-off: #ffc043;
+  --key-edge: #1c1e22;
+
   --brand: #ff4362;
   --brand2: #eeeeee;
 
@@ -375,6 +394,14 @@
   --cv-pool-c2: #0e6f96;
   --cv-pool-c3: #7a4bb8;
   --cv-pool-c4: #2b303c;
+
+  --key-natural: #ffffff;
+  --key-natural-ink: #24272e;
+  --key-natural-off: #a44500;
+  --key-accidental: #3a404c;
+  --key-accidental-ink: #f0f2f6;
+  --key-accidental-off: #ffb86b;
+  --key-edge: #8d95a4;
 
   --brand: #f20046;
   --brand2: #404758;
@@ -479,6 +506,14 @@
   --cv-pool-c2: #17657c;
   --cv-pool-c3: #6b4a9c;
   --cv-pool-c4: #33384a;
+
+  --key-natural: #f6eed6;
+  --key-natural-ink: #2b2519;
+  --key-natural-off: #97371c;
+  --key-accidental: #3d372b;
+  --key-accidental-ink: #f1e8cf;
+  --key-accidental-off: #f0b45f;
+  --key-edge: #8f845f;
 
   --brand: #a8261a;
   --brand2: #3b3524;

@@ -142,7 +142,7 @@ As in a `.taud` ([Taud File Format §9.2](TAUD_FILE_FORMAT.md#9-2-pnam-pcom-pcpr
 
 ### 4.2 `nota` — custom notations
 
-As in a `.taud` ([Taud File Format §9.7](TAUD_FILE_FORMAT.md#9-7-nota-custom-notation-definitions)). A header notation index in 65520…65535 names one of the notations this block defines; with no matching definition, a reader **SHOULD** fall back to 12-TET display, as a Taud reader does.
+As in a `.taud` ([Taud File Format §9.7](TAUD_FILE_FORMAT.md#9-7-nota-custom-notation-definitions)). A header notation index in 65520…65535 names one of the notations this block defines; with no matching definition, a reader **SHOULD** fall back to 12-TET display, as a Taud reader does. Microtone Touch writes one definition, in slot 0, for a sketch in a moment-of-symmetry scale.
 
 ### 4.3 `tune` — tuning declaration
 

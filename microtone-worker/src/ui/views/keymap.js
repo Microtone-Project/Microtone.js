@@ -22,7 +22,7 @@ import { themeColors, onThemeChange } from "../theme.js";
 import { canvasFont } from "../fonts.js";
 import { presetForNotation, pitchTablePresets } from "../../../core/tuning/pitchtables.js";
 import { noteToStr } from "../notenames.js";
-import { paintKeymapBoard, defaultLegend } from "../keymapboard.js";
+import { paintKeymapBoard, capAt, defaultLegend } from "../keymapboard.js";
 import { pickFile, download } from "../../storage/import-export.js";
 import { setSectionOp } from "../../doc/ops.js";
 import { KEYMAP_FOURCC } from "../keymaplib.js";
@@ -59,7 +59,7 @@ export class KeymapView {
     this.selected = null;   // code of the cap under edit
     this.held = new Set();  // codes sounding right now, for the flash
     this.visible = false;
-    this._layout = new Map(); // code → {x, y} cap centres, for hit-testing
+    this._layout = new Map(); // what paintKeymapBoard returned, for hit-testing
     this._legends = new Map();
 
     this.root = document.createElement("div");
@@ -242,8 +242,10 @@ export class KeymapView {
         const builtin = BUILTIN_KEYMAPS.find((k) => k.name === sel.value);
         const base = builtin && fitKeymapToPreset(builtin, this.preset);
         if (base) {
-          this._edit({ unit: base.unit, x: base.x, y: base.y, upper: base.upper,
-            rows: base.rows, overrides: {} });
+          // Everything but the name and the tuning it is tied to. The keys
+          // placed one by one come too: a piano or Shi'er lü is nothing else.
+          this._edit({ unit: base.unit, x: base.x, y: base.y, upper: base.upper, rows: base.rows,
+            piano: base.piano, overrides: { ...base.overrides } });
         }
         sel.value = "";
       });
@@ -454,7 +456,12 @@ export class KeymapView {
 
   async _new() {
     const name = this.lib.uniqueName(t("keymap.untitled"));
-    this.draft = normaliseKeymap({ ...this.draft, name, overrides: {} });
+    // The lattice of the layout in hand, without its hand-placed keys. One
+    // placed key by key has no lattice left without them — every key would play
+    // one note — so that starts as a run of the tuning's notes instead.
+    const d = this.draft;
+    const lattice = d.x === 0 && d.y === 0 ? { unit: "deg", x: 1, y: 10, upper: 0 } : {};
+    this.draft = normaliseKeymap({ ...d, ...lattice, name, piano: null, overrides: {} });
     this.draftIsBuiltin = false;
     await this._commit();
   }
@@ -599,7 +606,7 @@ export class KeymapView {
   }
 
   _onPointer(e) {
-    const code = this._capAt(toLayout(e.offsetX), toLayout(e.offsetY));
+    const code = capAt(this._layout, toLayout(e.offsetX), toLayout(e.offsetY));
     if (!code) return;
     this.selected = code;
     this.paint();
@@ -610,25 +617,11 @@ export class KeymapView {
   }
 
   _onWheel(e) {
-    const code = this._capAt(toLayout(e.offsetX), toLayout(e.offsetY));
+    const code = capAt(this._layout, toLayout(e.offsetX), toLayout(e.offsetY));
     if (!code) return;
     e.preventDefault();
     this.selected = code;
     this._nudge(e.deltaY < 0 ? 1 : -1);
-  }
-
-  /** The cap nearest (x, y), or null when the click missed the board. The
-   *  cut-off is half the spacing between two caps in a row, which is the right
-   *  radius at any zoom without the view having to know the scale. */
-  _capAt(x, y) {
-    const a = this._layout.get("KeyA"), b = this._layout.get("KeyS");
-    const pitch = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 40;
-    let best = null, bestD = (pitch * 0.6) ** 2;
-    for (const [code, pt] of this._layout) {
-      const d = (pt.x - x) ** 2 + (pt.y - y) ** 2;
-      if (d < bestD) { bestD = d; best = code; }
-    }
-    return best;
   }
 
   // ── the board ──

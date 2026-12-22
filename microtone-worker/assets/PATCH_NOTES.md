@@ -4,6 +4,30 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 5.5.0 (2026-12-23)
+
+**A keyboard made as a piano now looks like one**: white and black keys instead of hexagons, on the Keymap tab, in the Keymap Maker and on the strip under a grid.
+
+- Two rows of keys are drawn as one piano and four rows as two, one above the other. The key to press is written larger than the note it plays, and a bar marks where the scale begins.
+- New layout **Moment of Symmetry**: a piano of the song's own natural notes, whatever its notation. It is the ordinary piano in 12-TET, nine white keys to the tritave in Bohlen–Pierce, and the scale itself in a notation made from a MOS scale; it follows the song when the notation changes.
+- A scale of more than ten notes starts at the bottom left and carries on along the upper keyboard, with an arrow at each end of the turn.
+- The MOS patterns gain **12L 7s**, nineteen notes to the octave. It keeps standard note names, and at 2:1 its notation is 31-TET's, with the scale's nineteen notes on the white keys. The dialog starts it on mode 2, the one that has every natural note, as Ionian does.
+- 5L 2s at 5:3, the other scale that makes 31 equal steps, is now named as 31-TET is too: C demisharp and D demiflat instead of double flats and double sharps. A notation already in a project keeps its names.
+- **MOS…** in the Notation Maker no longer shows **Made for** and **Scale**, which had only one choice each and could not be changed.
+- Fixed: **Start from** a Double-Deck Piano or Shi'er lü on the Keymap tab gave every key the same note.
+
+**Microtone Touch gains a piano, and any moment-of-symmetry scale to play on it.**
+
+- **Piano** in the layout picker stacks keyboards one above another, each an octave above the last. In a finer tuning such as 31-TET the black keys are split across, so every note still has a key.
+- **Temperament… → Moment of symmetry…** builds a scale from its large and small steps, their sizes, the mode and the interval it repeats at: the octave, the tritave or the fifth. Notes already written move to the nearest step.
+- A sketch in such a scale keeps its notation when you save it, and opens with it in the tracker.
+
+**The desktop app saves and opens big projects several times faster**: it now compresses with native code instead of the web page's.
+
+- Saving a project with 256 MiB of samples takes about a second instead of three and a half, exports and autosaves included.
+- A project saved by this version of the desktop app opens in about half the time, and the window no longer freezes while its samples unpack. Older projects, and ones saved in a browser, open as before until you save them again.
+- Importing MIDI files and soundfonts finishes sooner when they bring many samples.
+
 ## Version 5.4.2 (2026-12-22)
 
 **Every layer of a layered instrument has a mixing chain that works**: a chain on a layer is now heard, ahead of the layered instrument's own chain, as its Mixing tab always suggested.

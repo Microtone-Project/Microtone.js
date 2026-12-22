@@ -4,7 +4,8 @@
 // Each finger is tracked by its pointer id from the moment it lands until it
 // lifts. Sliding onto another key is a glissando: the app hears `slide` and
 // re-triggers that finger's voice at the new pitch, so a run up the board is
-// one gesture. On a drum lane the same canvas shows eight pads instead.
+// one gesture. On a drum lane the same canvas shows eight pads instead, and the
+// piano layout draws its stacked keyboards on it (piano.js has their geometry).
 //
 // With fat fingers on (the harmonic table's own mode; see lattice.js), one
 // finger can hold two or three keys at once. The app is told of each as a
@@ -18,13 +19,16 @@
 // notes' font arrives — never on a timer.
 
 import { layoutSteps, keyDegree, pixelToHex, visibleKeys, fatZone, fatPoints, hexCentre } from "./lattice.js";
+import { PIANO, pianoScale, pianoBoard, pianoKeys, pianoHit } from "./piano.js";
 import { noteForDegree, resolveNoteSymbol } from "../core/tuning/pitchtables.js";
-import { noteClass, noteShade } from "./notes.js";
+import { noteClass, noteLabel, noteShade } from "./notes.js";
 import { DRUMS } from "../core/sketch/pack.js";
 import { t } from "./i18n.js";
 
 // Keys outside C0…B9 are drawn but inert: the notation has no name for them,
-// and further out the note words clamp, so a row would all sound one pitch.
+// and further out the note words clamp, so a row would all sound one pitch. (A
+// tuning that repeats sooner than the octave runs out of octave digits first,
+// and its keys go inert there.)
 const LOWEST = 0x1000;
 const HIGHEST = 0xb000;
 
@@ -117,6 +121,12 @@ export class Keyboard {
       const drum = (PAD_ROWS - 1 - row) * PAD_COLS + col; // kick bottom-left
       return { keys: [{ note: DRUM_NOTE, drum }], zone: null };
     }
+    if (this.cfg.layout === PIANO) {
+      const { scale, board } = this._piano();
+      const degree = pianoHit(scale, board, this.height, x, y);
+      const key = degree === null ? null : this._keyOf(degree);
+      return !key || key.off ? null : { keys: [key], zone: null };
+    }
     const o = this._origin();
     const { size } = this.cfg;
     const { tilt } = this._steps();
@@ -139,10 +149,20 @@ export class Keyboard {
   }
 
   _key(q, r) {
+    return { q, r, ...this._keyOf(keyDegree(q, r, this._steps())) };
+  }
+
+  /** The key `degree` degrees above the board's origin. */
+  _keyOf(degree) {
     const p = this.cfg.preset;
-    const degree = keyDegree(q, r, this._steps());
     const note = noteForDegree(4 + originPeriod(p, this.cfg.octave), degree, p);
-    return { q, r, degree, note, off: note < LOWEST || note >= HIGHEST };
+    return { degree, note, off: note < LOWEST || note >= HIGHEST || !resolveNoteSymbol(note, p) };
+  }
+
+  /** The piano's scale in this tuning, and its stack on this board. */
+  _piano() {
+    const scale = pianoScale(this.cfg.preset);
+    return { scale, board: pianoBoard(scale, this.width, this.height, this.cfg.size) };
   }
 
   _point(e) {
@@ -251,7 +271,70 @@ export class Keyboard {
     ctx.fillStyle = c["--bg"];
     ctx.fillRect(0, 0, width, height);
     if (this.cfg.drums) this._paintPads();
+    else if (this.cfg.layout === PIANO) this._paintPiano();
     else this._paintKeys();
+  }
+
+  /** The stacked keyboards: the white keys, then the black ones over them. */
+  _paintPiano() {
+    const { ctx, colours: c } = this;
+    const p = this.cfg.preset, n = p.table.length;
+    const { scale, board } = this._piano();
+    const heldNotes = new Set(this._heldKeys().map((k) => k.note));
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const box of pianoKeys(scale, board, this.height)) {
+      const key = this._keyOf(box.degree);
+      const isTonic = ((key.degree % n) + n) % n === 0;
+      const shade = key.off ? null : box.black ? noteShade(key.note, p) : "natural";
+      const down = !key.off && heldNotes.has(key.note);
+      // A hair of the board shows between keys; a keyboard stands clear of the
+      // next one up, and a split key's halves keep a seam.
+      const x = box.x + 1, w = box.w - 2;
+      const y = box.y + (box.black ? 0 : 2), h = box.h - (box.black ? 1 : 4);
+      const r = Math.min(7, w * 0.14);
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, box.black ? r * 0.6 : [r * 0.4, r * 0.4, r, r]);
+      ctx.fillStyle = key.off ? c["--panel"] : down ? c["--key-down"] : c[`--key-${shade}`];
+      ctx.fill();
+      if (key.off) continue;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c["--key-edge"];
+      ctx.stroke();
+      if (!down && this.lit.has(key.note)) {
+        ctx.beginPath();
+        ctx.roundRect(x + 3, y + 3, w - 6, h - 6, r * 0.6);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = c["--key-ghost"];
+        ctx.stroke();
+      }
+      ctx.fillStyle = down ? c["--key-down-ink"] : c[`--key-${shade}-ink`];
+      const cx = box.x + box.w / 2;
+      const label = noteClass(key.note, p);
+      if (box.black) {
+        this._fitText(label, cx, y + h / 2, Math.min(box.w * 0.46, h * 0.62), w - 4);
+        continue;
+      }
+      const front = box.h - board.bh; // the white key's own part, below the black ones
+      const ly = box.y + board.bh + front * 0.45;
+      this._fitText(isTonic ? noteLabel(key.note, p) : label, cx, ly, Math.min(box.w * 0.44, front * 0.46), w - 6);
+      if (isTonic) {
+        const bar = Math.max(3, box.h * 0.035);
+        ctx.fillStyle = down ? c["--key-down-ink"] : c["--key-tonic"];
+        ctx.fillRect(x + w * 0.2, y + h - bar * 2, w * 0.6, bar);
+      }
+    }
+  }
+
+  /** Text no wider than `room`, in the notes' font. */
+  _fitText(text, x, y, size, room) {
+    const { ctx } = this;
+    const font = (px) => `600 ${px}px ${this.colours["--note-font"]}`;
+    const px = Math.max(8, Math.round(size));
+    ctx.font = font(px);
+    const w = ctx.measureText(text).width;
+    if (w > room) ctx.font = font(Math.max(7, Math.floor((px * room) / w)));
+    ctx.fillText(text, x, y);
   }
 
   _paintKeys() {

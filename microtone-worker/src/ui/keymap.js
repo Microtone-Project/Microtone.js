@@ -47,6 +47,7 @@ import {
   semiToNote, semiToNoteInTable, noteForDegree, nearestDegreeIndex, isAbsolute,
 } from "../../core/tuning/pitchtables.js";
 import { edoSteps } from "../../core/tuning/intervals.js";
+import { whiteDegrees, whiteGaps } from "../../core/tuning/mos.js";
 
 // ── the physical rows ──
 //
@@ -156,8 +157,62 @@ export function normaliseKeymap(spec) {
     y: num(spec?.y, 1),
     upper: num(spec?.upper, 0),
     notation: Number.isFinite(spec?.notation) ? spec.notation : null,
+    piano: normalisePiano(spec?.piano),
     overrides,
   };
+}
+
+/**
+ * `piano` says the layout is a PIANO, and is drawn as one (keymapboard.js):
+ * its rows pair up into keyboards from the row `base`, that row white keys and
+ * the one above it black, the next pair another keyboard above. It is a look —
+ * what each key plays is the overrides' business, as ever — and it carries the
+ * two numbers the picture needs:
+ *
+ *   base   the lowest white row
+ *   cycle  white keys in one cycle (an octave, or whatever the scale repeats
+ *          at): every cycle's first key is the tonic, and is marked
+ *   deck   how many white keys further up the scale each keyboard starts than
+ *          the one below it. A cycle longer than the ten keys of a row starts
+ *          on one keyboard and CARRIES ON on the next (deck 10), which the
+ *          board shows with a wraparound mark at the two ends that join.
+ */
+function normalisePiano(p) {
+  if (!p || typeof p !== "object" || !(p.base in ROW_CODES)) return null;
+  const whole = (v) => (Number.isFinite(v) && v >= 1 ? Math.round(v) : 0);
+  const cycle = whole(p.cycle), deck = whole(p.deck);
+  return cycle && deck ? { base: p.base, cycle, deck } : null;
+}
+
+/** White keys in one row of the computer keyboard. */
+export const PIANO_ROW = 10;
+
+/** Where physical row `row` falls on a piano whose lowest white row is `base`:
+ *  the keyboard it belongs to (0 = the lowest, up) and whether it is that
+ *  keyboard's black row. */
+export function pianoRow(row, base) {
+  const h = ROW_INDEX[row] - ROW_INDEX[base];
+  return { deck: h >> 1, black: (h & 1) === 1 };
+}
+
+/**
+ * The overrides of a piano on `rows` (bottom-up): `white(j)` is what the j-th
+ * white key plays, counting from the lowest keyboard's first; `black(j)` what
+ * the black key between white keys j and j + 1 does, null for none. A key of
+ * a black row sits between the two white keys under it — the same column and
+ * the one before it, which is where it physically is on a staggered keyboard
+ * (S between Z and X).
+ */
+export function pianoOverrides(rows, deckStep, white, black) {
+  const out = {};
+  for (const row of rows) {
+    const at = pianoRow(row, rows[0]);
+    ROW_CODES[row].forEach((code, col) => {
+      const j = at.deck * deckStep + col;
+      out[code] = at.black ? black(j - 1) : white(j);
+    });
+  }
+  return out;
 }
 
 const num = (v, dflt) => (Number.isFinite(v) ? v : dflt);
@@ -413,8 +468,15 @@ export function nearestRatio(cents) {
 // in any other tuning. The numbers written here are the 12-TET ones: the three
 // generalised keyboards are re-derived for the song's tuning when they are
 // applied (fitKeymapToPreset). The ones that are not generated — the two
-// Double-Deck pianos and Shi'er lü — are placed key by key, and say why in
-// their own comments; the pianos are in semitones, so they follow any tuning.
+// Double-Deck pianos, Moment of Symmetry and Shi'er lü — are placed key by key,
+// and say why in their own comments; the Double-Deck pianos are in semitones, so
+// they follow any tuning.
+
+/** The 12-EDO piano's white keys, in semitones from C, any number of octaves
+ *  either way — and the black key above white key j, or null. */
+const WHITE_12 = [0, 2, 4, 5, 7, 9, 11];
+const white12 = (j) => Math.floor(j / 7) * 12 + WHITE_12[((j % 7) + 7) % 7];
+const black12 = (j) => (white12(j + 1) - white12(j) === 2 ? white12(j) + 1 : null);
 
 export const BUILTIN_KEYMAPS = Object.freeze([
   // The keyboard, as a piano. The old default was a single piano on the two
@@ -454,6 +516,19 @@ export const BUILTIN_KEYMAPS = Object.freeze([
       KeyA: null, KeyS: 1, KeyD: 3, KeyF: null, KeyG: 6, KeyH: 8, KeyJ: 10, KeyK: null, KeyL: 13, Semicolon: 15,
       KeyZ: 0, KeyX: 2, KeyC: 4, KeyV: 5, KeyB: 7, KeyN: 9, KeyM: 11, Comma: 12, Period: 14, Slash: 16,
     },
+  }),
+  // A piano whose white keys are the SCALE the song's notation is written in —
+  // its naturals — whatever tuning that is: seven in 12-, 17- and 31-TET, nine
+  // in Bohlen–Pierce, and in a notation the Keymap Maker or the Notation Maker
+  // made from a MOS (moment of symmetry) that scale's own five, eight or
+  // nineteen. fitMosPiano re-derives it for each; what is written here is the
+  // 12-TET one, in semitones, which is what a tuning with no such scale gets.
+  // The one built-in drawn as a piano (`piano`).
+  normaliseKeymap({
+    name: "Moment of Symmetry", unit: "semi", rows: ["N", "Q", "A", "Z"],
+    origin: { code: "KeyZ", value: 0 }, x: 0, y: 0,
+    piano: { base: "Z", cycle: 7, deck: 7 },
+    overrides: pianoOverrides(["Z", "A", "Q", "N"], 7, white12, black12),
   }),
   // Sheet 1 of the Lumatone presets: semitones on one axis, whole tones on the
   // other. The classic generalised keyboard, and the gentlest for a pianist.
@@ -596,6 +671,50 @@ function fitOctaveRows(spec, preset) {
   return n > 0 ? { ...spec, y: n } : spec;
 }
 
+/**
+ * "Moment of Symmetry" in `preset`: the white keys are the degrees its symbols
+ * write as plain letters (in 12L 7s's notation, which has fewer letters than
+ * the scale has notes, the scale's), and wherever the step between two is a large one the
+ * black key is the lower one's SHARP — the degree the notation writes so, or,
+ * where it writes none there, a chroma up (the two are one and the same in
+ * every notation built on the scale; 22-TET's halves its whole tone). That needs
+ * the naturals to BE such a scale — four or more of them, their steps of two sizes
+ * (or one: 5-TET's five naturals are the whole tuning, and leave the black
+ * row silent; 10-TET's are two degrees apart, and its black keys sit between).
+ * Any other tuning keeps the 12-EDO piano, each key on its nearest degree.
+ */
+function fitMosPiano(spec, preset) {
+  const whites = isAbsolute(preset) ? null : whiteDegrees(preset);
+  if (!whites || whites.length < 4) return spec;
+  const n = preset.table.length, k = whites.length;
+  const gaps = whiteGaps(whites, n);
+  const sizes = [...new Set(gaps)].sort((a, b) => a - b);
+  if (sizes.length > 2) return spec;
+  const large = sizes.at(-1);
+  const split = sizes.length === 2 ? large - sizes[0] : large >> 1;
+  const plain = (d) => d?.length === 3 && (d[0] === " " || d[0] === ".");
+  const rise = whites.map((w, i) => {
+    if (large < 2 || gaps[i] !== large) return null; // no black key over a small step
+    const letter = preset.sym[w][1];
+    for (let g = 1; g < large; g++) {
+      const d = preset.sym[w + g];
+      if (plain(d) && d[1] === letter && d[2] === "#") return g;
+    }
+    return split;
+  });
+  const white = (j) => Math.floor(j / k) * n + whites[((j % k) + k) % k];
+  const black = (j) => {
+    const up = rise[((j % k) + k) % k];
+    return up === null ? null : white(j) + up;
+  };
+  const deck = Math.min(k, PIANO_ROW);
+  return normaliseKeymap({
+    ...spec, unit: "deg",
+    piano: { base: spec.rows[0], cycle: k, deck },
+    overrides: pianoOverrides(spec.rows, deck, white, black),
+  });
+}
+
 // Keyed by the built-in OBJECT, never by name: a saved layout that shadows a
 // built-in's name, a project's embedded copy of one and a "Start from" copy
 // are all fixed numbers that somebody chose, and a tuning change must not
@@ -604,12 +723,13 @@ const FITS = new Map([
   ...Object.entries(INTERVAL_STEPS).map(([name, steps]) =>
     [builtinKeymap(name), (spec, preset) => fitIntervals(spec, preset, steps)]),
   [builtinKeymap("Octave rows"), fitOctaveRows],
+  [builtinKeymap("Moment of Symmetry"), fitMosPiano],
 ]);
 
 /**
- * The layout as it plays in `preset`. The three generalised keyboards and
- * Octave rows only mean something once a tuning is known, so applying one
- * fits it to that tuning; every other layout — every saved one included —
+ * The layout as it plays in `preset`. The three generalised keyboards, Octave
+ * rows and Moment of Symmetry only mean something once a tuning is known, so
+ * applying one fits it to that tuning; every other layout — every saved one included —
  * comes back untouched.
  */
 export function fitKeymapToPreset(spec, preset) {
@@ -655,6 +775,9 @@ export function buildTaudkey(spec) {
   ];
   if (s.upper !== 0) out.push(`upper     ${fmt(s.upper)}`);
   if (s.notation !== null) out.push(`notation  ${s.notation}`);
+  // How the board is drawn, not what it plays: a reader that does not know the
+  // line draws the same keys as a plain board, so it raises no version.
+  if (s.piano) out.push(`piano     ${s.piano.base} ${s.piano.cycle} ${s.piano.deck}`);
   const codes = Object.keys(s.overrides).sort();
   if (codes.length > 0) {
     out.push("! per-key overrides");
@@ -720,6 +843,11 @@ export function parseTaudkey(text) {
       case "y": spec.y = number(rest, "y"); break;
       case "upper": spec.upper = number(rest, "upper"); break;
       case "notation": spec.notation = number(rest, "notation"); break;
+      case "piano": {
+        const [base, cycle, deck] = rest.split(/\s+/);
+        spec.piano = { base, cycle: Number(cycle), deck: Number(deck) }; // a bad one is no piano
+        break;
+      }
       default: break; // forwards compatibility
     }
   }

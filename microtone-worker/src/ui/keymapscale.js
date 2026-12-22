@@ -49,9 +49,14 @@
 //
 // Pure and Node-testable — no DOM, no storage.
 
-import { isAbsolute, quantiseNote } from "../../core/tuning/pitchtables.js";
+import { isAbsolute } from "../../core/tuning/pitchtables.js";
 import { edoSteps } from "../../core/tuning/intervals.js";
-import { ROW_CODES, ROW_INDEX, ROW_ORDER, normaliseKeymap } from "./keymap.js";
+import { EQUAVES, EQUAVE_RATIO, MOS_RATIOS, mosPatterns, mosModes } from "../../core/tuning/mos.js";
+import { ROW_CODES, ROW_INDEX, ROW_ORDER, normaliseKeymap, pianoOverrides, PIANO_ROW } from "./keymap.js";
+
+// The patterns, the modes and a MOS's own notation are core/tuning/mos.js —
+// Microtone Touch builds the same scales; the maker's callers find them here.
+export { EQUAVES, mosPatterns, mosModes, defaultMosSize, mosIsDiatonic, mosHomeMode, mosNotation, DIATONIC_MODES } from "../../core/tuning/mos.js";
 
 const OCTAVE = 0x1000;
 
@@ -67,22 +72,9 @@ export const PENTA_MODES = Object.freeze(["major", "minor"]);
 export const HEPTA_MODES = Object.freeze([
   "ionian", "dorian", "phrygian", "lydian", "mixolydian", "aeolian", "locrian",
 ]);
-/** The largest scale a MOS pattern may have: a row is ten keys, and past
- *  twelve notes a row would not even reach the octave. */
-export const MOS_MAX_NOTES = 12;
-/** The equaves a MOS can repeat at, as their ratios. "period" (not listed) is
- *  a tuning's own period where it is none of these (an imported notation). */
-export const EQUAVES = Object.freeze(["octave", "tritave", "fifth"]);
-const EQUAVE_RATIO = Object.freeze({ octave: 2, tritave: 3, fifth: 3 / 2 });
 const cents = (ratio) => 1200 * Math.log2(ratio);
 /** How near a tuning's period must be to an equave to BE it. */
 const SAME_CENTS = 0.5;
-
-/** The step-size ratios offered in "any" mode, softest first. Coprime, since
- *  in semitones only the RATIO of L to s matters (6:2 is 3:1 twice over). */
-export const ANY_MOS_SIZES = Object.freeze([
-  [5, 4], [4, 3], [3, 2], [5, 3], [2, 1], [5, 2], [3, 1], [4, 1], [5, 1],
-].map(Object.freeze));
 
 /**
  * What a scale is counted in.
@@ -135,65 +127,6 @@ function diatonicPattern(kind, mode, frame) {
   return rotate([d.T, d.T, d.s, d.T, d.T, d.T, d.s], k);
 }
 
-// ── MOS ──
-
-function gcd(a, b) {
-  while (b) [a, b] = [b, a % b];
-  return a;
-}
-
-/** Every MOS pattern offered: a large and b small steps, four to twelve
- *  notes, ordered by size, then by how many steps are large. `periods` is
- *  gcd(a, b): a pattern whose counts share a factor is a MULTI-PERIOD MOS — still
- *  a scale of the whole octave (the equave), its step pattern repeating every
- *  1/periods of it: 4L 2s and 6L 2s every half octave, 3L 3s (12-TET's
- *  augmented scale at 3:1) every third, 4L 4s (the octatonic at 2:1) every
- *  quarter. Not the smaller scale "twice": 4L 2s is not 2L 1s. */
-export function mosPatterns() {
-  const out = [];
-  for (let size = 4; size <= MOS_MAX_NOTES; size++) {
-    for (let a = size - 1; a >= 1; a--) {
-      const b = size - a;
-      out.push({ a, b, size, periods: gcd(a, b) });
-    }
-  }
-  return out;
-}
-
-/**
- * The pattern's modes, BRIGHTEST first, as words of "L" and "s".
- *
- * The brightest mode is the upper Christoffel word of ONE PERIOD — step i is
- * large exactly when ⌈(i+1)·a'/N'⌉ steps past ⌈i·a'/N'⌉, a' = a/periods and
- * N' = (a+b)/periods — repeated once per period: LLLsLLs (Lydian) for 5L 2s,
- * LLLsLLLs for 6L 2s. The others are its rotations, so a multi-period MOS has
- * only N' modes (rotating by a whole period gives the same word back);
- * brighter means every note sits at least as high, which for a MOS is the same
- * order as the sum of how many large steps lie below each note.
- */
-export function mosModes(a, b) {
-  const d = gcd(a, b), pa = a / d, pn = (a + b) / d;
-  let period = "";
-  for (let i = 0; i < pn; i++) {
-    period += Math.ceil(((i + 1) * pa) / pn) - Math.ceil((i * pa) / pn) === 1 ? "L" : "s";
-  }
-  const word = period.repeat(d), N = a + b;
-  const brightness = (w) => {
-    let sum = 0, run = 0;
-    for (const c of w) { if (c === "L") run++; sum += run; }
-    return sum;
-  };
-  const seen = new Set();
-  const modes = [];
-  for (let k = 0; k < N; k++) {
-    const w = word.slice(k) + word.slice(0, k);
-    if (seen.has(w)) continue;
-    seen.add(w);
-    modes.push(w);
-  }
-  return modes.sort((x, y) => brightness(y) - brightness(x));
-}
-
 // ── equaves ──
 
 /** The equave a tuning repeats at by itself: the one its period is, else
@@ -238,10 +171,10 @@ export function equaveSteps(equave, frame) {
  * they are exactly the pairs that fill the equave's degrees, a·L + b·s = n —
  * 5L 2s in 31-TET is 5 and 3 and nothing else — so an empty list is a pattern
  * the tuning cannot play there. In "any" mode they are ratios
- * (ANY_MOS_SIZES), each of which makes an equal division of its own.
+ * (MOS_RATIOS), each of which makes an equal division of its own.
  */
 export function mosSizes(a, b, frame, equave = naturalEquave(frame)) {
-  if (frame.mode === "any") return ANY_MOS_SIZES.map((p) => [...p]);
+  if (frame.mode === "any") return MOS_RATIOS.map((p) => [...p]);
   if (!frame.usable) return [];
   const n = equaveSteps(equaveOf(equave, frame), frame).n;
   const out = [];
@@ -252,17 +185,6 @@ export function mosSizes(a, b, frame, equave = naturalEquave(frame)) {
     if (L > s) out.push([L, s]);
   }
   return out;
-}
-
-/** The pair to start on when the user has not picked one: the one nearest the
- *  "basic" 2:1, which is the diatonic's own proportion in 12-TET. */
-export function defaultMosSize(sizes) {
-  let best = null, bestD = Infinity;
-  for (const p of sizes) {
-    const d = Math.abs(Math.log2(p[0] / p[1]) - 1);
-    if (d < bestD - 1e-9) { bestD = d; best = p; }
-  }
-  return best;
 }
 
 // ── what is possible ──
@@ -359,7 +281,9 @@ const round6 = (v) => Math.round(v * 1e6) / 1e6;
  * rows: Z/A and Q/numbers, the Double-Deck pianos' shape; A, Q and the numbers:
  * A/Q and a white number row). The lowest white row starts on the tonic, each
  * white row runs up the scale, and a deck starts `rowStep` scale notes above
- * the one below. A key of a black row sits between the two white keys under
+ * the one below — a period, unless a period is longer than a row's ten keys:
+ * then the scale starts on the lower deck and carries on on the upper one
+ * (deckStepOf). A key of a black row sits between the two white keys under
  * it — the same column and the one before it, which is where it physically is
  * on a staggered keyboard (S between Z and X) — and plays the black key of
  * that step if the step is large, nothing if it is small. A row that is not in
@@ -368,7 +292,7 @@ const round6 = (v) => Math.round(v * 1e6) / 1e6;
  *   settings.tonic        where the scale starts, in the frame's unit: a degree
  *                         of the tuning, or a semitone above C
  *   settings.rowStep      scale notes from one row (deck) to the next; null
- *                         for a period
+ *                         for a period (deckStepOf for a deck)
  *   settings.rows         the physical rows to fill (ROW_ORDER names)
  *   settings.arrangement  ARRANGEMENTS entry, "piano" when absent; a scale with
  *                         one step size is laid out "inkey" whatever it says
@@ -389,26 +313,19 @@ export function makeScaleKeymap(settings, frame) {
     return p * scale.period + cum[j - p * k];
   };
   const stepAt = (j) => scale.steps[((j % k) + k) % k];
-  const rowStep = rowStepOf(settings, k);
   const tonic = Number.isFinite(settings.tonic) ? settings.tonic : 0;
   const rows = ROW_ORDER.filter((r) => (settings.rows ?? ["N", "Q", "A"]).includes(r));
   const value = (steps) => round6(tonic + steps * scale.unitPerStep);
-  const overrides = {};
+  let overrides = {};
   const chroma = scaleChroma(scale);
   const piano = arrangementOf(settings, scale) === "piano";
+  const deck = deckStepOf(settings, k);
   if (piano) {
     const split = settings.blackKeys === "flat" ? chroma.s : chroma.c;
-    const lowest = ROW_INDEX[rows[0]];
-    for (const row of rows) {
-      const h = ROW_INDEX[row] - lowest;
-      const start = (h >> 1) * rowStep;
-      ROW_CODES[row].forEach((code, col) => {
-        const j = start + col;
-        if (!(h & 1)) overrides[code] = value(at(j));
-        else overrides[code] = stepAt(j - 1) === chroma.L ? value(at(j - 1) + split) : null;
-      });
-    }
+    overrides = pianoOverrides(rows, deck, (j) => value(at(j)),
+      (j) => (stepAt(j) === chroma.L ? value(at(j) + split) : null));
   } else {
+    const rowStep = rowStepOf(settings, k);
     for (const row of rows) {
       ROW_CODES[row].forEach((code, col) => {
         overrides[code] = value(at(ROW_INDEX[row] * rowStep + col));
@@ -422,6 +339,7 @@ export function makeScaleKeymap(settings, frame) {
     origin: { code: piano ? ROW_CODES[rows[0]][0] : "KeyA", value: tonic },
     x: 0, y: 0, upper: 0,
     notation: null,
+    piano: piano ? { base: rows[0], cycle: k, deck } : null,
     overrides,
   });
 }
@@ -439,97 +357,11 @@ export function rowStepOf(settings, notesPerPeriod) {
   return Number.isFinite(v) && v >= 1 ? Math.round(v) : notesPerPeriod;
 }
 
-// ── a MOS tuning's own notation (item 437) ──
-//
-// A MOS made for any tuning system is an equal tuning of its own — 5L 2s at
-// 3:1 is 17-TET — and "Make layout and notation" (the Keymap Maker) and the
-// Notation Maker's MOS workshop write it out as a custom notation: the equal
-// division of the equave, its degrees named FROM THE SCALE.
-//
-// The scale's notes are the naturals. 5L 2s in the octave is the diatonic, and
-// keeps standard notation whatever mode was picked: C D E F G A B on its
-// Ionian, the way the Xenharmonic Wiki's 5L 2s page notates it (tsvm
-// reference_materials/xenharmonics/). Every other pattern is named by letters
-// from A, spelling the MODE picked from the notation's degree 0 upward (the
-// user's choice, 2026-12-18, over diamond-mos notation — which the wiki will
-// not serve to a fetch, and whose & and @ Motif Grid does not draw anyway).
-//
-// The degrees between two naturals are spelled by the CHROMA, L − s: a sharp
-// raises a natural by one chroma, a flat lowers one (double, triple: 17-TET's
-// Db sits one step above C, its C♯ two, exactly as the built-in 17-TET has
-// them), and where no number of chromas lands on a degree, Kite's ups and
-// downs add single steps — at most two, which reaches every degree: c ≤ 4 in
-// every ratio on offer. Of the spellings a degree has, the fewest ticks win,
-// then the fewest chromas, then a sharp over a flat; a spelling that steps
-// past a neighbouring natural (E♯, F♭) only where nothing else reaches.
-// Names never cross the period (the cell's digit counts periods), so the
-// degrees above the top natural are spelled up from it.
-
-const NOTA_EQUAVE = Object.freeze({
-  octave: 0x1000, tritave: quantiseNote(4096 * Math.log2(3)), fifth: quantiseNote(4096 * Math.log2(3 / 2)),
-});
-/** Chromas → the symbol DSL's accidental: ♭♭♭ … ♯♯♯♯ (Motif Grid has no
- *  quadruple flat). */
-const CHROMA_ACC = Object.freeze({ "-3": "T", "-2": "B", "-1": "b", 0: "-", 1: "#", 2: "x", 3: "3", 4: "4" });
-/** Steps → the symbol DSL's Kite tick, down two … up two. */
-const STEP_TICK = Object.freeze({ "-2": "D", "-1": "d", 0: "", 1: "u", 2: "U" });
-
-/** Does this MOS keep standard notation? The diatonic in the octave. */
-export const mosIsDiatonic = (a, b, equave) => a === 5 && b === 2 && equave === "octave";
-
-/**
- * The notation a MOS made for any tuning system defines — a custom notation
- * definition (doc/notation.js shape, without its slot), or null when the
- * settings make no scale there.
- *
- *   mos  { a, b, L, s, mode, equave } — as scaleOf takes it, equave one of
- *        EQUAVES (the "any" frame's own choices)
- */
-export function mosNotation(mos) {
-  const { a, b, L, s } = mos ?? {};
-  const equave = EQUAVES.includes(mos?.equave) ? mos.equave : "octave";
-  if (!(a >= 1 && b >= 1 && L > s && s >= 1)) return null;
-  const modes = mosModes(a, b);
-  const diatonic = mosIsDiatonic(a, b, equave);
-  const word = diatonic ? "LLsLLLs" : modes[Math.min(Math.max(mos.mode | 0, 0), modes.length - 1)];
-  const letters = diatonic ? "CDEFGAB" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  const n = a * L + b * s, c = L - s, k = word.length;
-  const at = [0];
-  for (const ch of word) at.push(at[at.length - 1] + (ch === "L" ? L : s));
-  // at[k] = n: the next period's first natural, which bounds the top gap but
-  // names nothing in this period.
-  const best = new Array(n).fill(null);
-  for (let j = 0; j < k; j++) {
-    for (let m = -3; m <= 4; m++) {
-      for (let tick = -2; tick <= 2; tick++) {
-        const d = at[j] + m * c + tick;
-        if (d < 0 || d >= n) continue;
-        // Inside the natural's own gaps: above it up to the next natural,
-        // below it down to the one before (none below the first).
-        const inside = d === at[j] || (d > at[j] ? d < at[j + 1] : j > 0 && d > at[j - 1]);
-        const cost = (inside ? 0 : 1000) + Math.abs(tick) * 10 + Math.abs(m) + (m < 0 ? 0.5 : 0);
-        if (best[d] === null || cost < best[d].cost) best[d] = { cost, j, m, tick };
-      }
-    }
-  }
-  if (best.some((x) => x === null)) return null;
-  const ticked = best.some((x) => x.tick !== 0);
-  const syms = best.map(({ j, m, tick }) =>
-    (ticked ? STEP_TICK[tick] || "." : " ") + letters[j] + CHROMA_ACC[m]);
-  const interval = NOTA_EQUAVE[equave];
-  const table = [];
-  for (let i = 0; i < n; i++) table.push(quantiseNote((i * interval) / n));
-  return { flags: 0, interval, base: 0, name: mosNotationName({ a, b, L, s, mode: mos.mode | 0, equave }, n),
-    table, syms };
+/** Scale notes from one DECK of the piano to the next: the setting, or a whole
+ *  period — but never more than the ten white keys a deck has. A longer scale
+ *  runs on from the lower deck's last key to the upper one's first, so that no
+ *  note of it is missing: 12L 7s takes both decks for its nineteen, and ends
+ *  on the next tonic at the top right. */
+export function deckStepOf(settings, notesPerPeriod) {
+  return rowStepOf(settings, Math.min(notesPerPeriod, PIANO_ROW));
 }
-
-/** "5L 2s 3:1, 17-EDO" — the pattern, the ratio, the mode where the names
- *  follow it, and the equal division it makes. ASCII, like a layout's name:
- *  a notation's name is drawn in fonts that may not carry ⟨ ⟩. */
-function mosNotationName({ a, b, L, s, mode, equave }, n) {
-  const eq = equave === "octave" ? "" : `<${{ tritave: "3/1", fifth: "3/2" }[equave]}>`;
-  const ed = { octave: "EDO", tritave: "EDT", fifth: "EDF" }[equave];
-  const m = mosIsDiatonic(a, b, equave) ? "" : ` mode ${mode + 1}`;
-  return `${a}L ${b}s${eq} ${L}:${s}${m}, ${n}-${ed}`;
-}
-

@@ -12,7 +12,7 @@ import en from "../../src/lang/en.js";
 import ko from "../../src/lang/ko.js";
 import { LANGS, phoneLang, t, tHtml, html, plural } from "../../src/i18n.js";
 import { PRESETS, DRUMS } from "../../core/sketch/pack.js";
-import { LAYOUTS } from "../../src/lattice.js";
+import { BOARDS } from "../../src/piano.js";
 import { TUNINGS, FX, FX_IDS } from "../../src/sketch.js";
 import { message } from "../../src/saving.js";
 
@@ -74,7 +74,7 @@ test("i18n: everything named by its id is named in every language", () => {
   const keys = [
     ...PRESETS.flatMap((p) => [`preset.${p.id}`, `preset.${p.id}.short`]),
     ...DRUMS.flatMap((d) => [`drum.${d.id}`, `drum.${d.id}.short`]),
-    ...LAYOUTS.flatMap((l) => [`layout.${l.id}`, `layout.${l.id}.short`]),
+    ...BOARDS.flatMap((l) => [`layout.${l.id}`, `layout.${l.id}.short`]),
     ...TUNINGS.filter((tu) => !/^\d+$/.test(tu.id)).map((tu) => `tuning.${tu.id}`),
     ...FX_IDS.map((id) => `fx.${id}`),
     ...FX.slide.args.map((_, i) => `fx.level${i}`),
