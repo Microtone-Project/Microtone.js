@@ -3,6 +3,7 @@
 // bytes ready for the normal loadBytes path.
 
 import { converterFor } from "./convert-core.js";
+import { ZSTD_URL } from "../../core/format/native-codec.js";
 
 export { converterFor };
 
@@ -79,7 +80,7 @@ export function convertToTaud(fileName, bytes,
     const buf = bytes.slice().buffer;
     const msg = { t: "convert", id, fileName, bytes: buf, rpb, trimPatches,
                   stereoSamples, keepDuplicatePatterns, realign,
-                  quantise, quantiseStrength };
+                  quantise, quantiseStrength, zstd: ZSTD_URL };
     const transfer = [buf];
     if (sf2) {
       const sfBuf = sf2.bytes.slice().buffer;
@@ -102,7 +103,7 @@ function bankRequest(msg, onStatus) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
     pending.set(id, { resolve, reject, onStatus });
-    ensureWorker().postMessage({ ...msg, id }, [msg.bytes]);
+    ensureWorker().postMessage({ ...msg, id, zstd: ZSTD_URL }, [msg.bytes]);
   });
 }
 

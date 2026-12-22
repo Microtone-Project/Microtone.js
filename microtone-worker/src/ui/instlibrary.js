@@ -17,7 +17,7 @@
 
 import * as opfs from "../storage/opfs.js";
 import { downloadBlob } from "../storage/import-export.js";
-import { parseTaud } from "../../core/format/taud-parse.js";
+import { readTaud } from "../../core/format/taud-read.js";
 import { decodeProjectString, encodeProjectString } from "../../core/format/names.js";
 import { loadErrorText } from "./loaderror.js";
 
@@ -65,8 +65,8 @@ export async function libraryPacks() {
  * The pack strings in a .tsii's bytes: { name, copyright, message }, each ""
  * when absent. Throws when the bytes are not a .tsii.
  */
-export function readPackStrings(bytes) {
-  const parsed = parseTaud(bytes);
+export async function readPackStrings(bytes) {
+  const parsed = await readTaud(bytes);
   if (parsed.kind !== "tsii") throw new Error("not an instrument pack (.tsii)");
   const out = {};
   for (const [key, fourcc] of PACK_FIELDS) {
@@ -124,7 +124,7 @@ export async function addPackFiles(files, { confirmReplace, failed = () => {} })
     let bytes, pack;
     try {
       bytes = new Uint8Array(await f.arrayBuffer());
-      pack = readPackStrings(bytes);
+      pack = await readPackStrings(bytes);
     } catch (err) {
       failed(f.name, new Error(await loadErrorText(err, bytes)));
       continue;
@@ -179,7 +179,7 @@ export async function fillPackStrings(packs) {
   let any = false;
   for (const p of missing) {
     try {
-      const s = readPackStrings(await loadPack(p.file));
+      const s = await readPackStrings(await loadPack(p.file));
       index[p.file] = { ...(index[p.file] ?? {}), pack: { name: s.name, copyright: s.copyright } };
       any = true;
     } catch {

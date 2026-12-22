@@ -13,7 +13,7 @@ import { pickFile } from "../storage/import-export.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { t } from "./i18n.js";
 import { openTsar, isTsar } from "../../core/format/tsar.js";
-import { gunzipSync } from "../../core/vendor/fflate.esm.js";
+import { gunzip } from "../../core/format/native-codec.js";
 
 let bundled;        // undefined = not tried, null = unavailable, else {kind: "tsar", name, blob, arc} or {name, bytes}
 let userSf2 = null; // last user-picked {name, bytes}
@@ -33,7 +33,7 @@ export async function getBundledSoundfont() {
       if (!res.ok) continue;
       let bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-        try { bytes = gunzipSync(bytes); } catch { continue; }
+        try { bytes = await gunzip(bytes); } catch { continue; }
       }
       const name = candidate.replace(/\.gz$/, "");
       if (isTsar(bytes)) {

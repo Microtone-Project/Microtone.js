@@ -1214,7 +1214,7 @@ export default {
   "pool.legendFree": "free",
   "pool.legendStale": "leftover",
   "pool.noteOverlap": "{n} sample(s) overlap another sample's bytes — {b} of the pool is claimed more than once, so editing one of them rewrites the other.",
-  "pool.noteOutside": "{n} sample(s) point outside the pool ({list}) — junk instrument records, which every module conversion leaves a few of. They play nothing; Housekeeping drops them.",
+  "pool.noteOutside": "{n} sample(s) point outside the pool ({list}) — junk instrument records, which earlier versions of Microtone could leave in old projects. They play nothing; Housekeeping drops them.",
   "pool.noteHoles": "{n} gap(s) below the high-water mark, {b} in total (largest {largest}) — a new sample is fitted into the first one it fits. Project \u2192 Housekeeping \u2192 Defragment sample memory closes them up into one run at the top.",
   "pool.noteStale": "{b} of the free pool still holds the audio of something deleted — Housekeeping sweeps it, and it costs project size until then.",
   "pool.notePacked": "Packed end to end from 0: {n} span(s), no gaps, nothing shared.",

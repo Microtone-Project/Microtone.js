@@ -48,8 +48,8 @@ import {
 } from "../../core/format/tsar.js";
 import { TSAR_DOCU_NAMES } from "../../core/format/tsar-write.js";
 import { minifyTsar } from "../../core/format/tsar-minify.js";
-import { parseTaud } from "../../core/format/taud-parse.js";
-import { gunzipSync } from "../../core/vendor/fflate.esm.js";
+import { readTaud } from "../../core/format/taud-read.js";
+import { gunzip } from "../../core/format/native-codec.js";
 import { showBanner } from "./components/banner.js";
 import { showNotice } from "./components/modal.js";
 import { t } from "./i18n.js";
@@ -173,7 +173,7 @@ export async function loadSoundfont(file) {
     return { kind: "tsar", name: file, blob: src instanceof Blob ? src : null, arc: await openTsar(src),
              fetchBlob: () => opfs.soundfontFile(file) };
   }
-  return { kind: "sf2", name: file.replace(/\.gz$/, ""), bytes: await gunzipBlob(await opfs.soundfontFile(file)) };
+  return { kind: "sf2", name: file.replace(/\.gz$/, ""), bytes: await gunzip(await opfs.soundfontFile(file)) };
 }
 
 /** The documents every archive Microtone writes carries (TAUD_SOUND_ARCHIVE.md
@@ -273,7 +273,7 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
     jobs.filter((j) => j.file === file).forEach((j) => cancelJob(j.id));
     let bytes;
     try {
-      bytes = /\.gz$/i.test(f.name) ? await gunzipBlob(f) : new Uint8Array(await f.arrayBuffer());
+      bytes = /\.gz$/i.test(f.name) ? await gunzip(f) : new Uint8Array(await f.arrayBuffer());
       // An instrument bank (.tsii) is made into an archive here, every
       // instrument a program (tsarexport.js buildBankTsar): what is left out
       // is said in the archive's comment.
@@ -305,7 +305,7 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
 async function bankArchive(bytes, title, source) {
   let bank;
   try {
-    bank = parseTaud(bytes);
+    bank = await readTaud(bytes);
   } catch (err) {
     throw new Error(await loadErrorText(err, bytes));
   }
@@ -347,7 +347,7 @@ export async function convertLegacySoundfont(file) {
   const index = await opfs.readSoundfontIndex();
   const source = index[file]?.source ?? `${title}.sf2`;
   enqueue(title + EXT, title, source, async (opts) => {
-    let bytes = await gunzipBlob(await opfs.soundfontFile(file));
+    let bytes = await gunzip(await opfs.soundfontFile(file));
     const arc = await tsarSoundfont(bytes, source, opts);
     bytes = null;
     return [{ name: title, bytes: arc }];
@@ -525,18 +525,7 @@ if (typeof window !== "undefined") {
   });
 }
 
-// ── bytes ──
-
 function isSf2(b) {
   return b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && // RIFF
     b[8] === 0x73 && b[9] === 0x66 && b[10] === 0x62 && b[11] === 0x6b;                        // sfbk
-}
-
-/** Unzip a Blob off the main thread where the browser can (DecompressionStream). */
-async function gunzipBlob(blob) {
-  if (typeof DecompressionStream === "function") {
-    const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
-  }
-  return gunzipSync(new Uint8Array(await blob.arrayBuffer()));
 }

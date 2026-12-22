@@ -102,7 +102,7 @@ const until = async (fn, ms = 4000) => {
   const bytes = await lib.loadPack("smoke pack.tsii");
   const parsed = parseTaud(bytes);
   check("it is a bank with no songs", parsed.kind === "tsii" && parsed.songs.length === 0);
-  const strings = lib.readPackStrings(bytes);
+  const strings = await lib.readPackStrings(bytes);
   check("it carries the pack's strings", strings.name === "Smoke Kit" && strings.message === "first line\nsecond line",
     JSON.stringify(strings));
   check("the project's own name is untouched", doc.projectString("PNam") !== "Smoke Kit");

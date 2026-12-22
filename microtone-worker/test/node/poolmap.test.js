@@ -16,6 +16,7 @@ import { planDuplicateSample } from "../../src/doc/bankmerge.js";
 import { importBankOp, cleanupBankOp } from "../../src/doc/ops.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
+import { withJunkRecords } from "../fixtures/junk-records.js";
 
 /** The pool the corpus files and these fixtures have: 8 MiB (item 427). */
 const POOL_SIZE = SAMPLEBIN_SIZE;
@@ -47,10 +48,11 @@ test("poolMap: the corpus converters pack from 0 with no gaps and no sharing", (
 });
 
 test("poolMap: junk instrument records are flagged, not mapped", () => {
-  // 4THSYM keeps three garbage records up at slots $1FD–$1FF, whose pointers
-  // land hundreds of megabytes past an 8 MB pool. The Samples list shows them
-  // as ordinary samples; the map has to say what they are.
-  const m = poolMap(load("4THSYM.taud"));
+  // Three garbage records up at slots $1FD–$1FF, whose pointers land hundreds
+  // of megabytes past an 8 MB pool. The Samples list shows them as ordinary
+  // samples; the map has to say what they are.
+  const m = poolMap(new Document(withJunkRecords(
+    parseTaud(readFileSync(corpusDir + "4THSYM.taud")), [509, 510, 511])));
   assert.equal(m.outside.length, 3);
   assert.equal(m.stats.outsideCount, 3);
   for (const c of m.outside) {
@@ -64,7 +66,8 @@ test("poolMap: junk instrument records are flagged, not mapped", () => {
   assert.equal(m.stats.spans, 20, "every span is listed, mapped or not");
   assert.equal(m.claims.length - m.outside.length, 17);
 
-  assert.equal(poolMap(load("Insaniq2.taud")).outside.length, 1);
+  // the files themselves have none: a short image's missing records are empty
+  for (const f of ["4THSYM.taud", "Insaniq2.taud"]) assert.equal(poolMap(load(f)).outside.length, 0, f);
 });
 
 test("poolMap: overlapping claims get their own lanes; a sample's own channels do not", () => {

@@ -25,6 +25,7 @@ import { planBankCleanup } from "../../src/doc/cleanup.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
 import { UndoStack } from "../../src/doc/undo.js";
+import { withJunkRecords } from "../fixtures/junk-records.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const loadWhen = () => new Document(parseTaud(readFileSync(corpusDir + "WHEN.taud")));
@@ -399,7 +400,8 @@ test("usedInstrumentSlots: pattern cells + meta-layer closure", () => {
 });
 
 test("planBankCleanup + cleanupBankOp on WHEN: removes unused insts; survivors intact; undo byte-exact", () => {
-  const doc = loadWhen();
+  // WHEN plays every instrument it has; a junk record is one it does not.
+  const doc = new Document(withJunkRecords(parseTaud(readFileSync(corpusDir + "WHEN.taud")), [319]));
   const before = Buffer.from(doc.toBytes());
 
   // The instruments patterns actually reference must survive verbatim.
@@ -411,7 +413,7 @@ test("planBankCleanup + cleanupBankOp on WHEN: removes unused insts; survivors i
   for (const s of usedInPatterns) survivorRecords.set(s, Buffer.from(doc.instRecordBytes(s)));
 
   const plan = planBankCleanup(doc);
-  assert.ok(plan.removedInstruments >= 1, "WHEN has ≥1 unused instrument to remove");
+  assert.equal(plan.removedInstruments, 1, "the junk record, and nothing WHEN plays");
 
   const undo = new UndoStack(doc);
   undo.apply(cleanupBankOp(plan));
@@ -419,6 +421,7 @@ test("planBankCleanup + cleanupBankOp on WHEN: removes unused insts; survivors i
   for (const [s, rec] of survivorRecords) {
     assert.ok(Buffer.from(doc.instRecordBytes(s)).equals(rec), `used inst $${s.toString(16)} intact`);
   }
+  assert.ok(doc.instRecordBytes(319).every((b) => b === 0), "the junk record is gone");
   assert.ok(!Buffer.from(doc.toBytes()).equals(before), "cleanup changed the file");
 
   undo.undo();

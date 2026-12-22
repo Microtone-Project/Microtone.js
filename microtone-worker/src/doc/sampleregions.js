@@ -147,7 +147,7 @@ export function largestFreeRun(censusSpans, regionList) {
  * it to a plan by accident.
  *
  * The extent is 0 … the last occupied byte. Claims that fall outside the pool
- * (the junk instrument records every module conversion leaves behind, pointing
+ * (the junk instrument records versions before 5.4.3 could save, pointing
  * hundreds of megabytes past the end) are skipped, or the "whole memory" would
  * be mostly imaginary. `poolSize` is the document's own pool (`doc.poolSize`).
  * Returns null for a pool with nothing in it.

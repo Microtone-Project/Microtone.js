@@ -20,6 +20,7 @@
 #include <QHttpServerConfiguration>
 #endif
 
+#include "codec.h"
 #include "filestore.h"
 #include "online.h"
 #include "updater.h"
@@ -168,6 +169,11 @@ void AppServer::handle(const QHttpServerRequest &request, QHttpServerResponder &
   // The projects, soundfonts and keymaps (filestore.h).
   if (files_ != nullptr && FileStore::handles(request.url())) {
     files_->handle(request, responder);
+    return;
+  }
+  // A project's sections packed and unpacked (codec.h).
+  if (codec_ != nullptr && Codec::handles(request.url())) {
+    codec_->handle(request, responder);
     return;
   }
   // Online projects: the API sent on to the site, and the File view's Sign

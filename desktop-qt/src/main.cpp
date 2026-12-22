@@ -47,6 +47,7 @@
 #endif
 
 #include "appserver.h"
+#include "codec.h"
 #include "diagnostics.h"
 #include "filestore.h"
 #include "online.h"
@@ -266,6 +267,9 @@ int main(int argc, char **argv) {
   // The projects, soundfonts and keymaps: ordinary files in ~/Microtone.
   FileStore files(dataDir);
   server.setFileStore(&files);
+  // Zstandard for the page's saves and loads.
+  Codec codec;
+  server.setCodec(&codec);
   // What the earlier desktop app kept comes over too, in the background.
   files.startOldAppCopy();
   // Online projects, through the site with the app's own token.
@@ -327,6 +331,8 @@ int main(int argc, char **argv) {
               nativeEngine.isEmpty() ? QJsonObject() : native.status(),
               QJsonObject{{QStringLiteral("signature"), QLatin1String(kFileSignature)},
                           {QStringLiteral("files"), files.describe()},
+                          // core/format/native-codec.js
+                          {QStringLiteral("codec"), Codec::describe()},
                           // src/midi/ports.js: the surface's and the keyboards' ports
                           {QStringLiteral("midi"), midiSocket},
                           {QStringLiteral("online"), online.describe()},

@@ -146,3 +146,21 @@ Steinberg's own GPLv3 download (sdk.steinberg.net); the names match.
   - `monocypher-ed25519.h` sha256 `bd546edcd468d64e28caa3dbf4b1d6bfad7435c0ce994723fd81aae26405121b`
 - Used by `src/minisign.cpp` only: checking an update's signature (BLAKE2b-512
   of the file, then Ed25519), the updater key being the Tauri build's.
+
+## Zstandard 1.5.7 — `zstd/`
+
+- Source: https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz,
+  sha256 `eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3` —
+  the archive the page's WebAssembly encoder is built from
+  (`core/vendor/VENDOR-VERSIONS.md`). Keep the two at one version
+  (`native-codec.test.js` checks).
+- Files: `zstd.c`, the whole library as one file, which the release's own
+  script makes (`cd build/single_file_libs && ./create_single_file_library.sh`:
+  no edits, the same bytes every time; multithreading on, assembly and legacy
+  formats off); `lib/zstd.h`, `lib/zstd_errors.h` and `LICENSE` (BSD-3-Clause;
+  upstream offers GPL-2.0 as the alternative) as released.
+  - `zstd.c`        sha256 `208e110a1f052d007242d4eef6ed20a03ab1dc6e13eb2c4ff8d158112120ba8e`
+  - `zstd.h`        sha256 `9b4bc8245565c98ccfc61c07749928b57e7c0f6fddb0530c4f6aa1971893d88b`
+  - `zstd_errors.h` sha256 `66a8c3f71d12ea6e797e4f622f31f3f8f81c41b36f48cad4f5de7d8bfb6aac0a`
+- Used by `src/codec.cpp` only: a project's sections packed and unpacked for
+  the page.

@@ -149,7 +149,7 @@ test("a pack may carry its OWN name, copyright and message; a project it goes in
   const fourccs = parsed.projSections.map((s) => s.fourcc);
   assert.ok(fourccs.every((f) => BANK_SECTIONS.includes(f) || ["PNam", "PCpr", "PMsg"].includes(f)), fourccs.join(","));
   const bytes = new Document(planBankExport(doc, doc.selectableInstrumentSlots(), { pack: packSections(pack) })).toBytes();
-  assert.deepEqual(readPackStrings(bytes), { name: "Baião kit", copyright: "© 2026 Somebody", message: "Line one\nLine two" });
+  assert.deepEqual(await readPackStrings(bytes), { name: "Baião kit", copyright: "© 2026 Somebody", message: "Line one\nLine two" });
   assert.notEqual(projectName, "Baião kit");
   // Empty strings write nothing, and an unnamed pack reads back empty.
   const { parsed: bare } = exportAndRead(doc, doc.selectableInstrumentSlots(), { pack: packSections({ name: "  " }) });

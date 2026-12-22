@@ -27,6 +27,7 @@ import { planBankCleanup, planDeleteSample, planDeleteInstrument } from "../../s
 import { importBankOp, cleanupBankOp, deleteInstrumentOp } from "../../src/doc/ops.js";
 import { poolMap } from "../../src/doc/poolmap.js";
 import { UndoStack } from "../../src/doc/undo.js";
+import { withJunkRecords } from "../fixtures/junk-records.js";
 
 /** The pool the corpus files have: 8 MiB (POOL_SIZE is the largest, 256). */
 const POOL = 8 * 1048576;
@@ -166,10 +167,11 @@ test("wholeMemoryRegion: the occupied pool, for a project that declares none", (
 });
 
 test("wholeMemoryRegion: junk records pointing outside the pool do not stretch it", () => {
-  // 4THSYM carries three instrument records whose pointers land hundreds of
-  // megabytes past the 8 MB pool. Counting them would make "the whole memory"
-  // almost entirely imaginary.
-  const doc = load("4THSYM.taud");
+  // Three instrument records whose pointers land hundreds of megabytes past the
+  // 8 MB pool. Counting them would make "the whole memory" almost entirely
+  // imaginary.
+  const doc = new Document(withJunkRecords(
+    parseTaud(readFileSync(corpusDir + "4THSYM.taud")), [509, 510, 511]));
   assert.equal(doc.poolSize, POOL);
   const spans = doc.sampleList().flatMap(sampleSpans);
   assert.ok(spans.some((s) => s.ptr + s.len > POOL), "the junk records are there");

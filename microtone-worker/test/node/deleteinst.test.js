@@ -17,6 +17,7 @@ import { planCreateMeta } from "../../src/doc/bankmerge.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
 import { UndoStack } from "../../src/doc/undo.js";
+import { withJunkRecords } from "../fixtures/junk-records.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const load = (f) => new Document(parseTaud(readFileSync(corpusDir + f)));
@@ -77,7 +78,7 @@ test("changeInstrumentOp: dirty tags cover exactly the touched patterns", () => 
 // ── delete: unreferenced instrument (case 3) ──
 
 test("planDeleteInstrument: unreferenced slot deletes cleanly; undo byte-exact", () => {
-  const doc = loadWhen();
+  const doc = new Document(withJunkRecords(parseTaud(readFileSync(corpusDir + "WHEN.taud")), [319]));
   const baseline = doc.toBytes();
   // A used slot no pattern cell references and no meta layers (an unused inst).
   const used = new Set(doc.usedInstrumentSlots());
@@ -87,7 +88,7 @@ test("planDeleteInstrument: unreferenced slot deletes cleanly; undo byte-exact",
   }
   const slot = [...used].find((s) =>
     !referenced.has(s) && metainstrumentParents(doc, s).length === 0 && !doc.metaChildSlots().has(s));
-  assert.ok(slot !== undefined, "WHEN has an unreferenced instrument");
+  assert.equal(slot, 319, "the one instrument WHEN does not play");
 
   const plan = planDeleteInstrument(doc, slot, {});
   assert.ok(!plan.error, plan.error);

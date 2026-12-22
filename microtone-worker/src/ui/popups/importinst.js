@@ -11,7 +11,7 @@
 // programs are already built, read where the file lies and imported as they are
 // (src/doc/tsarbank.js), the fades fitted to the song's tempo.
 
-import { parseTaud } from "../../../core/format/taud-parse.js";
+import { readTaud } from "../../../core/format/taud-read.js";
 import { POOL_MAX } from "../../../core/format/taud-const.js";
 import { sampleSpans } from "../../doc/document.js";
 import { Document } from "../../doc/document.js";
@@ -81,7 +81,7 @@ export async function importFromBank(store, fileName, fileBytes) {
   const file = { name: fileName };
   let src, parsed;
   try {
-    parsed = parseTaud(fileBytes);
+    parsed = await readTaud(fileBytes);
     if (parsed.kind === "tpif") throw new Error("a .tpif carries patterns only — no instruments");
     src = new Document(parsed);
   } catch (err) {
@@ -228,7 +228,7 @@ function convertedPlayButton(store, preview, build, onError) {
         b.disabled = true;
         b.textContent = "\u2026";
         const built = await build();     // a .tsii's bytes, or (an archive's program) parsed
-        bank = built instanceof Uint8Array ? parseTaud(built) : built;
+        bank = built instanceof Uint8Array ? await readTaud(built) : built;
       }
       const slot = new Document(bank).usedInstrumentSlots().find((x) => x <= 255);
       const r = slot ? renderInstrumentPreview(bank, slot, { song: store.song }) : null;
@@ -538,7 +538,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
                 onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
           } else {
             const tsii = await buildSf2Bank(sf2Bytes, selection, { bpm, stereo: stereoBox.checked, onStatus: status });
-            src = new Document(foldLevels(parseTaud(tsii)));
+            src = new Document(foldLevels(await readTaud(tsii)));
             topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
             trimBankTo(src, topLevel[0], demand);
           }
@@ -562,7 +562,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
         } else {
           const tsii = await buildSf2Bank(sf2Bytes, selection,
             { bpm, stereo: stereoBox.checked, onStatus: status });
-          src = new Document(foldLevels(parseTaud(tsii)));
+          src = new Document(foldLevels(await readTaud(tsii)));
           topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
         }
         const plan = planImport(store.doc, src, topLevel);
@@ -682,7 +682,7 @@ export function importFromBnk(store, fileName, bnkBytes) {
       errEl.hidden = true;
       try {
         const tsii = await buildBnkBank(bnkBytes, selection, { onStatus: status });
-        const src = new Document(parseTaud(tsii));
+        const src = new Document(await readTaud(tsii));
         const topLevel = src.usedInstrumentSlots().filter((s) => s <= 255);
         const plan = planImport(store.doc, src, topLevel);
         if (plan.error) {

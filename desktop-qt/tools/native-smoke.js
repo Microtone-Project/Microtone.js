@@ -13,7 +13,9 @@
 //
 // Checked: the page loads from the shell's server, cross-origin isolated
 // (SharedArrayBuffer), with OPFS; the file store (~/Microtone, here a
-// folder of the test's own) takes a 40 MB project and gives it back; what an
+// folder of the test's own) takes a 40 MB project and gives it back; the
+// shell's Zstandard packs a sample pool that the page's own decoder unpacks
+// and it unpacks itself, and refuses a damaged one; what an
 // earlier desktop app kept (a store laid out as WebKit keeps it) comes over
 // into that folder and the page says so; online projects reach the site
 // through the app (one GET of https://microtone.cc/api/online/me: TLS works
@@ -175,6 +177,32 @@ if (!target) {
   report.checks.files = report.files?.same && report.files.listed && report.files.gone
     ? "ok" : `the file store failed: ${JSON.stringify(report.files)}`;
 
+  // The shell's Zstandard (codec.h) against the page's own decoder, over an
+  // image big enough for several threads; one flipped bit refused.
+  report.codec = await ev(`(async () => {
+    const { ZSTD_URL, packZstdNative, unpackNative } = await import("/core/format/native-codec.js");
+    const { decomp } = await import("/core/format/compress.js");
+    if (ZSTD_URL === null) return { error: "the shell offers no Zstandard" };
+    const raw = new Uint8Array(24 * 1024 * 1024);
+    for (let i = 0, x = 1; i < raw.length; i++) { x = (x * 1103515245 + 12345) >>> 0; raw[i] = i % 7 < 5 ? (x >>> 24) & 15 : i >> 12; }
+    const same = (a) => a !== null && a.length === raw.length && a.every((v, i) => v === raw[i]);
+    try {
+      const t0 = performance.now();
+      const [frame] = await packZstdNative([raw], 7);
+      const t1 = performance.now();
+      const back = await unpackNative(frame);
+      const t2 = performance.now();
+      const broken = frame.slice();
+      broken[broken.length >> 1] ^= 1;
+      return { packed: same(decomp(frame)), back: same(back), refused: (await unpackNative(broken)) === null,
+               bytes: frame.length, packMs: Math.round(t1 - t0), unpackMs: Math.round(t2 - t1) };
+    } catch (err) {
+      return { error: String(err) };
+    }
+  })()`);
+  report.checks.codec = report.codec?.packed && report.codec.back && report.codec.refused
+    ? "ok" : `the shell's Zstandard failed: ${JSON.stringify(report.codec)}`;
+
   // What the earlier app kept: in the folder, and said once.
   report.oldApp = await ev(`(async () => {
     const c = await import("/src/storage/carry-over.js");
@@ -208,7 +236,7 @@ if (!target) {
   if (!audio?.native) {
     report.checks.audio = "no native audio (no output device?): the page plays through Web Audio";
     ws.close();
-    const quiet = ["page", "files", "oldApp", "online"].every((k) => report.checks[k] === "ok");
+    const quiet = ["page", "files", "codec", "oldApp", "online"].every((k) => report.checks[k] === "ok");
     finish(quiet ? 3 : 1);
   } else {
     report.checks.audio = audio.playing ? "ok" : "the song is not playing";

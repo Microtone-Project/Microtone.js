@@ -173,6 +173,29 @@ export function projectDataSections(file) {
  * }
  */
 export function parseTaud(file) {
+  const plan = planParse(file);
+  return assembleParsed(file, plan, plan.sections.map((s) => decomp(s.bytes, s.atLeast)));
+}
+
+/**
+ * parseTaud with the sections unpacked by `unpackAll`: an async function from
+ * [{bytes, atLeast}] — each compressed section, and the least it unpacks to
+ * (decomp's `expectedSize`) — to what they hold, same order and count. An app
+ * uses taud-read.js's readTaud, which has one.
+ */
+export async function parseTaudWith(file, unpackAll) {
+  const plan = planParse(file);
+  const unpacked = await unpackAll(plan.sections);
+  if (unpacked?.length !== plan.sections.length) {
+    throw new Error(`taud: ${plan.sections.length} sections went to unpack, ${unpacked?.length} came back`);
+  }
+  return assembleParsed(file, plan, unpacked);
+}
+
+/** What has to be known before anything is unpacked: the header, the Project
+ *  Data sections, and the compressed sections in file order — the image where
+ *  there is one, then each song's pattern bin and cue sheet. */
+function planParse(file) {
   for (let i = 0; i < 8; i++) {
     if (file[i] !== TAUD_MAGIC[i]) {
       throw new Error(`taud: bad magic byte 0x${file[i].toString(16)} at index ${i}`);
@@ -203,10 +226,36 @@ export function parseTaud(file) {
   const is64Channel =
     (version & TAUD_XHDR_FLAG) !== 0 && !!findSec("xHDR") && parseXHDR64(findSec("xHDR").payload);
 
+  const sections = [];
+  const hasImage = kind !== "tpif" && compSize > 0;
+  if (hasImage) {
+    sections.push({ bytes: file.subarray(TAUD_HEADER_SIZE, TAUD_HEADER_SIZE + compSize), atLeast: SAMPLEINST_SIZE });
+  }
+  const tableOff = TAUD_HEADER_SIZE + compSize;
+  if (kind !== "tsii") {
+    for (let s = 0; s < numSongs; s++) {
+      const e = tableOff + s * TAUD_SONG_ENTRY;
+      const patOff = u32(file, e);
+      const cueOff = patOff + u32(file, e + 18);
+      // Version 3 doubles the cell (and so the pattern image) — see the file
+      // format's §5.5. Everything else about a song is unchanged by it.
+      sections.push({ bytes: file.subarray(patOff, cueOff), atLeast: u16(file, e + 5) * patternSizeFor(fmtVer) });
+      sections.push({ bytes: file.subarray(cueOff, cueOff + u32(file, e + 22)), atLeast: 0 });
+    }
+  }
+  return { kind, fmtVer, is64Channel, signature, numSongs, tableOff, hasImage, projSections, sections };
+}
+
+/** The parsed structure, from planParse's plan and its sections unpacked. */
+function assembleParsed(file, plan, unpacked) {
+  const { kind, fmtVer, is64Channel, signature, numSongs, tableOff, hasImage, projSections } = plan;
+  const findSec = (fc) => projSections.find((s) => s.fourcc === fc);
+  let next = 0;
+
   // ── sample+instrument image (absent for .tpif) ──
   let sampleInstImage = null;
-  if (kind !== "tpif" && compSize > 0) {
-    sampleInstImage = decomp(file.subarray(TAUD_HEADER_SIZE, TAUD_HEADER_SIZE + compSize), SAMPLEINST_SIZE);
+  if (hasImage) {
+    sampleInstImage = unpacked[next++];
     // The pool is 8…256 MiB, read off the image's length (§3, item 427).
     const size = imagePoolSize(sampleInstImage.length) + INSTBIN_SIZE;
     if (sampleInstImage.length !== size) {
@@ -220,10 +269,8 @@ export function parseTaud(file) {
   // ── song table + per-song pattern/cue bins ──
   const songs = [];
   if (kind !== "tsii") {
-    const tableOff = TAUD_HEADER_SIZE + compSize;
     for (let s = 0; s < numSongs; s++) {
       const e = tableOff + s * TAUD_SONG_ENTRY;
-      const songOffset = u32(file, e);
       const numVoices = file[e + 4];
       const numPats = u16(file, e + 5);
       let bpmStored = file[e + 7];
@@ -235,8 +282,6 @@ export function parseTaud(file) {
       const globalFlags = file[e + 15];
       const globalVolume = file[e + 16];
       const mixingVolume = file[e + 17];
-      const patComp = u32(file, e + 18);
-      const cueComp = u32(file, e + 22);
       const numCuesStored = u16(file, e + 26);
       // Immutable song flags: `ss` = surround model (#998) — 0 stereo,
       // 1 planar (360° panning), 2 spatial; bit 7 = BPM bit 9.
@@ -244,16 +289,14 @@ export function parseTaud(file) {
       const surroundModel = songFlags & 3;
       bpmStored |= (songFlags & 0x80) << 2;
 
-      // Version 3 doubles the cell (and so the pattern image) — see the file
-      // format's §5.5. Everything else about a song is unchanged by it.
       const patSize = patternSizeFor(fmtVer);
-      const patBin = decomp(file.subarray(songOffset, songOffset + patComp), numPats * patSize);
+      const patBin = unpacked[next++];
       const patterns = [];
       for (let p = 0; p < numPats; p++) {
         patterns.push(patBin.subarray(p * patSize, (p + 1) * patSize));
       }
 
-      const cueBin = decomp(file.subarray(songOffset + patComp, songOffset + patComp + cueComp));
+      const cueBin = unpacked[next++];
       const cues = [];
       if (fmtVer >= 2) {
         const stride = is64Channel ? CUE_SIZE_64 : CUE_SIZE;

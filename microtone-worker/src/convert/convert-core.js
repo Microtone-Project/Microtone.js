@@ -73,6 +73,11 @@ export const SFZ2TSAR_SOURCE = "sfz2tsar.py";
  *  writes its archive, which then never passes through the page. */
 export const STOREFILE_SOURCE = "storefile.py";
 
+/** A conversion's big sections packed by the desktop shell instead of in
+ *  Python (src/convert/shellzstd.py): the worker installs it when a job says
+ *  where the shell's Zstandard is. */
+export const SHELLZSTD_SOURCE = "shellzstd.py";
+
 /** Logic's EXS24 instruments → Taud Sound Archive (src/convert/exs2tsar.py):
  *  exs24.py reads them as sfz.py's regions, then it is sfz2tsar's. */
 export const EXS2TSAR_SOURCE = "exs2tsar.py";

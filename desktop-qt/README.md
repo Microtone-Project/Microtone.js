@@ -173,6 +173,39 @@ speakers, give the test its own sink: `pactl load-module module-null-sink
 sink_name=microtone_test` (it prints the module number to unload afterwards),
 then `PULSE_SINK=microtone_test` for the app.
 
+## Compression: the page's Zstandard, done here
+
+A project's samples are 8 to 256 MiB, compressed in the file. The page can do
+that itself (Zstandard as WebAssembly in a worker, fzstd to unpack), and here
+it asks the shell instead (`src/codec.cpp`, `core/format/native-codec.js`):
+`POST /api/codec/zstd?pack=<level>` and `?unpack`, a section a request, done by
+upstream's library on up to eight threads, off the interface's thread. The
+page has its own codec behind it, for a request that fails. Here, trip included, on a 32-thread machine:
+
+| | in the page | by the shell |
+|---|---|---|
+| pack 256 MiB at the save level | 3.4 s | 0.67 s |
+| unpack 256 MiB | 0.88 s, the page held up | 0.38 s |
+| pack 8 MiB at the save level | 54 ms | 50 ms |
+| unpack 8 MiB | 20 ms | 12 ms |
+
+- **The trip is most of it**: the library alone packs the 256 MiB in 0.36 s. A
+  request's body goes as a `Blob`, which Chromium sends about five times
+  faster than the same bytes as an array.
+- **The converters' output too.** They gzip at level 9 under Pyodide (a full
+  256 MiB pool takes 21 s even in native Python), for the page to unpack at
+  once. On the desktop their worker sends the big sections here
+  (`src/convert/shellzstd.py`): 0.45 s became 0.07 s for a 16 MiB pool.
+- **gzip needs nothing from the shell**: the page unpacks it with Chromium's
+  own `DecompressionStream`.
+- **Frames packed here carry a checksum, and only those are unpacked here.**
+  Without one libzstd notices less damage than the page's fzstd does: of 240
+  damaged frames it let 136 through as noise, fzstd 73, and none with a
+  checksum. So a file from a browser, or from before 5.4.3, is unpacked in the
+  page as it always was, until it is saved here.
+- A frame packed here also differs from the page's own in that zstd lays a
+  threaded frame out in jobs. It is the same for any number of cores.
+
 ## The file store: projects as files in ~/Microtone
 
 In a browser the app keeps its projects in OPFS, the origin's private

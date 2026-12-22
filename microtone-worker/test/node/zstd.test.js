@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
-import { comp, decomp } from "../../core/format/compress.js";
+import { comp, decomp, zstdContentSize } from "../../core/format/compress.js";
 import { decompress } from "../../core/vendor/fzstd.esm.js";
 import {
   loadZstd, zstdCompressAll, ZSTD_LEVEL_AUTOSAVE, ZSTD_LEVEL_SAVE, ZSTD_STEP,
@@ -243,4 +243,24 @@ test("every `dirty = true` counts in editSerial; clearing it does not", () => {
   doc.dirty = false;
   assert.equal(doc.editSerial, s0 + 2);
   assert.equal(doc.dirty, false);
+});
+
+test("a section shorter than asked for is padded with zeros, whether or not its frame says its size", async () => {
+  // fzstd keeps its literals at the end of the buffer it is handed
+  const raw = songish(300000), least = 600000;
+  const frame = (await loadZstd()).compress(raw, 7);
+  assert.ok(decompress(frame, new Uint8Array(least)).subarray(raw.length).some((b) => b !== 0),
+    "the decoder alone leaves something there, or this shows nothing");
+  // the same frame with a window byte where its content size was
+  const single = (frame[4] >> 5) & 1, field = [single, 2, 4, 8][frame[4] >> 6];
+  const unsized = new Uint8Array([...frame.subarray(0, 4), 0, 10 << 3, ...frame.subarray(5 + (single ? 0 : 1) + field)]);
+  assert.equal(zstdContentSize(frame), raw.length);
+  assert.equal(zstdContentSize(unsized), null);
+  for (const [name, f] of [["sized", frame], ["unsized", unsized]]) {
+    const out = decomp(f, least);
+    assert.equal(out.length, least, name);
+    assert.ok(same(out.subarray(0, raw.length), raw), `${name}: the content`);
+    assert.ok(out.subarray(raw.length).every((b) => b === 0), `${name}: zeros after it`);
+    assert.ok(same(decomp(f, 1000), raw), `${name}: longer than asked for comes back whole`);
+  }
 });

@@ -21,12 +21,16 @@ export function decomp(bytes, expectedSize) {
     // zero-padded to it); a sample image may hold more (a pool of 16…256 MiB,
     // item 427), which the frame's content size says.
     const size = zstdContentSize(bytes);
-    try {
-      return zstdDecompress(bytes, new Uint8Array(Math.max(size ?? 0, expectedSize)));
-    } catch (e) {
-      if (size !== null) throw e;
-      return zstdDecompress(bytes);   // no content size, and more than the hint
+    if (size !== null) {
+      // fzstd works in the end of the buffer it is given and leaves its scratch
+      // there, so what lies past the content is blanked.
+      return zstdDecompress(bytes, new Uint8Array(Math.max(size, expectedSize))).fill(0, size);
     }
+    const out = zstdDecompress(bytes);
+    if (out.length >= expectedSize) return out;
+    const padded = new Uint8Array(expectedSize);
+    padded.set(out);
+    return padded;
   }
   throw new Error(
     `taud: unknown compression magic ${bytes[0]?.toString(16)} ${bytes[1]?.toString(16)}`

@@ -156,6 +156,17 @@ add_library(monocypher STATIC
   vendor/monocypher/monocypher-ed25519.c vendor/monocypher/monocypher-ed25519.h)
 set_target_properties(monocypher PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON)
 
+# Zstandard (vendor/zstd, one file made by upstream's own script): what packs
+# and unpacks a project's sections for the page (src/codec.cpp). Its threads are
+# compiled in (ZSTD_MULTITHREAD in the file). -O3 in every build type.
+add_library(zstd STATIC vendor/zstd/zstd.c vendor/zstd/zstd.h vendor/zstd/zstd_errors.h)
+set_target_properties(zstd PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON)
+target_include_directories(zstd PUBLIC vendor/zstd)
+target_link_libraries(zstd PUBLIC Threads::Threads)
+if(NOT MSVC)
+  target_compile_options(zstd PRIVATE -O3)
+endif()
+
 qt_add_executable(microtone
   src/main.cpp
   src/appserver.cpp src/appserver.h
@@ -166,6 +177,7 @@ qt_add_executable(microtone
   src/resampler.cpp src/resampler.h
   src/diagnostics.cpp src/diagnostics.h src/crashlog.c src/crashlog.h
   src/filestore.cpp src/filestore.h
+  src/codec.cpp src/codec.h
   src/oldapp.cpp src/oldapp.h
   src/online.cpp src/online.h
   src/minisign.cpp src/minisign.h src/updatekey.h
@@ -175,7 +187,7 @@ qt_add_executable(microtone
 target_link_libraries(microtone PRIVATE
   Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::HttpServer Qt6::WebSockets
   Qt6::WebEngineCore Qt6::WebEngineWidgets
-  taudengine rtaudio rtmidi monocypher)
+  taudengine rtaudio rtmidi monocypher zstd)
 
 # What the earlier desktop app kept, as the app reads it (src/oldapp.cpp):
 # for trying the reader on a real profile, and for diagnostics. Qt Core only.

@@ -3,6 +3,7 @@
 // + Cues + Files views. Samples/Instruments/Project views come with M7.
 
 import { parseTaud } from "../../core/format/taud-parse.js";
+import { readTaud } from "../../core/format/taud-read.js";
 import { Document, combineTpif, setSavedBy, BANK_SECTIONS } from "../doc/document.js";
 import { tsarBank, tsarPoolNeed } from "../doc/tsarbank.js";
 import { bankParsed } from "../../core/format/tsar.js";
@@ -333,6 +334,8 @@ async function openFailed(name, err, bytes, key) {
   if (note !== null) showAlert(t("import.cantRead", { name, err: `${err.message}. ${note}` }));
 }
 
+let loadTurn = 0; // the file loadBytes unpacked last, or is unpacking
+
 async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = false,
                                         rpb = null,
                                         trimPatches = false, stereoSamples = false,
@@ -390,7 +393,9 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
 
   let parsed = preParsed;
   try {
-    parsed ??= parseTaud(bytes);
+    const turn = ++loadTurn;
+    parsed ??= await readTaud(bytes);
+    if (turn !== loadTurn) return;   // another file was opened while this one unpacked
   } catch (err) {
     await openFailed(name, err, bytes, "status.parseError");
     return;
@@ -442,7 +447,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
       if (!bankFile) return;
       const bankBytes = new Uint8Array(await bankFile.arrayBuffer());
       try {
-        bank = parseTaud(bankBytes);
+        bank = await readTaud(bankBytes);
       } catch (err) {
         await openFailed(bankFile.name, err, bankBytes, "status.parseErrorIn");
         return;

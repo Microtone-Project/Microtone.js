@@ -2,13 +2,15 @@
 // the first conversion, kept for the session) so the UI thread never blocks.
 //
 // in : {t:"convert", id, fileName, bytes, sf2?: {name, bytes}, tsar?: {name, blob},
-//        banks?: [{name, bytes}]}
+//        banks?: [{name, bytes}], zstd?}
 //                                 (a MIDI through a Taud Sound Archive — `tsar`, read
 //                                  where it lies — comes back as the song alone, a
 //                                  .tpif, and `programs`: the archive's programs it
 //                                  plays, slot by slot)
-//    | {t:"sf2", id, mode:"list"|"build", bytes, selection?, bpm?, stereo?}
-//    | {t:"bnk", id, mode:"list"|"build", bytes, selection?}
+//    | {t:"sf2", id, mode:"list"|"build", bytes, selection?, bpm?, stereo?, zstd?}
+//    | {t:"bnk", id, mode:"list"|"build", bytes, selection?, zstd?}
+//                                 (`zstd`: the desktop shell's Zstandard, which then
+//                                  packs the result's big sections — shellzstd.py)
 //    | {t:"taudify", id, bytes}   (sf2taudify.py: an .sf2 in, its .taud.sf2.gz out)
 //    | {t:"tsar", id, bytes, source}  (sf2tsar.py: an .sf2 in, its .tsar out)
 //    | {t:"sfz", id, root, name, files: [{path, file}], exs?, store?}
@@ -20,7 +22,7 @@
 //      | {t:"error", id, message}
 
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SOUNDFONT_SOURCES,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SHELLZSTD_SOURCE, SOUNDFONT_SOURCES,
   SF2TSAR_SOURCE, TSAR_DOCS,
   converterFor, loadConverterRuntime, runConverter, buildArgv, taudifyArgv, sfzJob, tsarArgv,
   progressOf,
@@ -82,6 +84,18 @@ function ensureTaudify(py, onStatus) {
     taudifyReady.catch(() => { taudifyReady = null; });
   }
   return taudifyReady;
+}
+
+let shellZstdReady = null;     // shellzstd.py installed, on the first job that names the shell's
+
+function ensureShellZstd(py, url) {
+  shellZstdReady ??= (async () => {
+    const res = await fetch(new URL(SHELLZSTD_SOURCE, import.meta.url));
+    if (!res.ok) throw new Error(`fetch ${SHELLZSTD_SOURCE}: HTTP ${res.status}`);
+    py.FS.writeFile(`/converters/${SHELLZSTD_SOURCE}`, new Uint8Array(await res.arrayBuffer()));
+    py.runPython(`import shellzstd; shellzstd.install(${JSON.stringify(url)})`);
+  })();
+  return shellZstdReady;
 }
 
 /** Build the runConverter spec for one incoming message. */
@@ -240,6 +254,7 @@ self.onmessage = (e) => {
       if (m.t === "tsar" || m.t === "sfz") self.postMessage({ t: "progress", id: m.id, value: 0, step: { step: "start" } });
       const py = await ensureRuntime(status);
       if (m.t === "taudify" || m.t === "tsar" || m.t === "sfz") await ensureTaudify(py, status);
+      if (m.zstd) await ensureShellZstd(py, m.zstd);
       status(spec.label);
       const out = runConverter(py, { ...spec, onLog: log, release: true });
       if (m.t === "sfz") {

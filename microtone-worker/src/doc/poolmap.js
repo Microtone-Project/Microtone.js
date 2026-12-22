@@ -5,7 +5,8 @@
 // and exporting, and it is a lie about memory. Two instruments can claim
 // overlapping byte ranges of one recording with different lengths and loops and
 // get two rows; a deleted sample leaves a hole the list cannot mention; a junk
-// instrument record (every S3M/IT conversion has a few, up at slots $1FD–$1FF)
+// instrument record (versions before 5.4.3 could save a few, up at slots
+// $1FD–$1FF, into a project that began as an old conversion)
 // claims a pointer nowhere near the pool and still gets a row that looks
 // exactly like a real sample. This module resolves the census back onto the
 // address line so all of that becomes visible.

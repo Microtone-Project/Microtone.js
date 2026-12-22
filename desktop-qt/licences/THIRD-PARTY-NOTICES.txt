@@ -20,14 +20,17 @@ Contents
 {{#windows}}
   6. Steinberg's ASIO SDK
   7. Monocypher @MONOCYPHER_VERSION@
-  8. Microsoft's C runtime
+  8. Zstandard @ZSTD_VERSION@
+  9. Microsoft's C runtime
 {{/windows}}
 {{#linux}}
   6. Monocypher @MONOCYPHER_VERSION@
-  7. The libraries this package carries
+  7. Zstandard @ZSTD_VERSION@
+  8. The libraries this package carries
 {{/linux}}
 {{#macos}}
   6. Monocypher @MONOCYPHER_VERSION@
+  7. Zstandard @ZSTD_VERSION@
 {{/macos}}
 
 
@@ -183,7 +186,27 @@ Source: https://monocypher.org/ (version @MONOCYPHER_VERSION@).
 {{#windows}}
 
 
-8. Microsoft's C runtime
+8. Zstandard @ZSTD_VERSION@
+{{/windows}}
+{{#linux macos}}
+
+
+7. Zstandard @ZSTD_VERSION@
+{{/linux macos}}
+------------------
+
+Projects and instrument packs are compressed with Zstandard, © Meta Platforms,
+Inc. and affiliates, compiled into the app.
+
+Licence: the BSD 3-Clause licence (licences/Zstandard-LICENSE.txt), one of the
+two it is offered under.
+Source: https://github.com/facebook/zstd, release v@ZSTD_VERSION@, unmodified:
+desktop-qt/vendor/zstd in Microtone's source is that release as one file, made
+by its own script.
+{{#windows}}
+
+
+9. Microsoft's C runtime
 ------------------------
 
 The Visual C++ runtime DLLs (the MSVC and VCRUNTIME files) beside
@@ -195,7 +218,7 @@ under Microsoft's terms for those files.
 {{#linux}}
 
 
-7. The libraries this package carries
+8. The libraries this package carries
 -------------------------------------
 
 @LINUX_LIBRARIES@

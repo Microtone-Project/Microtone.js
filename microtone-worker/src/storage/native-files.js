@@ -45,7 +45,8 @@ async function readBytes(store, path) {
 }
 
 async function writeBytes(store, path, bytes) {
-  await check(await fetch(url(store, path), { method: "PUT", body: bytes }), `writing ${path}`);
+  // A Blob: Chromium sends one several times faster than the bytes themselves.
+  await check(await fetch(url(store, path), { method: "PUT", body: new Blob([bytes]) }), `writing ${path}`);
 }
 
 async function removePath(store, path, recursive = false) {

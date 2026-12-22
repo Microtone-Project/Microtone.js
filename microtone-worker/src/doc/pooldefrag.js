@@ -151,7 +151,7 @@ export function planPoolDefrag(doc) {
   const POOL = doc.poolSize;   // this document's pool, 8…256 MiB
 
   // Spans that straddle the end of the pool are the one shape this refuses.
-  // They are junk instrument records (every module conversion leaves a few),
+  // They are junk instrument records (versions before 5.4.3 could save some),
   // their in-pool tail is pinned where it is, and compacting AROUND a pinned
   // block is a different algorithm for no gain — Housekeeping drops them, and
   // then this works.

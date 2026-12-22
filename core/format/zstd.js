@@ -1,6 +1,7 @@
 // Zstandard COMPRESSION, for saves. Decompression is not here: fzstd does it in
 // compress.js — synchronous, small, and on every load path, the player
-// library's included. This is upstream zstd's own encoder compiled to
+// library's included. In the desktop app a save is the shell's to pack
+// (native-codec.js), and this is what stands behind it. This is upstream zstd's own encoder compiled to
 // WebAssembly (core/vendor/zstd-compress.wasm.js, built by
 // tools/make-zstd-wasm.js), so a frame from here is byte for byte what
 // `zstd -<level>` or Python's zstandard writes for the same input.
@@ -14,6 +15,8 @@
 // a WebAssembly memory never shrinks, and a high level on a full sample image
 // takes it to about 100 MB. Where there is no Worker (Node, the tests) the same
 // encoder runs in the calling thread.
+
+import { ZSTD_URL, packZstdNative } from "./native-codec.js";
 
 /** Autosave: the lightest level, so a copy is written almost at once. */
 export const ZSTD_LEVEL_AUTOSAVE = 3;
@@ -131,19 +134,28 @@ let seq = 0;
 const pending = new Map(); // id → { resolve, reject }
 
 /**
- * Each of `parts` compressed at `level`, in the same order. In a worker where
- * the platform has one, falling back to this thread if the worker cannot start
- * or fails; rejects only if the encoder cannot run at all.
+ * Each of `parts` compressed at `level`, in the same order. By the desktop
+ * app's shell where there is one; else in a worker where the platform has one,
+ * falling back to this thread if the worker cannot start or fails. Rejects only
+ * if the encoder cannot run at all.
  *
  * With `onProgress`, the frames are streamed (ZstdEncoder.compress) and
  * `onProgress(done, total)` follows along in bytes of input, all parts
- * together. Either way the bytes do not depend on which thread made them.
+ * together (the shell's: a part at a time). The bytes do not depend on which of
+ * this module's threads made them; the shell's frames are its own.
  *
- * The worker gets a COPY of `parts` when this is called, but the fallback reads
- * them later — so a caller hands arrays nothing else will write to (writeTaudWith
+ * The shell and the worker get a COPY of `parts` when this is called, but a
+ * fallback reads them later — so a caller hands arrays nothing else will write to (writeTaudWith
  * does).
  */
 export async function zstdCompressAll(parts, level, onProgress = null) {
+  if (ZSTD_URL !== null) {
+    try {
+      return await packZstdNative(parts, level, onProgress);
+    } catch (err) {
+      console.warn(`zstd: ${err.message}; compressing in the page`);
+    }
+  }
   if (typeof Worker === "function") {
     try {
       return await viaWorker(parts, level, onProgress);
