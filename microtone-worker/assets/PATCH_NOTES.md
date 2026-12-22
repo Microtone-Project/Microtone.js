@@ -28,6 +28,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A project saved by this version of the desktop app opens in about half the time, and the window no longer freezes while its samples unpack. Older projects, and ones saved in a browser, open as before until you save them again.
 - Importing MIDI files and soundfonts finishes sooner when they bring many samples.
 
+**Advanced Edit… works on layers laid open**: with Settings → **Lay layered instruments open** on, a layer's zones open in the patch editor, as they should.
+
+- Fixed: with that setting on, **Advanced Edit…** on a layer's Zones tab opened the layer's ordinary editor instead of the patch editor. A release instrument laid open below its Release group had the same fault.
+- **Back** in the patch editor returns to the laid-open list, scrolled to the layer you came from.
+- Fixed: with that setting on, editing a layer could scroll the panel back to the top, away from what you were editing, and so could undoing the edit. Changing a layer's tab no longer moves the panel either.
+
 ## Version 5.4.2 (2026-12-22)
 
 **Every layer of a layered instrument has a mixing chain that works**: a chain on a layer is now heard, ahead of the layered instrument's own chain, as its Mixing tab always suggested.

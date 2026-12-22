@@ -53,7 +53,7 @@ import {
   envActiveCount, envAddNode, envRemoveNode, envFollowTailSustain, envClampWrap,
   envClip, envPaste,
 } from "../../doc/envedit.js";
-import { mapSpinner, setMapped, parsePitchText } from "../components/spinner.js";
+import { enhanceControls, mapSpinner, setMapped, parsePitchText } from "../components/spinner.js";
 import { hzSpinnerMap } from "../components/hzspinner.js";
 import {
   MIX_DB_MAP, centsMap, hexMap, sfResoDbMap, centsOfUnits, unitsOfCents,
@@ -234,6 +234,10 @@ export class InstrumentsView {
     this._pickAnchor = null; // the row a Shift+click range runs from
     this._childSelected = null; // meta-layer child explicitly opened via "Edit…"
     this._childParent = null;   // the metainstrument it was opened from (breadcrumb)
+    // Where Advanced Edit's Back goes when a laid-open layer opened it
+    // (openChildAdvanced): {tab, parent, scroll} of the panel it lay in.
+    this._advReturn = null;
+    this._panelKey = null;      // which panel is drawn (renderPanel keeps its scroll)
     this._gripFocus = null;     // {list, index}: the drag grip a keyboard move left behind
     this._gripPending = false;  // …and whether its drop-it-again microtask is queued
     // An FM rack whose algorithm does not verify, held OUT of the document
@@ -566,6 +570,7 @@ export class InstrumentsView {
     this.selected = moved(this.selected);
     if (this._childSelected !== null) this._childSelected = moved(this._childSelected);
     if (this._childParent !== null) this._childParent = moved(this._childParent);
+    if (this._advReturn?.parent != null) this._advReturn.parent = moved(this._advReturn.parent);
     this.jam.currentInst = moved(this.jam.currentInst);
     this.store.undo.apply(renumberInstrumentOp(plan));
     this.store.emit("instsel");
@@ -742,7 +747,36 @@ export class InstrumentsView {
     }
   }
 
+  /** Redraw the panel. The SAME panel drawn again — after an edit, an undo —
+   *  stays scrolled where it was; another instrument or tab does not. */
   renderPanel() {
+    const key = () => `${this.selected}/${this.tab}/${this.advanced}`;
+    if (key() === this._panelKey) this.keepScroll(() => this.drawPanel());
+    else this.drawPanel();
+    this._panelKey = key();
+  }
+
+  /** Run `draw`, which empties the panel (or a laid-open layer's) and fills it
+   *  again, with the pane scrolled the same afterwards. It has to be put back:
+   *  the graphs measure the pane while they are built, and a panel that is
+   *  still nearly empty then has nothing to be scrolled down to. */
+  keepScroll(draw) {
+    const top = this.right.scrollTop;
+    draw();
+    this.scrollPane(top);
+    // a row moved by keyboard has the focus on its grip: keep that in view
+    if (this._gripPending) document.activeElement?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Scroll the pane to `top` of a panel just drawn. Its controls get their
+   *  steppers first (the enhancer would do it a microtask later), as they make
+   *  the panel taller: the end of it could not be reached yet. */
+  scrollPane(top) {
+    enhanceControls(this.panel);
+    this.right.scrollTop = top;
+  }
+
+  drawPanel() {
     const doc = this.store.doc;
     if (!doc) return;
     if (this._empty) {
@@ -1086,12 +1120,41 @@ export class InstrumentsView {
   }
 
   openAdvanced() {
+    this._advReturn = null;
     this.advanced = true;
     this.renderPanel();
   }
 
+  /** Advanced Edit on sub-instrument `slot`, from its editor laid open in this
+   *  panel (layerEditor): it takes the whole panel, and Back returns to the
+   *  panel the layer lay in, not to the layer's own tabs. */
+  openChildAdvanced(slot) {
+    const back = {
+      tab: this.tab,
+      parent: this._childSelected === this.selected ? this._childParent : null,
+      scroll: this.right.scrollTop,
+    };
+    this.openChild(slot, this.selected);
+    this.tab = "zones";
+    this.openAdvanced();
+    this._advReturn = back;
+  }
+
   closeAdvanced() {
+    const back = this._advReturn;
+    this._advReturn = null;
     this.advanced = false;
+    // Only while the layer is still the one shown: another instrument picked
+    // from the list meanwhile has its own tabs to go back to.
+    if (back && this._childSelected === this.selected && this._childParent !== null) {
+      this.selected = this._childParent;
+      this._childSelected = back.parent !== null ? this.selected : null;
+      this._childParent = back.parent;
+      this.tab = back.tab;
+      this.refresh();
+      this.scrollPane(back.scroll);
+      return;
+    }
     this.renderTabs();
     this.renderPanel();
   }
@@ -2771,8 +2834,9 @@ export class InstrumentsView {
    * view, with its own instrument, tab, tab bar and panel — so every editor
    * method draws it exactly as it draws the view's own. Its Mixing tab is
    * not among them (the chains' meters have one seat per pane): "Mixing…"
-   * by its name opens the layer on that tab in the panel itself, as the
-   * zones' Advanced Edit (a whole-panel editor) does.
+   * by its name opens the layer on that tab in the panel itself. The zones'
+   * Advanced Edit is a whole-panel editor too, and its Back comes back here
+   * (openChildAdvanced).
    */
   renderFlatLayers(layers) {
     const seen = new Set();
@@ -2810,7 +2874,7 @@ export class InstrumentsView {
     this.panel.appendChild(box);
     const view = this.layerEditor(child, tabBar, panel);
     view.renderTabs();
-    view.renderPanel();
+    view.drawPanel();
   }
 
   /** A child of this view editing sub-instrument `slot` in `tabBar` +
@@ -2835,8 +2899,10 @@ export class InstrumentsView {
       set: (v) => parent._flatTabs.set(slot, v),
     });
     child.advEditor = { render() {} };
-    child.openAdvanced = () => parent.openChild(slot, parent.selected);
+    child.openAdvanced = () => parent.openChildAdvanced(slot);
     child.refresh = () => parent.refresh();
+    // redrawn on its own (another of its tabs), it stays where it is
+    child.renderPanel = () => parent.keepScroll(() => child.drawPanel());
     child.openChild = (s, p) => parent.openChild(s, p);
     const renderTabs = InstrumentsView.prototype.renderTabs;
     child.renderTabs = function () {

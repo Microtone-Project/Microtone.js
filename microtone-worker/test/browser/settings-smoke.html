@@ -165,6 +165,60 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     check(tabsOf(again)[1]?.classList.contains("active"), "a layer keeps the tab it was on through a rebuild");
     check(!tabsOf(again).some((b) => /Mixing/.test(b.textContent)), "…and has no Mixing tab of its own");
     check(iv.selected === metaSlot, "…while the layered instrument stays selected");
+    // …and the panel where it was scrolled to: through an edit in a layer
+    // while another shows a graph, its undo, and a change of a layer's tab
+    const lastBox = () => [...iv.panel.querySelectorAll(".flat-layer")].at(-1);
+    const near = (a, b) => Math.abs(a - b) <= 1;
+    tabsOf(lastBox())[0].click();   // General
+    await sleep(50);
+    const pick = [...lastBox().querySelectorAll("select")].at(-1);
+    pick.scrollIntoView({ block: "center" });
+    const at = iv.right.scrollTop, gen = store.gen;
+    pick.selectedIndex = (pick.selectedIndex + 1) % pick.options.length;
+    pick.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await sleep(80);
+    check(store.gen > gen && at > 0 && near(iv.right.scrollTop, at), "an edit in a laid-open layer leaves the panel scrolled where it was", `${at} → ${iv.right.scrollTop}`);
+    store.undo.undo();
+    await sleep(80);
+    check(near(iv.right.scrollTop, at), "…and so does its undo", `${at} → ${iv.right.scrollTop}`);
+    tabsOf(lastBox()).at(-1).click();   // Zones, a shorter tab
+    await sleep(50);
+    tabsOf(lastBox()).at(-1).scrollIntoView({ block: "center" });
+    const tabTop = () => tabsOf(lastBox())[0].getBoundingClientRect().top;
+    const before = tabTop();
+    tabsOf(lastBox())[0].click();   // General again: longer, below the tabs
+    await sleep(80);
+    check(near(tabTop(), before), "a layer's tabs stay put when one is picked", `${before} → ${tabTop()}`);
+    // Advanced Edit on a laid-open layer is the patch editor itself, and its
+    // Back is the way back to the laid-open list, where it was scrolled to
+    const last = [...iv.panel.querySelectorAll(".flat-layer")].at(-1);
+    const lastSlot = [...children].at(-1);
+    tabsOf(last).at(-1).click();   // Zones
+    await sleep(50);
+    const openBtn = () => [...iv.panel.querySelectorAll(".flat-layer")].at(-1).querySelector(".adv-openbar button");
+    check(!!openBtn(), "a laid-open layer's Zones tab offers Advanced Edit…");
+    openBtn()?.scrollIntoView();
+    const scrolled = iv.right.scrollTop;
+    openBtn()?.click();
+    await sleep(80);
+    check(iv.advanced && iv.selected === lastSlot && !!iv.panel.querySelector(".adv-body .adv-list"),
+      "…which opens the patch editor on that layer", `advanced ${iv.advanced}, slot ${iv.selected} of ${lastSlot}`);
+    check(!iv.panel.querySelector(".flat-layer") && iv.tabBar.hidden, "…over the whole panel");
+    iv.panel.querySelector(".adv-back")?.click();
+    await sleep(80);
+    check(!iv.advanced && iv.selected === metaSlot && iv.tab === "meta"
+      && iv.panel.querySelectorAll(".flat-layer").length === children.size, "Back returns to the laid-open layers");
+    check(scrolled > 0 && near(iv.right.scrollTop, scrolled), "…scrolled where they were", `${iv.right.scrollTop} of ${scrolled}`);
+    check(!!openBtn(), "…the layer still on its Zones tab");
+    // picked from the list meanwhile, another instrument has its own Back
+    openBtn()?.click();
+    await sleep(50);
+    const other = iv.rowEls.find((e) => e.slot !== metaSlot && !store.doc.instruments[e.slot].isMeta);
+    other?.el.click();
+    await sleep(50);
+    iv.panel.querySelector(".adv-back")?.click();
+    await sleep(50);
+    check(!!other && !iv.advanced && iv.selected === other.slot, "Back on another instrument stays on it");
 
     // ── Soundfonts ──
     doc.querySelector('#tabs [data-view="settings"]').click();

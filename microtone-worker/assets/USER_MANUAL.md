@@ -1947,7 +1947,9 @@ range; spread and narrow them on the new instrument's **Layers** tab. A layer's
 own editor — its General, envelope and Zones tabs — opens with **Edit…** on its
 row; with Settings → User interface → **Lay layered instruments open**, every
 layer's editor is laid out below the list instead, one after another, each
-under its name (its **Mixing…** opens the layer on its Mixing tab).
+under its name (its **Mixing…** opens the layer on its Mixing tab, and
+**Advanced Edit…** on its Zones tab fills the panel until **Back** returns to
+the list).
 Metainstruments of either kind are not offered as picks — the engine resolves a
 layer directly to a sample, so metainstruments cannot be nested. OPL, PSG and
 formant instruments are: they layer like any other.

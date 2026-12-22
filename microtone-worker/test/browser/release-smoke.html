@@ -118,6 +118,16 @@
           && !!boxes[0].querySelector(".flat-layer-panel .inst-name-row"), `${boxes.length} boxes`);
         check("…and no Edit button", !iv.panel.querySelector(".rel-edit"));
         check("…the release group still above it", !!rowOf(t("rel.decay")));
+        [...boxes[0].querySelectorAll(".flat-layer-tabs button")].at(-1).click(); // Zones
+        await sleep(50);
+        iv.panel.querySelector(".flat-layer .adv-openbar button").click();
+        await sleep(80);
+        check("…its Advanced Edit… opens the patch editor", iv.advanced && iv.selected === b
+          && !!iv.panel.querySelector(".adv-body"));
+        iv.panel.querySelector(".adv-back")?.click();
+        await sleep(80);
+        check("…and Back returns to the instrument it is laid open in", !iv.advanced && iv.selected === a
+          && iv.tab === "general" && iv.panel.querySelectorAll(".flat-layer").length === 1);
         prefsIn.setPref("interface.flat_layers", false);
         iv.refresh();
         await sleep(50);
