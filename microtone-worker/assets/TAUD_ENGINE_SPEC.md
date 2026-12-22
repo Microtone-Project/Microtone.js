@@ -1334,6 +1334,68 @@ The let-go note **sounds on through its release**: while a release follows the l
 
 Being background voices of the lane, release voices follow the lane's mute and fader, are reached by its past-note actions and its Duplicate Check, and mix through the release instrument's own chain ([§12.4](#12-4-instrument-mixing-chains)). They count against the polyphony limit as notes do, an FM rack once; a release started while the engine walks its voices defers the cap to the next tick, so one tick may briefly exceed the limit.
 
+### 5.11 Lane controllers
+
+A lane has five **controllers**, set by the commands `!`, `@`, `#`, `$` and `%` ([Note Effects](TAUD_NOTE_EFFECTS.md)) and numbered here as the file numbers them:
+
+| Number | Controller |
+|---|---|
+| 0 | Modulation (CC 1) |
+| 1 | Breath (CC 2) |
+| 2 | Aftertouch |
+| 3 | Foot pedal (CC 4) |
+| 4 | Sustain pedal (CC 64) |
+| 5 | Not a lane's: a let-go note's **release velocity**, from `^` |
+
+Each of the five holds 0…127, or is **not set**, as every one is at the song's start. They are lane state as the lane volume is: rows, notes and instruments leave them alone, a play-from-row reset clears them, and a chase arrives with what the walk set ([§15](#15-transport-reset)).
+
+**The row.** A row's controller commands run in the row pass **before its note**, after the per-row reset ([§5.1](#5-1-per-row-reset)). Slot 1's values are taken, then slot 2's over them; a byte above `$7F` takes nothing. All of the row's values stand before any of them acts. Then, if any controller changed:
+
+1. The sustain pedal having come **up** (to less than 64), every key-off it holds is applied: the lane's own voice first, then the background voices of the lane in their order.
+2. Every sampled voice of the lane recomputes its routes (below) and its filter.
+3. Each changed controller, in the order of the table, strikes the layers with a trigger it has moved into.
+
+**Who answers.** The sampled voices of the lane: its own, its layers', its ghosts', and its releases' — a layered instrument's layers each by their own instrument's entry. A voice of an OPL, PSG or formant instrument, an FM rack and its operators answer nothing, the pedal included.
+
+**The sustain pedal** is down at 64 and above. A key-off that reaches a sampled voice while it is down is **held**: the voice goes on as it was, its key-off pending. That covers every key-off — the key-off word, a delayed one, a New Note Action's, a Duplicate Check's, a past-note action's, a lifted audition key's. A note cut and a note fade are not held. A held note's release trigger with the KEY flag fires as the key goes ([§5.10](#5-10-release-triggers)); without the flag, when the pedal lets the note go. A note handed to the background carries its held key-off with it, and a layer is released with the voice it belongs to.
+
+**`^` and the key-off.** `^ $ddrr` sets, for its row alone, a delay for the row's key-off word and a release velocity *rr*. The key-off is then applied at the boundary that starts tick *dd*, as a delayed note is, and dropped when the row has no such tick; a note delay on the same row takes its place. A key-off applied on the lane while a release velocity stands takes it: the note's release instrument is struck at volume `round(rr × VOL_MAX ÷ 127)` in place of the note's own.
+
+**What an instrument makes of the rest** is its `IMod` entry ([File Format §9.25](TAUD_FILE_FORMAT.md#9-25-imod-lane-controllers)): **conditions** and **routes**, each over a range of pitches and of volumes. An item is **in scope** for a voice whose **struck** pitch and volume (0…63) lie in its ranges, the pitch's high end running through the whole of its last unit. A controller that is not set reads as the item's own **rest** value.
+
+**Conditions** are asked of an instrument struck **as a layer** of a Layered metainstrument, or **as a release instrument** or a layer of one; an instrument struck by itself always sounds. It sounds with the note only if, for every condition in scope, the controller's value lies in the condition's range, both ends included; a condition on the release velocity reads its rest value where a note is struck. A layer that does not sound is as if the record had not named it: the first that does is the note's layer 0 ([§5.5](#5-5-metainstruments)), and a note none of whose layers sounds plays nothing.
+
+**Triggers.** A condition marked as a trigger makes its instrument one that **never sounds with a note**. When a controller of a lane moves from outside the trigger's range to inside it — the rest value standing for *not set* — and every other condition of the instrument holds, whatever its scope, each layer of the lane's current instrument that names it is struck once, in the background pool, as a voice of the lane: at the trigger's own pitch, or the lane's note where it names none, and at volume `round(value × VOL_MAX ÷ 127)`. The lane's current instrument is the last one a note was struck on, whether or not it still sounds.
+
+**Routes.** At its trigger, on every tick, and on a row that moves a controller, a voice sums its instrument's routes in scope. With *x* the controller's value, *r* the route's rest value and *a* its amount, a route adds
+
+```
+a × (curve(x) − curve(r))
+```
+
+to its destination, so an instrument at rest sounds exactly as it does without the entry. The curve is the SoundFont's (SoundFont 2.04 §8.2.4), with *u* = *x* ÷ 127, or 1 − *x* ÷ 127 where the direction is reversed:
+
+| Type | Curve, 0…1 |
+|---|---|
+| 0 linear | *u* |
+| 1 concave | min(1, −(40 ÷ 96) × log₁₀(1 − *u*)); 1 at *u* = 1 |
+| 2 convex | max(0, 1 + (40 ÷ 96) × log₁₀(*u*)); 0 at *u* = 0 |
+| 3 switch | 0 below *u* = 0.5, else 1 |
+
+A **bipolar** curve runs −1…1: with *s* = 2*u* − 1 it is the curve above of the magnitude of *s*, with the sign of *s*; the bipolar switch is −1 below *s* = 0, else 1.
+
+| Destination | Unit | Effect on the voice |
+|---|---|---|
+| 1 pitch | cents | Added to the final pitch, beside the auto-vibrato and the pitch envelope |
+| 2 vibrato | cents of depth | Added to the auto-vibrato at the instrument's own speed and phase, past its sweep ([§6.1](#6-1-auto-vibrato)); an instrument with no auto-vibrato turns at the route's own rate, in its own waveform |
+| 3 volume | centibels | A gain of 10^(sum ÷ 200) |
+| 4 pan | thousandths of the whole width, right positive | sum × 255 ÷ 1000 added to the pan ([§10.3](#10-3-panning)) |
+| 5 cutoff | cents | Added to the SoundFont filter's cutoff, or ÷ 25 to ImpulseTracker's 0…254. A filter that is off is lowered from the top (13500 cents, or 254), and never raised |
+| 6 resonance | centibels | Added to the SoundFont filter's, or × 16 ÷ 15 to ImpulseTracker's |
+| 7 gain | thousandths of the level | A factor of max(0, 1 + sum ÷ 1000), times the volume's |
+
+The two gains multiply the target `current_mix_volume` ramps to ([§10.2](#10-2-the-gain-chain)), so a moving controller does not click. A runtime filter override (`5`, `6`) replaces the instrument's cutoff or resonance ([§9.3](#9-3-runtime-overrides)), and the routes are added to it.
+
 ## 6. The tick pass
 
 The tick pass runs once per tick, per voice, and is where everything continuous happens. For each foreground voice, in order:
@@ -1818,6 +1880,7 @@ per_voice = envelope_volume            (1.0 when the volume envelope is absent o
           × (255 − fader) ÷ 255
           × layer_mix_gain
           × initial_attenuation_gain
+          × controller_gain            (1 without a route; §5.11)
 
 global    = (song_global_volume ÷ 255) × (mixing_volume ÷ 255) × master_volume ÷ 255
 
@@ -1842,12 +1905,12 @@ In the stereo model, an equal-energy law:
 
 ```
 pan   = clamp(channel_pan + note_pan + envelope_pan_offset + pan_swing_bias + pitch_pan_bias
-              + panbrello_offset, 0, 255)
+              + panbrello_offset + controller_pan, 0, 255)
 left  = cos(π · pan ÷ 512)
 right = sin(π · pan ÷ 512)
 ```
 
-where `envelope_pan_offset` is `clamp(round(env_pan × 255), 0, 255) − 128` when the pan envelope is present and enabled, and 0 otherwise, and `panbrello_offset` is the `Y` LFO's signed contribution ([§6](#6-the-tick-pass) step 11), 0 on any row that does not run `Y`. There is no runtime choice of panning law.
+where `envelope_pan_offset` is `clamp(round(env_pan × 255), 0, 255) − 128` when the pan envelope is present and enabled, and 0 otherwise, and `panbrello_offset` is the `Y` LFO's signed contribution ([§6](#6-the-tick-pass) step 11), 0 on any row that does not run `Y`, and `controller_pan` what the lane's controllers add ([§5.11](#5-11-lane-controllers)), 0 without a route. There is no runtime choice of panning law.
 
 `note_pan` is the per-note axis (TAUD_NOTE_EFFECTS.md §3a), a signed offset that is 0 unless an instrument or the panning column has written it — which is why a song that never touches it renders exactly as it did when the engine held one pan register. Note that the clamp is on the SUM: two axes that each sit inside the range can still add to a position outside it, and in a stereo song that saturates. The surround models wrap instead ([§11](#11-the-spatial-model)), so the identity between models holds for a summed position on the front arc.
 
@@ -1885,7 +1948,7 @@ The guarantee is scoped to a **summed** position on the front arc (`channel_pan 
 
 ```
 azimuth = wrap(channel_azimuth + note_pan + envelope_pan_offset + pan_swing_bias + pitch_pan_bias
-               + panbrello_offset)
+               + panbrello_offset + controller_pan)
 elevation = channel_elevation + note_elevation
 ```
 
@@ -2193,7 +2256,7 @@ A **full reset** sets BPM 125, tick rate 6, global and mixing volume `$80`, clea
 
 A **play-from-row** reset is narrower and deliberately so: it resets row, tick and jump state, deactivates every voice, **empties the background pool**, clears the per-lane pattern-loop and Ditto state, reconstructs the Ditto arm state for the starting row, clears the per-instrument runtime state as the full reset does, returns every lane to its song-start position, volume and colouring (the bitcrusher and the overdrive among it), and clears the mastering chain's delay lines and envelopes and every instrument chain's state ([§12.4](#12-4-instrument-mixing-chains)) — but leaves the playhead's tempo and volumes alone, because a replay must keep the song's tempo. The chain's PARAMETERS are the song's and survive, like the tempo; its STATE is per-play, like the ghost pool. A compressor still holding six decibels of reduction from before a seek, and a look-ahead buffer still holding two milliseconds of the previous playback, are both the lingering-state bug this section exists to prevent.
 
-Returning the LANES is not the same thing as leaving the playhead's tempo alone, and both halves matter. Lane volume and every panning axis (lane position and elevation, the note axis, the spherical slide target), glissando, the bitcrusher and overdrive settings (`8 $xyzz` and `9 $x0zz`, the clipper they share included) and the `S $7x` per-note overrides are all written by the song's own effects and reset by nothing else — a trigger deliberately leaves them, since they belong to the lane rather than the note — so a play that does not clear them starts wherever the last one finished. What a reset **MUST NOT** touch is the host's own mixer: per-lane mute and fader levels belong to whoever is listening, not to the song, and a replay that silently unmutes a lane is its own bug.
+Returning the LANES is not the same thing as leaving the playhead's tempo alone, and both halves matter. Lane volume and every panning axis (lane position and elevation, the note axis, the spherical slide target), glissando, the bitcrusher and overdrive settings (`8 $xyzz` and `9 $x0zz`, the clipper they share included) the `S $7x` per-note overrides and the lane's controllers ([§5.11](#5-11-lane-controllers)) are all written by the song's own effects and reset by nothing else — a trigger deliberately leaves them, since they belong to the lane rather than the note — so a play that does not clear them starts wherever the last one finished. What a reset **MUST NOT** touch is the host's own mixer: per-lane mute and fader levels belong to whoever is listening, not to the song, and a replay that silently unmutes a lane is its own bug.
 
 Emptying the background pool is the part that is easy to omit and audible when omitted: a stop leaves ghosts active, and a replay resumes them. Both resets, and a stop, also **disarm** every note's release trigger ([§5.10](#5-10-release-triggers)): a note a stop or a seek silences was not let go, and its release does not sound when playback resumes.
 
@@ -2210,7 +2273,7 @@ A play-from-row reset returns every lane to the song's start, which is right for
 3. **The fallback.** When the song's own path does not reach the row, the engine goes back to the song start and walks the cues **in their order** instead: every row of every cue once, up to the cue's row limit, ignoring the flow instructions, the halts and the `B`, `C` and `S $Bx` jumps, but still repeating a row for a pattern delay, which is not flow. It stops before the target row, or at the end of the target's cue when the row lies beyond it. The song's path has failed to reach the row when a halt cue ends it; when it enters a cue at a row it has entered that cue at before — nothing that decides the flow outlives a cue change, so from there it repeats for ever; when it goes past the last cue that holds a pattern or an instruction while the target lies before that cue; or when 65 536 rows have gone by, which only pattern loops feeding each other for ever can cause.
 4. **The hand-over.** The per-play half of a play-from-row reset: row, tick and jump state, every voice deactivated, the background pool emptied, the interrupt latch and its arguments cleared, the mastering chain's delay lines and envelopes and the OPL chip clock reset. The position is set to the target row, and playback applies that row as its first.
 
-Everything else the walk wrote is kept: lane volume and every panning axis, glissando, the bitcrusher and overdrive, the `S $7x` overrides, the effect memory, the lane's instrument and note registers, the pattern-loop and Ditto state of the target's cue, the per-instrument runtime state, and the playhead's tempo, tick rate and global volume. What the walk does not hand over is sound. A note sounding at the target row is not carried over — each lane is silent until its next note — and an interrupt the walk passes is dropped, not delivered.
+Everything else the walk wrote is kept: lane volume and every panning axis, glissando, the bitcrusher and overdrive, the `S $7x` overrides, the effect memory, the lane's instrument and note registers, its controllers, the pattern-loop and Ditto state of the target's cue, the per-instrument runtime state, and the playhead's tempo, tick rate and global volume. What the walk does not hand over is sound. A note sounding at the target row is not carried over — each lane is silent until its next note — and an interrupt the walk passes is dropped, not delivered.
 
 Because nothing is mixed, the walk never sees a sample run out: a note it starts sounds until the song itself ends it — a cut, a fade, a key-off whose fadeout reaches zero, the next note. A tick-pass effect that acts only on a sounding voice, the lane-volume and panning slides among them, can therefore move a lane during the walk where playback would have found that voice already silent. An implementation **MUST** reproduce this rather than correct it: the chase is defined by the walk, not by a render, so that every implementation lands on the same state.
 

@@ -687,7 +687,7 @@ async function newProject({ fromBank: givenBank = null, bankName = null } = {}) 
   }
   if (fromBank) {
     for (const s of fromBank.projSections) {
-      if (["INam", "SNam", "Ixmp", "IMix", "IMcn"].includes(s.fourcc)) {
+      if (BANK_SECTIONS.includes(s.fourcc)) {
         projSections.push({ fourcc: s.fourcc, payload: Uint8Array.from(s.payload) });
       }
     }
@@ -2406,7 +2406,10 @@ function onKeyDown(e) {
     split.split(split.focus);
     return;
   }
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // (Windows reports AltGr as Ctrl+Alt, and many layouts keep the effect
+  // symbols @ # $ ^ under it: that is typing, not a chord.)
+  const symbol = e.getModifierState?.("AltGraph") && "!#$%@^:".includes(e.key);
+  if ((e.ctrlKey || e.metaKey || e.altKey) && !symbol) return;
 
   // Selection mode: the plain navigation keys go to the views as their Shift
   // variants. A stand-in event, because a real one's shiftKey is read-only.

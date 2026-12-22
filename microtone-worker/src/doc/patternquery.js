@@ -667,6 +667,8 @@ export function parseFieldValue(id, text) {
     const op = parseInt(s, 36);
     if (op >= 1 && op <= 0x23) return op;
   }
+  // …and the symbols, whose opcode is the character + $80
+  if (f.kind === "fxop" && /^[!-/:-@[-`{-~]$/.test(s)) return 0x80 + s.charCodeAt(0);
   return parseScalar(s, f.hex === true);
 }
 
@@ -683,7 +685,7 @@ export function parseMultiplier(text) {
 export function formatFieldValue(id, value, wide) {
   const f = fieldById(id);
   if (!f || value === null || value === undefined) return "";
-  if (f.kind === "fxop") return value >= 1 ? value.toString(36).toUpperCase() : "—";
+  if (f.kind === "fxop") return value >= 0xa0 ? String.fromCharCode(value - 0x80) : value >= 1 ? value.toString(36).toUpperCase() : "—";
   if (f.kind === "vpop") return VP_OPS[value] ?? String(value);
   if (!f.hex) return String(value);
   const digits = fieldDigits(id, wide);

@@ -163,6 +163,7 @@ A pattern is a rectangular grid of rows and lanes; each cell holds one note even
 | Lane pan (all lanes) | $80 (centre) |
 | Note pan | $00 offset (neutral; reseeded from the instrument's Default Pan or its Ixmp zone's on a re-trigger that carries one) |
 | cue index | $0000 |
+| Controllers (modulation, breath, aftertouch, foot pedal, sustain pedal) | Not set: each rests where the instrument says, at 0 for nearly all |
 
 ## 7. Effect memory groups
 
@@ -181,7 +182,7 @@ Every other memory-carrying effect (D, I, J, K, L, N, O, P, Q, and others) has a
 
 Opcodes are single base-36 digits (0-9, then A-Z); arguments are 16-bit hexadecimal values prefixed with `$`. A cell is notated `OPCODE $HHLL` where HH is the high byte and LL is the low byte. Where an effect partitions its argument into sub-fields (for instance, H's speed and depth), the split is spelled out in the command description.
 
-The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after it filled lives in a second, ASCII-symbol space instead: on-disk opcode bytes `$A0`…`$FE` decode as `opcode − $80`, the effect's own ASCII character — `:` is `$3A`, so its on-disk opcode is `$BA`. An editor renders such an opcode as that character, exactly as it renders a base-36 opcode as its digit or letter; nothing else about the format changes.
+The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after it filled lives in a second, ASCII-symbol space instead: on-disk opcode bytes `$A0`…`$FE` decode as `opcode − $80`, the effect's own ASCII character — the controller commands `!`, `#`, `$`, `%`, `@` and `^` are `$A1`, `$A3`, `$A4`, `$A5`, `$C0` and `$DE`; `:` is `$3A`, so its on-disk opcode is `$BA`. An editor renders such an opcode as that character, exactly as it renders a base-36 opcode as its digit or letter; nothing else about the format changes.
 
 # The effects
 
@@ -1128,13 +1129,13 @@ Effect dispatch sees the synthesised effect, never the literal `7` opcode of the
 - On a row whose note column holds an **interrupt marker** (`Int0`…`IntF`, note words `$0010`…`$001F` — [File Format](TAUD_FILE_FORMAT.md#note-words), [Engine Spec §14](TAUD_ENGINE_SPEC.md#14-interrupts-and-the-host-interface)), `:` is **the interrupt's argument**: the 0…65535 the song hands to whatever program is playing it. This reading works in every format version.
 - On any other row, `:` **extends** the argument of the effect sharing its row. That needs a row able to carry two effects at once, as [a pattern cell](TAUD_FILE_FORMAT.md#5-1-the-pattern-cell) can — so in a legacy-format cell, which has one effect slot, or alone in a cell with nothing in the other slot, it is a well-formed but **inert** command, and a conforming engine **MUST** treat it as a no-op there, the same as an unrecognised opcode. `:` in **both** slots of such a row is likewise inert: there is nothing left for it to extend.
 
-The two readings do not compete. `:` on an interrupt row that also sits beside a `J`, `O`, `2` or `3` is read by **both** — once as the interrupt's argument, once as that command's extension — because reading it does not consume it.
+The two readings do not compete. `:` on an interrupt row that also sits beside a `J`, `O`, `2`, `3`, `!` or `@` is read by **both** — once as the interrupt's argument, once as that command's extension — because reading it does not consume it.
 
 **Which slot.** As an extension, `:` is intended to sit in the row's second effect slot, the extended command in the first — `J $xxxx : $yyyy` — but a conforming engine **MUST NOT** depend on that order: `: $yyyy J $xxxx` means exactly the same thing. As an interrupt argument the slot does not matter either, and there is one rule for the one arrangement that has to resolve somehow: where **both** slots of an interrupt row hold a `:`, the engine **MUST** take the FIRST slot's argument and ignore the second's.
 
 These spellings mean the same thing to the engine but not necessarily to a reader, so an editor **SHOULD** flag, by painting the whole 5-character cell in a distinct colour, every `:` whose argument nothing reads: `:` paired with a command that does not read its argument at all on a row that is not an interrupt row (a silent no-op), the second `:` of an interrupt row, and both of them where a non-interrupt row holds two. It **SHOULD** also flag the one arrangement a reader is most likely to misread even though the engine is happy with it — a `:` extending a command from the FIRST slot — along with the command it extends. A `:` that is doing a job, extending from the second slot or carrying an interrupt's argument from either, needs no flag and renders through its ordinary per-field colouring like any other row. The reference implementation is `src/ui/notenames.js` `fxColonWarns`, which returns one flag per slot, painting through `src/ui/cellpaint.js` `paintFxCell` in red.
 
-Only three commands currently define extended behaviour when paired with `:` — `J`, `O`, and `2`/`3`, each described under its own heading, in a subsection headed **Extended (paired with `:`)**. `:` paired with any other effect is defined to do nothing beyond what that effect already does with its own argument; a future item may give another command an extended meaning the same way, without touching this section's mechanism.
+Six commands define extended behaviour when paired with `:` — `J`, `O`, `2`, `3`, `!` and `@` — each described under its own heading, in a subsection headed **Extended (paired with `:`)**. `:` paired with any other effect is defined to do nothing beyond what that effect already does with its own argument; a future item may give another command an extended meaning the same way, without touching this section's mechanism.
 
 **What an interrupt row ignores.** An interrupt marker with no `:` on its row fires with argument `0`, and `: $0000` is the same thing said explicitly — there is no recall and no memory here, so a marker never inherits the previous one's argument. Everything else on the marker's row — the instrument byte, the volume and panning columns, and any effect that is not the `:` being read — is not the interrupt's business: the marker ignores all of it, and each of those columns still does exactly what it would do on any other row.
 
@@ -1252,6 +1253,71 @@ on output sample (per voice):
 When both effects 8 and 9 are active on the same voice the chain is **filter → overdrive (×gain → clip) → bitcrusher (bit-depth quantise → sample-skip hold)**. Because the clipper is shared, changing `clipMode` from either effect propagates to the other on the next sample — there is one mode per voice, not one per stage.
 
 **Metainstruments.** As with effect 8: the amplification and the clip mode **MUST** be written to every voice the lane is sounding, and a layer child spawned while an overdrive is in force **MUST** start out driven.
+
+# The lane's controllers
+
+A player at a MIDI keyboard has more than its keys: a modulation wheel, a breath controller, pressure on a held key, pedals. The commands `!`, `@`, `#`, `$` and `%` set them for a lane, and `^` says how a key is let go. They exist for **sampled instruments that were made to be played that way** — programs of a SoundFont, SFZ or EXS24 library, whose piano has other samples under the pedal and whose strings swell with the wheel — and what each controller does is the instrument's to say. The sustain pedal alone does something for every sampled instrument: it holds its notes.
+
+| Controller | MIDI | Set by |
+|---|---|---|
+| Modulation | CC 1 | the high byte of `!`, `@` and `#` |
+| Breath | CC 2 | the low byte of `@`, the high byte of `%` |
+| Aftertouch | channel pressure | the low byte of `!`, the high byte of `$` |
+| Foot pedal | CC 4 | the low byte of `$` and `%`; the high byte of a `:` beside a `!` or an `@` |
+| Sustain pedal | CC 64 | the low byte of `#`; the low byte of a `:` beside a `!` or an `@` |
+
+Rules they share:
+
+- **Each byte is one value, `$00`…`$7F`.** `$FF` means *leave this one as it is*, so a command can move one of its two controllers alone: `# $FF7F` presses the pedal and does not touch the wheel. `$80`…`$FE` are **INVALID**: the engine **MUST** ignore such a byte as it does `$FF`. An editor **SHOULD** show a `$FF` byte dim and an invalid one in its warning colour.
+- **A controller keeps its value** until another command on the lane sets it — through new notes, new instruments and new patterns, as the lane volume does. There is no recall: `$00` is the value 0.
+- **They belong to the lane, not to the instrument.** Every voice of the lane answers to them, an old note ringing on under a New Note Action too; the same instrument on another lane does not.
+- **They act before the row's note**, which is struck, or let go, under what its own row says.
+- **Both effect slots count**: `! $2040` and `$ $FF10` in one cell set modulation, aftertouch and the foot pedal. Where the two slots set the same controller, the second slot's value stands.
+- **Only sampled instruments answer.** A layered instrument passes the value on to every sampled layer alike. OPL, PSG and formant instruments and FM racks ignore all of it.
+
+A controller that no command has set stands where the instrument expects it to rest, so an instrument on a lane without these commands sounds as if they did not exist.
+
+**Compatibility.** Unique to Taud. No tracker module has them, and no converter writes them: a MIDI file's own pedal is played out into longer notes when it is converted ([Conversion Notes §7](TAUD_CONVERSION_NOTES.md)). An export to MOD or IT leaves them out and says so.
+
+**Implementation.** `te_ctl_row` (`core/engine/c/src/control.c`), called by the row pass before its note; [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers).
+
+## ! $mmaa — Set modulation to $mm and aftertouch to $aa
+
+**Plain.** `$mm` is the modulation wheel, `$aa` how hard the held keys are pressed. On most soundfont programs both deepen the vibrato, up to half a semitone each way at `$7F` unless the program says otherwise; a library may give them anything else, a swell or a brighter filter. `! $40FF` turns the wheel halfway up and leaves the pressure alone.
+
+**Extended (paired with `:`).** `! $mmaa` with `: $ppss` sets four controllers on one row: modulation, aftertouch, the foot pedal `$pp` and the sustain pedal `$ss`. Any of the four bytes may be `$FF`.
+
+## @ $mmbb — Set modulation to $mm and breath to $bb
+
+**Plain.** `$mm` is the modulation wheel, `$bb` the breath controller, which wind and string libraries use for how strongly a note is blown or bowed.
+
+**Extended (paired with `:`).** `@ $mmbb` with `: $ppss` sets four controllers on one row: modulation, breath, the foot pedal `$pp` and the sustain pedal `$ss`. Any of the four bytes may be `$FF`.
+
+## # $mmss — Set modulation to $mm and the sustain pedal to $ss
+
+**Plain.** `$mm` is the modulation wheel, `$ss` the sustain pedal: `$40` and above is **down**, below it is **up**. `# $FF7F` presses it, `# $FF00` lets it up.
+
+While the pedal is down, a key-off on the lane does not release the note: it is **held**, sounding on, until the pedal comes up, and every held note is then released at once. A note cut and a note fade act at once all the same. A new note on the lane ends the old one as the instrument's New Note Action says; with *Continue* or *Key off* the old note rings on under the pedal, as a piano's does.
+
+An instrument may also have sounds of its own for the pedal: samples recorded with the dampers lifted, played by the notes struck while it is down, or the noise of the pedal itself, played as it moves. Such sounds come with an SFZ or EXS24 library's program ([Sound Archive §9.7](TAUD_SOUND_ARCHIVE.md#9-7-controllers)).
+
+`S $7100` and `S $7200` are not this pedal: they act once, on the notes already in the background, and hold nothing that follows.
+
+## $ $aapp — Set aftertouch to $aa and the foot pedal to $pp
+
+**Plain.** `$aa` is how hard the held keys are pressed, `$pp` the foot pedal, a continuous one: libraries put a swell or a filter on it.
+
+## % $bbpp — Set breath to $bb and the foot pedal to $pp
+
+**Plain.** `$bb` is the breath controller, `$pp` the foot pedal.
+
+## ^ $ddrr — Delay this row's key-off by $dd ticks, at release velocity $rr
+
+**Plain.** For a row with a key-off in its note column. `$dd` is how many ticks into the row the key is let go, `$00` being at once, and `$rr` how fast it comes up: a slow release (`$10`) lets a damper down softly, a fast one (`$70`) snaps it. `^ $0320` lets the key go three ticks into the row, gently; `^ $FF20` changes only the velocity.
+
+The release velocity is the volume of the instrument's release sound where it has one ([Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)); without the command the release takes the volume its note was struck at. An instrument without a release sound does not hear it. A key-off the sustain pedal holds keeps its velocity until the pedal lets the note go.
+
+`^` is not remembered by the next row. A `$dd` of the row's length or more never acts, as a note delay past the row's end does not. On a row that also has a note delay (`S $Dxny`), the note delay's tick is the one that counts.
 
 # The S subcommand family
 

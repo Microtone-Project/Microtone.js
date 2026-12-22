@@ -77,6 +77,8 @@ export function loadIntoEngine(eng, doc, songIndex = 0) {
   eng.setLoops(doc.loops ?? null);
   // …and the release triggers (§9.22), checked against the names they guard.
   eng.setReleases(doc.releases?.bytes ?? null, doc.releases?.names ?? null);
+  // …and what the instruments make of their lanes' controllers (§9.25), likewise.
+  eng.setInstMods(doc.instMods?.bytes ?? null, doc.instMods?.names ?? null);
 }
 
 /** Render up to `seconds`; returns U8 device output + f32 mix-bus tap. */
@@ -261,6 +263,7 @@ export function renderInstrumentPreview(bank, slot, {
   eng.setPitchExt(bank.pitchExt ?? null);
   eng.setLoops(bank.loops ?? null);
   eng.setReleases(bank.releases?.bytes ?? null, bank.releases?.names ?? null);
+  eng.setInstMods(bank.instMods?.bytes ?? null, bank.instMods?.names ?? null);
 
   const vi = eng.jamVoice(0);
   eng.jamNote(0, vi, note, slot);

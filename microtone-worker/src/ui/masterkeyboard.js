@@ -11,9 +11,11 @@
 // top bar; not its transposition, whose unit is the typing layout's): key 60
 // is degree 0 of octave 4 by default, C-4 in 12-TET.
 //
-// The sustain pedal (CC 64) writes `S $7200` into the cursor's cell when it
-// goes down and `S $7100` when it comes up (record mode, the grids only), and
-// holds the auditions it was pressed over until it comes up. Velocity is
+// The sustain pedal (CC 64) writes `# $FF7F` into the cursor's cell when it
+// goes down and `# $FF00` when it comes up (record mode, the grids only), into
+// the controller command the cell has where it can (src/doc/lanecontrols.js:
+// `! $30FF` becomes `# $307F`), and holds the auditions it was pressed over
+// until it comes up. Velocity is
 // written into the volume column when the person asks for it (`velocity`).
 //
 // Every keyboard counts on its own: a key is known by its keyboard, its MIDI
@@ -23,13 +25,13 @@
 
 import { kbmDegree } from "../midi/kbm.js";
 import { noteForDegree } from "../../core/tuning/pitchtables.js";
-import { EffectOp } from "../../core/engine/tables.js";
-import { effectFields } from "./surface.js";
+import { sustainFields } from "../doc/lanecontrols.js";
 
-/** The pedal's two commands: down, up. */
-export const PEDAL_DOWN_ARG = 0x7200;
-export const PEDAL_UP_ARG = 0x7100;
-const isPedal = (op, arg) => op === EffectOp.OP_S && (arg === PEDAL_DOWN_ARG || arg === PEDAL_UP_ARG);
+/** What the pedal writes, down and up. The engine asks only which side of 64
+ *  it is on for the notes it holds; a half-pedal's reading on its way through
+ *  64 would be an accident of the moment, so the two ends are written. */
+export const PEDAL_DOWN = 0x7f;
+export const PEDAL_UP = 0x00;
 
 /** A velocity (1…127) as a volume SET: 0…255 in a wide cell, 0…63 in a
  *  legacy one, rounded, 127 the loudest. */
@@ -118,10 +120,8 @@ export class MasterKeyboard {
     if ((this.pedals.get(source) ?? false) === down) return; // a half-pedal's stream
     this.pedals.set(source, down);
     const target = this.host.pedalTarget();
-    if (target) {
-      const arg = down ? PEDAL_DOWN_ARG : PEDAL_UP_ARG;
-      target.apply(effectFields(target.cell, isPedal, EffectOp.OP_S, arg, target.fx2));
-    }
+    const fields = target && sustainFields(target.cell, down ? PEDAL_DOWN : PEDAL_UP, target.fx2);
+    if (fields) target.apply(fields); // null: the cell says so already
     if (!down) this._releaseSustained(source);
   }
 

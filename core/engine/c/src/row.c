@@ -261,6 +261,10 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->rowEffectArg = row->effectArg;
         voice->rowVolume = voice->noteVolume;
 
+        /* ── Controllers (! @ # $ % ^): before the note, which is struck, or
+         * let go, under them ── */
+        te_ctl_row(e, vi, row);
+
         /* ── Note ── */
         toneG = row->effect == OP_G || row->effect == OP_L;
         note = te_cell_note(row);
@@ -294,6 +298,7 @@ void te_apply_tracker_row(TaudEngine *e)
             schedule_dxny_action(voice, sArg, sDelayTick);
         } else if (note == 0x0001) {
             if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0001);
+            else if (voice->keyOffDelay > 0) defer_note(voice, voice->keyOffDelay, 0x0001);
             else te_key_off(e, voice, false);
             schedule_dxny_action(voice, sArg, sDelayTick);
         } else if (note == 0x0002) {

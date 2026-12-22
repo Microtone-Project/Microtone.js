@@ -1324,7 +1324,7 @@ If your samples are already pre-tuned for your system, leave the project's tunin
 
 ### 9.8 Reading Project Data on a device that ignores it
 
-Nothing in Project Data is required to play a song correctly, with eight exceptions that a conforming *player* **MUST** honour:
+Nothing in Project Data is required to play a song correctly, with nine exceptions that a conforming *player* **MUST** honour:
 
 - `xHDR`, because it changes the cue stride.
 - `Ixmp`, because it changes which samples an instrument plays.
@@ -1334,6 +1334,7 @@ Nothing in Project Data is required to play a song correctly, with eight excepti
 - `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is.
 - `IRel`, because it is the sounds a note makes as it is let go ([§9.22](#9-22-irel-release-triggers)).
 - `ILup`, because it is the loops a sample plays ([§9.23](#9-23-ilup-sample-loops)): a reader without it plays the one loop the sixteen-bit fields keep, and a sample longer than 65535 frames cut short.
+- `IMod`, because it is which of an instrument's sounds play under the lane's controllers, and what those controllers move ([§9.25](#9-25-imod-lane-controllers)).
 
 Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
 
@@ -2050,6 +2051,48 @@ It is for **diagnostics only**: it never changes what a file means, a player **M
 - A writer **SHOULD** make it the first section, where damage further on does not hide it.
 - A writer that saves an existing file **SHOULD** replace the section with its own. An editor that finds a **later version of itself** named **SHOULD** leave that one in place: it carries the sections it does not know through a save unchanged ([§9](#9-project-data)), so the file still holds what only the later version understands.
 
+### 9.25 `IMod` — lane controllers
+
+What an instrument makes of its lane's **controllers** — the modulation wheel, the breath controller, aftertouch, the foot and the sustain pedal, as the commands `!`, `@`, `#`, `$` and `%` set them ([Note Effects](TAUD_NOTE_EFFECTS.md)) — and of a note's release velocity (`^`). A piano's pedal-down samples sound only while the pedal is down; a violin's vibrato deepens as the wheel goes up. When and how is [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers). An instrument without an entry answers the sustain pedal alone. Instrument-scoped, so a `.tsii` bank carries it with its instruments.
+
+The section is a repetition of entries, one per instrument that answers a controller:
+
+| Type | Field |
+|---|---|
+| `U16` | Instrument ID: bits 0…9; bits 10…15 **RESERVED** (0) |
+| `U16` | **Guard** (below) |
+| `U8` | Version, 0 |
+| `U8` | **RESERVED** (0) |
+| `U16` | *n*, the number of items |
+| *n* × 16 bytes | The items |
+
+An item:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `U8` | **Kind**: 0 = a condition; else a route, to pitch (1), vibrato (2), volume (3), pan (4), cutoff (5), resonance (6) or gain (7) |
+| 1 | `U8` | Bits 0…6 the **source**: 0 = modulation, 1 = breath, 2 = aftertouch, 3 = foot pedal, 4 = sustain pedal, 5 = release velocity. Bit 7, in a condition: a **trigger** |
+| 2 | `U8` | A condition's lowest value, 0…127; a route's **curve** (below) |
+| 3 | `U8` | A condition's highest value, 0…127; in a route **RESERVED** (0) |
+| 4 | `U8` | **Rest**: the value the source stands at until a command sets it, 0…127 |
+| 5 | `U8` | **RESERVED** (0) |
+| 6 | `S16` | A route's **amount**, in its destination's unit; in a condition **RESERVED** (0) |
+| 8 | `U16` | A vibrato route's rate, in 1/256 Hz (0: none of its own); a trigger's pitch, as a note word (0: the lane's note); else **RESERVED** (0) |
+| 10 | `U16` | The lowest pitch the item is for, a note word |
+| 12 | `U16` | The highest, both included |
+| 14 | `U8` | The lowest volume the item is for, 0…63 |
+| 15 | `U8` | The highest, both included |
+
+A curve is a SoundFont modulator's: bits 0…1 the type (0 linear, 1 concave, 2 convex, 3 switch), bit 2 the direction reversed, bit 3 bipolar; bits 4…7 **RESERVED** (0). The amounts count cents (pitch, vibrato, cutoff), centibels (volume, resonance), thousandths of the whole width with right positive (pan) and thousandths of the level (gain).
+
+**A condition** is asked of an instrument that is played as a layer of a Layered metainstrument or as a release instrument ([§9.22](#9-22-irel-release-triggers)), and belongs to the instrument that is layered, not to the metainstrument. Of an instrument a note names directly it says nothing: an instrument with two sets of samples for the two ends of a pedal is a Layered metainstrument over two instruments, each with its condition. An instrument with a trigger sounds as the controller moves, and never with a note.
+
+**A route** is relative to the rest value: an instrument's records and patches describe it at rest, and a player that ignored its routes would play it as it sounds with every controller there.
+
+**The guard** is what makes it safe for an editor that does not know this section to carry it along, exactly as `INtn`'s does ([§9.20](#9-20-intn-instrument-notations)): a CRC-16 — the [§9.18](#9-18-ipit-pitch-extensions) guard's CRC-16/CCITT-FALSE — over the instrument's `INam` entry as its bytes stand in the file. A reader **MUST** ignore an entry whose guard differs, or that names an instrument the file does not have: the instrument then sounds with every note, and answers the sustain pedal alone. An editor that renames an instrument rewrites the guard; one that moves an instrument moves its entry.
+
+An entry of a version a reader does not know, or with a reserved bit set in its header, has a meaning it cannot know: it **MUST** stop reading the section there, keeping the entries before it. An item of a kind it does not know, it **MUST** pass over; a condition on a source it does not know never holds, and a route from one does nothing. Two entries naming one instrument are **INVALID**, and the first stands.
+
 ## 10. Validity checklist
 
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
@@ -2078,6 +2121,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - Every `INtn` entry names a distinct instrument and has no reserved bit set ([§9.20](#9-20-intn-instrument-notations)).
 - Every `IRel` entry names a distinct instrument and has no reserved bit set, and no release instrument has a release instrument of its own ([§9.22](#9-22-irel-release-triggers)).
 - Every `ILup` entry names a distinct record or patch, has no reserved bit set, version 0 or a later one, at most 8 loops each ending after its start and within the sample, and carries the guard of the fields it replaces ([§9.23](#9-23-ilup-sample-loops)).
+- Every `IMod` entry names a distinct instrument, has no reserved bit set and is version 0 or a later one; every item's lowest value, pitch and volume is at or below its highest, and no value is above 127 nor a volume above 63 ([§9.25](#9-25-imod-lane-controllers)).
 - No `nota` definition with an interval system sets the spelled bit ([§9.7](#9-7-nota-custom-notation-definitions)).
 
 ## 11. Version history
@@ -2135,3 +2179,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-16 | LFO waveform 7, **smooth random** ([Engine Spec §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)): byte 186's `www` and an `Ixmp` patch's byte 30, and `S $3B`/`$3F` (and the same for `S $4x`, `S $5x`), which were reserved. Waveform 7 read as random before, and no writer made it |
 | 2026-12-17 | `IMix` LFO waveform 6, **smooth random** ([§9.15](#9-15-imix-instrument-mixing-chains), [Engine Spec §12.4](TAUD_ENGINE_SPEC.md#12-4-instrument-mixing-chains)). A reader that predates it finds the waveform undefined and drops the block as invalid, so the instruments play dry there |
 | 2026-12-22 | `xVer` — the application that last saved the file, and its version ([§9.24](#9-24-xver-saving-application)), so that a reader that fails on a file can say it comes from a later version. Nothing a player reads changed |
+| 2026-12-23 | `IMod` — lane controllers ([§9.25](#9-25-imod-lane-controllers), [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers)): the values of a lane's controllers at which a layer or a release sounds, and what the controllers move; the ninth Project-Data section a player must honour. Six effect commands set the controllers, `!`, `#`, `$`, `%`, `@` and `^`, in opcode bytes that were unassigned (`$A1`, `$A3`, `$A4`, `$A5`, `$C0`, `$DE`). A file without the section or the commands is unchanged |

@@ -169,6 +169,7 @@ export function projectDataSections(file) {
  *   pitchExt: Uint8Array | null,                         // the IPit payload (§9.18), verbatim
  *   loops: Uint8Array | null,                            // the ILup payload (§9.23), verbatim
  *   releases: {bytes, names} | null,             // the IRel payload (§9.22) + the INam it is guarded by
+ *   instMods: {bytes, names} | null,             // the IMod payload (§9.25), likewise
  *   lyrics: [entry],                             // …and of ILyr (§9.17, lyric-section.js)
  * }
  */
@@ -355,9 +356,12 @@ function assembleParsed(file, plan, unpacked) {
   const loops = findSec("ILup")?.payload ?? null;
   const irel = findSec("IRel")?.payload ?? null;
   const releases = irel ? { bytes: irel, names: findSec("INam")?.payload ?? null } : null;
+  // …and what the instruments make of their lanes' controllers (§9.25), likewise.
+  const imod = findSec("IMod")?.payload ?? null;
+  const instMods = imod ? { bytes: imod, names: findSec("INam")?.payload ?? null } : null;
 
   return {
     kind, fmtVer, is64Channel, signature, sampleInstImage, songs, projSections, ixmp, meta,
-    imix, imixProblems: imixParsed.problems, lyrics, pitchExt, loops, releases,
+    imix, imixProblems: imixParsed.problems, lyrics, pitchExt, loops, releases, instMods,
   };
 }

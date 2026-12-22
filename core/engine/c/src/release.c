@@ -158,7 +158,9 @@ void te_release_fire(TaudEngine *e, TaudVoice *v)
     gain = db > 0.0 ? js_pow(10.0, -db / 20.0) : 1.0;
     /* Only the lane's own note hands the lane's pitch commands on: a ghost's
      * release rings where its note was left. */
-    te_trigger_release_note(e, v, vi, v->relInst, note, v->relVol, gain, v == &e->voices[vi]);
+    /* `^`'s release velocity, where the key-off gave one, is the release's. */
+    te_trigger_release_note(e, v, vi, v->relInst, note, v->relVel >= 0 ? te_ctl_volume(e, v->relVel) : v->relVol, gain,
+                            v == &e->voices[vi]);
 }
 
 /* The KEY of the note on v leaves its lane while the note may sound on (a New

@@ -668,6 +668,7 @@ double te_advance_pan_ramp(TaudEngine *e, TaudVoice *v, double target, bool wrap
 void te_advance_volume_ramp(TaudEngine *e, TaudVoice *v, double div)
 {
     double target = (v->rowVolume / div) * (v->channelVolume / div);
+    if (v->ctlOn) target *= v->ctlGain;
     if (v->snapMixVolume) {
         v->currentMixVolume = target;
         v->volRampSamples = 0;

@@ -47,6 +47,7 @@ void te_refresh_voice_filter(const TaudEngine *e, TaudVoice *v)
     double rate = filter_rate(e, v);
     double nyquist = rate * 0.5 - 1.0;
     double itCutoff, itResonance, frequency, dmpfac, r, d, ee, denom;
+    if (v->ctlOn) te_mod_filter(v, &cut, &res);
     if (cut == v->filterCutoffCached && res == v->filterResonanceCached) return;
     v->filterCutoffCached = cut;
     v->filterResonanceCached = res;

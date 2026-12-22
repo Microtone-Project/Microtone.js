@@ -105,6 +105,7 @@ import { setIconLabel } from "../icons.js";
 import { uiDpr } from "../zoom.js";
 import { INTN_FOURCC } from "../../../core/format/inst-notation-section.js";
 import { IREL_FOURCC, IREL_KEY, IREL_LIVE } from "../../../core/format/release-section.js";
+import { IMOD_FOURCC } from "../../../core/format/inst-mod-section.js";
 import { instNotationOptions, instNotationValue, instNotationFromValue } from "../notationpick.js";
 import { EnvAxis, paintEnvGraph, attachEnvGraph, envClipButtons } from "../envgraph.js";
 import { VIB_SHAPES } from "../vibwaves.js";
@@ -900,10 +901,13 @@ export class InstrumentsView {
       // …and so are its release triggers, at either end (IRel, §9.22).
       const intn = doc.instNotationRenamed(slot, escaped);
       const irel = doc.releasesRenamed(slot, escaped);
+      // …and what it makes of its lane's controllers (IMod, §9.25).
+      const imod = doc.instModsRenamed(slot, escaped);
       const rename = setSectionOp("INam", doc.buildInstrumentNames(slot, escaped));
       const ops = [rename];
       if (intn !== undefined) ops.push(setSectionOp(INTN_FOURCC, intn));
       if (irel !== undefined) ops.push(setSectionOp(IREL_FOURCC, irel));
+      if (imod !== undefined) ops.push(setSectionOp(IMOD_FOURCC, imod));
       this.store.undo.apply(ops.length === 1 ? rename : compositeOp(ops));
       this.refreshListLabel(slot);
       this.store.emit("status"); // status bar / other views pick up the name

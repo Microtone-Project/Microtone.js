@@ -431,6 +431,12 @@ void te_reset_params(TaudEngine *e)
         it->right.bitcrusherHeld = 0.0;
         it->right.nesDpcmCounter = 63;
         it->activeChanCount = 1; it->activeChanMode = 0; it->activeChanPtr2 = 0;
+        memset(it->laneCtl, CTL_UNSET, sizeof it->laneCtl);
+        it->keyOffDelay = it->rowRelVel = it->relVel = -1;
+        it->pedalHeld = false;
+        it->ctlOn = false; it->ctlGain = 1.0; it->ctlPan = 0.0;
+        it->ctlPitch = it->ctlVibrato = it->ctlVibratoHz = 0.0;
+        it->ctlCutoff = it->ctlResonance = 0;
     }
     e->bgCount = 0;
     reset_instrument_runtime(e, true);

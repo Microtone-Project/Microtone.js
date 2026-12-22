@@ -248,6 +248,14 @@
       "u8": "241daea4b7b2679e6cd4bdab54aafabf3e5b65a007b1e849812fdb4adacafc46",
       "notes": "bc3e6ee1bbc861aa6a5400c6d1a2be4bfd4e47fc5be497956610c5c832747aa4",
       "peak": 0.948
+    },
+    "lane controllers: routes, layers under a pedal, held key-offs, taken away": {
+      "file": "assets/demo_projects/Huygens_clock.taud",
+      "chunks": 1340,
+      "f32": "259c51e2ec9b1a48080d2a22a7e2ba75d9deb2c4f0736cdbe8ce706dfa205ad1",
+      "u8": "8baa77977c8a2f799b597a365252dda00b3e33341a2538620d0701d1c95b1398",
+      "notes": "f07fa39b78c760ed946780340df9305fe11515eafa74a1ea353c9a25c52f8a28",
+      "peak": 0.488
     }
   }
 }

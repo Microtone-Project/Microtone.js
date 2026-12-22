@@ -856,3 +856,61 @@ test("a curve runs through a pattern nobody has edited yet", async () => {
   assert.equal(doc.songs[0].patterns[free][6].volume, 24);
   assert.equal(doc.songs[0].patterns[free][6].volumeEff, 0);
 });
+
+// ── the lane's controllers (item 422) ──
+
+test("controllers: each byte is a curve of its own, and $FF or an invalid byte is kept", () => {
+  const { OP_HASH } = EffectOp;
+  const b = bench(9, true);
+  setFx(b.at(0), OP_HASH, 0x00ff);
+  setFx(b.at(2), OP_HASH, 0xff10);   // no modulation point: its curve runs past
+  setFx(b.at(4), OP_HASH, 0x4090);   // $90 is no value: kept, and no point
+  setFx(b.at(6), OP_HASH, 0x60ff);
+  setFx(b.at(8), OP_HASH, 0xff40);
+  const r = planInterpolate({ lanes: [b.lane], readCell: b.readCell, kinds: ["fx"], wide: true });
+  assert.equal(r.usable, 1);
+  b.commit(r.writes);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => getFx(b.at(i)).arg),
+    [0x00ff, 0x10ff, 0xff10, 0x3018, 0x4090, 0x5028, 0x60ff, 0xff38, 0xff40]);
+});
+
+test("controllers: rows with nothing to say stay empty, and one point is no curve", () => {
+  const { OP_DOLLAR } = EffectOp;
+  const b = bench(7, true);
+  setFx(b.at(0), OP_DOLLAR, 0x10ff);
+  setFx(b.at(3), OP_DOLLAR, 0xff20);
+  const one = planInterpolate({ lanes: [b.lane], readCell: b.readCell, kinds: ["fx"], wide: true });
+  assert.equal(one.usable, 0);
+  assert.equal(one.writes.length, 0);
+  setFx(b.at(6), OP_DOLLAR, 0xff50);
+  b.commit(planInterpolate({ lanes: [b.lane], readCell: b.readCell, kinds: ["fx"], wide: true }).writes);
+  assert.deepEqual([1, 2, 4, 5].map((i) => getFx(b.at(i))),
+    [{ op: 0, arg: 0 }, { op: 0, arg: 0 }, { op: OP_DOLLAR, arg: 0xff30 }, { op: OP_DOLLAR, arg: 0xff40 }]);
+});
+
+test("controllers: a curve never leaves $00…$7F", () => {
+  const { OP_BANG } = EffectOp;
+  const b = bench(10, true);
+  [[0, 0x0000], [3, 0x7f7f], [6, 0x7f7f], [9, 0x0000]].forEach(([i, a]) => setFx(b.at(i), OP_BANG, a));
+  b.commit(planInterpolate({ lanes: [b.lane], readCell: b.readCell, kinds: ["fx"], wide: true, shape: "hermite" }).writes);
+  for (let i = 0; i < 10; i++) {
+    const { arg } = getFx(b.at(i));
+    assert.ok((arg >>> 8) <= 0x7f && (arg & 0xff) <= 0x7f, `row ${i}: ${arg.toString(16)}`);
+  }
+});
+
+test("controllers: `:` runs with its ! or @, never on a row that has neither", () => {
+  const { OP_BANG, OP_COLON } = EffectOp;
+  const fill = () => {
+    const b = bench(5, true);
+    setFx(b.at(0), OP_BANG, 0x0000); setFx(b.at(0), OP_COLON, 0xff00, true);
+    setFx(b.at(4), OP_BANG, 0x4020); setFx(b.at(4), OP_COLON, 0xff40, true);
+    return b;
+  };
+  const b = fill();
+  b.commit(planInterpolate({ lanes: [b.lane], readCell: b.readCell, kinds: ["fx", "fx2"], wide: true }).writes);
+  assert.deepEqual([1, 2, 3].map((i) => [getFx(b.at(i)).arg, getFx(b.at(i), true)]),
+    [[0x1008, { op: OP_COLON, arg: 0xff10 }], [0x2010, { op: OP_COLON, arg: 0xff20 }], [0x3018, { op: OP_COLON, arg: 0xff30 }]]);
+  const alone = fill();
+  assert.equal(planInterpolate({ lanes: [alone.lane], readCell: alone.readCell, kinds: ["fx2"], wide: true }).writes.length, 0);
+});

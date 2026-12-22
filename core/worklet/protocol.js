@@ -42,6 +42,7 @@ export const CMD = Object.freeze({
   SET_PITCH_EXT: "setPitchExt",                    // {bytes} — the instruments' IPit payload (§9.18), or null
   SET_LOOPS: "setLoops",                           // {bytes} — the samples' ILup payload (§9.23), or null
   SET_RELEASES: "setReleases",                     // {bytes, names} — the IRel payload (§9.22) + the INam it is guarded by, or null
+  SET_INST_MODS: "setInstMods",                    // {bytes, names} — the IMod payload (§9.25) + the INam it is guarded by, or null
   SET_LYRICS: "setLyrics",                         // {entries} — item 280, the lyric instruments' ILyr entries
   PLAY: "play",                                    // {ph}
   STOP: "stop",                                    // {ph}

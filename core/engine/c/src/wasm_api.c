@@ -268,6 +268,15 @@ void tw_set_releases(TaudEngine *e, const uint8_t *section, uint32_t len, const 
     te_set_releases(e, section, len, names != NULL ? names : (const uint8_t *)"", namesLen);
 }
 
+/** The whole `IMod` section payload (len 0 = none) and the `INam` payload its
+ *  guards are read against (§9.25): what each instrument makes of its lane's
+ *  controllers. An entry whose guard the names do not match is left out. */
+TW_EXPORT(tw_set_mods)
+void tw_set_mods(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen)
+{
+    te_set_mods(e, section, len, names != NULL ? names : (const uint8_t *)"", namesLen);
+}
+
 /** The whole `ILyr` section payload (len 0 = no lyrics). Returns the number of
  *  entries installed, or -1 out of memory (the old set stays). */
 TW_EXPORT(tw_set_lyrics)

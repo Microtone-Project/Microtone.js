@@ -709,8 +709,9 @@ void te_apply_tracker_tick(TaudEngine *e)
 
         voice->pitchModDelta = pitchToMixer - voice->noteVal;
 
+        te_mod_update(e, voice);
         autoVibDelta = te_advance_auto_vibrato(e, voice);
-        finalPitch = dclamp(pitchToMixer + autoVibDelta + pitch_env_delta(voice), 0x20, 0xffff);
+        finalPitch = dclamp(pitchToMixer + autoVibDelta + pitch_env_delta(voice) + voice->ctlPitch, 0x20, 0xffff);
         voice->playbackRate = te_compute_playback_rate(e, voice, finalPitch, e->tuningRatio);
         voice->renderPitch = finalPitch;
         /* A slide's step glides over the whole tick whatever its size; an
@@ -845,7 +846,7 @@ void te_apply_tracker_tick(TaudEngine *e)
             if (parent == NULL || !parent->active) {
                 if (parent != NULL && !bg->keyOff && !bg->noteFading) {
                     if (parent->keyOff) {
-                        te_key_off(e, bg, false);
+                        te_key_off_now(e, bg, false);
                     } else if (parent->noteFading) {
                         bg->noteFading = true;
                     }
@@ -870,7 +871,7 @@ void te_apply_tracker_tick(TaudEngine *e)
                 bg->basePitch = bg->noteVal;
                 bg->amigaPeriod = -1.0;
                 bg->linearFreq = -1.0;
-                if (parent->keyOff && !bg->keyOff) te_key_off(e, bg, false);
+                if (parent->keyOff && !bg->keyOff) te_key_off_now(e, bg, false);
                 if (parent->noteFading && !bg->noteFading) bg->noteFading = true;
                 bg->channelVolume = parent->channelVolume;
                 bg->channelVolumeSet = parent->channelVolumeSet;
@@ -891,8 +892,10 @@ void te_apply_tracker_tick(TaudEngine *e)
             if (fadeStep > 0) bg->fadeoutVolume = dmax(bg->fadeoutVolume - fadeStep / 1024.0, 0.0);
         }
         bg->fadeoutMixStep = spt > 0.0 ? (bg->fadeoutVolume - bg->fadeoutMix) / spt : 0.0;
+        te_mod_update(e, bg);
         autoVibDelta = te_advance_auto_vibrato(e, bg);
-        finalPitch = dclamp(bg->noteVal + bg->layerPitchMod + autoVibDelta + pitch_env_delta(bg), 0x20, 0xffff);
+        finalPitch = dclamp(bg->noteVal + bg->layerPitchMod + autoVibDelta + pitch_env_delta(bg) + bg->ctlPitch,
+                            0x20, 0xffff);
         bg->playbackRate = te_compute_playback_rate(e, bg, finalPitch, e->tuningRatio);
         bg->renderPitch = finalPitch;
         update_filter_cutoff(bg);

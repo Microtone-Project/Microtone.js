@@ -50,6 +50,7 @@ import {
   INTN_FOURCC, INTN_FOLLOW, buildInstNotationSection, instNotationGuard,
 } from "../../core/format/inst-notation-section.js";
 import { IREL_FOURCC, buildReleaseSection, releaseGuard } from "../../core/format/release-section.js";
+import { IMOD_FOURCC, buildInstModSection, instModGuard } from "../../core/format/inst-mod-section.js";
 import { loopListsOfSlot, entriesForSlot } from "./loops.js";
 
 const sampleKey = (ptr, len) => `${ptr}:${len}`;
@@ -509,6 +510,9 @@ export function planImport(destDoc, srcDoc, selectedSlots, { at = null } = {}) {
   const irelPayload = releasesFor(destDoc, inamPayload,
     insts.map((it) => [it.destSlot, releaseOfSlot(srcDoc, it.srcSlot, slotMap)]));
 
+  // ── what each makes of its lane's controllers (§9.25, item 422) ──
+  const imodPayload = instModsFor(destDoc, inamPayload, insts.map((it) => [it.destSlot, srcDoc.instModItems(it.srcSlot)]));
+
   return {
     insts,
     samples: newSamples,
@@ -518,6 +522,7 @@ export function planImport(destDoc, srcDoc, selectedSlots, { at = null } = {}) {
     ilyrPayload,
     intnPayload,
     irelPayload,
+    imodPayload,
     snamNames,
     writeSnam,
     slotMap,
@@ -1292,6 +1297,23 @@ function releasesFor(destDoc, inamPayload, adds) {
     changed = true;
   }
   return changed ? buildReleaseSection(map) : undefined;
+}
+
+/**
+ * The `IMod` payload once instruments land in `destDoc` (item 422): `adds` is
+ * [[destSlot, items], …] ([]: none — an entry the slot had goes). Guarded
+ * against the names the plan gives them (`inamPayload`). undefined = no change.
+ */
+function instModsFor(destDoc, inamPayload, adds) {
+  const names = splitNameTable(inamPayload ?? sectionPayload(destDoc, "INam"));
+  const map = new Map(destDoc.instModMap());
+  let changed = false;
+  for (const [dest, items] of adds) {
+    if (items.length === 0) { if (map.delete(dest)) changed = true; continue; }
+    map.set(dest, { guard: instModGuard(new TextDecoder().decode(names[dest] ?? new Uint8Array(0))), items });
+    changed = true;
+  }
+  return changed ? buildInstModSection(map) : undefined;
 }
 
 function lyricsFor(destDoc, adds) {
@@ -2437,6 +2459,9 @@ export function planDuplicateInstruments(destDoc, slots) {
     // …and its release trigger (§9.22), to the copy of its release instrument.
     irelPayload: releasesFor(destDoc, hadInam || inamPayload.length > 0 ? inamPayload : null,
       insts.map((it) => [it.destSlot, releaseOfSlot(destDoc, it.srcSlot, slotMapOf.get(it.destSlot))])),
+    // …and what it makes of the lanes' controllers (§9.25).
+    imodPayload: instModsFor(destDoc, hadInam || inamPayload.length > 0 ? inamPayload : null,
+      insts.map((it) => [it.destSlot, destDoc.instModItems(it.srcSlot)])),
     duplicates,
     childSlots: insts.filter((it) => !it.topLevel).map((it) => it.destSlot),
   });
@@ -2545,6 +2570,8 @@ export function applyPlan(doc, plan) {
   if (plan.intnPayload !== undefined) doc.setSection(INTN_FOURCC, plan.intnPayload);
   // Release triggers (item 404): an import or a copy brings an instrument's.
   if (plan.irelPayload !== undefined) doc.setSection(IREL_FOURCC, plan.irelPayload);
+  // …and what it makes of its lane's controllers (item 422).
+  if (plan.imodPayload !== undefined) doc.setSection(IMOD_FOURCC, plan.imodPayload);
   if (plan.writeSnam) {
     const names = doc.sampleList().map((e) =>
       plan.snamNames.get(sampleKey(e.ptr, e.len)) ?? new Uint8Array(0));

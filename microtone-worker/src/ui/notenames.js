@@ -4,7 +4,7 @@
 // marker (microtonal pitch-table content).
 
 import { MIDDLE_C } from "../../core/engine/constants.js";
-import { EffectOp, EXT_CAPABLE_OPS } from "../../core/engine/tables.js";
+import { EffectOp, EXT_CAPABLE_OPS, LANE_CONTROL_FIELDS } from "../../core/engine/tables.js";
 import { volPanOp, volPanArg } from "./edit.js";
 import { t } from "./i18n.js";
 
@@ -141,7 +141,8 @@ const S_LAYOUT = {
  * Which argument field each of the four nibbles of `arg` belongs to, for the
  * effect-column colouring. Returns Int8Array-like array of 4 numbers:
  * 0 = opcode (the S / Z multiplexer nibble), 1..3 = argument field, -1 =
- * reserved. Pure — the grids map the numbers onto inks themselves.
+ * reserved, 4 = a value the engine refuses (a controller byte past $7F, item
+ * 422 — its $FF, "leave this one as it is", counts as reserved). Pure — the grids map the numbers onto inks themselves.
  *
  * `pairedOp` (item 162): the OTHER effect slot on this row, if any — reused
  * by fxLayout to colour a correctly-paired `:` (and the command it extends)
@@ -151,6 +152,12 @@ const S_LAYOUT = {
  * unflagged caller passing 0 just gets the ordinary per-effect layout back.
  */
 export function fxArgFields(effect, arg, pairedOp = 0) {
+  if (isLaneControl(effect, pairedOp)) {
+    return [arg >>> 8, arg >>> 8, arg, arg].map((v, i) => {
+      const b = v & 0xff;
+      return b === 0xff ? -1 : b > 0x7f ? 4 : i < 2 ? 1 : 2;
+    });
+  }
   const layout = fxLayout(effect, arg, pairedOp);
   const out = new Array(4);
   for (let i = 0; i < 4; i++) {
@@ -158,6 +165,13 @@ export function fxArgFields(effect, arg, pairedOp = 0) {
     out[i] = c === "o" ? 0 : c === "." ? -1 : c.charCodeAt(0) - 48;
   }
   return out;
+}
+
+/** Is this argument two controller bytes (! @ # $ % ^, and the `:` of a ! or an
+ *  @) — $00…$7F, or $FF for "leave it"? */
+function isLaneControl(effect, pairedOp) {
+  return effect in LANE_CONTROL_FIELDS ||
+    (effect === EffectOp.OP_COLON && pairedOp in LANE_CONTROL_FIELDS && EXT_CAPABLE_OPS.has(pairedOp));
 }
 
 /**

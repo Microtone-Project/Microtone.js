@@ -48,6 +48,7 @@ import {
 import {
   IREL_FOURCC, parseReleaseSection, buildReleaseSection, releaseGuard,
 } from "../../core/format/release-section.js";
+import { IMOD_FOURCC, parseInstModSection, buildInstModSection, instModGuard } from "../../core/format/inst-mod-section.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
 import { stampFileVersion } from "../../core/format/version-section.js";
 import { comp } from "../../core/format/compress.js";
@@ -247,7 +248,7 @@ export function combineTpif(bank, tpif) {
  */
 export const BANK_SECTIONS = Object.freeze([
   "INam", "SNam", "Ixmp", "SRgn", IMIX_FOURCC, IMCN_FOURCC, ILYR_FOURCC, "IPit", INTN_FOURCC, IREL_FOURCC,
-  "ILup",
+  "ILup", IMOD_FOURCC,
 ]);
 
 /** Each stored `ILup` payload's anchors (Document.loopAnchorsNow), by the
@@ -998,6 +999,71 @@ export class Document {
    *  null for none. */
   releasesForEngine() {
     const bytes = this.releasesPayload();
+    if (bytes === null) return null;
+    return { bytes, names: this.projSections.find((s) => s.fourcc === "INam")?.payload ?? null };
+  }
+
+  // ── what an instrument makes of its lane's controllers: `IMod` (file format
+  // §9.25, item 422) ──
+  // Conditions (a layer that sounds only under the pedal) and routes (the
+  // wheel moves the vibrato), per instrument and guarded by its name, as an
+  // `INtn` entry is — and carried by the same hands: a rename re-guards it
+  // (instModsRenamed), a renumber moves it (instModsWithSlots), an import or a
+  // copy brings it (bankmerge.js).
+
+  /** The `IMod` payload, or null. */
+  instModsPayload() {
+    return this.projSections.find((s) => s.fourcc === IMOD_FOURCC)?.payload ?? null;
+  }
+
+  /** The `IMod` section decoded: Map(slot → {guard, items}), cached by payload
+   *  identity. Guards are NOT checked here. */
+  instModMap() {
+    const payload = this.instModsPayload();
+    if (this._imodCache?.payload !== payload) this._imodCache = { payload, map: parseInstModSection(payload) };
+    return this._imodCache.map;
+  }
+
+  /** Slot `slot`'s items while its entry still belongs to the instrument there
+   *  (guard); [] otherwise. */
+  instModItems(slot) {
+    const raw = this.instModMap().get(slot & 0x3ff);
+    return raw && raw.guard === instModGuard(this._namesOf("INam")[slot & 0x3ff] ?? "") ? raw.items : [];
+  }
+
+  /** The `IMod` payload once slot `slot` is renamed to the stored (escaped)
+   *  `name`: its entry re-guarded. undefined = no change. */
+  instModsRenamed(slot, name) {
+    const s = slot & 0x3ff, items = this.instModItems(s);
+    if (items.length === 0) return undefined;
+    return buildInstModSection(new Map(this.instModMap()).set(s, { guard: instModGuard(name), items }));
+  }
+
+  /** The `IMod` payload with every entry moved to `fn(slot)` (null drops it):
+   *  a renumber's or a compaction's. undefined when nothing moves. */
+  instModsWithSlots(fn) {
+    const out = new Map();
+    let changed = false;
+    for (const [id, e] of this.instModMap()) {
+      const to = fn(id);
+      if (to !== id) changed = true;
+      if (to !== null && to !== undefined) out.set(to & 0x3ff, e);
+    }
+    return changed ? buildInstModSection(out) : undefined;
+  }
+
+  /** The `IMod` section as a save writes it: an entry that no longer belongs to
+   *  its instrument is retired. undefined = as it is; null = drop. */
+  _instModsForSave() {
+    this.instruments; // ensure _usedSlots
+    return this.instModsWithSlots((id) => (this._usedSlots.has(id) && this.instModItems(id).length > 0 ? id : null));
+  }
+
+  /** What the engine is handed (AudioSystem.setInstMods, loadIntoEngine): the
+   *  `IMod` payload and the `INam` payload it checks the guards against, or
+   *  null for none. */
+  instModsForEngine() {
+    const bytes = this.instModsPayload();
     if (bytes === null) return null;
     return { bytes, names: this.projSections.find((s) => s.fourcc === "INam")?.payload ?? null };
   }
@@ -1754,15 +1820,16 @@ export class Document {
     const ipit = this._pitchExtForSave();
     const intn = this._instNotationsForSave();
     const irel = this._releasesForSave();
+    const imod = this._instModsForSave();
     const ilup = this._loopsForSave();
     const swap = (s, fourcc, payload) => (payload === undefined || s.fourcc !== fourcc ? null
       : payload === null ? [] : [{ fourcc, payload }]);
     const projSections = imix === undefined && imcn === undefined && ilyr === undefined && ipit === undefined
-      && intn === undefined && irel === undefined && ilup === undefined
+      && intn === undefined && irel === undefined && ilup === undefined && imod === undefined
       ? this.projSections
       : this.projSections.flatMap((s) => swap(s, IMIX_FOURCC, imix) ?? swap(s, IMCN_FOURCC, imcn)
         ?? swap(s, ILYR_FOURCC, ilyr) ?? swap(s, IPIT_FOURCC, ipit) ?? swap(s, INTN_FOURCC, intn)
-        ?? swap(s, IREL_FOURCC, irel) ?? swap(s, ILUP_FOURCC, ilup) ?? [s]);
+        ?? swap(s, IREL_FOURCC, irel) ?? swap(s, ILUP_FOURCC, ilup) ?? swap(s, IMOD_FOURCC, imod) ?? [s]);
     return {
       kind: this.kind,
       // The cell layout the patterns below are encoded in — without it the
@@ -1854,6 +1921,8 @@ export class Document {
       loops: this.loops(),
       // …and the release triggers (§9.22).
       releases: this.releasesForEngine(),
+      // …and what the instruments make of the lanes' controllers (§9.25).
+      instMods: this.instModsForEngine(),
       songs: this.songs.map((song, i) => i === songIndex ? {
         bpm: s.bpm, tickRate: s.tickRate, globalFlags: s.globalFlags,
         globalVolume: s.globalVolume, mixingVolume: s.mixingVolume,

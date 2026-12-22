@@ -48,6 +48,7 @@ int tw_set_lyrics(TaudEngine *e, const uint8_t *section, uint32_t len);
 void tw_set_pitch_ext(TaudEngine *e, const uint8_t *section, uint32_t len);
 void tw_set_loops(TaudEngine *e, const uint8_t *section, uint32_t len);
 void tw_set_releases(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen);
+void tw_set_mods(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen);
 void tw_set_imix_meter(TaudEngine *e, int slot, int seat);
 void tw_play(TaudEngine *e);
 void tw_stop(TaudEngine *e);
@@ -351,6 +352,12 @@ int mt_host_apply(MtHost *h, const MtCommand *c, uint8_t **reply, size_t *replyL
         const uint8_t *b1 = c->nBlobs > 1 ? c->blob[1] : NULL;
         uint32_t l1 = c->nBlobs > 1 ? c->blobLen[1] : 0;
         tw_set_releases(e, l0 ? b0 : NULL, l0, b1, l1);
+        return MT_APPLIED;
+    }
+    if (is(c, "SET_INST_MODS")) {
+        const uint8_t *b1 = c->nBlobs > 1 ? c->blob[1] : NULL;
+        uint32_t l1 = c->nBlobs > 1 ? c->blobLen[1] : 0;
+        tw_set_mods(e, l0 ? b0 : NULL, l0, b1, l1);
         return MT_APPLIED;
     }
     if (is(c, "SET_IMIX_METER")) { tw_set_imix_meter(e, arg_int(c, 0), arg_int(c, 1)); return MT_APPLIED; }

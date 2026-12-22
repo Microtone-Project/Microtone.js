@@ -93,6 +93,9 @@ void te_voice_init(TaudVoice *v)
     v->activeDefaultCutoff = 0xff;
     v->activeDefaultResonance = 0xff;
     v->activeAttenGain = 1.0;
+    memset(v->laneCtl, CTL_UNSET, sizeof v->laneCtl);
+    v->keyOffDelay = v->rowRelVel = v->relVel = -1;
+    v->ctlGain = 1.0;
     v->nesDpcmCounter = 63;
     v->currentCutoff = 0xff;
     v->currentResonance = 0xff;
@@ -1093,6 +1096,7 @@ void te_engine_free(TaudEngine *e)
     free(e->ownImix);
     te_pitch_ext_free(e);
     te_loops_free(e);
+    te_mods_free(e);
     te_lyrics_free(e->ownLyrics, e->ownLyricCount);
     free(e);
 }

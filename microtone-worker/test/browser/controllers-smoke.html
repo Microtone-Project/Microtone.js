@@ -1,0 +1,121 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>lane controllers smoke</title></head>
+<body>
+<!-- A piano with a second set of samples for the sustain pedal, from its SFZ
+     folder to the grid: the folder becomes an archive, Instruments → New…
+     offers to bring the pedal's samples in (ticked) and does, or leaves them
+     out when unticked; then # $FF7F is typed on the effect column with real
+     key events, an AltGr one among them, and the engine plays the pedal's
+     sample. Real time only (Pyodide in a worker):
+     node tools/browser-smoke.js test/browser/controllers-smoke.html 180 -->
+<pre id="out"></pre>
+<iframe id="app" src="../../index.html?load=assets/demo_projects/Daisy_bell.taud&view=instruments" style="width:1400px;height:860px;border:0"></iframe>
+<img src="/hang" alt="">
+<script type="module">
+import { wav } from "../fixtures/sfz.js";
+import { addSfzFolder, librarySoundfonts, libraryJobs, onLibraryChange, removeSoundfont } from "../../src/ui/sflibrary.js";
+
+const out = document.getElementById("out");
+let failures = 0;
+const log = (s) => { out.textContent += s + "\n"; };
+const check = (ok, what) => { log((ok ? "ok   " : "FAIL ") + what); if (!ok) failures++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 30000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (performance.now() > end) return null;
+    await sleep(100);
+  }
+}
+const tone = (f) => [Float32Array.from({ length: 22050 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * f * i) / 44100))];
+const SFZ = `<group> pitch_keycenter=60
+<region> sample=up.wav hicc64=63
+<region> sample=down.wav locc64=64
+`;
+
+try {
+  for (const s of await librarySoundfonts()) await removeSoundfont(s.file);
+  const files = [["Pedals/piano.sfz", new TextEncoder().encode(SFZ)], ["Pedals/up.wav", wav(tone(262))], ["Pedals/down.wav", wav(tone(524))]]
+    .map(([path, bytes]) => {
+      const f = new File([bytes], path.split("/").pop());
+      Object.defineProperty(f, "webkitRelativePath", { value: path });
+      return f;
+    });
+  const stored = new Promise((resolve) => {
+    const off = onLibraryChange(() => { if (libraryJobs().length === 0) { off(); resolve(); } });
+  });
+  await addSfzFolder(files, { confirmReplace: async () => true });
+  await stored;
+  check((await librarySoundfonts())[0]?.file === "Pedals.tsar", "the folder is an archive");
+
+  const frame = document.getElementById("app");
+  // the app read its library before the archive was there
+  frame.contentWindow.location.reload();
+  await sleep(500);
+  const win = await until(() => frame.contentWindow?.__microtone?.store.doc && frame.contentWindow?.__microtone.instrumentsView && frame.contentWindow);
+  check(!!win, "the app opened a project in the Instruments view");
+  const d = win.document, M = win.__microtone, store = M.store;
+
+  const label = "Bring in what pedals, wheel, breath and aftertouch do";
+  /** Instruments → New… from the archive; the controllers box as `on` says. */
+  async function bring(on) {
+    [...d.querySelectorAll(".side-toolbar-inst button")].find((b) => b.textContent === "New…").click();
+    const pick = await until(() => d.querySelector("dialog.import-modal .import-source select"));
+    const mine = [...pick.options].find((o) => o.textContent.startsWith("Pedals"));
+    check(!!mine, "New… lists the archive");
+    pick.value = mine.value;
+    pick.dispatchEvent(new Event("change"));
+    const row = await until(() => [...d.querySelectorAll("dialog.import-modal .import-row:not(.dim)")]
+      .find((r) => r.querySelector(".name")?.textContent === "piano"));
+    const lab = [...d.querySelectorAll("dialog.import-modal label")].find((l) => l.textContent.trim() === label);
+    const box = lab?.querySelector("input");
+    check(!!box && box.checked && lab.offsetParent !== null, "the option is shown, and ticked");
+    if (!on) box.click();
+    const before = store.doc.usedInstrumentSlots();
+    row.querySelector("input[type=checkbox]").click();
+    d.querySelector("dialog.import-modal .modal-buttons .proceed").click();
+    const slot = await until(() => store.doc.usedInstrumentSlots().find((s) => s <= 0xff && !before.includes(s)));
+    await until(() => !d.querySelector("dialog.import-modal"));
+    return slot;
+  }
+  const names = (slot) => store.doc.instruments[slot].metaLayers?.map((l) => store.doc.instrumentName(l.instIdx)) ?? null;
+  const plain = await bring(false);
+  check(plain > 0 && names(plain) === null, `unticked: a plain instrument ($${plain?.toString(16)})`);
+  const piano = await bring(true);
+  log(`     layers: ${JSON.stringify(names(piano))}`);
+  check(names(piano)?.length === 2 && names(piano).some((n) => /CC 64/.test(n)), "ticked: two layers, one named for the pedal");
+
+  // the commands, typed on the first effect column
+  M.split?.show?.("timeline");
+  const tab = [...d.querySelectorAll("button, [role=tab]")].find((b) => b.textContent.trim().startsWith("Timeline"));
+  tab?.click();
+  await until(() => M.timeline);
+  store.record = true;
+  store.cursor = { row: 0, ch: 0, sub: 4, nib: 0 };
+  const press = (code, key, opts = {}) => {
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true, ...opts }));
+    win.dispatchEvent(new win.KeyboardEvent("keyup", { code, key, bubbles: true, ...opts }));
+  };
+  press("Digit3", "#", { shiftKey: true });
+  let c = store.song.patterns[M.timeline.cursorCell().pat][0];
+  check(c.effect === 0xa3, `# typed: opcode ${c.effect.toString(16)}`);
+  store.cursor = { ...store.cursor, row: 0, sub: 5, nib: 0 };
+  for (const k of ["f", "f", "7", "f"]) press(k === "7" ? "Digit7" : "KeyF", k);
+  c = store.song.patterns[M.timeline.cursorCell().pat][0];
+  check(c.effectArg === 0xff7f, `its argument: ${c.effectArg.toString(16)}`);
+  store.cursor = { row: 1, ch: 0, sub: 4, nib: 0 };
+  press("Digit2", "@", { ctrlKey: true, altKey: true, modifierAltGraph: true });     // AltGr, as Windows reports it
+  const c1 = store.song.patterns[M.timeline.cursorCell().pat][1];
+  check(c1.effect === 0xc0, `@ typed with AltGr: opcode ${c1.effect.toString(16)}`);
+  store.record = false;
+  await sleep(300);
+
+  for (const s of await librarySoundfonts()) await removeSoundfont(s.file);
+} catch (err) {
+  check(false, "threw: " + (err?.stack ?? err));
+}
+log(`FAILURES: ${failures}`);
+</script>
+</body></html>

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { parseKbm, kbmDegree, LINEAR_KBM } from "../../src/midi/kbm.js";
-import { MasterKeyboard, velocityVolume, PEDAL_DOWN_ARG, PEDAL_UP_ARG } from "../../src/ui/masterkeyboard.js";
+import { MasterKeyboard, velocityVolume, PEDAL_DOWN, PEDAL_UP } from "../../src/ui/masterkeyboard.js";
 import { MidiPorts, keyboardWish } from "../../src/midi/ports.js";
 import { interpretEditKey, SUB_NOTE } from "../../src/ui/edit.js";
 import { pitchTablePresets, finePreset, noteForDegree } from "../../core/tuning/pitchtables.js";
@@ -191,7 +191,7 @@ test("a mapping's silent keys play nothing; a key struck twice without a note-of
   assert.equal(host.log[0][2], noteForDegree(4, 1, T12)); // the white key D plays degree 1
 });
 
-test("the pedal writes S $7200 down and S $7100 up, and holds the auditions it was down over", () => {
+test("the pedal writes # $FF7F down and # $FF00 up, and holds the auditions it was down over", () => {
   const applied = [];
   const cell = new TaudPlayData();
   const target = { cell, fx2: false, apply: (fields) => { applied.push(fields); Object.assign(cell, fields); } };
@@ -205,11 +205,18 @@ test("the pedal writes S $7200 down and S $7100 up, and holds the auditions it w
   kb.receive([0xb0, 64, 0], "Keys");
   assert.deepEqual(host.log.map((e) => e[0]), ["audition", "release"]);
   assert.deepEqual(applied, [
-    { effect: EffectOp.OP_S, effectArg: PEDAL_DOWN_ARG },
-    { effect: EffectOp.OP_S, effectArg: PEDAL_UP_ARG }, // over the pedal's own command
+    { effect: EffectOp.OP_HASH, effectArg: 0xff7f },
+    { effect: EffectOp.OP_HASH, effectArg: 0xff00 }, // over the pedal's own command
   ]);
-  assert.equal(PEDAL_DOWN_ARG, 0x7200);
-  assert.equal(PEDAL_UP_ARG, 0x7100);
+  assert.deepEqual([PEDAL_DOWN, PEDAL_UP], [0x7f, 0x00]);
+  // a cell that says so already is left alone: no undo step for nothing
+  const again = new MasterKeyboard(host);
+  again.receive([0xb0, 64, 127], "Keys");
+  again.receive([0xb0, 64, 0], "Keys");
+  applied.length = 0;
+  again.receive([0xb0, 64, 127], "Keys");
+  new MasterKeyboard(host).receive([0xb0, 64, 127], "Other");
+  assert.equal(applied.length, 1);
 });
 
 test("the pedal takes a free effect slot, and writes nothing where there is no cell", () => {
@@ -219,7 +226,7 @@ test("the pedal takes a free effect slot, and writes nothing where there is no c
   const applied = [];
   const kb = new MasterKeyboard(fakeHost({ target: { cell, fx2: true, apply: (f) => applied.push(f) } }));
   kb.receive([0xb0, 64, 127], "Keys");
-  assert.deepEqual(applied, [{ effect2: EffectOp.OP_S, effectArg2: PEDAL_DOWN_ARG }]);
+  assert.deepEqual(applied, [{ effect2: EffectOp.OP_HASH, effectArg2: 0xff7f }]);
   const none = new MasterKeyboard(fakeHost());
   none.receive([0xb0, 64, 127], "Keys"); // no target: nothing to write, no error
 });

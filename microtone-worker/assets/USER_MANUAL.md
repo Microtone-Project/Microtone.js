@@ -1113,8 +1113,8 @@ one signal in one place, so it goes exactly where the note is put.
 
 ### The effect column
 
-The first character is the opcode — any base-36 key (**1–9, A–Z**); the caret
-then moves into the four-digit hex argument. The command palette lists every
+The first character is the opcode — any base-36 key (**1–9, A–Z**), or one of the
+symbols `! # $ % @ ^ :`; the caret then moves into the four-digit hex argument. The command palette lists every
 opcode with a tooltip, and while on the argument column it documents the
 argument format of the current opcode. **Delete** clears the effect.
 
@@ -1125,7 +1125,8 @@ amber, running lighter left to right. Two extras fall out of that: the
 sub-command digit of a multiplexed command keeps the opcode's own darker ink, so
 `S8` and `SD` read as the two-character commands they are; and digits the engine
 *reserves* go dim, which is how you can tell at a glance that the `00` at the end
-of `D 4000` is not a value you can use.
+of `D 4000` is not a value you can use. A value the player will ignore altogether, such as
+a controller above `7F`, is drawn in red.
 
 ### Mouse-wheel editing
 
@@ -2498,6 +2499,7 @@ is let go in any way:
 
 - a key-off (`===`, or `K` and `S $Dxny`'s delayed ones), a note fade or a note cut (`^^^`, `S $Cx`);
 - the next note on the lane, whatever the instrument's New Note Action does with the old one — except **Continue**, which keeps the note sounding (below);
+- the sustain pedal coming up (`# $FF00`), for notes it was holding;
 - a past-note action (`S $70`, `S $71`, `S $72`) on a note left sounding in the background, and a Duplicate Check that ends it;
 - lifting a key you are auditioning it with.
 
@@ -2505,6 +2507,7 @@ Stopping, jumping to another row and the polyphony limit cutting a voice are
 not musical, and sound no release.
 
 - **On the key**: when the instrument's New Note Action is **Continue**, the old note keeps sounding after the next one starts, as under a sustain pedal. With this on, its release sounds then, as the key goes; off, it waits until the note itself is released — by `S $71` (past note off), `S $72` (past note fade) or `S $70` (past note cut).
+- **Release velocity**: `^ $ddrr` on the key-off's row makes the release as loud as `rr` says instead of as loud as the note was.
 - **Only while sounding**: no release for a note that has already died away by the time it is let go — its sample ended, or it faded out.
 - **Decay**, in dB per second: the longer the note was held, the quieter its release, as the string it imitates has rung down. Held 2 seconds at 3 dB/s, the release starts 6 dB down; 0 dB/s, always at its own level. The time held follows the song's tempo, and does not run while playback is paused.
 
@@ -3260,11 +3263,11 @@ it, and leaving the page asks first while one is running.
 - Every archive Microtone writes carries the specifications of its format inside it, so that whoever finds the file can read how it is made.
 - A soundfont added before archives is marked *(older format)*. It still works everywhere it did.
 - **Add SFZ folder…** takes a folder of **SFZ instruments** — `.sfz` files and the samples they name — and makes it one sound archive, named after the folder: each `.sfz` in it becomes a preset named by its path there (`Brass/trumpet-SOLO-sustain`), and a sample several instruments share is kept once. Pick the folder the library unpacked into — the whole of it, not one section: many libraries keep their samples in a folder of their own beside the instruments (Virtual Playing Orchestra's `libs`), and a section picked alone has none of them, which the notice then says. Its samples can be WAV, AIFF, FLAC or Ogg Vorbis files.
-  - An instrument holds one articulation: a keyswitched instrument becomes one for each switch (`Piano (Soft)`, `Piano (Loud)`), and release samples and anything a controller switches on are left out. **Round robins** and **random layers** are kept: the instrument takes its samples in turn, or at random, as the SFZ asked (the overlap modes of [Advanced Edit](#advanced-edit-ixmp-patches)) — a turn with no sample stays silent, and a random layer's wider ranges come up more often, the sample listed several times over. Crossfades between velocity layers are kept, cut into steps. A random volume or pan (`amp_random`, `pan_random`) becomes the instrument's volume and pan swing, and a vibrato (`pitchlfo_*`) its auto-vibrato.
+  - An instrument holds one articulation: a keyswitched instrument becomes one for each switch (`Piano (Soft)`, `Piano (Loud)`). Release samples come along as a [release instrument](#release-instruments), and sounds that need a pedal or another controller are kept too, for **New…** to bring in ([Pedals, the wheel and aftertouch](#pedals-the-wheel-and-aftertouch)). **Round robins** and **random layers** are kept: the instrument takes its samples in turn, or at random, as the SFZ asked (the overlap modes of [Advanced Edit](#advanced-edit-ixmp-patches)) — a turn with no sample stays silent, and a random layer's wider ranges come up more often, the sample listed several times over. Crossfades between velocity layers are kept, cut into steps. A random volume or pan (`amp_random`, `pan_random`) becomes the instrument's volume and pan swing, and a vibrato (`pitchlfo_*`) its auto-vibrato.
   - A whole orchestra goes into one archive, however large; the licence and read-me files in the folder go with it, and **About** shows them.
   - Picking a single `.sfz` with **Add soundfont…** points you here instead: its samples are separate files, and only the folder brings them along.
 - **Add EXS folder…** does the same for a folder of **EXS24 instruments** — the `.exs` files of Logic's sampler. Logic Pro's own **Sampler** (which replaced EXS24 in Logic Pro 10.5) keeps the same instruments in the same files, so one button serves both: each `.exs` becomes a preset named by its path in the folder. An `.exs` remembers where its samples were on its author's Mac, which means nothing here, so they are looked for by name anywhere in the folder you pick: pick the folder that holds the instruments and their samples both. Some EXS24 libraries come without their samples; the notice then says none were found, and names the folders they were kept in.
-  - Zones, groups, round robins, key switches, release-trigger groups, loops and their crossfades, levels, pan and tuning come across, as does the sound's shape: the amplifier envelope (its sustain, decay and release as Logic plays them), the low-pass filter with its cutoff and resonance, the second envelope on the filter and on the pitch, and the two LFOs on pitch, volume and cutoff. So do the modulation-matrix routings of velocity and key into the cutoff, the pitch, the volume and the envelope's times. What a SoundFont has no place for is left out and listed under **About** for each archive: glide, random pitch, the other filter types, and controllers such as the mod wheel, which play as if at rest.
+  - Zones, groups, round robins, key switches, release-trigger groups, loops and their crossfades, levels, pan and tuning come across, as does the sound's shape: the amplifier envelope (its sustain, decay and release as Logic plays them), the low-pass filter with its cutoff and resonance, the second envelope on the filter and on the pitch, and the two LFOs on pitch, volume and cutoff. So do the modulation-matrix routings of velocity and key into the cutoff, the pitch, the volume and the envelope's times. What a SoundFont has no place for is left out and listed under **About** for each archive: glide, random pitch, the other filter types. The mod wheel, aftertouch and the pedals work through [their own commands](#pedals-the-wheel-and-aftertouch).
   - Picking a single `.exs` with **Add soundfont…** points you here instead.
 - **sfArk** files (`.sfArk`) are compressed soundfonts Microtone cannot unpack. Unpack one into an `.sf2` with an sfArk extractor (such as `sfarkxtc`) first, and add that.
 - **Add soundfont…** also takes a `.tsar` file as it is — one downloaded from here, or made on a computer — and so does dropping one onto the window or opening it with **Open…**: it goes into the library, and this tab opens.
@@ -3881,7 +3884,49 @@ sidebar (also at [Note Effects](#effects)).
 | X | Spatial panning | `$eeaa` — elevation, azimuth |
 | Y | Panbrello | `$xxyy` — speed, depth |
 | Z | Special 2 | `$0xxx` spatial slide · `$Ffxx` funk repeat: hop the loop through the sample, `$f` = the hop |
+| ! | Modulation + aftertouch | `$mmaa` — 00–7F each; `FF` leaves that one alone |
+| @ | Modulation + breath | `$mmbb` — the same |
+| # | Modulation + sustain pedal | `$mmss` — the same; the pedal is down from 40 up |
+| $ | Aftertouch + foot pedal | `$aapp` — the same |
+| % | Breath + foot pedal | `$bbpp` — the same |
+| ^ | Key-off delay + release velocity | `$ddrr` — ticks into the row; how fast the key comes up |
 | : | Interrupt argument / argument extension | `$xxxx` — the number an interrupt marker on the same row hands the player; on any other row, extra argument for the second effect beside it |
+
+### Pedals, the wheel and aftertouch
+
+A recorded piano often has two sets of samples: one with the dampers down and
+one with the pedal pressed and the strings free to ring together. A string
+library swells with the modulation wheel. Six commands in the effect columns
+play those controls, one lane at a time:
+
+| Command | Sets |
+|---|---|
+| `! $mmaa` | modulation wheel `mm`, aftertouch `aa` |
+| `@ $mmbb` | modulation wheel `mm`, breath `bb` |
+| `# $mmss` | modulation wheel `mm`, sustain pedal `ss` |
+| `$ $aapp` | aftertouch `aa`, foot pedal `pp` |
+| `% $bbpp` | breath `bb`, foot pedal `pp` |
+| `^ $ddrr` | on a key-off: `dd` ticks of delay, and how fast the key comes up, `rr` |
+
+- Every value runs `00`–`7F`. **`FF` leaves that one as it is** and is drawn dim: `# $FF7F` presses the sustain pedal, `# $FF00` lets it up, and neither touches the wheel. `80`–`FE` mean nothing; they are drawn in red, and the player ignores them.
+- `:` in the second effect column gives `!` and `@` two more: `: $ppss` sets the foot pedal and the sustain pedal on the same row.
+- A value stays until you change it, through new notes and new patterns, as the lane volume does.
+- Type the symbol itself on the effect column, or pick it from the palette at the bottom.
+- **The sustain pedal works on any sampled instrument.** From `40` up it is down, and a key-off no longer stops the note: it rings until the pedal comes up. Note cuts and note fades still act at once.
+- Everything else is up to the instrument. A program from a sound archive brings it along when **Bring in what pedals, wheel, breath and aftertouch do** is ticked in **New…** (it is, unless you untick it):
+  - Samples the library keeps for a pedal or a controller come in as extra layers, and each note plays the right set for where the pedal is when it is struck. The Layers tab shows them, named after the values they sound at: `Piano (CC 64 64…127)`.
+  - Noises a pedal makes sound as it moves.
+  - The wheel, aftertouch and the others move the vibrato, pitch, volume, pan and filter as the soundfont, SFZ or EXS24 instrument asked. Most soundfont instruments answer the wheel and aftertouch with vibrato.
+- The extra samples take room in the sample pool: a piano with a pedal set needs about twice as much. Untick the option for an instrument that sounds as if every control were at rest.
+- OPL, PSG, formant and FM instruments do not answer these commands.
+
+**Interpolate** draws a swell of the wheel like any other ramp. Each half of the
+argument has a curve of its own, and an `FF` in it stays an `FF`.
+
+An archive made from an SFZ or EXS24 folder before version 5.4.0 does not hold
+the extra samples; add the folder again to get them. **About** says so where some
+were left out: it lists sounds *held off by a controller* or *triggered by a
+controller*.
 
 ### Ditto ghosts
 
@@ -4029,7 +4074,9 @@ A MIDI keyboard plays the notes the computer keyboard's piano keys play. Click t
 
 - **Out of record mode**, and in every view where notes are not entered, a key auditions the current instrument, and a chord sounds as a chord.
 - **In record mode**, on the Timeline or the Patterns view, a key enters its note into the cursor's cell with the current instrument and moves the cursor down by the input step, as a piano key of the computer keyboard does: one note at a time, whichever column the cursor is on.
-- **The sustain pedal** writes `S $7200` into the cursor's cell when it goes down and `S $7100` when it comes up (in record mode, into a free effect column, or over the pedal's own command), and holds the notes you were auditioning until it comes up.
+- **The sustain pedal** writes `# $FF7F` into the cursor's cell when it goes down and `# $FF00` when it comes up ([Pedals, the wheel and aftertouch](#pedals-the-wheel-and-aftertouch)), in record mode, and holds the notes you were auditioning until it comes up.
+  - It joins a pedal or wheel command the cell already has, so that nothing you wrote is lost: `! $30FF` becomes `# $307F`, and in `! $3040` `: $20FF` the `:` becomes `: $207F`.
+  - Otherwise it goes into a free effect column. With none free, it takes the place of a `!` or an `@`, keeping its wheel value, or else of the first effect.
 - **Record velocity**, when ticked, writes how hard each key was struck into the volume column as a volume set: the hardest, 127, is 255. Untick it and no volume is written, as typing writes none.
 - A keyboard's All Notes Off lets go of every key it holds, and so does unplugging it.
 - **Reconnect**, under a ticked keyboard (and under the control surface), closes the device's ports and opens them again — for a device that has stopped answering, without unplugging it.

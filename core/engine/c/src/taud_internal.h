@@ -129,7 +129,25 @@ enum {
     OP_A = 0x0a, OP_B, OP_C, OP_D, OP_E, OP_F, OP_G, OP_H, OP_I, OP_J, OP_K, OP_L,
     OP_M, OP_N, OP_O, OP_P, OP_Q, OP_R, OP_S, OP_T, OP_U, OP_V, OP_W, OP_X,
     OP_Y, OP_Z,
-    OP_COLON = 0xba
+    /* The symbols: the character + $80. The lane controllers (control.c)… */
+    OP_BANG = 0xa1, OP_HASH = 0xa3, OP_DOLLAR = 0xa4, OP_PERCENT = 0xa5,
+    OP_COLON = 0xba, /* …and the argument extension */
+    OP_AT = 0xc0, OP_CARET = 0xde
+};
+
+/* A lane's controllers, in the order `IMod` numbers its sources (file format
+ * §9.25): what a command can set, then the release velocity, which belongs to
+ * the note let go. */
+enum {
+    CTL_MODULATION = 0, CTL_BREATH, CTL_AFTERTOUCH, CTL_FOOT, CTL_SUSTAIN,
+    CTL_SOURCES,
+    CTL_RELEASE = CTL_SOURCES
+};
+#define CTL_UNSET 0xff      /* no command has set it: it rests where the instrument says */
+
+/* What an `IMod` item is (§9.25). */
+enum {
+    MOD_CONDITION = 0, MOD_PITCH, MOD_VIBRATO, MOD_VOLUME, MOD_PAN, MOD_CUTOFF, MOD_RESONANCE, MOD_GAIN
 };
 
 /* Surround models and monitor modes. */
@@ -1105,6 +1123,24 @@ struct TaudVoice {
     bool relFollow;
     double relFollowOffset;
 
+    /* Lane controllers (control.c, engine spec §5.11). On a LANE's voice: the
+     * controllers as its commands left them (CTL_UNSET: never set), and the
+     * row's `^` — the ticks its key-off waits and its release velocity (-1
+     * for none). */
+    uint8_t laneCtl[CTL_SOURCES];
+    int keyOffDelay, rowRelVel;
+    /* On any voice: a key-off the sustain pedal holds (and whether it lifts
+     * the sustain whatever the instrument says), the velocity it was let go
+     * at (-1 none), the pitch and volume it was struck at (what an `IMod`
+     * item's range is read against) and what the controllers make of it. */
+    bool pedalHeld, pedalForce;
+    int relVel;
+    double ctlNote;
+    int ctlVol;
+    bool ctlOn;         /* the instrument has routes: the values below count */
+    double ctlPitch, ctlVibrato, ctlVibratoHz, ctlGain, ctlPan;
+    int ctlCutoff, ctlResonance;
+
     int invertSpeed, invertAccumulator, invertWritePos;
 
     int funkSpeed, funkMode, funkAccumulator;
@@ -1710,6 +1746,23 @@ typedef struct {
 /* One instrument's release trigger (§9.22): inst 0 = none. */
 typedef struct { uint16_t inst, flags, decay; } TaudRelease;
 
+/* One item of an instrument's `IMod` entry (§9.25): a condition (a…b its
+ * range) or a route (a its curve), over a range of pitches and volumes. */
+typedef struct {
+    uint8_t kind, src;
+    bool trigger;
+    uint8_t a, b, rest;
+    int16_t amount;
+    uint16_t param, noteLo, noteHi;
+    uint8_t volLo, volHi;
+} TaudModItem;
+/* …and the entry: count 0 = none. */
+typedef struct {
+    const TaudModItem *items;
+    int count;
+    bool conditions, triggers, routes;
+} TaudInstMod;
+
 typedef struct TaudEngine {
     /* Rate-derived configuration (setSamplingRate). */
     int rate;
@@ -1921,6 +1974,10 @@ typedef struct TaudEngine {
     /* The release triggers (§9.22, item 404): by instrument, the release
      * instrument (0 = none), its flags and decay — te_set_releases. */
     TaudRelease release[1024];
+    /* The `IMod` entries (§9.25) by instrument, their items one owned block —
+     * te_set_mods. Read by slot every time, never pointed at by a voice. */
+    TaudInstMod instMod[1024];
+    TaudModItem *modItems;
     /* A release starts inside the voice loops (te_release_fire): the
      * polyphony cap it would run is put off to the next tick. */
     bool releaseCapHold, releaseCapDue;
@@ -2078,6 +2135,19 @@ void te_release_unfollow(TaudEngine *e, int vi);
 bool te_release_following(const TaudEngine *e, int vi);
 void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int instId, double noteVal, int vol,
                              double gain, bool follow);
+/* Strike layer `l` of metainstrument `slot` on lane vi by itself, as a voice
+ * of its own (a controller's trigger, control.c). */
+void te_trigger_struck_layer(TaudEngine *e, const TaudVoice *src, int vi, int slot, const TaudMetaLayer *l,
+                             double noteVal, int vol);
+/* Lane controllers and `IMod` (control.c; file format §9.25, engine spec §5.11). */
+void te_set_mods(TaudEngine *e, const uint8_t *section, size_t len, const uint8_t *names, size_t namesLen);
+void te_mods_free(TaudEngine *e);
+void te_ctl_row(TaudEngine *e, int vi, const TaudCell *row);
+bool te_ctl_hold(TaudEngine *e, TaudVoice *v, bool force);
+int te_ctl_volume(const TaudEngine *e, int vel);
+bool te_mod_sounds(const TaudEngine *e, int vi, int instId, double note, int vol, int relVel);
+void te_mod_update(TaudEngine *e, TaudVoice *v);
+void te_mod_filter(const TaudVoice *v, int *cut, int *res);
 void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst);
 /* Sample loop lists (loops.c; file format §9.23, engine spec §8.2). */
 void te_set_loops(TaudEngine *e, const uint8_t *section, size_t len);
@@ -2185,6 +2255,7 @@ void te_apply_key_lift(TaudVoice *v, const TaudInst *inst);
 void te_force_key_lift(TaudVoice *v);
 bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v);
 bool te_key_off(TaudEngine *e, TaudVoice *v, bool force);
+bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force);
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec);
 double te_seed_pf_role(const TaudEnvPoint *env, int loopWord, int susWord, int *idxOut, double *timeOut);
 void te_advance_pitch_envelope(TaudVoice *v, double tickSec);
@@ -2457,6 +2528,7 @@ typedef struct {
     /* The `IRel` payload (§9.22) and the `INam` table its guards are read
      * against, inside projData; a length 0 = none. */
     size_t releaseOff, releaseLen, inamOff, inamLen;
+    size_t modsOff, modsLen;
     /* The `ILup` payload (§9.23), inside projData; loopsLen 0 = none. */
     size_t loopsOff, loopsLen;
     TaudLyricEntry *lyrics;     /* the ILyr section's valid entries, owned */

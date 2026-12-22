@@ -379,7 +379,8 @@ export function paintVolPanCell(ctx, value, sel, isPan, x, y, charW, rowH, palet
  * two-character command carrying a pan. The field map (notenames.fxArgFields)
  * says which nibble belongs to what; this paints field 1/2/3 in three shades of
  * amber, the S / Z multiplexer nibble in the opcode's own ink so the command
- * reads as one token, and reserved nibbles dim because the engine ignores them.
+ * reads as one token, reserved nibbles dim because the engine ignores them, and
+ * a value it refuses (a controller byte of $80…$FE) in `palette.ext`.
  *
  * palette: {op, a1, a2, a3, dim, ext} — monoPalette() collapses all six for
  * the pattern-ditto ghosts. `paired` (item 162, widened by item 181; the
@@ -443,7 +444,7 @@ export function paintFxCell(ctx, effect, arg, x, y, charW, rowH, palette, paired
   ctx.fillStyle = palette.op;
   op(fxOpChar(effect));
   const fields = fxArgFields(effect, arg, pairedOp);
-  const inks = [palette.a1, palette.a2, palette.a3];
+  const inks = [palette.a1, palette.a2, palette.a3, palette.ext];
   const ink = (f) => (f === 0 ? palette.op : f < 0 ? palette.dim : inks[f - 1]);
   // reserved: present, but not a value
   paintArgs(ctx, hex4(arg), argX, midY, charW, argW, fields.map(ink), fields.map((f) => (f < 0 ? 0.55 : 1)));

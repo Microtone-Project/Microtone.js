@@ -30,6 +30,11 @@ import {
 import { pitchExtEntry, buildPitchExtSection } from "../core/format/pitch-ext-section.js";
 import { buildReleaseSection, releaseGuard, IREL_KEY, IREL_LIVE } from "../core/format/release-section.js";
 import {
+  buildInstModSection, instModGuard, makeModItem, MOD_CONDITION, MOD_PITCH, MOD_VIBRATO, MOD_VOLUME, MOD_PAN, MOD_CUTOFF,
+  MOD_RESONANCE, MOD_GAIN, CTL_MODULATION, CTL_BREATH, CTL_AFTERTOUCH, CTL_FOOT, CTL_SUSTAIN, CURVE_CONCAVE, CURVE_CONVEX,
+  CURVE_SWITCH, CURVE_REVERSED, CURVE_BIPOLAR,
+} from "../core/format/inst-mod-section.js";
+import {
   buildLoopsSection, loopsGuard, ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG,
   PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
 } from "../core/format/loops-section.js";
@@ -758,6 +763,71 @@ export const SCENARIOS = {
       eng.play(0);
       r.render(300);
       eng.setLoops(null);
+      r.render(200);
+    },
+  },
+  // The lanes' controllers (§9.25, item 422): the six commands and the `:` of
+  // two of them written into the song's second effect column, every instrument
+  // given a route to each destination over a curve of its own, and one
+  // instrument layered over two others by a condition, so the wheel, breath,
+  // aftertouch and pedals move sounding notes, the sustain pedal holds
+  // key-offs and lets them go, and a layer is struck by the pedal itself; then
+  // the section replaced and taken away under sounding notes.
+  "lane controllers: routes, layers under a pedal, held key-offs, taken away": {
+    file: DEMO("Huygens_clock"),
+    script(r) {
+      const { eng, doc } = r;
+      const inam = doc.projSections.find((x) => x.fourcc === "INam")?.payload ?? new Uint8Array(0);
+      const names = new TextDecoder().decode(inam).split("\x1e");
+      const slots = r.usedInstruments();
+      const plain = slots.filter((s) => { const b = r.record(s); return !(b[2] === 0xff && b[3] === 0xff); });
+      const shapes = [CURVE_CONCAVE, CURVE_CONVEX | CURVE_REVERSED, CURVE_SWITCH, CURVE_BIPOLAR, 0];
+      const routes = [
+        { kind: MOD_VIBRATO, source: CTL_MODULATION, amount: 60, param: 1300 },
+        { kind: MOD_PITCH, source: CTL_AFTERTOUCH, amount: 150 },
+        { kind: MOD_VOLUME, source: CTL_BREATH, amount: -90 },
+        { kind: MOD_PAN, source: CTL_FOOT, amount: 400 },
+        { kind: MOD_CUTOFF, source: CTL_MODULATION, amount: -2400 },
+        { kind: MOD_RESONANCE, source: CTL_AFTERTOUCH, amount: 120 },
+        { kind: MOD_GAIN, source: CTL_FOOT, amount: -500 },
+      ];
+      const build = (rs) => {
+        const map = new Map();
+        slots.forEach((s, i) => map.set(s, { guard: instModGuard(names[s] ?? ""),
+          items: rs.map((it, k) => makeModItem({ ...it, curve: shapes[(i + k) % shapes.length] })) }));
+        // the layers: one while the pedal is up, one while it is down, and a
+        // third struck as it goes down
+        const [a, b, c] = plain.slice(1);
+        const when = (s, o) => map.get(s).items.unshift(makeModItem({ kind: MOD_CONDITION, source: CTL_SUSTAIN, ...o }));
+        when(a, { lo: 0, hi: 63 }); when(b, { lo: 64, hi: 127 }); when(c, { lo: 64, hi: 127, trigger: true, param: 0x4800 });
+        return buildInstModSection(map);
+      };
+      const layered = buildMetaRecord(plain.slice(1, 4).map((s) => makeMetaLayer(s)));
+      eng.uploadInstrument(plain[0], layered);
+      // The commands, where the song leaves its second effect empty.
+      const cmds = [[0xa1, 0x2010], [0xa3, 0x7f7f], [0xa5, 0x4020], [0xde, 0x0340], [0xa4, 0x607f], [0xa3, 0xff00], [0xc0, 0x0050], [0xa1, 0xff90]];
+      doc.songs[0].patterns.forEach((pat, p) => {
+        const bytes = Uint8Array.from(pat);
+        for (let row = 0, k = p; row < 64; row += 3, k++) {
+          const o = row * 16;
+          if (bytes[o + 10] !== 0 || bytes[o + 11] !== 0 || bytes[o + 12] !== 0) continue;
+          const [op, arg] = cmds[k % cmds.length];
+          bytes[o + 10] = op; bytes[o + 11] = arg & 0xff; bytes[o + 12] = arg >> 8;
+        }
+        eng.uploadPattern(p, bytes);
+      });
+      const section = build(routes);
+      r.note(slots.length, section.length);
+      eng.setInstMods(section, inam);
+      playFromTop(r);
+      r.render(600);
+      eng.setInstMods(build(routes.slice(0, 3)), inam);
+      r.render(300);
+      eng.stop(0);
+      r.render(40);
+      playFromTop(r);
+      r.render(200);
+      eng.setInstMods(null, null);
       r.render(200);
     },
   },

@@ -221,3 +221,23 @@ test("a flagged (fxColonWarns) pairing never reaches contextual colouring — th
   assert.equal(map(EffectOp.OP_COLON, 0x1234, EffectOp.OP_H), "1111", "H doesn't match either branch");
   assert.equal(map(EffectOp.OP_H, 0x1234, EffectOp.OP_COLON), "1122", "H's own layout, untouched");
 });
+
+// ── the lane's controllers (item 422) ──
+
+test("a controller command is two bytes: $FF leaves one alone, $80…$FE is refused", () => {
+  const { OP_BANG, OP_HASH, OP_DOLLAR, OP_PERCENT, OP_AT, OP_CARET, OP_COLON, OP_H } = EffectOp;
+  for (const op of [OP_BANG, OP_HASH, OP_DOLLAR, OP_PERCENT, OP_AT, OP_CARET]) {
+    assert.equal(map(op, 0x007f), "1122", `op ${op}`);
+    assert.equal(map(op, 0xff40), "..22", "dim: not touched");
+    assert.equal(map(op, 0x40ff), "11..");
+    assert.equal(map(op, 0x80fe), "4444", "past $7F: the warning ink");
+  }
+  // `:` carries two more beside ! and @, and is a plain extension elsewhere
+  assert.equal(map(OP_COLON, 0xff90, OP_BANG), "..44");
+  assert.equal(map(OP_COLON, 0xff90, OP_AT), "..44");
+  assert.equal(map(OP_COLON, 0xff90, OP_HASH), "1111");
+  assert.equal(map(OP_COLON, 0xff90, OP_H), "1111");
+  assert.equal(fxColonWarns(OP_BANG, OP_COLON), 0);
+  assert.equal(fxColonWarns(OP_AT, OP_COLON), 0);
+  assert.equal(fxColonWarns(OP_HASH, OP_COLON), 3, "# reads no `:`");
+});

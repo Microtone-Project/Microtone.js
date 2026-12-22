@@ -6,6 +6,18 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 ## Version 5.5.0 (2026-12-23)
 
+**A sampled piano can now be played with its pedal**: six new effect commands set a lane's modulation wheel, breath, aftertouch, foot pedal and sustain pedal, and soundfont instruments answer them.
+
+- The commands are `! $mmaa` (modulation, aftertouch), `@ $mmbb` (modulation, breath), `# $mmss` (modulation, sustain pedal), `$ $aapp` (aftertouch, foot pedal) and `% $bbpp` (breath, foot pedal). Values run from `00` to `7F`, and `FF` leaves that one as it is. A `:` beside `!` or `@` sets the foot and the sustain pedal too.
+- While the sustain pedal is down, key-offs wait until it comes up. This works with every sampled instrument.
+- `^ $ddrr` on a key-off delays it by `dd` ticks and says how fast the key comes up, which sets how loud the release sound is.
+- Instruments → **New…** from an SFZ or EXS24 library in your soundfont library brings in the sounds it plays only under a controller: pedal-down piano samples, pedal noises, layers the wheel brings in. Archives made since version 5.4.0 hold them already; add the folder again for an older one.
+- The wheel, aftertouch and the rest also move an instrument's vibrato, pitch, volume, pan and filter as its soundfont asks. For most soundfonts the wheel and aftertouch bring in vibrato.
+- The new option **Bring in what pedals, wheel, breath and aftertouch do** is on to begin with; untick it to save room in the sample pool.
+- A MIDI keyboard's sustain pedal now records `# $FF7F` and `# $FF00` instead of `S $7200` and `S $7100`. It joins a command the cell already has where it can: `! $30FF` becomes `# $307F`.
+- **Interpolate** ramps each controller on its own, and leaves every `FF` an `FF`.
+- Fixed: a new project made from an instrument bank lost the bank's release sounds, fine tunings, loop lists and lyrics.
+
 **A keyboard made as a piano now looks like one**: white and black keys instead of hexagons, on the Keymap tab, in the Keymap Maker and on the strip under a grid.
 
 - Two rows of keys are drawn as one piano and four rows as two, one above the other. The key to press is written larger than the note it plays, and a bar marks where the scale begins.

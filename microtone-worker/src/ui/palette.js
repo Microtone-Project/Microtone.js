@@ -58,6 +58,13 @@ export const FX_INFO = {
   // extending-anything description — see fxArgHint below for the paired one,
   // and for the interrupt-argument reading an Int row gives it (item 181).
   0xba: { l: ":" },
+  // Item 422: the lane's controllers.
+  0xa1: { l: "!" },
+  0xa3: { l: "#" },
+  0xa4: { l: "$" },
+  0xa5: { l: "%" },
+  0xc0: { l: "@" },
+  0xde: { l: "^" },
 };
 
 /** An effect's display name / argument format. Exported because the right-click
@@ -88,6 +95,7 @@ export function fxArgHint(cur, other, note = 0) {
     else if (other === EffectOp.OP_J) desc = t("pal.fx.:.aJ");
     else if (other === EffectOp.OP_O) desc = t("pal.fx.:.aO");
     else if (other === EffectOp.OP_2 || other === EffectOp.OP_3) desc = t("pal.fx.:.aMod");
+    else if (other === EffectOp.OP_BANG || other === EffectOp.OP_AT) desc = t("pal.fx.:.aCtl");
     else desc = fxArg(info);
   } else if (other === EffectOp.OP_COLON && EXT_CAPABLE_OPS.has(cur)) {
     desc = t(`pal.fx.${info.l}.aExt`);

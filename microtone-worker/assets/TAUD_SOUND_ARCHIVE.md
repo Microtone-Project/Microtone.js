@@ -318,7 +318,7 @@ A producer **SHOULD** write an entry only where a value exceeds `$FFFF`; where t
 
 ### 7.9 `ISrc` — source zones
 
-OPTIONAL, archive-only. The **source's own parameters** for each record and patch it made: what the source said, as it said it, for an engine or an editor that can make more of them than a conversion did. Today's import reads none of it. A producer **SHOULD** write it, and **MUST NOT** write anything into it that the source did not say.
+OPTIONAL, archive-only. The **source's own parameters** for each record and patch it made: what the source said, as it said it, for an engine or an editor that can make more of them than a conversion did. An import that takes a program in with its controllers reads from it what they move ([§9.7](#9-7-controllers)); no other reads any of it. A producer **SHOULD** write it, and **MUST NOT** write anything into it that the source did not say.
 
 The payload is a table of zones, then entries naming them:
 
@@ -373,7 +373,7 @@ A condition holds while its source's value lies in its range. A source given as 
 
 A zone that sounds at its controllers' initial values is in the program's own instruments even where a controller could silence it (an SFZ `hicc64=63`): it plays today, and its `ISrc` entry says what would silence it.
 
-**An import leaves the controller layers out** ([§9](#9-importing)): their slots and everything only they reach — their layers, their patches, their names in `INam` — are dropped before anything is fitted, and the program is the bank it would be without them, to the byte. A producer **MUST** lay a layer's slots out of the way of the program's own — after everything slot 1 and its release instrument reach — and lay their samples in the virtual pool after the program's own, and **MUST NOT** count them in `SNam`, the index's pool size, `IMid` or anything else the program's own instruments read.
+**An import plays the controller layers or leaves them out.** One that takes a program in with its controllers makes them layers of it ([§9.7](#9-7-controllers)). In any other their slots and everything only they reach — their layers, their patches, their names in `INam` — are dropped before anything is fitted, and the program is the bank it would be without them, to the byte. A producer **MUST** lay a layer's slots out of the way of the program's own — after everything slot 1 and its release instrument reach — and lay their samples in the virtual pool after the program's own, and **MUST NOT** count them in `SNam`, the index's pool size, `IMid` or anything else the program's own instruments read.
 
 ## 8. WAV samples
 
@@ -405,7 +405,7 @@ A sample that is already 8-bit is not raised: nothing below its eight bits is le
 
 To import a program is to import the `.tsii` it describes:
 
-1. **Fit its fades and vibratos** to the destination's tempo from its `IFdt` and `IVbt` sections ([§7.4](#7-4-ifdt-fade-times), [§7.7](#7-7-ivbt-vibrato-times)), in the records and the patches as a bank holds them, and leave the archive-only sections behind — and with them its controller layers ([§7.10](#7-10-ictl-controller-layers)), until an engine plays controllers.
+1. **Fit its fades and vibratos** to the destination's tempo from its `IFdt` and `IVbt` sections ([§7.4](#7-4-ifdt-fade-times), [§7.7](#7-7-ivbt-vibrato-times)), in the records and the patches as a bank holds them, and leave the archive-only sections behind — and with them its controller layers ([§7.10](#7-10-ictl-controller-layers)), unless it takes the program in with its controllers ([§9.7](#9-7-controllers)).
 2. **Build its pool.** Read each window its records and patches play out of the samples the map lays out, fit them ([§9.4](#9-4-fitting-the-samples)), and lay them into a pool of the program's own, every pointer and sample field rewritten to match.
 3. **Hand its level to the knobs** ([§9.6](#9-6-the-level-at-the-knob)).
 4. **Import the bank**: records into free slots — slot 1 into a slot a pattern can name, `$01`…`$FF` — with every reference between them rewritten, the samples into the project's pool with every pointer rewritten, the sections merged as a bank's are.
@@ -450,6 +450,31 @@ A program keeps its level where its source put it: in the initial attenuation of
 3. **Every player** then takes back what the knob took: its octet becomes the nearest to its old level less the knob's change, the louder on a tie. The instrument sounds as it did, to a sixteenth of a decibel near unity and to the table's coarser steps further down (half a decibel at most below −24 dB, where the table has whole decibels). Its loudest player lies at unity within one step of its knob — a Global Volume of 5 is 1.9 dB from 4.
 
 Done again on what it made, the fold changes nothing. An editor building songs from programs (the reference editor's Motif) **MAY** keep the program's levels instead, where its songs must build the same bytes they always did.
+
+### 9.7 Controllers
+
+A project's lanes have controllers of their own — modulation (CC 1), breath (CC 2), aftertouch, the foot pedal (CC 4) and the sustain pedal (CC 64), set by note commands — and its instruments say what they make of them, in an `IMod` section ([File Format §9.25](TAUD_FILE_FORMAT.md#9-25-imod-lane-controllers), [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers)). An import **MAY** take a program in **with its controllers**, and leave them out where the project it goes to is to have only what sounds at rest: a conversion of a MIDI file, whose pedal is in its notes already, or an editor short of pool. It compiles them **before** step 1 of [§9](#9-importing), so that what they add is fitted and laid out with the rest.
+
+**The layers.** The controller layers ([§7.10](#7-10-ictl-controller-layers)) whose conditions the five controllers can meet are kept; one that waits for another controller is dropped where that controller's rest — its initial value in the source, 0 where it gives none — does not meet it, and loses that condition where it does.
+
+1. Where any layer sounds with a note or by a move, or where the program's own zones have conditions of their own (below), and slot 1 is a plain instrument, that instrument moves to the first slot of the auxiliary bin and slot 1 becomes a Layered metainstrument over it, at unity and over the whole keyboard. A Layered slot 1 stays as it is.
+2. Each layer that sounds with the note, or as a controller moves, becomes a layer of slot 1 — a layered one as its own layers — over the pitches and volumes its zones span: outside them its record's sample would sound, as any instrument's does.
+3. Each layer that sounds as the note is let go becomes a layer of the release instrument, which is made where the program has none. A note has one release instrument, so the program's own `IRel` flags and decay stand where it has them, and the first such layer's otherwise.
+4. The layer's conditions become items of the instrument it plays. A trigger strikes at the root key of the layer's first zone, held to that zone's range.
+
+A metainstrument holds 25 layers ([File Format §7.5](TAUD_FILE_FORMAT.md#7-5-metainstrument-type-0-layered-instruments)); what does not fit is left out.
+
+**The program's own zones.** A zone that sounds at rest and that a controller would silence (`hicc64=63`) says so in its `ISrc` entry, and its condition becomes an item over that zone's pitches and volumes — over the whole instrument where all its zones say the same. This is what keeps a piano's pedal-up samples from sounding beside its pedal-down ones. Alternatives of one turn that disagree say nothing.
+
+**The routes.** What the source lets the five controllers move becomes routes, relative to the controller's rest, over the pitches and volumes of the zone that says it:
+
+| Source | Read as |
+|---|---|
+| SoundFont 2 | The zone's modulators over the default ones (SoundFont 2.04 §8.4, §9.5.1) whose source is one of the five — channel and polyphonic pressure both being aftertouch — and whose amount has no source of its own: to the vibrato LFO's and the modulation LFO's pitch depth, the tuning, the attenuation, the pan, the cutoff and the resonance. The two defaults that apply give nearly every preset 50 cents of vibrato by the wheel and 50 by channel pressure |
+| SFZ | `*_ccN` and `*_onccN` (with `*chanaft`, `*polyaft`) of `volume`, `gain`, `amplitude`, `pan`, `tune`, `pitch`, `cutoff`, `resonance`, `pitchlfo_depth` and `lfoN_pitch`, with the built-in curves 0…4 of `*_curveccN`. An `amplitude_onccN` whose controller rests at 0 is left out: the region is silent at rest, and the program has no level to multiply |
+| EXS24 | The modulation matrix's rows of an LFO into the pitch whose *via* is one of the five, from the parameters block of the program's own entry |
+
+Anything else a source says of its controllers stays in its `ISrc` entries, for a later import to read.
 
 ## 10. Producing an archive
 

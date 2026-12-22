@@ -26,6 +26,7 @@ import { lyricsWithSlots, lyricsWithRecipes } from "./lyricedit.js";
 import { emptyPatternBytes } from "./patterntools.js";
 import { cellToBytes, emptyCellBytes } from "./clipboard.js";
 import { bankLoopsPayload } from "./loops.js";
+import { MOD_CONDITION } from "../../core/format/inst-mod-section.js";
 
 const PAT_MASK = 0x7fff;
 
@@ -564,6 +565,8 @@ export function planBankCleanup(doc) {
     ilyr: lyricsWithSlots(doc, (s) => (used.has(s) ? s : null)),
     // …and its release triggers (§9.22);
     irel: doc.releasesWithSlots((s) => (used.has(s) ? s : null)),
+    // …and what it made of the lanes' controllers (§9.25);
+    imod: doc.instModsWithSlots((s) => (used.has(s) ? s : null)),
     // …and its pitch extensions (§9.18); a pruned patch list keeps its
     // survivors' (the patch objects carry them).
     ipit: doc.pitchExtPayloadAfter(prune.report.map((r) => (r.reason === "orphan" ? { slot: r.slot, drop: true }
@@ -666,6 +669,8 @@ export function planBankExport(doc, slots, { regions = true, pack = [] } = {}) {
       .filter(([id]) => keep.has(id)).map(([id, e]) => ({ ...e, instId: id }))),
     // …and the release triggers of the instruments it keeps (§9.22).
     IRel: doc.releasesWithSlots((s) => (keep.has(s) ? s : null)),
+    // …and what they make of the lanes' controllers (§9.25).
+    IMod: doc.instModsWithSlots((s) => (keep.has(s) ? s : null)),
     // …and its samples' loop lists (§9.23), anchored afresh over the bank's
     // own pool and patches.
     ILup: bankLoopsPayload(doc.loopAnchorsNow(), image, ixmp, (slot) => {
@@ -847,7 +852,9 @@ export function planRenumberInstruments(doc, moves, { remapPatterns = false } = 
   const intn = doc.instNotationWithSlots(newSlot);
   // …and their release triggers, both ends (§9.22, item 404).
   const irel = doc.releasesWithSlots(newSlot);
-  return { image, inam: encodeNameTable(inamArr), ixmp, cells, moves: [...map], ilyr, ipit, intn, irel };
+  // …and what they make of the lanes' controllers (§9.25, item 422).
+  const imod = doc.instModsWithSlots(newSlot);
+  return { image, inam: encodeNameTable(inamArr), ixmp, cells, moves: [...map], ilyr, ipit, intn, irel, imod };
 }
 
 // ── Ixmp patch cleanup (item 74) ──
@@ -939,13 +946,13 @@ const pairVol = (k) => (k % 65) - 1;
 const clampNote = (n) => Math.min(Math.max(n, 0x20), 0xffff);
 
 function newDemand() {
-  return { pairs: new Set(), wildVolNotes: new Set(), wildNoteVols: new Set(), wildBoth: false };
+  return { pairs: new Set(), wildVolNotes: new Set(), wildNoteVols: new Set(), wildBoth: false, anyRelease: false };
 }
 
 /** A demand with sets of its own (expandMetaDemands adds to what it is given). */
 export function copyDemand(d) {
   return { pairs: new Set(d.pairs), wildVolNotes: new Set(d.wildVolNotes),
-           wildNoteVols: new Set(d.wildNoteVols), wildBoth: d.wildBoth };
+           wildNoteVols: new Set(d.wildNoteVols), wildBoth: d.wildBoth, anyRelease: d.anyRelease };
 }
 
 /** Record that `slot` can be triggered at (note, vol); either may be WILD. */
@@ -978,9 +985,14 @@ export function collectCellDemands(doc) {
     }
   }
 
+  // A key-off may name how fast its key comes up (`^`), and that is then the
+  // volume its note's release instrument sounds at, whatever the note's was.
+  let anyRelease = false;
   for (const song of doc.songs) {
     for (const rows of song.patterns) {
       if (!rows) continue;
+      anyRelease ||= rows.some((c) => (c.effect === EffectOp.OP_CARET && (c.effectArg & 0xff) <= 0x7f)
+        || (c.effect2 === EffectOp.OP_CARET && (c.effectArg2 & 0xff) <= 0x7f));
       // A pattern ditto (effect 7) replays earlier rows of the same pattern with
       // the destination row's explicit columns patched over them, so the triples
       // it can produce are not the ones written in any single cell. They are
@@ -1028,6 +1040,7 @@ export function collectCellDemands(doc) {
       }
     }
   }
+  if (anyRelease) for (const d of demands.values()) d.anyRelease = true;
   return demands;
 }
 
@@ -1053,6 +1066,9 @@ function expandMetaDemands(doc, demands) {
     for (const note of d.wildVolNotes) addDemand(demands, rel, note, WILD);
     for (const v of d.wildNoteVols) addDemand(demands, rel, WILD, v);
     if (d.wildBoth) addDemand(demands, rel, WILD, WILD);
+    if (!d.anyRelease) continue;
+    for (const k of d.pairs) addDemand(demands, rel, pairNote(k), WILD);
+    if (d.wildNoteVols.size > 0) addDemand(demands, rel, WILD, WILD);
   }
   for (const slot of [...demands.keys()]) {
     const inst = doc.instruments[slot];
@@ -1072,6 +1088,13 @@ function expandMetaDemands(doc, demands) {
     };
     for (const k of d.pairs) emit(pairNote(k), pairVol(k));
     for (const note of d.wildVolNotes) for (const v of VOL_SWEEP) emit(note, v);
+    // A layer a controller strikes (IMod, §9.25) sounds at the trigger's own
+    // pitch — or the lane's, any — and as loud as the controller's value.
+    for (const l of inst.metaLayers) {
+      for (const it of doc.instModItems(l.instIdx)) {
+        if (it.kind === MOD_CONDITION && it.trigger) addDemand(demands, l.instIdx & 0x3ff, it.param || WILD, WILD);
+      }
+    }
     if (d.wildBoth || d.wildNoteVols.size > 0) {
       const vols = d.wildBoth ? [WILD] : [...d.wildNoteVols];
       for (const l of inst.metaLayers) {
@@ -1690,6 +1713,7 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
     ilyr: lyricsWithSlots(doc, (k) => (deleteSet.has(k) ? null : k)), // its lyrics go with it (item 280)
     ipit: doc.pitchExtPayloadAfter(pitchChanges, (k) => !removedSet.has(k)), // …and its pitch extensions (§9.18)
     irel: doc.releasesWithSlots((k) => (removedSet.has(k) ? null : k)), // …and every release trigger at either end (§9.22)
+    imod: doc.instModsWithSlots((k) => (removedSet.has(k) ? null : k)), // …and what it made of the controllers (§9.25)
     freedSamples, freedSampleBytes, rewiredMetas, emptiedMetas,
     autoChildren, deletedLowChildren: deleteLowChildren ? lowChildren.map((c) => c.slot) : [],
     danglingRefs: doReassign ? 0 : refs.length,

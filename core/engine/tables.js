@@ -29,15 +29,32 @@ export const EffectOp = Object.freeze({
   //    symbol effect's on-disk opcode is its ASCII code + $80 ($A0..$FE);
   //    the in-memory value is that same byte, no translation table needed.
   OP_COLON: 0xba, // ':' — argument extension, Format 3 only (TAUD_NOTE_EFFECTS.md)
+  // The lane controllers (item 422): what each letter's two bytes set, and the
+  // two `:` adds for ! and @, is LANE_CONTROL_FIELDS below.
+  OP_BANG: 0xa1, OP_HASH: 0xa3, OP_DOLLAR: 0xa4, OP_PERCENT: 0xa5,
+  OP_AT: 0xc0, OP_CARET: 0xde,
 });
 
 /** Which opcodes read `:`'s argument when paired with it (effects.c's `ext`
- *  parameter) — J, O and the sample-mod pair. Shared with the UI so the
+ *  parameter) — J, O, the sample-mod pair, and the controllers ! and @. Shared with the UI so the
  *  pattern grid's "this pairing needs a second look" highlight (see
  *  cellpaint.js paintFxCell) agrees with what the engine actually does. */
 export const EXT_CAPABLE_OPS = Object.freeze(new Set([
   EffectOp.OP_J, EffectOp.OP_O, EffectOp.OP_2, EffectOp.OP_3,
+  EffectOp.OP_BANG, EffectOp.OP_AT,
 ]));
+
+/** The lane-controller commands (engine spec §5.11): opcode → what its high
+ *  and its low byte set. Each byte is $00…$7F, or $FF for "leave it"; $80…$FE
+ *  is invalid and sets nothing. After ! or @, a `:` sets FOOT and SUSTAIN. */
+export const LANE_CONTROL_FIELDS = Object.freeze({
+  [EffectOp.OP_BANG]: ["modulation", "aftertouch"],
+  [EffectOp.OP_AT]: ["modulation", "breath"],
+  [EffectOp.OP_HASH]: ["modulation", "sustain"],
+  [EffectOp.OP_DOLLAR]: ["aftertouch", "foot"],
+  [EffectOp.OP_PERCENT]: ["breath", "foot"],
+  [EffectOp.OP_CARET]: ["keyOffDelay", "releaseVelocity"],
+});
 
 // ── Metainstrument mix-gain: "Perceptually Significant Octet to Decibel Table"
 //    as linear amplitude (1480-1513). Octet 0 = silence, 159 = unity, 255 = +24 dB.

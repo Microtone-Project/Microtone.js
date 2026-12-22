@@ -442,13 +442,18 @@ export async function programBank(arc, i, opts = {}) {
  * shape parseTaud gives a .tsii, ready for `new Document()` and a bank
  * import; the archive-only sections are left out.
  * @param {{bpm?: number, fold?: boolean, budget?: number, onProgress?: (f: number) => void,
- *          trim?: (k: number, program: object) => void, log?: (msg: string) => void}} opts
+ *          trim?: (k: number, program: object) => void, log?: (msg: string) => void,
+ *          prepare?: (program: object) => object}} opts
  *   `bpm` defaults to the archive's reference tempo; `budget` to a whole pool.
  *   `trim(k, program)` may drop patches from the k-th program before it is
  *   fitted (`program.entries[…].patches`, a version 2 archive only; looseBank
  *   gives it as a bank without samples to decide with).
+ *   `prepare(program)` may answer with another program — readProgram's shape,
+ *   and `lead`, the slot whose record's samples go first where that is not 1,
+ *   and `nameRest`, to name the samples `SNam` does not — before it is read
+ *   loose: what an import does with its controllers (src/doc/tsarcontrol.js).
  */
-export async function programBanks(arc, programs, { bpm = null, fold = false, budget = POOL_MAX, trim = null, log = null, onProgress = null } = {}) {
+export async function programBanks(arc, programs, { bpm = null, fold = false, budget = POOL_MAX, trim = null, log = null, onProgress = null, prepare = null } = {}) {
   const tempo = bpm ?? arc.refBpm;
   if (arc.version === 1) {
     const out = [];
@@ -462,7 +467,7 @@ export async function programBanks(arc, programs, { bpm = null, fold = false, bu
   const loose = [];
   for (const [k, i] of programs.entries()) {
     onProgress?.(0.1 * k / programs.length);
-    const lp = await looseProgram(arc, i, tempo, fold);
+    const lp = await looseProgram(arc, i, tempo, fold, prepare);
     trim?.(k, lp);
     loose.push(lp);
   }
@@ -783,11 +788,13 @@ function archiveTimes(sections, tempo) {
  *    to carry, stereoOf: Map("ptr:length" → its second channel's pointer) }.
  *  `k` is a patch's place in the archive (what IFdt, IVbt, IFld and IGeo name),
  *  `sptr` its second channel (null: none, or folded away). */
-async function looseProgram(arc, i, tempo, fold) {
-  const prog = await readProgram(arc, i);
+async function looseProgram(arc, i, tempo, fold, prepare = null) {
+  const read = await readProgram(arc, i);
+  const prog = prepare ? prepare(read) : read;
   const t = archiveTimes(prog.sections, tempo);
-  // A controller layer (§7.10) is not imported: its slots are left out
-  // before anything is fitted, and the program is what it was without them.
+  // A controller layer (§7.10) nothing took into the program is not imported:
+  // its slots are left out before anything is fitted, and the program is what
+  // it was without them.
   const ctl = controlLayerSlots(new Map(prog.records.map((r) => [r.slot, r.bytes])), prog.sections);
   const records = new Map();
   for (const { slot, bytes } of prog.records) {
@@ -855,7 +862,8 @@ async function looseProgram(arc, i, tempo, fold) {
       entries.push({ header: e.header, slot, patches });
     }
   }
-  return { name: arc.programs[i].name, map: prog.map, records, geo, entries, other, stereoOf, fold };
+  return { name: arc.programs[i].name, map: prog.map, records, geo, entries, other, stereoOf, fold,
+           lead: prog.lead ?? 1, nameRest: prog.nameRest ?? false };
 }
 
 /** Every sample a loose program's records and patches play, in the order
@@ -895,7 +903,7 @@ function programUsers(lp) {
     }
     // the program's own instrument plays its canonical zone first; a layer
     // or an operator plays it among its patches, where its Ixmp list has it
-    users.push(...(slot === 1 ? [...own, ...players] : [...players, ...own]));
+    users.push(...(slot === (lp.lead ?? 1) ? [...own, ...players] : [...players, ...own]));
   }
   return users.filter((u) => u.len > 0);
 }
@@ -1242,6 +1250,15 @@ function layOut(lp, own, windows, log) {
     else if (kept.length > 0) projSections.push({ fourcc: "Ixmp", payload: joinIxmp(kept) });
   }
   if (loopsPayload && !loopsDone) projSections.push({ fourcc: ILUP_FOURCC, payload: loopsPayload });   // the archive had no list; the import made one
+  // SNam names the program's own samples; the ones its controller layers
+  // brought follow them in the pool, under their names in the archive
+  if (lp.nameRest) {
+    const at = projSections.findIndex((s) => s.fourcc === "SNam");
+    const names = at < 0 ? [] : new TextDecoder().decode(projSections[at].payload).split("\x1e");
+    order.forEach((key, k) => { if (!names[k]) names[k] = windows.get(key).name ?? ""; });
+    const snam = { fourcc: "SNam", payload: new TextEncoder().encode(names.join("\x1e")) };
+    if (at < 0) projSections.push(snam); else projSections[at] = snam;
+  }
   return bankParsed(image, projSections);
 }
 

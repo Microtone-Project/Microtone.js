@@ -165,6 +165,10 @@ const F_HI = [{ shift: 8, bits: 8 }];
 const F_LO = [{ shift: 0, bits: 8 }];
 const F_BYTES = [{ shift: 8, bits: 8 }, { shift: 0, bits: 8 }];
 const F_DIRECTION = [{ shift: 8, bits: 8, signed: true }, { shift: 0, bits: 8, wrap: true }];
+// Two controllers (item 422): $00…$7F each, and a byte past that is no value —
+// $FF leaves its controller alone, $80…$FE is refused. Such a byte is a HOLE:
+// no control point on its own track, which runs past it, and never written over.
+const F_CONTROLLERS = [{ shift: 8, bits: 8, max: 0x7f, hole: 0xff }, { shift: 0, bits: 8, max: 0x7f, hole: 0xff }];
 const NIBBLES = (...shifts) => shifts.map((shift) => ({ shift, bits: 4 }));
 const isSA = (a) => (a >>> 12) === 0xa;
 const nonZero = (a) => a !== 0;
@@ -234,6 +238,15 @@ export const FX_INTERP = {
   // travels to; both are DIRECTIONS, so they travel the great circle.
   [EffectOp.OP_X]: { fields: F_DIRECTION, sphere: true },
   [EffectOp.OP_4]: { fields: F_DIRECTION, sphere: true },
+  // The lane's controllers; `:` carries two more of them beside a ! or an @,
+  // and only there (`other` is the row's other effect).
+  [EffectOp.OP_BANG]: { fields: F_CONTROLLERS },
+  [EffectOp.OP_AT]: { fields: F_CONTROLLERS },
+  [EffectOp.OP_HASH]: { fields: F_CONTROLLERS },
+  [EffectOp.OP_DOLLAR]: { fields: F_CONTROLLERS },
+  [EffectOp.OP_PERCENT]: { fields: F_CONTROLLERS },
+  [EffectOp.OP_CARET]: { fields: F_CONTROLLERS },
+  [EffectOp.OP_COLON]: { fields: F_CONTROLLERS, beside: (other) => other === EffectOp.OP_BANG || other === EffectOp.OP_AT },
 };
 
 // Every form gets a key of its own — the curve's group tag — and its opcode.
@@ -244,11 +257,13 @@ for (const [op, entry] of Object.entries(FX_INTERP)) {
 
 /** The FX_INTERP form `arg` is a value of on an instrument of `kind`, or null
  *  when it is not one. */
-function fxSpec(op, arg, kind = null) {
+function fxSpec(op, arg, kind = null, other = 0) {
   const entry = FX_INTERP[op];
   if (!entry) return null;
   const spec = entry.forms ? entry.forms.find((f) => f.match(arg, kind)) : entry;
-  if (!spec || (spec.ok && !spec.ok(arg))) return null;
+  if (!spec || (spec.ok && !spec.ok(arg)) || (spec.beside && !spec.beside(other))) return null;
+  // nothing but holes: a row that leaves every controller alone
+  if (spec.fields.every((f) => fieldGet(arg, f) === null)) return null;
   return spec;
 }
 
@@ -261,6 +276,7 @@ export function isInterpolatableFx(op, arg, kind = null) {
 const fieldGet = (arg, f) => {
   const mask = (1 << f.bits) - 1;
   const v = (arg >>> f.shift) & mask;
+  if (f.hole !== undefined && v > f.max) return null;
   return f.signed && v >= 1 << (f.bits - 1) ? v - (1 << f.bits) : v;
 };
 const fieldSet = (arg, f, v) => {
@@ -273,7 +289,7 @@ const fieldLimit = (f) => (f.wrap ? (v) => wrapTo(v, 1 << f.bits)
   : (v) => clamp(v, 0, (1 << f.bits) - 1));
 const fieldsArg = (spec, raw, vals) => {
   let arg = raw;
-  spec.fields.forEach((f, k) => { arg = fieldSet(arg, f, vals[k]); });
+  spec.fields.forEach((f, k) => { arg = fieldSet(arg, f, vals[k] ?? f.hole); });
   return arg;
 };
 
@@ -417,11 +433,12 @@ export function columnAccess(kind, wide) {
     case "fx2": {
       const op = kind === "fx2" ? 10 : 5;
       const lo = op + 1, hi = op + 2;
+      const other = kind === "fx2" ? 5 : 10;
       return {
         classify(b, kind = null) {
           const code = b[op], arg = b[lo] | (b[hi] << 8);
           if (code === 0 && arg === 0) return { state: "empty" };
-          const spec = fxSpec(code, arg, kind);
+          const spec = fxSpec(code, arg, kind, wide ? b[other] : 0);
           if (!spec) return { state: "blocked" };
           return { state: "point", vals: spec.fields.map((f) => fieldGet(arg, f)),
             tag: spec.sub ? `${spec.key}:${spec.sub(arg)}` : spec.key, raw: arg, spec };
@@ -435,7 +452,10 @@ export function columnAccess(kind, wide) {
         // …nor on a row where the instrument sounding there reads the command
         // differently from the control points either side (a PSG note struck
         // in the middle of a formant vowel glide).
-        fits: (src, kind) => !src.spec.match || src.spec.match(src.raw, kind),
+        // (A `:` fits only beside its ! or @, which the first effect's curve
+        // has written by the time the second's runs.)
+        fits: (src, kind, b) => (!src.spec.match || src.spec.match(src.raw, kind)) &&
+          (!src.spec.beside || src.spec.beside(b[other])),
         write(b, vals, src) {
           const arg = fieldsArg(src.spec, src.raw, vals);
           b[op] = src.spec.code & 0xff;
@@ -716,13 +736,16 @@ export function planInterpolate({
 
       for (const group of groups) {
         if (group.length < 2) continue;
-        out.usable++;
         const first = recs[group[0]];
         const limits = acc.limitFor ? acc.limitFor(first) : acc.limit;
         const tracks = limits.length;
+        // each track's own control points: a hole is none (null)
+        const held = limits.map((_, k) => group.filter((i) => recs[i].vals[k] !== null));
+        if (held.every((is) => is.length < 2)) continue;
+        out.usable++;
         const series = first.spec?.sphere
           ? sphereSeries(group.map((i) => ({ i, vals: recs[i].vals })), shape)
-          : limits.map((_, k) => seriesValues(group.map((i) => ({ i, v: recs[i].vals[k] })), shape));
+          : held.map((is, k) => seriesValues(is.map((i) => ({ i, v: recs[i].vals[k] })), shape));
         // Glissando (note column only): the curve is quantised onto the
         // notation's own grid and a row is written only where that grid step
         // CHANGES, so a glide reads as the notes it passes through instead of
@@ -734,13 +757,15 @@ export function planInterpolate({
           if (gliss) last = recs[group[g]].vals[0];
           for (let i = group[g] + 1; i < group[g + 1]; i++) {
             if (recs[i].state === "blocked" || isPoint.has(i)) continue;
-            if (acc.fits && !acc.fits(recs[group[g]], rowKinds[i])) continue;
             const bytes = cellBytes(lane[i].pat, lane[i].row);
             if (!bytes) continue;
+            if (acc.fits && !acc.fits(recs[group[g]], rowKinds[i], bytes)) continue;
             const vals = new Array(tracks);
             let skip = false;
             for (let k = 0; k < tracks; k++) {
               const raw = series[k].get(i);
+              // no curve here on this track, or a collapsed row's own hole
+              if (raw === undefined || recs[i].vals?.[k] === null) { vals[k] = null; continue; }
               // Dither is RPDF probabilistic rounding: the output is always
               // one of the two integers the exact value sits between, chosen
               // with the probability its fraction says. A ramp shallower than
@@ -756,7 +781,7 @@ export function planInterpolate({
               if (snapped === last) skip = true;
               else { vals[0] = snapped; last = snapped; }
             }
-            if (skip) continue;
+            if (skip || vals.every((v) => v === null)) continue;
             if (acc.valid && !acc.valid(vals, recs[group[g]])) continue;
             acc.write(bytes, vals, recs[group[g]]);
             dirty.set(cellKey(lane[i].pat, lane[i].row), { pat: lane[i].pat, row: lane[i].row, bytes });

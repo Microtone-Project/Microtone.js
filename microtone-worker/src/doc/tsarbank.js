@@ -23,6 +23,7 @@ import { SAMPLEINST_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
 import { collectCellDemands, copyDemand, planIxmpCleanup } from "./cleanup.js";
 import { cleanupBankOp } from "./ops.js";
 import { foldLevels } from "./levelfold.js";
+import { controllerProgram } from "./tsarcontrol.js";
 
 /**
  * @param arc       an open archive (openTsar)
@@ -41,6 +42,11 @@ import { foldLevels } from "./levelfold.js";
  * @param opts.keepLevels leave the attenuation where the archive has it
  *          (Motif: a program builds the bytes it always did) rather than
  *          folding it into Global Volume / Mix Volume (levelfold.js)
+ * @param opts.controllers take the archive's controllers in (tsarcontrol.js,
+ *          item 422): the sounds a pedal or the wheel brings in become layers,
+ *          and what the wheel, the breath, aftertouch and the pedals move,
+ *          routes (`IMod`). Without it a program is what it is with every
+ *          controller at rest. A version 1 archive has none to take.
  * @returns {Promise<{doc: Document, roots: number[]}>} the bank, and the slot
  *          each program's instrument landed in. A pool that cannot take a
  *          program throws an Error with `pool: true` (a version 1 archive,
@@ -48,7 +54,7 @@ import { foldLevels } from "./levelfold.js";
  *          for the programs' own instruments).
  */
 export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, demands = null,
-                                                budget = POOL_MAX, keepLevels = false } = {}) {
+                                                budget = POOL_MAX, keepLevels = false, controllers = false } = {}) {
   const bank = new Document(bankParsed(new Uint8Array(SAMPLEINST_SIZE)));
   const roots = [];
   const levels = keepLevels ? (b) => b : foldLevels;
@@ -76,7 +82,7 @@ export async function tsarBank(arc, programs, { bpm = null, fold = false, onProg
     }
   } else {
     const banks = await programBanks(arc, programs, {
-      bpm, fold, budget, onProgress: (f) => onProgress?.(0.9 * f),
+      bpm, fold, budget, onProgress: (f) => onProgress?.(0.9 * f), prepare: controllers ? controllerProgram : null,
       trim: trims ? (k, lp) => { const d = demandOf(k); if (d) trimLoose(lp, d); } : null,
     });
     sources = banks.map((b) => new Document(levels(b)));

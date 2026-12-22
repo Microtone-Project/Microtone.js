@@ -15,7 +15,6 @@
 // selection highlight alike. `fx2` is meaningless without `wide`: the 8-byte
 // cell has no second effect to show.
 
-import { EffectOp } from "../../core/engine/tables.js";
 import { wideNotePitch } from "../../core/engine/state.js";
 import {
   stepNoteInTable, semiToNote, semiToNoteInTable, isPeriodPreset, amigaPeriodOf, noteOfAmigaPeriod, AMIGA_PERIOD_MAX,
@@ -934,8 +933,9 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
     // Argument extension (item 162): ':' is outside the base-36 opcode space
     // (the ASCII-symbol range, $A0..$FE — see tables.js EffectOp), so it
     // bypasses base36Digit entirely rather than trying to fit it in.
-    if (key === ":") {
-      return { fields: { [opKey]: EffectOp.OP_COLON }, advanceNib: true };
+    // The controller commands ! # $ % @ ^ (item 422) sit there with it.
+    if (key.length === 1 && ":!#$%@^".includes(key)) {
+      return { fields: { [opKey]: 0x80 + key.charCodeAt(0) }, advanceNib: true };
     }
     const d = base36Digit(key);
     if (d < 0) return null;

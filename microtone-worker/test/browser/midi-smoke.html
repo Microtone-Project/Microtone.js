@@ -101,15 +101,21 @@
         // The second keyboard is not listened to until it is chosen.
         check(keys("Keys B").onmidimessage === null, "an unchosen keyboard is not listened to");
 
-        // The pedal: S $7200 down, S $7100 up, into the cursor's cell.
+        // The pedal: # $FF7F down, # $FF00 up, into the cursor's cell; over
+        // ! $30FF it is # $307F.
         const t2 = timeline.cursorCell();
         send("Keys A", [0xb0, 64, 127]);
         let c2 = store.song.patterns[t2.pat][t2.rowInCue];
-        const slot = (c) => (c.effect === 0x1c ? c.effectArg : c.effect2 === 0x1c ? c.effectArg2 : null);
-        check(slot(c2) === 0x7200, `pedal down wrote S ${hex(slot(c2) ?? 0)}`);
+        const slot = (c) => (c.effect === 0xa3 ? c.effectArg : c.effect2 === 0xa3 ? c.effectArg2 : null);
+        check(slot(c2) === 0xff7f, `pedal down wrote # ${hex(slot(c2) ?? 0)}`);
         send("Keys A", [0xb0, 64, 0]);
         c2 = store.song.patterns[t2.pat][t2.rowInCue];
-        check(slot(c2) === 0x7100, `pedal up wrote S ${hex(slot(c2) ?? 0)} over it`);
+        check(slot(c2) === 0xff00, `pedal up wrote # ${hex(slot(c2) ?? 0)} over it`);
+        Object.assign(c2, { effect: 0xa1, effectArg: 0x30ff });
+        send("Keys A", [0xb0, 64, 127]);
+        c2 = store.song.patterns[t2.pat][t2.rowInCue];
+        check(c2.effect === 0xa3 && c2.effectArg === 0x307f, `over ! $30FF: ${hex(c2.effect)} ${hex(c2.effectArg)}`);
+        send("Keys A", [0xb0, 64, 0]);
 
         // Velocity: a volume SET.
         midiLink.setVelocity(true);

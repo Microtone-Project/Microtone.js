@@ -72,10 +72,17 @@ bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v)
            !inst_is_meta(&e->instruments[v->instrumentId]);
 }
 
-/* A key-off reaching voice v: released (and the sustain lifted as its
- * instrument's NNA byte says, or always when `force`), unless it plays
- * through. Returns whether it was released. */
+/* A key-off reaching voice v: held while the lane's sustain pedal is down
+ * (control.c), else te_key_off_now. Returns whether it was released. */
 bool te_key_off(TaudEngine *e, TaudVoice *v, bool force)
+{
+    if (te_ctl_hold(e, v, force)) return false;
+    return te_key_off_now(e, v, force);
+}
+
+/* …past the pedal: released (and the sustain lifted as its instrument's NNA
+ * byte says, or always when `force`), unless it plays through. */
+bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force)
 {
     /* A key-off lets the note go — one that plays through it too (§9.22). */
     if (v->relArmed) te_release_fire(e, v);
@@ -241,7 +248,16 @@ int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v)
     int depth0 = v->activeVibratoDepth;
     int ftSweep, itRate, rampDepth, wave, pos, rawSample, pitchDelta;
     int64_t t;
-    if (depth0 == 0 || v->activeVibratoSpeed == 0) return 0;
+    /* A controller's vibrato (control.c) rides the instrument's own LFO, and
+     * its depth past any sweep; an instrument with none turns at the route's
+     * rate. */
+    if (depth0 == 0 || v->activeVibratoSpeed == 0) {
+        double steps = v->ctlVibratoHz * AUTOVIB_PHASE_STEPS * 2.5 / TE_TICK_BPM(e);
+        if (!v->ctlOn || v->ctlVibrato == 0.0) return 0;
+        rawSample = te_lfo_sample(e, asr32(v->autoVibPhase, 2), v->activeVibratoWaveform, &v->autoVibSmooth);
+        v->autoVibPhase = (v->autoVibPhase + (int)js_round(steps)) & (AUTOVIB_PHASE_STEPS - 1);
+        return (int)js_round(rawSample * v->ctlVibrato / 127.0);
+    }
 
     ftSweep = v->activeVibratoSweep;
     itRate = v->activeVibratoRate;
@@ -261,6 +277,7 @@ int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v)
     pos = asr32(v->autoVibPhase, 2);
     rawSample = te_lfo_sample(e, pos, wave, &v->autoVibSmooth);   /* LFO_WAVE_*, + LFO_WAVE_HALF */
     pitchDelta = asr32(rawSample * rampDepth * AUTOVIB_DEPTH_MUL, AUTOVIB_DEPTH_SHIFT);
+    if (v->ctlOn && v->ctlVibrato != 0.0) pitchDelta += (int)js_round(rawSample * v->ctlVibrato / 127.0);
     v->autoVibPhase = (v->autoVibPhase + v->activeVibratoSpeed) & (AUTOVIB_PHASE_STEPS - 1);
     return pitchDelta;
 }

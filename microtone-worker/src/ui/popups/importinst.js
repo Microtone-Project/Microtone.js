@@ -325,6 +325,15 @@ export function importFromSf2(store, fileName, sf2Bytes,
     stereoBox.type = "checkbox";
     stereoLab.title = t("import.sf2StereoTitle");
     stereoLab.append(stereoBox, document.createTextNode(" " + t("import.sf2Stereo")));
+    // An archive keeps what its pedals and wheel bring in (item 422); an .sf2
+    // built here has only what sounds at rest.
+    const ctlLab = document.createElement("label");
+    ctlLab.className = "import-opt";
+    ctlLab.title = t("import.controllersTitle");
+    const ctlBox = document.createElement("input");
+    ctlBox.type = "checkbox";
+    ctlBox.checked = true;
+    ctlLab.append(ctlBox, document.createTextNode(" " + t("import.controllers")));
     // Replace (item 424): one program in place of one of the project's
     // instruments, bringing only what that instrument's notes reach.
     const replaceLab = el("label", "import-opt", t("import.replaceLabel") + " ");
@@ -357,7 +366,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
       else saveBtn.disabled = false;
     });
 
-    dlg.append(h, ...(choices ? [source] : []), bar, list, stereoLab, replaceLab, replaceNote, statusEl, errEl, btnRow);
+    dlg.append(h, ...(choices ? [source] : []), bar, list, stereoLab, ctlLab, replaceLab, replaceNote, statusEl, errEl, btnRow);
     document.body.appendChild(dlg);
     const preview = new SamplePreview(() => store.audio?.context ?? null);
     const finish = (result) => { preview.dispose(); dlg.close(); dlg.remove(); resolve(result); };
@@ -419,6 +428,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
     const listPresets = () => {
       const seq = ++listing;
       rows.length = 0;
+      ctlLab.hidden = !arc || arc.version === 1;
       list.replaceChildren(el("div", "import-row dim", "reading presets…"));
       updateTally();
       errEl.hidden = true;
@@ -534,7 +544,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
           const demand = slotDemand(store.doc, slot);
           if (arc) {
             ({ doc: src, roots: topLevel } = await tsarBank(arc, selection,
-              { bpm, fold: !stereoBox.checked, budget: replaceBudget(store.doc, slot), demands: [demand],
+              { bpm, fold: !stereoBox.checked, controllers: ctlBox.checked, budget: replaceBudget(store.doc, slot), demands: [demand],
                 onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
           } else {
             const tsii = await buildSf2Bank(sf2Bytes, selection, { bpm, stereo: stereoBox.checked, onStatus: status });
@@ -557,7 +567,7 @@ export function importFromSf2(store, fileName, sf2Bytes,
           // the programs as they are, one bank, in the order listed
           // fitted into the room the project's pool has left (§9.4)
           ({ doc: src, roots: topLevel } = await tsarBank(arc, selection,
-            { bpm, fold: !stereoBox.checked, budget: poolFreeBytes(store.doc),
+            { bpm, fold: !stereoBox.checked, controllers: ctlBox.checked, budget: poolFreeBytes(store.doc),
               onProgress: (f) => status(t("import.tsarReading", { pct: Math.round(f * 100) })) }));
         } else {
           const tsii = await buildSf2Bank(sf2Bytes, selection,

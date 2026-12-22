@@ -37,6 +37,7 @@ export class DocSync {
         pitchExt: this.doc.pitchExt(),
         loops: this.doc.loops(),
         releases: this.doc.releasesForEngine(),
+        instMods: this.doc.instModsForEngine(),
       },
       this.songIndex,
     );
@@ -100,6 +101,8 @@ export class DocSync {
           // The release triggers (§9.22), and the names that guard them: a
           // rename re-guards an entry, or leaves one that no longer matches.
           if (tag.fourcc === "IRel" || tag.fourcc === "INam") this.audio.setReleases(this.doc.releasesForEngine());
+          // What the instruments make of the lanes' controllers (§9.25), guarded likewise.
+          if (tag.fourcc === "IMod" || tag.fourcc === "INam") this.audio.setInstMods(this.doc.instModsForEngine());
           // The samples' loop lists (§9.23): the engine checks every entry.
           if (tag.fourcc === "ILup") this.audio.setLoops(this.doc.loops());
           break;
@@ -135,6 +138,8 @@ export class DocSync {
           this.audio.setPitchExt(this.doc.pitchExt());
           // …and release triggers (§9.22), which an import or a renumber moves.
           this.audio.setReleases(this.doc.releasesForEngine());
+          // …and what they make of the lanes' controllers (§9.25);
+          this.audio.setInstMods(this.doc.instModsForEngine());
           // …and loop lists (§9.23), likewise.
           this.audio.setLoops(this.doc.loops());
           break;

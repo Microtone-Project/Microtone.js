@@ -360,6 +360,19 @@ void te_trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double not
     te_release_arm(e, voice, noteInst, noteVal);
 }
 
+/* The layers of a note that the lane's controllers let sound (control.c), in
+ * place: the first of them is the note's layer 0. */
+static int layers_sounding(const TaudEngine *e, int vi, const TaudMetaLayer **layers, int n, double noteVal,
+                           int seedVol, int relVel)
+{
+    int k, m = 0;
+    for (k = 0; k < n; k++) {
+        const TaudMetaLayer *l = layers[k];
+        if (te_mod_sounds(e, vi, l->instIdx, pitch_of(l, noteVal), seedVol, relVel)) layers[m++] = l;
+    }
+    return m;
+}
+
 static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, int instId,
                                  int rowVolOverride, bool lyricReset, bool glide)
 {
@@ -413,6 +426,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         }
         nLayers = n;
     }
+    nLayers = layers_sounding(e, vi, layers, nLayers, noteVal, seedVol, -1);
     if (nLayers == 0) {
         voice->active = false;
         voice->layerMixGain = 1.0;
@@ -443,9 +457,9 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         TaudVoice *child = te_voice_alloc(e);
         if (child == NULL) break;
         seed_child_lane_context(child, voice, chanPan, chanRowPan, chanPanbrello, chanAzimuth, chanElevation);
+        child->sourceChannel = vi;      /* first: it is struck under the lane's controllers */
         trigger_note_seed(e, child, pitch_of(lk, noteVal), lk->instIdx, rowVolOverride, &seed, NULL);
         child->isLayerChild = true;
-        child->sourceChannel = vi;
         child->displayInst = voice->displayInst;
         strike_layer(e, child, lk->instIdx);
         child->layerRelDetune = te_layer_note(lk, noteVal) - te_layer_note(l0, noteVal);
@@ -520,6 +534,7 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
     te_fm_seed_gains(rig, meta);
     voice->fmRig = rig;
     rig->voices[0] = voice;
+    te_mod_update(e, voice);    /* a rack's voice answers no controller */
 
     for (k = 1; k < meta->count; k++) {
         TaudVoice *op;
@@ -535,6 +550,7 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
         op->fmOperator = true;
         op->fmParent = voice;
         op->sourceChannel = vi;
+        te_mod_update(e, op);
         op->displayInst = voice->displayInst;
         op->layerRelDetune = te_layer_note(&ops[k], noteVal) - te_layer_note(&ops[0], noteVal);
         op->layerFixedNote = ops[k].fixedPitch ? pitch_of(&ops[k], noteVal) : -1;
@@ -598,6 +614,10 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
     e->imixTrig[instId] = 1;
     e->releaseCapHold = true;
     if (!inst_is_meta(inst)) {
+        if (!te_mod_sounds(e, vi, instId, noteVal, te_narrow_vol_axis(e, vol), src->relVel)) {
+            e->releaseCapHold = false;
+            return;
+        }
         r = release_voice(e, src, vi, instId, noteVal, vol, &seed);
         if (r != NULL) { r->activeAttenGain *= gain; r->relFollow = follow; }
         e->releaseCapHold = false;
@@ -633,6 +653,7 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
         }
         nLayers = n;
     }
+    nLayers = layers_sounding(e, vi, layers, nLayers, noteVal, seedVol, src->relVel);
     basePan = src->notePan;
     baseElevation = src->noteElevation;
     for (k = 0; k < nLayers; k++) {
@@ -657,6 +678,21 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
         }
     }
     e->releaseCapHold = false;
+}
+
+/* A layer struck by a controller's move (control.c strike_moved): one voice of
+ * lane vi beside whatever it plays, in the lane's context as `src` stands. */
+void te_trigger_struck_layer(TaudEngine *e, const TaudVoice *src, int vi, int slot, const TaudMetaLayer *l,
+                             double noteVal, int vol)
+{
+    NotePanSeed seed;
+    TaudVoice *r = release_voice(e, src, vi, l->instIdx, pitch_of(l, noteVal), vol, &seed);
+    if (r == NULL) return;
+    e->imixTrig[slot & 0x3ff] = 1;
+    r->displayInst = slot;
+    strike_layer(e, r, l->instIdx);
+    r->pitchExcess = excess_of(l, noteVal);
+    r->layerMixGain = META_MIX_GAIN[l->mixOctet & 0xff];
 }
 
 int te_narrow_vol_axis(const TaudEngine *e, int v)
@@ -690,6 +726,8 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->oplCarry = false;
     voice->psgCarry = false;
     voice->pitchExcess = 0.0;   /* a layer's or an operator's is set by its trigger, after this */
+    voice->pedalHeld = false;
+    voice->relVel = -1;
 
     if (instId != 0) voice->instrumentId = instId;
     inst = &e->instruments[voice->instrumentId];
@@ -857,6 +895,14 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     if (voice->vibratoRetrig) { voice->vibratoLfoPos = 0; memset(&voice->vibratoSmooth, 0, sizeof voice->vibratoSmooth); }
     if (voice->tremoloRetrig) { voice->tremoloLfoPos = 0; memset(&voice->tremoloSmooth, 0, sizeof voice->tremoloSmooth); }
     if (voice->panbrelloRetrig) { voice->panbrelloLfoPos = 0; memset(&voice->panbrelloSmooth, 0, sizeof voice->panbrelloSmooth); }
+    /* Struck under its lane's controllers (control.c). */
+    voice->ctlNote = noteVal;
+    voice->ctlVol = seedVolForLookup;
+    te_mod_update(e, voice);
+    if (voice->ctlPitch != 0.0) {
+        voice->playbackRate = te_compute_playback_rate(e, voice, dclamp(noteVal + voice->ctlPitch, 0x20, 0xffff),
+                                                       e->tuningRatio);
+    }
 }
 
 /* What a trigger of (instId, note) sounds on the foreground voice: only an FM
@@ -916,7 +962,12 @@ static void apply_dup_action(TaudEngine *e, TaudVoice *v, bool isFg, int channel
         if (isFg) { v->active = false; te_cap_background_voices(e); }
         break;
     }
-    case 1: te_release_fire(e, v); v->keyOff = true; te_apply_key_lift(v, existInst); break;
+    case 1:
+        if (te_ctl_hold(e, v, false)) break;    /* the sustain pedal's */
+        te_release_fire(e, v);
+        v->keyOff = true;
+        te_apply_key_lift(v, existInst);
+        break;
     case 2: te_release_fire(e, v); v->noteFading = true; break;
     default: break;
     }
@@ -1126,6 +1177,20 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->relNote = src->relNote;
     v->relBase = src->relBase;
     v->relHeld = src->relHeld;
+    /* …and what the lane's controllers make of it, its pedal with it. */
+    v->pedalHeld = src->pedalHeld;
+    v->pedalForce = src->pedalForce;
+    v->relVel = src->relVel;
+    v->ctlNote = src->ctlNote;
+    v->ctlVol = src->ctlVol;
+    v->ctlOn = src->ctlOn;
+    v->ctlPitch = src->ctlPitch;
+    v->ctlVibrato = src->ctlVibrato;
+    v->ctlVibratoHz = src->ctlVibratoHz;
+    v->ctlGain = src->ctlGain;
+    v->ctlPan = src->ctlPan;
+    v->ctlCutoff = src->ctlCutoff;
+    v->ctlResonance = src->ctlResonance;
     /* An OPL channel is the voice's whole sound and state: the ghost takes a
      * copy, clock and envelopes and all. A formant ghost keeps saying the
      * syllable it was saying, into its coda once released. */

@@ -541,6 +541,9 @@ def control_layers(spec, presets, ckeys, layer_insts, meta_records, slot_name, c
         renum[top] = nxt
         nxt += 1
         for ti in mine:
+            # every zone a patch, the record's own too: a layer sounds only
+            # where its zones are, and its patches say where (spec §7.10)
+            ti.is_meta_layer = True
             name = names.pop(ti.slot)
             ti.slot = renum[ti.slot]
             slot_name[ti.slot] = name

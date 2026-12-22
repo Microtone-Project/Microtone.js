@@ -525,6 +525,8 @@ export class AudioSystem {
     this.setLoops(doc.loops ?? null);
     // The release triggers (§9.22) — likewise, with the names they are guarded by.
     this.setReleases(doc.releases ?? null);
+    // What the instruments make of their lanes' controllers (§9.25) — likewise.
+    this.setInstMods(doc.instMods ?? null);
 
     for (const entry of doc.ixmp) {
       const bytes = entry.blob.slice().buffer;
@@ -655,6 +657,13 @@ export class AudioSystem {
   setReleases(rel) {
     const copy = (b) => (b && b.length > 0 ? Uint8Array.from(b).buffer : null);
     this._post({ t: CMD.SET_RELEASES, bytes: copy(rel?.bytes), names: copy(rel?.names) });
+  }
+  /** What the instruments make of their lanes' controllers (file format
+   *  §9.25): `{bytes, names}` — the `IMod` payload and the `INam` payload it
+   *  is guarded by — or null. */
+  setInstMods(mods) {
+    const copy = (b) => (b && b.length > 0 ? Uint8Array.from(b).buffer : null);
+    this._post({ t: CMD.SET_INST_MODS, bytes: copy(mods?.bytes), names: copy(mods?.names) });
   }
   /** Item 217: meter one instrument's bus for the Mixing tab (slot < 0 = off),
    *  in `seat` — one per split pane, so each pane's copy of the tab meters its
