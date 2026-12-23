@@ -43,6 +43,7 @@ import { volEnvFrom63, INST_VOLENV8 } from "../doc/volenv.js";
 import { buildIxmpSection, planImport, planSampleImport, splitNameTable, joinNameTable } from "../doc/bankmerge.js";
 import { deriveLyrics } from "../doc/lyrics.js";
 import { ILYR_FOURCC } from "../../core/format/lyric-section.js";
+import { INTN_FOURCC } from "../../core/format/inst-notation-section.js";
 import { noise2 } from "./stdlib.js";
 import { emptyPattern } from "./compile.js";
 import { MotifError } from "./lexer.js";
@@ -143,6 +144,8 @@ export function captureCall(source, offset, opts = {}) {
     const cells = [...rows].sort((p, q) => p[0] - q[0]).map(([row, c]) => {
       const out = { ...c };
       if (out.inst) { out.instId = out.inst.id; delete out.inst; }
+      // a note of another notation than the song's, by its name there
+      if (out.of) { out.noteName = out.of.tuning.nameOf(out.of.step); delete out.of; }
       return [row, out];
     });
     if (!cells.length) continue;
@@ -157,7 +160,7 @@ export function captureCall(source, offset, opts = {}) {
       tempo: s.tempo, speed: s.speed, barRows: s.barRows, cueBars: s.cueBars, bars: s.bars,
       format: s.format, rows: score.rows, notation: score.tuning.notation,
     },
-    names: Object.fromEntries(lanes.flatMap((l) => l.cells).filter(([, c]) => c.note >= 0x20)
+    names: Object.fromEntries(lanes.flatMap((l) => l.cells).filter(([, c]) => c.note >= 0x20 && c.noteName === undefined)
       .map(([, c]) => [c.note, score.tuning.nameOfWord(c.note) ?? `$${c.note.toString(16).toUpperCase()}`])),
     lanes,
     instruments: score.instruments.map((i) => ({ id: i.id, kind: i.kind, slot: i.slot })),
@@ -216,6 +219,7 @@ export async function buildProject(source, host) {
 
   progress("compile", 0);
   const { patterns, cues, names } = compileScore(score);
+  const nota = score.customNotations();
 
   // ── assemble ──
   const inamPayload = sectionOf(bank, "INam");
@@ -242,7 +246,7 @@ export async function buildProject(source, host) {
   add("SNam", sectionOf(bank, "SNam"));
   add("pNam", encodeNameTable(names));
   add("sMet", songMeta(score));
-  if (score.tuning.nota) add("nota", score.tuning.nota);
+  add("nota", nota);
   add("Ixmp", sectionOf(bank, "Ixmp"));
   add(ILYR_FOURCC, sectionOf(bank, ILYR_FOURCC));
   // The instruments' pitches beyond sixteen bits (§9.18) — a TML 2 build's.
@@ -410,6 +414,14 @@ export async function buildProject(source, host) {
       fine: score.version >= 2, wide: score.version >= 2 && score.wide,
       progress: (done, total) => progress("retune", total ? done / total : 1),
     });
+  }
+
+  // ── notations: how a lane's or an instrument's notes are shown and typed
+  //    (§9.19, §9.20), once every instrument has its slot and its name ──
+  for (const lane of score.lanes) if (lane.notation) doc.setLaneNotation(0, lane.index, lane.notation.notation);
+  for (const i of score.instruments) {
+    const shown = i.follow ? "follow" : i.notation?.notation ?? (onlyDrums(score, i) ? score.drums.notation : null);
+    if (shown !== null) doc.setSection(INTN_FOURCC, doc.instNotationPayloadWith(i.slot, shown));
   }
 
   if (embedSource) doc.setSection(MOTIF_FOURCC, utf8(source));
@@ -791,6 +803,21 @@ export function checkSignature(sig) {
   return sig.padEnd(14, " ");
 }
 
+/** Whether an instrument plays drums and nothing else: one that says nothing of
+ *  its notation is then shown in drums, as the editor shows a drum kit. (It
+ *  tells a kit by its zones, which the cleanup may have cut to a few.) */
+function onlyDrums(score, inst) {
+  let drums = false;
+  for (const lane of score.lanes) {
+    for (const c of lane.ev.values()) {
+      if (!(c.note >= 0x20) || c.inst !== inst) continue;
+      if (!c.of?.tuning.drums) return false;
+      drums = true;
+    }
+  }
+  return drums;
+}
+
 /**
  * Every (note word, volume) each re-tuned instrument is triggered with, by
  * slot, in the order the song first writes them — the order retune() groups
@@ -802,7 +829,7 @@ function retuneUses(score) {
   for (const lane of score.lanes) {
     for (const c of lane.ev.values()) {
       if (c.note === undefined || c.note < 0x20 || c.inst === undefined) continue; // glides trigger nothing
-      if (!c.inst.retune) continue;
+      if (!c.inst.retune || c.of?.tuning.drums) continue; // a drum has no pitch to correct
       let vol = 63;
       if (c.vol !== undefined) {
         // The step the engine gates a zone on: a wide volume reads as v >> 2

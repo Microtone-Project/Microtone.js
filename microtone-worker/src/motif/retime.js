@@ -88,6 +88,7 @@ function capAs(src, key, fields) {
   }
   return fields;
 }
+const NOTE = ["note", "of"]; // a note, and the pitch of another notation it was written as
 const empty = (o) => Object.keys(o).every((k) => k === "cap");
 
 const STRIKE = ["inst", "fx", "arg", "fx2", "arg2", "panRaw", "az", "el"]; // how a sound is struck
@@ -207,16 +208,16 @@ function reverseLane(score, lane, cells, from, to, T, ramps) {
     }
     // struck as it ended; its glides the other way round
     const m = s.segs.length - 1;
-    const strike = { ...pick(att, [...STRIKE, "volRaw", "volSel"]), ...pick(s.segs[m].cell, ["note"]) };
+    const strike = { ...pick(att, [...STRIKE, "volRaw", "volSel"]), ...pick(s.segs[m].cell, NOTE) };
     if (v !== null) Object.assign(strike, capAs(att, "vol", { vol: Math.round(clamp(v - struck) / trim) }));
     if (pan !== null && att.panRaw !== undefined) strike.panRaw = pan;
     if (pos !== null && att.az !== undefined) { strike.az = pos.az; strike.el = pos.el; }
     put(T - s.end, strike);
-    mark(s.start, ...STRIKE, "note", "volRaw", "volSel");
+    mark(s.start, ...STRIKE, ...NOTE, "volRaw", "volSel");
     for (let j = 1; j <= m; j++) {
       const g = s.segs[m - j + 1];
-      put(T - g.r, { ...pick(g.cell, GLIDE), ...pick(s.segs[m - j].cell, ["note"]) });
-      mark(g.r, ...GLIDE, "note");
+      put(T - g.r, { ...pick(g.cell, GLIDE), ...pick(s.segs[m - j].cell, NOTE) });
+      mark(g.r, ...GLIDE, ...NOTE);
     }
     // let go where the original was entered from silence
     const ending = s.before === "direct" ? null : s.before === "start" || s.before === "lead" ? L.letGo : s.before;

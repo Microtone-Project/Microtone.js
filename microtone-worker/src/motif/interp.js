@@ -14,7 +14,7 @@
 import { MotifError } from "./lexer.js";
 import {
   DEFAULT_STEPS, DEFAULT_DEPTH, Rec, Range, Closure, Builtin, Handle, Phrase, Thunk, typeName, truthy, equal, show,
-  fail, asNumber, asInt, asString, asRecord, toList, checkSize, entriesOf,
+  fail, asNumber, asInt, asString, asRecord, toList, checkSize, entriesOf, Pitch, movePitch, oneNotation,
 } from "./values.js";
 
 // ── scopes ──
@@ -484,8 +484,10 @@ export class Interp {
       case "bin": return this.binop(e.op, this.eval(e.a, scope), this.eval(e.b, scope), e.pos);
       case "range": {
         try {
-          const from = asInt(this.eval(e.from, scope), "the start of a range");
-          const to = asInt(this.eval(e.to, scope), "the end of a range");
+          const ends = [this.eval(e.from, scope), this.eval(e.to, scope)];
+          if (ends.some((x) => x instanceof Pitch)) throw fail("a range runs between whole numbers: from one pitch to another of a notation that is not the song's, or from drum to drum, is a list, [low, high]");
+          const from = asInt(ends[0], "the start of a range");
+          const to = asInt(ends[1], "the end of a range");
           const step = e.by ? asInt(this.eval(e.by, scope), "a range's step") : 1;
           if (step === 0) throw fail("a range cannot step by 0");
           return new Range(from, to, step, e.inclusive);
@@ -540,6 +542,7 @@ export class Interp {
         case "==": return equal(a, b);
         case "!=": return !equal(a, b);
         case "<": case "<=": case ">": case ">=": {
+          if (a instanceof Pitch && b instanceof Pitch) [a, b] = oneNotation([[a, "the left pitch"], [b, "the right"]]).steps;
           if (!((typeof a === "number" && typeof b === "number") || (typeof a === "string" && typeof b === "string"))) {
             throw fail(`cannot compare ${typeName(a)} with ${typeName(b)}`);
           }
@@ -548,6 +551,8 @@ export class Interp {
         case "+":
           if (typeof a === "number" && typeof b === "number") return a + b;
           if (typeof a === "string" && typeof b === "string") { checkSize(a.length + b.length); return a + b; }
+          if (a instanceof Pitch && typeof b === "number") return movePitch(a, asInt(b, "the steps added to a pitch"));
+          if (b instanceof Pitch && typeof a === "number") return movePitch(b, asInt(a, "the steps added to a pitch"));
           if (Array.isArray(a) && Array.isArray(b)) { checkSize(a.length + b.length); return a.concat(b); }
           throw fail(`cannot add ${typeName(a)} and ${typeName(b)}${typeof a === "string" || typeof b === "string" ? " (write \"…${x}…\" to put a value in a string)" : ""}`);
         case "*":
@@ -555,7 +560,12 @@ export class Interp {
           if ((Array.isArray(a) || typeof a === "string") && typeof b === "number") return repeatSeq(a, b);
           if ((Array.isArray(b) || typeof b === "string") && typeof a === "number") return repeatSeq(b, a);
           throw fail(`cannot multiply ${typeName(a)} by ${typeName(b)}`);
-        case "-": return asNumber(a, "the left of -") - asNumber(b, "the right of -");
+        case "-":
+          if (a instanceof Pitch) {
+            if (typeof b === "number") return movePitch(a, -asInt(b, "the steps taken from a pitch"));
+            if (b instanceof Pitch) { const { steps } = oneNotation([[a, "the left pitch"], [b, "the right"]]); return steps[0] - steps[1]; }
+          }
+          return asNumber(a, "the left of -") - asNumber(b, "the right of -");
         case "/": {
           const d = asNumber(b, "the divisor");
           if (d === 0) throw fail("division by zero");

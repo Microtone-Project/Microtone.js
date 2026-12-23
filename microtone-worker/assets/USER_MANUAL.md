@@ -3605,6 +3605,8 @@ An `instrument` comes from one of eight places:
 
 Any instrument can also have a **mixing chain**, as the Instruments view's [Mixing tab](#mixing-chains) builds one: `chain ROOM { mode: "bus", reverb: { size: 0.7, mix: 0.3 }, compressor: { threshold: -20, ratio: 4 } }` declares one that instruments share by naming it (`chain: ROOM`), and a record given straight to an instrument's `chain` is a chain of its own. Each piece of equipment is named as the tab names it — `harmonic_filter`, `input_trim`, `expander`, `equaliser_1`, `dynamic_eq_1`, `transient_shaper_1`, `compressor`, `equaliser_2`, `dynamic_eq_2`, `unison`, `saturator`, `tape_delay`, `reverb`, `limiter`, `mix_tool` — and only the pieces you write are put in the chain. The harmonic filter is `harmonic_filter: { harmonics: "n % 2 == 0", level: -12 }`, in the tab's own expressions, or `gains: [0, none, -6]` for levels drawn by hand. The Motif Language reference lists every setting.
 
+**Drums** are written by name, whatever the song's tuning: `hit(drums, 0, 'Kick1')`, or a whole bar as a line, `melody(drums, 0, "Kick1:4 HHCls:4 Snar1:4 HHOpn:4")`. The names are the ones the Timeline spells a drum kit with ([General MIDI drums](#pitch-table-presets)). An instrument or a lane can also have a **notation** of its own, as in the rest of Microtone: `instrument GONG { wave: "triangle", notation: "Bohlen-Pierce" }` reads the melodies on its lanes in that notation, and the built project shows them in it.
+
 The same program always builds the same project. Every random choice is keyed to the song's `seed` and to what it is for (`chance(0.35, "drop", row)`), so changing one part of a program never reshuffles another; change the seed to hear another roll of the dice.
 
 ## Importing music

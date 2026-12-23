@@ -164,6 +164,29 @@ song { title: "Twice", bars: 2, bar_rows: 8, tuning: "12-TET" }
           .map((tr) => tr.children[2].textContent.trim()).filter((n) => /^[A-G]/.test(n));
         check(`Preview of reverse(motif) plays it backwards: ${revRows.join(" ")}`, revRows.join(" ") === "G4 E4 C4");
         view.stopPreview();
+
+        // ── drums by name in 8-TET, and an instrument in a notation of its own ──
+        const own = 'tml 2\nsong { title: "Own", bars: 2, tuning: "8-TET" }\ninstrument KIT { bank: 128, program: 0 }\n' +
+          'instrument GONG { wave: "triangle", notation: "19-TET" }\nlane k { inst: KIT }\nlane g { inst: GONG }\n' +
+          'melody(k, 0, "Kick1:4 SdStk:4 Snar1:4 HHCls:4")\nmelody(g, 0, "E4:4 E#4:4")\n';
+        store.doc.dirty = false;
+        view.setText(own, "draft");
+        await view.runBuild();
+        await waitFor(() => store.fileName === "Own.taud" && view.job === null && view.origin === "doc", 120000);
+        const slotAt = (lane) => { const d = store.doc.songs[0]; return d.patterns[d.cues[0][lane] & 0x7fff][0].instrment; };
+        const shown = [0, 1].map((lane) => store.notationFor(lane, slotAt(lane)).index);
+        check(`a kit played by drum names is shown in them, the gong in its 19-TET: ${shown.join(", ")} (song ${store.pitchPreset.index})`,
+          shown.join() === "10128,190" && store.pitchPreset.index === 80);
+        const previewed = async (call) => {
+          await view.previewCall(view.current().callAt(own.indexOf(call) + 2));
+          await waitFor(() => store.audio?.isPlaying(), 10000);
+          const got = [...win.document.querySelectorAll(".motif-preview-table tr")].slice(1)
+            .map((tr) => tr.children[2].textContent.trim()).filter((n) => /^[A-Z]/.test(n));
+          view.stopPreview();
+          return got.join(" ");
+        };
+        const heard = [await previewed("melody(k"), await previewed("melody(g")];
+        check(`Preview names them so: ${heard.join(" / ")}`, heard.join() === "Kick1 SdStk Snar1 HHCls,E4 E#4");
         // back to the Structure tab, as a click on it does
         [...win.document.querySelectorAll(".motif-dock-tab")].find((t) => t.textContent === "Structure")?.click();
 

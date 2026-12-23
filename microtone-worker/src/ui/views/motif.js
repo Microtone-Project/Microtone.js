@@ -663,7 +663,7 @@ export class MotifView {
       for (const [row, c] of lane.cells) {
         total++;
         if (rows.length >= MAX) continue;
-        const note = c.note === undefined ? "" : c.note === 1 ? "off" : c.note === 2 ? "cut" : c.note === 3 ? "fade" : (cap.names[c.note] ?? "");
+        const note = c.note === undefined ? "" : c.note === 1 ? "off" : c.note === 2 ? "cut" : c.note === 3 ? "fade" : (c.noteName ?? cap.names[c.note] ?? "");
         const vol = c.vol !== undefined ? String(c.vol) : c.volRaw !== undefined ? "~" : "";
         const fx = [c.fx !== undefined ? `${opName(c.fx)} $${(c.arg ?? 0).toString(16).toUpperCase().padStart(4, "0")}` : "",
           c.fx2 !== undefined ? `${opName(c.fx2)} $${(c.arg2 ?? 0).toString(16).toUpperCase().padStart(4, "0")}` : ""].filter(Boolean).join(" · ");

@@ -70,11 +70,12 @@ for n, p in WALK + reverse(WALK) {
 }
 
 // ── drums: a bar of kicks, named once and played in every bar; now and then
-// one kick more; hats by a loose hand
-let KICKS = stack(hit(kick, 0, midi(36), 50), hit(kick, 8, midi(36), 46))
+// one kick more; hats by a loose hand. A drum has a name of its own, the same
+// in every tuning.
+let KICKS = stack(hit(kick, 0, 'Kick1', 50), hit(kick, 8, 'Kick1', 46))
 loop(KICKS, 8, every: 16)
-for bar in 1..8 if chance(0.4, "kick", bar) { hit(kick, at(bar, 14), midi(36), 34) }
+for bar in 1..8 if chance(0.4, "kick", bar) { hit(kick, at(bar, 14), 'Kick1', 34) }
 for bar in 1..8 {
-  for r in 0..<16 by 2 { hit(hat, at(bar, r), midi(42), random_int(18, 30, "hat", bar, r) + (if r % 4 == 0 then 6 else 0)) }
+  for r in 0..<16 by 2 { hit(hat, at(bar, r), 'HHCls', random_int(18, 30, "hat", bar, r) + (if r % 4 == 0 then 6 else 0)) }
 }
 `;

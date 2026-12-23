@@ -3,10 +3,16 @@
 // 31-TET, C0 is 0, C4 is 124 and adding 31 goes up an octave. Names are the
 // Timeline's own spelling of that notation, with the period number after them:
 // "Cp4" is degree 30 of period 4, just below C5.
+//
+// A lane or an instrument may have a notation of its own, and General MIDI's
+// drums are one more (Drums, below): a pitch of any of those is a Pitch
+// (values.js), a step that keeps the notation it counts in.
 
-import { pitchTablePresets, ANCHOR_NOTE, finePreset, quantiseNote } from "../../core/tuning/pitchtables.js";
+import { pitchTablePresets, ANCHOR_NOTE, GM_DRUM_NOTATION, finePreset, quantiseNote } from "../../core/tuning/pitchtables.js";
 import { autoAssignSyms, buildNotaPayload, notationValueForSlot, validateDef } from "../doc/notation.js";
 import { MotifError } from "./lexer.js";
+import { Pitch } from "./values.js";
+import { suggest } from "./options.js";
 
 /** A sym token (" C#", ".C-", "uD-", a CJK glyph) → the name TML spells it by:
  *  the tick (u d U D; the plain and big-dot ticks are silent), the letter and
@@ -49,6 +55,27 @@ export class Tuning {
       else this.byName.set(nm, d);
     });
     this.longest = Math.max(1, ...this.names.map((nm) => (nm ? nm.length : 0)));
+    this.pitches = new Map();
+  }
+
+  /** Step `step` as a Pitch that keeps this notation, made once: equal pitches
+   *  are one value. (A pitch of the SONG's notation is the step alone.) */
+  at(step) {
+    let p = this.pitches.get(step);
+    if (!p) this.pitches.set(step, (p = new Pitch(this, step)));
+    return p;
+  }
+
+  /** What makes two of a program's tunings the same one. */
+  get key() {
+    return this.def ? JSON.stringify([this.name, this.preset.table, this.preset.interval, this.def.syms]) : String(this.notation);
+  }
+
+  /** A custom tuning's place in the project's `nota` section. */
+  setSlot(slot) {
+    this.def.slot = slot;
+    this.notation = notationValueForSlot(slot);
+    this.setFine(this.fine);
   }
 
   /** Read notes at 65536-TET (`fine`, a format-3 song) or 4096-TET. */
@@ -58,11 +85,13 @@ export class Tuning {
     if (this.def) {
       this.table = this.preset.table.map(round);
       this.interval = round(this.preset.interval);
-      this.nota = buildNotaPayload([{ ...this.def, table: this.table, interval: this.interval }]);
+      this.rounded = { ...this.def, table: this.table, interval: this.interval };
+      this.nota = buildNotaPayload([this.rounded]);
     } else {
       const p = this.fine ? finePreset(this.preset) : this.preset;
       this.table = p.table.slice();
       this.interval = p.interval;
+      this.rounded = null;
       this.nota = null;
     }
   }
@@ -148,6 +177,61 @@ export class Tuning {
   }
 }
 
+/**
+ * General MIDI's drums as a notation (preset 10128): each MIDI key a drum by
+ * the five-character name the grids spell it with, at exactly the key's own
+ * pitch — so a kit's zones answer whatever the song's tuning. A step is a MIDI
+ * key; a key with no drum of its own is "key20". It has no periods, so nothing
+ * transposes a drum and no chord is made of them.
+ */
+export class Drums extends Tuning {
+  constructor() {
+    const preset = pitchTablePresets[GM_DRUM_NOTATION];
+    super(preset.index, preset);
+    this.drums = true;
+    this.firstKey = 60 + Math.round(((preset.base - ANCHOR_NOTE) * 12) / 4096);
+    this.names = preset.spell.map((nm, i) => nm ?? `key${this.firstKey + i}`);
+    this.byName = new Map(this.names.map((nm, i) => [nm, this.firstKey + i]));
+    this.ambiguous = new Set();
+  }
+
+  get lastKey() { return this.firstKey + this.n - 1; }
+
+  parse(text) {
+    const s = String(text).trim();
+    const key = this.byName.get(s);
+    if (key === undefined) throw new MotifError(`"${s}" is not a General MIDI drum${this.suggest(s)}`);
+    return key;
+  }
+
+  /** " (did you mean "Kick1"?)", for a name long enough to be a drum's. */
+  suggest(s) { return s.length >= 4 ? suggest(s, this.names) : ""; }
+
+  degree(name) { throw new MotifError(`"${name}": ${this.name} has drums, not degrees`); }
+
+  nameOf(key) { return this.names[key - this.firstKey] ?? `key${key}`; }
+
+  word(key) {
+    if (!Number.isInteger(key) || key < this.firstKey || key > this.lastKey) {
+      throw new MotifError(`a drum is a MIDI key from ${this.firstKey} to ${this.lastKey}, not ${key}`);
+    }
+    return this.preset.base + this.table[key - this.firstKey];
+  }
+
+  stepOfWord(w) {
+    const i = this.table.indexOf(w - this.preset.base);
+    return i < 0 ? null : this.firstKey + i;
+  }
+
+  nameOfWord(w) {
+    const key = this.stepOfWord(w);
+    return key === null ? null : this.nameOf(key);
+  }
+
+  midi(key) { return key; }
+  example() { return "Kick1"; }
+}
+
 const EDO_NAME = /^(\d+)[- ]?(?:tet|edo)$/i;
 
 /** An equal division of the octave as a custom notation in slot 0, its degrees
@@ -222,7 +306,15 @@ export function tuningFrom(spec, rec = null) {
   throw new MotifError("tuning must be a notation's name, its number, or a record");
 }
 
+/** What a lane's or an instrument's `notation` selects: any tuning a song can
+ *  have, or General MIDI's drums, which is `drums`. */
+export function notationFrom(spec, rec, drums) {
+  if (spec === GM_DRUM_NOTATION || (typeof spec === "string" && spec.trim().toLowerCase() === drums.name.toLowerCase())) return drums;
+  return tuningFrom(spec, rec);
+}
+
 function presetTuning(p) {
+  if (p.index === GM_DRUM_NOTATION) throw new MotifError(`${p.name} names drums rather than a scale, so a song cannot be counted in it: a lane or an instrument can (notation: "${p.name}"), and a drum's name, like 'Kick1', is a pitch in any tuning`);
   if (p.interval === 0) throw new MotifError(`${p.name} names a fixed list of notes rather than a scale of periods; Motif cannot count steps in it`);
   if (!p.table.length) throw new MotifError(`${p.name} has no degrees to count`);
   return new Tuning(p.index, p);

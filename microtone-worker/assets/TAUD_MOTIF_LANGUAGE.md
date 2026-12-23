@@ -38,14 +38,14 @@ lane kick { inst: KIT, pan: $80 }
 melody(tune, at(1), "Bb4:4 Dp5:4 F5:8 | ~Ft5:12v r:4 | Bb5:16")
 
 // A kick on every bar, and on a coin toss a second one.
-let KICK = hit(kick, 0, midi(36), 50)
+let KICK = hit(kick, 0, 'Kick1', 50)
 for bar in 1..3 {
   shift(KICK, at(bar))
-  if chance(0.5, "second kick", bar) { hit(kick, at(bar, 10), midi(36), 36) }
+  if chance(0.5, "second kick", bar) { hit(kick, at(bar, 10), 'Kick1', 36) }
 }
 ```
 
-Line by line: every program starts with `tml` and the language version. The `song` block says what the song is — its tuning, tempo and length. Each `instrument` is a preset of the soundfont, and each `lane` is one of the song's monophonic parts, playing an instrument. The rest is the music. `melody` is a line written as a string of notes (§8.4). `KICK` names a single kick drum, which is music like any other; the `for` places it on the first row of every bar, and on a coin toss adds a second kick. The coin is keyed to what it is for — the second kick of that bar — and to the song's seed (§10), so the same program always tosses it the same way.
+Line by line: every program starts with `tml` and the language version. The `song` block says what the song is — its tuning, tempo and length. Each `instrument` is a preset of the soundfont, and each `lane` is one of the song's monophonic parts, playing an instrument. The rest is the music. `melody` is a line written as a string of notes (§8.4). `KICK` names a single kick drum — `'Kick1'` is the drum's name, the same in every tuning (§7.2) — which is music like any other; the `for` places it on the first row of every bar, and on a coin toss adds a second kick. The coin is keyed to what it is for — the second kick of that bar — and to the song's seed (§10), so the same program always tosses it the same way.
 
 ## 2. How a program is read
 
@@ -108,7 +108,7 @@ reads `"First paragraph.\n\nSecond paragraph."`.
 
 ### 3.4 Pitches
 
-`'…'` is a pitch: a note name in the song's tuning, such as `'C4'` or `'Cp4'` (§7.2). It is a number — a count of steps.
+`'…'` is a pitch: a note name in the song's tuning, such as `'C4'` or `'Cp4'` (§7.2). It is a number — a count of steps. The name of a General MIDI drum, such as `'Kick1'`, is a pitch too, though not a number.
 
 ### 3.5 Names and reserved words
 
@@ -131,6 +131,8 @@ A name is ASCII letters, digits and `_`, not starting with a digit; case matters
 | range | `1..8`, `0..<14 by 2` | whole numbers, made on demand (§5) |
 | function | `fn(x) => x * 2` | §6 |
 | phrase | made by the music builtins | music: §8.2 |
+| pitch | `note("C4", GAMELAN)` | a pitch of a notation that is not the song's: §7.2. (A pitch of the song's is a number) |
+| drum | `'Kick1'`, `drum(36)` | a General MIDI drum: §7.2 |
 | lane | declared by `lane` | fields `name`, `label`, `index`, `inst`, `trim` |
 | instrument | declared by `instrument` | field `name` |
 
@@ -140,7 +142,7 @@ No value ever changes. `xs + [v]` is a new list with `v` on the end, `with(xs, i
 
 **Truth.** `false`, `none`, `0` and `""` are false; every other value is true.
 
-**Equality.** `==` compares numbers, strings and bools by value; lists, records and ranges by their contents; phrases by the cells they place for certain (and the very same fitted parts); and functions, lanes and instruments by identity.
+**Equality.** `==` compares numbers, strings and bools by value; lists, records and ranges by their contents; phrases by the cells they place for certain (and the very same fitted parts); pitches of other notations by their notation and step, and never equal to a number; and functions, lanes and instruments by identity.
 
 ### 4.1 Builtins and their arguments
 
@@ -162,7 +164,8 @@ The types the entries name:
 | list | A list — or a range, read as the list of its numbers |
 | record | A record |
 | function | A function: `fn(…) => …`, a function named with `fn name`, or a builtin's name (`map(xs, abs)`). Its entry says what it is called with and what it must return |
-| pitch | A whole number of steps of the song's notation (§7.2), usually written `'C4'`. Any whole number is a pitch; one that becomes a note must lie on the pattern grid — 65536-TET pitches `$00200`–`$FFFFF` (note words `$0020`–`$FFFF` in a legacy-format song): in 12-TET, C♯−1 to B14 |
+| pitch | A whole number of steps of the song's notation (§7.2), usually written `'C4'`; or a pitch of another notation, or a drum. Any whole number is a pitch; one that becomes a note must lie on the pattern grid — 65536-TET pitches `$00200`–`$FFFFF` (note words `$0020`–`$FFFF` in a legacy-format song): in 12-TET, C♯−1 to B14 |
+| notation | A notation as the song's `tuning` takes it (§7.2), or `"General MIDI drums"`; or an instrument, for the notation it has of its own, or a lane, for the one its notes are read in — the song's when there is no other |
 | row | A whole number naming a row of the song: 0 up to the song's length in rows less 1. A row outside the song is an error |
 | end row | A whole number naming the row a span of rows stops *before* (it is not included). It may lie past the song's end: the span stops there |
 | rows | A whole number of rows: a length, or a distance to move |
@@ -295,6 +298,39 @@ A note name is the name the Timeline gives the degree, followed by its period nu
 
 Notations that list a fixed set of notes rather than repeating a period, such as ProTracker pitch, cannot be used.
 
+**Drums.** A General MIDI drum has a name that is a pitch in every tuning: `'Kick1'`, `'Snar1'`, `'HHCls'`. It sounds exactly the pitch of its MIDI key, on the song's grid or off it, so a drum kit answers with the right drum whatever the song is tuned to. A drum's name can stand wherever a note's can: between quotes, in a melody string (`"Kick1:4 HHCls:2 HHCls:2"`), in `note()`. `drum(key)` (§8.8) gives one by its key.
+
+| Keys | Names |
+|---|---|
+| 27–34 | `HighQ` `Slap` `ScrPs` `ScrPl` `Stcks` `SqClk` `MtClk` `MtBel` |
+| 35–42 | `Kick2` `Kick1` `SdStk` `Snar1` `Clap` `Snar2` `LFTom` `HHCls` |
+| 43–50 | `HFTom` `HHPed` `LoTom` `HHOpn` `LMTom` `HMTom` `Crsh1` `HiTom` |
+| 51–58 | `Ride1` `China` `RBell` `Tamb` `Splsh` `CowBl` `Crsh2` `VSlap` |
+| 59–66 | `Ride2` `HBngo` `LBngo` `MHCng` `OHCng` `LCnga` `HTimb` `LTimb` |
+| 67–74 | `HAgog` `LAgog` `Cabsa` `Mrcas` `SWhis` `LWhis` `SGuir` `LGuir` |
+| 75–82 | `Clavs` `HWBlk` `LWBlk` `MCuic` `OCuic` `MTri` `OTri` `Shakr` |
+| 83–87 | `JBell` `BTree` `Cstnt` `MSurd` `OSurd` |
+
+The keys from 12 to 127 that are not in the table are `key12`, `key13` and so on. A drum is not a number and has no steps: `transpose`, `invert`, `mirror`, `map_notes` and a melody's `transpose` and `map` leave drums as they are, so a phrase of melody and drums can be moved as a whole, and `'Kick1' + 1` is an error.
+
+**A notation of its own.** An instrument or a lane may have a notation other than the song's: `notation`, in §7.3 and §7.4, takes what `tuning` takes, or `"General MIDI drums"`. It is how the project shows the notes and how the editor types them, and it is how a melody string on that lane is read: in the notation of the lane's instrument if it has one, else in the lane's, else in the song's.
+
+```
+let PELOG = { name: "Pelog", cents: [0, 120, 270, 540, 670, 785, 950], names: ["C", "D", "E", "F", "G", "A", "B"] }
+instrument GONG { wave: "triangle", notation: PELOG }
+lane gong { inst: GONG }
+melody(gong, at(1), "C4:4 E4:4 G4:8")            // degrees 0, 2 and 4 of the pelog
+hit(gong, at(2), note("E4", GONG) + 1, 180)      // the degree above its E
+hit(gong, at(3), 'E4', 180)                      // the song's E, here as anywhere
+```
+
+A number is **always** a step of the song's notation, and so is `'E4'`, whichever lane plays it. A pitch of another notation is a value of its own, a `pitch`, that keeps the notation it is of: `note()`, `notes()` and `midi()` make one when given a `notation`.
+
+- `p + n` and `p - n` move it by steps of its own notation, and `p - q` is the steps between two pitches of one notation, which can also be compared (`<`), sorted, and given to `min`, `max` and `clamp`. Pitches of two notations cannot be reckoned together, and a pitch cannot be compared with a number.
+- `transpose`, `invert` and `map_notes` move each note of a phrase in the notation it was written in.
+- `nearest_chord` and `chord_line` work in the notation of the pitches they are given; the chords' roots and intervals are then counted in its steps: `degree("F", GONG)`.
+- A notation that is the song's own, however it is written, is the song's: its pitches are numbers.
+
 ### 7.3 `instrument`
 
 ```
@@ -325,7 +361,7 @@ Every instrument also takes:
 | Option | Default | |
 |---|---|---|
 | `name` | the soundfont's or pack's name; else the instrument's own | The instrument's name in the project |
-| `retune` | `true` for soundfont presets and layers, `false` otherwise | Whether the song's `retune` measures this instrument — drums and noises are better left out, and a waveform is in tune already |
+| `retune` | `true` for soundfont presets and layers, `false` otherwise | Whether the song's `retune` measures this instrument — noises are better left out, and a waveform is in tune already. A note written as a drum (§7.2) is never measured |
 | `layer_gain` | — | (A layered preset from a soundfont or a pack.) Decibels applied to every one of its layers, as the layer-mix octet that comes nearest (TAUD_FILE_FORMAT.md §7.10) |
 | `keep_layers` | all | (The same.) Which of its layers to keep, numbered from 0; the others are removed |
 | `min_fadeout` | — | Every zone fades out at least this fast (in the engine's fadeout units, which a soundfont's release becomes at the song's tempo) |
@@ -336,6 +372,7 @@ Every instrument also takes:
 | `percussion` | `false` | (Layers, an FM rack, an OPL, a PSG or a formant instrument.) Marks the instrument as percussion |
 | `random_phase` | `false` | (An FM rack.) Every note starts a random fraction of a period into the rack's sound rather than at the same point, so repeated and overlapping notes do not reinforce or cancel each other the same way every time; the rack's timbre is unchanged (TAUD_FILE_FORMAT.md §7.7). Off unless asked for, so a program builds the song it always did |
 | `strict` | `false` | (Layers.) Strict layering: a layer whose own zones do not cover a note stays silent for it, rather than falling back to its base sample (TAUD_FILE_FORMAT.md §7.5) |
+| `notation` | — | A notation of its own (§7.2), ahead of its lane's and the song's; or `"follow"`, to be shown in the lane's or the song's whatever it plays. Without it, an instrument whose every note is a drum is shown in General MIDI drums, as the editor shows any drum kit. A pack's instrument does not bring the notation it had there |
 | `chain` | none | Its mixing chain (§7.7): a chain declared with `chain NAME { … }`, which instruments share, or a record of the same pieces, a chain of its own |
 
 **Layers.** Each layer is a record:
@@ -345,7 +382,7 @@ Every instrument also takes:
 | `inst` | — | **Required.** The instrument it sounds |
 | `gain` | 0 | Its level, in decibels |
 | `detune` | 0 | Its detune, in cents |
-| `notes` | every pitch | The pitches it answers: a range such as `'C3'..'C5'` |
+| `notes` | every pitch | The pitches it answers: a range such as `'C3'..'C5'`, or the two ends in a list, `['Snar1', 'Snar2']`, which may be drums or pitches of any notation; one drum alone, `'Kick1'`, is that drum's key — so a kit can be made of any instruments, a layer for each drum |
 | `vols` | every volume | The volumes it answers, in the song's units (0–255; 0–63 in a legacy-format song). The instrument keeps them in steps of four (a legacy-format song's volumes are those steps): each end answers the whole step its volume falls in, so `64..127` answers 64 to 127 and `65..126` the same |
 | `fixed` | — | A pitch it always plays, whatever note triggers it — a click, a breath, a noise bed (no `detune` then) |
 
@@ -518,6 +555,7 @@ A lane is one of the song's monophonic parts; declaring one binds its name. Lane
 | `label` | the lane's name | What the lane's patterns are named after |
 | `trim` | 1 | Every volume the lane sets is multiplied by this (`db(-3)` is a trim of −3 dB) |
 | `jitter` | 0 | Every volume the lane sets moves by up to this much either way, by a fixed noise (§11), in the song's volume units |
+| `notation` | the song's | A notation of its own (§7.2), for the notes of instruments that have none |
 
 ### 7.5 `section`
 
@@ -766,15 +804,15 @@ A line written as a string of notes. **Returns** music spanning its notes and re
 | `vol` | volume | `none` | The volume of every note without an `@` of its own; none writes none |
 | `vib` | list of two whole numbers, each 0–255 | `none`, which is `[$7D, $14]` | `[speed, depth]` of the `v` vibratos |
 | `glide_rows` | whole number, at least 1 | `1` | How many rows a `~` glide takes to arrive |
-| `transpose` | whole number | `0` | Steps added to every note |
+| `transpose` | whole number | `0` | Steps added to every note, drums excepted |
 | `ring` | bool, by truth | `false` | When true, no key-offs at all — for bells and plucks |
-| `map` | function: pitch → pitch | `none` | Every note's pitch, after `transpose`, passes through it; it must return a whole number. `map: fn(p) => mirror(p, 'C4')` turns the line upside down |
+| `map` | function: pitch → pitch | `none` | Every note's pitch, after `transpose`, passes through it, drums excepted; it must return a pitch. `map: fn(p) => mirror(p, 'C4')` turns the line upside down |
 
 The tokens:
 
 | Token | |
 |---|---|
-| `D5:2` | The note D5, lasting 2 rows. The name is a note of the song's notation (§7.2); the length a whole number, at least 1 |
+| `D5:2` | The note D5, lasting 2 rows. The name is a note of the notation the lane is read in — its instrument's, else its own, else the song's (§7.2) — or a drum; the length a whole number, at least 1 |
 | `~F5:4` | Glide into F5 from the note before (no new attack), arriving in `glide_rows` rows. With no note before it, it is struck as a note |
 | `r:3` | A rest of 3 rows: the note before is keyed off |
 | `…@40` | This note's volume, written in digits (else `vol`) |
@@ -859,7 +897,7 @@ The music played on another lane: every lane's cells move to `lane`. A note that
 
 #### `transpose(x, steps)`
 
-Every note moved by `steps` — glides too; their speeds stay. (`transpose` of a list of pitches: §8.8.) **Returns** music.
+Every note moved by `steps` of the notation it was written in — glides too; their speeds stay. Drums stay as they are. (`transpose` of a list of pitches: §8.8.) **Returns** music.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -868,7 +906,7 @@ Every note moved by `steps` — glides too; their speeds stay. (`transpose` of a
 
 #### `invert(x, axis)`
 
-Every note reflected through the axis: `2 × axis − pitch`. (`invert` of a list of pitches: §8.8.) **Returns** music.
+Every note reflected through the axis: `2 × axis − pitch`. The axis is of the notation the notes were written in. Drums stay as they are. (`invert` of a list of pitches: §8.8.) **Returns** music.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -877,12 +915,12 @@ Every note reflected through the axis: `2 × axis − pitch`. (`invert` of a lis
 
 #### `map_notes(music, f)`
 
-Every note's pitch through `f`. Key-offs, cuts and fades pass untouched. **Returns** music.
+Every note's pitch through `f`. Key-offs, cuts, fades and drums pass untouched. **Returns** music.
 
 | Argument | Type | Default | |
 |---|---|---|---|
 | `music` | music | required | The notes |
-| `f` | function: pitch → pitch | required | Called with each note's pitch; must return a whole number |
+| `f` | function: pitch → pitch | required | Called with each note's pitch; must return a pitch |
 
 #### `map_vols(music, f)`
 
@@ -966,7 +1004,7 @@ The music `f` makes from what the rest of the song writes on `lane` from `from` 
 
 ```
 // a ride in eighths, except where a crash is struck
-for r in 0..<14 by 2 { under(hit(cym, at(bar, r), midi(51), 40)) }
+for r in 0..<14 by 2 { under(hit(cym, at(bar, r), 'Ride1', 40)) }
 // a second voice a major third over whatever the lead plays in bars 9–16
 follow(lead, at(9), at(17), fn(heard) => [hit(harmony, at(9) + i, c.note + 10, 30) for i, c in heard if c != none and type(c.note) == "number"])
 ```
@@ -981,7 +1019,7 @@ A cell reads as a record holding only the fields the cell has:
 |---|---|---|
 | `lane` | lane | From `cells()` only |
 | `row` | whole number | From `cells()` only |
-| `note` | pitch, `"off"`, `"cut"`, `"fade"` or none | A note (its pitch, or none when it lies between the notation's steps), a key-off, a note cut or a note fade |
+| `note` | pitch, `"off"`, `"cut"`, `"fade"` or none | A note (its pitch as it was written — a number, a pitch of another notation or a drum — or none when it lies between the notation's steps), a key-off, a note cut or a note fade |
 | `inst` | instrument | The cell names an instrument (every note does) |
 | `vol` | number | The volume column sets a volume |
 | `vol_cmd` | `true` | The volume column holds a command (a slide or fine slide) instead |
@@ -1020,41 +1058,48 @@ Whether the music writes anything on that row of that lane. **Returns** a bool.
 
 ### 8.8 Pitches and chords
 
-#### `note(name)`
+#### `note(name, notation)`
 
-**Returns** the pitch a note name names (§7.2): `note("Cp4")` is `'Cp4'`. Unlike `'…'`, the name can be made at run time: `note("C${octave}")`.
+**Returns** the pitch a note name names (§7.2): `note("Cp4")` is `'Cp4'`. Unlike `'…'`, the name can be made at run time, `note("C${octave}")`, and read in another notation: `note("E4", GONG)`.
 
 | Argument | Type | Default | |
 |---|---|---|---|
-| `name` | string | required | A degree name and a period number, as §7.2 spells them. Case matters |
+| `name` | string, or whole number | required | A degree name and a period number, as §7.2 spells them, or a drum's name. Case matters. Or the pitch as a number of steps from degree 0 of period 0: `note(0, GONG)` |
+| `notation` | notation | `none`: the song's | The notation to read it in |
 
-#### `notes(names)`
+#### `notes(names, notation)`
 
 **Returns** a list of pitches, one for each name in the string; an empty list for an empty string.
 
 | Argument | Type | Default | |
 |---|---|---|---|
 | `names` | string | required | Note names separated by spaces or line breaks: `"C4 E4 G4"` |
+| `notation` | notation | `none`: the song's | The notation to read them in |
 
 #### `note_name(pitch)`
 
-**Returns** the name of a pitch, as a string: `"Cp4"`.
+**Returns** the name of a pitch in its own notation, as a string: `"Cp4"`, `"Kick1"`.
 
 | Argument | Type | Default | |
 |---|---|---|---|
 | `pitch` | pitch | required | Any pitch, even one off the pattern grid |
 
-#### `degree(name)`
+#### `degree(name, notation)`
 
 **Returns** the number of a degree, 0 to `period()` − 1: `degree("Bb")` is 26 in 31-TET.
 
 | Argument | Type | Default | |
 |---|---|---|---|
 | `name` | string | required | A degree name with no period number |
+| `notation` | notation | `none`: the song's | The notation whose degree it is. General MIDI drums have none |
 
-#### `period()`
+#### `period(notation)`
 
-Takes no arguments. **Returns** the number of steps in one period of the song's notation: 31 in 31-TET.
+**Returns** the number of steps in one period of the notation: 31 in 31-TET.
+
+| Argument | Type | Default | |
+|---|---|---|---|
+| `notation` | notation | `none`: the song's | The notation. General MIDI drums have no period |
 
 #### `word(pitch)`
 
@@ -1064,17 +1109,26 @@ Takes no arguments. **Returns** the number of steps in one period of the song's 
 |---|---|---|---|
 | `pitch` | pitch | required | The pitch |
 
-#### `midi(key)`
+#### `midi(key, notation)`
 
-**Returns** the pitch nearest a MIDI key (60 is C4), a tie going to the lower step — what a General MIDI drum map needs.
+**Returns** the pitch nearest a MIDI key (60 is C4), a tie going to the lower step. For a drum, use `drum()`: the nearest step of a tuning with fewer than twelve steps to the octave may be another drum's.
 
 | Argument | Type | Default | |
 |---|---|---|---|
 | `key` | whole number, 0–127 | required | The MIDI key |
+| `notation` | notation | `none`: the song's | The notation the pitch is of |
+
+#### `drum(which)`
+
+**Returns** a General MIDI drum (§7.2), at exactly its key's pitch whatever the tuning: `drum(36)` and `drum("Kick1")` are `'Kick1'`.
+
+| Argument | Type | Default | |
+|---|---|---|---|
+| `which` | whole number, 12–127; or string | required | The drum's MIDI key, or its name |
 
 #### `mirror(pitch, axis)`
 
-**Returns** the pitch reflected through the axis: `2 × axis − pitch`.
+**Returns** the pitch reflected through the axis: `2 × axis − pitch`. The two are of one notation. A drum is returned as it is.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1083,7 +1137,7 @@ Takes no arguments. **Returns** the number of steps in one period of the song's 
 
 #### `transpose(x, steps)`
 
-**Returns** a new list, every pitch moved by `steps`. (`transpose` of music: §8.5.)
+**Returns** a new list, every pitch moved by `steps` of its own notation, drums excepted. (`transpose` of music: §8.5.)
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1092,7 +1146,7 @@ Takes no arguments. **Returns** the number of steps in one period of the song's 
 
 #### `invert(x, axis)`
 
-**Returns** a new list, every pitch reflected through the axis. (`invert` of music: §8.5.)
+**Returns** a new list, every pitch reflected through the axis, drums excepted. (`invert` of music: §8.5.)
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1121,7 +1175,7 @@ A **chord** (§4.1) is a record with `root` (a degree number) and `ivs` (its int
 
 #### `nearest_chord(prev, chord, lo, hi, n, need_root)`
 
-The notes of `chord` that move least from the notes `prev`. **Returns** a list of `n` pitches, ascending, every one within `lo`…`hi` and of the chord's pitch classes, covering as many of its classes as `n` allows — the root among them when `need_root` — and moving the least in total from `prev`, note by note (what harmony textbooks call smooth voice leading). Ties go to the lower spelling. It is an error when no spelling fits.
+The notes of `chord` that move least from the notes `prev`. **Returns** a list of `n` pitches, ascending, every one within `lo`…`hi` and of the chord's pitch classes, covering as many of its classes as `n` allows — the root among them when `need_root` — and moving the least in total from `prev`, note by note (what harmony textbooks call smooth voice leading). Ties go to the lower spelling. It is an error when no spelling fits. All the pitches are of one notation, and the result is of it too.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1140,7 +1194,7 @@ let voicings = scan(CHORDS, notes("C4 E4 G4"), fn(prev, ch) => nearest_chord(pre
 
 #### `chord_line(chords, lo, hi, key, per, role, scale, start, end, variety, against)`
 
-A line — a melody, or with `role: "bass"` a bass — over a chord progression, TML 2's alone. **Returns** a list of pitches, `per` for each chord, every one within `lo`…`hi`.
+A line — a melody, or with `role: "bass"` a bass — over a chord progression, TML 2's alone. **Returns** a list of pitches, `per` for each chord, every one within `lo`…`hi`, of the notation `lo` and `hi` are of.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1213,7 +1267,7 @@ Not a function: the number π.
 
 #### `min(values…)`, `max(values…)`
 
-**Returns** the smallest, or the largest, of the numbers.
+**Returns** the smallest, or the largest, of the numbers, or of pitches of one notation.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1221,7 +1275,7 @@ Not a function: the number π.
 
 #### `clamp(x, lo, hi)`
 
-**Returns** `x` held within `lo`…`hi`: `lo` when it is below, `hi` when it is above. When `lo` is above `hi`, the result is `hi`.
+**Returns** `x` held within `lo`…`hi`: `lo` when it is below, `hi` when it is above. When `lo` is above `hi`, the result is `hi`. The three may be pitches of one notation instead of numbers.
 
 | Argument | Type | Default | |
 |---|---|---|---|
@@ -1319,7 +1373,7 @@ A range, as `a..<b by step` writes it (§5): `range(n)` is `0..<n`. **Returns** 
 
 | Argument | Type | Default | |
 |---|---|---|---|
-| `xs` | list of numbers, or of strings | required | What to sort. Numbers and strings cannot be mixed |
+| `xs` | list of numbers, of strings, or of pitches of one notation | required | What to sort. The kinds cannot be mixed |
 | `key` | function: item → number or string | `none`: the items themselves | Called once for each item; the items are sorted by what it returns |
 
 #### `map(xs, f)`
@@ -1732,6 +1786,7 @@ Additions that leave every program building as it did:
 | 2026-11-04 | `chord_line`, a melody or bass line made from a chord progression (§8.8; TML 2) |
 | 2026-11-05 | Lyric instruments, `lyrics` (§7.3) |
 | 2026-11-20 | Drawn syllables in `lyrics` (`*`, `(`, `)`) and the lyrics' `seed` (§7.3) |
+| 2026-12-23 | General MIDI drums by name in any tuning, `'Kick1'` and `drum()`; a notation of a lane's or an instrument's own, `notation`, and pitches of it, the `notation` argument of `note`, `notes`, `degree`, `period` and `midi` (§7.2; TML 2) |
 
 Changes to what a TML 2 program builds (a TML 1 program builds as it did):
 

@@ -14,7 +14,8 @@
 // certain cells and never one another.
 //
 // The cells are the score's own (music.js): note (a 4096-TET word or an
-// ending), inst (an instrument), vol, volRaw/volSel (a volume-column command),
+// ending), of (the Pitch a note of another notation than the song's was
+// written as, which goes wherever the note does), inst (an instrument), vol, volRaw/volSel (a volume-column command),
 // panRaw, az/el (a position), fx/arg, fx2/arg2 — plus `cap`, the fields a
 // preview captured ({field: true}), present only while one is being taken.
 // When a note from elsewhere wins over an ending the previewed call made,
@@ -86,6 +87,7 @@ export function mergeCells(score, lane, row, a, b) {
         continue;
       }
     }
+    if (k === "note" || k === "of") throw score.clash(lane, row, "note", a.of ?? a.note, b.of ?? b.note);
     throw score.clash(lane, row, k, old, v);
   }
   // the volume column holds a volume or a command, not both
@@ -429,7 +431,7 @@ export function cellRecord(score, c, lane = null, row = null) {
   if (row !== null) out.m.set("row", row);
   if (c.note !== undefined) {
     out.m.set("note", c.note === KEY_OFF ? "off" : c.note === NOTE_CUT ? "cut" : c.note === NOTE_FADE ? "fade"
-      : (score.tuning.stepOfWord(c.note) ?? null));
+      : (c.of ?? score.tuning.stepOfWord(c.note) ?? null));
   }
   if (c.inst !== undefined) out.m.set("inst", c.inst.handle);
   if (c.vol !== undefined) out.m.set("vol", c.vol);

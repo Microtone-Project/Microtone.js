@@ -8,7 +8,7 @@
 
 import {
   Builtin, Rec, Range, Closure, MotifError, asNumber, asInt, asString, asList, asRecord, asFunction,
-  checkSize, equal, fail, show, toList, typeName, truthy,
+  checkSize, equal, fail, show, toList, typeName, truthy, Pitch, oneNotation,
 } from "./values.js";
 
 /**
@@ -81,6 +81,7 @@ export function keyedRandom(seed, keys) {
 function cmpValues(a, b) {
   if (typeof a === "number" && typeof b === "number") return a - b;
   if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  if (a instanceof Pitch && b instanceof Pitch && a.tuning === b.tuning) return a.step - b.step;
   throw fail(`cannot sort ${typeName(a)} against ${typeName(b)}`);
 }
 
@@ -127,7 +128,13 @@ export function stdlib(state) {
     new Builtin("atan2", "y, x", (_, y, x) => Math.atan2(asNumber(y, "y"), asNumber(x, "x"))),
     new Builtin("min", "...values", (_, ...xs) => extreme(xs, "min", Math.min)),
     new Builtin("max", "...values", (_, ...xs) => extreme(xs, "max", Math.max)),
-    new Builtin("clamp", "x, lo, hi", (_, x, lo, hi) => Math.min(asNumber(hi, "hi"), Math.max(asNumber(lo, "lo"), asNumber(x, "x")))),
+    new Builtin("clamp", "x, lo, hi", (_, x, lo, hi) => {
+      if (x instanceof Pitch) {
+        const { steps, give } = oneNotation([[x, "x"], [lo, "lo"], [hi, "hi"]]);
+        return give(Math.min(steps[2], Math.max(steps[1], steps[0])));
+      }
+      return Math.min(asNumber(hi, "hi"), Math.max(asNumber(lo, "lo"), asNumber(x, "x")));
+    }),
     new Builtin("db", "decibels", (_, d) => 10 ** (asNumber(d, "decibels") / 20)),
 
     // ── lists ──
@@ -395,5 +402,9 @@ export function stdlib2(state) {
 function extreme(xs, name, f) {
   const l = xs.length === 1 && (Array.isArray(xs[0]) || xs[0] instanceof Range) ? asList(xs[0], name) : xs;
   if (!l.length) throw new MotifError(`${name}() of nothing`);
+  if (l.some((v) => v instanceof Pitch)) {
+    const { steps, give } = oneNotation(l.map((v, i) => [v, `argument ${i + 1} of ${name}()`]));
+    return give(f(...steps));
+  }
   return f(...l.map((v) => asNumber(v, `an argument of ${name}()`)));
 }

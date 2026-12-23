@@ -1,6 +1,7 @@
 // Taud Motif Language (TML) — values. What a TML program computes with: number
 // (a double), string, bool, none (null), list (a JS array), record (Rec),
-// function (Closure / Builtin), range (Range), phrase (Phrase: music, in TML 2)
+// function (Closure / Builtin), range (Range), phrase (Phrase: music, in TML 2),
+// pitch (Pitch: one of a notation that is not the song's, a drum among them)
 // and the opaque handles a host adds (a lane, an instrument), which expose
 // read-only fields. Plus the checks every builtin uses to turn a wrong type
 // into a sentence.
@@ -60,6 +61,17 @@ function parseDefault(s) {
   throw new Error(`bad builtin default ${s}`);
 }
 
+/**
+ * A pitch of a notation that is not the song's (TML 2): a step of that
+ * notation, which it keeps with it. A plain number is always a step of the
+ * SONG's notation, so the two can never be taken for one another. A tuning
+ * makes each of its pitches once (Tuning.at), so equal pitches are one value
+ * and `===` compares them. A drum is one too: a General MIDI key.
+ */
+export class Pitch {
+  constructor(tuning, step) { this.tuning = tuning; this.step = step; }
+}
+
 /** A host value with read-only fields (a lane, an instrument). */
 export class Handle {
   constructor(kind, fields) { this.kind = kind; this.fields = fields; }
@@ -106,6 +118,7 @@ export function typeName(v) {
   if (v instanceof Closure || v instanceof Builtin) return "function";
   if (v instanceof Handle) return v.kind;
   if (v instanceof Phrase) return "phrase";
+  if (v instanceof Pitch) return v.tuning.drums ? "drum" : "pitch";
   return "value";
 }
 
@@ -168,6 +181,7 @@ export function show(v, nested = false) {
   if (v instanceof Closure) return `fn ${v.name ?? "(anonymous)"}`;
   if (v instanceof Builtin) return `fn ${v.name}`;
   if (v instanceof Handle) return `${v.kind} ${v.fields.name ?? ""}`.trim();
+  if (v instanceof Pitch) return v.tuning.nameOf(v.step);
   if (v instanceof Phrase) {
     let n = 0;
     const names = [];
@@ -189,6 +203,44 @@ export function asInt(v, what) {
   if (!Number.isInteger(v)) throw fail(`${what} must be a whole number, not ${fmtNumber(v)}`);
   return v;
 }
+// ── pitches of other notations ──
+
+/** A pitch: a step of the song's notation, or a pitch of another's. */
+export function asPitch(v, what) {
+  return v instanceof Pitch ? v : asInt(v, what);
+}
+/** `p` moved `n` steps of its own notation. A drum has no steps to move by. */
+export function movePitch(p, n) {
+  if (!(p instanceof Pitch)) return p + n;
+  if (p.tuning.drums) throw fail(`${show(p)} is a drum, so there are no steps to move it by: drum(key) names a drum by its General MIDI key`);
+  return p.tuning.at(p.step + n);
+}
+/** What is not a drum through `f`: nothing transposes a drum. */
+export function exceptDrums(p, f) {
+  return p instanceof Pitch && p.tuning.drums ? p : f(p);
+}
+/**
+ * Pitches that are reckoned with together ([value, what it is called], a null
+ * value passing through) → {tuning, steps, give}: their steps, the notation
+ * they are all of (null: the song's), and `give(step)`, a step as a pitch of
+ * it. Two notations at once are an error.
+ */
+export function oneNotation(items) {
+  let tuning = null, first = null;
+  const steps = items.map(([v, what]) => {
+    if (v === null) return null;
+    const p = asPitch(v, what);
+    const t = p instanceof Pitch ? p.tuning : null;
+    if (first === null) { first = what; tuning = t; }
+    else if (t !== tuning) {
+      const of = (x) => (x ? x.name : "the song's notation");
+      throw fail(`${first} is a pitch of ${of(tuning)} and ${what} one of ${of(t)}: their steps cannot be reckoned together`);
+    }
+    return t ? p.step : p;
+  });
+  return { tuning, steps, give: (s) => (tuning ? tuning.at(s) : s) };
+}
+
 export function asString(v, what) {
   if (typeof v !== "string") throw fail(`${what} must be a string, not ${typeName(v)}`);
   return v;

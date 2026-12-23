@@ -51,6 +51,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: the note above each Timeline lane turned yellow for many notes that were exactly on their period, because the display dropped the finest part of the pitch. Yellow now means what it says: a vibrato, an arpeggio or a tone portamento has taken the pitch between two periods.
 - Fixed: long `E` and `F` slides went slightly out of tune in songs whose tone mode is **Amiga period** or linear frequency, by up to about a cent, because every row rounded the pitch. They now go from period to period exactly, as on an Amiga, so songs that use them sound very slightly different.
 
+**Motif writes drums by name, and tunes each instrument its own way.**
+
+- `'Kick1'`, `'Snar1'`, `'HHCls'` and the other General MIDI drums are pitches in any tuning: `hit(drums, 0, 'Kick1')`, or a whole bar as `"Kick1:4 HHCls:4 Snar1:4 HHOpn:4"`. Each plays exactly its own key. `midi(37)` gives the nearest step instead, which in 8-TET plays the snare where the side stick was asked for.
+- Transposing or inverting music leaves its drums alone, and `drum(36)` names a drum by its MIDI key.
+- An instrument or a lane takes a `notation` of its own. Its melodies are read in that notation, and the built project shows and types them in it.
+- `note("E4", GONG)` is a pitch of that instrument's notation, and adding to it moves by that notation's steps. `'E4'` stays the song's own E on every lane.
+- A layer can answer one drum's key (`notes: 'Kick1'`), so a drum kit can be made of any instruments, a layer for each drum.
+
 ## Version 5.4.2 (2026-12-22)
 
 **Every layer of a layered instrument has a mixing chain that works**: a chain on a layer is now heard, ahead of the layered instrument's own chain, as its Mixing tab always suggested.

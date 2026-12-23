@@ -17,8 +17,10 @@
 import { MotifError } from "./lexer.js";
 import {
   Builtin, Handle, Rec, Range, asNumber, asInt, asString, asList, asRecord, asFunction, fail, typeName,
+  Pitch, asPitch, movePitch, exceptDrums, oneNotation,
 } from "./values.js";
-import { tuningFrom } from "./tuning.js";
+import { tuningFrom, notationFrom, Drums } from "./tuning.js";
+import { NOTA_SLOTS, buildNotaPayload } from "../doc/notation.js";
 import { mulberry32, keyedRandom } from "./stdlib.js";
 import { chordLine } from "./chordline.js";
 import { FM_MAX_OPERATORS, META_MAX_LAYERS, FM_WORD_OSC, FM_WORD_MOD, FM_WORD_FB, FmOp } from "../../core/engine/inst.js";
@@ -91,6 +93,7 @@ const INSTRUMENT = {
   nna: oneOf({ off: 0, cut: 1, continue: 2, fade: 3 }), keep_layers: any,
   envelope: any, sustain: any, strict: bool, percussion: bool, random_phase: bool,
   chain: any,                                      // its mixing chain
+  notation: any,                                   // how its notes are written and shown
 };
 const LAYER = { inst: any, gain: num(-86, 24), detune: num(-9600, 9600), notes: any, vols: any, fixed: any };
 const OPERATOR = { inst: any, level: num(-86, 24), ratio: num(1 / 256, 256), detune: num(-9600, 9600), notes: any, vols: any, fixed: any };
@@ -160,7 +163,7 @@ const FORMANT_CONSONANT = { consonant: any, tilt: int(-128, 127), gain: num(-86,
 /** The waveform a formant instrument is sung with when the program names none:
  *  the textbook glottal source. */
 const FORMANT_SOURCE_WAVE = "saw";
-const LANE = { inst: any, pan: int(0, 511), label: str, trim: num(0, 1000), jitter: int(0, 255) };
+const LANE = { inst: any, pan: int(0, 511), label: str, trim: num(0, 1000), jitter: int(0, 255), notation: any };
 
 // The master block: snake_case spellings of the engine's mastering record.
 const MASTER = {
@@ -208,6 +211,10 @@ export class Score {
     this.lanes = [];
     this.sections = [];
     this.master = null;
+    /** General MIDI's drums, whose names are pitches in any tuning. */
+    this.drums = new Drums();
+    /** Every notation the program has named, by what makes it one (Tuning.key). */
+    this.notations = new Map();
     this.seed = 1;
     this.random = mulberry32(1);
     this.log = log;
@@ -224,6 +231,76 @@ export class Score {
 
   needSong(what) {
     if (!this.song) throw fail(`${what} needs the song first: start the file with song { … }`);
+  }
+
+  // ── notations ──
+  // A note is written in its instrument's notation, else its lane's, else the
+  // song's — the order the grids spell it in (TAUD_FILE_FORMAT.md §9.20). A
+  // plain number is a step of the song's; a pitch of any other is a Pitch.
+
+  /** The notation `v` says: an instrument's, a lane's (a note's there, on its
+   *  own instrument), or one as a song's `tuning` gives it, the drums' too. */
+  notationOf(v, what) {
+    this.needSong(what);
+    if (v === null) return this.tuning;
+    if (v instanceof Handle && v.kind === "instrument") return v.instrument.notation ?? this.tuning;
+    if (v instanceof Handle && v.kind === "lane") return this.notationAt(v.lane);
+    const byValue = v instanceof Rec ? (this.notationRecs ??= new WeakMap()) : (this.notationNames ??= new Map());
+    let t = byValue.get(v);
+    if (t) return t;
+    if (!(v instanceof Rec) && typeof v !== "string" && typeof v !== "number") {
+      throw fail(`${what} is a notation: its name, its number, a record as the song's tuning takes, or an instrument or lane that has one — not ${typeName(v)}`);
+    }
+    t = notationFrom(v, v instanceof Rec ? v.m : null, this.drums);
+    t.setFine(this.wide);
+    if (this.notations.size === 0) this.notations.set(this.tuning.key, this.tuning);
+    // one notation is one Tuning, however often it is written out
+    t = this.notations.get(t.key) ?? t;
+    this.notations.set(t.key, t);
+    byValue.set(v, t);
+    return t;
+  }
+
+  /** The notation notes on `lane` are written in, `inst` playing them. */
+  notationAt(lane, inst = lane.instrument) {
+    return inst.notation ?? lane.notation ?? this.tuning;
+  }
+
+  /** Step `s` of notation `t` as a program holds it. */
+  pitchOf(t, s) { return t === this.tuning ? s : t.at(s); }
+
+  /** A note name in notation `t` → the pitch. A drum's name is a drum in every
+   *  notation: no notation has a degree called anything like it. (TML 1 knows
+   *  no pitch but the song's.) */
+  parsePitch(text, t = this.tuning) {
+    if (this.version < 2) return t.parse(text);
+    const name = String(text).trim();
+    const key = this.drums.byName.get(name);
+    if (key !== undefined) return this.drums.at(key);
+    try {
+      return this.pitchOf(t, t.parse(name));
+    } catch (err) {
+      const drum = t.drums ? "" : this.drums.suggest(name);
+      if (drum) err.message += drum;
+      throw err;
+    }
+  }
+
+  /** The project's `nota` section: the custom notations it shows — the song's,
+   *  then the instruments' and the lanes' as they are declared — each given
+   *  its slot. Null when it needs none. */
+  customNotations() {
+    const shown = [this.tuning, ...this.instruments.map((i) => i.notation), ...this.lanes.map((l) => l.notation)];
+    const custom = [...new Set(shown.filter((t) => t?.def))];
+    if (custom.length > NOTA_SLOTS) throw fail(`a project holds ${NOTA_SLOTS} custom notations, and this song's lanes and instruments have ${custom.length}`);
+    custom.forEach((t, k) => t.setSlot(k));
+    return custom.length ? buildNotaPayload(custom.map((t) => t.rounded)) : null;
+  }
+
+  /** A lane's or an instrument's `notation` option (TML 2). */
+  ownNotation(v, what) {
+    if (this.version < 2) throw fail(`${what} is for tml 2`);
+    return v === null ? null : this.notationOf(v, what);
   }
 
   // ── declarations ──
@@ -245,6 +322,7 @@ export class Score {
     const rec = value.m.get("tuning");
     this.tuning = tuningFrom(rec instanceof Rec ? null : (o.tuning ?? "12-TET"), rec instanceof Rec ? rec.m : null);
     this.tuning.setFine(format === 3);
+    this.drums.setFine(format === 3);
     this.song = {
       title: o.title ?? "", composer: o.composer ?? "", copyright: o.copyright ?? "", message: o.message ?? "",
       a4: o.a4 ?? 440, tempo: o.tempo ?? 125, speed: o.speed ?? 6,
@@ -300,7 +378,11 @@ export class Score {
       fadeout: o.fadeout ?? null, nna: o.nna ?? null, keepLayers: null,
       strict: o.strict ?? false, percussion: o.percussion ?? false, randomPhase: o.random_phase ?? false,
       chain: has("chain") ? this.chainFor(o.chain, `${what}'s chain`) : null,
+      // how its notes are written and shown: null follows the lane or the
+      // song (a drum kit is then shown in drums); "follow" says so for good
+      notation: null, follow: o.notation === "follow",
     };
+    if (has("notation") && !(inst.follow && this.version >= 2)) inst.notation = this.ownNotation(o.notation, `${what}'s notation`);
     if (kind === "sf2") {
       if (!has("bank") || !has("program")) throw fail(`${what} needs bank and program: the soundfont preset it plays`);
       inst.bank = o.bank;
@@ -357,18 +439,21 @@ export class Score {
     return inst.handle;
   }
 
-  /** A pitch range → [low word, high word]: `'C3'..'C5'`, or [low, high]. */
+  /** A pitch range → [low word, high word]: `'C3'..'C5'`, [low, high], or one
+   *  pitch of a notation that is not the song's (a drum), alone. */
   noteRange(v, what) {
     if (v === undefined) return [0x0000, 0xffff];
     let lo, hi;
     if (v instanceof Range) { lo = v.from; hi = v.inclusive ? v.to : v.to - 1; }
+    else if (v instanceof Pitch) { lo = v; hi = v; }
     else {
       const xs = asList(v, what);
       if (xs.length !== 2) throw fail(`${what} is a range of pitches, like 'C3'..'C5'`);
-      lo = asInt(xs[0], what); hi = asInt(xs[1], what);
+      lo = asPitch(xs[0], what); hi = asPitch(xs[1], what);
     }
-    if (hi < lo) throw fail(`${what} runs backwards`);
-    return [this.tuning.word(lo), this.tuning.word(hi)];
+    const words = [this.word(lo), this.word(hi)];
+    if (words[1] < words[0]) throw fail(`${what} runs backwards`);
+    return words;
   }
 
   /**
@@ -401,7 +486,7 @@ export class Score {
     let fixed = null;
     if (o.fixed !== undefined) {
       if (o.detune !== undefined) throw fail(`${what}: a fixed-pitch layer has no detune`);
-      fixed = this.tuning.word(asInt(o.fixed, `${what}'s fixed pitch`));
+      fixed = this.word(asPitch(o.fixed, `${what}'s fixed pitch`));
     }
     // TML 2 keeps an instrument's pitches at 65536-TET (file format §9.18):
     // a value in 4096-TET units carrying sixteenths, which the build splits
@@ -426,7 +511,7 @@ export class Score {
       if (o.ratio !== undefined || o.detune !== undefined) {
         throw fail(`${what}: a fixed-frequency operator has no ratio or detune`);
       }
-      const fixed = this.tuning.word(asInt(o.fixed, `${what}'s fixed pitch`));
+      const fixed = this.word(asPitch(o.fixed, `${what}'s fixed pitch`));
       return { ref, level: o.level ?? 0, detune: fixed, fixed: true, pitchStart, pitchEnd, volStart, volEnd };
     }
     // the operator's frequency ratio is its detune field: +4096 is an octave.
@@ -590,7 +675,7 @@ export class Score {
     if (o.vowel_glide !== undefined) p.glide = Math.round(o.vowel_glide / 2);
     if (o.reference !== undefined) {
       if (p.refNote === 0) throw fail(`${what}: a syllable with no vowel has no reference note (its consonants are sized as at C3)`);
-      const w = this.tuning.word(asInt(o.reference, `${what}'s reference`));
+      const w = this.word(asPitch(o.reference, `${what}'s reference`));
       if (w < 0x20 || w > 0x7fff) throw fail(`${what}'s reference is a pitch up to the note word $7FFF`);
       p.refNote = w;
       // TML 2: a reference between two units keeps its sixteenths in the
@@ -739,6 +824,7 @@ export class Score {
     const lane = {
       id: name, index: at, instrument: inst,
       pan: o.pan ?? null, label: o.label ?? name, trim: o.trim ?? 1, jitter: o.jitter ?? 0,
+      notation: o.notation === undefined ? null : this.ownNotation(o.notation, `lane ${name}'s notation`),
       ev: new Map(),
     };
     lane.handle = new Handle("lane", { name, label: lane.label, index: lane.index, inst: inst.handle, trim: lane.trim });
@@ -828,6 +914,7 @@ export class Score {
     const fmt = (x) => {
       if (k === "inst") return x.id;
       if (k === "note") {
+        if (x instanceof Pitch) return x.tuning.nameOf(x.step);
         if (x === KEY_OFF) return "key-off";
         if (x === NOTE_CUT) return "note cut";
         if (x === NOTE_FADE) return "note fade";
@@ -843,11 +930,16 @@ export class Score {
   has(lane, row) { return lane.ev.has(row); }
   cellAt(lane, row) { return lane.ev.get(row); }
 
-  word(step) { return this.tuning.word(step); }
+  /** A pitch → its note, exactly on its notation's grid. */
+  word(p) { return p instanceof Pitch ? p.tuning.word(p.step) : this.tuning.word(p); }
+
+  /** A pitch as the cell fields that hold it: the note, and — for a pitch of
+   *  another notation than the song's — the pitch it was written as (`of`). */
+  noteFields(p) { return { note: this.word(p), of: p instanceof Pitch ? p : undefined }; }
 
   hit(lane, row, step, vol, fx = null, arg = 0, inst = null, pos = null) {
     this.put(lane, row, {
-      note: this.word(step), inst: inst ?? lane.instrument, vol: vol ?? undefined,
+      ...this.noteFields(step), inst: inst ?? lane.instrument, vol: vol ?? undefined,
       fx: fx === null ? undefined : fx, arg: fx === null ? undefined : arg,
     });
     if (pos) this.put(lane, row, { az: pos.az, el: pos.el });
@@ -860,7 +952,7 @@ export class Score {
   }
 
   glide(lane, row, step, speed) {
-    this.put(lane, row, { note: this.word(step), fx: opByte("G"), arg: speed });
+    this.put(lane, row, { ...this.noteFields(step), fx: opByte("G"), arg: speed });
   }
 
   glideSpeed(from, to, rows) {
@@ -959,7 +1051,7 @@ export class PhraseWriter {
 
   phrase(from, to) { return new Phrase(this.cells, this.soft, from, to); }
 }
-for (const m of ["hit", "keyOff", "glide", "glideSpeed", "word", "clash"]) PhraseWriter.prototype[m] = Score.prototype[m];
+for (const m of ["hit", "keyOff", "glide", "glideSpeed", "word", "noteFields", "clash"]) PhraseWriter.prototype[m] = Score.prototype[m];
 
 /**
  * An FM algorithm in the FM editor's own notation → its RPN words (§7.7).
@@ -1067,7 +1159,15 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     if (v < 0 || v >= score.rows) throw fail(`${what} ${v} is outside the song (rows 0–${score.rows - 1})`);
     return v;
   };
-  const pitch = (v, what = "the pitch") => asInt(v, what);
+  const pitch = (v, what = "the pitch") => asPitch(v, what);
+  /** The notation a builtin's `notation` argument asks for (none: the song's). */
+  const notation = (v) => score.notationOf(v, "notation");
+  /** …for something only a scale has. */
+  const scaleOf = (v, what) => {
+    const t = notation(v);
+    if (t.drums) throw fail(`${what}: ${t.name} has drums, not degrees`);
+    return t;
+  };
   const vol = (v, what = "the volume") => {
     if (v === null) return null;
     asNumber(v, what);
@@ -1086,7 +1186,7 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     const lane = laneOf(laneV);
     let r = row(start, "the melody's start");
     const src = asString(text, "the melody");
-    const t = T();
+    const t = score.notationAt(lane);
     const vibs = vib === null ? [0x7d, 0x14] : asList(vib, "vib").map((x) => asInt(x, "a vibrato value"));
     if (vibs.length !== 2) throw fail("vib is [speed, depth]");
     if (vibs.some((x) => x < 0 || x > 255)) throw fail("vib's speed and depth are 0…255, as vibrato's are");
@@ -1118,8 +1218,10 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
         r += len;
         continue;
       }
-      let step = t.parse(name) + transpose;
-      if (map !== null) step = asInt(callTml(interp, map, [step]), "what map returns");
+      const step = exceptDrums(score.parsePitch(name, t), (p) => {
+        const q = movePitch(p, transpose);
+        return map === null ? q : pitch(callTml(interp, map, [q]), "what map returns");
+      });
       const nv = volS ? vol(Number(volS), `the volume in "${tok}"`) : v;
       if (tilde && prev) {
         w.glide(lane, r, step, w.glideSpeed(prev.step, step, gRows));
@@ -1154,10 +1256,14 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
   };
 
   const nearestChord = (interp, prevV, chordV, loV, hiV, nV, needRoot) => {
-    const t = T();
-    const prev = asList(prevV, "the chord to move from").map((x) => pitch(x, "a pitch of the chord to move from"));
+    // in the notation its pitches are of
+    const { tuning, steps: [lo, hi, ...prev], give } = oneNotation([
+      [loV, "the lowest pitch"], [hiV, "the highest pitch"],
+      ...asList(prevV, "the chord to move from").map((x) => [pitch(x, "a pitch of the chord to move from"), "a pitch of the chord to move from"]),
+    ]);
+    const t = tuning ?? T();
+    if (t.drums) throw fail("nearest_chord() makes chords of pitches, not of drums");
     const { root, ivs, label } = chordOf(chordV, "the chord");
-    const lo = pitch(loV, "the lowest pitch"), hi = pitch(hiV, "the highest pitch");
     const n = nV === null ? prev.length : asInt(nV, "n");
     if (n < 1 || n > prev.length) throw fail(`n is 1…${prev.length} (how many notes the chord to move from has)`);
     const P = t.n;
@@ -1185,42 +1291,60 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     };
     rec(0, -Infinity);
     if (!best) throw fail(`no spelling of ${label} with ${n} notes fits ${t.nameOf(lo)}…${t.nameOf(hi)}`);
-    return best.v;
+    return best.v.map(give);
   };
+
+  /** `p` moved `n` steps, and `p` mirrored about `axis`, each in its own
+   *  notation. A drum stays as it is. */
+  const moved = (p, n) => exceptDrums(p, (q) => movePitch(q, n));
+  const mirrored = (p, axis) => exceptDrums(p, (q) => {
+    const { steps, give } = oneNotation([[q, "the pitch"], [axis, "the axis"]]);
+    return give(2 * steps[1] - steps[0]);
+  });
 
   /** What a TML 1 program asks of the song so far, and TML 2 of a phrase. */
   const cellOf = (c) => (c ? cellRecord(score, c) : null);
 
   const fns = [
     // ── pitch ──
-    new Builtin("note", "name", (_, nm) => T().parse(asString(nm, "the note name"))),
-    new Builtin("notes", "names", (_, s) => {
-      const t = T();
-      return asString(s, "the note names").trim().split(/\s+/).filter(Boolean).map((x) => t.parse(x));
+    new Builtin("note", "name, notation=none", (_, nm, of) => {
+      const t = notation(of);
+      if (typeof nm === "number") return score.pitchOf(t, asInt(nm, "the note's step"));
+      return score.parsePitch(asString(nm, "the note name"), t);
     }),
-    new Builtin("note_name", "pitch", (_, p) => T().nameOf(pitch(p))),
-    new Builtin("degree", "name", (_, nm) => T().degree(asString(nm, "the degree name"))),
-    new Builtin("period", "", () => T().n),
+    new Builtin("notes", "names, notation=none", (_, s, of) => {
+      const t = notation(of);
+      return asString(s, "the note names").trim().split(/\s+/).filter(Boolean).map((x) => score.parsePitch(x, t));
+    }),
+    new Builtin("note_name", "pitch", (_, p) => {
+      const t = T();
+      const q = pitch(p);
+      return q instanceof Pitch ? q.tuning.nameOf(q.step) : t.nameOf(q);
+    }),
+    new Builtin("degree", "name, notation=none", (_, nm, of) => scaleOf(of, "degree()").degree(asString(nm, "the degree name"))),
+    new Builtin("period", "notation=none", (_, of) => scaleOf(of, "period()").n),
     // As the pattern grid stores the pitch: TML 2 in a format-3 song gives
     // the whole 65536-TET pitch ($50000 is C4); TML 1 keeps the 4096-TET
     // units it always returned, sixteenths and all.
     new Builtin("word", "pitch", (_, p) => {
-      const w = T().word(pitch(p));
+      T();
+      const w = score.word(pitch(p));
       return v2 && score.wide ? Math.round(w * 16) : w;
     }),
-    new Builtin("midi", "key", (_, k) => {
+    new Builtin("midi", "key, notation=none", (_, k, of) => {
       asInt(k, "the MIDI key");
       if (k < 0 || k > 127) throw fail(`a MIDI key is 0…127, not ${k}`);
-      return T().midi(k);
+      const t = notation(of);
+      return score.pitchOf(t, t.midi(k));
     }),
-    new Builtin("mirror", "pitch, axis", (_, p, a) => 2 * pitch(a, "the axis") - pitch(p)),
+    new Builtin("mirror", "pitch, axis", (_, p, a) => mirrored(pitch(p), pitch(a, "the axis"))),
     new Builtin("transpose", "pitches, steps", (_, ps, n) => {
       asInt(n, "the steps");
-      return asList(ps, "the pitches").map((p) => pitch(p, "a pitch") + n);
+      return asList(ps, "the pitches").map((p) => moved(pitch(p, "a pitch"), n));
     }),
     new Builtin("invert", "pitches, axis", (_, ps, a) => {
       const ax = pitch(a, "the axis");
-      return asList(ps, "the pitches").map((p) => 2 * ax - pitch(p, "a pitch"));
+      return asList(ps, "the pitches").map((p) => mirrored(pitch(p, "a pitch"), ax));
     }),
 
     // ── time ──
@@ -1410,8 +1534,13 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     throw fail(`${what} must be music (a phrase, or a list of them), not ${typeName(v)}`);
   };
   const where = (ip) => ({ pos: ip.stack.at(-1)?.pos ?? null, trace: ip.trace() });
-  /** A note word through a pitch function (endings pass untouched). */
-  const notesThrough = (p, f) => mapCells(score, p, (c) => (c.note >= 0x20 ? { ...c, note: score.word(f(stepOf(score, c.note))) } : c), null, true);
+  /** Every note through a pitch function (endings and drums pass untouched). */
+  const notesThrough = (p, f) => mapCells(score, p, (c) => {
+    if (!(c.note >= 0x20) || c.of?.tuning.drums) return c;
+    const q = f(c.of ?? stepOf(score, c.note));
+    const { of: _was, ...rest } = c;
+    return q instanceof Pitch ? { ...rest, note: score.word(q), of: q } : { ...rest, note: score.word(q) };
+  }, null, true);
   const askedOfSong = (name, args) =>
     fail(`in TML 2, ${name}() reads music you name — ${name}(${args}) — since the song is only known once the program has finished; to fit music round what the rest of the song writes, use under() or follow()`);
   const sFilter = base?.get("filter"), sSlice = base?.get("slice"), sReverse = base?.get("reverse");
@@ -1422,17 +1551,17 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     new Builtin("transpose", "x, steps", (ip, x, n) => {
       if (!(x instanceof Phrase)) return v1Transpose.fn(ip, x, n);
       const k = asInt(n, "the steps");
-      return notesThrough(x, (s) => s + k);
+      return notesThrough(x, (s) => moved(s, k));
     }),
     new Builtin("invert", "x, axis", (ip, x, a) => {
       if (!(x instanceof Phrase)) return v1Invert.fn(ip, x, a);
       const ax = pitch(a, "the axis");
-      return notesThrough(x, (s) => 2 * ax - s);
+      return notesThrough(x, (s) => mirrored(s, ax));
     }),
     new Builtin("map_notes", "music, f", (ip, x, f) => {
       const p = music(x, "map_notes()'s music");
       asFunction(f, "map_notes()'s function");
-      return notesThrough(p, (s) => asInt(ip.call(f, [s], null, null), "what map_notes()'s function returns"));
+      return notesThrough(p, (s) => asPitch(ip.call(f, [s], null, null), "what map_notes()'s function returns"));
     }),
     new Builtin("map_vols", "music, f", (ip, x, f) => {
       const p = music(x, "map_vols()'s music");
@@ -1532,12 +1661,17 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     }),
     new Builtin("chord_line", "chords, lo, hi, key=none, per=1, role=\"melody\", scale=none, start=none, end=none, variety=1, against=none",
       (ip, chs, loV, hiV, key, perV, roleV, scaleV, startV, endV, varV, againstV) => {
-        const t = T();
-        const P = t.n;
-        const pc = (s) => ((s % P) + P) % P;
         const chords = asList(chs, "chord_line()'s chords");
         if (!chords.length) throw fail("chord_line() needs at least one chord");
-        const lo = pitch(loV, "the lowest pitch"), hi = pitch(hiV, "the highest pitch");
+        // in the notation its pitches are of
+        const { tuning, steps: [lo, hi, startS, endS, ...againstS], give } = oneNotation([
+          [loV, "the lowest pitch"], [hiV, "the highest pitch"], [startV, "start"], [endV, "end"],
+          ...(againstV === null ? [] : asList(againstV, "against").map((x) => [x, "a pitch of against"])),
+        ]);
+        const t = tuning ?? T();
+        if (t.drums) throw fail("chord_line() makes a line of pitches, not of drums");
+        const P = t.n;
+        const pc = (s) => ((s % P) + P) % P;
         if (hi < lo) throw fail(`chord_line()'s range runs backwards: ${t.nameOf(lo)}…${t.nameOf(hi)}`);
         const role = asString(roleV, "role");
         if (role !== "melody" && role !== "bass") throw fail(`role is "melody" or "bass", not "${role}"`);
@@ -1559,16 +1693,15 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
           for (let j = 0; j < n; j++) slots.push({ classes, root: pc(root), strong: j === 0, label });
         });
         const scale = scaleV === null ? [] : asList(scaleV, "scale").map((x) => pc(asInt(x, "a degree of the scale")));
-        const inRange = (v, what) => {
-          if (v === null) return null;
-          const p = pitch(v, what);
+        const inRange = (p, what) => {
+          if (p === null) return null;
           if (p < lo || p > hi) throw fail(`${what} ${t.nameOf(p)} is outside the range ${t.nameOf(lo)}…${t.nameOf(hi)}`);
           return p;
         };
-        const start = inRange(startV, "start"), endP = inRange(endV, "end");
+        const start = inRange(startS, "start"), endP = inRange(endS, "end");
         let against = null;
         if (againstV !== null) {
-          against = asList(againstV, "against").map((x) => (x === null ? null : pitch(x, "a pitch of against")));
+          against = againstS;
           if (against.length !== slots.length) throw fail(`against has ${against.length} notes, and the line ${slots.length}`);
         }
         const toCents = 1200 / 4096;
@@ -1582,8 +1715,17 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
             ip.steps -= n;
           },
           name: (s) => t.nameOf(s),
-        });
+        }).map(give);
       }),
+    // a General MIDI drum: exactly its key's pitch, whatever the tuning
+    new Builtin("drum", "which", (_, x) => {
+      S();
+      const D = score.drums;
+      if (typeof x === "string") return D.at(D.parse(x));
+      asInt(x, "the drum");
+      if (x < D.firstKey || x > D.lastKey) throw fail(`a drum is a MIDI key from ${D.firstKey} to ${D.lastKey}, or a drum's name like "Kick1", not ${x}`);
+      return D.at(x);
+    }),
   );
   return new Map(fns.map((f) => [f.name, f]));
 }
@@ -1624,7 +1766,7 @@ export function musicHooks(score) {
     },
     pitch(text) {
       if (!score.tuning) throw fail(`the pitch '${text}' needs the song's tuning: declare song { … } first`);
-      return score.tuning.parse(text);
+      return score.parsePitch(text);
     },
     /** A TML 2 block's music, put together as its statements make it. */
     music() { return new Music(score); },
