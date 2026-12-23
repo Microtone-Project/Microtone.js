@@ -60,7 +60,7 @@ Every colour, DOM and canvas alike, is a custom property on `:root` in `microton
 
 Native checkboxes, radios, sliders and progress bars are themed once, by `:root { accent-color: var(--accent) }`. Never restate `accent-color` on a widget; a control that cannot be native — a canvas fader, a flip switch — paints itself from `var(--accent)`.
 
-Scrollbars are themed the same way, once, by `:root { scrollbar-color: var(--dim) transparent }`: a dim thumb on whatever ground it scrolls, never a rail of its own. Never restate it on a widget; warmth alone lifts it, for its moulded `::-webkit-scrollbar` rail. The Qt desktop app floats them over the content (Chromium's Fluent overlay scrollbars, which widen under the pointer — on every scroller, as long as two things hold: the shell has Chromium composite them all, or a scroller with no opaque ground would get the thin, quickly fading one; and **no scroller sits inside an ancestor that clips with rounded corners** (`overflow` other than visible + `border-radius`, or a rounded `clip-path`), where Chromium cannot hit-test the pointer and the bar never widens. A rounded panel holding a list leaves its overflow visible and rounds its own pieces; a dialog is `overflow: visible` and only scrolls, as `.modal-scrolls`, when its content outgrows it — a scroller's OWN radius is fine) and eases the wheel, both in its shell — so never leave room for a scrollbar's width, or measure one: it is zero there.
+Scrollbars are themed the same way, once, by `:root { scrollbar-color: var(--dim) transparent }`: a dim thumb on whatever ground it scrolls, never a rail of its own. Never restate it on a widget; only the hidden themes lift it, each for a `::-webkit-scrollbar` rail of its own. The Qt desktop app floats them over the content (Chromium's Fluent overlay scrollbars, which widen under the pointer — on every scroller, as long as two things hold: the shell has Chromium composite them all, or a scroller with no opaque ground would get the thin, quickly fading one; and **no scroller sits inside an ancestor that clips with rounded corners** (`overflow` other than visible + `border-radius`, or a rounded `clip-path`), where Chromium cannot hit-test the pointer and the bar never widens. A rounded panel holding a list leaves its overflow visible and rounds its own pieces; a dialog is `overflow: visible` and only scrolls, as `.modal-scrolls`, when its content outgrows it — a scroller's OWN radius is fine) and eases the wheel, both in its shell — so never leave room for a scrollbar's width, or measure one: it is zero there.
 
 ### One meaning per hue
 
@@ -96,7 +96,7 @@ The frame loop visits every open view 60 times a second. Compare before writing 
 
 ### Themes
 
-Four themes, switched by `data-theme` on `<html>` and cycled by the theme button in order of ground lightness: **dark → dim → light**. `dim` is the one the app boots into; `dark` is what `:root` declares. `warmth` (the Analogue Warmth Edition) joins the cycle only while it is in season and is never saved. `dark` and `dim` put light ink on dark grounds; `light` and `warmth` reverse the ramp, so their accents are darker re-mixes.
+Five themes, switched by `data-theme` on `<html>` and cycled by the theme button in order of ground lightness: **dark → dim → light**. `dim` is the one the app boots into; `dark` is what `:root` declares. `warmth` (the Analogue Warmth Edition) joins the cycle only while it is in season, `airy` (square-cut blue glass, the active window lit gold along its edges and the others pale sky) never does, and neither is ever saved. `dark` and `dim` put light ink on dark grounds; `light`, `warmth` and `airy` reverse the ramp, so their accents are darker re-mixes.
 
 ### Colour
 
@@ -173,6 +173,6 @@ A new reusable piece goes into `components/` as its own module, gets an entry in
 
 - `node tools/design-tokens.js` after touching a token; `--check` says whether `tokens.json` is current.
 - `node --test test/node/design-system.test.js` (from `microtone-worker/`) pins `tokens.json` to the CSS, `components.json` to the library, every dialog row to `actionRow()`, Touch's sheets to the same order, and Proceed's weight and contrast.
-- `node tools/browser-smoke.js test/browser/actions-smoke.html` checks the geometry and computed styles of an action row in all four themes, and the dialog helpers end to end.
+- `node tools/browser-smoke.js test/browser/actions-smoke.html` checks the geometry and computed styles of an action row in every theme, and the dialog helpers end to end.
 
 This system began as an extraction published as a claude.ai Design System artifact (https://claude.ai/artifact/TVa47tRfESBBrX9acd4iZv). This directory supersedes it; the artifact is a published mirror, re-synced from here by hand.

@@ -21,15 +21,19 @@
 // own before there was a Settings tab: in a browser that key stays where it
 // is kept (so nothing is lost, and what read it still does); on the desktop
 // it is read until the file has the setting, and a `mirror` is written there
-// too (the theme, which pages read before any script of theirs runs).
+// too (the theme, which pages read before any script of theirs runs) — when it
+// is chosen, and again at each start, since a hand may have edited the file.
+// `fileOnly` names further values that count in the desktop's file and nowhere
+// else: a person writes one there; the app never offers it and set() refuses it.
 
 import { POLYPHONY_CHOICES, POLYPHONY_DESKTOP } from "../../core/engine/constants.js";
+import { THEMES, DEFAULT_THEME, HIDDEN_THEMES } from "./themenames.js";
 
 export const PREFS = Object.freeze([
   // ── User interface ──
   // (the ◐ button's choice, shared with the documentation pages and read
   // before the first paint by index.html, docs.html and player.html)
-  { id: "interface.theme", def: "dim", choices: ["dark", "dim", "light"],
+  { id: "interface.theme", def: DEFAULT_THEME, choices: THEMES, fileOnly: HIDDEN_THEMES,
     local: { key: "microtone-theme", mirror: true } },
   { id: "interface.narrow_arguments", def: false },
   { id: "interface.second_effect", def: false },
@@ -209,12 +213,24 @@ export function createPrefs(backend) {
     if (!p) throw new Error(`no setting ${id}`);
     return p;
   };
+  const hidden = (p, v) => !own(p) && !!p.fileOnly?.includes(v);
+  // The mirrors say what the file says, so the page that paints from one
+  // before its scripts run paints the theme the app is about to start in. A
+  // hidden value the file no longer has goes: nothing else would replace it.
+  if (writable) {
+    for (const p of PREFS) {
+      if (!p.local?.mirror || own(p)) continue;
+      const v = raw(p), was = lsRead(p, ls);
+      if (valid(p, v) || hidden(p, v)) { if (was !== v) lsWrite(p, ls, v); }
+      else if (hidden(p, was)) lsWrite(p, ls, null);
+    }
+  }
   return {
     /** The value in force. */
     get(id) {
       const p = entry(id);
       const v = raw(p);
-      if (valid(p, v)) return v;
+      if (valid(p, v) || hidden(p, v)) return v;
       // the desktop, before its file has it: what this page remembered
       if (p.local && !own(p)) {
         const old = lsRead(p, ls);

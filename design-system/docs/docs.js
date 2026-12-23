@@ -27,7 +27,7 @@ import { BTN_ICON, ICON, icon } from "../../microtone-worker/src/ui/icons.js";
 import { renderMarkdown } from "../../microtone-worker/src/ui/markdown.js";
 import { pitchTablePresets, ANCHOR_NOTE } from "../../microtone-worker/core/tuning/pitchtables.js";
 
-const THEMES = ["dark", "dim", "light", "warmth"];
+const THEMES = ["dark", "dim", "light", "warmth", "airy"];
 const $ = (sel, root = document) => root.querySelector(sel);
 
 /** An element with a class and text — the page's one DOM helper. */
@@ -166,14 +166,14 @@ function renderColour(tokens) {
       nm.addEventListener("click", () => copy(`var(--${tok.name})`));
       const val = el("span", "ds-val");
       valueCells.push([val, tok]);
-      const four = el("div", "ds-sw4");
+      const strip = el("div", "ds-themes-strip"); // a piece a theme
       for (const th of THEMES) {
         const s = el("span");
         s.style.background = tok.value[th];
         s.title = `${th}: ${tok.value[th]}`;
-        four.append(s);
+        strip.append(s);
       }
-      row.append(sw, nm, val, four, el("span", "ds-use", tok.usage ?? ""));
+      row.append(sw, nm, val, strip, el("span", "ds-use", tok.usage ?? ""));
       g.append(row);
     }
     host.append(g);

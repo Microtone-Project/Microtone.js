@@ -429,7 +429,7 @@
         const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
         const root = win.document.documentElement;
         const wasTheme = root.dataset.theme;
-        for (const th of ["dark", "dim", "light", "warmth"]) {
+        for (const th of ["dark", "dim", "light", "warmth", "airy"]) {
           root.dataset.theme = th;
           const cs = win.getComputedStyle(root);
           const v = (n) => cs.getPropertyValue(n).trim();

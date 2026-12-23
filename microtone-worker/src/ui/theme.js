@@ -4,30 +4,25 @@
 // the canvas views use every frame (getComputedStyle is too slow for per-frame
 // reads).
 //
-// THEMES is the ordinary cycle order of the ◐ button, ordered by ground
-// lightness (dark → dim → light → dark), and is also the whitelist for the
-// SAVED value: nothing outside it is ever written to localStorage. `dim` is
-// the DEFAULT and a light-ink theme like `dark`, which is what isDarkTheme()
-// answers for anything that shades against the ground.
+// The names are src/ui/themenames.js's. THEMES is the ordinary cycle order of
+// the ◐ button and also the whitelist for the SAVED value: nothing outside it
+// is ever written down. `dim` is the DEFAULT and a light-ink theme like
+// `dark`, which is what isDarkTheme() answers for anything that shades against
+// the ground.
 //
-// WARMTH is the fourth one and does not live in that list. It boots on its own
-// and joins the roster only while src/ui/warmth.js says the edition is in
-// season, it is reachable by ?theme=warmth on any day, and it is never
-// persisted — so a reader who meets it on April 1st still has their own choice
-// waiting on April 2nd. themeRoster() is the ◐ button's list; THEMES is the
-// saved-value whitelist. Keep the two apart.
+// WARMTH and AIRY are hidden and do not live in that list: ?theme= reaches
+// them on any day, a line written by hand in the desktop's config.toml makes
+// one the theme the app starts in, and neither is ever persisted from here.
+// `warmth` also boots on its own and joins the roster while src/ui/warmth.js
+// says the edition is in season — so a reader who meets it on April 1st still
+// has their own choice waiting on April 2nd. themeRoster() is the ◐ button's
+// list; THEMES is the saved-value whitelist. Keep the two apart.
 
 import { warmthInSeason } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
+import { THEMES, DEFAULT_THEME, WARMTH, AIRY, isThemeName } from "./themenames.js";
 
-export const THEMES = ["dark", "dim", "light"];
-export const DEFAULT_THEME = "dim";
-export const WARMTH = "warmth";
-
-/** Every theme name the DOM may carry (the ?theme= whitelist). */
-export function isThemeName(name) {
-  return THEMES.includes(name) || name === WARMTH;
-}
+export { THEMES, DEFAULT_THEME, WARMTH, AIRY, isThemeName };
 
 /** What the ◐ button cycles through TODAY (see the header). Always a fresh
  *  array: THEMES is the whitelist a caller must not be able to grow. */
@@ -83,7 +78,7 @@ let _cache = null;
 /**
  * Ink that will READ on `fill`: whichever of the theme's ground and foreground
  * is further from it in luminance. Canvas blocks are filled in half a dozen
- * different colours across four themes, so a fixed label colour is wrong
+ * different colours across the themes, so a fixed label colour is wrong
  * somewhere — amber-on-dark and dark-orange-on-light want opposite ink for the
  * same block. Used by the memory panel and the pool map (items 166, 175).
  */
@@ -130,15 +125,15 @@ export function currentTheme() {
 }
 
 /** True for the light-ink themes (dark and dim) — see the header note. */
-const LIGHT_GROUND = new Set(["light", WARMTH]);
+const LIGHT_GROUND = new Set(["light", WARMTH, AIRY]);
 export function isDarkTheme() {
   return !LIGHT_GROUND.has(currentTheme());
 }
 
 /**
- * Switch the theme. Only a THEMES name is remembered: `warmth` paints and
+ * Switch the theme. Only a THEMES name is remembered: a hidden one paints and
  * repaints like any other, but writing it would replace a choice its reader
- * never made (and would outlive the day it is on).
+ * never made (and `warmth` would outlive the day it is on).
  */
 export function applyTheme(name) {
   document.documentElement.dataset.theme = name;
@@ -158,8 +153,8 @@ export function applyTheme(name) {
 }
 
 /** Advance one step along today's roster (wraps). A theme that is not ON the
- *  roster — `warmth` reached by ?theme= out of season — steps to its head, so
- *  the button is always the way back out. */
+ *  roster — a hidden one, reached by ?theme= or from config.toml — steps to
+ *  its head, so the button is always the way back out. */
 export function toggleTheme() {
   const roster = themeRoster();
   applyTheme(roster[(roster.indexOf(currentTheme()) + 1) % roster.length]);
@@ -171,10 +166,11 @@ export function toggleTheme() {
  * see the same one until they pick otherwise (2026-08-03).
  *
  * While the Warmth edition is in season it boots INSTEAD, over the saved
- * choice, which stays on disk untouched for the day after.
+ * choice, which stays on disk untouched for the day after. The saved choice is
+ * a hidden theme only where someone wrote it in config.toml (prefs.js).
  */
 export function initTheme() {
   if (warmthInSeason()) { applyTheme(WARMTH); return; }
   const saved = pref("interface.theme");
-  applyTheme(THEMES.includes(saved) ? saved : DEFAULT_THEME);
+  applyTheme(isThemeName(saved) ? saved : DEFAULT_THEME);
 }

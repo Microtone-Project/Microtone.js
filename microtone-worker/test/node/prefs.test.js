@@ -144,3 +144,43 @@ test("desktop: a file that cannot be read is never written over", () => {
   prefs.flush();
   assert.equal(srv.puts.length, 0);
 });
+
+test("a hidden theme counts in the desktop's file, where a hand wrote it, and nowhere else", () => {
+  const start = (text, ls) => {
+    const srv = fileServer(text);
+    return { srv, prefs: createPrefs(nativeBackend(FILES, { ls, fetchFn: srv.fetchFn, XHR: srv.XHR })) };
+  };
+  for (const name of ["warmth", "airy"]) {
+    const ls = memoryStorage({ "microtone-theme": "dim" });
+    const { srv, prefs } = start(`[interface]\ntheme = "${name}"\n`, ls);
+    assert.equal(prefs.get("interface.theme"), name);
+    // the pages paint from the mirror before their scripts run
+    assert.equal(ls.getItem("microtone-theme"), name);
+    // the app cannot choose one, and another setting's change keeps the line
+    assert.equal(prefs.set("interface.theme", name), false);
+    prefs.set("interface.second_effect", true);
+    prefs.flush();
+    assert.equal(parseToml(srv.puts.at(-1)).interface.theme, name);
+    // a theme chosen in the app replaces it, in the file and in the mirror
+    assert.equal(prefs.set("interface.theme", "light"), true);
+    prefs.flush();
+    assert.equal(parseToml(srv.puts.at(-1)).interface.theme, "light");
+    assert.equal(ls.getItem("microtone-theme"), "light");
+
+    // the line deleted by hand: the mirror does not bring the theme back
+    const left = memoryStorage({ "microtone-theme": name });
+    assert.equal(start("[interface]\nsecond_effect = true\n", left).prefs.get("interface.theme"), "dim");
+    assert.equal(left.getItem("microtone-theme"), null);
+
+    // a browser's storage never makes one the saved theme
+    const web = createPrefs(browserBackend(memoryStorage({ "microtone-theme": name })));
+    assert.equal(web.get("interface.theme"), "dim");
+  }
+  // an ordinary theme edited by hand reaches the mirror too
+  const ls = memoryStorage({ "microtone-theme": "dim" });
+  start("[interface]\ntheme = \"light\"\n", ls);
+  assert.equal(ls.getItem("microtone-theme"), "light");
+  // a name that is no theme at all is the default, and leaves the mirror be
+  const odd = memoryStorage({ "microtone-theme": "dark" });
+  assert.equal(start("[interface]\ntheme = \"chartreuse\"\n", odd).prefs.get("interface.theme"), "dark");
+});

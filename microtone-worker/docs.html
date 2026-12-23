@@ -14,7 +14,10 @@
     // pre-rendered page, whose text is on screen before any module has run.
     try {
       const t = localStorage.getItem("microtone-theme");
-      document.documentElement.dataset.theme = t === "dark" || t === "dim" || t === "light" ? t : "dim";
+      const names = ["dark", "dim", "light"];
+      // the hidden ones, where config.toml may name them (src/ui/themenames.js)
+      if (window.__MICROTONE_NATIVE__) names.push("warmth", "airy");
+      document.documentElement.dataset.theme = names.includes(t) ? t : "dim";
     } catch { document.documentElement.dataset.theme = "dim"; }
   </script>
   <style>

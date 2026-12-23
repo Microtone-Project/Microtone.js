@@ -16,6 +16,8 @@
 
 import { applyIcons } from "../ui/icons.js";
 import { warmthInSeason } from "../ui/warmth.js";
+import { THEMES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES } from "../ui/themenames.js";
+import { followWindowFocus } from "../ui/windowfocus.js";
 import { showModal, showNotice } from "../ui/components/modal.js";
 import { actionRow } from "../ui/components/actions.js";
 import { loadProject, browserStorage } from "./project.js";
@@ -28,9 +30,6 @@ import { showGuide, isFresh, guided, markGuided } from "./guide.js";
 import { h, fill, showText } from "./dom.js";
 
 // ── theme (mirror src/ui/theme.js, standalone — as docs.js) ──
-const THEMES = ["dark", "dim", "light"];
-const DEFAULT_THEME = "dim";
-const WARMTH = "warmth";
 const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
@@ -39,7 +38,8 @@ function applyTheme(name) {
 }
 function initTheme() {
   const asked = new URLSearchParams(location.search).get("theme");
-  if (warmthInSeason() || asked === WARMTH) { applyTheme(WARMTH); return; }
+  if (HIDDEN_THEMES.includes(asked)) { applyTheme(asked); return; }
+  if (warmthInSeason()) { applyTheme(WARMTH); return; }
   if (THEMES.includes(asked)) { applyTheme(asked); return; }
   let saved = null;
   try { saved = localStorage.getItem("microtone-theme"); } catch { /* private mode */ }
@@ -364,6 +364,7 @@ document.addEventListener("keydown", (e) => {
 
 document.getElementById("themeBtn").addEventListener("click", cycleTheme);
 initTheme();
+followWindowFocus();
 applyIcons(document);
 drawLangs();
 open(languages()[ui.lang] ? ui.lang : "ko");

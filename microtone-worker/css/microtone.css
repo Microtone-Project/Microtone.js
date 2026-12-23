@@ -542,6 +542,210 @@
   --code-name: #871094;  --code-err: #f50000;
 }
 
+/* ── THEME: AIRY — glass, sky and gel, about 2001 to 2007 ───────────────
+ * The other hidden theme (src/ui/themenames.js says how one gets to it):
+ * a fond send-up of the years when every surface on a computer was wet.
+ * Aqua's gel, Aero's glass, a wallpaper of folded light behind the lot.
+ * The glass itself is the GLASS LAYER at the very bottom of this file.
+ *
+ * One low sun runs through it, and it falls on what is ACTIVE. Every pane is
+ * a square-cut sheet of blue glass: the sheet being worked in has a corner
+ * burnt nearly white, a thin rim of gold along its left and top edges, and
+ * brighter glass behind the rim; a sheet behind it has the same in pale sky, no
+ * yellow at all. So blue is the colour of what can be pressed, and yellow is
+ * never an ink here, only that light.
+ *
+ * A LIGHT-ground theme like `light` and `warmth`: dark ink, dark accents,
+ * and isDarkTheme() answers false. The grids are its iTunes rows — white and
+ * pale blue in turn. */
+:root[data-theme="airy"] {
+  /* chrome — the panes */
+  --bg: #f4faff;            /* the page behind the glass, nearly white */
+  --panel: #dcecfb;         /* glass bars and panels, where they are seen flat */
+  --panel-2: #f1f8ff;       /* gel: the parts fingers touch are palest */
+  --fg: #0a2340;            /* navy, never black */
+  --fg2: #3a5673;
+  --dim: #3f5b78;
+  --accent: #0b57b7;        /* the blue of a default button */
+  --accent-2: #006a78;      /* aqua proper, a step greener than the accent */
+  --meter: #1a7f2c;         /* the green of a battery that is doing fine */
+  --meter-bg: #b7cfe8;
+  --cv-gonio: #0b57b7;
+  --border: #8fb3d6;
+
+  /* status colours */
+  --ok-bg: #cdf0b8;   --ok-fg: #1b5a12;
+  --err-bg: #fbd6d0;  --err-fg: #97231b;
+  --rec-fg: #b81d1d;  --rec-border: #de9a94;  --rec-bg: #fcdcd7;
+  --proceed-bg: #0f5fc4;  --proceed-fg: #ffffff;  --proceed-hover: #0a4fa8;
+
+  /* canvas: pattern grids */
+  --cv-bg: #e6f1fc;
+  --cv-row-beat: #e8f2fd;
+  --cv-row-bar: #d5e6f8;
+  --cv-playhead: #ffeb9c;   /* the light along the edge, on the row that sounds */
+  --cv-cursor: #b2d3f6;
+  --cv-caret: #ffd95e;
+  --cv-caret-nav: #86b9ee;
+  --cv-cue-line: #7098c2;
+  --cv-col-pan: #8a2fb0;
+  --cv-sel: #a3cbf4;
+  --cv-ditto: #90a7be;
+  /* effect column: op → field 1 → field 2 → field 3. Field 1 keeps the light
+   * theme's burnt orange and is NOT the accent, which is blue here and would
+   * sit beside field 3. */
+  --cv-fx-op: #c42286;
+  --cv-fx-a1: #a04400;
+  --cv-fx-a2: #2f7d00;
+  --cv-fx-a3: #0b57b7;
+  --cv-fx-ext: #c62828;     /* item 162: a `:` cell and the one it pairs with */
+
+  /* Absolute-pitch plot (item 198.5) — see the DARK block for the ramp. */
+  --cv-oct-red: #e11d16;      /* register ramp, low to high: the bottom of the keyboard */
+  --cv-oct-yellow: #dbb801;   /* …low-middle */
+  --cv-oct-green: #00cd53;    /* …high-middle */
+  --cv-oct-blue: #046de9;     /* …and the top */
+  --cv-pitch-pole: #b23e88;   /* the pitch ticks and the line joining them */
+  --cv-pitch-axis: #bed2e6;   /* the band's centre rule, behind them */
+
+  /* canvas: samples / instruments */
+  --cv-wave: #1668c9;         /* blue, the one theme whose trace is not green */
+  --cv-wave-loop: #fbefb8;
+  --cv-wave-mid: #a5bfda;
+  --cv-wave-invert: #b86a00;
+  --cv-wave-funk: #0f8c80;
+  --cv-play-cursor: #a86400;
+  --cv-wave-cursor: #c1006f;
+  --cv-env-line: #0b57b7;
+  --cv-env-node: #a86400;
+  --cv-env-sus: #d3edcb;
+  --cv-env-loop: #ffe58a66;
+  --cv-live: #1a7f2c;
+
+  /* sample-memory panel */
+  --cv-pool-used: #5a9edc;
+  --cv-pool-shared: #8f36bd;
+  --cv-pool-free: #d3e3f4;
+  --cv-pool-stale: #d3b26c;
+  --cv-pool-region: #2f8a55;
+  /* The blocks give up their blue: here it is the trace and the selection. */
+  --cv-pool-c0: #b98a1c;
+  --cv-pool-c1: #a63e5c;
+  --cv-pool-c2: #178f94;
+  --cv-pool-c3: #8458c4;
+  --cv-pool-c4: #1d3350;
+
+  --key-natural: #ffffff;
+  --key-natural-ink: #0a2340;
+  --key-natural-off: #a04400;
+  --key-accidental: #17355a;
+  --key-accidental-ink: #eaf4ff;
+  --key-accidental-off: #ffd95e;
+  --key-edge: #6f92b8;
+
+  --brand: #e2003f;
+  --brand2: #173a63;
+
+  /* ── the glass itself ──────────────────────────────────────────────
+   * What the GLASS LAYER at the bottom of the file composes from, kept here
+   * so the theme is one edit. Gel is always the same trick: a pale top half
+   * that stops dead at the middle, and light pooling again at the foot. */
+  --air-cap: linear-gradient(180deg, #ffffff 0%, #eaf4fe 49%, #d3e6f9 51%, #e9f5ff 100%);
+  --air-cap-hot: linear-gradient(180deg, #fafdff 0%, #dcefff 49%, #b5dafb 51%, #dcf3ff 100%);
+  --air-cap-down: linear-gradient(180deg, #a9cdf0 0%, #bfdcf6 49%, #a5ccf1 51%, #c3e4fc 100%);
+  --air-gel: linear-gradient(180deg, #4a8fe0 0%, #2a73cf 34%, #1f69c8 49%, #0d56b4 51%, #1262c6 78%, #3f97ee 100%);
+  --air-gel-hot: linear-gradient(180deg, #3f86dc 0%, #1f68c6 34%, #1660bf 49%, #084a9f 51%, #0d58b6 78%, #38a0f4 100%);
+  /* THE LIGHT. Two states of one thing: `sun` on the active sheet, `shade` on
+   * the others; the GLASS LAYER hands each sheet one of the two. Every light
+   * comes from the top left corner, and it is TWO lights:
+   *   `line`  the cut edge itself, a soft thread. The sun's is six blurs laid
+   *           over one another, each twice as wide as the last (1, 2, 4 … 32px)
+   *           and about half as strong, to the top edge and to the left: an
+   *           ellipse of 1.6 blurs, its stops at opacity × e^(−2(x ÷ blur)²),
+   *           so it is that blur at every point and dies away from the corner.
+   *           Gold in the first two only, cream and then white after: gold
+   *           thinned over blue is khaki.
+   *   `glow`  the glass behind it, brighter and no yellower: blue light laid
+   *           on with `screen`, so it only ever adds. It ends CLEAR, not black:
+   *           black adds nothing to a solid sheet but greys a see-through one.
+   *           A sheet of frost (the welcome screen's) goes without: there is
+   *           nothing solid in it to screen, and --air-bevel's white does it.
+   * `glass` is the sheet, `rim` the same edge at the size of a button: an
+   * inset shadow whose spread takes back its offset, so it lights the top and
+   * the left and leaves the other two alone. The falloffs were measured in the
+   * picture this is after, at half its size. */
+  --air-sun-line:
+    radial-gradient(ellipse 150% 1.6px at 0 0, rgba(255, 242, 178, 0.96) 0, rgba(255, 242, 178, 0.782) 20%, rgba(255, 242, 178, 0.423) 40%, rgba(255, 242, 178, 0.152) 60%, rgba(255, 242, 178, 0.036) 80%, rgba(255, 242, 178, 0) 100%) border-box,
+    radial-gradient(ellipse 1.6px 230% at 0 0, rgba(255, 242, 178, 0.96) 0, rgba(255, 242, 178, 0.782) 20%, rgba(255, 242, 178, 0.423) 40%, rgba(255, 242, 178, 0.152) 60%, rgba(255, 242, 178, 0.036) 80%, rgba(255, 242, 178, 0) 100%) border-box,
+    radial-gradient(ellipse 130% 3.2px at 0 0, rgba(255, 208, 58, 0.84) 0, rgba(255, 208, 58, 0.684) 20%, rgba(255, 208, 58, 0.37) 40%, rgba(255, 208, 58, 0.133) 60%, rgba(255, 208, 58, 0.032) 80%, rgba(255, 208, 58, 0) 100%) border-box,
+    radial-gradient(ellipse 3.2px 210% at 0 0, rgba(255, 208, 58, 0.84) 0, rgba(255, 208, 58, 0.684) 20%, rgba(255, 208, 58, 0.37) 40%, rgba(255, 208, 58, 0.133) 60%, rgba(255, 208, 58, 0.032) 80%, rgba(255, 208, 58, 0) 100%) border-box,
+    radial-gradient(ellipse 90% 6.4px at 0 0, rgba(255, 232, 160, 0.34) 0, rgba(255, 232, 160, 0.277) 20%, rgba(255, 232, 160, 0.15) 40%, rgba(255, 232, 160, 0.054) 60%, rgba(255, 232, 160, 0.013) 80%, rgba(255, 232, 160, 0) 100%) border-box,
+    radial-gradient(ellipse 6.4px 150% at 0 0, rgba(255, 232, 160, 0.34) 0, rgba(255, 232, 160, 0.277) 20%, rgba(255, 232, 160, 0.15) 40%, rgba(255, 232, 160, 0.054) 60%, rgba(255, 232, 160, 0.013) 80%, rgba(255, 232, 160, 0) 100%) border-box,
+    radial-gradient(ellipse 62% 12.8px at 0 0, rgba(255, 244, 212, 0.17) 0, rgba(255, 244, 212, 0.139) 20%, rgba(255, 244, 212, 0.075) 40%, rgba(255, 244, 212, 0.027) 60%, rgba(255, 244, 212, 0.006) 80%, rgba(255, 244, 212, 0) 100%) border-box,
+    radial-gradient(ellipse 12.8px 110% at 0 0, rgba(255, 244, 212, 0.17) 0, rgba(255, 244, 212, 0.139) 20%, rgba(255, 244, 212, 0.075) 40%, rgba(255, 244, 212, 0.027) 60%, rgba(255, 244, 212, 0.006) 80%, rgba(255, 244, 212, 0) 100%) border-box,
+    radial-gradient(ellipse 46% 25.6px at 0 0, rgba(255, 250, 236, 0.09) 0, rgba(255, 250, 236, 0.073) 20%, rgba(255, 250, 236, 0.04) 40%, rgba(255, 250, 236, 0.014) 60%, rgba(255, 250, 236, 0.003) 80%, rgba(255, 250, 236, 0) 100%) border-box,
+    radial-gradient(ellipse 25.6px 84% at 0 0, rgba(255, 250, 236, 0.09) 0, rgba(255, 250, 236, 0.073) 20%, rgba(255, 250, 236, 0.04) 40%, rgba(255, 250, 236, 0.014) 60%, rgba(255, 250, 236, 0.003) 80%, rgba(255, 250, 236, 0) 100%) border-box,
+    radial-gradient(ellipse 36% 51.2px at 0 0, rgba(255, 255, 255, 0.05) 0, rgba(255, 255, 255, 0.041) 20%, rgba(255, 255, 255, 0.022) 40%, rgba(255, 255, 255, 0.008) 60%, rgba(255, 255, 255, 0.002) 80%, rgba(255, 255, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 51.2px 64% at 0 0, rgba(255, 255, 255, 0.05) 0, rgba(255, 255, 255, 0.041) 20%, rgba(255, 255, 255, 0.022) 40%, rgba(255, 255, 255, 0.008) 60%, rgba(255, 255, 255, 0.002) 80%, rgba(255, 255, 255, 0) 100%) border-box;
+  --air-sun-glow:
+    linear-gradient(90deg, rgba(85, 157, 255, 0.89) 0px, rgba(69, 149, 255, 0.824) 1px, rgba(51, 130, 255, 0.722) 2.5px, rgba(43, 123, 255, 0.651) 5px, rgba(39, 111, 255, 0.569) 10px, rgba(33, 111, 255, 0.396) 20px, rgba(31, 108, 255, 0.259) 28px, rgba(80, 150, 255, 0) 44px) border-box,
+    radial-gradient(ellipse 78% 44px at 0 0, rgba(85, 157, 255, 0.89) 0%, rgba(69, 149, 255, 0.824) 2.273%, rgba(51, 130, 255, 0.722) 5.682%, rgba(43, 123, 255, 0.651) 11.36%, rgba(39, 111, 255, 0.569) 22.73%, rgba(33, 111, 255, 0.396) 45.45%, rgba(31, 108, 255, 0.259) 63.64%, rgba(80, 150, 255, 0) 100%) border-box;
+  --air-sun-glass: linear-gradient(100deg, rgba(100, 168, 236, 0.80) 0%, rgba(88, 157, 230, 0.78) 46%, rgba(80, 150, 226, 0.80) 100%) border-box;
+  --air-sun-rim:
+    inset 3px 3px 0.5px -2px rgba(255, 210, 66, 0.90),
+    inset 2px 2px 2px -1px rgba(255, 228, 140, 0.60),
+    inset 4px 4px 4px -4px rgba(255, 244, 206, 0.70);
+  --air-shade-line:
+    radial-gradient(ellipse 150% 1.6px at 0 0, rgba(255, 255, 255, 0.9) 0, rgba(255, 255, 255, 0.733) 20%, rgba(255, 255, 255, 0.397) 40%, rgba(255, 255, 255, 0.142) 60%, rgba(255, 255, 255, 0.034) 80%, rgba(255, 255, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 1.6px 230% at 0 0, rgba(255, 255, 255, 0.9) 0, rgba(255, 255, 255, 0.733) 20%, rgba(255, 255, 255, 0.397) 40%, rgba(255, 255, 255, 0.142) 60%, rgba(255, 255, 255, 0.034) 80%, rgba(255, 255, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 130% 3.2px at 0 0, rgba(236, 246, 255, 0.5) 0, rgba(236, 246, 255, 0.407) 20%, rgba(236, 246, 255, 0.22) 40%, rgba(236, 246, 255, 0.079) 60%, rgba(236, 246, 255, 0.019) 80%, rgba(236, 246, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 3.2px 210% at 0 0, rgba(236, 246, 255, 0.5) 0, rgba(236, 246, 255, 0.407) 20%, rgba(236, 246, 255, 0.22) 40%, rgba(236, 246, 255, 0.079) 60%, rgba(236, 246, 255, 0.019) 80%, rgba(236, 246, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 90% 6.4px at 0 0, rgba(214, 234, 255, 0.26) 0, rgba(214, 234, 255, 0.212) 20%, rgba(214, 234, 255, 0.115) 40%, rgba(214, 234, 255, 0.041) 60%, rgba(214, 234, 255, 0.01) 80%, rgba(214, 234, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 6.4px 150% at 0 0, rgba(214, 234, 255, 0.26) 0, rgba(214, 234, 255, 0.212) 20%, rgba(214, 234, 255, 0.115) 40%, rgba(214, 234, 255, 0.041) 60%, rgba(214, 234, 255, 0.01) 80%, rgba(214, 234, 255, 0) 100%) border-box,
+    radial-gradient(ellipse 62% 12.8px at 0 0, rgba(200, 226, 253, 0.13) 0, rgba(200, 226, 253, 0.106) 20%, rgba(200, 226, 253, 0.057) 40%, rgba(200, 226, 253, 0.021) 60%, rgba(200, 226, 253, 0.005) 80%, rgba(200, 226, 253, 0) 100%) border-box,
+    radial-gradient(ellipse 12.8px 110% at 0 0, rgba(200, 226, 253, 0.13) 0, rgba(200, 226, 253, 0.106) 20%, rgba(200, 226, 253, 0.057) 40%, rgba(200, 226, 253, 0.021) 60%, rgba(200, 226, 253, 0.005) 80%, rgba(200, 226, 253, 0) 100%) border-box;
+  --air-shade-glow:
+    linear-gradient(90deg, rgba(113, 179, 255, 0.816) 0px, rgba(68, 141, 255, 0.651) 1.5px, rgba(53, 128, 255, 0.455) 4px, rgba(41, 116, 255, 0.267) 9px, rgba(80, 150, 255, 0) 20px) border-box,
+    radial-gradient(ellipse 70% 20px at 0 0, rgba(113, 179, 255, 0.816) 0%, rgba(68, 141, 255, 0.651) 7.5%, rgba(53, 128, 255, 0.455) 20%, rgba(41, 116, 255, 0.267) 45%, rgba(80, 150, 255, 0) 100%) border-box;
+  --air-shade-glass: linear-gradient(100deg, rgba(42, 94, 174, 0.82) 0%, rgba(32, 80, 158, 0.82) 46%, rgba(24, 66, 142, 0.85) 100%) border-box;
+  --air-shade-rim:
+    inset 3px 3px 0.5px -2px rgba(255, 255, 255, 0.90),
+    inset 2px 2px 2px -1px rgba(255, 255, 255, 0.60);
+  /* What gives a sheet its thickness, whoever is lit: a hairline all round, two
+   * soft glows inside it, and the light coming out again at the far corner. */
+  --air-bevel:
+    inset -2px -2px 0.5px -2px rgba(255, 255, 255, 0.60),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.15),
+    inset 0 0 5px 1px rgba(255, 255, 255, 0.04),
+    inset 0 0 10px 0 rgba(255, 255, 255, 0.255),
+    inset 0 0 24px 0 rgba(255, 255, 255, 0.155);
+  --air-drop: 0 8px 12px rgba(8, 44, 98, 0.16), 0 0 25px rgba(8, 44, 98, 0.22);
+  /* lettering cut into the glass: dark ink on a pale sheet, pale on a deep one */
+  --air-engraved: 0 1px 2px rgba(255, 255, 255, 0.80), 0 0 20px rgba(255, 255, 255, 0.50);
+  --air-engraved-deep: 0 -1px 2px rgba(4, 28, 70, 0.80), 0 0 20px rgba(4, 28, 70, 0.20);
+  /* sheets behind the sheet: the folds that cross a window's glass */
+  --air-folds:
+    linear-gradient(104deg, rgba(255, 255, 255, 0) calc(100% - 151px), rgba(255, 255, 255, 0.40) calc(100% - 149.5px), rgba(255, 255, 255, 0.18) calc(100% - 145px), rgba(255, 255, 255, 0) calc(100% - 100px)) border-box,
+    linear-gradient(108deg, rgba(255, 255, 255, 0) calc(100% - 91px), rgba(255, 255, 255, 0.30) calc(100% - 89.5px), rgba(255, 255, 255, 0.14) calc(100% - 85px), rgba(255, 255, 255, 0) calc(100% - 40px)) border-box;
+  --air-well: inset 0 1px 3px rgba(20, 70, 130, 0.28);
+  /* a bar of glass: the gloss across its upper half over the sky it stands in */
+  --air-pane: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.30) 49%, rgba(255, 255, 255, 0.06) 51%, rgba(255, 255, 255, 0.34) 100%);
+  /* the wallpaper: sheets of blue folded over one another, each one lit
+   * yellow along the fold */
+  --air-sky:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23f6fbff'/%3E%3Cstop offset='.45' stop-color='%23cfe6fb'/%3E%3Cstop offset='1' stop-color='%236fb0ee'/%3E%3C/linearGradient%3E%3ClinearGradient id='a' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232f80d8' stop-opacity='.05'/%3E%3Cstop offset='.55' stop-color='%231f6fcc' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%230d4aa0' stop-opacity='.75'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2358a6f0' stop-opacity='.1'/%3E%3Cstop offset='.6' stop-color='%232a7bd6' stop-opacity='.5'/%3E%3Cstop offset='1' stop-color='%23134fa6' stop-opacity='.7'/%3E%3C/linearGradient%3E%3ClinearGradient id='e' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%23ffe27a' stop-opacity='0'/%3E%3Cstop offset='.45' stop-color='%23ffe27a'/%3E%3Cstop offset='.7' stop-color='%23fff3bd'/%3E%3Cstop offset='1' stop-color='%23ffe27a' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='.1' stop-color='%23ffe27a' stop-opacity='0'/%3E%3Cstop offset='.5' stop-color='%23ffe27a' stop-opacity='.34'/%3E%3Cstop offset='.9' stop-color='%23ffe27a' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23s)' d='M0 0h1600v900H0z'/%3E%3Cg stroke='url(%23e)' stroke-width='2.6'%3E%3Cpath fill='url(%23b)' d='M-20 470C260 900 620 960 900 760S1420 330 1620 300V920H-20z'/%3E%3Cpath fill='url(%23b)' d='M-20 560C280 930 660 950 940 790S1440 420 1620 380V920H-20z'/%3E%3Cpath fill='url(%23a)' d='M-20 700C300 610 560 640 860 780S1380 820 1620 560V920H-20z'/%3E%3Cpath fill='url(%23a)' d='M-20 770C300 680 600 720 880 830S1400 850 1620 660V920H-20z'/%3E%3C/g%3E%3Cg fill='none' stroke='url(%23g)' stroke-width='20'%3E%3Cpath d='M-20 470C260 900 620 960 900 760S1420 330 1620 300'/%3E%3Cpath d='M-20 560C280 930 660 950 940 790S1440 420 1620 380'/%3E%3Cpath d='M-20 700C300 610 560 640 860 780S1380 820 1620 560'/%3E%3Cpath d='M-20 770C300 680 600 720 880 830S1400 850 1620 660'/%3E%3C/g%3E%3C/svg%3E");
+
+  /* the Motif editor — the Syntello scheme */
+  --code-bg: #fdfdfd;  --code-fg: #1f2124;  --code-caret-row: #eef4fc;
+  --code-sel: #a6d2ff;  --code-occ-read: #f2ff31;  --code-occ-write: #ffe995;
+  --code-gutter-bg: #f2f2f2;  --code-gutter-fg: #888888;  --code-gutter-here: #0033ff;
+  --code-kw: #00627a;  --code-decl: #74118c;  --code-num: #b14d00;
+  --code-str: #bf0303;  --code-esc: #0037a6;  --code-pitch: #871094;
+  --code-com: #707070;  --code-fn: #00559b;  --code-fn-decl: #00559b;
+  --code-field: #871094;  --code-param: #800000;  --code-op: #00559b;
+  --code-name: #871094;  --code-err: #f50000;
+}
+
 /* ── FONT STACKS ───────────────────────────────────────────────────────
  * The chrome is Open Sans, one family per width, each a stack of its own
  * (fonts/open-sans.css, baked by design-system/fonts/opensans.py). They are
@@ -624,8 +828,8 @@
  * webviews keep their own, which already follow the theme and float.
  * The desktop app (desktop-qt) also floats them and animates the wheel —
  * Chromium's Fluent overlay scrollbars and Qt's scroll animator, both set
- * in its shell, both reading this colour. Warmth takes it back off (its
- * moulded rail, below, is `::-webkit-scrollbar`, which Chromium ignores
+ * in its shell, both reading this colour. Warmth and airy take it back off (their
+ * rails, below, are `::-webkit-scrollbar`, which Chromium ignores
  * wherever `scrollbar-color` is set). Never restate it on a widget. */
 :root { scrollbar-color: var(--dim) transparent; }
 
@@ -4270,6 +4474,14 @@ button.nota-assign { font-size: 0.85rem; }
   background: linear-gradient(180deg, #6a2306, var(--proceed-hover));
 }
 
+/* The buttons a component fills with the accent (a chosen chip, a pad that was
+ * hit) keep that colour: their ink is the ground's, and on a beige cap it
+ * could not be read. */
+[data-theme="warmth"] button:is(.np-tap.hit, .np-chip.sel, .nota-chip.sel, .smp-pool.on, .pw-play.on, .pw-bar .on, .lab-chop.on) {
+  background: linear-gradient(180deg, var(--accent), #7e2b08);
+  border-color: #6a2306;
+}
+
 /* Tabs are caps too, but a SELECTED tab is not a pressed one — it is the
  * panel's own surface come forward, so it loses the drop shadow and keeps
  * only the top highlight. */
@@ -5156,3 +5368,373 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 .kmaker-board { display: block; cursor: pointer; }
 .kmaker-modal .kmaker-notes, .kmaker-modal .kmaker-notation { margin: 0.3rem 0 0.1rem; }
 .kmaker-modal .kmaker-reach { font-size: 0.85rem; margin: 0 0 0.5rem; }
+
+/* ══════════════════════════════════════════════════════════════════════
+ *  GLASS LAYER — the `airy` theme
+ *
+ *  What makes `airy` more than a blue palette; its colours and its --air-*
+ *  pieces are the THEME: AIRY block near the top of this file. The same
+ *  arrangement as the PLASTIC LAYER above, and here for the same reason:
+ *  nothing in it exists in the other themes, so it all hangs off
+ *  [data-theme="airy"] and sits at the END of the stylesheet.
+ *
+ *  Four materials: GEL for what is pressed, GLASS for the bars, a WINDOW
+ *  FRAME (real, blurred glass) round what floats over the app, and paper-
+ *  white WELLS for what is typed into. The first three have one thickness,
+ *  --air-bevel, and one light, --air-line or --air-rim; what is lettered on
+ *  them is cut in (--air-engraved, --air-engraved-deep). The blur is only ever on things that
+ *  are there for a moment — a dialog, a menu — or on the welcome screen,
+ *  where nothing moves: a blur over a playing grid would be painted again on
+ *  every frame. The bars stand still over a still sky, so theirs is
+ *  a drawing of glass, which costs nothing.
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/* ── square ─────────────────────────────────────────────────────────────
+ * Sheets are cut, not moulded: no corner is round. What IS a circle stays one
+ * (a lamp, a spinner, a dot). */
+:root[data-theme="airy"] { --radius-sm: 0px; --radius-md: 0px; --radius-lg: 0px; }
+[data-theme="airy"] :is(.wc-panel, .wc-banner, .il-idx, .drag-grip, .fm-meter, .fm-warn, .fm-graph-frame, .fm-word, .np-note-badge,
+    .nota-preview, .cv-glyph, .files-skel, .smp-tag, .inst-parent-chip, .pool-legend i, .motif-tree-row, .keymap-item,
+    .flip-switch, .flip-knob) {
+  border-radius: 0;
+}
+
+/* ── the light ──────────────────────────────────────────────────────────
+ * Who stands in the sun: the app, until a dialog opens over it; then that
+ * dialog, until another opens over THAT; and nobody while the person is in
+ * some other window altogether (`data-inactive`, theme.js). Of split panes,
+ * the one the keyboard is talking to. A notice in the corner waits in the
+ * shade until it is pointed at.
+ *
+ * A sheet is painted (paper), `line`, `glow`, glass, with `background-blend-
+ * mode` naming the same layers: --air-line-mix for the line's, as many as that
+ * state's line has, then two of glow, screened. */
+:root[data-theme="airy"],
+[data-theme="airy"] :is(dialog.modal, .ctxmenu, .banner:is(:hover, :focus-within)) {
+  --air-line: var(--air-sun-line);
+  --air-line-mix: normal, normal, normal, normal, normal, normal, normal, normal, normal, normal, normal, normal;
+  --air-glow: var(--air-sun-glow);
+  --air-glass: var(--air-sun-glass);
+  --air-rim: var(--air-sun-rim);
+  --air-ink: #06203f;      /* a caption lying on the glass, and how it is cut into it */
+  --air-cut: var(--air-engraved);
+}
+:root[data-theme="airy"]:is([data-inactive], :has(dialog.modal[open])),
+[data-theme="airy"] dialog.modal:has(~ dialog.modal[open]),
+[data-theme="airy"] .split-host.is-split .pane:not(.focused),
+[data-theme="airy"] .banner:not(:hover, :focus-within),
+[data-theme="airy"][data-inactive] :is(dialog.modal, .ctxmenu, .banner) {
+  --air-line: var(--air-shade-line);
+  --air-line-mix: normal, normal, normal, normal, normal, normal, normal, normal;
+  --air-glow: var(--air-shade-glow);
+  --air-glass: var(--air-shade-glass);
+  --air-rim: var(--air-shade-rim);
+  --air-ink: #f2f8ff;
+  --air-cut: var(--air-engraved-deep);
+}
+
+/* ── gel ────────────────────────────────────────────────────────────────
+ * The state picks the three pieces and one rule wears them. The list in it is
+ * the buttons that are deliberately not objects (chromeless by design) or are
+ * drawn further down. `:where` weighs nothing, so a component that fills a
+ * button to say something — a chosen chip, a pad that was hit — still wins;
+ * without it their pale ink would be left on pale gel. */
+[data-theme="airy"] button {
+  --air-fill: var(--air-cap);
+  --air-edge: #7da6cf;
+  --air-lift: var(--air-shade-rim), var(--air-bevel), 0 1px 2px rgba(20, 70, 130, 0.22);
+}
+[data-theme="airy"] button:hover:not(:disabled) {
+  --air-fill: var(--air-cap-hot);
+  --air-edge: #3c86d2;
+  --air-lift: var(--air-sun-rim), var(--air-bevel), 0 0 6px rgba(74, 150, 236, 0.45), 0 4px 8px rgba(20, 70, 130, 0.24);
+}
+[data-theme="airy"] button:active:not(:disabled) {
+  --air-fill: var(--air-cap-down);
+  --air-edge: #2b6cb0;
+  --air-lift: inset 0 1px 4px rgba(10, 50, 110, 0.45);
+}
+[data-theme="airy"] button:where(:not(.ctx-cell, .drag-grip, .fold-toggle, .mt-step, .pane-btn, .flip-switch,
+    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .lab-chunk button)) {
+  background: var(--air-fill);
+  border-color: var(--air-edge);
+  box-shadow: var(--air-lift);
+  text-shadow: var(--air-engraved);
+  /* The glow comes and goes slowly, as it did. */
+  transition: box-shadow 220ms ease-out, border-color 220ms ease-out;
+}
+[data-theme="airy"] button:disabled { --air-lift: none; }
+/* The buttons a component fills with the accent are blue gel. */
+[data-theme="airy"] button:is(.np-tap.hit, .np-chip.sel, .nota-chip.sel, .smp-pool.on, .pw-play.on, .pw-bar .on, .lab-chop.on) {
+  background: var(--air-gel);
+  border-color: #0a468f;
+  text-shadow: var(--air-engraved-deep);
+}
+/* What is IN — a tool that is on, a segment that is chosen — is lit from
+ * behind: the accent it wears in every theme, and the sun on its edge. */
+[data-theme="airy"] :is(.toolbox, .cmd-palette, .mst-seg, .subtabs) button.active,
+[data-theme="airy"] button.toggle[aria-pressed="true"] {
+  background: var(--air-cap-hot);
+  border-color: var(--accent);
+  box-shadow: var(--air-rim), var(--air-bevel);
+}
+/* Record ARMED stays red gel. */
+[data-theme="airy"] .rec.on {
+  background: linear-gradient(180deg, #fff3f0 0%, #fcdcd7 49%, #f6bfb7 51%, #ffe0da 100%);
+  border-color: var(--rec-border);
+}
+/* Proceed breathes, as the default button of the day did, until the pointer
+ * comes to it. The label stands where the gel is deepest. */
+[data-theme="airy"] button.proceed {
+  background: var(--air-gel);
+  border-color: #0a468f;
+  color: var(--proceed-fg);
+  text-shadow: var(--air-engraved-deep);
+  box-shadow: var(--air-rim), 0 1px 3px rgba(20, 70, 130, 0.45);
+}
+[data-theme="airy"] button.proceed:hover:not(:disabled) {
+  background: var(--air-gel-hot);
+  border-color: #083a78;
+}
+[data-theme="airy"] button.proceed:active:not(:disabled) {
+  background: linear-gradient(180deg, #084a9f, #0d5cbe);
+}
+[data-theme="airy"] .modal-buttons button { padding-inline: 1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme="airy"]:not([data-inactive]) .modal:not(:has(~ dialog.modal[open])) button.proceed:not(:disabled, :hover, :active) {
+    animation: air-breathe 1.1s ease-in-out infinite alternate;
+  }
+}
+@keyframes air-breathe {
+  from { box-shadow: var(--air-sun-rim), 0 0 2px rgba(46, 128, 226, 0.35); }
+  to { box-shadow: var(--air-sun-rim), 0 0 11px rgba(46, 128, 226, 0.95); }
+}
+/* The switch: a slot in the glass and a slab that slides in it, white whichever
+ * way it is. */
+[data-theme="airy"] button.flip-switch {
+  background: linear-gradient(180deg, #bcd3ea, #e6f1fb);
+  box-shadow: var(--air-well);
+}
+[data-theme="airy"] button.flip-switch[aria-checked="true"] {
+  background: var(--air-gel);
+}
+[data-theme="airy"] .flip-knob,
+[data-theme="airy"] button.flip-switch[aria-checked="true"] .flip-knob {
+  background: var(--air-cap);
+  box-shadow: 0 1px 2px rgba(10, 50, 110, 0.55);
+}
+/* A lamp is a bead too, and it glows when it is lit. */
+[data-theme="airy"] .seg-lamp.lit {
+  background: radial-gradient(circle at 50% 25%, #e4ffc4 0%, #57c840 45%, var(--meter) 100%);
+  box-shadow: 0 0 5px rgba(70, 190, 60, 0.75);
+}
+
+/* ── glass bars ─────────────────────────────────────────────────────────*/
+[data-theme="airy"] :is(.topbar, .statusbar, .toolbox, .cmd-palette, .find-bar, .pane-head, .docs-topbar) {
+  background: var(--air-line), var(--air-glow), var(--air-pane), linear-gradient(100deg, #aed4f8 0%, #a2cdf6 46%, #8fc1f2 100%);
+  background-blend-mode: var(--air-line-mix), screen, screen, normal;
+  --dim: #2a4663;   /* the glass is bluer than the panels this ink is for */
+  border-color: #3f7fc4;
+  box-shadow: var(--air-bevel);
+}
+[data-theme="airy"] :is(.topbar, .statusbar) { text-shadow: var(--air-engraved); }
+/* A groove in it: lit on one side, dark on the other. */
+[data-theme="airy"] .tb-sep {
+  width: 2px;
+  margin-inline: calc(0.25rem - 0.5px);
+  background: linear-gradient(90deg, rgba(20, 70, 130, 0.32) 50%, rgba(255, 255, 255, 0.85) 50%);
+}
+
+/* Tabs: gel caps, and the one that is open is the page come forward into the
+ * light: in the sun where its pane is, in the shade where it is not. */
+[data-theme="airy"] .tabs button.active,
+[data-theme="airy"] .tabs button.active:hover:not(:disabled) {
+  background: var(--air-line), linear-gradient(180deg, #ffffff 0%, var(--bg) 100%);
+  border-color: transparent #3f7fc4 transparent transparent;
+  box-shadow: none;
+}
+
+/* A chosen row is a gel bar, in every list. */
+[data-theme="airy"] :is(.side-row, .il-row):hover {
+  background: linear-gradient(180deg, #f8fcff, #e0effd);
+}
+[data-theme="airy"] :is(.side-row, .il-row).sel {
+  background: linear-gradient(180deg, #dcedfe 0%, #c4dffa 49%, #aed2f7 51%, #c6e3fd 100%);
+  box-shadow: var(--air-rim);
+}
+
+/* ── windows ────────────────────────────────────────────────────────────
+ * What floats over the app is a sheet of blue glass with paper laid in it.
+ * The border IS the glass (transparent, with the background running under it),
+ * and a dialog that opens with a heading leaves its paper that much lower, so
+ * the heading lies on the glass as a window's caption does. */
+[data-theme="airy"] :is(.modal, .ctxmenu, .banner) {
+  --panel: #B2D3F655;   /* what is inside a frame lies on its paper, not on a pane */
+  --air-caption: 0px;
+  background:
+    linear-gradient(180deg, #ffffffdd 0%, #f1f8ffdd 100%) 0 var(--air-caption) no-repeat padding-box,
+    var(--air-line), var(--air-glow),
+    linear-gradient(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.55)) 100% 0 / 1px 100% no-repeat border-box,
+    linear-gradient(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.55)) 0 100% / 100% 1px no-repeat border-box,
+    /*var(--air-folds), */var(--air-glass);
+  background-blend-mode: normal, var(--air-line-mix), screen, screen, normal;
+  border: 8px solid transparent;
+  box-shadow:
+    0 0 0 1px rgba(8, 36, 84, 0.55),
+    0 10px 30px rgba(8, 44, 98, 0.35), var(--air-drop);
+}
+[data-theme="airy"] :is(.ctxmenu, .banner) { border-width: 5px; }
+[data-theme="airy"] :is(.modal, .ctxmenu) {
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  backdrop-filter: blur(14px) saturate(1.35);
+}
+[data-theme="airy"] .modal:has(> h3:first-child) {
+  --air-caption: 1.9rem;
+  padding-top: 0;
+}
+[data-theme="airy"] .modal > h3:first-child {
+  height: 1.9rem;
+  margin: 0 -0.9rem 0.8rem;
+  line-height: 1.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1rem;
+  color: var(--air-ink);
+  text-shadow: var(--air-cut);
+}
+/* A dialog too tall for the screen scrolls, and its caption stays put with the
+ * glass it lies on: the same light, moved back by the width of the frame. */
+[data-theme="airy"] .modal.modal-scrolls > h3:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-inline: -1.4rem;
+  padding-inline: 0.5rem;
+  background: var(--air-glow), var(--air-glass);
+  background-blend-mode: screen, screen, normal;
+  background-position: -8px -8px;
+  background-size: calc(100% + 16px) calc(100% + 8px);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+[data-theme="airy"] .modal:has(> h3:first-child)::-webkit-scrollbar-track { margin-top: 1.9rem; }
+/* What lies over a window's paper brings its own ground, for the frame's --panel
+ * is see-through: a dropdown's list, a sheet of frost over whatever it opened
+ * from, and the parts that stay put while the rest scrolls under them. */
+@supports (appearance: base-select) {
+  [data-theme="airy"] .mt-pick > select[data-mt]::picker(select) {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(232, 244, 255, 0.80) 100%);
+    -webkit-backdrop-filter: blur(14px) saturate(1.35);
+    backdrop-filter: blur(14px) saturate(1.35);
+    border-color: rgba(8, 36, 84, 0.45);
+    box-shadow: var(--air-rim), var(--air-bevel), var(--air-drop);
+    scrollbar-color: #5aa2ec transparent;
+  }
+}
+[data-theme="airy"] :is(.nota-degrees th, .about-modal .modal-buttons) {
+  background: rgba(244, 250, 255, 0.86);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+/* The room is not switched off behind a dialog, only tinted. */
+[data-theme="airy"] .modal::backdrop { background: rgba(20, 30, 50, 0.55); }
+
+/* ── wells ──────────────────────────────────────────────────────────────*/
+[data-theme="airy"] :is(select, input[type="text"], input[type="number"], input[type="search"], .modal-field input, .mt-spin, .mt-pick) {
+  background: #ffffff;
+  border-color: #7da6cf;
+  box-shadow: var(--air-well);
+}
+[data-theme="airy"] :is(.mt-spin, .mt-pick) > :is(input, select) {
+  background: transparent;
+  box-shadow: none;
+}
+[data-theme="airy"] :is(.mt-spin, .mt-pick):focus-within,
+[data-theme="airy"] :is(input[type="text"], input[type="number"], input[type="search"]):focus {
+  border-color: var(--accent);
+  box-shadow: var(--air-well), 0 0 6px rgba(74, 150, 236, 0.75);
+}
+[data-theme="airy"] :is(.mt-spin, .mt-pick) > input:focus { box-shadow: none; }
+[data-theme="airy"] .mt-step { background: var(--air-cap); }
+[data-theme="airy"] .mt-step:hover:not(:disabled) { background: var(--air-cap-hot); }
+[data-theme="airy"] .mt-step:active:not(:disabled) { background: var(--air-cap-down); }
+[data-theme="airy"] input[type="range"] {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+/* ── indicators ─────────────────────────────────────────────────────────*/
+[data-theme="airy"] .badge {
+  background: linear-gradient(180deg, #fff1ee 0%, var(--err-bg) 49%, #f5bdb4 51%, #ffe1db 100%);
+  border: 1px solid #de9a94;
+  text-shadow: none;
+}
+[data-theme="airy"] .badge.on {
+  background: linear-gradient(180deg, #f2fde9 0%, var(--ok-bg) 49%, #aee092 51%, #dcf8c9 100%);
+  border-color: #84bb68;
+}
+/* A long job fills with green, as they all did, and a glint runs along it. */
+[data-theme="airy"] progress[value] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 0.9rem;
+  border: 1px solid #7da6cf;
+  overflow: hidden;
+  background: linear-gradient(180deg, #ffffff 0%, #dfeaf5 49%, #c9d9e9 51%, #e6f0f9 100%);
+}
+[data-theme="airy"] progress[value]::-webkit-progress-bar { background: transparent; }
+[data-theme="airy"] progress[value]::-webkit-progress-value {
+  background: linear-gradient(180deg, #d9f8c8 0%, #7fdc62 49%, #2fae2b 51%, #7be35c 100%);
+}
+[data-theme="airy"] progress[value]::-moz-progress-bar {
+  background: linear-gradient(180deg, #d9f8c8 0%, #7fdc62 49%, #2fae2b 51%, #7be35c 100%);
+}
+
+/* ── the welcome screen ─────────────────────────────────────────────────
+ * The desktop picture, panes of glass over it, and the wordmark standing on
+ * a wet floor. */
+[data-theme="airy"] .welcome-view,
+[data-theme="airy"] .splash {
+  background: var(--bg) var(--air-sky) center / cover no-repeat;
+}
+[data-theme="airy"] :is(.wc-panel, .wc-banner) {
+  background: var(--air-line), linear-gradient(180deg, rgba(255, 255, 255, 0.60) 0%, rgba(240, 248, 255, 0.54) 100%);
+  --dim: #233f5c;   /* the sky shows through, and the small print is read against it */
+  --fg2: #233f5c;
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+  border-color: transparent;
+  box-shadow: var(--air-bevel), var(--air-drop);
+  text-shadow: var(--air-engraved);
+}
+[data-theme="airy"] .wc-file:hover { background: linear-gradient(180deg, #f8fcff, #d8ebfd); }
+[data-theme="airy"] :is(.wc-brand, .splash-brand) {
+  -webkit-box-reflect: below -0.42em linear-gradient(transparent 46%, rgba(0, 0, 0, 0.30));
+}
+[data-theme="airy"] .wc-tagline { margin-top: 0.9rem; }
+
+/* ── scrollbars ─────────────────────────────────────────────────────────
+ * A column of blue gel in a white groove: lifted off the app-wide
+ * `scrollbar-color` as the plastic one is, where the browser draws these. */
+@supports selector(::-webkit-scrollbar) {
+  :root[data-theme="airy"] { scrollbar-color: auto; }
+}
+[data-theme="airy"] ::-webkit-scrollbar { width: 14px; height: 14px; }
+[data-theme="airy"] ::-webkit-scrollbar-track {
+  background: linear-gradient(90deg, #cfdfef, #f7fbff 45%, #ffffff);
+  box-shadow: inset 0 0 0 1px rgba(125, 166, 207, 0.45);
+}
+[data-theme="airy"] ::-webkit-scrollbar-track:horizontal {
+  background: linear-gradient(180deg, #cfdfef, #f7fbff 45%, #ffffff);
+}
+[data-theme="airy"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #8fc3f6 0%, #d3eaff 28%, #5aa2ec 52%, #3f8ce0 60%, #9fd4ff 100%);
+  border: 1px solid #2f73bd;
+}
+[data-theme="airy"] ::-webkit-scrollbar-thumb:horizontal {
+  background: linear-gradient(180deg, #8fc3f6 0%, #d3eaff 28%, #5aa2ec 52%, #3f8ce0 60%, #9fd4ff 100%);
+}
+[data-theme="airy"] ::-webkit-scrollbar-thumb:hover { border-color: #ffd95e; }
+[data-theme="airy"] ::-webkit-scrollbar-corner { background: #e6f1fc; }

@@ -12,7 +12,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { isAprilFools, warmthInSeason, setWarmthClock } from "../../src/ui/warmth.js";
-import { THEMES, WARMTH, isThemeName, themeRoster } from "../../src/ui/theme.js";
+import { THEMES, WARMTH, AIRY, isThemeName, themeRoster } from "../../src/ui/theme.js";
+import { HIDDEN_THEMES } from "../../src/ui/themenames.js";
+import { readFileSync } from "node:fs";
 
 const day = (y, m, d, h = 12) => new Date(y, m - 1, d, h); // 1-based month
 
@@ -68,7 +70,94 @@ test("warmth is a theme NAME but never a saved value", () => {
   // or the edition would survive the day that summoned it.
   assert.equal(isThemeName(WARMTH), true);
   assert.equal(THEMES.includes(WARMTH), false);
+  assert.equal(isThemeName(AIRY), true);
+  assert.equal(THEMES.includes(AIRY), false);
   assert.equal(isThemeName("chartreuse"), false);
   assert.equal(isThemeName(null), false);
   for (const name of THEMES) assert.equal(isThemeName(name), true);
+});
+
+test("airy joins the roster on no day at all", () => {
+  try {
+    for (const d of [day(2027, 4, 1), day(2027, 4, 2)]) {
+      setWarmthClock(() => d);
+      assert.equal(themeRoster().includes(AIRY), false);
+    }
+  } finally {
+    setWarmthClock();
+  }
+});
+
+test("the pages that paint before their modules load know the hidden themes, on the desktop alone", () => {
+  // index.html and docs.html cannot import themenames.js, so they repeat it.
+  for (const page of ["index.html", "docs.html"]) {
+    const html = readFileSync(new URL(`../../${page}`, import.meta.url), "utf8");
+    const list = HIDDEN_THEMES.map((n) => `"${n}"`).join(", ");
+    assert.ok(html.includes(list), `${page} does not name ${list}`);
+    assert.match(html, /if \(window\.__MICROTONE_NATIVE__\) names/, page);
+  }
+});
+
+test("airy's sun and shade are the same set of tokens, and its corners are square", () => {
+  const css = readFileSync(new URL("../../css/microtone.css", import.meta.url), "utf8");
+  const names = (state) => [...css.matchAll(new RegExp(`^  --air-${state}-(\\w+):`, "gm"))].map((m) => m[1]).sort();
+  assert.deepEqual(names("sun"), ["glass", "glow", "line", "rim"]);
+  assert.deepEqual(names("sun"), names("shade"));
+  // Yellow is the active sheet's: no shade token has more red than blue in it.
+  for (const [, value] of css.matchAll(/^  --air-shade-\w+:([^;]*);/gm)) {
+    for (const [, r, , b] of value.matchAll(/rgba\((\d+), (\d+), (\d+)/g)) assert.ok(+r <= +b, value);
+  }
+  // The glow is blue light, screened, and it ends clear: black there greys a see-through sheet.
+  for (const [rule, value] of css.matchAll(/^  --air-(?:sun|shade)-glow:([^;]*);/gm)) {
+    assert.doesNotMatch(value, /rgb\(|#/, rule.slice(0, 20));
+    for (const [, r, g, b] of value.matchAll(/rgba\((\d+), (\d+), (\d+)/g)) assert.ok(+r <= +g && +g <= 200 && +b === 255, `${r},${g},${b}`);
+    assert.equal(value.match(/, 0\) [\d.]+(px|%)\) border-box/g)?.length, 2, "a glow does not end clear");
+  }
+  // One blend mode to a layer: the list repeats when it is short, and would screen the wrong ones.
+  const layers = (text) => text.split(/,(?![^(]*\))/).filter((x) => x.trim()).length;
+  const token = (name) => new RegExp(`^  --${name}:([^;]*);`, "m").exec(css)[1].replace(/\([^()]*(\([^()]*\)[^()]*)*\)/g, "()");
+  for (const state of ["sun", "shade"]) {
+    const mix = new RegExp(`--air-line: var\\(--air-${state}-line\\);\\s*--air-line-mix: ([^;]*);`).exec(css)[1];
+    assert.equal(layers(token(`air-${state}-line`)), layers(mix), state);
+    assert.equal(layers(token(`air-${state}-glow`)), 2);
+  }
+  const layer = css.slice(css.indexOf("GLASS LAYER — the `airy` theme"));
+  assert.ok(layer.length > 1000 && layer.length < css.length);
+  for (const [rule, value] of layer.matchAll(/border-radius:\s*([^;]+);/g)) assert.equal(value, "0", rule);
+  for (const r of ["sm", "md", "lg"]) assert.match(layer, new RegExp(`--radius-${r}: 0px;`));
+});
+
+test("followWindowFocus marks the page while its window is not the one in use", async () => {
+  const { followWindowFocus } = await import("../../src/ui/windowfocus.js");
+  const had = { document: globalThis.document, addEventListener: globalThis.addEventListener };
+  const on = {};
+  let focused = true, marked = null;
+  globalThis.document = {
+    hasFocus: () => focused,
+    documentElement: { toggleAttribute: (name, to) => { assert.equal(name, "data-inactive"); marked = to; } },
+  };
+  globalThis.addEventListener = (type, fn) => { on[type] = fn; };
+  try {
+    followWindowFocus();
+    assert.equal(marked, false);
+    focused = false; on.blur(); await new Promise((r) => setTimeout(r, 5));
+    assert.equal(marked, true);
+    focused = true; on.focus();
+    assert.equal(marked, false);
+    // into a frame of this page: a blur, but the window still has the focus
+    on.blur(); await new Promise((r) => setTimeout(r, 5));
+    assert.equal(marked, false);
+  } finally {
+    Object.assign(globalThis, had);
+  }
+});
+
+test("the hidden themes stay out of what a user reads", () => {
+  // Hidden and undocumented: the manual, the patch notes, the Settings tab.
+  for (const doc of ["USER_MANUAL.md", "PATCH_NOTES.md"]) {
+    const text = readFileSync(new URL(`../../assets/${doc}`, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /\bairy\b|analogue warmth|theme=warmth/i, doc);
+  }
+  const settings = readFileSync(new URL("../../src/ui/views/settings.js", import.meta.url), "utf8");
+  for (const n of HIDDEN_THEMES) assert.ok(!settings.includes(`"${n}"`), `Settings offers ${n}`);
 });

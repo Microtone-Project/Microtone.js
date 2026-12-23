@@ -45,7 +45,7 @@ test("tokens.json is what tools/design-tokens.js makes of the stylesheets", () =
 
 test("every colour token has a usage note and a value in every theme", () => {
   const themes = TOKENS.color.themes.map((t) => t.id);
-  assert.deepEqual(themes, ["dark", "dim", "light", "warmth"]);
+  assert.deepEqual(themes, ["dark", "dim", "light", "warmth", "airy"]);
   for (const tok of TOKENS.color.tokens) {
     assert.ok(tok.usage, `${tok.name} has no note: add one to design-system/notes.json`);
     assert.deepEqual(Object.keys(tok.value), themes, `${tok.name} is not declared in every theme`);

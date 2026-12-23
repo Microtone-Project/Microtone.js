@@ -22,8 +22,9 @@
 // test/browser/warmth-visual.html frames the screenshots for the announcement.
 //
 // Out of season the theme still EXISTS — `?theme=warmth` reaches it, for a
-// screenshot or a demo — it is just not in the ◐ roster and never boots on its
-// own. Either way it is never written to localStorage.
+// screenshot or a demo, and so does `theme = "warmth"` written by hand in the
+// desktop's config.toml (src/ui/themenames.js) — it is just not in the ◐
+// roster and never boots on its own. The app itself never saves it.
 //
 // Deliberately DOM-free and dependency-free: theme.js, docs.js and the Node
 // tests all read it.

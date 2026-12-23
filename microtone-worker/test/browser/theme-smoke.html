@@ -126,13 +126,64 @@
           win.localStorage.getItem("microtone-theme") === "dark";
         log(`◐ wraps warmth → dark, and THAT persists: ${wrapOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
 
+        // ── airy, the other hidden one ── never on the roster, on any day;
+        // no pitch of its own; never written down; and both ways out of it work.
+        const prefs = await win.eval('import("/src/ui/prefs.js")');
+        const offAlways = [APRIL1, ORDINARY].every((day) => {
+          warmth.setWarmthClock(day);
+          return !theme.themeRoster().includes("airy");
+        });
+        doc.querySelector("dialog.warmth-splash")?.remove();
+        theme.applyTheme("light");
+        theme.applyTheme("airy");
+        await sleep(20);
+        const airyOk = offAlways && root.dataset.theme === "airy" && !theme.isDarkTheme() &&
+          theme.currentTheme() === "airy" && theme.themeColors().cvBg !== "" && !grounds.has(theme.themeColors().cvBg) &&
+          win.localStorage.getItem("microtone-theme") === "light" && !doc.querySelector("dialog[open]");
+        log(`airy paints a light-ground theme, off the roster and never saved: ${airyOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
+        // Its light: gold on the one sheet that is active, pale sky on the rest
+        // and on everything while the person is in another window.
+        const { showModal } = await win.eval('import("/src/ui/components/modal.js")');
+        const token = (name) => win.getComputedStyle(root).getPropertyValue(name).trim();
+        const lit = (el) => {
+          const line = win.getComputedStyle(el).getPropertyValue("--air-line").trim();
+          return line === token("--air-sun-line") ? "sun" : line === token("--air-shade-line") ? "shade" : "?";
+        };
+        const focus = async (has) => { // a headless window has no focus of its own
+          doc.hasFocus = () => has;
+          win.dispatchEvent(new win.Event(has ? "focus" : "blur"));
+          await sleep(20);
+        };
+        const lights = () => [root, ...doc.querySelectorAll("dialog.modal[open]")].map(lit).join(" ");
+        const order = [];
+        await focus(true); order.push(lights());
+        showModal({ title: "Under" }); order.push(lights());
+        showModal({ title: "Over" }); order.push(lights());
+        const top = [...doc.querySelectorAll("dialog.modal[open]")].at(-1);
+        const square = [top, ...top.querySelectorAll("button"), ...doc.querySelectorAll(".tabs button, .topbar button")]
+          .every((el) => win.getComputedStyle(el).borderRadius === "0px");
+        await focus(false); order.push(lights());
+        await focus(true);
+        top.querySelector(".act-cancel").click(); await sleep(20); order.push(lights());
+        doc.querySelector("dialog.modal[open] .act-cancel").click(); await sleep(20); order.push(lights());
+        const lightOk = square && order.join(" | ") === "sun | shade sun | shade shade sun | shade shade shade | shade sun | sun";
+        log(`airy's sun falls on the active window alone, and its corners are square: ${lightOk ? "ok" : "FAIL"} (${order.join(" | ")}; square ${square})`);
+        doc.getElementById("themeBtn").click();
+        await sleep(20);
+        const airyOut = root.dataset.theme;
+        theme.applyTheme("airy");
+        prefs.setPref("interface.theme", "dim"); // what a click in Settings does
+        await sleep(20);
+        const airyLeaveOk = airyOut === "dark" && root.dataset.theme === "dim";
+        log(`◐ and Settings both leave airy: ${airyLeaveOk ? "ok" : "FAIL"} (${airyOut}, ${root.dataset.theme})`);
+
         // leave the tree as we found it
         warmth.setWarmthClock();
         doc.querySelector("dialog.warmth-splash")?.remove();
         theme.applyTheme("dark");
 
         const pass = urlOk && cycleOk && cacheOk && metaOk && defaultOk && fallbackOk &&
-          offBootOk && paintOk && keepsOk && pitchOk && closeOk && escapeOk && onBootOk && wrapOk;
+          offBootOk && paintOk && keepsOk && pitchOk && closeOk && escapeOk && onBootOk && wrapOk && airyOk && lightOk && airyLeaveOk;
         log(pass ? "RESULT: PASS" : "RESULT: FAIL");
       } catch (err) {
         log(`RESULT: ERROR ${err.message}\n${err.stack}`);

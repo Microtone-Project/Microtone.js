@@ -42,6 +42,7 @@ import { hex2 } from "./notenames.js";
 import { showHelp } from "./popups/help.js";
 import { showAbout } from "./popups/about.js";
 import { showWarmthSplash } from "./popups/warmth.js";
+import { warmthInSeason } from "./warmth.js";
 import { showNewProject } from "./popups/newproject.js";
 import { showModal, showNotice, showConfirm, showAlert } from "./components/modal.js";
 import * as opfs from "../storage/opfs.js";
@@ -64,6 +65,7 @@ import { presetForNotation } from "../../core/tuning/pitchtables.js";
 import { keymapClaimsZRow } from "./keymap.js";
 import { KeymapLibrary } from "./keymaplib.js";
 import { KeymapBar } from "./keymapbar.js";
+import { followWindowFocus } from "./windowfocus.js";
 import { initTheme, toggleTheme, applyTheme, onThemeChange, currentTheme, isThemeName, WARMTH } from "./theme.js";
 import {
   initZoom, onZoomChange, zoomStep, resetZoom, zoomLabel, canZoomIn, canZoomOut, holdBrowserZoom,
@@ -84,14 +86,15 @@ import { MasterKeyboard, velocityVolume } from "./masterkeyboard.js";
 import { LaneChase } from "./lanechase.js";
 
 initTheme(); // before any canvas paints (saved choice ?? OS preference)
+followWindowFocus();
 initZoom();  // …and before anything measures itself: the factor scales the layout
 holdBrowserZoom(); // the browser's own touch zoom stays off: the zoom control above is the zoom
 await initI18n(); // strings before any UI is built
 applyDom(); // translate the static index.html chrome
 {
   // ?theme=dark|dim|light overrides for this load (and persists like the toggle).
-  // `warmth` is accepted too — that is the only way to reach the Analogue
-  // Warmth Edition out of season — but applyTheme declines to persist it.
+  // The hidden ones (themenames.js) are accepted too — on the web it is the
+  // only way to one, out of season — but applyTheme declines to persist them.
   const t = new URLSearchParams(location.search).get("theme");
   if (isThemeName(t)) {
     const { applyTheme } = await import("./theme.js");
@@ -1606,7 +1609,9 @@ onThemeChange(() => {
 onPrefChange((id, value) => {
   switch (id) {
     case "interface.theme":
-      if (currentTheme() !== value && currentTheme() !== WARMTH) applyTheme(value);
+      // (a hidden theme gives way to a choice made here, as it does to the ◐
+      // button — but not on the day the Warmth edition has the app)
+      if (currentTheme() !== value && !(currentTheme() === WARMTH && warmthInSeason())) applyTheme(value);
       break;
     case "interface.narrow_arguments":
       setNarrowArguments(value);
@@ -3190,7 +3195,7 @@ oldAppCopy().then(async (c) => {
 }).catch((err) => console.warn("bringing over the earlier desktop app's projects:", err));
 
 // Booted straight into the Analogue Warmth Edition (April 1st, a published
-// run, or ?theme=warmth) — all three land before the onThemeChange listener
+// run, ?theme=warmth, or config.toml) — all land before the onThemeChange listener
 // above is registered, so the pitch goes out from here, after the shell is up
 // and nothing else is about to open over it.
 if (currentTheme() === WARMTH) showWarmthSplash();

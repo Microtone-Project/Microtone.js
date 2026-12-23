@@ -29,16 +29,15 @@ import { DOCS, DEFAULT_DOC, docById, docTarget, docNavHtml, headingsHtml } from 
 import { applyIcons } from "./icons.js";
 import { warmthInSeason } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
+import { THEMES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES, isThemeName } from "./themenames.js";
+import { followWindowFocus } from "./windowfocus.js";
 
 // ── theme (mirror src/ui/theme.js, standalone) ──
 // The date rule for the Warmth edition is NOT mirrored — it is imported, so the
-// app and the docs cannot disagree about what day it is. The rest follows
-// theme.js: THEMES is the saved-value whitelist, the roster is what the button
-// cycles, and `warmth` is never written down. The choice is the app's
-// setting (prefs.js "interface.theme", item 412), so the two keep one.
-const THEMES = ["dark", "dim", "light"]; // cycle order, as in theme.js
-const DEFAULT_THEME = "dim";
-const WARMTH = "warmth";
+// app and the docs cannot disagree about what day it is; so are the names. The
+// rest follows theme.js: THEMES is the saved-value whitelist, the roster is what
+// the button cycles, and a hidden theme is never written down. The choice is
+// the app's setting (prefs.js "interface.theme", item 412), so the two keep one.
 const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
@@ -46,13 +45,14 @@ function applyTheme(name) {
 }
 function initTheme() {
   // ?theme= exists here for the same reason it does in the app: it is the only
-  // way to see the Warmth edition out of season, and a demo that yellows the
-  // app but not its manual is half a demo.
+  // way to see a hidden theme on the web, and a demo that yellows the app but
+  // not its manual is half a demo.
   const asked = new URLSearchParams(location.search).get("theme");
-  if (warmthInSeason() || asked === WARMTH) { applyTheme(WARMTH); return; }
+  if (HIDDEN_THEMES.includes(asked)) { applyTheme(asked); return; }
+  if (warmthInSeason()) { applyTheme(WARMTH); return; }
   if (THEMES.includes(asked)) { applyTheme(asked); return; }
   const saved = pref("interface.theme");
-  applyTheme(THEMES.includes(saved) ? saved : DEFAULT_THEME);
+  applyTheme(isThemeName(saved) ? saved : DEFAULT_THEME);
 }
 function cycleTheme() {
   const list = roster();
@@ -138,6 +138,7 @@ function fromHash() {
 
 // ── boot ──
 initTheme();
+followWindowFocus();
 applyIcons(document); // the theme button's ◐ is a vector now (item 107)
 document.getElementById("themeBtn").addEventListener("click", cycleTheme);
 tocBtn.addEventListener("click", () => setTocOpen(!tocOpen()));

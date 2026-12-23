@@ -24,7 +24,7 @@
     {
       "id": "colour-tokens",
       "title": "Every colour is a token",
-      "text": "Every colour in the app, DOM and canvas alike, is a custom property declared on :root in microtone.css once per theme (dark, dim, light, warmth). Canvas views read them through src/ui/theme.js. Never hard-code a colour in a view, a popup or an inline style: reuse a token or add one (in all four themes, with a note in design-system/notes.json or a trailing comment), then run node tools/design-tokens.js."
+      "text": "Every colour in the app, DOM and canvas alike, is a custom property declared on :root in microtone.css once per theme (dark, dim, light, warmth, airy). Canvas views read them through src/ui/theme.js. Never hard-code a colour in a view, a popup or an inline style: reuse a token or add one (in every theme, with a note in design-system/notes.json or a trailing comment), then run node tools/design-tokens.js."
     },
     {
       "id": "one-meaning-per-hue",
@@ -34,7 +34,7 @@
     {
       "id": "native-controls",
       "title": "Native form controls are themed centrally",
-      "text": ":root { accent-color: var(--accent) } paints every checkbox, radio, range slider and <progress>. Never restate accent-color on a widget. A control that cannot be native (a canvas fader, a flip switch) paints itself from var(--accent). Scrollbars likewise: :root { scrollbar-color: var(--dim) transparent }, never restated on a widget (warmth lifts it for its ::-webkit-scrollbar rail); the Qt desktop app floats them, so never reserve or measure a scrollbar's width. On the instrument panels an on/off is never a checkbox (rule panel-switches); a checkbox remains the dialog form's option (showModal's checkbox field, an import list)."
+      "text": ":root { accent-color: var(--accent) } paints every checkbox, radio, range slider and <progress>. Never restate accent-color on a widget. A control that cannot be native (a canvas fader, a flip switch) paints itself from var(--accent). Scrollbars likewise: :root { scrollbar-color: var(--dim) transparent }, never restated on a widget (warmth and airy lift it for their own ::-webkit-scrollbar rails); the Qt desktop app floats them, so never reserve or measure a scrollbar's width. On the instrument panels an on/off is never a checkbox (rule panel-switches); a checkbox remains the dialog form's option (showModal's checkbox field, an import list)."
     },
     {
       "id": "type-tokens",
@@ -199,7 +199,7 @@
       "module": "microtone-worker/src/ui/components/flipswitch.js",
       "exports": ["flipSwitch"],
       "summary": "A flip switch putting a piece of equipment, or one band of it, in circuit or bypassing it: ON fills the track with the accent and parks the knob at the right, OFF has no fill and the knob at the left. A button with role=switch, at the right end of the piece's titlebar.",
-      "api": "flipSwitch({ label (the accessible name: what it switches), on = false, onChange?(on), title?, disabled?, className? }) → { button, isOn(), setOn(on) }. aria-checked carries the state; the switch shows no text. The warmth theme's keycap moulding passes it by.",
+      "api": "flipSwitch({ label (the accessible name: what it switches), on = false, onChange?(on), title?, disabled?, className? }) → { button, isOn(), setOn(on) }. aria-checked carries the state; the switch shows no text. The warmth theme's keycap moulding passes it by; airy draws it as a glass tube and a bead.",
       "example": "const sw = flipSwitch({ label: t(\"imix.name.comp\"), on: inCircuit(), onChange: (on) => edit((b) => { b.equipment.comp.bypass = !on; }) });\nhead.append(sw.button); // after the name and the Mix slider",
       "classes": ["flip-switch", "flip-knob"],
       "tokens": ["accent", "proceed-fg", "dim"],

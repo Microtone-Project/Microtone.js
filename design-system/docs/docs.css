@@ -106,7 +106,7 @@ pre {
   padding: 0.35rem 0; border-bottom: 1px solid var(--border);
 }
 .ds-sw { height: 2.2rem; border-radius: var(--radius-md); border: 1px solid var(--border); }
-.ds-sw4 { display: grid; grid-template-columns: repeat(4, 1fr); height: 1.2rem; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border); }
+.ds-themes-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 1.2rem; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border); }
 .ds-tok .ds-name { font-family: var(--mono-font); font-size: 0.85rem; color: var(--fg); background: none; border: none; padding: 0; text-align: left; box-shadow: none; cursor: copy; }
 .ds-tok .ds-name:hover { color: var(--accent); }
 .ds-tok .ds-val { font-family: var(--mono-font); font-size: 0.78rem; color: var(--dim); }
