@@ -444,6 +444,41 @@ test("columns: a slide rides a portamento, a clash keeps the effect, a cut resto
   assert.deepEqual(r.warnings.find((w) => w.code === "dropped").args, { n: 1 });
 });
 
+test("slides, glides and vibratos count the periods of the sample as it goes in", () => {
+  const G = 0x10, H = 0x11, E = 0x0e, F = 0x0f;
+  const run = (base, rate) => {
+    const n = note(base), data = SINE.slice(0, 64);
+    const doc = project({ patterns: { 0: { 0: { note: n, inst: 1 }, 1: { fx: F, arg: 6 }, 2: { fx: F, arg: 6 }, 3: { fx: E, arg: 0xf008 },
+      4: { fx: E, arg: 9 }, 8: { note: n, inst: 1 }, 9: { fx: H, arg: 0x3380 }, 10: { note: n + 1024, fx: G, arg: 0x40 } } },
+    cues: [[0]], instruments: [{ slot: 1, data, loop: [0, 64], rate }] });
+    const r = exportModSong(doc, 0), at = (row) => { const c = cellOf(r.bytes, 0, row, 0); return c.fx.toString(16) + c.arg.toString(16).padStart(2, "0"); };
+    return { cells: [1, 2, 3, 4, 9, 10].map(at), moved: r.warnings.some((w) => w.code === "resampled") };
+  };
+  // Middle C at 8363 Hz: a module's period is Taud's.
+  assert.deepEqual(run(0, 8363), { cells: ["106", "106", "e28", "209", "449", "305"], moved: false });
+  // Two octaves up, moved down one: periods an octave long, twice as many. A
+  // fine slide of 16 has no E2x, and goes over the row (15, and 1 to the next).
+  assert.deepEqual(run(24, 8363).cells.slice(0, 4), ["10c", "10c", "203", "212"]);
+  // The same C from a sample of four times the rate, moved down one: half, and
+  // the half period a tick that 9 leaves is made good, not lost.
+  const high = run(0, 33452);
+  assert.equal(high.moved, true);
+  assert.deepEqual(high.cells.slice(0, 3), ["103", "103", "e24"]);
+  assert.deepEqual(high.cells.slice(4), ["445", "302"], "the vibrato and the glide alike");
+});
+
+test("a glide is written on every row it goes on over, and finished later where one had no room", () => {
+  const G = 0x10;
+  const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1 }, 1: { note: note(11), fx: G, arg: 0x0040 },
+    3: { fx: 0x0d, arg: 0x0100 }, 4: { vol: [0, 40] }, 5: { fx: G, arg: 0x0080 } } }, cues: [[0]], instruments: [inst1] });
+  const r = exportModSong(doc, 0), at = (row) => { const o = 1084 + row * 16; return [r.bytes[o + 2] & 15, r.bytes[o + 3]]; };
+  const letters = Array.from({ length: 14 }, (_, row) => at(row)[0]);
+  assert.deepEqual(letters.slice(0, 9), [0, 3, 3, 5, 0xc, 3, 3, 3, 3]);
+  assert.ok(letters.slice(9).includes(0), "and stops");
+  assert.ok(at(5)[1] > at(1)[1], "faster from the second G on");
+  assert.equal(r.warnings.find((w) => w.code === "glide"), undefined, "the volume's row was made good");
+});
+
 test("an OPL instrument is bounced into a looped sample at the engine's level", () => {
   const doc = project({
     patterns: { 0: { 0: { note: C4, inst: 1 }, 16: { note: note(4) } } },

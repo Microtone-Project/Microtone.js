@@ -677,45 +677,65 @@ export function createBendSim(opts = {}) {
   // point of the sim outliving one call — so the first row of a pattern can
   // report a bend that started in the one before it.
   let prev = null;
+  const reading = () => ({
+    pitch: v.noteVal,
+    vol: v.noteVolume,
+    pan: panGhostValue(ts, v),
+    elev: Math.round(voiceElevation(v)),
+  });
+  /** How far the glide under way gets in `steps` ticks of moving. */
+  const glideReach = (steps) => (!v.active || v.tonePortaTarget < 0 ? 0
+    : Math.min(Math.abs(v.tonePortaTarget - v.noteVal), v.tonePortaSpeed * steps));
 
   return {
+    /** Forget a glide under way: what follows is not reached from here. */
+    dropGlide() { v.tonePortaTarget = -1; },
+
     /**
      * Run one pattern through the sim and report its ghosts.
      *
-     * @param {Array|null} pattern  TaudPlayData rows; null (an unmaterialised
-     *   gap, or an empty cue slot) advances NOTHING — row.c skips a lane
-     *   whose cue slot is empty before it resets any per-row state, so the
-     *   voice simply rings on with everything it was holding.
-     * @param {object} runOpts  `rowLimit` (rows the cue plays), `ditto`
+     * @param {Array|null} pattern  TaudPlayData rows; null for an empty cue
+     *   slot: row.c skips the lane before it resets any per-row state, so the
+     *   voice rings on with everything it was holding — and tick.c still moves
+     *   it, a glide or a slide under way included. That takes a `clock` and a
+     *   `rowLimit`; without them a null advances nothing.
+     * @param {object} runOpts  `rowLimit` (rows the cue plays), `from` (the
+     *   row it starts at, for a caller that follows a pattern break), `ditto`
      *   (that pattern's dittoGhosts map, or null) and `pitches`: an array to
      *   receive, row by row, the pitch SOUNDING at that row's tick 0 (null
      *   where no note sounds) — written rows included, which is what the
      *   ghosts leave out. A note under `G` is a target, not a pitch, and
      *   `E $Fxxx` or `S $2x` move one before anyone hears it; the pitch plot
      *   reads this to draw the note the row plays rather than the one typed.
+     *   `glides`: an array to receive, row by row, how far a tone portamento
+     *   moves on it, in note-word units — over a row with no command too, as
+     *   Taud's do and a module's do not (src/convert/glides.js).
      *   `clock`: the cue's row clock (`createRowClock().run`), what every
      *   lane's A / S $6x / S $Ex make of each row; without one the sim reads
      *   them from this pattern alone.
      */
     run(pattern, runOpts = {}) {
-      if (!pattern) return [];
-      const { rowLimit = pattern.length, ditto = null, pitches = null, clock = null } = runOpts;
+      const { rowLimit = pattern?.length ?? 0, from = 0, ditto = null, pitches = null, glides = null, clock = null } = runOpts;
+      if (!pattern) {
+        for (let r = from; clock !== null && r < rowLimit; r++) {
+          prev = reading();
+          const steps = (clock[r].ticks - 1) * (clock[r].repeats + 1);
+          if (glides !== null) glides[r] = glideReach(steps);
+          for (let t = 0; t < steps; t++) bendTick(ts, v);
+        }
+        return [];
+      }
       const out = new Array(pattern.length).fill(null);
       const n = Math.min(rowLimit, pattern.length);
 
-      for (let r = 0; r < n; r++) {
+      for (let r = from; r < n; r++) {
         const row = effectiveRow(ts, pattern, r, ditto?.[r] ?? null);
         st.wrotePitch = false; st.wroteVol = false; st.wrotePan = false;
 
         applyBendRow(ts, st, v, row, instruments);
 
         // Tick 0 is now in force: this is the state a cell on this row says.
-        const cur = {
-          pitch: v.noteVal,
-          vol: v.noteVolume,
-          pan: panGhostValue(ts, v),
-          elev: Math.round(voiceElevation(v)),
-        };
+        const cur = reading();
         if (pitches !== null) pitches[r] = v.active && v.noteVal >= 0x20 ? v.noteVal : null;
         if (prev !== null) {
           const g = { note: null, vol: null, pan: null, elev: 0 };
@@ -742,6 +762,10 @@ export function createBendSim(opts = {}) {
         // lane's own A / S $6x / S $Ex (already counted in it) are left alone.
         const tick = clock?.[r] ?? null;
         let passes = tick !== null ? tick.repeats : 0;
+        if (glides !== null) {
+          glides[r] = glideReach(((tick !== null ? tick.ticks : st.speed + st.extraTicks) - 1) *
+            ((tick !== null ? tick.repeats : st.delayRepeats) + 1));
+        }
         for (;;) {
           const ticks = tick !== null ? tick.ticks : Math.max(st.speed + st.extraTicks, 1);
           for (let t = 1; t < ticks; t++) bendTick(ts, v);

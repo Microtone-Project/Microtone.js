@@ -350,12 +350,35 @@ Glissando control (S $1x) snaps the output pitch to the nearest semitone after e
 
 **Plain.** Slides the lane's current pitch toward the note specified in the same row, at $xxxx units per tick (after tick 0), stopping when the target is reached. A row with G and a note does **not** re-trigger the sample — the note's pitch becomes the portamento target and the already-sounding sample continues at its current pitch.
 
+**The glide goes on by itself.** One G is enough: the glide runs on over the rows after it until it arrives, whatever those rows hold — nothing at all, a volume slide, a vibrato, an arpeggio, a retrigger, even a key-off. `G $0000` need not be repeated on them, so their effect columns are free for other commands. A new note without a G ends the glide.
+
+| On a row while the glide is under way | What it does |
+|---|---|
+| No G | The glide goes on at the speed it has |
+| `G $xxxx`, no note | The speed is `$xxxx` from the row's second tick on, and stays so; the target is the same |
+| `G $xxxx` with a note | The note is the new target, and `$xxxx` the speed |
+| `G $0000`, no note | Nothing changes: it recalls the lane's last G speed, the one in force. It does **not** stop the glide |
+| `G $0000` with a note | The note is the new target, at the speed in force |
+| A note without G or L | The glide ends, and the note is struck |
+
+For example, up from C4 to E4, slowly at first:
+
+```
+C-4 01  .. ....
+E-4 ..  G $0010    the glide sets out
+... ..  D $0100    still gliding, and getting quieter
+... ..  G $0040    four times as fast from here on
+... ..  .. ....    still at $0040, until it reaches E-4
+```
+
+To stop a glide short of its note, give it a nearer one.
+
 The unit of `$xxxx` depends on the song-table tone mode (effect `1`, bits 0-1):
 
 - `ff = 0` (linear) and `ff = 1` (Amiga): note-word units (sixteen steps) per tick. Amiga sources **SHOULD** be converted to linear units on G, since the original PT G slide already operated semi-linearly within a small range and the shared-memory pitfall of E/F does not apply here.
 - `ff = 2` (linear-frequency): Hz/tick. The engine walks the lane's *frequency* toward the target note's frequency by `±$xxxx` Hz each non-first tick. This is MONOTONE's `3xx` behaviour verbatim (MTSRC/MT_PLAY.PAS:620-630).
 
-**Compatibility.** ST3 `Gxx` and ProTracker `3xx` move a number of **periods** a tick, and G is measured in note-word units even in Amiga mode, so the argument depends on the pitch: a period is worth `4096 ÷ ln 2 ÷ period` units, 21.33 of them at period 277 and half that an octave lower. A converter **MUST** work it out from where the glide is — best as the speed that arrives on the tick the tracker's does — and not with one factor for all notes. The factor `round(xx × 64 ÷ 3)`, 1/16 semitone a step, is right for a source that slides in pitch (IT with linear slides). Neither tracker's glide goes on by itself, and Taud's does: where a source glide stops short, its last row's target **SHOULD** be the pitch it stops at. MONOTONE `3xx` → Taud `G $00xx` verbatim under ff=2. G has its **own** memory slot in both ST3 and Taud, so the recall itself is no trouble.
+**Compatibility.** ST3 `Gxx` and ProTracker `3xx` move a number of **periods** a tick, and G is measured in note-word units even in Amiga mode, so the argument depends on the pitch: a period is worth `4096 ÷ ln 2 ÷ period` units, 21.33 of them at period 277 and half that an octave lower. A converter **MUST** work it out from where the glide is — best as the speed that arrives on the tick the tracker's does — and not with one factor for all notes. The factor `round(xx × 64 ÷ 3)`, 1/16 semitone a step, is right for a source that slides in pitch (IT with linear slides). No tracker's glide goes on by itself, and Taud's does: where a source glide stops short, its last row's target **MUST** be the pitch it stops at, and a later G without a note has to name the real one again. The other way round, a converter from Taud **MUST** write its format's command on every row the glide is still under way. MONOTONE `3xx` → Taud `G $00xx` verbatim under ff=2. G has its **own** memory slot in both ST3 and Taud, so the recall itself is no trouble.
 
 **Implementation.**
 
@@ -366,19 +389,22 @@ on row parse:
         # do NOT re-trigger sample
     if arg != 0:
         memory_G = arg
-    speed_this_row = memory_G
+    glide_speed = memory_G          # with a note or without; stays until the next G or L
 
-on tick > 0 (linear / Amiga modes):
+on a new note without G or L:
+    target_pitch = None
+
+on tick > 0 of EVERY row (linear / Amiga modes):
     if target_pitch set:
-        delta = sign(target_pitch - pitch) × speed_this_row
+        delta = sign(target_pitch - pitch) × glide_speed
         pitch += delta
         if sign crossed target: pitch = target_pitch; target_pitch = None
 
-on tick > 0 (linear-frequency mode):
+on tick > 0 of EVERY row (linear-frequency mode):
     if target_pitch set:
         target_freq = LINEAR_FREQ_C4_HZ × 2^((target_pitch − C4) / 4096)
         cur_freq    = cached freq (or recomputed from pitch on first use)
-        cur_freq   += sign(target_freq − cur_freq) × speed_this_row
+        cur_freq   += sign(target_freq − cur_freq) × glide_speed
         if sign crossed target_freq: cur_freq = target_freq; target_pitch = None
         pitch = C4 + 4096 × log2(cur_freq / LINEAR_FREQ_C4_HZ)
 ```
@@ -417,7 +443,7 @@ on every tick (including tick 0):
     applied_pitch = base_pitch + pitch_delta
 ```
 
-At maximum speed and depth ($FFFF), peak `pitch_delta` is `$7F × $FF >> 6 ≈ $1FA` — about 1.5 semitones. On a fresh note, if the current LFO waveform retrigger bit is clear (`S $3xyy` with `$x` < `$4`), `lfo_pos` resets to 0. When the waveform is "random", a fresh random value is drawn every tick rather than read from the table.
+At maximum speed and depth ($FFFF), peak `pitch_delta` is `$7F × $FF >> 6 ≈ $1FA` — about 1.5 semitones; on a lane a wide `S $3xyy` has set, the shift is 4 and the peak about 6 semitones. On a fresh note, if the current LFO waveform retrigger bit is clear (`S $3xyy` with `$x` < `$4`), `lfo_pos` resets to 0. When the waveform is "random", a fresh random value is drawn every tick rather than read from the table.
 
 ## U $xxyy — Fine vibrato with speed $xx and depth $yy
 
@@ -431,7 +457,7 @@ At maximum speed and depth ($FFFF), peak `pitch_delta` is `$7F × $FF >> 6 ≈ $
 pitch_delta = (sine × memory_HU.depth) >> 8
 ```
 
-Peak at maximum settings: $7F × $FF >> 8 ≈ $7E, about 0.4 semitone — exactly a quarter of H's peak.
+Peak at maximum settings: $7F × $FF >> 8 ≈ $7E, about 0.4 semitone — exactly a quarter of H's peak, and on a lane a wide `S $3xyy` has set, H's own.
 
 ## I $xxyy — Tremor with on-time $xx and off-time $yy
 
@@ -540,7 +566,7 @@ The slide writes the per-note axis (same as D); `channel_vol` is untouched. K ha
 
 ## L $xy00 — Dual: tone portamento continuation and volume slide $xy
 
-**Plain.** Continues the previously started tone portamento (G) without retriggering, while applying a volume slide of `$xy` per non-first tick. Fine volume slides are not available here. Like K, L is implemented solely for tracker compatibility — new compositions **SHOULD** prefer an explicit `G $0000` plus a volume-column slide.
+**Plain.** Continues the previously started tone portamento (G) without retriggering, while applying a volume slide of `$xy` per non-first tick. Fine volume slides are not available here. Like K, L is implemented solely for tracker compatibility — new compositions **SHOULD** write the volume slide alone, in either column: a glide goes on by itself (see G).
 
 **Compatibility.** ST3 / IT `Lxy` map directly to Taud `L $xy00`. ProTracker / FT2 / XM `5xy` map identically but for a slide by $F, as `6xy` under K. As with K, source cohort recalls (ST3 shared memory; IT D/K/L vol-slide cohort) **MUST** be resolved eagerly by the converter; Taud's L has its own private slot.
 
@@ -813,17 +839,17 @@ A tempo slide's memory slot is separate from the set-tempo path and is private t
 
 ## W $xy00 — Global volume slide
 
-**Plain.** Similar to `D $xy00`, but applies to the global volume.
+**Plain.** Slides the global volume: `$x` up or `$y` down, by that many of its 255 steps on every tick but the row's first. With `$F` as the other nibble it is a fine slide, once a row: `$xF` up, `$Fy` down, and `$FF` up by 15.
 
-**Compatibility.** IT `Wxy` maps directly.
+**Compatibility.** A tracker's step is a larger one: IT's `Wxy` moves a global volume of 0..$80, so a converter **MUST** write twice the nibble, and FastTracker 2's `Hxy` one of 0..$40, four times. What is more than 15 goes to a second `W` on another lane, since each lane's slide counts. IT's `WFF` slides DOWN by 15.
 
-**Implementation.** See effect D, apply to the global volume instead.
+**Implementation.** The arguments read as effect D's, on `global_volume` (0..$FF, clamped at both ends). `VOL_STEP` does not apply to them, and a slide by 15 takes no step on the row's first tick, as `D`'s does. Every lane's `W` acts, one after another. $00 recalls the lane's own last argument.
 
 ## Y $xxyy — Panbrello (panning vibrato) with speed $xx and depth $yy
 
-**Plain.** Modulates panning with an LFO, symmetrically with H's pitch modulation. `$xx` is LFO speed, `$yy` depth; the waveform is selected by S $5x.
+**Plain.** Modulates panning with an LFO, symmetrically with H's pitch modulation. `$xx` is LFO speed, `$yy` depth; the waveform is selected by S $5x. On the rows after the last `Y` the sound stays where the swing left it, until the next note or the next panning command.
 
-**Compatibility.** IT's `Yxy` turns at a **quarter** of its vibrato's pace and swings `2 × y` of its pan's 64 to each side: the speed byte is `17 × x ÷ 4`, rounded, and the depth `8 × y`. Where IT clipped at its cap, a stereo song saturates at the ends of the summed pan and a surround song turns past them. Y has its own memory slot.
+**Compatibility.** IT's `Yxy` turns at a **quarter** of its vibrato's pace and swings `2 × y` of its pan's 64 to each side: the speed byte is `17 × x ÷ 4`, rounded, and the depth `8 × y`. Where IT clipped at its cap, a stereo song saturates at the ends of the summed pan and a surround song turns past them. Y has its own memory slot. That the last offset holds is IT's rule as well: its `Yxy` moves the pan that plays, nothing puts it back when the row ends, and its notes and pan commands write both pans anew.
 
 **Implementation.** Identical machinery to H, producing a **signed pan offset** rather than a write to either pan axis. The mixer sums it with `channel_pan` and `note_pan` (§3a, TAUD_ENGINE_SPEC.md §10.3), which is what lets the LFO swing around wherever the lane and the note have already put the voice — an instrument's zone pan keeps its position and gets modulated, instead of being overwritten — and is what carries Y into the surround models unchanged:
 
@@ -837,11 +863,12 @@ on every tick (including tick 0):
         lfo_pos = (lfo_pos + memory_Y.speed) mod 1088
         sine = ModSinusTable[lfo_pos ÷ 17]
         panbrello_offset = (sine × memory_Y.depth) >> 7
-    else:
-        panbrello_offset = 0
+
+on a new note, and whenever anything sets or slides channel_pan or note_pan:
+    panbrello_offset = 0
 ```
 
-The `else` branch is where a row without `Y` puts the voice back on its base pan. Peak at maximum settings: $7F × $FF >> 7 = $FE — the full panning range, so the deepest settings drive the sum into the clamp at both ends. An NNA ghost freezes at the offset it carried out of the lane; a metainstrument's layer children follow their parent's offset, exactly as they follow its pan. Retrigger behaviour tracks the S $5x waveform nibble bit 2: cleared means retrigger on new note, set means preserve LFO position.
+A row without `Y` leaves the offset alone. A tone portamento is no new note, and neither is `Q`'s strike. Peak at maximum settings: $7F × $FF >> 7 = $FE — the full panning range, so the deepest settings drive the sum into the clamp at both ends. An NNA ghost freezes at the offset it carried out of the lane; a metainstrument's layer children follow their parent's offset, exactly as they follow its pan. Retrigger behaviour tracks the S $5x waveform nibble bit 2: cleared means retrigger on new note, set means preserve LFO position.
 
 ## 2 $sexy and 3 $sexy — Sample modification
 
@@ -1419,7 +1446,7 @@ ProTracker `E5x` is not the same index. Its nibble is signed — 0 is no finetun
 | $E | Square, down only | No |
 | $F | Smooth random | No |
 
-`$yy` bit 7 (`$80`) starts the shape **half a cycle on**; its other bits are reserved, write 0. Each shape, as it plays:
+`$yy` bit 7 (`$80`) starts the shape **half a cycle on**. Bit 6 (`$40`) makes the vibrato **wide**: H, U and K on the lane swing four times as far, H to 6 semitones each way, until the next `S $3xyy` without it. `S $3040` is a wide sine, `S $30C0` the same down first. The other bits are reserved, write 0. Each shape, as it plays:
 
 | Command | Shape |
 |---|---|
@@ -1451,11 +1478,13 @@ Smooth random is the shape of a synthesiser's "smooth random" LFO, such as Logic
 
 ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
 
-**Implementation.** Store `vibrato_waveform` = 4, 5, 6 or 7 when `$x & $8` (by `$x & $3`: 0 gives 4, 1 gives 5, 2 gives 6, 3 gives 7), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick; smooth random draws one each half cycle and eases into it, keeping its course in state of its own ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). Half a cycle on reads the table at `(index + 32) & 63`, and does nothing to either random. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0` and the smooth random's course.
+A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and FastTracker 2 need for their deepest vibratos on high notes. A converter **SHOULD** write the bit only there, and **MUST** then write the `S $3xyy` of the lane's next vibrato that is not so deep without it.
+
+**Implementation.** Store `vibrato_wide` = `$yy & $40`, which takes 2 from H's, U's and K's shift, and `vibrato_waveform` = 4, 5, 6 or 7 when `$x & $8` (by `$x & $3`: 0 gives 4, 1 gives 5, 2 gives 6, 3 gives 7), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick; smooth random draws one each half cycle and eases into it, keeping its course in state of its own ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). Half a cycle on reads the table at `(index + 32) & 63`, and does nothing to either random. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0` and the smooth random's course.
 
 ## S $4xyy — Tremolo LFO waveform
 
-**Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included. A positive LFO raises the volume.
+**Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, which is the vibrato's alone and reserved here. A positive LFO raises the volume.
 
 **Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only).
 
@@ -1463,9 +1492,11 @@ ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$
 
 ## S $5xyy — Panbrello LFO waveform
 
-**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included.
+**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, reserved here.
 
 **Compatibility.** IT `S5x` maps directly.
+
+**Compatibility.** Impulse Tracker's `S5x` maps as its `S3x` does without Old Effects, but no note restarts its panbrello: a converter **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`. `S5x` itself starts its panbrello over, which no Taud command does.
 
 **Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`).
 

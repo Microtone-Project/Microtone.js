@@ -182,7 +182,12 @@ export function narrowCell(w, lost) {
   // J with its `:` is one arpeggio of two sixteen-bit offsets (an importer's
   // way to say whole semitones exactly), so the pair goes across together.
   else if (w.effect === EffectOp.OP_J && w.effect2 === EffectOp.OP_COLON) c.arp = [w.effectArg, w.effectArg2];
-  else if (w.effect2 !== 0 || w.effectArg2 !== 0) lost.effect2++;
+  else if (w.effect2 !== 0 || w.effectArg2 !== 0) {
+    lost.effect2++;
+    // …unless the exporter finds it another place (Impulse Tracker's volume
+    // column glides), so it goes along to be asked about.
+    c.second = [w.effect2, w.effectArg2];
+  }
   return c;
 }
 

@@ -363,8 +363,12 @@ void te_spatial_bus_stereo_at(TaudSpatialBus *bus, int n, double out[2])
 
 static double mirror_pan_byte(double az) { return js_round(te_fold_azimuth_to_pan(az)); }
 
+/* Whatever sets or slides either pan ends what a panbrello left behind: Impulse
+ * Tracker's Y moves the pan that plays, and its pan commands write that one and
+ * the set one together (IT_M_EFF.INC CommandY, InitCommandX2). */
 void te_apply_pan_set(TaudEngine *e, TaudVoice *v, double pan)
 {
+    v->panbrelloOffset = 0;
     v->channelPanSet = true;
     if (e->ts_surroundModel == SURROUND_STEREO) {
         v->channelPan = js_toint32(pan) & 0xff;
@@ -377,6 +381,7 @@ void te_apply_pan_set(TaudEngine *e, TaudVoice *v, double pan)
 
 void te_apply_pan_slide(TaudEngine *e, TaudVoice *v, double delta)
 {
+    v->panbrelloOffset = 0;
     v->channelPanSet = true;
     if (e->ts_surroundModel == SURROUND_STEREO) {
         v->channelPan = delta < 0 ? (int)dmax(v->channelPan + delta, 0)
@@ -401,11 +406,13 @@ double te_bound_note_pan(const TaudEngine *e, double off)
 
 void te_apply_note_pan_set(TaudEngine *e, TaudVoice *v, double pan)
 {
+    v->panbrelloOffset = 0;
     v->notePan = te_bound_note_pan(e, pan - AZ_FRONT);
 }
 
 void te_apply_note_pan_slide(TaudEngine *e, TaudVoice *v, double delta)
 {
+    v->panbrelloOffset = 0;
     v->notePan = te_bound_note_pan(e, v->notePan + delta);
 }
 

@@ -52,6 +52,7 @@ const FRIENDS = [
   ["soundtrackermuseum.gif", "https://soundtracker-museum.com/", "Soundtracker Museum"],
   ["xenwiki.gif", "https://en.xen.wiki/w/Main_Page", "Xenharmonic Wiki"],
   ["scaleworkshop.gif", "https://scaleworkshop.plainsound.org/", "Scale Workshop"],
+  ["calcophony.gif", "https://calcophony.com/", "Calcophony"],
   ["musichub.gif", "https://music.microtone.cc/", "Microtone Music Hub"],
   ["microtone.gif", "https://microtone.cc/", "Microtone"],
 ];

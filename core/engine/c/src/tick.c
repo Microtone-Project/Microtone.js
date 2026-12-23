@@ -754,7 +754,7 @@ void te_apply_tick_effects(TaudEngine *e)
             int sine, pitchDelta;
             voice->vibratoLfoPos = te_advance_lfo_phase(voice->vibratoLfoPos, voice->mem.huSpeed);
             sine = te_lfo_sample_wide(e, voice->vibratoLfoPos, voice->vibratoWave, &voice->vibratoSmooth);
-            pitchDelta = asr32(sine * voice->mem.huDepth, voice->vibratoFineShift);
+            pitchDelta = asr32(sine * voice->mem.huDepth, voice->vibratoFineShift - (voice->vibratoWide ? 2 : 0));
             pitchToMixer = dclamp(voice->noteVal + pitchDelta, 0x20, 0xffff);
         }
 
@@ -780,9 +780,7 @@ void te_apply_tick_effects(TaudEngine *e)
             voice->panbrelloLfoPos = te_advance_lfo_phase(voice->panbrelloLfoPos, voice->mem.ySpeed);
             sine = te_lfo_sample_wide(e, voice->panbrelloLfoPos, voice->panbrelloWave, &voice->panbrelloSmooth);
             voice->panbrelloOffset = asr32(sine * voice->mem.yDepth, 7);
-        } else {
-            voice->panbrelloOffset = 0;
-        }
+        }                   /* and holds, till a note or a pan command (spatial.c) */
 
         /* Arpeggio (J): a row's first tick is the note. */
         if (voice->arpActive) {

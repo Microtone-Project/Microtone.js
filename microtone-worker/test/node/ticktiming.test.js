@@ -90,6 +90,23 @@ test("a volume slide by 15 takes a step on the first tick too; the fine forms on
   assert.deepEqual(k, [190, 130], "K and L alike");
 });
 
+test("a tone portamento goes on by itself, and a G without a note changes its speed", () => {
+  const set = { 0: { note: C4 }, 1: { note: C4 + 0x400, inst: 0, fx: [[OP.OP_G, 0x0010]] } };
+  /** The pitch on each tick of rows 2…4, from the note. */
+  const run = (rows) => perTick(play({ ...set, ...rows }), 30, (v) => v.noteVal - C4).slice(12);
+  const steps = (from, ...speeds) => speeds.flatMap((s) => { const at = from; from += 5 * s; return [0, 1, 2, 3, 4, 5].map((t) => at + t * s); });
+  const on = steps(80, 0x10, 0x10, 0x10);
+  assert.deepEqual(run({}), on, "over empty rows");
+  assert.deepEqual(run({ 3: { fx: [[OP.OP_G, 0]] } }), on, "G $0000 neither stops nor changes it");
+  for (const row of [{ fx: [[OP.OP_D, 0x0100]] }, { fx: [[OP.OP_J, 0x0407]] }, { fx: [[OP.OP_H, 0x4420]] }, { fx: [[OP.OP_Q, 0x0300]] }, { fx: [[OP.OP_L, 0x0100]] }, { note: 1 }]) {
+    assert.deepEqual(run({ 3: row }), on, JSON.stringify(row));
+  }
+  assert.deepEqual(run({ 3: { fx: [[OP.OP_G, 0x0020]] } }), steps(80, 0x10, 0x20, 0x20), "faster from the row's second tick, and it stays");
+  assert.deepEqual(run({ 3: { fx: [[OP.OP_D, 0x0100], [OP.OP_G, 0x0004]] } }), steps(80, 0x10, 4, 4), "slower, from the second slot");
+  assert.deepEqual(run({ 3: { note: C4, inst: 0, fx: [[OP.OP_G, 0]] } }), steps(80, 0x10, -0x10, -0x10), "a new target at the speed in force");
+  assert.deepEqual(run({ 3: { note: C4 - 0x100 } }).slice(6), Array(12).fill(-0x100), "a struck note ends it");
+});
+
 test("an arpeggio's first tick is the note, and the row's ticks go note, x, y", () => {
   const eng = play({ 0: { note: C4, fx: [[OP.OP_J, 0x0407]] } });
   assert.deepEqual(perTick(eng, 7, (v) => v.renderPitch - C4), [0, 0x400, 0x700, 0, 0x400, 0x700, 0]);
@@ -103,6 +120,18 @@ test("the oscillators step, then are read, on every tick of the row", () => {
     ticks.map((t) => (at(t, 0x44) * 0x40) >> 6));
   assert.deepEqual(volumes(play(fx(OP.OP_R, 0x4440)), 12), ticks.map((t) => 128 + 4 * ((at(t, 0x44) * 0x40) >> 9)));
   assert.deepEqual(perTick(play(fx(OP.OP_Y, 0x4440)), 12, (v) => v.panbrelloOffset), ticks.map((t) => (at(t, 0x44) * 0x40) >> 7));
+});
+
+test("S $3xyy's bit 6 makes the lane's vibrato four times as wide, till the next S $3x", () => {
+  const at = (t) => PARTS.lfoSampleWide(((t + 1) * 0x44) % LFO_PHASE_STEPS, 0);
+  const run = (op, arg, wave, next) => perTick(play({ 0: { note: C4, fx: [[op, arg], [OP.OP_S, wave]] }, 1: { fx: next } }), 12, (v) => v.renderPitch - C4);
+  const swings = (t, shift) => (at(t) * 0x40) >> shift, ticks = Array.from({ length: 12 }, (_, t) => t);
+  assert.deepEqual(run(OP.OP_H, 0x4440, 0x3040, [[OP.OP_K, 0x0100]]), ticks.map((t) => swings(t, 4)), "H, and the K after it");
+  assert.deepEqual(run(OP.OP_U, 0x4440, 0x3040, [[OP.OP_U, 0]]), ticks.map((t) => swings(t, 6)), "U, as far as an H");
+  assert.deepEqual(run(OP.OP_H, 0x4440, 0x3040, [[OP.OP_H, 0], [OP.OP_S, 0x3000]]),
+    ticks.map((t) => swings(t, t < 6 ? 4 : 6)), "S $3000 ends it");
+  const r = (wave) => volumes(play({ 0: { note: C4, vol: [SET, 128], fx: [[OP.OP_R, 0x4440], [OP.OP_S, wave]] } }), 6);
+  assert.deepEqual(r(0x4040), r(0x4000), "the vibrato's alone");
 });
 
 test("a tremor's phases are whole ticks, the first tick among them, and run on over rows", () => {

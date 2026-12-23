@@ -1,5 +1,5 @@
 {
- "commit": "c0ebaaec08-dirty",
+ "commit": "5c444a061a-dirty",
  "date": "2026-12-23",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 4,
@@ -86,16 +86,16 @@
     0.726
    ],
    "lagMs": -50,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/DoubleSlide.it": {
    "verdict": "fail",
    "level": [
-    3.25,
-    3.46
+    3.26,
+    3.48
    ],
    "spectral": [
-    0.647,
+    0.653,
     0.935
    ],
    "lagMs": 0,
@@ -104,15 +104,15 @@
   "it/DoubleSlideCompatGxx.it": {
    "verdict": "approximate",
    "level": [
-    2.42,
-    2.77
+    2.41,
+    2.76
    ],
    "spectral": [
     0.801,
     0.971
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/EnvLoopEscape.it": {
    "verdict": "approximate",
@@ -125,7 +125,7 @@
     0.993
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/EnvLoops.it": {
    "verdict": "pass",
@@ -242,34 +242,34 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/GlobalVolFirstTick.it": {
    "verdict": "pass",
    "level": [
-    0.79,
-    0.79
+    0.13,
+    0.13
    ],
    "spectral": [
     0.999,
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/GlobalVolume-Macro.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.28,
-    3.64
+    6.91,
+    3.63
    ],
    "spectral": [
-    0.897,
+    0.9,
     0.989
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/InitialNoteMemory.it": {
    "verdict": "pass",
@@ -334,7 +334,7 @@
     0.969
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/LinearSlides.it": {
    "verdict": "pass",
@@ -490,7 +490,7 @@
     0.997
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/NoteOffInstr.it": {
    "verdict": "fail",
@@ -508,11 +508,11 @@
   "it/Off-Porta-CompatGxx.it": {
    "verdict": "approximate",
    "level": [
-    5.87,
+    5.86,
     0.27
    ],
    "spectral": [
-    0.956,
+    0.985,
     1
    ],
    "lagMs": 0,
@@ -525,7 +525,7 @@
     0.16
    ],
    "spectral": [
-    0.951,
+    0.991,
     1
    ],
    "lagMs": 0,
@@ -573,12 +573,12 @@
   "it/PanbrelloHold.it": {
    "verdict": "fail",
    "level": [
-    22.7,
-    23.6
+    22.25,
+    23.41
    ],
    "spectral": [
-    0.899,
-    0.902
+    0.879,
+    0.885
    ],
    "lagMs": 100,
    "since": "8bb6c97159"
@@ -610,17 +610,17 @@
    "since": "37aa163666"
   },
   "it/PatternDelaysRetrig.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    0.12,
+    0.13,
     0.14
    ],
    "spectral": [
-    0.516,
+    0.956,
     0.999
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "5c444a061a-dirty"
   },
   "it/PitchPanReset.it": {
    "verdict": "pass",
@@ -698,7 +698,7 @@
     0.976
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/PortaResetAfterRetrigger.it": {
    "verdict": "fail",
@@ -724,7 +724,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/PortaSampleCompat.it": {
    "verdict": "approximate",
@@ -743,29 +743,29 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    15.83,
-    16.53
+    17.21,
+    16.77
    ],
    "spectral": [
-    0.964,
-    0.742
+    0.946,
+    0.754
    ],
-   "lagMs": 0,
+   "lagMs": -100,
    "since": "8bb6c97159"
   },
   "it/RandomWaveform.it": {
    "verdict": "approximate",
    "random": true,
    "level": [
-    4.84,
-    5.11
+    4.79,
+    4.98
    ],
    "spectral": [
-    0.988,
+    0.989,
     0.984
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a-dirty"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "verdict": "fail",
@@ -843,7 +843,7 @@
     0.988
    ],
    "lagMs": 10,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/SampleSustainAfterPortaCompatGxx.it": {
    "verdict": "approximate",
@@ -874,12 +874,12 @@
   "it/SlideDelay.it": {
    "verdict": "fail",
    "level": [
-    30.8,
-    30.8
+    24.41,
+    24.41
    ],
    "spectral": [
-    0.311,
-    0.311
+    0.352,
+    0.352
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -895,7 +895,7 @@
     0.997
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/StoppedInstrSwap.it": {
    "verdict": "fail",
@@ -939,11 +939,11 @@
   "it/VibratoDouble.it": {
    "verdict": "pass",
    "level": [
-    0.03,
+    0.04,
     0.07
    ],
    "spectral": [
-    0.977,
+    0.999,
     0.999
    ],
    "lagMs": 0,
@@ -1090,7 +1090,7 @@
     0.961
    ],
    "lagMs": 20,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/extreme-filter-test-2.it": {
    "verdict": "approximate",
@@ -1129,7 +1129,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/filter-reset-carry.it": {
    "verdict": "pass",
@@ -1225,8 +1225,8 @@
   "it/gxsmp.it": {
    "verdict": "pass",
    "level": [
-    0.28,
-    0.25
+    0.25,
+    0.31
    ],
    "spectral": [
     0.996,
@@ -1238,15 +1238,15 @@
   "it/gxsmp2.it": {
    "verdict": "approximate",
    "level": [
-    2.13,
-    0.27
+    2.29,
+    0.23
    ],
    "spectral": [
     0.939,
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/gxxtest.it": {
    "verdict": "approximate",
@@ -1259,7 +1259,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/ins-flt-porta-reset.it": {
    "verdict": "pass",
@@ -1368,7 +1368,7 @@
   "it/porta-offset.it": {
    "verdict": "approximate",
    "level": [
-    1.91,
+    1.9,
     2.95
    ],
    "spectral": [
@@ -1376,7 +1376,7 @@
     0.945
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/retrig-short.it": {
    "verdict": "pass",
@@ -1389,7 +1389,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/retrig.it": {
    "verdict": "approximate",
@@ -1467,7 +1467,7 @@
     0.897
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/swaptest.it": {
    "verdict": "fail",
@@ -1485,15 +1485,15 @@
   "it/swing1.it": {
    "verdict": "approximate",
    "level": [
-    2.82,
-    2.82
+    5.88,
+    5.88
    ],
    "spectral": [
     0.994,
     0.994
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a-dirty"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1512,22 +1512,8 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    7.25,
-    7.25
-   ],
-   "spectral": [
-    0.986,
-    0.986
-   ],
-   "lagMs": 0,
-   "since": "8bb6c97159"
-  },
-  "it/swing4.it": {
-   "verdict": "fail",
-   "random": true,
-   "level": [
-    8.2,
-    8.2
+    8.51,
+    8.51
    ],
    "spectral": [
     0.95,
@@ -1536,16 +1522,30 @@
    "lagMs": 90,
    "since": "8bb6c97159"
   },
-  "it/swing5.it": {
+  "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    7.45,
-    7.45
+    7.14,
+    7.14
    ],
    "spectral": [
     0.986,
     0.986
+   ],
+   "lagMs": 0,
+   "since": "8bb6c97159"
+  },
+  "it/swing5.it": {
+   "verdict": "fail",
+   "random": true,
+   "level": [
+    8.41,
+    8.41
+   ],
+   "spectral": [
+    0.982,
+    0.982
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1567,35 +1567,36 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.72,
-    2.45
+    5.9,
+    2.44
    ],
    "spectral": [
-    0.989,
+    0.988,
     0.989
    ],
    "lagMs": 10,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "it/vibrato-oldfx.it": {
    "verdict": "pass",
    "random": true,
    "level": [
-    0.65,
-    0.72
+    0.59,
+    0.73
    ],
    "spectral": [
-    0.955,
-    0.962
+    0.961,
+    0.977
    ],
-   "lagMs": -10,
-   "since": "c0ebaaec08-dirty"
+   "lagMs": 0,
+   "since": "5c444a061a"
   },
   "it/vibrato.it": {
    "verdict": "pass",
+   "random": true,
    "level": [
-    0.41,
-    0.54
+    0.43,
+    0.55
    ],
    "spectral": [
     0.983,
@@ -1641,7 +1642,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/ArpWraparound.mod": {
    "verdict": "fail",
@@ -1680,7 +1681,7 @@
     0.993
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/InstrSwapRetrigger.mod": {
    "verdict": "pass",
@@ -1693,7 +1694,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/NoteDelay-NextRow.mod": {
    "verdict": "approximate",
@@ -1706,7 +1707,7 @@
     0.964
    ],
    "lagMs": 10,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PTInstrSwap.mod": {
    "verdict": "pass",
@@ -1719,7 +1720,7 @@
     0.984
    ],
    "lagMs": -10,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PTInstrVolume.mod": {
    "verdict": "pass",
@@ -1745,7 +1746,7 @@
     0.951
    ],
    "lagMs": 30,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PTRetrigger.mod": {
    "verdict": "approximate",
@@ -1758,7 +1759,7 @@
     0.975
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PTStoppedSwap.mod": {
    "verdict": "pass",
@@ -1771,7 +1772,7 @@
     0.991
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PTSwapEmpty.mod": {
    "verdict": "fail",
@@ -1797,7 +1798,7 @@
     0.983
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PatLoop-Break.mod": {
    "verdict": "pass",
@@ -1810,7 +1811,7 @@
     0.981
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PatternDelaysRetrig.mod": {
    "verdict": "pass",
@@ -1823,7 +1824,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PatternJump.mod": {
    "verdict": "pass",
@@ -1862,7 +1863,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/PortaTarget.mod": {
    "verdict": "pass",
@@ -1875,7 +1876,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/TempoChange.mod": {
    "verdict": "approximate",
@@ -1888,20 +1889,20 @@
     0.994
    ],
    "lagMs": 60,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/VibratoReset.mod": {
    "verdict": "approximate",
    "level": [
-    2.41,
-    1.38
+    2.3,
+    1.26
    ],
    "spectral": [
-    0.933,
-    0.95
+    0.962,
+    0.951
    ],
    "lagMs": 50,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/finetune.mod": {
    "verdict": "pass",
@@ -1914,7 +1915,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "mod/ptoffset.mod": {
    "verdict": "pass",
@@ -1927,7 +1928,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/AdlibZeroVolumeNote.s3m": {
    "verdict": "pass",
@@ -1940,7 +1941,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/FreqLimits.s3m": {
    "verdict": "fail",
@@ -1966,7 +1967,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/NOP.s3m": {
    "verdict": "pass",
@@ -1979,7 +1980,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/NoCombinedSlidesOnFirstTick-Fast.s3m": {
    "verdict": "pass",
@@ -1992,7 +1993,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/NoCombinedSlidesOnFirstTick-Normal.s3m": {
    "verdict": "pass",
@@ -2005,7 +2006,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/OffsetLoopWraparound.s3m": {
    "verdict": "pass",
@@ -2018,7 +2019,7 @@
     0.979
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/OffsetPastSampleEnd.s3m": {
    "verdict": "pass",
@@ -2031,7 +2032,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/OxxMemory.s3m": {
    "verdict": "pass",
@@ -2044,7 +2045,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/OxxMemoryWithRetrig.s3m": {
    "verdict": "pass",
@@ -2057,7 +2058,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/ParamMemory.s3m": {
    "verdict": "pass",
@@ -2070,7 +2071,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/PatternDelays.s3m": {
    "verdict": "pass",
@@ -2083,7 +2084,7 @@
     0.997
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/PatternDelaysRetrig.s3m": {
    "verdict": "approximate",
@@ -2096,7 +2097,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/PeriodLimit.s3m": {
    "verdict": "pass",
@@ -2109,7 +2110,7 @@
     0.988
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/PeriodLimitUpper.s3m": {
    "verdict": "approximate",
@@ -2122,7 +2123,7 @@
     0.994
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/PortaAfterArp.s3m": {
    "verdict": "approximate",
@@ -2135,7 +2136,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/PortaSmpChange.s3m": {
    "verdict": "pass",
@@ -2148,7 +2149,7 @@
     0.994
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/RetrigAfterNoteCut.s3m": {
    "verdict": "pass",
@@ -2161,7 +2162,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/RetrigSlide.s3m": {
    "verdict": "pass",
@@ -2174,7 +2175,7 @@
     0.986
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/TonePortamentoWithAdlibNote.s3m": {
    "verdict": "approximate",
@@ -2200,7 +2201,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "s3m/weirdloop.s3m": {
    "verdict": "fail",
@@ -2512,7 +2513,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "xm/NoteOff2.xm": {
    "verdict": "approximate",
@@ -2876,7 +2877,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "xm/PortaJustStoppedNote.xm": {
    "verdict": "pass",
@@ -2980,7 +2981,7 @@
     0.994
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "xm/TremoloVibrato.xm": {
    "verdict": "fail",
@@ -3063,28 +3064,28 @@
   "xm/VibratoDouble.xm": {
    "verdict": "pass",
    "level": [
-    0.39,
+    0.45,
     0.32
    ],
    "spectral": [
-    0.994,
+    0.998,
     0.999
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "xm/VibratoWaveforms.xm": {
    "verdict": "pass",
    "level": [
-    0.36,
+    0.31,
     0.33
    ],
    "spectral": [
-    0.951,
+    0.947,
     0.996
    ],
    "lagMs": 0,
-   "since": "c0ebaaec08-dirty"
+   "since": "5c444a061a"
   },
   "xm/VolColDelay.xm": {
    "verdict": "approximate",

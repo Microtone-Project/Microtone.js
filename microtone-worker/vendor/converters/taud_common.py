@@ -616,7 +616,7 @@ class TaudLane:
       row that carries the command. The last row's target is therefore the
       pitch the source gets to, and a later 3xx names the target again.
     """
-    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'g', 'hu')
+    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'g', 'hu', 'wide')
 
     def __init__(self):
         self.pitch = 0.0
@@ -626,6 +626,7 @@ class TaudLane:
         self.retrig = 0         # Q's countdown, which only a note beside a Q loads
         self.g = 0              # G's memory (L reads it)
         self.hu = (0, 0)        # H's (K reads it)
+        self.wide = 0           # LFO_S_WIDE while the last S $3x said so
 
     def strike(self, pitch: float, inst: int = 0) -> None:
         self.pitch, self.target, self.active = pitch, None, True
@@ -660,7 +661,9 @@ class TaudLane:
         if arrives:
             speed = math.ceil(dist / min(arrives, ticks) - 1e-9)
         else:
-            speed = half_up(dist / ticks)
+            # …rounded up on the last row, or the rest of a unit a tick is left
+            # for the next one.
+            speed = half_up(dist / ticks) if goes_on else math.ceil(dist / ticks - 1e-9)
         speed = max(1, min(0xFFFF, speed))
         aim = goal if arrives or goes_on else end
         note = 0 if self.target == aim else aim
@@ -793,6 +796,49 @@ def lfo_speed_byte(nibble: int, moving: int, ticks: int) -> int:
     return max(1, min(255, half_up(17 * nibble * moving / ticks)))
 
 
+def global_slide_args(steps: int, fine: bool) -> list:
+    """W's arguments (their high bytes) for a slide of `steps` of Taud's 255
+    global volume steps, + = up, on every tick but a row's first, or `fine`:
+    once. One W moves 15 at most (a fine one down 14), so a wide slide is
+    several: each lane's W counts, whichever lane it is on."""
+    out, left = [], abs(steps)
+    while left:
+        n = min(left, 14 if fine and steps < 0 else 15)
+        left -= n
+        if fine:
+            out.append((n << 4 | 0xF) if steps > 0 else (0xF0 | n))
+        else:
+            out.append(n << 4 if steps > 0 else n)
+    return out
+
+
+def place_global_slides(patterns: list, lanes, slide_of, free, effect: int) -> tuple:
+    """In place: every global volume slide of a tracker's as W's argument, in
+    `effect`. `patterns` is [(grid, rows)] in play order, `slide_of(lane, cell)`
+    a row's own slide as (steps of Taud's, fine), or None where the cell has
+    none. What one W cannot move goes to lanes that `free(cell)` says have no
+    effect on that row. Returns (slides, those left short of room)."""
+    n = short = 0
+    for grid, rows in patterns:
+        here = [ch for ch in lanes if ch < len(grid)]
+        for r in range(rows):
+            rest = []
+            for ch in here:
+                cell = grid[ch][r]
+                slide = slide_of(ch, cell)
+                if slide is None:
+                    continue
+                args = global_slide_args(*slide)
+                cell.effect, cell.effect_arg = (effect, args[0]) if args else (0, 0)
+                rest += args[1:]
+                n += 1
+            for ch in here if rest else ():
+                if rest and free(grid[ch][r]):
+                    grid[ch][r].effect, grid[ch][r].effect_arg = effect, rest.pop(0)
+            short += bool(rest)
+    return n, short
+
+
 def it_panbrello_arg(arg: int) -> int:
     """Impulse Tracker's Yxy as Y's argument. Its oscillator moves x of 256
     steps a tick, a quarter of its vibrato's pace, and swings 2y of the pan's
@@ -802,14 +848,41 @@ def it_panbrello_arg(arg: int) -> int:
     return (half_up(17 * x / 4) << 8) | 8 * y
 
 
-def period_depth_byte(swing: float, period: float) -> int:
-    """H's depth byte for a vibrato that swings `swing` periods to each side
-    of a note at `period` (same scale): H's peak is 127/64 note-word units for
-    each of depth, wherever the note is."""
+def period_depth(swing: float, period: float) -> int:
+    """H's depth for a vibrato that swings `swing` periods to each side of a
+    note at `period` (same scale): H's peak is 127/64 note-word units for each
+    of depth, wherever the note is. Over 255 only a wide one says it."""
     if swing <= 0 or period <= 0:
         return 0
     units = 4096.0 / math.log(2) * swing / period
-    return max(1, min(255, half_up(units * 64 / 127)))
+    return max(1, half_up(units * 64 / 127))
+
+
+# S $3xyy's bit 6: H, U and K swing four times as far on the lane, until the
+# next S $3x. For what H's 255 (1.5 semitones) cannot reach.
+LFO_S_WIDE = 0x40
+
+
+def wide_depth(depth: int) -> tuple:
+    """(H's byte, the S $3x bit) for a depth in H's units, of any size."""
+    return (depth, 0) if depth <= 255 else (depth_byte(depth, LFO_S_WIDE), LFO_S_WIDE)
+
+
+def depth_byte(depth: int, wide: int) -> int:
+    """H's byte for a depth in its units, on a lane that is wide or not."""
+    return min(255, max(1, half_up(depth / 4)) if wide and depth else depth)
+
+
+def wave_beside(cell, lane, wave_arg: int, depth: int) -> None:
+    """The S $3x beside a LaneCell's vibrato, `depth` in H's units, and with it
+    the byte its H or U holds. With no slot for the S the lane stays as wide as
+    it was, and the byte says what it can there."""
+    byte, wide = wide_depth(depth) if depth else (0, lane.wide)
+    if cell.add(TOP_S, wave_arg | wide):
+        lane.wide = wide
+    else:
+        byte = depth_byte(depth, lane.wide)
+    cell.fx = [(op, arg & 0xFF00 | byte) if op in (TOP_H, TOP_U) else (op, arg) for op, arg in cell.fx]
 
 
 def arpeggio_slots(x: int, y: int) -> tuple:
@@ -1442,6 +1515,107 @@ def last_note_cue_index(pat_bin: bytes, num_cues: int, num_channels: int) -> int
                 if cell_word(pat_bin, rb) > NOTE_FASTFADE:
                     return cue
     return -1
+
+
+def stop_short_glides(pat_bin: bytes, lanes: int, lengths: list, speed: int, amiga: bool) -> tuple:
+    """Taud's tone portamento goes on by itself; a tracker's stops on the last
+    row that has its command. So where a run of G or L ends before the glide is
+    there, its last row's note becomes the pitch the row ends on, and a later G
+    without a note names the real one again.
+
+    `pat_bin` holds one wide pattern per cue and lane, in cue order, `lengths`
+    the rows each cue plays; the pitch is followed as the engine moves it (the
+    written notes, G and L, E and F, linear or in Amiga periods). A row it
+    cannot write on (an instrument number alone, a Q, whose count a note would
+    start again) and a pitch it lost sight of (S $2x) are left as they are.
+    Returns (pat_bin, glides stopped)."""
+    out = bytearray(pat_bin)
+    rows = []                               # (first cell's offset, ticks a pass, passes)
+    start = 0
+    for cue, length in enumerate(lengths):
+        base, first, start = cue * lanes * PATTERN_BYTES, min(start, PATTERN_ROWS - 1), 0
+        for r in range(first, min(length, PATTERN_ROWS)):
+            extra, repeats, leaves = 0, -1, False
+            for lane in range(lanes):
+                at = base + lane * PATTERN_BYTES + r * CELL_BYTES
+                for o in (5, 10):
+                    op = out[at + o]
+                    if op not in (TOP_A, TOP_B, TOP_C, TOP_S):
+                        continue
+                    arg = out[at + o + 1] | out[at + o + 2] << 8
+                    if op == TOP_A:
+                        speed = arg >> 8 or speed
+                    elif op == TOP_S:
+                        if arg >> 12 == 0x6:
+                            extra += arg >> 8 & 0xF
+                        elif arg >> 12 == 0xE and repeats < 0:
+                            repeats = arg >> 8 & 0xF
+                    else:
+                        leaves, start = True, arg & 0xFF if op == TOP_C else 0
+            rows.append((base + r * CELL_BYTES, max(speed + extra, 1), max(repeats, 0) + 1))
+            if leaves:
+                break
+
+    def write(at, pitch, was=None):
+        steps = pitch * 16                  # rounded back towards where it comes from
+        steps = half_up(steps) if was is None else math.floor(steps) if pitch > was else math.ceil(steps)
+        struct.pack_into('<H', out, at, steps >> 4)
+        out[at + 13] = out[at + 13] & 0x0F | (steps & 0xF) << 4
+        return steps / 16
+
+    stopped = 0
+    for lane in range(lanes):
+        pitch = goal = None                 # where the lane is, and its glide's note
+        named = True                        # …which Taud's lane has as its target
+        porta = last_ef = 0
+        for i, (offset, ticks, passes) in enumerate(rows):
+            at = offset + lane * PATTERN_BYTES
+            word, inst = out[at] | out[at + 1] << 8, out[at + 2]
+            fx = [(out[at + o], out[at + o + 1] | out[at + o + 2] << 8) for o in (5, 10)]
+            glides = fx[0][0] in (TOP_G, TOP_L)
+            steps, cut = (ticks - 1) * passes, word == NOTE_CUT
+            if word >= 0x20:
+                note = word + (out[at + 13] >> 4) / 16
+                if glides and pitch is not None:
+                    goal, named = note, True
+                else:
+                    pitch, goal = note, None
+            elif glides and inst:           # struck again where it stands, or its volume alone
+                goal = None if fx[0][0] == TOP_G else goal
+            for op, arg in fx:
+                if op == TOP_G:
+                    porta = arg or porta
+                elif op == TOP_S:
+                    if arg >> 12 == 0x2:
+                        pitch = None
+                    elif arg >> 12 == 0xD:
+                        if arg >> 8 & 0xF and word >= 0x20:
+                            steps = max(0, steps - (arg >> 8 & 0xF))
+                        cut = cut or arg >> 8 & 0xF == 0 and arg >> 4 & 0xF == 1
+                elif op in (TOP_E, TOP_F) and pitch is not None:
+                    last_ef = arg or last_ef
+                    by, times = (last_ef & 0xFFF, 1) if last_ef >= 0xF000 else (last_ef, steps)
+                    by *= times if op == TOP_F else -times
+                    pitch = amiga_pitch(max(1.0, amiga_period(pitch) - by)) if amiga else pitch + by
+                    pitch = max(0x20, min(0xFFFF, pitch))
+            if glides and pitch is not None and goal is not None and porta:
+                far = goal - pitch
+                there = abs(far) <= porta * steps
+                end = goal if there else pitch + (porta if far > 0 else -porta) * steps
+                nxt = rows[i + 1][0] + lane * PATTERN_BYTES if i + 1 < len(rows) else None
+                goes_on = nxt is not None and out[nxt + 5] in (TOP_G, TOP_L)
+                writable = (word >= 0x20 or not inst) and fx[1][0] != TOP_Q
+                if not there and not goes_on and writable:
+                    end = write(at, end, pitch)
+                    named = False
+                    stopped += 1
+                elif not named and writable:
+                    write(at, goal)
+                    named = True
+                pitch, goal = end, None if there else goal
+            if cut:
+                pitch = goal = None
+    return bytes(out), stopped
 
 
 def deduplicate_patterns(pat_bin: bytes, num_pats: int) -> tuple:

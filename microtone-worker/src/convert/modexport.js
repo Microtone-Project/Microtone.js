@@ -26,13 +26,14 @@
 
 import { EffectOp, tuningRatioOf } from "../../core/engine/tables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
-import { envPresent, LFO_WAVE, lfoWaveOfCommand } from "../../core/engine/inst.js";
+import { envPresent, LFO_WAVE, LFO_COMMAND_WIDE, lfoWaveOfCommand } from "../../core/engine/inst.js";
 import { CUE_EMPTY } from "../../core/format/taud-const.js";
 import { PT_PERIODS, isPeriodPreset, pitchTablePresets } from "../../core/tuning/pitchtables.js";
 import { unescapeName } from "../../core/format/names.js";
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import { resample } from "../doc/wavelab.js";
+import { laneGlides, GlideDebt } from "./glides.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 
 export const MOD_CHANNELS = 4;
@@ -139,7 +140,7 @@ export function playedRows(doc, songIndex, word, rowLimit) {
       note: raw.note, inst: raw.instrment, vol: raw.volume, volEff: raw.volumeEff,
       vol8: raw.volume8 ?? null,
       pan: raw.pan, panEff: raw.panEff, panStep: raw.panStep, fx: raw.effect, arg: raw.effectArg,
-      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp,
+      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp, second: raw.second, from: raw,
     };
     if (active && n >= srcStart + len && n <= endRow) {
       const src = pat[srcStart + ((n - srcStart) % len)];
@@ -160,7 +161,7 @@ export function playedRows(doc, songIndex, word, rowLimit) {
         pan: panSet ? raw.pan : src.pan,
         panEff: panSet ? raw.panEff : src.panEff,
         panStep: panSet ? raw.panStep : src.panStep,
-        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp,
+        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp, second: from.second, from,
       };
     }
     // A ditto command plays nothing of its own once it has been expanded.
@@ -212,11 +213,11 @@ export function arpSemitones(units, rounded) {
 // Taud slides a tone portamento in pitch and swings a vibrato in pitch;
 // ProTracker does both in periods, so one G or H is another 3xx or 4xy at
 // every note. These are mod2taud's own sums (TaudLane.glide, lfo_speed_byte,
-// period_depth_byte), solved for the module's argument.
+// period_depth), solved for the module's argument.
 
 const UNITS_PER_LN = 4096 / Math.LN2;
 
-class LanePitch {
+export class LanePitch {
   constructor() {
     this.pitch = 0;      // note-word units, the instrument's tuning included
     this.goal = null;    // the note a glide is on its way to
@@ -227,7 +228,7 @@ class LanePitch {
 
   strike(pitch) { this.pitch = pitch; this.goal = null; }
 
-  /** E and F: `step` periods on each of `ticks`. */
+  /** E and F: `step` of the module's periods on each of `ticks`. */
   slide(step, ticks) {
     if (this.pitch === 0) return;
     this.pitch = LanePitch.pitchAt(Math.max(1, LanePitch.period(this.pitch) + step * ticks));
@@ -268,6 +269,36 @@ class LanePitch {
     if (gone === dist) this.goal = null;
     return best;
   }
+}
+
+/** Taud's E and F count periods of the WRITTEN note, where a module's period
+ *  is the sample's tuning too, and an octave longer for each one the export
+ *  moved the sample down: how many of the module's make one of Taud's. */
+const periodScale = (units) => 2 ** (-units / 4096);
+
+/** Past a finetune's half semitone a slide rarely comes to whole periods. */
+const SCALED = 2 ** (1 / 24);
+
+/**
+ * One row of E or F: `by` module periods (+ = up) on each of `ticks`, or
+ * `once`. As 1xx or 2xx, or E1x or E2x where that says it better: a fine slide
+ * over 15 goes over the row's ticks, a slow one under a period a tick at once.
+ * `st.rest` is what the rounding left for the lane's next slide.
+ */
+function periodSlide(by, ticks, once, st, rounded) {
+  const scaled = st.scale > SCALED || st.scale < 1 / SCALED;
+  const n = once ? 1 : ticks, want = by * n + (scaled ? st.rest : 0);
+  st.lane.slide(-by, n);
+  let step = Math.min(0xff, Math.round(Math.abs(want) / Math.max(1, n))), over = n, fine = once;
+  if (once && step > 0xf && scaled && ticks > 0) {
+    step = Math.min(0xff, Math.round(Math.abs(want) / ticks)); over = ticks; fine = false;
+  } else if (once) step = Math.min(0xf, step);
+  else if (step === 0 && scaled) { step = Math.min(0xf, Math.round(Math.abs(want))); over = 1; fine = true; }
+  const up = want > 0, went = (up ? step : -step) * over;
+  if (scaled) st.rest = want - went;
+  if (Math.abs(want - went) > (scaled ? 0.05 : 0.5) * over) rounded();
+  if (step === 0) return null;
+  return fine ? { fx: 0xe, arg: (up ? 0x10 : 0x20) | step } : { fx: up ? 1 : 2, arg: step };
 }
 
 /** H's and R's speed byte as a nibble. ProTracker's oscillators rest on a
@@ -381,24 +412,20 @@ function effectColumn(cell, st, bad, rounded) {
       const upward = op === OP.OP_F;
       if ((v & 0xf000) === 0xf000) {
         const mag = v & 0x0fff;
-        if (mag === 0) return null;
-        if (mag > 0xf) rounded();
-        st.lane.slide(upward ? -mag : mag, 1);
-        return { fx: 0xe, arg: (upward ? 0x10 : 0x20) | Math.min(mag, 0xf) };
+        return mag === 0 ? null
+          : periodSlide((upward ? mag : -mag) * st.scale, st.speed - 1, true, st, rounded);
       }
-      if (v > 0xff) rounded();
-      st.lane.slide(upward ? -v : v, st.speed - 1);
-      return { fx: upward ? 1 : 2, arg: Math.min(v, 0xff) };
+      return periodSlide((upward ? v : -v) * st.scale, st.speed - 1, false, st, rounded);
     }
     case OP.OP_G: {
       const s = st.lane.porta(a !== 0 ? a : st.mem.g, st.speed - 1, st.porta, rounded);
-      if (a === 0) return { fx: 3, arg: 0 };
+      if (a === 0) return { fx: 3, arg: s === st.porta || st.mem.g === 0 ? 0 : s };
       st.mem.g = a;
       return { fx: 3, arg: s };
     }
     case OP.OP_H:
       return { fx: 4, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) |
-        vibratoDepthOf(lo, st.lane.pitch > 0 ? LanePitch.period(st.lane.pitch) : PT_REFERENCE_PERIOD, rounded) };
+        vibratoDepthOf(lo * (st.wide ? 4 : 1), st.lane.pitch > 0 ? LanePitch.period(st.lane.pitch) : PT_REFERENCE_PERIOD, rounded) };
     case OP.OP_R:
       return { fx: 7, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) | nibbleOf(lo, rounded) };
     case OP.OP_J: {
@@ -740,7 +767,7 @@ function finishSample(src, k, warn) {
 
 // ── periods ─────────────────────────────────────────────────────────────────
 
-function onTwelveToneGrid(note) {
+export function onTwelveToneGrid(note) {
   const off = (note - MIDDLE_C) / SEMITONE;
   return Math.abs(off - Math.round(off)) * SEMITONE <= TWELVE_TONE_TOLERANCE;
 }
@@ -789,13 +816,14 @@ export function latin1(escaped, n) {
 /**
  * Export one song. Returns {title, errors, warnings, bytes} — `bytes` is the
  * .mod, or null when any error stands (nothing is written then; the errors
- * say why).
+ * say why). `opts` is its own, for the second time over: how each instrument's
+ * sample went in, and the renders of the first.
  */
-export function exportModSong(doc, songIndex) {
+export function exportModSong(doc, songIndex, opts = {}) {
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
-  const narrowed = narrowedForExport(doc, songIndex);
+  const narrowed = narrowedForExport(doc, songIndex), whole = doc;
   doc = narrowed.doc;
   const song = doc.songs[songIndex];
   const errors = findings();
@@ -838,9 +866,10 @@ export function exportModSong(doc, songIndex) {
   const grid = [];               // [order][channel][row] → abstract cell
   const state = lanes.map(() => ({
     inst: 0, cutPending: false,
-    lane: new LanePitch(), finetune: 0, speed: song.tickRate, retrig: 0, start: 0,
+    lane: new LanePitch(), finetune: 0, scale: 1, rest: 0, speed: song.tickRate, retrig: 0, start: 0,
     mem: { d: 0, ef: 0, g: 0, j: 0, k: 0, l: 0, q: 0 },
-    porta: 0, vibSpeed: 0, vibDepth: 0,
+    porta: 0, vibSpeed: 0, vibDepth: 0, wide: false,
+    debt: new GlideDebt(),      // what of a glide had no room
     wave: [0, 0],   // the E4x and E7x nibbles in force (ProTracker starts at 0)
   }));
   // How an instrument is tuned against an 8363 Hz one: ProTracker's periods
@@ -863,7 +892,8 @@ export function exportModSong(doc, songIndex) {
       if (doc.instruments[n].samplePlayStart > 0 && whole !== undefined) wholeOf.set(n, whole);
     }
   }
-  const tunings = new Map();
+  // …and where this is the second time over (below), as its sample went in.
+  const tunings = new Map(opts.tunings);
   const tuning = (slot) => {
     if (!tunings.has(slot)) {
       const inst = doc.instruments[slot];
@@ -875,6 +905,7 @@ export function exportModSong(doc, songIndex) {
     }
     return tunings.get(slot);
   };
+  const glideMap = laneGlides(whole, songIndex, lanes, infos);
   let roundedCount = 0, droppedCount = 0, keyOffCount = 0, lfoLost = 0;
   const rounded = () => { roundedCount++; };
   let speed = song.tickRate;
@@ -896,7 +927,25 @@ export function exportModSong(doc, songIndex) {
         const cell = rows?.[r];
         const pt = { note: 0, inst: 0, pitchInst: 0, curInst: st.inst, fx: -1, arg: 0, off: -1 };
         out.push(pt);
-        if (!cell) continue;
+        // A glide under way moves on this row, whatever is on it: Taud's go on
+        // by themselves and ProTracker's do not. {fx: 3} for it, or null.
+        const moves = glideMap.moves[c][li][r], reach = st.mem.g * glideMap.steps[c][r];
+        const goOn = () => {
+          if (!(moves > 0 || (st.debt.units > 0 && reach > 0))) return null;
+          const s = moves > 0 && st.lane.goal !== null
+            ? st.lane.porta(st.mem.g, st.speed - 1, st.porta, () => {}) : st.porta;
+          return { fx: 3, arg: s === st.porta ? 0 : s };
+        };
+        if (!cell) {
+          st.speed = speeds[r];
+          const on = goOn();
+          if (on !== null) {
+            pt.fx = on.fx; pt.arg = on.arg;
+            if (on.arg !== 0) st.porta = on.arg;
+            st.debt.pay(reach, moves);
+          }
+          continue;
+        }
         const where = { cue: c, lane: ch, row: r };
         const bad = (code, args) => errors.add(code, args, where);
 
@@ -915,6 +964,7 @@ export function exportModSong(doc, songIndex) {
         st.speed = speeds[r];
         const tuned = tuning(st.inst);
         st.finetune = tuned.finetune;
+        st.scale = periodScale(tuned.units);
         const glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
         let cut = null;
         if (cell.note >= 0x20 && glides && st.lane.pitch > 0 && st.lane.goal !== null &&
@@ -928,9 +978,11 @@ export function exportModSong(doc, songIndex) {
           if (slid && !onTwelveToneGrid(cell.note) && !onProTrackerTable(cell.note)) {
             pt.past = Math.sign(pitch - st.lane.pitch);
           }
+          st.debt.drop(!slid);
           if (slid) st.lane.goal = pitch;
           else {
             st.lane.strike(pitch);
+            st.rest = 0;
             // ProTracker keeps the start 9xx moved until a sample number comes,
             // and moves it twice for a note (ptoffset.mod).
             const base = pt.inst !== 0 ? 0 : st.start;
@@ -959,6 +1011,8 @@ export function exportModSong(doc, songIndex) {
           st.cutPending = false;
         } else if (cell.note === NOTE_CUT) {
           cut = { fx: 0xc, arg: 0 };
+          st.lane.goal = null;
+          st.debt.drop(false);
         } else if (cell.note === NOTE_KEYOFF || cell.note === NOTE_FADE || cell.note === NOTE_FAST_FADE) {
           // Key-off and the fades: the end of a note that would otherwise ring.
           if (st.inst !== 0 && releases(doc.instruments[st.inst])) {
@@ -967,6 +1021,9 @@ export function exportModSong(doc, songIndex) {
           }
         }
 
+        for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
+          if (s >>> 12 === 3) st.wide = (s & LFO_COMMAND_WIDE) !== 0;
+        }
         let main = effectColumn(cell, st, bad, rounded);
         if (cell.lfo2 !== undefined) {
           // A waveform beside the effect (an importer writes one beside every
@@ -1008,6 +1065,15 @@ export function exportModSong(doc, songIndex) {
           }
         }
         const picks = [main, cut, vol, pan].filter(Boolean);
+        if (cell.second?.[0] === OP.OP_G && cell.second[1] !== 0) st.mem.g = cell.second[1];
+        if (glides) st.debt.pay(reach, moves);
+        else {
+          const on = goOn();
+          if (on !== null && picks.length === 0) picks.push(on);
+          else if (on !== null && picks.length === 1 && picks[0].fx === 0xa) picks[0] = { fx: 5, arg: picks[0].arg };
+          else if (on !== null) st.debt.owe(moves);
+          if (on !== null && (picks[0].fx === 3 || picks[0].fx === 5)) st.debt.pay(reach, moves);
+        }
         if (picks.length > 0) {
           const pick = picks[0];
           if (pick.off !== undefined) pt.off = pick.off;
@@ -1030,6 +1096,8 @@ export function exportModSong(doc, songIndex) {
   }
 
   if (narrowed.lost.effect2 + lfoLost > 0) warnings.add("effect2", { n: narrowed.lost.effect2 + lfoLost });
+  const glideCount = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
+  if (glideCount > 0) warnings.add("glide", { n: glideCount });
 
   // ── instruments ──
   // One finding per kind of metainstrument, naming every one the song plays.
@@ -1064,6 +1132,7 @@ export function exportModSong(doc, songIndex) {
   // ── samples ──
   const samples = new Array(MOD_SAMPLES).fill(null);
   const plans = new Map();
+  const laidOut = new Map(), bounces = new Map();
   let projectImage = null, chipImage = null, chipLevel = 0, chipRef = 0;
   let resampledCount = 0;
   const chipNames = [];
@@ -1091,7 +1160,9 @@ export function exportModSong(doc, songIndex) {
         chipRef = referenceSlot(slot);
         chipImage = bounceImage(projectImage, chipRef);
       }
-      const b = bounceChipInstrument(song, chipImage, slot, Math.round(median(notes)), chipLevel);
+      const b = opts.bounces?.get(slot) ??
+        bounceChipInstrument(song, chipImage, slot, Math.round(median(notes)), chipLevel);
+      bounces.set(slot, b);
       src = { pcm: b.pcm, u8: false, rate: b.rate, detune: 0, loopStart: b.loopStart, loopEnd: b.loopEnd };
       chipNames.push(unescapeName(doc.instrumentName(slot)) || `#${slot}`);
     } else if (!inst.isMeta) {
@@ -1100,14 +1171,22 @@ export function exportModSong(doc, songIndex) {
     }
     if (src === null) { samples[modSlot - 1] = { name, volume, finetune: 0, data: null, loop: null }; continue; }
     const plan = pitchPlan(src.rate, src.detune);
-    plan.k = octaveFit(notes, plan.shift, src.pcm.length);
+    plan.k = opts.tunings?.get(slot)?.k ?? octaveFit(notes, plan.shift, src.pcm.length);
     if (plan.k !== 0) resampledCount++;
     plans.set(slot, plan);
+    laidOut.set(slot, { units: plan.shift + plan.finetune * FINETUNE_STEP + 4096 * plan.k, finetune: plan.finetune, k: plan.k });
     const { data, loop } = finishSample(src, plan.k, slotWarn(slot));
     samples[modSlot - 1] = { name, volume, finetune: plan.finetune, data, loop, ratio: 2 ** plan.k };
   }
   for (const [code, slots] of bySlot) {
     warnings.add(code, { slots: [...slots].sort((x, y) => x - y).map((s) => hex(s, 2)).join(", ") });
+  }
+
+  // The slides, glides and vibratos were counted in the periods of the sample
+  // as the instrument has it. One that went in otherwise — moved by octaves to
+  // reach ProTracker's notes, rendered, or a key map's — has them again.
+  if (!opts.tunings && [...laidOut].some(([slot, t]) => Math.abs(t.units - tuning(slot).units) > 0.5)) {
+    return exportModSong(whole, songIndex, { tunings: laidOut, bounces });
   }
 
   // ── notes → periods ──

@@ -473,6 +473,18 @@
   "xm/VibratoDouble.xm": {
    "status": "fixed",
    "why": "With a vibrato in the volume column and in the effect column FT2's oscillator steps twice a tick; the converter writes twice the speed."
+  },
+  "it/PanbrelloHold.it": {
+   "status": "fails",
+   "why": "The panbrello holds until a note or a pan command, as Impulse Tracker's does. The test cancels it against a stereo recording of Impulse Tracker's own linear panning, which Taud's constant-power pan law cannot do; and an S5x starts Impulse Tracker's panbrello over, which Taud cannot say."
+  },
+  "it/VibratoDouble.it": {
+   "status": "fixed",
+   "why": "Vibrato in both columns is applied twice a tick; the converter writes one, twice as fast and as deep as the two together."
+  },
+  "it/PatternDelaysRetrig.it": {
+   "status": "fixed",
+   "why": "With Amiga slides Impulse Tracker's periods are those of the sample's own C5Speed; slides, glides and vibratos are counted in them now."
   }
  }
 }

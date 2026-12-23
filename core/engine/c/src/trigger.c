@@ -381,7 +381,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     const TaudMetaLayer *layers[META_MAX_LAYERS];
     const TaudMetaLayer *l0;
     int nLayers, gateVol, seedVol, k;
-    int chanPan, chanRowPan, chanPanbrello;
+    int chanPan, chanRowPan;
     double chanAzimuth, chanElevation, l0Pan, l0Elevation;
     bool l0HasPan;
     NotePanSeed seed;
@@ -393,6 +393,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     release_layer_children(e, vi);
     te_drop_fm_operators(e, vi);
     voice->ranOut = false;
+    voice->panbrelloOffset = 0;     /* what a Y left (tick.c) was the last note's */
     voice->noteSerial = ++e->noteSerial;
     inst = instId != 0 ? &e->instruments[instId] : &e->instruments[voice->instrumentId];
     if (!inst_is_meta(inst)) {
@@ -439,7 +440,6 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     }
     l0 = layers[0];
     chanPan = voice->channelPan; chanRowPan = voice->rowPan;
-    chanPanbrello = voice->panbrelloOffset;
     chanAzimuth = voice->panAzimuth; chanElevation = voice->panElevation;
     trigger_note_seed(e, voice, pitch_of(l0, noteVal), l0->instIdx, rowVolOverride, &seed, NULL);
     l0HasPan = seed.present;
@@ -459,7 +459,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         const TaudMetaLayer *lk = layers[k];
         TaudVoice *child = te_voice_alloc(e);
         if (child == NULL) break;
-        seed_child_lane_context(child, voice, chanPan, chanRowPan, chanPanbrello, chanAzimuth, chanElevation);
+        seed_child_lane_context(child, voice, chanPan, chanRowPan, voice->panbrelloOffset, chanAzimuth, chanElevation);
         child->sourceChannel = vi;      /* first: it is struck under the lane's controllers */
         trigger_note_seed(e, child, pitch_of(lk, noteVal), lk->instIdx, rowVolOverride, &seed, NULL);
         child->isLayerChild = true;
@@ -500,7 +500,7 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
     const TaudMetaLayer *ops = meta->layers;
     uint8_t referenced[FM_MAX_OPERATORS];
     TaudFmRig *rig;
-    int chanPan, chanRowPan, chanPanbrello, k;
+    int chanPan, chanRowPan, k;
     double chanAzimuth, chanElevation;
 
     if (!meta->hasProgram || !fm_sounds(e, &ops[0], noteVal, seedVol)) {
@@ -514,7 +514,6 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
     te_fm_referenced_operators(meta->program, meta->programLen, meta->count, referenced);
 
     chanPan = voice->channelPan; chanRowPan = voice->rowPan;
-    chanPanbrello = voice->panbrelloOffset;
     chanAzimuth = voice->panAzimuth; chanElevation = voice->panElevation;
     /* What each operator SOUNDS: the trigger at its ratio, or a FIXED-
      * frequency operator's own note (item 278, the DX7's FIXED mode). */
@@ -545,7 +544,7 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
         if (referenced[k] == 0 || !fm_sounds(e, &ops[k], noteVal, seedVol)) continue;
         op = te_voice_alloc(e);
         if (op == NULL) break;
-        seed_child_lane_context(op, voice, chanPan, chanRowPan, chanPanbrello, chanAzimuth, chanElevation);
+        seed_child_lane_context(op, voice, chanPan, chanRowPan, voice->panbrelloOffset, chanAzimuth, chanElevation);
         /* Its filter runs at the rack's rate (fm.c): said before the trigger
          * makes the first coefficients. */
         op->filterOversample = e->fmOversample;

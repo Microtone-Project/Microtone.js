@@ -1588,8 +1588,8 @@ export class TimelineView {
     for (const e of map?.entries ?? []) {
       if (!e.info) continue; // an empty cue slot plays nothing on any lane
       const patNum = store.song.cues[e.cue][ch] & 0x7fff;
-      // …and advances nothing: the voice rings on holding what it had.
-      if (patNum === PATTERN_EMPTY) { sim.run(null); continue; }
+      // …and says nothing: the voice rings on, a bend under way moving on.
+      if (patNum === PATTERN_EMPTY) { sim.run(null, { rowLimit: e.rowLimit, clock: this.clockFor(e.cue) }); continue; }
       const pat = this.patternFor(patNum);
       const ditto = dittoGhosts(pat, e.rowLimit, this.wide());
       const pitches = [];
@@ -1640,16 +1640,19 @@ export class TimelineView {
     for (; chain.next <= cue; chain.next++) {
       const e = entries[chain.next];
       const patNum = e.info ? (this.store.song.cues[e.cue][ch] & 0x7fff) : PATTERN_EMPTY;
-      // An empty cue slot is not silence with a fresh start after it: row.js
+      // An empty cue slot is not silence with a fresh start after it: row.c
       // skips the lane before it resets anything, so the note rings on
-      // holding everything it had. Running nothing through the sim is exactly
-      // that.
-      chain.maps[chain.next] = patNum === PATTERN_EMPTY ? EMPTY_GHOSTS
-        : chain.sim.run(this.patternFor(patNum), {
+      // holding everything it had, and a bend under way moves on.
+      if (patNum === PATTERN_EMPTY) {
+        if (e.info) chain.sim.run(null, { rowLimit: e.rowLimit, clock: this.clockFor(chain.next) });
+        chain.maps[chain.next] = EMPTY_GHOSTS;
+      } else {
+        chain.maps[chain.next] = chain.sim.run(this.patternFor(patNum), {
           rowLimit: e.rowLimit,
           ditto: this.ghostsFor(patNum, e.rowLimit),
           clock: this.clockFor(chain.next),
         });
+      }
     }
     return chain.maps[cue] ?? EMPTY_GHOSTS;
   }

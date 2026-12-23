@@ -537,6 +537,34 @@ test("effects and columns: IT's words, recalls resolved, the overflow carried ov
 // The round trip's second set: what it2taud reads differently from what the
 // export meant unless the export says it the importer's way.
 
+test("a glide is written on every row it goes on over, wherever there is room", () => {
+  const G = 0x10, D = 0x0d, H = 0x11, B = 0x0b, C = 0x0c, far = note(24);
+  const show = (cells, more = {}, cues = [[0]]) => {
+    const r = exportItSong(project({ patterns: { 0: { 0: { note: C4, inst: 1 }, ...cells }, ...more }, cues, instruments: [inst1] }), 0);
+    const { patterns, orders } = readIt(r.bytes);
+    return { glide: r.warnings.find((w) => w.code === "glide")?.args.n, at: (o, row) => { const c = patterns[orders?.[o] ?? o][row][0];
+      return (c.fx ? String.fromCharCode(64 + c.fx) + c.arg.toString(16).toUpperCase().padStart(2, "0") : "") + (c.vc >= 193 && c.vc <= 202 ? ` g${c.vc - 193}` : ""); } };
+  };
+  const rows = (s, n, o = 0) => Array.from({ length: n }, (_, r) => s.at(o, r + 1));
+  // $55 is G04, 425 units a row of the 8192 to go.
+  const s = show({ 1: { note: far, fx: G, arg: 0x55 }, 3: { fx: D, arg: 0x0100 }, 4: { fx: H, arg: 0x4422 }, 5: { vol: [0, 40] },
+    6: { fx: G, arg: 0xab }, 8: { fx: 0x0e, arg: 0xf010 }, 9: { note: C4, inst: 1 } });
+  assert.deepEqual(rows(s, 9), ["G04", "G04", "L01", "H43 g0", "G04", "G08", "G08", "EE3", ""],
+    "alone, under a volume slide, in the volume column, faster; an E on the row is IT's own G memory");
+  assert.equal(s.glide, 1, "the row with the E had no room, and the next note came");
+  // What had no room is made good after the arrival.
+  const late = show({ 1: { note: note(1), fx: G, arg: 0x2b }, 2: { fx: 0x0e, arg: 0xf010 } });
+  assert.deepEqual(rows(late, 4).map((x) => x.slice(0, 1)), ["G", "E", "G", ""]);
+  assert.equal(late.glide, undefined);
+  // Over a cue where the lane has no pattern, and never past a jump.
+  const gap = show({ 63: { note: far, fx: G, arg: 0x55 } }, { 1: {} }, [[0], [null, 1], [1]]);
+  assert.deepEqual([gap.at(0, 63), gap.at(1, 0), gap.at(1, 17), gap.at(1, 18), gap.at(1, 19)], ["G04", "G04", "G04", "G04", ""]);
+  const jump = show({ 1: { note: far, fx: G, arg: 0x55 }, 2: { fx: B, arg: 0 } }, { 1: {} }, [[0], [1]]);
+  assert.deepEqual([jump.at(0, 3), jump.at(1, 0)], ["", ""], "the rows after a B are not played, nor is the cue");
+  const brk = show({ 1: { note: far, fx: G, arg: 0x55 }, 2: { fx: C, arg: 0x20 } }, { 1: {} }, [[0], [1]]);
+  assert.deepEqual([brk.at(0, 3), brk.at(1, 0x1f), brk.at(1, 0x20)], ["", "", "G04"], "a break goes on at its row");
+});
+
 test("a sample offset is the nearest $100, and never O00 for a real one", () => {
   const O = 0x18;
   const doc = project({

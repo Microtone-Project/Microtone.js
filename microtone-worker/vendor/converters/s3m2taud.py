@@ -66,7 +66,8 @@ from taud_common import (
     SEL_UP, SEL_DOWN, SEL_SET,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
     pcol_set, pcol_fine, note_pitch, half_up,
-    LaneCell, pack_lane, TaudLane, lfo_speed_byte, period_depth_byte, arpeggio_slots, it_panbrello_arg,
+    LaneCell, pack_lane, TaudLane, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
+    global_slide_args,
     flow_screamtracker, flow_taud, flow_segments, lay_out_walk,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_SQUARE_DOWN, LFO_HALF, lfo_s_arg,
@@ -404,7 +405,14 @@ def encode_effect(cmd: int, arg: int, rules) -> tuple:
         # Out of range does nothing (s_setgvol).
         return (TOP_V, vol_from64(arg) << 8) if arg <= 64 else (TOP_NONE, 0)
     if cmd == EFF_W:
-        return (TOP_W, arg << 8)
+        # No ST3 file has one (soncejmp: s_ret). A later tracker's moves a
+        # volume of 64 as IT's does its 128, so by four of Taud's.
+        up, down = arg >> 4, arg & 0xF
+        if rules.st3 or (up and down and 0xF not in (up, down)):
+            return (TOP_NONE, 0)
+        fine = bool(up and down)
+        args = global_slide_args(4 * ((up if down == 0xF else -down) if fine else up - down), fine)
+        return (TOP_W, args[0] << 8) if args else (TOP_NONE, 0)
     if cmd == EFF_Y:                    # no ST3 file has one: a later tracker's, as in IT
         return (TOP_Y, it_panbrello_arg(arg))
     return (TOP_NONE, 0)
@@ -911,14 +919,14 @@ class ST3Channel:
         lane = self.lane
         sp = lfo_speed_byte(self.vib >> 4, n, speed * (reps + 1))
         swing = 255 * (self.vib & 0xF) / (16 if self.rules.old_vibrato else 32)
-        dp = period_depth_byte(swing, self.org) if self.org else 0
+        dp = period_depth(swing, self.org) if self.org else 0
         plays = bool(sp and dp and n)
         later = self._volume_slide(cmd, arg)[1]
         if cmd == EFF_K and plays and lane.hu == (sp, dp) and later and abs(later) != 15:
             cell.add(TOP_K, slide_nibble(later), front=True)
         else:
             if plays:
-                cell.add(TOP_U if cmd == EFF_U else TOP_H, (sp << 8) | dp, front=True)
+                cell.add(TOP_U if cmd == EFF_U else TOP_H, sp << 8, front=True)     # its depth: wave_beside
                 lane.hu = (sp, dp)
             if cmd == EFF_K:
                 self._slide_beside(cell, cmd, arg)
@@ -926,7 +934,7 @@ class ST3Channel:
             # The waveform goes beside every vibrato: ST3's default shape — its
             # sine, down first — is not Taud's, and one written once would be
             # missed by playback started later.
-            cell.add(TOP_S, st3_vibrato_s_arg(self.wave))
+            wave_beside(cell, lane, st3_vibrato_s_arg(self.wave), dp)
         self.per = self.org
 
     def _arpeggio(self, arg: int, t: int) -> int:

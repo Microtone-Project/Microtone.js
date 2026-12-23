@@ -56,6 +56,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Volume, pitch and panning slides, tone portamento, arpeggio and the tempo slide take their first step on a row's second tick, as in ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker. All songs sound slightly tighter for it.
 - Where those four disagree about a row's first tick, Taud keeps **Impulse Tracker's** rule: vibrato, tremolo, panbrello, tremor and `Q` run on it too, and so does a volume slide by 15 (`D $F000`, `D $0F00`). The [Note Effects](docs.html#effects) reference has the whole table.
 - `Q` counts as Impulse Tracker's does, starting from the note beside it, and no longer adds a strike at the end of a row. It also starts a sample again that has already run out, the one place where it departs from Impulse Tracker on purpose; an imported `.it` file leaves such a `Q` out.
+- New: `S $3x40` makes a lane's vibrato **four times as wide**, up to 6 semitones each way, until the next `S $3x00`. MOD and XM imports use it for vibratos too deep for `H`, which used to be cut short.
+- Panbrello `Y` leaves the sound where it last swung it until the next note or panning command, as in Impulse Tracker. It used to jump back at the end of the row.
 - Fixed: a note on an instrument with a filter played its first tick unfiltered, which was heard as a click or a flash of brightness.
 - Fixed: with a pattern delay, `S $Ex00`, a volume in the volume column was set again on every repeat, so a slide beside it started over each time.
 - A project imported from a MOD or XM file by an earlier version may play its slides by 15 a little lower than before. Import the file again to put it right.
@@ -66,8 +68,16 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune.
 - Fixed: vibrato in an imported `.it` was one and a half times too deep, tremolo twice, and panbrello twice as deep and four times too fast. In an `.xm` vibrato was too shallow and a little too fast.
 - Fixed: the pan slide `Pxy` in an imported `.it` moved at a quarter of its speed, and in an `.xm` the pan stuck at the edge after sliding there.
+- Fixed: songs that fade out with a global volume slide faded at half the speed in an imported `.it` and at a quarter in an `.xm`, so many ended abruptly and far too loud. **Export .IT…** writes them at the right speed too.
+- Fixed: in an imported `.it`, a released note could ring on to the end of the song when another note followed it before its volume envelope had ended.
+- Fixed: in an imported `.it`, vibrato in the volume column and in the effect column together was half as fast and half as deep as it should be, and `K` after `U` four times too deep.
 - Rows held by a pattern delay slide as far as in the original tracker, and `E9x` and `Rxy` strike on its ticks wherever `Q` can.
 - **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
+- Fixed: **Export .IT…** and **Export .MOD…** stopped a tone portamento after the row with its `G`. It is now written on every row it moves on, beside volume slides and, in an `.it`, beside any other effect.
+- Fixed: **Export .MOD…** wrote pitch slides, tone portamentos and vibratos too fast or too slow for samples not recorded at 8363 Hz, for rendered instruments and wherever it moved a sample by octaves.
+- Fixed: in an `.it` that uses Amiga slides, pitch slides, tone portamentos and vibratos went too far or not far enough, by how much depending on the rate each sample was recorded at. **Export .IT…** had the same fault for projects in Amiga period mode.
+- Fixed: in an imported `.it` or `.xm`, a tone portamento the song breaks off part-way ran on to its note.
+- Fixed: in most imported `.it` files, `E00`, `F00` and `G00` recalled the wrong slide when a song mixed them.
 
 **MOD and S3M imports play much closer to ProTracker and Scream Tracker 3**, quirks included, measured against OpenMPT's own test modules.
 
@@ -104,6 +114,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A cue with a metre of its own is counted in it, and the marching rows are banded to match.
 - The Music Hub's player bar shows **Loading player…** and then **Loading song…** where it used to stay blank, and says so when one of them cannot be loaded.
 - Fixed: on a phone, the Music Hub's **Song** and **Expand** buttons were pushed off the bottom of the screen, so the full player could not be opened.
+
+**A new button in the Welcome page's Sites we like row: Calcophony.**
+
+- [Calcophony](https://calcophony.com/) is a scientific calculator for composers, for tempo modulation, polyrhythms, just-intonation ratios, the harmonic series and tuning.
 
 ## Version 5.4.2 (2026-12-22)
 

@@ -420,15 +420,31 @@ test("Y swings around both axes instead of writing either", () => {
     "it is a third term on the sum, not a replacement for either");
 });
 
-test("a row without Y puts the voice back on its base pan", () => {
-  const eng = loadSong(makeEngine(), [
-    { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_Y, arg: Y_ARG },
-  ]);
-  render(eng, 2);
-  assert.ok(voice0(eng).panbrelloOffset !== 0, "swinging during row 0");
-  render(eng, 6); // row 1 carries no Y: the tick pass zeroes the offset again
-  assert.equal(voice0(eng).panbrelloOffset, 0, "stopped");
-  assert.equal(eng.getVoiceEffectivePan(0, 0), 0x80, "back at centre");
+// Impulse Tracker's rule (IT_M_EFF.INC CommandY): Y moves the pan that plays and
+// nothing puts it back. A new note does (AllocateChannel), and so does every pan
+// command, each of which writes that pan and the set one together (InitCommandX2).
+test("what Y leaves behind holds until a note or a pan command", () => {
+  const after = (second) => {
+    const eng = loadSong(makeEngine(), [
+      { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_Y, arg: Y_ARG },
+      { row: 2, ...second },
+    ]);
+    render(eng, 6);
+    const held = voice0(eng).panbrelloOffset;
+    assert.equal(held, yOffsetIn(5), "the last tick's");
+    assert.ok(held !== 0);
+    render(eng, 5); // row 1: nothing on it
+    assert.equal(voice0(eng).panbrelloOffset, held, "held through an empty row");
+    render(eng, 4); // row 2, third tick or so
+    return { now: voice0(eng).panbrelloOffset, held };
+  };
+  const { OP_S, OP_P, OP_G, OP_D } = EffectOp;
+  const ends = { "a note": { note: 0x5000, inst: 1 }, "a lane pan": { effect: OP_S, arg: 0x8040 },
+    "a note pan": { pan: 0x30, panEff: 0 }, "a lane pan slide": { effect: OP_P, arg: 0x1000 },
+    "a note pan slide": { pan: 2, panEff: 1 } };
+  for (const [what, row] of Object.entries(ends)) assert.equal(after(row).now, 0, what);
+  const holds = { "a glide": { note: 0x6000, effect: OP_G, arg: 0x0010 }, "a volume slide": { effect: OP_D, arg: 0x0100 } };
+  for (const [what, row] of Object.entries(holds)) { const { now, held } = after(row); assert.equal(now, held, what); }
 });
 
 // The row reset clears nothing of Y's: the first tick's effects run right after

@@ -64,12 +64,13 @@ from taud_common import (
     SEL_SET, SEL_UP, SEL_DOWN,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set,
     half_up, lfo_speed_byte, arpeggio_slots, min_nibble14, settle_retrigs,
+    place_global_slides, wide_depth, depth_byte,
     note_pitch, put_cell, blank_pattern,
     LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave,
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
-    encode_cue, deduplicate_patterns, finalize_cue_sheet, set_cue_instruction,
+    encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
     normalise_sample, encode_song_entry, nearest_minifloat, compress_blob,
     CUE_INST_NOP, CUE_INST_HALT, cue_instruction_len,
     cue_instruction_halt_at,
@@ -532,10 +533,11 @@ def ft2_vibrato_depth(depth: int, amiga_mode: bool) -> int:
     """4xy's depth as H's byte. FT2 swings 255 × depth ÷ 32 of its periods to
     each side (doVibrato), which in a linear song are 1/64 semitone each; H's
     peak is 127/64 note-word units for each of depth. In an Amiga song it is
-    more of a pitch the higher the note, and the byte is the middle octave's."""
+    more of a pitch the higher the note, and the byte is the middle octave's.
+    Over 255 only a wide vibrato says it (wide_depth)."""
     if amiga_mode:
         return depth * 0x11
-    return min(255, half_up((255 * depth >> 5) * 4096 / 768 * 64 / 127))
+    return half_up((255 * depth >> 5) * 4096 / 768 * 64 / 127)
 
 
 def ft2_arpeggio(arg: int, speed: int) -> tuple:
@@ -714,7 +716,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_V, (taud_v & 0xFF) << 8, None, None)
 
     if cmd == 0x11:
-        # Global volume slide: high nyb up, low nyb down → TOP_W.
+        # Taud's argument already (resolve_ft2_global_slides).
         return (TOP_W, (arg & 0xFF) << 8, None, None)
 
     if cmd == 0x14:
@@ -1255,6 +1257,22 @@ def resolve_ft2_vibrato(patterns: list, n_channels: int, amiga_mode: bool) -> No
                 cell.vib = (lfo_speed_byte(speed, moving * times, cell.speed * (cell.reps + 1)),
                             ft2_vibrato_depth(depth, amiga_mode))
                 cell.vib_held, held = cell.vib == held, cell.vib
+
+
+def resolve_ft2_global_slides(patterns: list, n_channels: int) -> tuple:
+    """In place: every Hxy with W's argument. FT2's global volume is 0…64
+    (globalVolSlide adds the nibble to it), Taud's 0…255, so a step is four of
+    Taud's; up wins where both nibbles are set, and none is a fine slide. After
+    resolve_ft2_recalls."""
+    def slide_of(ch, cell):
+        if cell.effect != 0x11:
+            return None
+        up, down = cell.effect_arg >> 4, cell.effect_arg & 0xF
+        return 4 * (up or -down), False
+
+    return place_global_slides(
+        patterns, range(n_channels), slide_of,
+        lambda c: not (c.effect or c.effect_arg or 0xB0 <= c.volcol <= 0xBF or c.volcol >= 0xF0), 0x11)
 
 
 def place_retrigs_xm(patterns: list, n_channels: int) -> None:
@@ -1836,8 +1854,11 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
 
 def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                      inst_to_taud_slot: dict, amiga_mode: bool = False,
-                     keyoff_zero_rows: set = None) -> bytes:
+                     keyoff_zero_rows: set = None, wide: dict = None) -> bytes:
     """Render one Taud channel's pattern (wide cells) from a 64-row chunk grid.
+
+    `wide` keeps, from pattern to pattern in play order, the channels whose
+    last S $3x made the vibrato wide.
 
     `keyoff_zero_rows`: optional set of row indices on this channel whose key-off
     cells should be paired with `SEL_SET vol=0` (FT2 vol-env-off gating — see
@@ -1890,7 +1911,7 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 aux_eff = (TOP_K, slide << 8)
             else:
                 if cell.vib is not None:
-                    aux_eff = (TOP_H, cell.vib[0] << 8 | cell.vib[1])
+                    aux_eff = (TOP_H, cell.vib[0] << 8)     # its depth: below
                 if slide and vc_vol == COL_EMPTY:
                     vib_vol = vcol_slide(slide >> 4 or -slide, *slide_ticks(cell.speed, cell.reps))
                 elif slide:
@@ -2054,10 +2075,19 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
 
         # A vibrato carries its waveform beside it (mark_vibrato_waves_xm).
         if cell.vib_wave is not None and (TOP_H in (op, op2) or TOP_K in (op, op2)):
+            wide = {} if wide is None else wide
+            depth = cell.vib[1] if cell.vib else 0
+            byte, bit = wide_depth(depth) if depth else (0, wide.get(ch_idx, 0))
             if op2 == TOP_NONE:
-                op2, arg2 = TOP_S, ft2_vibrato_s_arg(cell.vib_wave)
+                op2, arg2 = TOP_S, ft2_vibrato_s_arg(cell.vib_wave) | bit
+                wide[ch_idx] = bit
             else:
+                byte = depth_byte(depth, wide.get(ch_idx, 0))
                 vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+            if op == TOP_H:
+                arg16 |= byte
+            elif op2 == TOP_H:
+                arg2 |= byte
 
         put_cell(out, r, note=note_taud, inst=taud_slot, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
@@ -2140,6 +2170,9 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     rewrite_delayed_keyoffs(per_pos, h.channels, instruments)
     mark_ft2_resets(per_pos, h.channels, instruments)
     resolve_ft2_vibrato(per_pos, h.channels, not h.linear_freq)
+    n_gvol, n_short = resolve_ft2_global_slides(per_pos, h.channels)
+    if n_short:
+        vprint(f"  {n_short} of {n_gvol} global volume slide(s) too fast for the free lanes: slowed")
     place_retrigs_xm(per_pos, h.channels)
     mark_pan_edges_xm(per_pos, h.channels)
     if not h.linear_freq:
@@ -2178,7 +2211,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
         sys.exit(f"error: [{song_label}] {len(cue_list)} cues × {C} channels = "
                  f"{total_taud_pats} > {NUM_PATTERNS_MAX} Taud pattern limit.")
 
-    pat_bin = bytearray()
+    pat_bin, wide = bytearray(), {}
     for ci in cue_list:
         cg = chunks[ci]
         chunk_marks = keyoff_zero_marks.get(ci, frozenset())
@@ -2187,9 +2220,14 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
             pat_bin += build_pattern_xm(cg, ch, default_pans[vi],
                                         resolve_inst_slot,
                                         amiga_mode=not h.linear_freq,
-                                        keyoff_zero_rows=row_marks)
+                                        keyoff_zero_rows=row_marks, wide=wide)
     pat_bin = rescale_offset_effects_per_slot(
         bytes(pat_bin), len(cue_list), C, sample_ratio)
+    pat_bin, n_short_glides = stop_short_glides(
+        pat_bin, C, [chunk_lens[ci] for ci in cue_list],
+        h.default_speed if h.default_speed > 0 else 6, not h.linear_freq)
+    if n_short_glides:
+        vprint(f"  [{song_label}] {n_short_glides} tone portamento(s) stopped short of their note")
 
     orig_count = len(cue_list) * C
     pat_bin, pat_remap, num_taud_pats = deduplicate_patterns(pat_bin, orig_count)

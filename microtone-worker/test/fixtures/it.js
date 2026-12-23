@@ -25,7 +25,7 @@ export { adlibPatch, SINE_PATCH, SQUARE };
  */
 export function makeIt({ title = "IT FIXTURE", speed = 6, tempo = 125, channels = 4,
                          samples, patterns, mixvol = 48, orders = null,
-                         instruments = null, linear = true }) {
+                         instruments = null, linear = true, oldEffects = false }) {
   const insts = instruments ?? [];
   const ord = orders ?? patterns.map((_, i) => i);
   const ordNum = ord.length + 1;
@@ -40,7 +40,7 @@ export function makeIt({ title = "IT FIXTURE", speed = 6, tempo = 125, channels 
   dv.setUint16(0x26, patterns.length, true);
   dv.setUint16(0x28, 0x0214, true);                        // Cwt/v
   dv.setUint16(0x2a, 0x0214, true);                        // Cmwt
-  dv.setUint16(0x2c, 0x0001 | (instruments ? 0x0004 : 0) | (linear ? 0x0008 : 0), true);
+  dv.setUint16(0x2c, 0x0001 | (instruments ? 0x0004 : 0) | (linear ? 0x0008 : 0) | (oldEffects ? 0x0010 : 0), true);
   head[0x30] = 128; head[0x31] = mixvol; head[0x32] = speed; head[0x33] = tempo;
   head[0x34] = 128;                                        // pan separation
   for (let c = 0; c < 64; c++) { head[0x40 + c] = c < channels ? 32 : 32 | 128; head[0x80 + c] = 64; }

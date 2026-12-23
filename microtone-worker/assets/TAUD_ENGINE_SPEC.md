@@ -295,7 +295,7 @@ Triggering a note **MUST**:
 - Reset the filter to the active defaults and clear its delay lines.
 - Seed the note volume: from the volume column's SET if present, otherwise from the instrument's default note volume if the row carried an instrument byte, otherwise leave it — a note-only retrigger inherits the lane's current note volume.
 - Clear the per-note overrides (`S $73`…`S $7E` NNA and envelope toggles).
-- Reset the vibrato, tremolo and panbrello LFO phases if their respective retrigger flags are set.
+- Reset the vibrato, tremolo and panbrello LFO phases if their respective retrigger flags are set, and clear what a panbrello left behind ([§6](#6-the-tick-pass) step 11).
 
 Lane volume is **not** reset by a trigger. It belongs to the lane, not the note.
 
@@ -1410,15 +1410,15 @@ For each foreground voice, in order:
 
 1. If the voice is inactive, only the retrigger (step 13) can act on it.
 2. **Pitch slides** (`E`, `F` coarse) on ticks after the first, in the current tone mode.
-3. **Tone portamento** on ticks after the first: step toward the target and stop exactly on it, in note space or Hz space per the tone mode.
+3. **Tone portamento** on ticks after the first: step toward the target and stop exactly on it, in note space or Hz space per the tone mode. The target and the speed belong to the lane, not to the row: a glide **goes on by itself** over rows without a `G` until it arrives or a new note is struck, a key-off included. A `G` without a note only sets the speed — its argument, or for `$0000` the lane's last, which leaves the glide as it is — and a `G` or `L` with one sets the target. No source tracker's glide outlasts its command; this one does on purpose.
 4. **Volume slides** — the effect-column coarse slide and the volume-column slides — on ticks after the first.
 5. **Lane-volume slide** (`N`), the **pan-column slides** (note axis) and effect `P`'s slide (lane axis), on ticks after the first.
 6. **Spatial slide** (`Z`) on ticks after the first ([§11.5](#11-5-the-z-slide)).
 7. **Tremor** (`I`), on every tick: if the current phase has lasted its number of ticks, change phase and count from 0; count this tick; while off, force the row volume to 0, and while on set it back to the note volume. The count runs on from row to row.
-8. **Vibrato** (`H`, `U`), on every tick: advance the phase by `speed`, modulo 1088, **then** read it: `delta = (lfo × depth) >> shift`, where the shift is 6 for `H` and 8 for `U` — the finer of the two. The result overlays the note for this tick only; the underlying note word is untouched. Then a fine slide's **lag** ([§8.8](#8-8-the-pitch-glide)) gives up this tick's share, and what remains of it overlays the note likewise.
+8. **Vibrato** (`H`, `U`), on every tick: advance the phase by `speed`, modulo 1088, **then** read it: `delta = (lfo × depth) >> shift`, where the shift is 6 for `H` and 8 for `U` — the finer of the two — and 2 less for either, and for `K`, while the lane's last `S $3xyy` had bit 6 of `$yy` set: a wide vibrato, four times as far. The result overlays the note for this tick only; the underlying note word is untouched. Then a fine slide's **lag** ([§8.8](#8-8-the-pitch-glide)) gives up this tick's share, and what remains of it overlays the note likewise.
 9. **Glissando** (`S $1x`): snap the *sounding* pitch to the nearest 12-TET semitone while leaving the note word smooth.
 10. **Tremolo** (`R`), on every tick, its phase advanced and then read: `row_volume = clamp(note_volume + ((lfo × depth) >> 9), 0, 63)`.
-11. **Panbrello** (`Y`), on every tick, its phase advanced and then read: `panbrello_offset = (lfo × depth) >> 7`. This is a signed offset the mixer sums with the two pan axes ([§10.3](#10-3-panning)), **not** a write to either of them — so the LFO swings around wherever the lane and the note have put the voice, without consuming the instrument's own pan seed, and the same offset steers the surround models ([§11](#11-the-spatial-model)). On a tick where `Y` is not active the same step sets it to 0, so a row without `Y` puts the voice back on its base pan.
+11. **Panbrello** (`Y`), on every tick, its phase advanced and then read: `panbrello_offset = (lfo × depth) >> 7`. This is a signed offset the mixer sums with the two pan axes ([§10.3](#10-3-panning)), **not** a write to either of them — so the LFO swings around wherever the lane and the note have put the voice, without consuming the instrument's own pan seed, and the same offset steers the surround models ([§11](#11-the-spatial-model)). On a tick where `Y` is not active the offset **holds**: Impulse Tracker's panbrello moves the pan that plays, and nothing puts it back when its row ends. What ends it is a new note, or anything that sets or slides either pan axis (`S $8x`, `X`, `4`, `P`, `Z`, the panning column); a tone portamento and a `Q` strike do not.
 12. **Arpeggio** (`J`): the tick index modulo 3 selects offset 0, the first argument byte or the second, each shifted left 8 bits (one argument byte is 256 note-word units, `$1000` steps ≈ 0.75 semitones). This *overrides* the sounding pitch for the tick; a row's first tick is therefore always the note itself.
 13. **Retrigger** (`Q`), on every tick: see below.
 14. **The pitch and the filter of the tick**: the lane's controllers ([§5.11](#5-11-lane-controllers)), the auto-vibrato ([§6.1](#6-1-auto-vibrato)) and the pitch envelope ([§7.4](#7-4-pitch-and-filter-envelope-application)) are added on top of the sounding pitch; clamp it to `$0020`…`$FFFF` and update the playback rate. Apply the filter envelope to the cutoff and refresh the filter's coefficients if cutoff or resonance changed. A note is therefore filtered from its first sample.
@@ -1936,7 +1936,7 @@ left  = cos(π · pan ÷ 512)
 right = sin(π · pan ÷ 512)
 ```
 
-where `envelope_pan_offset` is `clamp(round(env_pan × 255), 0, 255) − 128` when the pan envelope is present and enabled, and 0 otherwise, and `panbrello_offset` is the `Y` LFO's signed contribution ([§6](#6-the-tick-pass) step 11), 0 on any row that does not run `Y`, and `controller_pan` what the lane's controllers add ([§5.11](#5-11-lane-controllers)), 0 without a route. There is no runtime choice of panning law.
+where `envelope_pan_offset` is `clamp(round(env_pan × 255), 0, 255) − 128` when the pan envelope is present and enabled, and 0 otherwise, and `panbrello_offset` is the `Y` LFO's signed contribution ([§6](#6-the-tick-pass) step 11), which outlasts its row and is 0 from the next note or pan command on, and `controller_pan` what the lane's controllers add ([§5.11](#5-11-lane-controllers)), 0 without a route. There is no runtime choice of panning law.
 
 `note_pan` is the per-note axis (TAUD_NOTE_EFFECTS.md §3a), a signed offset that is 0 unless an instrument or the panning column has written it — which is why a song that never touches it renders exactly as it did when the engine held one pan register. Note that the clamp is on the SUM: two axes that each sit inside the range can still add to a position outside it, and in a stereo song that saturates. The surround models wrap instead ([§11](#11-the-spatial-model)), so the identity between models holds for a summed position on the front arc.
 

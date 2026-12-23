@@ -1075,6 +1075,7 @@ struct TaudVoice {
     TaudSmoothRandom vibratoSmooth;
     bool vibratoRetrig;
     int vibratoFineShift;
+    bool vibratoWide;       /* S $3x's bit 6: four times as far */
     bool tremoloActive;
     int tremoloLfoPos, tremoloWave;
     TaudSmoothRandom tremoloSmooth;

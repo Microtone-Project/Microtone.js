@@ -38,7 +38,7 @@ Effect support:
     Taud one-to-one). Vol-column pitch-slide / tone-porta / vibrato sub-
     commands forwarded to main effect slot when empty; dropped otherwise.
     Per-effect private memory cohorts resolved eagerly (D/K/L share;
-    E/F optionally linked with G per flag bit 5).
+    E/F and G too, but under Compatible Gxx, flag bit 5).
 
     A note tied by tone portamento (G / L, main or vol column) that names
     the instrument the channel already holds is emitted WITHOUT the
@@ -92,7 +92,7 @@ from taud_common import (
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
-    encode_cue, deduplicate_patterns, finalize_cue_sheet, set_cue_instruction,
+    encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
     normalise_sample, normalise_sample_channels,
     encode_song_entry, nearest_minifloat, compress_blob,
     CUE_INST_NOP, CUE_INST_HALT, cue_instruction_len,
@@ -102,7 +102,8 @@ from taud_common import (
     ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG, LOOP_PHASE_HELD, LOOP_PHASE_RELEASED,
     loops_guard, ilup_entries_for_patches,
     OPL_KIND_2OP, opl_block, make_opl_record, tracker_opl_gain,
-    renumber_patterns_lane_major, lfo_speed_byte, arpeggio_slots, it_panbrello_arg, TaudLane,
+    renumber_patterns_lane_major, lfo_speed_byte, arpeggio_slots, it_panbrello_arg, place_global_slides, wide_depth, depth_byte,
+    TaudLane, amiga_period, amiga_pitch, period_depth,
 )
 
 
@@ -126,7 +127,7 @@ IT_FLAG_STEREO        = 0x01
 IT_FLAG_USE_INST      = 0x04
 IT_FLAG_LINEAR        = 0x08
 IT_FLAG_OLD_EFFECTS   = 0x10
-IT_FLAG_LINK_GEF      = 0x20   # link G memory with E/F
+IT_FLAG_COMPAT_GXX    = 0x20   # "Compatible Gxx": G has a memory of its own
 
 IT_SPECIAL_MESSAGE    = 0x01   # Special word bit 0: a song message is attached
 EFF_ZCUT = 0x101   # a Zxx resolved to a filter cutoff (resolve_it_macros)
@@ -163,11 +164,12 @@ VC_TPORTA_TABLE = (0, 1, 4, 8, 16, 32, 64, 96, 128, 255)
 # V (Set Global Volume) recalls in IT compat mode — the first V $00 resolves to the
 # header's global_vol, not literal 0. Without this, songs starting with V $00 silence.
 IT_MEM_EFFECTS = frozenset({
-    EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
+    EFF_D, EFF_E, EFF_F, EFF_G, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R,
-    EFF_S, EFF_T, EFF_U, EFF_X, EFF_Y,
+    EFF_S, EFF_T, EFF_X, EFF_Y,
     # EFF_V excluded: V00 means literal 0 in IT, not recall.
-    # EFF_W excluded: Taud engine handles W recall natively (same private-slot semantics).
+    # EFF_H, EFF_U, EFF_W excluded: resolve_it_vibrato and resolve_it_global_slides
+    # follow theirs.
 })
 
 
@@ -184,7 +186,7 @@ class ITHeader:
                  'msg_length', 'msg_offset', 'message',
                  'global_vol', 'mix_vol', 'initial_speed', 'initial_tempo',
                  'pan_sep', 'linear_slides', 'use_instruments',
-                 'link_gef', 'old_effects',
+                 'compat_gxx', 'old_effects',
                  'chnl_pan', 'chnl_vol',
                  'order_list', 'ins_ptrs', 'smp_ptrs', 'pat_ptrs', 'midi')
 
@@ -213,7 +215,7 @@ def parse_it_header(data: bytes) -> ITHeader:
     h.msg_offset    = struct.unpack_from('<I', data, 0x38)[0]
     h.linear_slides    = bool(h.flags & IT_FLAG_LINEAR)
     h.use_instruments  = bool(h.flags & IT_FLAG_USE_INST)
-    h.link_gef         = bool(h.flags & IT_FLAG_LINK_GEF)
+    h.compat_gxx         = bool(h.flags & IT_FLAG_COMPAT_GXX)
     h.old_effects      = bool(h.flags & IT_FLAG_OLD_EFFECTS)
 
     h.chnl_pan = list(data[0x40:0x80])
@@ -532,7 +534,7 @@ def it214_decompress(blob: bytes, smp_offset: int, num_samples: int,
 
 class ITSample:
     __slots__ = ('name', 'filename', 'gv', 'vol', 'flags', 'cvt', 'dfp',
-                 'c5_speed', 'length', 'loop_beg', 'loop_end',
+                 'c5_speed', 'c5_own', 'length', 'loop_beg', 'loop_end',
                  'sus_beg', 'sus_end', 'smp_point',
                  'has_loop', 'is_16bit', 'is_stereo', 'is_compressed',
                  'is_signed', 'sample_data', 'sample_data_r',
@@ -547,7 +549,7 @@ def silence_sample() -> 'ITSample':
     s.flags = 0x01
     s.cvt = 0x01
     s.dfp = 0
-    s.c5_speed = 8363
+    s.c5_speed = s.c5_own = 8363
     s.length = 1
     s.loop_beg = s.loop_end = s.sus_beg = s.sus_end = 0
     s.smp_point = 0
@@ -603,6 +605,7 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
         s.loop_beg    = struct.unpack_from('<I', data, ptr+0x34)[0]
         s.loop_end    = struct.unpack_from('<I', data, ptr+0x38)[0]
         s.c5_speed    = struct.unpack_from('<I', data, ptr+0x3C)[0] or 8363
+        s.c5_own      = s.c5_speed      # whatever a resample makes of the other
         s.sus_beg     = struct.unpack_from('<I', data, ptr+0x40)[0]
         s.sus_end     = struct.unpack_from('<I', data, ptr+0x44)[0]
         s.smp_point   = struct.unpack_from('<I', data, ptr+0x48)[0]
@@ -956,7 +959,8 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
-                 'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'clock')
+                 'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'vib_wide', 'pan_wave', 'clock',
+                 'place', 'pitch')
     def __init__(self):
         # The row's (ticks but the first ones, ticks): what Old Effects'
         # oscillators move on (mark_clock_it).
@@ -964,6 +968,13 @@ class ITRow:
         # The channel's S3x waveform where this row plays a vibrato that is
         # not Taud's default sine, else None (mark_vibrato_waves_it).
         self.vib_wave   = None
+        self.vib_wide   = 0         # …and the bit its S $3x keeps (resolve_it_vibrato)
+        # In a song with Amiga slides, where the channel is as the row starts
+        # (Taud's period, the sample's scale), and a glide's note where it is
+        # not the cell's own (play_amiga_slides).
+        self.place = self.pitch = None
+        # The channel's S5x waveform, on a row with a Y.
+        self.pan_wave   = None
         self.note       = -1        # -1=empty, 0-119=pitch, IT_NOTE_*
         self.inst       = 0         # 1-based
         self.vol        = -1        # -1=not set
@@ -1069,9 +1080,9 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
     (Schism player/effects.c:2097-2137 — Ax/Bx/Cx/Dx share `mem_vc_volslide`,
     a per-channel slot separate from the main column's D memory; Ex/Fx share
     `mem_pitchslide` with the main effect column; Gx shares `mem_portanote`
-    with main G; Hx uses the channel's vibrato state). For pitch/porta/
-    vibrato we emit Taud E/F/G/H with arg=0 so Taud's own private (E/F-cohort,
-    G, H/U-cohort) memory recalls naturally. For volume slides Taud has no
+    with main G). For pitch and porta we emit Taud E/F/G with arg=0 so Taud's
+    own private (E/F-cohort, G) memory recalls naturally; Hx has gone into an
+    effect before this (resolve_it_vibrato). For volume slides Taud has no
     recall in the volume column, so the converter passes `recall_volslide`
     (the per-channel A/B/C/D shared memory tracked by build_pattern_it) and
     substitutes it when x=0.
@@ -1124,13 +1135,6 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
         g = vc - VC_TPORTA_LO
         spd = VC_TPORTA_TABLE[g]
         return COL_EMPTY, None, (EFF_G, spd & 0xFF)
-    if VC_VIB_LO <= vc <= VC_VIB_HI:
-        # IT Hh sets vibrato depth (low nybble only) and runs vibrato with
-        # the channel's current vibrato_speed (Schism player/effects.c:391-398
-        # via fx_vibrato). h=0 keeps the existing depth; emit H $0000 so
-        # Taud's H/U cohort memory supplies both speed and depth.
-        h = vc - VC_VIB_LO
-        return COL_EMPTY, None, (EFF_H, h & 0x0F)
     return COL_EMPTY, None, None
 
 
@@ -1166,13 +1170,13 @@ def it_lfo_speed(nibble: int, old_effects: bool, clock: tuple) -> int:
     return lfo_speed_byte(nibble, *clock) if old_effects else nibble * 0x11
 
 
-def it_vibrato_depth(nibble: int, old_effects: bool) -> int:
-    """A vibrato's depth as H's or U's byte. Impulse Tracker's H swings
+def it_vibrato_depth(depth: float) -> int:
+    """A vibrato's depth in H's or U's units. Impulse Tracker's H swings
     depth × 4 ÷ 64 of a semitone to each side (CommandH: a sine of ±64 × 4
-    times the depth), twice that under Old Effects, and U a quarter of it as
-    Taud's U is a quarter of H; H's peak is 127/64 note-word units for each of
-    its own depth. A sixteenth of a semitone is 4096/192 of them."""
-    return min(255, half_up(nibble * 4096 / 192 * 64 / 127 * (2 if old_effects else 1)))
+    times the depth), and U a quarter of it as Taud's U is a quarter of H; H's
+    peak is 127/64 note-word units for each of its own depth. A sixteenth of a
+    semitone is 4096/192 of them. Over 255 only a wide one says it (wide_depth)."""
+    return max(1, half_up(depth * 4096 / 192 * 64 / 127))
 
 
 def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
@@ -1186,11 +1190,9 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
       - X: IT full 8-bit pan → 6-bit
       - S6x: fine pattern delay forwarded; S7x forwarded; SAx/SFx dropped
 
-    amiga_mode mirrors the inverse of the IT ``linear_slides`` flag.  When
-    set, E/F coarse pitch-slide arguments are emitted as raw IT period units
-    (the engine applies them directly in period space); when clear they are
-    quantised to 4096-TET units via ``round(× 64/3)``.  Tone portamento (G)
-    is always linear regardless of mode.
+    amiga_mode mirrors the inverse of the IT ``linear_slides`` flag. When set,
+    the arguments of E, F and G are Taud's already (play_amiga_slides); when
+    clear they are 1/16 semitones, ``round(× 64/3)``.
 
     IT's fine slide (EFx/FFx) moves by the COARSE unit once, its extra-fine
     (EEx/FEx) by a quarter of it (Schism effects.c fx_fine_portamento_* pass
@@ -1219,34 +1221,21 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_D, (arg & 0xFF) << 8, None, None)
 
     if cmd in (EFF_E, EFF_F):
-        # Coarse: 1/16 semitone = 64/3 Taud units in linear mode; raw period
-        # units in Amiga mode (engine consumes them in period space).
-        # Fine (hi = F): the coarse unit, once per row at tick 0 — 64/3 Taud
-        # units in linear mode, one period unit in Amiga mode.
-        # Extra-fine (hi = E): a quarter of that — 1/64 semitone = 16/3 Taud
-        # units in linear mode; a quarter period in Amiga mode, which Taud's
-        # whole-period argument cannot hold: carry_extra_fine_slides has
-        # already turned those into whole periods; this rounding is the
-        # fallback for a cell that did not pass through it.
+        # Coarse: 1/16 semitone = 64/3 Taud units. Fine (hi = F): that, once per
+        # row at tick 0. Extra-fine (hi = E): a quarter of it, 16/3 units. In
+        # Amiga mode Taud's argument already (play_amiga_slides).
         op = TOP_E if cmd == EFF_E else TOP_F
+        if amiga_mode:
+            return (op, arg & 0xFFFF, None, None)
         hi = (arg >> 4) & 0xF
         lo = arg & 0xF
         if hi in (0xE, 0xF) and lo > 0:
             quarters = lo * 4 if hi == 0xF else lo
-            if amiga_mode:
-                periods = round(quarters / 4)
-                if periods == 0:
-                    vprint(f"    dropped {'EF'[cmd == EFF_F]}E{lo:X} (extra-fine slide "
-                           f"under a period unit) at ch{ch} row{row}")
-                    return (TOP_NONE, 0, None, None)
-                return (op, 0xF000 | (periods & 0xFFF), None, None)
             return (op, 0xF000 | (round(quarters * 16 / 3) & 0xFFF), None, None)
-        if amiga_mode:
-            return (op, arg & 0xFFFF, None, None)
         return (op, round(arg * 64 / 3) & 0xFFFF, None, None)
 
     if cmd == EFF_G:
-        return (TOP_G, round(arg * 64 / 3) & 0xFFFF, None, None)
+        return (TOP_G, arg if amiga_mode else round(arg * 64 / 3) & 0xFFFF, None, None)
 
     if cmd == EFF_I:
         # Tremor Ixy → I $0x0y, whole ticks per byte (Taud adds 1 to each).
@@ -1262,11 +1251,8 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
             vprint(f"    I{arg:02X} (on 1, off 1) written as I $0000 at ch{ch} row{row}")
         return (TOP_I, (hi << 8) | lo, None, None)
 
-    if cmd in (EFF_H, EFF_U):
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (TOP_H if cmd == EFF_H else TOP_U,
-                it_lfo_speed(hi, old_effects, clock) << 8 | it_vibrato_depth(lo, old_effects), None, None)
+    if cmd in (EFF_H, EFF_U):           # Taud's argument already (resolve_it_vibrato)
+        return (TOP_H if cmd == EFF_H else TOP_U, arg, None, None)
 
     if cmd == EFF_R:
         # IT's tremolo reaches 2 of its 64 volume steps for each of the depth
@@ -1314,18 +1300,17 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
             # brings back (scx.it). S $D01x is the cut, x ticks after a
             # trigger that does not wait; SC0 cuts on tick 1 (`param ? : 1`).
             return (TOP_S, 0xD010 | max(1, val), None, None)
-        if sub in (0x3, 0x4):
-            # Vibrato / tremolo waveform. IT takes 0…3 only and IGNORES the rest
-            # (IT_M_EFF.INC InitCommandS3x/S4x: `Cmp AL, 3; JA`): there is no
-            # keep-the-phase variant, so S34 and up are dropped.
+        if sub in (0x3, 0x4, 0x5):
+            # Vibrato, tremolo or panbrello waveform. IT takes 0…3 only and IGNORES the rest
+            # (IT_M_EFF.INC InitCommandS3x/S4x/S5x: `Cmp AL, 3; JA`): there is
+            # no keep-the-phase variant, so S34 and up are dropped. A panbrello
+            # always keeps it: no note restarts one (InitCommandY), only S5x.
             if val > 3:
                 return (TOP_NONE, 0, None, None)
             wave = it_vibrato_wave(val, old_effects) if sub == 0x3 else IT_LFO_WAVES[val]
-            return (TOP_S, lfo_s_arg(sub, wave), None, None)
+            return (TOP_S, lfo_s_arg(sub, wave, keep=sub == 0x5), None, None)
         if sub in (0x1, 0x2, 0xB, 0xD, 0xE):
             return (TOP_S, (sub << 12) | (val << 8), None, None)
-        if sub == 0x5:
-            return (TOP_S, 0x5000 | (val << 8), None, None)
         if sub == 0x8:
             # IT S8x: 4-bit → nibble-repeat into 8-bit SEL_SET pan
             pan8 = (val << 4) | val
@@ -1363,7 +1348,7 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_V, (taud_v & 0xFF) << 8, None, None)
 
     if cmd == EFF_W:
-        # W$xy: same nibble-pair layout as D, passed in the high byte.
+        # Taud's argument already (resolve_it_global_slides).
         return (TOP_W, (arg & 0xFF) << 8, None, None)
 
     if cmd == EFF_X:
@@ -1863,19 +1848,15 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
 
 
 def _fold_volcol_motion(cell: 'ITRow') -> None:
-    """A volume-column tone portamento (g) or vibrato (h) on a row whose effect
-    column is empty moves into the effect column, as the G or H build_pattern_it
-    would make of it anyway, so that its zero (g0, h0: carry on at the speed and
-    depth in memory) is resolved with the rest. Both share their memory with
-    the effect-column G and H (Schism player/effects.c: VOLFX_TONEPORTAMENTO
-    reads mem_portanote, VOLFX_VIBRATODEPTH calls fx_vibrato); left as G $0000
-    or H $0000 they played the same, but a re-import of their export resolved
-    them, and an h depth in between was invisible to the next H00."""
+    """A volume-column tone portamento (g) on a row whose effect column is
+    empty moves into the effect column, as the G build_pattern_it would make of
+    it anyway, so that its zero (g0: carry on at the speed in memory) is
+    resolved with the rest. It shares its memory with the effect-column G
+    (Schism player/effects.c: VOLFX_TONEPORTAMENTO reads mem_portanote); left
+    as G $0000 it played the same, but a re-import of its export resolved it."""
     vc = cell.volcol
     if VC_TPORTA_LO <= vc <= VC_TPORTA_HI:
         cell.effect, cell.effect_arg = EFF_G, VC_TPORTA_TABLE[vc - VC_TPORTA_LO]
-    elif VC_VIB_LO <= vc <= VC_VIB_HI:
-        cell.effect, cell.effect_arg = EFF_H, (vc - VC_VIB_LO) & 0x0F
     else:
         return
     cell.volcol = -1
@@ -1911,8 +1892,10 @@ def mark_vibrato_waves_it(cue_patterns: list, num_channels: int, old_effects: bo
     plays a shape other than Taud's default sine that shape's S3x value.
     build_pattern_it writes it beside the vibrato as S $3x — under Old Effects
     always, IT's DEFAULT sine then bending down first — so playback started
-    later still hears it."""
+    later still hears it. A Y has its S5x beside it always: Taud restarts a
+    panbrello at a note unless told not to, and IT never does."""
     wave = [0] * num_channels
+    pan_wave = [0] * num_channels
     for grid, rows in cue_patterns:
         for r in range(rows):
             for ch in range(min(num_channels, len(grid))):
@@ -1922,14 +1905,124 @@ def mark_vibrato_waves_it(cue_patterns: list, num_channels: int, old_effects: bo
                 if cell.effect == EFF_S and ((cell.effect_arg >> 4) & 0xF) == 0x3 \
                         and (cell.effect_arg & 0xF) <= 3:
                     wave[ch] = cell.effect_arg & 0xF
-                elif (cell.effect in (EFF_H, EFF_U, EFF_K)
+                elif cell.effect == EFF_S and ((cell.effect_arg >> 4) & 0xF) == 0x5 \
+                        and (cell.effect_arg & 0xF) <= 3:
+                    pan_wave[ch] = cell.effect_arg & 0xF
+                elif cell.effect == EFF_Y:
+                    cell.pan_wave = pan_wave[ch]
+                if (cell.effect in (EFF_H, EFF_U, EFF_K)
                       or VC_VIB_LO <= cell.volcol <= VC_VIB_HI) \
                         and it_vibrato_wave(wave[ch], old_effects) != LFO_SINE:
                     cell.vib_wave = wave[ch]
 
 
+def resolve_it_vibrato(cue_patterns: list, num_channels: int, old_effects: bool) -> None:
+    """In place, in play order: every vibrato as H or U with Taud's own two
+    bytes, from Impulse Tracker's memory. A channel keeps ONE speed and ONE
+    depth for H, U, K and the volume column's h, the depth as it swings (4y for
+    H and h, y for U: IT_M_EFF.INC InitCommandH, InitCommandU,
+    InitVolumeEffectH), so U00 after an H goes on at the H's depth and K at
+    either's, where Taud's H, U and K each read the byte in their own scale.
+    Old Effects double the depth of H and U and NOT the column's; OpenMPT and
+    Schism double all three.
+
+    A vibrato in both columns runs CommandH twice a tick: the oscillator steps
+    twice, both bends are heard, and the depth is the column's unless that is 0
+    (VibratoDouble.it). Two steps of a sine add up to one halfway between them,
+    2 cos(half a step) times as deep, at twice the speed.
+
+    K stays K where Taud's memory holds the vibrato; else its slide, like that
+    of a D beside the column's h, is a D in the second slot. After the recalls
+    (the slides'), split_fine_kl and mark_vibrato_waves_it."""
+    for ch in range(num_channels):
+        speed = depth = wide = 0
+        held = None                             # what Taud's H/U memory plays under K
+        for grid, rows in cue_patterns:
+            if ch >= len(grid):
+                continue
+            for cell in grid[ch][:rows]:
+                in_column = VC_VIB_LO <= cell.volcol <= VC_VIB_HI
+                main = cell.effect in (EFF_H, EFF_U, EFF_K)
+                if not (in_column or main):
+                    continue
+                if cell.effect in (EFF_H, EFF_U):
+                    x, y = cell.effect_arg >> 4 & 0xF, cell.effect_arg & 0xF
+                    speed = x or speed
+                    if y:
+                        depth = y * (4 if cell.effect == EFF_H else 1) * (2 if old_effects else 1)
+                if in_column:
+                    depth = 4 * (cell.volcol - VC_VIB_LO) or depth
+                    cell.volcol = -1
+                slide = cell.effect_arg if cell.effect == EFF_K or (in_column and cell.effect == EFF_D) else 0
+                other = not main and cell.effect not in (0, EFF_D)
+                vibrato = None
+                pace = it_lfo_speed(speed, old_effects, cell.clock)
+                if pace and depth:
+                    swing = depth
+                    if main and in_column:
+                        swing, pace = depth * 2 * math.cos(math.pi * speed / 64), 2 * pace
+                    if cell.place:              # periods, not pitch (play_amiga_slides)
+                        at, scale = cell.place
+                        units = period_depth(swing / 4 * scale, at)
+                        fine = 4 * units <= 255 and (cell.effect == EFF_U or depth % 4 or units < 8)
+                        units = period_depth(swing * scale, at) if fine else units
+                    else:
+                        fine = swing <= 23 and (cell.effect == EFF_U or depth % 4)
+                        units = it_vibrato_depth(swing if fine else swing / 4)
+                    byte, bit = wide_depth(units)
+                    if bit != wide:             # an S $3x says so, where there is room
+                        if cell.aux_effect is None and not other and not slide:
+                            cell.aux_effect = (EFF_TAUD_S, bit | lfo_s_arg(
+                                3, it_vibrato_wave(cell.vib_wave or 0, old_effects)))
+                            cell.vib_wave, wide = None, bit
+                        else:
+                            byte = depth_byte(units, wide)
+                    vibrato = (EFF_U if fine else EFF_H, min(255, pace) << 8 | byte)
+                    if pace > 255:
+                        vprint(f"    ch{ch}: a vibrato faster than H's $FF held to it")
+                plain = slide >> 4 == 0 or slide & 0xF == 0
+                if other:                       # the column's, beside another effect
+                    if cell.aux_effect is None:
+                        cell.aux_effect = vibrato
+                    elif vibrato:
+                        vprint(f"    ch{ch}: no free slot for a volume column's vibrato")
+                        continue
+                elif slide and plain and vibrato and (vibrato == held or cell.aux_effect is not None):
+                    cell.effect, cell.effect_arg = EFF_K, slide
+                else:
+                    if slide and vibrato:
+                        cell.aux_effect = (EFF_D, slide)
+                    elif slide:
+                        vibrato = (EFF_D, slide)
+                    cell.effect, cell.effect_arg = vibrato or (0, 0)
+                cell.vib_wide = wide
+                if vibrato and vibrato[0] != EFF_D:
+                    held = vibrato if vibrato[0] == EFF_H else None
+
+
+def resolve_it_global_slides(cue_patterns: list, lanes: list) -> tuple:
+    """In place, in play order: every W with Taud's argument. Impulse Tracker's
+    global volume is 0…128 (CommandW adds the nibble to it), Taud's 0…255, so a
+    step is two of Taud's; W00 recalls the channel's last."""
+    memory = {}
+
+    def slide_of(ch, cell):
+        if cell.effect != EFF_W:
+            return None
+        memory[ch] = arg = cell.effect_arg or memory.get(ch, 0)
+        up, down = arg >> 4, arg & 0xF
+        if up and down:                         # a fine one (WFF down), or nothing
+            return (-2 * down, True) if up == 0xF else (2 * up, True) if down == 0xF else (0, False)
+        return 2 * (up - down), False
+
+    return place_global_slides(
+        cue_patterns, lanes, slide_of,
+        lambda c: c.effect == 0 and c.aux_effect is None and not VC_PDN_LO <= c.volcol <= VC_PUP_HI
+        and not VC_TPORTA_LO <= c.volcol <= VC_TPORTA_HI, EFF_W)
+
+
 def resolve_it_recalls(cue_patterns: list,
-                       num_channels: int, link_gef: bool,
+                       num_channels: int, compat_gxx: bool,
                        old_effects: bool = False) -> None:
     """Walk in play order, resolve zero-arg recalls per-effect-per-channel.
 
@@ -1939,17 +2032,19 @@ def resolve_it_recalls(cue_patterns: list,
 
     IT effect memory groups:
       - D / K / L: shared vol-slide cohort
-      - E / F (/ G when link_gef): shared pitch-slide cohort
-      - G: own slot (or part of EF cohort when link_gef)
+      - E / F / G: one shared pitch-slide cohort, the volume column's e, f and
+        g with them; under Compatible Gxx (header bit 5, `compat_gxx`) G and g
+        have a slot of their own (IT_M_EFF.INC InitCommandG :809, and OpenMPT
+        and Schism alike; ITTECH.TXT has it the wrong way round)
       - All others: private slots
 
     old_effects=True (IT_FLAG_OLD_EFFECTS): E00/F00 are ST3-style stops —
     they do NOT recall and are suppressed to TOP_NONE. All other effects
     still recall normally even in old_effects mode.
 
-    V and W are excluded from IT_MEM_EFFECTS and are not resolved here:
-    V00 in IT means literal 0 (not recall); W recall is handled natively
-    by the Taud engine's private W memory slot.
+    V, W, H and U are excluded from IT_MEM_EFFECTS and are not resolved here:
+    V00 in IT means literal 0 (not recall), and the others have passes of
+    their own (resolve_it_global_slides, resolve_it_vibrato).
     """
     # last_mem[ch][eff_key] = last_non_zero_arg
     # eff_key: integer 1-26 for most effects; we merge cohorts by normalising.
@@ -1962,11 +2057,29 @@ def resolve_it_recalls(cue_patterns: list,
     def cohort_key(cmd):
         if cmd in (EFF_D, EFF_K, EFF_L):
             return EFF_D   # vol-slide cohort
-        if link_gef and cmd in (EFF_E, EFF_F, EFF_G):
-            return EFF_E   # EFG cohort
-        if not link_gef and cmd in (EFF_E, EFF_F):
-            return EFF_E   # EF cohort
+        if cmd in (EFF_E, EFF_F) or (cmd == EFF_G and not compat_gxx):
+            return EFF_E
         return cmd
+
+    taud_g = [0] * num_channels             # what Taud's L would glide at
+
+    def column_motion(ch, cell):
+        """The volume column's e, f or g beside an effect: its memory, and a
+        zero as the value it recalls."""
+        vc = cell.volcol
+        for lo, hi, cmd in ((VC_PDN_LO, VC_PDN_HI, EFF_E), (VC_PUP_LO, VC_PUP_HI, EFF_F),
+                            (VC_TPORTA_LO, VC_TPORTA_HI, EFF_G)):
+            if not lo <= vc <= hi:
+                continue
+            by, key = vc - lo, cohort_key(cmd)
+            arg = VC_TPORTA_TABLE[by] if cmd == EFF_G else 4 * by
+            if arg:
+                last_mem[ch][key] = arg
+            elif last_mem[ch].get(key) and cell.aux_effect is None:
+                arg = last_mem[ch][key]
+                cell.aux_effect, cell.volcol = (cmd, arg), -1
+            if cmd == EFF_G:
+                taud_g[ch] = arg or taud_g[ch]
 
     for grid, rows in cue_patterns:
         for r in range(rows):
@@ -1976,6 +2089,7 @@ def resolve_it_recalls(cue_patterns: list,
                 cell = grid[ch][r]
                 if cell.effect == 0:
                     _fold_volcol_motion(cell)
+                column_motion(ch, cell)
                 if cell.effect not in IT_MEM_EFFECTS:
                     continue
                 key = cohort_key(cell.effect)
@@ -1988,6 +2102,14 @@ def resolve_it_recalls(cue_patterns: list,
                         cell.effect_arg = last_mem[ch].get(key, 0)
                 else:
                     last_mem[ch][key] = cell.effect_arg
+                if cell.effect == EFF_G:
+                    taud_g[ch] = cell.effect_arg or taud_g[ch]
+                elif cell.effect == EFF_L:
+                    # L glides at G's memory, which an E or F may have changed.
+                    g = last_mem[ch].get(cohort_key(EFF_G), 0)
+                    if g and g != taud_g[ch] and cell.aux_effect is None:
+                        cell.aux_effect = (EFF_D, cell.effect_arg) if cell.effect_arg else None
+                        cell.effect, cell.effect_arg, taud_g[ch] = EFF_G, g, g
 
 
 def unglide_sample_switches(cue_patterns: list, num_channels: int,
@@ -2106,42 +2228,143 @@ def _row_carries_tone_porta(cell: 'ITRow') -> bool:
     return False
 
 
-def carry_extra_fine_slides(cue_patterns: list, num_channels: int) -> int:
-    """Amiga-slide songs: rewrite every extra-fine slide (EEx/FEx) as a
-    whole-period fine slide (EFn/FFn) or nothing, carrying the remainder.
+def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
+                      samples: list, speed: int) -> None:
+    """In place, in play order, for a song with Amiga slides: every slide,
+    glide and vibrato in Taud's own numbers.
 
-    An extra-fine unit is a QUARTER of the period unit the fine and coarse
-    slides move by (encode_effect_it), and Taud's Amiga-mode argument counts
-    whole periods. Rounding each command alone loses EE1 outright, and a song
-    that drifts a lane with EE1 every other row (4THSYM, alchemist) loses the
-    drift; so the quarters are summed per channel in PLAY order (the cue
-    copies are private per order position) and a whole period is emitted on
-    the row the sum reaches it. A note that is not tied by a tone portamento
-    resets the pitch, and the sum with it. Run after resolve_it_recalls, so a
-    recalled EEx is counted too. Returns the number of commands dropped."""
-    acc = [0] * num_channels      # quarter periods, + = pitch down (E)
-    dropped = 0
+    Impulse Tracker slides the FREQUENCY the sample is played at by a number of
+    periods (IT_MUSIC.ASM PitchSlideUpAmiga: f = f K / (K - x f), K = 1712 x
+    8363), so a period is the sample's C5Speed as much as the note's, and a
+    slide goes further the higher the sample was recorded. Taud's E and F count
+    periods of the WRITTEN note, its G and H pitch. So each channel is played
+    here in Taud's periods (428 at C4; a unit of IT's coarse slide is one, times
+    C5Speed / 8363 and the key's transposition), the Taud lane beside it
+    (TaudLane), and each cell says what brings the lane to the same place:
+
+    - E, F and the volume column's e, f, fine and extra-fine ones too, the
+      rounding carried on to the next (EE1 alone is under a period).
+    - G, L and the column's g slide in periods as well (CommandG calls the same
+      routine), so their speed in pitch depends on where the glide is.
+    - cell.place keeps (period, scale) for a vibrato's depth (resolve_it_vibrato).
+
+    After resolve_it_recalls, split_fine_kl and unglide_sample_switches. The
+    arguments of E, F and G are Taud's from here on (encode_effect_it)."""
+    clock = []
     for grid, rows in cue_patterns:
         for r in range(rows):
-            for ch in range(min(num_channels, len(grid))):
-                cell = grid[ch][r]
-                if 0 <= cell.note <= 119 and not _row_carries_tone_porta(cell):
-                    acc[ch] = 0
-                if cell.effect not in (EFF_E, EFF_F) or (cell.effect_arg & 0xF0) != 0xE0:
-                    continue
-                q = cell.effect_arg & 0x0F
-                if q == 0:
-                    continue
-                acc[ch] += q if cell.effect == EFF_E else -q
-                n = round(acc[ch] / 4)
-                acc[ch] -= n * 4
-                if n == 0:
-                    cell.effect, cell.effect_arg = 0, 0
-                    dropped += 1
-                else:
-                    cell.effect = EFF_E if n > 0 else EFF_F
-                    cell.effect_arg = 0xF0 | min(abs(n), 0x0F)
-    return dropped
+            speed, repeats, extra = row_clock(grid, r, num_channels, speed)
+            clock.append((max(speed + extra, 1), repeats + 1))
+
+    def tuning(inst, note):
+        """The struck sample's rate against 8363 Hz, as the key plays it."""
+        smp, key = inst, note
+        ins = instruments[inst - 1] if instruments and 0 < inst <= len(instruments) else None
+        if instruments:
+            if ins is None or not ins.keyboard:
+                return 1.0
+            smp, key = ins.keyboard[note], ins.kb_notes[note]
+        sm = samples[smp - 1] if 0 < smp <= len(samples) else None
+        return sm.c5_own / 8363 * 2 ** ((key - note) / 12) if sm is not None else 1.0
+
+    def glides(cell):
+        return cell.effect in (EFF_G, EFF_L) or VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI \
+            or (cell.aux_effect is not None and cell.aux_effect[0] == EFF_G)
+
+    for ch in range(num_channels):
+        cells = [grid[ch][r] for grid, rows in cue_patterns if ch < len(grid) for r in range(rows)]
+        if len(cells) != len(clock):
+            continue
+        lane, loaded = TaudLane(), 0
+        period = goal = None            # where Impulse Tracker's channel is, in Taud's periods
+        scale, porta = 1.0, 0
+        for i, cell in enumerate(cells):
+            ticks, passes = clock[i]
+            n = (ticks - 1) * passes
+            if cell.inst > 0:
+                loaded = cell.inst
+            noted = 0 <= cell.note <= 119
+            gliding = glides(cell)
+            if noted and not (gliding and lane.active):
+                scale = tuning(loaded, cell.note)
+                lane.strike(encode_note_it(cell.note), loaded)
+                period, goal = amiga_period(lane.pitch), None
+                if cell.effect == EFF_S and cell.effect_arg >> 4 == 0xD:
+                    n = max(0, n - (cell.effect_arg & 0xF))
+            elif noted:
+                goal = amiga_period(encode_note_it(cell.note))
+            elif cell.note == IT_NOTE_CUT:
+                lane.active = False
+            cell.place = (period, scale) if lane.active else None
+
+            def slide(cmd, arg):
+                """One E or F, as (cmd, Taud's argument) or None for nothing."""
+                nonlocal period
+                hi, lo = arg >> 4, arg & 0xF
+                fine = hi >= 0xE
+                by = (lo if hi == 0xF else lo / 4) if fine else arg
+                times = passes if fine else n
+                if not lane.active:
+                    return (cmd, 0xF000 | half_up(by) if fine else by) if half_up(by) else None
+                period = max(1.0, period + (by if cmd == EFF_E else -by) * scale * times)
+                op, step = lane.slide(amiga_pitch(period), times, 0xFFF if fine else 0xEFFF)
+                return (EFF_E if op == TOP_E else EFF_F, 0xF000 | step if fine else step) if step else None
+
+            moved = [slide(cell.effect, cell.effect_arg)] if cell.effect in (EFF_E, EFF_F) else []
+            if moved:
+                cell.effect, cell.effect_arg = moved[0] or (0, 0)
+            if cell.aux_effect is not None and cell.aux_effect[0] in (EFF_E, EFF_F):
+                cell.aux_effect = slide(*cell.aux_effect)
+            elif VC_PDN_LO <= cell.volcol <= VC_PUP_HI and cell.aux_effect is None:
+                down = cell.volcol <= VC_PDN_HI
+                by = 4 * (cell.volcol - (VC_PDN_LO if down else VC_PUP_LO))
+                cell.aux_effect, cell.volcol = slide(EFF_E if down else EFF_F, by) if by else None, -1
+
+            if not gliding:
+                continue
+            column = VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI
+            if cell.effect == EFF_G:
+                porta = cell.effect_arg or porta
+            elif column:
+                porta = VC_TPORTA_TABLE[cell.volcol - VC_TPORTA_LO] or porta
+            elif cell.effect != EFF_L:
+                porta = cell.aux_effect[1] or porta
+            was, note, g = lane.g, 0, 0
+            if lane.active and goal is not None and porta and n:
+                step, far = porta * scale, abs(goal - period)
+                arrives = max(1, math.ceil(far / step - 1e-9))
+                arrives = arrives if arrives <= n else 0
+                end = goal if arrives else period + (step if goal > period else -step) * n
+                after = cells[i + 1] if i + 1 < len(cells) else None
+                goes_on = after is None or glides(after) or (
+                    0 <= after.note <= 119 and not (after.effect == EFF_S and after.effect_arg >> 4 == 0xD))
+                note, g = lane.glide(amiga_pitch(goal), amiga_pitch(end), arrives, n, goes_on)
+                period, goal = end, None if arrives else goal
+            elif porta and period is not None:
+                g = max(1, min(0xFFFF, half_up(porta * scale * 4096 / math.log(2) / period)))
+            if note:
+                cell.pitch = note
+            if not g:
+                g = max(1, half_up(porta * 64 / 3)) if porta else 0
+            if column:
+                cell.volcol = -1
+            slid = cell.effect_arg if cell.effect in (EFF_D, EFF_L) else 0
+            if cell.effect == EFF_G:
+                cell.effect_arg = g
+            elif cell.effect in (EFF_D, EFF_L):
+                plain = slid >> 4 == 0 or slid & 0xF == 0
+                if g == was and slid and plain:
+                    cell.effect = EFF_L
+                elif not slid:
+                    cell.effect, cell.effect_arg = EFF_G, g
+                elif cell.aux_effect is None or cell.aux_effect[0] == EFF_G:
+                    cell.effect, cell.effect_arg, cell.aux_effect = EFF_G, g, (EFF_D, slid)
+                elif cell.effect != EFF_L:
+                    vprint(f"    ch{ch}: no free slot for a volume column's portamento")
+            elif column and cell.aux_effect is not None:
+                vprint(f"    ch{ch}: no free slot for a volume column's portamento")
+            else:
+                cell.aux_effect = (EFF_G, g)
 
 
 def drop_porta_retriggers(cue_patterns: list, num_channels: int) -> int:
@@ -2982,26 +3205,15 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         if aux_eff is None and cell.aux_effect is not None:
             aux_eff = cell.aux_effect
 
-        # ── Slot juggling: combine D + G/H into L/K when both are present ──
+        # ── Slot juggling: combine D + G into L when both are present ──────
         # When the main effect is a pure vol-slide (D) and the vol-col aux is
-        # tone-porta (G) or vibrato depth (H), Taud has dedicated combined
-        # opcodes that capture both: L $xy00 (porta + vol slide) and K $xy00
-        # (vibrato + vol slide). Without this swap the vol-col aux would be
-        # dropped because the main slot is occupied.
+        # tone-porta (G), L $xy00 says both.
         if aux_eff is not None and cell.effect == EFF_D and cell.effect_arg != 0:
             aux_op, aux_arg = aux_eff
             d_arg = cell.effect_arg & 0xFF
             if aux_op == EFF_G:
                 cell.effect, cell.effect_arg = EFF_L, d_arg
                 aux_eff = None
-            elif aux_op == EFF_H:
-                # K runs vibrato with current memory_HU; vol-col Hh's depth
-                # update is lost (warn so the trade-off is visible).
-                cell.effect, cell.effect_arg = EFF_K, d_arg
-                aux_eff = None
-                if (aux_arg & 0xF) != 0:
-                    vprint(f"    ch{ch_idx} row{r}: D+Hh→K, depth update "
-                           f"{aux_arg & 0xF} folded into K vibrato recall")
 
         # If vol-col provides an aux effect and cell has no main effect, use it;
         # otherwise it becomes the second effect (format 3) — below.
@@ -3035,7 +3247,9 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
 
         # ── Note ────────────────────────────────────────────────────────────
         note_taud = NOTE_NOP
-        if cell.note >= 0:
+        if cell.pitch is not None:
+            note_taud = cell.pitch
+        elif cell.note >= 0:
             note_taud = encode_note_it(cell.note)
 
         note_triggers = (0 <= (cell.note if cell.note >= 0 else -1) <= 119)
@@ -3081,9 +3295,11 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         # A vibrato carries its waveform beside it (mark_vibrato_waves_it).
         if cell.vib_wave is not None:
             if op2 == TOP_NONE:
-                op2, arg2 = TOP_S, lfo_s_arg(3, it_vibrato_wave(cell.vib_wave, old_effects))
+                op2, arg2 = TOP_S, lfo_s_arg(3, it_vibrato_wave(cell.vib_wave, old_effects)) | cell.vib_wide
             else:
                 vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+        if cell.pan_wave is not None and op == TOP_Y and op2 == TOP_NONE:
+            op2, arg2 = TOP_S, lfo_s_arg(5, IT_LFO_WAVES[cell.pan_wave], keep=True)
 
         put_cell(out, r, note=note_taud, inst=cell.inst, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
@@ -3112,6 +3328,10 @@ def fade_at_envelope_end(cue_patterns: list, num_channels: int,
     - an unreleased note whose envelope (no loop, no sustain loop) ends
       above 0 gets a note fade there: ~~~ on its row's note column when it
       falls on tick 0, else S $D03y (a note fade y ticks into the row).
+
+    A note struck before that, which hands the released one to its New Note
+    Action, would leave it at step 0 and ringing for good: the step goes back
+    on the last row before the strike with room, or the 0 is taken out again.
 
     Each goes in a free slot of its row or, failing that, the next row's
     that has one. A new strike, porta aside, starts the clock again; a
@@ -3152,7 +3372,9 @@ def fade_at_envelope_end(cue_patterns: list, num_channels: int,
 
     note_env = [None] * num_channels        # (env, step, strike tick)
     pending = [None] * num_channels         # (due tick, 'fade' | 'step', step)
+    released = [[] for _ in range(num_channels)]    # the cells since a held key-off
     loaded = [0] * num_channels
+    sounding = [0] * num_channels
     now = 0
     n = 0
     for grid, rows in cue_patterns:
@@ -3190,9 +3412,19 @@ def fade_at_envelope_end(cue_patterns: list, num_channels: int,
                     else:
                         pending[ch] = (now + row_len, due[1], due[2])
 
+                if strike and pending[ch] and pending[ch][1] == 'step' and released[ch][0][1]:
+                    off, step = released[ch][0][0], pending[ch][2]
+                    if not any(put(c, 0, EFF_TAUD_Z, 0xE000 | step) for c, _ in released[ch][:0:-1]):
+                        if off.effect == EFF_TAUD_Z:
+                            off.effect = off.effect_arg = 0
+                        else:
+                            off.aux_effect = None
+                        n -= 1
+                released[ch].append((cell, False))
                 if strike:
                     env, step = env_of(loaded[ch])
                     note_env[ch] = (env, step, event) if env else None
+                    sounding[ch] = loaded[ch]
                     pending[ch] = None
                     if env and not (env['flags'] & 0x04) and env['values'][-1] != 0:
                         pending[ch] = (event + env['ticks'][-1], 'fade', 0)
@@ -3203,6 +3435,7 @@ def fade_at_envelope_end(cue_patterns: list, num_channels: int,
                         n += 1
                         pending[ch] = ((event + left, 'step', step)
                                        if env['values'][-1] != 0 else None)
+                        released[ch] = [(cell, instruments[sounding[ch] - 1].nna != 0)]
                     note_env[ch] = None
                 elif cell.note >= 120 or (cell.effect == EFF_S
                                           and (cell.effect_arg >> 4) == 0xC):
@@ -3414,7 +3647,7 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         mark_clock_it(pats, 64, h.initial_speed or 6)
     ic = resolve_instrument_cells(pats, 64, instruments or [], samples or [], h.old_effects,
                                   h.initial_speed or 6, h.initial_tempo or 125,
-                                  h.link_gef)
+                                  h.compat_gxx)
     if any(ic.values()):
         vprint(f"  [{song_label}] instrument cells: {ic['skipped']} skipped (note maps "
                f"to no sample), {ic['silenced']} note(s) silenced, {ic['voided']} "
@@ -3422,10 +3655,13 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
                f"{ic['ignored']} ignored after a note-off")
 
     vprint(f"  [{song_label}] resolving IT recalls…")
-    resolve_it_recalls(pats, 64, h.link_gef, old_effects=h.old_effects)
+    resolve_it_recalls(pats, 64, h.compat_gxx, old_effects=h.old_effects)
     mark_vibrato_waves_it(pats, 64, h.old_effects)
     split_fine_kl(pats, 64)
-    n_unglide = unglide_sample_switches(pats, 64, instruments, h.link_gef)
+    n_unglide = unglide_sample_switches(pats, 64, instruments, h.compat_gxx)
+    if not h.linear_slides:
+        play_amiga_slides(pats, 64, instruments or [], samples or [], h.initial_speed or 6)
+    resolve_it_vibrato(pats, 64, h.old_effects)
     resolve_it_panning(pats, 64, h.chnl_pan, instruments or [], samples or [],
                        h.initial_speed or 6)
     if n_unglide:
@@ -3434,12 +3670,6 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
     n_z, n_zdrop = resolve_it_macros(pats, 64, h.midi)
     if n_z or n_zdrop:
         vprint(f"  [{song_label}] Zxx: {n_z} filter write(s), {n_zdrop} left out")
-
-    if not h.linear_slides:
-        n_fine = carry_extra_fine_slides(pats, 64)
-        if n_fine:
-            vprint(f"  [{song_label}] {n_fine} extra-fine slide(s) under a whole "
-                   f"period carried to the next")
 
     n_dropped = drop_porta_retriggers(pats, 64)
     if n_dropped:
@@ -3454,6 +3684,19 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         if n_fades:
             vprint(f"  [{song_label}] {n_fades} fade-out(s) written where a "
                    f"volume envelope ends")
+
+    # The first channel after the song's with nothing on it (a muted one may
+    # have) is a lane for their overflow, and becomes one of the song's when it
+    # gets any; never the 33rd, which would make it a 64-lane song.
+    spare = [ch for ch in range(max(active_channels) + 1, 64) if all(
+        c.note < 0 and not c.inst and not c.effect and c.volcol < 0
+        for grid, _ in pats if ch < len(grid) for c in grid[ch])][:len(active_channels) != NUM_VOICES]
+    n_gvol, n_short = resolve_it_global_slides(pats, active_channels + spare)
+    if any(c.effect for ch in spare for grid, _ in pats if ch < len(grid) for c in grid[ch]):
+        active_channels = active_channels + spare
+    if n_short:
+        vprint(f"  [{song_label}] {n_short} of {n_gvol} global volume slide(s) too fast "
+               f"for the free lanes: slowed")
 
     chunks, chunk_map, chunk_lens = split_patterns(pats)
 
@@ -3507,6 +3750,10 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
 
     pat_bin = rescale_offset_effects_per_slot(
         bytes(pat_bin), len(cue_list), C, sample_ratio)
+    pat_bin, n_short_glides = stop_short_glides(
+        pat_bin, C, [chunk_lens[ci] for ci in cue_list], speed, not h.linear_slides)
+    if n_short_glides:
+        vprint(f"  [{song_label}] {n_short_glides} tone portamento(s) stopped short of their note")
 
     orig_count = len(cue_list) * C
     pat_bin, pat_remap, num_taud_pats = deduplicate_patterns(pat_bin, orig_count)
@@ -4012,7 +4259,7 @@ def main():
     vprint(f"  orders={h.ord_count} insts={h.ins_count} "
            f"samples={h.smp_count} patterns={h.pat_count}")
     vprint(f"  flags: linear={h.linear_slides} use_inst={h.use_instruments} "
-           f"link_gef={h.link_gef}")
+           f"compat_gxx={h.compat_gxx}")
 
     samples     = parse_samples(data, h, decompress=not args.no_decompress,
                                 keep_stereo=not args.mono_samples)

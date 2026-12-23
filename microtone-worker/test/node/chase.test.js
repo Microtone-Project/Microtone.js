@@ -29,7 +29,7 @@ const LANE_FIELDS = [
   "clipMode", "bitcrusherDepth", "bitcrusherSkip", "overdriveAmp",
   "nnaOverride", "volEnvOn", "panEnvOn", "pitchEnvOn", "filterEnvOn",
   "invertSpeed", "funkSpeed", "funkMode", "instrumentId",
-  "vibratoWave", "tremoloWave", "panbrelloWave",
+  "vibratoWave", "vibratoWide", "tremoloWave", "panbrelloWave",
   "loopStartRow", "loopCount", "dittoActive", "dittoSourceStart", "dittoLength", "dittoEndRow",
 ];
 

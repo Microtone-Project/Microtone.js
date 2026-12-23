@@ -743,7 +743,7 @@ A volume slide on every tick of the row after its first, up when `per_tick` is p
 
 #### `glide(lane, row, pitch, speed)`
 
-A tone portamento: the sounding note glides to `pitch` with no new attack (`G` with no instrument). **Returns** music spanning its row.
+A tone portamento: the sounding note glides to `pitch` with no new attack (`G` with no instrument). The glide goes on over the rows after its own until it arrives or the lane strikes another note. **Returns** music spanning its row.
 
 | Argument | Type | Default | |
 |---|---|---|---|

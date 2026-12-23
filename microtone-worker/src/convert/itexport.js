@@ -38,7 +38,7 @@
 import { EffectOp, tuningRatioOf, attenGainOf } from "../../core/engine/tables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
 import { minifloatToDouble } from "../../core/engine/minifloat.js";
-import { patchVibratoInherits, patchIsStereo, envPresent, LFO_WAVE, lfoWaveOfCommand } from "../../core/engine/inst.js";
+import { patchVibratoInherits, patchIsStereo, envPresent, LFO_WAVE, LFO_COMMAND_WIDE, lfoWaveOfCommand } from "../../core/engine/inst.js";
 import { unescapeName } from "../../core/format/names.js";
 import { isDefaultMastering } from "../../core/format/mastering-section.js";
 import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } from "../../core/format/loops-section.js";
@@ -46,7 +46,9 @@ import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import {
   findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones,
+  onTwelveToneGrid, LanePitch,
 } from "./modexport.js";
+import { laneGlides, GlideDebt } from "./glides.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 import { volEnvValue63 } from "../doc/volenv.js";
 
@@ -167,8 +169,24 @@ function nibbleBy(byte, unit, rounded) {
 /** Taud's H/U argument as IT's $xy: the speed is a repeated nibble, and IT's
  *  vibrato swings 1/16 semitone for each of its depth (it2taud). */
 const VIBRATO_DEPTH_UNIT = ((4096 / 192) * 64) / 127;
-function vibratoOf(a, rounded) {
-  return (nibbleOf((a >>> 8) & 0xff, rounded) << 4) | nibbleBy(a & 0xff, VIBRATO_DEPTH_UNIT, rounded);
+/** `hu` is Taud's H/U memory: a zero byte is written out from it. Both keep
+ *  one for H, U and K, but Taud the byte, which each reads in its own scale,
+ *  and IT the swing, so that its U00 after an H bends as far as the H. */
+function vibratoOf(a, hu, unit, rounded) {
+  if (a === 0) rounded = () => {};        // a recall was counted where it was set
+  hu.speed = (a >>> 8) & 0xff || hu.speed;
+  hu.depth = a & 0xff || hu.depth;
+  return (nibbleOf(hu.speed, rounded) << 4) | nibbleBy(hu.depth * (hu.wide ? 4 : 1), unit, rounded);
+}
+
+/** Taud's W argument (its high byte) as IT's: a step of its 0…128 is two of
+ *  Taud's 0…255. Two nibbles are a fine slide in both, but $FF, up in Taud
+ *  and down in IT. */
+function globalSlideOf(v, rounded) {
+  const up = v >>> 4, down = v & 0xf, half = (n) => nibbleBy(n, 2, rounded);
+  if (up === 0 || down === 0) return (half(up) << 4) | half(down);
+  if (down === 0xf) return (half(up) << 4) | 0xf;
+  return up === 0xf ? 0xf0 | half(down) : v;
 }
 
 /** Taud's Y argument as IT's: a quarter of the vibrato's pace, 2 of 64 a depth. */
@@ -245,6 +263,88 @@ function itLfoWave(wave) {
 }
 
 /**
+ * What a row's slides, glides and vibratos come to in IT's numbers.
+ *
+ * With linear slides they are pitch, as Taud's G and H are: 1/16 semitone a
+ * tick, 1/16 semitone of swing. With Amiga slides Impulse Tracker counts all of
+ * them in periods of the FREQUENCY the sample plays at (PitchSlideUpAmiga), so
+ * the sample's C5Speed is in it: `scale`, against 8363. Taud's E and F count
+ * periods of the written note, its G and H pitch. `at` is the pitch the row
+ * starts at and `ticks` those a slide moves on.
+ */
+function motionOf(linear, st, at, ticks) {
+  if (linear) {
+    return { porta: (speed) => clamp(Math.round((speed * 3) / 64), 1, 0xff), vibrato: VIBRATO_DEPTH_UNIT, slide: null };
+  }
+  const units = 4096 * Math.log2(st.scale), pitch = (at ?? MIDDLE_C) + units;
+  return {
+    porta: (speed, rounded = () => {}) => {
+      const lane = new LanePitch();
+      lane.strike(pitch);
+      if (st.goal !== null) lane.goal = st.goal + units;
+      return lane.porta(speed, ticks, st.slide, rounded);
+    },
+    // One period of swing, in H's depth (it2taud's period_depth).
+    vibrato: ((4096 / Math.LN2) * 64) / 127 / LanePitch.period(pitch),
+    slide: (by, once, rounded) => periodSlide(by / st.scale, ticks, once, st, rounded),
+  };
+}
+
+/**
+ * One row of E or F with Amiga slides: `by` periods (+ = up) on each of
+ * `ticks`, or `once`. As Exx, or fine where that says it better: EFx a period,
+ * EEx a quarter of one. Taud's own are whole numbers of ITS periods, so a whole
+ * one of IT's that rounds to the same is meant, not the quarters beside it.
+ * `st.rest` is what the rounding left for the next.
+ */
+function periodSlide(by, ticks, once, st, rounded) {
+  const n = once ? 1 : ticks, want = by * n + st.rest, size = Math.abs(want), quarters = Math.round(size * 4);
+  let arg = 0, went = 0;
+  const run = (over) => { const x = clamp(Math.round(size / over), 1, 0xdf); arg = x; went = x * over; };
+  const whole = Math.round(size);
+  if (!once && ticks > 0 && Math.round(size / ticks) >= 1) run(ticks);
+  else if (whole >= 1 && whole <= 15 && size >= 0.75 && Math.abs(whole - size) * st.scale <= 0.5) { went = whole; arg = 0xf0 | whole; }
+  else if (quarters > 0 && quarters <= 15 && quarters % 4 !== 0) { arg = 0xe0 | quarters; went = quarters / 4; }
+  else if (quarters > 0 && Math.round(size) <= 15) { went = Math.round(size); arg = 0xf0 | went; }
+  else if (quarters > 0 && ticks > 0) run(ticks);
+  else if (quarters > 0) { arg = 0xff; went = 15; }
+  st.rest = want - Math.sign(want) * went;
+  if (Math.abs(st.rest) > 0.25 * Math.max(1, n)) rounded();
+  return arg === 0 ? null : { fx: fx(want > 0 ? "F" : "E"), arg };
+}
+
+/** The volume column's g0…g9 (193…202) that glides at Gxx `s`, or −1. Its own
+ *  nine speeds, and 0 for the channel's last E, F or G, which are one memory:
+ *  the module is written without Compatible Gxx (IT_M_EFF.INC InitCommandG).
+ *  An E or F on the row itself is that memory by the time the column's glide
+ *  reads it, on each tick (VolumeCommandG), whatever the column says. */
+const PORTA_COLUMN = [0, 1, 4, 8, 16, 32, 64, 96, 128, 255];
+function portaColumn(s, main, st) {
+  if ((main.fx === fx("E") || main.fx === fx("F")) && main.arg !== 0) return main.arg === s ? 193 : -1;
+  if (st.slide === s) return 193;
+  const i = PORTA_COLUMN.indexOf(s);
+  return i < 1 ? -1 : 193 + i;
+}
+
+/** The semitone past `note`, up (`way` 1) or down (−1). */
+function semitonePast(note, way) {
+  const semis = ((note - MIDDLE_C) * 12) / 4096;
+  return MIDDLE_C + ((way > 0 ? Math.ceil(semis) : Math.floor(semis)) * 4096) / 12;
+}
+
+/**
+ * A glide at Gxx `s` beside what a row already has: in the effect column where
+ * that is free, as an L over a volume slide, else in the volume column. Returns
+ * {main, vc}, or null where there is no room.
+ */
+function placeGlide(s, main, vc, st) {
+  if (main === null) return { main: { fx: fx("G"), arg: s }, vc };
+  if (main.fx === fx("D") && st.slide === s) return { main: { fx: fx("L"), arg: main.arg }, vc };
+  const column = vc < 0 ? portaColumn(s, main, st) : -1;
+  return column < 0 ? null : { main, vc: column };
+}
+
+/**
  * The IT effect for a cell's effect column, {fx, arg}, or null for none.
  * `st.mem` resolves the recalls IT keeps differently: Taud's D, K and L each
  * have a private memory, IT's three share one. `ctx.drop(code)` reports an
@@ -254,7 +354,7 @@ function itLfoWave(wave) {
 function effectColumn(cell, st, ctx) {
   const op = cell.fx, a = cell.arg;
   const hi = (a >>> 8) & 0xff, lo = a & 0xff;
-  const { rounded, drop, linear } = ctx;
+  const { rounded, drop, linear, motion } = ctx;
   switch (op) {
     case 0: return null;
     case OP.OP_1:
@@ -277,27 +377,44 @@ function effectColumn(cell, st, ctx) {
       const v = hi !== 0 ? hi : st.mem[key];
       if (hi !== 0) st.mem[key] = hi;
       const letter = op === OP.OP_D ? "D" : op === OP.OP_K ? "K" : "L";
-      if (v === 0) return op === OP.OP_D ? null : { fx: fx(op === OP.OP_K ? "H" : "G"), arg: 0 };
+      // After a U, IT's K would bend a quarter as far as Taud's: the vibrato
+      // as an H, and the slide for the volume column.
+      if (op === OP.OP_K && st.hu.fine) {
+        st.hu.fine = false;
+        return { fx: fx("H"), arg: vibratoOf(0, st.hu, motion.vibrato, rounded), slide: v };
+      }
+      if (v === 0) return op === OP.OP_D ? null : op === OP.OP_K ? { fx: fx("H"), arg: 0 }
+        : { fx: fx("G"), arg: st.mem.g === 0 ? 0 : motion.porta(st.mem.g) };
       return { fx: fx(letter), arg: v };
     }
     case OP.OP_E:
     case OP.OP_F: {
       const letter = fx(op === OP.OP_E ? "E" : "F");
-      if (a === 0) return { fx: letter, arg: 0 };         // E and F share a memory in both
-      if ((a & 0xf000) === 0xf000) {
-        const m = a & 0x0fff;
-        return m === 0 ? null : fineSlide(letter, m, linear, rounded);
+      // E and F share a memory in both, but IT's G is in it too: written out.
+      const v = a !== 0 ? a : st.mem.ef;
+      st.mem.ef = v;
+      if (v === 0) return { fx: letter, arg: 0 };
+      const told = a !== 0 ? rounded : () => {};      // a recall was counted where it was set
+      if (motion.slide) {
+        const fine = (v & 0xf000) === 0xf000, by = (fine ? v & 0x0fff : v) * (op === OP.OP_F ? 1 : -1);
+        return motion.slide(by, fine, told);
       }
-      return coarseSlide(letter, a, linear, rounded);
+      if ((v & 0xf000) === 0xf000) {
+        const m = v & 0x0fff;
+        return m === 0 ? null : fineSlide(letter, m, linear, told);
+      }
+      return coarseSlide(letter, v, linear, told);
     }
     case OP.OP_G: {
-      if (a === 0) return { fx: fx("G"), arg: 0 };
-      const s = clamp(Math.round((a * 3) / 64), 1, 0xff);
-      if (Math.round((s * 64) / 3) !== a) rounded();
+      if (a !== 0) st.mem.g = a;
+      if (st.mem.g === 0) return { fx: fx("G"), arg: 0 };
+      const s = motion.porta(st.mem.g, a !== 0 ? rounded : undefined);
+      if (linear && a !== 0 && Math.round((s * 64) / 3) !== a) rounded();
       return { fx: fx("G"), arg: s };
     }
-    case OP.OP_H: return { fx: fx("H"), arg: vibratoOf(a, rounded) };
-    case OP.OP_U: return { fx: fx("U"), arg: vibratoOf(a, rounded) };
+    case OP.OP_H: case OP.OP_U:
+      st.hu.fine = op === OP.OP_U;
+      return { fx: fx(op === OP.OP_U ? "U" : "H"), arg: vibratoOf(a, st.hu, motion.vibrato, rounded) };
     case OP.OP_R: return { fx: fx("R"), arg: tremoloOf(a, rounded) };
     case OP.OP_I: return { fx: fx("I"), arg: tremorOf(a, rounded) };
     case OP.OP_Y: return { fx: fx("Y"), arg: panbrelloOf(a, rounded) };
@@ -323,7 +440,7 @@ function effectColumn(cell, st, ctx) {
       const arg = panSlideOf(hi, rounded);
       return arg === null ? null : { fx: fx("P"), arg };
     }
-    case OP.OP_W: return { fx: fx("W"), arg: hi };
+    case OP.OP_W: return { fx: fx("W"), arg: globalSlideOf(hi, rounded) };
     case OP.OP_O: {
       // The nearest 256 bytes; but never 0 for a real offset, which IT reads as
       // a recall (an importer that resampled a sample leaves offsets under $100).
@@ -344,10 +461,11 @@ function effectColumn(cell, st, ctx) {
         case 0x1: case 0x7: case 0xb:
           return s(sub);
         case 0x3: case 0x4: case 0x5: {
-          // IT has no keep-the-phase variant (it ignores S34 and up).
+          // IT has no keep-the-phase variant (it ignores S34 and up); its
+          // panbrello always keeps it.
           const { wave, keep } = lfoWaveOfCommand(a);
           const w = itLfoWave(wave);
-          if (!w.exact || keep) rounded();
+          if (!w.exact || (keep && sub !== 5)) rounded();
           return { fx: fx("S"), arg: (sub << 4) | w.x };
         }
         case 0x6: case 0xc: case 0xe:
@@ -764,7 +882,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
-  const narrowed = narrowedForExport(doc, songIndex);
+  const narrowed = narrowedForExport(doc, songIndex), whole = doc;
   doc = narrowed.doc;
   opts.bounces ??= new Map();     // one render per instrument and note, whatever the attempt
   const song = doc.songs[songIndex];
@@ -803,7 +921,10 @@ export function exportItSong(doc, songIndex, opts = {}) {
   const lanes = Math.min(doc.channelCount, IT_CHANNELS);
 
   // ── walk the song in cue order: Taud cells → IT cells (notes pending) ──
-  const counts = { rounded: 0, dropped: 0, fastFade: 0, porta: 0, envelopeLength: 0 };
+  const counts = { rounded: 0, dropped: 0, fastFade: 0, porta: 0, glide: 0, envelopeLength: 0 };
+  const glides = laneGlides(whole, songIndex, Array.from({ length: lanes }, (_, ch) => ch), infos);
+  // Second effects that found a place after all, and those that once did not.
+  const seconds = { kept: new Set(), lost: new Set() };
   let lfoLost = 0;   // waveforms beside an effect that IT had no room for
   const rounded = () => { counts.rounded++; };
   const referenced = new Set();
@@ -816,7 +937,11 @@ export function exportItSong(doc, songIndex, opts = {}) {
   // its axis, IT from its channel pan, and IT's pans replace the sounding
   // voice's, offset and all.
   const state = Array.from({ length: lanes }, () => ({
-    slot: 0, vol: 63, pan: null, axis: null, shift: 0, mem: { d: 0, k: 0, l: 0 },
+    slot: 0, vol: 63, pan: null, axis: null, shift: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
+    slide: 0,              // IT's memory for E, F and G
+    goal: null, debt: new GlideDebt(),     // a glide's note, and what of it had no room
+    scale: 1, rest: 0,     // Amiga slides: the sample's tuning, and what rounding a slide left
+    hu: { speed: 0, depth: 0, fine: false, wide: false },
     wave: [0, 0, 0],   // the S3x, S4x and S5x waveforms in force (IT starts at 0)
   }));
   const grid = [];
@@ -831,28 +956,60 @@ export function exportItSong(doc, songIndex, opts = {}) {
         const it = { note: -1, taudNote: 0, slot: 0, inst: 0, vol: 0, porta: false, vc: -1, fx: 0, arg: 0 };
         out.push(it);
         const cell = rows?.[r];
-        if (!cell) continue;
+        // A glide under way moves on this row, whatever is on it: Taud's go on
+        // by themselves and IT's do not.
+        const moves = glides.moves[c][ch][r], reach = st.mem.g * glides.steps[c][r];
+        const at = glides.pitches[c][ch][r];
+        const scale = opts.scales?.[c][ch][r] ?? 1;
+        if (scale !== st.scale) st.rest = 0;
+        st.scale = scale;
+        const motion = motionOf(linear, st, at, glides.steps[c][r]);
+        if (!cell) {
+          if (moves > 0 || (st.debt.units > 0 && reach > 0)) {
+            it.fx = fx("G"); it.arg = st.slide = motion.porta(st.mem.g);
+            st.debt.pay(reach, moves);
+          }
+          continue;
+        }
         const where = { cue: c, lane: ch, row: r };
-        const ctx = { linear, toneMode, rounded, drop: (code) => warnings.add("effect", { fx: code }, where) };
+        const ctx = { linear, motion, toneMode, rounded, drop: (code) => warnings.add("effect", { fx: code }, where) };
 
         if (cell.inst !== 0) {
           st.slot = cell.inst;
           it.inst = cell.inst;
           referenced.add(cell.inst);
         }
-        if (cell.note >= 0x20) {
+        const commanded = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
+        // The importer ends a glide Impulse Tracker leaves unfinished at the
+        // very pitch its row gets to. IT still knows the note it was after.
+        const gets = ((cell.fx === OP.OP_G && cell.arg) || st.mem.g) * glides.steps[c][r];
+        const upTo = commanded && at !== null && cell.note >= 0x20 && !onTwelveToneGrid(cell.note) &&
+          Math.abs(Math.abs(cell.note - at) - gets) < 1 ? Math.sign(cell.note - at) : 0;
+        const stopsShort = upTo !== 0 && st.goal !== null && (st.goal - cell.note) * upTo > 0;
+        // …or, where no row has named one, any note past that place will do, as
+        // long as the glide ends here.
+        const next = rows[r + 1];
+        const past = upTo !== 0 && !stopsShort && !(next && next.note < 0x20 &&
+          (next.fx === OP.OP_G || next.fx === OP.OP_L));
+        const named = past ? semitonePast(cell.note, upTo) : cell.note;
+        if (cell.note >= 0x20 && !stopsShort) {
+          st.goal = commanded && at !== null ? named : null;
+          if (st.goal === null) st.rest = 0;
+          st.debt.drop(st.goal === null);
+        } else if (cell.note === NOTE_CUT) { st.goal = null; st.debt.drop(false); }
+        if (cell.note >= 0x20 && !stopsShort) {
           const inst = doc.instruments[st.slot];
           const vol = cell.volEff === SEL_SET ? cell.vol
             : cell.inst !== 0 ? defaultVolume(inst) : st.vol;
           // The IT volume it stands for, kept from the wide SET where there is one.
           const v64 = cell.volEff === SEL_SET ? vol64(cell)
             : cell.inst !== 0 ? vol64({ vol: defaultVolume(inst) }) : st.v64;
-          it.taudNote = cell.note;
+          it.taudNote = named;
           it.slot = st.slot;
           it.vol = vol;
           it.v64 = v64;
           // A tone portamento slides to the note; it plays nothing new.
-          it.porta = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
+          it.porta = commanded;
           st.vol = vol;
           st.v64 = v64;
           // An instrument with a pan of its own sets the channel's at the note.
@@ -875,6 +1032,9 @@ export function exportItSong(doc, songIndex, opts = {}) {
         }
         if (cell.volEff === SEL_SET && cell.note < 0x20) { st.vol = cell.vol; st.v64 = vol64(cell); }
 
+        for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
+          if (s >>> 12 === 3) st.hu.wide = (s & LFO_COMMAND_WIDE) !== 0;
+        }
         let main = effectColumn(cell, st, ctx);
         if (cell.lfo2 !== undefined) {
           // A waveform beside the effect (an importer writes one beside a
@@ -883,12 +1043,17 @@ export function exportItSong(doc, songIndex, opts = {}) {
           const sub2 = (cell.lfo2 >>> 12) & 0xf;
           const { wave, keep } = lfoWaveOfCommand(cell.lfo2);
           const w = itLfoWave(wave);
-          const exact = w.exact && !keep;
+          const exact = w.exact && (!keep || sub2 === 5);
           if (exact && w.x === st.wave[sub2 - 3]) { /* already in force */ }
           else if (main === null) { main = { fx: fx("S"), arg: (sub2 << 4) | w.x }; if (!exact) rounded(); }
           else lfoLost++;
         }
-        const vol = volumeColumn(cell);
+        let vol = volumeColumn(cell);
+        if (main?.slide) {
+          const up = main.slide >>> 4, down = main.slide & 0xf;   // K's, down first
+          if (vol) rounded();
+          else vol = volumeColumn({ vol: down || up, volEff: down ? SEL_DOWN : SEL_UP });
+        }
         let pan = panColumn(cell, rounded);
         // The lane's opening pan is the channel's (the header), and the
         // row-0 pan the importer writes into every pattern only restates it.
@@ -924,6 +1089,31 @@ export function exportItSong(doc, songIndex, opts = {}) {
           else if (main === null) main = pan.set ? pan.alt : pan;
           else counts.dropped++;
         }
+        // A G and another command in the two effect slots, or a glide under way
+        // beside anything: IT's volume column glides too.
+        const second = cell.second ?? [0, 0];
+        if (cell.fx === OP.OP_G && main.arg !== 0 && second[0] !== 0 && second[0] !== OP.OP_G) {
+          const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
+          const placed = beside === null ? { main, vc } : beside.slide ? null : placeGlide(main.arg, beside, vc, st);
+          (placed === null ? seconds.lost : seconds.kept).add(cell.from);
+          if (placed !== null) ({ main, vc } = placed);
+        } else if (cell.fx === OP.OP_L && main.fx === fx("L") && st.mem.g > 0 && st.slide !== motion.porta(st.mem.g)) {
+          // IT's L would glide at the E or F since: the G itself, and the slide
+          // in the volume column.
+          const up = main.arg >>> 4, down = main.arg & 0xf;
+          const slide = vc < 0 ? volumeColumn({ vol: down || up, volEff: down ? SEL_DOWN : SEL_UP }) : null;
+          if (slide === null || slide.alt) rounded();
+          else { main = { fx: fx("G"), arg: motion.porta(st.mem.g) }; vc = slide.vc; }
+        }
+        if (second[0] === OP.OP_G && second[1] !== 0) st.mem.g = second[1];
+        if (commanded) st.debt.pay(reach, moves);
+        else if (moves > 0 || (st.debt.units > 0 && reach > 0)) {
+          const placed = placeGlide(motion.porta(st.mem.g), main, vc, st);
+          if (placed !== null) { ({ main, vc } = placed); st.debt.pay(reach, moves); } else st.debt.owe(moves);
+          if (second[0] === OP.OP_G) (placed === null ? seconds.lost : seconds.kept).add(cell.from);
+        }
+        if (vc > 193 && vc <= 202) st.slide = PORTA_COLUMN[vc - 193];
+        if (main !== null && main.arg !== 0 && [fx("E"), fx("F"), fx("G")].includes(main.fx)) st.slide = main.arg;
         it.vc = vc;
         if (main) { it.fx = main.fx; it.arg = main.arg; }
         if (main && main.fx === fx("S") && (main.arg >>> 4) >= 3 && (main.arg >>> 4) <= 5) {
@@ -938,7 +1128,10 @@ export function exportItSong(doc, songIndex, opts = {}) {
     grid.push({ rows: rowLimit, chans });
   }
 
-  if (narrowed.lost.effect2 + lfoLost > 0) warnings.add("effect2", { n: narrowed.lost.effect2 + lfoLost });
+  const effect2 = narrowed.lost.effect2 + lfoLost - [...seconds.kept].filter((cell) => !seconds.lost.has(cell)).length;
+  if (effect2 > 0) warnings.add("effect2", { n: effect2 });
+  counts.glide = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
+  if (counts.glide > 0) warnings.add("glide", { n: counts.glide });
 
   // ── instrument plans: velocity bands × variants per Taud slot ──
   const slots = [...referenced].filter((s) => s >= 1).sort((a, b) => a - b);
@@ -1048,6 +1241,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
           } else {
             const { entry, key } = resolveTrigger(it.slot, it.taudNote, it.vol);
             it.note = key;
+            it.entry = entry;
             if (it.inst !== 0 || entry !== held) {
               // A new instrument number sets the sample's default volume; a
               // bare note in Taud kept the lane's, so the volume column says so.
@@ -1203,7 +1397,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   for (const entry of itInsts) {
     const { plan } = entry;
     const { inst, slot } = plan;
-    const keyboard = new Uint8Array(IT_KEYS * 2);
+    const keyboard = entry.keyboard = new Uint8Array(IT_KEYS * 2);
     const usage = new Map();      // source → keys played with it, for the dominant zone
     const notesHere = entry.used;
     const bandVol = plan.bands[entry.band].hi;
@@ -1372,6 +1566,23 @@ export function exportItSong(doc, songIndex, opts = {}) {
   });
   for (const [code, set] of bySlot) {
     warnings.add(code, { slots: [...set].sort((a, b) => a - b).map((s) => hex(s, 2)).join(", ") });
+  }
+
+  // Amiga slides were counted for samples at 8363 Hz: over the song again with
+  // the C5Speeds its notes did get.
+  if (!linear && !opts.scales) {
+    const scales = grid.map(({ chans }) => chans.map((rows) => new Float64Array(rows.length).fill(1)));
+    let any = false;
+    for (let ch = 0; ch < lanes; ch++) {
+      let scale = 1;
+      grid.forEach(({ chans }, c) => chans[ch].forEach((it, r) => {
+        const n = it.entry?.keyboard[it.note * 2 + 1] ?? 0;
+        if (n > 0) scale = (samples[n - 1].c5 / 8363) * 2 ** ((it.entry.keyboard[it.note * 2] - it.note) / 12);
+        scales[c][ch][r] = scale;
+        any ||= Math.abs(scale - 1) > 0.003;
+      }));
+    }
+    if (any) return exportItSong(whole, songIndex, { ...opts, scales });
   }
 
   // ── what the cue sheet says, written into the patterns ──

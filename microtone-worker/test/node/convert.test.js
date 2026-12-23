@@ -502,10 +502,13 @@ test("mod2taud: a glide left unfinished stops where ProTracker leaves it", () =>
 test("mod2taud: vibrato by its period, an arpeggio in whole semitones, E5x from its own zero", () => {
   const cells = ptCells(modToTaud(makePtMod([{
     "0:0": [856, 1, 4, 0x4f], "1:0": [214, 1, 4, 0x4f], "2:0": [428, 1, 0, 0x37],
-    "3:0": [428, 1, 0xe, 0x53], "4:0": [428, 1, 0xe, 0x50], "5:0": [428, 1, 0xe, 0x5f] }], [LOOPED])));
+    "3:0": [428, 1, 0xe, 0x53], "4:0": [428, 1, 0xe, 0x50], "5:0": [428, 1, 0xe, 0x5f],
+    "6:0": [428, 1, 4, 0x44] }], [LOOPED])));
+  const wave = (r) => cells[r].fx.find(([op]) => op === S)[1];
   const depth = (r) => cells[r].fx.find(([op]) => op === H)[1] & 0xff;
   assert.equal(depth(0), 104, "30 periods to each side of 856");
-  assert.equal(depth(1), 255, "…are four times as many cents at 214 (the byte's end)");
+  assert.equal(depth(1), 104, "…are four times as many cents at 214: a wide vibrato's 104");
+  assert.deepEqual([0, 1, 6].map(wave), [0x3080, 0x30c0, 0x3080], "said by the S $3x beside it, and taken back");
   assert.deepEqual(cells[2].fx, [[J, 1024], [COLON, 2389]], "3 and 7 semitones, to a third of a cent");
   assert.deepEqual(cells[3].fx, [[S, 0x2b00]], "E53 is +3: S $2x counts from 8");
   assert.deepEqual(cells[4].fx, [], "E50 is in tune, not a semitone flat");
@@ -2566,9 +2569,130 @@ test("it2taud: vibrato and panbrello as deep and as fast as Impulse Tracker's, a
     patterns: [cells.map(([cmd, info], row) => ({ row, ch: 0, ...(row ? {} : { note: 60, smp: 1 }), cmd, info }))] }) }));
   const doc = run([[H, 0x44], [U, 0x4f], [H, 0x80], [Y, 0x44], [Y, 0x1f], [J, 0x37]]);
   // H: 1/16 semitone for each of the depth, 10.75 of Taud's. Y: a quarter of
-  // the vibrato's pace, 2 of the pan's 64 for each.
-  assert.deepEqual(laneCells(doc, 0).slice(0, 5).map((c) => c.arg), [0x442b, 0x44a1, 0x8800, 0x1120, 0x0478]);
-  assert.deepEqual(itEffects(doc).slice(0, 6), ["H44", "U4F", "H80", "Y44", "Y1F", "J37"]);
+  // the vibrato's pace, 2 of the pan's 64 for each. The H80 goes on at the
+  // swing the U4F left (IT keeps one depth), which a U says exactly.
+  const cells = laneCells(doc, 0);
+  assert.deepEqual(cells.slice(0, 5).map((c) => [c.op, c.arg]),
+    [[0x11, 0x442b], [0x1e, 0x44a1], [0x1e, 0x88a1], [0x22, 0x1120], [0x22, 0x0478]]);
+  assert.deepEqual(cells.slice(3, 5).map((c) => [c.op2, c.arg2]), [[0x1c, 0x5400], [0x1c, 0x5400]], "no note restarts IT's panbrello");
+  assert.deepEqual(itEffects(doc).slice(0, 6), ["H44", "U4F", "U8F", "Y44", "Y1F", "J37"]);
+});
+
+test("it2taud: a vibrato in both columns is one, at twice the speed and as deep as both", () => {
+  // CommandH runs for each and the bends add up (IT_M_EFF.INC; VibratoDouble.it).
+  const H = 8, D = 4, K = 11, U = 21, TH = 0x11, TK = 0x14, TU = 0x1e, TD = 0x0d;
+  const run = (rows, more) => laneCells(parseTaud(convert("vib2.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP], ...more,
+    patterns: [rows.map((c, row) => ({ row, ch: 0, ...(row ? {} : { note: 60, smp: 1 }), ...c }))] }) })), 0)
+    .slice(0, rows.length).map((c) => [c.op, c.arg, ...(c.op2 ? [c.op2, c.arg2] : [])]);
+  const h = (n) => 203 + n, deep = (y, x) => Math.floor(y * (4096 / 192) * (64 / 127) * 2 * Math.cos(Math.PI * x / 64) + 0.5);
+  const cells = run([
+    { cmd: H, info: 0x44 }, { vol: h(2), cmd: H, info: 0x44 }, { vol: h(0), cmd: H, info: 0 },
+    { cmd: K, info: 0x02 },               // K goes on at the column's depth, as an H
+    { cmd: K, info: 0x02 }, { vol: h(2), cmd: D, info: 0x30 }, { vol: h(5), cmd: D, info: 0x30 },
+    { cmd: U, info: 0x06 }, { cmd: K, info: 0x02 },
+  ]);
+  assert.deepEqual(cells, [
+    [TH, 0x442b], [TH, 0x8800 | deep(2, 4)], [TH, 0x8800 | deep(2, 4)],
+    [TH, 0x4416, TD, 0x0200], [TK, 0x0200], [TK, 0x3000], [TH, 0x4436, TD, 0x3000],
+    [TU, 0x4441], [TU, 0x4441, TD, 0x0200],
+  ]);
+  // Old Effects double the effect column's depth and not the volume column's.
+  assert.deepEqual(run([{ cmd: H, info: 0x42 }, { vol: h(2) }], { oldEffects: true }).map(([, a]) => a & 0xff), [0x2b, 0x16]);
+});
+
+test("a vibrato past H's 1.5 semitones is a wide one, and exports as deep", () => {
+  const H = 8, TH = 0x11, TS = 0x1c;
+  // FT2's 4xF is 119/64 semitone each way: 319 of H's units.
+  const xm = xmCells({ 0: [49, 1, 0, 4, 0x4f], 1: [0, 0, 0, 4, 0x4c], 2: [0, 0, 0, 4, 0x4f], 3: [0, 0, 0xb4, 4, 0x40] });
+  assert.deepEqual([0, 1, 2, 3].map((r) => [xm[r].fx[0][1] & 0xff, xm[r].fx[1][1]]),
+    [[80, 0x30c0], [255, 0x3080], [80, 0x30c0], [83, 0x3080]]);
+  // Impulse Tracker's own fit but for two at once; its plain sine needs no S.
+  const doc = parseTaud(convert("deep.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP], patterns: [[
+    { row: 0, ch: 0, note: 60, smp: 1, cmd: H, info: 0x4f }, { row: 1, ch: 0, vol: 203, cmd: H, info: 0x4f }, { row: 2, ch: 0, cmd: H, info: 0x4f },
+    { row: 3, ch: 0, cmd: H, info: 0x44 }]] }) }));
+  const cells = laneCells(doc, 0).slice(0, 4).map((c) => [c.op, c.arg, c.op2, c.arg2]);
+  assert.deepEqual(cells, [[TH, 0x44a1, 0, 0], [TH, 0x884f, TS, 0x3040], [TH, 0x44a1, TS, 0x3000], [TH, 0x442b, 0, 0]]);
+  assert.deepEqual(itEffects(doc).slice(0, 4), ["H4F", "H8F", "H4F", "H44"], "the double one as deep as IT's H goes");
+});
+
+test("a glide ends where the tracker's stops, for Taud's goes on by itself", () => {
+  const G = 7, D = 4, NOTE = { note: 60, smp: 1 }, show = (c) => [c.note, c.op, c.arg];
+  const run = (rows) => parseTaud(convert("short.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
+    patterns: [Object.entries(rows).map(([row, c]) => ({ row: Number(row), ch: 0, ...c }))] }) }));
+  // Up an octave at 85 a tick, five ticks a row: two rows, a rest, and on.
+  const doc = run({ 0: NOTE, 1: { note: 72, cmd: G, info: 4 }, 2: { cmd: G, info: 0 }, 4: { cmd: D, info: 1 },
+    5: { cmd: G, info: 0 }, 6: { cmd: G, info: 0x7f } });
+  const cells = laneCells(doc, 0);
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((r) => show(cells[r])), [
+    [0x6000, 0x10, 0x55], [0x5000 + 850, 0x10, 0x55], [0, 0, 0], [0, 0x0d, 0x0100],
+    [0x6000, 0x10, 0x55], [0, 0x10, 0x0a95]], "the pitch it got to, and the note again where it goes on");
+  assert.deepEqual(itEffects(doc).slice(1, 7), ["G04", "G04", "", "D01", "G04", "G7F"], "and back");
+  // Fine slides and the volume column's g count; a glide that arrives is left alone.
+  const more = laneCells(run({ 0: NOTE, 1: { note: 61, cmd: G, info: 8 }, 2: { vol: 197, note: 72 }, 3: { cmd: 6, info: 0xf1 }, 4: { vol: 193 } }), 0);
+  assert.deepEqual([1, 2, 4].map((r) => show(more[r])), [
+    [0x5000 + 341.3125, 0x10, 0xab], [0x5000 + 341.3125 + 5 * 341, 0x10, 0x155], [0x6000, 0x10, 5141]],
+    "g4 is 16, and g0 the F's F1: one memory");
+  const xm = xmCells({ 0: [49, 1, 0, 0, 0], 1: [61, 0, 0, 3, 4], 2: [0, 0, 0, 0, 0], 3: [0, 0, 0, 3, 0] });
+  assert.ok(xm[1].note < 0x6000 && xm[1].note > 0x5000, "XM alike");
+  assert.equal(xm[2].note, 0);
+});
+
+test("it2taud: Amiga slides, glides and vibratos count the periods of the sample's own rate", () => {
+  // PitchSlideUpAmiga slides the frequency: one of IT's periods is C5Speed / 8363 of Taud's.
+  const E = 5, F = 6, G = 7, H = 8, NOTE = { note: 60, smp: 1 };
+  const run = (c5, more = {}) => { const doc = parseTaud(convert("amiga.it", { bytes: makeIt({ channels: 1, linear: false, samples: [{ ...IT_SMP, c5 }], ...more,
+    patterns: [[{ row: 0, ch: 0, ...NOTE }, { row: 1, ch: 0, cmd: F, info: 4 }, { row: 2, ch: 0, cmd: E, info: 0xf3 }, { row: 3, ch: 0, vol: 106 },
+      { row: 4, ch: 0, ...NOTE }, { row: 5, ch: 0, cmd: H, info: 0x44 }, { row: 6, ch: 0, note: 61, cmd: G, info: 1 }, { row: 7, ch: 0, cmd: G, info: 0 },
+      { row: 8, ch: 0, note: 72, cmd: G, info: 1 }]] }) }));
+    return { doc, args: laneCells(doc, 0).slice(1, 9).filter((c) => c.op).map((c) => c.arg & 0xffff) }; };
+  const one = run(8363), four = run(4 * 8363);
+  assert.deepEqual(one.args.slice(0, 4), [4, 0xf003, 4, 0x441c], "F04, EF3, the column's e1 and H44: 4 of 428 periods");
+  assert.deepEqual(four.args.slice(0, 4), [16, 0xf00c, 16, 0x446f], "four times as far");
+  // G01 is a period a tick, 14 of Taud's units there: 24 periods to C#5 take five rows.
+  assert.ok(Math.abs(one.args[4] - 4096 / Math.log(2) / 428) < 1, `${one.args[4]}`);
+  assert.ok(Math.abs(four.args[4] - 4 * one.args[4]) <= 3, `${four.args[4]}`);
+  const back = ["", "F04", "EF3", "", "", "H44", "G01", "G01", "G01"];
+  for (const { doc } of [one, four]) {
+    const fx = itEffects(doc).slice(0, 9);
+    assert.deepEqual([1, 2, 5, 6, 7, 8].map((r) => fx[r]), [1, 2, 5, 6, 7, 8].map((r) => back[r]), "and back");
+  }
+  // An instrument's key map transposes: a C5 that plays the sample an octave up.
+  const up = run(8363, { instruments: [{ keyboard: (k) => [Math.min(119, k + 12), 1] }] });
+  assert.deepEqual(up.args.slice(0, 2), [8, 0xf006]);
+});
+
+test("it2taud: E, F and G share one memory, but under Compatible Gxx", () => {
+  // InitCommandG: bit 5 set, G has its own (ITTECH.TXT says the reverse).
+  const E = 5, G = 7, NOTE = { note: 60, smp: 1 };
+  const run = (compat) => { const bytes = makeIt({ channels: 1, samples: [IT_SMP], patterns: [[{ row: 0, ch: 0, ...NOTE },
+    { row: 1, ch: 0, note: 72, cmd: G, info: 0x10 }, { row: 2, ch: 0, cmd: E, info: 0x03 }, { row: 3, ch: 0, note: 72, cmd: G, info: 0 },
+    { row: 4, ch: 0, cmd: E, info: 0 }]] }); if (compat) bytes[0x2c] |= 0x20;
+    return laneCells(parseTaud(convert("gef.it", { bytes })), 0).slice(1, 5).map((c) => c.arg); };
+  assert.deepEqual(run(false), [0x155, 0x40, 0x40, 0x40], "G00 goes on at the E's 3");
+  assert.deepEqual(run(true), [0x155, 0x40, 0x155, 0x40]);
+});
+
+test("a global volume slide moves as many of Taud's 255 as of the tracker's own", () => {
+  const W = 23, TW = 0x20;
+  const run = (channels, rows) => { const doc = parseTaud(convert("w.it", { bytes: makeIt({ channels, samples: [IT_SMP],
+    patterns: [[...Array.from({ length: channels }, (_, ch) => ({ row: 0, ch, note: 60, smp: 1 })), ...rows]] }) }));
+    return { doc, at: (ch, r) => { const c = laneCells(doc, ch)[r]; return c.op ? [c.op, c.arg] : null; } }; };
+  const it = run(2, [0x03, 0x00, 0x50, 0x1f, 0xf2, 0xff, 0x0c].map((info, i) => ({ row: i + 1, ch: 0, cmd: W, info })));
+  assert.deepEqual([1, 2, 3, 4, 5].map((r) => it.at(0, r)),
+    [[TW, 0x0600], [TW, 0x0600], [TW, 0xa000], [TW, 0x2f00], [TW, 0xf400]]);
+  // More than one W's 15 (14 for a fine one down) goes on, on a lane with no effect there.
+  assert.deepEqual([it.at(0, 6), it.at(1, 6)], [[TW, 0xfe00], [TW, 0xfe00]], "WFF is a fine slide down");
+  assert.deepEqual([it.at(0, 7), it.at(1, 7)], [[TW, 0x0f00], [TW, 0x0900]]);
+  assert.deepEqual(itEffects(it.doc).slice(1, 6), ["W03", "W03", "W50", "W1F", "WF2"], "and back");
+  assert.deepEqual(run(1, [{ row: 1, ch: 0, cmd: W, info: 0x0c }]).at(1, 1), [TW, 0x0900], "a lane of its own where the song has no other");
+  const muted = makeIt({ channels: 2, samples: [IT_SMP], patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 0, ch: 1, note: 72, smp: 1 },
+    { row: 1, ch: 0, cmd: W, info: 0x0c }, { row: 2, ch: 1, cmd: W, info: 0x01 }]] });
+  muted[0x41] |= 0x80;
+  const lanes = parseTaud(convert("mute.it", { bytes: muted }));
+  assert.deepEqual([0, 1, 2].map((r) => laneCells(lanes, 1)[r]).map((c) => [c.note, c.op]), [[0, 0], [0, TW], [0, 0]], "never a muted channel's");
+  // XM's is 0…64, its up wins, and an $F is a speed.
+  const xm = xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, 0, 0x11, 0x02], 2: [0, 0, 0, 0x11, 0], 3: [0, 0, 0, 0x11, 0x31] });
+  assert.deepEqual([1, 2, 3].map((r) => xm[r].fx), [[[TW, 0x0800]], [[TW, 0x0800]], [[TW, 0xc000]]]);
 });
 
 test("it2taud: Q strikes nothing once the sample has run out", () => {
@@ -2631,8 +2755,11 @@ test("it2taud carries an Amiga-mode run of extra-fine slides as whole periods", 
       ...Array.from({ length: 2 }, (_, i) => ({ row: i + 10, ch: 0, cmd: E, info: 0xe1 }))]],
   }) })), 0);
   const slid = cells.slice(1, 12).map((c) => (c.op === 0x0e ? c.arg & 0xfff : 0));
-  // ¼ + ¼ + ¼ → 1 period on the third (round half to even keeps ½ at 0).
-  assert.deepEqual(slid, [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0]);
+  // Two periods in all, and never more than half a one out on the way.
+  const at = slid.map((_, i) => slid.slice(0, i + 1).reduce((a, b) => a + b, 0));
+  assert.equal(at[7], 2);
+  at.slice(0, 8).forEach((n, i) => assert.ok(Math.abs(n - (i + 1) / 4) <= 0.5, `row ${i + 1}: ${n}`));
+  assert.ok(at[10] - at[8] <= 1, "a new note: the sum restarts");
 });
 
 test("it2taud times envelopes at the song's starting BPM, row 0's T over the header's", () => {
@@ -2668,8 +2795,8 @@ test("it2taud resolves a volume-column g0/h0 against the G/H memory it shares", 
   const TG = 0x10, TH = 0x11;
   assert.deepEqual(cells[0], [TH, 0x880b], "a depth of 1 is 1/16 semitone: 10.75 of Taud's");
   assert.deepEqual(cells[1], cells[0], "h0 is the H before it");
-  assert.deepEqual(cells[2], [TH, 0x0020]);
-  assert.deepEqual(cells[3], [TH, 0x0020], "H00 recalls the depth h3 set");
+  assert.deepEqual(cells[2], [TH, 0x8820]);
+  assert.deepEqual(cells[3], [TH, 0x8820], "H00 recalls the depth h3 set");
   assert.equal(cells[4][0], TG);
   assert.deepEqual(cells[5], cells[4], "g0 is the G before it");
 });
@@ -2984,7 +3111,7 @@ test("xm2taud and it2taud carry a volume-column effect beside the main one as ef
   assert.deepEqual([xm[2].op, xm[2].op2], [TOP_R, TOP_H], "XM: 7xy, then the column's vibrato");
   assert.deepEqual([xm[4].op, xm[4].op2], [TOP_G, TOP_R], "XM: the column's portamento first, 7xy after");
   const it = laneCells(parseTaud(convert("vc.it", { bytes: makeIt({ samples: [{ data: SQUARE, loop: true }],
-    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 2, ch: 0, vol: 207, cmd: 18, info: 0x44 },
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1, cmd: 8, info: 0x44 }, { row: 2, ch: 0, vol: 207, cmd: 18, info: 0x44 },
       { row: 4, ch: 0, note: 72, vol: 197, cmd: 18, info: 0x44 }]] }) })), 0);
   assert.deepEqual([it[2].op, it[2].op2], [TOP_R, TOP_H], "IT: R, then the column's Hx");
   assert.deepEqual([it[4].op, it[4].op2], [TOP_G, TOP_R], "IT: the column's Gx first, R after");

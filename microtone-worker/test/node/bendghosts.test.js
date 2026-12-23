@@ -364,6 +364,19 @@ test("a chain carries the volume and the pan across too, not just the pitch", ()
   assert.equal(g[2].pan, (0x40 + 20) >> 2, "…and the pan it slides from likewise");
 });
 
+test("a bend under way moves on through an empty cue slot, given its clock", () => {
+  const head = blankPattern();
+  head[0].note = 0x5000; head[0].instrment = 1;
+  head[62].note = 0x6000; fx(head[62], EffectOp.OP_G, 0x0010);
+  const sim = createBendSim({ speed: 6 }), clock = Array.from({ length: 64 }, () => ({ ticks: 6, repeats: 0 }));
+  sim.run(head, { rowLimit: 64, clock });
+  const glides = [];
+  assert.deepEqual(sim.run(null, { rowLimit: 64, clock, glides }), []);
+  assert.deepEqual([glides[0], glides[49], glides[50], glides[63]], [80, 16, 0, 0], "80 a row, till it arrives");
+  const after = sim.run(blankPattern(), { rowLimit: 64, clock });
+  assert.deepEqual(after.filter((x) => x !== null), [], "and stands there after it");
+});
+
 test("a null pattern (an empty cue slot) advances nothing", () => {
   const head = blankPattern();
   head[0].note = 0x5000; head[0].instrment = 1;

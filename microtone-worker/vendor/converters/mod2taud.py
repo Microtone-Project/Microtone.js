@@ -44,7 +44,7 @@ from taud_common import (
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
     TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set, note_pitch,
-    half_up, TaudLane, amiga_pitch, lfo_speed_byte, period_depth_byte, arpeggio_slots,
+    half_up, TaudLane, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
     flow_protracker, flow_taud, flow_segments, lay_out_walk, LaneCell, pack_lane,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SQUARE, LFO_HALF, lfo_s_arg,
@@ -1019,16 +1019,16 @@ class PTChannel:
                 self.vib = [arg >> 4 or self.vib[0], arg & 0xF or self.vib[1]]
             sp = lfo_speed_byte(self.vib[0], still, ticks)
             # vibrato2: 255 × depth ÷ 128 periods to each side.
-            dp = period_depth_byte(255 * self.vib[1] / 128, period)
+            dp = period_depth(255 * self.vib[1] / 128, period)
             if (cmd == 0x6 and self._slides_as_nibble(arg, reps)
                     and (lane.hu == (sp, dp) or not (sp and dp))):
                 cell.add(TOP_K, pt_slide_nibbles(arg) << 8)
                 slide = False
             elif still and (sp or dp):
-                cell.add(TOP_H, (sp << 8) | dp)
+                cell.add(TOP_H, sp << 8)            # its depth: wave_beside
                 lane.hu = (sp or lane.hu[0], dp or lane.hu[1])
             if still:
-                cell.add(TOP_S, pt_vibrato_s_arg(self.wave))
+                wave_beside(cell, lane, pt_vibrato_s_arg(self.wave), dp)
         elif cmd == 0x7:
             self.trem = [arg >> 4 or self.trem[0], arg & 0xF or self.trem[1]]
             if still:

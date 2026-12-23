@@ -61,6 +61,9 @@ export function flagWithVibWave(flag, wave) {
 
 const LFO_SECOND_SET = [LFO_WAVE.RAMP_UP, LFO_WAVE.SQUARE_UP, LFO_WAVE.SQUARE_DOWN, LFO_WAVE.SMOOTH_RANDOM];
 
+/** S $3xyy's bit 6: the lane's vibrato swings four times as far. */
+export const LFO_COMMAND_WIDE = 0x40;
+
 /** The waveform an S $3x/$4x/$5x command selects, from its 16-bit argument:
  *  `{ wave, keep }`, keep = bit 2 (the phase carries over a new note). */
 export function lfoWaveOfCommand(arg) {
