@@ -13,7 +13,8 @@ export { adlibPatch, SINE_PATCH, SQUARE };
  * A whole .it in sample mode. `samples` are {data: unsigned 8-bit, loop?, sus?} PCM
  * or {opl: 12 bytes} OPL samples, each with `vol` (0…64), `gv` (0…64) and
  * `c5` (C5Speed). `patterns` are arrays of cells {row, ch, note?, smp?, vol?,
- * cmd?, info?}: `note` is IT's 0…119 (60 = C-5), 254 note cut, 255 note off.
+ * cmd?, info?}: `note` is IT's 0…119 (60 = C-5), 254 note cut, 255 note off;
+ * an array's own `rows` is the pattern's length (default 64).
  * `orders` defaults to every pattern once, in turn. A sample's `dfp` is its
  * raw IMPS DfP byte (bit 7 = use); `shares: j` points its header at sample j's
  * data (0-based) instead of its own. `linear: false` = Amiga slides.
@@ -106,7 +107,7 @@ export function makeIt({ title = "IT FIXTURE", speed = 6, tempo = 125, channels 
   });
   const patPtr = patterns.map((cells) => {
     const body = [];
-    for (let r = 0; r < 64; r++) {
+    for (let r = 0; r < (cells.rows ?? 64); r++) {
       for (const c of cells.filter((x) => x.row === r)) {
         let mask = 0;
         if (c.note !== undefined) mask |= 1;
@@ -124,7 +125,7 @@ export function makeIt({ title = "IT FIXTURE", speed = 6, tempo = 125, channels 
     const bytes = new Uint8Array(8 + body.length);
     const bv = new DataView(bytes.buffer);
     bv.setUint16(0, body.length, true);
-    bv.setUint16(2, 64, true);
+    bv.setUint16(2, cells.rows ?? 64, true);
     bytes.set(body, 8);
     return place(bytes);
   });

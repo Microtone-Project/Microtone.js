@@ -19,14 +19,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, runSuite, recordOf, listTests, renderDoc, DOC, analyse,
+  SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, JUDGE, ORIGINALS_AT, runSuite, recordOf, listTests, renderDoc, DOC, analyse, panLawOf,
 } from "../../tools/openmpt-suite.js";
+import { runOriginals } from "../../tools/openmpt-originals.js";
 
 const have = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
 const suiteHere = existsSync(join(SUITE_DIR, "wiki", "IT.wiki")) &&
   have("openmpt123", ["--short-version"]) && have("python3", ["--version"]);
 const ready = suiteHere && existsSync(RESULTS);
 const recorded = existsSync(RESULTS) ? JSON.parse(readFileSync(RESULTS, "utf8")) : null;
+const originals = existsSync(ORIGINALS_AT) ? JSON.parse(readFileSync(ORIGINALS_AT, "utf8")) : null;
 const notes = existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, "utf8")) : {};
 
 test("results.json records every test of the suite, and only those", { skip: !ready && "suite not fetched" }, async () => {
@@ -46,8 +48,16 @@ test("every note names a recorded test, a status, and a reason", { skip: !record
   }
 });
 
+test("originals.json judges the suite's tests, by programs it names", { skip: (!recorded || !originals) && "not recorded" }, () => {
+  assert.deepEqual(Object.keys(originals.tests).sort(), Object.keys(recorded.tests).sort());
+  for (const [key, r] of Object.entries(originals.tests)) {
+    assert.ok(RANK[r.verdict] !== undefined, `${key}: ${r.verdict}`);
+    assert.ok(r.error || originals.programs[r.program], `${key}: ${r.program} is not named`);
+  }
+});
+
 test("OPENMPT_TEST_SUITE.md is the page results.json and notes.json make", { skip: !recorded && "no results.json yet" }, () => {
-  assert.equal(readFileSync(DOC, "utf8"), renderDoc(recorded, notes),
+  assert.equal(readFileSync(DOC, "utf8"), renderDoc(recorded, notes, originals),
     "regenerate with: node tools/openmpt-suite.js doc");
 });
 
@@ -88,19 +98,32 @@ test("a linearly panned render reads as the same voices at constant power", () =
     "a centred voice keeps its level");
 });
 
+test("an XM's pan law goes by the tracker that wrote it, as libopenmpt's does", () => {
+  const xm = (tracker, stored = null) => Buffer.concat([Buffer.from("Extended Module: ".padEnd(38)), Buffer.from(tracker.padEnd(20)),
+    Buffer.alloc(300), stored === null ? Buffer.alloc(0) : Buffer.from([...Buffer.from(".MMP"), 4, 0, stored, 0, 0, 0])]);
+  for (const [tracker, law] of [["FastTracker v2.00", "power"], ["Fasttracker II clone", "power"], ["OpenMPT 1.20.00.39", "linear"],
+    ["OpenMPT 1.22.07.11", "linear"], ["OpenMPT 1.22.07.19", "power"], ["OpenMPT 1.23.01.00", "power"]]) {
+    assert.equal(panLawOf("xm", xm(tracker)), law, tracker);
+  }
+  assert.equal(panLawOf("xm", xm("OpenMPT 1.22.07.19", 4)), "linear", "a stored mix level is read last");
+  assert.equal(panLawOf("xm", xm("OpenMPT 1.20.00.39", 5)), "power");
+  assert.equal(panLawOf("it", xm("FastTracker v2.00")), "linear");
+});
+
 for (const format of FORMATS) {
+  // The judge of the format, where its recordings are here; else libopenmpt.
+  const original = JUDGE[format] === "original" && originals && existsSync(join(SUITE_DIR, "originals", "index.json"));
   test(`no ${format.toUpperCase()} test does worse than recorded`, { skip: !ready && "suite not fetched", timeout: 600_000 }, async () => {
-    const { rows } = await runSuite({ format, gains: recorded.gains });
+    const was = original ? originals.tests : recorded.tests;
+    const now = original ? await runOriginals({ format })
+      : Object.fromEntries((await runSuite({ format })).rows.map((r) => [`${r.format}/${r.name}`, recordOf(r)]));
     const worse = [], better = [];
-    for (const r of rows) {
-      const key = `${r.format}/${r.name}`;
-      const was = recorded.tests[key];
-      if (!was) continue;
-      const now = recordOf(r);
-      if (now.random || was.random) continue;   // the reference itself varies
-      if (RANK[now.verdict] < RANK[was.verdict]) worse.push(`${key}: ${was.verdict} → ${now.verdict} ${JSON.stringify(now)}`);
-      else if (RANK[now.verdict] > RANK[was.verdict]) better.push(`${key}: ${was.verdict} → ${now.verdict}`);
+    for (const [key, r] of Object.entries(now)) {
+      if (!was[key] || r.random || recorded.tests[key]?.random) continue;   // the reference itself varies
+      if (RANK[r.verdict] < RANK[was[key].verdict]) worse.push(`${key}: ${was[key].verdict} → ${r.verdict} ${JSON.stringify(r)}`);
+      else if (RANK[r.verdict] > RANK[was[key].verdict]) better.push(`${key}: ${was[key].verdict} → ${r.verdict}`);
     }
+    assert.ok(Object.keys(now).length > 10, "the suite ran");
     if (better.length) console.log(`better than recorded (record with --write):\n  ${better.join("\n  ")}`);
     assert.deepEqual(worse, [], "tests that regressed");
   });

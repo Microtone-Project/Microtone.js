@@ -104,6 +104,7 @@ void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
     if (v->hasVolEnv && v->volEnvOn) {
         int wStart, wEnd;
         bool wrapping;
+        v->envVolWas = v->envVolume;
         resolve_env_wrap(v->activeVolEnvLoop, v->activeVolEnvSustain, v->keyOff, w);
         wStart = w[0];
         wEnd = w[1];
@@ -143,6 +144,7 @@ void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
     }
 
     if (!v->hasPanEnv || !v->panEnvOn) return;
+    v->envPanWas = v->envPan;
     panEnv = v->activePanEnv;
     resolve_env_wrap(v->activePanEnvLoop, v->activePanEnvSustain, v->keyOff, w);
     pStart = w[0];
@@ -231,6 +233,7 @@ double te_seed_pf_role(const TaudEnvPoint *env, int loopWord, int susWord, int *
 void te_advance_pitch_envelope(TaudVoice *v, double tickSec)
 {
     if (!v->hasPitchEnv || !v->pitchEnvOn) return;
+    v->envPitchWas = v->envPitchValue;
     v->envPitchValue = advance_pf_role(v->activePitchEnv, v->activePitchEnvLoop,
         v->activePitchEnvSustain, v->keyOff, tickSec, &v->envPitchIndex, &v->envPitchTimeSec);
 }
@@ -238,8 +241,56 @@ void te_advance_pitch_envelope(TaudVoice *v, double tickSec)
 void te_advance_filter_envelope(TaudVoice *v, double tickSec)
 {
     if (!v->hasFilterEnv || !v->filterEnvOn) return;
+    v->envFilterWas = v->envFilterValue;
     v->envFilterValue = advance_pf_role(v->activeFilterEnv, v->activeFilterEnvLoop,
         v->activeFilterEnvSustain, v->keyOff, tickSec, &v->envFilterIndex, &v->envFilterTimeSec);
+}
+
+double te_env_elapsed(const TaudEnvPoint *env, int idx, double timeSec)
+{
+    int i;
+    for (i = 0; i < idx && i < MAX_IDX; i++) timeSec += minifloat_to_double(NODE(env, i).offset);
+    return timeSec;
+}
+
+void te_env_seat(const TaudEnvPoint *env, double sec, int *idx, double *timeSec)
+{
+    int i = 0;
+    while (i < MAX_IDX) {
+        double span = minifloat_to_double(NODE(env, i).offset);
+        if (span == 0.0) { sec = 0.0; break; }      /* the last node: it stays there */
+        if (sec < span) break;
+        sec -= span;
+        i++;
+    }
+    *idx = i;
+    *timeSec = i < MAX_IDX ? sec : 0.0;
+}
+
+/* The level between node idx and the next, timeSec into it. */
+static double env_between(const TaudEnvPoint *env, int idx, double timeSec)
+{
+    double span = minifloat_to_double(NODE(env, idx).offset), cur = NODE(env, idx).value;
+    if (idx >= MAX_IDX || span == 0.0) return cur;
+    return cur + (NODE(env, idx + 1).value - cur) * (timeSec / span);
+}
+
+void te_env_seek(TaudVoice *v, const double sec[4])
+{
+    te_env_seat(v->activeVolEnv, sec[0], &v->envIndex, &v->envTimeSec);
+    v->envVolume = dclamp(env_between(v->activeVolEnv, v->envIndex, v->envTimeSec) / (double)v->activeVolEnvMax, 0.0, 1.0);
+    v->envVolMix = v->envVolume;
+    v->envVolStep = 0.0;
+    te_env_seat(v->activePanEnv, sec[1], &v->envPanIndex, &v->envPanTimeSec);
+    v->envPan = env_between(v->activePanEnv, v->envPanIndex, v->envPanTimeSec) / 255.0;
+    if (v->hasPitchEnv) {
+        te_env_seat(v->activePitchEnv, sec[2], &v->envPitchIndex, &v->envPitchTimeSec);
+        v->envPitchValue = env_between(v->activePitchEnv, v->envPitchIndex, v->envPitchTimeSec) / 255.0;
+    }
+    if (v->hasFilterEnv) {
+        te_env_seat(v->activeFilterEnv, sec[3], &v->envFilterIndex, &v->envFilterTimeSec);
+        v->envFilterValue = env_between(v->activeFilterEnv, v->envFilterIndex, v->envFilterTimeSec) / 255.0;
+    }
 }
 
 /* IT-style auto-vibrato: a 4096-TET pitch delta for this tick. */

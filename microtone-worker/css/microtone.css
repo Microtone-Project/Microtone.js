@@ -4364,6 +4364,10 @@ button.nota-assign { font-size: 0.85rem; }
 
 /* Where the bare control used to carry the width, the group carries it now. */
 .inst-field .mt-spin, .inst-field .mt-pick { width: 9.5rem; }
+/* The song tuning's list: a row of its own, wide enough to tell one tracker's
+   entry from another's while it is closed. */
+.inst-field.tuning-preset { grid-column: 1 / -1; justify-content: flex-start; gap: 1.5rem; }
+.inst-field.tuning-preset .mt-pick { width: auto; flex: 0 1 27rem; min-width: 0; }
 /* …wider beside the OPL algorithm, where a four-operator connection reads
    "1 + 2 → 3 + 4" in full. */
 .opl-conn .inst-field .mt-spin, .opl-conn .inst-field .mt-pick { width: 12rem; }

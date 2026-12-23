@@ -18,6 +18,7 @@ import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import {
   CONVERTER_SOURCES, loadConverterRuntime, runConverter, buildArgv,
 } from "../../src/convert/convert-core.js";
+import { EffectOp as OP } from "../../core/engine/tables.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { SAMPLEINST_SIZE, SAMPLEBIN_SIZE } from "../../core/format/taud-const.js";
 import { makeInstPatch, writePatchesBlob } from "../../core/engine/inst.js";
@@ -361,6 +362,18 @@ test("a 12-tone song writes no microtones, and an off-standard tuning detunes ev
 });
 
 // ── instruments ─────────────────────────────────────────────────────────────
+
+test("an offset Impulse Tracker would ignore, and S $7Fxx, are left out and said", () => {
+  // IT_M_EFF.INC InitCommandO: Oxx needs a note or an instrument number.
+  const O = (arg) => ({ fx: OP.OP_O, arg });
+  const r = exportItSong(project({
+    patterns: { 0: { 0: { note: C4, inst: 1, ...O(0x0200) }, 2: O(0x0500), 4: { note: C4, inst: 1, ...O(0) }, 6: { note: C4, inst: 1, ...O(0) }, 8: { fx: OP.OP_S, arg: 0x7f00 } } },
+    cues: [[0]], instruments: [inst1],
+  }), 0);
+  assert.deepEqual(codes(r.warnings), ["effect", "offset"]);
+  const at = (row) => { const c = readIt(r.bytes).patterns[0][row][0]; return [c.fx, c.arg]; };
+  assert.deepEqual([0, 2, 4, 6, 8].map(at), [[L("O"), 2], [0, 0], [L("O"), 5], [L("O"), 0], [0, 0]], "the recall says it");
+});
 
 test("volume layers become one instrument each, chosen by the note's volume", () => {
   const quiet = Uint8Array.from({ length: 32 }, (_, i) => 100 + i);

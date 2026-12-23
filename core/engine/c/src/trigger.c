@@ -358,7 +358,8 @@ void te_trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double not
     if (voice->relArmed) te_release_fire(e, voice);
     trigger_meta_or_note(e, voice, vi, noteVal, instId, rowVolOverride, lyricReset, glide);
     te_release_unfollow(e, vi);
-    te_release_arm(e, voice, noteInst, noteVal);
+    /* A strike that keeps a note let go (S $7FFF) has been let go already. */
+    if (!(voice->keyOff || voice->noteFading)) te_release_arm(e, voice, noteInst, noteVal);
 }
 
 /* The layers of a note that the lane's controllers let sound (control.c), in
@@ -726,6 +727,25 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     const TaudInst *formantChip;
     const TaudPatch *patch;
     int seedVolForLookup;
+    /* S $7FFF: what the strike leaves as it was — taken before the new record
+     * comes in, whose envelopes then stand as long into themselves. A sampled
+     * voice's only: a layered note, a rack, a chip and a tract start afresh. */
+    const TaudInst *next = &e->instruments[instId != 0 ? instId : voice->instrumentId];
+    bool keeps = voice->strikeKeeps && voice->active && !voice->metaForeground && voice->fmRig == NULL &&
+        voice->opl == NULL && voice->psg == NULL && voice->formant == NULL &&
+        !inst_is_meta(next) && !inst_is_chip(next) && next->formant == NULL;
+    bool keptOff = voice->keyOff, keptFade = voice->noteFading, keptOwn = voice->fadeoutOwn;
+    int keptStep = voice->activeFadeoutStep;
+    double keptVolume = voice->fadeoutVolume, keptMix = voice->fadeoutMix, keptMixStep = voice->fadeoutMixStep;
+    const bool keptOn[4] = { voice->volEnvOn, voice->panEnvOn, voice->pitchEnvOn, voice->filterEnvOn };
+    const double keptAt[4] = { voice->envVolume, voice->envPan, voice->envPitchValue, voice->envFilterValue };
+    double at[4];
+    if (keeps) {
+        at[0] = te_env_elapsed(voice->activeVolEnv, voice->envIndex, voice->envTimeSec);
+        at[1] = te_env_elapsed(voice->activePanEnv, voice->envPanIndex, voice->envPanTimeSec);
+        at[2] = te_env_elapsed(voice->activePitchEnv, voice->envPitchIndex, voice->envPitchTimeSec);
+        at[3] = te_env_elapsed(voice->activeFilterEnv, voice->envFilterIndex, voice->envFilterTimeSec);
+    }
 
     voice->oplCarry = false;
     voice->psgCarry = false;
@@ -752,7 +772,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->forward = true;
     voice->active = true;
     voice->ranOut = false;
-    voice->keyOff = false;
+    voice->keyOff = keeps && keptOff;
     te_loops_start(voice);
     if (!(mayCarry && te_env_carry(voice->activeVolEnvLoop))) {
         voice->envIndex = 0;
@@ -866,6 +886,25 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->panEnvOn = true;
     voice->pitchEnvOn = true;
     voice->filterEnvOn = true;
+    if (!keeps) { voice->envVolWas = 1.0; voice->envPanWas = voice->envPitchWas = voice->envFilterWas = 0.5; }
+    if (keeps) {
+        te_env_seek(voice, at);
+        /* An envelope S $77…$7D stopped stays where it was stopped. */
+        voice->volEnvOn = keptOn[0];
+        voice->panEnvOn = keptOn[1];
+        voice->pitchEnvOn = keptOn[2];
+        voice->filterEnvOn = keptOn[3];
+        if (!keptOn[0]) { voice->envVolume = keptAt[0]; voice->envVolMix = keptAt[0]; }
+        if (!keptOn[1]) voice->envPan = keptAt[1];
+        if (!keptOn[2]) voice->envPitchValue = keptAt[2];
+        if (!keptOn[3]) voice->envFilterValue = keptAt[3];
+        voice->noteFading = keptFade;
+        voice->fadeoutVolume = keptVolume;
+        voice->fadeoutMix = keptMix;
+        voice->fadeoutMixStep = keptMixStep;
+        voice->activeFadeoutStep = keptStep;
+        voice->fadeoutOwn = keptOwn;
+    }
     voice->metaForeground = false;
     voice->metaForegroundDetune = 0;
     voice->layerInst = 0;       /* a layered metainstrument's trigger names the layer after this */
@@ -1116,6 +1155,8 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->panEnvOn = src->panEnvOn;
     v->pitchEnvOn = src->pitchEnvOn;
     v->filterEnvOn = src->filterEnvOn;
+    v->envVolWas = src->envVolWas; v->envPanWas = src->envPanWas;
+    v->envPitchWas = src->envPitchWas; v->envFilterWas = src->envFilterWas;
     v->metaForeground = src->metaForeground;
     v->metaForegroundDetune = src->metaForegroundDetune;
     v->noteFading = src->noteFading;

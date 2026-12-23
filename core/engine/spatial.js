@@ -407,7 +407,7 @@ export function mirrorPanByte(az) {
  * surround song along the same arc, and keeps turning past its ends.
  */
 export function voiceAzimuth(voice) {
-  if (voice.hasPanEnv && voice.panEnvOn) {
+  if (voice.hasPanEnv) {
     let envPanRaw = Math.round(voice.envPan * 255.0);
     envPanRaw = envPanRaw < 0 ? 0 : envPanRaw > 255 ? 255 : envPanRaw;
     return wrapAzimuth(voice.panAzimuth + voice.notePan + envPanRaw - 128 + voice.randomPanBias +
@@ -427,7 +427,7 @@ export function voiceAzimuth(voice) {
  */
 export function voicePanByte(voice) {
   let pan;
-  if (voice.hasPanEnv && voice.panEnvOn) {
+  if (voice.hasPanEnv) {
     let envPanRaw = Math.round(voice.envPan * 255.0);
     envPanRaw = envPanRaw < 0 ? 0 : envPanRaw > 255 ? 255 : envPanRaw;
     pan = voice.channelPan + voice.notePan + envPanRaw - 128 + voice.randomPanBias +
@@ -454,7 +454,7 @@ export function voiceElevation(voice) {
 
 /** A voice's share of the lane's output, as the mixer weights it. */
 function displayWeight(v) {
-  const env = v.hasVolEnv && v.volEnvOn ? v.envVolMix : 1.0;
+  const env = v.hasVolEnv ? v.envVolMix : 1.0;
   return env * v.fadeoutMix * v.currentMixVolume * v.layerMixGain *
     ((255 - v.fader) / 255.0);
 }

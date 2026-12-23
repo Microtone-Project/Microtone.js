@@ -52,7 +52,8 @@ import struct
 import sys
 
 from taud_common import (
-    resolve_row_jumps,
+    TUNING_C9, TUNING_FT2,
+    resolve_row_jumps, flow_fasttracker, follow_flow, write_jump,
     dnv_from_volume64, pt_slide_nibbles, pt_volume_slide,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -71,10 +72,10 @@ from taud_common import (
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
     encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
-    normalise_sample, encode_song_entry, nearest_minifloat, compress_blob,
+    normalise_sample, encode_song_entry, envelope_offsets, compress_blob,
     CUE_INST_NOP, CUE_INST_HALT, cue_instruction_len,
     cue_instruction_halt_at,
-    build_project_data, detect_subsongs,
+    build_project_data, detect_subsongs, order_edges,
     renumber_patterns_lane_major,
 )
 
@@ -83,6 +84,7 @@ from taud_common import (
 
 XM_MAGIC      = b'Extended Module: '   # 17 bytes
 XM_NOTE_OFF   = 97                     # XM raw note value for key-off
+XM_NOTE_CUT   = 254                    # ours: the voice stops (follow_ft2_voices)
 XM_RELNOTE_C4 = 49                     # XM note 49 (after relnote applied) = C-4
 
 # Sample type flags
@@ -129,8 +131,16 @@ class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
                  'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave',
                  'speed', 'reps', 'every', 'pan_edge', 'note_pan',
-                 'vib', 'vib_held')
+                 'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'hold_pan')
     def __init__(self):
+        # A tone portamento with nothing to move (follow_ft2_voices).
+        self.mute_porta = False
+        # S $7Fxx's argument: where the envelopes go on from (follow_ft2_voices).
+        self.envelope = None
+        # S $7900: the panning envelope stays at its sustain point for good.
+        self.hold_pan = False
+        # The volume and pan a bare note keeps that switches the instrument.
+        self.kept = None
         # The row's clock (mark_clock_xm): ticks, and EEx's repeats.
         self.speed, self.reps = 6, 0
         # Q's interval on a retriggering row, or one that only sets its
@@ -425,6 +435,8 @@ def encode_note_xm(xm_note: int) -> int:
     """
     if xm_note == XM_NOTE_OFF:
         return NOTE_KEYOFF
+    if xm_note == XM_NOTE_CUT:
+        return NOTE_CUT
     if 1 <= xm_note <= 96:
         semis = xm_note - XM_RELNOTE_C4
         return note_pitch(TAUD_C4 + semis * 4096 / 12)
@@ -550,6 +562,12 @@ def ft2_arpeggio(arg: int, speed: int) -> tuple:
     return (y, x) if speed % 3 == 0 else (x, y)
 
 
+def ft2_break_row(arg: int) -> int:
+    """Dxy's row, in decimal digits; past 63 it is 0 (cs:08D8)."""
+    row = (arg >> 4) * 10 + (arg & 0xF)
+    return row if row < PATTERN_ROWS else 0
+
+
 def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
                      amiga_mode: bool = False, speed: int = 6, reps: int = 0) -> tuple:
     """Map an XM effect (cmd, arg) → (taud_op, taud_arg16, vol_override, pan_override).
@@ -624,13 +642,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_NONE, 0, vcol_set(vol_from64(arg)), None)
 
     if cmd == 0x0D:
-        # Pattern break: XM stores BCD row number.
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        row_num = (hi * 10 + lo) & 0xFF
-        if row_num >= PATTERN_ROWS:
-            row_num = 0
-        return (TOP_C, row_num & 0xFF, None, None)
+        return (TOP_C, ft2_break_row(arg), None, None)
 
     if cmd == 0x0E:
         # Extended commands E0x..EFx — fold into Taud TOP_S sub-codes
@@ -945,7 +957,7 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
     playing = [0] * n_channels          # instrPtr's number, 0 before any
     playing_note = [0] * n_channels
     old_pan = [128] * n_channels
-    old_vol = [None] * n_channels
+    old_vol = [0] * n_channels          # no note yet: an instrument alone sets this
     marked = 0
     for grid, rows in patterns:
         for r in range(rows):
@@ -961,6 +973,8 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
                 if 1 <= cell.note <= 96 and not porta and not k00:
                     if not inst and instr[ch] != playing[ch]:
                         cell.inst = instr[ch]
+                        if cell.kept is not None:
+                            cell.vol_reset, cell.pan_reset = cell.kept
                     playing[ch], playing_note[ch] = instr[ch], cell.note
                     i = instr[ch]
                     if 1 <= i <= len(instruments):
@@ -1052,6 +1066,315 @@ def resolve_pattern_delays_xm(patterns: list, n_channels: int) -> int:
     return removed
 
 
+class FT2Voice:
+    """One channel's mixer voice as FastTracker 2 drives it: whether a sample
+    sounds, and how much of a one-shot is left (ft2_replayer.c triggerNote,
+    preparePortamento, portamento; ft2_audio.c voiceTrigger)."""
+    __slots__ = ('ins', 'smp', 'left', 'period', 'target', 'speed', 'linear',
+                 'vol', 'pan', 'old_vol', 'old_pan', 'note', 'off', 'tick', 'fade', 'fade_by',
+                 'pan_tick', 'pan_held', 'pan_stop')
+
+    def __init__(self, linear: bool):
+        self.ins = self.smp = None
+        self.left = 0.0             # frames to play; infinite in a loop, 0 = silent
+        self.period = self.target = 0.0
+        self.speed = 0              # tone portamento, period units a tick
+        self.linear = linear
+        self.vol, self.pan = 0, 128             # as FT2's channels start
+        self.old_vol, self.old_pan = 0, 128     # what an instrument number brings back
+        self.note = 0               # the last one struck or glided to
+        self.off = False            # the key is up: the fade runs, no sustain holds
+        self.tick = 0               # the volume envelope's
+        self.fade, self.fade_by = 32768, 0
+        self.pan_tick = 0           # the panning envelope's
+        self.pan_held = False       # it has reached its sustain point, key down
+        self.pan_stop = False       # …within the row whose key-off came after
+
+    def period_of(self, note: int) -> float:
+        """The period of an XM note on the sample that plays."""
+        n = note - 49 + self.smp.rel_note + self.smp.finetune / 128
+        return 4608.0 - 64 * n if self.linear else 1712.0 * 2 ** (-n / 12)
+
+    def strike(self, note: int, offset: int) -> bool:
+        """A note on self.ins/self.smp from `offset` frames in; False where it
+        starts past the end, which stops the voice (loops included)."""
+        s = self.smp
+        end = s.loop_start + s.loop_length if s.loop_length > 0 else s.length
+        self.period = self.period_of(note)
+        self.left = 0.0 if offset >= end else math.inf if s.loop_length > 0 else float(end - offset)
+        return self.left > 0
+
+    def play(self, seconds: float) -> None:
+        if 0 < self.left < math.inf:
+            rate = 8363 * (2 ** ((4608 - self.period) / 768) if self.linear else 1712 / max(1.0, self.period))
+            self.left = max(0.0, self.left - rate * seconds)
+            if self.left < 1:
+                self.left = 0.0
+
+    def attack(self) -> None:
+        """triggerInstrument: envelopes, key and fade from the start."""
+        self.off, self.tick, self.fade = False, 0, 32768
+        self.pan_tick, self.pan_held, self.pan_stop = 0, False, False
+        self.fade_by = self.ins.fadeout if self.ins is not None else 0
+
+    def shapes(self) -> bool:
+        """Whether where its envelopes stand can be heard."""
+        i = self.ins
+        return i is not None and any(
+            t & XM_ENV_ON and len({v for _, v in pts[:n]}) > 1
+            for t, pts, n in ((i.vol_env_type, i.vol_env_pts, i.vol_env_count),
+                              (i.pan_env_type, i.pan_env_pts, i.pan_env_count)))
+
+    def age(self, ticks: int) -> None:
+        """The fade and the envelopes, `ticks` later."""
+        if self.off:
+            self.fade = max(0, self.fade - self.fade_by * ticks)
+        i = self.ins
+        if (i is not None and not self.off and i.pan_env_type & XM_ENV_ON and i.pan_env_type & XM_ENV_SUSTAIN
+                and i.pan_sustain < i.pan_env_count
+                and not (i.pan_env_type & XM_ENV_LOOP and i.pan_loop_start < i.pan_loop_end <= i.pan_sustain)
+                and self.pan_tick <= i.pan_env_pts[i.pan_sustain][0] < self.pan_tick + ticks):
+            self.pan_held = True
+        self.pan_tick += ticks
+        if i is None or not i.vol_env_type & XM_ENV_ON:
+            return
+        pts, at = i.vol_env_pts, self.tick + ticks
+        sus = i.vol_sustain if i.vol_env_type & XM_ENV_SUSTAIN and i.vol_sustain < i.vol_env_count else None
+        looped = (i.vol_env_type & XM_ENV_LOOP and i.vol_loop_start < i.vol_loop_end < i.vol_env_count
+                  and not (self.off and sus == i.vol_loop_end))
+        if sus is not None and not self.off and not (looped and sus >= i.vol_loop_end):
+            hold = pts[sus][0]
+            if self.tick <= hold:
+                at = min(at, hold)
+        if looped:
+            lo, hi = pts[i.vol_loop_start][0], pts[i.vol_loop_end][0]
+            if self.tick <= hi <= at and hi > lo:
+                at = lo + (at - lo) % (hi - lo)
+        self.tick = at
+
+    def spent(self) -> bool:
+        """Faded out, or at the end of an envelope that ends at 0: FT2's voice
+        goes on in silence, and Taud's is over."""
+        if self.off and self.fade <= 0:
+            return True
+        i = self.ins
+        if i is None or not i.vol_env_type & XM_ENV_ON or not i.vol_env_count:
+            return False
+        end, level = i.vol_env_pts[i.vol_env_count - 1]
+        return level == 0 and self.tick >= end
+
+    def level(self, cell, instrument: bool, off: bool) -> None:
+        """The channel's volume and pan after a row: a key-off without a volume
+        envelope, an instrument number's reset, the volume column, the effect."""
+        vc, fx, arg = cell.volcol, cell.effect, cell.effect_arg
+        ticks = cell.speed * (cell.reps + 1) - 1
+        if off and (self.ins is None or not self.ins.vol_env_type & XM_ENV_ON):
+            self.vol = 0
+        if instrument:
+            self.vol, self.pan = self.old_vol, self.old_pan
+        v, p, x = self.vol, self.pan, vc & 0xF
+        if 0x10 <= vc <= 0x50:
+            v = vc - 0x10
+        elif vc >= 0x60:
+            by = {0x6: (-x * ticks, 0), 0x7: (x * ticks, 0), 0x8: (-x, 0), 0x9: (x, 0),
+                  0xD: (0, -x * ticks), 0xE: (0, x * ticks)}.get(vc >> 4, (0, 0))
+            v, p = v + by[0], p + by[1]
+            if vc >> 4 == 0xC:
+                p = x << 4
+        if fx == 0x0C:
+            v = min(64, arg)
+        elif fx in (0x05, 0x06, 0x0A):
+            v += ((arg >> 4) or -(arg & 0xF)) * ticks
+        elif fx == 0x0E and arg >> 4 in (0xA, 0xB):
+            v += (arg & 0xF) * (1 if arg >> 4 == 0xA else -1)
+        elif fx == 0x08:
+            p = arg
+        elif fx == 0x19:
+            p += ((arg >> 4) or -(arg & 0xF)) * ticks
+        self.vol, self.pan = max(0, min(64, v)), max(0, min(255, p))
+
+    def note_at(self) -> int:
+        """The XM note nearest the voice's period."""
+        n = (4608 - self.period) / 64 if self.linear else 12 * math.log2(1712 / self.period)
+        return max(1, min(96, round(n + 49 - self.smp.rel_note - self.smp.finetune / 128)))
+
+    def slide(self, by: float) -> None:
+        self.period = max(1.0, min(32000.0, self.period + by))
+
+    def glide(self) -> None:
+        if self.target > self.period:
+            self.period = min(self.target, self.period + self.speed)
+        else:
+            self.period = max(self.target, self.period - self.speed)
+
+
+def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear: bool,
+                      speed: int, tempo: int) -> dict:
+    """In place, in play order: what FT2's channel plays where Taud's lane would
+    play something else.
+
+    - **A tone portamento picks nothing up.** Beside 3xx, 5xy or Mx a note is only
+      a target, so on a channel whose voice is silent (never struck, a one-shot
+      that has run out, a 9xx past the end) nothing sounds; Taud's G would start
+      the lane. The note and the portamento go (`mute_porta`; its speed still
+      counts for FT2's memory).
+    - **A 9xx past the end stops the voice**, a loop's end included: a note cut.
+    - **A note off the end of the scale is no note**: with the sample's relative
+      note it leaves C-0…B-9, FT2 returns before it strikes and what sounds goes
+      on; as a portamento's target it is ignored.
+    - **An instrument that names no sample, or a note before any instrument**,
+      plays the empty one: silence.
+    - **Beside EDx a note is struck, not glided to**, whatever the volume column
+      says: the Mx goes.
+    - **Only an instrument number starts the envelopes over** (and lifts a
+      key-off, and its fade): one alone does so on the note that sounds
+      (`cell.envelope` $00: S $7F00), and a note without one goes on under the
+      envelopes, the key-off and the fade there are ($FF: S $7FFF). Lxx puts
+      them at a tick.
+    - **The panning envelope never leaves a sustain point it has reached**: a
+      key-off winds it on only when it is switched OFF (FT2.EXE cs:0221). One
+      let go before it gets there, or on that tick, passes it, as Taud's does;
+      one let go after it is stopped where it stands (`cell.hold_pan`, S $7900).
+    - **A voice that has faded, or whose envelope has ended at 0, is silent and
+      not over**: a bare note on it stays silent, and an instrument number brings
+      back the note there is. Taud's lane is empty by then, so the one is dropped
+      and the other struck.
+
+    Needs the rows' clock (mark_clock_xm). Returns counts by kind. (OpenMPT test
+    suite: 3xx-no-old-samp.xm, OffsetRange.xm, NoteLimit.xm, PanMemory.xm,
+    PanSustainRelease.xm.)"""
+    voices = [FT2Voice(linear) for _ in range(n_channels)]
+    number = [0] * n_channels
+    did = {}
+
+    def count(what):
+        did[what] = did.get(what, 0) + 1
+
+    for grid, rows in patterns:
+        for r in range(rows):
+            cells = [grid[ch][r] if ch < len(grid) and r < len(grid[ch]) else None for ch in range(n_channels)]
+            for cell in cells:
+                if cell is not None and cell.effect == 0x0F and cell.effect_arg >= 0x20:
+                    tempo = cell.effect_arg
+            for ch, cell in enumerate(cells):
+                if cell is None:
+                    continue
+                v = voices[ch]
+                fx, arg = cell.effect, cell.effect_arg
+                ticks = cell.speed * (cell.reps + 1)
+                second = 2.5 / tempo
+                if 1 <= cell.inst <= 128:
+                    number[ch] = cell.inst
+                delay = arg & 0xF if fx == 0x0E and 0xD1 <= arg <= 0xDF else 0
+                named = 1 <= cell.inst <= 128
+                off = cell.note == XM_NOTE_OFF or (fx == 0x14 and arg == 0)
+                mx = (cell.volcol & 0xF0) == 0xF0
+                if fx == 0x03 and arg:
+                    v.speed = arg * 4
+                if mx and cell.volcol & 0xF and not delay:
+                    v.speed = (cell.volcol & 0xF) * 64
+                note = cell.note if 1 <= cell.note <= 96 else 0
+                k00 = fx == 0x14 and arg == 0
+
+                spent = v.spent()
+
+                if (mx or fx in (0x03, 0x05)) and not delay:
+                    if note and v.smp is not None:
+                        if 0 <= note - 1 + v.smp.rel_note < 120:
+                            v.target = v.period_of(note)
+                        else:
+                            cell.note = note = 0
+                            count('target off the scale')
+                    if note:
+                        v.note = note
+                    if named and cell.note != XM_NOTE_OFF:
+                        if spent and v.left > 0:    # back at the pitch it has got to
+                            cell.note, cell.mute_porta = v.note_at(), True
+                            count('note picked up again')
+                        v.attack()
+                    elif spent and v.left > 0:
+                        cell.note, cell.mute_porta = 0, True
+                    if v.left <= 0:
+                        if note:
+                            cell.note = 0
+                            count('portamento on a silent channel')
+                        cell.mute_porta = True
+                elif note and not k00:
+                    if mx:
+                        cell.volcol = 0
+                        count('portamento beside a note delay')
+                    i = number[ch]
+                    ins = instruments[i - 1] if 1 <= i <= len(instruments) else None
+                    k = ins.keymap[note - 1] if ins is not None and ins.keymap else 0
+                    smp = ins.samples[k] if ins is not None and 0 <= k < len(ins.samples) else None
+                    if smp is None or smp.length < 1:
+                        v.ins, v.smp, v.left = ins, smp, 0.0
+                        cell.note, cell.inst = XM_NOTE_CUT, 0
+                        count('note without a sample')
+                    elif not 0 <= note + smp.rel_note < 120:
+                        cell.note = 0
+                        count('note off the scale')
+                    elif note + smp.rel_note == 0 and v.smp is None:
+                        cell.note = 0           # no period of its own, and none before it
+                        count('note off the scale')
+                    else:
+                        v.play(delay * second)
+                        if not named and ins is not v.ins:
+                            # the last number named another: the switch is written
+                            # out (mark_ft2_resets), the volume and pan stay
+                            cell.kept = (v.vol, v.pan)
+                        v.ins, v.smp = ins, smp
+                        v.old_vol, v.old_pan = smp.volume, smp.panning
+                        v.note = note
+                        if named or delay:
+                            v.attack()
+                        elif spent:
+                            cell.note = 0
+                            count('note under a spent envelope or fade')
+                        elif v.off or v.shapes():
+                            cell.envelope = 0xFF
+                        if note + smp.rel_note == 0:        # struck where the last one was
+                            note = cell.note = v.note
+                        if not v.strike(note, arg * 256 if fx == 0x09 else 0):
+                            cell.note, cell.inst = XM_NOTE_CUT, 0
+                            count('offset past the end')
+                        ticks = max(1, ticks - delay)
+
+                elif named and not off and not cell.note and not delay:
+                    v.attack()
+                    if spent and v.left > 0:
+                        cell.note = v.note_at()
+                        count('note picked up again')
+                    elif v.shapes():
+                        cell.envelope = 0x00
+                if fx == 0x15 and v.ins is not None and (
+                        v.ins.vol_env_type & XM_ENV_ON or v.ins.vol_env_type & v.ins.pan_env_type & XM_ENV_SUSTAIN):
+                    # (FT2 asks the volume envelope whether the panning one moves)
+                    v.tick = v.pan_tick = arg
+                    cell.envelope = min(arg, 0xFE) or int(v.off)
+                v.level(cell, named, off)
+                late = arg if fx == 0x14 and 0 < arg < ticks and not v.off else 0
+                if v.pan_stop or (off and v.pan_held and not v.off):
+                    cell.hold_pan, v.pan_stop = True, False
+                if off:
+                    v.off = True
+                if late:
+                    had = v.pan_held
+                    v.age(late)
+                    if had:                         # S $7900 takes no delay, and needs none here
+                        cell.hold_pan = True
+                    v.off, v.pan_stop = True, v.pan_held and not had
+                v.age(ticks - late)
+                if v.left > 0:
+                    if fx == 0x01 or fx == 0x02:
+                        v.slide((-4 if fx == 0x01 else 4) * arg * (cell.speed - 1))
+                    elif (mx or fx in (0x03, 0x05)) and v.target:
+                        for _ in range(ticks - 1):
+                            v.glide()
+                    v.play(ticks * second)
+    return did
+
+
 def ft2_pan(p: int) -> int:
     """An FT2 pan position (0…255) as the Taud pan that sounds the same.
     FT2's law is sqrt((256 − p)/256) left, sqrt(p/256) right (ft2-clone
@@ -1093,6 +1416,18 @@ def resolve_ft2_porta(patterns: list, n_channels: int) -> int:
                 vc = (cell.volcol & 0xF0) == 0xF0
                 eff = cell.effect
                 if not (vc or eff in (0x03, 0x05)):
+                    continue
+                if cell.mute_porta:         # nothing sounds: only FT2's memory moves
+                    if vc and cell.volcol & 0x0F:
+                        fm[ch] = (cell.volcol & 0x0F) << 4
+                    elif not vc and eff == 0x03 and cell.effect_arg:
+                        fm[ch] = cell.effect_arg
+                    if vc:
+                        cell.volcol = 0
+                    if eff == 0x03:
+                        cell.effect = cell.effect_arg = 0
+                    elif eff == 0x05:
+                        cell.effect = 0x0A
                     continue
                 x = cell.volcol & 0x0F if vc else 0
                 if vc:
@@ -1515,20 +1850,40 @@ def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
       'vol' — 0..64  → Taud 0..255 (8-bit, byte 14 bit 6)
       'pan' — 0..64  → Taud 0..255 (32 = centre → 0x80)
 
-    XM single-point sustain becomes the SUSTAIN word with start == end.
-    XM envelope loop becomes the LOOP word. The two are independent in XM
-    and remain independent in Taud (matches FT2 + IT semantics described
-    in terranmon.txt:2049+). Returns (None, 0, 0) when the envelope is
-    disabled (XM_ENV_ON not set).
+    XM single-point sustain becomes the SUSTAIN word with start == end, and
+    the envelope loop the LOOP word, by FastTracker 2's own rules (FT2.EXE
+    2.09, traced; ft2-clone updateVolPanAutoVib):
+
+    - The end node and the start node of a loop are one tick to it: a lap is
+      end − start ticks, where Taud's and Impulse Tracker's give each a tick
+      of its own. The loop ends on a node put in a tick before the end.
+    - A loop from a node to itself is none: the envelope goes on.
+    - A sustain point on the loop's end does not hold: the loop runs while the
+      key is held, and the envelope goes on from there once it is up.
+    - A sustain point behind the loop is never reached.
+
+    Returns (None, 0, 0) when the envelope is disabled (XM_ENV_ON not set).
     """
     if not (env_type & XM_ENV_ON) or num_pts < 1:
         return None, 0, 0
-    nodes = env_pts[:max(1, min(num_pts, 12))]
+    nodes = list(env_pts[:max(1, min(num_pts, 12))])
 
     has_sus  = bool(env_type & XM_ENV_SUSTAIN) and 0 <= sustain < len(nodes)
     has_loop = (bool(env_type & XM_ENV_LOOP)
                 and 0 <= loop_start < len(nodes)
-                and loop_start <= loop_end < len(nodes))
+                and loop_start < loop_end < len(nodes))
+    hold = (sustain, sustain)       # FT2's sustain is one point
+    if has_loop:
+        while_held = has_sus and sustain == loop_end
+        if sustain >= loop_end:
+            has_sus = False
+        (t0, v0), (t1, v1) = nodes[loop_end - 1], nodes[loop_end]
+        if t1 - 1 <= t0:
+            loop_end -= 1               # the node before stands there already
+        else:
+            nodes.insert(loop_end, (t1 - 1, v0 + (v1 - v0) * (t1 - 1 - t0) / (t1 - t0)))
+        if while_held:
+            has_loop, has_sus, hold = False, True, (loop_start, loop_end)
 
     def _to_taud_val(xm_val: int) -> int:
         v = max(0, min(64, xm_val))
@@ -1539,24 +1894,18 @@ def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
     pad_value = (0xFF if kind == 'vol' else 0x80)
 
     points = []
+    offsets = envelope_offsets([t for t, _ in nodes], ticks_per_sec,
+                               [loop_start] * has_loop + [hold[0]] * has_sus)
     for k in range(25):
         if k < len(nodes):
-            frame, val = nodes[k]
-            taud_val = _to_taud_val(val)
-            if k < len(nodes) - 1:
-                next_frame, _ = nodes[k + 1]
-                delta_sec = max(0.0, (next_frame - frame) / ticks_per_sec)
-                mf_idx    = nearest_minifloat(delta_sec)
-            else:
-                mf_idx = 0
+            taud_val, mf_idx = _to_taud_val(nodes[k][1]), offsets[k]
         else:
             taud_val = points[-1][0] if points else pad_value
             mf_idx   = 0
         points.append((taud_val, mf_idx))
 
     # LOOP word (offsets 15/17/19): b=enable, bits 12..8=start, 4..0=end.
-    # SUSTAIN word (offsets 189/191/193): same bit layout; FT2 single-point
-    # sustain is encoded with start == end (engine wraps that index → itself).
+    # SUSTAIN word (offsets 189/191/193): same bit layout.
     # P (bit 13) marks the envelope as present in source — this branch is only
     # reached when XM_ENV_ON is set, so P is unconditionally 1 here. P gates
     # whether the engine evaluates pan envelope at all (terranmon.txt byte
@@ -1575,8 +1924,8 @@ def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
     sus_word = 0
     if has_sus:
         sus_word |= 0x0020             # b: enable SUSTAIN
-        sus_word |= (sustain & 0x1F) << 8
-        sus_word |= (sustain & 0x1F)   # FT2 single-point: start == end
+        sus_word |= (hold[0] & 0x1F) << 8
+        sus_word |= (hold[1] & 0x1F)
 
     return points, loop_word, sus_word
 
@@ -1992,10 +2341,10 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         # the row's own note if present, else the first sample of the
         # instrument).
         if cell.inst > 0:
-            if 1 <= cell.note <= 96:
-                note_for_lookup = cell.note
-            elif cell.lookup_note:
+            if cell.lookup_note:                    # the sounding note's sample
                 note_for_lookup = cell.lookup_note
+            elif 1 <= cell.note <= 96:
+                note_for_lookup = cell.note
             else:
                 note_for_lookup = cell.note if cell.note > 0 else None
             taud_slot = inst_to_taud_slot(cell.inst, note_for_lookup) or 0
@@ -2073,6 +2422,22 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         if cell.effect == 0 and op == TOP_J and op2 == TOP_NONE:
             (op, arg16), (op2, arg2) = arpeggio_slots(*ft2_arpeggio(cell.effect_arg, cell.speed))
 
+        if cell.envelope is not None:
+            if op == TOP_NONE:
+                op, arg16 = TOP_S, 0x7F00 | cell.envelope
+            elif op2 == TOP_NONE:
+                op2, arg2 = TOP_S, 0x7F00 | cell.envelope
+            else:
+                vprint(f"    ch{ch_idx} row{r}: no free slot for the envelopes' S 7F{cell.envelope:02X}")
+
+        if cell.hold_pan and cell.envelope is None:
+            if op == TOP_NONE:
+                op, arg16 = TOP_S, 0x7900
+            elif op2 == TOP_NONE:
+                op2, arg2 = TOP_S, 0x7900
+            else:
+                vprint(f"    ch{ch_idx} row{r}: no free slot to stop the panning envelope (S 7900)")
+
         # A vibrato carries its waveform beside it (mark_vibrato_waves_xm).
         if cell.vib_wave is not None and (TOP_H in (op, op2) or TOP_K in (op, op2)):
             wide = {} if wide is None else wide
@@ -2115,27 +2480,65 @@ def _active_channels_xm(h: XMHeader, patterns: list) -> list:
 # ── Main assembly ─────────────────────────────────────────────────────────────
 
 def _per_pattern_bxx_xm(patterns: list):
-    """Return callable(pat_idx) → (set_of_bxx_target_orders, kills_fallthrough)
-    for `detect_subsongs`. XM patterns vary in length; `kills_fallthrough` is
-    True when a Bxx (effect 0x0B) appears on the absolute last row.
-    `patterns[pi]` is `(grid, rows)`; `grid` is `[channel][row]`.
-    """
+    """Return callable(pat_idx) → (orders its jumps lead to, whether the song
+    never goes on from it to the next), for `detect_subsongs`."""
     def fn(pat_idx: int):
-        if pat_idx < 0 or pat_idx >= len(patterns):
+        if not 0 <= pat_idx < len(patterns):
             return set(), False
-        grid, rows = patterns[pat_idx]
-        targets = set()
-        last_row_has_b = False
-        for ch_rows in grid:
-            n = min(rows, len(ch_rows))
-            for r in range(n):
-                cell = ch_rows[r]
-                if cell.effect == 0x0B:
-                    targets.add(cell.effect_arg & 0xFF)
-                    if r == rows - 1:
-                        last_row_has_b = True
-        return targets, last_row_has_b
+        return order_edges(*patterns[pat_idx], 0x0B, 0x0D)
     return fn
+
+
+def aim_jumps_xm(per_pos: list, playable: list, h: XMHeader) -> None:
+    """In-place: a Bxx past the song's end is one to its restart position
+    (cs:13C0), and one to an order that names no pattern goes on to the next."""
+    for grid, _ in per_pos:
+        for col in grid:
+            for cell in col:
+                if cell.effect == 0x0B:
+                    to = cell.effect_arg if cell.effect_arg < h.order_count else h.restart_pos
+                    while to < h.order_count and h.order_list[to] >= h.pattern_count:
+                        to += 1
+                    cell.effect_arg = to if to < h.order_count else 0
+
+
+def follow_ft2_flow(per_pos: list, playable: list, h: XMHeader, label: str) -> tuple:
+    """Where FastTracker 2's jumps, breaks and pattern loops do not lead where
+    Taud's will, the song laid out in the order it is played (taud_common, "Row
+    flow"): the row a loop began at is also the next pattern's first, a loop
+    outlives its pattern, a break in the last order goes on in the one to restart
+    at, and a pattern longer than 64 rows is more than one cue.
+
+    Returns (per_pos, playable, jump) — as they were, or a pattern a cue in play
+    order with no flow commands left; `jump` is write_jump's, or None."""
+    pats = {pos: per_pos[i] for i, pos in enumerate(playable) if per_pos[i][1] > 0}
+    if not pats:
+        return per_pos, playable, None
+
+    def held(pos, row):
+        out = []
+        for ch, col in enumerate(pats[pos][0]):
+            cell = col[row] if row < len(col) else None
+            if cell is None:
+                continue
+            if cell.effect == 0x0B:
+                val = cell.effect_arg
+                out.append((ch, 'B', val if val in pats else next(iter(pats))))
+            elif cell.effect == 0x0D:
+                out.append((ch, 'C', ft2_break_row(cell.effect_arg)))
+            elif cell.effect == 0x0E and cell.effect_arg >> 4 in (0x6, 0xE):
+                out.append((ch, 'L' if cell.effect_arg >> 4 == 0x6 else 'E', cell.effect_arg & 0xF))
+        return out
+
+    def out_of_flow(cell, _repeats):
+        cell = copy.copy(cell)
+        if cell.effect in (0x0B, 0x0D) or (cell.effect == 0x0E and cell.effect_arg >> 4 == 0x6):
+            cell.effect = cell.effect_arg = 0
+        return cell
+
+    walk = flow_fasttracker(held, list(pats), {pos: rows for pos, (_, rows) in pats.items()}, h.restart_pos)
+    laid, jump = follow_flow(walk, held, pats, h.channels, XMRow, out_of_flow, label)
+    return (per_pos, playable, jump) if laid is None else (laid, list(range(len(laid))), jump)
 
 
 def _build_song_payload_xm(h: XMHeader, patterns_template: list,
@@ -2159,6 +2562,8 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
                 if h.order_list[pos] < h.pattern_count
                 and h.order_list[pos] < len(patterns_template)]
     per_pos = [copy.deepcopy(patterns_template[h.order_list[pos]]) for pos in playable]
+    aim_jumps_xm(per_pos, playable, h)
+    per_pos, playable, jump = follow_ft2_flow(per_pos, playable, h, song_label)
     n_rec = resolve_ft2_recalls(per_pos, h.channels)
     mark_vibrato_waves_xm(per_pos, h.channels)
     if n_rec:
@@ -2166,6 +2571,10 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     resolve_pattern_delays_xm(per_pos, h.channels)
     mark_clock_xm(per_pos, h.channels, h.default_speed if h.default_speed > 0 else 6)
     rewrite_restrikes(per_pos, h.channels)
+    did = follow_ft2_voices(per_pos, h.channels, instruments, h.linear_freq,
+                            h.default_speed if h.default_speed > 0 else 6, h.default_bpm or 125)
+    if did:
+        vprint(f"  [{song_label}] as FT2's voices play it: " + ', '.join(f'{n} {what}' for what, n in did.items()))
     resolve_ft2_porta(per_pos, h.channels)
     rewrite_delayed_keyoffs(per_pos, h.channels, instruments)
     mark_ft2_resets(per_pos, h.channels, instruments)
@@ -2228,6 +2637,8 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
         h.default_speed if h.default_speed > 0 else 6, not h.linear_freq)
     if n_short_glides:
         vprint(f"  [{song_label}] {n_short_glides} tone portamento(s) stopped short of their note")
+    if jump:
+        pat_bin = write_jump(pat_bin, C, *jump)
 
     orig_count = len(cue_list) * C
     pat_bin, pat_remap, num_taud_pats = deduplicate_patterns(pat_bin, orig_count)
@@ -2411,8 +2822,8 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
                                   flags_byte=flags_byte,
                                   global_vol=0xFF,
                                   mixing_vol=0x80,
-                                  base_note=0xA000,
-                                  base_freq=8363.0,
+                                  base_note=TUNING_C9,
+                                  base_freq=TUNING_FT2,
                                   **entry_kwargs)
         assert len(entry) == TAUD_SONG_ENTRY
         song_table += entry

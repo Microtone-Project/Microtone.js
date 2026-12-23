@@ -1,19 +1,20 @@
 {
- "commit": "5c444a061a-dirty",
+ "commit": "8c0b815a0d-dirty",
  "date": "2026-12-23",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
- "metric": 4,
+ "metric": 5,
  "gains": {
-  "xm": -2.83,
   "mod": -5.99,
   "s3m": -8.55,
-  "it": -3.09
+  "it": -3.09,
+  "xm": -2.57,
+  "xm, linear": -5.58
  },
  "tests": {
   "it/Autovibrato-Reset.it": {
    "verdict": "pass",
    "level": [
-    0.12,
+    0.11,
     0.22
    ],
    "spectral": [
@@ -24,40 +25,40 @@
    "since": "8bb6c97159"
   },
   "it/Bidi-Loops.it": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    0.29,
-    0.29
+    0.1,
+    0.1
    ],
    "spectral": [
-    0.823,
-    0.823
+    0.999,
+    0.999
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "it/BidiPrecision.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    23.07,
-    23.07
+    0.31,
+    0.31
    ],
    "spectral": [
-    0.668,
-    0.668
+    0.994,
+    0.994
    ],
-   "lagMs": -100,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "it/CarryCompatGxxPortaWithIns.it": {
    "verdict": "fail",
    "level": [
-    0.35,
-    0.89
+    0.37,
+    0.8
    ],
    "spectral": [
-    0.24,
-    0.961
+    0.258,
+    0.967
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -65,12 +66,12 @@
   "it/CarryNNA.it": {
    "verdict": "fail",
    "level": [
-    6.02,
-    0.43
+    6.17,
+    0.24
    ],
    "spectral": [
-    0.779,
-    0.997
+    0.778,
+    0.999
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -78,25 +79,25 @@
   "it/DNA-NoInstr.it": {
    "verdict": "fail",
    "level": [
-    4.38,
-    4.38
+    8.27,
+    8.27
    ],
    "spectral": [
-    0.726,
-    0.726
+    0.906,
+    0.906
    ],
-   "lagMs": -50,
+   "lagMs": 0,
    "since": "5c444a061a"
   },
   "it/DoubleSlide.it": {
    "verdict": "fail",
    "level": [
-    3.26,
+    3.27,
     3.48
    ],
    "spectral": [
     0.653,
-    0.935
+    0.938
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -104,12 +105,12 @@
   "it/DoubleSlideCompatGxx.it": {
    "verdict": "approximate",
    "level": [
-    2.41,
-    2.76
+    2.4,
+    2.75
    ],
    "spectral": [
     0.801,
-    0.971
+    0.976
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -118,11 +119,11 @@
    "verdict": "approximate",
    "level": [
     0.34,
-    0.19
+    0.2
    ],
    "spectral": [
     0.826,
-    0.993
+    0.995
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -131,11 +132,11 @@
    "verdict": "pass",
    "level": [
     2.3,
-    0.87
+    0.19
    ],
    "spectral": [
     0.999,
-    0.994
+    0.995
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -143,21 +144,21 @@
   "it/EnvOffLength.it": {
    "verdict": "fail",
    "level": [
-    38.19,
-    38.19
+    35.33,
+    35.33
    ],
    "spectral": [
-    0.158,
-    0.158
+    0.356,
+    0.356
    ],
-   "lagMs": 100,
+   "lagMs": 30,
    "since": "8bb6c97159"
   },
   "it/EnvReset.it": {
    "verdict": "pass",
    "level": [
-    0.16,
-    0.11
+    0.19,
+    0.06
    ],
    "spectral": [
     1,
@@ -182,12 +183,12 @@
   "it/FilterEnvReset.it": {
    "verdict": "approximate",
    "level": [
-    0.69,
-    0.73
+    0.68,
+    0.39
    ],
    "spectral": [
     0.847,
-    0.999
+    1
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -195,12 +196,12 @@
   "it/FilterPortaSmpChange-InsMode.it": {
    "verdict": "fail",
    "level": [
-    37.64,
-    37.64
+    34.49,
+    34.49
    ],
    "spectral": [
-    0.86,
-    0.86
+    0.698,
+    0.698
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -208,12 +209,12 @@
   "it/FilterPortaSmpChange.it": {
    "verdict": "fail",
    "level": [
-    34.61,
-    34.61
+    29.59,
+    29.59
    ],
    "spectral": [
-    0.619,
-    0.619
+    0.533,
+    0.533
    ],
    "lagMs": -100,
    "since": "8bb6c97159"
@@ -221,12 +222,12 @@
   "it/FilterResetPatDelay.it": {
    "verdict": "fail",
    "level": [
-    23.73,
-    23.73
+    20.49,
+    20.49
    ],
    "spectral": [
-    0.872,
-    0.872
+    0.839,
+    0.839
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -247,12 +248,12 @@
   "it/GlobalVolFirstTick.it": {
    "verdict": "pass",
    "level": [
-    0.13,
-    0.13
+    0.03,
+    0.03
    ],
    "spectral": [
-    0.999,
-    0.999
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -261,15 +262,15 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.91,
-    3.63
+    6.02,
+    3.42
    ],
    "spectral": [
-    0.9,
-    0.989
+    0.898,
+    0.992
    ],
    "lagMs": 0,
-   "since": "5c444a061a"
+   "since": "8c0b815a0d-dirty"
   },
   "it/InitialNoteMemory.it": {
    "verdict": "pass",
@@ -300,21 +301,21 @@
   "it/InstrAfterMultisamplePorta.it": {
    "verdict": "fail",
    "level": [
-    37.32,
-    37.32
+    37.27,
+    37.27
    ],
    "spectral": [
     0.292,
     0.292
    ],
-   "lagMs": 30,
+   "lagMs": 60,
    "since": "8bb6c97159"
   },
   "it/InstrumentNumberChange.it": {
    "verdict": "approximate",
    "level": [
-    4.06,
-    0.42
+    4.03,
+    0.18
    ],
    "spectral": [
     0.989,
@@ -326,12 +327,12 @@
   "it/JxxTicks.it": {
    "verdict": "pass",
    "level": [
-    0.13,
-    0.16
+    0.12,
+    0.15
    ],
    "spectral": [
     0.998,
-    0.969
+    0.99
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -339,7 +340,7 @@
   "it/LinearSlides.it": {
    "verdict": "pass",
    "level": [
-    0.14,
+    0.13,
     0.11
    ],
    "spectral": [
@@ -352,38 +353,38 @@
   "it/LoopBreak.it": {
    "verdict": "fail",
    "level": [
-    21.27,
-    30.05
+    19.28,
+    0.39
    ],
    "spectral": [
-    0.899,
-    0.57
+    0.99,
+    0.999
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/LoopStartAfterPatternEnd.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    30.04,
-    30.04
+    0.92,
+    0.92
    ],
    "spectral": [
-    0.172,
-    0.172
+    0.994,
+    0.994
    ],
-   "lagMs": 100,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "it/LxxWith0Portamento-Amiga.it": {
    "verdict": "fail",
    "level": [
-    0.13,
-    0.27
+    0.15,
+    0.25
    ],
    "spectral": [
     0.779,
-    0.98
+    0.981
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -391,12 +392,12 @@
   "it/LxxWith0Portamento-Linear.it": {
    "verdict": "fail",
    "level": [
-    0.12,
-    0.27
+    0.13,
+    0.24
    ],
    "spectral": [
-    0.772,
-    0.981
+    0.769,
+    0.982
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -417,12 +418,12 @@
   "it/MultiZxx.it": {
    "verdict": "fail",
    "level": [
-    17.83,
-    17.83
+    17.59,
+    17.59
    ],
    "spectral": [
-    0.507,
-    0.507
+    0.547,
+    0.547
    ],
    "lagMs": -100,
    "since": "8bb6c97159"
@@ -430,11 +431,11 @@
   "it/NoMap.it": {
    "verdict": "pass",
    "level": [
-    0.62,
-    0.21
+    0.59,
+    0.16
    ],
    "spectral": [
-    0.976,
+    0.977,
     1
    ],
    "lagMs": 0,
@@ -443,12 +444,12 @@
   "it/NoMapEffects.it": {
    "verdict": "pass",
    "level": [
-    0.94,
-    0.18
+    0.91,
+    0.12
    ],
    "spectral": [
     0.999,
-    0.994
+    0.995
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -495,11 +496,11 @@
   "it/NoteOffInstr.it": {
    "verdict": "fail",
    "level": [
-    30.28,
+    30.26,
     0
    ],
    "spectral": [
-    0.772,
+    0.774,
     1
    ],
    "lagMs": 20,
@@ -509,7 +510,7 @@
    "verdict": "approximate",
    "level": [
     5.86,
-    0.27
+    0.25
    ],
    "spectral": [
     0.985,
@@ -522,7 +523,7 @@
    "verdict": "approximate",
    "level": [
     3.57,
-    0.16
+    0.14
    ],
    "spectral": [
     0.991,
@@ -532,17 +533,17 @@
    "since": "37aa163666"
   },
   "it/OffsetWithInstr.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    30.95,
-    30.95
+    0.05,
+    0.05
    ],
    "spectral": [
-    0.489,
-    0.489
+    0.995,
+    0.995
    ],
-   "lagMs": 100,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "it/PanReset.it": {
    "verdict": "pass",
@@ -560,12 +561,12 @@
   "it/PanResetInstr.it": {
    "verdict": "fail",
    "level": [
-    31.5,
-    31.6
+    31.47,
+    31.57
    ],
    "spectral": [
-    0.663,
-    0.652
+    0.668,
+    0.657
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -573,12 +574,12 @@
   "it/PanbrelloHold.it": {
    "verdict": "fail",
    "level": [
-    22.25,
-    23.41
+    19.7,
+    20.65
    ],
    "spectral": [
-    0.879,
-    0.885
+    0.806,
+    0.803
    ],
    "lagMs": 100,
    "since": "8bb6c97159"
@@ -587,7 +588,7 @@
    "verdict": "pass",
    "level": [
     1.09,
-    0.22
+    0.07
    ],
    "spectral": [
     0.998,
@@ -599,8 +600,8 @@
   "it/PatternDelays.it": {
    "verdict": "pass",
    "level": [
-    0.04,
-    0.24
+    0.07,
+    0.13
    ],
    "spectral": [
     1,
@@ -616,11 +617,11 @@
     0.14
    ],
    "spectral": [
-    0.956,
+    0.955,
     0.999
    ],
    "lagMs": 0,
-   "since": "5c444a061a-dirty"
+   "since": "8c0b815a0d"
   },
   "it/PitchPanReset.it": {
    "verdict": "pass",
@@ -638,8 +639,8 @@
   "it/PortaCutCompat.it": {
    "verdict": "pass",
    "level": [
-    0.21,
-    0.21
+    0.19,
+    0.19
    ],
    "spectral": [
     0.998,
@@ -651,12 +652,12 @@
   "it/PortaInsNum.it": {
    "verdict": "approximate",
    "level": [
-    1.19,
-    0.4
+    1.17,
+    0.25
    ],
    "spectral": [
     0.915,
-    0.996
+    0.998
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -664,12 +665,12 @@
   "it/PortaInsNumCompat.it": {
    "verdict": "approximate",
    "level": [
-    0.32,
-    0.18
+    0.29,
+    0.17
    ],
    "spectral": [
-    0.849,
-    0.997
+    0.848,
+    0.999
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -677,11 +678,11 @@
   "it/PortaJustStoppedNote.it": {
    "verdict": "pass",
    "level": [
-    0.23,
-    0.11
+    0.19,
+    0.06
    ],
    "spectral": [
-    0.999,
+    1,
     1
    ],
    "lagMs": 0,
@@ -694,8 +695,8 @@
     0.24
    ],
    "spectral": [
-    0.976,
-    0.976
+    0.977,
+    0.977
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -703,14 +704,14 @@
   "it/PortaResetAfterRetrigger.it": {
    "verdict": "fail",
    "level": [
-    18.92,
-    18.6
+    19.17,
+    19.13
    ],
    "spectral": [
-    0.365,
-    0.353
+    0.408,
+    0.395
    ],
-   "lagMs": 10,
+   "lagMs": 30,
    "since": "8bb6c97159"
   },
   "it/PortaSample.it": {
@@ -730,10 +731,10 @@
    "verdict": "approximate",
    "level": [
     2.51,
-    0.16
+    0.11
    ],
    "spectral": [
-    0.901,
+    0.9,
     1
    ],
    "lagMs": 0,
@@ -743,12 +744,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    17.21,
-    16.77
+    13.04,
+    17.09
    ],
    "spectral": [
-    0.946,
-    0.754
+    0.948,
+    0.733
    ],
    "lagMs": -100,
    "since": "8bb6c97159"
@@ -757,72 +758,72 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    4.79,
-    4.98
+    4.52,
+    5.34
    ],
    "spectral": [
-    0.989,
+    0.988,
     0.984
    ],
    "lagMs": 0,
-   "since": "5c444a061a-dirty"
+   "since": "8c0b815a0d-dirty"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "verdict": "fail",
    "level": [
-    16.47,
-    9.23
+    16.31,
+    3.12
    ],
    "spectral": [
-    0.994,
-    0.991
+    0.99,
+    0.99
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/ResetEnvNoteOffOldFx2.it": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    2.97,
-    0.49
+    1.12,
+    0.12
    ],
    "spectral": [
-    0.999,
-    0.995
+    0.953,
+    0.996
    ],
    "lagMs": 0,
-   "since": "dbb307036a"
+   "since": "8c0b815a0d-dirty"
   },
   "it/S7B_StillAppliesFilter.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    37.09,
-    37.09
+    0,
+    0
    ],
    "spectral": [
-    0.418,
-    0.418
+    1,
+    1
    ],
-   "lagMs": -40,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "it/SCx-Reset.it": {
    "verdict": "fail",
    "level": [
-    14.39,
-    14.39
+    14.18,
+    14.18
    ],
    "spectral": [
-    0.93,
-    0.93
+    0.903,
+    0.903
    ],
-   "lagMs": 70,
+   "lagMs": -10,
    "since": "8bb6c97159"
   },
   "it/SampleNumberChange.it": {
    "verdict": "pass",
    "level": [
-    0.27,
+    0.25,
     0.16
    ],
    "spectral": [
@@ -835,25 +836,25 @@
   "it/SampleSustainAfterPorta.it": {
    "verdict": "pass",
    "level": [
-    0.32,
-    0.47
+    0.68,
+    0.37
    ],
    "spectral": [
-    0.944,
-    0.988
+    0.943,
+    0.99
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "5c444a061a"
   },
   "it/SampleSustainAfterPortaCompatGxx.it": {
    "verdict": "approximate",
    "level": [
-    2.96,
-    0.42
+    2.94,
+    0.77
    ],
    "spectral": [
     0.866,
-    0.989
+    0.986
    ],
    "lagMs": 10,
    "since": "dbb307036a"
@@ -861,25 +862,25 @@
   "it/SampleSustainAfterPortaInstrMode.it": {
    "verdict": "approximate",
    "level": [
-    4.13,
-    0.28
+    4.25,
+    0.12
    ],
    "spectral": [
-    0.855,
-    0.995
+    0.858,
+    0.997
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "71b7a27d7e"
   },
   "it/SlideDelay.it": {
    "verdict": "fail",
    "level": [
-    24.41,
-    24.41
+    17.98,
+    17.98
    ],
    "spectral": [
-    0.352,
-    0.352
+    0.449,
+    0.449
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -891,8 +892,8 @@
     0.03
    ],
    "spectral": [
-    0.998,
-    0.997
+    1,
+    0.998
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -900,12 +901,12 @@
   "it/StoppedInstrSwap.it": {
    "verdict": "fail",
    "level": [
-    12.66,
-    12.66
+    12.6,
+    12.6
    ],
    "spectral": [
-    0.648,
-    0.648
+    0.651,
+    0.651
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -913,12 +914,12 @@
   "it/SusAfterLoop.it": {
    "verdict": "pass",
    "level": [
-    0.76,
-    0.99
+    0.13,
+    0.39
    ],
    "spectral": [
-    0.995,
-    0.983
+    1,
+    0.989
    ],
    "lagMs": 0,
    "since": "dbb307036a"
@@ -926,14 +927,14 @@
   "it/SwapNNA.it": {
    "verdict": "fail",
    "level": [
-    24.57,
-    24.57
+    15.95,
+    15.95
    ],
    "spectral": [
-    0.313,
-    0.313
+    0.845,
+    0.845
    ],
-   "lagMs": 0,
+   "lagMs": -100,
    "since": "8bb6c97159"
   },
   "it/VibratoDouble.it": {
@@ -943,7 +944,7 @@
     0.07
    ],
    "spectral": [
-    0.999,
+    1,
     0.999
    ],
    "lagMs": 0,
@@ -991,12 +992,12 @@
   "it/Volume-Macro-Letters.it": {
    "verdict": "fail",
    "level": [
-    16.26,
-    16.26
+    16.38,
+    16.38
    ],
    "spectral": [
-    0.75,
-    0.75
+    0.748,
+    0.748
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1004,12 +1005,12 @@
   "it/ZxxSecrets.it": {
    "verdict": "fail",
    "level": [
-    31.5,
-    31.5
+    26.63,
+    26.63
    ],
    "spectral": [
-    0.474,
-    0.474
+    0.568,
+    0.568
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1030,12 +1031,12 @@
   "it/dct_smp_note_test.it": {
    "verdict": "fail",
    "level": [
-    24.09,
-    24.09
+    23.82,
+    23.82
    ],
    "spectral": [
-    0.591,
-    0.591
+    0.594,
+    0.594
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1043,12 +1044,12 @@
   "it/empty_sample_offset.it": {
    "verdict": "pass",
    "level": [
-    0.37,
-    0.34
+    0.24,
+    0.23
    ],
    "spectral": [
-    0.999,
-    0.999
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -1056,8 +1057,8 @@
   "it/emptyslot.it": {
    "verdict": "pass",
    "level": [
-    0.3,
-    0.36
+    0.27,
+    0.14
    ],
    "spectral": [
     0.996,
@@ -1069,38 +1070,38 @@
   "it/env-flt-max.it": {
    "verdict": "pass",
    "level": [
-    1.1,
-    1.49
+    0.32,
+    0.97
    ],
    "spectral": [
-    0.982,
+    0.986,
     0.975
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/extreme-filter-test-1.it": {
    "verdict": "pass",
    "level": [
-    1.13,
-    1.13
+    1.06,
+    1.06
    ],
    "spectral": [
-    0.961,
-    0.961
+    0.99,
+    0.99
    ],
-   "lagMs": 20,
+   "lagMs": 0,
    "since": "5c444a061a"
   },
   "it/extreme-filter-test-2.it": {
    "verdict": "approximate",
    "level": [
-    3.09,
-    3.09
+    3.06,
+    3.06
    ],
    "spectral": [
-    0.981,
-    0.981
+    0.996,
+    0.996
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1108,12 +1109,12 @@
   "it/filter-7F.it": {
    "verdict": "pass",
    "level": [
-    0.19,
-    0.38
+    0.17,
+    0.2
    ],
    "spectral": [
-    0.997,
-    0.999
+    0.999,
+    1
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1121,8 +1122,8 @@
   "it/filter-nna.it": {
    "verdict": "approximate",
    "level": [
-    3.36,
-    2.19
+    3.32,
+    2.2
    ],
    "spectral": [
     1,
@@ -1135,7 +1136,7 @@
    "verdict": "pass",
    "level": [
     0.43,
-    0.12
+    0.04
    ],
    "spectral": [
     0.995,
@@ -1147,12 +1148,12 @@
   "it/filter-reset-envelope.it": {
    "verdict": "fail",
    "level": [
-    13.26,
-    13.26
+    12.48,
+    12.48
    ],
    "spectral": [
-    0.892,
-    0.892
+    0.877,
+    0.877
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1160,12 +1161,12 @@
   "it/filter-reset.it": {
    "verdict": "pass",
    "level": [
-    0.07,
-    0.14
+    0.05,
+    0.07
    ],
    "spectral": [
     0.995,
-    0.997
+    0.998
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1173,8 +1174,8 @@
   "it/flt-env-carry.it": {
    "verdict": "pass",
    "level": [
-    0.12,
-    0.07
+    0.13,
+    0.04
    ],
    "spectral": [
     0.996,
@@ -1186,8 +1187,8 @@
   "it/fltmacro.it": {
    "verdict": "pass",
    "level": [
-    0.6,
-    0.31
+    0.42,
+    0.08
    ],
    "spectral": [
     0.976,
@@ -1199,12 +1200,12 @@
   "it/freqreset-noins.it": {
    "verdict": "pass",
    "level": [
-    0.08,
-    0.05
+    0.06,
+    0.03
    ],
    "spectral": [
-    0.996,
-    0.996
+    0.997,
+    0.997
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -1225,8 +1226,8 @@
   "it/gxsmp.it": {
    "verdict": "pass",
    "level": [
-    0.25,
-    0.31
+    0.47,
+    0.24
    ],
    "spectral": [
     0.996,
@@ -1238,25 +1239,25 @@
   "it/gxsmp2.it": {
    "verdict": "approximate",
    "level": [
-    2.29,
-    0.23
+    2.19,
+    0.27
    ],
    "spectral": [
-    0.939,
-    0.999
+    0.938,
+    1
    ],
    "lagMs": 0,
-   "since": "5c444a061a"
+   "since": "8c0b815a0d-dirty"
   },
   "it/gxxtest.it": {
    "verdict": "approximate",
    "level": [
-    0.69,
-    1.05
+    0.83,
+    0.25
    ],
    "spectral": [
     0.838,
-    0.992
+    0.994
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1264,8 +1265,8 @@
   "it/ins-flt-porta-reset.it": {
    "verdict": "pass",
    "level": [
-    0.89,
-    0.36
+    0.84,
+    0.11
    ],
    "spectral": [
     0.975,
@@ -1275,75 +1276,75 @@
    "since": "37aa163666"
   },
   "it/ins-oc.it": {
-   "verdict": "fail",
-   "level": [
-    14.01,
-    1.9
-   ],
-   "spectral": [
-    0.774,
-    0.942
-   ],
-   "lagMs": 0,
-   "since": "8bb6c97159"
-  },
-  "it/ins-ox.it": {
-   "verdict": "fail",
-   "level": [
-    10.14,
-    1.6
-   ],
-   "spectral": [
-    0.834,
-    0.954
-   ],
-   "lagMs": 0,
-   "since": "8bb6c97159"
-  },
-  "it/ins-xc.it": {
-   "verdict": "fail",
-   "level": [
-    16.69,
-    1.87
-   ],
-   "spectral": [
-    0.886,
-    0.949
-   ],
-   "lagMs": 0,
-   "since": "8bb6c97159"
-  },
-  "it/ins-xx.it": {
    "verdict": "approximate",
    "level": [
-    0.54,
+    3.17,
+    1.86
+   ],
+   "spectral": [
+    0.952,
+    0.944
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-ox.it": {
+   "verdict": "pass",
+   "level": [
+    0.55,
     1.5
    ],
    "spectral": [
-    0.919,
-    0.966
+    0.997,
+    0.957
    ],
    "lagMs": 0,
-   "since": "dbb307036a"
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-xc.it": {
+   "verdict": "approximate",
+   "level": [
+    3.28,
+    1.83
+   ],
+   "spectral": [
+    0.946,
+    0.951
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-xx.it": {
+   "verdict": "pass",
+   "level": [
+    0.53,
+    1.49
+   ],
+   "spectral": [
+    0.996,
+    0.968
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "it/macro-lastnote.it": {
    "verdict": "fail",
    "level": [
-    20.53,
-    20.53
+    10.49,
+    10.49
    ],
    "spectral": [
-    0.352,
-    0.352
+    0.737,
+    0.737
    ],
-   "lagMs": 100,
+   "lagMs": -10,
    "since": "8bb6c97159"
   },
   "it/noteoff2.it": {
    "verdict": "pass",
    "level": [
-    0.65,
-    0.47
+    0.62,
+    0.13
    ],
    "spectral": [
     1,
@@ -1355,8 +1356,8 @@
   "it/noteoff3.it": {
    "verdict": "approximate",
    "level": [
-    5.68,
-    0.4
+    5.77,
+    0.06
    ],
    "spectral": [
     0.996,
@@ -1368,12 +1369,12 @@
   "it/porta-offset.it": {
    "verdict": "approximate",
    "level": [
-    1.9,
-    2.95
+    1.88,
+    2.94
    ],
    "spectral": [
     0.949,
-    0.945
+    0.944
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1381,8 +1382,8 @@
   "it/retrig-short.it": {
    "verdict": "pass",
    "level": [
-    0.35,
-    0.35
+    0.19,
+    0.19
    ],
    "spectral": [
     1,
@@ -1395,37 +1396,37 @@
    "verdict": "approximate",
    "level": [
     3.72,
-    1.59
+    1.56
    ],
    "spectral": [
     0.897,
-    0.926
+    0.935
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/s77.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    10.73,
-    0.84
+    1.01,
+    0.56
    ],
    "spectral": [
-    0.745,
+    0.985,
     0.998
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "it/s7xinsnum.it": {
    "verdict": "pass",
    "level": [
-    0.41,
-    0.59
+    0.27,
+    0.31
    ],
    "spectral": [
-    0.99,
-    0.99
+    0.996,
+    0.991
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1433,28 +1434,28 @@
   "it/sbx-priority.it": {
    "verdict": "fail",
    "level": [
-    36.77,
+    32.06,
     31.82
    ],
    "spectral": [
-    0.997,
-    1
+    0.984,
+    0.99
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/scx.it": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    1.75,
-    1.74
+    2.01,
+    1
    ],
    "spectral": [
     0.998,
-    0.939
+    0.965
    ],
    "lagMs": 0,
-   "since": "71b7a27d7e"
+   "since": "8c0b815a0d-dirty"
   },
   "it/surround-pan.it": {
    "verdict": "approximate",
@@ -1463,8 +1464,8 @@
     5.43
    ],
    "spectral": [
-    0.993,
-    0.897
+    0.994,
+    0.898
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1472,28 +1473,29 @@
   "it/swaptest.it": {
    "verdict": "fail",
    "level": [
-    20.54,
-    20.54
+    20.1,
+    20.1
    ],
    "spectral": [
-    0.877,
-    0.877
+    0.884,
+    0.884
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/swing1.it": {
    "verdict": "approximate",
+   "random": true,
    "level": [
-    5.88,
-    5.88
+    5.69,
+    5.69
    ],
    "spectral": [
     0.994,
     0.994
    ],
    "lagMs": 0,
-   "since": "5c444a061a-dirty"
+   "since": "8c0b815a0d-dirty"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1512,40 +1514,40 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    8.51,
-    8.51
+    7.91,
+    7.91
    ],
    "spectral": [
-    0.95,
-    0.95
+    0.949,
+    0.949
    ],
-   "lagMs": 90,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    7.14,
-    7.14
+    8.1,
+    8.1
    ],
    "spectral": [
-    0.986,
-    0.986
+    0.942,
+    0.942
    ],
-   "lagMs": 0,
+   "lagMs": 90,
    "since": "8bb6c97159"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    8.41,
-    8.41
+    8.58,
+    8.58
    ],
    "spectral": [
-    0.982,
-    0.982
+    0.985,
+    0.985
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1554,11 +1556,11 @@
    "verdict": "approximate",
    "level": [
     0.68,
-    5.45
+    5.34
    ],
    "spectral": [
     0.999,
-    0.998
+    0.997
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -1567,14 +1569,14 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.9,
-    2.44
+    5.71,
+    2.3
    ],
    "spectral": [
-    0.988,
-    0.989
+    0.989,
+    0.99
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "5c444a061a"
   },
   "it/vibrato-oldfx.it": {
@@ -1582,25 +1584,24 @@
    "random": true,
    "level": [
     0.59,
-    0.73
+    0.6
    ],
    "spectral": [
-    0.961,
-    0.977
+    0.962,
+    0.989
    ],
    "lagMs": 0,
    "since": "5c444a061a"
   },
   "it/vibrato.it": {
    "verdict": "pass",
-   "random": true,
    "level": [
-    0.43,
-    0.55
+    0.35,
+    0.45
    ],
    "spectral": [
-    0.983,
-    0.984
+    0.984,
+    0.99
    ],
    "lagMs": 0,
    "since": "71b7a27d7e"
@@ -1608,28 +1609,28 @@
   "it/vol-env-carry.it": {
    "verdict": "fail",
    "level": [
-    7.22,
-    0.17
+    7.21,
+    0.13
    ],
    "spectral": [
-    0.844,
+    0.845,
     0.999
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/weirdloop.it": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    33.21,
-    33.21
+    0.27,
+    0.27
    ],
    "spectral": [
-    1,
-    1
+    0.999,
+    0.999
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "mod/AmigaLimitsFinetune.mod": {
    "verdict": "pass",
@@ -1638,7 +1639,7 @@
     0.24
    ],
    "spectral": [
-    0.953,
+    0.949,
     0.992
    ],
    "lagMs": 0,
@@ -1647,12 +1648,12 @@
   "mod/ArpWraparound.mod": {
    "verdict": "fail",
    "level": [
-    0.85,
-    0.83
+    0.88,
+    0.95
    ],
    "spectral": [
-    0.512,
-    0.959
+    0.515,
+    0.947
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1660,12 +1661,12 @@
   "mod/DelayBreak.mod": {
    "verdict": "fail",
    "level": [
-    4.46,
-    7.8
+    4.53,
+    7.85
    ],
    "spectral": [
     0.966,
-    0.879
+    0.877
    ],
    "lagMs": 50,
    "since": "8bb6c97159"
@@ -1673,12 +1674,12 @@
   "mod/InstrDelay.mod": {
    "verdict": "pass",
    "level": [
-    1,
-    1.06
+    0.85,
+    0.86
    ],
    "spectral": [
-    0.964,
-    0.993
+    0.965,
+    0.997
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1686,8 +1687,8 @@
   "mod/InstrSwapRetrigger.mod": {
    "verdict": "pass",
    "level": [
-    0.33,
-    0.34
+    0.3,
+    0.31
    ],
    "spectral": [
     0.998,
@@ -1697,29 +1698,29 @@
    "since": "5c444a061a"
   },
   "mod/NoteDelay-NextRow.mod": {
-   "verdict": "approximate",
+   "verdict": "fail",
    "level": [
-    1.96,
-    1.29
+    2.07,
+    1.12
    ],
    "spectral": [
-    0.805,
-    0.964
+    0.761,
+    0.985
    ],
-   "lagMs": 10,
-   "since": "5c444a061a"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "mod/PTInstrSwap.mod": {
    "verdict": "pass",
    "level": [
-    0.76,
-    0.6
+    0.92,
+    0.76
    ],
    "spectral": [
-    0.984,
-    0.984
+    0.987,
+    0.988
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "5c444a061a"
   },
   "mod/PTInstrVolume.mod": {
@@ -1742,8 +1743,8 @@
     1.79
    ],
    "spectral": [
-    0.952,
-    0.951
+    0.951,
+    0.95
    ],
    "lagMs": 30,
    "since": "5c444a061a"
@@ -1751,12 +1752,12 @@
   "mod/PTRetrigger.mod": {
    "verdict": "approximate",
    "level": [
-    4.51,
-    2.32
+    4.77,
+    2.84
    ],
    "spectral": [
-    0.959,
-    0.975
+    0.962,
+    0.985
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1764,8 +1765,8 @@
   "mod/PTStoppedSwap.mod": {
    "verdict": "pass",
    "level": [
-    0.56,
-    0.12
+    0.55,
+    0.09
    ],
    "spectral": [
     0.978,
@@ -1777,11 +1778,11 @@
   "mod/PTSwapEmpty.mod": {
    "verdict": "fail",
    "level": [
-    6.31,
-    3.6
+    6.2,
+    3.66
    ],
    "spectral": [
-    0.966,
+    0.965,
     0.979
    ],
    "lagMs": 0,
@@ -1790,12 +1791,12 @@
   "mod/PTSwapNoLoop.mod": {
    "verdict": "pass",
    "level": [
-    0.78,
-    1.05
+    1.27,
+    1.17
    ],
    "spectral": [
-    0.986,
-    0.983
+    0.987,
+    0.988
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1804,7 +1805,7 @@
    "verdict": "pass",
    "level": [
     0.27,
-    0.24
+    0.22
    ],
    "spectral": [
     0.981,
@@ -1816,12 +1817,12 @@
   "mod/PatternDelaysRetrig.mod": {
    "verdict": "pass",
    "level": [
-    1.13,
-    1.2
+    1.14,
+    1.13
    ],
    "spectral": [
-    0.992,
-    0.992
+    0.993,
+    0.994
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1829,12 +1830,12 @@
   "mod/PatternJump.mod": {
    "verdict": "pass",
    "level": [
-    1.02,
-    1.06
+    1.11,
+    1.15
    ],
    "spectral": [
-    0.976,
-    0.976
+    0.975,
+    0.975
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -1842,8 +1843,8 @@
   "mod/PortaSmpChange.mod": {
    "verdict": "pass",
    "level": [
-    0.75,
-    1.48
+    0.86,
+    1.14
    ],
    "spectral": [
     0.988,
@@ -1855,11 +1856,11 @@
   "mod/PortaSwapPT.mod": {
    "verdict": "pass",
    "level": [
-    0.44,
-    0.46
+    0.36,
+    0.4
    ],
    "spectral": [
-    0.987,
+    0.988,
     0.995
    ],
    "lagMs": 0,
@@ -1872,8 +1873,8 @@
     0.02
    ],
    "spectral": [
-    0.995,
-    0.995
+    0.996,
+    0.996
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1881,8 +1882,8 @@
   "mod/TempoChange.mod": {
    "verdict": "approximate",
    "level": [
-    3.72,
-    1.67
+    3.98,
+    1.86
    ],
    "spectral": [
     0.936,
@@ -1894,25 +1895,25 @@
   "mod/VibratoReset.mod": {
    "verdict": "approximate",
    "level": [
-    2.3,
-    1.26
+    2.33,
+    1.33
    ],
    "spectral": [
-    0.962,
-    0.951
+    0.961,
+    0.957
    ],
-   "lagMs": 50,
+   "lagMs": 40,
    "since": "5c444a061a"
   },
   "mod/finetune.mod": {
    "verdict": "pass",
    "level": [
-    1.24,
-    1.28
+    1.3,
+    1.34
    ],
    "spectral": [
     0.975,
-    0.992
+    0.99
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1920,12 +1921,12 @@
   "mod/ptoffset.mod": {
    "verdict": "pass",
    "level": [
-    0.3,
-    0.35
+    0.33,
+    0.37
    ],
    "spectral": [
-    0.992,
-    0.992
+    0.991,
+    0.991
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1933,8 +1934,8 @@
   "s3m/AdlibZeroVolumeNote.s3m": {
    "verdict": "pass",
    "level": [
-    0.42,
-    0.42
+    0.41,
+    0.41
    ],
    "spectral": [
     0.999,
@@ -1950,8 +1951,8 @@
     0.11
    ],
    "spectral": [
-    0.623,
-    0.634
+    0.643,
+    0.654
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1963,8 +1964,8 @@
     0.05
    ],
    "spectral": [
-    0.996,
-    0.996
+    0.997,
+    0.997
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1976,8 +1977,8 @@
     0.12
    ],
    "spectral": [
-    0.998,
-    0.998
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2011,12 +2012,12 @@
   "s3m/OffsetLoopWraparound.s3m": {
    "verdict": "pass",
    "level": [
-    0.19,
-    0.97
+    0.18,
+    0.5
    ],
    "spectral": [
-    0.997,
-    0.979
+    0.999,
+    0.997
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2024,8 +2025,8 @@
   "s3m/OffsetPastSampleEnd.s3m": {
    "verdict": "pass",
    "level": [
-    0.28,
-    0.18
+    0.16,
+    0.52
    ],
    "spectral": [
     0.999,
@@ -2050,12 +2051,12 @@
   "s3m/OxxMemoryWithRetrig.s3m": {
    "verdict": "pass",
    "level": [
-    0.45,
-    0.45
+    0.36,
+    0.37
    ],
    "spectral": [
-    0.998,
-    0.998
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2076,12 +2077,12 @@
   "s3m/PatternDelays.s3m": {
    "verdict": "pass",
    "level": [
-    0.06,
-    0.49
+    0.08,
+    0.38
    ],
    "spectral": [
-    0.999,
-    0.997
+    1,
+    0.998
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2089,12 +2090,12 @@
   "s3m/PatternDelaysRetrig.s3m": {
    "verdict": "approximate",
    "level": [
-    4.79,
+    4.75,
     0.82
    ],
    "spectral": [
-    0.859,
-    0.999
+    0.862,
+    1
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2107,7 +2108,7 @@
    ],
    "spectral": [
     0.994,
-    0.988
+    0.989
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2115,12 +2116,12 @@
   "s3m/PeriodLimitUpper.s3m": {
    "verdict": "approximate",
    "level": [
-    1.35,
+    1.34,
     2.4
    ],
    "spectral": [
-    0.845,
-    0.994
+    0.846,
+    0.995
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2128,12 +2129,12 @@
   "s3m/PortaAfterArp.s3m": {
    "verdict": "approximate",
    "level": [
-    0.45,
-    0.59
+    0.53,
+    0.51
    ],
    "spectral": [
-    0.938,
-    0.99
+    0.937,
+    0.997
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2141,8 +2142,8 @@
   "s3m/PortaSmpChange.s3m": {
    "verdict": "pass",
    "level": [
-    0.29,
-    0.25
+    0.26,
+    0.22
    ],
    "spectral": [
     0.993,
@@ -2154,8 +2155,8 @@
   "s3m/RetrigAfterNoteCut.s3m": {
    "verdict": "pass",
    "level": [
-    0.12,
-    0.12
+    0.11,
+    0.14
    ],
    "spectral": [
     1,
@@ -2168,11 +2169,11 @@
    "verdict": "pass",
    "level": [
     0.61,
-    1.54
+    1.16
    ],
    "spectral": [
     0.997,
-    0.986
+    0.99
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2180,12 +2181,12 @@
   "s3m/TonePortamentoWithAdlibNote.s3m": {
    "verdict": "approximate",
    "level": [
-    1.08,
-    1.08
+    1.03,
+    1.03
    ],
    "spectral": [
-    0.895,
-    0.895
+    0.896,
+    0.896
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -2206,64 +2207,64 @@
   "s3m/weirdloop.s3m": {
    "verdict": "fail",
    "level": [
-    13.1,
-    13.16
+    6.26,
+    6.31
    ],
    "spectral": [
-    0.9,
-    0.9
+    0.831,
+    0.832
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "xm/3xx-no-old-samp.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    29.76,
-    20.57
+    0.86,
+    0.04
    ],
    "spectral": [
-    0.322,
-    0.615
+    1,
+    1
    ],
-   "lagMs": -90,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "xm/3xxins.xm": {
    "verdict": "pass",
    "level": [
-    1.09,
-    0.32
+    1.37,
+    0.89
    ],
    "spectral": [
-    0.993,
+    0.994,
     0.999
    ],
    "lagMs": 0,
    "since": "37aa163666"
   },
   "xm/ArpSlide.xm": {
-   "verdict": "fail",
+   "verdict": "approximate",
    "level": [
-    1.19,
-    0.96
+    1,
+    1.11
    ],
    "spectral": [
-    0.76,
-    0.938
+    0.861,
+    0.946
    ],
-   "lagMs": -10,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "xm/Arpeggio.xm": {
    "verdict": "fail",
    "level": [
-    0.18,
-    0.47
+    0.28,
+    0.19
    ],
    "spectral": [
-    0.612,
-    0.98
+    0.61,
+    0.991
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -2271,11 +2272,11 @@
   "xm/ArpeggioClamp.xm": {
    "verdict": "fail",
    "level": [
-    0.45,
-    0.31
+    0.56,
+    0.12
    ],
    "spectral": [
-    0.166,
+    0.243,
     0.997
    ],
    "lagMs": 0,
@@ -2284,28 +2285,28 @@
   "xm/AutoVibratoSweepKeyOff.xm": {
    "verdict": "pass",
    "level": [
-    0.52,
-    0.33
+    0.06,
+    0.06
    ],
    "spectral": [
-    0.994,
+    0.995,
     0.999
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "xm/BidiPrecision.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    23.27,
-    23.27
+    0.25,
+    0.25
    ],
    "spectral": [
-    0.676,
-    0.676
+    0.99,
+    0.99
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/DelayCombination.xm": {
    "verdict": "pass",
@@ -2347,27 +2348,27 @@
    "since": "37aa163666"
   },
   "xm/EnvLoops.xm": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    3.55,
-    0.94
+    0.82,
+    0.14
    ],
    "spectral": [
-    0.995,
-    0.994
+    0.999,
+    0.995
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/EnvOff.xm": {
    "verdict": "pass",
    "level": [
-    2.12,
-    0.69
+    2.39,
+    0.37
    ],
    "spectral": [
-    0.987,
-    1
+    0.989,
+    0.999
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -2375,12 +2376,12 @@
   "xm/FT2PanLaw.xm": {
    "verdict": "pass",
    "level": [
-    0.51,
-    0.53
+    0.11,
+    0.11
    ],
    "spectral": [
     0.996,
-    0.995
+    0.996
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -2388,11 +2389,11 @@
   "xm/FadeoutPickup.xm": {
    "verdict": "fail",
    "level": [
-    6.05,
-    0.23
+    6.11,
+    0.02
    ],
    "spectral": [
-    0.99,
+    0.989,
     1
    ],
    "lagMs": 0,
@@ -2414,12 +2415,12 @@
   "xm/Finetune-Precision.xm": {
    "verdict": "pass",
    "level": [
-    0.24,
-    0.45
+    0.16,
+    0.88
    ],
    "spectral": [
     0.995,
-    1
+    0.999
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -2427,12 +2428,12 @@
   "xm/FreqWraparound.xm": {
    "verdict": "fail",
    "level": [
-    12.25,
-    2.35
+    13.69,
+    3.93
    ],
    "spectral": [
-    0.642,
-    0.838
+    0.651,
+    0.848
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -2440,103 +2441,103 @@
   "xm/Glissando.xm": {
    "verdict": "pass",
    "level": [
-    1.46,
-    1.07
+    0.68,
+    1.4
    ],
    "spectral": [
-    0.99,
+    0.993,
     0.992
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "8bb6c97159"
   },
   "xm/GlobalVolume.xm": {
-   "verdict": "pass",
+   "verdict": "approximate",
    "level": [
-    0.69,
-    2.48
+    1.45,
+    4.84
    ],
    "spectral": [
     0.997,
     0.997
    ],
    "lagMs": 0,
-   "since": "37aa163666"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/KeyOff2.xm": {
    "verdict": "pass",
    "level": [
-    0.53,
-    1.62
+    0.27,
+    0.72
    ],
    "spectral": [
-    0.995,
-    0.967
+    0.996,
+    0.976
    ],
    "lagMs": 0,
    "since": "37aa163666"
   },
   "xm/NoteLimit.xm": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    2.41,
-    0.77
+    1.79,
+    1.34
    ],
    "spectral": [
-    0.921,
-    0.99
+    0.963,
+    0.992
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/NoteLimit2.xm": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    1.7,
-    0.57
+    0.69,
+    0.54
    ],
    "spectral": [
-    0.874,
-    1
+    0.95,
+    0.998
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/NoteOff.xm": {
    "verdict": "pass",
    "level": [
-    0.66,
-    0.57
+    0.65,
+    0.06
    ],
    "spectral": [
-    0.963,
-    0.998
+    0.971,
+    1
    ],
    "lagMs": 0,
    "since": "5c444a061a"
   },
   "xm/NoteOff2.xm": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    1.33,
-    1.37
+    0.79,
+    0.38
    ],
    "spectral": [
-    0.993,
-    0.926
+    0.994,
+    0.966
    ],
    "lagMs": 0,
-   "since": "37aa163666"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/NoteOffFadeNoEnv.xm": {
    "verdict": "pass",
    "level": [
-    1.25,
-    1.74
+    1.1,
+    1.55
    ],
    "spectral": [
-    0.99,
-    0.993
+    0.992,
+    0.992
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -2544,8 +2545,8 @@
   "xm/NoteOffInstrChange.xm": {
    "verdict": "pass",
    "level": [
-    0.84,
-    0.63
+    0.57,
+    0.94
    ],
    "spectral": [
     0.999,
@@ -2557,12 +2558,12 @@
   "xm/NoteOffVolume.xm": {
    "verdict": "pass",
    "level": [
-    0.36,
-    0.29
+    0.69,
+    0.03
    ],
    "spectral": [
-    0.999,
-    0.999
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -2570,8 +2571,8 @@
   "xm/Off-Porta.xm": {
    "verdict": "approximate",
    "level": [
-    4.19,
-    0.29
+    0.29,
+    0.05
    ],
    "spectral": [
     0.921,
@@ -2583,34 +2584,34 @@
   "xm/OffDelay.xm": {
    "verdict": "pass",
    "level": [
-    2.21,
-    1.69
+    2.02,
+    0.94
    ],
    "spectral": [
-    0.993,
-    0.972
+    0.994,
+    0.978
    ],
    "lagMs": 0,
    "since": "37aa163666"
   },
   "xm/OffsetRange.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    26.04,
-    21.39
+    0.04,
+    0.04
    ],
    "spectral": [
-    0.687,
-    0.583
+    1,
+    1
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/OffsetWithoutNote.xm": {
    "verdict": "pass",
    "level": [
-    0.73,
-    0.73
+    0.65,
+    0.65
    ],
    "spectral": [
     0.999,
@@ -2622,12 +2623,12 @@
   "xm/PanMemory.xm": {
    "verdict": "fail",
    "level": [
-    10.63,
-    13.38
+    24.94,
+    26.11
    ],
    "spectral": [
-    0.988,
-    0.986
+    0.428,
+    0.737
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -2646,17 +2647,17 @@
    "since": "37aa163666"
   },
   "xm/PanOff.xm": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    4.51,
-    3.78
+    0.77,
+    1.63
    ],
    "spectral": [
-    0.925,
-    0.936
+    0.996,
+    0.986
    ],
    "lagMs": 0,
-   "since": "37aa163666"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PanSlideMem.xm": {
    "verdict": "pass",
@@ -2672,52 +2673,52 @@
    "since": "8bb6c97159"
   },
   "xm/PanSlideZero.xm": {
-   "verdict": "pass",
+   "verdict": "fail",
    "level": [
-    1.42,
-    1.77
+    4.61,
+    4.61
    ],
    "spectral": [
-    0.955,
-    0.945
+    0.821,
+    0.796
    ],
    "lagMs": 0,
-   "since": "37aa163666"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PanSustainRelease.xm": {
    "verdict": "fail",
    "level": [
-    26.35,
-    34.5
+    40,
+    40
    ],
    "spectral": [
-    0.4,
-    0.194
+    0,
+    0
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "xm/PatLoop-Break.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    23.6,
-    23.6
+    0.08,
+    0.08
    ],
    "spectral": [
-    0.552,
-    0.552
+    1,
+    1
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PatLoop-Infinite.xm": {
    "verdict": "approximate",
    "level": [
-    4.7,
-    0.23
+    4.62,
+    0.19
    ],
    "spectral": [
-    0.995,
+    0.997,
     0.999
    ],
    "lagMs": 0,
@@ -2726,12 +2727,12 @@
   "xm/PatLoop-Jumps.xm": {
    "verdict": "fail",
    "level": [
-    15.36,
-    13.07
+    20.38,
+    21.48
    ],
    "spectral": [
-    0.797,
-    0.6
+    0.999,
+    0.996
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -2739,63 +2740,63 @@
   "xm/PatLoop-Nested.xm": {
    "verdict": "approximate",
    "level": [
-    5.31,
-    4.8
+    5.24,
+    2.03
    ],
    "spectral": [
-    0.817,
-    0.884
+    0.993,
+    0.957
    ],
    "lagMs": 0,
    "since": "37aa163666"
   },
   "xm/PatLoop-Overflow.xm": {
-   "verdict": "approximate",
+   "verdict": "fail",
    "level": [
-    2.78,
-    2.78
+    18.31,
+    18.31
    ],
    "spectral": [
-    0.998,
-    0.998
+    0.543,
+    0.543
    ],
-   "lagMs": 0,
-   "since": "8bb6c97159"
+   "lagMs": -100,
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PatLoop-Various.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    39.07,
-    39.07
+    0.28,
+    0.28
    ],
    "spectral": [
-    0.126,
-    0.126
+    0.999,
+    0.999
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PatLoop-Weird.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    33.45,
-    33.45
+    0.27,
+    0.27
    ],
    "spectral": [
-    1,
-    1
+    0.999,
+    0.999
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PatternDelay-NoteDelay.xm": {
    "verdict": "fail",
    "level": [
-    25.08,
-    1.17
+    24.83,
+    1.04
    ],
    "spectral": [
-    0.636,
+    0.63,
     0.996
    ],
    "lagMs": 0,
@@ -2804,11 +2805,11 @@
   "xm/PatternDelays.xm": {
    "verdict": "pass",
    "level": [
-    0.52,
-    1.02
+    0.55,
+    0.69
    ],
    "spectral": [
-    0.999,
+    1,
     0.999
    ],
    "lagMs": 0,
@@ -2817,11 +2818,11 @@
   "xm/PatternDelaysRetrig.xm": {
    "verdict": "pass",
    "level": [
-    0.38,
-    0.29
+    0.3,
+    0.05
    ],
    "spectral": [
-    0.949,
+    0.95,
     0.998
    ],
    "lagMs": 10,
@@ -2830,11 +2831,11 @@
   "xm/Pickup.xm": {
    "verdict": "fail",
    "level": [
-    9.8,
-    1.25
+    10.78,
+    1.08
    ],
    "spectral": [
-    0.976,
+    0.959,
     0.998
    ],
    "lagMs": 0,
@@ -2843,8 +2844,8 @@
   "xm/Porta-LinkMem.xm": {
    "verdict": "pass",
    "level": [
-    0.23,
-    0.21
+    0.03,
+    0.05
    ],
    "spectral": [
     0.995,
@@ -2854,36 +2855,36 @@
    "since": "37aa163666"
   },
   "xm/Porta-Pickup.xm": {
-   "verdict": "fail",
+   "verdict": "approximate",
    "level": [
-    11.48,
-    0.31
+    4.44,
+    0.25
    ],
    "spectral": [
-    0.729,
-    0.999
+    0.837,
+    1
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PortaDelay.xm": {
    "verdict": "approximate",
    "level": [
-    5.87,
-    0.29
+    0.43,
+    0.07
    ],
    "spectral": [
-    0.802,
-    0.999
+    0.924,
+    0.998
    ],
    "lagMs": 0,
-   "since": "5c444a061a"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/PortaJustStoppedNote.xm": {
    "verdict": "pass",
    "level": [
-    0.33,
-    0.28
+    0.19,
+    0.08
    ],
    "spectral": [
     1,
@@ -2908,12 +2909,12 @@
   "xm/RetrigFade.xm": {
    "verdict": "approximate",
    "level": [
-    0.97,
-    0.46
+    1.13,
+    0.27
    ],
    "spectral": [
-    0.868,
-    0.995
+    0.869,
+    0.986
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -2921,51 +2922,51 @@
   "xm/RetrigTick0.xm": {
    "verdict": "fail",
    "level": [
-    7.06,
-    2.95
+    7.14,
+    2.24
    ],
    "spectral": [
-    0.89,
-    0.853
+    0.891,
+    0.88
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "xm/SampleChange.xm": {
-   "verdict": "approximate",
-   "level": [
-    5.55,
-    0.53
-   ],
-   "spectral": [
-    0.995,
-    0.996
-   ],
-   "lagMs": 0,
-   "since": "37aa163666"
-  },
-  "xm/SamplePortaInInstrument.xm": {
    "verdict": "fail",
    "level": [
-    36.52,
-    36.52
+    13.22,
+    0.43
    ],
    "spectral": [
-    0.519,
-    0.519
+    0.785,
+    0.995
    ],
-   "lagMs": -100,
-   "since": "8bb6c97159"
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/SamplePortaInInstrument.xm": {
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "xm/SetEnvPos.xm": {
    "verdict": "fail",
    "level": [
-    39.4,
-    22.74
+    36.04,
+    0
    ],
    "spectral": [
     0.566,
-    0.571
+    1
    ],
    "lagMs": 100,
    "since": "8bb6c97159"
@@ -2973,12 +2974,12 @@
   "xm/TonePortamentoMemory.xm": {
    "verdict": "pass",
    "level": [
-    0.23,
-    0.37
+    0.29,
+    0.1
    ],
    "spectral": [
     0.952,
-    0.994
+    0.996
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -2986,24 +2987,24 @@
   "xm/TremoloVibrato.xm": {
    "verdict": "fail",
    "level": [
-    11.82,
-    1
+    11.61,
+    0.95
    ],
    "spectral": [
-    0.936,
+    0.939,
     0.995
    ],
-   "lagMs": 0,
+   "lagMs": -10,
    "since": "8bb6c97159"
   },
   "xm/TremoloWaveforms.xm": {
    "verdict": "fail",
    "level": [
-    8.87,
-    0.59
+    8.57,
+    0.11
    ],
    "spectral": [
-    0.985,
+    0.988,
     0.995
    ],
    "lagMs": 0,
@@ -3012,12 +3013,12 @@
   "xm/Tremor.xm": {
    "verdict": "fail",
    "level": [
-    16.29,
-    0.91
+    16.07,
+    0.1
    ],
    "spectral": [
     0.751,
-    0.995
+    0.996
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -3025,12 +3026,12 @@
   "xm/TremorInstr.xm": {
    "verdict": "fail",
    "level": [
-    30.98,
-    2.72
+    30.77,
+    0.06
    ],
    "spectral": [
-    0.514,
-    0.998
+    0.511,
+    0.999
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -3038,8 +3039,8 @@
   "xm/TremorRecover.xm": {
    "verdict": "fail",
    "level": [
-    13.06,
-    0.26
+    13.19,
+    0.02
    ],
    "spectral": [
     0.988,
@@ -3051,11 +3052,11 @@
   "xm/VibratoCombinations.xm": {
    "verdict": "pass",
    "level": [
-    0.47,
-    0.3
+    0.32,
+    0.04
    ],
    "spectral": [
-    0.988,
+    0.989,
     0.999
    ],
    "lagMs": 0,
@@ -3064,8 +3065,8 @@
   "xm/VibratoDouble.xm": {
    "verdict": "pass",
    "level": [
-    0.45,
-    0.32
+    0.31,
+    0.06
    ],
    "spectral": [
     0.998,
@@ -3077,12 +3078,12 @@
   "xm/VibratoWaveforms.xm": {
    "verdict": "pass",
    "level": [
-    0.31,
-    0.33
+    0.71,
+    0.49
    ],
    "spectral": [
-    0.947,
-    0.996
+    0.948,
+    0.997
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -3090,11 +3091,11 @@
   "xm/VolColDelay.xm": {
    "verdict": "approximate",
    "level": [
-    5.37,
-    0.3
+    5.24,
+    0.14
    ],
    "spectral": [
-    0.971,
+    0.97,
     1
    ],
    "lagMs": 0,
@@ -3103,38 +3104,38 @@
   "xm/delay1.xm": {
    "verdict": "approximate",
    "level": [
-    5.59,
-    1.41
+    3.74,
+    0.68
    ],
    "spectral": [
-    0.926,
-    0.998
-   ],
-   "lagMs": 0,
-   "since": "37aa163666"
-  },
-  "xm/delay2.xm": {
-   "verdict": "approximate",
-   "level": [
-    2.77,
-    2.77
-   ],
-   "spectral": [
-    0.999,
+    0.902,
     0.999
    ],
    "lagMs": 0,
    "since": "37aa163666"
   },
+  "xm/delay2.xm": {
+   "verdict": "pass",
+   "level": [
+    0.07,
+    0.07
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
   "xm/delay3.xm": {
    "verdict": "approximate",
    "level": [
-    3.48,
-    2.03
+    2.63,
+    0.68
    ],
    "spectral": [
     0.981,
-    0.977
+    0.982
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -3142,38 +3143,38 @@
   "xm/delaycut.xm": {
    "verdict": "fail",
    "level": [
-    6.6,
-    0.89
+    6.19,
+    0.34
    ],
    "spectral": [
-    0.994,
-    0.988
+    0.995,
+    0.991
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "xm/envretrig.xm": {
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    15.03,
-    0.36
+    2.33,
+    0.15
    ],
    "spectral": [
-    0.679,
+    0.999,
     1
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "8c0b815a0d-dirty"
   },
   "xm/finetune.xm": {
    "verdict": "approximate",
    "level": [
-    0.3,
-    0.38
+    0.27,
+    0.13
    ],
    "spectral": [
-    0.922,
-    0.995
+    0.924,
+    0.996
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -3181,51 +3182,51 @@
   "xm/key_off.xm": {
    "verdict": "pass",
    "level": [
-    1.37,
-    0.47
+    0.87,
+    0.09
    ],
    "spectral": [
-    0.997,
-    0.999
+    0.998,
+    1
    ],
    "lagMs": 0,
    "since": "37aa163666"
   },
   "xm/keyoff+instr.xm": {
-   "verdict": "approximate",
-   "level": [
-    4.91,
-    1.96
-   ],
-   "spectral": [
-    0.978,
-    0.972
-   ],
-   "lagMs": 30,
-   "since": "37aa163666"
-  },
-  "xm/lowest.xm": {
    "verdict": "pass",
    "level": [
-    0.33,
-    0.27
+    1.31,
+    1.2
    ],
    "spectral": [
-    0.947,
-    0.955
+    0.992,
+    0.977
    ],
    "lagMs": 0,
-   "since": "37aa163666"
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/lowest.xm": {
+   "verdict": "fail",
+   "level": [
+    6.23,
+    2.9
+   ],
+   "spectral": [
+    0.86,
+    0.956
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
   },
   "xm/pathead.xm": {
    "verdict": "pass",
    "level": [
-    0.26,
-    0.26
+    0.14,
+    0.14
    ],
    "spectral": [
-    0.983,
-    0.983
+    0.982,
+    0.982
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -3233,12 +3234,12 @@
   "xm/porta-delay.xm": {
    "verdict": "pass",
    "level": [
-    0.5,
-    0.64
+    0.42,
+    0.05
    ],
    "spectral": [
-    0.978,
-    0.999
+    0.995,
+    1
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -3246,12 +3247,12 @@
   "xm/porta-offset.xm": {
    "verdict": "pass",
    "level": [
-    0.53,
-    1.07
+    0.34,
+    0.16
    ],
    "spectral": [
-    0.998,
-    0.993
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -3259,12 +3260,12 @@
   "xm/retrig.xm": {
    "verdict": "fail",
    "level": [
-    21.02,
-    11.38
+    21.18,
+    3.89
    ],
    "spectral": [
-    0.699,
-    0.803
+    0.711,
+    0.884
    ],
    "lagMs": 0,
    "since": "8bb6c97159"

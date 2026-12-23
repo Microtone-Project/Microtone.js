@@ -1539,10 +1539,11 @@ S $6x and S $Ex are orthogonal: when S $Ex is active the current row repeats `$x
 | $C | Pitch Envelope On | Enables the currently active note's pitch envelope  |
 | $D | Filter Envelope Off | Disables the currently active note's filter envelope |
 | $E | Filter Envelope On | Enables the currently active note's filter envelope  |
+| $F | Envelope Position | `S $7Fxx`: puts the currently active note's envelopes at tick $xx; $00 starts the note's envelopes over, $FF beside a note strikes it without starting them over |
 
 When the instrument have both pitch and filter envelopes defined, $B/$C toggles pitch envelope only.
 
-**Compatibility.** For $x in 0..$C, IT `S7x` maps directly. $D and $E differs from MPTM and unique to Taud
+**Compatibility.** For $x in 0..$C, IT `S7x` maps directly. $D and $E differs from MPTM and unique to Taud, and so is $F (FastTracker 2's `Lxx` maps to it)
 
 **Implementation.** Engines maintain a *mixer-private* background-voice pool per playhead, separate from the addressable foreground voices. When a fresh note retriggers a still-active foreground voice, the engine reads the effective NNA — the per-voice override set by `S $73..$76` if present, otherwise the instrument's default NNA (instrument record byte 186, low two bits) — and acts on the displaced voice as follows:
 
@@ -1571,11 +1572,19 @@ For an instrument that wants that release on **every** note rather than on one, 
 - `$7B / $7C` — **pitch** envelope off / on, *when the instrument defines a pitch envelope*. On an instrument that defines only a filter envelope (the IT case where the single pitch/filter slot is flagged as a filter env), `$7B / $7C` fall back to toggling that filter envelope — this is the IT "pitch or filter envelope" semantics. When the instrument defines **both** envelopes, `$7B / $7C` toggle the pitch gate only and leave the filter gate untouched.
 - `$7D / $7E` — **filter** envelope off / on (Taud-specific; differs from MPTM). These always target the filter gate regardless of what else is defined.
 
-While a gate is disabled the corresponding envelope is frozen (no advancement) and the mixer treats its contribution as unity (volume / pan / pitch / filter value replaced by the neutral 1.0 / 0.5 / 0.5 / 0.5).
+A gate stops the envelope's **motion**. While it is off the envelope does not advance, and the value it gave on the tick before the command **MUST** stay in force; when it comes on again the envelope goes on from where it stopped. An envelope stopped on the tick its note is struck has given nothing yet and holds its neutral value (volume 1.0, pan, pitch and filter 0.5). This is Impulse Tracker's rule (`IT_MUSIC.ASM` `UpdateInstruments`: the flag guards the envelope's update, not its use).
 
 Because the engine resolves the byte-19 and byte-197 envelope slots into explicit pitch and filter roles at trigger time (by reading each slot's `m`-bit — the slot order is undefined: on some songs offset 19 is the pitch env, on others it is the filter env), the `$7B`/`$7C` vs `$7D`/`$7E` dispatch reads those resolved roles directly and does not re-inspect the `m`-bits per event.
 
-Effect $7..$E applies to ordinary instruments. When used on a metainstrument, the effect **MUST** be applied onto the constituent instruments all at once — the reference engine fans the toggle out across the foreground layer plus every layer-child voice sounding on the lane.
+`S $7Fxx` places the playheads of all four envelopes on the currently active voice.
+
+- **`$00`** starts the note's envelopes over: every playhead at its first node, and the note held again — its key-off, its note fade and what its fadeout has taken are gone, and an envelope `S $77xx`…`S $7Dxx` stopped runs again. The sample goes on where it is. This is what an instrument number alone does in FastTracker 2, and in Impulse Tracker with Old Effects on.
+- **`$01`…`$FE`** put the playheads that many ticks from the first node, a tick being 2.5 ÷ tempo seconds at the row's tempo. The way there is straight: loops and sustain points on it do not hold the playhead back, and past the last node it stands on that node. Key-off, fade and fadeout stay as they are. This is FastTracker 2's `Lxx`.
+- **`$FF`** is read by the note beside it, an `S $Dx00`-delayed one included. The note is struck — its sample from the start, at its pitch and volume, through the New Note Action — and **does not start the envelopes over**: each envelope stands as long into itself as it stood, in the new instrument's envelopes where the instrument changes, and the key-off, the note fade, the fadeout and the step it falls by go on; an envelope that was stopped stays stopped. This is FastTracker 2's note without an instrument number. On a lane that sounds nothing, on a row without a note, and where either note is a metainstrument's, a chip's or a formant instrument's, `$FF` does nothing.
+
+A repetition of the row under a pattern delay does not place them again.
+
+Effect $7..$F applies to ordinary instruments. When used on a metainstrument, the effect **MUST** be applied onto the constituent instruments all at once — the reference engine fans the toggle out across the foreground layer plus every layer-child voice sounding on the lane.
 
 Effect $0..$2 is a **no-op** on metainstruments: a live meta's layer-child voices are themselves background voices, so a Past-Note action would otherwise cull the very layers that make up the sounding note.
 

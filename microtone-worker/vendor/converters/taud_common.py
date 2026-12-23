@@ -7,6 +7,7 @@ pattern deduper, sample normaliser) that all three converters used to
 duplicate verbatim.
 """
 
+import bisect
 import gzip as _gzip
 import math
 import struct
@@ -468,14 +469,151 @@ def flow_protracker(cmds, cues: int, rows: int = PATTERN_ROWS):
         if row >= rows or jump:
             row, brk, jump = brk, 0, False
             pos += 1
-            if pos >= cues and row and (0, row) not in seen:
+            if pos >= cues and row:
                 pos = 0         # the last order's break goes on into the first
     return seq, None
 
 
-def flow_taud(cmds, cues: int, rows: int = PATTERN_ROWS):
+def flow_impulsetracker(cmds, orders: list, lengths: dict, first: int = 0):
+    """The walk by Impulse Tracker's rules (IT_MUSIC.ASM UpdateData_PlayMode2,
+    UpdateNoteData, UpdateGOTONote; IT_M_EFF.INC InitCommandB, C, SBx, SEx).
+    `orders` is the order list, `lengths` the rows of each order that plays, and
+    `cmds(order, row)` lists the row's commands in channel order.
+
+    A pattern loop is its channel's, and neither its start nor its count is
+    forgotten at a new pattern; one that is over starts the next on the row after
+    it. The commands of a row act in channel order, each on where the song goes
+    next: a loop overrules a break or jump before it, a break after one that
+    loops is not read, a jump after it is. A delayed row runs them again on every
+    repeat. Past the last order the song goes on in the first, at the row a break
+    there named; at row 0 that is its end, unless a jump led there (B past the
+    list: round from the first order). None if it never ends."""
+    def onward(pos):
+        """The next order that plays, and whether the list ended before it."""
+        wrapped = False
+        while True:
+            if pos >= len(orders) or (orders[pos] >= 200 and orders[pos] != 254):
+                if wrapped:
+                    return None, True
+                pos, wrapped = 0, True
+            elif pos in lengths:
+                return pos, wrapped
+            else:
+                pos += 1
+
+    seq, seen, start, count = [], {}, {}, {}
+    order, _ = onward(first)
+    pos, row, brk = order, 0, 0
+    while pos is not None:
+        state = (pos, order, row, brk, tuple(sorted(start.items())),
+                 tuple(sorted((ch, n) for ch, n in count.items() if n)))
+        if state in seen:
+            return seq, seen[state]
+        if len(seq) >= FLOW_LIMIT:
+            return None
+        seen[state] = len(seq)
+        held = cmds(pos, row)
+        reps = next((v for _, k, v in held if k == 'E'), 0)
+        seq.append([pos, row, reps])
+        to, looping, jump = row + 1, False, False   # `to` None: leave the pattern
+        for _ in range(reps + 1):
+            for ch, kind, val in held:
+                if kind == 'B':
+                    order, to, jump = val - 1, None, True
+                elif kind == 'C' and not looping:
+                    brk, to = val, None
+                elif kind == 'L' and val == 0:
+                    start[ch] = row
+                elif kind == 'L':
+                    count[ch] = count[ch] - 1 if count.get(ch) else val
+                    if count[ch]:
+                        to, looping = start.get(ch, 0), True
+                    else:
+                        start[ch] = row + 1
+        if to is not None and to < lengths[pos]:
+            row = to
+            continue
+        pos, wrapped = onward(order + 1)
+        if wrapped and not jump and (not brk or first):
+            return seq, None
+        order, row, brk = pos, brk if pos is not None and brk < lengths[pos] else 0, 0
+    return seq, None
+
+
+def flow_fasttracker(cmds, order: list, lengths: dict, restart=None):
+    """The walk by FastTracker 2's rules (FT2.EXE 2.09 cs:08AB, 08D8, 0A17, 0A9B,
+    1342; ft2_replayer.c positionJump, patternBreak, patternLoop, patternDelay,
+    getNextPos). `order` lists the orders that play, `lengths` their rows,
+    `restart` the one the song goes back to (the first).
+
+    The row a pattern loop goes back to and the row a break names are ONE
+    variable, which only a new pattern empties: so a pattern played after a loop
+    starts at the row the loop did. A loop's start and count belong to its lane
+    and outlive the pattern. A jump beside a row delay is made at once, and the
+    row it leads to spends the repeats that are left, never heard. A row past the
+    pattern's end is played, once (FT2 reads what lies there; here it is blank).
+    Past the last order the song goes on in `restart`; at row 0 that is its end,
+    unless a B led there. None if it never ends."""
+    at_order = {pos: i for i, pos in enumerate(order)}
+    seq, seen, start, count = [], {}, {}, {}
+    i = row = brk = 0
+    while True:
+        state = (i, row, brk, tuple(sorted(start.items())),
+                 tuple(sorted((ch, n) for ch, n in count.items() if n)))
+        if state in seen:
+            return seq, seen[state]
+        if len(seq) >= FLOW_LIMIT:
+            return None
+        seen[state] = len(seq)
+        reps, loop, jump, to = 0, False, False, None
+        for ch, kind, val in cmds(order[i], row):
+            if kind == 'B':
+                to, brk, jump = at_order[val], 0, True
+            elif kind == 'C':
+                brk, jump = val, True
+            elif kind == 'E':
+                reps = val
+            elif val == 0:
+                start[ch] = row
+            else:
+                count[ch] = count[ch] - 1 if count.get(ch) else val
+                if count[ch]:
+                    brk, loop = start.get(ch, 0), True
+        seq.append([order[i], row, reps])
+        for left in range(reps, -1, -1):
+            if not left:
+                row += 1
+            if loop:
+                row, loop = brk, False
+            if row >= lengths[order[i]] or jump:
+                row, brk, jump = brk, 0, False
+                if to is None and i + 1 == len(order):
+                    if row == 0:
+                        return seq, None
+                    to = at_order.get(restart, 0)
+                i, to = i + 1 if to is None else to, None
+
+
+def same_walk(walk: tuple) -> tuple:
+    """A walk as its shortest lead-in and shortest round, so that two which play
+    the same rows for ever are equal however far each was followed."""
+    if walk is None or walk[1] is None:
+        return walk
+    seq, end = walk
+    n = len(seq) - end
+    for d in range(1, n // 2 + 1):
+        if n % d == 0 and all(seq[end + i] == seq[end + i % d] for i in range(d, n)):
+            n = d
+            break
+    while end and seq[end - 1] == seq[end - 1 + n]:
+        end -= 1
+    return seq[:end + n], end
+
+
+def flow_taud(cmds, cues: int, rows=PATTERN_ROWS):
     """The walk by Taud's (row.c te_advance_row_position, effects.c B, C,
-    S $Bx, S $Ex), the last cue halting."""
+    S $Bx, S $Ex), the last cue halting. `rows`: every cue's, or a list."""
+    lengths = rows if isinstance(rows, list) else [rows] * cues
     seq, seen = [], {}
     start, count = {}, {}
     pos = row = 0
@@ -508,7 +646,7 @@ def flow_taud(cmds, cues: int, rows: int = PATTERN_ROWS):
         if b is None and c is not None and local:
             row = c
             continue
-        if b is None and c is None and row + 1 < rows:
+        if b is None and c is None and row + 1 < lengths[pos]:
             row += 1
             continue
         if b is None and pos + 1 >= cues:
@@ -517,6 +655,82 @@ def flow_taud(cmds, cues: int, rows: int = PATTERN_ROWS):
         start, count = {}, {}
         if pos >= cues:
             return seq, None
+
+
+def round_from(theirs: tuple, ours: tuple, cmds):
+    """The (cue, row) of the last order's break, where all that parts the two
+    walks is that the source's goes on from it in the first order (XM: the one
+    to restart at) and Taud's stops there: a B beside the C says it. Else None:
+    a break may also be one an earlier row left waiting."""
+    if theirs and ours and theirs[0] == ours[0] and ours[1] is None and theirs[1] is not None:
+        row, (cue, at, _) = theirs[0][theirs[1]][1], theirs[0][-1]
+        if any(kind == 'C' and val == row for _, kind, val in cmds(cue, at)):
+            return cue, at
+    return None
+
+
+def follow_flow(theirs, cmds, pats: dict, lanes: int, blank, strip, label: str) -> tuple:
+    """A song of patterns of any length, laid out where `theirs`, the source's
+    walk, parts from Taud's over the cues its patterns will be cut into.
+    `pats` holds the (grid, rows) of every order that plays, in play order;
+    `cmds`, `blank` and `strip` are flow_taud's and lay_out_walk's, but for a B's
+    value, which is an order.
+
+    Returns (patterns, jump): None for patterns that stay as they are, else the
+    (grid, rows) of the cues, without flow commands; `jump` is (cue, row, cue to
+    go to) for write_jump, a C on that row kept, or None."""
+    cues = [(pos, at) for pos, (_, rows) in pats.items() for at in range(0, rows, PATTERN_ROWS)]
+    cue_of = {}
+    for cue, (pos, _) in enumerate(cues):
+        cue_of.setdefault(pos, cue)
+
+    def as_taud(cue, row):
+        pos, at = cues[cue]
+        return [(ch, kind, cue_of.get(val, 0) if kind == 'B' else val if kind != 'C' or val < PATTERN_ROWS else 0)
+                for ch, kind, val in cmds(pos, at + row)]
+
+    theirs = same_walk(theirs)
+    ours = flow_taud(as_taud, len(cues), [min(PATTERN_ROWS, pats[pos][1] - at) for pos, at in cues])
+    if ours:
+        ours = same_walk(([[cues[c][0], cues[c][1] + r, reps] for c, r, reps in ours[0]], ours[1]))
+    if theirs is None or theirs == ours:
+        return None, None
+    turn = round_from(theirs, ours, cmds)
+    if turn:
+        to, row, _ = theirs[0][theirs[1]]
+        if row < PATTERN_ROWS:
+            return None, (cue_of[turn[0]] + turn[1] // PATTERN_ROWS, turn[1] % PATTERN_ROWS, cue_of[to])
+    n = len(flow_segments(*theirs))
+    if n > 1024:
+        vprint(f"  warning: [{label}] the song is played in {n} pieces; left as written")
+        return None, None
+    vprint(f"  [{label}] its jumps, breaks and loops are not Taud's: laid out in the "
+           f"order they are played, {n} cues")
+    need = {}                   # a row past the pattern's end is a blank one
+    for pos, row, _ in theirs[0]:
+        need[pos] = max(need.get(pos, 0), row + 1)
+    grids = {pos: [col + [blank() for _ in range(need.get(pos, 0) - len(col))] for col in grid]
+             for pos, (grid, _) in pats.items()}
+    grids, counts, back = lay_out_walk(grids, *theirs, lanes, blank, strip)
+    return list(zip(grids, counts)), None if back is None else (len(grids) - 1, counts[-1] - 1, back)
+
+
+def write_jump(pat_bin: bytes, lanes: int, cue: int, row: int, target: int) -> bytes:
+    """A B to cue `target` on a row, beside its C or in the first free slot."""
+    out, free = bytearray(pat_bin), []
+    for lane in range(lanes):
+        at = (cue * lanes + lane) * PATTERN_BYTES + row * CELL_BYTES
+        for o in (5, 10):
+            if out[at + o] == 0 and out[at + o + 1] == 0 and out[at + o + 2] == 0:
+                free.append((out[at + 5] != TOP_C, lane, at + o))
+                break
+    if not free:
+        vprint(f"    no free slot for the jump back to cue {target}")
+        return pat_bin
+    at = min(free)[2]
+    out[at] = TOP_B
+    struct.pack_into('<H', out, at + 1, target)
+    return bytes(out)
 
 
 def flow_segments(seq: list, end, rows: int = PATTERN_ROWS) -> list:
@@ -541,9 +755,9 @@ def flow_screamtracker(cmds, cues: int, rows: int = PATTERN_ROWS):
     `cmds` lists a row in the order ST3 runs its channels. None if it never
     ends. (A row delay beside a break is taken to finish first: st3play breaks
     once more on every repeat, which no song can have meant.) A break in the
-    last order is followed into the first where that row is still to be played;
-    else the song is over."""
-    seq, seen, played = [], {}, set()
+    last order to a row past the first goes on there in the first order, and
+    the song goes round from it; one to the first row is the song's end."""
+    seq, seen = [], {}
     start, count = -1, 0
     pos = row = 0
     leave, to, first = False, None, 0
@@ -553,7 +767,6 @@ def flow_screamtracker(cmds, cues: int, rows: int = PATTERN_ROWS):
         if len(seq) >= FLOW_LIMIT:
             return None
         seen.setdefault((pos, row, start, leave), len(seq))
-        played.add((pos, row))
         held = cmds(pos, row)
         reps = next((v for _, k, v in held if k == 'E' and v), 0)
         seq.append([pos, row, reps])
@@ -576,7 +789,7 @@ def flow_screamtracker(cmds, cues: int, rows: int = PATTERN_ROWS):
         row = row + 1 if back is None else back
         if row >= rows or (leave and count == 0):
             pos, row = pos + 1 if to is None else to, first
-            if pos >= cues and to is None and row and (0, row) not in played:
+            if pos >= cues and to is None and row:
                 pos = 0         # the last order's break goes on into the first
             leave, to, first, start = False, None, 0, -1
     return seq, None
@@ -1084,6 +1297,33 @@ def nearest_minifloat(sec: float) -> int:
     if lo > 0 and abs(MINUFLOAT_LUT[lo - 1] - sec) < abs(MINUFLOAT_LUT[lo] - sec):
         return lo - 1
     return lo
+
+
+def envelope_offsets(frames: list, ticks_per_sec: float, starts=()) -> list:
+    """The minifloat from each envelope node to the next, for nodes at the given
+    ticks of the song's clock (the last one's is 0).
+
+    A tracker's node takes effect on its tick, and Taud's playhead gives a
+    node's value on the first tick at or past it (engine spec §7.1). So a node
+    must come out at its tick or less than one before it: rounded to the
+    nearest step instead, one that lands a hair late is a whole tick late. What
+    a node is early by is carried to the next, except into one a loop goes back
+    to (`starts`), where the playhead stands on the node itself."""
+    out, carry = [], 0.0
+    for k in range(len(frames) - 1):
+        ticks = frames[k + 1] - frames[k]
+        if k in starts:
+            carry = 0.0
+        if ticks <= 0:
+            out.append(0)
+            continue
+        want = (carry + ticks - 1e-3) / ticks_per_sec
+        i = bisect.bisect_right(MINUFLOAT_LUT, want) - 1
+        if i < 1 or (carry + ticks) - MINUFLOAT_LUT[i] * ticks_per_sec >= 1.0:
+            i = max(1, nearest_minifloat(want))     # the steps are wider than a tick here
+        out.append(i)
+        carry = min(0.999, max(0.0, carry + ticks - MINUFLOAT_LUT[i] * ticks_per_sec))
+    return out + [0]
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1858,6 +2098,32 @@ def renumber_patterns_lane_major(pat_bin: bytes, cue_bytes: bytes,
     return bytes(out), sheet, count, n_cues, new_names
 
 
+# ── Song tuning ──────────────────────────────────────────────────────────────
+#
+# The song table says "C9 sounds at F Hz", concert pitch being 8372.02, and the
+# engine plays a sample at its own rate in a song tuned to concert (engine spec
+# §3.3). A converted sample's rate is written against 8363 Hz, so a tracker that
+# reads such a sample at R Hz on its C-4 is tuned to 8372.02 × R ÷ 8363. The
+# format's default for an empty pair, C9 at 8363, is NOT that: it is 1.87 cents
+# under every tracker here, and the converters wrote it until 5.5.0. The Project
+# tab names these figures (src/doc/tuningpresets.js; a test pins the two).
+
+TUNING_C9 = 0xA000
+C9_CONCERT_HZ = 440 * 2 ** (51 / 12)
+
+
+def tuning_c9(rate: float) -> float:
+    """C9's frequency in a song whose tracker reads an 8363 Hz sample at `rate`
+    Hz on its C-4."""
+    return C9_CONCERT_HZ * rate / 8363
+
+
+TUNING_PT_PAL = tuning_c9(3546895 / 428)        # Paula's PAL clock over period 428
+TUNING_ST3    = tuning_c9(14317056 / 1712)      # TECH.DOC: 14317056 over the period
+TUNING_FT2    = tuning_c9(8363)                 # 8363 × 1712 over the period
+TUNING_IT     = TUNING_FT2                      # the sample's C5Speed as it stands
+
+
 def encode_song_entry(song_offset: int, num_voices: int, num_patterns: int,
                       bpm_stored: int, tick_rate: int,
                       base_note: int, base_freq: float, flags_byte: int,
@@ -1917,6 +2183,22 @@ def encode_song_entry(song_offset: int, num_voices: int, num_patterns: int,
 #
 # WHEN.s3m → 4 subsongs (0xFF separators); Insaniq2.it → 8 subsongs (Bxx-row-63
 # terminators, no 0xFF separators). Single-song files collapse to 1 subsong.
+
+def order_edges(grid: list, rows: int, jump: int, brk: int) -> tuple:
+    """What detect_subsongs asks of a pattern (`grid[ch][row]`, cells with
+    .effect / .effect_arg): the orders its position jumps lead to, and whether
+    the song never goes on from it to the next order — a jump on its last row,
+    and no pattern break that leaves it sooner."""
+    targets, jumps, breaks = set(), set(), set()
+    for col in grid:
+        for r, cell in enumerate(col[:rows]):
+            if cell.effect == jump:
+                targets.add(cell.effect_arg & 0xFF)
+                jumps.add(r)
+            elif cell.effect == brk:
+                breaks.add(r)
+    return targets, rows - 1 in jumps and breaks <= jumps
+
 
 def detect_subsongs(orders, pattern_bxx_fn, *,
                     terminators=(0xFF,), skip_marker=0xFE):

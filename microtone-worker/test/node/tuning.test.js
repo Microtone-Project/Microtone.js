@@ -5,10 +5,10 @@
 // now they scale every note the playhead sounds.
 //
 // The zero point is 12-TET concert C4. That is a deliberate choice with a
-// consequence worth stating plainly: the TRACKER DEFAULT (C9 @ 8363) is NOT
-// concert — it puts A4 at ~439.53 Hz, ~1.87 cents flat of 440, which is what a
-// real Amiga does and what the spec means by "tracker default tuning at A4 is
-// 439.548 Hz". So a default-declaring song renders 1.87 cents flat ON PURPOSE.
+// consequence worth stating plainly: the FORMAT'S DEFAULT (C9 @ 8363, what an
+// empty pair means) is NOT concert — it puts A4 at ~439.53 Hz, ~1.87 cents flat
+// of 440. No tracker is tuned so: the converters declare what each one plays at
+// (src/doc/tuningpresets.js), and wrote the default until 5.5.0.
 //
 // The expected frequencies below are written as independent arithmetic (a
 // frequency divided by concert A4, or a hand-checked Hz figure), NOT re-derived
@@ -27,6 +27,9 @@ import { TaudEngine } from "../../core/engine/engine.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { loadIntoEngine } from "../../core/audio/offline-render.js";
 import { Document } from "../../src/doc/document.js";
+import { TUNING_PRESETS, tuningPresetOf } from "../../src/doc/tuningpresets.js";
+import EN from "../../src/ui/lang/en.js";
+import KO from "../../src/ui/lang/ko.js";
 
 const A4 = 0x5c00; // spec: "A4 (western default) is 0x5C00"
 const C9 = 0xa000; // spec: "C9 (tracker default) is 0xA000"
@@ -69,6 +72,26 @@ test("the tracker default is 1.87 cents FLAT of concert, not equal to it", () =>
   assert.ok(Math.abs(specA4 - 439.548) < 1e-3, `spec formula = ${specA4}`);
   assert.ok(Math.abs(a4Hz - 439.526) < 1e-3, `field-default A4 = ${a4Hz}`);
   assert.ok(Math.abs(cents(a4Hz / specA4)) < 0.1, "within 0.1 cents of the spec figure");
+});
+
+test("every named tuning says its own figure, and is found again by it", () => {
+  const NOTE = { C4: 0x5000, A4: 0x5c00, C9: 0xa000 };
+  for (const [i, p] of TUNING_PRESETS.entries()) {
+    for (const table of [EN, KO]) {
+      const [, note, hz] = /([AC]\d) @ ([\d.]+) Hz/.exec(table[p.key]) ?? assert.fail(`${p.key}: "${table[p.key]}"`);
+      const digits = (hz.split(".")[1] ?? "").length;
+      assert.equal(NOTE[note], p.note, p.key);
+      assert.equal(hz, p.freq.toFixed(digits), p.key);
+      assert.ok(Number.isInteger(p.freq) || digits >= 2, `${p.key}: rounded to ${hz}`);
+    }
+    assert.equal(tuningPresetOf(p.note, Math.fround(p.freq)), i, "as a file gives it back");
+  }
+  assert.equal(tuningPresetOf(A4, 441), -1);
+  // The other trackers are concert pitch to a tenth of a cent; a PAL Amiga is
+  // 15.77 cents under it.
+  const at = (key) => { const p = TUNING_PRESETS.find((q) => q.key === key); return cents(tuningRatioOf(p.note, p.freq)); };
+  for (const key of ["proj.tuneFt2It", "proj.tuneSt3", "proj.tunePtNtsc"]) assert.ok(Math.abs(at(key)) < 0.1, `${key}: ${at(key)}`);
+  assert.ok(Math.abs(at("proj.tunePtPal") - -15.7758) < 1e-3, `${at("proj.tunePtPal")}`);
 });
 
 test("zero fields mean the tracker default (spec: 'If zero, assume the tracker default')", () => {

@@ -377,7 +377,7 @@ static void fire_note_action(TaudEngine *e, TaudVoice *voice, int vi)
 
 static void update_filter_cutoff(TaudVoice *v)
 {
-    if (v->hasFilterEnv && v->filterEnvOn) {
+    if (v->hasFilterEnv) {
         if (v->filterSfMode) {
             int baseCut = v->activeDefaultCutoff < 0xffff ? v->activeDefaultCutoff : 13500;
             v->currentCutoff = (int)dclamp(trunc(baseCut * v->envFilterValue), 0, 0xffff);
@@ -390,7 +390,7 @@ static void update_filter_cutoff(TaudVoice *v)
 
 static int pitch_env_delta(const TaudVoice *v)
 {
-    return v->hasPitchEnv && v->pitchEnvOn
+    return v->hasPitchEnv
         ? (int)trunc(((v->envPitchValue - 0.5) * 2.0 * 16.0 * 4096.0) / 12.0)
         : 0;
 }

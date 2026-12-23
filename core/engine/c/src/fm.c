@@ -175,7 +175,7 @@ static double fm_eval_operator(TaudEngine *e, TaudFmRig *rig, int k, int interpM
             double effEnvVol;
             te_advance_filter_glide(e, v);
             v->envVolMix += v->envVolStep;
-            effEnvVol = v->hasVolEnv && v->volEnvOn ? v->envVolMix : 1.0;
+            effEnvVol = v->hasVolEnv ? v->envVolMix : 1.0;
             te_advance_volume_ramp(e, v, e->volDiv);
             g *= effEnvVol * te_advance_fadeout(v) * v->activeAttenGain * (inst->instGlobalVolume / 255.0);
             if (v->rampOutSamples > 0) {

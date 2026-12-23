@@ -53,9 +53,10 @@ const PT_C4_INDEX = PT_PERIODS.indexOf(PT_REFERENCE_PERIOD);
 // ProTracker's table strays up to ~6 cents from 12-TET; a note within 7 cents
 // of the 12-tone grid is a 12-tone note.
 const TWELVE_TONE_TOLERANCE = 24;
-// C9 @ 8363, A4 @ 440 and C4 @ 262 lie within 2.5 cents of each other; a PAL
-// Amiga, whose clock mod2taud imports a module at, is 16 cents under them. A
-// module says neither, so a song at either is one.
+// Concert pitch, the other trackers' tunings (tuningpresets.js), C9 @ 8363 and
+// C4 @ 262 lie within 2.5 cents of each other; a PAL Amiga, whose clock mod2taud
+// imports a module at, is 16 cents under them. A module says neither, so a song
+// at either is one.
 const TUNING_TOLERANCE_CENTS = 3;
 const PAL_CENTS = 1200 * Math.log2(3546895 / PT_REFERENCE_PERIOD / 8363);
 const BPM_MIN = 32, BPM_MAX = 255, SPEED_MAX = 31;
@@ -906,6 +907,7 @@ export function exportModSong(doc, songIndex, opts = {}) {
     return tunings.get(slot);
   };
   const glideMap = laneGlides(whole, songIndex, lanes, infos);
+  const roundAgain = new Set();
   let roundedCount = 0, droppedCount = 0, keyOffCount = 0, lfoLost = 0;
   const rounded = () => { roundedCount++; };
   let speed = song.tickRate;
@@ -1065,6 +1067,10 @@ export function exportModSong(doc, songIndex, opts = {}) {
           }
         }
         const picks = [main, cut, vol, pan].filter(Boolean);
+        // The last order's break goes on in the first one by itself.
+        if (c === orders - 1 && cell.fx === OP.OP_C && cell.arg > 0 && cell.second?.[0] === OP.OP_B && cell.second[1] === 0) {
+          roundAgain.add(cell.from);
+        }
         if (cell.second?.[0] === OP.OP_G && cell.second[1] !== 0) st.mem.g = cell.second[1];
         if (glides) st.debt.pay(reach, moves);
         else {
@@ -1095,7 +1101,8 @@ export function exportModSong(doc, songIndex, opts = {}) {
     grid.push(chans);
   }
 
-  if (narrowed.lost.effect2 + lfoLost > 0) warnings.add("effect2", { n: narrowed.lost.effect2 + lfoLost });
+  const effect2 = narrowed.lost.effect2 + lfoLost - roundAgain.size;
+  if (effect2 > 0) warnings.add("effect2", { n: effect2 });
   const glideCount = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
   if (glideCount > 0) warnings.add("glide", { n: glideCount });
 

@@ -137,10 +137,9 @@ export function freqHzToNoteVal(freq) {
  *
  * A concert declaration returns EXACTLY 1.0: 440 is f32-representable and
  * `440 / 2**0.75 === TUNING_REF_C4_HZ` bit-for-bit, and `x * 1.0 === x`, so
- * A4@440 songs render without a single bit disturbed. The tracker default
- * (C9 @ 8363) returns 0.99892… — ~1.87 cents flat, which is what an Amiga
- * actually does and what the spec means by "tracker default tuning at A4 is
- * 439.548 Hz".
+ * A4@440 songs render without a single bit disturbed. The format's
+ * default (C9 @ 8363) returns 0.99892… — ~1.87 cents flat, a convention and no
+ * tracker's pitch: the converters declare each one's own (tuningpresets.js).
  */
 export function tuningRatioOf(baseNote, freq) {
   // Spec: either field reading zero means "assume the tracker default".

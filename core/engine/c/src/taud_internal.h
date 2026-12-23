@@ -1090,6 +1090,14 @@ struct TaudVoice {
     int retrigCounter, retrigInterval, retrigVolMod;   /* the counter counts DOWN */
     bool retrigActive;
     bool retrigLoad;    /* a note on this tick: it loads the counter and does not count */
+    /* S $7FFF on this row: its note is struck on top of the one that sounds —
+     * envelopes, key-off and fade go on (trigger.c trigger_note_seed). */
+    bool strikeKeeps;
+    /* What each envelope gave the tick before this one, at rest for a note
+     * just struck: where S $77…$7D stop it (effects.c env_run), since the
+     * value of this tick is made as the last one ends. While stopped, the
+     * value it goes on with. */
+    double envVolWas, envPanWas, envPitchWas, envFilterWas;
     bool struckTick;    /* a delayed note was struck on this tick: no slide moves it yet */
     /* The voice ended because its sample did, not by a cut, a fade or its
      * envelope: Q strikes it again. noteSerial numbers the lane's struck
@@ -2263,6 +2271,13 @@ double te_advance_elev_ramp(const TaudEngine *e, TaudVoice *v, double target);
 /* envelope.c */
 void te_apply_key_lift(TaudVoice *v, const TaudInst *inst);
 void te_force_key_lift(TaudVoice *v);
+/* Where an envelope stands, in seconds from its first node, and a playhead put
+ * at such a time (S $7Fxx): straight through, whatever loops it has. */
+double te_env_elapsed(const TaudEnvPoint *env, int idx, double timeSec);
+void te_env_seat(const TaudEnvPoint *env, double sec, int *idx, double *timeSec);
+/* A voice's envelopes — volume, pan, pitch, filter — each at its time, their
+ * values with them. */
+void te_env_seek(TaudVoice *v, const double sec[4]);
 bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v);
 bool te_key_off(TaudEngine *e, TaudVoice *v, bool force);
 bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force);

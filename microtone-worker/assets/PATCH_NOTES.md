@@ -57,6 +57,9 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Where those four disagree about a row's first tick, Taud keeps **Impulse Tracker's** rule: vibrato, tremolo, panbrello, tremor and `Q` run on it too, and so does a volume slide by 15 (`D $F000`, `D $0F00`). The [Note Effects](docs.html#effects) reference has the whole table.
 - `Q` counts as Impulse Tracker's does, starting from the note beside it, and no longer adds a strike at the end of a row. It also starts a sample again that has already run out, the one place where it departs from Impulse Tracker on purpose; an imported `.it` file leaves such a `Q` out.
 - New: `S $3x40` makes a lane's vibrato **four times as wide**, up to 6 semitones each way, until the next `S $3x00`. MOD and XM imports use it for vibratos too deep for `H`, which used to be cut short.
+- Fixed: samples with a short ping-pong loop played flat, by up to 20 cents for the shortest. Projects that use them sound in tune now.
+- New: `S $7Fxx` places a note's envelopes. `S $7F00` starts them over on the note that sounds, `S $7F01` to `S $7FFE` jump to that tick, and `S $7FFF` beside a note strikes it without starting them over.
+- `S $7700`, `S $7900` and `S $7B00` stop an envelope where it stands, as in Impulse Tracker, and `S $7800`, `S $7A00` and `S $7C00` let it go on from there. They used to switch it off, which could make the note jump to full volume.
 - Panbrello `Y` leaves the sound where it last swung it until the next note or panning command, as in Impulse Tracker. It used to jump back at the end of the row.
 - Fixed: a note on an instrument with a filter played its first tick unfiltered, which was heard as a click or a flash of brightness.
 - Fixed: with a pattern delay, `S $Ex00`, a volume in the volume column was set again on every repeat, so a slide beside it started over each time.
@@ -64,6 +67,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 **XM and IT imports are closer to FastTracker 2 and Impulse Tracker**, and MODs play at the pitch of a PAL Amiga.
 
+- Fixed: every imported module played 1.87 cents flat of the tracker it was made in. It is now tuned exactly as that tracker plays it.
+- Project tab: **Tuning** names each tracker instead of one "Tracker default": FastTracker 2 and Impulse Tracker, ScreamTracker 3, and ProTracker on a PAL or an NTSC Amiga. Projects you already have keep the tuning they were saved with (C9 @ 8363 Hz, last in the list); pick a tracker there to correct one.
 - MOD: imported songs are 16 cents lower, the pitch most players and most Amigas give them. **Export .MOD…** takes either.
 - Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune.
 - Fixed: vibrato in an imported `.it` was one and a half times too deep, tremolo twice, and panbrello twice as deep and four times too fast. In an `.xm` vibrato was too shallow and a little too fast.
@@ -71,6 +76,16 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: songs that fade out with a global volume slide faded at half the speed in an imported `.it` and at a quarter in an `.xm`, so many ended abruptly and far too loud. **Export .IT…** writes them at the right speed too.
 - Fixed: in an imported `.it`, a released note could ring on to the end of the song when another note followed it before its volume envelope had ended.
 - Fixed: in an imported `.it`, vibrato in the volume column and in the effect column together was half as fast and half as deep as it should be, and `K` after `U` four times too deep.
+- Fixed: in an imported `.it` or `.xm`, a pattern break inside the first 64 rows of a longer pattern jumped to that pattern's second half instead of the next pattern. Pattern loops across row 64, loops and breaks tangled together and, in an `.it`, jumps to a `+++` marker now lead where the original tracker's do too.
+- XM: the pattern after an `E6x` loop starts at the row the loop began at, as FastTracker 2 plays it.
+- Fixed: a module could be split into two songs at a pattern that is left by a break but has a jump on its last row.
+- XM: a note without an instrument number no longer starts the volume and panning envelopes over, and one after a key-off goes on fading, as in FastTracker 2. An instrument number alone starts them over, and `Lxx` (set envelope position) works.
+- Fixed: looping envelopes in an imported `.xm` ran slow, by a tick each time round: an 8-tick wobble took 9. Loops with a sustain point on their end, or behind it, now play as in FastTracker 2 too.
+- XM and IT: every envelope point now comes on its own tick. About half of them used to come one tick late.
+- XM: a tone portamento no longer starts a note on a silent lane, a sample offset past the end stops the sound, and notes FastTracker 2 cannot play are left out.
+- Fixed: with Old Effects or Compatible Gxx on, an instrument number in an imported `.it` did not start its envelopes over.
+- IT: a sample offset without a note, or after a note-off, no longer jumps in the sound that plays, and slides in the volume column wait for a note delay beside them.
+- Export .IT leaves out sample offsets on rows without a note, which Impulse Tracker ignores, and tells you how many.
 - Rows held by a pattern delay slide as far as in the original tracker, and `E9x` and `Rxy` strike on its ticks wherever `Q` can.
 - **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
 - Fixed: **Export .IT…** and **Export .MOD…** stopped a tone portamento after the row with its `G`. It is now written on every row it moves on, beside volume slides and, in an `.it`, beside any other effect.
@@ -86,7 +101,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - MOD: sample offsets, retriggers, sample changes without a note, finetune commands and notes delayed past their row now do what ProTracker does with them, and slides stop at the top and bottom of its range.
 - S3M: any command's parameter is remembered for a later `00`, as in Scream Tracker 3, so songs that lean on that memory play the right thing. Slides after an arpeggio, retriggers after a cut, and sample offsets past the end of a sample are Scream Tracker 3's as well.
 - S3M: the header's master volume, global volume, mono switch and panning table are read, and files saved by OpenMPT or Schism Tracker are told from Scream Tracker 3's own where the two differ.
-- Songs with tangled pattern loops, breaks and row delays play their rows in the original order.
+- Songs with tangled pattern loops, breaks and row delays play their rows in the original order. One whose last pattern breaks into the middle of the first repeats from there, instead of ending.
 - Fixed: in an S3M, `S8x` and `X` panned a note to the wrong place, because the channel's own position was added to it.
 - Fixed: tremolo in an S3M was twice as deep as it should be.
 - **Export .MOD…** reads all of this back, so an imported module still comes out as it went in. Exact arpeggios also export to `.it`.

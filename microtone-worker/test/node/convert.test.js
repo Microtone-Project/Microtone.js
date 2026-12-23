@@ -24,6 +24,7 @@ import { makeStereoSf2 } from "../fixtures/sf2.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { CUE_EMPTY, NUM_PATTERNS_MAX } from "../../core/format/taud-const.js";
 import { tuningRatioOf } from "../../core/engine/tables.js";
+import { TUNING_PRESETS, tuningPresetOf } from "../../src/doc/tuningpresets.js";
 import { presetForNotation, surveyTuning } from "../../core/tuning/pitchtables.js";
 import { Document, combineTpif, sampleSpans, isStereoSample } from "../../src/doc/document.js";
 import { planImport, bankInventory } from "../../src/doc/bankmerge.js";
@@ -384,10 +385,29 @@ test("mod2taud reads Axy, 5xy and 6xy as ProTracker does: up wins, and $F is a s
   assert.equal(cells[2].volSel, SEL_FINE, "the volume column stays empty beside a D");
 });
 
-test("mod2taud tunes a module to the PAL Amiga's clock", () => {
-  const doc = modToTaud(makeModPatterns([{ 0: [428, 0, 0] }], [0]));
-  assert.equal(doc.songs[0].tuningBaseNote, 0xa000);
-  assert.ok(Math.abs(doc.songs[0].tuningFreq - 3546895 / 428) < 1e-3, `${doc.songs[0].tuningFreq} Hz`);
+test("a module is tuned as its own tracker plays it, by a tuning the Project tab names", () => {
+  // A sample at 8363 Hz, on the note that plays it at its own rate: 8363 Hz in
+  // FastTracker 2 and Impulse Tracker, 14317056 / 1712 in ScreamTracker 3, and
+  // the PAL Amiga's clock over 428 in ProTracker. Each was measured on a held
+  // note recorded in the program itself, to 0.05 cents (ScreamTracker's to its
+  // card's own steps). Before 5.5.0 all of them came out 1.87 cents flat.
+  const cell = { row: 0, ch: 0, note: 60, smp: 1 };
+  const docs = {
+    "proj.tunePtPal": [modToTaud(makeModPatterns([{ 0: [428, 0, 0] }], [0])), 3546895 / 428],
+    "proj.tuneSt3": [parseTaud(convert("t.s3m", { bytes: makeS3m({ channels: [0], instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }], patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1 }]] }) })), 14317056 / 1712],
+    "proj.tuneFt2It": [parseTaud(convert("t.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP], patterns: [[cell]] }) })), 8363],
+  };
+  docs.xm = [xmOf({ "0:0": [49, 1, 0, 0, 0] }), 8363];
+  for (const [name, [doc, rate]] of Object.entries(docs)) {
+    const { tuningBaseNote: base, tuningFreq: freq } = doc.songs[0];
+    assert.equal(TUNING_PRESETS[tuningPresetOf(base, freq)]?.key, name === "xm" ? "proj.tuneFt2It" : name, `${name}: ${freq} Hz`);
+    const eng = new TaudEngine(48000);
+    loadIntoEngine(eng, doc, 0);
+    eng.play(0);
+    eng.renderFrames(0, 64, new Uint8Array(128));
+    const heard = eng.playheads[0].trackerState.voices[0].playbackRate * 48000;
+    assert.ok(Math.abs(1200 * Math.log2(heard / rate)) < 0.03, `${name}: read at ${heard} Hz, not ${rate}`);
+  }
 });
 
 test("mod2taud: a volume slide on a delayed row takes ProTracker's steps, 5 + 6 at speed 6", () => {
@@ -572,8 +592,12 @@ test("mod2taud keeps ProTracker's limits out of other trackers' modules", () => 
 /** A one-lane, 32-row XM with one looping 32-byte instrument, its cells given
  *  as { row: [note, inst, vol, effect, param] }: the shape of the .xm that the
  *  OpenMPT probes of EC0 used. */
-function makeXm(cells) {
-  const ROWS = 32;
+const makeXm = (cells) => makeXmSong([Object.fromEntries(Object.entries(cells).map(([r, c]) => [`${r}:0`, c]))],
+  { lanes: 1, rows: 32 });
+
+/** An XM with that instrument: each pattern's cells as { "row:lane": […] }, its
+ *  own `rows` (else the option's) its length. */
+function makeXmSong(patterns, { lanes = 2, rows = 64, orders = patterns.map((_, i) => i), restart = 0 } = {}) {
   const out = [];
   const bytes = (...b) => out.push(...b);
   const text = (str, n) => { for (let i = 0; i < n; i++) out.push(i < str.length ? str.charCodeAt(i) : 0); };
@@ -581,10 +605,13 @@ function makeXm(cells) {
   const u32 = (v) => { u16(v & 0xffff); u16(v >>> 16); };
   text("Extended Module: ", 17); text("probe", 20); bytes(0x1a); text("probe", 20); u16(0x0104);
   u32(276);
-  [1, 0, 1, 1, 1, 1, 6, 125].forEach(u16);   // order length, restart, lanes, patterns, instruments, flags (linear), speed, tempo
-  bytes(0); for (let i = 0; i < 255; i++) bytes(0);
-  u32(9); bytes(0); u16(ROWS); u16(ROWS * 5);
-  for (let r = 0; r < ROWS; r++) bytes(...(cells[r] ?? [0, 0, 0, 0, 0]));
+  // order length, restart, lanes, patterns, instruments, flags (linear), speed, tempo
+  [orders.length, restart, lanes, patterns.length, 1, 1, 6, 125].forEach(u16);
+  for (let i = 0; i < 256; i++) bytes(orders[i] ?? 0);
+  for (const { rows: own = rows, ...cells } of patterns) {
+    u32(9); bytes(0); u16(own); u16(own * lanes * 5);
+    for (let r = 0; r < own; r++) for (let c = 0; c < lanes; c++) bytes(...(cells[`${r}:${c}`] ?? [0, 0, 0, 0, 0]));
+  }
   const inst0 = out.length;
   u32(263); text("inst", 22); bytes(0); u16(1); u32(40);
   while (out.length < inst0 + 263) bytes(0);
@@ -3034,7 +3061,274 @@ test("s3m2taud lays a broken loop out as ST3 plays it: 1, then 4 2 1 2", () => {
     2: { note: 0x40, inst: 3, cmd: "S", info: 0xb0 }, 3: { note: 0x40, inst: 4, cmd: "C", info: 1 } }, { instruments: insts });
   const cells = ptCells(doc);
   assert.deepEqual(cells.filter((c) => c.inst).map((c) => c.inst), [1, 4, 2, 1, 2]);
-  assert.ok(cells.every((c) => c.fx.every(([op, a]) => op !== 0x0c && !(op === S && a >> 12 === 0xb))), "no jump is left");
+  assert.ok(cells.every((c) => c.fx.every(([op, a]) => op !== 0x0c && !(op === S && a >> 12 === 0xb))), "no break or loop is left");
+  // …and round again from the 4, for good (played in ST3.EXE: rows 0, then 3 1 0 1).
+  assert.deepEqual(cells.flatMap((c) => c.fx.filter(([op]) => op === 0x0b)), [[0x0b, 1]]);
+});
+
+test("mod2taud, s3m2taud: a break out of the last pattern goes round in the first, its patterns left as they are", () => {
+  const B = 0x0b, C = 0x0c, NOTE2 = [428, 1, 0, 0];
+  const flow = (doc) => { const s = doc.songs[0]; const at = (c, lane) => { const w = s.cues[c][lane] & 0x7fff; return w === 0x7fff ? null : new Document(doc).patternAt(0, w)?.[63]; };
+    return [0, 1].map((c) => [0, 1, 2, 3].flatMap((l) => { const x = at(c, l); return x ? [[x.effect, x.effectArg], [x.effect2, x.effectArg2]].filter(([op]) => op === B || op === C) : []; })); };
+  const mod = (arg) => modToTaud(makePtMod([{ "0:0": NOTE2 }, { "0:0": NOTE2, "63:1": [0, 0, 0xd, arg] }], [LOOPED]));
+  assert.deepEqual(flow(mod(0x16)), [[], [[C, 16], [B, 0]]]);
+  assert.deepEqual(flow(mod(0x00)), [[], [[C, 0]]], "to the first row: the song's end");
+  const s3m = parseTaud(convert("round.s3m", { bytes: makeS3m({ channels: [0], instruments: [SQ],
+    patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1 }], [{ row: 63, ch: 0, cmd: 3, info: 0x16 }]] }) }));
+  assert.deepEqual(flow(s3m), [[], [[C, 16], [B, 0]]]);
+  // …and the engine goes there.
+  const eng = new TaudEngine(48000);
+  loadIntoEngine(eng, s3m, 0);
+  eng.play(0);
+  const buf = new Uint8Array(1024), seen = [];
+  for (let n = 0; n < 48000 * 16 / 128; n++) {
+    eng.renderFrames(0, 128, buf);
+    const t = eng.playheads[0].trackerState, k = `${t.cuePos}:${t.rowIndex}`;
+    if (seen.at(-1) !== k) seen.push(k);
+  }
+  assert.equal(seen[seen.indexOf("1:63") + 1], "0:16");
+});
+
+/** The first `rows` rows the engine plays of a song, as runs "cue:first-last";
+ *  "end" where it stops. */
+function heardRows(doc, rows = 400) {
+  const eng = new TaudEngine(48000);
+  loadIntoEngine(eng, doc, 0);
+  eng.play(0);
+  const buf = new Uint8Array(1024), runs = [];
+  for (let n = 0; ;) {
+    eng.renderFrames(0, 512, buf);
+    if (!eng.playheads[0].isPlaying) { runs.push("end"); break; }
+    const { cuePos: c, rowIndex: r } = eng.playheads[0].trackerState, last = runs.at(-1);
+    if (last && last[0] === c && last[2] === r) continue;
+    if (n++ === rows) break;
+    if (last && last[0] === c && last[2] + 1 === r) last[2] = r;
+    else runs.push([c, r, r]);
+  }
+  return runs.map((x) => (x === "end" ? x : `${x[0]}:${x[1]}-${x[2]}`)).join(" ");
+}
+
+test("it2taud: jumps, breaks and pattern loops lead where Impulse Tracker's do", () => {
+  const B = 2, C = 3, S = 19, at = (row, ch, cmd, info) => ({ row, ch, cmd, info });
+  const pat = (cells, rows = 64) => Object.assign([{ row: 0, ch: 0, note: 60, smp: 1 }, ...cells], { rows });
+  const heard = (patterns, { orders, rows } = {}) =>
+    heardRows(parseTaud(convert("flow.it", { bytes: makeIt({ samples: [IT_SMP], patterns, orders }) })), rows);
+  // weirdloop.it's shape: 1 4 2 1 4 2, then 3 4 2 for ever (IT_M_EFF.INC
+  // InitCommandC waits on a loop, InitCommandSBx leaves its start behind it).
+  const weird = [1, 2, 3, 4].map((n, row) => ({ row, ch: 0, note: 48 + n, smp: 1 }));
+  weird[0] = { ...weird[0], cmd: C, info: 3 }; weird[1] = { ...weird[1], cmd: S, info: 0xb1 };
+  weird[2] = { ...weird[2], cmd: S, info: 0xb0 }; weird[3] = { ...weird[3], cmd: C, info: 1 };
+  assert.equal(heard([Object.assign(weird, { rows: 32 })], { rows: 13 }),
+    "0:0-0 1:0-0 2:0-0 3:0-0 4:0-0 5:0-1 4:0-0 5:0-1 4:0-0 5:0-1");
+  // Agreeing songs are left as they are.
+  assert.equal(heard([pat([]), pat([at(40, 1, C, 0)])]), "0:0-63 1:0-40 end");
+  assert.equal(heard([pat([]), pat([at(40, 1, C, 32)])], { rows: 150 }), "0:0-63 1:0-40 0:32-63 1:0-12");
+  // A jump to a "+++" goes on past it; one past the list goes round.
+  assert.equal(heard([pat([]), pat([at(20, 1, B, 2)]), pat([])], { orders: [0, 1, 254, 2] }), "0:0-63 1:0-20 2:0-63 end");
+  assert.equal(heard([pat([at(9, 1, B, 9)])], { rows: 17 }), "0:0-9 0:0-6");
+  // A pattern of 80 rows is two cues: a break in the first leaves both, a loop
+  // may cross the seam, and a break may land behind it.
+  assert.equal(heard([pat([at(10, 1, C, 0)], 80), pat([])]), "0:0-10 1:0-63 end");
+  assert.equal(heard([pat([at(60, 1, S, 0xb0), at(70, 1, S, 0xb1)], 80)]), "0:0-63 1:0-6 2:0-19 end");
+  assert.equal(heard([pat([at(10, 1, C, 70)]), pat([], 80)]), "0:0-10 1:0-9 end");
+  // A loop's start outlives its pattern.
+  assert.equal(heard([pat([at(48, 1, S, 0xb0)]), pat([at(50, 1, S, 0xb1)])]), "0:0-63 1:0-50 2:0-15 end");
+});
+
+test("xm2taud: jumps, breaks and pattern loops lead where FastTracker 2's do", () => {
+  // Each rule as FT2.EXE 2.09 itself plays it (tsvm reference_materials/
+  // fasttracker_2.09, README "Which row comes next"); the long patterns are Taud's.
+  const B = (x) => [0, 0, 0, 0x0b, x], D = (x) => [0, 0, 0, 0x0d, x], L = (x) => [0, 0, 0, 0x0e, 0x60 | x], E = (x) => [0, 0, 0, 0x0e, 0xe0 | x];
+  const heard = (patterns, { count, ...opts } = {}) => heardRows(parseTaud(runConverter(py, { script: "xm2taud.py",
+    argv: ["/in.xm", "/out.taud"], inputs: [{ path: "/in.xm", bytes: makeXmSong(patterns, opts) }], output: "/out.taud", onLog: () => {} })), count);
+  const N = [49, 1, 0, 0, 0];
+  // PatLoop-Weird.xm: 1 4 2 1 4 2, then 3 4 2 for ever.
+  assert.equal(heard([{ rows: 4, "0:0": [49, 1, 0, 0x0d, 3], "1:0": [50, 1, 0, 0x0e, 0x61], "2:0": [51, 1, 0, 0x0e, 0x60], "3:0": [52, 1, 0, 0x0d, 1] }], { count: 13 }),
+    "0:0-0 1:0-0 2:0-0 3:0-0 4:0-0 5:0-1 4:0-0 5:0-1 4:0-0 5:0-1");
+  // Agreeing songs are left as they are.
+  assert.equal(heard([{ "0:0": N }, { "40:1": D(0) }]), "0:0-63 1:0-40 end");
+  assert.equal(heard([{ "0:0": N, "0:1": L(0), "7:1": L(1) }, { rows: 32 }]), "0:0-7 0:0-63 1:0-31 end", "a loop from row 0");
+  // The row a loop began at is the next pattern's first, past the end too: one row, then on.
+  assert.equal(heard([{ rows: 16, "12:0": L(0), "15:0": L(1) }, { rows: 16 }]), "0:0-15 1:0-3 2:0-3 end");
+  assert.equal(heard([{ rows: 5, "3:0": L(0), "4:0": L(1) }, { rows: 2 }]), "0:0-4 1:0-1 2:0-0 end");
+  // …and the next round's, where the loop was in the last pattern (PatLoop-Break.xm).
+  assert.equal(heard([{ rows: 8, "2:0": L(0), "4:0": L(1) }], { count: 20 }), "0:0-1 1:0-2 2:0-5 1:0-2 2:0-5");
+  // A row delay beside a break: made at once, and the row it leads to is not heard.
+  assert.equal(heard([{ "8:0": E(2), "8:1": D(4) }, { "0:0": N }]), "0:0-8 1:0-58 end");
+  assert.equal(heard([{ rows: 8, "2:0": L(0), "4:0": L(2), "4:1": E(2) }, { rows: 8, "0:0": N }]), "0:0-4 1:0-1 2:0-4 3:0-5 end");
+  // The last order's break goes on at the restart position, as a Bxx past the end does.
+  assert.equal(heard([{ rows: 8 }, { rows: 8 }, { rows: 8, "7:0": D(4) }], { restart: 1, count: 36 }), "0:0-7 1:0-7 2:0-7 1:4-7 2:0-7");
+  assert.equal(heard([{ rows: 8 }, { rows: 8 }, { rows: 8, "7:0": B(9) }], { restart: 1, count: 40 }), "0:0-7 1:0-7 2:0-7 1:0-7 2:0-7");
+  // A pattern of 80 rows is two cues.
+  assert.equal(heard([{ rows: 80, "10:1": D(0) }, { "0:0": N }]), "0:0-10 1:0-63 end");
+  assert.equal(heard([{ rows: 80, "60:1": L(0), "70:1": L(1) }, { "0:0": N }]), "0:0-63 1:0-6 2:0-19 3:0-3 end");
+});
+
+/** makeXmSong's instrument with a volume envelope [[tick, value 0…64], …], a
+ *  fadeout, a panning envelope and its sustain point; `len` frames, looped or not. */
+function xmOf(cells, { rows = 16, env = null, sustain = null, envLoop = null, fade = 0, pan = null, panSustain = null, loop = true } = {}) {
+  const b = makeXmSong([{ rows, ...cells }]);
+  const at = b.length - 32 - 40 - 263, dv = new DataView(b.buffer);
+  const points = (o, pts) => pts.forEach(([t, v], i) => { dv.setUint16(o + 4 * i, t, true); dv.setUint16(o + 4 * i + 2, v, true); });
+  if (env) { points(at + 129, env); b[at + 225] = env.length; b[at + 233] = 1 | (sustain !== null ? 2 : 0) | (envLoop ? 4 : 0); b[at + 227] = sustain ?? 0; [b[at + 228], b[at + 229]] = envLoop ?? [0, 0]; }
+  if (pan) { points(at + 177, pan); b[at + 226] = pan.length; b[at + 234] = 1 | (panSustain !== null ? 2 : 0); b[at + 230] = panSustain ?? 0; }
+  dv.setUint16(at + 239, fade, true);
+  if (!loop) dv.setUint32(at + 263 + 8, 0, true), b[at + 263 + 14] = 0;
+  return parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], inputs: [{ path: "/in.xm", bytes: b }], output: "/out.taud", onLog: () => {} }));
+}
+const FALLING = [[0, 64], [60, 0]], KEYOFF = [97, 0, 0, 0, 0], BARE = [49, 0, 0, 0, 0], ALONE = [0, 1, 0, 0, 0];
+/** One lane's cells as [note, inst, "S $7F00"-style commands]. */
+const said = (doc, rows) => { const cells = laneCells(doc, 0); return rows.map((r) => { const c = cells[r]; return [c.note, c.inst,
+  [[c.op, c.arg], [c.op2, c.arg2]].filter(([op]) => op).map(([op, arg]) => `${op.toString(36).toUpperCase()} $${arg.toString(16).toUpperCase().padStart(4, "0")}`).join(" ")]; }); };
+
+test("xm2taud: only an instrument number starts the envelopes over", () => {
+  // FT2.EXE 2.09, read (getNewNote, triggerInstrument) and played: SampleChange,
+  // Pickup, EnvOff and SetEnvPos.xm of OpenMPT's suite.
+  const env = xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": BARE, "4:0": ALONE, "5:0": KEYOFF, "6:0": BARE, "8:0": [49, 1, 0, 0, 0] }, { env: FALLING, fade: 100 });
+  assert.deepEqual(said(env, [0, 2, 4, 6, 8]), [[0x5000, 1, ""], [0x5000, 0, "S $7FFF"], [0, 1, "S $7F00"], [0x5000, 0, "S $7FFF"], [0x5000, 1, ""]]);
+  // Nothing to hear, nothing said: no envelope, no key-off.
+  assert.deepEqual(said(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": BARE, "4:0": ALONE }), [2, 4]), [[0x5000, 0, ""], [0, 1, ""]]);
+  // Lxx, and the rule its panning envelope goes by.
+  const L = [0, 0, 0, 0x15, 0x30];
+  assert.deepEqual(said(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": L }, { env: FALLING }), [2]), [[0, 0, "S $7F30"]]);
+  assert.deepEqual(said(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": L }, { pan: [[0, 32], [9, 64]] }), [2]), [[0, 0, ""]]);
+});
+
+test("xm2taud: a voice that has faded or run down is silent, not over", () => {
+  const env = [[0, 64], [10, 0]];
+  // Its envelope ends at tick 10, in row 1: a bare note there is not heard, and
+  // an instrument number strikes the note again, at the pitch glided to.
+  const doc = xmOf({ "0:0": [49, 1, 0, 0, 0], "3:0": BARE, "4:0": [61, 0, 0xff, 0, 0], "6:0": ALONE, "9:0": ALONE }, { env });
+  assert.deepEqual(said(doc, [3, 4, 6]), [[0, 0, ""], [0, 0, ""], [0x6000, 1, ""]]);
+  // …and one whose fade is done.
+  const faded = xmOf({ "0:0": [49, 1, 0, 0, 0], "1:0": KEYOFF, "4:0": BARE, "5:0": ALONE }, { env: [[0, 64], [9, 63]], fade: 4000 });
+  assert.deepEqual(said(faded, [4, 5]), [[0, 0, ""], [0x5000, 1, ""]]);
+});
+
+test("xm2taud: a tone portamento picks up no silent lane, and what FT2 cannot strike is not struck", () => {
+  const G = [49, 1, 0, 3, 0x20];
+  assert.deepEqual(said(xmOf({ "0:0": G }), [0]), [[0, 1, ""]], "no note yet");
+  const once = xmOf({ "0:0": [97 - 13, 1, 0, 0, 0], "4:0": [61, 1, 0, 3, 0x20] }, { loop: false });
+  assert.deepEqual(said(once, [4]).map((x) => x[0]), [0], "32 frames were over long ago");
+  assert.equal(said(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": [49, 1, 0, 9, 1] }), [2])[0][0], 2, "9xx past the end: a note cut");
+  // An instrument alone before any note sets the volume to 0 (PanMemory.xm).
+  const c = laneCells(xmOf({ "0:0": ALONE, "2:0": BARE }), 0);
+  assert.deepEqual([c[0].volSel, c[0].vol], [0, 0]);
+});
+
+/** `read(voice)` on each of the first `n` ticks of lane 0, at 125 BPM. */
+function tickByTick(doc, n, read) {
+  const eng = new TaudEngine(48000), buf = new Uint8Array(2048), out = [];
+  loadIntoEngine(eng, doc, 0);
+  eng.play(0);
+  eng.renderFrames(0, 1, buf);
+  for (let t = 0; t < n; t++) {
+    out.push(read(eng.playheads[0].trackerState.voices[0]));
+    for (let k = 0; k < 2; k++) eng.renderFrames(0, 480, buf);
+  }
+  return out;
+}
+
+test("xm2taud: a panning envelope stays at a sustain point it reached before the key-off", () => {
+  // PanSustainRelease.xm, recorded in FT2: reached at tick 4 and let go at 12,
+  // the point is never left; let go on the very tick it is reached, it is
+  // passed. A key-off later in the row that reaches it is told by the next row,
+  // which is in time where the envelope rests there, as it does in that module.
+  const pan = [[0, 32], [6, 0], [14, 0], [16, 64]], env = [[0, 64], [9, 64]];
+  const at = (cells) => tickByTick(xmOf({ "0:0": [49, 1, 0, 0, 0], ...cells }, { env, pan, panSustain: 1 }), 24, (v) => +v.envPan.toFixed(2)).slice(-1)[0];
+  assert.equal(at({ "2:0": KEYOFF }), 0);
+  assert.equal(at({ "1:0": KEYOFF }), 1);
+  assert.equal(at({ "1:0": [0, 0, 0, 0x14, 1] }), 0);
+});
+
+test("xm2taud: an envelope's loop laps as FastTracker 2's does", () => {
+  // Read out of FT2.EXE 2.09 tick by tick (probes/ft2trace.py). Its loop's end
+  // and start are one tick: 8 ticks a lap here, where Taud's two nodes make 9.
+  const play = (o, n, off) => tickByTick(xmOf({ "0:0": [49, 1, 0, 0, 0], ...(off ? { [`${off}:0`]: KEYOFF } : {}) }, o), n, (v) => (v.active ? v.envVolume * 64 : 0));
+  const near = (got, want) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 2.5, `tick ${i}: ${v}, not ${want[i]} (${got.map(Math.round)})`));
+  near(play({ env: [[0, 64], [4, 0], [8, 64]], envLoop: [0, 2] }, 24), [64, 48, 32, 16, 0, 16, 32, 48, 64, 48, 32, 16, 0, 16, 32, 48, 64, 48, 32, 16, 0, 16, 32, 48]);
+  // A loop from a node to itself is none.
+  near(play({ env: [[0, 64], [4, 32], [12, 0]], envLoop: [1, 1] }, 14), [64, 56, 48, 40, 32, 28, 24, 20, 16, 12, 8, 4, 0, 0]);
+  // A sustain point on the loop's end: it runs while the key is held, then goes on.
+  near(play({ env: [[0, 64], [4, 32], [8, 48], [12, 0]], envLoop: [1, 2], sustain: 2 }, 26, 3),
+    [64, 56, 48, 40, 32, 36, 40, 44, 32, 36, 40, 44, 32, 36, 40, 44, 32, 36, 40, 44, 48, 36, 24, 12, 0, 0]);
+  // One behind the loop is never reached, key up or down.
+  near(play({ env: [[0, 64], [4, 32], [8, 48], [12, 10]], envLoop: [0, 1], sustain: 3 }, 24, 2), Array.from({ length: 24 }, (_, i) => 64 - 8 * (i % 4)));
+});
+
+test("an envelope's node comes on its tick, whatever the tempo", () => {
+  // Rounded to the nearest time Taud can store, half of them came a tick late.
+  py.FS.writeFile("/envelope_offsets.py", readFileSync(root + "vendor/converters/taud_common.py"));
+  const bad = py.runPython(`
+import json, sys
+sys.path.insert(0, "/")
+from envelope_offsets import envelope_offsets, MINUFLOAT_LUT
+bad = []
+for bpm in range(32, 256):
+    tps = bpm * 2 / 5
+    for frames in ([0, 1, 2, 3, 9, 10], [0, 23, 24, 29, 30], [0, 6, 7], [0, 5, 17, 18, 31, 40, 41]):
+        t = 0.0
+        for k, i in enumerate(envelope_offsets(frames, tps)[:-1]):
+            t += MINUFLOAT_LUT[i] * tps
+            if not frames[k + 1] - 1 < t <= frames[k + 1]:
+                bad.append((bpm, frames, k, t))
+json.dumps(bad[:3])`);
+  assert.deepEqual(JSON.parse(bad), []);
+});
+
+test("it2taud: a short ping-pong loop is IT's own lap, one frame short of there and back", () => {
+  const data = Uint8Array.from({ length: 20 }, (_, i) => 100 + i);
+  const at = (loopOnly) => { const bytes = makeIt({ samples: [{ data, loop: true, vol: 64, c5: 8363 }], patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }]] });
+    const h = Buffer.from(bytes.buffer).indexOf("IMPS"); bytes[h + 0x12] |= 0x40; if (loopOnly) return bytes; return bytes; };
+  const eng = new TaudEngine(48000);
+  loadIntoEngine(eng, parseTaud(convert("pong.it", { bytes: at(true) })), 0);
+  const i = eng.instruments[1];
+  assert.deepEqual([i.loopMode & 3, i.sampleLoopStart, i.sampleLoopEnd, i.sampleLength], [1, 0, 39, 39]);
+  const got = Array.from({ length: 39 }, (_, k) => eng.sampleBin[i.samplePtr + k]);
+  assert.deepEqual(got, [...data, ...[...data.slice(1)].reverse()]);
+});
+
+test("it2taud: with Old Effects a lone instrument number starts the instrument over", () => {
+  const env = [[64, 0], [0, 60]];
+  const run = (oldEffects) => parseTaud(convert("over.it", { bytes: makeIt({ oldEffects, channels: 1, samples: [IT_SMP],
+    instruments: [{ keyboard: (k) => [k, 1], vol: env }],
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 2, ch: 0, smp: 1 }, { row: 4, ch: 0, note: 255, smp: 1 }]] }) }));
+  const words = (doc) => said(doc, [2, 4]).map(([note, , fx]) => [note, fx]);
+  assert.deepEqual(words(run(true)), [[0, "S $7F00"], [0, "S $7F00"]]);
+  assert.deepEqual(words(run(false)), [[0, ""], [1, ""]]);
+});
+
+test("it2taud: Oxx moves the playhead only beside a note or a number, and not after a note-off", () => {
+  // IT_M_EFF.INC InitCommandO; OffsetWithInstr.it. One that does nothing still
+  // sets the memory O00 recalls.
+  const O = (row, more, info = 1) => ({ row, ch: 0, cmd: 15, info, ...more });
+  const doc = parseTaud(convert("offset.it", { bytes: makeIt({ channels: 1, samples: [{ ...IT_SMP, data: Uint8Array.from({ length: 2000 }, (_, i) => 100 + (i & 31)) }],
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, O(1, {}, 3), O(2, { smp: 1 }), O(3, { note: 60, smp: 1 }, 0), { row: 4, ch: 0, note: 255 }, O(5, { smp: 1 }), O(6, { note: 60, smp: 1 }, 2)]] }) }));
+  assert.deepEqual(said(doc, [1, 2, 3, 5, 6]).map((x) => x[2]), ["", "O $0100", "O $0100", "", "O $0200"]);
+});
+
+test("it2taud: a volume column's motion waits for the note delay beside it", () => {
+  const at = (vol, x) => laneCells(parseTaud(convert("wait.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 1, ch: 0, vol, cmd: 19, info: 0xd0 | x }]] }) })), 0)[1];
+  const none = at(95 + 3, 5);         // D3 beside SD5 at speed 6: no tick left
+  assert.deepEqual([none.volSel, none.vol], [3, 0]);
+  const some = at(95 + 2, 2);         // three ticks of D2 = 6 of 64
+  assert.deepEqual([some.volSel, some.vol & 0x1f], [3, 24]);
+  assert.equal(at(203 + 6, 5).op2, 0, "nor has a vibrato");
+});
+
+test("a pattern left by a break above its last row's jump goes on to the next order", () => {
+  // Counted as never going on, the orders after it became a song of their own (PatLoop-Various.xm).
+  const back = { "8:1": [0, 0, 0, 0x0d, 0], "31:1": [0, 0, 0, 0x0b, 0] };
+  const xm = parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"],
+    inputs: [{ path: "/in.xm", bytes: makeXmSong([{ rows: 32, ...back }, { rows: 32, "0:0": [49, 1, 0, 0, 0] }]) }], output: "/out.taud", onLog: () => {} }));
+  assert.equal(xm.songs.length, 1);
+  assert.equal(heardRows(xm), "0:0-8 1:0-31 end");
+  const mod = modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "8:1": [0, 0, 0xd, 0], "63:1": [0, 0, 0xb, 0] }, { "0:0": [428, 1, 0, 0] }], [LOOPED]));
+  assert.equal(mod.songs.length, 1);
+  // Beside the jump a break only names its row: the song does not go on.
+  const two = modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "63:0": [0, 0, 0xb, 0], "63:1": [0, 0, 0xd, 0] }, { "0:0": [428, 1, 0, 0] }], [LOOPED]));
+  assert.equal(two.songs.length, 2);
 });
 
 test("s3m2taud: an AdLib instrument becomes an OPL instrument at its C2SPD", () => {

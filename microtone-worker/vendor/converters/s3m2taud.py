@@ -55,6 +55,7 @@ import struct
 import sys
 
 from taud_common import (
+    TUNING_C9, TUNING_ST3,
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -68,7 +69,7 @@ from taud_common import (
     pcol_set, pcol_fine, note_pitch, half_up,
     LaneCell, pack_lane, TaudLane, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
     global_slide_args,
-    flow_screamtracker, flow_taud, flow_segments, lay_out_walk,
+    flow_screamtracker, flow_taud, flow_segments, lay_out_walk, round_from,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_SQUARE_DOWN, LFO_HALF, lfo_s_arg,
     LFO_RAMP_UP, LFO_SQUARE_UP,
@@ -80,7 +81,7 @@ from taud_common import (
     loop_resample_ratio, scale_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
     normalise_sample, encode_song_entry, compress_blob,
-    build_project_data, detect_subsongs,
+    build_project_data, detect_subsongs, order_edges,
     OPL_KIND_2OP, opl_block, build_opl_record, tracker_opl_gain,
     renumber_patterns_lane_major,
 )
@@ -1339,26 +1340,12 @@ def find_initial_bpm_speed(cue_grids: list,
 
 
 def _per_pattern_bxx_s3m(patterns: list):
-    """Return callable(pat_idx) → (set_of_bxx_target_orders, kills_fallthrough)
-    for `detect_subsongs`. `kills_fallthrough` is True iff the pattern carries
-    a Bxx on its absolute last row (the unconditional terminating-jump idiom).
-    S3M patterns are always 64 rows.
-    """
+    """Return callable(pat_idx) → (orders its jumps lead to, whether the song
+    never goes on from it to the next), for `detect_subsongs`."""
     def fn(pat_idx: int):
-        if pat_idx < 0 or pat_idx >= len(patterns):
+        if not 0 <= pat_idx < len(patterns):
             return set(), False
-        grid = patterns[pat_idx]
-        targets = set()
-        last_row_has_b = False
-        for ch in range(min(32, len(grid))):
-            ch_rows = grid[ch]
-            for r in range(min(PATTERN_ROWS, len(ch_rows))):
-                cell = ch_rows[r]
-                if getattr(cell, 'effect', 0) == EFF_B:
-                    targets.add(cell.effect_arg)
-                    if r == PATTERN_ROWS - 1:
-                        last_row_has_b = True
-        return targets, last_row_has_b
+        return order_edges(patterns[pat_idx][:32], PATTERN_ROWS, EFF_B, EFF_C)
     return fn
 
 
@@ -1413,7 +1400,8 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     theirs = flow_screamtracker(_flow_commands(pats, order), len(pats)) if pats else None
     ours = flow_taud(_flow_commands(pats, active_channels), len(pats)) if pats else None
     walk = ours[0] if ours else [(c, r, 0) for c in range(len(pats)) for r in range(PATTERN_ROWS)]
-    if theirs and ours and theirs != ours:
+    turn = round_from(theirs, ours, _flow_commands(pats, order))
+    if theirs and ours and theirs != ours and not turn:
         n = len(flow_segments(*theirs))
         if n <= 1024:
             vprint(f"  [{song_label}] its jumps, breaks and loops are not Taud's: "
@@ -1436,6 +1424,9 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         last = [lane[lengths[-1] - 1] for lane in cells[-1]]
         if not any(c.add(TOP_B, back) for c in last):
             last[-1].fx[1] = (TOP_B, back)
+    if turn and C:              # beside the C, or on a lane with room
+        any(c.add(TOP_B, 0) for c in sorted((lane[turn[1]] for lane in cells[turn[0]]),
+                                            key=lambda c: all(op != TOP_C for op, _ in c.fx)))
 
     # Pattern bin: one pattern per cue and lane, merged by the dedupe below.
     pat_bin = bytearray()
@@ -1486,8 +1477,8 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         num_patterns=num_taud_pats,
         bpm_stored=bpm_stored,
         tick_rate=speed,
-        base_note=0xA000,   # C9
-        base_freq=8363.0,
+        base_note=TUNING_C9,
+        base_freq=TUNING_ST3,
         flags_byte=0x01,        # periods: ST3 has no linear slides
         pat_bin_comp_size=len(pat_comp),
         cue_sheet_comp_size=len(cue_comp),

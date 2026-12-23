@@ -22,7 +22,7 @@
  * fadeout, its mix volume and its lane's fader, clamped to 0…1. */
 static float voice_eff_volume_at(const TaudVoice *v, int fader)
 {
-    double effEnvVol = v->volEnvOn ? v->envVolMix : 1.0;
+    double effEnvVol = v->envVolMix;
     double faderGain = (255 - fader) / 255.0;
     double ev = effEnvVol * v->fadeoutMix * v->currentMixVolume * faderGain;
     return (float)(ev < 0 ? 0 : ev > 1 ? 1 : ev);

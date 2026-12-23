@@ -480,7 +480,7 @@ export class TaudEngine extends WasmTaudEngine {
   getVoiceEffectiveVolume(ph, vi) {
     const v = this._voice(ph, vi);
     if (!v.active) return 0.0;
-    const effEnvVol = v.hasVolEnv && v.volEnvOn ? v.envVolMix : 1.0;
+    const effEnvVol = v.hasVolEnv ? v.envVolMix : 1.0;
     const faderGain = (255 - v.fader) / 255.0;
     return Math.min(Math.max(effEnvVol * v.fadeoutMix * v.currentMixVolume * faderGain, 0.0), 1.0);
   }
@@ -493,7 +493,7 @@ export class TaudEngine extends WasmTaudEngine {
     if (this.playheads[0].surroundModel !== SURROUND_STEREO) {
       return Math.round(foldAzimuthToPan(voiceAzimuth(v)));
     }
-    if (v.hasPanEnv && v.panEnvOn) {
+    if (v.hasPanEnv) {
       const envPanRaw = Math.min(Math.max(Math.trunc(v.envPan * 255.0), 0), 255);
       return Math.min(Math.max(v.channelPan + v.notePan + envPanRaw - 128 + v.panbrelloOffset, 0), 255);
     }

@@ -135,8 +135,8 @@ Present in `.taud` and `.tpif`; the entry count is the header's song count. Each
 | 5 | `U16` | Number of patterns; **0 is INVALID**. Decompressed pattern bin length = `numPatterns × 512` |
 | 7 | `U8` | Initial BPM, low 8 bits, biased by −25 (`$00` = 25 BPM, `$FF` = 280 BPM) |
 | 8 | `U8` | bit 7 = BPM bit 8; bits 0…6 = initial tick rate (**0 is INVALID**) |
-| 9 | `U16` | Tuning base note, 1…65533 — a note word ([note words](#note-words)); 0 = "use the tracker default" |
-| 11 | `F32` | Frequency in Hz at the base note; 0 = "use the tracker default" |
+| 9 | `U16` | Tuning base note, 1…65533 — a note word ([note words](#note-words)); 0 = "use the default" ([§4.3](#4-3-tuning)) |
+| 11 | `F32` | Frequency in Hz at the base note; 0 = "use the default" ([§4.3](#4-3-tuning)) |
 | 15 | `U8` | Global behaviour flags (below) |
 | 16 | `U8` | Song global volume, 0…255 |
 | 17 | `U8` | Song mixing volume, 0…255 |
@@ -180,7 +180,7 @@ Effect `1` may change these at runtime, but the change does not persist: startin
 
 ### 4.3 Tuning
 
-The pair at offsets 9 and 11 declares "note *N* sounds at *F* Hz", and the engine scales the whole song accordingly. Either field reading 0 means "assume the tracker default", which is **C9 (`$A000`) at 8363.0 Hz** — the Amiga convention, which puts A4 at roughly 439.53 Hz, about 1.87 cents flat of concert pitch. (The exact NTSC-derived reference is `(3579545 ÷ 428) × 2^(3/4) ÷ 32` ≈ 439.548 Hz; the format stores the rounded 8363.0.)
+The pair at offsets 9 and 11 declares "note *N* sounds at *F* Hz", and the engine scales the whole song accordingly. Either field reading 0 means "assume the default", which is **C9 (`$A000`) at 8363.0 Hz**: A4 at roughly 439.53 Hz, about 1.87 cents flat of concert pitch. No tracker is tuned so; a file **SHOULD** state the tuning it means.
 
 Well-known declarations:
 
@@ -192,6 +192,12 @@ Well-known declarations:
 | C4 (`$5000`) @ 256 Hz | Scientific / power-of-two pitch |
 | C4 @ 262 Hz | Modern Chinese *a-ak* convention |
 | C4 @ 311 Hz | Korean *hyang-ak* standard (ROK National Gugak Center) |
+| C9 (`$A000`) @ 8372.02 Hz | FastTracker 2 and Impulse Tracker: a sample plays at its own rate, which is concert pitch |
+| C9 @ 8371.78 Hz | ScreamTracker 3 |
+| C9 @ 8296.07 Hz | ProTracker on a PAL Amiga |
+| C9 @ 8372.44 Hz | ProTracker on an NTSC Amiga |
+
+A tracker's figure is `8372.01809 × R ÷ 8363`, where `R` is the rate in Hz at which it reads, on its C-4, a sample whose rate is written as 8363. The Amiga's is its clock over period 428, 3546895 or 3579545 ÷ 428, and ScreamTracker 3's 14317056 ÷ 1712.
 
 ## 5. Pattern bin
 

@@ -160,6 +160,14 @@ static void defer_note(TaudVoice *v, int tick, int note)
     v->delayedPanVal = -1;
 }
 
+/* S $7FFF in either slot: the row's note keeps the envelopes, key-off and fade
+ * of the one that sounds. */
+static bool row_strike_keeps(const TaudEngine *e, const TaudCell *row)
+{
+    return (row->effect == OP_S && row->effectArg == 0x7fff) ||
+           (e->ts_wideCells && row->effect2 == OP_S && row->effectArg2 == 0x7fff);
+}
+
 void te_apply_tracker_row(TaudEngine *e)
 {
     const TaudCue *cue = te_cue_at(e, e->cuePos);
@@ -250,6 +258,7 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->panbrelloActive = false;
         voice->retrigActive = false;
         voice->struckTick = false;
+        voice->strikeKeeps = row_strike_keeps(e, row);
         te_release_follow_row_start(e, vi);
         voice->tempoSlideDir = 0;
         voice->wSlideDir = 0;

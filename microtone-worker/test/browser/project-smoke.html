@@ -33,10 +33,10 @@
         await sleep(30);
         const added = store.doc.songs.length === songs0 + 1;
 
-        // Rename song 0 via the per-row button (previously threw this.cb undefined)
+        // Rename song 0 via the per-row Edit button (previously threw this.cb undefined)
         let threw = false;
         const rows = projectView.root.querySelectorAll("table tbody tr");
-        const renameBtn = [...rows[0].querySelectorAll("button")].find((b) => b.textContent === "Rename");
+        const renameBtn = [...rows[0].querySelectorAll("button")].find((b) => b.textContent.startsWith("Edit"));
         try {
           renameBtn.click();
           await sleep(40);
@@ -75,7 +75,31 @@
         }
         log(`lanes selector: 32 → 64 → undo ok=${lanes}`);
 
-        const pass = added && renamed && !threw && deleted && !delThrew && lanes;
+        // Tuning: an older import is named by its own entry; every entry chosen
+        // reaches the song and the engine's view, and is found again.
+        const field = (name) => [...projectView.root.querySelectorAll("label.inst-field")]
+          .find((l) => l.firstChild?.textContent === name)?.querySelector("select, input");
+        const chosen = () => { const s = field("Tuning"); return s.options[s.selectedIndex].textContent; };
+        const was = chosen();
+        let tuning = /8363 Hz/.test(was);
+        const names = [...field("Tuning").options].map((o) => o.textContent).filter((n) => n !== "Custom");
+        for (const name of names) {
+          const sel = field("Tuning");
+          sel.value = [...sel.options].find((o) => o.textContent === name).value;
+          sel.dispatchEvent(new Event("change"));
+          await sleep(10);
+          const hz = +/@ ([\d.]+) Hz/.exec(name)[1];
+          const ok = chosen() === name && Math.abs(store.song.tuningFreq - hz) < 0.006 && Math.abs(+field("Frequency (Hz)").value - hz) < 0.006 &&
+            field("Frequency (Hz)").value.length <= 8;
+          log(`  ${ok ? "ok" : "WRONG"}: ${name} → field ${field("Frequency (Hz)").value}, ${[...projectView.root.querySelectorAll("p.dim")].map((p) => p.textContent).find((x) => /A4 =/.test(x))}`);
+          tuning = tuning && ok;
+        }
+        for (let i = 0; i < names.length; i++) store.undo.undo();
+        await sleep(30);
+        tuning = tuning && names.length === 11 && chosen() === was;
+        log(`tuning presets: ${names.length}, back to "${was}" ok=${tuning}`);
+
+        const pass = added && renamed && !threw && deleted && !delThrew && lanes && tuning;
         log(pass ? "RESULT: PASS" : "RESULT: FAIL");
       } catch (err) {
         log(`RESULT: ERROR ${err.message}\n${err.stack}`);

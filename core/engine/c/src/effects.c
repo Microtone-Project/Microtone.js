@@ -388,6 +388,19 @@ static int lfo_wave_of(int x, int lo)
     return w | ((lo & 0x80) ? LFO_WAVE_HALF : 0);
 }
 
+/* S $77…$7E stop an envelope, or let it go on. The flag is on its MOTION: the
+ * value it had stays in force (IT_MUSIC.ASM UpdateInstruments), and it goes on
+ * from where it stopped. Returns whether that changed anything. */
+static bool env_run(bool *on, bool run, double *now, double *was)
+{
+    double other = *was;
+    if (*on == run) return false;
+    *on = run;
+    *was = *now;
+    *now = other;
+    return true;
+}
+
 static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
 {
     int sub = (arg >> 12) & 0xf;
@@ -422,18 +435,44 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         case 0x4: voice->nnaOverride = 2; break;
         case 0x5: voice->nnaOverride = 0; break;
         case 0x6: voice->nnaOverride = 3; break;
-        case 0x7: FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->volEnvOn = false; }); break;
-        case 0x8: FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->volEnvOn = true; }); break;
-        case 0x9: FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->panEnvOn = false; }); break;
-        case 0xa: FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->panEnvOn = true; }); break;
-        case 0xb: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
-            if (v->hasPitchEnv) v->pitchEnvOn = false; else if (v->hasFilterEnv) v->filterEnvOn = false;
+        case 0x7: case 0x8: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
+            if (env_run(&v->volEnvOn, x == 0x8, &v->envVolume, &v->envVolWas)) {
+                v->envVolMix = v->envVolume;
+                v->envVolStep = 0.0;
+            }
         }); break;
-        case 0xc: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
-            if (v->hasPitchEnv) v->pitchEnvOn = true; else if (v->hasFilterEnv) v->filterEnvOn = true;
+        case 0x9: case 0xa: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
+            env_run(&v->panEnvOn, x == 0xa, &v->envPan, &v->envPanWas);
         }); break;
-        case 0xd: FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->filterEnvOn = false; }); break;
-        case 0xe: FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->filterEnvOn = true; }); break;
+        case 0xb: case 0xc: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
+            if (v->hasPitchEnv) env_run(&v->pitchEnvOn, x == 0xc, &v->envPitchValue, &v->envPitchWas);
+            else if (v->hasFilterEnv) env_run(&v->filterEnvOn, x == 0xc, &v->envFilterValue, &v->envFilterWas);
+        }); break;
+        case 0xd: case 0xe: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
+            env_run(&v->filterEnvOn, x == 0xe, &v->envFilterValue, &v->envFilterWas);
+        }); break;
+        case 0xf: {
+            /* S $7Fxx — the envelopes at tick $xx; $00 lets the note begin
+             * over, held again and unfaded, a stopped envelope running again
+             * (as InitPlayInstrument writes the flags afresh). $FF is the strike's (row.c). A
+             * pattern delay's repetition does not put them back. */
+            int at = arg & 0xff;
+            double t = at * 2.5 / TE_TICK_BPM(e);
+            const double sec[4] = { t, t, t, t };
+            if (at == 0xff || e->patternDelayActive) break;
+            FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
+                te_env_seek(v, sec);
+                if (at == 0) {
+                    v->volEnvOn = v->panEnvOn = v->pitchEnvOn = v->filterEnvOn = true;
+                    v->keyOff = false;
+                    v->noteFading = false;
+                    v->fadeoutVolume = 1.0;
+                    v->fadeoutMix = 1.0;
+                    v->fadeoutMixStep = 0.0;
+                }
+            });
+            break;
+        }
         default: break;
         }
         break;

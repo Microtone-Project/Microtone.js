@@ -444,9 +444,19 @@ function effectColumn(cell, st, ctx) {
     case OP.OP_O: {
       // The nearest 256 bytes; but never 0 for a real offset, which IT reads as
       // a recall (an importer that resampled a sample leaves offsets under $100).
-      if (a === 0) return { fx: fx("O"), arg: 0 };
-      if (lo !== 0) rounded();
-      return { fx: fx("O"), arg: clamp(Math.round(a / 256), 1, 0xff) };
+      // On a row with neither a note nor an instrument number IT's does nothing
+      // (IT_M_EFF.INC InitCommandO), so it is left out; a later O $0000 that
+      // recalls it says the offset itself.
+      if (cell.note < 0x20 && cell.inst === 0) {
+        if (a !== 0) st.lostOffset = a;
+        ctx.counts.offset++;
+        return null;
+      }
+      const from = a || st.lostOffset;
+      st.lostOffset = 0;
+      if (from === 0) return { fx: fx("O"), arg: 0 };
+      if ((from & 0xff) !== 0) rounded();
+      return { fx: fx("O"), arg: clamp(Math.round(from / 256), 1, 0xff) };
     }
     case OP.OP_Q: {
       // A Taud Q whose interval is 0 is ignored, memory and all; IT's would
@@ -458,7 +468,10 @@ function effectColumn(cell, st, ctx) {
       const sub = (a >>> 12) & 0xf, x = (a >>> 8) & 0xf;
       const s = (n) => ({ fx: fx("S"), arg: (n << 4) | x });
       switch (sub) {
-        case 0x1: case 0x7: case 0xb:
+        case 0x7:
+          if (x === 0xf) { drop("S $7Fxx"); return null; }     // IT has no word for it
+          return s(sub);
+        case 0x1: case 0xb:
           return s(sub);
         case 0x3: case 0x4: case 0x5: {
           // IT has no keep-the-phase variant (it ignores S34 and up); its
@@ -909,8 +922,9 @@ export function exportItSong(doc, songIndex, opts = {}) {
   if (song.bpm < BPM_MIN || song.bpm > BPM_MAX) warnings.add("tempo", { bpm: song.bpm });
   if ((song.surroundModel ?? 0) !== 0) warnings.add("surround");
   if (!isDefaultMastering(doc.mastering(songIndex))) warnings.add("mastering");
-  // Standard pitch (C9 @ 8363 — the importer's own declaration — A4 @ 440 and
-  // C4 @ 262 lie within 2.5 cents) is IT's; any other tuning detunes every sample.
+  // Standard pitch (the importer's own declaration, A4 @ 440, C4 @ 262 and the
+  // C9 @ 8363 of older imports lie within 2.5 cents) is IT's; any other tuning
+  // detunes every sample.
   const ratio = tuningRatioOf(song.tuningBaseNote, song.tuningFreq);
   const tuning = Math.abs(1200 * Math.log2(ratio)) <= TUNING_TOLERANCE_CENTS ? 1 : ratio;
   if (tuning !== 1) warnings.add("tuning");
@@ -921,7 +935,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   const lanes = Math.min(doc.channelCount, IT_CHANNELS);
 
   // ── walk the song in cue order: Taud cells → IT cells (notes pending) ──
-  const counts = { rounded: 0, dropped: 0, fastFade: 0, porta: 0, glide: 0, envelopeLength: 0 };
+  const counts = { rounded: 0, dropped: 0, fastFade: 0, porta: 0, glide: 0, offset: 0, envelopeLength: 0 };
   const glides = laneGlides(whole, songIndex, Array.from({ length: lanes }, (_, ch) => ch), infos);
   // Second effects that found a place after all, and those that once did not.
   const seconds = { kept: new Set(), lost: new Set() };
@@ -937,7 +951,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   // its axis, IT from its channel pan, and IT's pans replace the sounding
   // voice's, offset and all.
   const state = Array.from({ length: lanes }, () => ({
-    slot: 0, vol: 63, pan: null, axis: null, shift: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
+    slot: 0, vol: 63, pan: null, axis: null, shift: 0, lostOffset: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
     slide: 0,              // IT's memory for E, F and G
     goal: null, debt: new GlideDebt(),     // a glide's note, and what of it had no room
     scale: 1, rest: 0,     // Amiga slides: the sample's tuning, and what rounding a slide left
@@ -972,7 +986,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
           continue;
         }
         const where = { cue: c, lane: ch, row: r };
-        const ctx = { linear, motion, toneMode, rounded, drop: (code) => warnings.add("effect", { fx: code }, where) };
+        const ctx = { linear, motion, toneMode, rounded, counts, drop: (code) => warnings.add("effect", { fx: code }, where) };
 
         if (cell.inst !== 0) {
           st.slot = cell.inst;
@@ -1092,6 +1106,10 @@ export function exportItSong(doc, songIndex, opts = {}) {
         // A G and another command in the two effect slots, or a glide under way
         // beside anything: IT's volume column glides too.
         const second = cell.second ?? [0, 0];
+        // (The last order's break goes on in the first one by itself.)
+        if (c === orders - 1 && cell.fx === OP.OP_C && cell.arg > 0 && second[0] === OP.OP_B && second[1] === 0) {
+          seconds.kept.add(cell.from);
+        }
         if (cell.fx === OP.OP_G && main.arg !== 0 && second[0] !== 0 && second[0] !== OP.OP_G) {
           const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
           const placed = beside === null ? { main, vc } : beside.slide ? null : placeGlide(main.arg, beside, vc, st);
@@ -1132,6 +1150,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
   counts.glide = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
   if (counts.glide > 0) warnings.add("glide", { n: counts.glide });
+  if (counts.offset > 0) warnings.add("offset", { n: counts.offset });
 
   // ── instrument plans: velocity bands × variants per Taud slot ──
   const slots = [...referenced].filter((s) => s >= 1).sort((a, b) => a - b);

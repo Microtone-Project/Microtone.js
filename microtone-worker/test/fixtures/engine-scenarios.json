@@ -52,9 +52,9 @@
     "jam the formant voices of Temjin_speaki": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 2120,
-      "f32": "886bdbf7b22a351533c8b936bc16d2710f1796ae13e892a527dc0a3bf7354102",
-      "u8": "2de386497c9b3502c214a16febe72cc6308feeb5669291801c1268f06f3b61f3",
-      "notes": "0b35304527d7b341ac144ec9c5425915f849b28b8b859ac8270553890c830723",
+      "f32": "4b2f4e35dedf004b52c5fb8c7c8e424bb46c53b59be37fb6f4fbe32b16712163",
+      "u8": "04047b623904a21112dd5637f0efffe125e8fd256a72ebe9f4bea5eed9203ee0",
+      "notes": "ae5c4856b29bdc4a6a5dc80e209ac6b72312771f1bac41665f668221daa9cb9f",
       "peak": 0.605
     },
     "jam over playback, stop, play again": {
@@ -84,10 +84,10 @@
     "chase through Zeta_valley and Temjin_speaki": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 1820,
-      "f32": "0bcb2bc942de40b0c38b1ad90c8ec6bdfbae454233693784c98a2d233e9fe496",
-      "u8": "49af69a40759208895e8c9854682a0d5fc8bd916c854a6fb800029ebad0ba7e6",
-      "notes": "3384abf43623421800364457339138ddf02bb5c0f383d768c1e5212216e9ee2c",
-      "peak": 0.917
+      "f32": "d7473107629f5dc92972c0bc435988c0f32cac7fbba1f1c0ede909e4a566ed04",
+      "u8": "f83fb223d91ca957e2dd23edba76f7c1bba1104898ddac044da7cdc553c34b23",
+      "notes": "774f41010be43ea77791d6a5c77fd7d7c2d1f1b1e9c250113fdb5b979ea4f82a",
+      "peak": 0.924
     },
     "start at a row without chasing": {
       "file": "assets/demo_projects/16uba_baion.taud",
@@ -204,10 +204,10 @@
     "the polyphony limit: tight, at its largest, lowered under sounding voices": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 1900,
-      "f32": "f667d5a01d1d01970f960f2bd484cd6b2ae8de00889b25225b3f6dab027fb488",
-      "u8": "574f75e2a559d23dc5a6767c9debcedc91f0e0b388bd9b3ef4dd214912b90686",
-      "notes": "05fc0ba01a758c3c0a3b7dd67f8bdc0ab53a8e9c50c8207db1553c5dc1dc3b06",
-      "peak": 0.924
+      "f32": "d415dfea9d604c1a53d1b24f607abc31be2037bec9eba295702b2ac76df78fbc",
+      "u8": "c94fa54e4f8362f3f8a3d1461d41a2db1b3e4208c85da34d955a218fff996f69",
+      "notes": "2bfa2f7ab5fd8c472f03737285463e219c241bcbf32e376680241aa418357143",
+      "peak": 0.903
     },
     "the lane peak meters: on, drained by every snapshot, off and on again": {
       "file": "assets/demo_projects/Daisy_bell.taud",
@@ -236,9 +236,9 @@
     "loop lists: held, counted, entered after release, outdated, taken away": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1620,
-      "f32": "e7eefeca2abb57a8462e8012f7a19681a9fcbc78e2852b2b6a338e9146266693",
-      "u8": "2e0ef0eb3ef9324c40771a77cf252edb1682c8f2284cebcc3e0ece52b5ccae1f",
-      "notes": "728b8ce6d3f635a42116fcd3697f15f3f2969f4b4a385b1aa9ddf961875cdd27",
+      "f32": "23cf553e2848d175abd23ae5c6683f2e90ac475378e19691eb9294232e81141c",
+      "u8": "6ab18233b76dab7b27db8af2770af4f645359f48dcbab21f4cf7cf8c77868c72",
+      "notes": "0a992ea59305494038d5003a2fb51f6fb1747aeb59a7a2dde06e69d8a1ce1276",
       "peak": 0.956
     },
     "the harmonic filter on sounding notes: edited, bypassed and back, metered": {

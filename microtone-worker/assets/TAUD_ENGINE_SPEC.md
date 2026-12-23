@@ -147,7 +147,7 @@ The song table declares "note *N* sounds at *F* Hz". The engine folds that pair 
 tuning_ratio = (F ÷ 2 ^ ((N − $5000) ÷ 4096)) ÷ 261.6255653005986
 ```
 
-with the reference denominator being 12-TET concert C4. Either field reading zero means the tracker default, C9 (`$A000`) at 8363.0 Hz, which yields ≈ 0.99892 — about 1.87 cents flat, which is what an Amiga actually does.
+with the reference denominator being 12-TET concert C4. Either field reading zero means the format's default, C9 (`$A000`) at 8363.0 Hz, which yields ≈ 0.99892, about 1.87 cents under concert pitch. It is a convention of the format and no tracker's pitch: what each tracker is tuned to is in [File Format §4.3](TAUD_FILE_FORMAT.md#4-3-tuning).
 
 Two implementation requirements:
 
@@ -270,7 +270,7 @@ ImpulseTracker does not do this: with Compatible Gxx off, an instrument number n
 
 That re-attack is what makes such a row audible at all once the previous note has been released. Clearing key-off without rewinding the envelope re-arms a sustain onto a playhead already sitting in its release tail, and the tail then holds the new note down at whatever level the release had reached — the row appears not to trigger, while starting playback from the row before it, where there is no sounding voice for the portamento to attach to, plays it correctly. FastTracker runs its whole `retrigEnvelopeVibrato` here, and all three of its parts (playheads, sustain, fadeout) are required.
 
-A note-less instrument byte does **not** re-attack. It is the same latch without the rewind, so a released note carries on releasing.
+A note-less instrument byte does **not** re-attack. It is the same latch without the rewind, so a released note carries on releasing. `S $7F00` beside it is the rewind ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#s-7x00-note-instrument-actions)).
 
 ### 5.3 Trigger sequence
 
@@ -332,6 +332,12 @@ Carry applies only where there is a playhead worth keeping. A trigger **MUST** r
 The rule is the same wherever a playhead is rewound, which includes the re-attack an instrument byte performs on a tone-portamento row ([§5.4](#5-4-patch-resolution) and the note-event table in [§5.2](#5-2-note-events)): a chain of notes tied by `G`, each naming its instrument, sounds under carry exactly like the same chain written without instrument bytes.
 
 A carried envelope keeps its current *value* too — the walker re-reads it from the active envelope later in the same tick, so a patch swap under a carry costs nothing and steps no gain.
+
+#### 5.3.3 A strike that keeps the envelopes
+
+`S $7FFF` in either effect slot of a row makes its note a **kept** strike ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#s-7x00-note-instrument-actions)). It runs the whole sequence of §5.3, and then puts back what the voice had before it: each envelope's playhead, the key-off, the note fade, the fadeout multiplier, the fadeout step, and the gate and value of an envelope that was stopped. The conditions of §5.3.2 do not apply: a released note stays released. Where the active view changes with the strike, a playhead moves by time: the seconds it stood from the old envelope's first node are counted off in the new one, and past its end it stands on the last node. A kept strike of a note already let go fires and arms no release instrument (§5.10).
+
+It is a kept strike only where the lane is sounding a sampled note and the new note is one; otherwise the row's note is struck as any other.
 
 ### 5.4 Patch resolution
 
@@ -1602,10 +1608,10 @@ After each output sample the position advances by the playback rate, then:
 |---|---|
 | 0 — none | Clamp to the last sample and start the ramp-out |
 | 1 — forward | Subtract the loop length (at least 1) from the position |
-| 2 — ping-pong | Clamp to the loop end and reverse direction |
+| 2 — ping-pong | Turn round: `position = 2 × end − position`, moving backwards |
 | 3 — one-shot | As mode 0, and a key-off passes it by ([below](#one-shot-samples)) |
 
-While playing backwards, the position decreases; on falling below the loop start it clamps there and reverses forward again.
+While playing backwards, the position decreases; on falling below the loop start it turns again, `position = 2 × start − position`, moving forwards. What the playhead overran is thus played on the way back and one lap is exactly twice the loop's length. An engine **MUST NOT** clamp at the ends: the overrun would be lost at every turn, and a short loop would sound flat (20 cents on a loop of 32 frames read at 0.6 of its rate). An overrun longer than a lap is taken modulo the lap first.
 
 A **sustain loop** (loop-mode bit 2) is a loop only while the key is held: once key-off arrives, the effective loop mode becomes 0 and the voice plays out to the sample end. This is how a sustain-looped instrument releases naturally.
 

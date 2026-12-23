@@ -9,6 +9,7 @@ import {
 } from "../../doc/ops.js";
 import { NUM_VOICES } from "../../../core/format/taud-const.js";
 import { tuningRatioOf } from "../../../core/engine/tables.js";
+import { TUNING_PRESETS, tuningPresetOf } from "../../doc/tuningpresets.js";
 import {
   TUNING_REF_C4_HZ, TUNING_DEFAULT_BASE_NOTE, TUNING_DEFAULT_FREQ_HZ, BPM_MIN, BPM_MAX,
 } from "../../../core/engine/constants.js";
@@ -40,21 +41,6 @@ function fmtSize(n) {
   if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
   return n + " B";
 }
-
-// Tuning references, transcribed from terranmon.txt:3316-3324 ("Known standard
-// tunings") with the tracker default at the head — that is what every converted
-// file declares, and it is NOT concert: it puts A4 at ~439.53 Hz.
-const TUNING_PRESETS = [
-  { key: "proj.tuneTracker", note: TUNING_DEFAULT_BASE_NOTE, freq: TUNING_DEFAULT_FREQ_HZ },
-  // What a MOD is imported at (mod2taud PAL_C4_RATE): the PAL clock ÷ period 428.
-  { key: "proj.tunePal", note: TUNING_DEFAULT_BASE_NOTE, freq: 3546895 / 428 },
-  { key: "proj.tuneIso440", note: 0x5c00, freq: 440 },
-  { key: "proj.tuneFrench435", note: 0x5c00, freq: 435 },
-  { key: "proj.tunePhil452", note: 0x5c00, freq: 452 },
-  { key: "proj.tunePow2C256", note: 0x5000, freq: 256 },
-  { key: "proj.tuneAak262", note: 0x5000, freq: 262 },
-  { key: "proj.tuneHyangak311", note: 0x5000, freq: 311 },
-];
 
 // Base notes worth naming. The field is a full Uint16 note value (spec:
 // 1..65533), so a file may declare something else — that value is shown as a
@@ -191,10 +177,7 @@ export class ProjectView {
     const base = song.tuningBaseNote > 0 ? song.tuningBaseNote : TUNING_DEFAULT_BASE_NOTE;
     const freq = song.tuningFreq > 0 ? song.tuningFreq : TUNING_DEFAULT_FREQ_HZ;
 
-    // The spec's own "Known standard tunings" list (terranmon.txt:3316-3324),
-    // plus the tracker default that every converted file declares.
-    const match = TUNING_PRESETS.findIndex(
-      (p) => p.note === base && Math.abs(p.freq - freq) < 1e-3);
+    const match = tuningPresetOf(base, freq);
     const presetSel = sel(t("proj.tuningPreset"), match, [
       ...TUNING_PRESETS.map((p, i) => [i, t(p.key)]),
       [-1, t("proj.tuningCustom")],
@@ -219,20 +202,22 @@ export class ProjectView {
     freqInput.type = "number";
     freqInput.step = "any";
     freqInput.min = "1";
-    freqInput.value = String(freq);
+    // The seven digits a Float32 holds: 8296.058, not 8296.0576171875.
+    const shown = String(+freq.toPrecision(7));
+    freqInput.value = shown;
     freqInput.addEventListener("change", () => {
       const v = parseFloat(freqInput.value);
-      if (!(v > 0)) { freqInput.value = String(freq); return; }
+      if (!(v > 0)) { freqInput.value = shown; return; }
       this.setTuning(base, v);
     });
     freqWrap.appendChild(freqInput);
 
+    presetSel.classList.add("tuning-preset");
     grid.append(presetSel, baseSel, freqWrap);
     box.appendChild(grid);
 
-    // What the declaration actually SOUNDS like. The tracker default is ~1.87
-    // cents flat of concert, so this line is the difference between "cosmetic
-    // option" and a number the user can trust.
+    // What the declaration actually SOUNDS like: the difference between a
+    // "cosmetic option" and a number the user can trust.
     const ratio = tuningRatioOf(base, freq);
     const a4 = ratio * TUNING_REF_C4_HZ * 2 ** 0.75;
     const c = 1200 * Math.log2(ratio);

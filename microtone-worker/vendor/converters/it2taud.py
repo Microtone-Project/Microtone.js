@@ -8,8 +8,10 @@ Limits:
     - Up to 20 IT channels (excess dropped; hard error if chunk count
       × channel count > 4095).
     - IT patterns with >64 rows are split into ⌈rows/64⌉ consecutive
-      Taud patterns. Pattern-loop (SBx) crossing a chunk boundary is
-      warned; B/C effects are remapped to new cue indices.
+      Taud patterns; B/C effects are remapped to new cue indices. A song
+      whose jumps, breaks and pattern loops Taud would follow otherwise
+      (one loop across that seam, say) is laid out in the order it is
+      played (follow_it_flow).
     - IT2.14/IT2.15 compressed samples are decoded unless --no-decompress.
     - IT instrument volume/pan/pitch-or-filter envelopes (up to 25 nodes,
       sustain & env loops) are converted directly to the new Taud 192-byte
@@ -70,13 +72,14 @@ import struct
 import sys
 
 from taud_common import (
+    TUNING_C9, TUNING_IT,
     resolve_row_jumps, half_up,
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
     image_pool_size, is_image_size,
-    PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
+    PATTERN_ROWS, PATTERN_BYTES, CELL_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     MAX_VOICES, CUE_SIZE_64, NUM_CUES_64, XHDR_FLAG,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, NOTE_NOTEFADE, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
@@ -92,12 +95,14 @@ from taud_common import (
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
-    encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
+    encode_cue, deduplicate_patterns, stop_short_glides,
+    flow_impulsetracker, follow_flow, write_jump,
+    finalize_cue_sheet, set_cue_instruction,
     normalise_sample, normalise_sample_channels,
-    encode_song_entry, nearest_minifloat, compress_blob,
+    encode_song_entry, envelope_offsets, compress_blob,
     CUE_INST_NOP, CUE_INST_HALT, cue_instruction_len,
     cue_instruction_halt_at,
-    build_project_data, detect_subsongs,
+    build_project_data, detect_subsongs, order_edges,
     IXMP_PAN_NO_OVERRIDE, IXMP_CHAN_DISCRETE,
     ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG, LOOP_PHASE_HELD, LOOP_PHASE_RELEASED,
     loops_guard, ilup_entries_for_patches,
@@ -679,8 +684,30 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
                     s.loop_end  = min(s.loop_end,  s.length)
                     s.sus_beg   = min(s.sus_beg,  s.length)
                     s.sus_end   = min(s.sus_end,  s.length)
+        unroll_ping_pong(s)
         samples.append(s)
     return samples
+
+
+def unroll_ping_pong(s) -> None:
+    """In place: a short ping-pong loop as the forward loop Impulse Tracker's
+    software mixer makes of it, there and back in 2L - 1 frames: it turns at
+    the bottom one frame early (MIX.INC MixPingPongLoopBackwards1 compares with
+    LOOPSTART + $FFFF / $10000; its Gravis driver does not). Taud's lap is 2L.
+    At 16 frames that is 55 cents, from 1024 on under one, and a long one stays
+    as it is. (OpenMPT test suite: Bidi-Loops.it, BidiPrecision.it.)"""
+    size = s.loop_end - s.loop_beg
+    if not (s.has_loop and s.flags & IT_SMP_PINGPONG) or not 2 <= size < 1024:
+        return
+    if s.flags & IT_SMP_SUS_LOOP and s.sus_end > s.loop_end:
+        return
+    lap = lambda d: d[:s.loop_end] + d[s.loop_beg + 1:s.loop_end][::-1]
+    s.sample_data = lap(s.sample_data)
+    if s.sample_data_r:
+        s.sample_data_r = lap(s.sample_data_r)
+    s.loop_end += size - 1
+    s.length = len(s.sample_data)
+    s.flags &= ~IT_SMP_PINGPONG
 
 
 # ── IT instrument parser ──────────────────────────────────────────────────────
@@ -913,16 +940,11 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
     # Build Taud envelope points with delta-time minifloats. We keep all
     # IT nodes verbatim (up to 25), so loop indices stay valid.
     points = []
+    offsets = envelope_offsets([tick for _, tick in nodes], ticks_per_sec,
+                               [it_lpb] * has_env_loop + [it_slb] * has_sus_loop)
     for k in range(25):
         if k < len(nodes):
-            val, tick = nodes[k]
-            taud_val = _to_taud_val(val)
-            if k < len(nodes) - 1:
-                _, next_tick = nodes[k + 1]
-                delta_sec    = max(0.0, (next_tick - tick) / ticks_per_sec)
-                mf_idx       = nearest_minifloat(delta_sec)
-            else:
-                mf_idx = 0
+            taud_val, mf_idx = _to_taud_val(nodes[k][0]), offsets[k]
         else:
             taud_val = points[-1][0] if points else pad_value
             mf_idx   = 0
@@ -1669,9 +1691,18 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
     - A lone instrument number naming the instrument the channel holds,
       on a note that sounds, sets only the volume too (its sample's, for
       the note as struck): Taud's byte would find the patch again at the
-      note's slid pitch (SCx-Reset.it), and beside a tone portamento it
-      re-attacks the envelopes, which IT does only with Compatible Gxx —
-      the one case the byte stays (engine spec §5.2; ins-xx, ins-ox).
+      note's slid pitch (SCx-Reset.it).
+    - In instrument mode, under Old Effects — beside a tone portamento under
+      Compatible Gxx — that number starts the note's envelopes over, and lifts
+      its key-off: S $7F00 (ins-ox.it, ins-xc.it).
+    - Oxx acts only on a row with a note or an instrument number, and not while
+      the channel's last note is a note-off, cut or fade (IT_M_EFF.INC
+      InitCommandO; OffsetWithInstr.it): Taud's moves whatever sounds. One that
+      does nothing still sets the memory.
+    - Beside SDx the whole cell waits, so a slide, glide or vibrato in the
+      volume column has the ticks after the delay only: with none left it goes
+      (a glide's note with it, which would be struck), and a volume slide is
+      written as the sum it comes to (SlideDelay.it).
     Returns counts of what it did."""
     inst_mode = bool(instruments)
 
@@ -1689,6 +1720,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
     now = 0.0                              # seconds from the start of the walk
     rolls = [TaudLane() for _ in range(num_channels)]      # Q's countdown, IT's as Taud's
     q_mem = [0] * num_channels
+    o_mem = [0] * num_channels
 
     def lifetime(inst, note):
         """Seconds a note struck now plays before it stops by itself."""
@@ -1730,6 +1762,19 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
             for ch in range(min(num_channels, len(grid))):
                 cell = grid[ch][r]
                 is_note = 0 <= cell.note <= 119
+                named = cell.note >= 0 or cell.inst > 0
+                if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xD:
+                    left = speed - 1 - max(1, cell.effect_arg & 0xF)
+                    vc = cell.volcol
+                    if left <= 0 and (VC_VUP_LO <= vc <= VC_PUP_HI or VC_TPORTA_LO <= vc <= VC_VIB_HI):
+                        cell.volcol = -1
+                        if is_note and VC_TPORTA_LO <= vc <= VC_TPORTA_HI:
+                            cell.note, is_note = -1, False
+                        n['waited'] = n.get('waited', 0) + 1
+                    elif VC_VUP_LO < vc <= VC_VUP_HI and (vc - VC_VUP_LO) * left <= 9:
+                        cell.volcol = VC_FVUP_LO + (vc - VC_VUP_LO) * left
+                    elif VC_VDN_LO < vc <= VC_VDN_HI and (vc - VC_VDN_LO) * left <= 9:
+                        cell.volcol = VC_FVDN_LO + (vc - VC_VDN_LO) * left
                 if (is_note and cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xC
                         and VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI):
                     # SCx beside a note and a volume-column tone portamento
@@ -1757,13 +1802,34 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     cell.note = new_note[ch]
                     is_note = True
                     n['restruck'] += 1
+                elif (cell.inst > 0 and inst_mode and cell.inst == loaded[ch]
+                        and (compat_gxx if cell.effect in (EFF_G, EFF_L)
+                             or VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI else old_effects)
+                        and (cell.note < 0 or cell.note == IT_NOTE_OFF) and not cut[ch]
+                        and (cell.aux_effect is None or not cell.effect)):
+                    # Under Old Effects the number starts the instrument over,
+                    # its envelopes, key and fade, on the note that sounds; and
+                    # beside a tone portamento it does so under Compatible Gxx
+                    # instead. A note-off on the row is lifted again
+                    # (IT_M_EFF.INC InitNoCommand1, InitCommandG18; ins-ox.it,
+                    # ins-xc.it, ResetEnvNoteOffOldFx.it).
+                    kb = keyboard(cell.inst)
+                    smp = kb[last_real[ch]] if kb else 0
+                    if cell.volcol < 0 and 0 < smp <= len(samples) and samples[smp - 1] is not None:
+                        cell.volcol = min(samples[smp - 1].vol, 64)
+                    cell.note, cell.inst = -1, 0
+                    if cell.aux_effect is None:
+                        cell.aux_effect = (EFF_TAUD_S, 0x7F00)
+                    else:
+                        cell.effect, cell.effect_arg = EFF_TAUD_S, 0x7F00
+                    if dies[ch] < INF:
+                        dies[ch] = now + lifetime(loaded[ch], last_real[ch])
+                    if new_note[ch] >= 120:
+                        new_note[ch] = last_real[ch]
+                    n['begun over'] = n.get('begun over', 0) + 1
                 elif (cell.inst > 0 and not old_effects
                         and (cell.note >= 120
                              or (cell.note < 0 and new_note[ch] >= 120))):
-                    # (With Compatible Gxx IT also resets the envelopes beside
-                    # a tone portamento, but keeps the note released or
-                    # fading; Taud's byte would lift both and hold the note
-                    # for ever — ins-xc.it — so the reset is the loss.)
                     # After ===, ^^^ or ~~~ the last note is that control
                     # note: the instrument is ignored but for the default
                     # volume of the sample it maps the last real note to
@@ -1841,6 +1907,11 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                         rolls[ch].retrig = count
                         if hits:
                             dies[ch] = now + max(hits) * tick + lifetime(loaded[ch], last_real[ch])
+                if cell.effect == EFF_O:
+                    o_mem[ch] = cell.effect_arg = cell.effect_arg or o_mem[ch]
+                    if not named or new_note[ch] >= 120:
+                        cell.effect, cell.effect_arg = 0, 0
+                        n['offset'] = n.get('offset', 0) + 1
                 if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xC:
                     cut[ch] = True
             now += (speed * (1 + repeats) + extra) * 2.5 / max(tempo, 1)
@@ -2707,11 +2778,14 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
          vib_speed_taud, vib_depth_taud, vib_rate_taud, vib_wave_taud) = fields[smp]
         if inst_pans:
             default_pan = IXMP_PAN_NO_OVERRIDE
+        # A cell holds C-0 as $0020, nine cents sharp (encode_note_it); a zone
+        # that is that key's alone takes it back.
+        low = 0x20 if hi == 0 else 0
         _emit_patch(patches, lo, hi, extras_offsets[('it_smp', si)], s,
                     ls, le, loop_mode, default_pan, dnv,
                     vib_speed_taud, vib_depth_taud, vib_rate_taud, vib_wave_taud,
                     extras_offsets_r.get(('it_smp', si)),
-                    sample_detune=round(shift * 4096 / 12))
+                    sample_detune=round(shift * 4096 / 12) - low)
 
     run_start = None
     run = None
@@ -3586,28 +3660,62 @@ def _active_channels(h: ITHeader, patterns_rows: list) -> list:
     return active
 
 def _per_pattern_bxx_it(patterns_rows: list):
-    """Return callable(pat_idx) → (set_of_bxx_target_orders, kills_fallthrough)
-    for use by `detect_subsongs`. `kills_fallthrough` is True iff the pattern
-    carries a Bxx on its absolute last row — the unconditional terminating
-    jump idiom every tracker uses for "song ends here, loop back".
-    """
+    """Return callable(pat_idx) → (orders its jumps lead to, whether the song
+    never goes on from it to the next), for `detect_subsongs`."""
     def fn(pat_idx: int):
-        if pat_idx < 0 or pat_idx >= len(patterns_rows):
+        if not 0 <= pat_idx < len(patterns_rows):
             return set(), False
-        grid, rows = patterns_rows[pat_idx]
-        targets = set()
-        last_row_has_b = False
-        for ch in range(64):
-            if ch >= len(grid): continue
-            ch_rows = grid[ch]
-            for r in range(min(rows, len(ch_rows))):
-                cell = ch_rows[r]
-                if cell.effect == EFF_B:
-                    targets.add(cell.effect_arg)
-                    if r == rows - 1:
-                        last_row_has_b = True
-        return targets, last_row_has_b
+        return order_edges(*patterns_rows[pat_idx], EFF_B, EFF_C)
     return fn
+
+
+def follow_it_flow(pats: list, virt_of: dict, positions: list, orders: list,
+                   channels: list, label: str) -> tuple:
+    """Where Impulse Tracker's jumps, breaks and pattern loops do not lead where
+    Taud's will, the song laid out in the order it is played (taud_common, "Row
+    flow"): its loops outlive a pattern, a break past row 63 or out of a pattern
+    longer than one cue has no Taud word, and a break in the last order goes on
+    in the first. (An S00 that recalls an SBx is not read as one.)
+
+    Returns (pats, virt_of, positions, jump): unchanged with no `jump` where the
+    walks agree; else the cells in play order, a cue at a time, without their
+    flow commands. `jump` is write_jump's, or None."""
+    lengths = {pos: pats[virt_of[pos]][1] for pos in virt_of if pats[virt_of[pos]][1] > 0}
+    if not lengths:
+        return pats, virt_of, positions, None
+
+    def lands(val):
+        """The order a B leads to; another subsong's is this one's first."""
+        while val < len(orders) and orders[val] == IT_ORD_SKIP:
+            val += 1
+        return val if val >= len(orders) or orders[val] == IT_ORD_END or val in lengths else positions[0]
+
+    def held(pos, row):
+        grid, out = pats[virt_of[pos]][0], []
+        for ch in channels:
+            if ch >= len(grid) or row >= len(grid[ch]):
+                continue
+            cell = grid[ch][row]
+            if cell.effect == EFF_B:
+                out.append((ch, 'B', lands(cell.effect_arg)))
+            elif cell.effect == EFF_C:
+                out.append((ch, 'C', cell.effect_arg))
+            elif cell.effect == EFF_S and cell.effect_arg >> 4 in (0xB, 0xE):
+                out.append((ch, 'L' if cell.effect_arg >> 4 == 0xB else 'E', cell.effect_arg & 0xF))
+        return out
+
+    def out_of_flow(cell, _repeats):
+        cell = copy.copy(cell)
+        if cell.effect in (EFF_B, EFF_C) or (cell.effect == EFF_S and cell.effect_arg >> 4 == 0xB):
+            cell.effect = cell.effect_arg = 0
+        return cell
+
+    laid, jump = follow_flow(flow_impulsetracker(held, orders, lengths, positions[0]), held,
+                             {pos: pats[virt_of[pos]] for pos in positions if pos in lengths},
+                             64, ITRow, out_of_flow, label)
+    if laid is None:
+        return pats, virt_of, positions, jump
+    return laid, {i: i for i in range(len(laid))}, list(range(len(laid))), jump
 
 
 def _build_song_payload(h: ITHeader, patterns_rows_template: list,
@@ -3641,6 +3749,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
             continue
         virt_of[pos] = len(pats)
         pats.append(copy.deepcopy(patterns_rows_template[order]))
+    pats, virt_of, positions, jump = follow_it_flow(
+        pats, virt_of, positions, h.order_list, active_channels, song_label)
 
     seed_channel_volumes(pats, h.chnl_vol)
     if h.old_effects:
@@ -3718,6 +3828,9 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         pos_to_cue[pos] = len(cue_list)
         for ci in chunk_map[virt_of[pos]]:
             cue_list.append(ci)
+    for pos in range(len(h.order_list) - 2, -1, -1):    # a B to a "+++" goes on past it
+        if h.order_list[pos] == IT_ORD_SKIP and pos + 1 in pos_to_cue:
+            pos_to_cue.setdefault(pos, pos_to_cue[pos + 1])
 
     # Bxx remap: source-position → cue-index. Cross-subsong Bxx targets clamp
     # to cue 0 (loop the subsong rather than jump out of bounds). Only walk
@@ -3754,6 +3867,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         pat_bin, C, [chunk_lens[ci] for ci in cue_list], speed, not h.linear_slides)
     if n_short_glides:
         vprint(f"  [{song_label}] {n_short_glides} tone portamento(s) stopped short of their note")
+    if jump:
+        pat_bin = write_jump(pat_bin, C, *jump)
 
     orig_count = len(cue_list) * C
     pat_bin, pat_remap, num_taud_pats = deduplicate_patterns(pat_bin, orig_count)
@@ -3809,8 +3924,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         num_patterns=num_taud_pats,
         bpm_stored=bpm_stored,
         tick_rate=speed,
-        base_note=0xA000,   # C9
-        base_freq=8363.0,
+        base_note=TUNING_C9,
+        base_freq=TUNING_IT,
         flags_byte=flags_byte,
         pat_bin_comp_size=len(pat_comp),
         cue_sheet_comp_size=len(cue_comp),
@@ -3833,26 +3948,6 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
     is_64ch = C > NUM_VOICES
     if is_64ch:
         vprint(f"  64-channel mode: {C} active channels (>32)")
-
-    # ── SBx chunk-crossing warning (informational only; pattern data is read,
-    #    not modified, so this is safe to do once over the shared template) ──
-    for pi, (grid, rows) in enumerate(patterns_rows):
-        if rows <= PATTERN_ROWS: continue
-        for ch in range(64):
-            if ch >= len(grid): continue
-            loop_start_chunk = None
-            for r, cell in enumerate(grid[ch]):
-                if cell.effect == EFF_S:
-                    sub = (cell.effect_arg >> 4) & 0xF
-                    val = cell.effect_arg & 0xF
-                    k = r // PATTERN_ROWS
-                    if sub == 0xB and val == 0:
-                        loop_start_chunk = k
-                    elif sub == 0xB and val > 0:
-                        if loop_start_chunk is not None and k != loop_start_chunk:
-                            vprint(f"  warning: pattern {pi} ch{ch}: SBx crosses "
-                                   f"chunk boundary (loops may misbehave)")
-                            break
 
     # ── Build sample proxy list (0-indexed, slot 0 unused) ──────────────────
     # When use_instruments: map Taud instrument slots to samples via canonical_sample.

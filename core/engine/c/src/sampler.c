@@ -296,6 +296,25 @@ static inline void loop_release_check(TaudVoice *v)
     if (v->loopList != NULL && v->keyOff && !v->loopReleased) te_loops_release(v);
 }
 
+/* A ping-pong loop [start, end) turns the playhead round where it ran out,
+ * and the way it went too far is gone back on the other side: a clamp at the
+ * end would lose it at every turn, and play a short loop flat. */
+static inline void pong_at_end(TaudVoice *v, double start, double end)
+{
+    double len = dmax(end - start, 1.0), over = v->samplePos - end;
+    if (over >= 2.0 * len) over = fmod(over, 2.0 * len);
+    if (over < len) { v->samplePos = end - over; v->forward = false; }
+    else v->samplePos = start + (over - len);
+}
+
+static inline void pong_at_start(TaudVoice *v, double start, double end)
+{
+    double len = dmax(end - start, 1.0), under = start - v->samplePos;
+    if (under >= 2.0 * len) under = fmod(under, 2.0 * len);
+    if (under < len) { v->samplePos = start + under; v->forward = true; }
+    else v->samplePos = end - (under - len);
+}
+
 /* advance_sample_pos where there is no funk window and no extended funk: the
  * loop is the sample's own, and this is the arithmetic below with the
  * windows' bookkeeping left out — the path nearly every fetch takes (an FM
@@ -313,14 +332,14 @@ static inline void advance_plain(TaudEngine *e, TaudVoice *v, int sampleLen, dou
         if (mode == 1) {
             if (v->samplePos >= end && !loop_goes_on(v)) v->samplePos -= dmax(end - start, 1.0);
         } else if (mode == 2) {
-            if (v->samplePos >= end && !loop_goes_on(v)) { v->samplePos = end; v->forward = false; }
+            if (v->samplePos >= end && !loop_goes_on(v)) pong_at_end(v, start, end);
         } else if (v->samplePos >= sampleLen) {
             v->samplePos = dmax(sampleLen - 1, 0.0);
             run_out(e, v);
         }
     } else {
         v->samplePos -= step;
-        if (v->samplePos < start) { v->samplePos = start; v->forward = true; }
+        if (v->samplePos < start) pong_at_start(v, start, end);
     }
 }
 
@@ -383,7 +402,7 @@ static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int 
             }
             break;
         case 2:
-            if (v->samplePos >= loopEnd && !loop_goes_on(v)) { v->samplePos = loopEnd; v->forward = false; }
+            if (v->samplePos >= loopEnd && !loop_goes_on(v)) pong_at_end(v, loopStart, loopEnd);
             break;
         }
     } else {
@@ -393,16 +412,17 @@ static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int 
                 double prevWindow = extLoopStart;
                 if (inst->modFunkPos >= 0) v->modFunkWindow = inst->modFunkPos;
                 arm_mod_funk_xfade(v, (int)(prevWindow - v->modFunkWindow), loopEnd - loopStart);
-                v->samplePos = v->modFunkWindow;
+                v->samplePos = v->modFunkWindow + (loopStart - v->samplePos);
+                v->forward = true;
             } else if (zWindowed) {
                 double prevWindow = zLoopStart;
                 if (v->funkPos >= 0) v->funkWindow = v->funkPos;
                 arm_funk_xfade(v, (int)(prevWindow - v->funkWindow), loopEnd - loopStart);
-                v->samplePos = v->funkWindow;
+                v->samplePos = v->funkWindow + (loopStart - v->samplePos);
+                v->forward = true;
             } else {
-                v->samplePos = loopStart;
+                pong_at_start(v, loopStart, loopEnd);
             }
-            v->forward = true;
         }
     }
 }

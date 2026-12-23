@@ -34,6 +34,7 @@ import struct
 import sys
 
 from taud_common import (
+    TUNING_C9, TUNING_PT_PAL,
     resolve_row_jumps,
     dnv_from_volume64,
     set_verbose, vprint,
@@ -45,14 +46,14 @@ from taud_common import (
     TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set, note_pitch,
     half_up, TaudLane, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
-    flow_protracker, flow_taud, flow_segments, lay_out_walk, LaneCell, pack_lane,
+    flow_protracker, flow_taud, flow_segments, lay_out_walk, round_from, LaneCell, pack_lane,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SQUARE, LFO_HALF, lfo_s_arg,
     d_arg_to_col, pt_slide_nibbles, resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
     loop_resample_ratio, scale_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
     encode_song_entry, compress_blob,
-    build_project_data, detect_subsongs,
+    build_project_data, detect_subsongs, order_edges,
     renumber_patterns_lane_major,
 )
 
@@ -471,10 +472,9 @@ def resolve_pt_recalls(patterns: list, order_list: list, n_channels: int) -> Non
 
 PAULA_PAL = 3546895         # Hz: bytes a second = this / period
 PERIOD_MIN, PERIOD_MAX = 113, 856
-# What a C4 (period 428) is read at on a PAL Amiga, 8287.1 Hz: the pitch a MOD
-# is imported at, OpenMPT's too. A sample's rate is written as if it were
-# NTSC's 8363, as everywhere in Taud, and the song's tuning takes the 16 cents.
-PAL_C4_RATE = PAULA_PAL / 428
+# A C4 (period 428) is read at 8287.1 Hz on a PAL Amiga: the pitch a MOD is
+# imported at, OpenMPT's too. A sample's rate is written against 8363, as
+# everywhere in Taud, and the song's tuning takes the 16 cents (TUNING_PT_PAL).
 
 # ProTracker's own period table, one row of three octaves for each finetune
 # nibble 0…15. It is made by hand: a finetune is not an exact ratio of row 0.
@@ -1331,25 +1331,12 @@ def find_initial_bpm_speed(patterns: list, order_list: list) -> tuple:
 
 
 def _per_pattern_bxx_mod(patterns: list, n_channels: int):
-    """Return callable(pat_idx) → (set_of_bxx_target_orders, kills_fallthrough)
-    for `detect_subsongs`. MOD patterns are 64 rows × n_channels; Bxx is
-    raw effect digit 0xB.
-    """
+    """Return callable(pat_idx) → (orders its jumps lead to, whether the song
+    never goes on from it to the next), for `detect_subsongs`."""
     def fn(pat_idx: int):
-        if pat_idx < 0 or pat_idx >= len(patterns):
+        if not 0 <= pat_idx < len(patterns):
             return set(), False
-        grid = patterns[pat_idx]
-        targets = set()
-        last_row_has_b = False
-        for ch in range(min(n_channels, len(grid))):
-            ch_rows = grid[ch]
-            for r in range(min(PATTERN_ROWS, len(ch_rows))):
-                cell = ch_rows[r]
-                if cell.effect == 0xB:
-                    targets.add(cell.effect_arg & 0xFF)
-                    if r == PATTERN_ROWS - 1:
-                        last_row_has_b = True
-        return targets, last_row_has_b
+        return order_edges(patterns[pat_idx][:n_channels], PATTERN_ROWS, 0xB, 0xD)
     return fn
 
 
@@ -1410,7 +1397,8 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
         resolve_pt_recalls(patterns, cue_orders, n_channels)
         relocate_late_note_delays(patterns, cue_orders, n_channels, speed)
     ours = flow_taud(_flow_commands(patterns, n_channels), len(patterns)) if patterns else None
-    if strict and theirs and ours and theirs != ours:
+    turn = round_from(theirs, ours, _flow_commands(patterns, n_channels)) if strict else None
+    if strict and theirs and ours and theirs != ours and not turn:
         n = len(flow_segments(*theirs))
         if n <= 1024:
             vprint(f"  [{song_label}] its jumps, breaks and loops are not Taud's: "
@@ -1435,6 +1423,9 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
         last = [cells[-1][ch][lengths[-1] - 1] for ch in range(n_channels)]
         if not any(c.add(TOP_B, back) for c in last):
             last[-1].fx[1] = (TOP_B, back)
+    if turn:                    # beside the C, or on a lane with room
+        any(c.add(TOP_B, 0) for c in sorted((cells[turn[0]][ch][turn[1]] for ch in range(n_channels)),
+                                            key=lambda c: all(op != TOP_C for op, _ in c.fx)))
 
     P_used = len(patterns)
     pat_bin = bytearray()
@@ -1483,8 +1474,8 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
         num_patterns=num_taud_pats,
         bpm_stored=bpm_stored,
         tick_rate=speed,
-        base_note=0xA000,
-        base_freq=PAL_C4_RATE,
+        base_note=TUNING_C9,
+        base_freq=TUNING_PT_PAL,
         flags_byte=flags_byte,
         pat_bin_comp_size=len(pat_comp),
         cue_sheet_comp_size=len(cue_comp),

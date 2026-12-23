@@ -1,0 +1,3514 @@
+{
+ "commit": "8c0b815a0d-dirty",
+ "date": "2026-12-23",
+ "programs": {
+  "it214": "Impulse Tracker 2.14p3 (MMX driver)",
+  "it214sb": "Impulse Tracker 2.14p3 (plain Sound Blaster driver)",
+  "pt2": "pt2-clone",
+  "st3gus": "Scream Tracker 3.21 (Gravis)",
+  "st3sb": "Scream Tracker 3.21 (Sound Blaster)",
+  "ft2": "FastTracker 2.09"
+ },
+ "tests": {
+  "it/Autovibrato-Reset.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.37,
+    0.33
+   ],
+   "spectral": [
+    0.999,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/Bidi-Loops.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.74,
+    0.49
+   ],
+   "spectral": [
+    0.995,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/BidiPrecision.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.19,
+    0.19
+   ],
+   "spectral": [
+    0.998,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/CarryCompatGxxPortaWithIns.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    1.41,
+    2.37
+   ],
+   "spectral": [
+    0.371,
+    0.959
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/CarryNNA.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    4.71,
+    2.05
+   ],
+   "spectral": [
+    0.965,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/DNA-NoInstr.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    6,
+    6.01
+   ],
+   "spectral": [
+    0.946,
+    0.947
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/DoubleSlide.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    4.46,
+    3.46
+   ],
+   "spectral": [
+    0.635,
+    0.915
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/DoubleSlideCompatGxx.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    3.91,
+    3.11
+   ],
+   "spectral": [
+    0.802,
+    0.972
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/EnvLoopEscape.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    0.38,
+    0.3
+   ],
+   "spectral": [
+    0.822,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/EnvLoops.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    2.17,
+    1.56
+   ],
+   "spectral": [
+    0.999,
+    0.994
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/EnvOffLength.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    36.07,
+    36.07
+   ],
+   "spectral": [
+    0.781,
+    0.781
+   ],
+   "lagMs": -60,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/EnvReset.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.54,
+    0.57
+   ],
+   "spectral": [
+    1,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/Fade-Porta.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.09,
+    0.56
+   ],
+   "spectral": [
+    0.987,
+    0.988
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/FilterEnvReset.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    1.37,
+    2.41
+   ],
+   "spectral": [
+    0.513,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/FilterPortaSmpChange-InsMode.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    7.68,
+    7.68
+   ],
+   "spectral": [
+    0.888,
+    0.889
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/FilterPortaSmpChange.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    9.03,
+    9.07
+   ],
+   "spectral": [
+    0.759,
+    0.76
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/FilterResetPatDelay.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    8.42,
+    8.45
+   ],
+   "spectral": [
+    0.875,
+    0.875
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/FineVolColSlide.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.18,
+    0.17
+   ],
+   "spectral": [
+    0.999,
+    0.999
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/GlobalVolFirstTick.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.67,
+    0.67
+   ],
+   "spectral": [
+    0.997,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/GlobalVolume-Macro.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    5.6,
+    3.3
+   ],
+   "spectral": [
+    0.981,
+    0.991
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/InitialNoteMemory.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/InitialNoteMemoryInstrMode.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/InstrAfterMultisamplePorta.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    7.17,
+    6.33
+   ],
+   "spectral": [
+    0.718,
+    0.718
+   ],
+   "lagMs": -100,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/InstrumentNumberChange.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    4.12,
+    1.42
+   ],
+   "spectral": [
+    0.991,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/JxxTicks.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.25,
+    0.3
+   ],
+   "spectral": [
+    0.985,
+    0.984
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/LinearSlides.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.11,
+    0.15
+   ],
+   "spectral": [
+    0.998,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/LoopBreak.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    2.88,
+    5.41
+   ],
+   "spectral": [
+    0.994,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/LoopStartAfterPatternEnd.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.39,
+    1.35
+   ],
+   "spectral": [
+    0.984,
+    0.984
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/LxxWith0Portamento-Amiga.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    0.15,
+    0.24
+   ],
+   "spectral": [
+    0.777,
+    0.979
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/LxxWith0Portamento-Linear.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    0.15,
+    0.23
+   ],
+   "spectral": [
+    0.769,
+    0.979
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/MacroExtendedParam.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/MultiZxx.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    23.57,
+    23.58
+   ],
+   "spectral": [
+    0.366,
+    0.366
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/NoMap.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.85,
+    0.36
+   ],
+   "spectral": [
+    0.978,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/NoMapEffects.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.96,
+    0.26
+   ],
+   "spectral": [
+    0.998,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/NoSlide.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    1.13,
+    0.52
+   ],
+   "spectral": [
+    0.997,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/NoteFade-InsMode.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.11,
+    0.08
+   ],
+   "spectral": [
+    0.996,
+    0.996
+   ],
+   "lagMs": 20,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/NoteFade-SmpMode.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.03,
+    0.03
+   ],
+   "spectral": [
+    0.997,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/NoteOffInstr.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/Off-Porta-CompatGxx.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    5.95,
+    1.16
+   ],
+   "spectral": [
+    0.988,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/Off-Porta.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    4.25,
+    0.92
+   ],
+   "spectral": [
+    0.991,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/OffsetWithInstr.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    37.62,
+    37.83
+   ],
+   "spectral": [
+    0.783,
+    0.783
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PanReset.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PanResetInstr.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    40,
+    40
+   ],
+   "spectral": [
+    0.047,
+    0.047
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PanbrelloHold.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    21.32,
+    7.15
+   ],
+   "spectral": [
+    0.784,
+    0.79
+   ],
+   "lagMs": -20,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PatternDelay-NoteDelay.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.08,
+    0.96
+   ],
+   "spectral": [
+    0.996,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PatternDelays.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.58,
+    0.75
+   ],
+   "spectral": [
+    0.999,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PatternDelaysRetrig.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.86,
+    0.76
+   ],
+   "spectral": [
+    0.947,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PitchPanReset.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaCutCompat.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.37,
+    1.61
+   ],
+   "spectral": [
+    0.995,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaInsNum.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    1.28,
+    0.61
+   ],
+   "spectral": [
+    0.919,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaInsNumCompat.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    0.45,
+    0.19
+   ],
+   "spectral": [
+    0.851,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaJustStoppedNote.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.93,
+    1.1
+   ],
+   "spectral": [
+    0.992,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaReset.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.34,
+    0.28
+   ],
+   "spectral": [
+    0.983,
+    0.984
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaResetAfterRetrigger.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    34.16,
+    34.56
+   ],
+   "spectral": [
+    0.19,
+    0.191
+   ],
+   "lagMs": 60,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaSample.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.52,
+    0.18
+   ],
+   "spectral": [
+    0.958,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/PortaSampleCompat.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    2.88,
+    0.36
+   ],
+   "spectral": [
+    0.898,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/RandomPan.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    13.11,
+    16.82
+   ],
+   "spectral": [
+    0.898,
+    0.821
+   ],
+   "lagMs": -100,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/RandomWaveform.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    4.55,
+    5.22
+   ],
+   "spectral": [
+    0.986,
+    0.98
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ResetEnvNoteOffOldFx.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    17.29,
+    1.66
+   ],
+   "spectral": [
+    0.991,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ResetEnvNoteOffOldFx2.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.45,
+    0.38
+   ],
+   "spectral": [
+    0.95,
+    0.991
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/S7B_StillAppliesFilter.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SCx-Reset.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    34.26,
+    34.26
+   ],
+   "spectral": [
+    0.327,
+    0.327
+   ],
+   "lagMs": -100,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SampleNumberChange.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    1.96,
+    0.77
+   ],
+   "spectral": [
+    0.996,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SampleSustainAfterPorta.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.53,
+    0.68
+   ],
+   "spectral": [
+    0.944,
+    0.987
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SampleSustainAfterPortaCompatGxx.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    3.06,
+    0.66
+   ],
+   "spectral": [
+    0.867,
+    0.988
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SampleSustainAfterPortaInstrMode.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    6.71,
+    0.37
+   ],
+   "spectral": [
+    0.853,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SlideDelay.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    31.44,
+    30.88
+   ],
+   "spectral": [
+    0.38,
+    0.357
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SmpInsPanSurround.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.2,
+    1.07
+   ],
+   "spectral": [
+    0.999,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/StoppedInstrSwap.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    33.56,
+    33.56
+   ],
+   "spectral": [
+    0.287,
+    0.287
+   ],
+   "lagMs": 20,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SusAfterLoop.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.77,
+    0.95
+   ],
+   "spectral": [
+    0.993,
+    0.985
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/SwapNNA.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    36.97,
+    36.97
+   ],
+   "spectral": [
+    0,
+    0
+   ],
+   "lagMs": -100,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/VibratoDouble.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.27,
+    0.28
+   ],
+   "spectral": [
+    0.997,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/VibratoSweep0.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/VolColMemory.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/VolColNoSlideMemoryPropagation.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/Volume-Macro-Letters.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    34.74,
+    34.74
+   ],
+   "spectral": [
+    0.416,
+    0.416
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ZxxSecrets.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    4.47,
+    4.47
+   ],
+   "spectral": [
+    0.934,
+    0.934
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/cut-carry.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    3.28,
+    2.89
+   ],
+   "spectral": [
+    0.988,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/dct_smp_note_test.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    38.2,
+    38.2
+   ],
+   "spectral": [
+    0.306,
+    0.306
+   ],
+   "lagMs": -40,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/empty_sample_offset.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.67,
+    0.68
+   ],
+   "spectral": [
+    0.993,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/emptyslot.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.38,
+    0.44
+   ],
+   "spectral": [
+    0.998,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/env-flt-max.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    1.35,
+    0.99
+   ],
+   "spectral": [
+    0.92,
+    0.978
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/extreme-filter-test-1.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    2.48,
+    2.48
+   ],
+   "spectral": [
+    0.773,
+    0.773
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/extreme-filter-test-2.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    4.11,
+    4.11
+   ],
+   "spectral": [
+    0.957,
+    0.957
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/filter-7F.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.24,
+    0.2
+   ],
+   "spectral": [
+    0.996,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/filter-nna.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    3.45,
+    2.11
+   ],
+   "spectral": [
+    0.996,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/filter-reset-carry.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.67,
+    0.65
+   ],
+   "spectral": [
+    0.991,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/filter-reset-envelope.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    4.36,
+    4.41
+   ],
+   "spectral": [
+    0.829,
+    0.827
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/filter-reset.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.68,
+    0.64
+   ],
+   "spectral": [
+    0.984,
+    0.996
+   ],
+   "lagMs": 20,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/flt-env-carry.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.85,
+    0.94
+   ],
+   "spectral": [
+    0.984,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/fltmacro.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    3.98,
+    2.07
+   ],
+   "spectral": [
+    0.873,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/freqreset-noins.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.14,
+    0.1
+   ],
+   "spectral": [
+    0.998,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/globalvol-invalid.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/gxsmp.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.77,
+    0.65
+   ],
+   "spectral": [
+    0.965,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/gxsmp2.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    2.14,
+    0.41
+   ],
+   "spectral": [
+    0.92,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/gxxtest.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    1.41,
+    1.25
+   ],
+   "spectral": [
+    0.845,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-flt-porta-reset.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    0.21,
+    2.57
+   ],
+   "spectral": [
+    0.938,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-oc.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    8.78,
+    2.05
+   ],
+   "spectral": [
+    0.873,
+    0.941
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-ox.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    4.85,
+    1.63
+   ],
+   "spectral": [
+    0.902,
+    0.952
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-xc.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    6.39,
+    1.99
+   ],
+   "spectral": [
+    0.899,
+    0.947
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/ins-xx.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.74,
+    1.53
+   ],
+   "spectral": [
+    0.989,
+    0.961
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/macro-lastnote.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    32.92,
+    32.92
+   ],
+   "spectral": [
+    0,
+    0
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/noteoff2.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.97,
+    0.65
+   ],
+   "spectral": [
+    0.999,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/noteoff3.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    5.99,
+    0.65
+   ],
+   "spectral": [
+    0.991,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/porta-offset.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    2.9,
+    3.44
+   ],
+   "spectral": [
+    0.94,
+    0.942
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/retrig-short.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    2.71,
+    2.71
+   ],
+   "spectral": [
+    0.992,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/retrig.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    4.3,
+    2.53
+   ],
+   "spectral": [
+    0.888,
+    0.9
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/s77.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1,
+    0.72
+   ],
+   "spectral": [
+    0.996,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/s7xinsnum.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.82,
+    0.74
+   ],
+   "spectral": [
+    0.993,
+    0.987
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/sbx-priority.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    3.11,
+    3.16
+   ],
+   "spectral": [
+    0.989,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/scx.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    1.85,
+    0.92
+   ],
+   "spectral": [
+    0.993,
+    0.963
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/surround-pan.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    1.85,
+    5.52
+   ],
+   "spectral": [
+    0.981,
+    0.899
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/swaptest.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    4.62,
+    4.62
+   ],
+   "spectral": [
+    0.917,
+    0.917
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/swing1.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    5.41,
+    5.2
+   ],
+   "spectral": [
+    0.993,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/swing2.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/swing3.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    7.5,
+    7.5
+   ],
+   "spectral": [
+    0.975,
+    0.975
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/swing4.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    8.29,
+    8.29
+   ],
+   "spectral": [
+    0.951,
+    0.951
+   ],
+   "lagMs": -30,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/swing5.it": {
+   "program": "it214",
+   "verdict": "fail",
+   "level": [
+    7.53,
+    7.53
+   ],
+   "spectral": [
+    0.982,
+    0.982
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/tickdelay.it": {
+   "program": "it214sb",
+   "verdict": "fail",
+   "level": [
+    7.09,
+    4.69
+   ],
+   "spectral": [
+    0.993,
+    0.978
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/tremolo.it": {
+   "program": "it214",
+   "verdict": "approximate",
+   "level": [
+    5.96,
+    2.3
+   ],
+   "spectral": [
+    0.99,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/vibrato-oldfx.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.7,
+    0.63
+   ],
+   "spectral": [
+    0.956,
+    0.987
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/vibrato.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.41,
+    0.4
+   ],
+   "spectral": [
+    0.982,
+    0.984
+   ],
+   "lagMs": -10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/vol-env-carry.it": {
+   "program": "it214sb",
+   "verdict": "approximate",
+   "level": [
+    3.79,
+    1.03
+   ],
+   "spectral": [
+    0.981,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "it/weirdloop.it": {
+   "program": "it214",
+   "verdict": "pass",
+   "level": [
+    0.54,
+    0.53
+   ],
+   "spectral": [
+    0.999,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/AmigaLimitsFinetune.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.35,
+    1.61
+   ],
+   "spectral": [
+    0.949,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/ArpWraparound.mod": {
+   "program": "pt2",
+   "verdict": "fail",
+   "level": [
+    1.73,
+    2.09
+   ],
+   "spectral": [
+    0.528,
+    0.924
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/DelayBreak.mod": {
+   "program": "pt2",
+   "verdict": "fail",
+   "level": [
+    4.34,
+    7.96
+   ],
+   "spectral": [
+    0.957,
+    0.859
+   ],
+   "lagMs": 50,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/InstrDelay.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    0.79,
+    0.62
+   ],
+   "spectral": [
+    0.977,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/InstrSwapRetrigger.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    0.7,
+    0.67
+   ],
+   "spectral": [
+    0.998,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/NoteDelay-NextRow.mod": {
+   "program": "pt2",
+   "verdict": "fail",
+   "level": [
+    1.97,
+    7.39
+   ],
+   "spectral": [
+    0.866,
+    0.93
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTInstrSwap.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.91,
+    1.91
+   ],
+   "spectral": [
+    0.992,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTInstrVolume.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTOffsetRetrigger.mod": {
+   "program": "pt2",
+   "verdict": "approximate",
+   "level": [
+    3.04,
+    3.08
+   ],
+   "spectral": [
+    0.959,
+    0.959
+   ],
+   "lagMs": 30,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTRetrigger.mod": {
+   "program": "pt2",
+   "verdict": "approximate",
+   "level": [
+    4.46,
+    2.78
+   ],
+   "spectral": [
+    0.956,
+    0.984
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTStoppedSwap.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.18,
+    1.01
+   ],
+   "spectral": [
+    0.992,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTSwapEmpty.mod": {
+   "program": "pt2",
+   "verdict": "fail",
+   "level": [
+    14.19,
+    1
+   ],
+   "spectral": [
+    0.981,
+    0.985
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PTSwapNoLoop.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.23,
+    1.18
+   ],
+   "spectral": [
+    0.988,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PatLoop-Break.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    0.81,
+    0.7
+   ],
+   "spectral": [
+    0.987,
+    0.988
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PatternDelaysRetrig.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.3,
+    2.23
+   ],
+   "spectral": [
+    0.993,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PatternJump.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.23,
+    1.24
+   ],
+   "spectral": [
+    0.989,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PortaSmpChange.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.57,
+    0.95
+   ],
+   "spectral": [
+    0.989,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PortaSwapPT.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    0.64,
+    0.55
+   ],
+   "spectral": [
+    0.989,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/PortaTarget.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    1.89,
+    1.9
+   ],
+   "spectral": [
+    0.996,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/TempoChange.mod": {
+   "program": "pt2",
+   "verdict": "approximate",
+   "level": [
+    4.11,
+    1.64
+   ],
+   "spectral": [
+    0.935,
+    0.993
+   ],
+   "lagMs": 60,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/VibratoReset.mod": {
+   "program": "pt2",
+   "verdict": "fail",
+   "level": [
+    2.36,
+    8.47
+   ],
+   "spectral": [
+    0.959,
+    0.953
+   ],
+   "lagMs": 60,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/finetune.mod": {
+   "program": "pt2",
+   "verdict": "fail",
+   "level": [
+    1.46,
+    8.27
+   ],
+   "spectral": [
+    0.987,
+    0.976
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "mod/ptoffset.mod": {
+   "program": "pt2",
+   "verdict": "pass",
+   "level": [
+    0.47,
+    0.39
+   ],
+   "spectral": [
+    0.994,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/AdlibZeroVolumeNote.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    1.74,
+    1.69
+   ],
+   "spectral": [
+    0.992,
+    0.99
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/FreqLimits.s3m": {
+   "program": "st3sb",
+   "verdict": "fail",
+   "level": [
+    14.6,
+    14.6
+   ],
+   "spectral": [
+    0.856,
+    0.856
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/LoopReset.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    0.71,
+    0.52
+   ],
+   "spectral": [
+    0.995,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/NOP.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    0.1,
+    0.1
+   ],
+   "spectral": [
+    0.949,
+    0.949
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/NoCombinedSlidesOnFirstTick-Fast.s3m": {
+   "program": "st3sb",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/NoCombinedSlidesOnFirstTick-Normal.s3m": {
+   "program": "st3sb",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/OffsetLoopWraparound.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    0.76,
+    1
+   ],
+   "spectral": [
+    0.992,
+    0.975
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/OffsetPastSampleEnd.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    0.19,
+    0.49
+   ],
+   "spectral": [
+    0.992,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/OxxMemory.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/OxxMemoryWithRetrig.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    3.58,
+    3.58
+   ],
+   "spectral": [
+    0.965,
+    0.965
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/ParamMemory.s3m": {
+   "program": "st3sb",
+   "verdict": "fail",
+   "level": [
+    38.2,
+    38.2
+   ],
+   "spectral": [
+    0,
+    0
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/PatternDelays.s3m": {
+   "program": "st3gus",
+   "verdict": "fail",
+   "level": [
+    10.8,
+    16.02
+   ],
+   "spectral": [
+    0.84,
+    0.666
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/PatternDelaysRetrig.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    3.05,
+    3.05
+   ],
+   "spectral": [
+    0.923,
+    0.923
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/PeriodLimit.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    4.76,
+    4.76
+   ],
+   "spectral": [
+    0.96,
+    0.96
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/PeriodLimitUpper.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    4.8,
+    4.8
+   ],
+   "spectral": [
+    0.899,
+    0.899
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/PortaAfterArp.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    2.06,
+    2.06
+   ],
+   "spectral": [
+    0.857,
+    0.857
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/PortaSmpChange.s3m": {
+   "program": "st3gus",
+   "verdict": "approximate",
+   "level": [
+    3.5,
+    3.55
+   ],
+   "spectral": [
+    0.986,
+    0.987
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/RetrigAfterNoteCut.s3m": {
+   "program": "st3gus",
+   "verdict": "pass",
+   "level": [
+    1.93,
+    1.89
+   ],
+   "spectral": [
+    0.99,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/RetrigSlide.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    5.36,
+    5.36
+   ],
+   "spectral": [
+    0.867,
+    0.867
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/TonePortamentoWithAdlibNote.s3m": {
+   "program": "st3sb",
+   "verdict": "fail",
+   "level": [
+    2.6,
+    2.6
+   ],
+   "spectral": [
+    0.772,
+    0.772
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/VibratoTypeChange.s3m": {
+   "program": "st3sb",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "s3m/weirdloop.s3m": {
+   "program": "st3sb",
+   "verdict": "approximate",
+   "level": [
+    4.67,
+    4.67
+   ],
+   "spectral": [
+    0.938,
+    0.938
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/3xx-no-old-samp.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    2.14,
+    1.92
+   ],
+   "spectral": [
+    0.997,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/3xxins.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    8.97,
+    0.5
+   ],
+   "spectral": [
+    0.983,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/ArpSlide.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    0.8,
+    0.79
+   ],
+   "spectral": [
+    0.676,
+    0.755
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Arpeggio.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    0.33,
+    0.22
+   ],
+   "spectral": [
+    0.552,
+    0.8
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/ArpeggioClamp.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    0.33,
+    0.23
+   ],
+   "spectral": [
+    0.167,
+    0.815
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/AutoVibratoSweepKeyOff.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.43,
+    0.39
+   ],
+   "spectral": [
+    0.995,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/BidiPrecision.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.2,
+    0.2
+   ],
+   "spectral": [
+    0.989,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/DelayCombination.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/DelayVolume.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/E90.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/EnvLoops.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    2.94,
+    0.22
+   ],
+   "spectral": [
+    0.989,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/EnvOff.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.62,
+    1.15
+   ],
+   "spectral": [
+    0.995,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/FT2PanLaw.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.47,
+    0.85
+   ],
+   "spectral": [
+    0.995,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/FadeoutPickup.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    3.16,
+    2.36
+   ],
+   "spectral": [
+    0.994,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/FineVol-LinkMem.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Finetune-Precision.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.5,
+    0.51
+   ],
+   "spectral": [
+    0.964,
+    0.965
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/FreqWraparound.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    24.51,
+    4.32
+   ],
+   "spectral": [
+    0.763,
+    0.852
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Glissando.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.91,
+    0.89
+   ],
+   "spectral": [
+    0.987,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/GlobalVolume.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    4.89,
+    23.98
+   ],
+   "spectral": [
+    0.502,
+    0.382
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/KeyOff2.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.5,
+    1.7
+   ],
+   "spectral": [
+    0.995,
+    0.962
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteLimit.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    2.38,
+    1.64
+   ],
+   "spectral": [
+    0.961,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteLimit2.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.83,
+    1.32
+   ],
+   "spectral": [
+    0.939,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteOff.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.92,
+    1.72
+   ],
+   "spectral": [
+    0.939,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteOff2.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.19,
+    1.63
+   ],
+   "spectral": [
+    0.989,
+    0.907
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteOffFadeNoEnv.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.9,
+    1.32
+   ],
+   "spectral": [
+    0.994,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteOffInstrChange.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.13,
+    1.27
+   ],
+   "spectral": [
+    0.998,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/NoteOffVolume.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.75,
+    0.95
+   ],
+   "spectral": [
+    0.999,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Off-Porta.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    0.64,
+    0.51
+   ],
+   "spectral": [
+    0.924,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/OffDelay.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    2.21,
+    1.67
+   ],
+   "spectral": [
+    0.993,
+    0.969
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/OffsetRange.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    9.25,
+    9.25
+   ],
+   "spectral": [
+    0.935,
+    0.935
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/OffsetWithoutNote.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.76,
+    0.76
+   ],
+   "spectral": [
+    0.995,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PanMemory.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    9.67,
+    9.68
+   ],
+   "spectral": [
+    0.901,
+    0.901
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PanMemory2.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    39.43,
+    38.28
+   ],
+   "spectral": [
+    0,
+    0
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PanOff.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    4.15,
+    4.03
+   ],
+   "spectral": [
+    0.91,
+    0.912
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PanSlideMem.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PanSlideZero.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    5.13,
+    5.81
+   ],
+   "spectral": [
+    0.807,
+    0.774
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PanSustainRelease.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Break.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.79,
+    1.79
+   ],
+   "spectral": [
+    0.989,
+    0.989
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Infinite.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.42,
+    0.39
+   ],
+   "spectral": [
+    0.998,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Jumps.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.98,
+    3.91
+   ],
+   "spectral": [
+    0.998,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Nested.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.67,
+    5.47
+   ],
+   "spectral": [
+    0.995,
+    0.879
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Overflow.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    4.5,
+    4.5
+   ],
+   "spectral": [
+    0.976,
+    0.976
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Various.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    4.11,
+    4.1
+   ],
+   "spectral": [
+    0.99,
+    0.991
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatLoop-Weird.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.21,
+    1.21
+   ],
+   "spectral": [
+    0.994,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatternDelay-NoteDelay.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    25.05,
+    1.31
+   ],
+   "spectral": [
+    0.603,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatternDelays.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    12.51,
+    7.25
+   ],
+   "spectral": [
+    0.855,
+    0.893
+   ],
+   "lagMs": 10,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PatternDelaysRetrig.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.55,
+    0.28
+   ],
+   "spectral": [
+    0.956,
+    0.991
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Pickup.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    2.81,
+    2.45
+   ],
+   "spectral": [
+    0.961,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Porta-LinkMem.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.24,
+    0.24
+   ],
+   "spectral": [
+    0.996,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Porta-Pickup.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    4.29,
+    3.86
+   ],
+   "spectral": [
+    0.809,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PortaDelay.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.29,
+    1.11
+   ],
+   "spectral": [
+    0.882,
+    0.964
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PortaJustStoppedNote.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    3.63,
+    2.65
+   ],
+   "spectral": [
+    0.957,
+    0.971
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/PortaResetDirection.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/RetrigFade.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.56,
+    0.4
+   ],
+   "spectral": [
+    0.867,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/RetrigTick0.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    8.68,
+    2.87
+   ],
+   "spectral": [
+    0.891,
+    0.877
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/SampleChange.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.58,
+    0.3
+   ],
+   "spectral": [
+    0.995,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/SamplePortaInInstrument.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0,
+    0
+   ],
+   "spectral": [
+    1,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/SetEnvPos.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    38.37,
+    0
+   ],
+   "spectral": [
+    0.478,
+    1
+   ],
+   "lagMs": -80,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/TonePortamentoMemory.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    0.47,
+    0.24
+   ],
+   "spectral": [
+    0.786,
+    0.859
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/TremoloVibrato.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    11.52,
+    1.07
+   ],
+   "spectral": [
+    0.945,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/TremoloWaveforms.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    5.86,
+    2.1
+   ],
+   "spectral": [
+    0.99,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/Tremor.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    15.93,
+    1.49
+   ],
+   "spectral": [
+    0.785,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/TremorInstr.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    30.96,
+    4.19
+   ],
+   "spectral": [
+    0.541,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/TremorRecover.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    4.79,
+    2.76
+   ],
+   "spectral": [
+    0.983,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/VibratoCombinations.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.34,
+    0.27
+   ],
+   "spectral": [
+    0.993,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/VibratoDouble.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.44,
+    0.27
+   ],
+   "spectral": [
+    0.997,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/VibratoWaveforms.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.58,
+    0.28
+   ],
+   "spectral": [
+    0.98,
+    0.978
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/VolColDelay.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    5.02,
+    0.88
+   ],
+   "spectral": [
+    0.976,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/delay1.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    4.07,
+    1.34
+   ],
+   "spectral": [
+    0.896,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/delay2.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.63,
+    1.63
+   ],
+   "spectral": [
+    0.99,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/delay3.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    2.9,
+    4.32
+   ],
+   "spectral": [
+    0.985,
+    0.97
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/delaycut.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    6.01,
+    1.1
+   ],
+   "spectral": [
+    0.993,
+    0.985
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/envretrig.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.47,
+    1.42
+   ],
+   "spectral": [
+    0.99,
+    0.993
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/finetune.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    0.41,
+    0.26
+   ],
+   "spectral": [
+    0.917,
+    0.98
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/key_off.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    1.28,
+    0.99
+   ],
+   "spectral": [
+    0.998,
+    0.999
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/keyoff+instr.xm": {
+   "program": "ft2",
+   "verdict": "approximate",
+   "level": [
+    1.33,
+    3.56
+   ],
+   "spectral": [
+    0.992,
+    0.969
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/lowest.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    2.45,
+    1.54
+   ],
+   "spectral": [
+    0.941,
+    1
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/pathead.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.49,
+    0.32
+   ],
+   "spectral": [
+    0.983,
+    0.984
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/porta-delay.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.72,
+    0.73
+   ],
+   "spectral": [
+    0.983,
+    0.988
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/porta-offset.xm": {
+   "program": "ft2",
+   "verdict": "pass",
+   "level": [
+    0.46,
+    1.41
+   ],
+   "spectral": [
+    0.999,
+    0.98
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  },
+  "xm/retrig.xm": {
+   "program": "ft2",
+   "verdict": "fail",
+   "level": [
+    21.89,
+    4.47
+   ],
+   "spectral": [
+    0.705,
+    0.888
+   ],
+   "lagMs": 0,
+   "since": "8c0b815a0d-dirty"
+  }
+ }
+}

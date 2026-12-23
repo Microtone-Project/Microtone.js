@@ -38,7 +38,7 @@ from taud_common import (
     J_SEMI_TABLE,
     encode_cue, deduplicate_patterns, encode_song_entry, compress_blob,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
-    build_project_data, detect_subsongs,
+    build_project_data, detect_subsongs, order_edges,
     renumber_patterns_lane_major,
 )
 
@@ -308,25 +308,13 @@ def find_initial_speed(patterns: list, order_list: list, num_voices: int) -> int
 # ── Top-level assembly ───────────────────────────────────────────────────────
 
 def _per_pattern_bxx_mon(patterns: list, num_voices: int):
-    """Return callable(pat_idx) → (set_of_bxx_target_orders, kills_fallthrough)
-    for `detect_subsongs`. Monotone effect index 5 is 'B' (position jump);
-    arg is 6 bits (0..63). Patterns are 64 rows × num_voices. `grid[v][r]`.
-    """
+    """Return callable(pat_idx) → (orders its jumps lead to, whether the song
+    never goes on from it to the next), for `detect_subsongs`. Monotone's
+    effects 5 and 6 are B and D."""
     def fn(pat_idx: int):
-        if pat_idx < 0 or pat_idx >= len(patterns):
+        if not 0 <= pat_idx < len(patterns):
             return set(), False
-        grid = patterns[pat_idx]
-        targets = set()
-        last_row_has_b = False
-        for v in range(min(num_voices, len(grid))):
-            v_rows = grid[v]
-            for r in range(min(MON_PATTERN_ROWS, len(v_rows))):
-                cell = v_rows[r]
-                if cell.effect == 5:
-                    targets.add(cell.effect_arg & 0x3F)
-                    if r == MON_PATTERN_ROWS - 1:
-                        last_row_has_b = True
-        return targets, last_row_has_b
+        return order_edges(patterns[pat_idx][:num_voices], MON_PATTERN_ROWS, 5, 6)
     return fn
 
 
@@ -423,8 +411,8 @@ def _build_song_payload_mon(mon: dict, patterns_template: list,
         num_patterns=num_taud_pats,
         bpm_stored=bpm_stored,
         tick_rate=speed,
-        base_note=0xA000,
-        base_freq=SQUARE_C2SPD,
+        base_note=0x5C00,       # A4 at 440 Hz: MONOTONE's own reference
+        base_freq=440.0,
         flags_byte=flags_byte,
         pat_bin_comp_size=len(pat_comp),
         cue_sheet_comp_size=len(cue_comp),

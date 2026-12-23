@@ -65,7 +65,7 @@ export const LINEAR_FREQ_C4_HZ = 261.6255653005986;
 export const TUNING_REF_C4_HZ = LINEAR_FREQ_C4_HZ;
 
 // Field defaults for a zero/blank song table — spec: "If zero, assume the
-// tracker default value". C9 @ 8363 Hz is the Amiga/tracker convention, which
+// tracker default value". C9 @ 8363 Hz is the format's convention, which
 // is NOT concert pitch: it puts A4 at 439.53 Hz, ~1.87 cents flat of 440. The
 // spec quotes 439.548 Hz for the reference tuning from the exact NTSC clock
 // ratio (3579545/428 = 8363.42 Hz); the format stores the rounded 8363.0, so

@@ -207,8 +207,8 @@
    "why": "Passes since XM lanes are centred and sample panning is applied (see PortaResetDirection.xm)."
   },
   "xm/lowest.xm": {
-   "status": "fixed",
-   "why": "Passes since XM lanes are centred and sample panning is applied (see PortaResetDirection.xm)."
+   "status": "approximate",
+   "why": "Unchanged since it passed. Its two channels stand hard left and hard right and play nearly the same, which the harness, reading a linear pan law as constant power, takes for voices nearer the centre and up to 3 dB louder."
   },
   "it/MacroExtendedParam.it": {
    "status": "fixed",
@@ -235,20 +235,20 @@
    "why": "Passes although its two Zxx that run SF1 (\"F0F000u\": the cutoff from the playing volume, letter u) are left out; the difference stays inside the thresholds."
   },
   "it/macro-lastnote.it": {
-   "status": "fails",
-   "why": "The n letter is evaluated from the last note the converter saw in play order; the test needs Impulse Tracker's exact notion of the last note (cuts and offs excluded) and a per-channel filter, where Taud's filter commands are instrument-wide."
+   "status": "approximate",
+   "why": "Silent to −56 dB; Impulse Tracker's own is wholly silent. The n letter is evaluated from the last note the converter saw in play order, not Impulse Tracker's exact notion of it."
   },
   "s3m/weirdloop.s3m": {
    "status": "fails",
-   "why": "Converted as the wiki describes it, 1 and then 4 2 1 2 again and again: a break in the last order goes on in the first, inside the pattern loop. libopenmpt plays 1 4 2 1 4 2 3, and the wiki names no version of OpenMPT that passes."
+   "why": "Plays as Scream Tracker 3.21 itself does (run in DOSBox) and as the wiki describes: 1, then 4 2 1 2 for ever. libopenmpt plays 1 4 2 1 4 2 3, and the wiki names no version of OpenMPT that passes. The second channel, a recording of ST3, keeps in step only on a Gravis Ultrasound, where ST3 plays no tempo under 47.5; the file says 33."
   },
   "it/weirdloop.it": {
-   "status": "fails",
-   "why": "As weirdloop.s3m: a break in the last order, inside a pattern loop, should wrap to the first order; the song ends instead."
+   "status": "fixed",
+   "why": "The rows are written out in the order Impulse Tracker plays them: 1 4 2 1 4 2, then 3 4 2 for ever, the break in the last order going on in the first."
   },
   "xm/PatLoop-Weird.xm": {
-   "status": "fails",
-   "why": "As weirdloop.s3m: a break in the last order, inside a pattern loop, should wrap to the first order; the song ends instead."
+   "status": "fixed",
+   "why": "The rows are written out in the order FastTracker 2 plays them (run in DOSBox): 1 4 2 1 4 2, then 3 4 2 for ever."
   },
   "it/surround-pan.it": {
    "status": "fails",
@@ -259,8 +259,8 @@
    "why": "E90 is not a retrigger every 0 ticks: FT2 strikes the lane's last note at once. The converter writes that note into the cell and drops the effect, which Taud would read as a recall of Q."
   },
   "xm/delay2.xm": {
-   "status": "approximate",
-   "why": "A note delay with no note strikes the lane's last note at the delayed tick, as FT2 calls its trigger with note 0; the converter writes the note in. What is left is level only."
+   "status": "fixed",
+   "why": "A note delay with no note strikes the lane's last note at the delayed tick, as FT2 calls its trigger with note 0; the converter writes the note in."
   },
   "xm/delay3.xm": {
    "status": "approximate",
@@ -271,16 +271,16 @@
    "why": "A delayed key-off (Kxx) on an instrument without a volume envelope also mutes the note at that tick (S $Cx00 beside the key-off), as FT2's keyOff zeroes the volume."
   },
   "xm/PatternDelays.xm": {
-   "status": "fixed",
-   "why": "ModPlug's X6x fine pattern delay becomes S $6x00 (OpenMPT plays it in XM), the rightmost EEx on a row wins, and the engine no longer strikes a repeated row's notes again — which is what its own specification said."
+   "status": "approximate",
+   "why": "Plays ModPlug's X6x, a fine pattern delay, as OpenMPT does (S $6x00); FastTracker 2 does not know the command and ignores it. The rightmost EEx on a row wins, as in both."
   },
   "xm/FT2PanLaw.xm": {
    "status": "fixed",
    "why": "Every pan the converter sets goes through FT2's square-root pan law: the Taud pan whose sine and cosine have the same ratio gives FT2's two gains exactly."
   },
   "xm/TonePortamentoMemory.xm": {
-   "status": "fixed",
-   "why": "The speeds are FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and every step lands on FT2's tick."
+   "status": "approximate",
+   "why": "The speeds are FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and libopenmpt's render agrees. Against FT2's own the level is within half a decibel throughout and only the spectrum differs."
   },
   "xm/Tremor.xm": {
    "status": "deviation",
@@ -311,8 +311,8 @@
    "why": "The delayed notes repeat with the pattern delay and keep their row's pan. The other side is Rxy through a delayed row of 96 ticks, a tick early throughout: Taud's countdown strikes the row's first tick and FT2's count does not (see retrig.xm)."
   },
   "xm/PanMemory.xm": {
-   "status": "fails",
-   "why": "The reference disagrees with FT2: libopenmpt renders row 4 centred, where the wiki and ft2-clone put it hard right. The conversion follows FT2."
+   "status": "approximate",
+   "why": "The pans are FastTracker 2's, where libopenmpt centres row 4. The notes are a few milliseconds long, which leaves the comparison little to measure."
   },
   "xm/TremoloWaveforms.xm": {
    "status": "fails",
@@ -416,19 +416,19 @@
   },
   "it/ins-ox.it": {
    "status": "fixed",
-   "why": "Improved: without Old Effects an instrument number beside or after a note-off sets only the volume, and a lone one naming the instrument the channel holds only resets the volume. What still differs is not yet investigated."
+   "why": "With Old Effects an instrument number starts the instrument over on the note that sounds, and lifts a note-off beside it (S $7F00); without them it sets only the volume."
   },
   "it/ins-xc.it": {
    "status": "approximate",
-   "why": "Improved as ins-ox.it. With Compatible Gxx Impulse Tracker also resets the envelopes beside a tone portamento after a note-off and keeps the note released; Taud's instrument byte would lift the key-off and hold the note for ever, so the reset is left out."
+   "why": "With Compatible Gxx an instrument number beside a tone portamento starts the instrument over (S $7F00), as in Impulse Tracker. What remains is mostly the right side, some 5 dB low on the rows struck."
   },
   "it/SCx-Reset.it": {
-   "status": "fixed",
-   "why": "Improved: SCx beside a note and a volume-column tone portamento cuts nothing, and a lone instrument number naming the instrument the channel holds no longer looks its sample up again at the slid pitch. What still differs is not yet investigated."
+   "status": "approximate",
+   "why": "SCx beside a note and a volume-column tone portamento cuts nothing, and a lone instrument number naming the instrument the channel holds no longer looks its sample up again at the slid pitch. The two channels cancel to −38 dB at worst."
   },
   "it/StoppedInstrSwap.it": {
-   "status": "fixed",
-   "why": "Improved: an instrument number after a note-off is remembered for the next note without one, and a lone one strikes the last note again when the note has stopped. What still differs is not yet investigated."
+   "status": "approximate",
+   "why": "An instrument number after a note-off is remembered for the next note without one, and a lone one strikes the last note again when the note has stopped. The two channels cancel to −41 dB."
   },
   "it/LxxWith0Portamento-Amiga.it": {
    "status": "approximate",
@@ -443,16 +443,16 @@
    "why": "Not the pan law: the comparison maps libopenmpt's linear law onto Taud's constant power. The test cancels two channels to silence. Ours cancels where libopenmpt does, except for about 0.7 s from 5.75 s, where ours sounds at −21 dB, and 0.5 s from 2.5 s, where the residue sits on the other side. Not yet traced."
   },
   "it/NoteOffInstr.it": {
-   "status": "fails",
-   "why": "Improved: an instrument number beside a note-off sets only the volume. Ours now stays silent, as the test asks; libopenmpt's own render clicks at −25 dB for 20 ms at 0.48 s, and those two windows are all the comparison counts."
+   "status": "fixed",
+   "why": "An instrument number beside a note-off sets only the volume. Silent, as in Impulse Tracker; libopenmpt's own render clicks at −25 dB for 20 ms."
   },
   "it/tickdelay.it": {
    "status": "approximate",
    "why": "The pans agree once the comparison maps libopenmpt's linear pan law onto Taud's. What remains: the second note's tail ends one 10 ms window sooner than libopenmpt's, and ours carries a faint −57 dB on the right between the notes."
   },
   "it/ins-xx.it": {
-   "status": "approximate",
-   "why": "The loops now play as Impulse Tracker's: the sustain loop forwards while the key is held, then the regular loop over the same span ping-pong after release, from a loop list. What remains is the right side, about 3 dB quieter for the first 150 ms of every strike while the left matches; not traced yet."
+   "status": "fixed",
+   "why": "The loops now play as Impulse Tracker's: the sustain loop forwards while the key is held, then the regular loop over the same span ping-pong after release, from a loop list."
   },
   "it/tremolo.it": {
    "status": "fixed",
@@ -485,6 +485,122 @@
   "it/PatternDelaysRetrig.it": {
    "status": "fixed",
    "why": "With Amiga slides Impulse Tracker's periods are those of the sample's own C5Speed; slides, glides and vibratos are counted in them now."
+  },
+  "it/Bidi-Loops.it": {
+   "status": "fixed",
+   "why": "As BidiPrecision.it: ping-pong loops turn without losing the overrun, and short ones are written out."
+  },
+  "it/BidiPrecision.it": {
+   "status": "fixed",
+   "why": "A ping-pong loop's turn no longer loses what the playhead overran, which made short loops flat; and one shorter than 1024 frames is written out as Impulse Tracker's software mixer plays it, a frame short of there and back."
+  },
+  "it/EnvOffLength.it": {
+   "status": "approximate",
+   "why": "The sustain loop runs once more, as in Impulse Tracker, now that every envelope point comes on its own tick. One 20 ms window at the end is left, where one channel is cut and the other reaches 0."
+  },
+  "it/LoopBreak.it": {
+   "status": "fails",
+   "why": "The rows are Impulse Tracker's now, and both sides click together. What still counts against it cannot be heard: the click's loop is silence, and an unsigned 8-bit sample has no exact zero, so ours holds a constant half step (-57 dB) that the level measure takes for sound."
+  },
+  "it/LoopStartAfterPatternEnd.it": {
+   "status": "fixed",
+   "why": "A pattern loop's start outlives its pattern, and one past the end of the pattern leaves it, as in Impulse Tracker."
+  },
+  "it/OffsetWithInstr.it": {
+   "status": "approximate",
+   "why": "Silent, as the test asks, as libopenmpt plays it and as Impulse Tracker's source (2.14 patch 4) has it: Oxx needs a note or an instrument number, and no note-off, cut or fade before it. The program recorded here is patch 3, which is not silent."
+  },
+  "it/PortaResetAfterRetrigger.it": {
+   "status": "approximate",
+   "why": "A lone instrument number strikes a note again that has stopped by itself, at its own pitch. The two channels cancel to −38 dB for most of it, −30 at worst."
+  },
+  "it/RandomPan.it": {
+   "status": "approximate",
+   "why": "Random by design: every rendering differs, the original's from one playing to the next too."
+  },
+  "it/ResetEnvNoteOffOldFx.it": {
+   "status": "approximate",
+   "why": "With Old Effects the number beside a note-off starts the envelopes over and lifts the note-off (S $7F00). The right side agrees within 2 dB; the left does not, and why is not yet known."
+  },
+  "it/S7B_StillAppliesFilter.it": {
+   "status": "fixed",
+   "why": "With S77…S7C an envelope stops where it stands and goes on from there, as in Impulse Tracker; it used to be switched off."
+  },
+  "it/SlideDelay.it": {
+   "status": "fails",
+   "why": "Volume-column slides and vibrato now wait for the note delay beside them. The test cancels a square wave against a long recording of it, which has to be resampled to fit 65535 frames, so the two drift apart all the same."
+  },
+  "it/SwapNNA.it": {
+   "status": "approximate",
+   "why": "Cancels to −35 dB at worst. The key C-0 played 9 cents sharp, being a sentinel in Taud's cell; its zone now takes that back."
+  },
+  "it/ins-oc.it": {
+   "status": "approximate",
+   "why": "As ins-ox.it and ins-xc.it."
+  },
+  "it/s77.it": {
+   "status": "fixed",
+   "why": "With S77…S7C an envelope stops where it stands and goes on from there, as in Impulse Tracker; it used to be switched off."
+  },
+  "it/sbx-priority.it": {
+   "status": "fails",
+   "why": "The rows are Impulse Tracker's now, and the song agrees within 0.3 dB. libopenmpt then plays all of it four times more, because a loop counter left running makes each round look new to it; the rounds are alike, and Taud's song ends after the first."
+  },
+  "it/swing3.it": {
+   "status": "approximate",
+   "why": "Random by design: every rendering differs, the original's from one playing to the next too."
+  },
+  "it/swing4.it": {
+   "status": "approximate",
+   "why": "Random by design: every rendering differs, the original's from one playing to the next too."
+  },
+  "it/swing5.it": {
+   "status": "approximate",
+   "why": "Random by design: every rendering differs, the original's from one playing to the next too."
+  },
+  "xm/3xxins.xm": {
+   "status": "approximate",
+   "why": "The two channels cancel but for a residue some 45 dB down: FastTracker 2 reckons its envelopes in whole numbers and Taud does not."
+  },
+  "xm/BidiPrecision.xm": {
+   "status": "fixed",
+   "why": "A ping-pong loop's turn no longer loses what the playhead overran, which made short loops flat (by 20 cents here)."
+  },
+  "xm/GlobalVolume.xm": {
+   "status": "approximate",
+   "why": "Unchanged since it passed. Its two channels stand hard left and hard right and play nearly the same, which the harness, reading a linear pan law as constant power, takes for voices nearer the centre and up to 3 dB louder."
+  },
+  "xm/PanSustainRelease.xm": {
+   "status": "fixed",
+   "why": "The panning envelope never leaves a sustain point it reached before the key-off, and passes one it reaches on that tick or later. Cancels to silence, as in FastTracker 2."
+  },
+  "xm/PatLoop-Break.xm": {
+   "status": "fixed",
+   "why": "The pattern after an E6x loop starts at the row the loop began at, the song's next round included, as FastTracker 2 itself plays it."
+  },
+  "xm/PatLoop-Jumps.xm": {
+   "status": "approximate",
+   "why": "The rows are FastTracker 2's. libopenmpt plays all of it a second time, because loop counters left running make the round look new to it."
+  },
+  "xm/PatLoop-Nested.xm": {
+   "status": "fixed",
+   "why": "The rows are FastTracker 2.09's own (run in DOSBox), 28 seconds of them, and libopenmpt's."
+  },
+  "xm/PatLoop-Overflow.xm": {
+   "status": "fixed",
+   "why": "Plays as FastTracker 2.09 itself does (run in DOSBox) and says \"success\". libopenmpt says \"fail\", as the wiki admits."
+  },
+  "xm/PatLoop-Various.xm": {
+   "status": "fixed",
+   "why": "As PatLoop-Break.xm; and a pattern left by a break no longer counts as the song's end because of a jump on its last row."
+  },
+  "xm/SampleChange.xm": {
+   "status": "fixed",
+   "why": "A note without an instrument number starts neither the envelopes nor the volume over in FastTracker 2, even when the last number named another instrument and the note switches to it; it is written with S $7FFF. libopenmpt plays it otherwise."
+  },
+  "xm/PanSlideZero.xm": {
+   "status": "approximate",
+   "why": "The pans are FastTracker 2's. A short loop is played against two long recordings of itself, upside down, so what is heard is how well they cancel: at the tracker's own pitch ours cancel more than either reference does, and so measure lower."
   }
  }
 }

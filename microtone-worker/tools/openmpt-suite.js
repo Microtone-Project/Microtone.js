@@ -15,10 +15,12 @@
 //                                                print verdicts and the changes
 //                                                against test/openmpt/results.json
 //        --write                                 record the run as results.json
-//        --refit                                 fit the per-format level offsets
-//                                                again (else results.json's)
 //        --keep <dir>                            keep the .taud and both renders
 //        --format xm|it|s3m|mod                  one format only
+//                                                then the same against the ORIGINAL trackers,
+//                                                as tools/originals.py recorded them; alone:
+//                                                node tools/openmpt-originals.js [names…]
+//                                                (JUDGE below says whose verdict counts)
 //   node tools/openmpt-suite.js doc              write OPENMPT_TEST_SUITE.md
 //
 // The modules are NOT in this repository: they live where OPENMPT_TESTS
@@ -41,6 +43,7 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, dirname, basename } from "node:path";
 import { tmpdir, cpus } from "node:os";
+import { isMainThread } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { parseTaud } from "../core/format/taud-parse.js";
 import { TaudEngine } from "../core/engine/engine.js";
@@ -61,13 +64,38 @@ export const WORK_DIR = process.env.OPENMPT_WORK ||
 export const RESULTS = join(WORKER, "test/openmpt/results.json");
 export const NOTES = join(WORKER, "test/openmpt/notes.json");
 export const DOC = join(REPO, "OPENMPT_TEST_SUITE.md");
+export const ORIGINALS_AT = join(WORKER, "test/openmpt/originals.json");
 export const FORMATS = ["mod", "s3m", "xm", "it"];
+// Who decides a format's verdicts, for the gate and the page: the ORIGINAL
+// tracker's recordings (openmpt-originals.js) or libopenmpt. One format at a
+// time (the user, 2026-12-24): Scream Tracker 3's cannot judge the tests that
+// cancel two lanes yet, nor pt2-clone's the lags of 10 to 60 ms.
+export const JUDGE = { mod: "libopenmpt", s3m: "libopenmpt", xm: "original", it: "original" };
+/** A test's record by the judge of its format ("original" wants a recording). */
+export function judged(key, results, originals) {
+  const theirs = results.tests[key], own = originals?.tests?.[key];
+  return JUDGE[key.split("/")[0]] === "original" && own ? { ...own, ...(theirs?.random && { random: true }) } : theirs;
+}
 // libopenmpt's pan law per format. It pans MOD, S3M and IT linearly (left
 // + right constant: measured, an IT voice at X40 is ¾ : ¼ of one at X00),
 // Taud at constant power (left² + right² constant) — and the engine keeps
-// its law (TODO 415, decided 2026-12-09). XM is FT2's square-root law, a
-// constant-power law of its own, which xm2taud maps through the pan's angle.
+// its law (TODO 415, decided 2026-12-09). An XM goes by who wrote it: FT2's
+// own law is the square root, a constant-power law, which xm2taud maps through
+// the pan's angle; but OpenMPT before 1.22.07.19 panned XMs linearly, and
+// libopenmpt still does with the files it wrote (Load_xm.cpp m_nMixLevels),
+// two thirds of this suite's. A mix level stored in the file ("PMM.", backwards
+// there) is read last: 5 is FT2's.
 export const PAN_LAW = { mod: "linear", s3m: "linear", it: "linear", xm: "power" };
+export function panLawOf(format, bytes) {
+  if (format !== "xm") return PAN_LAW[format];
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const stored = b.lastIndexOf(".MMP");
+  if (stored >= 0) return b[stored + 6] === 5 ? "power" : "linear";
+  const v = /^OpenMPT (\d+)\.(\d+)\.(\d+)\.(\d+)/.exec(b.toString("latin1", 38, 58));
+  if (!v) return "power";
+  const since = [0x1, 0x22, 0x07, 0x19], at = since.findIndex((x, i) => x !== parseInt(v[i + 1], 16));
+  return at >= 0 && parseInt(v[at + 1], 16) < since[at] ? "linear" : "power";
+}
 // openmpt123's stereo separation, per cent. libopenmpt draws an Amiga's hard
 // left and right in to ¼ : ¾; mod2taud's own choice is 32/255 : 223/255, and
 // at 150 % libopenmpt's channels stand exactly there (measured: a lone
@@ -81,12 +109,12 @@ const HARD_SIDE = { mod: 1 / 8, s3m: 0, xm: 0, it: 0 };
 // What libopenmpt plays a lone voice above (below, here) ours by, dB, read at
 // constant power: measured on a square wave of each format, the same at every
 // pan. Not fitted over the tests: half of them play one thing on two channels,
-// which reads as a voice of another level. XM, whose law is Taud's, is fitted.
-const LONE_VOICE = { mod: -5.99, s3m: -8.55, it: -3.09 };
-// The comparison's version: recorded level offsets measured under another
-// are fitted again for the formats it changed (results.json `metric`).
-export const METRIC = 4;
-const METRIC_FORMATS = { 2: ["mod", "s3m", "it"], 3: ["mod"], 4: ["mod", "s3m", "it"] };
+// which reads as a voice of another level. An XM's goes with its law.
+const LONE_VOICE = { mod: -5.99, s3m: -8.55, it: -3.09, xm: -2.57, "xm, linear": -5.58 };
+const levelOf = (format, law) => LONE_VOICE[law === PAN_LAW[format] ? format : `${format}, ${law}`];
+// The comparison's version, recorded with the results (results.json `metric`).
+// 5: an XM's pan law and level by the tracker that wrote it.
+export const METRIC = 5;
 const CONVERTER = { mod: "mod2taud.py", s3m: "s3m2taud.py", xm: "xm2taud.py", it: "it2taud.py" };
 const WIKI = (F) => `https://wiki.openmpt.org/Development:_Test_Cases/${F}`;
 const FILE_URL = (f, name) => `https://resources.openmpt.org/player_tests/${f}/${encodeURIComponent(name)}`;
@@ -177,7 +205,7 @@ async function renderReference(src, format, work, tag = "") {
   return readWav(await readFile(tmp + ".wav"));
 }
 
-async function renderOurs(src, format, work, seconds) {
+export async function renderOurs(src, format, work, seconds) {
   const taud = join(work, basename(src) + ".taud");
   const r = await run("python3", [join(WORKER, "vendor/converters", CONVERTER[format]), src, taud]);
   if (r.code !== 0) throw new Error("converter: " + (r.err.trim().split("\n").pop() || `exit ${r.code}`));
@@ -189,7 +217,7 @@ async function renderOurs(src, format, work, seconds) {
   const eng = new TaudEngine();
   loadIntoEngine(eng, doc, 0);
   const out = renderSong(eng, seconds);
-  return { pcm: out.f32, taud, convLog: r.out + r.err };
+  return { pcm: out.f32, ended: out.halted, taud, convLog: r.out + r.err };
 }
 
 // ---------------------------------------------------------------- comparing
@@ -375,18 +403,6 @@ function compareAs(ref, ours, gainDb) {
   return { lagMs: lag * HOP * 1000 / SAMPLING_RATE, sides };
 }
 
-/** A fitted level offset (median of per-window differences where both sound). */
-export function fitGain(ref, ours) {
-  const d = [];
-  for (let s = 0; s < 2; s++) for (let w = 0; w < Math.min(ref.nWin, ours.nWin); w++) {
-    const a = ref.sides[s].db[w], b = ours.sides[s].db[w];
-    if (a > -40 && b > -40) d.push(a - b);
-  }
-  if (!d.length) return null;
-  d.sort((x, y) => x - y);
-  return d[d.length >> 1];
-}
-
 // The thresholds. A PASS sounds the same: level within ~2 dB on average and
 // the same spectrum window for window. APPROXIMATE is recognisably the same
 // music with a difference a careful listener hears. Everything else FAILS.
@@ -414,8 +430,8 @@ async function pool(items, n, fn) {
   return out;
 }
 
-/** Run tests; returns [{format, name, verdict, gainDb, cmp, error}] (gain fitted later). */
-export async function runSuite({ dir = SUITE_DIR, only = null, format = null, keep = null, gains = null } = {}) {
+/** Run tests; returns {rows: [{format, name, verdict, gainDb, cmp, error}]}. */
+export async function runSuite({ dir = SUITE_DIR, only = null, format = null, keep = null } = {}) {
   let tests = await listTests(dir);
   if (format) tests = tests.filter((t) => t.format === format);
   if (only?.length) tests = tests.filter((t) => only.includes(t.name) || only.includes(`${t.format}/${t.name}`));
@@ -423,13 +439,13 @@ export async function runSuite({ dir = SUITE_DIR, only = null, format = null, ke
   if (work) await mkdir(work, { recursive: true });
   else { await mkdir(WORK_DIR, { recursive: true }); work = await mkdtemp(join(WORK_DIR, "run-")); }
   try {
-    return await runIn(dir, tests, work, keep, gains);
+    return await runIn(dir, tests, work, keep);
   } finally {
     if (!keep) await rm(work, { recursive: true, force: true });
   }
 }
 
-async function runIn(dir, tests, work, keep, gains) {
+async function runIn(dir, tests, work, keep) {
   const rows = await pool(tests, Math.max(1, Math.min(8, cpus().length)), async (t) => {
     const src = join(dir, t.format, t.name);
     const row = { format: t.format, name: t.name, openmpt: t.pass };
@@ -438,12 +454,14 @@ async function runIn(dir, tests, work, keep, gains) {
       const refFrames = ref.length / 2;
       const seconds = Math.min(180, Math.ceil(refFrames / SAMPLING_RATE) + 2);
       const ours = await renderOurs(src, t.format, work, seconds);
-      row.refA = analyse(ref, refFrames, PAN_LAW[t.format], HARD_SIDE[t.format]);
+      const law = panLawOf(t.format, await readFile(src));
+      row.gainDb = levelOf(t.format, law);
+      row.refA = analyse(ref, refFrames, law, HARD_SIDE[t.format]);
       // A test whose reference is not the same twice (volume / pan swing,
       // random waveforms: libopenmpt draws them afresh each run) cannot be
       // matched sample by sample; it is marked and the gate leaves it out.
       const ref2 = await renderReference(src, t.format, work, "again-");
-      row.refB = analyse(ref2, ref2.length / 2, PAN_LAW[t.format], HARD_SIDE[t.format]);
+      row.refB = analyse(ref2, ref2.length / 2, law, HARD_SIDE[t.format]);
       const self = compare(row.refA, row.refB, 0);
       row.random = self.sides.some((x) => x.levelErr > 0.5 || x.spectral < 0.99);
       row.ourA = analyse(ours.pcm, ours.pcm.length / 2);
@@ -454,17 +472,8 @@ async function runIn(dir, tests, work, keep, gains) {
     }
     return row;
   });
-  // One level offset per format: the median of every test's fitted offset —
-  // the players' mix levels differ by a constant, which is not a test failure.
-  const g = { ...(gains ?? {}), ...LONE_VOICE };
-  for (const f of FORMATS) {
-    if (g[f] != null) continue;
-    const fits = rows.filter((r) => r.format === f && r.refA).map((r) => fitGain(r.refA, r.ourA)).filter((x) => x != null).sort((a, b) => a - b);
-    if (fits.length) g[f] = +fits[fits.length >> 1].toFixed(2);
-  }
   for (const r of rows) {
     if (r.refA) {
-      r.gainDb = g[r.format] ?? 0;
       r.cmp = compare(r.refA, r.ourA, r.gainDb);
       // Even a test that is not random differs by a hair from one reference
       // render to the next: one that stands on a threshold gets the worse of
@@ -475,7 +484,7 @@ async function runIn(dir, tests, work, keep, gains) {
     r.verdict = r.error ? "error" : verdictOf(r.cmp);
     delete r.refA; delete r.refB; delete r.ourA;
   }
-  return { rows, gains: g };
+  return { rows };
 }
 
 async function writeWavF32(path, pcm) {
@@ -506,6 +515,12 @@ export const RANK = { pass: 3, approximate: 2, fail: 1, error: 0 };
 
 // ---------------------------------------------------------------- the doc
 
+/** What a record's verdicts were measured on: HEAD, "-dirty" where converters or engine differ from it. */
+export async function treeState() {
+  const dirty = Boolean((await run("git", ["-C", REPO, "status", "--porcelain", "--", "core", "microtone-worker/vendor/converters"])).out.trim());
+  return { head: (await gitHead()) + (dirty ? "-dirty" : ""), dirty };
+}
+
 async function gitHead() {
   const r = await run("git", ["-C", REPO, "rev-parse", "--short=10", "HEAD"]);
   return r.out.trim();
@@ -515,29 +530,38 @@ const VERDICT_WORD = { pass: "Passes", approximate: "Approximate", fail: "Fails"
 /** Off the reference because Taud keeps another tracker's rule on purpose. */
 const byDesign = (r, n) => n?.status === "deviation" && (r.verdict === "fail" || r.verdict === "approximate");
 
-export function renderDoc(results, notes) {
+export function renderDoc(results, notes, originals = null) {
   const L = [];
   const at = results.commit;
   L.push("# OpenMPT's player test suite in Microtone", "");
-  L.push("A developer's record, not a feature list: how Microtone's converters and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's converter for its format, played by the Taud engine, and compared with libopenmpt's rendering of the original, which passes nearly all of them. Both renders stop where the song ends (libopenmpt's 100 ms fade-out past the end is switched off).", "");
+  L.push("A developer's record, not a feature list: how Microtone's converters and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's converter for its format, played by the Taud engine, and compared with the original tracker playing it, or with libopenmpt's rendering, which passes nearly all of them. Both of the latter's renders stop where the song ends (libopenmpt's 100 ms fade-out past the end is switched off).", "");
   L.push(`Results as of commit \`${at}\`${at.endsWith("-dirty") ? " (plus uncommitted converter or engine changes)" : ""} (${results.date}), libopenmpt ${results.libopenmpt}. Regenerate with \`node tools/openmpt-suite.js run --write\` and \`node tools/openmpt-suite.js doc\` (from \`microtone-worker/\`; the modules are fetched with \`node tools/openmpt-suite.js fetch\`).`, "");
   L.push("## How a test is judged", "");
-  L.push("Both renders are cut into 10 ms windows. Per side (left, right) and per window the harness measures the level and the magnitude of every semitone band from 40 Hz to 16 kHz, after one level offset per format (the two players mix at different overall levels) and one global shift of up to ±100 ms.", "");
-  L.push("libopenmpt pans MOD, S3M and IT linearly (left and right add up to the same level at every pan), where the Taud engine pans at constant power (their powers do), so a centred voice sits up to 3 dB louder against a hard-panned one in Taud. That is the engine's law and stays so; the harness reads libopenmpt's render of those formats as the same voices panned at constant power, semitone band by semitone band, before comparing. Two channels that play the same thing hard left and hard right read as one centred voice there, up to 3 dB louder than they are; where a test's two sides are alike, it is compared both ways and the nearer counts. XM's square-root law is constant power already.",
+  L.push("Both renders are cut into 10 ms windows. Per side (left, right) and per window the harness measures the level and the magnitude of every semitone band from 40 Hz to 16 kHz, after one level offset per format (the two players mix at different overall levels; it is measured on a lone voice) and one global shift of up to ±100 ms.", "");
+  L.push("libopenmpt pans MOD, S3M, IT and the XMs that OpenMPT wrote before 1.22.07.19 linearly (left and right add up to the same level at every pan), where the Taud engine pans at constant power (their powers do), so a centred voice sits up to 3 dB louder against a hard-panned one in Taud. That is the engine's law and stays so; the harness reads libopenmpt's render of those files as the same voices panned at constant power, semitone band by semitone band, before comparing. Two channels that play the same thing hard left and hard right read as one centred voice there, up to 3 dB louder than they are; where a test's two sides are alike, it is compared both ways and the nearer counts. FastTracker 2's own square-root law, with which it pans every other XM, is constant power already.",
     "libopenmpt also draws ProTracker's hard left and right halfway in; mod2taud keeps them wider (32 and 223 of 255), so MODs are rendered with openmpt123's stereo separation at 150 %, where the two agree.", "");
-  L.push(`- **Passes**: on average within ${PASS.levelErr} dB of libopenmpt's level, spectra alike (cosine similarity ≥ ${PASS.spectral}), within ${PASS.lagMs} ms.`);
+  L.push(`- **Passes**: on average within ${PASS.levelErr} dB of the judge's level, spectra alike (cosine similarity ≥ ${PASS.spectral}), within ${PASS.lagMs} ms.`);
   L.push(`- **Approximate**: within ${APPROX.levelErr} dB and ≥ ${APPROX.spectral}: the same music with a difference a careful listener hears. Where the difference is understood and accepted, the notes below say so.`);
   L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.");
   L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below). It is counted with the others and will not be \"fixed\".", "");
   L.push("The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithers in its own way, and the suite itself asks for correct playback, not identical output.", "");
+  if (originals) {
+    L.push("### Against the original trackers", "");
+    L.push(`libopenmpt is not always right, so each test is also compared with the program it is about, recorded without a display: ${Object.values(originals.programs).filter((x, i, a) => a.indexOf(x) === i).sort().join("; ")}. The DOS programs run in DOSBox; there is no Amiga here, so ProTracker is 8bitbubsy's clone of it. The recordings are not published. Where a program was recorded in two set-ups the nearer counts; both sides are looped, since the originals never stop, and high-passed at 30 Hz.`, "");
+    L.push("The programs mix as they did in their day (ramps that swallow a 3 ms click, a Sound Blaster that knows only left and right, no interpolation), so a miss may be the mixer's and not the song's; the notes say where that is known.", "");
+    const who = (j) => FORMATS.filter((f) => JUDGE[f] === j).map((f) => f.toUpperCase()).join(" and ");
+    L.push(`**The original decides for ${who("original")}, libopenmpt for ${who("libopenmpt")}**: that is the Result below, and the other's verdict stands beside it.`, "");
+    const agree = Object.entries(originals.tests).filter(([k, r]) => results.tests[k]?.verdict === r.verdict).length;
+    L.push(`Recorded ${originals.date}: the two judges agree on ${agree} of ${Object.keys(originals.tests).length} tests.`, "");
+  }
   L.push("## Rules for fixing what fails", "");
   L.push("1. The engine stays consistent and simple, without conditional hacks. Inconsistency and hacks stay inside the converters.");
   L.push("2. A correct engine behaviour is never changed to accommodate one format's regression test.");
   L.push("3. Every compatibility exception has a named format, a documented rationale, and a regression test (this suite's recorded verdict is one).", "");
   const counts = {};
   for (const f of FORMATS) counts[f] = { pass: 0, approximate: 0, fail: 0, error: 0, design: 0 };
-  for (const [key, r] of Object.entries(results.tests)) {
-    const c = counts[key.split("/")[0]];
+  for (const key of Object.keys(results.tests)) {
+    const r = judged(key, results, originals), c = counts[key.split("/")[0]];
     c[r.verdict]++;
     if (byDesign(r, notes.tests?.[key])) c.design++;
   }
@@ -554,7 +578,7 @@ export function renderDoc(results, notes) {
   if (deviations.length) {
     L.push("## Off by design: Taud keeps Impulse Tracker's rule", "");
     L.push(notes.deviation, "");
-    for (const [k, n] of deviations) L.push(`- \`${k}\`${results.tests[k] && !byDesign(results.tests[k], n) ? " (passes all the same)" : ""}: ${n.why}`);
+    for (const [k, n] of deviations) L.push(`- \`${k}\`${results.tests[k] && !byDesign(judged(k, results, originals), n) ? " (passes all the same)" : ""}: ${n.why}`);
     L.push("");
   }
   if (notes.unimplemented?.length || unimpl.length) {
@@ -571,10 +595,10 @@ export function renderDoc(results, notes) {
   for (const f of FORMATS) {
     L.push(`## ${f.toUpperCase()}`, "");
     L.push(`Descriptions: [OpenMPT wiki, ${f.toUpperCase()} test cases](${WIKI(f.toUpperCase())}).`, "");
-    L.push("| Test | Result | Since | Level error L / R (dB) | Spectral L / R | Notes |", "|---|---|---|---|---|---|");
+    L.push(`| Test | Result | ${originals ? `${JUDGE[f] === "original" ? "Against libopenmpt" : "Against the original"} | ` : ""}Since | Level error L / R (dB) | Spectral L / R | Notes |`, `|---|---|${originals ? "---|" : ""}---|---|---|---|`);
     const keys = Object.keys(results.tests).filter((k) => k.startsWith(f + "/")).sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
     for (const k of keys) {
-      const r = results.tests[k];
+      const r = judged(k, results, originals), other = JUDGE[f] === "original" ? results.tests[k] : originals?.tests[k];
       const n = notes.tests?.[k];
       const name = k.slice(f.length + 1);
       const lvl = r.level ? r.level.map((x) => x.toFixed(1)).join(" / ") : "–";
@@ -586,7 +610,7 @@ export function renderDoc(results, notes) {
       if (n?.status === "deviation") note = "By design: " + note;
       if (r.random) note = "Random by design: libopenmpt's own renders differ from run to run, so this one is not gated. " + note;
       note = note.replace(/\|/g, "\\|");
-      L.push(`| [${name}](${FILE_URL(f, name)}) | ${VERDICT_WORD[r.verdict]}${byDesign(r, n) ? " by design" : ""} | ${r.since ? "`" + r.since + "`" : ""} | ${lvl} | ${sp} | ${note} |`);
+      L.push(`| [${name}](${FILE_URL(f, name)}) | ${VERDICT_WORD[r.verdict]}${byDesign(r, n) ? " by design" : ""} | ${originals ? `${VERDICT_WORD[other?.verdict] ?? "–"} | ` : ""}${r.since ? "`" + r.since + "`" : ""} | ${lvl} | ${sp} | ${note} |`);
     }
     L.push("");
   }
@@ -597,7 +621,7 @@ export function renderDoc(results, notes) {
 
 // ---------------------------------------------------------------- CLI
 
-const isMain = process.argv[1] && import.meta.url.endsWith(basename(process.argv[1]));
+const isMain = isMainThread && process.argv[1] && import.meta.url.endsWith(basename(process.argv[1]));
 if (isMain) {
   const argv = process.argv.slice(2);
   const cmd = argv.shift();
@@ -607,19 +631,11 @@ if (isMain) {
     await fetchSuite(SUITE_DIR);
   } else if (cmd === "run") {
     const write = flag("--write");
-    const refit = flag("--refit");
     const keep = opt("--keep");
     const format = opt("--format");
     const old = existsSync(RESULTS) ? JSON.parse(await readFile(RESULTS, "utf8")) : null;
     const t0 = performance.now();
-    // The level offsets are fitted once and kept: refitting on every run
-    // would let a change somewhere move every verdict a little.
-    // …unless they were measured by another comparison than this one.
-    const kept = refit ? null : { ...(old?.gains ?? {}) };
-    for (let m = (old?.metric ?? 1) + 1; kept && m <= METRIC; m++) {
-      for (const f of METRIC_FORMATS[m] ?? []) delete kept[f];
-    }
-    const { rows, gains } = await runSuite({ only: argv, format, keep, gains: kept });
+    const { rows } = await runSuite({ only: argv, format, keep });
     let changed = 0;
     for (const r of rows) {
       const key = `${r.format}/${r.name}`;
@@ -631,7 +647,7 @@ if (isMain) {
     }
     const tally = {};
     for (const r of rows) tally[r.verdict] = (tally[r.verdict] ?? 0) + 1;
-    console.log(`\n${rows.length} tests in ${((performance.now() - t0) / 1000).toFixed(0)} s:`, tally, "gains", gains, changed ? `${changed} changed` : "");
+    console.log(`\n${rows.length} tests in ${((performance.now() - t0) / 1000).toFixed(0)} s:`, tally, changed ? `${changed} changed` : "");
     if (write) {
       const ver = (await run("openmpt123", ["--short-version"])).out.trim();
       // Record AFTER committing the change: `commit` is the tree the verdicts
@@ -640,10 +656,8 @@ if (isMain) {
       // A tree whose converters or engine differ from HEAD is recorded as
       // `<HEAD>-dirty`; the next --write on a clean tree replaces the mark
       // with the commit that holds the change.
-      const clean = await gitHead();
-      const dirty = (await run("git", ["-C", REPO, "status", "--porcelain", "--", "core", "microtone-worker/vendor/converters"])).out.trim();
-      if (dirty) console.warn("warning: converters or engine have uncommitted changes — recorded as " + clean + "-dirty; --write again after committing");
-      const head = dirty ? clean + "-dirty" : clean;
+      const { head, dirty } = await treeState();
+      if (dirty) console.warn("warning: converters or engine have uncommitted changes — recorded as " + head + "; --write again after committing");
       const tests = { ...(argv.length || format ? old?.tests ?? {} : {}) };
       for (const r of rows) {
         const key = `${r.format}/${r.name}`;
@@ -654,14 +668,19 @@ if (isMain) {
         tests[key] = rec;
       }
       const sorted = Object.fromEntries(Object.keys(tests).sort().map((k) => [k, tests[k]]));
-      const res = { commit: head, date: new Date().toISOString().slice(0, 10), libopenmpt: ver, metric: METRIC, gains, tests: sorted };
+      const res = { commit: head, date: new Date().toISOString().slice(0, 10), libopenmpt: ver, metric: METRIC, gains: LONE_VOICE, tests: sorted };
       await writeFile(RESULTS, JSON.stringify(res, null, 1) + "\n");
       console.log("wrote", RESULTS);
     }
+    // …and the other judge, in a process of its own (it imports this module).
+    const own = await new Promise((ok) => spawn(process.execPath, [join(HERE, "openmpt-originals.js"), ...argv,
+      ...(format ? ["--format", format] : []), ...(write ? ["--write"] : [])], { stdio: "inherit" }).on("close", ok));
+    if (own) process.exitCode = own;
   } else if (cmd === "doc") {
     const results = JSON.parse(await readFile(RESULTS, "utf8"));
     const notes = existsSync(NOTES) ? JSON.parse(await readFile(NOTES, "utf8")) : {};
-    await writeFile(DOC, renderDoc(results, notes));
+    const originals = existsSync(ORIGINALS_AT) ? JSON.parse(await readFile(ORIGINALS_AT, "utf8")) : null;
+    await writeFile(DOC, renderDoc(results, notes, originals));
     console.log("wrote", DOC);
   } else {
     console.error("usage: openmpt-suite.js fetch | run [names…] [--write] [--keep dir] [--format f] | doc");

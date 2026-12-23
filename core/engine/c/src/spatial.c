@@ -429,7 +429,7 @@ static double env_pan_raw(const TaudVoice *v)
 
 double te_voice_azimuth(const TaudVoice *v)
 {
-    if (v->hasPanEnv && v->panEnvOn) {
+    if (v->hasPanEnv) {
         return te_wrap_azimuth(v->panAzimuth + v->notePan + env_pan_raw(v) - 128 + v->randomPanBias +
                                v->pitchPanBias + v->panbrelloOffset + v->ctlPan);
     }
@@ -440,7 +440,7 @@ double te_voice_azimuth(const TaudVoice *v)
 double te_voice_pan_byte(const TaudVoice *v)
 {
     double pan;
-    if (v->hasPanEnv && v->panEnvOn) {
+    if (v->hasPanEnv) {
         pan = v->channelPan + v->notePan + env_pan_raw(v) - 128 + v->randomPanBias + v->pitchPanBias +
               v->panbrelloOffset + v->ctlPan;
     } else {
@@ -474,7 +474,7 @@ bool te_is_parked(const TaudEngine *e, const TaudVoice *bg)
 
 static double display_weight(const TaudVoice *v)
 {
-    double env = v->hasVolEnv && v->volEnvOn ? v->envVolMix : 1.0;
+    double env = v->hasVolEnv ? v->envVolMix : 1.0;
     return env * v->fadeoutMix * v->currentMixVolume * v->layerMixGain * ((255 - v->fader) / 255.0);
 }
 
