@@ -32,8 +32,9 @@
 //
 // Verdicts (`verdictOf`): pass / approximate / fail / error (the converter or
 // the render threw). `test/openmpt/notes.json` says WHY a test is not a pass
-// and whether the difference is accepted (approximate on purpose) or left
-// unimplemented on purpose — the doc page is written from the two files.
+// and whether the difference is accepted (approximate on purpose), left
+// unimplemented on purpose, or a deviation: the formats disagree and Taud
+// keeps Impulse Tracker's rule — the doc page is written from the two files.
 
 import { readFile, writeFile, mkdir, readdir, mkdtemp, copyFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -67,10 +68,25 @@ export const FORMATS = ["mod", "s3m", "xm", "it"];
 // its law (TODO 415, decided 2026-12-09). XM is FT2's square-root law, a
 // constant-power law of its own, which xm2taud maps through the pan's angle.
 export const PAN_LAW = { mod: "linear", s3m: "linear", it: "linear", xm: "power" };
+// openmpt123's stereo separation, per cent. libopenmpt draws an Amiga's hard
+// left and right in to ¼ : ¾; mod2taud's own choice is 32/255 : 223/255, and
+// at 150 % libopenmpt's channels stand exactly there (measured: a lone
+// channel's far side is 0.250 of the whole at 100 %, 0.125 at 150 %). How wide
+// an Amiga is played is a listener's setting, not a test's. The other formats
+// say where their channels are.
+export const SEPARATION = { mod: 150, s3m: 100, xm: 100, it: 100 };
+// Where a channel panned hard to one side stands, 0 the side itself and ½ the
+// centre: an Amiga's at that separation is ⅛ of the way across.
+const HARD_SIDE = { mod: 1 / 8, s3m: 0, xm: 0, it: 0 };
+// What libopenmpt plays a lone voice above (below, here) ours by, dB, read at
+// constant power: measured on a square wave of each format, the same at every
+// pan. Not fitted over the tests: half of them play one thing on two channels,
+// which reads as a voice of another level. XM, whose law is Taud's, is fitted.
+const LONE_VOICE = { mod: -5.99, s3m: -8.55, it: -3.09 };
 // The comparison's version: recorded level offsets measured under another
 // are fitted again for the formats it changed (results.json `metric`).
-export const METRIC = 2;
-const METRIC_FORMATS = { 2: ["mod", "s3m", "it"] };
+export const METRIC = 4;
+const METRIC_FORMATS = { 2: ["mod", "s3m", "it"], 3: ["mod"], 4: ["mod", "s3m", "it"] };
 const CONVERTER = { mod: "mod2taud.py", s3m: "s3m2taud.py", xm: "xm2taud.py", it: "it2taud.py" };
 const WIKI = (F) => `https://wiki.openmpt.org/Development:_Test_Cases/${F}`;
 const FILE_URL = (f, name) => `https://resources.openmpt.org/player_tests/${f}/${encodeURIComponent(name)}`;
@@ -148,11 +164,12 @@ export function readWav(buf) {
   return out;
 }
 
-async function renderReference(src, work, tag = "") {
+async function renderReference(src, format, work, tag = "") {
   const tmp = join(work, tag + basename(src));
   await copyFile(src, tmp);
   const r = await run("openmpt123", ["--quiet", "--render", "--output-type", "wav", "--samplerate",
     String(SAMPLING_RATE), "--channels", "2", "--float", "--force",
+    "--stereo", String(SEPARATION[format]),
     // libopenmpt fades the song out over 100 ms past its end by default;
     // a Taud song stops at its end, so stop there too.
     "--ctl", "play.at_end=stop", tmp]);
@@ -200,7 +217,7 @@ const BANDS = (() => {           // semitone bands, 40 Hz … 16 kHz
  * close for several, which mostly sound in different bands. The window's
  * level moves by its band energy's ratio.
  */
-export function analyse(pcm, frames, panLaw = "power") {
+export function analyse(pcm, frames, panLaw = "power", hardSide = 0) {
   const fft = new Fft(WIN);
   const { win } = hannWindow(WIN);
   const re = new Float64Array(WIN), im = new Float64Array(WIN);
@@ -248,18 +265,40 @@ export function analyse(pcm, frames, panLaw = "power") {
     }
     sides.push({ db, spec });
   }
-  if (panLaw === "linear") toConstantPower(sides, nWin, BANDS.length);
-  return { nWin, sides };
+  const twins = panLaw === "linear" ? toConstantPower(sides, nWin, BANDS.length) : null;
+  return { nWin, sides, twins, hardSide };
+}
+
+// Two channels playing the same thing hard left and hard right cannot be told
+// from one in the centre, and at constant power the two are not as loud as it
+// (3 dB, where they are fully apart). Many tests are built that way: "left =
+// right". Up to this difference between the sides (of their sum) the one
+// reading is out by the same 3 dB for either, to within half a decibel;
+// toConstantPower marks the window, having read it as one voice.
+const ALIKE = 0.3;
+
+/** The same analysis with its alike windows read as two voices, or null where
+ *  they are not most of what sounds. */
+function readApart(ref) {
+  if (!ref.twins) return null;
+  let on = 0, alike = 0;
+  for (let w = 0; w < ref.nWin; w++) if (Math.max(ref.sides[0].db[w], ref.sides[1].db[w]) > ACTIVE_DB) { on++; alike += ref.twins[w]; }
+  if (alike * 2 <= on) return null;
+  const at = Math.PI / 2 * ref.hardSide;
+  const apartDb = 20 * Math.log10((Math.cos(at) + Math.sin(at)) * Math.SQRT1_2);
+  return { ...ref, twins: null, sides: ref.sides.map((s) => ({ ...s, db: s.db.map((d, w) => (ref.twins[w] && d > FLOOR_DB ? Math.max(FLOOR_DB, d + apartDb) : d)) })) };
 }
 
 function toConstantPower(sides, nWin, B) {
   const [L, R] = sides;
+  const twins = new Uint8Array(nWin);
   for (let w = 0; w < nWin; w++) {
-    let el = 0, er = 0, el2 = 0, er2 = 0;
+    let el = 0, er = 0, el2 = 0, er2 = 0, sum = 0, diff = 0;
     for (let b = 0; b < B; b++) {
       const i = w * B + b;
       const l = L.spec[i], r = R.spec[i], a = l + r;
       el += l * l; er += r * r;
+      sum += a; diff += Math.abs(l - r);
       if (a > 0) {
         const x = r / a;
         L.spec[i] = a * Math.SQRT1_2 * Math.cos(Math.PI / 2 * x);
@@ -269,7 +308,9 @@ function toConstantPower(sides, nWin, B) {
     }
     if (el > 0 && el2 > 0 && L.db[w] > FLOOR_DB) L.db[w] = Math.max(FLOOR_DB, L.db[w] + 10 * Math.log10(el2 / el));
     if (er > 0 && er2 > 0 && R.db[w] > FLOOR_DB) R.db[w] = Math.max(FLOOR_DB, R.db[w] + 10 * Math.log10(er2 / er));
+    twins[w] = sum > 0 && diff < ALIKE * sum ? 1 : 0;
   }
+  return twins;
 }
 
 /**
@@ -279,6 +320,14 @@ function toConstantPower(sides, nWin, B) {
  * (cosine of the band magnitudes), the active share, and the global lag.
  */
 export function compare(ref, ours, gainDb) {
+  const cmp = compareAs(ref, ours, gainDb), apart = readApart(ref);
+  if (!apart) return cmp;
+  const other = compareAs(apart, ours, gainDb);
+  const worst = (c) => Math.max(c.sides[0].levelErr, c.sides[1].levelErr);
+  return worst(other) < worst(cmp) ? other : cmp;
+}
+
+function compareAs(ref, ours, gainDb) {
   const n = ref.nWin;
   const ourDb = (s, w) => (w >= 0 && w < ours.nWin ? Math.max(FLOOR_DB, ours.sides[s].db[w] + gainDb) : FLOOR_DB);
   // Global lag: the shift of our level curve that best matches theirs.
@@ -385,16 +434,17 @@ async function runIn(dir, tests, work, keep, gains) {
     const src = join(dir, t.format, t.name);
     const row = { format: t.format, name: t.name, openmpt: t.pass };
     try {
-      const ref = await renderReference(src, work);
+      const ref = await renderReference(src, t.format, work);
       const refFrames = ref.length / 2;
       const seconds = Math.min(180, Math.ceil(refFrames / SAMPLING_RATE) + 2);
       const ours = await renderOurs(src, t.format, work, seconds);
-      row.refA = analyse(ref, refFrames, PAN_LAW[t.format]);
+      row.refA = analyse(ref, refFrames, PAN_LAW[t.format], HARD_SIDE[t.format]);
       // A test whose reference is not the same twice (volume / pan swing,
       // random waveforms: libopenmpt draws them afresh each run) cannot be
       // matched sample by sample; it is marked and the gate leaves it out.
-      const ref2 = await renderReference(src, work, "again-");
-      const self = compare(row.refA, analyse(ref2, ref2.length / 2, PAN_LAW[t.format]), 0);
+      const ref2 = await renderReference(src, t.format, work, "again-");
+      row.refB = analyse(ref2, ref2.length / 2, PAN_LAW[t.format], HARD_SIDE[t.format]);
+      const self = compare(row.refA, row.refB, 0);
       row.random = self.sides.some((x) => x.levelErr > 0.5 || x.spectral < 0.99);
       row.ourA = analyse(ours.pcm, ours.pcm.length / 2);
       row.seconds = +(refFrames / SAMPLING_RATE).toFixed(2);
@@ -406,7 +456,7 @@ async function runIn(dir, tests, work, keep, gains) {
   });
   // One level offset per format: the median of every test's fitted offset —
   // the players' mix levels differ by a constant, which is not a test failure.
-  const g = { ...(gains ?? {}) };
+  const g = { ...(gains ?? {}), ...LONE_VOICE };
   for (const f of FORMATS) {
     if (g[f] != null) continue;
     const fits = rows.filter((r) => r.format === f && r.refA).map((r) => fitGain(r.refA, r.ourA)).filter((x) => x != null).sort((a, b) => a - b);
@@ -416,9 +466,14 @@ async function runIn(dir, tests, work, keep, gains) {
     if (r.refA) {
       r.gainDb = g[r.format] ?? 0;
       r.cmp = compare(r.refA, r.ourA, r.gainDb);
+      // Even a test that is not random differs by a hair from one reference
+      // render to the next: one that stands on a threshold gets the worse of
+      // the two verdicts, or the gate would turn on the draw.
+      const other = compare(r.refB, r.ourA, r.gainDb);
+      if (RANK[verdictOf(other)] < RANK[verdictOf(r.cmp)]) r.cmp = other;
     }
     r.verdict = r.error ? "error" : verdictOf(r.cmp);
-    delete r.refA; delete r.ourA;
+    delete r.refA; delete r.refB; delete r.ourA;
   }
   return { rows, gains: g };
 }
@@ -457,6 +512,8 @@ async function gitHead() {
 }
 
 const VERDICT_WORD = { pass: "Passes", approximate: "Approximate", fail: "Fails", error: "Does not convert" };
+/** Off the reference because Taud keeps another tracker's rule on purpose. */
+const byDesign = (r, n) => n?.status === "deviation" && (r.verdict === "fail" || r.verdict === "approximate");
 
 export function renderDoc(results, notes) {
   const L = [];
@@ -466,27 +523,40 @@ export function renderDoc(results, notes) {
   L.push(`Results as of commit \`${at}\`${at.endsWith("-dirty") ? " (plus uncommitted converter or engine changes)" : ""} (${results.date}), libopenmpt ${results.libopenmpt}. Regenerate with \`node tools/openmpt-suite.js run --write\` and \`node tools/openmpt-suite.js doc\` (from \`microtone-worker/\`; the modules are fetched with \`node tools/openmpt-suite.js fetch\`).`, "");
   L.push("## How a test is judged", "");
   L.push("Both renders are cut into 10 ms windows. Per side (left, right) and per window the harness measures the level and the magnitude of every semitone band from 40 Hz to 16 kHz, after one level offset per format (the two players mix at different overall levels) and one global shift of up to ±100 ms.", "");
-  L.push("libopenmpt pans MOD, S3M and IT linearly (left and right add up to the same level at every pan), where the Taud engine pans at constant power (their powers do), so a centred voice sits up to 3 dB louder against a hard-panned one in Taud. That is the engine's law and stays so; the harness reads libopenmpt's render of those formats as the same voices panned at constant power, semitone band by semitone band, before comparing. XM's square-root law is constant power already.", "");
+  L.push("libopenmpt pans MOD, S3M and IT linearly (left and right add up to the same level at every pan), where the Taud engine pans at constant power (their powers do), so a centred voice sits up to 3 dB louder against a hard-panned one in Taud. That is the engine's law and stays so; the harness reads libopenmpt's render of those formats as the same voices panned at constant power, semitone band by semitone band, before comparing. Two channels that play the same thing hard left and hard right read as one centred voice there, up to 3 dB louder than they are; where a test's two sides are alike, it is compared both ways and the nearer counts. XM's square-root law is constant power already.",
+    "libopenmpt also draws ProTracker's hard left and right halfway in; mod2taud keeps them wider (32 and 223 of 255), so MODs are rendered with openmpt123's stereo separation at 150 %, where the two agree.", "");
   L.push(`- **Passes**: on average within ${PASS.levelErr} dB of libopenmpt's level, spectra alike (cosine similarity ≥ ${PASS.spectral}), within ${PASS.lagMs} ms.`);
   L.push(`- **Approximate**: within ${APPROX.levelErr} dB and ≥ ${APPROX.spectral}: the same music with a difference a careful listener hears. Where the difference is understood and accepted, the notes below say so.`);
-  L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.", "");
+  L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.");
+  L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below). It is counted with the others and will not be \"fixed\".", "");
   L.push("The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithers in its own way, and the suite itself asks for correct playback, not identical output.", "");
   L.push("## Rules for fixing what fails", "");
   L.push("1. The engine stays consistent and simple, without conditional hacks. Inconsistency and hacks stay inside the converters.");
   L.push("2. A correct engine behaviour is never changed to accommodate one format's regression test.");
   L.push("3. Every compatibility exception has a named format, a documented rationale, and a regression test (this suite's recorded verdict is one).", "");
   const counts = {};
-  for (const f of FORMATS) counts[f] = { pass: 0, approximate: 0, fail: 0, error: 0 };
-  for (const [key, r] of Object.entries(results.tests)) counts[key.split("/")[0]][r.verdict]++;
+  for (const f of FORMATS) counts[f] = { pass: 0, approximate: 0, fail: 0, error: 0, design: 0 };
+  for (const [key, r] of Object.entries(results.tests)) {
+    const c = counts[key.split("/")[0]];
+    c[r.verdict]++;
+    if (byDesign(r, notes.tests?.[key])) c.design++;
+  }
   L.push("## Summary", "");
-  L.push("| Format | Tests | Passes | Approximate | Fails | Does not convert |", "|---|---:|---:|---:|---:|---:|");
+  L.push("| Format | Tests | Passes | Approximate | Fails | Does not convert | Of these, by design |", "|---|---:|---:|---:|---:|---:|---:|");
   for (const f of FORMATS) {
     const c = counts[f];
-    L.push(`| ${f.toUpperCase()} | ${c.pass + c.approximate + c.fail + c.error} | ${c.pass} | ${c.approximate} | ${c.fail} | ${c.error} |`);
+    L.push(`| ${f.toUpperCase()} | ${c.pass + c.approximate + c.fail + c.error} | ${c.pass} | ${c.approximate} | ${c.fail} | ${c.error} | ${c.design} |`);
   }
   L.push("");
   const unimpl = Object.entries(notes.tests ?? {}).filter(([, n]) => n.status === "unimplemented");
   const approxOk = Object.entries(notes.tests ?? {}).filter(([, n]) => n.status === "approximate");
+  const deviations = Object.entries(notes.tests ?? {}).filter(([, n]) => n.status === "deviation");
+  if (deviations.length) {
+    L.push("## Off by design: Taud keeps Impulse Tracker's rule", "");
+    L.push(notes.deviation, "");
+    for (const [k, n] of deviations) L.push(`- \`${k}\`${results.tests[k] && !byDesign(results.tests[k], n) ? " (passes all the same)" : ""}: ${n.why}`);
+    L.push("");
+  }
   if (notes.unimplemented?.length || unimpl.length) {
     L.push("## Left unimplemented, and why", "");
     for (const u of notes.unimplemented ?? []) L.push(`- **${u.what}** (${u.formats}): ${u.why}`);
@@ -513,9 +583,10 @@ export function renderDoc(results, notes) {
       if (n?.status === "unimplemented") note = "Unimplemented: " + note;
       if (n?.status === "approximate") note = "Accepted: " + note;
       if (n?.status === "fixed") note = "Fixed: " + note;
+      if (n?.status === "deviation") note = "By design: " + note;
       if (r.random) note = "Random by design: libopenmpt's own renders differ from run to run, so this one is not gated. " + note;
       note = note.replace(/\|/g, "\\|");
-      L.push(`| [${name}](${FILE_URL(f, name)}) | ${VERDICT_WORD[r.verdict]} | ${r.since ? "`" + r.since + "`" : ""} | ${lvl} | ${sp} | ${note} |`);
+      L.push(`| [${name}](${FILE_URL(f, name)}) | ${VERDICT_WORD[r.verdict]}${byDesign(r, n) ? " by design" : ""} | ${r.since ? "`" + r.since + "`" : ""} | ${lvl} | ${sp} | ${note} |`);
     }
     L.push("");
   }

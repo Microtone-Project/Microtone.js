@@ -52,8 +52,11 @@ const PT_C4_INDEX = PT_PERIODS.indexOf(PT_REFERENCE_PERIOD);
 // ProTracker's table strays up to ~6 cents from 12-TET; a note within 7 cents
 // of the 12-tone grid is a 12-tone note.
 const TWELVE_TONE_TOLERANCE = 24;
-// C9 @ 8363, A4 @ 440 and C4 @ 262 lie within 2.5 cents of each other.
+// C9 @ 8363, A4 @ 440 and C4 @ 262 lie within 2.5 cents of each other; a PAL
+// Amiga, whose clock mod2taud imports a module at, is 16 cents under them. A
+// module says neither, so a song at either is one.
 const TUNING_TOLERANCE_CENTS = 3;
+const PAL_CENTS = 1200 * Math.log2(3546895 / PT_REFERENCE_PERIOD / 8363);
 const BPM_MIN = 32, BPM_MAX = 255, SPEED_MAX = 31;
 
 // mod2taud's tables, read backwards.
@@ -135,8 +138,8 @@ export function playedRows(doc, songIndex, word, rowLimit) {
     let cell = {
       note: raw.note, inst: raw.instrment, vol: raw.volume, volEff: raw.volumeEff,
       vol8: raw.volume8 ?? null,
-      pan: raw.pan, panEff: raw.panEff, fx: raw.effect, arg: raw.effectArg,
-      lane8: raw.lane8 ?? null,
+      pan: raw.pan, panEff: raw.panEff, panStep: raw.panStep, fx: raw.effect, arg: raw.effectArg,
+      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp,
     };
     if (active && n >= srcStart + len && n <= endRow) {
       const src = pat[srcStart + ((n - srcStart) % len)];
@@ -145,9 +148,9 @@ export function playedRows(doc, songIndex, word, rowLimit) {
       const destOp = isArmer ? 0 : raw.effect;
       const destArg = isArmer ? 0 : raw.effectArg;
       let fx = 0, arg = 0;
-      let lane8 = null;
+      let lane8 = null, from = raw;
       if (destOp !== 0) { fx = destOp; arg = destArg; lane8 = raw.lane8 ?? null; }
-      else if (src.effect !== OP.OP_7) { fx = src.effect; arg = src.effectArg; lane8 = src.lane8 ?? null; }
+      else if (src.effect !== OP.OP_7) { fx = src.effect; arg = src.effectArg; lane8 = src.lane8 ?? null; from = src; }
       cell = {
         note: raw.note !== 0 ? raw.note : src.note,
         inst: raw.instrment !== 0 ? raw.instrment : src.instrment,
@@ -156,7 +159,8 @@ export function playedRows(doc, songIndex, word, rowLimit) {
         vol8: (volSet ? raw.volume8 : src.volume8) ?? null,
         pan: panSet ? raw.pan : src.pan,
         panEff: panSet ? raw.panEff : src.panEff,
-        fx, arg, lane8,
+        panStep: panSet ? raw.panStep : src.panStep,
+        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp,
       };
     }
     // A ditto command plays nothing of its own once it has been expanded.
@@ -192,6 +196,96 @@ function nibbleOf(b, rounded) {
 function semitonesOf(b, rounded) {
   const x = Math.min(15, Math.round(b * 0.75));
   if (J_SEMI[x] !== b) rounded();
+  return x;
+}
+
+/** The exact arpeggio's sixteen-bit offset as whole semitones. The importer
+ *  writes 0 as 1, since 0 there recalls the last offset. */
+export function arpSemitones(units, rounded) {
+  const x = Math.min(15, Math.round((units * 12) / 4096));
+  if (Math.max(1, Math.round((x * 4096) / 12)) !== units) rounded();
+  return x;
+}
+
+// ── a lane's pitch, as the period ProTracker would have there ───────────────
+//
+// Taud slides a tone portamento in pitch and swings a vibrato in pitch;
+// ProTracker does both in periods, so one G or H is another 3xx or 4xy at
+// every note. These are mod2taud's own sums (TaudLane.glide, lfo_speed_byte,
+// period_depth_byte), solved for the module's argument.
+
+const UNITS_PER_LN = 4096 / Math.LN2;
+
+class LanePitch {
+  constructor() {
+    this.pitch = 0;      // note-word units, the instrument's tuning included
+    this.goal = null;    // the note a glide is on its way to
+  }
+
+  static period(pitch) { return PT_REFERENCE_PERIOD * 2 ** ((MIDDLE_C - pitch) / 4096); }
+  static pitchAt(period) { return MIDDLE_C + 4096 * Math.log2(PT_REFERENCE_PERIOD / period); }
+
+  strike(pitch) { this.pitch = pitch; this.goal = null; }
+
+  /** E and F: `step` periods on each of `ticks`. */
+  slide(step, ticks) {
+    if (this.pitch === 0) return;
+    this.pitch = LanePitch.pitchAt(Math.max(1, LanePitch.period(this.pitch) + step * ticks));
+  }
+
+  /** The G a 3xx of `s` periods a tick is written as, toward `goal`. */
+  unitsOf(s, goal, ticks) {
+    const from = LanePitch.period(this.pitch), far = Math.abs(LanePitch.period(goal) - from);
+    const k = Math.ceil(far / s - 1e-9);
+    if (k <= ticks) return Math.max(1, Math.ceil(Math.abs(goal - this.pitch) / Math.max(1, k) - 1e-9));
+    const end = LanePitch.pitchAt(from + (goal > this.pitch ? -s : s) * ticks);
+    return Math.max(1, Math.round(Math.abs(end - this.pitch) / ticks));
+  }
+
+  /** 3xx's argument for G `a`; `last` is the speed ProTracker remembers, kept
+   *  where it says the same. Moves the lane. */
+  porta(a, ticks, last, rounded) {
+    const per = this.pitch > 0 ? LanePitch.period(this.pitch) : PT_REFERENCE_PERIOD;
+    const plain = Math.max(1, Math.min(0xff, Math.round((a * per) / UNITS_PER_LN)));
+    if (this.pitch === 0 || this.goal === null || ticks < 1) return plain;
+    const dist = Math.abs(this.goal - this.pitch);
+    let best = plain;
+    if (dist > 0) {
+      // Every speed that gets there on the same tick is the same slide: the
+      // middle one, so that no rounding of a period moves it to another tick.
+      let miss = Infinity, same = [];
+      for (let s = 1; s <= 0xff; s++) {
+        // One unit is a third of a cent: a period rounded either way.
+        const d = Math.max(1, Math.abs(this.unitsOf(s, this.goal, ticks) - a));
+        if (d < miss) { miss = d; same = []; }
+        if (d === miss) same.push(s);
+      }
+      best = same.includes(last) ? last : same[same.length >> 1];
+      if (miss > 1 && a * ticks < dist) rounded();
+    }
+    const gone = Math.min(dist, a * ticks);
+    this.pitch += this.goal > this.pitch ? gone : -gone;
+    if (gone === dist) this.goal = null;
+    return best;
+  }
+}
+
+/** H's and R's speed byte as a nibble. ProTracker's oscillators rest on a
+ *  row's first tick and Taud's do not, so the importer scaled it. */
+function lfoSpeedOf(byte, speed, rounded) {
+  if (byte === 0) return 0;
+  if (speed < 2) return nibbleOf(byte, rounded);
+  const x = Math.min(15, Math.max(1, Math.round((byte * speed) / (17 * (speed - 1)))));
+  if (Math.min(255, Math.max(1, Math.round((17 * x * (speed - 1)) / speed))) !== byte) rounded();
+  return x;
+}
+
+/** H's depth byte as a nibble, at the period it swings about. */
+function vibratoDepthOf(byte, period, rounded) {
+  if (byte === 0) return 0;
+  const units = (UNITS_PER_LN * 255 * 64) / (128 * 127);
+  const x = Math.min(15, Math.max(1, Math.round((byte * period) / units)));
+  if (Math.min(255, Math.max(1, Math.round((units * x) / period))) !== byte) rounded();
   return x;
 }
 
@@ -271,7 +365,8 @@ function effectColumn(cell, st, bad, rounded) {
       const v = a !== 0 ? a : st.mem.d;
       if (a !== 0) st.mem.d = a;
       const b = (v >>> 8) & 0xff, up = (b >>> 4) & 0xf, down = b & 0xf;
-      if (b === 0xff || b === 0xf0) return { fx: 0xe, arg: 0xaf };
+      if (b === 0xff) return { fx: 0xe, arg: 0xaf };
+      if (b === 0xf0 || b === 0x0f) { rounded(); return { fx: 0xa, arg: b }; } // Taud's acts on the first tick too
       if (up === 0xf && down !== 0) return { fx: 0xe, arg: 0xb0 | down };
       if (down === 0xf && up !== 0) return { fx: 0xe, arg: 0xa0 | up };
       if (up === 0 && down !== 0) return { fx: 0xa, arg: down };
@@ -288,22 +383,29 @@ function effectColumn(cell, st, bad, rounded) {
         const mag = v & 0x0fff;
         if (mag === 0) return null;
         if (mag > 0xf) rounded();
+        st.lane.slide(upward ? -mag : mag, 1);
         return { fx: 0xe, arg: (upward ? 0x10 : 0x20) | Math.min(mag, 0xf) };
       }
       if (v > 0xff) rounded();
+      st.lane.slide(upward ? -v : v, st.speed - 1);
       return { fx: upward ? 1 : 2, arg: Math.min(v, 0xff) };
     }
     case OP.OP_G: {
+      const s = st.lane.porta(a !== 0 ? a : st.mem.g, st.speed - 1, st.porta, rounded);
       if (a === 0) return { fx: 3, arg: 0 };
-      const s = Math.min(0xff, Math.max(1, Math.round((a * 3) / 64)));
-      if (Math.round((s * 64) / 3) !== a) rounded();
+      st.mem.g = a;
       return { fx: 3, arg: s };
     }
     case OP.OP_H:
-      return { fx: 4, arg: (nibbleOf(hi, rounded) << 4) | nibbleOf(lo, rounded) };
+      return { fx: 4, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) |
+        vibratoDepthOf(lo, st.lane.pitch > 0 ? LanePitch.period(st.lane.pitch) : PT_REFERENCE_PERIOD, rounded) };
     case OP.OP_R:
-      return { fx: 7, arg: (nibbleOf(hi, rounded) << 4) | nibbleOf(lo, rounded) };
+      return { fx: 7, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) | nibbleOf(lo, rounded) };
     case OP.OP_J: {
+      if (cell.arp !== undefined) {
+        const arg = (arpSemitones(cell.arp[0], rounded) << 4) | arpSemitones(cell.arp[1], rounded);
+        return arg === 0 ? null : { fx: 0, arg };
+      }
       const v = a !== 0 ? a : st.mem.j;
       if (a !== 0) st.mem.j = a;
       if (v === 0) return null;
@@ -317,6 +419,7 @@ function effectColumn(cell, st, bad, rounded) {
       if (hi !== 0) st.mem[key] = hi;
       const slide = slideNibbles(v);
       const vibrato = op === OP.OP_K;
+      if (!vibrato) st.lane.porta(st.mem.g, st.speed - 1, st.porta, () => {});
       if (slide === 0) return { fx: vibrato ? 4 : 3, arg: 0 };
       return { fx: vibrato ? 6 : 5, arg: slide };
     }
@@ -328,16 +431,35 @@ function effectColumn(cell, st, bad, rounded) {
       const y = (v >>> 8) & 0xf;
       if (y === 0) return null; // the engine ignores the whole command, memory too
       st.mem.q = v;
+      // Q counts down from row to row and a note loads it; E9x strikes on the
+      // ticks x divides, the row's first among them where it has no note. What
+      // is asked for is the tick Q strikes on first, after the row's own.
+      const noted = cell.note >= 0x20, hits = [];
+      for (let t = 0; t < st.speed; t++) {
+        if (t === 0 && noted) st.retrig = y;
+        else if (--st.retrig <= 0) { st.retrig = y; hits.push(t); }
+      }
+      const first = hits.find((t) => t > 0) ?? 0;
+      const every = Math.min(15, first || y);
+      const theirs = [];
+      for (let t = noted ? 1 : 0; t < st.speed; t++) if (t % every === 0) theirs.push(t);
+      if (theirs.join() !== hits.join()) rounded();
       const x = (v >>> 12) & 0xf;
       if (x !== 0 && x !== 8) rounded(); // ProTracker's retrigger keeps the volume
-      return { fx: 0xe, arg: 0x90 | y };
+      return { fx: 0xe, arg: 0x90 | every };
     }
     case OP.OP_S: {
       const sub = (a >>> 12) & 0xf, x = (a >>> 8) & 0xf;
       switch (sub) {
         case 0x0: return { fx: 0xe, arg: x };
         case 0x1: return { fx: 0xe, arg: 0x30 | x };
-        case 0x2: return { fx: 0xe, arg: 0x50 | x };
+        case 0x2: {
+          // S $2x is added to the sample's finetune and counts from 8; E5x
+          // takes its place and counts from 0.
+          const ft = x - 8 + st.finetune;
+          if (ft < -8 || ft > 7) rounded();
+          return { fx: 0xe, arg: 0x50 | (Math.max(-8, Math.min(7, ft)) & 0xf) };
+        }
         case 0x3: return { fx: 0xe, arg: 0x40 | ptLfoNibble(a, true, rounded) };
         case 0x4: return { fx: 0xe, arg: 0x70 | ptLfoNibble(a, false, rounded) };
         case 0x8:
@@ -433,6 +555,20 @@ function shapedVolumeEnvelope(inst) {
 function droppedFeatures(inst) {
   return shapedVolumeEnvelope(inst) || fadeoutOf(inst) > 0 || inst.vibratoDepth > 0 ||
     inst.defaultCutoff !== 0xff || inst.imixId !== 0;
+}
+
+/** The volume a sample number sets, on a module's 0…64. */
+function defaultVolume(inst) {
+  const dnv = inst.defaultNoteVolume & 0xff;
+  return dnv === 0 ? 64 : Math.round((dnv * 64) / 255);
+}
+
+/** A glide's note that is no note of the song's but the place the row's end
+ *  finds it at: off the grid, and on the way to the note it was after. */
+function stopsShort(cell, lane, units) {
+  if (onTwelveToneGrid(cell.note) || onProTrackerTable(cell.note)) return false;
+  const pitch = cell.note + units;
+  return (pitch - lane.pitch) * (lane.goal - pitch) > 0;
 }
 
 export function median(values) {
@@ -673,7 +809,7 @@ export function exportModSong(doc, songIndex) {
   if (song.tickRate < 1 || song.tickRate > SPEED_MAX) errors.add("speed", { n: song.tickRate });
   if (song.bpm < BPM_MIN || song.bpm > BPM_MAX) errors.add("tempo", { bpm: song.bpm });
   const cents = 1200 * Math.log2(tuningRatioOf(song.tuningBaseNote, song.tuningFreq));
-  if (Math.abs(cents) > TUNING_TOLERANCE_CENTS) errors.add("tuning");
+  if (Math.min(Math.abs(cents), Math.abs(cents - PAL_CENTS)) > TUNING_TOLERANCE_CENTS) errors.add("tuning");
 
   const orders = playedCues(song);
   if (orders > MOD_ORDERS) errors.add("orders", { n: orders });
@@ -702,19 +838,59 @@ export function exportModSong(doc, songIndex) {
   const grid = [];               // [order][channel][row] → abstract cell
   const state = lanes.map(() => ({
     inst: 0, cutPending: false,
-    mem: { d: 0, ef: 0, j: 0, k: 0, l: 0, q: 0 },
+    lane: new LanePitch(), finetune: 0, speed: song.tickRate, retrig: 0, start: 0,
+    mem: { d: 0, ef: 0, g: 0, j: 0, k: 0, l: 0, q: 0 },
     porta: 0, vibSpeed: 0, vibDepth: 0,
     wave: [0, 0],   // the E4x and E7x nibbles in force (ProTracker starts at 0)
   }));
+  // How an instrument is tuned against an 8363 Hz one: ProTracker's periods
+  // are the note's and the finetune's together.
+  // An instrument that is another one started part-way in (mod2taud makes one
+  // where ProTracker starts a sample at its loop) is that one with an offset.
+  const wholeOf = new Map();
+  {
+    const key = (inst) => [inst.samplePtr, inst.sampleLength, inst.samplingRate, inst.sampleLoopStart,
+      inst.sampleLoopEnd, inst.loopMode, inst.defaultNoteVolume, inst.instGlobalVolume].join();
+    const wholes = new Map();
+    const plain = doc.usedInstrumentSlots().filter((n) => n >= 1 && !doc.instruments[n].isMeta &&
+      doc.instruments[n].sampleLength > 0);
+    for (const n of plain) {
+      const inst = doc.instruments[n];
+      if (inst.samplePlayStart === 0 && !wholes.has(key(inst))) wholes.set(key(inst), n);
+    }
+    for (const n of plain) {
+      const whole = wholes.get(key(doc.instruments[n]));
+      if (doc.instruments[n].samplePlayStart > 0 && whole !== undefined) wholeOf.set(n, whole);
+    }
+  }
+  const tunings = new Map();
+  const tuning = (slot) => {
+    if (!tunings.has(slot)) {
+      const inst = doc.instruments[slot];
+      const plain = slot > 0 && inst && !inst.isMeta && inst.samplingRate > 0;
+      tunings.set(slot, plain ? {
+        units: 4096 * Math.log2(inst.samplingRate / 8363) + inst.sampleDetuneSigned + (inst.dSampleDetune || 0),
+        finetune: pitchPlan(inst.samplingRate, inst.sampleDetuneSigned + (inst.dSampleDetune || 0)).finetune,
+      } : { units: 0, finetune: 0 });
+    }
+    return tunings.get(slot);
+  };
   let roundedCount = 0, droppedCount = 0, keyOffCount = 0, lfoLost = 0;
   const rounded = () => { roundedCount++; };
+  let speed = song.tickRate;
   for (let c = 0; c < orders; c++) {
     const rowLimit = infos[c].rowLimit;
+    // The speed each row is played at, its own A included.
+    const laneRows = lanes.map((ch) => playedRows(doc, songIndex, song.cues[c][ch], rowLimit));
+    const speeds = Array.from({ length: 64 }, (_, r) => {
+      for (const rows of laneRows) if (rows?.[r]?.fx === OP.OP_A && rows[r].arg >= 0x100) speed = rows[r].arg >>> 8;
+      return speed;
+    });
     const chans = Array.from({ length: Math.max(MOD_CHANNELS, lanes.length) }, emptyChannel);
     for (let li = 0; li < lanes.length; li++) {
       const ch = lanes[li];
       const st = state[li];
-      const rows = playedRows(doc, songIndex, song.cues[c][ch], rowLimit);
+      const rows = laneRows[li];
       const out = [];
       for (let r = 0; r < 64; r++) {
         const cell = rows?.[r];
@@ -724,20 +900,58 @@ export function exportModSong(doc, songIndex) {
         const where = { cue: c, lane: ch, row: r };
         const bad = (code, args) => errors.add(code, args, where);
 
+        if (wholeOf.has(cell.inst)) {
+          const from = doc.instruments[cell.inst].samplePlayStart;
+          cell.inst = wholeOf.get(cell.inst);
+          if (cell.note >= 0x20 && cell.fx === 0) { cell.fx = OP.OP_O; cell.arg = from; }
+          else rounded();
+        }
         if (cell.inst !== 0) {
           st.inst = cell.inst;
           pt.inst = cell.inst;
           pt.curInst = cell.inst;
           referenced.add(cell.inst);
         }
+        st.speed = speeds[r];
+        const tuned = tuning(st.inst);
+        st.finetune = tuned.finetune;
+        const glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
         let cut = null;
-        if (cell.note >= 0x20) {
+        if (cell.note >= 0x20 && glides && st.lane.pitch > 0 && st.lane.goal !== null &&
+            stopsShort(cell, st.lane, tuned.units)) {
+          // The importer ends a glide ProTracker leaves unfinished at the pitch
+          // it got to. ProTracker still knows the note it was after.
+        } else if (cell.note >= 0x20) {
+          const pitch = cell.note + tuned.units;
+          const slid = glides && st.lane.pitch > 0;
+          // …or, where the row names no other, any note past that place will do.
+          if (slid && !onTwelveToneGrid(cell.note) && !onProTrackerTable(cell.note)) {
+            pt.past = Math.sign(pitch - st.lane.pitch);
+          }
+          if (slid) st.lane.goal = pitch;
+          else {
+            st.lane.strike(pitch);
+            // ProTracker keeps the start 9xx moved until a sample number comes,
+            // and moves it twice for a note (ptoffset.mod).
+            const base = pt.inst !== 0 ? 0 : st.start;
+            if (cell.fx === OP.OP_O && cell.arg > 0) {
+              if (cell.arg === base) cell.fx = 0;
+              else {
+                if (cell.arg < base) rounded();
+                else cell.arg -= base;
+                st.start = base + 2 * cell.arg;
+              }
+            } else {
+              if (base > 0) pt.inst = st.inst;
+              st.start = 0;
+            }
+          }
           pt.note = cell.note;
           pt.pitchInst = st.inst;
           if (st.inst !== 0) {
             referenced.add(st.inst);
             if (!notesOf.has(st.inst)) notesOf.set(st.inst, []);
-            notesOf.get(st.inst).push(cell.note);
+            if (!pt.past) notesOf.get(st.inst).push(cell.note);
           }
           // ProTracker's cut leaves the channel at volume 0, and only a
           // sample number restores it; after a Taud cut the next note sounds.
@@ -768,6 +982,9 @@ export function exportModSong(doc, songIndex) {
           else lfoLost++;
         }
         let vol = volumeColumn(cell, rounded);
+        if (vol?.fx === 0xc && main && pt.inst !== 0 && vol.arg === defaultVolume(doc.instruments[pt.inst])) {
+          vol = null;     // the sample number says it already
+        }
         let pan = null;
         if (cell.panEff === SEL_SET) {
           // mod2taud's own row-0 pans are the hardware's, not the song's.
@@ -860,8 +1077,7 @@ export function exportModSong(doc, songIndex) {
     const inst = doc.instruments[slot];
     const notes = notesOf.get(slot) ?? [];
     const name = latin1(doc.instrumentName(slot), 22);
-    const dnv = inst.defaultNoteVolume & 0xff;
-    const volume = dnv === 0 ? 64 : Math.round((dnv * 64) / 255);
+    const volume = defaultVolume(inst);
     let src = null;
     if (inst.isOpl || inst.isPsg) {
       if (notes.length === 0) { samples[modSlot - 1] = { name, volume, finetune: 0, data: null, loop: null }; continue; }
@@ -911,6 +1127,13 @@ export function exportModSong(doc, songIndex) {
       for (const pt of rows) {
         if (pt.note === 0) continue;
         pt.period = periodFor(pt.note, plans.get(pt.pitchInst) ?? zero, twelveTone);
+        if (pt.past && twelveTone) {
+          const raw = periodFor(pt.note, plans.get(pt.pitchInst) ?? zero, false);
+          const at = PT_PERIODS.indexOf(pt.period);
+          if ((raw - pt.period) * pt.past < 0) {
+            pt.period = PT_PERIODS[Math.max(0, Math.min(PT_PERIODS.length - 1, at + pt.past))];
+          }
+        }
         if (pt.period > PT_RANGE_LOW || pt.period < PT_RANGE_HIGH) outOfRange++;
       }
     }

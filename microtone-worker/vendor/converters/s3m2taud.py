@@ -16,16 +16,17 @@ Limits:
       drives the chip (see "AdLib instruments" below).  The AdLib DRUM types
       3…7 are silent, as they are in ST3 and OpenMPT.
 
-Effect support:
-    Full A..Z dispatch per TAUD_NOTE_EFFECTS.md "ProTracker to Taud conversion
-    table" and "ScreamTracker 3 conversion notes". ST3 shared-memory recalls
-    (D/E/F/I/J/K/L/Q/R/S with $00 arg) are eagerly resolved per channel.
-    Cxx is BCD-decoded. K/L are split into H $0000 / G $0000 + volume-column
-    slide. M/N/X/P fold into volume / pan columns. W (global vol slide)
-    converts to Taud W (arg in high byte, same encoding as D). X converts to
-    pan column. Y (panbrello) converts
-    to Taud Y. S5 selects the panbrello LFO waveform. S8x converts to a pan
-    column SET of round(x * 4.2), mapping nibble 0-15 directly to pan 0-63.
+How it converts:
+    The song is PLAYED, row by row in the order Scream Tracker plays it, one
+    model of ST3's channel a lane (ST3Channel, after st3play's port of ST3.21),
+    and every Taud cell says what the lane needs to be where the channel is
+    (TAUD_CONVERSION_NOTES.md §3 has the rules and their reasons). So a
+    parameter of $00 needs no memory of Taud's, slides are exact in periods,
+    and a pattern played in two places is written for each.
+    What an ST3 file means, another tracker's S3M may not: S3MRules reads who
+    saved it.
+    Jumps, breaks and pattern loops that Taud would follow otherwise are laid
+    out in the order they are played (flow_screamtracker).
 
 AdLib instruments, as OpenMPT plays them (soundlib/OPL.cpp, Sndmix.cpp,
 S3MTools.cpp — openmpt123 is the oracle every number here was checked against):
@@ -54,25 +55,27 @@ import struct
 import sys
 
 from taud_common import (
-    resolve_row_jumps,
     dnv_from_volume64,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
-    SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
-    PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
+    INSTBIN_SIZE, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
+    PATTERN_ROWS, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
-    TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
-    TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_P, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
-    SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
-    COL_EMPTY, INST_VOLENV8, vcol_set, vol_from64, vol_from_unit, pcol_set, note_pitch,
-    put_cell, blank_pattern,
+    TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
+    TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
+    SEL_UP, SEL_DOWN, SEL_SET,
+    COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
+    pcol_set, pcol_fine, note_pitch, half_up,
+    LaneCell, pack_lane, TaudLane, lfo_speed_byte, period_depth_byte, arpeggio_slots, it_panbrello_arg,
+    flow_screamtracker, flow_taud, flow_segments, lay_out_walk,
+    cue_instruction_len, cue_instruction_halt_at,
     LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_SQUARE_DOWN, LFO_HALF, lfo_s_arg,
     LFO_RAMP_UP, LFO_SQUARE_UP,
     EFF_A, EFF_B, EFF_C, EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_M, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R, EFF_S, EFF_T,
-    EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y, EFF_Z,
+    EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y,
     J_SEMI_TABLE,
-    d_arg_to_col, resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
+    resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
     loop_resample_ratio, scale_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
     normalise_sample, encode_song_entry, compress_blob,
@@ -132,7 +135,7 @@ def opl_record(inst) -> bytes:
     return bytes(rec)
 
 
-# ST3's single shared memory slot backs these effects.
+# The effects that recall the channel's one memory with a parameter of 0.
 ST3_SHARED_EFFECTS = frozenset({
     EFF_D, EFF_E, EFF_F, EFF_I, EFF_J, EFF_K, EFF_L, EFF_Q, EFF_R, EFF_S
 })
@@ -144,9 +147,9 @@ class S3MHeader:
     __slots__ = ('title','order_count','inst_count','pat_count',
                  'flags','cwt_v','sample_type','global_vol',
                  'initial_speed','initial_tempo','master_vol',
-                 'linear_slides','default_pan_flag',
+                 'default_pan_flag',
                  'channel_settings','pan_values','order_list',
-                 'inst_ptrs','pat_ptrs')
+                 'inst_ptrs','pat_ptrs','ultraclick','special')
 
 def parse_s3m(data: bytes) -> S3MHeader:
     if len(data) < 0x60:
@@ -166,12 +169,9 @@ def parse_s3m(data: bytes) -> S3MHeader:
     h.initial_speed  = data[0x31]          # ticks per row
     h.initial_tempo  = data[0x32]          # BPM
     h.master_vol     = data[0x33]
-    # ST3 has no linear slides. Flag bit 6 ($40) is "ST3.00 volume slides"
-    # (fast slides), which ModPlug/OpenMPT set in every S3M they save; it was
-    # once read here as linear frequency slides. Schism ignores the flags word
-    # (fmt/s3m.c: "don't really care") and never sets SONG_LINEARSLIDES.
-    h.linear_slides  = False
+    h.ultraclick     = data[0x34]
     h.default_pan_flag = data[0x35]        # 0xFC → use pan values
+    h.special        = struct.unpack_from('<H', data, 0x3E)[0]
 
     # Channel settings: bytes 0x40..0x5F; bit 7 = disabled
     h.channel_settings = list(data[0x40:0x60])
@@ -190,20 +190,18 @@ def parse_s3m(data: bytes) -> S3MHeader:
     h.pat_ptrs  = [struct.unpack_from('<H', data, off3 + i*2)[0] * 16
                    for i in range(h.pat_count)]
 
-    # Default pan values (if present)
+    # The panning table: a byte for each of the 32 channels.
     pan_off = off3 + h.pat_count * 2
-    h.pan_values = []
-    if h.default_pan_flag == 0xFC and pan_off + h.inst_count <= len(data):
-        for i in range(h.inst_count):
-            h.pan_values.append(data[pan_off + i])
-    # per-channel pan is in channel settings nibbles (separate from above)
+    h.pan_values = (list(data[pan_off:pan_off + 32]) if h.default_pan_flag == 0xFC else [])
 
     return h
 
 
 class S3MInstrument:
     __slots__ = ('itype','filename','memseg','length','loop_begin','loop_end',
-                 'volume','flags','c2spd','name','sample_data','signed','opl')
+                 'volume','flags','c2spd','name','sample_data','signed','opl',
+                 'rate','frames','loop',     # the sample as the module has it
+                 'gus')
 
 def parse_instruments(data: bytes, h: S3MHeader) -> list:
     insts = []
@@ -230,6 +228,7 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
         inst.flags    = data[ptr + 0x1F]     # bit0=loop, bit1=stereo, bit2=16bit
         inst.c2spd    = struct.unpack_from('<I', data, ptr + 0x20)[0] or 8363
         inst.name     = data[ptr + 0x30:ptr + 0x4C].rstrip(b'\x00').decode('latin-1', errors='replace')
+        inst.gus      = struct.unpack_from('<H', data, ptr + 0x28)[0]
         inst.signed   = (h.sample_type == 1)
         inst.sample_data = b''
         inst.opl = None
@@ -245,9 +244,11 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
 
         if inst.itype == S3M_TYPE_PCM:
             sample_off = inst.memseg * 16
-            sample_len = inst.length
             is_16bit  = bool(inst.flags & 4)
             is_stereo = bool(inst.flags & 2)
+            # The length counts frames; the two channels of a stereo sample
+            # follow one another.
+            sample_len = inst.length * (2 if is_16bit else 1) * (2 if is_stereo else 1)
             if sample_off + sample_len > len(data):
                 vprint(f"  warning: sample '{inst.name}' data out of range, zeroing")
                 inst.sample_data = bytes(min(sample_len, 256))
@@ -257,6 +258,10 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
                 inst.length      = len(inst.sample_data)
                 inst.loop_begin  = min(inst.loop_begin, inst.length)
                 inst.loop_end    = min(inst.loop_end,   inst.length)
+                if inst.loop_begin >= inst.loop_end:
+                    inst.flags &= ~1
+        inst.rate, inst.frames = inst.c2spd, len(inst.sample_data)
+        inst.loop = (inst.loop_begin, inst.loop_end) if inst.itype == S3M_TYPE_PCM and inst.flags & 1 else None
         insts.append(inst)
     return insts
 
@@ -265,11 +270,8 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
 
 class S3MRow:
     """One cell in a pattern grid."""
-    __slots__ = ('note','inst','vol','effect','effect_arg','vib_wave')
+    __slots__ = ('note','inst','vol','effect','effect_arg')
     def __init__(self):
-        # The channel's S3x waveform where this row plays a vibrato (H, U,
-        # K), else None (mark_vibrato_waves).
-        self.vib_wave   = None
         self.note       = S3M_NOTE_EMPTY   # 0xFF=empty, 0xFE=off, else (oct<<4|pitch)
         self.inst       = 0
         self.vol        = -1               # -1 = not set (use instrument default)
@@ -343,6 +345,9 @@ ST3_VIBRATO_WAVES = (LFO_SINE | LFO_HALF, LFO_RAMP_DOWN, LFO_SQUARE_DOWN, LFO_RA
 ST3_TREMOLO_WAVES = (LFO_SINE, LFO_RAMP_UP, LFO_SQUARE_UP, LFO_RANDOM)
 
 
+FUNK_TABLE = (0, 5, 6, 7, 8, 0xA, 0xB, 0xD, 0x10, 0x13, 0x16, 0x1A, 0x20, 0x2B, 0x40, 0x80)
+
+
 def st3_lfo_s_arg(sub: int, x: int) -> int:
     """The S $3/$4 argument for ST3's S3x/S4x: x & 3 the shape. x & 4 is NOT
     Taud's keep-phase: ST3 restarts the counter at every note regardless
@@ -358,264 +363,803 @@ def st3_vibrato_s_arg(x: int) -> int:
     return st3_lfo_s_arg(3, x)
 
 
-def encode_effect(cmd: int, arg: int, ch: int = 0, row: int = 0,
-                  amiga_mode: bool = False) -> tuple:
-    """Return (taud_op, taud_arg16, vol_override, pan_override).
+def st3_break_row(arg: int) -> int:
+    """Cxx is a decimal row; past the pattern's end it is the first."""
+    row = (arg >> 4) * 10 + (arg & 0xF)
+    return row if row < PATTERN_ROWS else 0
 
-    vol/pan_override is None or (selector, value). The caller is responsible
-    for resolving ST3 zero-arg recalls before this point — see
-    resolve_st3_recalls().
 
-    amiga_mode mirrors the inverse of the S3M ``linear_slides`` flag.  When
-    set, E/F coarse pitch-slide arguments are emitted as raw ST3 period units
-    (the engine applies them directly in period space); when clear they are
-    quantised to 4096-TET units via ``round(× 64/3)``.  Fine/extra-fine
-    slides and tone portamento (G) are always linear regardless of mode.
-    """
-    if cmd == 0:
-        return (TOP_NONE, 0, None, None)
-
+def encode_effect(cmd: int, arg: int, rules) -> tuple:
+    """(op, argument) of a command that needs to know nothing of its channel;
+    the others are ST3Channel's. M, N, P, W, X and Y are Impulse Tracker's and
+    OpenMPT's: ST3 has no such effects."""
+    hi, lo = arg >> 4, arg & 0xF
     if cmd == EFF_A:
-        if arg == 0:
-            return (TOP_NONE, 0, None, None)
-        return (TOP_A, (arg & 0xFF) << 8, None, None)
-
+        return (TOP_A, arg << 8) if arg else (TOP_NONE, 0)
     if cmd == EFF_B:
-        return (TOP_B, arg & 0xFF, None, None)
-
+        return (TOP_B, arg)
     if cmd == EFF_C:
-        # ST3 stores break-row as BCD: $10 means decimal 10.
-        bcd_row = ((arg >> 4) & 0xF) * 10 + (arg & 0xF)
-        if bcd_row >= PATTERN_ROWS:
-            bcd_row = 0
-        return (TOP_C, bcd_row & 0xFF, None, None)
-
-    if cmd == EFF_D:
-        # D-style four-form arg passed through verbatim in the high byte.
-        return (TOP_D, (arg & 0xFF) << 8, None, None)
-
-    if cmd in (EFF_E, EFF_F):
-        # Coarse: 1/16 semitone = 64/3 Taud units in linear mode; raw period
-        # units in Amiga mode (engine consumes them in period space).
-        # Fine (EFx) moves by the COARSE unit once, extra-fine (EEx) by a
-        # quarter of it (Schism player/effects.c runs S3M through the same
-        # fx_fine_portamento_* (param × 4) and fx_extra_fine_* (param) as IT):
-        # linear x × 64/3 and x × 16/3 Taud units; Amiga x whole periods and
-        # x quarters — carry_extra_fine_slides has turned every EEx into an
-        # EFn (or nothing) by now, and the round here is only the fallback.
-        op = TOP_E if cmd == EFF_E else TOP_F
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        if hi in (0xE, 0xF) and lo > 0:
-            if amiga_mode:
-                m = lo if hi == 0xF else max(1, round(lo / 4))
-                return (op, 0xF000 | m, None, None)
-            m = round(lo * (64 if hi == 0xF else 16) / 3)
-            return (op, 0xF000 | (m & 0xFFF), None, None)
-        if amiga_mode:
-            return (op, arg & 0xFFFF, None, None)
-        return (op, round(arg * 64 / 3) & 0xFFFF, None, None)
-
-    if cmd == EFF_G:
-        return (TOP_G, round(arg * 64 / 3) & 0xFFFF, None, None)
-
+        return (TOP_C, st3_break_row(arg))
     if cmd == EFF_I:
-        # Tremor Ixy → I $0x0y: ST3 plays x+1 ticks on, y+1 off, as Taud
-        # reads each byte.
-        return (TOP_I, (((arg >> 4) & 0xF) << 8) | (arg & 0xF), None, None)
-
-    if cmd in (EFF_H, EFF_R, EFF_U):
-        op = {EFF_H: TOP_H, EFF_R: TOP_R, EFF_U: TOP_U}[cmd]
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (op, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
-
-    if cmd == EFF_J:
-        hi_semi = (arg >> 4) & 0xF
-        lo_semi = arg & 0xF
-        return (TOP_J, (J_SEMI_TABLE[hi_semi] << 8) | J_SEMI_TABLE[lo_semi],
-                None, None)
-
-    if cmd == EFF_K:
-        # K = vibrato continuation + vol slide; emitted verbatim. ST3's shared
-        # memory cohort is already resolved upstream by resolve_st3_recalls.
-        return (TOP_K, (arg & 0xFF) << 8, None, None)
-
-    if cmd == EFF_L:
-        # L = tone-porta continuation + vol slide; emitted verbatim.
-        return (TOP_L, (arg & 0xFF) << 8, None, None)
-
+        # x + 1 ticks on, y + 1 off, as Taud reads each byte.
+        return (TOP_I, (hi << 8) | lo)
     if cmd == EFF_M:
-        # M = set channel volume; literal byte (no recall). ST3/IT's 0…64 is a
-        # format-3 lane volume's 0…255.
-        return (TOP_M, vol_from64(arg) << 8, None, None)
-
+        return (TOP_M, vol_from64(arg) << 8) if arg <= 64 else (TOP_NONE, 0)
     if cmd == EFF_N:
-        # N = channel volume slide; D-style encoding.
-        return (TOP_N, (arg & 0xFF) << 8, None, None)
-
-    if cmd == EFF_O:
-        return (TOP_O, (arg & 0xFF) << 8, None, None)
-
-    if cmd == EFF_P:
-        # P = channel panning slide; D-style encoding (low nib = right, high nib = left).
-        return (TOP_P, (arg & 0xFF) << 8, None, None)
-
-    if cmd == EFF_Q:
-        return (TOP_Q, (arg & 0xFF) << 8, None, None)
-
+        return (TOP_N, arg << 8)
     if cmd == EFF_S:
-        sub = (arg >> 4) & 0xF
-        val = arg & 0xF
-        if sub in (0x3, 0x4):
-            return (TOP_S, st3_lfo_s_arg(sub, val), None, None)
-        if sub in (0x1, 0x2, 0xB, 0xC, 0xD, 0xE):
-            vprint(f"    dropped S{sub:01X} at ch{ch} row{row}")
-            return (TOP_S, (sub << 12) | (val << 8), None, None)
-        if sub == 0x5:
-            # Panbrello LFO waveform — maps directly to Taud S$5x00.
-            return (TOP_S, 0x5000 | (val << 8), None, None)
-        if sub == 0x8:
-            # S8x: 4-bit → nibble-repeat into 8-bit SEL_SET pan
-            pan8 = (val << 4) | val
-            return (TOP_S, 0x8000 | pan8, None, None)
-        if sub == 0xF:
-            funk_table = [0, 5, 6, 7, 8, 0xA, 0xB, 0xD, 0x10, 0x13, 0x16, 0x1A, 0x20, 0x2B, 0x40, 0x80]
-            return (TOP_S, 0xF000 | funk_table[x], None, None)
-        # S0/S6/S7/S9/SA: filter, NNA, sound-control, stereo — drop silently.
-        return (TOP_NONE, 0, None, None)
-
+        if hi in (0x3, 0x4):
+            return (TOP_S, st3_lfo_s_arg(hi, lo))
+        if hi in (0x1, 0x5, 0xB, 0xE) or (hi == 0xC and lo) or (hi == 0x6 and not rules.st3):
+            return (TOP_S, arg << 8)
+        if hi == 0xF and not rules.st3:
+            return (TOP_S, 0xF000 | FUNK_TABLE[lo])
+        return (TOP_NONE, 0)        # the filter, NNA and stereo controls
     if cmd == EFF_T:
         if arg >= 0x20:
-            return (TOP_T, ((arg - 0x19) & 0xFF) << 8, None, None)
-        # OpenMPT slide forms: $0y down per tick, $1y up per tick.
-        return (TOP_T, arg & 0xFF, None, None)
-
+            return (TOP_T, (arg - 0x19) << 8)
+        # OpenMPT's slides; ST3 has none.
+        return (TOP_T, arg) if arg and not rules.st3 else (TOP_NONE, 0)
     if cmd == EFF_V:
-        return (TOP_V, (min(arg * 4, 0xFF) & 0xFF) << 8, None, None)
-
+        # Out of range does nothing (s_setgvol).
+        return (TOP_V, vol_from64(arg) << 8) if arg <= 64 else (TOP_NONE, 0)
     if cmd == EFF_W:
-        # W$xy: same nibble-pair layout as D, passed in the high byte.
-        return (TOP_W, (arg & 0xFF) << 8, None, None)
-
-    if cmd == EFF_X:
-        return (TOP_S, 0x8000 | (arg & 0xFF), None, None)
-
-    if cmd == EFF_Y:
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (TOP_Y, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
-
-    if cmd == EFF_Z:
-        return (TOP_NONE, 0, None, None)
-
-    return (TOP_NONE, 0, None, None)
+        return (TOP_W, arg << 8)
+    if cmd == EFF_Y:                    # no ST3 file has one: a later tracker's, as in IT
+        return (TOP_Y, it_panbrello_arg(arg))
+    return (TOP_NONE, 0)
 
 
-def resolve_st3_recalls(cue_grids: list, num_channels: int) -> None:
-    """In-place: replace ST3 zero-arg recalls with the last non-zero arg.
+# ── How Scream Tracker 3 plays a channel ─────────────────────────────────────
+#
+# After 8bitbubsy's st3play, a port of ST3.21's own replayer (digcmd.c,
+# digamg.c, digadl.c, dig.c), with a GUS for its output; where OpenMPT knows a
+# version's habits by the file's `cwt`, those are gated on it (S3MRules).
 
-    ST3 backs D/E/F/I/J/K/L/Q/R/S with a single per-channel memory slot.
-    Taud's narrower cohort model can't recover this, so we eagerly resolve
-    by walking the song's patterns in play order and rewriting recall args.
+#: ST3's period for C-4 at 8363 Hz: four to one of ProTracker's (stnote2herz).
+ST3_C4 = 1712
+#: The top octave's periods, C to B (notespd), halved for each octave up.
+ST3_PERIODS = (27392, 25856, 24384, 23040, 21696, 20480, 19328, 18240, 17216, 16256, 15360, 14512)
+ST3_CLOCK = 14317056        # period → Hz (setspd)
 
-    `cue_grids` holds one PRIVATE copy of its pattern per cue
-    (_build_song_payload_s3m), so a pattern played in several places resolves
-    each of its recalls against the memory of the place it is played in.
-    """
-    last_arg = [0] * num_channels
-    for grid in cue_grids:
-        for r in range(PATTERN_ROWS):
-            for ch in range(num_channels):
-                if ch >= len(grid):
-                    continue
-                row = grid[ch][r]
-                if row.effect in ST3_SHARED_EFFECTS:
-                    if row.effect_arg == 0:
-                        row.effect_arg = last_arg[ch]
+#: S2x's rates (xfinetune_amiga): 8363 is index 0, where Taud counts from 8.
+ST3_FINETUNES = (8363, 8413, 8463, 8529, 8581, 8651, 8723, 8757,
+                 7895, 7941, 7985, 8046, 8107, 8169, 8232, 8280)
+
+#: Qxy's volume changes (retrigvoladd): added, or a multiple in sixteenths.
+ST3_RETRIG_ADD = (0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0)
+ST3_RETRIG_MUL = {0x6: 10, 0x7: 8, 0xE: 24, 0xF: 32}
+
+#: A lane this far from where ST3's channel is gets put right (note-word
+#: units, 10 cents); nearer than that it is the rounding of a slide.
+OUT_OF_PLACE = 34
+
+
+EFF_HELD = -1               # a command that does nothing, and lets nothing else back in
+
+
+class S3MRules:
+    """What the file's tracker did differently from the others."""
+
+    def __init__(self, h):
+        cwt = h.cwt_v
+        # ModPlug Tracker and early OpenMPT called themselves ST3.20, but left
+        # the header's GUS and special words empty (OpenMPT's Load_s3m.cpp).
+        modplug = (cwt == 0x1320 and h.special == 0 and h.ultraclick == 0 and
+                   h.order_count % 2 == 0 and h.flags & ~0x50 == 0 and h.default_pan_flag == 0xFC)
+        self.st3 = cwt >> 12 == 1 and not modplug
+        # ST3.00 slides on every tick, the first included; later versions do
+        # with the header flag "ST3.00 volume slides".
+        self.fast_slides = bool(h.flags & 0x40) or cwt == 0x1300
+        self.old_vibrato = bool(h.flags & 0x01)     # "ST2 vibrato": twice as deep
+        # setspd's limits, on what is heard; the longest period is ST3's alone.
+        self.longest = 32767 if self.st3 else 65535
+        self.limits = (453, 3424) if h.flags & 0x10 else (64, self.longest)
+        self.finetune_waits = cwt == 0x1320 and self.st3         # s_setfinetune: heard from the next note
+        # A note beside G on an AdLib channel is heard a row late (doadlib).
+        self.adlib_glide_waits = 0x1301 < cwt <= 0x1320 or 0x5131 <= cwt <= 0x5FFF
+
+
+def slide_nibble(by: int) -> int:
+    """D's, K's or L's argument for a volume slide of `by` a tick. One by 15
+    also acts on a row's first tick in Taud, so 14 stands in for it."""
+    by = max(-14, min(14, by))
+    return (by << 4 if by > 0 else -by) << 8
+
+
+class ST3Channel:
+    """One channel of the replayer and the Taud lane that stands in for it."""
+
+    def __init__(self, instruments: list, rules: S3MRules, pan: int):
+        self.instruments, self.rules = instruments, rules
+        self.lane = TaudLane()
+        self.pan = pan          # as an azimuth, 0…255
+        self.pan_slide = 0      # P's memory
+        self.pan_past = False   # P left Taud's note axis past the edge
+        self.smp = 0            # the instrument loaded, and its…
+        self.rate = 8363        # ac2spd
+        self.loaded = False     # m_end: ^^^ empties it, an instrument number fills it
+        self.stopped = False    # m_speed 0 after SCx, until the next note
+        self.note = 0           # lastnote
+        self.per = 0            # aspd, what is heard
+        self.org = 0            # aorgspd, what slides and vibratos start from
+        self.goal = 0           # asldspd
+        self.goal_note = 0.0    # …as the pitch Taud calls it
+        self.bias = 0.0         # how far a note's pitch is from its whole period's
+        self.vol = 0            # avol
+        self.info = 0           # alastnfo, every effect's memory
+        self.vib = 0            # alasteff, H's and U's
+        self.porta = 0          # alasteff1, G's
+        self.start = self.start00 = 0   # astartoffset, and O00's memory
+        self.wave = 0           # S3x
+        self.count = 0          # atrigcnt, Q's
+        self.primed = None      # the last note's (cell, ticks), while no Q has followed it
+        self.at = 0.0           # where in the sample it is
+
+    # ── pitch ──
+    def _inst(self, inst: int):
+        return self.instruments[inst - 1] if 0 < inst <= len(self.instruments) else None
+
+    def _is_adlib(self, inst: int) -> bool:
+        ins = self._inst(inst)
+        return ins is not None and ins.itype == S3M_TYPE_ADMEL
+
+    def _period(self, note: int) -> int:
+        """scalec2spd(stnote2herz(note)): the period holds the sample's rate."""
+        return min(self.rules.longest, self._period_asked(note))
+
+    def _period_asked(self, note: int) -> int:
+        return (ST3_PERIODS[note & 0xF] >> (note >> 4)) * 8363 // max(1, self.rate)
+
+    def _heard(self, period: int) -> int:
+        """setspd's limits, on what goes out."""
+        low, high = self.rules.limits
+        return 0 if period <= 0 else max(low, min(high, period))
+
+    def _pitch(self, period: int, inst: int = 0) -> float:
+        """The note Taud must sound for the lane's instrument to be at
+        `period`."""
+        ins = self._inst(inst or self.lane.inst or self.smp)
+        rate = ins.rate if ins else 8363
+        return TAUD_C4 + 4096 * math.log2(ST3_C4 * 8363 / (rate * max(1, self._heard(period))))
+
+    def _name(self, note: int, inst: int) -> float:
+        """A cell's own note, moved only where the channel's rate is not the
+        sounding instrument's (S2x, or a sample swapped under a glide), or
+        where the period runs into a limit."""
+        period = self._period_asked(note)
+        if self._heard(period) != period:
+            return note_pitch(self._pitch(period, inst))
+        ins = self._inst(inst)
+        rate = ins.rate if ins else 8363
+        return note_pitch(encode_note(note) + (4096 * math.log2(self.rate / rate) if self.rate != rate else 0))
+
+    # ── a new note (donewnote) ──
+    def _new_note(self, cell, row, cmd: int, delay: int) -> bool:
+        """The row's note, instrument and volume; True where a note is
+        struck."""
+        lane, was = self.lane, self.lane.inst
+        strike = False
+        ins = self._inst(row.inst)
+        told = False                    # the instrument number loaded a volume
+        if row.inst:
+            self.start = 0
+            if ins is not None and ins.itype in (S3M_TYPE_PCM, S3M_TYPE_ADMEL):
+                self.smp, self.rate, self.loaded = row.inst, ins.rate, True
+                self.vol, told = min(64, ins.volume), True
+            elif ins is not None and ins.itype > S3M_TYPE_ADMEL:
+                self.smp = 0            # the drums ST3 never played
+        if not self.smp:
+            return False
+        adlib = self._is_adlib(self.smp)
+        if cmd == EFF_O:
+            if row.effect_arg:
+                self.start00 = row.effect_arg << 8
+            self.start = self.start00
+        if row.note == S3M_NOTE_OFF:
+            self.per, self.goal = 0, 65535
+            if adlib:
+                # OpenMPT: "OPL voices are not cut but enter the release
+                # portion of their envelope" — ST3 can still change their volume.
+                cell.note, self.org = NOTE_KEYOFF, 0
+            else:
+                cell.note, self.vol, self.loaded = NOTE_CUT, 0, False
+            lane.active, lane.target = False, None
+        elif row.note < S3M_NOTE_OFF and row.note & 0xF < 12:
+            self.note, self.stopped = row.note, False
+            period = self._period(row.note)
+            glides = cmd == EFF_G or (cmd == EFF_L and not adlib)
+            strike = not (glides and self.org and lane.active)
+            self.goal = period
+            if strike:
+                self.per = self.org = period
+                self.goal_note = self._name(row.note, self.smp)
+                strike = self.loaded
+            else:
+                self.goal_note = self._name(row.note, was)
+                if adlib and self.rules.adlib_glide_waits:
+                    self.org = period
+            if strike:
+                self.at = self.start
+                cell.note = self.goal_note
+                cell.inst = row.inst if row.inst == self.smp else self.smp if self.smp != was else 0
+                self.bias = cell.note - self._pitch(period, self.smp)
+                lane.strike(cell.note, self.smp)
+                if self.start and not adlib:
+                    self._offset(cell, delay)
+        if row.vol >= 0 and row.vol <= 64:
+            self.vol = row.vol
+            cell.vol = self._level()
+        elif row.vol >= 128 and not self.rules.st3:
+            self.pan = half_up(min(64, row.vol - 128) * 255 / 64)
+            cell.pan = pcol_set(self.pan)
+        if row.inst and not strike and cell.note != NOTE_CUT and self.smp:
+            # The number alone: its volume counts at once. The sample would
+            # change only with a new trigger (a GUS plays on what it was given).
+            same = row.inst == was and row.note == S3M_NOTE_EMPTY
+            if same and cmd not in (EFF_E, EFF_F, EFF_G, EFF_L) or (adlib and row.note == S3M_NOTE_EMPTY):
+                cell.inst = row.inst
+            if told and cell.vol == COL_EMPTY and cell.inst != row.inst:
+                cell.vol = self._level()
+        elif strike and cell.inst and not told and cell.vol == COL_EMPTY:
+            cell.vol = self._level()    # Taud would load the instrument's own
+        return strike
+
+    def _offset(self, cell, delay: int) -> None:
+        """Where the note starts: past the loop's end a GUS has wrapped round
+        it, past a sample's end there is nothing."""
+        ins = self._inst(self.smp)
+        at = self.start
+        if ins.loop:
+            begin, end = ins.loop
+            if at >= end:
+                at = begin + (at - end) % (end - begin)
+        else:
+            at = min(at, ins.frames)
+        self.at = at
+        if delay:
+            vprint(f"  info: a delayed note's sample offset ${self.start >> 8:02X} dropped "
+                   f"(O acts on a row's first tick)")
+        elif at:
+            cell.add(TOP_O, min(0xFFFF, at))
+
+    def _level(self) -> tuple:
+        """The channel's volume as a volume-column SET."""
+        if self._is_adlib(self.smp):
+            return vcol_set(opl_volume(self.vol, opl_carrier_tl(self._inst(self.smp))))
+        return vcol_set(vol_from64(self.vol))
+
+    # ── one row ──
+    def row(self, row, speed: int, tick: float, reps: int, after) -> LaneCell:
+        """Play `row` and return Taud's cell. `tick` is a tick in seconds,
+        `reps` the row delay's repeats, `after` the channel's next row in play
+        order (or None)."""
+        cell, lane, rules = LaneCell(), self.lane, self.rules
+        cmd, raw = row.effect, row.effect_arg
+        # Any parameter is remembered, one without a command too (docmd1).
+        self.info = raw or self.info
+        arg = (raw or self.info) if cmd in ST3_SHARED_EFFECTS else raw
+        if rules.st3 and cmd in (EFF_K, EFF_L) and 0xF in (arg >> 4, arg & 0xF) and arg not in (0xF0, 0x0F):
+            # Both nibbles set, one of them F: the routine returns before the
+            # vibrato or the glide it came for (ST3.EXE 3.21, s_volslide), and
+            # nothing slides either. OpenMPT and st3play go on with the motion.
+            cmd = EFF_HELD
+        sub, x = (arg >> 4, arg & 0xF) if cmd == EFF_S else (-1, 0)
+        delay = x if cmd == EFF_S and raw >> 4 == 0xD else -1
+        strike = False
+        if delay < 0:
+            strike = self._new_note(cell, row, cmd, 0)
+        elif 0 < delay < speed:
+            strike = self._new_note(cell, row, cmd, delay)
+            if cell.note != NOTE_NOP or cell.vol != COL_EMPTY or cell.inst:
+                cell.add(TOP_S, 0xD000 | (delay << 8))
+        # (SD0, and a delay past the row's end, are never played.)
+        adlib = self._is_adlib(self.smp)
+
+        if cmd == EFF_S and sub == 0x2:
+            self._finetune(cell, x, strike)
+        if cmd in (EFF_H, EFF_U):
+            if speed > 1 or reps:
+                # A nibble of 0 is the last one again. (st3play has it so for
+                # the speed only; ParamMemory.s3m, made to cancel out in ST3,
+                # needs the depth to be kept too, as OpenMPT and Schism do.)
+                self.vib = arg = (arg & 0xF0 or self.vib & 0xF0) | (arg & 0x0F or self.vib & 0x0F)
+        elif cmd == EFF_G:
+            self.porta = arg = arg or self.porta
+
+        # ── where the channel is as the row begins ──
+        slides = self._volume_slide(cmd, arg)
+        if cmd in (0, EFF_D):
+            self.per = self.org     # docmd1: only these two put the pitch back
+        elif cmd == EFF_J:
+            self.per = self._period(self.note)
+        moves = cmd in (EFF_H, EFF_U, EFF_K) or (cmd in (EFF_G, EFF_L) and self.org != self.goal)
+        astray = not strike and self.per and self._astray(self.org if moves and self.org else self.per)
+
+        # ── its ticks ──
+        per0, org0, goal0 = self.per, self.org, self.goal
+        fine = arg >= 0xE0
+        vol0 = None
+        hits, arrives, moved, silent, cut = [], 0, 0, None, 0
+        for rep in range(reps + 1):
+            for t in range(speed):
+                now = rep * speed + t
+                moved += t > 0
+                if cmd in (EFF_E, EFF_F) and self.org and (t == 0) == fine:
+                    by = (arg & 0xF if arg <= 0xF0 else (arg & 0xF) << 2) if fine else arg << 2
+                    self.per = min(rules.longest, self.per + by) if cmd == EFF_E else max(0, self.per - by)
+                    self.org = self.per
+                    if self.per == 0 and silent is None:
+                        silent = now
+                elif cmd in (EFF_G, EFF_L) and t and self.org and self.goal not in (0, 65535, self.org):
+                    by = self.porta << 2
+                    if self.org < self.goal:
+                        self.org = min(self.goal, self.org + by)
                     else:
-                        last_arg[ch] = row.effect_arg
+                        self.org = max(self.goal, self.org - by)
+                    self.per = self.org
+                    if self.org == self.goal:
+                        arrives = arrives or moved
+                elif cmd == EFF_J:
+                    self.per = self._arpeggio(arg, t)
+                self.vol = max(0, min(64, self.vol + slides[t > 0]))
+                if cmd == EFF_Q and self._retrigs(arg):
+                    hits.append((now, self.vol))
+                if sub == 0xC and x and t == x:
+                    cut = cut or now
+                if t == 0 and rep == 0:
+                    vol0 = self.vol
+                if now == min(1, speed - 1):
+                    early = self.org if moves and self.org else self.per
+                self.at += tick * ST3_CLOCK / max(1, self._heard(self.per)) if self.per else 0
+                if self._over():
+                    lane.active = False
 
-
-def mark_vibrato_waves(cue_grids: list, num_channels: int) -> None:
-    """In-place: give every vibrato row (H, U, K) the channel's S3x waveform as
-    it stands there, walking the cues in play order (each its own copy of its
-    pattern). build_pattern writes it beside the vibrato as S $3x: ST3's
-    DEFAULT shape — its sine, down first — is not Taud's, and a waveform written
-    once would be missed by playback started later."""
-    wave = [0] * num_channels
-    for grid in cue_grids:
-        for r in range(PATTERN_ROWS):
-            for ch in range(min(num_channels, len(grid))):
-                row = grid[ch][r]
-                if row.effect == EFF_S and ((row.effect_arg >> 4) & 0xF) == 0x3:
-                    wave[ch] = row.effect_arg & 0xF
-                elif row.effect in (EFF_H, EFF_U, EFF_K):
-                    row.vib_wave = wave[ch]
-
-
-def carry_extra_fine_slides(cue_grids: list, num_channels: int) -> int:
-    """Rewrite every extra-fine slide (EEx/FEx) as a whole-period fine slide
-    (EFn/FFn) or nothing, carrying the remainder — it2taud's function of the
-    same name, for ST3's cells (no volume-column porta; a note is tied only by
-    G or L). An extra-fine unit is a quarter of the period Taud's Amiga-mode
-    argument counts, so the quarters are summed per channel in PLAY order and
-    a period emitted on the row the sum reaches one; a note that is not tied
-    resets the pitch and the sum. Run after resolve_st3_recalls. Returns the
-    number of commands dropped."""
-    acc = [0] * num_channels      # quarter periods, + = pitch down (E)
-    dropped = 0
-    for grid in cue_grids:
-        for r in range(PATTERN_ROWS):
-            for ch in range(min(num_channels, len(grid))):
-                row = grid[ch][r]
-                if row.note < S3M_NOTE_OFF and row.effect not in (EFF_G, EFF_L):
-                    acc[ch] = 0
-                if row.effect not in (EFF_E, EFF_F) or (row.effect_arg & 0xF0) != 0xE0:
-                    continue
-                q = row.effect_arg & 0x0F
-                if q == 0:
-                    continue
-                acc[ch] += q if row.effect == EFF_E else -q
-                n = round(acc[ch] / 4)
-                acc[ch] -= n * 4
-                if n == 0:
-                    row.effect, row.effect_arg = 0, 0
-                    dropped += 1
+        # ── what the lane needs to do the same ──
+        n = moved
+        self._volume(cell, cmd, slides, vol0, reps)
+        if astray and silent is None:
+            n -= self._put_right(cell, cmd, early if cmd in (EFF_E, EFF_F) else per0 if not moves else org0)
+        if cmd in (EFF_E, EFF_F):
+            want = self._pitch(self.per or 1) + self.bias
+            if lane.active and want != lane.pitch and self.per != per0 and silent != 0:
+                op, step = lane.slide(want, reps + 1, 0xFFF) if fine else lane.slide(want, n)
+                cell.add(op, 0xF000 | step if fine and step else step)
+            if silent is not None:      # a period of nothing stops the voice
+                if silent or cell.note != NOTE_NOP:
+                    cell.add(TOP_S, 0xC000 | (min(15, max(1, silent)) << 8))
                 else:
-                    row.effect = EFF_E if n > 0 else EFF_F
-                    row.effect_arg = 0xF0 | min(abs(n), 0x0F)
-    return dropped
+                    cell.note = NOTE_CUT
+                lane.active, self.org = False, 0
+        elif cmd in (EFF_G, EFF_L):
+            self._glide(cell, cmd, arg, row, org0, goal0, arrives, n, strike, after)
+        elif cmd in (EFF_H, EFF_U, EFF_K):
+            self._vibrato(cell, cmd, arg, speed, reps, n)
+        elif cmd == EFF_J and arg:
+            self._write_arpeggio(cell, arg)
+        elif cmd == EFF_Q:
+            self._retrigger(cell, arg, hits, strike, speed * (reps + 1), adlib, after)
+        elif cmd == EFF_R:
+            sp = lfo_speed_byte(arg >> 4, n, speed * (reps + 1))
+            # s_tremolo: 255 × depth ÷ 128 of the 64 to each side, half
+            # ProTracker's; R's peak is 127/512 for each of depth.
+            dp = min(255, half_up(255 * (arg & 0xF) / 128 * 512 / 127))
+            if sp and dp:
+                cell.add(TOP_R, (sp << 8) | dp)
+        elif sub == 0x8 or cmd in (EFF_X, EFF_P):
+            self._panning(cell, cmd, arg, n, reps)
+        elif not (cmd == EFF_S and sub in (0x2, 0xD)) and cmd not in (EFF_D, EFF_O, EFF_HELD):
+            self._stand_alone(cell, cmd, arg)
+        if self.pan_past and cell.pan == COL_EMPTY:
+            cell.pan, self.pan_past = pcol_set(self.pan), False
+        if cut:
+            lane.active, lane.target = False, None
+            self.stopped = not adlib
+        if cmd in (0, EFF_D):
+            self.count = 0
+        if strike and delay < 0 and cmd != EFF_Q:
+            self.primed = (cell, speed * (reps + 1))
+        return cell
+
+    def _over(self) -> bool:
+        """The sample has run out."""
+        ins = self._inst(self.smp)
+        return (ins is not None and ins.itype == S3M_TYPE_PCM and
+                not ins.loop and self.at >= ins.frames)
+
+    def _astray(self, period: int) -> bool:
+        """The lane does not stand at `period`: after an arpeggio, or a note
+        heard late."""
+        lane = self.lane
+        return (lane.active and lane.target is None and
+                abs(self._pitch(period) + self.bias - lane.pitch) > OUT_OF_PLACE)
+
+    def _put_right(self, cell, cmd: int, period: int) -> int:
+        """Bring the lane to `period` at once. A fine slide would be drawn out
+        over the row (engine spec §8.8), but for one beside an arpeggio; a
+        glide of the greatest speed lands on the row's second tick, where the
+        row has no glide of its own. Returns the slide ticks that took."""
+        lane, want = self.lane, note_pitch(self._pitch(period) + self.bias)
+        if cmd in (EFF_J, EFF_G, EFF_L):
+            op, step = lane.slide(want, 1, 0xFFF)
+            if step:
+                cell.add(op, 0xF000 | step)
+        elif cell.note == NOTE_NOP and cell.add(TOP_G, 0xFFFF, front=True):
+            cell.note = lane.pitch = want
+            lane.g = 0xFFFF
+            return 1
+        return 0
+
+    def _finetune(self, cell, x: int, strike: bool) -> None:
+        """S2x replaces the sample's rate, until the next instrument number.
+        ST3.21 forgets to retune the note that is sounding (s_setfinetune)."""
+        if self._is_adlib(self.smp) or not self.smp:
+            return
+        self.rate = ST3_FINETUNES[x]
+        if self.rules.finetune_waits or not strike:
+            return
+        period = self._period(self.note)
+        self.per = self.org = self.goal = period
+        ins = self._inst(self.smp)
+        if ins.rate == 8363:
+            if x:                   # S $2x is added to the sample's own tuning
+                cell.add(TOP_S, 0x2000 | ((x ^ 8) << 8))
+            self.lane.pitch = self._pitch(period)
+        else:
+            cell.note = self.goal_note = self._name(self.note, self.smp)
+            self.lane.pitch = cell.note
+        self.bias = 0.0
+
+    # ── volume ──
+    def _volume_slide(self, cmd: int, arg: int) -> tuple:
+        """What D, K and L (s_volslide) add on a row's first tick and on each
+        of the others. Down wins where both nibbles are set."""
+        if cmd not in (EFF_D, EFF_K, EFF_L):
+            return (0, 0)
+        hi, lo = arg >> 4, arg & 0xF
+        if lo == 0xF:
+            first, later = (hi, 0) if hi else (-lo, -lo)
+        elif hi == 0xF:
+            first, later = (-lo, 0) if lo else (hi, hi)
+        else:
+            later = -lo if lo else hi
+            first = later if self.rules.fast_slides else 0
+        if cmd != EFF_D and (self.rules.st3 or later):
+            first = 0       # K and L do not run on the first tick: no fine slides
+        return (first, later)
+
+    def _volume(self, cell, cmd: int, slides: tuple, vol0: int, reps: int) -> None:
+        """The first tick's part of a volume slide, and D's for the others."""
+        first, later = slides
+        if cmd == EFF_D and first and first == later and abs(first) == 15:
+            cell.add(TOP_D, 0xF000 if first > 0 else 0x0F00)    # Taud's acts on the first tick too
+            return
+        fine = (0xF0 | -first if first < 0 else first << 4 | 0xF) << 8
+        if first and reps and first != -15:
+            cell.add(TOP_D, fine)       # on each repeat's first tick, which the column rests on
+            if later and cell.vol == COL_EMPTY:
+                cell.vol = vcol_slide(later)
+                return
+        elif first and cell.vol != COL_EMPTY:
+            cell.vol = self._after(vol0)
+        elif first and (later or cmd != EFF_D or first == -15):
+            cell.vol = vcol_fine64(first)
+        elif first:
+            cell.add(TOP_D, fine)
+        if cmd == EFF_D and later:
+            if abs(later) == 15 and cell.vol == COL_EMPTY:
+                cell.vol = vcol_slide(later)
+            else:
+                cell.add(TOP_D, slide_nibble(later))
+
+    def _after(self, volume: int) -> tuple:
+        now, self.vol = self.vol, volume
+        level = self._level()
+        self.vol = now
+        return level
+
+    def _slide_beside(self, cell, cmd: int, arg: int) -> None:
+        """K's or L's volume slide, where the command itself is not used."""
+        later = self._volume_slide(cmd, arg)[1]
+        if not later:
+            return
+        if cell.vol == COL_EMPTY:
+            cell.vol = vcol_slide(later)
+        elif not cell.add(TOP_D, slide_nibble(later)):
+            cell.fx[1] = (TOP_D, slide_nibble(later))
+
+    # ── pitch ──
+    def _glide(self, cell, cmd: int, arg: int, row, org0: int, goal0: int, arrives: int,
+               n: int, strike: bool, after) -> None:
+        """G and L. Unlike ProTracker's, the target stays: the last note named,
+        to which a G after other slides goes back."""
+        lane, was = self.lane, self.lane.g
+        noted = row.note < S3M_NOTE_OFF and not strike
+        note = speed = 0
+        if lane.active and not strike and org0 and goal0 not in (0, 65535) and n:
+            if org0 != goal0:
+                on = after is None or after.effect in (EFF_G, EFF_L) or (
+                    after.note < S3M_NOTE_OFF and not (after.effect == EFF_S and after.effect_arg >> 4 == 0xD))
+                note, speed = lane.glide(self.goal_note, self._pitch(self.org) + self.bias, arrives, n, on)
+                if arrives:
+                    self.bias = self.goal_note - self._pitch(self.org)
+                note = note or (lane.target or self.goal_note if noted else 0)
+            elif self._is_adlib(self.smp) and self.rules.adlib_glide_waits and self.per != self.org:
+                pass                    # not yet heard: _put_right, on a later row
+            else:
+                speed = max(1, min(0xFFFF, half_up((self.porta << 2) * 4096 / math.log(2) / org0)))
+                note = self.goal_note if noted else 0
+                lane.g = speed
+        if note:
+            cell.note = note_pitch(note)
+        # (Taud reads a tone portamento in the first slot only.)
+        if cmd == EFF_G:
+            if speed:
+                cell.add(TOP_G, speed, front=True)
+            return
+        later = self._volume_slide(cmd, arg)[1]
+        if speed and speed == was and later and abs(later) != 15:
+            cell.add(TOP_L, slide_nibble(later), front=True)
+            return
+        if speed:
+            cell.add(TOP_G, speed, front=True)
+        self._slide_beside(cell, cmd, arg)
+
+    def _vibrato(self, cell, cmd: int, arg: int, speed: int, reps: int, n: int) -> None:
+        """H, U and K. The depth is a number of periods (s_vibrato), so it is
+        more of a pitch the higher the note; K is H, whatever U did."""
+        lane = self.lane
+        sp = lfo_speed_byte(self.vib >> 4, n, speed * (reps + 1))
+        swing = 255 * (self.vib & 0xF) / (16 if self.rules.old_vibrato else 32)
+        dp = period_depth_byte(swing, self.org) if self.org else 0
+        plays = bool(sp and dp and n)
+        later = self._volume_slide(cmd, arg)[1]
+        if cmd == EFF_K and plays and lane.hu == (sp, dp) and later and abs(later) != 15:
+            cell.add(TOP_K, slide_nibble(later), front=True)
+        else:
+            if plays:
+                cell.add(TOP_U if cmd == EFF_U else TOP_H, (sp << 8) | dp, front=True)
+                lane.hu = (sp, dp)
+            if cmd == EFF_K:
+                self._slide_beside(cell, cmd, arg)
+        if plays:
+            # The waveform goes beside every vibrato: ST3's default shape — its
+            # sine, down first — is not Taud's, and one written once would be
+            # missed by playback started later.
+            cell.add(TOP_S, st3_vibrato_s_arg(self.wave))
+        self.per = self.org
+
+    def _arpeggio(self, arg: int, t: int) -> int:
+        """s_arp: from the last NOTE, wherever slides have taken the channel."""
+        semis = (self.note >> 4) * 12 + (self.note & 0xF) + (0, arg >> 4, arg & 0xF)[t % 3]
+        return self._period((semis // 12) << 4 | semis % 12)
+
+    def _write_arpeggio(self, cell, arg: int) -> None:
+        if not self.per:
+            return
+        if cell.fx:             # beside a fine slide there is one slot: whole bytes
+            cell.add(TOP_J, (J_SEMI_TABLE[arg >> 4] << 8) | J_SEMI_TABLE[arg & 0xF])
+        else:
+            for op, a in arpeggio_slots(arg >> 4, arg & 0xF):
+                cell.add(op, a)
+
+    # ── retrigger ──
+    def _retrigs(self, arg: int) -> bool:
+        """s_retrig, on every tick; True where the note is struck again."""
+        if arg & 0xF == 0 or arg & 0xF > self.count:
+            self.count += 1
+            return False
+        self.count = 1
+        x = arg >> 4
+        if x in ST3_RETRIG_MUL:
+            self.vol = self.vol * ST3_RETRIG_MUL[x] >> 4
+        else:
+            self.vol += ST3_RETRIG_ADD[x]
+        self.vol = max(0, min(64, self.vol))
+        self.at = 0.0
+        return True
+
+    def _retrigger(self, cell, arg: int, hits: list, strike: bool, ticks: int, adlib: bool, after) -> None:
+        """Q, over the row's `ticks` ticks. ST3 counts up and Taud down, a note
+        beside a Q starts Taud's count again and never ST3's, and ST3's goes
+        back to 0 on a row with no command: so the interval is the one that
+        strikes on ST3's ticks from where Taud's countdown stands. Where that
+        is nowhere useful, the last note is given a Q that only sets it going,
+        or the first strike is written as a note."""
+        lane, x = self.lane, arg & 0xF0
+        if not self.loaded or self.stopped or not self.org:
+            return
+        if adlib and self.rules.st3:
+            return                      # ST3 only moves the sample: no new key-on
+        want = {t for t, _ in hits}
+        if 0 in want and strike:
+            want.discard(0)
+            if cell.fx and cell.fx[0][0] == TOP_O:
+                cell.fx.pop(0)          # it starts again, from the beginning
+        then = None
+        if after is not None and after.effect == EFF_Q and after.note == S3M_NOTE_EMPTY:
+            y = (after.effect_arg or self.info) & 0xF
+            then = max(0, y - self.count) if y else None
+        load = 0 if strike else None
+        if want and not strike and not self._strikes_at(want, ticks):
+            first = min(want)
+            if self.primed and first + self.primed[1] <= 15 and len(self.primed[0].fx) < 2:
+                note, length = self.primed
+                note.add(TOP_Q, (first + length) << 8)
+                lane.retrig = first + 1
+            else:
+                load = first
+                want.discard(first)
+                cell.note = note_pitch(self._pitch(self.per) + self.bias)
+                lane.strike(cell.note)
+                if first:
+                    cell.add(TOP_S, 0xD000 | (first << 8))
+                if x and (cell.vol == COL_EMPTY or cell.vol[0] == SEL_SET):
+                    cell.vol = self._after(hits[0][1])
+        if want or then is not None:
+            every = lane.fit_retrig(want, ticks, load, then)
+            if every:
+                cell.add(TOP_Q, (x | every) << 8)
+                self.primed = None
+        if hits:
+            lane.active = True
+
+    def _strikes_at(self, want: set, ticks: int) -> bool:
+        return any(self.lane.run_retrig(y, ticks)[0] == want for y in range(1, 16))
+
+    # ── the rest ──
+    def _stand_alone(self, cell, cmd: int, arg: int) -> None:
+        """The commands that need nothing of the channel."""
+        if cmd == EFF_S and arg >> 4 == 0x3:
+            self.wave = arg & 0xF
+        cell.add(*encode_effect(cmd, arg, self.rules))
+
+    def _panning(self, cell, cmd: int, arg: int, moved: int, reps: int) -> None:
+        """S8x, X and P, all in the panning column: a channel has one place,
+        and Taud adds its lane's (S $80xx, P) to the column's. The channel stops
+        at the edges and Taud's note axis does not, so the first free column
+        after a slide past one states it."""
+        if cmd == EFF_P:
+            was, self.pan_slide = cell.pan, arg or self.pan_slide
+            left, right = self.pan_slide >> 4, self.pan_slide & 0xF
+            # 64ths there, and Taud counts to 255: 4 for each of the parameter.
+            if right == 0xF and left:
+                by, times = -4 * left, reps + 1
+                cell.pan = pcol_fine(by * times)        # the column's acts once
+            elif left == 0xF and right:
+                by, times = 4 * right, reps + 1
+                cell.pan = pcol_fine(by * times)
+            elif right and not left:
+                by, times, cell.pan = 4 * right, moved, (SEL_UP, 4 * right)
+            elif left and not right:
+                by, times, cell.pan = -4 * left, moved, (SEL_DOWN, 4 * left)
+            else:
+                return
+            to = self.pan + by * times
+            at, self.pan = self.pan, max(0, min(255, to))
+            if was != COL_EMPTY or self.pan == at or self.pan_past:
+                # A column holds one thing: beside a pan, or on the way back
+                # from an edge Taud's axis ran past, where the slide ends.
+                cell.pan = pcol_set(self.pan)
+                self.pan_past = False
+            else:
+                self.pan_past = not 0 <= to <= 255
+            return
+        if cmd == EFF_S:
+            self.pan = (arg & 0xF) * 17
+        elif arg <= 0x80 or arg == 0xA4:
+            # Seven bits in an S3M: $80 is hard right, $A4 surround, on no side.
+            self.pan = 128 if arg == 0xA4 else min(255, arg * 2)
+        else:
+            return
+        cell.pan = pcol_set(self.pan)
+        self.pan_past = False
 
 
-def warn_st3_quirks(patterns: list, order_list: list, num_channels: int) -> None:
-    """Emit -v warnings for ST3 quirks Taud handles differently."""
-    seen_pats = set()
-    for order in order_list:
-        if order >= S3M_ORDER_END:
-            break
-        if order >= len(patterns) or order in seen_pats:
-            continue
-        seen_pats.add(order)
-        grid = patterns[order]
-        for ch in range(min(num_channels, len(grid))):
-            saw_sbx = saw_sex = False
-            for r in range(PATTERN_ROWS):
-                row = grid[ch][r]
-                if row.effect == EFF_S:
-                    sub = (row.effect_arg >> 4) & 0xF
-                    if sub == 0xB: saw_sbx = True
-                    elif sub == 0xE: saw_sex = True
-            if saw_sbx and saw_sex:
-                vprint(f"  warning: pattern {order} ch{ch} mixes SBx and SEx "
-                       f"(Taud fixes the ST3 loop-counter bug; loop count may differ)")
+# ── The song, in the order it is played ──────────────────────────────────────
+
+def _is_s(cell, sub: int) -> bool:
+    return cell.effect == EFF_S and cell.effect_arg >> 4 == sub
+
+
+def st3_order(h, channels: list) -> list:
+    """The order ST3 runs its channels in: L1…L8, R1…R8, then the AdLib ones,
+    whatever columns they are written in."""
+    return sorted(channels, key=lambda ch: h.channel_settings[ch] & 0x1F)
+
+
+def settle_rows(grids: list, order: list) -> None:
+    """In-place: one speed, tempo, jump, break and row delay a row. ST3's last
+    channel wins the first four and its FIRST the delay (s_patterdelay; SE0 is
+    none at all), counted in its own order, where Taud's lanes go by number."""
+    for grid in grids:
         for r in range(PATTERN_ROWS):
-            sex_channels = [ch for ch in range(min(num_channels, len(grid)))
-                            if grid[ch][r].effect == EFF_S
-                            and ((grid[ch][r].effect_arg >> 4) & 0xF) == 0xE]
-            if len(sex_channels) > 1:
-                vprint(f"  warning: pattern {order} row {r} SEx on multiple "
-                       f"channels {sex_channels} (Taud uses ascending channel order)")
+            cells = [grid[ch][r] for ch in order]
+            for groups in ([c for c in cells if c.effect == EFF_A and c.effect_arg],
+                           [c for c in cells if c.effect == EFF_T and c.effect_arg >= 0x20],
+                           [c for c in cells if c.effect == EFF_B],
+                           [c for c in cells if c.effect == EFF_C],
+                           [c for c in cells if _is_s(c, 0xE)
+                            and c.effect_arg & 0xF][::-1]):
+                for c in groups[:-1]:
+                    c.effect = 0    # its parameter is still remembered
+            for c in cells:
+                if c.effect_arg == 0xE0 and c.effect == EFF_S:
+                    c.effect = 0
+
+
+def _flow_commands(grids: list, order: list):
+    """What flow_screamtracker and flow_taud read of a row."""
+    def cmds(cue: int, row: int) -> list:
+        out = []
+        for ch in order:
+            c = grids[cue][ch][row]
+            if c.effect == EFF_B:
+                out.append((ch, 'B', c.effect_arg))
+            elif c.effect == EFF_C:
+                out.append((ch, 'C', st3_break_row(c.effect_arg)))
+            elif _is_s(c, 0xB):
+                out.append((ch, 'L', c.effect_arg & 0xF))
+            elif _is_s(c, 0xE):
+                out.append((ch, 'E', c.effect_arg & 0xF))
+        return out
+    return cmds
+
+
+def _out_of_flow(cell, repeats: int):
+    """A copy of a cell with no jump, break or pattern loop, its row delay
+    `repeats` long (lay_out_walk). The parameter stays: ST3 remembers it."""
+    cell = copy.copy(cell)
+    if cell.effect in (EFF_B, EFF_C) or _is_s(cell, 0xB):
+        cell.effect = 0
+    elif _is_s(cell, 0xE):
+        cell.effect_arg = 0xE0 | min(15, repeats)
+    return cell
+
+
+def play_through(grids: list, lengths: list, walk: list, instruments: list,
+                 rules: S3MRules, channels: list, pans: list, speed: int, tempo: int) -> list:
+    """Every cell as Taud's: [cue][lane][row] → LaneCell. The rows are played
+    in `walk`'s order, the first time through being the one that is written;
+    rows the song never reaches are played on their own after it."""
+    cells = [[[None] * PATTERN_ROWS for _ in channels] for _ in grids]
+    begun = (speed, tempo)
+
+    def play(steps, speed, tempo):
+        lanes = [ST3Channel(instruments, rules, pan) for pan in pans]
+        for i, (cue, row, reps) in enumerate(steps):
+            rows = [grids[cue][ch][row] for ch in channels]
+            longer = 0
+            for c in rows:
+                if c.effect == EFF_A and c.effect_arg:
+                    speed = c.effect_arg
+                elif c.effect == EFF_T and c.effect_arg >= 0x20:
+                    tempo = c.effect_arg
+                elif _is_s(c, 0x6) and not rules.st3:
+                    longer += c.effect_arg & 0xF
+            after = steps[i + 1] if i + 1 < len(steps) else None
+            fresh = cells[cue][0][row] is None
+            for v, lane in enumerate(lanes):
+                pan = lane.pan
+                made = lane.row(rows[v], speed + longer, 2.5 / tempo, reps,
+                                grids[after[0]][channels[v]][after[1]] if after else None)
+                if fresh:
+                    # Where the lane stands is said again at the top of every
+                    # cue, for playback started there.
+                    if row == 0 and (made.pan == COL_EMPTY or made.pan[0] != SEL_SET):
+                        made.pan = pcol_set(pan if made.pan == COL_EMPTY else lane.pan)
+                    cells[cue][v][row] = made
+
+    if channels:
+        play(walk, *begun)
+        rest = [(cue, row, 0) for cue in range(len(grids)) for row in range(lengths[cue])
+                if cells[cue][0][row] is None]
+        while rest:
+            n = next((k for k in range(1, len(rest)) if rest[k][0] != rest[k - 1][0]
+                      or rest[k][1] != rest[k - 1][1] + 1), len(rest))
+            play(rest[:n], *begun)
+            rest = rest[n:]
+    return cells
 
 
 # ── Taud builders ────────────────────────────────────────────────────────────
@@ -638,15 +1182,22 @@ def build_sample_inst_bin(instruments: list) -> tuple:
         ratio = SAMPLE_POOL_MAX / total
         vprint(f"  info: sample bin overflow ({total} bytes); resampling all by {ratio:.4f}")
         slot_ratios[0] = ratio
-        for i, inst in pcm_insts:
-            # Each looped sample gets the ratio that keeps its loop a whole
-            # number of frames (taud_common.loop_resample_ratio).
-            r = loop_resample_ratio(ratio, [(inst.loop_begin, inst.loop_end)] if (inst.flags & 1) else [])
-            inst.sample_data  = resample_linear(inst.sample_data, r)
-            inst.length       = len(inst.sample_data)
-            inst.loop_begin, inst.loop_end = scale_loop(inst.loop_begin, inst.loop_end, r, inst.length)
-            inst.c2spd        = max(1, round(inst.c2spd * r))
-            slot_ratios[i + 1] = r
+    for i, inst in pcm_insts:
+        # An instrument holds 65535 frames at 65535 Hz.
+        r = min(ratio, 65535 / len(inst.sample_data), 65535 / inst.c2spd)
+        if r == 1.0:
+            continue
+        # Each looped sample gets the ratio that keeps its loop a whole
+        # number of frames (taud_common.loop_resample_ratio).
+        r = loop_resample_ratio(r, [(inst.loop_begin, inst.loop_end)] if (inst.flags & 1) else [])
+        if ratio == 1.0:
+            vprint(f"  info: '{inst.name}' is {len(inst.sample_data)} frames at {inst.c2spd} Hz, "
+                   f"more than an instrument's 65535; resampling by {r:.4f}")
+        inst.sample_data  = resample_linear(inst.sample_data, r)
+        inst.length       = len(inst.sample_data)
+        inst.loop_begin, inst.loop_end = scale_loop(inst.loop_begin, inst.loop_end, r, inst.length)
+        inst.c2spd        = max(1, round(inst.c2spd * r))
+        slot_ratios[i + 1] = r
 
     # The smallest pool (8…256 MiB, item 427) that holds them all.
     pool_size  = pool_size_for(sum(len(inst.sample_data) for _, inst in pcm_insts))
@@ -730,171 +1281,37 @@ def build_sample_inst_bin(instruments: list) -> tuple:
         inst_bin[base + 196] = dnv_from_volume64(inst.volume)                                # DNV
 
         vprint(f"  instrument[{base // INST_STRIDE}] '{inst.name}' ptr: '{ptr}', sampling rate: '{inst.c2spd}'")
-        if inst.c2spd > 65535:
-            vprint(f"  warning: sampling rate of '{inst.name}' exceeds 65535 (got '{inst.c2spd}')")
 
     return bytes(sample_bin) + bytes(inst_bin), offsets, slot_ratios
 
 
-def _default_channel_pan(ch_setting: int) -> int:
-    """The lane's azimuth (0 left … 255 right) from the S3M channel-setting
-    byte: the channel type (0-7 left, 8-15 right) is its stereo side. The
-    separation is this converter's own, kept from format 2 (6-bit 16 / 47 / 31)
-    as the azimuths the format-2 engine made of those (v << 2 | v >> 4)."""
-    ch_type = ch_setting & 0x7F
-    if 0 <= ch_type <= 7:
-        return 65    # left   (16)
-    elif 8 <= ch_type <= 15:
-        return 190   # right  (47)
-    return 125   # centre (31)
+def channel_pan(h, ch: int) -> int:
+    """A channel's azimuth (0 left … 255 right): the panning table's nibble
+    where it names one, else ST3's own places for its left and right channels,
+    3 and 12 of 15. A mono song has none, and an AdLib channel starts centred,
+    as OpenMPT reads an ST3 file."""
+    kind = h.channel_settings[ch] & 0x7F
+    if kind >= 16 or not h.master_vol & 0x80:
+        return 128
+    if ch < len(h.pan_values) and h.pan_values[ch] & 0x20:
+        return (h.pan_values[ch] & 0xF) * 17
+    return 51 if kind < 8 else 204
 
 
-def build_pattern(s3m_grid: list, ch_idx: int, default_pan: int,
-                  linear_slides: bool, inst_vols: dict = None,
-                  amiga_mode: bool = False, opl_tl: dict = None,
-                  entry_inst: int = 0) -> bytes:
-    """Build a Taud pattern (wide cells) for one S3M channel.
-
-    Volume column: explicit S3M cell vol -> SEL_SET; M/N/K/L vol slides folded
-    by encode_effect -> vol_override; otherwise SEL_FINE/0 (no-op). Per-
-    instrument default volume lives in DNV (byte 196) and is consulted by
-    the engine when the trigger row has no V column, so the converter
-    doesn't need to emit SEL_SET=Sv on plain trigger rows.
-    Pan column: row 0 emits SEL_SET = default_pan to position the channel;
-    other rows default to SEL_FINE/0 unless an X/P/etc effect overrides.
-
-    On an AdLib instrument (`opl_tl` maps its 1-based index to its carrier's
-    total level) a volume SET goes through the chip's own curve and `^^^` is
-    a key-off.  `entry_inst` is the instrument the channel holds when the
-    pattern begins, from the order list.
-    """
-    if inst_vols is None:
-        inst_vols = {}
-    if opl_tl is None:
-        opl_tl = {}
-    out = blank_pattern()
-    rows = s3m_grid[ch_idx] if ch_idx < len(s3m_grid) else [S3MRow()] * PATTERN_ROWS
-    last_inst = entry_inst    # 1-based; tracks which instrument is loaded on this channel
-    for r, row in enumerate(rows[:PATTERN_ROWS]):
-        note = encode_note(row.note)
-        inst = row.inst   # S3M 1-based -> Taud 1-based
-
-        if row.inst > 0:
-            last_inst = row.inst
-        adlib = last_inst in opl_tl
-        if adlib and row.note == S3M_NOTE_OFF:
-            # OpenMPT: "OPL voices are not cut but enter the release portion
-            # of their envelope" — and ST3 can still change their volume.
-            note = NOTE_KEYOFF
-
-        op, arg, vol_override, pan_override = encode_effect(
-            row.effect, row.effect_arg, ch_idx, r, amiga_mode=amiga_mode)
-
-        # -- Volume column --
-        if row.vol >= 0:
-            vol = vcol_set(opl_volume(row.vol, opl_tl[last_inst]) if adlib
-                           else vol_from64(row.vol))
-            if vol_override is not None and vol_override[0] != SEL_SET:
-                vprint(f"    ch{ch_idx} row{r}: dropped vol slide "
-                       f"(cell already carries explicit volume)")
-        elif vol_override is not None:
-            vol = vol_override
-        else:
-            vol = COL_EMPTY   # no-op fine slide
-
-        # ── Pan column ──
-        if pan_override is not None:
-            pan = pan_override
-        elif r == 0:
-            # Position channel to its default pan once per pattern (row 0).
-            pan = pcol_set(default_pan)
-        else:
-            pan = COL_EMPTY
-
-        # A vibrato carries its waveform beside it (mark_vibrato_waves).
-        op2, arg2 = (TOP_S, st3_vibrato_s_arg(row.vib_wave)) if row.vib_wave is not None else (TOP_NONE, 0)
-        put_cell(out, r, note=note, inst=inst, vol=vol, pan=pan, fx=op, arg=arg, fx2=op2, arg2=arg2)
-    return bytes(out)
-
-
-def build_cue_sheet(order_list: list, num_pats_s3m: int, num_channels: int,
-                    pat_remap: dict = None) -> bytes:
-    """Build the 1024×32-byte cue sheet with 12-bit packed pattern numbers."""
-    sheet = bytearray(NUM_CUES * CUE_SIZE)
-    # Fill entire sheet with the "all disabled" cue (patterns=0xFFF, instr=0)
-    for c in range(NUM_CUES):
-        sheet[c*CUE_SIZE : c*CUE_SIZE+CUE_SIZE] = encode_cue([], 0)
-
-    cue_idx = 0
-    last_active = -1
-    for order in order_list:
-        if order == S3M_ORDER_END or cue_idx >= NUM_CUES:
-            break
-        if order == S3M_ORDER_SKIP:
-            continue
-        orig = [order * num_channels + v for v in range(num_channels)]
-        pats = [pat_remap[p] if pat_remap else p for p in orig]
-        sheet[cue_idx*CUE_SIZE : cue_idx*CUE_SIZE+CUE_SIZE] = encode_cue(pats, 0)
-        last_active = cue_idx
-        cue_idx += 1
-
-    # Halt on the last active cue (instruction byte at offset 30), so the
-    # engine stops immediately after that pattern completes with no silent gap.
-    if last_active >= 0:
-        set_cue_instruction(sheet, last_active, CUE_INST_HALT)
-    elif cue_idx < NUM_CUES:
-        # Edge case: no active cues at all — halt at cue 0.
-        set_cue_instruction(sheet, 0, CUE_INST_HALT)
-
-    return finalize_cue_sheet(sheet)[0]
-
-
-def relocate_late_note_delays(cue_grids: list,
-                              num_channels: int, initial_speed: int) -> None:
-    """Move SDx-delayed notes to the next row when x ≥ tick speed.
-
-    ST3 triggers a Note Delay during the current row; if x reaches the tick
-    speed, the trigger never lands. When the next row in the same channel is
-    empty, relocate the note (with delay = x − speed) so it actually plays.
-    """
-    for cue, grid in enumerate(cue_grids):
-        speed = initial_speed
-        for r in range(PATTERN_ROWS):
-            for ch in range(min(num_channels, len(grid))):
-                row = grid[ch][r]
-                if row.effect == EFF_A and row.effect_arg > 0:
-                    speed = row.effect_arg
-                    break
-            if r + 1 >= PATTERN_ROWS or speed <= 0:
-                continue
-            for ch in range(min(num_channels, len(grid))):
-                row = grid[ch][r]
-                if row.effect != EFF_S or row.note == S3M_NOTE_EMPTY:
-                    continue
-                if ((row.effect_arg >> 4) & 0xF) != 0xD:
-                    continue
-                x = row.effect_arg & 0xF
-                if x < speed:
-                    continue
-                nxt = grid[ch][r + 1]
-                if (nxt.note != S3M_NOTE_EMPTY or nxt.inst or nxt.effect
-                        or nxt.effect_arg or nxt.vol != -1):
-                    continue
-                new_delay = x - speed
-                nxt.note       = row.note
-                nxt.inst       = row.inst
-                nxt.vol        = row.vol
-                if new_delay > 0:
-                    nxt.effect     = EFF_S
-                    nxt.effect_arg = 0xD0 | (new_delay & 0xF)
-                row.note       = S3M_NOTE_EMPTY
-                row.inst       = 0
-                row.vol        = -1
-                row.effect     = 0
-                row.effect_arg = 0
-                vprint(f"  fix: cue{cue} ch{ch} row{r}: SD{x:X} ≥ speed{speed}, "
-                       f"moved note to row{r+1}"
-                       + (f" with SD{new_delay:X}" if new_delay > 0 else ""))
+def mixing_volume(h, instruments: list) -> int:
+    """The song's mixing volume from the header's master volume, $30 being
+    this converter's 180. Mono is 8/11 of stereo (dig.c checkheader), and a
+    GUS mixes at its own level whatever the header says: ST3 leaves the
+    samples' GUS addresses in a file saved with one (load.c), and OpenMPT
+    plays such a song at $30."""
+    addresses = 0
+    for inst in instruments:
+        if inst is not None and inst.itype == S3M_TYPE_PCM:
+            addresses |= inst.gus
+    level = h.master_vol & 0x7F
+    if level == 0 or (h.cwt_v >> 12 == 1 and addresses > 1):
+        return 180
+    return max(1, min(255, half_up(180 * level / 48 * (1 if h.master_vol & 0x80 else 8 / 11))))
 
 
 def find_initial_bpm_speed(cue_grids: list,
@@ -939,22 +1356,18 @@ def _per_pattern_bxx_s3m(patterns: list):
 
 def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
                             positions: list, sample_ratio: dict,
-                            inst_vols: dict, active_channels: list,
-                            *, song_label: str = 'song', opl_tl: dict = None) -> tuple:
+                            instruments: list, rules: S3MRules, active_channels: list,
+                            *, song_label: str = 'song') -> tuple:
     """Build pattern bin + cue sheet + song-entry kwargs for one subsong.
 
     Returns (pat_comp, cue_comp, entry_kwargs). The caller fills in
     `song_offset` from the global layout.
 
-    Every cue gets a PRIVATE copy of its pattern before the stateful walks
-    (recall resolution, late-note-delay relocation, Bxx remap), so a pattern
-    played in several places resolves ST3's shared-memory recalls against the
-    memory of each place rather than of its first visit; deduplicate_patterns
-    merges the copies that come out alike, so a song without such a pattern
-    converts exactly as it did. The copies also keep `patterns_template`
-    intact for the next subsong.
+    Every cue gets a PRIVATE copy of its pattern, so a pattern played in
+    several places is played in each of them from where the channels stand
+    there; deduplicate_patterns merges the copies that come out alike. The
+    copies also keep `patterns_template` intact for the next subsong.
     """
-    virtual_orders = [h.order_list[pos] for pos in positions]
 
     # Cue list (source pattern indices) and pos→cue mapping. Skip orders that
     # already terminate (S3M_ORDER_END) or point past the pattern table.
@@ -967,28 +1380,6 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         pos_to_cue[pos] = len(cue_list)
         cue_list.append(order)
     pats = [copy.deepcopy(patterns_template[src]) for src in cue_list]
-
-    vprint(f"  [{song_label}] resolving ST3 shared-memory recalls…")
-    resolve_st3_recalls(pats, 32)
-    mark_vibrato_waves(pats, 32)
-    if not h.linear_slides:
-        n_fine = carry_extra_fine_slides(pats, 32)
-        if n_fine:
-            vprint(f"  [{song_label}] {n_fine} extra-fine slide(s) under a whole "
-                   f"period carried to the next")
-    # Read-only, and once per SOURCE pattern: the template serves.
-    warn_st3_quirks(patterns_template, virtual_orders, 32)
-
-    init_speed, _ = find_initial_bpm_speed(pats, h.initial_speed, h.initial_tempo)
-    relocate_late_note_delays(pats, 32, init_speed)
-
-    speed, tempo = find_initial_bpm_speed(pats, h.initial_speed, h.initial_tempo)
-    tempo = max(25, min(280, tempo))
-    bpm_stored = (tempo - 25) & 0xFF
-    vprint(f"  [{song_label}] initial speed={speed}, tempo(BPM)={tempo}")
-
-    C = len(active_channels)
-    P_used = len(pats)
 
     # Bxx remap: target source-position → cue-index. Cross-subsong jumps
     # clamp to cue 0 (loop the subsong rather than jump out of bounds).
@@ -1006,29 +1397,43 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         vprint(f"  warning: [{song_label}]: {crossings} Bxx target(s) cross "
                f"subsong boundary; clamped to cue 0")
 
-    # The instrument each channel holds as each cue begins — what an AdLib
-    # volume or note-off on a row before the pattern's own first instrument
-    # byte belongs to.
-    entry_inst = {}
-    holding = [0] * 32
-    for cue, grid in enumerate(pats):
-        for ch in range(32):
-            entry_inst[(cue, ch)] = holding[ch]
-            for row in grid[ch]:
-                if row.inst > 0:
-                    holding[ch] = row.inst
+    # ── The walk ──
+    speed, tempo = find_initial_bpm_speed(pats, h.initial_speed, h.initial_tempo)
+    order = st3_order(h, active_channels)
+    settle_rows(pats, order)
+    lengths, back = [PATTERN_ROWS] * len(pats), None
+    theirs = flow_screamtracker(_flow_commands(pats, order), len(pats)) if pats else None
+    ours = flow_taud(_flow_commands(pats, active_channels), len(pats)) if pats else None
+    walk = ours[0] if ours else [(c, r, 0) for c in range(len(pats)) for r in range(PATTERN_ROWS)]
+    if theirs and ours and theirs != ours:
+        n = len(flow_segments(*theirs))
+        if n <= 1024:
+            vprint(f"  [{song_label}] its jumps, breaks and loops are not Taud's: "
+                   f"laid out in the order they are played, {n} cues")
+            pats, lengths, back = lay_out_walk(pats, *theirs, 32, S3MRow, _out_of_flow)
+            held = _flow_commands(pats, active_channels)
+            walk = [(c, r, next((v for _, k, v in held(c, r) if k == 'E'), 0))
+                    for c, count in enumerate(lengths) for r in range(count)]
+        else:
+            vprint(f"  warning: [{song_label}] the song is played in {n} pieces; left as written")
+    tempo = max(25, min(280, tempo))
+    bpm_stored = (tempo - 25) & 0xFF
+    vprint(f"  [{song_label}] initial speed={speed}, tempo(BPM)={tempo}")
+
+    C = len(active_channels)
+    P_used = len(pats)
+    cells = play_through(pats, lengths, walk, instruments, rules, active_channels,
+                         [channel_pan(h, ch) for ch in active_channels], speed, tempo)
+    if back is not None and C:
+        last = [lane[lengths[-1] - 1] for lane in cells[-1]]
+        if not any(c.add(TOP_B, back) for c in last):
+            last[-1].fx[1] = (TOP_B, back)
 
     # Pattern bin: one pattern per cue and lane, merged by the dedupe below.
-    default_pans = [_default_channel_pan(h.channel_settings[ch])
-                    for ch in active_channels]
     pat_bin = bytearray()
-    for cue, grid in enumerate(pats):
-        for vi, ch in enumerate(active_channels):
-            pat_bin += build_pattern(grid, ch, default_pans[vi],
-                                      h.linear_slides, inst_vols,
-                                      amiga_mode=not h.linear_slides,
-                                      opl_tl=opl_tl,
-                                      entry_inst=entry_inst.get((cue, ch), 0))
+    for lanes in cells:
+        for rows in lanes:
+            pat_bin += pack_lane(rows)
 
     pat_bin = rescale_offset_effects_per_slot(bytes(pat_bin), P_used, C, sample_ratio)
     orig_count = P_used * C
@@ -1049,11 +1454,12 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         if cue_idx >= NUM_CUES: break
         orig_pats = [cue_idx * C + v for v in range(C)]
         sheet[cue_idx*CUE_SIZE:(cue_idx+1)*CUE_SIZE] = encode_cue(
-            [pat_remap[p] for p in orig_pats], 0)
+            [pat_remap[p] for p in orig_pats],
+            cue_instruction_len(lengths[cue_idx]) if lengths[cue_idx] < PATTERN_ROWS else 0)
         last_active = cue_idx
 
     if last_active >= 0:
-        set_cue_instruction(sheet, last_active, CUE_INST_HALT)
+        set_cue_instruction(sheet, last_active, cue_instruction_halt_at(lengths[last_active]))
     else:
         set_cue_instruction(sheet, 0, CUE_INST_HALT)
 
@@ -1063,7 +1469,10 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     pat_comp = compress_blob(bytes(pat_bin), f"[{song_label}] pattern bin")
     cue_comp = compress_blob(cue_bytes,      f"[{song_label}] cue sheet")
 
-    flags_byte = (0x00 if h.linear_slides else 0x01)
+    # ST3's volume 0…64 for the whole song. Some ST3.00 and 3.01 songs were
+    # saved with none, and meant all of it (OpenMPT's Load_s3m.cpp).
+    global_vol = min(64, h.global_vol) if h.global_vol or h.cwt_v >= 0x1320 else 64
+
     entry_kwargs = dict(
         num_voices=C,
         num_patterns=num_taud_pats,
@@ -1071,11 +1480,11 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         tick_rate=speed,
         base_note=0xA000,   # C9
         base_freq=8363.0,
-        flags_byte=flags_byte,
+        flags_byte=0x01,        # periods: ST3 has no linear slides
         pat_bin_comp_size=len(pat_comp),
         cue_sheet_comp_size=len(cue_comp),
-        global_vol=0xFF,
-        mixing_vol=180,
+        global_vol=vol_from64(global_vol),
+        mixing_vol=mixing_volume(h, instruments),
         num_cues=num_cues,
     )
     return pat_comp, cue_comp, entry_kwargs
@@ -1097,16 +1506,7 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
     compressed = compress_blob(sampleinst_raw, "sample+inst bin")
     comp_size  = len(compressed)
 
-    # 1-based inst index → default volume (0..63) for note-trigger vol injection.
-    inst_vols = {
-        i + 1: min(inst.volume, 0x3F)
-        for i, inst in enumerate(instruments)
-        if inst is not None and inst.itype == S3M_TYPE_PCM
-    }
-
-    # 1-based AdLib instrument index → its carrier's total level.
-    opl_tl = {i + 1: opl_carrier_tl(inst) for i, inst in enumerate(instruments)
-              if inst is not None and inst.itype == S3M_TYPE_ADMEL}
+    rules = S3MRules(h)
 
     # ── Detect subsongs ──────────────────────────────────────────────────────
     subsongs = detect_subsongs(h.order_list, _per_pattern_bxx_s3m(patterns),
@@ -1128,8 +1528,8 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
     for i, ss in enumerate(subsongs):
         label = f"song {i}" if n_songs > 1 else "song"
         song_payloads.append(_build_song_payload_s3m(
-            h, patterns, ss['positions'], sample_ratio, inst_vols,
-            active_channels, song_label=label, opl_tl=opl_tl))
+            h, patterns, ss['positions'], sample_ratio, instruments, rules,
+            active_channels, song_label=label))
 
     # ── Layout offsets and song table ────────────────────────────────────────
     song_table_off = TAUD_HEADER_SIZE + comp_size
@@ -1213,8 +1613,6 @@ def main():
 
     instruments = parse_instruments(data, h)
     patterns    = parse_patterns(data, h)
-    for grid in patterns:
-        resolve_row_jumps(grid, max((len(c) for c in grid), default=0), EFF_B, EFF_C, break_resets=False)
 
     taud = assemble_taud(h, instruments, patterns,
                          with_project_data=not args.no_project_data)

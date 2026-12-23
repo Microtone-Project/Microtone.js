@@ -186,10 +186,10 @@ test("an E or F slide goes from period to period, however many rows it runs", ()
   const eng = playing(rows, 1);
   const v = eng.playheads[0].trackerState.voices[0];
   eachTick(eng, rows.length, (row, tick) => {
-    const steps = Math.max(tick - 1, 0); // the tick's own step is taken as it ends
-    const p = row < 30 ? 214 + 2 * (row * 5 + steps)
+    // A tick's step is taken as it starts, and a row's first tick has none.
+    const p = row < 30 ? 214 + 2 * (row * 5 + tick)
       : row < 46 ? 514 - (row - 29)
-        : 498 - 3 * ((row - 46) * 5 + steps);
+        : 498 - 3 * ((row - 46) * 5 + tick);
     assert.equal(amigaPeriodOf(v.noteVal), p, `row ${row} tick ${tick}`);
     assert.ok(onAmigaPeriod(v.noteVal), `row ${row} tick ${tick}: ${v.noteVal} is on period ${p}`);
     assert.ok(Math.abs(v.noteVal - noteOfAmigaPeriod(p)) <= 0.25, `row ${row} tick ${tick}: no drift`);

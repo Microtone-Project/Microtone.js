@@ -23,37 +23,28 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg);
 static void apply_sample_mod_effect(TaudEngine *e, TaudVoice *voice, int vi, int rawArg, bool invert, int ext, bool hasExt);
 static void apply_filter_param_effect(TaudEngine *e, TaudVoice *voice, int vi, int rawArg, bool isResonance);
 
-/* What the last tick pass laid over a note that was `was` — vibrato,
- * auto-vibrato, the pitch envelope — without a fine slide's lag, so a row
- * that moves the note keeps them (§8.8). An arpeggio or a glissando makes the
- * pitch step on purpose, so a row move under one starts from the bare note. */
-static double held_pitch_mods(const TaudVoice *voice, double was)
-{
-    if (voice->arpActive || voice->glissandoOn || !(voice->renderPitch > 0)) return 0.0;
-    return voice->renderPitch - was - voice->fineSlideLag;
-}
-
 /* A fine slide moved the note on the row's first tick, from `was` (§8.8, "A
  * slide is motion, not an event"). The note moves at once; what SOUNDS hears
  * the step across the row: the lag holds what is still to come, each of the
- * row's ticks takes its share and glides it over the tick, as a coarse
- * slide's step is glided, so a row of fine slides is one line and not a
- * staircase. A note struck on this row, a single-tick row, an arpeggio or a
- * glissando: the step is heard at once, as before. */
-static void fine_slide_retarget(TaudEngine *e, TaudVoice *voice, double was)
+ * row's ticks takes its share (tick.c fine_slide_share) and glides it over
+ * the tick, as a coarse slide's step is glided, so a row of fine slides is
+ * one line and not a staircase. A note struck on this row begins at its slid
+ * pitch. */
+static void fine_slide_lag(TaudVoice *voice, double was)
 {
-    double mods = held_pitch_mods(voice, was);
-    int ticks = e->tickRate + e->finePatternDelayExtra;
-    bool stepped = voice->snapPlaybackRate || voice->arpActive || voice->glissandoOn;
-    if (stepped || ticks <= 1) {
-        voice->fineSlideLag = 0.0;
-    } else {
-        voice->fineSlideLag -= voice->noteVal - was;
-        voice->fineSlideLag -= voice->fineSlideLag / ticks;
-    }
-    voice->pitchGlideWhole = !stepped;
-    voice->playbackRate = te_compute_playback_rate(e, voice,
-        dclamp(voice->noteVal + mods + voice->fineSlideLag, 0x20, 0xffff), e->tuningRatio);
+    if (voice->snapPlaybackRate) voice->fineSlideLag = 0.0;
+    else voice->fineSlideLag -= voice->noteVal - was;
+}
+
+/* A volume slide by 15 ($F0 up, $0F down; D, K and L) runs on the row's first
+ * tick as well: Impulse Tracker's rule and Scream Tracker 3's (IT_M_EFF.INC
+ * InitCommandD8, InitCommandD9). */
+static void slide_by_15(TaudEngine *e, TaudVoice *voice, int nibbles)
+{
+    int step = nibbles == 0xf0 ? 0xf : nibbles == 0x0f ? -0xf : 0;
+    if (step == 0) return;
+    voice->noteVolume = iclamp(voice->noteVolume + step * e->volStep, 0, e->volMax);
+    voice->rowVolume = voice->noteVolume;
 }
 
 void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int rawArg, int ext, bool hasExt)
@@ -119,7 +110,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         hi = (arg >> 8) & 0xff;
         lo = hi & 0x0f;
         hin = (hi >> 4) & 0x0f;
-        if (hi == 0xff || hi == 0xf0) {
+        if (hi == 0xff) {
             voice->noteVolume = imin(voice->noteVolume + 0xf * e->volStep, e->volMax); voice->rowVolume = voice->noteVolume;
         } else if (hin == 0xf && lo != 0) {
             voice->noteVolume = imax(voice->noteVolume - lo * e->volStep, 0); voice->rowVolume = voice->noteVolume;
@@ -130,6 +121,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         } else if (lo == 0 && hin != 0) {
             voice->slideMode = 5; voice->slideArg = hin;
         }
+        slide_by_15(e, voice, hi);
         break;
     }
     case OP_E:
@@ -149,7 +141,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
             voice->basePitch = voice->noteVal;
             voice->amigaPeriod = -1.0;
             voice->linearFreq = -1.0;
-            fine_slide_retarget(e, voice, was);
+            fine_slide_lag(voice, was);
         } else {
             voice->slideMode = up ? 2 : 1;
             voice->slideArg = up ? arg : -arg;
@@ -209,6 +201,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
          * (effects §3) — the volume column's slides are whole units already. */
         if (lo != 0) voice->volColSlideDown = lo * e->volStep;
         else if (hi != 0) voice->volColSlideUp = hi * e->volStep;
+        slide_by_15(e, voice, arg);
         break;
     }
     case OP_L: {
@@ -218,6 +211,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         voice->tonePortaSpeed = voice->mem.g;
         if (lo != 0) voice->volColSlideDown = lo * e->volStep;
         else if (hi != 0) voice->volColSlideUp = hi * e->volStep;
+        slide_by_15(e, voice, arg);
         break;
     }
     case OP_M:
@@ -232,7 +226,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         hi = (arg >> 8) & 0xff;
         lo = hi & 0x0f;
         hin = (hi >> 4) & 0x0f;
-        if (hi == 0xff || hi == 0xf0) voice->channelVolume = imin(voice->channelVolume + 0xf * e->volStep, e->volMax);
+        if (hi == 0xff) voice->channelVolume = imin(voice->channelVolume + 0xf * e->volStep, e->volMax);
         else if (hin == 0xf && lo != 0) voice->channelVolume = imax(voice->channelVolume - lo * e->volStep, 0);
         else if (lo == 0xf && hin != 0) voice->channelVolume = imin(voice->channelVolume + hin * e->volStep, e->volMax);
         else if (hin == 0 && lo != 0) voice->nSlideDir = -lo;
@@ -247,7 +241,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         hi = (arg >> 8) & 0xff;
         lo = hi & 0x0f;
         hin = (hi >> 4) & 0x0f;
-        if (hi == 0xff || hi == 0xf0) te_apply_pan_slide(e, voice, -0xf);
+        if (hi == 0xff) te_apply_pan_slide(e, voice, -0xf);
         else if (hin == 0xf && lo != 0) te_apply_pan_slide(e, voice, lo);
         else if (lo == 0xf && hin != 0) te_apply_pan_slide(e, voice, -hin);
         else if (hin == 0 && lo != 0) voice->chanPanSlideRight = lo;
@@ -404,12 +398,10 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         break;
     case 0x1: voice->glissandoOn = x != 0; break;
     case 0x2: {
-        double was = voice->noteVal;
         voice->noteVal = dclamp(voice->noteVal + FINETUNE_OFFSET[x], 0x20, 0xffff);
         voice->basePitch = voice->noteVal;
         voice->amigaPeriod = -1.0;
         voice->linearFreq = -1.0;
-        voice->playbackRate = te_compute_playback_rate(e, voice, voice->noteVal + held_pitch_mods(voice, was), e->tuningRatio);
         break;
     }
     case 0x3: voice->vibratoWave = lfo_wave_of(x, arg); voice->vibratoRetrig = (x & 4) == 0; break;

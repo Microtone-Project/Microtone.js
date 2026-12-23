@@ -254,14 +254,17 @@ int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v)
     if (depth0 == 0 || v->activeVibratoSpeed == 0) {
         double steps = v->ctlVibratoHz * AUTOVIB_PHASE_STEPS * 2.5 / TE_TICK_BPM(e);
         if (!v->ctlOn || v->ctlVibrato == 0.0) return 0;
-        rawSample = te_lfo_sample(e, asr32(v->autoVibPhase, 2), v->activeVibratoWaveform, &v->autoVibSmooth);
         v->autoVibPhase = (v->autoVibPhase + (int)js_round(steps)) & (AUTOVIB_PHASE_STEPS - 1);
+        rawSample = te_lfo_sample(e, asr32(v->autoVibPhase, 2), v->activeVibratoWaveform, &v->autoVibSmooth);
         return (int)js_round(rawSample * v->ctlVibrato / 127.0);
     }
 
     ftSweep = v->activeVibratoSweep;
     itRate = v->activeVibratoRate;
-    t = v->autoVibTicksSinceTrigger;
+    /* The ramp and the phase move on, then are read, from the note's first
+     * tick: Impulse Tracker's order (UpdateVibrato) and FastTracker 2's. */
+    t = ++v->autoVibTicksSinceTrigger;
+    v->autoVibPhase = (v->autoVibPhase + v->activeVibratoSpeed) & (AUTOVIB_PHASE_STEPS - 1);
     if (ftSweep != 0) {
         int64_t q = ((int64_t)depth0 * t) / ftSweep;
         rampDepth = q < depth0 ? (int)q : depth0;
@@ -271,14 +274,11 @@ int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v)
     } else {
         rampDepth = depth0;
     }
-    v->autoVibTicksSinceTrigger++;
-
     wave = v->activeVibratoWaveform;
     pos = asr32(v->autoVibPhase, 2);
     rawSample = te_lfo_sample(e, pos, wave, &v->autoVibSmooth);   /* LFO_WAVE_*, + LFO_WAVE_HALF */
     pitchDelta = asr32(rawSample * rampDepth * AUTOVIB_DEPTH_MUL, AUTOVIB_DEPTH_SHIFT);
     if (v->ctlOn && v->ctlVibrato != 0.0) pitchDelta += (int)js_round(rawSample * v->ctlVibrato / 127.0);
-    v->autoVibPhase = (v->autoVibPhase + v->activeVibratoSpeed) & (AUTOVIB_PHASE_STEPS - 1);
     return pitchDelta;
 }
 

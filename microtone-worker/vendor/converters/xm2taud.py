@@ -61,8 +61,9 @@ from taud_common import (
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
     TOP_J, TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
-    SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
-    COL_EMPTY, INST_VOLENV8, vcol_set, vcol_fine64, vol_from64, vol_step64, pcol_set,
+    SEL_SET, SEL_UP, SEL_DOWN,
+    COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set,
+    half_up, lfo_speed_byte, arpeggio_slots, min_nibble14, settle_retrigs,
     note_pitch, put_cell, blank_pattern,
     LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave,
     J_SEMI_TABLE,
@@ -125,8 +126,22 @@ class XMInstrument:
 
 class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
-                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave')
+                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave',
+                 'speed', 'reps', 'every', 'pan_edge', 'note_pan',
+                 'vib', 'vib_held')
     def __init__(self):
+        # The row's clock (mark_clock_xm): ticks, and EEx's repeats.
+        self.speed, self.reps = 6, 0
+        # Q's interval on a retriggering row, or one that only sets its
+        # countdown going (place_retrigs_xm); 0 = none.
+        self.every = 0
+        # Where the pan stands, on a row that has to say it (mark_pan_edges_xm).
+        self.pan_edge = None
+        # A row that vibrates: H's (speed, depth) bytes, and whether Taud's
+        # memory holds them already (resolve_ft2_vibrato).
+        self.vib, self.vib_held = None, False
+        # …and what a struck note's instrument number sets it to (mark_ft2_resets).
+        self.note_pan = None
         # The channel's E4x waveform where this row plays a vibrato (4xy, 6xy,
         # a volume column Bx), else None (mark_vibrato_waves_xm).
         self.vib_wave = None
@@ -415,7 +430,7 @@ def encode_note_xm(xm_note: int) -> int:
     return NOTE_NOP
 
 
-def decode_volcol_xm(vc: int):
+def decode_volcol_xm(vc: int, amiga_mode: bool = False, speed: int = 6, reps: int = 0):
     """Decode XM volume column byte.
 
     Returns (vol, pan_set, aux_effect):
@@ -444,19 +459,19 @@ def decode_volcol_xm(vc: int):
         return vcol_set(vol_from64(vc - 0x10)), None, None
     nybble = vc & 0xF
     if 0x60 <= vc <= 0x6F:
-        return (SEL_DOWN, vol_step64(nybble)), None, None
+        return vcol_slide(-nybble, *slide_ticks(speed, reps)), None, None
     if 0x70 <= vc <= 0x7F:
-        return (SEL_UP, vol_step64(nybble)), None, None
+        return vcol_slide(nybble, *slide_ticks(speed, reps)), None, None
     if 0x80 <= vc <= 0x8F:
         return vcol_fine64(-nybble), None, None          # fine slide down
     if 0x90 <= vc <= 0x9F:
         return vcol_fine64(nybble), None, None           # fine slide up
     if 0xA0 <= vc <= 0xAF:
-        # Set vibrato speed → fold as TOP_H with speed in high byte.
-        return COL_EMPTY, None, (TOP_H, (nybble * 0x11) << 8)
+        # Set vibrato speed: remembered, and nothing vibrates
+        # (resolve_ft2_vibrato).
+        return COL_EMPTY, None, None
     if 0xB0 <= vc <= 0xBF:
-        # Vibrato with depth → TOP_H with depth in low byte.
-        return COL_EMPTY, None, (TOP_H, nybble * 0x11)
+        return COL_EMPTY, None, None        # vibrato: build_pattern_xm, from cell.vib
     if 0xC0 <= vc <= 0xCF:
         # Set panning: FT2 sets the pan to nybble << 4 (ft2-clone
         # handleVolColumnEffects), so CF is $F0, not hard right.
@@ -472,7 +487,7 @@ def decode_volcol_xm(vc: int):
     return COL_EMPTY, None, None
 
 
-def _xm_volcol_pan_override(vc: int):
+def _xm_volcol_pan_override(vc: int, speed: int = 6, reps: int = 0):
     """Returns (pan_sel, pan_value) for vol-col D/E pan slides, or None."""
     if vc == 0xD0:
         # FT2 bug (ft2-clone v_PanSlideLeft): a slide left of 0 sets the pan
@@ -480,10 +495,10 @@ def _xm_volcol_pan_override(vc: int):
         # largest step does the same: nothing on tick 0, hard left from tick
         # 1. (OpenMPT test suite: PanSlideZero.xm.)
         return (SEL_DOWN, 0xFF)
-    if 0xD0 <= vc <= 0xDF:
-        return (SEL_DOWN, vc & 0xF)    # left
-    if 0xE0 <= vc <= 0xEF:
-        return (SEL_UP, vc & 0xF)      # right
+    if 0xD0 <= vc <= 0xEF:
+        theirs, ours = slide_ticks(speed, reps)
+        by = half_up((vc & 0xF) * theirs / ours) if ours else 0
+        return (SEL_DOWN if vc < 0xE0 else SEL_UP, by) if by else None
     return None
 
 
@@ -505,8 +520,36 @@ def ft2_vibrato_s_arg(x: int) -> int:
 XM_AUTOVIB_WAVES = (LFO_SINE, LFO_SQUARE, LFO_RAMP_DOWN | LFO_HALF, LFO_RAMP_UP | LFO_HALF)
 
 
+def slide_ticks(speed: int, reps: int) -> tuple:
+    """How often FT2 slides on a row, and how often Taud does: the repeats of a
+    delayed row (EEx) run no first-tick effects in FT2, but the per-tick ones
+    on every tick, the first included (tickReplayer)."""
+    ours = (speed - 1) * (reps + 1)
+    return ours + reps, ours
+
+
+def ft2_vibrato_depth(depth: int, amiga_mode: bool) -> int:
+    """4xy's depth as H's byte. FT2 swings 255 × depth ÷ 32 of its periods to
+    each side (doVibrato), which in a linear song are 1/64 semitone each; H's
+    peak is 127/64 note-word units for each of depth. In an Amiga song it is
+    more of a pitch the higher the note, and the byte is the middle octave's."""
+    if amiga_mode:
+        return depth * 0x11
+    return min(255, half_up((255 * depth >> 5) * 4096 / 768 * 64 / 127))
+
+
+def ft2_arpeggio(arg: int, speed: int) -> tuple:
+    """0xy's two offsets in the order Taud's J plays them (note, first, second,
+    note, …). FT2 counts the ticks of a row DOWN (arpeggio, arpeggioTab): at a
+    speed that divides by 3 it plays note, y, x. At any other the round starts
+    elsewhere — note, note, y, x at 4, note, x, note, y, x at 5 — which no J
+    can say, and x, y has the most ticks right."""
+    x, y = arg >> 4, arg & 0xF
+    return (y, x) if speed % 3 == 0 else (x, y)
+
+
 def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
-                     amiga_mode: bool = False) -> tuple:
+                     amiga_mode: bool = False, speed: int = 6, reps: int = 0) -> tuple:
     """Map an XM effect (cmd, arg) → (taud_op, taud_arg16, vol_override, pan_override).
 
     XM effect numbers per XModule.cpp:1303 / xm-form.txt:690-743.
@@ -515,29 +558,23 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == 0x00:
         if arg == 0:
             return (TOP_NONE, 0, None, None)
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (TOP_J, (J_SEMI_TABLE[hi] << 8) | J_SEMI_TABLE[lo], None, None)
+        first, second = ft2_arpeggio(arg, speed)
+        return (TOP_J, (J_SEMI_TABLE[first] << 8) | J_SEMI_TABLE[second], None, None)
 
-    if cmd == 0x01:
-        # Porta up: arg in period units (Amiga) or 4096-TET-equivalent.
-        if amiga_mode:
-            return (TOP_F, arg & 0xFFFF, None, None)
-        return (TOP_F, round(arg * 64 / 3) & 0xFFFF, None, None)
+    theirs, ours = slide_ticks(speed, reps)
 
-    if cmd == 0x02:
-        if amiga_mode:
-            return (TOP_E, arg & 0xFFFF, None, None)
-        return (TOP_E, round(arg * 64 / 3) & 0xFFFF, None, None)
+    if cmd in (0x01, 0x02):
+        # Porta up, down: arg in period units (Amiga) or 1/16 semitones.
+        unit = 1 if amiga_mode else 64 / 3
+        by = half_up(arg * unit * theirs / ours) if reps and ours else round(arg * unit)
+        return (TOP_F if cmd == 0x01 else TOP_E, by & 0xFFFF, None, None)
 
     if cmd == 0x03:
         # Tone portamento: always linear regardless of mode.
         return (TOP_G, round(arg * 64 / 3) & 0xFFFF, None, None)
 
-    if cmd == 0x04:
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (TOP_H, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
+    if cmd in (0x04, 0x06):
+        return (TOP_NONE, 0, None, None)            # build_pattern_xm, from cell.vib
 
     if cmd == 0x05:
         # Tone porta + vol slide → Taud L verbatim. The XM source byte goes
@@ -549,17 +586,14 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         # column collision that the H+vol-col split form caused on rows
         # already carrying a vol-column SET.
         # Only the slide nibble that acts crosses: FT2 lets up win where L
-        # lets down win (pt_slide_nibbles).
-        return (TOP_L, pt_slide_nibbles(arg) << 8, None, None)
-
-    if cmd == 0x06:
-        # Vibrato + vol slide → Taud K (same rationale as 0x05).
-        return (TOP_K, pt_slide_nibbles(arg) << 8, None, None)
+        # lets down win (pt_slide_nibbles). A slide by 15 acts on the first
+        # tick too in Taud: 14, where build_pattern has no column for it.
+        return (TOP_L, min_nibble14(pt_slide_nibbles(arg)) << 8, None, None)
 
     if cmd == 0x07:
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (TOP_R, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
+        if not theirs:
+            return (TOP_NONE, 0, None, None)
+        return (TOP_R, lfo_speed_byte(arg >> 4, theirs, speed * (reps + 1)) << 8 | (arg & 0xF) * 0x11, None, None)
 
     if cmd == 0x08:
         # Set panning 0..255 → the pan column's azimuth, as it stands.
@@ -571,8 +605,12 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == 0x0A:
         # Volume slide, read as FT2 reads it (and ProTracker): the up nibble
         # wins, and $F is a speed, never a fine slide — see pt_volume_slide.
-        # Up by 15 comes back as a volume-column slide; build_pattern falls
-        # back to D when the row's own volume column is taken.
+        # A slide by 15, or one on a delayed row, comes back as a volume-column
+        # slide; build_pattern falls back to D when the row's own volume column
+        # is taken.
+        if reps:
+            xy = pt_slide_nibbles(arg)
+            return (TOP_NONE, 0, vcol_slide(xy >> 4 or -xy, theirs, ours), None)
         return pt_volume_slide(arg)
 
     if cmd == 0x0B:
@@ -604,13 +642,12 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
             # so it scales as 1xx does: × 64/3 in linear songs (1/16 semitone
             # a unit), and x whole ProTracker periods in Amiga songs (FT2's
             # Amiga periods are four times ProTracker's).
-            if amiga_mode:
-                return (TOP_F, 0xF000 | (val & 0xFFF), None, None)
-            return (TOP_F, 0xF000 | (round(val * 64 / 3) & 0xFFF), None, None)
+            # On a delayed row FT2 takes it once and Taud on every repeat.
+            by = half_up(val * (1 if amiga_mode else 64 / 3) / (reps + 1))
+            return (TOP_F, 0xF000 | by, None, None) if by else (TOP_NONE, 0, None, None)
         if sub == 0x2:
-            if amiga_mode:
-                return (TOP_E, 0xF000 | (val & 0xFFF), None, None)
-            return (TOP_E, 0xF000 | (round(val * 64 / 3) & 0xFFF), None, None)
+            by = half_up(val * (1 if amiga_mode else 64 / 3) / (reps + 1))
+            return (TOP_E, 0xF000 | by, None, None) if by else (TOP_NONE, 0, None, None)
         # E3x glissando control / E4x vibrato wave / E5x finetune /
         # E7x tremolo wave / E9x retrigger / EAx fine vol up / EBx fine
         # vol down / ECx note cut / EDx note delay / EEx pattern delay.
@@ -648,8 +685,8 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
             # Pan position 0..15 → set pan column (XM nybble × 17 → 8-bit).
             return (TOP_NONE, 0, None, pcol_set(ft2_pan((val << 4) | val)))
         if sub == 0x9:
-            # Retrig with vol 0 → multi-retrig speed; map to TOP_Q.
-            return (TOP_Q, (val & 0xF) << 8, None, None)
+            # Placed by build_pattern (place_retrigs_xm).
+            return (TOP_NONE, 0, None, None)
         if sub == 0xA:
             # Fine vol up: vol col fine slide
             return (TOP_NONE, 0, vcol_fine64(val & 0xF), None)
@@ -705,15 +742,14 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         # reads Pxy its own way (ft2-clone panningSlide): the right nibble
         # wins whenever it is set, every tick after the first, and $F is a
         # speed, never a fine slide — not ST3's D rule.
-        if arg >> 4:
-            return (TOP_NONE, 0, None, (SEL_UP, arg >> 4))
-        if arg & 0xF:
-            return (TOP_NONE, 0, None, (SEL_DOWN, arg & 0xF))
+        by = half_up((arg >> 4 or arg & 0xF) * theirs / ours) if ours else 0
+        if by:
+            return (TOP_NONE, 0, None, (SEL_UP if arg >> 4 else SEL_DOWN, by))
         return (TOP_NONE, 0, None, None)
 
     if cmd == 0x1B:
-        # Multi retrig with volume change → TOP_Q.
-        return (TOP_Q, (arg & 0xFF) << 8, None, None)
+        # Multi retrig: placed by build_pattern (place_retrigs_xm).
+        return (TOP_NONE, 0, None, None)
 
     if cmd == 0x1D:
         # Tremor Txy → I $0x0y: on x+1 ticks, off y+1 (FT2 tremor(): each
@@ -737,9 +773,9 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         if amiga_mode or val == 0:
             return (TOP_NONE, 0, None, None)
         if sub == 1:
-            return (TOP_F, 0xF000 | (round(val * 16 / 3) & 0xFFF), None, None)
+            return (TOP_F, 0xF000 | max(1, half_up(val * 16 / 3 / (reps + 1))), None, None)
         if sub == 2:
-            return (TOP_E, 0xF000 | (round(val * 16 / 3) & 0xFFF), None, None)
+            return (TOP_E, 0xF000 | max(1, half_up(val * 16 / 3 / (reps + 1))), None, None)
         return (TOP_NONE, 0, None, None)
 
     return (TOP_NONE, 0, None, None)
@@ -931,6 +967,8 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
                         if 0 <= si < len(ins.samples):
                             old_pan[ch] = ins.samples[si].panning
                             old_vol[ch] = ins.samples[si].volume
+                    if inst:
+                        cell.note_pan = old_pan[ch]
                 elif inst:
                     cell.pan_reset = old_pan[ch]
                     cell.vol_reset = old_vol[ch]
@@ -1159,6 +1197,148 @@ def carry_extra_fine_slides_xm(patterns: list, n_channels: int) -> int:
                     cell.effect = 0x0E
                     cell.effect_arg = (0x20 if n > 0 else 0x10) | min(abs(n), 0x0F)
     return dropped
+
+
+def mark_clock_xm(patterns: list, n_channels: int, speed: int) -> None:
+    """In place, in play order: every cell's row length in ticks (Fxx) and its
+    row's repeats (EEx), which FT2's slides, vibratos, arpeggios and retriggers
+    all depend on. After resolve_pattern_delays_xm; jumps are not followed."""
+    for grid, rows in patterns:
+        chans = range(min(n_channels, len(grid)))
+        for r in range(rows):
+            cells = [grid[ch][r] for ch in chans if r < len(grid[ch])]
+            reps = 0
+            for c in cells:
+                if c.effect == 0x0F and 0 < c.effect_arg < 0x20:
+                    speed = c.effect_arg
+                elif c.effect == 0x0E and c.effect_arg >> 4 == 0xE:
+                    reps = c.effect_arg & 0xF
+            for c in cells:
+                c.speed, c.reps = speed, reps
+
+
+def _strikes_xm(cell) -> bool:
+    """The row strikes its note on the first tick."""
+    porta = cell.effect in (0x03, 0x05) or (cell.volcol & 0xF0) == 0xF0
+    late = cell.effect == 0x0E and cell.effect_arg >> 4 == 0xD and cell.effect_arg & 0xF
+    k00 = cell.effect == 0x14 and cell.effect_arg == 0
+    return 1 <= cell.note <= 96 and not (porta or late or k00)
+
+
+def resolve_ft2_vibrato(patterns: list, n_channels: int, amiga_mode: bool) -> None:
+    """In place, in play order: what every vibrating row (4xy, 6xy, the volume
+    column's Bx) plays, as H's two bytes. FT2 keeps one speed and one depth a
+    channel: 4xy sets each nibble by itself, the volume column's Ax the speed
+    and nothing else — it starts no vibrato — and Bx the depth. With a vibrato
+    in both columns the oscillator steps twice a tick (v_Vibrato, then vibrato:
+    both run doVibrato), and what sounds is the second. Read in ft2-clone and
+    measured in FT2 2.09 itself. After mark_clock_xm."""
+    for ch in range(n_channels):
+        speed = depth = 0
+        held = None                         # what Taud's H/U memory holds
+        for grid, length in patterns:
+            if ch >= len(grid):
+                continue
+            for cell in grid[ch][:length]:
+                vc, times = cell.volcol, 0
+                if 0xA0 <= vc <= 0xAF:
+                    speed = vc & 0xF or speed
+                elif 0xB0 <= vc <= 0xBF:
+                    depth, times = vc & 0xF or depth, 1
+                if cell.effect == 0x04:
+                    speed, depth = cell.effect_arg >> 4 or speed, cell.effect_arg & 0xF or depth
+                if cell.effect in (0x04, 0x06):
+                    times += 1
+                moving = slide_ticks(cell.speed, cell.reps)[0]
+                if not (times and moving and speed and depth):
+                    continue                # nothing moves, or not off the note
+                cell.vib = (lfo_speed_byte(speed, moving * times, cell.speed * (cell.reps + 1)),
+                            ft2_vibrato_depth(depth, amiga_mode))
+                cell.vib_held, held = cell.vib == held, cell.vib
+
+
+def place_retrigs_xm(patterns: list, n_channels: int) -> None:
+    """In place, in play order: Q's interval for every E9x and Rxy, so that it
+    strikes on FT2's ticks (settle_retrigs).
+
+    - E9x strikes on the ticks x divides, but for the row's first (retrigNote;
+      a delayed row's repeats include theirs).
+    - Rxy counts from row to row (doMultiNoteRetrig), from 0 at an instrument
+      number, and counts a row's first tick only where the volume column
+      leaves 0 behind (multiNoteRetrig): empty, a volume of 0, a pan of 0.
+      (A fine slide that ends at 0 does too; the volume is not followed.)"""
+    for ch in range(n_channels):
+        rows, count = [], 0
+        for grid, length in patterns:
+            if ch >= len(grid):
+                continue
+            for cell in grid[ch][:length]:
+                strikes = _strikes_xm(cell)
+                ticks = cell.speed * (cell.reps + 1)
+                row = {'cell': cell, 'ticks': ticks, 'load': 0 if strikes else None,
+                       'free': cell.effect == 0 and cell.effect_arg == 0 and cell.volcol >> 4 not in (0xA, 0xB, 0xF)}
+                if cell.inst and cell.note != XM_NOTE_OFF:
+                    count = 0
+                x = cell.effect_arg & 0xF
+                if cell.effect == 0x0E and cell.effect_arg >> 4 == 0x9 and x:
+                    row['want'] = [t for t in range(1, ticks) if t % cell.speed % x == 0]
+                elif cell.effect == 0x1B:
+                    row['want'] = []
+                    for t in range(ticks):
+                        if t == 0 and cell.volcol not in (0x00, 0x10, 0xA0, 0xC0):
+                            continue
+                        count += 1
+                        if count >= x:
+                            count = 0
+                            row['want'].append(t)
+                if strikes or 'want' in row:
+                    rows.append(row)
+        settle_retrigs(rows)
+        for row in rows:
+            row['cell'].every = row.get('every', 0)
+
+
+def mark_pan_edges_xm(patterns: list, n_channels: int) -> None:
+    """In place, in play order: FT2's pan stops at 0 and 255 (panningSlide,
+    v_PanSlideLeft, v_PanSlideRight), where Taud's note axis runs on past the
+    edge and would have to come all the way back. The first row after such a
+    slide says where the pan stands, and one that slides again says where that
+    slide ends. After mark_ft2_resets."""
+    for ch in range(n_channels):
+        pan, past = 128, False
+        for grid, length in patterns:
+            if ch >= len(grid):
+                continue
+            for cell in grid[ch][:length]:
+                vc, by, told = cell.volcol, None, False
+                theirs, ours = slide_ticks(cell.speed, cell.reps)
+                if cell.pan_reset is not None:
+                    pan, told = cell.pan_reset, True
+                elif cell.note_pan is not None:
+                    pan, told = cell.note_pan, True     # Taud loads it too
+                if 0xC0 <= vc <= 0xCF:
+                    pan, told = (vc & 0xF) << 4, True
+                elif vc == 0xD0:
+                    by = -255
+                elif 0xD0 <= vc <= 0xEF:
+                    by = (vc & 0xF) * (1 if vc >= 0xE0 else -1) * theirs
+                if cell.effect == 0x08:
+                    pan, told = cell.effect_arg, True
+                elif cell.effect == 0x0E and cell.effect_arg >> 4 == 0x8:
+                    pan, told = (cell.effect_arg & 0xF) * 17, True
+                elif cell.effect == 0x19 and cell.effect_arg:
+                    x, y = cell.effect_arg >> 4, cell.effect_arg & 0xF
+                    by = (by or 0) + (x or -y) * theirs
+                if by and ours:
+                    to, pan = pan + by, max(0, min(255, pan + by))
+                    if past and not told:
+                        cell.pan_edge, past = pan, False
+                    else:
+                        past = to != pan
+                elif told:
+                    past = False
+                elif past:
+                    cell.pan_edge, past = pan, False
 
 
 def split_patterns_xm(patterns: list):
@@ -1673,18 +1853,15 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
 
     for r, cell in enumerate(rows[:PATTERN_ROWS]):
         # ── Volume column → vol/pan/aux-effect overrides ────────────────────
-        vc_vol, pan_from_vc, aux_eff = decode_volcol_xm(cell.volcol)
+        clock = {'speed': cell.speed, 'reps': cell.reps}
+        vc_vol, pan_from_vc, aux_eff = decode_volcol_xm(cell.volcol, amiga_mode, **clock)
         # Pan slide via vol-col D/E (encoded as pan_override below)
-        vc_pan_override = _xm_volcol_pan_override(cell.volcol)
+        vc_pan_override = _xm_volcol_pan_override(cell.volcol, **clock)
 
         # ── Slot juggling for combined effects ──────────────────────────────
         # XM main 0x0A (vol slide → TOP_D) + vol-col Mx (porta → TOP_G aux)
-        # combine cleanly into Taud L (porta + vol slide). Same for
-        # vol-col Bx/Ax (vibrato → TOP_H aux) → Taud K (vibrato + vol slide).
-        # Without this swap the vol-col aux would be dropped because the main
-        # slot is already occupied by D. The combined K/L take their slide
-        # nibbles directly from the source D arg (high byte of XM 0x0A),
-        # matching the encoding used by main XM effects 5 (→ L) and 6 (→ K).
+        # combine cleanly into Taud L (porta + vol slide), its slide nibble
+        # taken from the Axy as main XM effect 5's is.
         if (aux_eff is not None and cell.effect == 0x0A
                 and cell.effect_arg != 0):
             aux_op, aux_arg = aux_eff
@@ -1694,18 +1871,50 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 # lives in Taud's private G memory (vol-col aux → G $00xx).
                 cell.effect, cell.effect_arg = 0x05, d_arg
                 aux_eff = None
-            elif aux_op == TOP_H:
-                # XM A + vol-col B (vibrato depth) → Taud K. K reuses
-                # memory_HU; the vol-col Bx depth update is lost.
-                cell.effect, cell.effect_arg = 0x06, d_arg
-                aux_eff = None
-                if (aux_arg & 0xFF) != 0:
-                    vprint(f"    ch{ch_idx} row{r}: A+Bx→K, depth update "
-                           f"{aux_arg & 0xFF:02X} folded into K vibrato recall")
+
+        # ── Vibrato, of either column ───────────────────────────────────────
+        # Written out from FT2's memories (resolve_ft2_vibrato). The volume
+        # slide of 6xy, or of Axy beside the volume column's Bx, goes along as
+        # K where Taud's memory holds the vibrato already, and else in the
+        # volume column, which such a row nearly always has free.
+        vib_vol = None
+        in_column = 0xB0 <= cell.volcol <= 0xBF
+        if cell.effect in (0x04, 0x06) or in_column:
+            slide = 0
+            if cell.effect == 0x06 or (in_column and cell.effect == 0x0A):
+                slide = pt_slide_nibbles(cell.effect_arg)
+            if cell.effect in (0x04, 0x06) or slide:
+                cell.effect, cell.effect_arg = 0, 0
+            nibble = slide and slide not in (0xF0, 0x0F) and not cell.reps
+            if cell.vib is not None and nibble and cell.vib_held:
+                aux_eff = (TOP_K, slide << 8)
+            else:
+                if cell.vib is not None:
+                    aux_eff = (TOP_H, cell.vib[0] << 8 | cell.vib[1])
+                if slide and vc_vol == COL_EMPTY:
+                    vib_vol = vcol_slide(slide >> 4 or -slide, *slide_ticks(cell.speed, cell.reps))
+                elif slide:
+                    cell.effect, cell.effect_arg = 0x0A, slide
 
         # ── Main effect translation ─────────────────────────────────────────
         op, arg16, vol_override, pan_override = encode_effect_xm(
-            cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode)
+            cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode, **clock)
+
+        if vib_vol is not None:
+            vol_override = vib_vol
+
+        # 5xy's volume slide where L's nibble cannot say it (a slide by 15, a
+        # delayed row): the column's, beside the bare portamento.
+        if (cell.effect == 0x05 and vc_vol == COL_EMPTY
+                and (cell.reps or pt_slide_nibbles(cell.effect_arg) in (0xF0, 0x0F))):
+            xy = pt_slide_nibbles(cell.effect_arg)
+            vol_override = vcol_slide(xy >> 4 or -xy, *slide_ticks(cell.speed, cell.reps))
+            op, arg16 = TOP_G, 0
+
+        # A retrigger (or, beside a plain note, the Q that sets its countdown).
+        if cell.every:
+            volume = cell.effect_arg & 0xF0 if cell.effect == 0x1B else 0
+            op, arg16 = TOP_Q, (volume | cell.every) << 8
 
         # FT2's porta speed written out (resolve_ft2_porta): G in slot 1, and
         # the volume slide of 5xy (or of A beside Mx, already folded into 5)
@@ -1714,10 +1923,9 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             g = (TOP_G, round(cell.porta_speed * 64 / 3) & 0xFFFF)
             other = None
             if cell.effect == 0x05:
-                d = encode_effect_xm(0x0A, cell.effect_arg, ch_idx, r,
-                                     amiga_mode=amiga_mode)
-                if d[0] != TOP_NONE:
-                    other = (d[0], d[1])
+                d = min_nibble14(pt_slide_nibbles(cell.effect_arg))
+                if vol_override is None and d:
+                    other = (TOP_D, d << 8)
             elif cell.effect != 0x03 and op != TOP_NONE:
                 other = (op, arg16)
             op, arg16 = g
@@ -1783,12 +1991,11 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             vol = vc_vol
             if (vol_override is not None and cell.effect == 0x0A
                     and op == TOP_NONE):
-                # A$F0 (up 15) beside a volume-column command: the column
-                # keeps its own, and the slide takes the effect slot as the
-                # nearest D can say — up 14, since D $F000 is a fine slide.
-                op, arg16 = TOP_D, 0xE000
-                vprint(f"    ch{ch_idx} row{r}: A F0 beside a volume-column "
-                       f"command → D $E000 (up 14)")
+                # A slide the column was to take, beside a volume-column
+                # command: the column keeps its own, and the slide takes the
+                # effect slot as the nearest D can say (by 14 for 15, which
+                # acts on the first tick too in Taud).
+                op, arg16 = TOP_D, min_nibble14(pt_slide_nibbles(cell.effect_arg)) << 8
         elif vol_override is not None:
             vol = vol_override
         elif cell.vol_reset is not None:
@@ -1797,7 +2004,9 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             vol = COL_EMPTY
 
         # ── Pan column resolution ───────────────────────────────────────────
-        if pan_from_vc is not None:
+        if cell.pan_edge is not None:
+            pan = pcol_set(ft2_pan(cell.pan_edge))
+        elif pan_from_vc is not None:
             pan = pcol_set(ft2_pan(pan_from_vc))
         elif (cell.pan_reset is not None
               and not (pan_override is not None and pan_override[0] == SEL_SET)):
@@ -1839,8 +2048,12 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 vprint(f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} "
                        f"on vol-env-off instrument — no free slot for its mute")
 
+        # An arpeggio with both slots to itself is exact (arpeggio_slots).
+        if cell.effect == 0 and op == TOP_J and op2 == TOP_NONE:
+            (op, arg16), (op2, arg2) = arpeggio_slots(*ft2_arpeggio(cell.effect_arg, cell.speed))
+
         # A vibrato carries its waveform beside it (mark_vibrato_waves_xm).
-        if cell.vib_wave is not None:
+        if cell.vib_wave is not None and (TOP_H in (op, op2) or TOP_K in (op, op2)):
             if op2 == TOP_NONE:
                 op2, arg2 = TOP_S, ft2_vibrato_s_arg(cell.vib_wave)
             else:
@@ -1921,10 +2134,14 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     if n_rec:
         vprint(f"  [{song_label}] {n_rec} FT2 effect-memory recall(s) resolved")
     resolve_pattern_delays_xm(per_pos, h.channels)
+    mark_clock_xm(per_pos, h.channels, h.default_speed if h.default_speed > 0 else 6)
     rewrite_restrikes(per_pos, h.channels)
     resolve_ft2_porta(per_pos, h.channels)
     rewrite_delayed_keyoffs(per_pos, h.channels, instruments)
     mark_ft2_resets(per_pos, h.channels, instruments)
+    resolve_ft2_vibrato(per_pos, h.channels, not h.linear_freq)
+    place_retrigs_xm(per_pos, h.channels)
+    mark_pan_edges_xm(per_pos, h.channels)
     if not h.linear_freq:
         n_xf = carry_extra_fine_slides_xm(per_pos, h.channels)
         if n_xf:

@@ -800,8 +800,15 @@ void te_reset_play_state(TaudEngine *e)
     /* A play starts AT its levels: nothing glides in from the last one. */
     for (i = 0; i < TOTAL_VOICES; i++) {
         e->voices[i].active = false;
+        e->voices[i].ranOut = false;
         e->voices[i].faderCur = NAN;
         e->voices[i].relArmed = false;
+        /* Q's countdown and the tremor's place, which no note resets. */
+        e->voices[i].retrigCounter = 0;
+        e->voices[i].retrigLoad = false;
+        e->voices[i].struckTick = false;
+        e->voices[i].tremorPhaseOn = true;
+        e->voices[i].tremorTickInPhase = 0;
     }
     e->releaseCapDue = false;
     e->gvolGlide.cur = NAN;

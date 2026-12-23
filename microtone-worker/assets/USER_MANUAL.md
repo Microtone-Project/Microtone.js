@@ -3655,6 +3655,13 @@ drop them. An `.it` whose samples are stereo keeps them as
 [stereo samples](#stereo-samples) — the other formats have no stereo samples to
 begin with.
 
+A `.mod` or `.s3m` is played through as ProTracker or Scream Tracker 3 would
+play it, and what you get is what is heard: a parameter of `00` is written out as
+the value it recalls, and a slide or glide gets the numbers that reach the same
+pitch on the same tick. Where the module's pattern loops, breaks and row delays
+would play in another order here, its rows are laid out in the original's, so
+such a song can have more cues than the module has orders.
+
 A Scream Tracker `.s3m` may play **AdLib** instruments beside its samples, and
 OpenMPT saves its own OPL instruments into `.it` files; both arrive as
 [OPL instruments](#opl-instruments), at the pitch, level and loudness OpenMPT
@@ -4196,7 +4203,7 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 - **No sound?** Click anywhere or press a key — browsers keep audio suspended until a user gesture. The top-bar badge shows the running sample rate.
 - **Interface language and theme** — the globe and theme buttons in the top bar; both persist. The theme button cycles dark → dim → light — dim is the default — and `?theme=dark` / `?theme=dim` / `?theme=light` in the URL forces one.
 - **Deep links** — `index.html?load=<url>` opens a `.taud` from a URL, and `player.html?load=<url>` plays one in the stand-alone player.
-- **The player** — `player.html` shows the song's title, author, tuning system, tempo and message, and its rows marching past the playhead, a column per lane with each lane's level and pan above it. Drop several songs on it and it becomes a radio, going on from song to song at random. A song that comes round to its start plays round again, as written, until it has played 2 minutes 50 seconds; the first time it comes round after that, it plays four more bars while fading out, and on the bar line that ends them the next song begins at full volume. A song that fades out — by global volume, lane volume or the volume column — is over where it fades, and the next one starts there. A song that stops by itself is followed by the next one. Every song plays at its own tempo. The Radio switch turns all of this off, and a looping song then plays as written.
+- **The player** — `player.html` shows the song's title, author, tuning system, tempo and message, and its rows marching past the playhead, a column per lane with each lane's level and pan above it. Drop several songs on it and it becomes a radio, going on from song to song at random. A song that comes round to its start plays round again, as written, until it has played 2 minutes 50 seconds; the first time it comes round after that, it plays four more bars while fading out, and on the bar line that ends them the next song begins at full volume. A song that fades out — by global volume, lane volume or the volume column — is over where it fades, and the next one starts there. A song that stops by itself is followed by the next one. Every song plays at its own tempo. The Radio switch turns all of this off, and a looping song then plays as written. Click **Cue** and **Row** under the transport to count in bars and beats instead, as in the tracker's top bar: a song first counts the way it was saved, and once you have chosen, your choice holds for every song.
 - **On a phone** — the tracker wants a keyboard and a wide screen, so a phone opens the stand-alone player instead, carrying the query string across. The player's **Open the tracker** link overrides that and the choice is remembered, and `index.html?tracker=1` does the same from a link; tablets are never redirected.
 - **The player turned sideways** — in landscape the player splits into two equal halves, the song's details and controls on the left and its rows on the right, so on a folding screen the crease falls between them rather than through either; a screen that reports its hinge gets the gap put there.
 - **Everything is local.** Clearing the browser's site data deletes your OPFS projects — export `.taud` files of anything you care about.

@@ -211,6 +211,7 @@ TOP_U    = 0x1E
 TOP_V    = 0x1F
 TOP_W    = 0x20
 TOP_Y    = 0x22
+TOP_COLON = 0xBA  # `:` — the paired slot's second argument
 TOP_FILTER_CUTOFF    = 0x05   # 5 $xxyy (TAUD_NOTE_EFFECTS.md §5/6)
 TOP_FILTER_RESONANCE = 0x06   # 6 $xxyy
 
@@ -324,6 +325,16 @@ def vol_step64(x) -> int:
     return max(0, min(VOL_MAX, 4 * int(x)))
 
 
+def vcol_slide(step, steps: int = 1, ticks: int = 1) -> tuple:
+    """`step` (0…64 scale, signed) taken `steps` times, as the volume column's
+    slide over `ticks` ticks of Taud's: the two counts differ under a row
+    delay, whose repeats some trackers slide on from their first tick."""
+    if ticks <= 0 or not step:
+        return COL_EMPTY
+    by = min(VOL_MAX, half_up(4 * abs(step) * steps / ticks))
+    return (SEL_UP if step > 0 else SEL_DOWN, by)
+
+
 def vcol_set(v255) -> tuple:
     return (SEL_SET, max(0, min(VOL_MAX, int(v255))))
 
@@ -385,6 +396,430 @@ def resolve_row_jumps(grid, rows: int, jump: int, brk: int,
                 c.effect_arg = 0
                 removed += 1
     return removed
+
+
+# ── Row flow: which rows a song plays, in which order ────────────────────────
+#
+# The trackers and Taud read the same jumps, breaks and pattern loops by
+# different rules (Taud clears its loops at every cue; ProTracker's break
+# leaves them running, and a row delay beside it skips a row; Scream Tracker 3
+# holds a break back while a loop runs). Where the two walks come out alike
+# there is nothing to do. Where they do not, the converter lays the rows out in
+# the order the source plays them (linearise_flow) and drops the commands.
+#
+# A walk is a list of [cue, row, repeats]; `end` is the index in it the song
+# goes back to, or None where it stops. `cmds(cue, row)` lists the row's
+# commands in lane order as (lane, kind, value): 'B' a jump to a cue, 'C' a
+# break to a row, 'L' a pattern loop (0 = its start), 'E' a row delay.
+
+FLOW_LIMIT = 64 * 1024       # rows; a song that plays longer never ends
+
+
+def flow_protracker(cmds, cues: int, rows: int = PATTERN_ROWS):
+    """The walk by ProTracker's rules (pt2_replayer.c tickReplayer, jumpLoop,
+    positionJump, patternBreak, patternDelay). None if it never ends."""
+    seq, seen = [], {}
+    start, count = {}, {}
+    pos = row = 0
+    brk, flag, jump = 0, False, False
+    armed = left = 0            # pattDelTime, pattDelTime2
+    held = []
+    while pos < cues:
+        fresh = left == 0
+        if fresh:
+            if (pos, row) in seen and not any(count.values()):
+                return seq, seen[(pos, row)]
+            if len(seq) >= FLOW_LIMIT:
+                return None
+            seen.setdefault((pos, row), len(seq))
+            seq.append([pos, row, 0])
+            held = cmds(pos, row)
+        else:
+            seq[-1][2] += 1
+        for ch, kind, val in held:
+            if kind == 'L':
+                if val == 0:
+                    start[ch] = row
+                    continue
+                if count.get(ch, 0) == 0:
+                    count[ch] = val
+                else:
+                    count[ch] -= 1
+                    if count[ch] == 0:
+                        continue
+                brk, flag = start.get(ch, 0), True
+            elif not fresh:
+                continue
+            elif kind == 'B':
+                pos, brk, jump = val - 1, 0, True
+            elif kind == 'C':
+                brk, jump = val, True
+            elif kind == 'E':
+                armed = val + 1
+        row += 1
+        if armed:
+            left, armed = armed, 0
+        if left:
+            left -= 1
+            if left:
+                row -= 1
+        if flag:
+            row, brk, flag = brk, 0, False
+        if row >= rows or jump:
+            row, brk, jump = brk, 0, False
+            pos += 1
+            if pos >= cues and row and (0, row) not in seen:
+                pos = 0         # the last order's break goes on into the first
+    return seq, None
+
+
+def flow_taud(cmds, cues: int, rows: int = PATTERN_ROWS):
+    """The walk by Taud's (row.c te_advance_row_position, effects.c B, C,
+    S $Bx, S $Ex), the last cue halting."""
+    seq, seen = [], {}
+    start, count = {}, {}
+    pos = row = 0
+    while True:
+        if (pos, row) in seen and not any(count.values()):
+            return seq, seen[(pos, row)]
+        if len(seq) >= FLOW_LIMIT:
+            return None
+        seen.setdefault((pos, row), len(seq))
+        reps = next((v for _, k, v in cmds(pos, row) if k == 'E'), 0)
+        seq.append([pos, row, reps])
+        b = c = None
+        local = False
+        for rep in range(reps + 1):
+            for ch, kind, val in cmds(pos, row):
+                if kind == 'B':
+                    b = val if b is None else b
+                elif kind == 'C':
+                    c = val if c is None else c
+                elif kind == 'L':
+                    if val == 0:
+                        start[ch] = row
+                    elif count.get(ch, 0) == 0:
+                        count[ch] = val
+                        c, local = start.get(ch, 0), True
+                    elif rep == 0:
+                        count[ch] -= 1
+                        if count[ch] > 0:
+                            c, local = start.get(ch, 0), True
+        if b is None and c is not None and local:
+            row = c
+            continue
+        if b is None and c is None and row + 1 < rows:
+            row += 1
+            continue
+        if b is None and pos + 1 >= cues:
+            return seq, None
+        pos, row = (b if b is not None else pos + 1), (c or 0)
+        start, count = {}, {}
+        if pos >= cues:
+            return seq, None
+
+
+def flow_segments(seq: list, end, rows: int = PATTERN_ROWS) -> list:
+    """Cut a walk into runs of consecutive rows of one cue: [first index,
+    cue, first row, rows]. A run starts where the song goes back to."""
+    out = []
+    for i, (cue, row, _) in enumerate(seq):
+        last = out[-1] if out else None
+        if (last is None or i == end or cue != last[1] or
+                row != last[2] + last[3] or last[3] >= rows):
+            out.append([i, cue, row, 1])
+        else:
+            last[3] += 1
+    return out
+
+
+def flow_screamtracker(cmds, cues: int, rows: int = PATTERN_ROWS):
+    """The walk by Scream Tracker 3's rules (st3play digread.c dorow,
+    digcmd.c s_patloop): ONE pattern loop for the whole song, forgotten at
+    every new pattern but for its count; a loop that is over starts the next
+    one on the row after it; and a jump or break waits while a loop runs.
+    `cmds` lists a row in the order ST3 runs its channels. None if it never
+    ends. (A row delay beside a break is taken to finish first: st3play breaks
+    once more on every repeat, which no song can have meant.) A break in the
+    last order is followed into the first where that row is still to be played;
+    else the song is over."""
+    seq, seen, played = [], {}, set()
+    start, count = -1, 0
+    pos = row = 0
+    leave, to, first = False, None, 0
+    while pos < cues:
+        if (pos, row, start, leave) in seen and count == 0:
+            return seq, seen[(pos, row, start, leave)]
+        if len(seq) >= FLOW_LIMIT:
+            return None
+        seen.setdefault((pos, row, start, leave), len(seq))
+        played.add((pos, row))
+        held = cmds(pos, row)
+        reps = next((v for _, k, v in held if k == 'E' and v), 0)
+        seq.append([pos, row, reps])
+        back = None
+        for _ in range(reps + 1):
+            for _, kind, val in held:
+                if kind == 'B':
+                    leave, to = True, val
+                elif kind == 'C':
+                    leave, first = True, val
+                elif kind == 'L' and val == 0:
+                    start = row
+                elif kind == 'L':
+                    if count == 0:
+                        count, start = val + 1, max(start, 0)
+                    if count > 1:
+                        count, back = count - 1, start
+                    else:
+                        count, start = 0, row + 1
+        row = row + 1 if back is None else back
+        if row >= rows or (leave and count == 0):
+            pos, row = pos + 1 if to is None else to, first
+            if pos >= cues and to is None and row and (0, row) not in played:
+                pos = 0         # the last order's break goes on into the first
+            leave, to, first, start = False, None, 0, -1
+    return seq, None
+
+
+def lay_out_walk(grids: list, seq: list, end, lanes: int, blank, strip) -> tuple:
+    """The rows in the order the source plays them, as cues of their own with
+    no jump, break or pattern loop left. `blank()` makes an empty cell and
+    `strip(cell, repeats)` a copy without its flow command, a row delay's set
+    to `repeats`. Returns (grids, cue lengths, the cue the song goes back to
+    or None)."""
+    out, lengths, back = [], [], None
+    for first, cue, row, count in flow_segments(seq, end):
+        if first == end:
+            back = len(out)
+        grid = [[blank() for _ in range(PATTERN_ROWS)] for _ in range(lanes)]
+        for ch in range(min(lanes, len(grids[cue]))):
+            for k in range(count):
+                grid[ch][k] = strip(grids[cue][ch][row + k], seq[first + k][2])
+        out.append(grid)
+        lengths.append(count)
+    return out, lengths, back
+
+
+# ── A lane of Taud, as the rows written so far leave it ──────────────────────
+
+class TaudLane:
+    """The pitch side of one lane, so that a converter which follows its
+    source's own playback can write the slide that brings Taud where the
+    source is. Pitches are note-word units (floats, to the sixteenth).
+
+    Taud differs from the period trackers in two ways this puts right:
+
+    - G counts in pitch, not in periods (engine spec §3.4), so one 3xx speed is
+      another G at every pitch: 1 period is 2 cents at C-1 and 15 at B-3.
+    - A glide runs on to its target by itself; a tracker's stops with the last
+      row that carries the command. The last row's target is therefore the
+      pitch the source gets to, and a later 3xx names the target again.
+    """
+    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'g', 'hu')
+
+    def __init__(self):
+        self.pitch = 0.0
+        self.target = None      # an unfinished glide's
+        self.inst = 0
+        self.active = False
+        self.retrig = 0         # Q's countdown, which only a note beside a Q loads
+        self.g = 0              # G's memory (L reads it)
+        self.hu = (0, 0)        # H's (K reads it)
+
+    def strike(self, pitch: float, inst: int = 0) -> None:
+        self.pitch, self.target, self.active = pitch, None, True
+        if inst:
+            self.inst = inst
+
+    def slide(self, want: float, ticks: int, limit: int = 0xEFFF) -> tuple:
+        """The Amiga-mode E/F that brings the lane to `want` over `ticks`
+        slide ticks: (op, periods a tick), or (TOP_NONE, 0)."""
+        if ticks <= 0:
+            return (TOP_NONE, 0)
+        here = amiga_period(self.pitch)
+        step = half_up(abs(here - amiga_period(want)) / ticks)
+        if step == 0:
+            return (TOP_NONE, 0)
+        step = min(step, limit)
+        up = want > self.pitch
+        there = max(1.0, here - step * ticks if up else here + step * ticks)
+        self.pitch = note_pitch(amiga_pitch(there))
+        return (TOP_F if up else TOP_E, step)
+
+    def glide(self, goal: float, end: float, arrives: int, ticks: int,
+              goes_on: bool) -> tuple:
+        """One row of a tone portamento: toward `goal`, standing at `end` when
+        the row is over, there at slide tick `arrives` (0 = not in this row).
+        `goes_on`: the next row slides on too. Returns (note to write or 0,
+        G's argument)."""
+        if ticks <= 0:
+            return (0, 0)
+        stop = goal if arrives else end
+        dist = abs(stop - self.pitch)
+        if arrives:
+            speed = math.ceil(dist / min(arrives, ticks) - 1e-9)
+        else:
+            speed = half_up(dist / ticks)
+        speed = max(1, min(0xFFFF, speed))
+        aim = goal if arrives or goes_on else end
+        note = 0 if self.target == aim else aim
+        travelled = min(speed * ticks, abs(aim - self.pitch))
+        self.pitch = note_pitch(self.pitch + (travelled if aim > self.pitch else -travelled))
+        self.target = None if self.pitch == note_pitch(aim) else aim
+        self.g = speed
+        return (note, speed)
+
+    def run_retrig(self, every: int, ticks: int, load: int = None) -> tuple:
+        """What Q with the interval `every` does over a row of `ticks` ticks
+        (a row delay's repeats included): (the ticks it strikes on, where its
+        countdown stands after them). The countdown is Impulse Tracker's: it
+        goes on from the last row with a Q, and a note loads it at tick `load`
+        (None = no note on the row)."""
+        count, hits = self.retrig, set()
+        for t in range(ticks):
+            if t == load:
+                count = every
+                continue
+            count -= 1
+            if count <= 0:
+                count = every
+                hits.add(t)
+        return hits, count
+
+    def fit_retrig(self, want, ticks: int, load: int = None, then: int = None) -> int:
+        """The interval with which Q comes nearest to striking at the ticks
+        `want`. A strike too many costs most, then one missing, then one at a
+        tick beside its own: a roll at its own pace a tick late is nearer than
+        one twice as fast. Between equals, the interval that leaves the
+        countdown ready for tick `then` of the next row with a Q, then the
+        plainest. 0 where leaving Q out comes nearer. Moves the countdown."""
+        want = set(want)
+        first = min(want, default=0)
+        plain = first - load if load is not None else min(
+            (b - a for a, b in zip(sorted(want), sorted(want)[1:])), default=first)
+        best = None
+        for y in range(1, 16):
+            hits, count = self.run_retrig(y, ticks, load)
+            off = sum(min((abs(h - w) for h in hits), default=ticks) for w in want)
+            miss = 2 * max(0, len(hits) - len(want)) + max(0, len(want) - len(hits)) + off / 2
+            late = abs(count - 1 - then) if then is not None else 0
+            key = (miss, late, y != plain, y)
+            if best is None or key < best[0]:
+                best = (key, count)
+        if best[0][0] > len(want):
+            return 0
+        self.retrig = best[1]
+        return best[0][3]
+
+
+def settle_retrigs(rows: list) -> None:
+    """Q's intervals for one lane, over its rows in play order. A row is a dict:
+    `ticks` (its length, a delay's repeats included), `load` (the tick its note
+    is struck, None without one) and, where the source retriggers, `want` (the
+    ticks it strikes on); each of those gets `every`, the interval (0 = write no
+    Q). A row that strikes a note, has no Q and says `free` may get `every` too:
+    a Q that strikes nothing there and only sets the countdown going for the
+    first retrigger after it."""
+    lane, last = TaudLane(), None
+    for i, row in enumerate(rows):
+        if 'want' not in row:
+            if row['load'] == 0:
+                last = row if row.get('free') else None
+            continue
+        want, load = set(row['want']), row['load']
+        want.discard(load)
+        then = next((min(r['want'], default=None) for r in rows[i + 1:]
+                     if 'want' in r and r['load'] is None), None)
+        if want and load is None and last is not None:
+            first = min(want)
+            if first + last['ticks'] <= 15 and lane.retrig != first + 1:
+                last['every'], lane.retrig = first + last['ticks'], first + 1
+        row['every'] = lane.fit_retrig(want, row['ticks'], load, then) if want else 0
+        last = None
+
+
+# ── A Taud cell in the making ────────────────────────────────────────────────
+
+class LaneCell:
+    """`fx` holds up to two (op, arg)."""
+    __slots__ = ('note', 'inst', 'vol', 'pan', 'fx')
+
+    def __init__(self):
+        self.note, self.inst, self.vol, self.pan, self.fx = NOTE_NOP, 0, COL_EMPTY, COL_EMPTY, []
+
+    def add(self, op: int, arg: int, front: bool = False) -> bool:
+        if op == TOP_NONE:
+            return True
+        if len(self.fx) >= 2:
+            return False
+        self.fx.insert(0 if front else len(self.fx), (op, arg))
+        return True
+
+
+def pack_lane(rows: list, default_pan: int = None) -> bytes:
+    """One lane's pattern from its LaneCells. A plain trigger's volume is the
+    instrument's own (Default Note Volume, byte 196), so the volume column is
+    written only where the module says something."""
+    out = blank_pattern()
+    for r, c in enumerate(rows):
+        if c is None:
+            continue
+        pan = c.pan if c.pan != COL_EMPTY or r or default_pan is None else pcol_set(default_pan)
+        (op, arg), (op2, arg2) = (c.fx + [(TOP_NONE, 0)] * 2)[:2]
+        put_cell(out, r, note=c.note, inst=c.inst, vol=c.vol, pan=pan,
+                 fx=op, arg=arg, fx2=op2, arg2=arg2)
+    return bytes(out)
+
+
+# The engine's Amiga mode: period 428 at C4 (tables.c).
+def amiga_period(pitch: float) -> float:
+    return 428.0 * 2.0 ** (-(pitch - TAUD_C4) / 4096.0)
+
+
+def amiga_pitch(period: float) -> float:
+    return TAUD_C4 + 4096.0 * math.log2(428.0 / period)
+
+
+def lfo_speed_byte(nibble: int, moving: int, ticks: int) -> int:
+    """A tracker's 4-bit vibrato or tremolo speed as H's or R's byte. Taud's
+    oscillator moves on every tick, as Impulse Tracker's does; ProTracker's,
+    ScreamTracker's, FastTracker's and Old Effects' stand still on a row's
+    first, so the byte (17 for each of theirs) is scaled to the ticks theirs
+    moves on. The shapes then go by at the same pace, Taud's a step or two
+    ahead: that is by design (TAUD_CONVERSION_NOTES.md §1.12)."""
+    if nibble == 0 or moving <= 0:
+        return 0
+    return max(1, min(255, half_up(17 * nibble * moving / ticks)))
+
+
+def it_panbrello_arg(arg: int) -> int:
+    """Impulse Tracker's Yxy as Y's argument. Its oscillator moves x of 256
+    steps a tick, a quarter of its vibrato's pace, and swings 2y of the pan's
+    64 to each side (IT_M_EFF.INC InitCommandY, CommandY); Y's peak is 127/128
+    of 255 for each of depth."""
+    x, y = arg >> 4 & 0xF, arg & 0xF
+    return (half_up(17 * x / 4) << 8) | 8 * y
+
+
+def period_depth_byte(swing: float, period: float) -> int:
+    """H's depth byte for a vibrato that swings `swing` periods to each side
+    of a note at `period` (same scale): H's peak is 127/64 note-word units for
+    each of depth, wherever the note is."""
+    if swing <= 0 or period <= 0:
+        return 0
+    units = 4096.0 / math.log(2) * swing / period
+    return max(1, min(255, half_up(units * 64 / 127)))
+
+
+def arpeggio_slots(x: int, y: int) -> tuple:
+    """A tracker's semitone arpeggio as J's extended form, ((op, arg), (op,
+    arg)): two sixteen-bit offsets, J's own and the paired `:`'s, each to a
+    note-word unit (0.3 cents) where the plain form's bytes are 75 cents apart.
+    An offset of 0 would recall the last one, so none is written as 1."""
+    def units(semitones):
+        return max(1, half_up(semitones * 4096 / 12))
+    return ((TOP_J, units(x)), (TOP_COLON, units(y)))
 
 
 def pcol_set(az, el=0) -> tuple:
@@ -626,6 +1061,12 @@ def pt_slide_nibbles(xy: int) -> int:
     up = (xy >> 4) & 0xF
     return (up << 4) if up else (xy & 0xF)
 
+def min_nibble14(xy: int) -> int:
+    """A volume slide's byte with 15 made 14: Taud's D, K and L take a slide by
+    15 on the row's first tick as well, as Impulse Tracker does."""
+    return {0xF0: 0xE0, 0x0F: 0x0E}.get(xy, xy)
+
+
 def pt_volume_slide(arg: int) -> tuple:
     """ProTracker / FastTracker 2 `Axy` (volume slide) → (taud_op, arg16,
     vol_override, pan_override), the shape encode_effect returns.
@@ -633,14 +1074,15 @@ def pt_volume_slide(arg: int) -> tuple:
     The two trackers read Axy alike and NOT as ScreamTracker reads Dxy: the up
     nibble wins whenever it is set (`A35` slides up 3), and an $F nibble is an
     ordinary speed of 15, never a fine slide (fine slides are EAx / EBx).
-    Taud's D takes ST3's reading — D $F000 and D $xF00 are fine slides, both
-    nibbles set slides neither way — so the arg is reduced to the one nibble
-    that acts, and up-by-15 (D's only collision) goes to the volume column's
-    slide up instead, which steps the same per non-first tick.
+    Taud's D takes Impulse Tracker's reading — D $Fx00 and D $xF00 are fine
+    slides, both nibbles set slides neither way, and a slide by 15 acts on the
+    row's first tick too, where these trackers rest — so the arg is reduced to
+    the one nibble that acts, and a slide by 15 goes to the volume column
+    instead, which rests on that tick.
     """
     xy = pt_slide_nibbles(arg)
-    if xy == 0xF0:
-        return (TOP_NONE, 0, (SEL_UP, vol_step64(0xF)), None)
+    if xy in (0xF0, 0x0F):
+        return (TOP_NONE, 0, vcol_slide(15 if xy == 0xF0 else -15), None)
     if xy:
         return (TOP_D, xy << 8, None, None)
     return (TOP_NONE, 0, None, None)

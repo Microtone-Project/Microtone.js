@@ -23,16 +23,18 @@ import { tempoOf } from "./songfacts.js";
 export const WALK_LIMIT_SEC = 20 * 60;
 
 /**
- * Walk song `songIndex` of a parsed file (`parseTaud`'s result).
- * Returns `{ seconds, tempo, minTempo, maxTempo, ending }`, `ending` one of
- * "seam" (looped, then the radio faded it out over 4 bars), "fade" (it faded
- * out, then looped or stopped), "end" (the song stopped itself) or "limit"
- * (none of them, within WALK_LIMIT_SEC).
+ * The walk itself, a chunk at a time: renders one, says what the radio makes
+ * of it, and yields `{ n, eng, ts, ev }` — the chunk's number, the engine
+ * just after it (its mix bus still holding the chunk) and the watch's word.
+ * It ends after the chunk that ends the song, or at `limitSec`; its return
+ * value is walkSong's result. prerender.js records the audio off it, so the
+ * file the Hub plays is the song the walk measured.
  */
-export function walkSong(parsed, songIndex = 0, { limitSec = WALK_LIMIT_SEC } = {}) {
+export function* walkChunks(parsed, songIndex = 0, { limitSec = WALK_LIMIT_SEC, monitor = 0 } = {}) {
   // The engine with views (engine.js), for the lanes' volumes writtenLevel reads.
   const eng = new TaudEngine(SAMPLING_RATE);
   loadIntoEngine(eng, parsed, songIndex);
+  if (monitor) eng.setMonitorMode(0, monitor);
   eng.setCuePosition(0, 0);
   eng.setTrackerRow(0, 0);
   eng.play(0);
@@ -55,6 +57,7 @@ export function walkSong(parsed, songIndex = 0, { limitSec = WALK_LIMIT_SEC } = 
     const ev = watch.observe({
       cue: ts.cuePos, row: ts.rowIndex, playing: eng.isPlaying(0), dt, level: writtenLevel(eng),
     });
+    yield { n, eng, ts, ev };
     if (ev === "seam" || ev === "fade" || ev === "end") { ending = ev; n++; break; }
   }
   // A sum of thousands of chunk-long products leaves float noise in the last
@@ -68,4 +71,19 @@ export function walkSong(parsed, songIndex = 0, { limitSec = WALK_LIMIT_SEC } = 
     maxTempo: maxTempo ? round(maxTempo) : tempo,
     ending,
   };
+}
+
+/**
+ * Walk song `songIndex` of a parsed file (`parseTaud`'s result).
+ * Returns `{ seconds, tempo, minTempo, maxTempo, ending }`, `ending` one of
+ * "seam" (looped, then the radio faded it out over 4 bars), "fade" (it faded
+ * out, then looped or stopped), "end" (the song stopped itself) or "limit"
+ * (none of them, within WALK_LIMIT_SEC).
+ */
+export function walkSong(parsed, songIndex = 0, { limitSec = WALK_LIMIT_SEC } = {}) {
+  const walk = walkChunks(parsed, songIndex, { limitSec });
+  for (;;) {
+    const { value, done } = walk.next();
+    if (done) return value;
+  }
 }

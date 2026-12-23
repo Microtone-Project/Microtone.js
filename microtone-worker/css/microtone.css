@@ -5580,7 +5580,7 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
   background-blend-mode: normal, var(--air-line-mix), screen, screen, normal;
   border: 8px solid transparent;
   box-shadow:
-    0 0 0 1px rgba(8, 36, 84, 0.55),
+    0 0 2px 0.2px rgba(8, 36, 84, 0.55),
     0 10px 30px rgba(8, 44, 98, 0.35), var(--air-drop);
 }
 [data-theme="airy"] :is(.ctxmenu, .banner) { border-width: 5px; }

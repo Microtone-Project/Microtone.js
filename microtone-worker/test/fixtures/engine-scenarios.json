@@ -4,17 +4,17 @@
     "play: Daisy_bell (lyrics + chains)": {
       "file": "assets/demo_projects/Daisy_bell.taud",
       "chunks": 3000,
-      "f32": "6fdb34c3e50ecd7062ba355eb3481ffa354cd176271674460c86f263f53bf785",
-      "u8": "89e6d1c8450c8ec00ce4d3d02aa55c2e22ed704602fa5cf90ca836d5c7e93d6e",
-      "notes": "a156270bde4dc10f101146b4f811cd6077be412a2d551d5bf47c7e04aea0dfca",
-      "peak": 0.822
+      "f32": "046d1bb58cf90e563fb9e622aba817dfb81bba54bc84184ef202d0754d35f38e",
+      "u8": "9f6817ede0c3e00cd46725d3907d6e96223f501774cee5ec0590c20e13a3c5a9",
+      "notes": "60cec0bfbe8eddb3872dd9bba6bb52032081563bd88887579b05a838443f4ff3",
+      "peak": 0.826
     },
     "play: Troll_Chord": {
       "file": "assets/demo_projects/Troll_Chord.taud",
       "chunks": 3000,
-      "f32": "ca1b8e0d05df96b7bb63ae6581fbf040403193882531737958504a7156cfefef",
-      "u8": "75f5ee19f9ca1e4ab83f6a27911307925571586eeb40c60663bb838773755ff5",
-      "notes": "68128dca76317ebeb0e3547b0528f811efc79fcbeeed3803242f05dcb4ad8411",
+      "f32": "82ad79fc46a699ec1c8b04bc15653ca11fb291f0332b1e36dada2b3774982525",
+      "u8": "feabf53ce1b18173cd2c7e9fcbfec249bbac90e3d3f9736da8632b6b28bd4e94",
+      "notes": "42052282c27b0e2da226a2746d1511ae3c6b24b9925c7ba131de97d5833867bb",
       "peak": 0.891
     },
     "play: every song of WHEN_AMBI": {
@@ -28,40 +28,40 @@
     "jam on a stopped transport": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 745,
-      "f32": "db561c5f7dfed6419b13d071d5b74224b8e86ece7bcdb4ea03eeaf1dc9d1ca8a",
-      "u8": "a66fe7032a49683192fe7e57442bba6077dbfc8428588b62bf0e7d35fc84924a",
+      "f32": "fd8edb4eacbe78b330bbeeb7e3cb6e60b10429348fded7727058775e369ddd57",
+      "u8": "37a6cae4641ef5b21b180ee0c47e69d277b300b46c446f8f5459cb44c2bfab98",
       "notes": "7513e38418c43828f7ac0a9ced453dd3c4107553ba8f2571d96ecb35ff74af6c",
-      "peak": 0.565
+      "peak": 0.562
     },
     "jam every instrument of 16uba_baion": {
       "file": "assets/demo_projects/16uba_baion.taud",
       "chunks": 560,
-      "f32": "bcdf34dff9ad4ceeaa4935721ac0226ba5ca8282520b66e7b62c69c2b3248da7",
-      "u8": "b98b80f9d63b7f8e48afbc129aae8d5420f828c5b043dcab162ee9b02c903959",
+      "f32": "9f3aaf8aa947ac03f57ebefc7c91a28f6d4d91387e88115a3a27776102def884",
+      "u8": "b1f63f5140edc76629a343a8b6fc42ebaee5c172102719319a670bb16dd73d5d",
       "notes": "b03c55f892f9b08498d92107c9f199f44417e846ec2fd87b1cf42f2bac2065b2",
       "peak": 0.955
     },
     "jam a lyric instrument": {
       "file": "assets/demo_projects/Daisy_bell.taud",
       "chunks": 1380,
-      "f32": "bb183e61d4275e01c8992525a359a6a710fb43e037d958c736daf137a79ebaf7",
-      "u8": "7f1c76b0bb7b1746c45daa66dd7a3be97a139f8e8233e2d6f5508f82af96124b",
-      "notes": "75eb90ea87dd5fd2bd6d1d9977684ef802a9c0cfd8dbc051df986a12f99956fe",
-      "peak": 0.553
+      "f32": "64d0e101bf53f64af3610b8b27de2adae839be5dc7f78764226317664963e12b",
+      "u8": "5916cd0fc6e11abe2ed28229dfbabf96225c8c66bd8881800546d5c12a4655f8",
+      "notes": "da3517597b1927d57383cb4a2729af4ad94ad55cc070ef320b9e01c9dea4ac6b",
+      "peak": 0.551
     },
     "jam the formant voices of Temjin_speaki": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 2120,
-      "f32": "95d2ea7830c6329eff3009cba8b72a70f1d17c97124d39b005905e27f8aa1d68",
-      "u8": "387cc46cf45fc6acfaaf2956edbb543109366f69d9a5a8f4e15840d367f78d11",
-      "notes": "ae945b93a2bd41fba4d9a56397ac950b085de4441e9a1c0b73a62fc4811b7265",
+      "f32": "886bdbf7b22a351533c8b936bc16d2710f1796ae13e892a527dc0a3bf7354102",
+      "u8": "2de386497c9b3502c214a16febe72cc6308feeb5669291801c1268f06f3b61f3",
+      "notes": "0b35304527d7b341ac144ec9c5425915f849b28b8b859ac8270553890c830723",
       "peak": 0.605
     },
     "jam over playback, stop, play again": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 778,
-      "f32": "ed3c63b87e417c7fbbe207d8e0aabaed31ac14e05b081ce1120bafdac3fa38e9",
-      "u8": "0f86943e08d462f9c3548a19f06222d89e7f8def6c641ed1387fe9f15580e8f7",
+      "f32": "5753de377c5144863cf2b43f035133cbae4eb68cde4d3dbfb85a88c50abe3801",
+      "u8": "388cf74769e1549b2476cf6b69ba3e6631866061b07ff37af2e46ada34efd115",
       "notes": "d2f813e1ea1bf98ddfd7b1f9fb41f0bd9906f934a235ef32320ba77ff42db170",
       "peak": 0.579
     },
@@ -76,33 +76,33 @@
     "chase to a row": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1320,
-      "f32": "931d2525f5d1e02e9fc036927b33051156784502c674425bb0c535be01035cad",
-      "u8": "7a5a3083f6bbc7a66c5c959872b2c0e1ba23dd6732b75b8d958e439e540a7360",
-      "notes": "7da3e3bc76358609828aa40520b2d97bf7180fd225093d4431476c8bee1bd0d1",
-      "peak": 0.958
+      "f32": "0246a1825c4ef3465048e9d78960ced5fec9273bc3038ffac16a7f74329ef38f",
+      "u8": "ef76faa56008650ab8e1507775211c4fa0efc6ae610128d9d6fe0cdcb0bb8e19",
+      "notes": "c277c8e2b5df53c7570a37aacd3b4cfb2a70bc8d77bc658ba732ce5036c67510",
+      "peak": 0.945
     },
     "chase through Zeta_valley and Temjin_speaki": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 1820,
-      "f32": "7bea815fcc2044abeb1628ed462efa54c3db5cf405475b9d4da936565f795dc0",
-      "u8": "ef85e6080205e68b682d9bcdb79a1ae28a214de9a47a818345b36cd09e8682fd",
-      "notes": "c2869695dca573483b3fc1780596ddd3640f6737c26717233aa8aed8d9ca874e",
-      "peak": 0.925
+      "f32": "0bcb2bc942de40b0c38b1ad90c8ec6bdfbae454233693784c98a2d233e9fe496",
+      "u8": "49af69a40759208895e8c9854682a0d5fc8bd916c854a6fb800029ebad0ba7e6",
+      "notes": "3384abf43623421800364457339138ddf02bb5c0f383d768c1e5212216e9ee2c",
+      "peak": 0.917
     },
     "start at a row without chasing": {
       "file": "assets/demo_projects/16uba_baion.taud",
       "chunks": 968,
-      "f32": "4dae613cc5360563ed9781528f4705e4d2b7e8b2955d5cc59883603bca685afe",
-      "u8": "53ee2c66b27fc58320eac37f6d43df29e51b8a9de43b7c42620fe71030acfe4c",
+      "f32": "dee4d48bf608b92aea592cf9ba3efcfd72911b05bbe889eac5912d928c8c49d4",
+      "u8": "a24fa2cea5071a9637fd1619bdbd5c729cfba749b740457d88a2f57c955e72fc",
       "notes": "d46c5e312ead23840d0497c8fb5973bfc082ac75701015261a7c252bd37480e7",
       "peak": 0.977
     },
     "the desk: faders and mutes under playback": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 900,
-      "f32": "84da8a7d09a6b3ca9f818e6ce42b933508670fcf4a9cc64f948ac5fa7c8f118a",
-      "u8": "fc24b42d37c99be6ff747bf3bbc99546e026522acd3375c9548ea2151bfc6f26",
-      "notes": "7a1fd68041fbdd1f25a3e372834e43696c8f4ae273ab5c3568106e39412ccba1",
+      "f32": "171fcbe620d6c24159fee38de193257e5cc7434e84b9c71fdea5771d6c6daa56",
+      "u8": "0d583041e345cd4204d2528e9d78aee9b62cf662b0d21ebce9c9aaeb8a8b6439",
+      "notes": "8167793cf0bf10ccd7b3d5d59599474cc1ea231c9f3d76c869ffe57c8fa25f15",
       "peak": 0.558
     },
     "the song's parameters moved under playback": {
@@ -116,16 +116,16 @@
     "an instrument re-uploaded while its notes sound": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 836,
-      "f32": "4248a3bddfd1f7ce31acccff7a74de508eac428e6ae992e7c9d6ccab03da24c3",
-      "u8": "e3649304c1f9f1700376cd206371e4bd7f03c08193a6029e38be3faa4bd0a836",
-      "notes": "d84de7ae196191f083f97d724b935723287ed3f83192f6b3a9aa459fc3434bbd",
-      "peak": 0.736
+      "f32": "e803780206fee207e064776309513d433f6c9baa6bfb87fea4797b5bfc16029f",
+      "u8": "bcf3970baec09630e3255e9f7dd29914be1a87c32cebf10848145ea3f87fad27",
+      "notes": "d0f5531cb05fdda8e6e0d1bb18d1de3e313f208f78ee8c03924b6d40ce2eb36a",
+      "peak": 0.734
     },
     "patches and records re-uploaded hundreds of times under playback": {
       "file": "assets/demo_projects/16uba_baion.taud",
       "chunks": 800,
-      "f32": "5a42b1cacce072537c2a2778a73fc5963c9b38519c50347de49a97810a30ebd0",
-      "u8": "9433f2bf888c5d994a02100278e5efa7c807a273237033b89438847e5f1ab8de",
+      "f32": "9d7920a2b81e0fce3efb66ac415661a41aa735689947ef85b30833683fd05380",
+      "u8": "29cb0f887c0085911c517d616d8f1a865bd8a2bc2229f6f7347f879c601a14b2",
       "notes": "5ef0188c6619ed085b6b478cd1cbcd8cbe6bafa2ab4210498f6297c7c1563879",
       "peak": 0.693
     },
@@ -148,66 +148,66 @@
     "the Mixing tab's meters on two instruments' chains": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 1140,
-      "f32": "8f5ace67e0cbac05eb783ac322a9231c4e142cea91ea6003def741ac1447564f",
-      "u8": "b73d09e6e6c7d6877f6ac1a3783efc2bdda29f9941483622dd45d4112ae53b92",
-      "notes": "0e71dcdc668c2dad5ccff6733da0d1e0de9cde1e7171d31698693fabfee33dea",
-      "peak": 0.716
+      "f32": "f56b0bd02061b4d5087c51b8ecf71a0466fd089b4e9a2206bc316b4718ed0e8a",
+      "u8": "588a2ea077921cb4c8e11c39cda6e133cd00f0b97fd548cd09224c544e1ce76c",
+      "notes": "f200928af47d6d54a1720b40745c8f4c778df58c22bd2e27df4747117c9edadf",
+      "peak": 0.713
     },
     "chains, mastering and lyrics pushed again under playback": {
       "file": "assets/demo_projects/Daisy_bell.taud",
       "chunks": 1300,
-      "f32": "5ee3efa550a3b7022bd9af604eb71ad80f1314b0750ede5f4d9dee5cc0bf7556",
-      "u8": "a104b0632636958a4b056da802990cfb80d2dad95edcec21b9540b667d960a93",
-      "notes": "9984c5120344e3e5d9d3281fcb8db20f40d8d5d538b185d4bc9fec14ba80fa78",
-      "peak": 0.69
+      "f32": "908091c183746bd7db74ef9d12d8717fc99fdfb94f819881fd29b54891684e7d",
+      "u8": "e1f8c3e26104ec6dfb9524096acb5a3b72b41c9d84e31868004a00093743109e",
+      "notes": "bb3b064a073ab47191085d7489e4962c423944643ed10dc0eb481ac2ac105fff",
+      "peak": 0.683
     },
     "pitch extensions installed, outdated by an edit, and taken away": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1300,
-      "f32": "fff5b6c4c6a5c9b3b41ffb3e5e210b4ad1b4bba3c012600efc513296aa771f6f",
-      "u8": "c2ce1c213218ad538a1bc7671b3403a69d50826b9dcacfa98a8f2d5d40ff76bc",
-      "notes": "10a4946cc5924176211d9fa31a6987c81d4c8649a366090bc565a9b17a2eb6eb",
-      "peak": 0.946
+      "f32": "cc4febe4678ac79e4cade98ddff90e01b7fa8b4a7d25707a59901245c643c856",
+      "u8": "478253add2a6d861d04272eb423ce68e2cd32c89f0d25813bb945a4a6770ccbf",
+      "notes": "8070ab35ced4a42c0689f0a43f30a984fb9419f1acc7d74929a7d992407da569",
+      "peak": 0.976
     },
     "FM racks at their own rate: feedback, a filtered modulator, chip operators, ghosts": {
       "file": "assets/demo_projects/Troll_Chord.taud",
       "chunks": 2100,
-      "f32": "08579cfabff476110b80c39ac402a903d56d3f31bfe152fe52abbf739ad1fe3e",
-      "u8": "51b979c9832cb7d2137bc1c700dd27a936d47dbc4c7d705df5b8455f46ffcb56",
-      "notes": "70a17af39bdde25f3865ebca87058ba39ea052b7e75bde8b176007cd2c588867",
+      "f32": "fa400a0c56bbb70124625a240c8e330f82f3cba59283659c7fba236bd32bdb6c",
+      "u8": "08347eb72bddb8c71eca99428e32a4eafbb1099e24912f08cee6add024298698",
+      "notes": "49f9c1a91a12aef36a92f900eb72f9ea464f1e192156039684ee25f2b3a405f2",
       "peak": 0.891
     },
     "a full reset and a second file": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 503,
-      "f32": "89cb289f74f85956785624eb8cc3bbbd46707d6775dd70c91a5374857372fc5e",
-      "u8": "4f2549b4d5778e0180bb2e66b36fa3df3e3fcffeb0cd90d1c96620b78daf5d57",
-      "notes": "adf99a5d55ecba56022b05a84a4b16f2c4cb7240d488d1e5faa2f4c9af87214e",
-      "peak": 0.692
+      "f32": "902e507e5bad7c9ede2ffe7a317c7fe8863287421efb8805723e3a242f0b3a7e",
+      "u8": "b47c8720d31931c59bdc8bb1554a1e34b127f25401eb745a1b555e3a6a3d2bba",
+      "notes": "823d8c7dc053a8575468f8dcb86bcc9cc347aa31b8a1898581396ebed93bbca0",
+      "peak": 0.691
     },
     "the Mastering view metering a chain that works hard": {
       "file": "assets/demo_projects/16uba_baion.taud",
       "chunks": 760,
-      "f32": "a7759223a6fcc8136ecedbe4251d90561361469325309f5dddfa81eca8e52a23",
-      "u8": "b5369c0afb611ab5e4d44934613af61fc560d808cc5243f86a8c0f3e01e64b5c",
-      "notes": "9081f9b069a6612a81d8282798270fe4f30847dbcf0a0901a44afb3dad60aaab",
+      "f32": "80d957e6b5fd52b616df4ac3588f88ee868a1848635e11ac91138501ed68d210",
+      "u8": "7638d5b90ae0f3a3e226520441b5c866f112abb324ed9afb4422856ab6e133e2",
+      "notes": "29faa227a18ea42e98826502e5466c3deda5091b759a9f0b5b29db9273c3a453",
       "peak": 0.944
     },
     "device-sized spans: play, jam over it, stop, spin down": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 801,
-      "f32": "87b207fdcb778bce05cdb286d0a54c76a27e6e81399aa36c55da8be6450c8038",
-      "u8": "a10353d2a14ee3e8315fac84c17136894470df52e50dfb1fd4d150bad00b47a1",
+      "f32": "b85efddd7daff2afe6b994ca5a9556b237aa1b1e50c748e80666f507938f08bb",
+      "u8": "1b4557adda471250ccdf9101f6654a6f7d8abceb72f7e788f2e1dca2d2b7170c",
       "notes": "e4412a973f07bbc97060e7b117bc4a9118920f1af47b1f2dfd524afe148be658",
       "peak": 0.657
     },
     "the polyphony limit: tight, at its largest, lowered under sounding voices": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 1900,
-      "f32": "c7552eee94a476a21273def475f551e4ac1803238217e7c34a10bf03bef33603",
-      "u8": "283ed190e209bcf58818b1e466acbaff5aa7763b76b1a4aeaa972c6f948558e3",
-      "notes": "c287b40cc5082c2914dcecefc63e50f13ca7a9a31ce7cafaa4573a660050d291",
-      "peak": 0.942
+      "f32": "f667d5a01d1d01970f960f2bd484cd6b2ae8de00889b25225b3f6dab027fb488",
+      "u8": "574f75e2a559d23dc5a6767c9debcedc91f0e0b388bd9b3ef4dd214912b90686",
+      "notes": "05fc0ba01a758c3c0a3b7dd67f8bdc0ab53a8e9c50c8207db1553c5dc1dc3b06",
+      "peak": 0.924
     },
     "the lane peak meters: on, drained by every snapshot, off and on again": {
       "file": "assets/demo_projects/Daisy_bell.taud",
@@ -220,42 +220,42 @@
     "the tempo scale: set, glided under playback, kept over a restart, clamped": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 1100,
-      "f32": "986656e8b18ec8874f6af888c3e0fb153d47378524f6aeaee71b5b7611747499",
-      "u8": "b3b0ca95d5ddbcec7cfc6b0e5de8bd9a060dea132f64d5a32b94f50c831781d7",
+      "f32": "d49f9cd99b1f04af3135e8e265357034a86652d83f02f4f8f7da8d7f79d9360c",
+      "u8": "3f61d1aa987bf584ea25fb0e717fbdee8defef92cc14b0d4510737e785abfc0e",
       "notes": "99cd907af68b68cc67c7da55e0516572eb8e622b8dc59bd5ca47f7435388e232",
-      "peak": 0.643
+      "peak": 0.638
     },
     "release triggers: let go by the song, an audition, a stop": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1400,
-      "f32": "f1a712ca017151d8740718ff8ea8ffe5bb6453336622edd3b9bc5ab0d8a64eab",
-      "u8": "368691a2f1014a091f78819ceeb2bc208c17f4cbcfa4d5b8beea43c5559aeaea",
-      "notes": "9961ba23b8933b2510734374313db0c5ee7a13c4e303cc5a6e183a3d4450d7e4",
+      "f32": "c183628506eef98488ebba5c32370762f30b8bc9bd1981e937e0c794b2c2d9f9",
+      "u8": "0638e57214d0bd3637e0ae3c848a1ffe9984d01c9ed3c369dadd3b1cfb81dc7f",
+      "notes": "6e836379c000c8778a264716d3eef35edb3dca4734847f8ee555af359133958a",
       "peak": 0.977
     },
     "loop lists: held, counted, entered after release, outdated, taken away": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1620,
-      "f32": "fedbe0a59f2b9ce42f2b9ff72092f77546c19e8724918049cd2c544fff35253f",
-      "u8": "f2db8c4569ef16abbf8ed66257606bd2b98cc5565d8c3124d0aaf559d56ab056",
-      "notes": "305b5bb6bde7e842c69b629bcc454e0a626244a4733a4f5be4a29ed2cc6e9d5a",
-      "peak": 0.932
+      "f32": "e7eefeca2abb57a8462e8012f7a19681a9fcbc78e2852b2b6a338e9146266693",
+      "u8": "2e0ef0eb3ef9324c40771a77cf252edb1682c8f2284cebcc3e0ece52b5ccae1f",
+      "notes": "728b8ce6d3f635a42116fcd3697f15f3f2969f4b4a385b1aa9ddf961875cdd27",
+      "peak": 0.956
     },
     "the harmonic filter on sounding notes: edited, bypassed and back, metered": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 910,
-      "f32": "3ff704cf26614fb2bbdaec234c2bbd40b74c9dae5f71fc52de807b2349fb8785",
-      "u8": "241daea4b7b2679e6cd4bdab54aafabf3e5b65a007b1e849812fdb4adacafc46",
-      "notes": "40d9c50f3abebf35ffdcab38aa4291b81bf4b4e7cfc08feee74ad2bd350ac356",
-      "peak": 0.948
+      "f32": "66e5e33b82875dd56e4b1bf517f8ba2c27299ecb0ad07f625f955cbfaca1a923",
+      "u8": "718ef7cf5b024504aa3f7366f9788f00c844685e989655b15dcad086d19081e8",
+      "notes": "f17c75fce36b01fd8ee014d93bb3dfb49128cf592caab2678dbc0b1ab83a800c",
+      "peak": 0.95
     },
     "lane controllers: routes, layers under a pedal, held key-offs, taken away": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1340,
-      "f32": "259c51e2ec9b1a48080d2a22a7e2ba75d9deb2c4f0736cdbe8ce706dfa205ad1",
-      "u8": "8baa77977c8a2f799b597a365252dda00b3e33341a2538620d0701d1c95b1398",
-      "notes": "3bf86dfe2b005e9d9aba9beae7864a3a1fd2344345be89ebd2f29c56939aa8d2",
-      "peak": 0.488
+      "f32": "ea1e509813f2726e3178df06eefd82a24d05da6789f3e929b36685c571208458",
+      "u8": "fa3df8a9d6b2365a8b300f128472e983ea19ca6d2f4483d7584a504525ad9c6f",
+      "notes": "edc193611d5d62cf4247f6d5d9bc4bb1b950e6f9282d1d44a649278dfc04d7f2",
+      "peak": 0.466
     }
   }
 }

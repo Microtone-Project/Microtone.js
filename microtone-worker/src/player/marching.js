@@ -20,6 +20,7 @@ import { canvasFont, canvasMonoFont } from "../ui/fonts.js";
 import { themeColors } from "../ui/theme.js";
 import { presetForNotation } from "../../core/tuning/pitchtables.js";
 import { CUE_EMPTY } from "../../core/format/taud-const.js";
+import { SongPosition } from "./position.js";
 
 const NOTE_CHARS = 4;
 const DPR_CAP = 2;
@@ -49,9 +50,9 @@ export class RowMarch {
     this.doc = doc;
     this.songIndex = songIndex;
     this.song = doc.songs[songIndex];
-    this.facts = facts;
     this.map = this.song.songMap();
     this.lastCue = this.map.entries.length - 1;
+    this.position = new SongPosition(doc, songIndex, facts);
     this.wide = !!doc.wideCells;
     // Only the lanes the song writes on: a 32-lane song played on eight
     // shows eight wide columns rather than 24 empty ones.
@@ -104,6 +105,15 @@ export class RowMarch {
     return row - n < m ? { c: next, r: row - n } : null;
   }
 
+  /** The playhead is on `cue`. The engine's snapshots say so too, not only
+   *  the frames: no frame is drawn while the page is hidden or the phone is
+   *  locked, and the rows above the playhead are those of the cue before. */
+  heard(cue) {
+    if (cue === this.curCue) return;
+    if (this.curCue >= 0) this.prevCue = this.curCue;
+    this.curCue = cue;
+  }
+
   _fit() {
     const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
     const rect = this.canvas.getBoundingClientRect();
@@ -118,7 +128,8 @@ export class RowMarch {
     return { w, h };
   }
 
-  /** Paint one frame. `player` is the TaudPlayer; `now` performance.now(). */
+  /** Paint one frame. `player` is the TaudPlayer, or the StreamDeck
+   *  (stream.js) of a rendered song; `now` performance.now(). */
   frame(player, now) {
     const { w: W, h: H } = this._fit();
     const ctx = this.ctx;
@@ -130,10 +141,9 @@ export class RowMarch {
     }
     const playing = player.playing;
     const cue = player.cue, row = player.row;
-    if (cue !== this.curCue) {
-      if (this.curCue >= 0) this.prevCue = this.curCue;
-      this.curCue = cue;
-    }
+    this.heard(cue);
+    // A rendered song knows what came before every moment of it.
+    if (player.prevCue !== undefined) this.prevCue = player.prevCue;
 
     // Nothing moves on a stopped song with still meters: leave the canvas be.
     let loud = 0;
@@ -166,12 +176,11 @@ export class RowMarch {
     const bodyTop = headH;
     const playY = bodyTop + Math.round((H - bodyTop) * 0.38);
 
-    // Rows. Beat and bar rows tinted as the Timeline tints them; a cue's
-    // first row ruled, so a jump shows as a seam in the march.
+    // Rows. Beat and bar rows tinted as the Timeline tints them, each cue in
+    // its own metre; a cue's first row ruled, so a jump shows as a seam.
     const above = Math.ceil((playY - bodyTop) / rowH) + 1;
     const below = Math.ceil((H - playY) / rowH) + 1;
     const base = row;
-    const rpb = this.facts.rowsPerBeat || 4, rpbar = this.facts.rowsPerBar || 16;
     const pal = { note: C.fg, sentinel: C.fg2, dim: C.dim, offGrid: C.accent };
     ctx.textBaseline = "middle";
     const rows = [];
@@ -181,8 +190,9 @@ export class RowMarch {
       const y = Math.round(playY + k * rowH - rowH / 2);
       if (y + rowH < bodyTop || y > H) continue;
       rows.push({ k, at, y });
-      if (at.r % rpbar === 0) { ctx.fillStyle = C.rowBar; ctx.fillRect(0, y, W, rowH); }
-      else if (at.r % rpb === 0) { ctx.fillStyle = C.rowBeat; ctx.fillRect(0, y, W, rowH); }
+      const { pri, sec } = this.position.beatsAt(at.c);
+      if (at.r % sec === 0) { ctx.fillStyle = C.rowBar; ctx.fillRect(0, y, W, rowH); }
+      else if (at.r % pri === 0) { ctx.fillStyle = C.rowBeat; ctx.fillRect(0, y, W, rowH); }
       if (at.r === 0) { ctx.fillStyle = C.cueLine; ctx.fillRect(0, y, W, 1); }
     }
     // The playhead: a band at the row being played, under the cells.

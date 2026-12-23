@@ -347,7 +347,7 @@ test("an S $80xx on the trigger row moves every layer's channel from the first f
   assert.equal(kidOf(eng).channelPan, 0x40, "the child follows the channel at once");
   const first = kidOf(eng).currentPan;
   render(eng, 2);
-  assert.equal(kidOf(eng).currentPan, first, "no glide when the tick pass catches up");
+  assert.equal(kidOf(eng).currentPan, first, "and nothing glides there later");
 });
 
 // ── Panbrello (Y) rides the same sum ─────────────────────────────────────
@@ -357,11 +357,11 @@ test("an S $80xx on the trigger row moves every layer's channel from the first f
 // instrument's own pan instead of overwriting it.
 
 const Y_SPEED = 0x33, Y_DEPTH = 0x55, Y_ARG = 0x3355;
-/** The offset the engine will hold after `ticks` ticks of Y: the LFO advances
- *  at the end of each tick, so tick 1 renders phase 0 and tick 2 phase `speed`
- *  of the 1088-step accumulator. */
-const yOffsetAfter = (ticks) =>
-  (lfoSampleWide(((ticks - 1) * Y_SPEED) % LFO_PHASE_STEPS, 0) * Y_DEPTH) >> 7;
+/** The offset the engine holds in tick `tick` of a run of Y, the first being
+ *  0: the LFO steps, then is read, at the start of every tick. `render` of n
+ *  ticks stops just inside tick n. */
+const yOffsetIn = (tick) =>
+  (lfoSampleWide(((tick + 1) * Y_SPEED) % LFO_PHASE_STEPS, 0) * Y_DEPTH) >> 7;
 
 /** Worst |L|/|R| tick-energy imbalance over `ticks` — 1.0 is dead centre. */
 function worstImbalance(eng, ticks) {
@@ -387,10 +387,10 @@ test("Y reaches the mixer at all", () => {
   const eng = loadSong(makeEngine(), [
     { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_Y, arg: Y_ARG },
   ]);
-  render(eng, 1);
-  assert.equal(voice0(eng).panbrelloOffset, 0, "phase 0 is the centre of the swing");
-  render(eng, 1);
-  const off = yOffsetAfter(2);
+  eng.renderFrames(0, 1);
+  assert.equal(voice0(eng).panbrelloOffset, yOffsetIn(0), "one step out from the centre on the row's first tick");
+  render(eng, 2);
+  const off = yOffsetIn(2);
   assert.ok(off !== 0, "the fixture's second tick is off-centre");
   assert.equal(voice0(eng).panbrelloOffset, off, "(lfo × depth) >> 7, into the 8-bit sum");
   assert.equal(eng.getVoiceEffectivePan(0, 0), 0x80 + off, "and the meters follow it");
@@ -411,8 +411,8 @@ test("Y swings around both axes instead of writing either", () => {
     { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_S, arg: 0x8040 },
     { row: 1, effect: EffectOp.OP_Y, arg: Y_ARG, pan: 0x30, panEff: 0 },
   ]);
-  render(eng, 8); // row 1, second tick
-  const off = yOffsetAfter(2);
+  render(eng, 8); // row 1, third tick
+  const off = yOffsetIn(2);
   assert.equal(voice0(eng).panbrelloOffset, off);
   assert.equal(voice0(eng).channelPan, 0x40, "Y left the channel axis alone");
   assert.equal(voice0(eng).notePan, colFor(0x30) - 0x80, "…and the note axis too");
@@ -431,15 +431,13 @@ test("a row without Y puts the voice back on its base pan", () => {
   assert.equal(eng.getVoiceEffectivePan(0, 0), 0x80, "back at centre");
 });
 
-// A row boundary runs applyTrackerRow AFTER the tick pass, so anything the row
-// reset clears is still cleared while the new row's FIRST tick renders. Y's
-// offset therefore lives in the tick pass alone; it used to be cleared per row,
-// which put one tick of dead centre into the middle of every sustained sweep.
+// The row reset clears nothing of Y's: the first tick's effects run right after
+// it and move the LFO on, so a sweep crosses a row boundary without a tick of
+// dead centre in the middle.
 test("a sweep held across rows never collapses at the row boundary", () => {
   const rows = [{ row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_Y, arg: 0x1155 }];
   for (let r = 1; r < 4; r++) rows.push({ row: r, effect: EffectOp.OP_Y, arg: 0x1155 });
   const eng = loadSong(makeEngine(), rows);
-  render(eng, 1); // tick 0 of row 0 is the retrigger's own phase zero
   for (let tick = 1; tick < 24; tick++) {
     render(eng, 1);
     assert.ok(voice0(eng).panbrelloOffset !== 0,
@@ -457,9 +455,9 @@ test("the snapshot's pan follows the panbrello LFO", () => {
     { row: 1, effect: EffectOp.OP_Y, arg: Y_ARG },
   ]);
   const snap = new Float64Array(SNAP_HEADER_SIZE + MAX_VOICES * SNAP_VOICE_STRIDE);
-  render(eng, 8); // row 1, second tick
+  render(eng, 8); // row 1, third tick
   fillSnapshotInto(eng, 0, snap);
-  const off = yOffsetAfter(2);
+  const off = yOffsetIn(2);
   assert.ok(off !== 0);
   assert.equal(snap[SNAP_HEADER_SIZE + SNAP_V_EFF_PAN], 0xa0 + off,
     "the slider's value carries the swing");

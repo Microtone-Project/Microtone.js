@@ -37,9 +37,10 @@ test("results.json records every test of the suite, and only those", { skip: !re
 test("every note names a recorded test, a status, and a reason", { skip: !recorded && "no results.json yet" }, () => {
   for (const [key, n] of Object.entries(notes.tests ?? {})) {
     assert.ok(recorded.tests[key], `notes.json: ${key} is not a test`);
-    assert.ok(["fails", "approximate", "unimplemented", "fixed"].includes(n.status), `${key}: status ${n.status}`);
+    assert.ok(["fails", "approximate", "deviation", "unimplemented", "fixed"].includes(n.status), `${key}: status ${n.status}`);
     assert.ok(typeof n.why === "string" && n.why.length > 20, `${key}: no reason`);
   }
+  assert.ok(notes.deviation?.length > 20, "what a deviation is, for the page");
   for (const u of notes.unimplemented ?? []) {
     assert.ok(u.what && u.formats && u.why, "an unimplemented entry needs what, formats and why");
   }

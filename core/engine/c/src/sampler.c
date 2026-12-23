@@ -264,7 +264,20 @@ static void begin_ramp_out(TaudVoice *v, int samples)
 }
 
 void te_start_ramp_out(TaudEngine *e, TaudVoice *v) { begin_ramp_out(v, e->rampOutSamples); }
-void te_start_cut_ramp(TaudEngine *e, TaudVoice *v) { begin_ramp_out(v, e->attackRampSamples); }
+void te_start_cut_ramp(TaudEngine *e, TaudVoice *v)
+{
+    v->ranOut = false;      /* cut: no Q brings it back */
+    begin_ramp_out(v, e->attackRampSamples);
+}
+
+/* The playhead reached the sample's end: the voice ends, and a Q may strike
+ * it again (tick.c retrigger_note). */
+static void run_out(TaudEngine *e, TaudVoice *v)
+{
+    if (v->rampOutSamples > 0) return;
+    v->ranOut = true;
+    te_start_ramp_out(e, v);
+}
 
 /* A loop list's voice at its current loop's end (§8.2 "Loop lists"): true
  * when the loop's repeats have run out and the playhead goes on past it
@@ -303,7 +316,7 @@ static inline void advance_plain(TaudEngine *e, TaudVoice *v, int sampleLen, dou
             if (v->samplePos >= end && !loop_goes_on(v)) { v->samplePos = end; v->forward = false; }
         } else if (v->samplePos >= sampleLen) {
             v->samplePos = dmax(sampleLen - 1, 0.0);
-            te_start_ramp_out(e, v);
+            run_out(e, v);
         }
     } else {
         v->samplePos -= step;
@@ -348,7 +361,7 @@ static void advance_sample_pos(TaudEngine *e, TaudVoice *v, TaudInst *inst, int 
         case 3:
             if (v->samplePos >= sampleLen) {
                 v->samplePos = dmax(sampleLen - 1, 0.0);
-                te_start_ramp_out(e, v);
+                run_out(e, v);
             }
             break;
         case 1:

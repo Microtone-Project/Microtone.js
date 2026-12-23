@@ -48,7 +48,7 @@ export class LaneBars {
     return { w, h, dpr };
   }
 
-  /** Paint one frame. `player` is the TaudPlayer. */
+  /** Paint one frame. `player` is the TaudPlayer or the StreamDeck. */
   frame(player) {
     const { w: W, h: H, dpr } = this._fit();
     const n = this.lanes.length;

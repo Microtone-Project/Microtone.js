@@ -444,6 +444,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
     if (advancing && e->firstRow) {
         e->firstRow = false;
         te_apply_tracker_row(e);
+        te_apply_tick_effects(e);
     }
 
     /* Instrument mixing chains (item 217): bring the route table up to date
@@ -474,12 +475,14 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                     /* what the row scheduled for the tick now starting (item 232) */
                     te_apply_tick_events(e);
                 }
+                te_apply_tick_effects(e);
             }
         } else {
             e->samplesIntoTick += 1.0;
             if (e->samplesIntoTick >= spt) {
                 e->samplesIntoTick -= spt;
                 te_apply_tracker_tick(e);
+                te_apply_tick_effects(e);
             }
         }
         /* PSG quarter ticks (§5.5.4): the tick pass ran the first; each later

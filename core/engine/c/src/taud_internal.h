@@ -1086,8 +1086,16 @@ struct TaudVoice {
     int panbrelloOffset;
     bool glissandoOn;
 
-    int retrigCounter, retrigInterval, retrigVolMod;
+    int retrigCounter, retrigInterval, retrigVolMod;   /* the counter counts DOWN */
     bool retrigActive;
+    bool retrigLoad;    /* a note on this tick: it loads the counter and does not count */
+    bool struckTick;    /* a delayed note was struck on this tick: no slide moves it yet */
+    /* The voice ended because its sample did, not by a cut, a fade or its
+     * envelope: Q strikes it again. noteSerial numbers the lane's struck
+     * notes; partOfNote is that number on the note's layers and operators
+     * (0 = none), which stay in the pool for it once out of sample. */
+    bool ranOut;
+    int noteSerial, partOfNote;
     /* Set by te_retrig_hand_off on a voice Q just ghosted; read and cleared
      * by the restart, whose chip then keys on from silence. */
     bool retrigFresh;
@@ -1860,6 +1868,7 @@ typedef struct TaudEngine {
 
     TaudVoice **bg;
     int bgCount, bgCap;
+    int noteSerial;         /* the last note any lane struck (TaudVoice.noteSerial) */
     /* The polyphony limit: how many background voices may SOUND at once
      * (te_cap_background_voices). MAX_BG_VOICES unless a host set another. */
     int bgLimit;
@@ -2407,6 +2416,8 @@ const double *te_spatial_voice_gains(TaudEngine *e, TaudVoice *v);
 void te_spatial_bus_add_source(TaudSpatialBus *bus, int n, double value, const double *gains, int off, double ramp);
 void te_spatial_bus_stereo_at(TaudSpatialBus *bus, int n, double out[2]);
 bool te_is_sounding_child(const TaudEngine *e, const TaudVoice *bg, int vi);
+bool te_is_note_part(const TaudEngine *e, const TaudVoice *bg, int vi);
+bool te_is_parked(const TaudEngine *e, const TaudVoice *bg);
 
 /* binaural.c */
 TaudBinaural *te_binaural_new(bool sphere, int rate);
@@ -2470,8 +2481,7 @@ void te_reset_pattern_loop_state(TaudEngine *e);
 /* tick.c */
 void te_apply_tracker_tick(TaudEngine *e);
 void te_apply_tick_events(TaudEngine *e);
-void te_sync_child_position(TaudEngine *e, TaudVoice *bg, const TaudVoice *parent);
-void te_sync_lane_children_position(TaudEngine *e, int vi);
+void te_apply_tick_effects(TaudEngine *e);
 void te_psg_quarter_pass(TaudEngine *e);
 bool te_psg_live(const TaudEngine *e);
 void te_advance_sample_mod_extended(TaudEngine *e, TaudVoice *v, double spt);

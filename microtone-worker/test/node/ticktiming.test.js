@@ -1,0 +1,194 @@
+// When an effect acts: TAUD_ENGINE_SPEC.md §2.2, §6.1. A tick's effects run at
+// the START of the tick, and which of them act on a row's first tick is
+// Impulse Tracker's rule (IT_MUSIC.ASM UpdateData, IT_M_EFF.INC).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { TaudEngine } from "../../core/engine/engine.js";
+import { CELL_BYTES_WIDE, PATTERN_BYTES_WIDE, TRACKER_CHUNK } from "../../core/engine/constants.js";
+import { buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
+import { EffectOp as OP } from "../../core/engine/tables.js";
+import { engineParts } from "../fixtures/engine-parts.js";
+
+const PARTS = engineParts();
+const LFO_PHASE_STEPS = 1088; // 64 entries × 17 steps
+const TICK = 960; // 125 BPM at 48 kHz
+const SET = 0, UP = 1, DOWN = 2, FINE = 3;
+const C4 = 0x5000;
+
+/** An engine at format 3 playing one lane of `cells` ({row: cell}); instrument
+ *  1 is a loop, `len` frames long, or a one-shot. */
+function play(cells, { loop = true, len = 1000, lanes = [cells], speed = 6, rec: more = {} } = {}) {
+  const eng = new TaudEngine();
+  eng.setCellFormat(true);
+  for (let i = 0; i < 20000; i++) eng.sampleBin[i] = 128 + ((i % 100) - 50);
+  const rec = new Uint8Array(256);
+  const w16 = (o, v) => { rec[o] = v & 0xff; rec[o + 1] = v >> 8; };
+  w16(4, len); w16(6, 48000); w16(12, loop ? len : 0);
+  rec[14] = loop ? 1 : 0;
+  rec[21] = 0x3f; rec[171] = 255; rec[182] = rec[183] = 0xff; rec[196] = 255;
+  for (const [k, v] of Object.entries(more)) rec[k] = v;
+  eng.uploadInstrument(1, rec);
+  const cue = new Uint8Array(64);
+  for (let ch = 0; ch < 32; ch++) { cue[ch * 2] = 0xff; cue[ch * 2 + 1] = 0x7f; }
+  lanes.forEach((rows, lane) => {
+    const pat = new Uint8Array(PATTERN_BYTES_WIDE);
+    for (let r = 0; r < 64; r++) {
+      const o = r * CELL_BYTES_WIDE, c = rows[r] ?? {};
+      const [vsel, vval] = c.vol ?? [FINE, 0];
+      pat[o] = (c.note ?? 0) & 0xff; pat[o + 1] = (c.note ?? 0) >> 8;
+      pat[o + 2] = c.inst ?? (c.note ? 1 : 0);
+      pat[o + 3] = vval;
+      pat[o + 8] = (vsel << 4) | FINE;
+      const [[op, arg] = [0, 0], [op2, arg2] = [0, 0]] = c.fx ?? [];
+      pat[o + 5] = op; pat[o + 6] = arg & 0xff; pat[o + 7] = arg >> 8;
+      pat[o + 10] = op2; pat[o + 11] = arg2 & 0xff; pat[o + 12] = arg2 >> 8;
+    }
+    eng.uploadPattern(lane, pat);
+    cue[lane * 2] = lane; cue[lane * 2 + 1] = 0;
+  });
+  eng.uploadCue(0, cue);
+  eng.setBPM(0, 125);
+  eng.setTickRate(0, speed);
+  eng.setMasterVolume(0, 255);
+  eng.setCuePosition(0, 0);
+  eng.play(0);
+  return eng;
+}
+
+const lane0 = (eng) => eng.playheads[0].trackerState.voices[0];
+
+/** `read(voice)` on the first frame of each of `n` ticks. */
+function perTick(eng, n, read) {
+  const out = new Uint8Array(TRACKER_CHUNK * 2), got = [];
+  const run = (frames) => { for (let left = frames; left > 0; left -= TRACKER_CHUNK) eng.renderFrames(0, Math.min(left, TRACKER_CHUNK), out); };
+  run(1);
+  for (let t = 0; t < n; t++) { got.push(read(lane0(eng))); run(TICK); }
+  return got;
+}
+const volumes = (eng, n) => perTick(eng, n, (v) => v.rowVolume);
+
+test("a slide's first step is heard on the row's second tick, and the last on its last", () => {
+  const cells = { 0: { note: C4, vol: [SET, 200], fx: [[OP.OP_D, 0x0400]] } };
+  assert.deepEqual(volumes(play(cells), 8), [200, 184, 168, 152, 136, 120, 120, 120]);
+  const column = { 0: { note: C4, vol: [SET, 200] }, 1: { vol: [DOWN, 10] } };
+  assert.deepEqual(volumes(play(column), 13).slice(6), [200, 190, 180, 170, 160, 150, 150]);
+  const pitch = { 0: { note: C4, fx: [[OP.OP_F, 0x0010]] } };
+  assert.deepEqual(perTick(play(pitch), 7, (v) => v.noteVal - C4), [0, 16, 32, 48, 64, 80, 80]);
+  const glide = { 0: { note: C4 }, 1: { note: C4 + 64, inst: 0, fx: [[OP.OP_G, 0x0020]] } };
+  assert.deepEqual(perTick(play(glide), 10, (v) => v.noteVal - C4).slice(6), [0, 32, 64, 64]);
+});
+
+test("a volume slide by 15 takes a step on the first tick too; the fine forms only that one", () => {
+  const run = (arg, vol = 0) => volumes(play({ 0: { note: C4, vol: [SET, vol] }, 1: { fx: [[OP.OP_D, arg]] } }), 13).slice(6);
+  assert.deepEqual(run(0x0f00, 250), [190, 130, 70, 10, 0, 0, 0]);
+  assert.deepEqual(run(0xf000), [60, 120, 180, 240, 255, 255, 255]);
+  assert.deepEqual(run(0xff00), [60, 60, 60, 60, 60, 60, 60]);
+  assert.deepEqual(run(0x2f00), [8, 8, 8, 8, 8, 8, 8]);
+  const k = volumes(play({ 0: { note: C4, vol: [SET, 250] }, 1: { fx: [[OP.OP_K, 0x0f00]] } }), 8).slice(6);
+  assert.deepEqual(k, [190, 130], "K and L alike");
+});
+
+test("an arpeggio's first tick is the note, and the row's ticks go note, x, y", () => {
+  const eng = play({ 0: { note: C4, fx: [[OP.OP_J, 0x0407]] } });
+  assert.deepEqual(perTick(eng, 7, (v) => v.renderPitch - C4), [0, 0x400, 0x700, 0, 0x400, 0x700, 0]);
+});
+
+test("the oscillators step, then are read, on every tick of the row", () => {
+  const at = (t, speed) => PARTS.lfoSampleWide(((t + 1) * speed) % LFO_PHASE_STEPS, 0);
+  const ticks = Array.from({ length: 12 }, (_, t) => t);
+  const fx = (op, arg) => ({ 0: { note: C4, vol: [SET, 128], fx: [[op, arg]] }, 1: { fx: [[op, arg]] } });
+  assert.deepEqual(perTick(play(fx(OP.OP_H, 0x4440)), 12, (v) => v.renderPitch - C4),
+    ticks.map((t) => (at(t, 0x44) * 0x40) >> 6));
+  assert.deepEqual(volumes(play(fx(OP.OP_R, 0x4440)), 12), ticks.map((t) => 128 + 4 * ((at(t, 0x44) * 0x40) >> 9)));
+  assert.deepEqual(perTick(play(fx(OP.OP_Y, 0x4440)), 12, (v) => v.panbrelloOffset), ticks.map((t) => (at(t, 0x44) * 0x40) >> 7));
+});
+
+test("a tremor's phases are whole ticks, the first tick among them, and run on over rows", () => {
+  const i = [[OP.OP_I, 0x0100]]; // on 2, off 1
+  assert.deepEqual(volumes(play({ 0: { note: C4, fx: i }, 1: { fx: i } }), 12).map((v) => (v ? 1 : 0)),
+    [1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0]);
+  const five = [[OP.OP_I, 0x0201]]; // on 3, off 2
+  assert.deepEqual(volumes(play({ 0: { note: C4, fx: five }, 1: { fx: five } }), 12).map((v) => (v ? 1 : 0)),
+    [1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1]);
+});
+
+test("a delayed note is not slid on the tick it is struck", () => {
+  const eng = play({ 0: { note: C4, vol: [SET, 200], fx: [[OP.OP_D, 0x0400], [OP.OP_S, 0xd300]] } });
+  assert.deepEqual(perTick(eng, 6, (v) => (v.active ? v.rowVolume : null)), [null, null, null, 200, 184, 168]);
+});
+
+test("a pattern delay's repeat runs the effects again, and of the columns only the slides", () => {
+  const delay = { 1: { fx: [[OP.OP_S, 0xe100]] } };
+  const lane = (cell) => play(null, { lanes: [{ 0: { note: C4, vol: [SET, 200] }, 1: cell }, delay] });
+  const row1 = (cell) => volumes(lane(cell), 18).slice(6);
+  assert.deepEqual(row1({ vol: [SET, 100], fx: [[OP.OP_D, 0x0200]] }),
+    [100, 92, 84, 76, 68, 60, 60, 52, 44, 36, 28, 20], "the SET is not said twice");
+  assert.deepEqual(row1({ vol: [FINE, 20] }), Array(12).fill(180), "a fine slide acts once");
+  assert.deepEqual(row1({ vol: [DOWN, 5] }), [200, 195, 190, 185, 180, 175, 175, 170, 165, 160, 155, 150]);
+  assert.deepEqual(row1({ fx: [[OP.OP_D, 0xf500]] }), [...Array(6).fill(180), ...Array(6).fill(160)], "D's on every repeat");
+});
+
+/** The ticks on which lane 0's sample starts over. */
+function strikes(eng, n) {
+  let last = Infinity;
+  return perTick(eng, n, (v) => { const hit = v.active && v.samplePos <= 2 && last > 2; last = v.active ? v.samplePos : Infinity; return hit; })
+    .flatMap((hit, t) => (hit ? [t] : []));
+}
+
+test("Q counts down from row to row; a note on the row loads it, one without does not", () => {
+  const long = { len: 20000 };
+  const q = (y) => [[OP.OP_Q, y << 8]];
+  assert.deepEqual(strikes(play({ 0: { note: C4, fx: q(4) }, 1: { fx: q(4) } }, long), 12), [0, 4, 8]);
+  assert.deepEqual(strikes(play({ 0: { note: C4, fx: q(4) }, 1: { note: C4, fx: q(4) } }, long), 12), [0, 4, 6, 10]);
+  assert.deepEqual(strikes(play({ 0: { note: C4 }, 1: { fx: q(3) } }, long), 12), [0, 6, 9], "nothing counted yet: at once");
+  assert.deepEqual(strikes(play({ 0: { note: C4, fx: q(4) }, 2: { fx: q(4) } }, long), 18), [0, 4, 14], "still over a row without");
+});
+
+// The one deliberate exception to Impulse Tracker's rules (engine spec §6): its
+// Q strikes nothing once the sample has ended. it2taud leaves such a Q out.
+test("Q strikes a sample that has run out, but no note that was cut or faded out", () => {
+  const short = { loop: false, len: 500 };
+  const q = [[OP.OP_Q, 0x0200]];
+  assert.deepEqual(strikes(play({ 0: { note: C4, fx: q } }, short), 6), [0, 2, 4]);
+  const eng = play({ 0: { note: C4 }, 2: { fx: q } }, short);
+  assert.deepEqual(perTick(eng, 14, (v) => v.active).slice(1, 12), Array(11).fill(false), "it had stopped");
+  assert.equal(lane0(eng).active, true);
+  assert.equal(lane0(eng).rowVolume, 255, "at the volume it had");
+  assert.deepEqual(strikes(play({ 0: { note: C4 }, 1: { note: 2, inst: 0 }, 2: { fx: q } }, short), 18), [0], "cut after it had run out");
+  assert.deepEqual(strikes(play({ 0: { note: C4 }, 1: { note: 2, inst: 0 }, 2: { fx: q } }), 18), [0], "cut while it sounded");
+});
+
+test("a retriggered metainstrument brings back the layers that ran out, and only for its own note", () => {
+  // Slot 3 layers a short one-shot (1) and a longer one (2).
+  const eng = play({});
+  const rec = (len) => {
+    const r = new Uint8Array(256);
+    r[4] = len & 0xff; r[5] = len >> 8; r[6] = 48000 & 0xff; r[7] = 48000 >> 8;
+    r[21] = 0x3f; r[171] = 255; r[182] = r[183] = 0xff; r[196] = 255;
+    return r;
+  };
+  eng.uploadInstrument(1, rec(500));
+  eng.uploadInstrument(2, rec(3000));
+  eng.uploadInstrument(3, buildMetaRecord([1, 2].map((slot) => makeMetaLayer(slot, 159, 0, 0, 0xffff, 0, 63))));
+  const pat = new Uint8Array(PATTERN_BYTES_WIDE);
+  for (let r = 0; r < 64; r++) pat[r * CELL_BYTES_WIDE + 8] = 0x33;
+  pat[1] = 0x50; pat[2] = 3;
+  const o = CELL_BYTES_WIDE; pat[o + 5] = OP.OP_Q; pat[o + 7] = 0x06;
+  const n = 3 * CELL_BYTES_WIDE; pat[n + 1] = 0x50; pat[n + 2] = 1;
+  eng.uploadPattern(0, pat);
+  const ts = eng.playheads[0].trackerState;
+  const state = perTick(eng, 20, (v) => [v.active, ts.backgroundVoices.map((b) => b.active)]);
+  assert.deepEqual(state[0], [true, [true]]);
+  assert.deepEqual(state[2], [false, [true]], "the first layer has run out");
+  assert.deepEqual(state[5], [false, [false]], "and the second, which stays for a Q");
+  assert.deepEqual(state[6], [true, [true]], "Q on the next row's first tick strikes both");
+  assert.deepEqual(state[19][1], [], "another note lets the parked layer go");
+});
+
+test("a filtered note is filtered from its first frame", () => {
+  const eng = play({ 0: { note: C4 } }, { rec: { 182: 60, 183: 0 } });
+  eng.renderFrames(0, 1, new Uint8Array(TRACKER_CHUNK * 2));
+  assert.equal(lane0(eng).filterCutoffCached, 60);
+});

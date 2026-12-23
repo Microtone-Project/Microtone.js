@@ -27,11 +27,13 @@ export const SINE_PATCH = adlibPatch({ tl: 63 }, { tl: 0 });
  * {type: 1, data: Uint8Array of unsigned 8-bit, loop?} samples or {type: 2,
  * patch: 12 bytes} AdLib instruments, each with `volume` and `c2spd`.
  * `patterns` are arrays of cells {row, ch, note?, inst?, vol?, cmd?, info?},
- * note being ST3's (octave << 4 | semitone), 254 the ^^^ note-off.
+ * note being ST3's (octave << 4 | semitone), 254 the ^^^ note-off. `pan` is the
+ * header's panning table (nibbles), `loop` a sample's [begin, end] where it is
+ * not the whole of it, and `bits16` signs data given as 16-bit words.
  */
 export function makeS3m({ title = "S3M FIXTURE", speed = 6, tempo = 125, channels,
                           instruments, patterns, orders = null, cwtv = 0x1320,
-                          master = 0xb0, flags = 0 }) {
+                          master = 0xb0, flags = 0, gvol = 64, pan = null }) {
   const ord = orders ?? patterns.map((_, i) => i);
   const ordNum = ord.length + 1 + ((ord.length + 1) & 1);   // ST3 keeps it even
   const head = new Uint8Array(0x60);
@@ -45,13 +47,14 @@ export function makeS3m({ title = "S3M FIXTURE", speed = 6, tempo = 125, channel
   dv.setUint16(0x28, cwtv, true);
   dv.setUint16(0x2a, 2, true);                              // unsigned samples
   head.set([0x53, 0x43, 0x52, 0x4d], 0x2c);                 // SCRM
-  head[0x30] = 64; head[0x31] = speed; head[0x32] = tempo; head[0x33] = master;
+  head[0x30] = gvol; head[0x31] = speed; head[0x32] = tempo; head[0x33] = master;
+  if (pan) { head[0x34] = 16; head[0x35] = 0xfc; }          // 16: not ModPlug's
   for (let c = 0; c < 32; c++) head[0x40 + c] = c < channels.length ? channels[c] : 0xff;
 
   const orderBytes = [...ord, ...Array(ordNum - ord.length).fill(0xff)];
   const ptrTable = 0x60 + ordNum;
   const ptrBytes = (instruments.length + patterns.length) * 2;
-  let at = (ptrTable + ptrBytes + 15) & ~15;
+  let at = (ptrTable + ptrBytes + (pan ? 32 : 0) + 15) & ~15;
   const instPtr = [], patPtr = [], blobs = [];
   const place = (bytes) => { const p = at; blobs.push([p, bytes]); at = (at + bytes.length + 15) & ~15; return p; };
 
@@ -65,10 +68,11 @@ export function makeS3m({ title = "S3M FIXTURE", speed = 6, tempo = 125, channel
       h.set(inst.patch, 0x10);
       h.set([0x53, 0x43, 0x52, 0x49], 0x4c);                // SCRI
     } else {
+      const [begin, end] = Array.isArray(inst.loop) ? inst.loop : [0, inst.loop ? inst.data.length : 0];
       hv.setUint32(0x10, inst.data.length, true);
-      hv.setUint32(0x14, inst.loop ? 0 : 0, true);
-      hv.setUint32(0x18, inst.loop ? inst.data.length : 0, true);
-      h[0x1f] = inst.loop ? 1 : 0;
+      hv.setUint32(0x14, begin, true);
+      hv.setUint32(0x18, end, true);
+      h[0x1f] = (inst.loop ? 1 : 0) | (inst.bits16 ? 4 : 0);
       h.set([0x53, 0x43, 0x52, 0x53], 0x4c);                // SCRS
     }
     h[0x1c] = inst.volume ?? 64;
@@ -78,7 +82,7 @@ export function makeS3m({ title = "S3M FIXTURE", speed = 6, tempo = 125, channel
   instHeads.forEach((h) => instPtr.push(place(h)));
   instruments.forEach((inst, i) => {
     if (inst.type !== 1) return;
-    const p = place(Uint8Array.from(inst.data));
+    const p = place(inst.bits16 ? new Uint8Array(Uint16Array.from(inst.data).buffer) : Uint8Array.from(inst.data));
     const seg = p >> 4;
     instHeads[i][0x0d] = (seg >> 16) & 0xff;
     instHeads[i][0x0e] = seg & 0xff;
@@ -106,6 +110,7 @@ export function makeS3m({ title = "S3M FIXTURE", speed = 6, tempo = 125, channel
   const out = new Uint8Array(at);
   out.set(head, 0);
   out.set(orderBytes, 0x60);
+  if (pan) for (let c = 0; c < 32; c++) out[ptrTable + ptrBytes + c] = c < pan.length ? 0x20 | pan[c] : 0;
   const pv = new DataView(out.buffer);
   [...instPtr, ...patPtr].forEach((p, i) => pv.setUint16(ptrTable + 2 * i, p >> 4, true));
   for (const [p, bytes] of blobs) out.set(bytes, p);

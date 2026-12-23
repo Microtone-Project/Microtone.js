@@ -58,6 +58,29 @@ html.pl-embedded, html.pl-embedded .player-page { background: transparent; }
 .pl-quiet-link { color: var(--accent-2); text-decoration: none; font-size: 0.9rem; white-space: nowrap; }
 .pl-quiet-link:hover { color: var(--accent); }
 
+/* ── the loading line ── */
+.pl-loading {
+  margin: 0;
+  padding: 0.6rem 0;
+  font-family: var(--mono-font);
+  font-size: 0.88rem;
+  color: var(--fg2);
+}
+.pl-loading[hidden], html:not(.pl-booting) .pl-loading-boot { display: none; }
+.pl-loading.failed { color: var(--err-fg); }
+/* a small block that breathes while something is on its way */
+.pl-loading:not(.failed)::before {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 0.7em;
+  background: var(--accent);
+  animation: pl-breathe 1.2s ease-in-out infinite alternate;
+}
+@keyframes pl-breathe { from { opacity: 0.2; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pl-loading::before { animation: none !important; } }
+
 /* ── type ── */
 .pl-label, .pl-kicker {
   margin: 0 0 0.5rem;
@@ -109,6 +132,10 @@ html.pl-embedded, html.pl-embedded .player-page { background: transparent; }
 .pl-play { min-width: 6.5rem; }
 .pl-status { margin-top: 0.7rem; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; font-size: 0.85rem; }
 .pl-status b { font-family: var(--mono-font); font-weight: 400; }
+/* The position is a switch: cues and rows, or bars and beats. */
+.pl-where { all: unset; box-sizing: border-box; display: inline-flex; gap: 1rem; cursor: pointer; border-radius: var(--radius-sm); }
+.pl-where:hover { background: var(--panel-2); }
+.pl-where:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ── the message, as the file has it ── */
 .pl-message-text {
@@ -254,6 +281,12 @@ html.pl-embedded, html.pl-embedded .player-page { background: transparent; }
 [data-layout="bar"] .pl-bar-btn .btn-ico { margin: 0; vertical-align: 0; }
 /* The title and author take whatever the buttons and the levels leave. */
 [data-layout="bar"] .pl-now { flex: 1 1 auto; min-width: 0; }
+/* On a phone there is room for the name or for the notice, not for both. */
+@media (max-width: 560px) {
+  [data-layout="bar"] #loading:not([hidden]) { flex: 1 1 auto; min-width: 0; padding: 0; font-size: 0.78rem; line-height: 1.3; }
+  [data-layout="bar"] #loading::before { display: none; }
+  [data-layout="bar"] #loading:not([hidden]) ~ .pl-now { display: none; }
+}
 [data-layout="bar"] .pl-title { font-size: 1.05rem; letter-spacing: -0.01em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-layout="bar"] .pl-author { font-size: 0.85rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-layout="bar"] .mq-on { text-overflow: clip; }

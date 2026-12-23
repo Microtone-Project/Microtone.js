@@ -1,7 +1,7 @@
 // Bend ghosts — the pitch / volume / panning a BENDING effect leaves standing
 // on a cell that displays nothing. A static mirror of the engine's row and
 // tick arithmetic (core/engine/c/src/row.c te_apply_tracker_row, effects.c
-// te_apply_effect_row, tick.c te_apply_tracker_tick), in the same spirit as
+// te_apply_effect_row, tick.c te_apply_tick_effects), in the same spirit as
 // ditto.js: pure — no DOM, no engine instance, no audio.
 //
 // WHY. A slide's whole point is that the values it produces are never written
@@ -18,7 +18,7 @@
 // would be worse than no ghost at all, so the numbers are computed by the
 // engine's own code wherever the engine's own code can be called with nothing
 // but a voice-shaped object. What is left — the handful of `applyEffectRow`
-// cases that arm a slide, and the slide half of `applyTrackerTick` — is
+// cases that arm a slide, and the slides of `te_apply_tick_effects` — is
 // translated case by case, each next to the line it mirrors.
 //
 // THREE DELIBERATE LIMITS, all of them the price of being static:
@@ -142,6 +142,14 @@ function panGhostValue(ts, v) {
 
 // ── the row pass ─────────────────────────────────────────────────────────────
 
+/** effects.c slide_by_15 — a volume slide by 15 runs on the first tick too. */
+function slideBy15(ts, v, nibbles) {
+  const step = nibbles === 0xf0 ? 0xf : nibbles === 0x0f ? -0xf : 0;
+  if (step === 0) return;
+  v.noteVolume = clamp(v.noteVolume + step * ts.volStep, 0, ts.volMax);
+  v.rowVolume = v.noteVolume;
+}
+
 /**
  * One effect slot, for the commands that move one of the three axes. Anything
  * absent from the switch cannot reach them: it either writes state no column
@@ -165,7 +173,7 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       const hi = (arg >>> 8) & 0xff;
       const lo = hi & 0x0f;
       const hin = (hi >>> 4) & 0x0f;
-      if (hi === 0xff || hi === 0xf0) {
+      if (hi === 0xff) {
         v.noteVolume = Math.min(v.noteVolume + 0xf * ts.volStep, ts.volMax); v.rowVolume = v.noteVolume;
       } else if (hin === 0xf && lo !== 0) {
         v.noteVolume = Math.max(v.noteVolume - lo * ts.volStep, 0); v.rowVolume = v.noteVolume;
@@ -176,6 +184,7 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       } else if (lo === 0 && hin !== 0) {
         v.slideMode = 5; v.slideArg = hin;
       }
+      slideBy15(ts, v, hi);
       break;
     }
     case EffectOp.OP_E:
@@ -219,6 +228,7 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       // The nibbles step × VOL_STEP, like D's (effects §3).
       if (lo !== 0) v.volColSlideDown = lo * ts.volStep;
       else if (hi !== 0) v.volColSlideUp = hi * ts.volStep;
+      slideBy15(ts, v, arg);
       break;
     }
     case EffectOp.OP_L: {
@@ -230,6 +240,7 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       v.tonePortaSpeed = v.mem.g;
       if (lo !== 0) v.volColSlideDown = lo * ts.volStep;
       else if (hi !== 0) v.volColSlideUp = hi * ts.volStep;
+      slideBy15(ts, v, arg);
       break;
     }
     case EffectOp.OP_P: {
@@ -239,7 +250,7 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       const hi = (arg >>> 8) & 0xff;
       const lo = hi & 0x0f;
       const hin = (hi >>> 4) & 0x0f;
-      if (hi === 0xff || hi === 0xf0) applyPanSlide(ts, v, -0xf);
+      if (hi === 0xff) applyPanSlide(ts, v, -0xf);
       else if (hin === 0xf && lo !== 0) applyPanSlide(ts, v, lo);
       else if (lo === 0xf && hin !== 0) applyPanSlide(ts, v, -hin);
       else if (hin === 0 && lo !== 0) v.chanPanSlideRight = lo;
@@ -319,7 +330,7 @@ function applyBendSEffect(ts, st, v, arg) {
   }
 }
 
-/** The slide half of one tick > 0 (tick.c applyTrackerTick). */
+/** The slides of one tick > 0 (tick.c te_apply_tick_effects). */
 function bendTick(ts, v) {
   if (!v.active) return; // tick.c skips an inactive voice before any of this
 
@@ -542,9 +553,15 @@ function applyBendRow(ts, st, v, row, instruments) {
   // Sentinels 0x0001 / 0x0003 / 0x0004 and the Int markers move none of the
   // three axes; they are left to run their trails out.
 
-  applyVolColumn(ts, v, row.volume, row.volumeEff);
-  if (ts.wideCells) applyPanColumnWide(ts, v, row);
-  else applyPanColumn(ts, v, row.pan, row.panEff);
+  // A pattern delay's repetition takes no SET and no fine slide again (row.c).
+  const again = st.patternDelayActive;
+  if (!again || row.volumeEff === 1 || row.volumeEff === 2) {
+    applyVolColumn(ts, v, row.volume, row.volumeEff);
+  }
+  if (!again || row.panEff === 1 || row.panEff === 2) {
+    if (ts.wideCells) applyPanColumnWide(ts, v, row);
+    else applyPanColumn(ts, v, row.pan, row.panEff);
+  }
   // A column SET states its axis outright, which is also how an axis that
   // something unsimulated had put out of reach comes back.
   if (row.volumeEff === 0) st.volKnown = true;

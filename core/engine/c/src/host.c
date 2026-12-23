@@ -447,13 +447,14 @@ void te_reset_params(TaudEngine *e)
 /* How many rows the song's own path is followed for before giving up on it. */
 #define CHASE_ROW_BUDGET (1 << 16)
 
-/* One row: its event, then its tick passes and the events scheduled for each
- * later tick — the mixer's clock, unmixed. */
+/* One row: its event, then each tick's effects, the clocks that run as it
+ * ends and the events scheduled for the next — the mixer's clock, unmixed. */
 static void chase_row(TaudEngine *e)
 {
     te_apply_tracker_row(e);
     do {
         int q;
+        te_apply_tick_effects(e);
         te_apply_tracker_tick(e);
         /* The tick's other three PSG quarters, which the mixer would have run. */
         for (q = 1; q <= 3; q++) te_psg_quarter_pass(e);

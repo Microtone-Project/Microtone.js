@@ -60,6 +60,7 @@ function sampleInstImage() {
   rec[14] = 1;    // forward loop
   rec[21] = 0x3f; // vol env node 0 = full
   rec[171] = 255; rec[196] = 255;
+  rec[182] = rec[183] = 0xff; // no filter
   return image;
 }
 

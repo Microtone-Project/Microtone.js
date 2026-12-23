@@ -46,6 +46,8 @@ function fmtSize(n) {
 // file declares, and it is NOT concert: it puts A4 at ~439.53 Hz.
 const TUNING_PRESETS = [
   { key: "proj.tuneTracker", note: TUNING_DEFAULT_BASE_NOTE, freq: TUNING_DEFAULT_FREQ_HZ },
+  // What a MOD is imported at (mod2taud PAL_C4_RATE): the PAL clock ÷ period 428.
+  { key: "proj.tunePal", note: TUNING_DEFAULT_BASE_NOTE, freq: 3546895 / 428 },
   { key: "proj.tuneIso440", note: 0x5c00, freq: 440 },
   { key: "proj.tuneFrench435", note: 0x5c00, freq: 435 },
   { key: "proj.tunePhil452", note: 0x5c00, freq: 452 },

@@ -29,7 +29,9 @@ Limits:
 Effect support:
     A-Z dispatch per TAUD_NOTE_EFFECTS.md. IT-specific: Cxx is binary
     (not BCD like ST3). V scales by ×2 (IT 0-128 → Taud 0-255). X is
-    the full 8-bit IT pan. Y panbrello nibble-repeats. Z (MIDI macro)
+    the full 8-bit IT pan, and P the panning column's slide, four of its
+    steps for each of IT's (resolve_it_panning). R's depth is 8 × y, IT's
+    ±2y volume steps of 64. Y panbrello nibble-repeats. Z (MIDI macro)
     dropped. S6x fine-pattern-delay forwarded directly to Taud S$6x. SAx
     high-offset dropped. S7x NNA /
     past-note / envelope toggles forwarded directly (IT sub-codes match
@@ -78,10 +80,10 @@ from taud_common import (
     MAX_VOICES, CUE_SIZE_64, NUM_CUES_64, XHDR_FLAG,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, NOTE_NOTEFADE, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_E, TOP_F, TOP_G, TOP_H, TOP_I,
-    TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_P, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y, TOP_FILTER_CUTOFF, TOP_FILTER_RESONANCE,
+    TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y, TOP_FILTER_CUTOFF, TOP_FILTER_RESONANCE,
     SEL_SET, SEL_UP, SEL_DOWN, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_fine64, vol_from64, vol_from_unit, vol_step64,
-    pcol_set, pan_from64, note_pitch, put_cell, blank_pattern,
+    pcol_set, pcol_fine, pan_from64, note_pitch, put_cell, blank_pattern,
     LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_RAMP_UP, LFO_SQUARE_UP, LFO_SQUARE_DOWN, LFO_HALF,
     lfo_s_arg, inst_flag_vib_wave,
     EFF_A, EFF_B, EFF_C, EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
@@ -100,7 +102,7 @@ from taud_common import (
     ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG, LOOP_PHASE_HELD, LOOP_PHASE_RELEASED,
     loops_guard, ilup_entries_for_patches,
     OPL_KIND_2OP, opl_block, make_opl_record, tracker_opl_gain,
-    renumber_patterns_lane_major,
+    renumber_patterns_lane_major, lfo_speed_byte, arpeggio_slots, it_panbrello_arg, TaudLane,
 )
 
 
@@ -954,8 +956,11 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
-                 'pan_set', 'aux_effect', 'vib_wave')
+                 'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'clock')
     def __init__(self):
+        # The row's (ticks but the first ones, ticks): what Old Effects'
+        # oscillators move on (mark_clock_it).
+        self.clock = (5, 6)
         # The channel's S3x waveform where this row plays a vibrato that is
         # not Taud's default sine, else None (mark_vibrato_waves_it).
         self.vib_wave   = None
@@ -966,6 +971,7 @@ class ITRow:
         self.effect_arg = 0
         self.volcol     = -1        # raw IT vol-col byte, -1 = not set
         self.pan_set    = None      # an azimuth 0..255 from vol-col, or None
+        self.pan_slide  = None      # a P as a panning column, or None (resolve_it_panning)
         self.aux_effect = None      # (cmd,arg) from vol-col, or None
 
 def _parse_one_pattern(data: bytes, ptr: int) -> tuple:
@@ -1153,8 +1159,25 @@ def it_autovib_wave(vit: int) -> int:
     return IT_LFO_WAVES[vit] if 0 <= vit <= 3 else LFO_SINE
 
 
+def it_lfo_speed(nibble: int, old_effects: bool, clock: tuple) -> int:
+    """A vibrato's or tremolo's speed as H's or R's byte. Impulse Tracker's
+    oscillators move on every tick, as Taud's; under Old Effects they stand
+    still on a row's first (InitVibrato, InitTremelo)."""
+    return lfo_speed_byte(nibble, *clock) if old_effects else nibble * 0x11
+
+
+def it_vibrato_depth(nibble: int, old_effects: bool) -> int:
+    """A vibrato's depth as H's or U's byte. Impulse Tracker's H swings
+    depth × 4 ÷ 64 of a semitone to each side (CommandH: a sine of ±64 × 4
+    times the depth), twice that under Old Effects, and U a quarter of it as
+    Taud's U is a quarter of H; H's peak is 127/64 note-word units for each of
+    its own depth. A sixteenth of a semitone is 4096/192 of them."""
+    return min(255, half_up(nibble * 4096 / 192 * 64 / 127 * (2 if old_effects else 1)))
+
+
 def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
-                     amiga_mode: bool = False, old_effects: bool = False) -> tuple:
+                     amiga_mode: bool = False, old_effects: bool = False,
+                     clock: tuple = (5, 6)) -> tuple:
     """Return (taud_op, taud_arg16, vol_override, pan_override).
 
     Differs from s3m2taud.encode_effect in:
@@ -1239,11 +1262,19 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
             vprint(f"    I{arg:02X} (on 1, off 1) written as I $0000 at ch{ch} row{row}")
         return (TOP_I, (hi << 8) | lo, None, None)
 
-    if cmd in (EFF_H, EFF_R, EFF_U):
-        op = {EFF_H: TOP_H, EFF_R: TOP_R, EFF_U: TOP_U}[cmd]
+    if cmd in (EFF_H, EFF_U):
         hi = (arg >> 4) & 0xF
         lo = arg & 0xF
-        return (op, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
+        return (TOP_H if cmd == EFF_H else TOP_U,
+                it_lfo_speed(hi, old_effects, clock) << 8 | it_vibrato_depth(lo, old_effects), None, None)
+
+    if cmd == EFF_R:
+        # IT's tremolo reaches 2 of its 64 volume steps for each of the depth
+        # (IT_M_EFF.INC CommandR: a sine of ±64 × 2y × 4 ÷ 256, Old Effects or
+        # not); Taud's R 127 ÷ 512 of one for each of its own, so 8y.
+        hi = (arg >> 4) & 0xF
+        lo = arg & 0xF
+        return (TOP_R, it_lfo_speed(hi, old_effects, clock) << 8 | lo * 8, None, None)
 
     if cmd == EFF_J:
         hi_semi = (arg >> 4) & 0xF
@@ -1270,10 +1301,6 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
 
     if cmd == EFF_O:
         return (TOP_O, (arg & 0xFF) << 8, None, None)
-
-    if cmd == EFF_P:
-        # P = channel panning slide; D-style encoding (low nib = right, high nib = left).
-        return (TOP_P, (arg & 0xFF) << 8, None, None)
 
     if cmd == EFF_Q:
         return (TOP_Q, (arg & 0xFF) << 8, None, None)
@@ -1343,9 +1370,7 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_S, 0x8000 | (arg & 0xFF), None, None)
 
     if cmd == EFF_Y:
-        hi = (arg >> 4) & 0xF
-        lo = arg & 0xF
-        return (TOP_Y, ((hi * 0x11) << 8) | (lo * 0x11), None, None)
+        return (TOP_Y, it_panbrello_arg(arg), None, None)
 
     if cmd == EFF_ZCUT:
         return (TOP_FILTER_CUTOFF, (min(arg, 127) * 2) << 8, None, None)
@@ -1391,8 +1416,46 @@ def seed_channel_volumes(cue_patterns: list, chnl_vol: list) -> int:
     return seeded
 
 
+def row_clock(grid: list, r: int, num_channels: int, speed: int) -> tuple:
+    """(speed, repeats, extra) of a row: the speed from its A on, how many more
+    times SEx plays it, and the ticks S6x adds."""
+    repeats = extra = 0
+    for ch in range(min(num_channels, len(grid))):
+        c = grid[ch][r]
+        if c.effect == EFF_A and c.effect_arg:
+            speed = c.effect_arg
+        elif c.effect == EFF_S and (c.effect_arg >> 4) == 0xE:
+            repeats = max(repeats, c.effect_arg & 0xF)
+        elif c.effect == EFF_S and (c.effect_arg >> 4) == 0x6:
+            extra += c.effect_arg & 0xF
+    return speed, repeats, extra
+
+
+def mark_clock_it(cue_patterns: list, num_channels: int, speed: int) -> None:
+    """In place, in play order: every cell's row length, for the oscillators
+    that rest on a row's first tick (Old Effects)."""
+    for grid, rows in cue_patterns:
+        for r in range(rows):
+            speed, repeats, extra = row_clock(grid, r, num_channels, speed)
+            ticks = speed * (1 + repeats) + extra
+            for ch in range(min(num_channels, len(grid))):
+                grid[ch][r].clock = (ticks - 1 - repeats, ticks)
+
+
+def it_pan_slide(arg: int) -> tuple:
+    """Pxy as (steps of 64, + = right; fine), or None where IT does nothing
+    (InitCommandP): 0y right and x0 left on every tick but the first, xF
+    left and Fy right once, on the first."""
+    left, right = arg >> 4, arg & 0xF
+    if right == 0 or left == 0:
+        return (right - left, False) if arg else None
+    if right == 0xF:
+        return (-left, True)
+    return (right, True) if left == 0xF else None
+
+
 def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
-                       instruments: list, samples: list) -> int:
+                       instruments: list, samples: list, speed: int = 6) -> int:
     """Impulse Tracker's ONE pan per channel, written on Taud's note axis.
 
     IT keeps a channel pan (the header's, then X, S8x and the volume
@@ -1415,6 +1478,15 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
     pan written while a shifted note sounds is written less that note's
     offset. A surround channel takes no offset (IT skips it for pan 100),
     so its struck notes are written less theirs too.
+
+    Pxy slides that same one pan, in steps of 64 (CommandP): from where the
+    voice sounds, offset and all, and what it reaches is the channel's from
+    then on. So it is the panning column's slide, 4 of 255 for each step —
+    never Taud's P, which moves the lane under the column and in 255ths. IT
+    stops at 0 and 64 where Taud's note axis runs past the edge, so the first
+    free column after such a slide states the edge. A column holds one thing:
+    where the row also SETs the pan, it sets where the slide would end.
+    `speed` is the song's initial one.
     Returns the number of channel-pan restores written."""
     def default_pan(inst, note):
         if instruments:
@@ -1457,11 +1529,16 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
     loaded = [0] * num_channels
     surround = [ch < len(chnl_pan) and chnl_pan[ch] == 100
                 for ch in range(num_channels)]
-    restores = dropped_y = 0
+    own = [False] * num_channels        # the voice has a default pan of its own
+    struck = [False] * num_channels
+    past = [False] * num_channels       # a slide left Taud's axis past the edge
+    restores = dropped_y = merged = 0
     for grid, rows in cue_patterns:
         for r in range(rows):
+            speed, repeats, extra = row_clock(grid, r, num_channels, speed)
             for ch in range(min(num_channels, len(grid))):
                 cell = grid[ch][r]
+                slide = None
                 if cell.inst > 0:
                     loaded[ch] = cell.inst
                 if VC_PAN_LO <= cell.volcol <= VC_PAN_HI:
@@ -1482,6 +1559,7 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                     cell.pan_set = 128
                     cell.effect, cell.effect_arg = 0, 0
                     surround[ch] = True
+                    own[ch] = False
                 elif cell.effect == EFF_S and cell.effect_arg == 0x90:
                     surround[ch] = False        # OpenMPT's S90, surround off
                 elif cell.effect == EFF_Y and surround[ch]:
@@ -1490,6 +1568,9 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                     # CHN_SURROUND voice without final_panning).
                     cell.effect, cell.effect_arg = 0, 0
                     dropped_y += 1
+                elif cell.effect == EFF_P:
+                    slide = it_pan_slide(cell.effect_arg)
+                    cell.effect, cell.effect_arg = 0, 0
                 strikes = (0 <= cell.note <= 119 and cell.effect not in (EFF_G, EFF_L)
                            and not (VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI))
                 if strikes:
@@ -1499,21 +1580,52 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                             and has_pan_env(loaded[ch])):
                         # ...nor its pan envelope: S79 switches it off.
                         cell.aux_effect = (EFF_S, 0x79)
-                    if dp is not None:
-                        held[ch] = dp
-                    elif cell.pan_set is None:
-                        want = chan[ch]
-                        if surround[ch]:
-                            want = max(0, min(255, want - cur[ch]))
-                        if held[ch] != want:
-                            cell.pan_set = held[ch] = want
-                            restores += 1
-                        continue
-                if cell.pan_set is not None:
+                    struck[ch], own[ch] = True, dp is not None
+                restore = False
+                if strikes and dp is not None:
+                    held[ch], past[ch] = dp, False
+                elif strikes and cell.pan_set is None:
+                    want = chan[ch]
+                    if surround[ch]:
+                        want = max(0, min(255, want - cur[ch]))
+                    if held[ch] != want or past[ch]:
+                        cell.pan_set = held[ch] = want
+                        restores += 1
+                    restore = True
+                if cell.pan_set is not None and not restore:
                     # The voice sounds the pan IT gives it, the offset gone
                     # (PitchPanReset.it); the channel keeps the pan itself.
                     chan[ch] = cell.pan_set
                     cell.pan_set = held[ch] = max(0, min(255, cell.pan_set - cur[ch]))
+                if slide is not None and not (surround[ch] and not own[ch]):
+                    by, fine = 4 * slide[0], slide[1]
+                    times = 1 + repeats if fine else (1 + repeats) * (speed - 1) + extra
+                    at = max(0, min(255, held[ch] + cur[ch])) if struck[ch] else chan[ch]
+                    to = at + by * times
+                    chan[ch] = max(0, min(255, to))
+                    surround[ch] = False
+                    if struck[ch] and chan[ch] != at:
+                        if cell.pan_set is not None:
+                            cell.pan_set = chan[ch] - cur[ch]
+                            merged += 1
+                        elif past[ch]:
+                            # Away from the edge again before a free column
+                            # came to state it: as above, where it ends.
+                            cell.pan_set = chan[ch] - cur[ch]
+                        else:
+                            # (The column's fine slide acts once, a repeated P each time.)
+                            cell.pan_slide = (pcol_fine(by * times) if fine else
+                                              (SEL_UP if by > 0 else SEL_DOWN, abs(by)))
+                            past[ch] = not 0 <= to <= 255
+                        held[ch] = chan[ch] - cur[ch]
+                if cell.pan_set is not None:
+                    cell.pan_set = max(0, min(255, cell.pan_set))
+                    past[ch] = False
+                elif past[ch] and cell.pan_slide is None:
+                    cell.pan_set = max(0, min(255, held[ch]))
+                    past[ch] = False
+    if merged:
+        vprint(f"    {merged} pan slide(s) beside a pan: set where the slide ends")
     return restores
 
 
@@ -1560,6 +1672,10 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
       never strikes (engine spec §5.2), so the note is written in
       (InitialNoteMemoryInstrMode.it, PortaResetAfterRetrigger.it).
     - SCx beside a note and a volume-column tone portamento is dropped.
+    - Q on a channel whose note was cut or has stopped by itself is dropped:
+      Impulse Tracker turns the channel off when a sample ends, and Q strikes
+      nothing there (retrig-short.it). Taud's would start the sample again, as
+      ProTracker and FastTracker 2 do.
     - A tone portamento onto a note that was cut or has stopped by itself
       is dropped: IT strikes the note (G goes, L becomes its D).
     - Without Old Effects, an instrument number beside a note-off, cut or
@@ -1586,6 +1702,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
     INF = float('inf')
     dies = [INF] * num_channels            # when the struck sound stops by itself
     now = 0.0                              # seconds from the start of the walk
+    rolls = [TaudLane() for _ in range(num_channels)]      # Q's countdown, IT's as Taud's
+    q_mem = [0] * num_channels
 
     def lifetime(inst, note):
         """Seconds a note struck now plays before it stops by itself."""
@@ -1724,6 +1842,20 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     new_note[ch] = cell.note
                     if cell.note == IT_NOTE_CUT:
                         cut[ch] = True
+                if cell.effect == EFF_Q:
+                    q_mem[ch] = cell.effect_arg or q_mem[ch]
+                    tick = 2.5 / max(tempo, 1)
+                    load = 0 if cell.note >= 0 else None
+                    hits, count = rolls[ch].run_retrig(
+                        q_mem[ch] & 0xF, speed * (1 + repeats) + extra, load)
+                    first = min(hits, default=0)
+                    if cut[ch] or now + first * tick >= dies[ch] - 1e-9:
+                        cell.effect, cell.effect_arg = 0, 0
+                        n['late'] = n.get('late', 0) + 1
+                    else:
+                        rolls[ch].retrig = count
+                        if hits:
+                            dies[ch] = now + max(hits) * tick + lifetime(loaded[ch], last_real[ch])
                 if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xC:
                     cut[ch] = True
             now += (speed * (1 + repeats) + extra) * 2.5 / max(tempo, 1)
@@ -2884,7 +3016,7 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         # Encode main effect
         op, arg16, vol_override, pan_override = encode_effect_it(
             cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode,
-            old_effects=old_effects)
+            old_effects=old_effects, clock=cell.clock)
         # The vol-col aux beside a main effect: the second effect. A tone
         # portamento takes slot 1 — only there does a G keep the row from
         # retriggering — and the main effect moves after it, which is IT's
@@ -2893,7 +3025,7 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         if aux_eff is not None:
             aop, aarg, _, _ = encode_effect_it(aux_eff[0], aux_eff[1], ch_idx, r,
                                                amiga_mode=amiga_mode,
-                                               old_effects=old_effects)
+                                               old_effects=old_effects, clock=cell.clock)
             if aop == TOP_G and op not in (TOP_G, TOP_L):
                 op2, arg2 = op, arg16
                 op, arg16 = aop, aarg
@@ -2931,10 +3063,16 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
         # ── Pan column ───────────────────────────────────────────────────────
         if cell.pan_set is not None:
             pan = pcol_set(cell.pan_set)
+        elif cell.pan_slide is not None:
+            pan = cell.pan_slide
         elif pan_override is not None:
             pan = pan_override
         else:
             pan = COL_EMPTY
+
+        # An arpeggio with both slots to itself is exact (arpeggio_slots).
+        if op == TOP_J and cell.effect_arg and op2 == TOP_NONE:
+            (op, arg16), (op2, arg2) = arpeggio_slots(cell.effect_arg >> 4, cell.effect_arg & 0xF)
 
         # Preserve cell.inst==0 verbatim — IT semantics: a note row with no
         # explicit instrument byte retriggers the channel's currently-loaded
@@ -3020,15 +3158,7 @@ def fade_at_envelope_end(cue_patterns: list, num_channels: int,
     for grid, rows in cue_patterns:
         chans = range(min(num_channels, len(grid)))
         for r in range(rows):
-            repeats = extra = 0
-            for ch in chans:
-                c = grid[ch][r]
-                if c.effect == EFF_A and c.effect_arg:
-                    speed = c.effect_arg
-                elif c.effect == EFF_S and (c.effect_arg >> 4) == 0xE:
-                    repeats = max(repeats, c.effect_arg & 0xF)
-                elif c.effect == EFF_S and (c.effect_arg >> 4) == 0x6:
-                    extra += c.effect_arg & 0xF
+            speed, repeats, extra = row_clock(grid, r, num_channels, speed)
             row_len = speed * (1 + repeats) + extra
             for ch in chans:
                 cell = grid[ch][r]
@@ -3132,7 +3262,8 @@ def relocate_late_note_delays(cue_patterns: list,
                 nxt = grid[ch][r + 1]
                 if (nxt.note >= 0 or nxt.inst or nxt.effect or nxt.effect_arg
                         or nxt.vol != -1 or nxt.volcol != -1
-                        or nxt.pan_set is not None or nxt.aux_effect is not None):
+                        or nxt.pan_set is not None or nxt.pan_slide is not None
+                        or nxt.aux_effect is not None):
                     continue
                 new_delay = x - speed
                 nxt.note       = cell.note
@@ -3279,6 +3410,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         pats.append(copy.deepcopy(patterns_rows_template[order]))
 
     seed_channel_volumes(pats, h.chnl_vol)
+    if h.old_effects:
+        mark_clock_it(pats, 64, h.initial_speed or 6)
     ic = resolve_instrument_cells(pats, 64, instruments or [], samples or [], h.old_effects,
                                   h.initial_speed or 6, h.initial_tempo or 125,
                                   h.link_gef)
@@ -3293,7 +3426,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
     mark_vibrato_waves_it(pats, 64, h.old_effects)
     split_fine_kl(pats, 64)
     n_unglide = unglide_sample_switches(pats, 64, instruments, h.link_gef)
-    resolve_it_panning(pats, 64, h.chnl_pan, instruments or [], samples or [])
+    resolve_it_panning(pats, 64, h.chnl_pan, instruments or [], samples or [],
+                       h.initial_speed or 6)
     if n_unglide:
         vprint(f"  [{song_label}] {n_unglide} portamento(s) onto another sample "
                f"struck as notes")

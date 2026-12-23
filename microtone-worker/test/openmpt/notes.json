@@ -1,5 +1,6 @@
 {
- "about": "Why a test of OpenMPT's suite is not a plain pass, written by hand; tools/openmpt-suite.js doc puts it on OPENMPT_TEST_SUITE.md. status: fixed (passes or improved because of a named converter change), approximate (a known, accepted difference), unimplemented (left out on purpose), fails (cause known, not fixed yet). Tests with no entry fail for a cause not yet investigated.",
+ "about": "Why a test of OpenMPT's suite is not a plain pass, written by hand; tools/openmpt-suite.js doc puts it on OPENMPT_TEST_SUITE.md. status: fixed (passes or improved because of a named converter change), approximate (a known, accepted difference), deviation (the trackers disagree and Taud keeps Impulse Tracker's rule on purpose), unimplemented (left out on purpose), fails (cause known, not fixed yet). Tests with no entry fail for a cause not yet investigated.",
+ "deviation": "ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker disagree about what happens on a row's first tick, and about how a retrigger counts. One engine plays all four, and it descends from Impulse Tracker: vibrato, tremolo, panbrello and tremor run on every tick, the first included, and a retrigger's countdown is loaded by the note beside it. The converters bring the other formats as near as a cell allows — an oscillator's speed is scaled so that it covers the same ground in a row — but where in its cycle it stands on a given tick stays Impulse Tracker's. There is one deliberate exception to that lineage: a retrigger starts a sample again that has already run out, as ProTracker's and FastTracker 2's do and Impulse Tracker's does not. The Impulse Tracker converter leaves such a retrigger out, and `retrig-short.it`, the test of Impulse Tracker's rule, passes.",
  "unimplemented": [
   {
    "what": "MIDI output from Zxx / SFx macros",
@@ -13,9 +14,173 @@
   }
  ],
  "tests": {
+  "mod/AmigaLimitsFinetune.mod": {
+   "status": "fixed",
+   "why": "Our two notes are a true octave apart throughout, as the wiki asks; libopenmpt holds the upper one at period 113, 42 cents flat. MODs are converted at the PAL Amiga's clock now, as libopenmpt plays them."
+  },
+  "mod/ArpWraparound.mod": {
+   "status": "unimplemented",
+   "why": "ProTracker's arpeggio wraps round to low notes when it passes the top of its period table; Taud's goes on up, and one cell cannot hold both."
+  },
+  "mod/DelayBreak.mod": {
+   "status": "fails",
+   "why": "The rows are played in ProTracker's order now (a row delay beside a break skips one more row), but ProTracker takes a new tempo one tick later than Taud, which puts the whole test 50 ms apart."
+  },
+  "mod/finetune.mod": {
+   "status": "fixed",
+   "why": "`E5x` now replaces the sample's finetune instead of being added to it, its nibble is read as signed, and it counts without a note and beside a tone portamento."
+  },
+  "mod/InstrDelay.mod": {
+   "status": "fixed",
+   "why": "The volume and the sample are loaded on the first tick, under a delayed note."
+  },
+  "mod/InstrSwapRetrigger.mod": {
+   "status": "fixed",
+   "why": "A retrigger beside a lone sample number starts the new sample at once, at the old one's finetune."
+  },
+  "mod/NoteDelay-NextRow.mod": {
+   "status": "approximate",
+   "why": "A note delayed past its row gives its pitch to the next row, as in ProTracker, but there Taud reaches it on the row's second tick; with two ticks a row that is half of it."
+  },
+  "mod/PatLoop-Break.mod": {
+   "status": "fixed",
+   "why": "A pattern break leaves the loop's counter alone: the rows are written out in the order ProTracker plays them where Taud would play them in another."
+  },
+  "mod/PatternDelaysRetrig.mod": {
+   "status": "fixed",
+   "why": "Fine slides and delayed notes are worked out again for every repeat of a delayed row."
+  },
+  "mod/PortaSwapPT.mod": {
+   "status": "fixed",
+   "why": "A tone portamento's speed is now converted from the periods it moves, at the pitch where it is."
+  },
+  "mod/PortaTarget.mod": {
+   "status": "fixed",
+   "why": "A tone portamento that has arrived forgets its target, and one without a target stays still."
+  },
+  "mod/PTInstrSwap.mod": {
+   "status": "fixed",
+   "why": "The converter follows what the Amiga is reading, and writes a lone sample number's swap on the tick the old loop ends."
+  },
+  "mod/ptoffset.mod": {
+   "status": "fixed",
+   "why": "The converter follows ProTracker's sample pointer, which `9xx` moves on, twice beside a note, until a sample number brings it back."
+  },
+  "mod/PTOffsetRetrigger.mod": {
+   "status": "fixed",
+   "why": "The retrigger starts from the offset that is still in force. ProTracker takes the first row's tempo one tick later than Taud, which puts everything after it 32 ms apart; a test may be 30 ms out."
+  },
+  "mod/PTRetrigger.mod": {
+   "status": "approximate",
+   "why": "The strikes are on ProTracker's ticks, on samples that have run out too. The test plays a recording of the right answer beside them, and how loud the two are together depends on how exactly they line up; each alone keeps its level."
+  },
+  "mod/PTStoppedSwap.mod": {
+   "status": "fixed",
+   "why": "A swap to a stopped or empty sample and back is written where the Amiga's sample pointer takes it."
+  },
+  "mod/PTSwapEmpty.mod": {
+   "status": "fails",
+   "why": "The swaps are ProTracker's. Where a sample runs out libopenmpt holds its last value, a silent offset the comparison counts as sound; Taud's voice ends."
+  },
+  "mod/PTSwapNoLoop.mod": {
+   "status": "fixed",
+   "why": "The swaps are ProTracker's, at the PAL Amiga's clock, which this test's recording was made at."
+  },
+  "mod/TempoChange.mod": {
+   "status": "approximate",
+   "why": "At one tick a row the new tempo is now taken on the next row, as in ProTracker. Its first row is longer, and there ProTracker still plays one tick at the old tempo: 50 ms, to the end of the test."
+  },
+  "mod/VibratoReset.mod": {
+   "status": "deviation",
+   "why": "ProTracker drops the vibrato for each row's first tick, back to the note; Taud's runs on through it. Its speed over the row and its depth are ProTracker's."
+  },
+  "s3m/AdlibZeroVolumeNote.s3m": {
+   "status": "fixed",
+   "why": "Passes at the measured level offset; the AdLib volume curve was right before."
+  },
+  "s3m/FreqLimits.s3m": {
+   "status": "fails",
+   "why": "The note stops when its period reaches nothing, and only files Scream Tracker 3 saved keep its longest period. The slides are so steep that Taud, which glides each step over its tick where the tracker jumps, is at another pitch for most of it; and the last seconds are a tone of 5 to 7 Hz, below Taud's lowest note and too slow for the comparison's windows."
+  },
+  "s3m/LoopReset.s3m": {
+   "status": "fixed",
+   "why": "A pattern loop's start is forgotten at the end of the pattern."
+  },
+  "s3m/NoCombinedSlidesOnFirstTick-Fast.s3m": {
+   "status": "fixed",
+   "why": "`Kxy` and `Lxy` no longer slide on the first tick, with fast volume slides or without."
+  },
+  "s3m/NoCombinedSlidesOnFirstTick-Normal.s3m": {
+   "status": "fixed",
+   "why": "See NoCombinedSlidesOnFirstTick-Fast.s3m."
+  },
+  "s3m/NOP.s3m": {
+   "status": "fixed",
+   "why": "A cell's parameter is remembered even without a command."
+  },
+  "s3m/OffsetLoopWraparound.s3m": {
+   "status": "fixed",
+   "why": "An offset past the loop's end wraps round the loop."
+  },
+  "s3m/OffsetPastSampleEnd.s3m": {
+   "status": "fixed",
+   "why": "An offset past the end of a sample without a loop plays nothing."
+  },
+  "s3m/OxxMemory.s3m": {
+   "status": "fixed",
+   "why": "`O00` recalls the last offset, and an offset stays in force until an instrument number."
+  },
+  "s3m/OxxMemoryWithRetrig.s3m": {
+   "status": "fixed",
+   "why": "As OxxMemory.s3m, and a retrigger starts from the sample's beginning."
+  },
+  "s3m/ParamMemory.s3m": {
+   "status": "fixed",
+   "why": "The converter now keeps Scream Tracker 3's memories as it keeps them: one for all commands, one for `H` and `U` by nibble, one for `G`."
+  },
+  "s3m/PatternDelays.s3m": {
+   "status": "fixed",
+   "why": "Of several row delays the first in Scream Tracker 3's channel order counts, and OpenMPT's tick delays (`S6x`) are added to the row they are on."
+  },
+  "s3m/PatternDelaysRetrig.s3m": {
+   "status": "approximate",
+   "why": "The pitches are right at every row's end. Under a row delay Scream Tracker 3 jumps by a fine slide at each repeat; Taud draws a fine slide out over the row, so the steps become a line."
+  },
+  "s3m/PeriodLimit.s3m": {
+   "status": "fixed",
+   "why": "Slides stop at the tracker's shortest period, 64."
+  },
+  "s3m/PeriodLimitUpper.s3m": {
+   "status": "approximate",
+   "why": "Notes and slides stop at Scream Tracker 3's longest period, 32767. The sample is two frames long, so at this pitch most of what sounds is the interpolation between them, and the two players' differ."
+  },
+  "s3m/PortaAfterArp.s3m": {
+   "status": "approximate",
+   "why": "A slide after an arpeggio starts from the arpeggio's last note. Each step is on Scream Tracker 3's tick; Taud glides it over the tick, where the tracker jumps."
+  },
+  "s3m/PortaSmpChange.s3m": {
+   "status": "fixed",
+   "why": "An instrument number beside a tone portamento gives its volume and leaves the sample."
+  },
+  "s3m/RetrigAfterNoteCut.s3m": {
+   "status": "fixed",
+   "why": "After a note cut a retrigger has nothing to strike."
+  },
+  "s3m/RetrigSlide.s3m": {
+   "status": "fixed",
+   "why": "A strike the converter writes as a note takes the pitch the slides have reached."
+  },
+  "s3m/TonePortamentoWithAdlibNote.s3m": {
+   "status": "approximate",
+   "why": "The glide's target is heard a row late, as in the versions this test is about. Each step is on the tracker's tick; Taud glides it over the tick, 39 ms at this tempo, where the tracker jumps."
+  },
+  "s3m/VibratoTypeChange.s3m": {
+   "status": "fixed",
+   "why": "`H` and `U` share their memory, `K` always plays the plain vibrato, and the depth is taken from the period at each note."
+  },
   "mod/PatternJump.mod": {
    "status": "fixed",
-   "why": "Several jump/break commands on one row are now resolved as ProTracker resolves them (a Bxx resets the break row a Dxx to its left set) before conversion; Taud lets the lowest lane win each, which jumped into silence. The remaining difference is level only."
+   "why": "Several jump/break commands on one row are now resolved as ProTracker resolves them (a Bxx resets the break row a Dxx to its left set) before conversion; Taud lets the lowest lane win each, which jumped into silence."
   },
   "xm/key_off.xm": {
    "status": "fixed",
@@ -75,7 +240,7 @@
   },
   "s3m/weirdloop.s3m": {
    "status": "fails",
-   "why": "A break in the last order wraps the tracker back to the first order at the break's row, inside a pattern loop (SB0/SB1); Taud's C advances to the next cue, and after the last cue the song ends. Adding a jump to the first cue on the break's row was tried and did not make it pass; the interplay with the pattern loop is not understood yet."
+   "why": "Converted as the wiki describes it, 1 and then 4 2 1 2 again and again: a break in the last order goes on in the first, inside the pattern loop. libopenmpt plays 1 4 2 1 4 2 3, and the wiki names no version of OpenMPT that passes."
   },
   "it/weirdloop.it": {
    "status": "fails",
@@ -114,36 +279,36 @@
    "why": "Every pan the converter sets goes through FT2's square-root pan law: the Taud pan whose sine and cosine have the same ratio gives FT2's two gains exactly."
   },
   "xm/TonePortamentoMemory.xm": {
-   "status": "fails",
-   "why": "The speeds are now FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and every slide step lands one tick after FT2's: Taud's tick-pass effects run a tick behind the classic trackers, an open engine question."
+   "status": "fixed",
+   "why": "The speeds are FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and every step lands on FT2's tick."
   },
   "xm/Tremor.xm": {
-   "status": "fails",
-   "why": "Txy now converts to the right on/off times (it was written with the two swapped), and the engine's tremor no longer stays off for the rest of a row after its first off tick. FT2 does not run tremor on a row's first tick, so its gate falls differently from Taud's, which runs it on every tick as Impulse Tracker does."
+   "status": "deviation",
+   "why": "FT2 does not run the tremor on a row's first tick, which keeps the gate of the tick before it: of six ticks its cycle covers five. Taud's covers all six, as Impulse Tracker's does. The on and off times are FT2's."
   },
   "xm/TremorInstr.xm": {
-   "status": "fails",
-   "why": "As Tremor.xm; an instrument number also resets FT2's tremor counter, which Taud's does not."
+   "status": "deviation",
+   "why": "As Tremor.xm; an instrument number also starts FT2's tremor over, and Taud's runs on."
   },
   "xm/TremorRecover.xm": {
-   "status": "fails",
-   "why": "As Tremor.xm: FT2's tremor skips a row's first tick, which moves where its gate falls; the recovery itself is not yet checked."
+   "status": "deviation",
+   "why": "As Tremor.xm: the gate of a row's first tick, which FT2 keeps from the tick before."
   },
   "xm/VibratoWaveforms.xm": {
-   "status": "approximate",
-   "why": "FastTracker 2's vibrato bends the pitch down first and Taud's up: every FT2 shape is Taud's half a cycle on, which Taud cannot start at, so the sine and square run the other way round and the ramp (E41) comes in as the ramp up (S $3800), the nearer shape. The shapes and their speed and depth are right."
+   "status": "fixed",
+   "why": "FastTracker 2's shapes are Taud's half a cycle on, and its depth is a number of its periods, 1/64 semitone each; both are converted so."
   },
   "xm/TremoloVibrato.xm": {
    "status": "fails",
    "why": "An FT2 bug: the tremolo's ramp-down waveform is inverted while the VIBRATO position is past half its cycle. Not reproduced."
   },
   "xm/retrig.xm": {
-   "status": "fails",
-   "why": "Rxy on a short sample that has played to its end: FT2 restarts it, Taud's Q only retriggers a voice that is still sounding — an open engine question."
+   "status": "deviation",
+   "why": "FT2's Rxy counts the tick a note is struck on, and Impulse Tracker's Q does not: R82 beside a note strikes on ticks 1, 3 and 5 in FT2 and on 2 and 4 in Taud. The rows without a note between two such are a tick off with it; the others are exact, a sample that has run out included."
   },
   "xm/PatternDelay-NoteDelay.xm": {
-   "status": "fails",
-   "why": "The delayed notes now repeat with the pattern delay and keep their row's pan (the engine applies a delayed note's pan column after its trigger); what is left is Rxy on a sample that has played out, as retrig.xm."
+   "status": "deviation",
+   "why": "The delayed notes repeat with the pattern delay and keep their row's pan. The other side is Rxy through a delayed row of 96 ticks, a tick early throughout: Taud's countdown strikes the row's first tick and FT2's count does not (see retrig.xm)."
   },
   "xm/PanMemory.xm": {
    "status": "fails",
@@ -288,6 +453,26 @@
   "it/ins-xx.it": {
    "status": "approximate",
    "why": "The loops now play as Impulse Tracker's: the sustain loop forwards while the key is held, then the regular loop over the same span ping-pong after release, from a loop list. What remains is the right side, about 3 dB quieter for the first 150 ms of every strike while the left matches; not traced yet."
+  },
+  "it/tremolo.it": {
+   "status": "fixed",
+   "why": "The tremolo is as deep as Impulse Tracker's; it was converted twice as deep. It runs a tick ahead of libopenmpt's, which reads the wave before it steps; Impulse Tracker's own source steps first, as Taud does."
+  },
+  "xm/RetrigTick0.xm": {
+   "status": "deviation",
+   "why": "As retrig.xm: every combination of note, instrument and volume beside Rxy, each of which moves FT2's count and not Taud's."
+  },
+  "xm/Arpeggio.xm": {
+   "status": "fails",
+   "why": "FT2 counts a row's ticks down, so an arpeggio's order depends on the speed; the converter follows it where the speed divides by 3. This test runs at speeds of 19, 18 and 17, where FT2 also reads past the end of its table for the first ticks, and no J starts on another tick than the row's first."
+  },
+  "it/retrig-short.it": {
+   "status": "fixed",
+   "why": "Impulse Tracker's Q strikes nothing once the sample has run out. Taud's does, its one deliberate departure from Impulse Tracker's rules, so the converter leaves such a Q out."
+  },
+  "xm/VibratoDouble.xm": {
+   "status": "fixed",
+   "why": "With a vibrato in the volume column and in the effect column FT2's oscillator steps twice a tick; the converter writes twice the speed."
   }
  }
 }

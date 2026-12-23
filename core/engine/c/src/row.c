@@ -249,6 +249,7 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->tremoloActive = false;
         voice->panbrelloActive = false;
         voice->retrigActive = false;
+        voice->struckTick = false;
         te_release_follow_row_start(e, vi);
         voice->tempoSlideDir = 0;
         voice->wSlideDir = 0;
@@ -376,10 +377,19 @@ void te_apply_tracker_row(TaudEngine *e)
             }
         }
 
-        /* ── Volume / pan columns ── */
-        te_apply_vol_column(e, voice, row->volume, row->volumeEff);
-        if (e->ts_wideCells) te_apply_pan_column_wide(e, voice, row);
-        else te_apply_pan_column(e, voice, row->pan, row->panEff);
+        /* Q counts from a note on its row (tick.c retrigger_tick). */
+        voice->retrigLoad = note >= 0x0020 && sDelayTick == 0 && !e->patternDelayActive;
+
+        /* ── Volume / pan columns ── a pattern delay's repetition keeps their
+         * running slides and takes no SET and no fine slide again (Impulse
+         * Tracker: IT_MUSIC.ASM UpdateEffectData re-runs the effect alone). */
+        if (!e->patternDelayActive || row->volumeEff == 1 || row->volumeEff == 2) {
+            te_apply_vol_column(e, voice, row->volume, row->volumeEff);
+        }
+        if (!e->patternDelayActive || row->panEff == 1 || row->panEff == 2) {
+            if (e->ts_wideCells) te_apply_pan_column_wide(e, voice, row);
+            else te_apply_pan_column(e, voice, row->pan, row->panEff);
+        }
 
         /* ── Effect columns (a `:` hands its argument to the other slot) ── */
         if (e->ts_wideCells) {
@@ -392,10 +402,6 @@ void te_apply_tracker_row(TaudEngine *e)
             te_apply_effect_row(e, voice, vi, row->effect2, row->effectArg2, ext2, hasExt2);
             te_release_follow_effect(e, voice, vi, row->effect2);
         }
-
-        /* The row's pan reaches the lane's layer children now, not at the
-         * end of the tick they would otherwise sound at the wrong place. */
-        te_sync_lane_children_position(e, vi);
     }
 }
 

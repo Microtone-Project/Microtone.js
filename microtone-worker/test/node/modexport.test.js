@@ -78,10 +78,24 @@ function makeMod({ title, samples, orders, patterns }) {
 
 const ramp = (n, step) => Array.from({ length: n }, (_, i) => ((i * step) % 200) - 100);
 
+let runtime = null;
+/** A module through mod2taud, as the app runs it. */
+async function imported(bytes) {
+  if (runtime === null) {
+    const sources = {};
+    for (const name of CONVERTER_SOURCES) sources[name] = await readFile(root + "vendor/converters/" + name);
+    runtime = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
+  }
+  return runConverter(runtime, {
+    script: "mod2taud.py",
+    argv: buildArgv({ isMidi: false, inPath: "/in.mod", outPath: "/out.taud" }),
+    inputs: [{ path: "/in.mod", bytes }],
+    output: "/out.taud",
+    onLog: () => {},
+  });
+}
+
 test("an imported module exports as the same bytes", async () => {
-  const sources = {};
-  for (const name of CONVERTER_SOURCES) sources[name] = await readFile(root + "vendor/converters/" + name);
-  const py = await loadConverterRuntime({ loadPyodide, indexURL: root + "vendor/pyodide/", sources });
 
   // Every ProTracker effect the importer carries across without changing it,
   // on all four channels, the patterns in first-use order (the importer
@@ -91,7 +105,7 @@ test("an imported module exports as the same bytes", async () => {
     title: "roundtrip",
     samples: [
       { name: "looped", finetune: 3, volume: 40, data: ramp(64, 7), loop: [16, 32] },
-      { name: "one-shot", finetune: -2, volume: 64, data: ramp(32, 13) },
+      { name: "one-shot", finetune: -2, volume: 64, data: ramp(8192, 13) },
     ],
     orders: [0, 1, 0],
     patterns: [
@@ -101,11 +115,11 @@ test("an imported module exports as the same bytes", async () => {
         "1:0": [0, 0, 0x1, 0x05], "2:0": [0, 0, 0x2, 0x03], "3:0": [P[26], 0, 0x3, 0x08],
         "4:0": [0, 0, 0x5, 0x03], "5:0": [0, 0, 0x5, 0x30],
         "1:1": [0, 0, 0x4, 0x46], "2:1": [0, 0, 0x6, 0x02], "3:1": [0, 0, 0x7, 0x34],
-        "4:1": [P[30], 1, 0x9, 0x10], "5:1": [0, 0, 0xa, 0x04], "6:1": [0, 0, 0xa, 0x30],
+        "4:1": [P[30], 2, 0x9, 0x10], "5:1": [0, 0, 0xa, 0x04], "6:1": [0, 0, 0xa, 0x30],
         "1:2": [0, 0, 0xe, 0x13], "2:2": [0, 0, 0xe, 0x22], "3:2": [0, 0, 0xe, 0xa2],
         "4:2": [0, 0, 0xe, 0xb3], "5:2": [P[33], 2, 0xe, 0xd2], "6:2": [0, 0, 0xe, 0xc3],
         "1:3": [0, 0, 0xe, 0x31], "2:3": [0, 0, 0xe, 0x42], "3:3": [0, 0, 0xe, 0x71],
-        "4:3": [0, 0, 0xe, 0x53], "5:3": [0, 0, 0xe, 0x93], "6:3": [0, 0, 0xe, 0xf5],
+        "4:3": [P[20], 2, 0xe, 0x53], "5:3": [P[18], 2, 0xe, 0x93], "6:3": [0, 0, 0xe, 0xf5],
         "7:3": [P[47], 1, 0xc, 0x40], "8:3": [P[12], 1, 0xc, 0x00],
         "62:0": [0, 0, 0xe, 0xe1], "63:1": [0, 0, 0xd, 0x16],
       },
@@ -115,13 +129,7 @@ test("an imported module exports as the same bytes", async () => {
       },
     ],
   });
-  const taud = runConverter(py, {
-    script: "mod2taud.py",
-    argv: buildArgv({ isMidi: false, inPath: "/in.mod", outPath: "/out.taud" }),
-    inputs: [{ path: "/in.mod", bytes: mod }],
-    output: "/out.taud",
-    onLog: () => {},
-  });
+  const taud = await imported(mod);
   const r = exportModSong(new Document(parseTaud(taud)), 0);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings, []);
@@ -130,21 +138,33 @@ test("an imported module exports as the same bytes", async () => {
   assert.equal(first, -1, `first difference at byte ${first}`);
 });
 
-test("alternate past (31-TET) comes back as the same music", { skip: !existsSync(root + "../alternate past.mod") }, () => {
+test("alternate past (31-TET) comes back as the same music", { skip: !existsSync(root + "../alternate past.mod") }, async () => {
   const mod = readFileSync(root + "../alternate past.mod");
-  const r = exportModSong(new Document(parseTaud(readFileSync(root + "../alternate past.taud"))), 0);
+  const r = exportModSong(new Document(parseTaud(await imported(new Uint8Array(mod)))), 0);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings.map((w) => w.code), ["microtonal"]);
   const out = Buffer.from(r.bytes);
-  // Everything but the pattern NUMBERS, which the importer renumbers by first use.
   assert.deepEqual(out.subarray(0, 952), mod.subarray(0, 952), "title, samples, song length");
-  const len = mod[950];
-  for (let o = 0; o < len; o++) {
-    const a = 1084 + mod[952 + o] * 1024, b = 1084 + out[952 + o] * 1024;
-    assert.deepEqual(out.subarray(b, b + 1024), mod.subarray(a, a + 1024), `order ${o}`);
-  }
   const tail = (f) => f.subarray(1084 + (Math.max(...f.subarray(952, 952 + 128)) + 1) * 1024);
   assert.deepEqual(tail(out), tail(mod), "sample data");
+  // Taud writes what a 3xx DOES at its place, so another speed that gets there
+  // on the same tick may come back; imported again, it is the same song.
+  const cellsOf = (bytes) => {
+    const song = parseTaud(bytes).songs[0];
+    return song.cues.map((cue) => [...cue.slice(0, 4)].map((w) => song.patterns[w & 0x7fff]));
+  };
+  const a = cellsOf(await imported(new Uint8Array(mod))), b = cellsOf(await imported(r.bytes));
+  assert.equal(b.length, a.length);
+  a.forEach((lanes, c) => lanes.forEach((pat, lane) => {
+    for (let row = 0; row < 64; row++) {
+      const x = pat.subarray(row * 16, row * 16 + 16), y = b[c][lane].subarray(row * 16, row * 16 + 16);
+      const glide = x[5] === 0x10 && y[5] === 0x10;
+      const g = (cell) => cell[6] | (cell[7] << 8);
+      if (glide) assert.ok(Math.abs(g(x) - g(y)) <= 2, `cue ${c} lane ${lane} row ${row}: G ${g(x)} → ${g(y)}`);
+      const rest = (cell) => [...cell].filter((_, i) => !glide || (i !== 6 && i !== 7));
+      assert.deepEqual(rest(y), rest(x), `cue ${c} lane ${lane} row ${row}`);
+    }
+  }));
 });
 
 // ── projects built by hand ──────────────────────────────────────────────────
@@ -396,9 +416,9 @@ test("columns: a slide rides a portamento, a clash keeps the effect, a cut resto
   const doc = project({
     patterns: {
       0: {
-        0: { note: C4, inst: 1, fx: 0x10, arg: 0x00ab },               // G $00AB → 3 08
+        0: { note: C4, inst: 1, fx: 0x10, arg: 0x00ab },               // G $00AB: 12 periods at C-4 → 3 0C
         1: { note: note(5), fx: 0x10, arg: 0, vol: [2, 3] },            // G recall + slide down → 5 03
-        2: { fx: 0x11, arg: 0x4466, vol: [0, 20] },                     // H + volume SET: H stays
+        2: { fx: 0x11, arg: 0x4466, vol: [0, 20] },                     // H + volume SET: H stays, 4 × 6/5 its speed
         3: { note: 2 },                                                 // cut → C00
         4: { note: note(7) },                                           // bare note after a cut: sample 1 again
         5: { fx: 0x0f, arg: 0x0003 },                                   // F $0003 → 1 03
@@ -412,9 +432,9 @@ test("columns: a slide rides a portamento, a clash keeps the effect, a cut resto
   const r = exportModSong(doc, 0);
   assert.deepEqual(r.errors, []);
   const at = (row) => cellOf(r.bytes, 0, row, 0);
-  assert.deepEqual([at(0).fx, at(0).arg], [3, 8]);
+  assert.deepEqual([at(0).fx, at(0).arg], [3, 12]);
   assert.deepEqual([at(1).fx, at(1).arg], [5, 3]);
-  assert.deepEqual([at(2).fx, at(2).arg], [4, 0x46]);
+  assert.deepEqual([at(2).fx, at(2).arg], [4, 0x56]);
   assert.deepEqual([at(3).fx, at(3).arg], [0xc, 0]);
   assert.equal(at(4).sample, 1);
   assert.deepEqual([at(5).fx, at(5).arg], [1, 3]);

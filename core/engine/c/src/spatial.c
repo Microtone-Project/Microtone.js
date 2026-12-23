@@ -450,6 +450,21 @@ bool te_is_sounding_child(const TaudEngine *e, const TaudVoice *bg, int vi)
     return !bg->fmOperator || bg->fmParent == &e->voices[vi];
 }
 
+/* Part of the note lane vi struck last: a layer or an operator, sounding,
+ * out of sample, or left behind by a first layer that ran out (tick.c). */
+bool te_is_note_part(const TaudEngine *e, const TaudVoice *bg, int vi)
+{
+    return bg->partOfNote != 0 && bg->sourceChannel == vi && bg->partOfNote == e->voices[vi].noteSerial;
+}
+
+/* …and out of sample: it stays in the pool, silent, until the lane's next
+ * note, for a Q to strike again. It counts towards no limit. */
+bool te_is_parked(const TaudEngine *e, const TaudVoice *bg)
+{
+    return !bg->active && bg->ranOut && bg->sourceChannel >= 0 && bg->sourceChannel < TOTAL_VOICES &&
+           te_is_note_part(e, bg, bg->sourceChannel);
+}
+
 static double display_weight(const TaudVoice *v)
 {
     double env = v->hasVolEnv && v->volEnvOn ? v->envVolMix : 1.0;

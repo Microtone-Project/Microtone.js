@@ -195,7 +195,7 @@ void te_cap_background_voices(TaudEngine *e)
     int live = 0, held = 0, i;
     if (e->releaseCapHold) { e->releaseCapDue = true; return; }
     for (i = 0; i < e->bgCount; i++) {
-        if (e->bg[i]->fmOperator) continue;
+        if (e->bg[i]->fmOperator || te_is_parked(e, e->bg[i])) continue;
         held++;
         if (!bg_leaving(e->bg[i])) live++;
     }
@@ -214,8 +214,8 @@ void te_cap_background_voices(TaudEngine *e)
     }
     while (held > 2 * e->bgLimit) {
         int idx = -1;
-        for (i = 0; i < e->bgCount; i++) if (!e->bg[i]->isLayerChild && !e->bg[i]->fmOperator) { idx = i; break; }
-        if (idx < 0) for (i = 0; i < e->bgCount; i++) if (!e->bg[i]->fmOperator) { idx = i; break; }
+        for (i = 0; i < e->bgCount; i++) if (!e->bg[i]->isLayerChild && !e->bg[i]->fmOperator && !te_is_parked(e, e->bg[i])) { idx = i; break; }
+        if (idx < 0) for (i = 0; i < e->bgCount; i++) if (!e->bg[i]->fmOperator && !te_is_parked(e, e->bg[i])) { idx = i; break; }
         drop_background_voice(e, idx);
         held--;
     }
@@ -230,6 +230,7 @@ static void release_layer_children(TaudEngine *e, int vi)
         if (!bg->isLayerChild || bg->sourceChannel != vi) continue;
         if (bg->fmOperator) continue;
         bg->isLayerChild = false;
+        bg->partOfNote = 0;
         bg->layerPitchMod = 0;
         nna = override >= 0 ? override : inst_new_note_action(&e->instruments[bg->instrumentId]);
         switch (nna) {
@@ -391,6 +392,8 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     e->imixTrig[(voice->displayInst != 0 ? voice->displayInst : voice->instrumentId) & 0x3ff] = 1;
     release_layer_children(e, vi);
     te_drop_fm_operators(e, vi);
+    voice->ranOut = false;
+    voice->noteSerial = ++e->noteSerial;
     inst = instId != 0 ? &e->instruments[instId] : &e->instruments[voice->instrumentId];
     if (!inst_is_meta(inst)) {
         te_trigger_note(e, voice, noteVal, instId, rowVolOverride, lyric_trigger(voice, inst, instId, lyricReset, glide));
@@ -460,6 +463,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         child->sourceChannel = vi;      /* first: it is struck under the lane's controllers */
         trigger_note_seed(e, child, pitch_of(lk, noteVal), lk->instIdx, rowVolOverride, &seed, NULL);
         child->isLayerChild = true;
+        child->partOfNote = voice->noteSerial;
         child->displayInst = voice->displayInst;
         strike_layer(e, child, lk->instIdx);
         child->layerRelDetune = te_layer_note(lk, noteVal) - te_layer_note(l0, noteVal);
@@ -547,6 +551,7 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
         op->filterOversample = e->fmOversample;
         te_trigger_note(e, op, pitch_of(&ops[k], noteVal), ops[k].instIdx, rowVolOverride, NULL);
         op->isLayerChild = true;
+        op->partOfNote = voice->noteSerial;
         op->fmOperator = true;
         op->fmParent = voice;
         op->sourceChannel = vi;
@@ -747,6 +752,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->samplePos = voice->activeSamplePlayStart;
     voice->forward = true;
     voice->active = true;
+    voice->ranOut = false;
     voice->keyOff = false;
     te_loops_start(voice);
     if (!(mayCarry && te_env_carry(voice->activeVolEnvLoop))) {

@@ -58,13 +58,16 @@ function loadSong(eng, rows) {
   return eng;
 }
 
-const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / TRACKER_CHUNK;
-assert.ok(Number.isInteger(CHUNKS_PER_TICK));
+const FRAMES_PER_TICK = (SAMPLING_RATE * 2.5) / 125;
+assert.ok(Number.isInteger(FRAMES_PER_TICK));
 
-function render(eng, ticks) {
+function renderFrames(eng, frames) {
   const out = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < ticks * CHUNKS_PER_TICK; i++) eng.renderChunk(0, out);
+  for (let left = frames; left > 0; left -= TRACKER_CHUNK) eng.renderFrames(0, Math.min(left, TRACKER_CHUNK), out);
 }
+
+/** Whole ticks: the last frame is the first of the tick that follows. */
+const render = (eng, ticks) => renderFrames(eng, ticks * FRAMES_PER_TICK);
 
 /** One chunk (< one tick's worth of samples): just enough to process the row
  *  trigger (firstRow) without crossing a tick boundary. */
@@ -104,12 +107,12 @@ test("the retrigger actually fires every y ticks and applies the x volume modifi
     { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_Q, arg: 0x3200 }, // x=3 (-4/tick), y=2
   ]);
   render(eng, 1);
-  assert.equal(voice0(eng).retrigCounter, 1, "one tick elapsed, interval is 2: no fire yet");
+  assert.equal(voice0(eng).retrigCounter, 1, "the note loaded 2, one tick counted: no fire yet");
   assert.equal(voice0(eng).noteVolume, 63, "volume untouched before the retrigger fires");
   assert.ok(voice0(eng).samplePos > 0, "sample kept playing forward");
 
   render(eng, 1); // second tick boundary — interval reached, retrigger fires
-  assert.equal(voice0(eng).retrigCounter, 0, "counter reset on fire");
+  assert.equal(voice0(eng).retrigCounter, 2, "the countdown is loaded again on the strike");
   // The reset happens on the tick-boundary sample itself, which then keeps
   // rendering — so by the time this call returns, playback has moved one
   // sample past activeSamplePlayStart (rate ≈ 1.0 at C4 here).
@@ -117,7 +120,7 @@ test("the retrigger actually fires every y ticks and applies the x volume modifi
   assert.equal(voice0(eng).noteVolume, 59, "x=3 subtracts 4 volume units (case 3 of applyRetrigVolMod)");
 
   render(eng, 2); // one more full interval
-  assert.equal(voice0(eng).retrigCounter, 0);
+  assert.equal(voice0(eng).retrigCounter, 2);
   assert.ok(voice0(eng).samplePos <= 1, `sample position snapped back to the trigger point, got ${voice0(eng).samplePos}`);
   assert.equal(voice0(eng).noteVolume, 55, "a second retrigger subtracts another 4 units");
 });
@@ -185,10 +188,8 @@ test("on retrigger, bit 6 set + key-off: the ghost is released", () => {
 
 test("on retrigger, bit 6 set + note cut: a crossfade, not a splice", () => {
   const eng = loadSong(flaggedEngine(0x40 | 1), [Q_EVERY_2]);
-  // Stop just after the retrigger: render up to the tick boundary, then one chunk.
-  render(eng, 1);
-  for (let i = 0; i < CHUNKS_PER_TICK - 1; i++) eng.renderChunk(0, new Uint8Array(TRACKER_CHUNK * 2));
-  renderRowTriggerOnly(eng);
+  // Stop just after the retrigger: on the tick's first frame.
+  render(eng, 2);
   const bg = eng.playheads[0].trackerState.backgroundVoices;
   assert.ok(bg.length >= 1, "the cut sound was ghosted to ramp out");
   assert.ok(voice0(eng).attackRampSamples > 0, "the restarted note fades in over the same span");

@@ -201,7 +201,7 @@ TW_EXPORT(tw_apply_tracker_row)
 void tw_apply_tracker_row(TaudEngine *e) { te_apply_tracker_row(e); }
 
 TW_EXPORT(tw_apply_tracker_tick)
-void tw_apply_tracker_tick(TaudEngine *e) { te_apply_tracker_tick(e); }
+void tw_apply_tracker_tick(TaudEngine *e) { te_apply_tick_effects(e); te_apply_tracker_tick(e); }
 
 TW_EXPORT(tw_upload_pattern)
 void tw_upload_pattern(TaudEngine *e, int slot, const uint8_t *bytes, uint32_t len) { te_upload_pattern(e, slot, bytes, len); }

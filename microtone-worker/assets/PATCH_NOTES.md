@@ -51,6 +51,37 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: the note above each Timeline lane turned yellow for many notes that were exactly on their period, because the display dropped the finest part of the pitch. Yellow now means what it says: a vibrato, an arpeggio or a tone portamento has taken the pitch between two periods.
 - Fixed: long `E` and `F` slides went slightly out of tune in songs whose tone mode is **Amiga period** or linear frequency, by up to about a cent, because every row rounded the pitch. They now go from period to period exactly, as on an Amiga, so songs that use them sound very slightly different.
 
+**Slides, arpeggios and retriggers now land exactly on the beat**: they used to be heard one tick, 20 ms at the usual tempo, after every tracker they come from.
+
+- Volume, pitch and panning slides, tone portamento, arpeggio and the tempo slide take their first step on a row's second tick, as in ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker. All songs sound slightly tighter for it.
+- Where those four disagree about a row's first tick, Taud keeps **Impulse Tracker's** rule: vibrato, tremolo, panbrello, tremor and `Q` run on it too, and so does a volume slide by 15 (`D $F000`, `D $0F00`). The [Note Effects](docs.html#effects) reference has the whole table.
+- `Q` counts as Impulse Tracker's does, starting from the note beside it, and no longer adds a strike at the end of a row. It also starts a sample again that has already run out, the one place where it departs from Impulse Tracker on purpose; an imported `.it` file leaves such a `Q` out.
+- Fixed: a note on an instrument with a filter played its first tick unfiltered, which was heard as a click or a flash of brightness.
+- Fixed: with a pattern delay, `S $Ex00`, a volume in the volume column was set again on every repeat, so a slide beside it started over each time.
+- A project imported from a MOD or XM file by an earlier version may play its slides by 15 a little lower than before. Import the file again to put it right.
+
+**XM and IT imports are closer to FastTracker 2 and Impulse Tracker**, and MODs play at the pitch of a PAL Amiga.
+
+- MOD: imported songs are 16 cents lower, the pitch most players and most Amigas give them. **Export .MOD…** takes either.
+- Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune.
+- Fixed: vibrato in an imported `.it` was one and a half times too deep, tremolo twice, and panbrello twice as deep and four times too fast. In an `.xm` vibrato was too shallow and a little too fast.
+- Fixed: the pan slide `Pxy` in an imported `.it` moved at a quarter of its speed, and in an `.xm` the pan stuck at the edge after sliding there.
+- Rows held by a pattern delay slide as far as in the original tracker, and `E9x` and `Rxy` strike on its ticks wherever `Q` can.
+- **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
+
+**MOD and S3M imports play much closer to ProTracker and Scream Tracker 3**, quirks included, measured against OpenMPT's own test modules.
+
+- Tone portamento and vibrato in both formats now have their real speed and depth at every pitch. Low notes used to glide too fast and high notes too slowly, and the vibrato was as wide at the bottom of the keyboard as at the top.
+- Arpeggios are in tune: each note is within a third of a cent of its semitone, where it could be 25 cents out.
+- MOD: sample offsets, retriggers, sample changes without a note, finetune commands and notes delayed past their row now do what ProTracker does with them, and slides stop at the top and bottom of its range.
+- S3M: any command's parameter is remembered for a later `00`, as in Scream Tracker 3, so songs that lean on that memory play the right thing. Slides after an arpeggio, retriggers after a cut, and sample offsets past the end of a sample are Scream Tracker 3's as well.
+- S3M: the header's master volume, global volume, mono switch and panning table are read, and files saved by OpenMPT or Schism Tracker are told from Scream Tracker 3's own where the two differ.
+- Songs with tangled pattern loops, breaks and row delays play their rows in the original order.
+- Fixed: in an S3M, `S8x` and `X` panned a note to the wrong place, because the channel's own position was added to it.
+- Fixed: tremolo in an S3M was twice as deep as it should be.
+- **Export .MOD…** reads all of this back, so an imported module still comes out as it went in. Exact arpeggios also export to `.it`.
+- A module you have already imported keeps its old conversion; import it again to hear the difference.
+
 **Motif writes drums by name, and tunes each instrument its own way.**
 
 - `'Kick1'`, `'Snar1'`, `'HHCls'` and the other General MIDI drums are pitches in any tuning: `hit(drums, 0, 'Kick1')`, or a whole bar as `"Kick1:4 HHCls:4 Snar1:4 HHOpn:4"`. Each plays exactly its own key. `midi(37)` gives the nearest step instead, which in 8-TET plays the snare where the side stick was asked for.
@@ -58,6 +89,21 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - An instrument or a lane takes a `notation` of its own. Its melodies are read in that notation, and the built project shows and types them in it.
 - `note("E4", GONG)` is a pitch of that instrument's notation, and adding to it moves by that notation's steps. `'E4'` stays the song's own E on every lane.
 - A layer can answer one drum's key (`notes: 'Kick1'`), so a drum kit can be made of any instruments, a layer for each drum.
+
+**The Music Hub streams its songs**, so they start sooner, ask little of a phone and play on with the screen locked.
+
+- A song on the [Music Hub](https://music.microtone.cc/) now plays from a recording made by Microtone's own engine, instead of being fetched whole and synthesised as you listen. Songs with large samples or many FM voices play as easily as any other.
+- The marching rows and the lanes' levels follow the recording's own clock, so they are right again the moment you unlock your phone or the network comes back.
+- When the network drops out, the player says **Waiting for the network…** and goes on from the same place by itself.
+- The next song of the radio is fetched while the current one plays, and your phone's lock screen shows the title and has the buttons.
+- With **Radio** off a looping song still plays round for ever, synthesised as before. **Download** still gives you the project itself.
+
+**The player counts in bars and beats too, and says what it is loading.**
+
+- Click **Cue** and **Row** in the player to count in **Bar** and **Beat** instead, as in the tracker's top bar. A song first counts the way it was saved; once you have chosen, your choice holds for every song.
+- A cue with a metre of its own is counted in it, and the marching rows are banded to match.
+- The Music Hub's player bar shows **Loading player…** and then **Loading song…** where it used to stay blank, and says so when one of them cannot be loaded.
+- Fixed: on a phone, the Music Hub's **Song** and **Expand** buttons were pushed off the bottom of the screen, so the full player could not be opened.
 
 ## Version 5.4.2 (2026-12-22)
 

@@ -153,6 +153,7 @@ export function narrowCell(w, lost) {
     const mag = Math.min(31, az & 0xff);
     c.panEff = SEL_FINE;
     c.pan = mag === 0 ? 0 : ((az & 0x100) !== 0 ? 0x20 : 0) | mag;
+    c.panStep = az & 0xff;                  // the whole step, past the narrow column's 31
   } else if (w.panEff === 0) {
     // The front arc is 0 (left) … 256 (right); behind folds onto it the way a
     // stereo song hears it (the left–right component), above is dropped.
@@ -164,6 +165,7 @@ export function narrowCell(w, lost) {
   } else {
     c.panEff = w.panEff;
     c.pan = Math.min(63, az & 0xff);
+    c.panStep = az & 0xff;                  // …and past its 63
   }
 
   c.effect = w.effect;
@@ -177,6 +179,9 @@ export function narrowCell(w, lost) {
   // the exporter to judge against what its own format already plays.
   const sub2 = (w.effectArg2 >>> 12) & 0xf;
   if (w.effect2 === EffectOp.OP_S && (sub2 === 3 || sub2 === 4 || sub2 === 5)) c.lfo2 = w.effectArg2;
+  // J with its `:` is one arpeggio of two sixteen-bit offsets (an importer's
+  // way to say whole semitones exactly), so the pair goes across together.
+  else if (w.effect === EffectOp.OP_J && w.effect2 === EffectOp.OP_COLON) c.arp = [w.effectArg, w.effectArg2];
   else if (w.effect2 !== 0 || w.effectArg2 !== 0) lost.effect2++;
   return c;
 }

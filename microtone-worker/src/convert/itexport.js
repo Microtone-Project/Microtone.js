@@ -45,7 +45,7 @@ import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } 
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import {
-  findings, opChar, hex, playedCues, playedRows, median, latin1, vol64,
+  findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones,
 } from "./modexport.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 import { volEnvValue63 } from "../doc/volenv.js";
@@ -155,9 +155,49 @@ function tremorOf(a, rounded) {
   return (Math.min(on, 15) << 4) | Math.min(off, 15);
 }
 
-/** Taud's H/U/R/Y argument, two nibble-repeated bytes, as IT's $xy. */
-function nibblePair(a, rounded) {
-  return (nibbleOf((a >>> 8) & 0xff, rounded) << 4) | nibbleOf(a & 0xff, rounded);
+/** A byte that is `unit` for each of an IT nibble, rounded half up, as that
+ *  nibble: at least 1 for anything, since a 0 is a recall. */
+function nibbleBy(byte, unit, rounded) {
+  if (byte === 0) return 0;
+  const x = clamp(Math.round(byte / unit), 1, 15);
+  if (Math.floor(x * unit + 0.5) !== byte) rounded();
+  return x;
+}
+
+/** Taud's H/U argument as IT's $xy: the speed is a repeated nibble, and IT's
+ *  vibrato swings 1/16 semitone for each of its depth (it2taud). */
+const VIBRATO_DEPTH_UNIT = ((4096 / 192) * 64) / 127;
+function vibratoOf(a, rounded) {
+  return (nibbleOf((a >>> 8) & 0xff, rounded) << 4) | nibbleBy(a & 0xff, VIBRATO_DEPTH_UNIT, rounded);
+}
+
+/** Taud's Y argument as IT's: a quarter of the vibrato's pace, 2 of 64 a depth. */
+function panbrelloOf(a, rounded) {
+  return (nibbleBy((a >>> 8) & 0xff, 17 / 4, rounded) << 4) | nibbleBy(a & 0xff, 8, rounded);
+}
+
+/** Taud's tremolo as IT's Rxy: the depth is 8 of Taud's for each of IT's
+ *  (it2taud), whose tremolo is half as deep as a repeated nibble's. */
+function tremoloOf(a, rounded) {
+  return (nibbleOf((a >>> 8) & 0xff, rounded) << 4) | nibbleBy(a & 0xff, 8, rounded);
+}
+
+/** A pan step of Taud's 0…255 as one of IT's 0…64, at least one. */
+function panStepOf(step, rounded) {
+  const x = clamp(Math.round(step / 4), 1, 15);
+  if (x * 4 !== step) rounded();
+  return x;
+}
+
+/** Taud's P $xy00, in 255ths, as IT's Pxy, in 64ths: the same forms. */
+function panSlideOf(b, rounded) {
+  const x = b >>> 4, y = b & 0xf;
+  const step = (n) => panStepOf(n, rounded);
+  if (b === 0) return 0;
+  if (y === 0) return step(x) << 4;
+  if (x === 0) return step(y);
+  if (y === 0xf) return (step(x) << 4) | 0xf;
+  return x === 0xf ? 0xf0 | step(y) : null;
 }
 
 /**
@@ -256,12 +296,16 @@ function effectColumn(cell, st, ctx) {
       if (Math.round((s * 64) / 3) !== a) rounded();
       return { fx: fx("G"), arg: s };
     }
-    case OP.OP_H: return { fx: fx("H"), arg: nibblePair(a, rounded) };
-    case OP.OP_U: return { fx: fx("U"), arg: nibblePair(a, rounded) };
-    case OP.OP_R: return { fx: fx("R"), arg: nibblePair(a, rounded) };
+    case OP.OP_H: return { fx: fx("H"), arg: vibratoOf(a, rounded) };
+    case OP.OP_U: return { fx: fx("U"), arg: vibratoOf(a, rounded) };
+    case OP.OP_R: return { fx: fx("R"), arg: tremoloOf(a, rounded) };
     case OP.OP_I: return { fx: fx("I"), arg: tremorOf(a, rounded) };
-    case OP.OP_Y: return { fx: fx("Y"), arg: nibblePair(a, rounded) };
+    case OP.OP_Y: return { fx: fx("Y"), arg: panbrelloOf(a, rounded) };
     case OP.OP_J: {
+      if (cell.arp !== undefined) {
+        const arp = (arpSemitones(cell.arp[0], rounded) << 4) | arpSemitones(cell.arp[1], rounded);
+        return arp === 0 ? null : { fx: fx("J"), arg: arp };
+      }
       if (a === 0) return { fx: fx("J"), arg: 0 };
       const arg = (semitonesOf(hi, rounded) << 4) | semitonesOf(lo, rounded);
       if (arg === 0) { rounded(); return null; }
@@ -275,7 +319,10 @@ function effectColumn(cell, st, ctx) {
       }
       return { fx: fx("M"), arg: hi >= 0x3f ? 0x40 : hi };
     case OP.OP_N: return { fx: fx("N"), arg: hi };
-    case OP.OP_P: return { fx: fx("P"), arg: hi };
+    case OP.OP_P: {
+      const arg = panSlideOf(hi, rounded);
+      return arg === null ? null : { fx: fx("P"), arg };
+    }
     case OP.OP_W: return { fx: fx("W"), arg: hi };
     case OP.OP_O: {
       // The nearest 256 bytes; but never 0 for a real offset, which IT reads as
@@ -367,20 +414,19 @@ function volumeColumn(cell) {
 }
 
 /** The panning column: a SET is a volume-column pan (or an X), a slide P. */
-function panColumn(cell) {
+function panColumn(cell, rounded) {
   const v = cell.pan;
+  const step = () => panStepOf(cell.panStep ?? (cell.panEff === SEL_UP || cell.panEff === SEL_DOWN ? v : v & 0x1f), rounded);
   switch (cell.panEff) {
     case SEL_SET:
       return panSet(v);
     case SEL_UP:
-      return v === 0 ? null : { fx: fx("P"), arg: Math.min(v, 15) };
+      return v === 0 ? null : { fx: fx("P"), arg: step() };
     case SEL_DOWN:
-      return v === 0 ? null : { fx: fx("P"), arg: Math.min(v, 15) << 4 };
+      return v === 0 ? null : { fx: fx("P"), arg: step() << 4 };
     default: {
-      const mag = v & 0x1f;
-      if (mag === 0) return null;
-      const m = Math.min(mag, 15);
-      return { fx: fx("P"), arg: (v & 0x20) !== 0 ? 0xf0 | m : (m << 4) | 0xf };
+      if ((v & 0x1f) === 0) return null;
+      return { fx: fx("P"), arg: (v & 0x20) !== 0 ? 0xf0 | step() : (step() << 4) | 0xf };
     }
   }
 }
@@ -843,7 +889,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
           else lfoLost++;
         }
         const vol = volumeColumn(cell);
-        let pan = panColumn(cell);
+        let pan = panColumn(cell, rounded);
         // The lane's opening pan is the channel's (the header), and the
         // row-0 pan the importer writes into every pattern only restates it.
         const strike = cell.note >= 0x20 && !it.porta;

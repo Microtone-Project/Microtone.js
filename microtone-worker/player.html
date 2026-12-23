@@ -21,6 +21,11 @@
         d.classList.add("pl-embedded");
         d.dataset.layout = q.get("layout") === "bar" ? "bar" : "full";
       }
+      // "Loading player…" (below) until the page's modules have arrived:
+      // player.js takes the class off as it starts, and `load` — which waits
+      // for the modules — does if player.js never ran, or is an older one.
+      d.classList.add("pl-booting");
+      addEventListener("load", function () { d.classList.remove("pl-booting"); });
     })();
   </script>
 </head>
@@ -46,6 +51,10 @@
       <p id="phoneNote" class="phone-note" hidden>
         This looks like a phone, so Microtone opened the player rather than the tracker — the tracker needs a keyboard and a wide screen. Not a phone? <a id="trackerLink2" href="index.html?tracker=1">Open the tracker anyway</a> and it will stop asking.
       </p>
+
+      <!-- What is still on its way, until there is a song to show. -->
+      <p class="pl-loading pl-loading-boot">Loading player…</p>
+      <p class="pl-loading" id="loading" role="status" hidden></p>
 
       <!-- Now playing: every word of it is the FILE's (src/player/songfacts.js). -->
       <section class="pl-now" id="now" aria-live="polite" hidden>
@@ -77,8 +86,7 @@
           <label id="radioWrap" class="pl-radio" title="When a looping song comes round after 2 min 50 s, it fades out over four bars and another follows; after a song that fades out by itself, the next starts at once"><input id="radio" type="checkbox" checked /> Radio</label>
         </div>
         <div class="row status pl-status">
-          <span>Cue <b id="cue">0</b></span>
-          <span>Row <b id="rowIdx">0</b></span>
+          <button type="button" id="posWhere" class="pl-where" title="Count where playback is in bars and beats (beat.row), or in cues and rows"><span><span id="cueLabel">Cue</span> <b id="cue">0</b></span> <span><span id="rowLabel">Row</span> <b id="rowIdx">0</b></span></button>
           <span>BPM <b id="bpm">125</b></span>
           <span>Speed <b id="speed">6</b></span>
           <span>Tempo <b id="tempo">—</b></span>
