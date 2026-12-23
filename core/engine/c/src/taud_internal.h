@@ -2068,14 +2068,14 @@ int te_lfo_sample(TaudEngine *e, int pos, int wave, TaudSmoothRandom *smooth);
 int te_lfo_sample_wide(TaudEngine *e, int pos, int wave, TaudSmoothRandom *smooth);
 double te_atten_gain_of(int octet);
 double te_note_val_to_amiga_period(double noteVal);
-int te_amiga_period_to_note_val(double period);
+double te_amiga_period_to_note_val(double period);
 double te_note_val_to_freq_hz(double noteVal);
-int te_freq_hz_to_note_val(double freq);
+double te_freq_hz_to_note_val(double freq);
 double te_tuning_ratio_of(int baseNote, double freq);
-int te_amiga_slide_tick(TaudVoice *v, int slideArg);
-int te_amiga_slide_once(double noteVal, int slideArg);
-int te_linear_freq_slide_tick(TaudVoice *v, int slideArg);
-int te_linear_freq_slide_once(double noteVal, int slideArg);
+double te_amiga_slide_tick(TaudVoice *v, int slideArg);
+double te_amiga_slide_once(double noteVal, int slideArg);
+double te_linear_freq_slide_tick(TaudVoice *v, int slideArg);
+double te_linear_freq_slide_once(double noteVal, int slideArg);
 
 /* minifloat */
 extern const float MINIFLOAT_LUT[256];

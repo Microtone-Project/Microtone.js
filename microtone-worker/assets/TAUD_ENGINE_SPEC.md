@@ -167,20 +167,20 @@ The global behaviour flags select how the coarse pitch-slide effects (`E`, `F`) 
 ```
 period = 428 × 2 ^ (−(note − $5000) ÷ 4096)
 period ← max(period − argument, 1)
-note   = round($5000 + 4096 × log2(428 ÷ period))
+note   = round(($5000 + 4096 × log2(428 ÷ period)) × 16) ÷ 16
 ```
 
-The result is a whole note word: a slide in this mode drops a note's fine nibble. 428 is the ProTracker period of C4 for a standard 8363 Hz sample on the NTSC clock. Fine slides use the same expression without persisting the period.
+The result lands on the nearest step of the pitch grid, the fine nibble included. It **MUST NOT** be rounded to a whole note word: each row seeds its period from the note afresh, so what one row rounds away adds up over a long slide — as much as a cent, and a slide of whole periods no longer lands on them. 428 is the ProTracker period of C4 for a standard 8363 Hz sample on the NTSC clock. Fine slides use the same expression without persisting the period.
 
 **Linear-frequency mode** keeps a per-voice frequency:
 
 ```
 freq = 261.6255653005986 × 2 ^ ((note − $5000) ÷ 4096)
 freq ← max(freq + argument, 1)
-note = round($5000 + 4096 × log2(freq ÷ 261.6255653005986))
+note = round(($5000 + 4096 × log2(freq ÷ 261.6255653005986)) × 16) ÷ 16
 ```
 
-The result is again a whole note word. This mode exists for sources whose slides are literally in Hz per tick — Monotone's PC-speaker arithmetic is the motivating case.
+The result lands on the pitch grid as in the period mode. This mode exists for sources whose slides are literally in Hz per tick — Monotone's PC-speaker arithmetic is the motivating case.
 
 **Tone portamento** works in linear note space in modes 0 **and** 1, and in Hz in mode 2. Amiga-mode songs therefore glide linearly in pitch even though their `E`/`F` slides step in period space; this matches the Taud command reference and is deliberate.
 

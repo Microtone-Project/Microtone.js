@@ -110,7 +110,7 @@ export function noteCellText(note, preset, rawMode = false, wide = false) {
     return { text: "Int" + (note - 0x0010).toString(16).toUpperCase(), ink: "sentinel" };
   }
   // Amiga periods (item 359): the period that sounds the note, %HHH — in the
-  // off-grid ink when the note falls between two whole periods (a slide's
+  // off-grid ink when the note falls between two whole periods (a vibrato's
   // pitch, an octave step from an odd one), and as its plain word, dimmed,
   // where no three-digit period reaches.
   if (!rawMode && isPeriodPreset(preset)) {

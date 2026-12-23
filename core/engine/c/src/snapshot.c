@@ -41,9 +41,13 @@ static int mixer_fader(const TaudEngine *e, const TaudVoice *v)
     return src != NULL && src->fader > v->fader ? src->fader : v->fader;
 }
 
+/* The pitch a voice sounds, to the sixteenth a wide cell's note has (a binary32
+ * holds all twenty bits): cut to its note word, a note standing exactly on a
+ * period of the Amiga periods notation read as off it. */
 static float voice_note(const TaudVoice *v)
 {
-    return (float)(js_toint32(v->renderPitch > 0 ? v->renderPitch : v->noteVal) & 0xffff);
+    double pitch = v->renderPitch > 0 ? v->renderPitch : v->noteVal;
+    return (float)(dclamp(js_round(pitch * 16.0), 0.0, 1048575.0) / 16.0);
 }
 
 /* The lane a voice sounds for, as a source of its own: a lane's own voice,

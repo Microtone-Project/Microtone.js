@@ -46,6 +46,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Back** in the patch editor returns to the laid-open list, scrolled to the layer you came from.
 - Fixed: with that setting on, editing a layer could scroll the panel back to the top, away from what you were editing, and so could undoing the edit. Changing a layer's tab no longer moves the panel either.
 
+**Songs in the Amiga periods notation no longer look out of tune while they play.**
+
+- Fixed: the note above each Timeline lane turned yellow for many notes that were exactly on their period, because the display dropped the finest part of the pitch. Yellow now means what it says: a vibrato, an arpeggio or a tone portamento has taken the pitch between two periods.
+- Fixed: long `E` and `F` slides went slightly out of tune in songs whose tone mode is **Amiga period** or linear frequency, by up to about a cent, because every row rounded the pitch. They now go from period to period exactly, as on an Amiga, so songs that use them sound very slightly different.
+
 ## Version 5.4.2 (2026-12-22)
 
 **Every layer of a layered instrument has a mixing chain that works**: a chain on a layer is now heard, ahead of the layered instrument's own chain, as its Mixing tab always suggested.

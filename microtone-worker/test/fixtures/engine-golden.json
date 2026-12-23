@@ -6,14 +6,14 @@
     "4THSYM": {
       "file": "test/corpus/4THSYM.taud",
       "frames": 960000,
-      "u8": "27d09d0fae50dfb2e59b9c6d86b21b57f14e1cd5e50ec877bb44fa40dd48f224",
-      "f32": "3f725ccacd4fe11cf3f41998df2a655749331fd1ebf6564092ad6964f056390f"
+      "u8": "8b5deef4cb1c46cbf283cb86bfad10243b786881cf7d7f39fec6313ab382dfe3",
+      "f32": "b7635bfb51a2028a3c9c645ae815741878edccfa34e240713378dd6a00dbbd47"
     },
     "changing_waves": {
       "file": "test/corpus/changing_waves.taud",
       "frames": 960000,
-      "u8": "72c306174498382e67b57d67160f73bba222fa99eff836add1bc4ee553ce70e8",
-      "f32": "cd1da4ceac3ff22ef4bc73d3c1b025e22c6ff978d3ebcd12baee0c46c3c9e4bc"
+      "u8": "d37f8f3918b0be5d1705ebb35a7dd37319ec6bc7044f8d18ae7fa51fdc48c37a",
+      "f32": "75850b3bc7df8209b8854730af3bf8085061a8840861d9e774a7255b8f86c469"
     },
     "Circus galop": {
       "file": "test/corpus/Circus galop.taud",
@@ -60,8 +60,8 @@
     "WHEN": {
       "file": "test/corpus/WHEN.taud",
       "frames": 960000,
-      "u8": "bcc8a03bd6a4734974bf94c3e1aab9638f78c378dac7255e1da71eb1ce1693e4",
-      "f32": "ff4a36f0f945c4496827a05ff69326a0b775a71f000a02f747da1985a9603d86"
+      "u8": "e8cc7ef18b8b1a728da5dcd95ebd52fcabb5bdcc4dafeb0b5cdaa3782756355d",
+      "f32": "20103be7e3bf1d57c270f9e1fbe590f80ee1bd68ef7ad3156098faf09961cfc1"
     },
     "16uba_baion": {
       "file": "assets/demo_projects/16uba_baion.taud",

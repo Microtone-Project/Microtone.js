@@ -100,12 +100,16 @@ export function attenGainOf(octet) {
 
 // ── Pitch conversions (1632-1690) ──
 
+/** A slide counted in periods or in Hz lands on the 65536-TET grid: a note word
+ *  and its sixteenths (tables.c on_pitch_grid; spec §3.4). */
+const onPitchGrid = (noteVal) => Math.round(noteVal * 16) / 16;
+
 export function noteValToAmigaPeriod(noteVal) {
   return AMIGA_BASE_PERIOD * 2 ** (-(noteVal - MIDDLE_C) / 4096.0);
 }
 
 export function amigaPeriodToNoteVal(period) {
-  return Math.round(MIDDLE_C + 4096.0 * Math.log2(AMIGA_BASE_PERIOD / period));
+  return onPitchGrid(MIDDLE_C + 4096.0 * Math.log2(AMIGA_BASE_PERIOD / period));
 }
 
 export function noteValToFreqHz(noteVal) {
@@ -113,7 +117,7 @@ export function noteValToFreqHz(noteVal) {
 }
 
 export function freqHzToNoteVal(freq) {
-  return Math.round(MIDDLE_C + 4096.0 * Math.log2(freq / LINEAR_FREQ_C4_HZ));
+  return onPitchGrid(MIDDLE_C + 4096.0 * Math.log2(freq / LINEAR_FREQ_C4_HZ));
 }
 
 /**

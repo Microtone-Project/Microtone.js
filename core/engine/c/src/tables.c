@@ -244,14 +244,19 @@ double te_atten_gain_of(int octet) { return octet <= 0 ? 1.0 : META_MIX_GAIN[oct
 
 /* ── pitch conversions ── */
 
+/* A slide counted in periods or in Hz lands on the 65536-TET grid: a note word
+ * and its sixteenths. Every row starts its slide afresh from the note, so what
+ * is rounded away here adds up over a long one (spec §3.4). */
+static double on_pitch_grid(double noteVal) { return js_round(noteVal * 16.0) / 16.0; }
+
 double te_note_val_to_amiga_period(double noteVal)
 {
     return AMIGA_BASE_PERIOD * js_pow(2.0, -(noteVal - MIDDLE_C) / 4096.0);
 }
 
-int te_amiga_period_to_note_val(double period)
+double te_amiga_period_to_note_val(double period)
 {
-    return (int)js_round(MIDDLE_C + 4096.0 * js_log2(AMIGA_BASE_PERIOD / period));
+    return on_pitch_grid(MIDDLE_C + 4096.0 * js_log2(AMIGA_BASE_PERIOD / period));
 }
 
 double te_note_val_to_freq_hz(double noteVal)
@@ -259,9 +264,9 @@ double te_note_val_to_freq_hz(double noteVal)
     return LINEAR_FREQ_C4_HZ * js_pow(2.0, (noteVal - MIDDLE_C) / 4096.0);
 }
 
-int te_freq_hz_to_note_val(double freq)
+double te_freq_hz_to_note_val(double freq)
 {
-    return (int)js_round(MIDDLE_C + 4096.0 * js_log2(freq / LINEAR_FREQ_C4_HZ));
+    return on_pitch_grid(MIDDLE_C + 4096.0 * js_log2(freq / LINEAR_FREQ_C4_HZ));
 }
 
 /** Song tuning pair → playback-rate multiplier. A pure ratio, no log/exp round
@@ -273,28 +278,28 @@ double te_tuning_ratio_of(int baseNote, double freq)
     return (f / js_pow(2.0, (b - MIDDLE_C) / 4096.0)) / TUNING_REF_C4_HZ;
 }
 
-int te_amiga_slide_tick(TaudVoice *v, int slideArg)
+double te_amiga_slide_tick(TaudVoice *v, int slideArg)
 {
     if (v->amigaPeriod < 0.0) v->amigaPeriod = te_note_val_to_amiga_period(v->noteVal);
     v->amigaPeriod = dmax(v->amigaPeriod - slideArg, 1.0);
     return te_amiga_period_to_note_val(v->amigaPeriod);
 }
 
-int te_amiga_slide_once(double noteVal, int slideArg)
+double te_amiga_slide_once(double noteVal, int slideArg)
 {
     double period = te_note_val_to_amiga_period(noteVal);
     double np = dmax(period - slideArg, 1.0);
     return te_amiga_period_to_note_val(np);
 }
 
-int te_linear_freq_slide_tick(TaudVoice *v, int slideArg)
+double te_linear_freq_slide_tick(TaudVoice *v, int slideArg)
 {
     if (v->linearFreq < 0.0) v->linearFreq = te_note_val_to_freq_hz(v->noteVal);
     v->linearFreq = dmax(v->linearFreq + slideArg, 1.0);
     return te_freq_hz_to_note_val(v->linearFreq);
 }
 
-int te_linear_freq_slide_once(double noteVal, int slideArg)
+double te_linear_freq_slide_once(double noteVal, int slideArg)
 {
     double freq = te_note_val_to_freq_hz(noteVal);
     double nf = dmax(freq + slideArg, 1.0);

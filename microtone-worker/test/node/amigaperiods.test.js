@@ -6,11 +6,19 @@ import assert from "node:assert/strict";
 
 import {
   pitchTablePresets, presetForNotation, finePreset, amigaPeriodOf, amigaPeriodExact, noteOfAmigaPeriod,
-  onAmigaPeriod, stepNoteInTable, AMIGA_PERIOD_MAX, PT_PERIODS,
+  onAmigaPeriod, stepNoteInTable, quantiseNote, AMIGA_PERIOD_MAX, PT_PERIODS,
 } from "../../core/tuning/pitchtables.js";
 import { interpretEditKey, rawNoteView, PERIOD_ENTRY, SUB_NOTE, nudgeColumn, COL_NOTE } from "../../src/ui/edit.js";
 import { noteCellText } from "../../src/ui/cellpaint.js";
+import { createBendSim } from "../../src/doc/bendghosts.js";
 import { TaudPlayData } from "../../core/engine/state.js";
+import { EffectOp } from "../../core/engine/tables.js";
+import { TaudEngine } from "../../core/engine/engine.js";
+import { TRACKER_CHUNK, PATTERN_BYTES_WIDE, CELL_BYTES_WIDE } from "../../core/engine/constants.js";
+import { fillSnapshotInto } from "../../core/worklet/engine-commands.js";
+import {
+  SNAP_FLOATS, SNAP_HEADER_SIZE, SNAP_V_ACTIVE, SNAP_V_NOTE, SNAP_EP_COUNT, SNAP_EP_ENTRIES, SNAP_EP_NOTE,
+} from "../../core/worklet/protocol.js";
 
 const P = finePreset(pitchTablePresets[2]);
 
@@ -86,4 +94,130 @@ test("a step is one period, up in pitch is shorter", () => {
   assert.deepEqual(nudgeColumn(COL_NOTE, { note: 0x5000 }, 1, false, { preset: P }), { note: noteOfAmigaPeriod(427) });
   // ProTracker's table is a set of periods like any other.
   assert.ok(PT_PERIODS.every((p) => onAmigaPeriod(noteOfAmigaPeriod(p))));
+});
+
+/** An engine playing `rows` ({note, op, arg}, one a row, speed 6) on lane 0. */
+function playing(rows, toneMode = 0) {
+  const eng = new TaudEngine();
+  eng.setCellFormat(true);
+  for (let i = 0; i < 1000; i++) eng.sampleBin[i] = 128 + ((i % 100) - 50);
+  const rec = new Uint8Array(256);
+  const w16 = (o, v) => { rec[o] = v & 0xff; rec[o + 1] = v >> 8; };
+  w16(4, 1000); w16(6, 32000); w16(12, 1000);
+  rec[14] = 1; rec[21] = 0x3f; rec[171] = 255; rec[196] = 255;
+  eng.uploadInstrument(1, rec);
+  const pat = new Uint8Array(PATTERN_BYTES_WIDE);
+  for (let r = 0; r < 64; r++) {
+    const o = r * CELL_BYTES_WIDE;
+    pat[o + 8] = 0x33; // vol + pan = FINE 0
+    const { note, op = 0, arg = 0 } = rows[r] ?? {};
+    if (note !== undefined) {
+      pat[o] = Math.floor(note) & 0xff; pat[o + 1] = Math.floor(note) >> 8;
+      pat[o + 13] = ((note % 1) * 16) << 4;
+      pat[o + 2] = 1;
+    }
+    pat[o + 5] = op; pat[o + 6] = arg & 0xff; pat[o + 7] = arg >> 8;
+  }
+  eng.uploadPattern(0, pat);
+  const cue = new Uint8Array(64);
+  for (let ch = 0; ch < 32; ch++) { cue[ch * 2] = 0xff; cue[ch * 2 + 1] = 0x7f; }
+  cue[0] = cue[1] = 0;
+  eng.uploadCue(0, cue);
+  eng.setTrackerMixerFlags(0, toneMode);
+  eng.setBPM(0, 125);
+  eng.setTickRate(0, 6);
+  eng.setMasterVolume(0, 255);
+  eng.setCuePosition(0, 0);
+  eng.play(0);
+  return eng;
+}
+
+/** Render the first `rows` rows, calling `at(row, tick)` once a tick (a chunk
+ *  is shorter than a tick, so none is skipped). */
+function eachTick(eng, rows, at) {
+  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const ts = eng.playheads[0].trackerState;
+  let last = -1, seen = 0;
+  for (let i = 0; i < 100000; i++) {
+    eng.renderChunk(0, out);
+    if (ts.rowIndex >= rows) break;
+    const now = ts.rowIndex * 6 + ts.tickInRow;
+    if (now === last) continue;
+    last = now; seen++;
+    at(ts.rowIndex, ts.tickInRow);
+  }
+  assert.equal(seen, rows * 6, "every tick was seen");
+}
+
+test("a sounding note reaches the page with its sixteenths, so a period reads as its period", () => {
+  // The Timeline's lane header paints the note the snapshot gives it: cut to
+  // a whole note word, most periods read as off-grid while they played.
+  // ProTracker's own periods and an octave of 31-TET ones off its table, a
+  // note a row.
+  const edo31 = Array.from({ length: 32 }, (_, i) => Math.round(428 / 2 ** (i / 31)));
+  const periods = [...new Set([...edo31, ...PT_PERIODS])].slice(0, 63);
+  const eng = playing(periods.map((p) => ({ note: noteOfAmigaPeriod(p) })));
+  const f = new Float32Array(SNAP_FLOATS);
+  eachTick(eng, periods.length, (row, tick) => {
+    if (tick !== 1) return; // the row's note has been struck by its second tick
+    fillSnapshotInto(eng, 0, f);
+    const p = periods[row], note = noteOfAmigaPeriod(p);
+    assert.equal(f[SNAP_HEADER_SIZE + SNAP_V_ACTIVE], 1);
+    assert.equal(f[SNAP_HEADER_SIZE + SNAP_V_NOTE], note, `period ${p}, the lane's own voice`);
+    assert.ok(f[SNAP_EP_COUNT] >= 1);
+    assert.equal(f[SNAP_EP_ENTRIES + SNAP_EP_NOTE], note, `period ${p}, the list of sounding voices`);
+    assert.deepEqual(noteCellText(f[SNAP_HEADER_SIZE + SNAP_V_NOTE], P),
+      { text: "%" + p.toString(16).toUpperCase().padStart(3, "0"), ink: "note" });
+  });
+  const cut = periods.filter((p) => !onAmigaPeriod(Math.floor(noteOfAmigaPeriod(p)))).length;
+  assert.ok(cut >= 10, `${cut} of these periods need the fraction`);
+});
+
+test("an E or F slide goes from period to period, however many rows it runs", () => {
+  // Every row starts its slide afresh from the note, so what a step rounds
+  // away adds up: whole note words left a long slide between two periods.
+  const rows = [];
+  for (let r = 0; r < 62; r++) {
+    if (r < 30) rows.push({ op: EffectOp.OP_E, arg: 0x0002 });          // down, 2 a tick
+    else if (r < 46) rows.push({ op: EffectOp.OP_F, arg: 0xf001 });     // fine: up 1, once a row
+    else rows.push({ op: EffectOp.OP_F, arg: 0x0003 });                 // up, 3 a tick
+  }
+  rows[0].note = noteOfAmigaPeriod(214);
+  const eng = playing(rows, 1);
+  const v = eng.playheads[0].trackerState.voices[0];
+  eachTick(eng, rows.length, (row, tick) => {
+    const steps = Math.max(tick - 1, 0); // the tick's own step is taken as it ends
+    const p = row < 30 ? 214 + 2 * (row * 5 + steps)
+      : row < 46 ? 514 - (row - 29)
+        : 498 - 3 * ((row - 46) * 5 + steps);
+    assert.equal(amigaPeriodOf(v.noteVal), p, `row ${row} tick ${tick}`);
+    assert.ok(onAmigaPeriod(v.noteVal), `row ${row} tick ${tick}: ${v.noteVal} is on period ${p}`);
+    assert.ok(Math.abs(v.noteVal - noteOfAmigaPeriod(p)) <= 0.25, `row ${row} tick ${tick}: no drift`);
+    assert.equal(v.noteVal, quantiseNote(v.noteVal), "on the 65536-TET grid");
+  });
+});
+
+test("the bend ghosts slide as the engine does, in periods and in Hz", () => {
+  for (const toneMode of [1, 2]) {
+    const rows = Array.from({ length: 40 }, (_, r) => (
+      r % 4 === 3 ? { op: EffectOp.OP_F, arg: 0xf003 }
+        : r < 20 ? { op: EffectOp.OP_E, arg: 0x0001 + (r % 3) } : { op: EffectOp.OP_F, arg: 0x0002 }));
+    rows[0].note = noteOfAmigaPeriod(319);
+    const pattern = Array.from({ length: 64 }, (_, r) => {
+      const c = new TaudPlayData();
+      const { note = 0, op = 0, arg = 0 } = rows[r] ?? {};
+      return Object.assign(c, { note, instrment: note ? 1 : 0, effect: op, effectArg: arg, volumeEff: 3, volume: 0, panEff: 3, pan: 0 });
+    });
+    const pitches = [];
+    createBendSim({ speed: 6, toneMode, wide: true }).run(pattern, { pitches });
+    const eng = playing(rows, toneMode);
+    const v = eng.playheads[0].trackerState.voices[0];
+    let fractions = 0;
+    eachTick(eng, rows.length, (row, tick) => {
+      if (tick !== 0) return;
+      assert.equal(v.noteVal, pitches[row], `mode ${toneMode}, row ${row}`);
+      if (v.noteVal % 1 !== 0) fractions++;
+    });
+    assert.ok(fractions > 20, `mode ${toneMode}: slides land on sixteenths (${fractions} rows)`);
+  }
 });
