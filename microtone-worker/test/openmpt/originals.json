@@ -1,5 +1,5 @@
 {
- "commit": "054a066567-dirty",
+ "commit": "a8a8c8c763",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -1786,7 +1786,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/InstrDelay.mod": {
    "program": "pt2",
@@ -1828,7 +1828,7 @@
     0.984
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/PTInstrSwap.mod": {
    "program": "pt2",
@@ -1870,7 +1870,7 @@
     0.98
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/PTRetrigger.mod": {
    "program": "pt2",
@@ -1912,7 +1912,7 @@
     0.984
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/PTSwapNoLoop.mod": {
    "program": "pt2",
@@ -2024,7 +2024,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/VibratoReset.mod": {
    "program": "pt2",
@@ -2038,7 +2038,7 @@
     0.991
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/finetune.mod": {
    "program": "pt2",
@@ -2052,7 +2052,7 @@
     0.987
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/ptoffset.mod": {
    "program": "pt2",
@@ -2206,7 +2206,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "s3m/ParamMemory.s3m": {
    "program": "st3sb",
@@ -2332,7 +2332,7 @@
     0.984
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "s3m/TonePortamentoWithAdlibNote.s3m": {
    "program": "st3sb",

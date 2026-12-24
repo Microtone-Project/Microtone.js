@@ -1,5 +1,5 @@
 {
- "commit": "054a066567-dirty",
+ "commit": "a8a8c8c763",
  "date": "2026-12-24",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 5,
@@ -262,11 +262,11 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.5,
-    3.42
+    6.62,
+    3.35
    ],
    "spectral": [
-    0.885,
+    0.886,
     0.992
    ],
    "lagMs": 0,
@@ -744,22 +744,22 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    17.62,
-    21.85
+    15.27,
+    24.62
    ],
    "spectral": [
-    0.935,
-    0.646
+    0.948,
+    0.617
    ],
-   "lagMs": 100,
+   "lagMs": -100,
    "since": "8bb6c97159"
   },
   "it/RandomWaveform.it": {
    "verdict": "approximate",
    "random": true,
    "level": [
-    4.93,
-    5.44
+    5.14,
+    4.98
    ],
    "spectral": [
     0.988,
@@ -1226,8 +1226,8 @@
   "it/gxsmp.it": {
    "verdict": "pass",
    "level": [
-    0.22,
-    0.29
+    0.26,
+    0.17
    ],
    "spectral": [
     0.996,
@@ -1239,11 +1239,11 @@
   "it/gxsmp2.it": {
    "verdict": "approximate",
    "level": [
-    2.35,
-    0.17
+    2.26,
+    0.19
    ],
    "spectral": [
-    0.939,
+    0.936,
     1
    ],
    "lagMs": 0,
@@ -1484,17 +1484,18 @@
    "since": "8bb6c97159"
   },
   "it/swing1.it": {
-   "verdict": "approximate",
+   "verdict": "fail",
+   "random": true,
    "level": [
-    2.83,
-    2.83
+    6.28,
+    6.28
    ],
    "spectral": [
     0.994,
     0.994
    ],
    "lagMs": 0,
-   "since": "3f96d49916"
+   "since": "a8a8c8c763"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1513,42 +1514,42 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    7.93,
-    7.93
+    8.12,
+    8.12
    ],
    "spectral": [
-    0.951,
-    0.951
+    0.979,
+    0.979
    ],
-   "lagMs": 90,
+   "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    8.63,
-    8.63
+    8.6,
+    8.6
    ],
    "spectral": [
-    0.983,
-    0.983
+    0.943,
+    0.943
    ],
-   "lagMs": 0,
+   "lagMs": 90,
    "since": "8bb6c97159"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    7.26,
-    7.26
+    8.55,
+    8.55
    ],
    "spectral": [
-    0.984,
-    0.984
+    0.949,
+    0.949
    ],
-   "lagMs": 0,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/tickdelay.it": {
@@ -1569,7 +1570,7 @@
    "random": true,
    "level": [
     5.79,
-    2.29
+    2.31
    ],
    "spectral": [
     0.989,
@@ -1582,25 +1583,24 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.59,
-    0.58
+    0.6,
+    0.59
    ],
    "spectral": [
-    0.959,
-    0.99
+    0.958,
+    0.989
    ],
    "lagMs": 0,
    "since": "5c444a061a"
   },
   "it/vibrato.it": {
    "verdict": "pass",
-   "random": true,
    "level": [
-    0.35,
-    0.45
+    0.36,
+    0.44
    ],
    "spectral": [
-    0.983,
+    0.984,
     0.99
    ],
    "lagMs": 0,
@@ -1669,7 +1669,7 @@
     0.997
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/InstrDelay.mod": {
    "verdict": "pass",
@@ -1708,7 +1708,7 @@
     0.984
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/PTInstrSwap.mod": {
    "verdict": "pass",
@@ -1890,7 +1890,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/VibratoReset.mod": {
    "verdict": "pass",
@@ -1903,7 +1903,7 @@
     0.993
    ],
    "lagMs": -10,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "mod/finetune.mod": {
    "verdict": "pass",
@@ -3203,7 +3203,7 @@
     0.972
    ],
    "lagMs": 30,
-   "since": "054a066567-dirty"
+   "since": "a8a8c8c763"
   },
   "xm/lowest.xm": {
    "verdict": "fail",
