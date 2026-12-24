@@ -1,5 +1,5 @@
 {
- "commit": "dbad6f09b4",
+ "commit": "70782916d2",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -543,17 +543,17 @@
    "since": "3f96d49916"
   },
   "it/PanbrelloHold.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "fail",
    "level": [
-    11.16,
-    7.71
+    9.3,
+    8.76
    ],
    "spectral": [
-    0.836,
-    0.725
+    0.721,
+    0.597
    ],
-   "lagMs": -70,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PatternDelay-NoteDelay.it": {
