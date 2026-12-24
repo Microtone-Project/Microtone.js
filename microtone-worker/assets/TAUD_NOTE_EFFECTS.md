@@ -849,7 +849,7 @@ A tempo slide's memory slot is separate from the set-tempo path and is private t
 
 **Plain.** Modulates panning with an LFO, symmetrically with H's pitch modulation. `$xx` is LFO speed, `$yy` depth; the waveform is selected by S $5x. On the rows after the last `Y` the sound stays where the swing left it, until the next note or the next panning command.
 
-**Compatibility.** IT's `Yxy` turns at a **quarter** of its vibrato's pace and swings `2 × y` of its pan's 64 to each side: the speed byte is `17 × x ÷ 4`, rounded, and the depth `8 × y`. Where IT clipped at its cap, a stereo song saturates at the ends of the summed pan and a surround song turns past them. Y has its own memory slot. That the last offset holds is IT's rule as well: its `Yxy` moves the pan that plays, nothing puts it back when the row ends, and its notes and pan commands write both pans anew.
+**Compatibility.** IT's `Yxy` turns at a **quarter** of its vibrato's pace and swings `2 × y` of its pan's 64 to each side: the speed byte is `17 × x ÷ 4`, rounded, and the depth `8 × y`; with the random shape it is `x`, the ticks each value is held in both. Where IT clipped at its cap, a stereo song saturates at the ends of the summed pan and a surround song turns past them. Y has its own memory slot. That the last offset holds is IT's rule as well: its `Yxy` moves the pan that plays, nothing puts it back when the row ends, and its notes and pan commands write both pans anew.
 
 **Implementation.** Identical machinery to H, producing a **signed pan offset** rather than a write to either pan axis. The mixer sums it with `channel_pan` and `note_pan` (§3a, TAUD_ENGINE_SPEC.md §10.3), which is what lets the LFO swing around wherever the lane and the note have already put the voice — an instrument's zone pan keeps its position and gets modulated, instead of being overwritten — and is what carries Y into the surround models unchanged:
 
@@ -860,8 +860,13 @@ on row parse (Y):
 
 on every tick (including tick 0):
     if panbrello is active for this row:
-        lfo_pos = (lfo_pos + memory_Y.speed) mod 1088
-        sine = ModSinusTable[lfo_pos ÷ 17]
+        if panbrello_waveform is random:
+            lfo_pos = lfo_pos − 1
+            if lfo_pos ≤ 0: held = a fresh random value; lfo_pos = memory_Y.speed
+            sine = held
+        else:
+            lfo_pos = (lfo_pos + memory_Y.speed) mod 1088
+            sine = ModSinusTable[lfo_pos ÷ 17]
         panbrello_offset = (sine × memory_Y.depth) >> 7
 
 on a new note, and whenever anything sets or slides channel_pan or note_pan:
@@ -1492,11 +1497,11 @@ A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and Fa
 
 ## S $5xyy — Panbrello LFO waveform
 
-**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, reserved here. Unlike the other two it also **starts the oscillator over** where it stands, unless `$x` has bit 2 (`$4`): that form changes the shape and keeps the phase.
+**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, reserved here. Unlike the other two it also **starts the oscillator over** where it stands, unless `$x` has bit 2 (`$4`): that form changes the shape and keeps the phase. With **random**, `S $5300`, `Y`'s speed says for how many ticks each value is held: `Y $0Fyy` jumps every 15 ticks, `Y $01yy` on every one.
 
-**Compatibility.** Impulse Tracker's `S5x` sets the shape and puts its panbrello back at the start of its cycle (its `S3x` and `S4x` only set the shape), and no note does. So `S5x` maps as `S3x` does without Old Effects, to the form that starts over, and a converter **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`.
+**Compatibility.** Impulse Tracker's `S5x` sets the shape and puts its panbrello back at the start of its cycle (its `S3x` and `S4x` only set the shape), and no note does. Its random shape holds each value for `x` ticks of `Yxy` too, which its vibrato and tremolo do not. So `S5x` maps as `S3x` does without Old Effects, to the form that starts over, and a converter **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`.
 
-**Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`). With bit 2 of `$x` clear, `lfo_pos` = 0 and smooth random is made fresh, on the tick the command acts; `panbrello_offset` stays until the next `Y`.
+**Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`). With bit 2 of `$x` clear, `lfo_pos` = 0 and smooth random is made fresh, on the tick the command acts, and so they are where the shape changes to random or from it, which counts ticks in `lfo_pos`; `panbrello_offset` stays until the next `Y`.
 
 ## S $6x00 — Fine pattern delay
 

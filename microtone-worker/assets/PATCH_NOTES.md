@@ -68,6 +68,9 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - `S $7700`, `S $7900` and `S $7B00` stop an envelope where it stands, as in Impulse Tracker, and `S $7800`, `S $7A00` and `S $7C00` let it go on from there. They used to switch it off, which could make the note jump to full volume.
 - Panbrello `Y` leaves the sound where it last swung it until the next note or panning command, as in Impulse Tracker. It used to jump back at the end of the row.
 - `S $5x00` also starts the panbrello over from the middle, as Impulse Tracker's `S5x` does; with 4 added to `x` it keeps its place. An imported `.it` that uses `S5x` now swings as it should.
+- With the random shape, `S $5300`, the speed of `Y` now says for how many ticks each value is held, as in Impulse Tracker: `Y $0F80` jumps every 15 ticks. It used to jump on every tick, whatever the speed.
+- An instrument's **Swing** no longer makes a note louder than the instrument at full volume, as in Impulse Tracker; it used to reach double. Lower the instrument's volume to give the swing room above. SFZ files with `amp_random` keep their level and range when you add their folder again; archives made before play them a little quieter.
+- Fixed: in an imported `.it`, notes after an instrument number that does not exist, or that has no sample for that key, played with the instrument before. Impulse Tracker plays nothing there.
 - Fixed: a note on an instrument with a filter played its first tick unfiltered, which was heard as a click or a flash of brightness.
 - Fixed: with a pattern delay, `S $Ex00`, a volume in the volume column was set again on every repeat, so a slide beside it started over each time.
 - A project imported from a MOD or XM file by an earlier version may play its slides by 15 a little lower than before. Import the file again to put it right.

@@ -409,7 +409,7 @@
   },
   "it/InstrumentNumberChange.it": {
    "status": "fixed",
-   "why": "An instrument number naming no instrument now voids the cell's note and instrument, and a lone instrument number strikes the last note again when it names another instrument."
+   "why": "A number naming no instrument is a blank instrument to Impulse Tracker: its cell is skipped whole, and so are the notes after it that name none (IT_MUSIC.ASM PreInitCommand). A lone number strikes the last note again when it names another instrument."
   },
   "it/PanReset.it": {
    "status": "fixed",
@@ -428,20 +428,20 @@
    "why": "A tone portamento onto a note that has stopped by itself (a sample without a loop played to its end) now strikes the note instead of gliding."
   },
   "it/cut-carry.it": {
-   "status": "fixed",
-   "why": "SCx now cuts the note (S $D01x) instead of becoming ScreamTracker's mute S $Cx00, which a later volume brings back."
+   "status": "approximate",
+   "why": "SCx cuts the note (S $D01x), and no envelope goes on after it, as in Impulse Tracker. The test is two notes of 0.06 seconds; what is left is the millisecond in which a cut note runs out."
   },
   "it/scx.it": {
    "status": "fixed",
    "why": "SCx now cuts the note (S $D01x) instead of muting it, and a lone instrument number after a cut strikes the last note again."
   },
   "it/gxsmp2.it": {
-   "status": "fixed",
-   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it."
+   "status": "approximate",
+   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is struck as a note, with the right sample but without the glide into it. What is left is that missing glide."
   },
   "it/PortaInsNum.it": {
-   "status": "fixed",
-   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it."
+   "status": "approximate",
+   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is struck as a note, with the right sample but without the glide into it. What is left is that missing glide."
   },
   "it/SampleSustainAfterPortaInstrMode.it": {
    "status": "approximate",
@@ -701,7 +701,7 @@
   },
   "it/RandomWaveform.it": {
    "status": "approximate",
-   "why": "Every rendering differs, the original's from one playing to the next too."
+   "why": "The panbrello's random shape holds each value for as many ticks as the speed says, as Impulse Tracker's does: 116 values in both, of 15, 8, 6, 4, 3, 2 and 1 ticks. The values themselves differ from one playing to the next, the original's too."
   },
   "it/SampleSustainAfterPortaCompatGxx.it": {
    "status": "fixed",
@@ -741,7 +741,7 @@
   },
   "it/swing1.it": {
    "status": "approximate",
-   "why": "Every rendering differs, the original's from one playing to the next too."
+   "why": "The swing goes no louder than the instrument's full volume, as Impulse Tracker's (IT_MUSIC.ASM ApplyRandomValues). The one note of the test is at another level in every playing, the original's too."
   },
   "it/vol-env-carry.it": {
    "status": "fixed",
@@ -818,6 +818,10 @@
   "xm/finetune.xm": {
    "status": "fixed",
    "why": "E5x takes the place of the sample's own finetune and lasts until the next note is struck, tone portamenti included; without a note it does nothing."
+  },
+  "it/extreme-filter-test-2.it": {
+   "status": "approximate",
+   "why": "Passes. The level under full resonance is Impulse Tracker's, within 0.2 dB of its recording (filtered mixing); libopenmpt's render is 6 dB louder."
   }
  }
 }

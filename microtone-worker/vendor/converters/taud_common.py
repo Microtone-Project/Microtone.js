@@ -1056,13 +1056,14 @@ def place_global_slides(patterns: list, lanes, slide_of, free, effect: int) -> t
     return n, short
 
 
-def it_panbrello_arg(arg: int) -> int:
+def it_panbrello_arg(arg: int, random: bool = False) -> int:
     """Impulse Tracker's Yxy as Y's argument. Its oscillator moves x of 256
     steps a tick, a quarter of its vibrato's pace, and swings 2y of the pan's
     64 to each side (IT_M_EFF.INC InitCommandY, CommandY); Y's peak is 127/128
-    of 255 for each of depth."""
+    of 255 for each of depth. With the `random` shape (S53) x is how many
+    ticks a value is held, as Y's speed byte is with it."""
     x, y = arg >> 4 & 0xF, arg & 0xF
-    return (half_up(17 * x / 4) << 8) | 8 * y
+    return (x if random else half_up(17 * x / 4)) << 8 | 8 * y
 
 
 def period_depth(swing: float, period: float) -> int:

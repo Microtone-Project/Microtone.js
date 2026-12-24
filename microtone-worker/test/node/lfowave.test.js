@@ -48,9 +48,17 @@ test("S $5x starts the panbrello over unless it keeps the phase, as Impulse Trac
   const v = eng.playheads[0].trackerState.voices[0];
   const POS = { 3: "vibratoLfoPos", 4: "tremoloLfoPos", 5: "panbrelloLfoPos" };
   for (const [sub, pos] of Object.entries(POS)) for (let x = 0; x < 16; x++) {
+    P.applyEffectRow(v, 0, EffectOp.OP_S, (sub << 12) | (x << 8), null);
     v[pos] = 300;
     P.applyEffectRow(v, 0, EffectOp.OP_S, (sub << 12) | (x << 8), null);
     assert.equal(v[pos], +sub === 5 && !(x & 4) ? 0 : 300, `S $${sub}${x.toString(16)}00`);
+  }
+  // Its random counts ticks, so to it and from it there is no phase to keep.
+  for (const [from, to, kept] of [[4, 7, false], [7, 4, false], [4, 5, true], [7, 7, true]]) {
+    P.applyEffectRow(v, 0, EffectOp.OP_S, 0x5000 | (from << 8), null);
+    v.panbrelloLfoPos = 300;
+    P.applyEffectRow(v, 0, EffectOp.OP_S, 0x5000 | (to << 8), null);
+    assert.equal(v.panbrelloLfoPos, kept ? 300 : 0, `S $5${from}00 then S $5${to}00`);
   }
 });
 

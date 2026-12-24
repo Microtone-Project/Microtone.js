@@ -2680,6 +2680,28 @@ test("it2taud: no note starts a tremolo over, whatever its waveform, and the exp
   assert.deepEqual(itEffects(doc).slice(0, 4), ["R44", "R44", "S41", "R44"]);
 });
 
+test("it2taud: a number naming no sample stops the notes after it as well", () => {
+  // IT keeps the last number written (IT_MUSIC.ASM PreInitCommand: [DI+4]); one
+  // naming no instrument is a blank one, whose keys all map to no sample.
+  const n = (row, more) => ({ row, ch: 0, ...more }), V = 22;
+  const doc = parseTaud(convert("nonum.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
+    instruments: [{ keyboard: (k) => [k, 1] }, { keyboard: (k) => [k, k < 60 ? 0 : 1] }],
+    patterns: [[n(0, { note: 60, smp: 1 }), n(1, { smp: 9 }), n(2, { note: 62, cmd: V, info: 0x20 }), n(3, { note: 62, smp: 1 }),
+      n(4, { note: 50, smp: 2 }), n(5, { note: 50 }), n(6, { note: 64 }), n(7, { note: 65 })]] }) }));
+  assert.deepEqual(laneCells(doc, 0).slice(0, 8).map((c) => [c.note > 0x1f, c.inst, c.op]),
+    [[true, 1, 0], [false, 0, 0], [false, 0, 0], [true, 1, 0], [false, 0, 0], [false, 0, 0], [true, 2, 0], [true, 0, 0]],
+    "rows 2 and 5 are skipped whole; row 6 plays by the number of row 4");
+});
+
+test("it2taud: a random panbrello's speed is the ticks a value is held, both ways", () => {
+  const S = 19, Y = 25;
+  const doc = parseTaud(convert("panrnd.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP], patterns: [
+    [{ row: 0, ch: 0, note: 60, smp: 1, cmd: Y, info: 0x46 }, { row: 1, ch: 0, cmd: S, info: 0x53 }, { row: 2, ch: 0, cmd: Y, info: 0x46 },
+      { row: 3, ch: 0, cmd: Y, info: 0xf1 }, { row: 4, ch: 0, cmd: S, info: 0x50 }, { row: 5, ch: 0, cmd: Y, info: 0x46 }]] }) }));
+  assert.deepEqual(laneCells(doc, 0).slice(0, 6).map((c) => c.arg), [0x1130, 0x5300, 0x0430, 0x0f08, 0x5000, 0x1130]);
+  assert.deepEqual(itEffects(doc).slice(0, 6), ["Y46", "S53", "Y46", "YF1", "S50", "Y46"]);
+});
+
 test("it2taud: S5x starts the panbrello over and no note does, and the export says it back", () => {
   // InitCommandS5x writes the position, InitCommandS3x / S4x only the shape
   // (IT_M_EFF.INC); recorded in PanbrelloHold.it.

@@ -746,8 +746,18 @@ void te_apply_tick_effects(TaudEngine *e)
 
         if (voice->panbrelloActive) {
             int sine;
-            voice->panbrelloLfoPos = te_advance_lfo_phase(voice->panbrelloLfoPos, voice->mem.ySpeed);
-            sine = te_lfo_sample_wide(e, voice->panbrelloLfoPos, voice->panbrelloWave, &voice->panbrelloSmooth);
+            if ((voice->panbrelloWave & 7) == LFO_WAVE_RANDOM) {
+                /* The speed is how many ticks a value is held; the phase counts
+                 * them down (IT_M_EFF.INC CommandY). */
+                if (--voice->panbrelloLfoPos <= 0) {
+                    voice->panbrelloLfoPos = voice->mem.ySpeed;
+                    voice->panbrelloSmooth.last = te_lfo_sample_wide(e, 0, voice->panbrelloWave, &voice->panbrelloSmooth);
+                }
+                sine = voice->panbrelloSmooth.last;
+            } else {
+                voice->panbrelloLfoPos = te_advance_lfo_phase(voice->panbrelloLfoPos, voice->mem.ySpeed);
+                sine = te_lfo_sample_wide(e, voice->panbrelloLfoPos, voice->panbrelloWave, &voice->panbrelloSmooth);
+            }
             voice->panbrelloOffset = asr32(sine * voice->mem.yDepth, 7);
         }                   /* and holds, till a note or a pan command (spatial.c) */
 

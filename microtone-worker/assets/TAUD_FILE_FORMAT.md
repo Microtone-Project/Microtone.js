@@ -430,7 +430,7 @@ If the record's `U32` at offset 0 has its **bit 31** set — a value no real sam
 | 171 | `U8` | Instrument global volume, 0…255 |
 | 172 | `U8` | Volume fadeout, low 8 bits |
 | 173 | `U8` | Fadeout high nibble, filter interpretation mode, and whether the fadeout waits for the volume envelope (below) |
-| 174 | `U8` | Volume swing, 0…255 |
+| 174 | `U8` | Volume swing, 0…255; it goes no louder than a global volume (byte 171) of 255 would sound ([Engine Spec §4.3](TAUD_ENGINE_SPEC.md#4-3-instrument-scope-scalars)) |
 | 175 | `U8` | Auto-vibrato speed — the source tracker's 0…64 field × 4 (a full LFO cycle is 1024 ÷ speed ticks) |
 | 176 | `U8` | Auto-vibrato sweep — FT2 convention, ticks to reach full depth |
 | 177 | `U8` | Default pan value, 0…255 (enabled by the pan LOOP word's `p` bit). In surround/spatial mode, the positive half of the azimuth |

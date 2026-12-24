@@ -222,7 +222,7 @@ This is how a SoundFont instrument — whose single modulation envelope drives p
 | Instrument global volume | A continuous multiplier on every output sample of the voice. Orthogonal to the volume column and to `Mxx`/`Nxx` |
 | Default note volume | Seeds the per-note volume axis at trigger, unless the row carries a volume-column SET. A stored 0 means "not present" and falls back to 63 |
 | Initial attenuation | A velocity-independent amplitude multiplier from the decibel octet table. Deliberately **not** folded into the envelope, so the envelope keeps its full resolution (0…63, or 0…255 with byte 14 bit 6) |
-| Volume swing / pan swing | A random bias drawn **once per trigger**: `⌊random × (2·swing + 1)⌋ − swing`. Volume swing scales output by `1 + bias ÷ 255`; pan swing adds `bias` to the pan sum |
+| Volume swing / pan swing | A random bias drawn **once per trigger**: `⌊random × (2·swing + 1)⌋ − swing`. Volume swing scales output by `1 + bias ÷ 255`, and goes no louder than the instrument at its full volume: `bias` is at most `⌊65025 ÷ instrument_global_volume⌋ − 255`, 0 at 255 (Impulse Tracker clamps the swung volume at its full 128). Pan swing adds `bias` to the pan sum |
 | Default pan | Applied at trigger to the NOTE-pan axis, but only when the row carried an instrument byte **and** either the pan envelope's LOOP word has the `p` bit set or the resolved patch supplies its own pan ([§5.3.1](#5-3-1-the-default-position)) |
 | Pitch-pan centre / separation | A bias set at **every** trigger, from the note and the voice's instrument, beside the pan swing: `pitch_pan_bias = round(((note − centre) ÷ 4096) × separation × 6)`, round half up, added to the pan sum for that note alone. It never writes the note-pan axis, so each note is offset from where the lane and the note-pan axis stand, and the next note starts from there again. This is Impulse Tracker's arithmetic and its units: IT adds `(key − centre) × separation ÷ 2` to the voice's pan and never to the channel's (IT_MUSIC.ASM `InitPlayInstrument`), which is six units an octave per unit of separation. Rounded, not truncated: a twelve-tone key lies between the 65536-TET grid's steps, and an exact 4 must not come out 3 |
 | Percussion flag | Purely advisory to editors: a retuner or transposer **MUST NOT** move this instrument's notes. The engine ignores it |
@@ -1499,7 +1499,9 @@ An 8-bit speed byte therefore spans the same rate range as a 4-bit nibble with 1
 
 A positive value raises the pitch, the volume or the pan's right-hand side.
 
-**Smooth random.** Waveform 3 jumps to a fresh value on every tick, whatever the speed; waveform 7 wanders, at the speed's pace — a synthesiser's "smooth random" LFO. Each LFO that can play it (a lane's vibrato, tremolo and panbrello, a voice's auto-vibrato) keeps four integers of its own: `half` (which half cycle it last read, plus one; 0 = none yet), `from`, `to` and `last`, all 0 when the LFO is fresh. A read at table index `index` (the phase scale's, as above) is:
+**Random.** Waveform 3 jumps to a fresh value on every tick, whatever the speed. The **panbrello** alone holds each value for as many ticks as its speed says, Impulse Tracker's rule: its phase counts them down, `phase = phase − 1`, and where that is 0 or less a value is drawn, `phase = speed`; the offset is the held value × the depth in force. `S $5x` that changes to waveform 3, or from it, starts over whatever its bit 2 says, since the two phases count different things.
+
+**Smooth random.** Waveform 7 wanders, at the speed's pace — a synthesiser's "smooth random" LFO. Each LFO that can play it (a lane's vibrato, tremolo and panbrello, a voice's auto-vibrato) keeps four integers of its own: `half` (which half cycle it last read, plus one; 0 = none yet), `from`, `to` and `last`, all 0 when the LFO is fresh. A read at table index `index` (the phase scale's, as above) is:
 
 ```
 h = (index >> 5) + 1                      # the half cycle: entries 0…31, 32…63

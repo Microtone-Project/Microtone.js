@@ -2294,7 +2294,7 @@ export default {
   "inst.fadeoutTitle": "After a key-off (or a note fade) the note's volume falls steadily to silence, and the note ends. The volume envelope can make it wait (Fadeout at the end). The readout is how many ticks that takes; at BPM 125 a tick is 20 ms. 0 never fades: a looped or sustained sound then rings on until something cuts it. 1024 cuts the note at once.",
   "inst.fadeoutLiveTitle": "{fx} gave a sounding note this fadeout; the instrument keeps its own, which comes back here once the note is gone",
   "inst.swing": "Swing",
-  "inst.swingTitle": "Makes each note a little louder or quieter at random, rolled once when it starts, so repeated notes sound less mechanical. $40 varies the level by up to ±25 %; $FF anywhere from silence to double.",
+  "inst.swingTitle": "Makes each note a little louder or quieter at random, rolled once when it starts, so repeated notes sound less mechanical. $40 varies the level by up to ±25 %; $FF anywhere from silence to double. It never goes past the level of a global volume of $FF, so give it room with a lower one.",
   "inst.defaultPan": "Default pan",
   "inst.defaultPanTitle": "Where this instrument's notes sit in the stereo field: $00 left, $80 centre, $FF right. It is counted from the lane's own pan, so a lane panned elsewhere takes the notes with it. Used only while Enable default pan is on, on rows that name the instrument.",
   "inst.defaultAzimuth": "Default azimuth",

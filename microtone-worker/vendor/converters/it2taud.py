@@ -1664,17 +1664,19 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
     Schism's readings of IT (player/effects.c csf_process_effects,
     csf_instrument_change, csf_note_change), the suite's reference:
 
-    - Instrument mode, a cell with an instrument number whose note — the
-      cell's, else the channel's last note, C-0 at the start — maps to no
-      sample is skipped WHOLE: note, instrument, volume column and effect,
-      global effects included (NoMapEffects.it, emptyslot.it). The last note
-      becomes that note; the channel keeps the instrument it had.
-    - Instrument mode, a note without an instrument number plays through the
-      instrument the channel has; where that maps it to no sample (or the
-      channel has none) nothing is struck, the rest of the cell runs
+    - Instrument mode, a cell with a note or an instrument number that comes
+      to no sample is skipped WHOLE: note, instrument, volume column and
+      effect, global effects included (IT_MUSIC.ASM PreInitCommand;
+      NoMapEffects.it, emptyslot.it). The note is the cell's, else the
+      channel's last, C-0 at the start; the instrument is the LAST NUMBER
+      WRITTEN in the channel, whether or not anything played by it. A number
+      naming no instrument is a blank one to IT, which maps every key to no
+      sample: it stops the notes after it as well, until another number
+      (InstrumentNumberChange.it). The last note becomes that note; what
+      sounds goes on.
+    - Instrument mode, a note in a channel where no number has been written
+      strikes nothing, and the rest of the cell runs
       (InitialNoteMemoryInstrMode.it).
-    - Instrument mode, an instrument number naming no instrument voids the
-      cell's note and instrument (InstrumentNumberChange.it).
     - A lone instrument number strikes the last note again when it names
       another instrument (sample, in sample mode) than the channel holds, or
       the channel's note was cut (^^^, SCx; scx.it) or has stopped by itself — a
@@ -1720,6 +1722,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
     cut = [True] * num_channels            # nothing sounding / note cut
     last_real = [0] * num_channels         # last note that was a note (chan->note)
     remember = [0] * num_channels          # an ignored number the next note plays
+    number = [0] * num_channels            # the last number written (IT's [DI+4])
     INF = float('inf')
     dies = [INF] * num_channels            # when the struck sound stops by itself
     now = 0.0                              # seconds from the start of the walk
@@ -1782,21 +1785,16 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     # cuts nothing (Schism fx_note_cut; SCx-Reset.it).
                     cell.effect, cell.effect_arg = 0, 0
                     n['nocut'] = n.get('nocut', 0) + 1
-                if inst_mode and cell.inst > 0:
-                    kb = keyboard(cell.inst)
-                    if kb is None:
-                        cell.inst = 0
-                        if cell.note >= 0:
-                            cell.note = -1
-                        n['voided'] += 1
-                        is_note = False
-                    else:
-                        note = cell.note if cell.note >= 0 else new_note[ch]
-                        if 0 <= note <= 119 and not kb[note]:
-                            new_note[ch] = note
-                            grid[ch][r] = ITRow()
-                            n['skipped'] += 1
-                            continue
+                number[ch] = cell.inst if cell.inst > 0 else number[ch]
+                if inst_mode and number[ch] and named:
+                    kb = keyboard(number[ch])
+                    note = cell.note if cell.note >= 0 else new_note[ch]
+                    if 0 <= note <= 119 and not (kb and kb[note]):
+                        new_note[ch] = note
+                        remember[ch] = number[ch] if kb and number[ch] != loaded[ch] else 0
+                        grid[ch][r] = ITRow()
+                        n['skipped' if kb else 'voided'] += 1
+                        continue
                 if (cell.inst > 0 and cell.note < 0 and 0 <= new_note[ch] <= 119
                         and (cell.inst != loaded[ch] or cut[ch]
                              or now >= dies[ch] - 1e-9)):
@@ -3533,8 +3531,10 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
                 vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
         if cell.trem_wave is not None and op == TOP_R and op2 == TOP_NONE:
             op2, arg2 = TOP_S, lfo_s_arg(4, IT_LFO_WAVES[cell.trem_wave], keep=True)
-        if cell.pan_wave is not None and op == TOP_Y and op2 == TOP_NONE:
-            op2, arg2 = TOP_S, lfo_s_arg(5, IT_LFO_WAVES[cell.pan_wave], keep=True)
+        if cell.pan_wave is not None and op == TOP_Y:
+            arg16 = it_panbrello_arg(cell.effect_arg, IT_LFO_WAVES[cell.pan_wave] == LFO_RANDOM)
+            if op2 == TOP_NONE:
+                op2, arg2 = TOP_S, lfo_s_arg(5, IT_LFO_WAVES[cell.pan_wave], keep=True)
 
         put_cell(out, r, note=note_taud, inst=cell.inst, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)

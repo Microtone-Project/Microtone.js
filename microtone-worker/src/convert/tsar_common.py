@@ -105,7 +105,10 @@ class ProgramSpec:
     named by its path is labelled by its last part (§7.3). `swing` is
     (volume swing, pan swing) for every instrument the program sounds through
     (record bytes 174 and 181) — what an SFZ's amp_random and pan_random
-    become; None leaves them 0, as a SoundFont has nothing of the kind.
+    become; None leaves them 0, as a SoundFont has nothing of the kind. A
+    volume swing never goes past the instrument's full volume (Engine Spec
+    §4.3), so the instrument's (byte 171) steps back by the swing's upper half
+    and its attenuations are raised by as much (swing_room).
     `release` the (bank, program) preset sounded as a note is let go — an
     SFZ's release regions — built into the program as its RELEASE INSTRUMENT
     (in the auxiliary bin, after the program's layers; the IRel section,
@@ -293,6 +296,16 @@ def lowered(octet, g):
     if g == 0:
         return octet
     return nearest_octet(octet_eighths(OCTET_UNITY if octet == 0 else octet) - g)
+
+
+def swing_room(swing):
+    """(instrument volume, eighths of a decibel) that leave a volume swing of
+    0…255 its upper half: the largest volume (1 + swing/255) times which is
+    still full, and what the attenuations are raised by for it."""
+    if not swing:
+        return 255, 0
+    igv = 255 * 255 // (255 + swing)
+    return igv, round(160.0 * math.log10(255 / igv))
 
 
 def raised_bytes(chans, g):
@@ -691,6 +704,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8, progress=None
         return (d['sample_ptr'], d['sample_length'], d['play_start'], d['loop_start'],
                 d['loop_end'], d['loop_mode'])
 
+    swing_igv, raise_by = swing_room(spec.swing[0] if spec.swing is not None else 0)
+
     def patch_dict(q, canon, csec, rect=None):
         """Patch `q` as Ixmp writes it under `canon`, its fade and its vibrato
         carried for any tempo. -> (dict, its release in seconds or None, its
@@ -704,6 +719,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8, progress=None
             d['extra']['fadeout'] = tsar.fade_stored(sec, REF_BPM)
         elif sec != csec:
             d['extra'] = _extra_of(q.zone, tsar.fade_stored(sec, REF_BPM))
+        if raise_by and 'extra' in d:
+            d['extra'] = dict(d['extra'], initial_attenuation=lowered(d['extra']['initial_attenuation'], -raise_by))
         return d, (sec if 'extra' in d else None), vib_times(q.zone, d)
 
     def vib_times(z, d=None):
@@ -739,6 +756,8 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8, progress=None
             ivbt.append((ti.slot, tsar.FADE_RECORD) + vt)
         if spec.swing is not None:
             image[base + 174], image[base + 181] = spec.swing
+            if raise_by:
+                image[base + 171], image[base + 251] = swing_igv, lowered(image[base + 251], -raise_by)
         out = []
         tmode, tweights = cellmode.get(id(ti), (0, None))
         if id(ti) in cells:

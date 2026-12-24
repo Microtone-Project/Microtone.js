@@ -1046,6 +1046,14 @@ test("SFZ: amp_random and pan_random become the program's swing, pitchlfo its au
   };
   // ±3 dB about a level raised 3 dB: 1 + 105/255 is +3.0 dB; ±40 % of a side
   assert.deepEqual(await rec("rand", [174, 181]), [105, 51]);
+  // Its upper half has room under the instrument's full volume (Engine Spec
+  // §4.3): the volume steps back 3 dB, the attenuation makes it up.
+  const [[vol, att], [vol0, att0]] = [await rec("rand", [171, 251]), await rec("plain", [171, 251])];
+  assert.deepEqual([vol, vol0], [180, 255]);
+  assert.ok(vol * (1 + 105 / 255) <= 255);
+  // (rand is raised 3 dB for ARIA's 0…+6, plain is not.)
+  const db = (v, a) => 20 * Math.log10(v / 255) + octetEighths(a) / 8;
+  assert.ok(Math.abs(db(vol, att) - db(vol0, att0) - 3) < 0.25, `${db(vol, att)} against ${db(vol0, att0)}`);
   assert.deepEqual(await rec("plain", [174, 181]), [0, 0], "no random, no swing");
   // 5 Hz, 0.4 s in, 25 cents: speed 102, sweep 20, depth 64 at 125 BPM; at 100, 128 and 16
   assert.deepEqual(await rec("wobble", [175, 176, 187]), [102, 20, 64]);

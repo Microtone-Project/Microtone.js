@@ -425,16 +425,19 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         voice->vibratoWide = (arg & 0x40) != 0;
         break;
     case 0x4: voice->tremoloWave = lfo_wave_of(x, arg); voice->tremoloRetrig = (x & 4) == 0; break;
-    case 0x5:
+    case 0x5: {
         /* Alone of the three it starts its oscillator over where it stands, unless
-         * told to keep the phase: Impulse Tracker's S5x (IT_M_EFF.INC InitCommandS5x). */
+         * told to keep the phase: Impulse Tracker's S5x (IT_M_EFF.INC InitCommandS5x).
+         * To random and from it there is no phase to keep: that counts ticks (tick.c). */
+        bool counted = (voice->panbrelloWave & 7) == LFO_WAVE_RANDOM;
         voice->panbrelloWave = lfo_wave_of(x, arg);
         voice->panbrelloRetrig = (x & 4) == 0;
-        if (voice->panbrelloRetrig) {
+        if (voice->panbrelloRetrig || counted != ((voice->panbrelloWave & 7) == LFO_WAVE_RANDOM)) {
             voice->panbrelloLfoPos = 0;
             memset(&voice->panbrelloSmooth, 0, sizeof voice->panbrelloSmooth);
         }
         break;
+    }
     case 0x6: e->finePatternDelayExtra += x; break;
     case 0x7: {
         bool isMeta = voice->metaForeground;

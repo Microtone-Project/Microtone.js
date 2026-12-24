@@ -823,6 +823,12 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->modFunkXfade = 0;
     voice->randomVolBias = inst->volumeSwing != 0
         ? (int)(te_random(e) * (2 * inst->volumeSwing + 1)) - inst->volumeSwing : 0;
+    /* No louder than the instrument at its full volume: (1 + bias/255) times its
+     * global volume stays within 255 (IT_MUSIC.ASM ApplyRandomValues). */
+    if (voice->randomVolBias > 0 && inst->instGlobalVolume > 0) {
+        int room = 255 * 255 / inst->instGlobalVolume - 255;
+        if (voice->randomVolBias > room) voice->randomVolBias = room;
+    }
     voice->randomPanBias = inst->panSwing != 0
         ? (int)(te_random(e) * (2 * inst->panSwing + 1)) - inst->panSwing : 0;
     /* Pitch-pan separation (§4.3): this note's own offset, beside the swing,

@@ -192,9 +192,10 @@ function globalSlideOf(v, rounded) {
   return up === 0xf ? 0xf0 | half(down) : v;
 }
 
-/** Taud's Y argument as IT's: a quarter of the vibrato's pace, 2 of 64 a depth. */
-function panbrelloOf(a, rounded) {
-  return (nibbleBy((a >>> 8) & 0xff, 17 / 4, rounded) << 4) | nibbleBy(a & 0xff, 8, rounded);
+/** Taud's Y argument as IT's: a quarter of the vibrato's pace, 2 of 64 a depth.
+ *  With the `random` shape both speeds are the ticks a value is held. */
+function panbrelloOf(a, rounded, random) {
+  return (nibbleBy((a >>> 8) & 0xff, random ? 1 : 17 / 4, rounded) << 4) | nibbleBy(a & 0xff, 8, rounded);
 }
 
 /** Taud's tremolo as IT's Rxy: the depth is 8 of Taud's for each of IT's
@@ -420,7 +421,7 @@ function effectColumn(cell, st, ctx) {
       return { fx: fx(op === OP.OP_U ? "U" : "H"), arg: vibratoOf(a, st.hu, motion.vibrato, rounded) };
     case OP.OP_R: return { fx: fx("R"), arg: tremoloOf(a, rounded) };
     case OP.OP_I: return { fx: fx("I"), arg: tremorOf(a, rounded) };
-    case OP.OP_Y: return { fx: fx("Y"), arg: panbrelloOf(a, rounded) };
+    case OP.OP_Y: return { fx: fx("Y"), arg: panbrelloOf(a, rounded, st.panRandom) };
     case OP.OP_J: {
       if (cell.arp !== undefined) {
         const arp = (arpSemitones(cell.arp[0], rounded) << 4) | arpSemitones(cell.arp[1], rounded);
@@ -1048,6 +1049,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
     hu: { speed: 0, depth: 0, fine: false, wide: false },
     ending: -1, steps: 0,  // the note a row's S $Dxny leaves to be ended on the next, the row's ticks but one
     wave: [0, 0, 0],   // the S3x, S4x and S5x waveforms in force (IT starts at 0)
+    panRandom: false,  // whether Taud's panbrello is the random one here
   }));
   const grid = [];
   for (let c = 0; c < orders; c++) {
@@ -1142,6 +1144,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
 
         for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
           if (s >>> 12 === 3) st.hu.wide = (s & LFO_COMMAND_WIDE) !== 0;
+          if (s >>> 12 === 5) st.panRandom = (lfoWaveOfCommand(s).wave & 7) === LFO_WAVE.RANDOM;
         }
         let main = effectColumn(cell, st, ctx);
         const second = cell.second ?? [0, 0];
