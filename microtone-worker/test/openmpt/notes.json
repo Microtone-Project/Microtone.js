@@ -196,7 +196,7 @@
   },
   "xm/PortaResetDirection.xm": {
    "status": "fixed",
-   "why": "Passes since XM lanes are centred and each note takes its sample's panning, as in FastTracker 2 (the converter used to give XM channels an Amiga-style L/R/R/L pan and ignored sample panning)."
+   "why": "FastTracker 2 keeps a tone portamento's target once it is reached, and goes back to it, in one step from below. Both channels cancel to nothing."
   },
   "xm/pathead.xm": {
    "status": "fixed",
@@ -208,19 +208,19 @@
   },
   "xm/lowest.xm": {
    "status": "approximate",
-   "why": "Unchanged since it passed. Its two channels stand hard left and hard right and play nearly the same, which the harness, reading a linear pan law as constant power, takes for voices nearer the centre and up to 3 dB louder."
+   "why": "The notes and pitches are FastTracker 2's. The two sides are the same wave a hair apart, played at BPM 32, and stand on the threshold."
   },
   "it/MacroExtendedParam.it": {
    "status": "fixed",
    "why": "Zxx macros are now evaluated, the letter z included in a fixed macro (Z80–ZFF), and become Taud's filter commands."
   },
   "it/MultiZxx.it": {
-   "status": "fails",
-   "why": "The macros now convert correctly (Z90 writes both cutoff and resonance), but this test cancels against a copy rendered by Impulse Tracker, and at cutoff 0 the engine's IT filter passes about 19 dB more than Impulse Tracker's did; under investigation."
+   "status": "approximate",
+   "why": "The macros convert correctly (Z90 writes both cutoff and resonance). The test cancels against a recording 65535 frames cannot hold, which is resampled: ours is silent to about -50 dB, Impulse Tracker's own recording here to -18."
   },
   "it/ZxxSecrets.it": {
-   "status": "fails",
-   "why": "Its macros rely on the m letter (loop direction) and on FA/FC/FF filter resets that take effect only on the next note; the converter leaves m out and applies a reset at once."
+   "status": "approximate",
+   "why": "The filter resets of FA, FC and FF take effect at the next note, as in Impulse Tracker. The m letter (loop direction) is left out."
   },
   "it/Volume-Macro-Letters.it": {
    "status": "unimplemented",
@@ -251,7 +251,7 @@
    "why": "The rows are written out in the order FastTracker 2 plays them (run in DOSBox): 1 4 2 1 4 2, then 3 4 2 for ever."
   },
   "it/surround-pan.it": {
-   "status": "fails",
+   "status": "approximate",
    "why": "Panbrello on a surround channel is now dropped, but pan swing still moves a note there; in Impulse Tracker a surround channel ignores every pan."
   },
   "xm/E90.xm": {
@@ -263,8 +263,8 @@
    "why": "A note delay with no note strikes the lane's last note at the delayed tick, as FT2 calls its trigger with note 0; the converter writes the note in."
   },
   "xm/delay3.xm": {
-   "status": "approximate",
-   "why": "Same fix as delay2.xm; ED0 does nothing, as in FT2."
+   "status": "fixed",
+   "why": "Same fix as delay2.xm; ED0 does nothing, as in FT2. And a volume beside a delayed note waits for it now, instead of being heard on the note before."
   },
   "xm/KeyOff2.xm": {
    "status": "fixed",
@@ -280,7 +280,7 @@
   },
   "xm/TonePortamentoMemory.xm": {
    "status": "approximate",
-   "why": "The speeds are FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and libopenmpt's render agrees. Against FT2's own the level is within half a decibel throughout and only the spectrum differs."
+   "why": "The speeds are FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and libopenmpt's render agrees. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, which the spectrum shows and the ear does not."
   },
   "xm/Tremor.xm": {
    "status": "deviation",
@@ -340,7 +340,7 @@
   },
   "it/EnvLoops.it": {
    "status": "fixed",
-   "why": "Patterns no longer open with the channel's pan written on row 0, which on a row striking a note overrode the instrument's own default pan; Impulse Tracker's channel pan is now written only where a note needs it."
+   "why": "As EnvLoopEscape.it. And patterns no longer open with the channel's pan written on row 0, which overrode the instrument's own."
   },
   "it/EnvReset.it": {
    "status": "fixed",
@@ -351,8 +351,8 @@
    "why": "The fade-out now starts where the volume envelope ends, not at the key-off: Z $E000 beside the key-off, the instrument's fade-out step where the envelope ends, and a note fade where an unreleased note's envelope ends above 0. A tone portamento onto a note that has stopped strikes it."
   },
   "it/Off-Porta-CompatGxx.it": {
-   "status": "fixed",
-   "why": "The fade-out now starts where the volume envelope ends, as in Impulse Tracker, rather than at the key-off."
+   "status": "approximate",
+   "why": "With Compatible Gxx an instrument number beside a tone portamento starts the envelopes over, as in Impulse Tracker. The fade-out starts where the volume envelope ends; one stretch of the tail is 3 dB apart."
   },
   "it/flt-env-carry.it": {
    "status": "fixed",
@@ -407,8 +407,8 @@
    "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it. A cell whose instrument maps its note to no sample is now skipped whole, as Impulse Tracker skips it."
   },
   "it/SampleSustainAfterPortaInstrMode.it": {
-   "status": "fixed",
-   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is now struck as a note, with the right sample but without the glide into it."
+   "status": "approximate",
+   "why": "Without Compatible Gxx, a tone portamento beside an instrument number whose key maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's; such a row is struck as a note, with the right sample but without the glide into it, and a sustain loop already released starts over."
   },
   "it/SmpInsPanSurround.it": {
    "status": "fixed",
@@ -427,8 +427,8 @@
    "why": "SCx beside a note and a volume-column tone portamento cuts nothing, and a lone instrument number naming the instrument the channel holds no longer looks its sample up again at the slid pitch. The two channels cancel to −38 dB at worst."
   },
   "it/StoppedInstrSwap.it": {
-   "status": "approximate",
-   "why": "An instrument number after a note-off is remembered for the next note without one, and a lone one strikes the last note again when the note has stopped. The two channels cancel to −41 dB."
+   "status": "fixed",
+   "why": "An instrument number after a note-off is remembered for the next note without one, and a lone one strikes the last note again when the note has stopped. The two channels cancel to nothing."
   },
   "it/LxxWith0Portamento-Amiga.it": {
    "status": "approximate",
@@ -439,8 +439,8 @@
    "why": "As LxxWith0Portamento-Amiga.it."
   },
   "it/PanResetInstr.it": {
-   "status": "fails",
-   "why": "Not the pan law: the comparison maps libopenmpt's linear law onto Taud's constant power. The test cancels two channels to silence. Ours cancels where libopenmpt does, except for about 0.7 s from 5.75 s, where ours sounds at −21 dB, and 0.5 s from 2.5 s, where the residue sits on the other side. Not yet traced."
+   "status": "fixed",
+   "why": "The two channels cancel now. A note's first frame went by at the speed of the note before it on that lane, an engine slip as old as the engine, which put one of them a sample behind."
   },
   "it/NoteOffInstr.it": {
    "status": "fixed",
@@ -499,7 +499,7 @@
    "why": "The sustain loop runs once more, as in Impulse Tracker, now that every envelope point comes on its own tick. One 20 ms window at the end is left, where one channel is cut and the other reaches 0."
   },
   "it/LoopBreak.it": {
-   "status": "fails",
+   "status": "approximate",
    "why": "The rows are Impulse Tracker's now, and both sides click together. What still counts against it cannot be heard: the click's loop is silence, and an unsigned 8-bit sample has no exact zero, so ours holds a constant half step (-57 dB) that the level measure takes for sound."
   },
   "it/LoopStartAfterPatternEnd.it": {
@@ -512,15 +512,15 @@
   },
   "it/PortaResetAfterRetrigger.it": {
    "status": "approximate",
-   "why": "A lone instrument number strikes a note again that has stopped by itself, at its own pitch. The two channels cancel to −38 dB for most of it, −30 at worst."
+   "why": "A lone instrument number strikes a note again that has stopped by itself, at its own pitch. The two channels cancel to about -40 dB."
   },
   "it/RandomPan.it": {
    "status": "approximate",
    "why": "Random by design: every rendering differs, the original's from one playing to the next too."
   },
   "it/ResetEnvNoteOffOldFx.it": {
-   "status": "approximate",
-   "why": "With Old Effects the number beside a note-off starts the envelopes over and lifts the note-off (S $7F00). The right side agrees within 2 dB; the left does not, and why is not yet known."
+   "status": "unimplemented",
+   "why": "With Old Effects the number beside a note-off starts the note over and lifts the note-off (S $7F00). Where it names another instrument, Impulse Tracker plays that one's envelopes on the old instrument's sample, which no Taud cell can ask for: ours keeps the old envelopes too, and only the last row differs."
   },
   "it/S7B_StillAppliesFilter.it": {
    "status": "fixed",
@@ -528,11 +528,11 @@
   },
   "it/SlideDelay.it": {
    "status": "fails",
-   "why": "Volume-column slides and vibrato now wait for the note delay beside them. The test cancels a square wave against a long recording of it, which has to be resampled to fit 65535 frames, so the two drift apart all the same."
+   "why": "The volume column waits for the note delay beside it. Impulse Tracker's vibrato there still sounds on the delayed tick itself, the row's last, which no Taud cell can say, and taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose; so the two channels drift apart."
   },
   "it/SwapNNA.it": {
    "status": "approximate",
-   "why": "Cancels to −35 dB at worst. The key C-0 played 9 cents sharp, being a sentinel in Taud's cell; its zone now takes that back."
+   "why": "Cancels to -44 dB at worst. The key C-0 played 9 cents sharp, being a sentinel in Taud's cell; its zone now takes that back."
   },
   "it/ins-oc.it": {
    "status": "approximate",
@@ -543,7 +543,7 @@
    "why": "With S77…S7C an envelope stops where it stands and goes on from there, as in Impulse Tracker; it used to be switched off."
   },
   "it/sbx-priority.it": {
-   "status": "fails",
+   "status": "approximate",
    "why": "The rows are Impulse Tracker's now, and the song agrees within 0.3 dB. libopenmpt then plays all of it four times more, because a loop counter left running makes each round look new to it; the rounds are alike, and Taud's song ends after the first."
   },
   "it/swing3.it": {
@@ -567,8 +567,8 @@
    "why": "A ping-pong loop's turn no longer loses what the playhead overran, which made short loops flat (by 20 cents here)."
   },
   "xm/GlobalVolume.xm": {
-   "status": "approximate",
-   "why": "Unchanged since it passed. Its two channels stand hard left and hard right and play nearly the same, which the harness, reading a linear pan law as constant power, takes for voices nearer the centre and up to 3 dB louder."
+   "status": "deviation",
+   "why": "In FastTracker 2 a global volume reaches a channel without a volume envelope only when something else next changes that channel's volume; Taud's reaches every lane at once, as Impulse Tracker's does. The test sets it on every row."
   },
   "xm/PanSustainRelease.xm": {
    "status": "fixed",
@@ -599,8 +599,192 @@
    "why": "A note without an instrument number starts neither the envelopes nor the volume over in FastTracker 2, even when the last number named another instrument and the note switches to it; it is written with S $7FFF. libopenmpt plays it otherwise."
   },
   "xm/PanSlideZero.xm": {
+   "status": "fixed",
+   "why": "The pans were right, but a short loop played against long recordings of itself cancels only at the tracker's exact pitch: FastTracker 2 reads a sample's finetune in sixteenths of a semitone, which the converter does too now."
+  },
+  "it/CarryCompatGxxPortaWithIns.it": {
+   "status": "unimplemented",
+   "why": "An envelope carried over from whichever channel Impulse Tracker allocated last, a global variable that a portamento with an instrument number leaves as it was. The test's author calls it one of the nastiest bugs in the replayer; it is not reproduced."
+  },
+  "it/CarryNNA.it": {
    "status": "approximate",
-   "why": "The pans are FastTracker 2's. A short loop is played against two long recordings of itself, upside down, so what is heard is how well they cancel: at the tracker's own pitch ours cancel more than either reference does, and so measure lower."
+   "why": "The envelopes are Impulse Tracker's, some 4 dB apart in the quietest stretches. The wiki says its own drivers differ here."
+  },
+  "it/DNA-NoInstr.it": {
+   "status": "approximate",
+   "why": "Both notes ring to the end, as they should. The test cancels a chord against a recording of it, down to about -40 dB."
+  },
+  "it/DoubleSlide.it": {
+   "status": "approximate",
+   "why": "Slides in both columns go by one value, as in Impulse Tracker. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, so rows that slide do not cancel or keep step to the sample."
+  },
+  "it/DoubleSlideCompatGxx.it": {
+   "status": "fixed",
+   "why": "Slides in both columns go by one value, the one written last, as in Impulse Tracker."
+  },
+  "it/EnvLoopEscape.it": {
+   "status": "fixed",
+   "why": "A note let go behind its envelope's regular loop goes back into it at the next point, as in Impulse Tracker. Taud's used to run on to the envelope's end."
+  },
+  "it/FilterEnvReset.it": {
+   "status": "fixed",
+   "why": "Judged against Impulse Tracker with its filters on (they play only under \"MMX, Filtered\" mixing)."
+  },
+  "it/FilterPortaSmpChange-InsMode.it": {
+   "status": "approximate",
+   "why": "As FilterPortaSmpChange.it."
+  },
+  "it/FilterPortaSmpChange.it": {
+   "status": "approximate",
+   "why": "The filter opens and stays as in Impulse Tracker (recorded with its filtered mixing). The two channels cancel to about -50 dB, below what the recording itself does."
+  },
+  "it/FilterResetPatDelay.it": {
+   "status": "approximate",
+   "why": "An envelope that opens the filter all the way leaves Impulse Tracker's at the step before, because cutoff 127 changes nothing on a note that sounds; Taud's opens to the top. The test cancels one against the other."
+  },
+  "it/InstrAfterMultisamplePorta.it": {
+   "status": "approximate",
+   "why": "A tone portamento without an instrument number keeps the sample that sounds, and the number after it only sets the volume. The two channels glide, and cancel to about -31 dB; Impulse Tracker's own to -25."
+  },
+  "it/Off-Porta.it": {
+   "status": "fixed",
+   "why": "A volume-column tone portamento beside another effect no longer starts the envelopes over: its instrument number goes, as beside a G."
+  },
+  "it/PortaInsNumCompat.it": {
+   "status": "approximate",
+   "why": "The samples, envelopes and volumes are right. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, and the test glides fast."
+  },
+  "it/PortaSample.it": {
+   "status": "approximate",
+   "why": "As PortaInsNum.it: the sample is right, and the glide into it is left out."
+  },
+  "it/PortaSampleCompat.it": {
+   "status": "fixed",
+   "why": "In sample mode Compatible Gxx keeps the sample that sounds, whatever number stands beside the glide, and the number puts the volume back to that sample's."
+  },
+  "it/RandomWaveform.it": {
+   "status": "approximate",
+   "why": "Random by design: every rendering differs, the original's from one playing to the next too."
+  },
+  "it/SampleSustainAfterPortaCompatGxx.it": {
+   "status": "fixed",
+   "why": "As PortaSampleCompat.it; the released sustain loop stays released."
+  },
+  "it/dct_smp_note_test.it": {
+   "status": "approximate",
+   "why": "The duplicate checks are Impulse Tracker's. Two keys that a key map brings to one note cancel to -38 dB at worst: the map's semitone is a detune in Taud, rounded to a hundredth of a cent."
+  },
+  "it/env-flt-max.it": {
+   "status": "fixed",
+   "why": "An instrument whose own cutoff is 127 without resonance has no filter, as in Impulse Tracker."
+  },
+  "it/filter-nna.it": {
+   "status": "approximate",
+   "why": "The spectrum agrees; one 100 ms stretch of the outgoing note is 3 dB apart."
+  },
+  "it/filter-reset-envelope.it": {
+   "status": "approximate",
+   "why": "As FilterResetPatDelay.it. Ours cancels to about -35 dB."
+  },
+  "it/gxxtest.it": {
+   "status": "fixed",
+   "why": "Slides, glides and their shared memory are Impulse Tracker's."
+  },
+  "it/noteoff3.it": {
+   "status": "fixed",
+   "why": "With Old Effects an instrument number beside a note-off starts the note over and lifts the note-off, whichever instrument it names, so nothing fades."
+  },
+  "it/porta-offset.it": {
+   "status": "approximate",
+   "why": "The offsets act beside the portamenti, as in Impulse Tracker. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, so the two channels are a hair apart while they glide."
+  },
+  "it/retrig.it": {
+   "status": "fixed",
+   "why": "Q starts the sample alone again; the envelopes, a key-off and the fade go on. Taud's used to start the whole note over."
+  },
+  "it/swaptest.it": {
+   "status": "approximate",
+   "why": "The samples swap where Impulse Tracker swaps them. The test is meant to be silent: Impulse Tracker's recording here is at about -49 dB and ours 6 dB above it."
+  },
+  "it/swing1.it": {
+   "status": "approximate",
+   "why": "Random by design: every rendering differs, the original's from one playing to the next too."
+  },
+  "it/vol-env-carry.it": {
+   "status": "unimplemented",
+   "why": "As CarryCompatGxxPortaWithIns.it: after a tone portamento with an instrument number the next note's envelope is not carried over. libopenmpt parts from the recording as well."
+  },
+  "xm/ArpSlide.xm": {
+   "status": "approximate",
+   "why": "The arpeggio starts from the note nearest the slid pitch, as FastTracker 2's does. Where that is below the slid pitch the offset would be negative, which Taud's arpeggio cannot say; and at the test's speeds of 1 and 2 most of what sounds is the change from note to note."
+  },
+  "xm/ArpeggioClamp.xm": {
+   "status": "unimplemented",
+   "why": "The base note plays in tune now (a sample rate past 65535 Hz used to be cut off, 86 cents flat). FastTracker 2 clamps the arpeggio's own notes at the 96th, here below the note they start from, and Taud's arpeggio only goes up."
+  },
+  "xm/EnvLoops.xm": {
+   "status": "fixed",
+   "why": "A key-off on the very tick an envelope's loop goes round leaves the loop at its end, as in FastTracker 2."
+  },
+  "xm/FadeoutPickup.xm": {
+   "status": "approximate",
+   "why": "A note picked up after its fade is struck again at the frame it had reached, without its attack, as the test asks. FastTracker 2's fade takes its first step on the key-off's own tick and Taud's on the next, which counts on a fade of eight ticks."
+  },
+  "xm/FreqWraparound.xm": {
+   "status": "unimplemented",
+   "why": "FastTracker 2's period is a 16-bit number that wraps round when a slide passes its end, so the note falls out of hearing and comes back from the top. No single Taud cell can do that, and no song wants it."
+  },
+  "xm/Off-Porta.xm": {
+   "status": "fixed",
+   "why": "The song uses Amiga periods, in which a tone portamento is no even slide: it now takes FastTracker 2's way from row to row."
+  },
+  "xm/OffsetRange.xm": {
+   "status": "approximate",
+   "why": "The rows and the offsets are right (libopenmpt agrees throughout). The song is 0.36 seconds long, too short to say where in the recording it begins: FastTracker 2 loses the first 40 ms while the sound card starts."
+  },
+  "xm/PanMemory2.xm": {
+   "status": "approximate",
+   "why": "The pans are FastTracker 2's and both channels cancel, as in libopenmpt. In the original an instrument number ramps to the new pan in 5 ms and a volume-column pan in a whole tick, so for 20 ms after each the two do not cancel; that is its mixer, not its player."
+  },
+  "xm/PanOff.xm": {
+   "status": "fixed",
+   "why": "A volume-column pan beside a delayed key-off is not heard, as in FastTracker 2."
+  },
+  "xm/Pickup.xm": {
+   "status": "fixed",
+   "why": "A note whose volume envelope has ended at 0 goes on unheard, and an instrument number brings it back where it has got to."
+  },
+  "xm/Porta-Pickup.xm": {
+   "status": "fixed",
+   "why": "As Pickup.xm, and the tone portamento's target outlives the instrument number."
+  },
+  "xm/PortaDelay.xm": {
+   "status": "approximate",
+   "why": "The strikes and their pitches are FastTracker 2's. Beside a note delay it goes on sliding towards the old target, on the ticks before the note and after it, which a cell that strikes a note cannot say."
+  },
+  "xm/RetrigFade.xm": {
+   "status": "approximate",
+   "why": "The envelope, the key-off and the fade go on under Rxy, as in FastTracker 2, and the level agrees within a decibel throughout. What is left is the 10 ms round each strike, one every 40 ms."
+  },
+  "xm/SetEnvPos.xm": {
+   "status": "fixed",
+   "why": "Lxx moves the panning envelope only where the volume envelope has a sustain point, and the panning envelope goes through FastTracker 2's own pan law now."
+  },
+  "xm/VolColDelay.xm": {
+   "status": "fixed",
+   "why": "A volume-column slide beside EDx goes by the row's ticks, and a fine one there does nothing, as in FastTracker 2."
+  },
+  "xm/delay1.xm": {
+   "status": "fixed",
+   "why": "A key-off beside EDx starts the envelopes over, as in FastTracker 2."
+  },
+  "xm/delaycut.xm": {
+   "status": "fixed",
+   "why": "As delay1.xm: the sound comes back at the delayed tick where the instrument has a volume envelope, and stops where it has none."
+  },
+  "xm/finetune.xm": {
+   "status": "fixed",
+   "why": "E5x takes the place of the sample's own finetune and lasts until the next note is struck, tone portamenti included; without a note it does nothing."
   }
  }
 }

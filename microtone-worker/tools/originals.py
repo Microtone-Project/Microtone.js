@@ -22,6 +22,7 @@ BLOCK matters: SDL's disk driver sleeps a block's time plus some 60 microseconds
 10 ms a recording runs 0.6 % fast in pitch and time and clicks. With 100 ms both are within 0.01 %
 (measured on a song of known pitch and spacing, 2026-12-24).
 """
+import struct
 import argparse, array, concurrent.futures as cf, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser('~')
@@ -37,8 +38,16 @@ SB = '[sblaster]\nsbtype=sb16\nsb_filter=off\n[gus]\ngus=false\n'
 GUS = '[sblaster]\nsbtype=none\noplmode=opl2\n[gus]\ngus=true\ngus_filter=off\n'
 ST3_KEYS = 'AUTOTYPE -w 3 -p 0.3 esc , enter , enter , , t period s 3 m , enter , , enter , , , f5'
 # start: when the song begins, seconds into the recording (measured with a song that starts at once)
+def filtered(driver):
+    """IT's MMX driver mixing "MMX, Filtered", as Shift-F5 sets it: only so does IT
+    play its resonant filters (FILTERS.TXT). The driver keeps the choice in its
+    own file (SB16MMX.ASM MixMode, MixModeOffset); this is the working copy."""
+    at = driver.index(b'\x00\x08' + b'\x00' * 7 + b'\x10\x60\x7f')     # DMASize, VolumeTable
+    return driver[:at - 4] + struct.pack('<HH', 3, 3 * 60) + driver[at:]
+
+
 PROGRAMS = {
-    'it214': dict(format='it', name='Impulse Tracker 2.14p3 (MMX driver)', exe=f'{IT}/IT.EXE', conf=SB, cpu='pentium_mmx', cycles=60000,
+    'it214': dict(format='it', name='Impulse Tracker 2.14p3 (MMX driver, filtered mixing)', set={'ITSB16.MMX': filtered}, exe=f'{IT}/IT.EXE', conf=SB, cpu='pentium_mmx', cycles=60000,
                   files=[f'{IT}/{f}' for f in ('IT.EXE', 'ITSB16.MMX', 'ITMIDI.CFG')], as_='T.IT', start=6.52,
                   run=['AUTOTYPE -w 3 -p 0.4 enter f9 , enter , f5', 'IT.EXE /sITSB16.MMX /x2'], playing=rb'P.l.a.y.i.n.g.'),
     'it214sb': dict(format='it', name='Impulse Tracker 2.14p3 (plain Sound Blaster driver)', exe=f'{IT}/IT.EXE', conf=SB, cpu='auto', cycles=60000,
@@ -107,6 +116,10 @@ def record(song, key, seconds):
             os.makedirs(f'{work}/c')
             for f in p['files']:
                 shutil.copy(f, f'{work}/c/')
+            for f, change in p.get('set', {}).items():
+                path = f'{work}/c/{f}'
+                was = open(path, 'rb').read()
+                open(path, 'wb').write(change(was))
             shutil.copy(song, f"{work}/c/{p['as_']}")
             with open(f'{work}/d.conf', 'w') as f:
                 f.write('[sdl]\noutput=texture\nfullscreen=false\n[dosbox]\nmemsize=16\nstartup_verbosity=quiet\n'

@@ -947,6 +947,9 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
         voice->playbackRate = te_compute_playback_rate(e, voice, dclamp(noteVal + voice->ctlPitch, 0x20, 0xffff),
                                                        e->tuningRatio);
     }
+    /* The mixer moves the playhead by the current rate before it brings that to
+     * the target: a note's first frame went by at the last note's rate. */
+    voice->currentPlaybackRate = voice->playbackRate;
 }
 
 /* What a trigger of (instId, note) sounds on the foreground voice: only an FM

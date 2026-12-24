@@ -72,7 +72,7 @@ import struct
 import sys
 
 from taud_common import (
-    TUNING_C9, TUNING_IT,
+    TUNING_C9, TUNING_IT, fit_rate,
     resolve_row_jumps, half_up,
     dnv_from_volume64,
     set_verbose, vprint,
@@ -799,6 +799,7 @@ def parse_instruments(data: bytes, h: ITHeader, tempo: int = None) -> list:
         # IT "off" (high bit clear) → Taud 255.
         inst.ifc = (ifc_raw & 0x7F) * 2 if (ifc_raw & 0x80) else 255
         inst.ifr = (ifr_raw & 0x7F) * 2 if (ifr_raw & 0x80) else 255
+        # (…but 127 with no resonance is no filter: resolve_it_macros.)
 
         # Parse IT envelopes (new-format only, ≥cmwt 0x200)
         # Vol envelope at ptr+0x130; pan envelope at ptr+0x182; pf envelope at ptr+0x1D4
@@ -982,7 +983,7 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
                  'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'vib_wide', 'pan_wave', 'clock',
-                 'place', 'pitch')
+                 'place', 'pitch', 'glided')
     def __init__(self):
         # The row's (ticks but the first ones, ticks): what Old Effects'
         # oscillators move on (mark_clock_it).
@@ -995,11 +996,12 @@ class ITRow:
         # (Taud's period, the sample's scale), and a glide's note where it is
         # not the cell's own (play_amiga_slides).
         self.place = self.pitch = None
+        self.glided = False         # a glide written as a strike (unglide_sample_switches)
         # The channel's S5x waveform, on a row with a Y.
         self.pan_wave   = None
         self.note       = -1        # -1=empty, 0-119=pitch, IT_NOTE_*
         self.inst       = 0         # 1-based
-        self.vol        = -1        # -1=not set
+        self.vol        = -1        # a volume to set beside another volume-column command (_reset_volume)
         self.effect     = 0
         self.effect_arg = 0
         self.volcol     = -1        # raw IT vol-col byte, -1 = not set
@@ -1251,7 +1253,7 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
             return (op, arg & 0xFFFF, None, None)
         hi = (arg >> 4) & 0xF
         lo = arg & 0xF
-        if hi in (0xE, 0xF) and lo > 0:
+        if 0xE0 <= arg <= 0xFF and lo > 0:
             quarters = lo * 4 if hi == 0xF else lo
             return (op, 0xF000 | (round(quarters * 16 / 3) & 0xFFF), None, None)
         return (op, round(arg * 64 / 3) & 0xFFFF, None, None)
@@ -1380,9 +1382,9 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_Y, it_panbrello_arg(arg), None, None)
 
     if cmd == EFF_ZCUT:
-        return (TOP_FILTER_CUTOFF, (min(arg, 127) * 2) << 8, None, None)
+        return (TOP_FILTER_CUTOFF, (arg & 0xFF) << 8, None, None)
     if cmd == EFF_ZRES:
-        return (TOP_FILTER_RESONANCE, (min(arg, 127) * 2) << 8, None, None)
+        return (TOP_FILTER_RESONANCE, (arg & 0xFF) << 8, None, None)
     if cmd == EFF_TAUD_S:
         return (TOP_S, arg & 0xFFFF, None, None)
     if cmd == EFF_TAUD_Z:
@@ -1701,8 +1703,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
       does nothing still sets the memory.
     - Beside SDx the whole cell waits, so a slide, glide or vibrato in the
       volume column has the ticks after the delay only: with none left it goes
-      (a glide's note with it, which would be struck), and a volume slide is
-      written as the sum it comes to (SlideDelay.it).
+      (a glide's note with it, which would be struck; SlideDelay.it).
     Returns counts of what it did."""
     inst_mode = bool(instruments)
 
@@ -1771,10 +1772,6 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                         if is_note and VC_TPORTA_LO <= vc <= VC_TPORTA_HI:
                             cell.note, is_note = -1, False
                         n['waited'] = n.get('waited', 0) + 1
-                    elif VC_VUP_LO < vc <= VC_VUP_HI and (vc - VC_VUP_LO) * left <= 9:
-                        cell.volcol = VC_FVUP_LO + (vc - VC_VUP_LO) * left
-                    elif VC_VDN_LO < vc <= VC_VDN_HI and (vc - VC_VDN_LO) * left <= 9:
-                        cell.volcol = VC_FVDN_LO + (vc - VC_VDN_LO) * left
                 if (is_note and cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xC
                         and VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI):
                     # SCx beside a note and a volume-column tone portamento
@@ -1802,7 +1799,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     cell.note = new_note[ch]
                     is_note = True
                     n['restruck'] += 1
-                elif (cell.inst > 0 and inst_mode and cell.inst == loaded[ch]
+                elif (cell.inst > 0 and inst_mode
+                        and (cell.inst == loaded[ch] or cell.note == IT_NOTE_OFF)
                         and (compat_gxx if cell.effect in (EFF_G, EFF_L)
                              or VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI else old_effects)
                         and (cell.note < 0 or cell.note == IT_NOTE_OFF) and not cut[ch]
@@ -1810,13 +1808,17 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     # Under Old Effects the number starts the instrument over,
                     # its envelopes, key and fade, on the note that sounds; and
                     # beside a tone portamento it does so under Compatible Gxx
-                    # instead. A note-off on the row is lifted again
+                    # instead. A note-off on the row is lifted again, whatever
+                    # instrument is named (noteoff3.it); another one is the next
+                    # note's.
                     # (IT_M_EFF.INC InitNoCommand1, InitCommandG18; ins-ox.it,
                     # ins-xc.it, ResetEnvNoteOffOldFx.it).
                     kb = keyboard(cell.inst)
                     smp = kb[last_real[ch]] if kb else 0
-                    if cell.volcol < 0 and 0 < smp <= len(samples) and samples[smp - 1] is not None:
-                        cell.volcol = min(samples[smp - 1].vol, 64)
+                    if 0 < smp <= len(samples) and samples[smp - 1] is not None:
+                        _reset_volume(cell, samples[smp - 1].vol)
+                    if cell.inst != loaded[ch]:
+                        remember[ch] = cell.inst
                     cell.note, cell.inst = -1, 0
                     if cell.aux_effect is None:
                         cell.aux_effect = (EFF_TAUD_S, 0x7F00)
@@ -1840,8 +1842,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                         smp = kb[last_real[ch]] if kb else 0
                     else:
                         smp = cell.inst
-                    if cell.volcol < 0 and 0 < smp <= len(samples) and samples[smp - 1] is not None:
-                        cell.volcol = min(samples[smp - 1].vol, 64)
+                    if 0 < smp <= len(samples) and samples[smp - 1] is not None:
+                        _reset_volume(cell, samples[smp - 1].vol)
                     # ...but remembered for the next note without one, even
                     # though nothing plays (StoppedInstrSwap.it).
                     if cell.inst != loaded[ch]:
@@ -1857,8 +1859,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                         smp = kb[last_real[ch]] if kb else 0
                     else:
                         smp = cell.inst
-                    if cell.volcol < 0 and 0 < smp <= len(samples) and samples[smp - 1] is not None:
-                        cell.volcol = min(samples[smp - 1].vol, 64)
+                    if 0 < smp <= len(samples) and samples[smp - 1] is not None:
+                        _reset_volume(cell, samples[smp - 1].vol)
                     cell.inst = 0
                     n['ignored'] += 1
                 if (is_note and (cut[ch] or now >= dies[ch] - 1e-9)
@@ -1916,6 +1918,24 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     cut[ch] = True
             now += (speed * (1 + repeats) + extra) * 2.5 / max(tempo, 1)
     return n
+
+
+def _reset_volume(cell: 'ITRow', vol: int) -> None:
+    """What an instrument number does to the volume (InitNoCommand7,
+    InitCommandG2): the sample's own, before the cell's volume column acts.
+    `cell.vol` holds it where that column says something else."""
+    vol, vc = min(vol, 64), cell.volcol
+    if VC_FVUP_LO <= vc < VC_FVDN_LO:
+        cell.volcol = min(64, vol + vc - VC_FVUP_LO)
+    elif VC_FVDN_LO <= vc < VC_VUP_LO:
+        cell.volcol = max(0, vol - (vc - VC_FVDN_LO))
+    elif VC_VUP_LO <= vc <= VC_VDN_HI and cell.effect == 0 and cell.aux_effect is None and (vc - VC_VUP_LO) % 10:
+        cell.aux_effect = (EFF_D, (vc - VC_VUP_LO) << 4 if vc < VC_VDN_LO else vc - VC_VDN_LO)
+        cell.volcol = vol               # (as the second command: D's own memory is not told)
+    elif vc < 0 or VC_VUP_LO <= vc <= VC_VDN_HI:
+        cell.volcol = vol
+    elif vc > VC_VOL_HI:
+        cell.vol = vol
 
 
 def _fold_volcol_motion(cell: 'ITRow') -> None:
@@ -2093,8 +2113,7 @@ def resolve_it_global_slides(cue_patterns: list, lanes: list) -> tuple:
 
 
 def resolve_it_recalls(cue_patterns: list,
-                       num_channels: int, compat_gxx: bool,
-                       old_effects: bool = False) -> None:
+                       num_channels: int, compat_gxx: bool) -> None:
     """Walk in play order, resolve zero-arg recalls per-effect-per-channel.
 
     `cue_patterns` holds one PRIVATE (grid, rows) copy per order position
@@ -2109,9 +2128,13 @@ def resolve_it_recalls(cue_patterns: list,
         and Schism alike; ITTECH.TXT has it the wrong way round)
       - All others: private slots
 
-    old_effects=True (IT_FLAG_OLD_EFFECTS): E00/F00 are ST3-style stops —
-    they do NOT recall and are suppressed to TOP_NONE. All other effects
-    still recall normally even in old_effects mode.
+    Old Effects changes none of this: IT reads that flag for H, I, O, R and U
+    alone, and an E00, F00 or J00 recalls under it as ever.
+
+    A cell may slide the pitch in both its columns. Each does so on its own, but
+    out of the one memory: under E or F the effect's parameter is written last,
+    so both go by it (v114 beside E02 is E02 twice); under G or L the volume
+    column's is, and a `g` there sets both going (DoubleSlide.it).
 
     V, W, H and U are excluded from IT_MEM_EFFECTS and are not resolved here:
     V00 in IT means literal 0 (not recall), and the others have passes of
@@ -2120,10 +2143,6 @@ def resolve_it_recalls(cue_patterns: list,
     # last_mem[ch][eff_key] = last_non_zero_arg
     # eff_key: integer 1-26 for most effects; we merge cohorts by normalising.
     last_mem = [{} for _ in range(num_channels)]
-
-    # Effects that stop rather than recall when arg=0 in old_effects mode (ST3 compat).
-    # E/F: pitch slide stop. J: arpeggio stop (J00 = return to normal pitch in ST3).
-    OLD_EFF_STOPS = frozenset({EFF_E, EFF_F, EFF_J})
 
     def cohort_key(cmd):
         if cmd in (EFF_D, EFF_K, EFF_L):
@@ -2160,19 +2179,32 @@ def resolve_it_recalls(cue_patterns: list,
                 cell = grid[ch][r]
                 if cell.effect == 0:
                     _fold_volcol_motion(cell)
-                column_motion(ch, cell)
+                vc, late = cell.volcol, cell.effect in (EFF_G, EFF_L)
+                slides = VC_PDN_LO <= vc <= VC_PUP_HI
+                if not late:
+                    column_motion(ch, cell)
                 if cell.effect not in IT_MEM_EFFECTS:
                     continue
                 key = cohort_key(cell.effect)
                 if cell.effect_arg == 0:
-                    if old_effects and cell.effect in OLD_EFF_STOPS:
-                        # E00/F00 in old_effects = stop slide — suppress entirely.
-                        # Taud's E $0000 also recalls, so convert to no-op here.
-                        cell.effect = 0
-                    else:
-                        cell.effect_arg = last_mem[ch].get(key, 0)
+                    cell.effect_arg = last_mem[ch].get(key, 0)
                 else:
                     last_mem[ch][key] = cell.effect_arg
+                if late:
+                    column_motion(ch, cell)
+                if cell.effect == EFF_G and VC_TPORTA_LO <= vc <= VC_TPORTA_HI:
+                    by = VC_TPORTA_TABLE[vc - VC_TPORTA_LO] or cell.effect_arg
+                    cell.effect_arg, cell.volcol, cell.aux_effect = 2 * by, -1, None
+                    taud_g[ch] = 0
+                    continue
+                if slides and cell.effect in (EFF_E, EFF_F) and cell.effect_arg < 0xE0:
+                    cell.volcol, down = -1, vc <= VC_PDN_HI
+                    if down == (cell.effect == EFF_E):
+                        by = 2 * cell.effect_arg        # ($E0…$FF would be a fine slide)
+                        cell.effect_arg, cell.aux_effect = by if not 0xE0 <= by <= 0xFF else 0xDF if by < 0xF0 else 0x100, None
+                    else:
+                        cell.effect = cell.effect_arg = 0
+                        cell.aux_effect = None
                 if cell.effect == EFF_G:
                     taud_g[ch] = cell.effect_arg or taud_g[ch]
                 elif cell.effect == EFF_L:
@@ -2185,9 +2217,11 @@ def resolve_it_recalls(cue_patterns: list,
 
 def unglide_sample_switches(cue_patterns: list, num_channels: int,
                             instruments: list, compat_gxx: bool) -> int:
-    """Instrument mode without Compatible Gxx: a tone portamento whose note
-    maps to ANOTHER sample than the one the channel plays switches to that
-    sample (IT_MUSIC.ASM InitCommandG; PortaInsNum.it, gxsmp2.it), where a
+    """Instrument mode without Compatible Gxx: a tone portamento beside an
+    INSTRUMENT NUMBER, whose note maps to ANOTHER sample than the one the channel
+    plays, switches to that sample (IT_M_EFF.INC InitCommandG; PortaInsNum.it,
+    gxsmp2.it; without a number the old one glides on:
+    InstrAfterMultisamplePorta.it), where a
     Taud glide stays on the sounding note's patch (engine spec §5.4,
     rebind_patch). Such a row loses its portamento and strikes the note:
     the right sample, without the glide into it. With Compatible Gxx IT
@@ -2215,6 +2249,8 @@ def unglide_sample_switches(cue_patterns: list, num_channels: int,
                 smp = kb[cell.note] if kb else None
                 porta = (cell.effect in (EFF_G, EFF_L)
                          or VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI)
+                if porta and cur_smp[ch] is not None and cell.inst <= 0:
+                    continue
                 if porta and cur_smp[ch] is not None and smp != cur_smp[ch]:
                     if cell.effect == EFF_G:
                         cell.effect, cell.effect_arg = 0, 0
@@ -2227,75 +2263,118 @@ def unglide_sample_switches(cue_patterns: list, num_channels: int,
                     # (S70 runs after the trigger, engine spec §5).
                     if ins is not None and ins.nna != 0 and cell.aux_effect is None:
                         cell.aux_effect = (EFF_S, 0x70)
+                    cell.glided = True
                     changed += 1
                 cur_smp[ch] = smp
     return changed
 
 
-def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict) -> tuple:
-    """Walk in play order and turn each Zxx into the filter write its macro
+def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict,
+                      instruments: list = None) -> tuple:
+    """Walk in play order and turn each Zxx into the filter writes its macro
     makes (EFF_ZCUT / EFF_ZRES; a second write rides the volume column's aux
     slot when that is free). SFx is per channel and persists, as in IT.
+
+    IT keeps a cutoff and a resonance for each CHANNEL; a struck note loads its
+    instrument's own, where it has them (InitPlayInstrument). Cutoff 127 with no
+    resonance is no filter, but only a new note takes one off: on a note that
+    sounds it changes nothing (MMXMSAM.INC; recorded in IT 2.14 with "MMX,
+    Filtered" mixing, and OpenMPT alike: FilterPortaSmpChange.it). Taud keeps
+    them for the INSTRUMENT, so a struck note says them too where they are not
+    what its instrument has (as far as it has a free slot).
     Returns (converted, dropped)."""
     active = [0] * num_channels
     last_note = [0] * num_channels
     last_off = [0] * num_channels
+    cur = [0] * num_channels
+    chan = [[127, 0] for _ in range(num_channels)]
+    has = {}                                # instrument → what Taud's filters it by
     done = dropped = 0
+
+    def own(i):
+        ins = instruments[i - 1] if instruments and 0 < i <= len(instruments) else None
+        return getattr(ins, 'ifc', 255), getattr(ins, 'ifr', 255)
+
+    def record(i):                          # as build_sample_inst_bin_it writes it
+        cut, res = own(i)
+        return [255 if cut == 254 and res in (0, 255) else cut, res % 255]
+
     for grid, rows in cue_patterns:
         for r in range(rows):
             for ch in range(min(num_channels, len(grid))):
                 cell = grid[ch][r]
+                strikes = 0 <= cell.note <= 119 and not (cell.glided or _row_carries_tone_porta(cell))
                 if 0 <= cell.note <= 119:
                     last_note[ch] = cell.note
+                if cell.inst > 0:
+                    cur[ch] = cell.inst
+                state = chan[ch]
+                if strikes and cur[ch]:
+                    cut, res = own(cur[ch])
+                    if cut < 255:
+                        state[0] = cut // 2
+                    if res < 255:
+                        state[1] = res // 2
                 if cell.effect == EFF_O and cell.effect_arg:
                     last_off[ch] = cell.effect_arg
                 if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xF:
                     active[ch] = cell.effect_arg & 0xF
-                    continue
-                if cell.effect != EFF_Z:
-                    continue
-                p = cell.effect_arg
-                macro = midi['sfx'][active[ch]] if p < 0x80 else midi['zxx'][p & 0x7F]
-                buf = eval_it_macro(macro, p, ch, last_note[ch], last_off[ch])
-                msgs = [] if buf is None else it_filter_messages(buf)
-                # A reset (FA/FC/FF) opens the filter: cutoff 127, resonance 0.
-                writes = {}
-                for kind, v in msgs:
-                    if kind == 'reset':
-                        writes['cut'], writes['res'] = 127, 0
-                    else:
-                        writes[kind] = v
-                if not writes:
+                told = False
+                if cell.effect == EFF_Z:
+                    p = cell.effect_arg
+                    macro = midi['sfx'][active[ch]] if p < 0x80 else midi['zxx'][p & 0x7F]
+                    buf = eval_it_macro(macro, p, ch, last_note[ch], last_off[ch])
+                    msgs = [] if buf is None else it_filter_messages(buf)
+                    for kind, v in msgs:
+                        if kind == 'reset':     # FA/FC/FF
+                            state[:] = 127, 0
+                        else:
+                            state[kind == 'res'] = min(127, v)
                     if buf is None:
                         vprint(f"    dropped Z{p:02X} ('{macro}': reads playback state) at ch{ch} row{r}")
+                    told = bool(msgs)
+                    dropped += not told
                     cell.effect, cell.effect_arg = 0, 0
-                    dropped += 1
+                open_ = state == [127, 0]
+                if not cur[ch] or not (strikes or told and not open_):
+                    done += told
                     continue
-                first = 'cut' if 'cut' in writes else 'res'
-                cell.effect = EFF_ZCUT if first == 'cut' else EFF_ZRES
-                cell.effect_arg = writes[first]
-                if first == 'cut' and 'res' in writes:
-                    if cell.aux_effect is None:
-                        cell.aux_effect = (EFF_ZRES, writes['res'])
+                if cur[ch] not in has:
+                    has[cur[ch]] = record(cur[ch])
+                want = [255 if open_ else 2 * state[0], 2 * state[1]]
+                for k, op in ((0, EFF_ZCUT), (1, EFF_ZRES)):
+                    if want[k] == has[cur[ch]][k] or (k and open_):
+                        continue
+                    if cell.effect == 0:
+                        cell.effect, cell.effect_arg = op, want[k]
+                    elif cell.aux_effect is None and not _wants_aux(cell):
+                        cell.aux_effect = (op, want[k])
                     else:
-                        dropped += 1
-                done += 1
+                        dropped += told
+                        continue
+                    has[cur[ch]][k] = want[k]
+                done += told
     return done, dropped
+
+
+def _wants_aux(cell: 'ITRow') -> bool:
+    """Whether the cell's volume column still needs its second effect slot."""
+    vc = cell.volcol
+    return VC_PDN_LO <= vc <= VC_PUP_HI or VC_TPORTA_LO <= vc <= VC_TPORTA_HI
 
 
 def _row_carries_tone_porta(cell: 'ITRow') -> bool:
     """Does this IT cell reach the Taud pattern carrying a tone portamento?
 
-    Main-column G and L always do. A vol-column Gx does only when
-    build_pattern_it can find it a slot: the main column is empty (the aux
-    becomes the effect) or holds a non-zero D (the pair folds into L). Anywhere
-    else the vol-column porta is dropped for want of a slot, so the row is NOT
-    "connected" in the output and must keep its instrument byte.
+    Main-column G and L always do. A volume-column g does wherever
+    build_pattern_it finds it one of the cell's two slots: not beside an effect
+    whose own second command has the other. There it is dropped, so the row is
+    NOT "connected" in the output and must keep its instrument byte.
     """
     if cell.effect in (EFF_G, EFF_L):
         return True
     if VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI:
-        return cell.effect == 0 or (cell.effect == EFF_D and cell.effect_arg != 0)
+        return cell.effect == 0 or cell.aux_effect is None
     return False
 
 
@@ -2438,7 +2517,8 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
                 cell.aux_effect = (EFF_G, g)
 
 
-def drop_porta_retriggers(cue_patterns: list, num_channels: int) -> int:
+def drop_porta_retriggers(cue_patterns: list, num_channels: int, compat_gxx: bool = False,
+                          inst_mode: bool = True, instruments: list = (), samples: list = ()) -> int:
     """Strip the instrument byte from note rows tied by tone portamento.
 
     THE IMPULSE TRACKER BUG THIS WORKS AROUND. In IT, a row carrying a note, an
@@ -2476,11 +2556,23 @@ def drop_porta_retriggers(cue_patterns: list, num_channels: int) -> int:
     instrument keeps its byte: there IT does swap the sample and clear the
     key-off, and Taud's re-attack is much the closer of the two readings.
 
+    What the number does do beside a glide, in either mode, is put the volume
+    back to the sample's own (InitCommandG2; recorded in IT.EXE), so that is
+    written in its place.
+
+    Under Compatible Gxx IT does start them over (IT_M_EFF.INC InitCommandG18;
+    Off-Porta-CompatGxx.it), as Taud does for the byte: there it stays. In
+    sample mode there is nothing to start over, and the old sample plays on
+    whatever number stands beside the glide (InitGXXCompat1): every one goes.
+
     Walks in play order, so "the instrument the channel already holds" is the
     real one — the same per-position walk as resolve_it_recalls. Returns the
     number of instrument bytes dropped.
     """
+    if compat_gxx and inst_mode:
+        return 0
     current = [0] * num_channels      # instrument each channel has loaded
+    plays = [0] * num_channels        # …and the sample that sounds
     dropped = 0
     for grid, rows in cue_patterns:
         for r in range(rows):
@@ -2488,12 +2580,19 @@ def drop_porta_retriggers(cue_patterns: list, num_channels: int) -> int:
                 if ch >= len(grid):
                     continue
                 cell = grid[ch][r]
+                glides = _row_carries_tone_porta(cell)
+                if 0 <= cell.note <= 119 and not glides:
+                    i = cell.inst or current[ch]
+                    kb = getattr(instruments[i - 1], 'keyboard', None) if inst_mode and 0 < i <= len(instruments) else None
+                    plays[ch] = kb[cell.note] if kb else 0 if inst_mode else i
                 if cell.inst == 0:
                     continue
-                if (0 <= cell.note <= 119 and cell.inst == current[ch]
-                        and _row_carries_tone_porta(cell)):
+                if (0 <= cell.note <= 119 and glides
+                        and (cell.inst == current[ch] or compat_gxx and current[ch])):
                     cell.inst = 0
                     dropped += 1
+                    if 0 < plays[ch] <= len(samples) and samples[plays[ch] - 1] is not None:
+                        _reset_volume(cell, samples[plays[ch] - 1].vol)
                 else:
                     current[ch] = cell.inst
     return dropped
@@ -2785,7 +2884,7 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
                     ls, le, loop_mode, default_pan, dnv,
                     vib_speed_taud, vib_depth_taud, vib_rate_taud, vib_wave_taud,
                     extras_offsets_r.get(('it_smp', si)),
-                    sample_detune=round(shift * 4096 / 12) - low)
+                    sample_detune=shift * 4096 / 12 - low)
 
     run_start = None
     run = None
@@ -2808,6 +2907,9 @@ def _emit_patch(patches, it_lo, it_hi, sample_ptr, s,
     carries a keyboard note-column transposition."""
     taud_lo = _it_note_to_taud(it_lo, clamp_low=(it_lo == 0))
     taud_hi = _it_note_to_taud(it_hi, clamp_high=(it_hi == 119))
+    # (The fraction of a note-word unit goes in the rate: 0.1 cents, else.)
+    whole = half_up(sample_detune)
+    rate, octaves = fit_rate(getattr(s, 'c5_speed', 8363) * 2 ** ((sample_detune - whole) / 4096))
     patches.append({
         'pitch_start':         taud_lo,
         'pitch_end':           taud_hi,
@@ -2818,8 +2920,8 @@ def _emit_patch(patches, it_lo, it_hi, sample_ptr, s,
         'play_start':          0,
         'loop_start':          ls,
         'loop_end':            le,
-        'sampling_rate':       min(getattr(s, 'c5_speed', 8363), 65535),
-        'sample_detune':       max(-0x8000, min(0x7FFF, sample_detune)),
+        'sampling_rate':       rate,
+        'sample_detune':       max(-0x8000, min(0x7FFF, whole + octaves)),
         'loop_mode':           loop_mode,
         'default_pan':         default_pan,
         'default_note_volume': dnv,
@@ -3014,7 +3116,7 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
             continue
         ptr      = offsets.get(i, 0) & 0xFFFFFFFF
         s_len    = min(s.length, 65535)
-        c2spd    = min(s.c5_speed, 65535)
+        c2spd, octaves = fit_rate(s.c5_speed)
         # Taud carries ONE loop region (_it_sustain_wins: which one).
         if _it_sustain_wins(s):
             ls = min(s.sus_beg, 65535)
@@ -3136,11 +3238,13 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         struct.pack_into('b', inst_bin, base + 180,
                          max(-128, min(127, idata.get('pps', 0))))
         inst_bin[base + 181] = idata.get('pan_swing', 0) & 0xFF
-        inst_bin[base + 182] = idata.get('ifc',     255) & 0xFF
+        ifc = idata.get('ifc', 255) & 0xFF
+        inst_bin[base + 182] = 255 if ifc == 254 and idata.get('ifr', 255) in (0, 255) else ifc
         inst_bin[base + 183] = idata.get('ifr',     255) & 0xFF
-        # Bytes 184-185: sample detune (4096-TET, signed stored as u16).
+        # Bytes 184-185: sample detune (4096-TET, signed stored as u16), the
+        # octaves of a rate past the field's included (fit_rate).
         struct.pack_into('<H', inst_bin, base + 184,
-                         idata.get('sample_detune', 0) & 0xFFFF)
+                         (idata.get('sample_detune', 0) + octaves) & 0xFFFF)
         # Byte 186: instrument flag — 0b H00 www nn
         #     nn = NNA (Taud encoding: 00=note off, 01=cut, 10=continue, 11=fade)
         #     www = vibrato waveform, H its half cycle (an LFO_WAVE code; inst_flag_vib_wave)
@@ -3227,7 +3331,7 @@ def opl_record_it(rec: bytes, s) -> bytes:
         r[o] = vol_from_unit(tracker_opl_gain(round(r[o] * 64 / 255), tl))
     ops = [(d[0], d[2], d[4], d[6], d[8]), (d[1], d[3], d[5], d[7], d[9])]
     block = opl_block(OPL_KIND_2OP, ops, feedback=(d[10] >> 1) & 7, cnt_a=d[10] & 1)
-    out = bytearray(make_opl_record(bytes(r), block, rate=min(s.c5_speed, 0xFFFF)))
+    out = bytearray(make_opl_record(bytes(r), block, rate=fit_rate(s.c5_speed)[0]))
     out[251] = OPL_LEVEL_OCTET if OPL_LEVEL_OCTET != 159 else 0
     return bytes(out)
 
@@ -3340,6 +3444,8 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
                 if last_inst in opl_tl else vol_from64(cell.volcol))
         elif vc_vol != COL_EMPTY:
             vol = vc_vol
+        elif cell.vol >= 0:
+            vol = vcol_set(vol_from64(cell.vol))
         elif vol_override is not None:
             vol = vol_override
         else:
@@ -3765,7 +3871,7 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
                f"{ic['ignored']} ignored after a note-off")
 
     vprint(f"  [{song_label}] resolving IT recalls…")
-    resolve_it_recalls(pats, 64, h.compat_gxx, old_effects=h.old_effects)
+    resolve_it_recalls(pats, 64, h.compat_gxx)
     mark_vibrato_waves_it(pats, 64, h.old_effects)
     split_fine_kl(pats, 64)
     n_unglide = unglide_sample_switches(pats, 64, instruments, h.compat_gxx)
@@ -3777,11 +3883,12 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
     if n_unglide:
         vprint(f"  [{song_label}] {n_unglide} portamento(s) onto another sample "
                f"struck as notes")
-    n_z, n_zdrop = resolve_it_macros(pats, 64, h.midi)
+    n_z, n_zdrop = resolve_it_macros(pats, 64, h.midi, instruments)
     if n_z or n_zdrop:
         vprint(f"  [{song_label}] Zxx: {n_z} filter write(s), {n_zdrop} left out")
 
-    n_dropped = drop_porta_retriggers(pats, 64)
+    n_dropped = drop_porta_retriggers(pats, 64, h.compat_gxx, bool(instruments and h.use_instruments),
+                                      instruments or [], samples or [])
     if n_dropped:
         vprint(f"  [{song_label}] dropped {n_dropped} instrument byte(s) from "
                f"porta-tied rows (IT envelope-retrigger bug)")

@@ -171,7 +171,7 @@ import struct
 import sys
 
 from taud_common import (
-    set_verbose, vprint,
+    set_verbose, vprint, fit_rate,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     TAUD_KIND_FULL, TAUD_KIND_SAMPLEINST, TAUD_KIND_PATTERN,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
@@ -2571,7 +2571,7 @@ class MonoSample:
     __slots__ = ('pair', 'stereo', 'a_start', 'frames', 'rate', 'name',
                  'data', 'data_r', 'offset', 'offset_r',
                  'ratio', 'loop_native', 'synth_loop', 'synth_decay',
-                 'pcm', 'pcm_r', 'smp')
+                 'pcm', 'pcm_r', 'smp', 'whole')
     def __init__(self, z: SFZone):
         self.pair    = z.pair                    # None or (left, right, right's start)
         self.stereo  = bool(getattr(z, 'stereo', False)) and z.pair is not None
@@ -2602,6 +2602,14 @@ class MonoSample:
         self.synth_decay = None
         self.pcm = self.pcm_r = None   # the 16-bit frames, kept only for an archive
         self.smp     = z.sample                  # its sample (an archive pools it whole)
+        self.whole   = False                     # for an archive, whose IGeo has the rate itself
+
+    def rate_field(self, ratio: float) -> tuple:
+        """The record's rate, resampled by `ratio`, and the octaves its detune
+        takes of a rate past the field's 65535 Hz (taud_common.fit_rate)."""
+        if self.whole:
+            return max(1, min(0xFFFF, round(self.rate * ratio))), 0
+        return fit_rate(self.rate * ratio)
 
     def key(self):
         # The stereo flag is part of the identity: the same pair rendered as one
@@ -2768,6 +2776,7 @@ class Patch:
             # Length rounded once, never the two ends (taud_common.scale_loop).
             ls_w, le_w = scale_loop(self.loop_start, self.loop_end, r, len(self.ms.data))
             lm_w = self.loop_mode
+        rate, octaves = self.ms.rate_field(r)
         d = {
             'pitch_start':         self.rect[0],
             'pitch_end':           self.rect[1],
@@ -2778,8 +2787,8 @@ class Patch:
             'play_start':          0,
             'loop_start':          min(0xFFFF, ls_w),
             'loop_end':            min(0xFFFF, le_w),
-            'sampling_rate':       max(1, min(0xFFFF, round(self.ms.rate * r))),
-            'sample_detune':       self.detune,
+            'sampling_rate':       rate,
+            'sample_detune':       max(-0x8000, min(0x7FFF, self.detune + octaves)),
             'loop_mode':           lm_w,
             'default_pan':         self.pan8,
             'default_note_volume': 0,            # no override → base DNV
@@ -3460,6 +3469,7 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
     Trades the genuine sustain loop for full bandwidth + a 10 s decay — useful for
     banks of multi-second far-loop instruments (e.g. Timbres of Heaven)."""
     for ms in pool:
+        ms.whole = not fit
         ms.render(sf, keep16=not fit and bits == 16, lazy=not fit)
 
     # Every loop a zone plays out of each pooled sample, in native frames. A
@@ -3637,8 +3647,8 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
         base = ti.slot * 256
         struct.pack_into('<I', inst_bin, base + 0, ms.offset)
         struct.pack_into('<H', inst_bin, base + 4, min(len(ms.data), 0xFFFF))
-        struct.pack_into('<H', inst_bin, base + 6,
-                         max(1, min(0xFFFF, round(ms.rate * r))))
+        rate, octaves = ms.rate_field(r)
+        struct.pack_into('<H', inst_bin, base + 6, rate)
         struct.pack_into('<H', inst_bin, base + 8, 0)            # play start
         # Synthesized-loop samples carry their loop in the final output-frame domain
         # (already scaled by every resample) and force a plain forward loop (mode 1);
@@ -3715,7 +3725,7 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
         inst_bin[base + 252] = cut16 & 0xFF                      # cutoff low  (SF mode)
         inst_bin[base + 183] = (res16 >> 8) & 0xFF               # resonance high
         inst_bin[base + 253] = res16 & 0xFF                      # resonance low (SF mode)
-        struct.pack_into('<H', inst_bin, base + 184, c.detune & 0xFFFF)
+        struct.pack_into('<H', inst_bin, base + 184, max(-0x8000, min(0x7FFF, c.detune + octaves)) & 0xFFFF)
         # NNA = Note Fade (0b11) for every instrument, drum kits included. On any
         # key-off the voice holds at the sustain node and the Volume Fadeout performs
         # the SF2 release segment; when a fresh note displaces this voice the engine

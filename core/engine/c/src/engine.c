@@ -116,6 +116,7 @@ void te_voice_init(TaudVoice *v)
     v->noteDelayTick = -1;
     v->delayedVol = -1;
     v->delayedPanVal = -1;
+    v->delayedVolCol = -1;
     v->delayedGlide = false;
     v->noteActionTick = -1;
     v->delayedAction = -1;

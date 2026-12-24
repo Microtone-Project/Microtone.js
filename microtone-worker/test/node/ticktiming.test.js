@@ -137,6 +137,47 @@ test("Q strikes a sample that has run out, but no note that was cut or faded out
   assert.deepEqual(strikes(play({ 0: { note: C4 }, 1: { note: 2, inst: 0 }, 2: { fx: q } }), 18), [0], "cut while it sounded");
 });
 
+// Impulse Tracker's CommandQ (IT_M_EFF.INC) writes the sample's position alone;
+// recorded in IT.EXE 2.14, whose released note dies away under a roll.
+test("Q starts the sample over and nothing else of the note", () => {
+  // A volume envelope from 63 to 0 over some 24 ticks; a fade of 64/1024 a tick.
+  const rec = { 15: 0, 16: 0x20, 21: 0x3f, 22: 0x78, 23: 0, 24: 0, 172: 64, 173: 0 };
+  const q = [[OP.OP_Q, 0x0200]], rows = (more) => ({ 0: { note: C4, fx: q }, 1: { fx: q, ...more }, 2: { fx: q } });
+  const look = (cells, flag = 0) => perTick(play(cells, { len: 20000, rec: { ...rec, 186: flag } }), 18,
+    (v) => [v.samplePos <= 2, +v.envVolume.toFixed(3), v.keyOff, v.fadeoutVolume]);
+  const plain = perTick(play({ 0: { note: C4 } }, { len: 20000, rec }), 18, (v) => +v.envVolume.toFixed(3));
+  assert.ok(plain[17] < plain[1] && plain[17] > 0, "an envelope that falls all along");
+  const held = look(rows({}));
+  assert.deepEqual(held.map((x) => x[0]).slice(0, 7), [true, false, true, false, true, false, true], "struck every other tick");
+  assert.deepEqual(held.map((x) => x[1]), plain, "the envelope as if there were no Q");
+  const off = look(rows({ note: 1, inst: 0 }));
+  assert.ok(off.slice(6).every((x) => x[2]), "a key-off stays");
+  assert.deepEqual(off.slice(6, 10).map((x) => x[3]), [1, 1 - 1 / 16, 1 - 2 / 16, 1 - 3 / 16], "and its fade goes on");
+  const fresh = look(rows({ note: 1, inst: 0 }), 0x41);      // byte 186 bit 6, New Note Action cut
+  assert.ok(fresh.some((x, t) => t > 6 && x[0] && !x[2] && x[3] === 1), "one that follows the New Note Action is a new note");
+});
+
+test("a note out of its sample keeps its clocks for the Q that strikes it", () => {
+  const rec = { 16: 0x20, 21: 0x3f, 22: 0x78, 23: 0, 24: 0 };
+  const eng = play({ 0: { note: C4 }, 2: { fx: [[OP.OP_Q, 0x0200]] } }, { loop: false, len: 500, rec });
+  const seen = perTick(eng, 14, (v) => [v.active, v.envVolume]);
+  assert.equal(seen[5][0], false);
+  assert.equal(seen[12][0], true, "struck on the third row");
+  const looped = perTick(play({ 0: { note: C4 } }, { rec }), 14, (v) => v.envVolume);
+  assert.deepEqual(seen.map((x) => x[1]), looped, "with the envelope where a note that goes on has it");
+});
+
+test("beside a note delay the columns wait for the tick it names, a slide for the one after", () => {
+  const s = (x) => [[OP.OP_S, 0xd000 | x << 8]];
+  const row1 = (cell) => volumes(play({ 0: { note: C4, vol: [SET, 200] }, 1: cell }), 12).slice(6);
+  assert.deepEqual(row1({ note: C4, vol: [SET, 100], fx: s(3) }), [200, 200, 200, 100, 100, 100]);
+  assert.deepEqual(row1({ vol: [SET, 100], fx: s(2) }), [200, 200, 100, 100, 100, 100], "without a note too");
+  assert.deepEqual(row1({ note: C4, inst: 0, vol: [DOWN, 10], fx: s(2) }), [200, 200, 200, 190, 180, 170]);
+  assert.deepEqual(row1({ vol: [FINE, 20], fx: s(4) }), [200, 200, 200, 200, 180, 180]);
+  assert.deepEqual(row1({ note: C4, vol: [SET, 100], fx: s(7) }), Array(6).fill(200), "past the row's end, never");
+  assert.deepEqual(row1({ note: 1, inst: 0, vol: [SET, 100], fx: s(3) }), [200, 200, 200, 100, 100, 100], "nor a key-off's before it");
+});
+
 test("a retriggered metainstrument brings back the layers that ran out, and only for its own note", () => {
   // Slot 3 layers a short one-shot (1) and a longer one (2).
   const eng = play({});

@@ -825,10 +825,8 @@ class PTChannel:
             cell.note = self._note(row, inst or named)
             cell.add(TOP_S, 0xD000 | (x << 8))
             lane.strike(cell.note, slot or named)
-            # The sample number's volume is loaded on the first tick, under the
-            # note that still sounds; Taud's waits for the delayed one.
-            if strict and sounding and row.vol_set < 0 and self.vol != old_vol:
-                cell.vol = vcol_set(vol_from64(self.vol))
+            # (ProTracker loads the sample number's volume on the first tick, under
+            # the note that still sounds; the delayed cell's waits with its note.)
         elif delayed and not strict:
             cell.inst, cell.note = row.inst, period_to_taud_note(row.period)
             cell.add(TOP_S, 0xD000 | (x << 8))

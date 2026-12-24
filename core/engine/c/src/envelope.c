@@ -93,6 +93,15 @@ bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force)
     return true;
 }
 
+/* Whether a wrap ending on node `end` turns the playhead round now: on the tick
+ * after it came to a node at the wrap's end OR PAST IT — a note let go behind its
+ * regular loop goes back into it — and only then, so one let go between two such
+ * nodes runs on to the next first (IT_MUSIC.ASM UpdateEnvelope). */
+static inline bool env_turns(int idx, int end, double timeSec, double tickSec)
+{
+    return idx >= end && timeSec < tickSec;
+}
+
 /* Volume + pan envelope advance (once per tick). */
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
 {
@@ -110,11 +119,11 @@ void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
         wEnd = w[1];
         wrapping = wStart >= 0;
 
-        if (wrapping && v->envIndex == wEnd && wStart == wEnd) {
-            v->envVolume = vol_of(v, NODE(volEnv, v->envIndex).value);
-        } else if (wrapping && v->envIndex == wEnd) {
-            v->envTimeSec = 0.0;
-            v->envIndex = wStart;
+        if (wrapping && env_turns(v->envIndex, wEnd, v->envTimeSec, tickSec)) {
+            if (v->envIndex != wStart) {        /* (a wrap onto itself holds) */
+                v->envTimeSec = 0.0;
+                v->envIndex = wStart;
+            }
             v->envVolume = vol_of(v, NODE(volEnv, v->envIndex).value);
         } else if (v->envIndex >= MAX_IDX) {
             int vEnd = NODE(volEnv, MAX_IDX).value;
@@ -129,10 +138,8 @@ void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
             } else {
                 v->envTimeSec += tickSec;
                 if (v->envTimeSec >= vOffset) {
-                    int nextIdx;
                     v->envTimeSec -= vOffset;
-                    nextIdx = wrapping && v->envIndex == wEnd ? wStart : imin(v->envIndex + 1, MAX_IDX);
-                    v->envIndex = nextIdx;
+                    v->envIndex = imin(v->envIndex + 1, MAX_IDX);
                     v->envVolume = vol_of(v, NODE(volEnv, v->envIndex).value);
                 } else {
                     double cur = vol_of(v, vCurValue);
@@ -151,11 +158,11 @@ void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
     pEnd = w[1];
     pWrapping = pStart >= 0;
 
-    if (pWrapping && v->envPanIndex == pEnd && pStart == pEnd) {
-        v->envPan = NODE(panEnv, v->envPanIndex).value / 255.0;
-    } else if (pWrapping && v->envPanIndex == pEnd) {
-        v->envPanTimeSec = 0.0;
-        v->envPanIndex = pStart;
+    if (pWrapping && env_turns(v->envPanIndex, pEnd, v->envPanTimeSec, tickSec)) {
+        if (v->envPanIndex != pStart) {
+            v->envPanTimeSec = 0.0;
+            v->envPanIndex = pStart;
+        }
         v->envPan = NODE(panEnv, v->envPanIndex).value / 255.0;
     } else if (v->envPanIndex >= MAX_IDX) {
         v->envPan = NODE(panEnv, MAX_IDX).value / 255.0;
@@ -167,7 +174,7 @@ void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
             v->envPanTimeSec += tickSec;
             if (v->envPanTimeSec >= pOffset) {
                 v->envPanTimeSec -= pOffset;
-                v->envPanIndex = pWrapping && v->envPanIndex == pEnd ? pStart : imin(v->envPanIndex + 1, MAX_IDX);
+                v->envPanIndex = imin(v->envPanIndex + 1, MAX_IDX);
                 v->envPan = NODE(panEnv, v->envPanIndex).value / 255.0;
             } else {
                 double cur = NODE(panEnv, v->envPanIndex).value / 255.0;
@@ -190,19 +197,14 @@ static double advance_pf_role(const TaudEnvPoint *env, int loopWord, int susWord
     susEnd = w[1];
     susOn = susStart >= 0;
     idx = *idxBox;
-    if (susOn && idx == susEnd && susStart == susEnd) {
+    if (susOn && env_turns(idx, susEnd, *timeBox, tickSec)) {
+        if (idx != susStart) { *timeBox = 0.0; *idxBox = idx = susStart; }
         return NODE(env, idx).value / 255.0;
-    } else if (susOn && idx == susEnd) {
-        *timeBox = 0.0;
-        idx = susStart;
-        *idxBox = idx;
-        return NODE(env, idx).value / 255.0;
-    } else if (idx >= MAX_IDX) {
-        return NODE(env, MAX_IDX).value / 255.0;
     }
-    while (idx < MAX_IDX && !(susOn && idx == susEnd) && minifloat_to_double(NODE(env, idx).offset) == 0.0) idx++;
-    if (susOn && idx == susEnd) {
-        if (susStart != susEnd) { *timeBox = 0.0; idx = susStart; }
+    if (idx >= MAX_IDX) return NODE(env, MAX_IDX).value / 255.0;
+    while (idx < MAX_IDX && !(susOn && idx >= susEnd) && minifloat_to_double(NODE(env, idx).offset) == 0.0) idx++;
+    if (susOn && idx >= susEnd && (idx != *idxBox || minifloat_to_double(NODE(env, idx).offset) == 0.0)) {
+        if (idx != susStart) { *timeBox = 0.0; idx = susStart; }
         *idxBox = idx;
         return NODE(env, idx).value / 255.0;
     }

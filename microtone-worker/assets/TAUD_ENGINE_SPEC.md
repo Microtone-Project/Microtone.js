@@ -1433,7 +1433,7 @@ For each foreground voice, in order:
 
 Then, once at playhead scope and on ticks after the first: the tempo slide and the global volume slide, so a tick is as long as the tempo it starts at. Then the voices following a lane's release take their own steps 2, 3 and the lag; and each background voice computes its pitch and filter (step 14), a layer child or operator after re-synchronising to its parent ([§5.5](#5-5-metainstruments)).
 
-**The retrigger's countdown** belongs to the lane. A note on the row — struck, or a portamento's target — loads it with the interval `y` and does not count; so does a delayed note on the tick it is struck. Every other tick of a row with a `Q` counts it down by one, the row's first included, and at 0 it is loaded with the row's `y` again and the note is struck. It stands still on rows without a `Q`, no note but one beside a `Q` touches it, and it is 0 when playback starts, so a first `Q` with no note beside it strikes at once. A strike first ghosts the sounding note per its New Note Action wherever its instrument asks for that ([§5.7](#5-7-new-note-actions)), then restarts the sample at the active play start, clears key-off, resets all four envelope playheads (re-seeding the pitch and filter ones past zero-duration nodes), resets the fadeout, auto-vibrato and filter history, and applies the retrigger volume modifier.
+**The retrigger's countdown** belongs to the lane. A note on the row — struck, or a portamento's target — loads it with the interval `y` and does not count; so does a delayed note on the tick it is struck. Every other tick of a row with a `Q` counts it down by one, the row's first included, and at 0 it is loaded with the row's `y` again and the note is struck. It stands still on rows without a `Q`, no note but one beside a `Q` touches it, and it is 0 when playback starts, so a first `Q` with no note beside it strikes at once. A strike first ghosts the sounding note per its New Note Action wherever its instrument asks for that ([§5.7](#5-7-new-note-actions)), then restarts **the sample** at the active play start — its loop list from the first loop, a ping-pong forwards — clears the filter's history, and applies the retrigger volume modifier. Nothing else of the note starts over: the four envelopes, a key-off, the fadeout and the auto-vibrato go on where they are, so a note let go under a roll dies away as it would have. That is Impulse Tracker's rule (its `CommandQ` writes the sample's position alone), and FastTracker 2's for `Rxy`. Only a voice whose sound the strike gave to a ghost starts over whole, as the new note it is.
 
 #### The one exception to Impulse Tracker's rule
 
@@ -1441,13 +1441,13 @@ Then, once at playhead scope and on ticks after the first: the tempo slide and t
 
 The reason is what a converter can do about it. Where Taud restarts and the source would not, the converter leaves the `Q` out, and the song plays as Impulse Tracker plays it. The other way round there is no way out: a cell holds one note, so the several strikes of a ProTracker or FastTracker 2 roll on a short sample could not be written at all. A converter from Impulse Tracker **MUST** therefore leave out a `Q` that would find its channel off.
 
-It brings back nothing that ended otherwise: not a note that was cut, faded out, or stopped by its envelope. A metainstrument is retriggered whole: a layer or operator whose sample has run out is kept with its note, silent and counted by no polyphony limit, until the lane strikes another.
+A note out of its sample keeps its clocks: the envelopes and the fadeout go on in silence, and the strike finds the note where they have got to. It brings back nothing that ended otherwise: not a note that was cut, faded out, or stopped by its envelope. A metainstrument is retriggered whole: a layer or operator whose sample has run out is kept with its note, silent and counted by no polyphony limit, until the lane strikes another.
 
 ### The clocks
 
 For each foreground voice, in order:
 
-1. If the voice is inactive but has an event scheduled, advance its volume envelope and move on — it still needs its envelope walked so that the event sees a coherent state.
+1. If the voice is inactive but has an event scheduled, advance its volume envelope and move on (one that has only run out of sample goes through the steps below, for a `Q` to find) — it still needs its envelope walked so that the event sees a coherent state.
 2. **Fadeout**: while key-off or note-fading, subtract `fadeout_step ÷ 1024` from the fadeout multiplier, clamped at 0. A voice whose multiplier was already 0 when this tick ended deactivates instead: the mixer glides the multiplier across the tick ([§10.2](#10-2-the-gain-chain)), so the voice ends one tick after it reaches 0, once the glide has carried it to silence. A `fadeout_step` of 0 never fades.
 3. **Advance the four envelopes**, and set the per-sample slope of the volume one for the coming tick.
 
@@ -1522,7 +1522,7 @@ Waveforms 3 and 7 are genuinely random and are the reason some songs never rende
 At the boundary that starts tick `t` of a row — `t` at least 1 and below `tick_rate + fine_pattern_delay_extra`, before the effects of tick `t` ([§2.2](#2-2-order-of-events) step 3) — for each foreground voice, in order:
 
 1. **Scheduled note cut** (`S $Cx`): if `t` is the scheduled tick, zero the note and row volume — leaving lane volume alone — and mark the note cut.
-2. **Note delay** (`S $Dx`): if `t` is the scheduled tick, perform the deferred event. For a pitch, that means the full trigger sequence of [§5.3](#5-3-trigger-sequence), exactly as for a row's own note: the tick it is struck on is its first, and no slide moves it yet. A pan-column SET on the row is then applied again, after the trigger's own pan, as the row pass applies it after an undelayed note's.
+2. **Note delay** (`S $Dx`): if `t` is the scheduled tick, perform the deferred event. For a pitch, that means the full trigger sequence of [§5.3](#5-3-trigger-sequence), exactly as for a row's own note: the tick it is struck on is its first, and no slide moves it yet. The row's volume and panning columns act on that tick too, after the event and its trigger's own pan, and a slide in either moves from the tick after: a note that still sounds keeps its level and place until then, and a row with no note has its columns delayed alike. Impulse Tracker holds the whole cell back (its `InitCommandSDx` returns before anything of it is read).
 3. **Scheduled follow-up action** (`S $Dxny`): if `t` is the scheduled tick, apply key-off, note cut, continue, note fade or forced key lift. Forced key lift overrides the instrument's own New Note Action, exactly as `S $73`…`S $76` override it — and, like them, it commands **the whole note**: on a metainstrument it **MUST** lift every layer child and every operand too, not the foreground voice alone. The per-tick sync cannot deliver this one, because all it hands a child is that child's own instrument's key-lift answer, which is exactly what the command exists to override.
 
 An event scheduled for a tick its row does not reach never fires: the next row's reset clears it ([§5.1](#5-1-per-row-reset)).
@@ -1539,17 +1539,18 @@ Every tick, for every envelope, the active wrap region is resolved from the LOOP
 2. Otherwise LOOP enabled → wrap between loop start and loop end.
 3. Otherwise → no wrap.
 
-A wrap region whose start equals its end **holds** at that node (the FT2 single-point sustain). Sustain therefore takes precedence while the key is on; once the key is released the LOOP region becomes active and can capture the playhead as it walks into range.
+A wrap region whose start equals its end **holds** at that node (the FT2 single-point sustain). Sustain therefore takes precedence while the key is on; once the key is released the LOOP region becomes active and captures the playhead, wherever it is.
+
+**A wrap turns the playhead round on the tick after it has come to a node at the wrap's end, or past it.** A note let go behind its regular loop (a sustain range that lies after the loop, say) goes back into it, and one let go between two such nodes runs on to the next of them first. That is Impulse Tracker's rule (`UpdateEnvelope`: the next node is compared with the loop's end, not looked up). Testing for the wrap's end alone lets such an envelope run off to its last node and stay there.
 
 ### 7.2 The volume and pan walker
 
 For the volume and pan envelopes — each evaluated whenever its `P` presence bit is set and the voice's own toggle for it is on, regardless of any wrap bits:
 
-- If wrapping and the playhead is at the wrap end with start equal to end: hold, taking the node's value.
-- If wrapping and the playhead is at the wrap end: reset the time carry, jump to the wrap start, take that node's value.
+- If wrapping and the playhead has just come to a node at or past the wrap end ([above](#7-1-wrap-resolution)): reset the time carry and jump to the wrap start, or stay where that is the node it is on; take the node's value.
 - If the playhead is at node 24: take node 24's value.
 - If the current node's duration is 0: **freeze** here and take its value.
-- Otherwise: accumulate the tick into the time carry; when it passes the node's duration, subtract the duration and step (to the wrap start if wrapping at the end, else to the next node, capped at 24). Between nodes, the value is linearly interpolated on the time fraction.
+- Otherwise: accumulate the tick into the time carry; when it passes the node's duration, subtract the duration and step to the next node, capped at 24. Between nodes, the value is linearly interpolated on the time fraction.
 
 Volume values scale as `clamp(value ÷ 63, 0, 1)` — or `value ÷ 255` when the instrument's byte 14 has its bit 6 set ([File Format §7.2](TAUD_FILE_FORMAT.md#7-2-envelopes)); pan values as `value ÷ 255`. The bit is the **instrument's**, read at trigger: it applies to the base record's volume envelope and to every Ixmp patch's alike, and a voice that is ghosted keeps the scale its note was triggered with. The divisor is exactly 63 or 255, never a rounded reciprocal, so a 6-bit envelope renders as it always has.
 
@@ -1565,7 +1566,7 @@ The pitch and filter envelopes use a different walker, and the difference is not
 - Wrap handling is otherwise as in [§7.1](#7-1-wrap-resolution), with the same hold-at-a-point behaviour.
 - Values scale as `value ÷ 255`, with **0.5 as unity**.
 
-At note-on (and on a `Q` retrigger) the playhead is **seeded** by running the walker once with a zero tick, which settles it past any leading zero-duration nodes. An engine that seeds at node 0 without settling will play a SoundFont-derived attack a step behind.
+At note-on (and on a `Q` retrigger that starts the note over whole) the playhead is **seeded** by running the walker once with a zero tick, which settles it past any leading zero-duration nodes. An engine that seeds at node 0 without settling will play a SoundFont-derived attack a step behind.
 
 ### 7.4 Pitch and filter envelope application
 
@@ -1787,6 +1788,8 @@ A fresh trigger always re-arms the ramp at length `n`, even when the previous no
 ### 8.8 The pitch glide
 
 Everything that moves a voice's pitch — slides, tone portamento, arpeggio, both vibratos, the pitch envelope — is evaluated **once per tick**, while the sample position advances **every sample**. Stepping `playback_rate` at the tick boundary therefore turns a smooth modulation into a staircase of 50 steps a second, which is audible on a sustained note as a rasp riding the vibrato. The engine keeps two rates instead: the tick writes a **target**, and the sampler steps by a **current** rate that glides toward it.
+
+A **struck note** has no glide: its current rate is its target from its first output sample on. (The rate **MUST** be set before that sample moves the playhead. A mixer that reads, moves and only then looks at the target sends the note's first sample by at the speed of the lane's last note.)
 
 The glide is linear in playback rate and lasts `n` output samples, where
 

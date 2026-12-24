@@ -158,6 +158,25 @@ static void defer_note(TaudVoice *v, int tick, int note)
     v->delayedInst = 0;
     v->delayedVol = -1;
     v->delayedPanVal = -1;
+    v->delayedVolCol = -1;
+}
+
+/* The volume and panning columns of a row under a note delay: they act on the
+ * tick the delay names, as the note does, a slide from the tick after, and what
+ * still sounds keeps its own level and place till then (Impulse Tracker holds
+ * the whole cell back: IT_M_EFF.INC InitCommandSDx). */
+static void defer_columns(const TaudEngine *e, TaudVoice *v, const TaudCell *row, int tick)
+{
+    bool vol = row->volumeEff == 0 || row->volume != 0;
+    bool pan = row->panEff == 0 || (e->ts_wideCells ? row->azimuth : row->pan) != 0;
+    if (!vol && !pan) return;
+    if (v->noteDelayTick != tick) defer_note(v, tick, 0);
+    if (vol) { v->delayedVolCol = row->volume; v->delayedVolEff = row->volumeEff; }
+    if (pan) {
+        v->delayedPanVal = e->ts_wideCells ? row->azimuth : row->pan;
+        v->delayedPanEl = row->elevation;
+        v->delayedPanEff = row->panEff;
+    }
 }
 
 /* S $7FFF in either slot: the row's note keeps the envelopes, key-off and fade
@@ -371,8 +390,7 @@ void te_apply_tracker_row(TaudEngine *e)
                 voice->delayedNote = note;
                 voice->delayedInst = row->instrment;
                 voice->delayedVol = row->volumeEff == 0 ? row->volume : -1;
-                voice->delayedPanVal = row->panEff != 0 ? -1 : e->ts_wideCells ? row->azimuth : row->pan;
-                voice->delayedPanEl = row->elevation;
+                voice->delayedPanVal = voice->delayedVolCol = -1;
                 voice->delayedGlide = toneG; /* a G/L on a silent lane: a glide's trigger (lyrics) */
                 schedule_dxny_action(voice, sArg, sDelayTick);
             } else {
@@ -392,12 +410,18 @@ void te_apply_tracker_row(TaudEngine *e)
         /* ── Volume / pan columns ── a pattern delay's repetition keeps their
          * running slides and takes no SET and no fine slide again (Impulse
          * Tracker: IT_MUSIC.ASM UpdateEffectData re-runs the effect alone). */
-        if (!e->patternDelayActive || row->volumeEff == 1 || row->volumeEff == 2) {
-            te_apply_vol_column(e, voice, row->volume, row->volumeEff);
-        }
-        if (!e->patternDelayActive || row->panEff == 1 || row->panEff == 2) {
-            if (e->ts_wideCells) te_apply_pan_column_wide(e, voice, row);
-            else te_apply_pan_column(e, voice, row->pan, row->panEff);
+        if (sDelayTick > 0) {
+            if (!e->patternDelayActive || (voice->noteDelayTick == sDelayTick && voice->delayedNote >= 0x20)) {
+                defer_columns(e, voice, row, sDelayTick);
+            }
+        } else {
+            if (!e->patternDelayActive || row->volumeEff == 1 || row->volumeEff == 2) {
+                te_apply_vol_column(e, voice, row->volume, row->volumeEff);
+            }
+            if (!e->patternDelayActive || row->panEff == 1 || row->panEff == 2) {
+                if (e->ts_wideCells) te_apply_pan_column_wide(e, voice, row);
+                else te_apply_pan_column(e, voice, row->pan, row->panEff);
+            }
         }
 
         /* ── Effect columns (a `:` hands its argument to the other slot) ── */

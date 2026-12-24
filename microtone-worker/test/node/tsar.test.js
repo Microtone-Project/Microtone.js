@@ -812,6 +812,20 @@ test("sfz2tsar: its losses — more than two channels, 8 bits of 24; full scale 
   assert.equal(arc.losses, TSAR_LOSS_8BIT | TSAR_LOSS_CHANNELS);
 });
 
+test("a sample recorded above 65535 Hz keeps its pitch: octaves of the rate go in the detune", async () => {
+  // Cut off at the field's top a 96 kHz sample played 6.6 semitones flat.
+  const arc = await archiveOf("Hi", [
+    { path: "/sfz/Hi/w.wav", bytes: wav([noise(8000, 3)], { rate: 96000 }) },
+    { path: "/sfz/Hi/w.sfz", bytes: text("<region> sample=w.wav pitch_keycenter=60\n") },
+  ]);
+  const [bank] = await programBanks(arc, [arc.programs[0].index], { bpm: 125 });
+  const i = bank.sampleInstImage, dv = new DataView(i.buffer, i.byteOffset);
+  const rates = [];
+  for (let slot = 1; slot < 1024; slot++) { const o = i.length - 262144 + slot * 256; if (dv.getUint16(o + 4, true) && dv.getUint16(o + 6, true)) rates.push([dv.getUint16(o + 6, true), dv.getInt16(o + 184, true)]); }
+  assert.ok(rates.length > 0);
+  for (const [rate, detune] of rates) assert.ok(Math.abs(rate * 2 ** (detune / 4096) / 96000 - 1) < 1e-4, `${rate} Hz, detune ${detune}`);
+});
+
 // ── Trimmed to the song: what Trim asks for, and what a full pool gets ──
 
 test("tsarBank trim: only the patches the song can strike come in, every alternative of a struck key kept", async () => {

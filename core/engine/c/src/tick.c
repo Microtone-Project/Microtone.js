@@ -103,34 +103,48 @@ static void restart_voice(TaudEngine *e, TaudVoice *v)
             v->snapMixVolume = true;
             v->snapPlaybackRate = true;
             v->snapPan = true;
+            /* …where its envelope and fade have got to meanwhile. */
+            v->envVolMix = v->envVolume;
+            v->envVolStep = 0.0;
+            v->fadeoutMix = v->fadeoutVolume;
+            v->fadeoutMixStep = 0.0;
         }
         v->ranOut = false;
         v->rampOutSamples = 0;
         v->rampOutGain = 0.0;
     }
     v->samplePos = v->activeSamplePlayStart;
-    v->keyOff = false;
-    v->envIndex = 0; v->envTimeSec = 0.0;
-    v->envPanIndex = 0; v->envPanTimeSec = 0.0;
-    v->envPan = v->activePanEnv[0].value / 255.0;
-    if (v->hasPitchEnv) {
-        v->envPitchValue = te_seed_pf_role(v->activePitchEnv, v->activePitchEnvLoop,
-            v->activePitchEnvSustain, &v->envPitchIndex, &v->envPitchTimeSec);
-    } else {
-        v->envPitchValue = 0.5; v->envPitchIndex = 0; v->envPitchTimeSec = 0.0;
+    v->forward = true;
+    /* The SAMPLE starts over, and nothing else of the note: its envelopes, its
+     * key-off, its fade and its auto-vibrato go on (Impulse Tracker's CommandQ
+     * writes the sample's position alone, IT_M_EFF.INC :2560; FastTracker 2's
+     * doMultiNoteRetrig calls triggerNote, never triggerInstrument). A voice
+     * whose sound te_retrig_hand_off gave to a ghost is a fresh note. */
+    if (v->retrigFresh) {
+        v->keyOff = false;
+        v->envIndex = 0; v->envTimeSec = 0.0;
+        v->envPanIndex = 0; v->envPanTimeSec = 0.0;
+        v->envPan = v->activePanEnv[0].value / 255.0;
+        if (v->hasPitchEnv) {
+            v->envPitchValue = te_seed_pf_role(v->activePitchEnv, v->activePitchEnvLoop,
+                v->activePitchEnvSustain, &v->envPitchIndex, &v->envPitchTimeSec);
+        } else {
+            v->envPitchValue = 0.5; v->envPitchIndex = 0; v->envPitchTimeSec = 0.0;
+        }
+        if (v->hasFilterEnv) {
+            v->envFilterValue = te_seed_pf_role(v->activeFilterEnv, v->activeFilterEnvLoop,
+                v->activeFilterEnvSustain, &v->envFilterIndex, &v->envFilterTimeSec);
+        } else {
+            v->envFilterValue = 0.5; v->envFilterIndex = 0; v->envFilterTimeSec = 0.0;
+        }
+        v->fadeoutVolume = 1.0;
+        v->fadeoutMix = 1.0;
+        v->fadeoutMixStep = 0.0;
+        v->autoVibPhase = 0;
+        v->autoVibTicksSinceTrigger = 0;
+        memset(&v->autoVibSmooth, 0, sizeof v->autoVibSmooth);
     }
-    if (v->hasFilterEnv) {
-        v->envFilterValue = te_seed_pf_role(v->activeFilterEnv, v->activeFilterEnvLoop,
-            v->activeFilterEnvSustain, &v->envFilterIndex, &v->envFilterTimeSec);
-    } else {
-        v->envFilterValue = 0.5; v->envFilterIndex = 0; v->envFilterTimeSec = 0.0;
-    }
-    v->fadeoutVolume = 1.0;
-    v->fadeoutMix = 1.0;
-    v->fadeoutMixStep = 0.0;
-    v->autoVibPhase = 0;
-    v->autoVibTicksSinceTrigger = 0;
-    memset(&v->autoVibSmooth, 0, sizeof v->autoVibSmooth);
+    te_loops_start(v);
     v->filterY1 = 0.0; v->filterY2 = 0.0; v->filterX1 = 0.0; v->filterX2 = 0.0;
     v->right.filterY1 = 0.0; v->right.filterY2 = 0.0;
     v->right.filterX1 = 0.0; v->right.filterX2 = 0.0;
@@ -419,6 +433,8 @@ void te_apply_tick_events(TaudEngine *e)
             /* Only a sentinel (< $20) is a case; a note — which may carry
              * sixteenths — falls through to the trigger. */
             switch (voice->delayedNote < 0x20 ? (int)voice->delayedNote : -1) {
+            case 0x0000:                /* its columns alone (below) */
+                break;
             case 0x0001:
                 te_key_off(e, voice, false);
                 break;
@@ -445,25 +461,27 @@ void te_apply_tick_events(TaudEngine *e)
                 te_maybe_spawn_background_for_nna(e, voice, vi, voice->delayedInst);
                 te_trigger_meta_or_note(e, voice, vi, voice->delayedNote, voice->delayedInst, voice->delayedVol,
                                         true, voice->delayedGlide);
-                /* The row's pan SET belongs to the note: it lands after the
-                 * trigger's own pan, as it does on a row without a delay. */
-                if (voice->delayedPanVal >= 0) {
-                    TaudCell pc;
-                    memset(&pc, 0, sizeof pc);
-                    pc.panEff = 0;
-                    if (e->ts_wideCells) {
-                        pc.azimuth = voice->delayedPanVal;
-                        pc.elevation = voice->delayedPanEl;
-                        te_apply_pan_column_wide(e, voice, &pc);
-                    } else {
-                        te_apply_pan_column(e, voice, voice->delayedPanVal, 0);
-                    }
-                }
                 voice->struckTick = true;
                 voice->retrigLoad = true;
                 break;
             }
-            voice->noteDelayTick = -1;
+            /* The row's columns belong to the event: they land after it, a pan
+             * after the trigger's own, as on a row without a delay. */
+            if (voice->delayedVolCol >= 0) te_apply_vol_column(e, voice, voice->delayedVolCol, voice->delayedVolEff);
+            if (voice->delayedPanVal >= 0) {
+                if (e->ts_wideCells) {
+                    TaudCell pc;
+                    memset(&pc, 0, sizeof pc);
+                    pc.panEff = voice->delayedPanEff;
+                    pc.azimuth = voice->delayedPanVal;
+                    pc.elevation = voice->delayedPanEl;
+                    te_apply_pan_column_wide(e, voice, &pc);
+                } else {
+                    te_apply_pan_column(e, voice, voice->delayedPanVal, voice->delayedPanEff);
+                }
+            }
+            voice->struckTick = true;           /* the row's own first tick: no slide yet */
+            voice->noteDelayTick = voice->delayedVolCol = voice->delayedPanVal = -1;
         }
 
         if (voice->noteActionTick == e->tickInRow) {
@@ -674,6 +692,7 @@ static void compose_voice(TaudEngine *e, TaudVoice *v, double pitch)
     te_mod_update(e, v);
     finalPitch = dclamp(pitch + te_advance_auto_vibrato(e, v) + pitch_env_delta(v) + v->ctlPitch, 0x20, 0xffff);
     v->playbackRate = te_compute_playback_rate(e, v, finalPitch, e->tuningRatio);
+    if (v->snapPlaybackRate) v->currentPlaybackRate = v->playbackRate;  /* its first frame moves by it too */
     v->renderPitch = finalPitch;
     update_filter_cutoff(v);
     te_refresh_voice_filter(e, v);
@@ -855,15 +874,16 @@ void te_apply_tracker_tick(TaudEngine *e)
 
     for (vi = 0; vi < TOTAL_VOICES; vi++) {
         TaudVoice *voice = &e->voices[vi];
-        if (!voice->active && voice->noteDelayTick < 0 && voice->noteActionTick < 0) continue;
+        if (!voice->active && !voice->ranOut && voice->noteDelayTick < 0 && voice->noteActionTick < 0) continue;
 
         /* The mixer glides fadeoutMix to the new value across the tick, so
-         * the voice ends on the tick AFTER the multiplier reaches 0. */
-        if (voice->active) {
+         * the voice ends on the tick AFTER the multiplier reaches 0. (Out of
+         * sample, the note's clocks go on: a Q strikes it where they are.) */
+        if (voice->active || voice->ranOut) {
             if (voice->keyOff || voice->noteFading) {
                 int fadeStep = voice->activeFadeoutStep;
                 if (fadeStep > 0) {
-                    if (voice->fadeoutVolume <= 0.0) voice->active = false;
+                    if (voice->fadeoutVolume <= 0.0) voice->active = voice->ranOut = false;
                     else voice->fadeoutVolume = dmax(voice->fadeoutVolume - fadeStep / 1024.0, 0.0);
                 }
             }
@@ -925,12 +945,9 @@ void te_apply_tracker_tick(TaudEngine *e)
     for (i = e->bgCount - 1; i >= 0; i--) {
         TaudVoice *bg = e->bg[i];
         bool fadedOut;
-        if (!bg->active) {
-            /* Out of sample, but still part of the note its lane sounds: it
-             * waits there for a retrigger (Q). */
-            if (!te_is_parked(e, bg)) te_bg_remove_at(e, i);
-            continue;
-        }
+        /* Out of sample, but still part of the note its lane sounds: it waits
+         * there for a retrigger (Q), its clocks going on. */
+        if (!bg->active && !te_is_parked(e, bg)) { te_bg_remove_at(e, i); continue; }
         te_advance_envelope(e, bg, tickSec);
         bg->envVolStep = spt > 0.0 ? (bg->envVolume - bg->envVolMix) / spt : 0.0;
         te_advance_pitch_envelope(bg, tickSec);

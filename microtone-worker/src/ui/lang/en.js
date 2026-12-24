@@ -2358,7 +2358,7 @@ export default {
   "inst.retrig": "On Retrigger (effect Q)",
   "inst.retrigCut": "Note cut",
   "inst.retrigFollow": "Follow NNA",
-  "inst.retrigTitle": "What a Q retrigger does to the sound it restarts. Note cut: the note restarts in place and the old sound stops. Follow NNA: each retrigger counts as a new note, so the old sound rings on, is released or fades as the New Note Action says (with Note cut as the action, each restart crossfades instead of clicking). Follow NNA is Taud's own: ImpulseTracker and the other trackers always cut.",
+  "inst.retrigTitle": "What a Q retrigger does to the sound it restarts. Note cut: the sample starts again in place, the old sound stops, and the note's envelopes, key-off and fade go on. Follow NNA: each retrigger counts as a new note with its envelopes from the start, so the old sound rings on, is released or fades as the New Note Action says (with Note cut as the action, each restart crossfades instead of clicking). Follow NNA is Taud's own: ImpulseTracker and the other trackers always cut.",
   "inst.playLoopSustain": "Play/loop/sustain",
   "inst.sampleEditTitle": "Waveform editor for this instrument's play start / loop points / sustain",
   "inst.samplePtr": "Sample ptr",

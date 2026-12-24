@@ -1165,7 +1165,15 @@ function layOut(lp, own, windows, log) {
     const at = placed.get(key);
     for (const u of us) {
       const ratio = at.w.ratio;
-      const rate = Math.max(1, Math.min(0xffff, roundEven(u.rate * ratio)));
+      // A rate past the field's 65535 Hz goes down by octaves, which the detune
+      // takes back (taud_common.fit_rate; the two stay one rule).
+      let hz = u.rate * ratio, octaves = 0;
+      while (roundEven(hz) > 0xffff) { hz /= 2; octaves++; }
+      const rate = Math.max(1, roundEven(hz));
+      const retune = (b, o) => {
+        const d = ((b[o] | (b[o + 1] << 8)) << 16) >> 16;
+        w16(b, o, Math.min(0x7fff, d + 4096 * octaves));
+      };
       let ls, le, mode;
       if (at.synth) [ls, le, mode] = [at.synth[0], at.synth[1], 1];
       else { [ls, le] = scaleLoop(u.ls, u.le, ratio, at.length); mode = null; }
@@ -1175,6 +1183,7 @@ function layOut(lp, own, windows, log) {
         let b = u.patch.bytes;
         w32(b, 7, at.offset); w16(b, 11, len); w16(b, 13, ps);
         w16(b, 15, Math.min(0xffff, ls)); w16(b, 17, Math.min(0xffff, le)); w16(b, 19, rate);
+        if (octaves) retune(b, 21);
         if (mode !== null) b[23] = (b[23] & ~0x07) | mode;
         const so = ixmpChanByteOffset(b[0]);
         if (so >= 0) {
@@ -1188,6 +1197,7 @@ function layOut(lp, own, windows, log) {
         const r = lp.records.get(u.slot);
         w32(r, 0, at.offset); w16(r, 4, len); w16(r, 6, rate); w16(r, 8, ps);
         w16(r, 10, Math.min(0xffff, ls)); w16(r, 12, Math.min(0xffff, le));
+        if (octaves) retune(r, 184);
         if (mode !== null) r[14] = (r[14] & ~0x07) | mode;
         decayed.set(u.slot, at.w.synthDecay !== null);
         if (at.synth && at.w.synthCurve) recCurve.set(u.slot, at.w.synthCurve);

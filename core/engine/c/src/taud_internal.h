@@ -1116,7 +1116,9 @@ struct TaudVoice {
      * note has sounded, after the instrument's own pan — as on a row
      * without a delay. delayedPanVal is the narrow column's value or the
      * wide column's azimuth; delayedPanEl the wide column's elevation. */
-    int delayedPanVal, delayedPanEl;
+    int delayedPanVal, delayedPanEl, delayedPanEff;
+    /* …and its volume column, value and selector; -1 = none. */
+    int delayedVolCol, delayedVolEff;
     bool delayedGlide;  /* the delayed note was a G/L's (a lyric's glide, trigger.c) */
     int delayedInterruptArg;
     int noteActionTick, delayedAction;

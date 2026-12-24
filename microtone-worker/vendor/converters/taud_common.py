@@ -330,8 +330,10 @@ def vcol_slide(step, steps: int = 1, ticks: int = 1) -> tuple:
     """`step` (0…64 scale, signed) taken `steps` times, as the volume column's
     slide over `ticks` ticks of Taud's: the two counts differ under a row
     delay, whose repeats some trackers slide on from their first tick."""
-    if ticks <= 0 or not step:
+    if not step or not steps:
         return COL_EMPTY
+    if ticks <= 0:                      # none of Taud's to slide on: all at once
+        return vcol_fine64(max(-31, min(31, step * steps)))
     by = min(VOL_MAX, half_up(4 * abs(step) * steps / ticks))
     return (SEL_UP if step > 0 else SEL_DOWN, by)
 
@@ -2096,6 +2098,16 @@ def renumber_patterns_lane_major(pat_bin: bytes, cue_bytes: bytes,
                f"{len(old_to_new)} in use")
     sheet, n_cues = finalize_cue_sheet(sheet, num_voices=num_voices)
     return bytes(out), sheet, count, n_cues, new_names
+
+
+def fit_rate(rate: float) -> tuple:
+    """A sample's C-4 rate as a record holds it, whose field stops at 65535 Hz:
+    (rate, detune). One above goes down by whole octaves, and the detune (note-
+    word units) takes them back; cut off at the top, it would play flat."""
+    octaves = 0
+    while round(rate) > 0xFFFF:
+        rate, octaves = rate / 2, octaves + 1
+    return max(1, round(rate)), 4096 * octaves
 
 
 # ── Song tuning ──────────────────────────────────────────────────────────────
