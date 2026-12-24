@@ -34,6 +34,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Piano** in the layout picker stacks keyboards one above another, each an octave above the last. In a finer tuning such as 31-TET the black keys are split across, so every note still has a key.
 - **Temperament… → Moment of symmetry…** builds a scale from its large and small steps, their sizes, the mode and the interval it repeats at: the octave, the tritave or the fifth. Notes already written move to the nearest step.
 - A sketch in such a scale keeps its notation when you save it, and opens with it in the tracker.
+- Fixed: on a phone in Spanish, the start screen said **Loading…** in English.
 
 **The desktop app saves and opens big projects several times faster**: it now compresses with native code instead of the web page's.
 
@@ -174,6 +175,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A cue with a metre of its own is counted in it, and the marching rows are banded to match.
 - The Music Hub's player bar shows **Loading player…** and then **Loading song…** where it used to stay blank, and says so when one of them cannot be loaded.
 - Fixed: on a phone, the Music Hub's **Song** and **Expand** buttons were pushed off the bottom of the screen, so the full player could not be opened.
+
+**FM racks share their helper instrument again**, so a project with many of them stays small.
+
+- Fixed: every FM rack made on the **Easy** tab with a feedback depth, or with **Convert to FM rack**, added one more `FM const` sub-instrument, because the one already in the project was not recognised. Copies a project already has do no harm.
 
 **The interface zoom has two more steps, 120% and 133%.**
 

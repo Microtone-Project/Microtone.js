@@ -29,6 +29,13 @@ import { COL_NOTE, COL_FX } from "../../src/ui/edit.js";
 
 const DAISY = new URL("../../assets/demo_projects/Daisy_bell.taud", import.meta.url);
 const loadDaisy = () => new Document(parseTaud(readFileSync(DAISY)));
+/** Rows `from`…`to` of a cue as a Timeline block over lanes ch0…ch1. */
+const cueBlock = (song, cue, from, to, ch0, ch1) => {
+  const start = song.songMap().entries[cue].startRow;
+  return timelineRegion(song, start + from, start + to, ch0, ch1);
+};
+/** Where a pattern's first note is. */
+const firstNote = (cells) => cells.findIndex((c) => c.note > 0x1f);
 const seeded = () => setRandomSource(makeSeededRandom(7));
 const restoreRandom = () => setRandomSource(Math.random);
 
@@ -117,20 +124,22 @@ test("the menu offers To sample only where the view says it renders", () => {
 
 test("a Timeline block renders to a sample that replays it, as loud and in time", async () => {
   const doc = loadDaisy();
-  const region = timelineRegion(doc.songs[0], 64, 79, 0, 2); // cue 1, rows 0–15
-  assert.equal(detectChordStack(doc, 0, region), null);      // a melody and its harmony
+  const region = cueBlock(doc.songs[0], 1, 0, 15, 0, 2);
+  assert.equal(detectChordStack(doc, 0, region), null);      // a bass and the chords over it
+  const lead = doc.patternAt(0, doc.songs[0].cues[1][0] & 0x7fff);
+  const at = firstNote(lead), was = lead[at].note;
   const r = await render(doc, region);
   assert.equal(r.error, undefined);
-  // The sample starts at the block's first note (cue 1 row 2, lane 0)…
-  assert.deepEqual([r.trigger.cue, r.trigger.row, r.trigger.ch], [1, 2, 0]);
-  assert.equal(r.channels.length, 1, "a block that is the same on both sides renders mono");
+  // The sample starts at the block's first note, which is lane 0's…
+  assert.deepEqual([r.trigger.cue, r.trigger.row, r.trigger.ch], [1, at, 0]);
+  assert.equal(r.channels.length, 2, "the lanes are panned apart, so the take is stereo");
   assert.ok(r.blockSeconds > 1 && r.seconds > r.blockSeconds, "and rings past the block's end");
   // …kept near full scale, the rest of its level in the attenuation octet.
   let peak = 0;
-  for (const v of r.channels[0]) peak = Math.max(peak, Math.abs(v));
+  for (const ch of r.channels) for (const v of ch) peak = Math.max(peak, Math.abs(v));
   assert.ok(peak > 0.9 && peak <= 1, `peak ${peak}`);
 
-  const ref = playFrom(doc, 1, 2, r.blockSeconds);
+  const ref = playFrom(doc, 1, at, r.blockSeconds);
   const undo = new UndoStack(doc);
   const plan = labImport(doc, r);
   undo.apply(importBankOp(plan));
@@ -143,7 +152,7 @@ test("a Timeline block renders to a sample that replays it, as loud and in time"
   for (let row = 0; row < 16; row++) {
     for (const ch of [0, 1, 2]) {
       const cell = doc.patternAt(0, song.cues[1][ch] & 0x7fff)[row];
-      if (ch === 0 && row === 2) {
+      if (ch === 0 && row === at) {
         assert.equal(cell.note, MIDDLE_C);
         assert.equal(cell.instrment, slot);
       } else {
@@ -151,7 +160,7 @@ test("a Timeline block renders to a sample that replays it, as loud and in time"
       }
     }
   }
-  const got = playFrom(doc, 1, 2, r.blockSeconds);
+  const got = playFrom(doc, 1, at, r.blockSeconds);
   const d = levelDiff(ref, got);
   assert.ok(d.n >= 10);
   assert.ok(Math.abs(d.mean) < 0.3, `mean ${d.mean} dB`);
@@ -159,22 +168,36 @@ test("a Timeline block renders to a sample that replays it, as loud and in time"
 
   // Two undo steps: the patterns first, then the instrument.
   undo.undo();
-  assert.equal(doc.patternAt(0, song.cues[1][0] & 0x7fff)[2].note, 0x4c00);
+  assert.equal(doc.patternAt(0, song.cues[1][0] & 0x7fff)[at].note, was);
   assert.ok(doc.usedInstrumentSlots().includes(slot));
   undo.undo();
   assert.ok(!doc.usedInstrumentSlots().includes(slot));
 });
 
+test("a block that is the same on both sides renders mono", async () => {
+  const doc = loadDaisy();
+  // The song's stereo is its lanes' panning and its instruments' chains.
+  for (const cells of doc.songs[0].patterns.keys()) {
+    for (const c of doc.patternAt(0, cells)) {
+      if (c.effect === EffectOp.OP_S && (c.effectArg >>> 8) === 0x80) { c.effect = 0; c.effectArg = 0; }
+    }
+  }
+  doc.setSection("IMix", null);
+  const r = await render(doc, cueBlock(doc.songs[0], 1, 0, 15, 0, 2));
+  assert.equal(r.error, undefined);
+  assert.equal(r.channels.length, 1);
+});
+
 test("the lane the trigger took gets its own instrument back on its next bare note", async () => {
   const doc = loadDaisy();
   const song = doc.songs[0];
-  // Lane 1's next note after rows 0–15 of cue 1 is row 2 of cue 2 — strip its
-  // instrument, so it leans on the running one.
+  // Lane 1's next note after cue 1 is cue 2's first — strip its instrument, so
+  // it leans on the running one.
   const pat = song.cues[2][1] & 0x7fff;
-  const next = doc.patternAt(0, pat).findIndex((c) => c.note > 0x1f);
+  const next = firstNote(doc.patternAt(0, pat));
   const was = doc.patternAt(0, pat)[next].instrment;
   doc.patternAt(0, pat)[next].instrment = 0;
-  const region = timelineRegion(song, 64, 127, 1, 1);
+  const region = cueBlock(song, 1, 0, song.songMap().entries[1].rowLimit - 1, 1, 1);
   const trig = findTrigger(doc, 0, region);
   const writes = planSampleReplacement(doc, 0, region, trig, 0x30);
   const fix = writes.find((w) => w.pat === pat && w.row === next);
@@ -185,14 +208,14 @@ test("the lane the trigger took gets its own instrument back on its next bare no
 test("a song tuned off concert pitch is cancelled by the sample's detune", async () => {
   const doc = loadDaisy();
   doc.songs[0].tuningFreq = 432;
-  const region = timelineRegion(doc.songs[0], 64, 79, 0, 2);
+  const region = cueBlock(doc.songs[0], 1, 0, 15, 0, 2);
   const r = await render(doc, region);
   assert.equal(r.detune, Math.round(-4096 * Math.log2(432 / 440)));
-  const ref = playFrom(doc, 1, 2, r.blockSeconds);
+  const ref = playFrom(doc, 1, r.trigger.row, r.blockSeconds);
   const plan = labImport(doc, r);
   importBankOp(plan).apply(doc);
   setCellsBytesOp(0, planSampleReplacement(doc, 0, region, r.trigger, plan.insts[0].destSlot)).apply(doc);
-  const got = playFrom(doc, 1, 2, r.blockSeconds);
+  const got = playFrom(doc, 1, r.trigger.row, r.blockSeconds);
   // Played off pitch, the two would drift apart within a few notes.
   let dot = 0, aa = 0, bb = 0;
   for (let k = 0; k < ref[0].length; k++) { dot += ref[0][k] * got[0][k]; aa += ref[0][k] ** 2; bb += got[0][k] ** 2; }
@@ -204,7 +227,7 @@ test("a Patterns-view block renders on its own, and the rewrite stays inside it"
   const region = patternRegion(3, 0, 15, doc.channelCount);
   const r = await render(doc, region);
   assert.equal(r.error, undefined);
-  assert.deepEqual([r.trigger.pat, r.trigger.row], [3, 2]);
+  assert.deepEqual([r.trigger.pat, r.trigger.row], [3, firstNote(doc.patternAt(0, 3))]);
   const writes = planSampleReplacement(doc, 0, region, r.trigger, 0x30);
   assert.ok(writes.every((w) => w.pat === 3));
   assert.ok(writes.every((w) => w.row < 16 || w.bytes[2] !== 0x30));
@@ -213,8 +236,10 @@ test("a Patterns-view block renders on its own, and the rewrite stays inside it"
 test("nothing to render, and too much", async () => {
   const doc = loadDaisy();
   const song = doc.songs[0];
-  // Rows 0–1 of cue 1 hold a key-off and nothing else.
-  assert.deepEqual(await render(doc, timelineRegion(song, 64, 65, 0, 0)), { error: "empty" });
+  // Rows 0–3 of cue 1's lane 1 hold a key-off and nothing else.
+  const lead = doc.patternAt(0, song.cues[1][1] & 0x7fff).slice(0, 4).map((c) => c.note);
+  assert.deepEqual(lead, [NOTE_KEY_OFF, 0, 0, 0]);
+  assert.deepEqual(await render(doc, cueBlock(song, 1, 0, 3, 1, 1)), { error: "empty" });
   // A whole lane of the song is longer than a sample can hold.
   const lane = timelineRegion(song, 0, song.songMap().totalRows - 1, 0, 0);
   assert.equal((await render(doc, lane)).error, "tooLong");

@@ -24,7 +24,8 @@ import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
 import { setRandomSource, makeSeededRandom } from "../../core/engine/rng.js";
-import { TRACKER_CHUNK, setSamplingRate, FUNK_XFADE_SAMPLES } from "../../core/engine/constants.js";
+import { setSamplingRate, FUNK_XFADE_SAMPLES } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { SURROUND_SPATIAL } from "../../core/engine/spatial.js";
 import { INTERP_NONE } from "../../core/engine/constants.js";
 import { TOTAL_VOICES } from "../../core/engine/constants.js";
@@ -85,8 +86,8 @@ function loadRows(eng, rows, retriggerRows = []) {
 }
 
 function render(eng, samples) {
-  const buf = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < Math.ceil(samples / TRACKER_CHUNK); i++) eng.renderChunk(0, buf);
+  const buf = new Uint8Array(SPAN * 2);
+  for (let i = 0; i < Math.ceil(samples / SPAN); i++) eng.renderFrames(0, SPAN, buf);
 }
 
 const voiceOf = (eng) => eng.playheads[0].trackerState.voices[0];
@@ -569,11 +570,11 @@ test("the snapshot carries the selector, so the overlay can name and space it", 
 /** Render `samples` frames and return the PRE-DITHER float bus (left). */
 function renderFloat(eng, samples) {
   const ts = eng.playheads[0].trackerState;
-  const buf = new Uint8Array(TRACKER_CHUNK * 2);
+  const buf = new Uint8Array(SPAN * 2);
   const out = [];
-  for (let i = 0; i < Math.ceil(samples / TRACKER_CHUNK); i++) {
-    eng.renderChunk(0, buf);
-    for (let n = 0; n < TRACKER_CHUNK; n++) out.push(ts.mixLeft[n]);
+  for (let i = 0; i < Math.ceil(samples / SPAN); i++) {
+    eng.renderFrames(0, SPAN, buf);
+    for (let n = 0; n < SPAN; n++) out.push(ts.mixLeft[n]);
   }
   return out;
 }
@@ -636,7 +637,7 @@ test("the crossfade reads the window the hop replaced, and lasts one grain", () 
   const v = voiceOf(eng);
   // The walk steps on the tick; the window installs at the loop restart just
   // after it, which is a few samples into the next chunk.
-  render(eng, TICK + TRACKER_CHUNK);
+  render(eng, TICK + SPAN);
   assert.equal(v.funkPos, 132);
   assert.equal(v.funkWindow, 132, "the restart latched it");
   // Offset = old window − new window, so the ghost read is just the live

@@ -166,6 +166,31 @@ test("feedback is a loop on operator 1, as deep as the chip's", () => {
   }
 });
 
+test("racks share one constant, in a format-3 project as in a format-2 one", () => {
+  // A format-3 project keeps volume envelopes in 0…255, so the constant it
+  // holds is not byte for byte the one a plan would write (item 452).
+  for (const wide of [false, true]) {
+    const doc = project();
+    if (wide) { doc.upgradeToWideCells(); doc.upgradeVolEnvelopes(); }
+    assert.equal(doc.wideCells, wide);
+    const constants = [];
+    for (const name of ["One", "Two"]) {
+      const rec = defaultOplRecord();
+      rec[OPL_BLOCK_START + 1] = (rec[OPL_BLOCK_START + 1] & 1) | (6 << 1); // feedback 6
+      const made = planCreateOpl(doc, rec, name);
+      importBankOp(made).apply(doc);
+      const plan = planOplFm(doc, made.metaSlot);
+      assert.equal(plan.error, undefined);
+      importBankOp(plan).apply(doc);
+      const inst = doc.instruments[made.metaSlot];
+      const { model } = easyDecode(fmOperators(inst), fmProgramOf(inst));
+      constants.push(model.feedback[0].constant.instIdx);
+    }
+    assert.notEqual(constants[0], 0, "premise: the loop has a depth, so a constant");
+    assert.equal(constants[1], constants[0], `format ${wide ? 3 : 2}: the second rack uses the first one's`);
+  }
+});
+
 test("what the chip has and a rack does not is reported; noise drums and sub-instruments are refused", () => {
   const rec = defaultOplRecord();
   rec[OPL_BLOCK_START + 6] |= 0x80; // operator 1: AM

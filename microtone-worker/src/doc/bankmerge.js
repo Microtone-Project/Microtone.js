@@ -23,7 +23,7 @@ import {
 } from "../../core/engine/inst.js";
 import { sampleSpans } from "./document.js";
 import { buildIxmpSection } from "./ixmpsection.js";
-import { widenInstrumentVolEnv, volEnvFrom63, volEnvMaxOf } from "./volenv.js";
+import { widenInstrumentVolEnv, widenRecordVolEnv, volEnvFrom63, volEnvMaxOf } from "./volenv.js";
 import { buildImixSection, freeImixId } from "../../core/format/imix-section.js";
 import {
   regionSpans, buildRegionPayload, MAX_REGION_CHANNELS,
@@ -1580,6 +1580,20 @@ function easyConstRecord(ptr) {
   });
 }
 
+/**
+ * The sub-instrument of the project that already holds `rec`, or 0. A record is
+ * planned with a 0…63 volume envelope and stored with a 0…255 one in a format-3
+ * project (applyPlan converts it), so the two are compared in 8-bit units.
+ */
+function findChildRecord(destDoc, used, rec) {
+  const want = widenRecordVolEnv(rec);
+  for (const s of used) {
+    if (s < 0x100 || destDoc.instruments[s].isMeta) continue;
+    if (bytesEqual(widenRecordVolEnv(destDoc.instRecordBytes(s)), want)) return s;
+  }
+  return 0;
+}
+
 /** A fresh principal's record: the constant, with a release, so a note
  *  rings out after its key is let go instead of holding for ever. */
 function easyPrincipalRecord(ptr) {
@@ -1641,12 +1655,7 @@ export function planEasyFm(destDoc, metaSlot, model, name = "") {
       // A constant is the same record wherever it is, so one already in the
       // project (another Easy rack's) is this rack's too.
       const rec = easyConstRecord(dcPtr);
-      constSlot = 0;
-      for (const s of used) {
-        if (s < 0x100 || destDoc.instruments[s].isMeta) continue;
-        if (bytesEqual(destDoc.instRecordBytes(s), rec)) { constSlot = s; break; }
-      }
-      if (constSlot === 0) constSlot = child(rec, "FM const");
+      constSlot = findChildRecord(destDoc, used, rec) || child(rec, "FM const");
     }
     filled = easyFill(model, oscSlots, constSlot);
     if (needPrincipal) filled.principal.instIdx = child(easyPrincipalRecord(dcPtr), "FM out");
@@ -2090,12 +2099,7 @@ export function planOplFm(destDoc, slot) {
       let constant = null;
       if (octet !== OCTET_UNITY) {
         const rec = easyConstRecord(dcPtr);
-        let constSlot = 0;
-        for (const s of used) {
-          if (s < 0x100 || destDoc.instruments[s].isMeta) continue;
-          if (bytesEqual(destDoc.instRecordBytes(s), rec)) { constSlot = s; break; }
-        }
-        if (constSlot === 0) constSlot = child(rec, "FM const");
+        const constSlot = findChildRecord(destDoc, used, rec) || child(rec, "FM const");
         constant = makeMetaLayer(constSlot, 0, 0, 0x0000, 0xffff, 0, 63);
       }
       feedback.push({ from: 0, to: 0, octet, constant });

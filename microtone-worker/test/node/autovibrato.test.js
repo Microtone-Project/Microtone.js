@@ -22,7 +22,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, setSamplingRate } from "../../core/engine/constants.js";
+import { setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { engineParts } from "../fixtures/engine-parts.js";
 
 setSamplingRate(32000);
@@ -169,10 +170,10 @@ test("auto-vibrato reaches the mixer's pitch", () => {
   eng.setCuePosition(0, 0); eng.play(0);
 
   const voice = eng.playheads[0].trackerState.voices[0];
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const pitches = [];
   for (let t = 0; t < 16; t++) {                     // two full LFO cycles
-    for (let i = 0; i < 640 / TRACKER_CHUNK; i++) eng.renderChunk(0, out);
+    for (let i = 0; i < 640 / SPAN; i++) eng.renderFrames(0, SPAN, out);
     pitches.push(voice.renderPitch);
   }
   const hi = Math.max(...pitches), lo = Math.min(...pitches);

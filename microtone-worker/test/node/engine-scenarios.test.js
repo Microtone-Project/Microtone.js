@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, setSamplingRate, BPM_MIN, BPM_MAX } from "../../core/engine/constants.js";
+import { setSamplingRate, BPM_MIN, BPM_MAX } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import {
   envPoint, buildMetaRecord, makeMetaLayer, makeInstPatch, writePatchesBlob,
   TaudInst,
@@ -23,13 +24,13 @@ import { loadIntoEngine } from "../../core/audio/offline-render.js";
 // taken from AudioAdapter.kt, and they stay diffable against it.
 setSamplingRate(32000);
 
-// Render ≈ `samples` frames of playhead 0, chunk-size-agnostic (renderChunk
-// always emits exactly TRACKER_CHUNK, so these tests advance by sample count
-// rather than counting chunks — output is bit-identical at any TRACKER_CHUNK).
+// Render ≈ `samples` frames of playhead 0, in whole spans: these tests advance
+// by sample count, never by the engine's chunk (output is bit-identical at any
+// span).
 function renderSamples(eng, samples) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  const calls = Math.ceil(samples / TRACKER_CHUNK);
-  for (let i = 0; i < calls; i++) eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  const calls = Math.ceil(samples / SPAN);
+  for (let i = 0; i < calls; i++) eng.renderFrames(0, SPAN, out);
 }
 
 function makeTestEngine() {
@@ -146,11 +147,11 @@ test("S$Dx triggers and S$Cx cuts exactly x ticks into the row (item 232)", () =
     eng.play(0);
     const ts = eng.playheads[0].trackerState;
     // the first chunk whose end is past the event, sampled chunk by chunk
-    const out = new Uint8Array(TRACKER_CHUNK * 2);
+    const out = new Uint8Array(SPAN * 2);
     let frames = 0;
     return (pred, limit) => {
       while (frames < limit) {
-        eng.renderChunk(0, out); frames += TRACKER_CHUNK;
+        eng.renderFrames(0, SPAN, out); frames += SPAN;
         if (pred(ts.voices[0], ts)) return frames;
       }
       return -1;
@@ -160,12 +161,12 @@ test("S$Dx triggers and S$Cx cuts exactly x ticks into the row (item 232)", () =
     const until = run(0xd000 | (x << 8));
     const at = until((v) => v.active, 6 * 640);
     // fired in the chunk that holds sample x·640, and still on row 0
-    assert.ok(at >= x * 640 && at < x * 640 + TRACKER_CHUNK, `S $D${x}: fired by sample ${at}, wanted ${x * 640}`);
+    assert.ok(at >= x * 640 && at < x * 640 + SPAN, `S $D${x}: fired by sample ${at}, wanted ${x * 640}`);
   }
   for (const x of [2, 5]) {
     const until = run(0xc000 | (x << 8));
     const at = until((v) => v.noteWasCut, 6 * 640);
-    assert.ok(at >= x * 640 && at < x * 640 + TRACKER_CHUNK, `S $C${x}: cut by sample ${at}, wanted ${x * 640}`);
+    assert.ok(at >= x * 640 && at < x * 640 + SPAN, `S $C${x}: cut by sample ${at}, wanted ${x * 640}`);
   }
 });
 
@@ -206,16 +207,16 @@ test("a note cut RAMPS to silence instead of stepping to it (item 140)", () => {
 
   const ts = eng.playheads[0].trackerState;
   const v = ts.voices[0];
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const trace = [];
   let ampAtCut = 0;
   // Row 4 lands at 4 rows x 6 ticks x 640 samples = 15360, so render past it.
   let rampAt = -1;
   for (let i = 0; i < 200; i++) {
-    eng.renderChunk(0, out);
+    eng.renderFrames(0, SPAN, out);
     if (rampAt < 0 && v.rampOutSamples > 0) rampAt = trace.length;
-    for (let k = 0; k < TRACKER_CHUNK; k++) trace.push(ts.mixLeft[k]);
-    if (rampAt >= 0 && trace.length > rampAt + 4 * TRACKER_CHUNK) break;
+    for (let k = 0; k < SPAN; k++) trace.push(ts.mixLeft[k]);
+    if (rampAt >= 0 && trace.length > rampAt + 4 * SPAN) break;
   }
   assert.ok(rampAt > 0, "the cut engaged a ramp at all");
 
@@ -241,7 +242,7 @@ test("a note cut RAMPS to silence instead of stepping to it (item 140)", () => {
   assert.ok(worst < ampAtCut * 0.25,
     `biggest step in the descent ${worst.toFixed(6)} vs level ${ampAtCut.toFixed(6)}`);
   assert.equal(v.active, false, "the voice stopped once the ramp finished");
-  const tail = trace.slice(-TRACKER_CHUNK);
+  const tail = trace.slice(-SPAN);
   assert.ok(Math.max(...tail.map(Math.abs)) < 1e-6, "…and is silent afterwards");
 });
 
@@ -274,11 +275,11 @@ test("pan moves per SAMPLE, not per tick (item 141)", () => {
   eng.setCuePosition(0, 0); eng.play(0);
 
   const ts = eng.playheads[0].trackerState;
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const L = [], R = [];
   for (let i = 0; i < 300; i++) {
-    eng.renderChunk(0, out);
-    for (let k = 0; k < TRACKER_CHUNK; k++) { L.push(ts.mixLeft[k]); R.push(ts.mixRight[k]); }
+    eng.renderFrames(0, SPAN, out);
+    for (let k = 0; k < SPAN; k++) { L.push(ts.mixLeft[k]); R.push(ts.mixRight[k]); }
   }
   const TICK = 640; // SAMPLING_RATE * 2.5 / bpm at 32 kHz, BPM 125
   let onTick = 0, offTick = 0;
@@ -308,9 +309,9 @@ test("pitch is interpolated per sample, not held for a tick (item 141)", () => {
   eng.setBPM(0, 125); eng.setTickRate(0, 6); eng.setMasterVolume(0, 255);
   eng.setCuePosition(0, 0); eng.play(0);
   const v = eng.playheads[0].trackerState.voices[0];
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const rate = [];
-  for (let i = 0; i < 80; i++) { eng.renderChunk(0, out); rate.push(v.currentPlaybackRate); }
+  for (let i = 0; i < 80; i++) { eng.renderFrames(0, SPAN, out); rate.push(v.currentPlaybackRate); }
 
   const span = Math.max(...rate) - Math.min(...rate);
   assert.ok(span > 0, "the vibrato moved the pitch at all");
@@ -374,11 +375,11 @@ test("a fast tone portamento ARRIVES; it does not bend across the tick (item 144
   eng.setBPM(0, 137); eng.setTickRate(0, 3); eng.setMasterVolume(0, 255);
   eng.setCuePosition(0, 0); eng.play(0);
   const v = eng.playheads[0].trackerState.voices[0];
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   let inTransit = 0, moved = 0;
   const probes = 300;
   for (let i = 0; i < probes; i++) {
-    eng.renderChunk(0, out);
+    eng.renderFrames(0, SPAN, out);
     if (Math.abs(1200 * Math.log2(v.currentPlaybackRate / v.playbackRate)) > 5) inTransit++;
     moved = Math.max(moved, 1200 * Math.log2(v.playbackRate));
   }
@@ -405,12 +406,12 @@ test("arpeggio steps between pitches instead of wobbling between them (item 144)
   eng.setBPM(0, 137); eng.setTickRate(0, 6); eng.setMasterVolume(0, 255); // see above
   eng.setCuePosition(0, 0); eng.play(0);
   const v = eng.playheads[0].trackerState.voices[0];
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const seen = new Set();
   let inTransit = 0;
   const probes = 300;
   for (let i = 0; i < probes; i++) {
-    eng.renderChunk(0, out);
+    eng.renderFrames(0, SPAN, out);
     if (Math.abs(1200 * Math.log2(v.currentPlaybackRate / v.playbackRate)) > 5) inTransit++;
     seen.add((1200 * Math.log2(v.playbackRate)).toFixed(0));
   }
@@ -439,9 +440,9 @@ for (const [name, op, note] of [["G $0400 (tone portamento)", 0x10, 0x8000], ["F
     eng.setBPM(0, 137); eng.setTickRate(0, 6); eng.setMasterVolume(0, 255);
     eng.setCuePosition(0, 0); eng.play(0);
     const v = eng.playheads[0].trackerState.voices[0];
-    const out = new Uint8Array(TRACKER_CHUNK * 2);
+    const out = new Uint8Array(SPAN * 2);
     const cents = [];
-    for (let i = 0; i < 90; i++) { eng.renderChunk(0, out); cents.push(1200 * Math.log2(v.currentPlaybackRate)); }
+    for (let i = 0; i < 90; i++) { eng.renderFrames(0, SPAN, out); cents.push(1200 * Math.log2(v.currentPlaybackRate)); }
     const climb = cents[cents.length - 1] - cents[0];
     assert.ok(climb > 2400, `the slide climbed ${climb.toFixed(0)} cents`);
     // A step is 300 cents a tick. Spread over the tick that is ~66 cents a
@@ -473,10 +474,10 @@ function fineSlideSong(eng, op, arg, rows) {
 test("a row of fine slides is heard across the row; it does not step (item 338)", () => {
   const eng = makeTestEngine();
   const v = fineSlideSong(eng, 0x0f, 0xf100, 8);   // F $F100: 75 cents a row
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const cents = [];
   // A row is 3504 samples: 12 rows' worth of probes, the last four without a slide.
-  for (let i = 0; i < 330; i++) { eng.renderChunk(0, out); cents.push(1200 * Math.log2(v.currentPlaybackRate)); }
+  for (let i = 0; i < 330; i++) { eng.renderFrames(0, SPAN, out); cents.push(1200 * Math.log2(v.currentPlaybackRate)); }
   const climb = cents[cents.length - 1] - cents[0];
   assert.ok(Math.abs(climb - 8 * 75) < 0.01, `the slides climbed ${climb.toFixed(3)} cents, not 600`);
   // Spread over the row's six ticks, 75 cents is under 3 cents a 128-sample
@@ -497,9 +498,9 @@ test("a fine slide keeps the auto-vibrato on its row's first tick (item 338)", (
   base[175] = 32; base[187] = 255;
   eng.uploadInstrument(1, base);
   const v = fineSlideSong(eng, 0x0f, 0xf001, 30);  // F $F001: a sixteenth of a cent
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const target = [];
-  for (let i = 0; i < 800; i++) { eng.renderChunk(0, out); target.push(1200 * Math.log2(v.playbackRate)); }
+  for (let i = 0; i < 800; i++) { eng.renderFrames(0, SPAN, out); target.push(1200 * Math.log2(v.playbackRate)); }
   // A tick of this vibrato moves at most 2π/32 of its 100 cents: ~20. A row
   // that dropped it for its first tick would jump by up to the whole 100.
   let jump = 0;
@@ -676,10 +677,10 @@ test("an absent volume envelope plays at unity, whatever its nodes hold", () => 
     inst.volEnvLoop = loopWord;
     const jv = eng.jamVoice(0);
     eng.jamNote(0, jv, 0x5000, 1);
-    const out = new Uint8Array(TRACKER_CHUNK * 2);
+    const out = new Uint8Array(SPAN * 2);
     let peak = 0;
     for (let c = 0; c < 8; c++) {
-      eng.renderChunk(0, out);
+      eng.renderFrames(0, SPAN, out);
       for (const b of out) peak = Math.max(peak, Math.abs(b - 128));
     }
     return { peak, voice: eng.playheads[0].trackerState.voices[jv] };
@@ -746,9 +747,9 @@ test("dither stream is deterministic across engine instances", () => {
     eng.uploadCue(0, cue);
     eng.setMasterVolume(0, 255);
     eng.play(0);
-    const out = new Uint8Array(TRACKER_CHUNK * 2);
-    const all = new Uint8Array(TRACKER_CHUNK * 2 * 8);
-    for (let i = 0; i < 8; i++) { eng.renderChunk(0, out); all.set(out, i * TRACKER_CHUNK * 2); }
+    const out = new Uint8Array(SPAN * 2);
+    const all = new Uint8Array(SPAN * 2 * 8);
+    for (let i = 0; i < 8; i++) { eng.renderFrames(0, SPAN, out); all.set(out, i * SPAN * 2); }
     return all;
   };
   assert.deepEqual(render(), render());
@@ -860,9 +861,9 @@ test("channel mute covers metainstrument layer children (background voices)", ()
   loadIntoEngine(eng, parseTaud(readFileSync(corpus)), 0);
   const ts = eng.playheads[0].trackerState;
   const rms = () => {
-    const out = new Uint8Array(TRACKER_CHUNK * 2);
+    const out = new Uint8Array(SPAN * 2);
     let sum = 0, n = 0;
-    for (let c = 0; c < 30; c++) { eng.renderChunk(0, out); for (let i = 0; i < out.length; i++) { const d = out[i] - 128; sum += d * d; n++; } }
+    for (let c = 0; c < 30; c++) { eng.renderFrames(0, SPAN, out); for (let i = 0; i < out.length; i++) { const d = out[i] - 128; sum += d * d; n++; } }
     return Math.sqrt(sum / n);
   };
   const jam = () => {
@@ -993,21 +994,21 @@ test("item 140: the jam bank plays through a muted desk and releases per voice",
   assert.ok(ts.voices[v0].active && ts.voices[v1].active, "both chord notes sound");
   assert.equal(ts.voices[v0].fader, 0, "a bank voice carries no desk fader");
 
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  eng.renderFrames(0, SPAN, out);
   let peak = 0;
   for (const b of out) peak = Math.max(peak, Math.abs(b - 128));
   assert.ok(peak > 8, `audible with every channel muted (peak ${peak})`);
 
   // One key up: its voice ramps out (a cut ramp, not a step), the other holds.
   eng.jamStopVoice(0, v0);
-  renderSamples(eng, TRACKER_CHUNK);
+  renderSamples(eng, SPAN);
   assert.equal(ts.voices[v0].active, false, "the released key stopped");
   assert.ok(ts.voices[v1].active, "the held key is still sounding");
 
   // Focus loss clears the whole bank in one call.
   eng.jamStopVoice(0, -1);
-  renderSamples(eng, TRACKER_CHUNK);
+  renderSamples(eng, SPAN);
   assert.equal(ts.voices[v1].active, false, "the bank is empty");
 });
 
@@ -1037,7 +1038,7 @@ test("item 140: playback never writes to the jam bank", () => {
   const jv = eng.jamVoice(0);
   eng.jamNote(0, jv, 0x5000, 1);
   eng.jamStopVoice(0, jv);
-  renderSamples(eng, TRACKER_CHUNK);
+  renderSamples(eng, SPAN);
   for (let ch = 0; ch < 32; ch++) {
     assert.ok(ts.voices[ch].active, `channel ${ch} still sounding after a jam release`);
   }
@@ -1079,8 +1080,8 @@ function makeSongEngine(haltAfter = 0) {
 
 /** Peak deviation from silence over one rendered chunk. */
 function renderPeak(eng) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  eng.renderFrames(0, SPAN, out);
   let peak = 0;
   for (const b of out) peak = Math.max(peak, Math.abs(b - 128));
   return peak;
@@ -1112,7 +1113,7 @@ test("Stop ends the song's voices, so a later jam revives nothing", () => {
   // lane (what the Kotlin device does — see JAM_VOICES) still sounds.
   eng.jamNote(0, 1, 0x5000, 1);
   assert.ok(renderPeak(eng) > 8, "a channel jam after the stop is audible");
-  renderSamples(eng, TRACKER_CHUNK);
+  renderSamples(eng, SPAN);
   assert.ok(ts.voices[1].active, "…and sustains — it is a note, not a leftover to cut");
 });
 
@@ -1124,10 +1125,10 @@ test("Stop stops the song even while an audition is sounding", () => {
   renderSamples(eng, 4096);
   const jv = eng.jamVoice(0);
   eng.jamNote(0, jv, 0x5000, 1); // a key held down while the song plays
-  renderSamples(eng, TRACKER_CHUNK);
+  renderSamples(eng, SPAN);
 
   eng.stop(0);
-  renderSamples(eng, TRACKER_CHUNK); // the audition's mix is still running
+  renderSamples(eng, SPAN); // the audition's mix is still running
   for (let ch = 0; ch < 4; ch++) {
     assert.equal(ts.voices[ch].active, false, `channel ${ch} ramped out on the stop`);
   }
@@ -1135,7 +1136,7 @@ test("Stop stops the song even while an audition is sounding", () => {
   assert.ok(ph.jamActive, "…so the jam render is still on");
 
   eng.jamStopVoice(0, -1); // key up
-  renderSamples(eng, TRACKER_CHUNK * 2);
+  renderSamples(eng, SPAN * 2);
   assert.equal(ph.jamActive, false, "and now the render spin ends");
 });
 
@@ -1143,7 +1144,7 @@ test("a halt cue leaves nothing frozen behind either", () => {
   const eng = makeSongEngine(2); // cue 0 halts after 2 rows
   const ts = eng.playheads[0].trackerState;
   eng.play(0);
-  for (let i = 0; i < 64 && eng.isPlaying(0); i++) renderSamples(eng, TRACKER_CHUNK);
+  for (let i = 0; i < 64 && eng.isPlaying(0); i++) renderSamples(eng, SPAN);
   assert.equal(eng.isPlaying(0), false, "premise: the cue halted playback");
   for (let ch = 0; ch < 4; ch++) {
     assert.equal(ts.voices[ch].active, false, `channel ${ch} ended with the halt`);
@@ -1178,8 +1179,8 @@ test("item 72: a buildMetaRecord metainstrument sounds both layers", () => {
   assert.equal(ts.voices[0].displayInst, 3, "the header shows the meta's slot");
   assert.equal(ts.backgroundVoices.filter((v) => v.active && v.instrumentId === 2).length, 1);
 
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  eng.renderFrames(0, SPAN, out);
   assert.ok(out.some((b) => b !== 128), "the meta must produce audio");
 });
 
@@ -1219,8 +1220,8 @@ test("item 113: three layers on ONE sub-instrument sound as three detuned voices
     "relative detune is measured from the foreground layer");
   assert.ok(kids.every((v) => v.displayInst === 3), "the header still shows the meta");
 
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  eng.renderFrames(0, SPAN, out);
   assert.ok(out.some((b) => b !== 128), "the stack must produce audio");
 });
 
@@ -1531,7 +1532,7 @@ test("item 116: the invert loop follows the patch's loop, not the base record's"
   assert.equal(v.activeSampleLoopEnd, 400);
 
   v.invertSpeed = 0x40; // arm the invert loop on this voice
-  renderSamples(eng, TRACKER_CHUNK * 8);
+  renderSamples(eng, SPAN * 8);
 
   const inst = eng.instruments[1];
   assert.notEqual(inst.invertMask, null, "the mask was allocated");
@@ -1661,11 +1662,11 @@ test("a fadeout glides per sample and ends on silence, not on a step", () => {
     eng.setBPM(0, 125); eng.setTickRate(0, 6); eng.setMasterVolume(0, 255);
     eng.setCuePosition(0, 0); eng.play(0);
     const ts = eng.playheads[0].trackerState;
-    const out = new Uint8Array(TRACKER_CHUNK * 2);
+    const out = new Uint8Array(SPAN * 2);
     const L = [];
     while (L.length < 32000) {
-      eng.renderChunk(0, out);
-      for (let n = 0; n < TRACKER_CHUNK; n++) L.push(ts.mixLeft[n]);
+      eng.renderFrames(0, SPAN, out);
+      for (let n = 0; n < SPAN; n++) L.push(ts.mixLeft[n]);
     }
     let peak = 0;
     for (let i = 1000; i < 6 * spt; i++) peak = Math.max(peak, Math.abs(L[i]));

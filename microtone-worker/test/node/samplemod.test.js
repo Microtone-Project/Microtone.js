@@ -14,7 +14,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, setSamplingRate } from "../../core/engine/constants.js";
+import { setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 // The address and level transforms the Samples view draws with
 // (samplemod.js) — the page's twins of the engine's own…
 import {
@@ -361,8 +362,8 @@ function loadRows(eng, rows) {
 }
 
 function render(eng, samples) {
-  const buf = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < Math.ceil(samples / TRACKER_CHUNK); i++) eng.renderChunk(0, buf);
+  const buf = new Uint8Array(SPAN * 2);
+  for (let i = 0; i < Math.ceil(samples / SPAN); i++) eng.renderFrames(0, SPAN, buf);
 }
 
 /**
@@ -1296,11 +1297,11 @@ test("extended `:` in a narrow (Format 1/2) cell's single effect slot is a struc
   loadRows(withColon, [[EffectOp.OP_COLON & 0xff, 0x1234]]);
   const bare = makeEngine();
   loadRows(bare, []);
-  const bufA = new Uint8Array(TRACKER_CHUNK * 2);
-  const bufB = new Uint8Array(TRACKER_CHUNK * 2);
+  const bufA = new Uint8Array(SPAN * 2);
+  const bufB = new Uint8Array(SPAN * 2);
   for (let i = 0; i < 8; i++) {
-    withColon.renderChunk(0, bufA);
-    bare.renderChunk(0, bufB);
+    withColon.renderFrames(0, SPAN, bufA);
+    bare.renderFrames(0, SPAN, bufB);
     assert.deepEqual([...bufA], [...bufB], `chunk ${i} diverged`);
   }
 });

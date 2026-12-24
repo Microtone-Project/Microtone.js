@@ -11,9 +11,10 @@ import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
 import {
-  TRACKER_CHUNK, PATTERN_BYTES, PATTERN_BYTES_WIDE, CELL_BYTES_WIDE,
+  PATTERN_BYTES, PATTERN_BYTES_WIDE, CELL_BYTES_WIDE,
   SAMPLING_RATE, setSamplingRate,
 } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { SURROUND_SPATIAL } from "../../core/engine/spatial.js";
 import { drainInterruptsInto } from "../../core/worklet/engine-commands.js";
@@ -97,15 +98,15 @@ function loadSong(eng, patterns, { wide = false } = {}) {
 }
 
 // One row at 32 kHz / 125 BPM / tick rate 6 is 6 × 640 = 3840 samples, an exact
-// 30 render chunks — so a stepper can stop between two rows' event passes,
+// 30 spans — so a stepper can stop between two rows' event passes,
 // which is where a host polls.
-const ROW_CHUNKS = (SAMPLING_RATE * 2.5 / 125 * 6) / TRACKER_CHUNK;
+const ROW_CHUNKS = (SAMPLING_RATE * 2.5 / 125 * 6) / SPAN;
 
 const TICK_CHUNKS = ROW_CHUNKS / 6;
 
 /** Advance the song one row at a time, stopping just after that row's events
- *  have run and before the next row's. The first step is one chunk, because
- *  the very first renderChunk is what processes row 0. */
+ *  have run and before the next row's. The first step is one span, because
+ *  the very first one is what processes row 0. */
 function rowStepper(eng) { return stepper(eng, ROW_CHUNKS); }
 
 /** The same, one TICK at a time — for the sub-row events (`S $Dx`). */
@@ -114,17 +115,17 @@ function tickStepper(eng) { return stepper(eng, TICK_CHUNKS); }
 /** Raw block advance, for the sub-row events a row-at-a-time stepper steps
  *  straight past. */
 function renderChunks(eng, n) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < n; i++) eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  for (let i = 0; i < n; i++) eng.renderFrames(0, SPAN, out);
 }
 
 function stepper(eng, chunks) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   let started = false;
   return () => {
     const n = started ? chunks : 1;
     started = true;
-    for (let i = 0; i < n; i++) eng.renderChunk(0, out);
+    for (let i = 0; i < n; i++) eng.renderFrames(0, SPAN, out);
   };
 }
 
@@ -288,10 +289,10 @@ test("a delayed marker lands on the same sample as a delayed key-off would", () 
      { row: 1, note: 0x0001, effect: EffectOp.OP_S, arg: 0xd300 }],   // delayed key-off
     [{ row: 1, note: INT(6), effect: EffectOp.OP_S, arg: 0xd300 }],   // delayed marker
   ]);
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   let keyOffAt = -1, interruptAt = -1;
   for (let c = 0; c < ROW_CHUNKS * 2 && (keyOffAt < 0 || interruptAt < 0); c++) {
-    eng.renderChunk(0, out);
+    eng.renderFrames(0, SPAN, out);
     if (keyOffAt < 0 && ts(eng).voices[0].keyOff) keyOffAt = c;
     if (interruptAt < 0 && ts(eng).pendingInterrupts !== 0) interruptAt = c;
   }
@@ -383,10 +384,10 @@ test("two `S $Dx` on one row: the FIRST slot wins and the second is discarded", 
     [{ row: 0, note: INT(6), effect: EffectOp.OP_S, arg: 0xd100,
        effect2: EffectOp.OP_S, arg2: 0xd500 }],
   ], { wide: true });
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   let early = -1, late = -1, fired = -1;
   for (let c = 0; c < ROW_CHUNKS; c++) {
-    eng.renderChunk(0, out);
+    eng.renderFrames(0, SPAN, out);
     if (early < 0 && ts(eng).voices[0].keyOff) early = c;
     if (late < 0 && ts(eng).voices[1].keyOff) late = c;
     if (fired < 0 && ts(eng).pendingInterrupts !== 0) fired = c;

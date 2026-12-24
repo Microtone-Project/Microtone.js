@@ -14,7 +14,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { buildMetaRecord, makeMetaLayer, TaudInst, FmOp, META_TYPE_FM, META_FM_RANDOM_PHASE } from "../../core/engine/inst.js";
 import { setRandomSource, makeSeededRandom } from "../../core/engine/rng.js";
 import { metaFlags, metaRecordWithFlags } from "../../src/doc/metaedit.js";
@@ -67,8 +68,8 @@ function play(eng, rows) {
   eng.play(0);
 }
 
-const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / TRACKER_CHUNK;
-const render = (eng, chunks) => { const out = new Uint8Array(TRACKER_CHUNK * 2); for (let i = 0; i < chunks; i++) eng.renderChunk(0, out); };
+const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / SPAN;
+const render = (eng, chunks) => { const out = new Uint8Array(SPAN * 2); for (let i = 0; i < chunks; i++) eng.renderFrames(0, SPAN, out); };
 const ts0 = (eng) => eng.playheads[0].trackerState;
 /** One period of C-4 at 32 kHz, in output samples. */
 const PERIOD = 32000 / 261.6255653005986;

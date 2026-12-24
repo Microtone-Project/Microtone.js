@@ -10,6 +10,7 @@
 // the halt fell in), so no song here halts inside the window.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
@@ -38,12 +39,16 @@ const HARD_CHAIN = normaliseMastering({
   limOn: true, limTruePeak: true, limCeilingDb: -1.5, limReleaseMs: 60, outGainDb: 1,
 });
 
+const DEMOS = "../../assets/demo_projects/";
+/** The surround song is a local-only corpus file: its cases run where it is. */
+const AMBI = "../corpus/WHEN_AMBI.taud";
+
 const CASES = {
   "Eighth (FM racks)": { file: "Eighth.taud" },
   "Daisy_bell (chains + lyrics)": { file: "Daisy_bell.taud" },
   "Temjin_speaki (formant)": { file: "Temjin_speaki.taud" },
-  "WHEN_AMBI (surround)": { file: "WHEN_AMBI.taud" },
-  "WHEN_AMBI (binaural monitor)": { file: "WHEN_AMBI.taud", setup: (eng) => eng.setMonitorMode(0, MONITOR_BINAURAL) },
+  "WHEN_AMBI (surround)": { file: AMBI },
+  "WHEN_AMBI (binaural monitor)": { file: AMBI, setup: (eng) => eng.setMonitorMode(0, MONITOR_BINAURAL) },
   "16uba_baion (hard mastering chain, every meter on)": {
     file: "16uba_baion.taud",
     setup: (eng) => {
@@ -54,13 +59,15 @@ const CASES = {
   },
 };
 
+const urlOf = (file) => new URL(file.startsWith("../") ? file : DEMOS + file, import.meta.url);
+
 /** Render the case's first SECONDS. `spans` null = whole chunks through
  *  renderChunk (the reference); otherwise renderFrames, cycling the lengths. */
 async function render({ file, setup }, spans) {
   setSamplingRate(RATE);
   setRandomSource(makeSeededRandom(1));
   try {
-    const doc = parseTaud(await readFile(new URL(`../../assets/demo_projects/${file}`, import.meta.url)));
+    const doc = parseTaud(await readFile(urlOf(file)));
     const eng = new TaudEngine(RATE);
     loadIntoEngine(eng, doc, 0);
     setup?.(eng);
@@ -93,7 +100,8 @@ async function render({ file, setup }, spans) {
 const digest = (a) => createHash("sha256").update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)).digest("hex");
 
 for (const [name, c] of Object.entries(CASES)) {
-  test(`spans render whole chunks' audio: ${name}`, async () => {
+  const skip = existsSync(urlOf(c.file)) ? false : "local-only corpus file";
+  test(`spans render whole chunks' audio: ${name}`, { skip }, async () => {
     const whole = await render(c, null);
     assert.ok(whole.peak > 0.01, "the window is not silence");
     for (const spans of [[64], [1, 63, 128, 7, TRACKER_CHUNK, 300, 11, 97]]) {

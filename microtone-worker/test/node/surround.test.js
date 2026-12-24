@@ -4,13 +4,14 @@
 // ordinary pan renders BIT-IDENTICALLY whether it is stereo or planar.
 //
 // One tick = SAMPLING_RATE·2.5/bpm = 640 samples at BPM 125, so the tests count
-// TICKS and let the helper work out how many renderChunk calls that is.
+// TICKS and let the helper work out how many spans that is.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import {
   SURROUND_STEREO, SURROUND_PLANAR, SURROUND_SPATIAL, AmbisonicRenderer,
@@ -67,18 +68,18 @@ function loadSong(eng, rows) {
   return eng;
 }
 
-/** Chunks per tick at BPM 125 / 32 kHz — 640 samples, however big a chunk is. */
-const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / TRACKER_CHUNK;
+/** Spans per tick at BPM 125 / 32 kHz: 640 frames. */
+const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / SPAN;
 assert.ok(Number.isInteger(CHUNKS_PER_TICK));
 
 /** Render exactly `ticks` engine ticks, returning the U8 device output. */
 function render(eng, ticks) {
   const chunks = ticks * CHUNKS_PER_TICK;
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  const all = new Uint8Array(chunks * TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
+  const all = new Uint8Array(chunks * SPAN * 2);
   for (let i = 0; i < chunks; i++) {
-    eng.renderChunk(0, out);
-    all.set(out, i * TRACKER_CHUNK * 2);
+    eng.renderFrames(0, SPAN, out);
+    all.set(out, i * SPAN * 2);
   }
   return all;
 }

@@ -111,7 +111,7 @@ test("G + instrument after a key-off re-attacks the envelope", () => {
   assert.equal(v.fadeoutVolume, 1.0, "fadeout reset");
   // Still a PORTAMENTO: the target is set and the sample is not restarted.
   assert.equal(v.tonePortaTarget, NOTE_D4, "the row's pitch became the porta target");
-  assert.equal(v.noteVal, NOTE_C4, "the sounding note is unchanged (no retrigger)");
+  assert.equal(v.noteVal, NOTE_C4 + 0x0140, "…and the sounding note has taken one step to it from C4 (no retrigger)");
   assert.ok(v.samplePos > 0, "the sample did not jump back to its play start");
 });
 

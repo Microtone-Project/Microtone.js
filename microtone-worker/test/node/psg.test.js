@@ -11,7 +11,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, SAMPLING_RATE } from "../../core/engine/constants.js";
+import { SAMPLING_RATE } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import {
   TaudInst, buildPsgRecord, buildMetaRecord, makeMetaLayer,
   META_TYPE_PSG, META_TYPE_FM, PSG_RECORD_HEADER, metaTierOf, META_TIER_LOW,
@@ -57,12 +58,12 @@ function loadSong(eng, rows) {
 }
 
 function renderLeft(eng, frames) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const ts = eng.playheads[0].trackerState;
   const res = new Float32Array(frames);
-  for (let at = 0; at < frames; at += TRACKER_CHUNK) {
-    eng.renderChunk(0, out);
-    res.set(ts.mixLeft.subarray(0, Math.min(TRACKER_CHUNK, frames - at)), at);
+  for (let at = 0; at < frames; at += SPAN) {
+    eng.renderFrames(0, SPAN, out);
+    res.set(ts.mixLeft.subarray(0, Math.min(SPAN, frames - at)), at);
   }
   return res;
 }
@@ -374,9 +375,9 @@ test("the speed is in quarter ticks, and the mixer runs each quarter at its own 
     eng.uploadInstrument(1, psgInst({ muteB: true, osc: [sq({ wave: 1, advance }), sq()] }));
     loadSong(eng, [{ row: 0, note: 0x5000, inst: 1 }]);
     let last = -1, n = 0;
-    const chunks = Math.round(ticks(nTicks) / TRACKER_CHUNK);
+    const chunks = Math.round(ticks(nTicks) / SPAN);
     for (let c = 0; c < chunks; c++) {
-      renderLeft(eng, TRACKER_CHUNK);
+      renderLeft(eng, SPAN);
       const w = parts.psg.currentWave(ts0(eng).voices[0].psg, 0);
       if (last >= 0 && w !== last) n++;
       last = w;

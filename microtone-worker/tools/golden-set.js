@@ -45,13 +45,13 @@ export const GOLDEN_SET = {
   "Zeta_valley": { file: "assets/demo_projects/Zeta_valley.taud" },
   // The set's FM racks: every pitched instrument and every drum of it is one.
   "Eighth": { file: "assets/demo_projects/Eighth.taud" },
-  "WHEN_AMBI": { file: "assets/demo_projects/WHEN_AMBI.taud" },
-  "WHEN_AMBI@binaural": { file: "assets/demo_projects/WHEN_AMBI.taud", monitor: MONITOR_BINAURAL },
+  "WHEN_AMBI": { file: "test/corpus/WHEN_AMBI.taud" },
+  "WHEN_AMBI@binaural": { file: "test/corpus/WHEN_AMBI.taud", monitor: MONITOR_BINAURAL },
   // Item 217: a mixing chain with every piece of equipment in it on every
   // instrument, so the golden gate pins the chains' sound too — in stereo and
   // across an ambisonic scene.
   "Huygens_clock@imix": { file: "assets/demo_projects/Huygens_clock.taud", imix: true },
-  "WHEN_AMBI@imix": { file: "assets/demo_projects/WHEN_AMBI.taud", imix: true },
+  "WHEN_AMBI@imix": { file: "test/corpus/WHEN_AMBI.taud", imix: true },
   // Item 247: the same two chains in BUS mode — every instrument on a block
   // summed into one bus — with the mix tool's DC blocker on.
   "Huygens_clock@imixbus": { file: "assets/demo_projects/Huygens_clock.taud", imix: "bus" },

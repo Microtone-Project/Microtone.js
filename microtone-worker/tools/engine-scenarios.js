@@ -53,6 +53,8 @@ import {
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const RATE = 48000;
 const DEMO = (name) => `assets/demo_projects/${name}.taud`;
+/** Local-only: its scenarios run where the file is (scenarioNames). */
+const CORPUS = (name) => `test/corpus/${name}.taud`;
 
 /** What a scenario's script is handed: the engine, the parsed file, and a
  *  recorder for the PCM it renders and the values it wants compared. */
@@ -175,7 +177,7 @@ export const SCENARIOS = {
     script(r) { playFromTop(r); r.render(3000); },
   },
   "play: every song of WHEN_AMBI": {
-    file: DEMO("WHEN_AMBI"),
+    file: CORPUS("WHEN_AMBI"),
     script(r) {
       for (let s = 1; s < r.doc.songs.length; s++) {
         r.eng.resetParams(0);
@@ -369,7 +371,7 @@ export const SCENARIOS = {
     },
   },
   "the song's parameters moved under playback": {
-    file: DEMO("WHEN_AMBI"),
+    file: CORPUS("WHEN_AMBI"),
     script(r) {
       const { eng } = r;
       playFromTop(r);
@@ -494,7 +496,7 @@ export const SCENARIOS = {
     },
   },
   "the master strip metering a surround song, field and speakers": {
-    file: DEMO("WHEN_AMBI"),
+    file: CORPUS("WHEN_AMBI"),
     script(r) {
       const { eng } = r;
       r.taps = true;

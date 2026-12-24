@@ -8,7 +8,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
 import { minifloatFromDouble } from "../../core/engine/minifloat.js";
@@ -76,16 +77,16 @@ function loadSong(eng, rows) {
   return eng;
 }
 
-const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / TRACKER_CHUNK;
+const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / SPAN;
 assert.ok(Number.isInteger(CHUNKS_PER_TICK));
 
 function render(eng, ticks) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < ticks * CHUNKS_PER_TICK; i++) eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  for (let i = 0; i < ticks * CHUNKS_PER_TICK; i++) eng.renderFrames(0, SPAN, out);
 }
 /** One chunk: enough to process the row trigger without crossing a tick. */
 function renderRowTriggerOnly(eng) {
-  eng.renderChunk(0, new Uint8Array(TRACKER_CHUNK * 2));
+  eng.renderFrames(0, SPAN, new Uint8Array(SPAN * 2));
 }
 
 const ts0 = (eng) => eng.playheads[0].trackerState;

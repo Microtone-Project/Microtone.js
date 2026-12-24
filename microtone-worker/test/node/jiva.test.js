@@ -120,12 +120,12 @@ test("draws cover the tables and every one is sung", () => {
 });
 
 test("a new lyric instrument's lyrics read, and the marks say what is wrong with them", () => {
-  assert.deepEqual(JIVA_LYRICS.split("\n"), ["a.(.(.*.( | *.(.).(", "d͡ʒɪ.va.ɛ.ɾɪ.ɸʊ", "*.*.( | (.(.(.* | *.("]);
+  assert.deepEqual(JIVA_LYRICS.split("\n"), ["a.(.(.*.( | *.(.).(ʊ", "d͡ʒɪ.va.ɛ.ɾɪ.(ʊ", "*.*.( | (.(.(.* | *.(ʊ"]);
   for (const seed of [0, 1, JIVA_SEED_MAX]) {
     const { syllables, errors } = readLyrics(JIVA_LYRICS, false, seed);
     assert.deepEqual(errors, []);
     assert.equal(syllables.length, 9 + 5 + 9, "a line break separates syllables");
-    assert.deepEqual(syllables.map((s) => s.drawn).slice(9, 14), [false, false, false, false, false], "the middle line is written out");
+    assert.deepEqual(syllables.map((s) => s.drawn).slice(9, 14), [false, false, false, false, true], "the middle line is written out, but for its last onset");
   }
   const bad = (text) => readLyrics(text).errors.map((e) => e.message);
   assert.match(bad("(pa")[0], /own consonants before the vowel/);

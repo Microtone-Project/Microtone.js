@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { dittoGhosts, OP_DITTO } from "../../src/doc/ditto.js";
 import { TaudPlayData } from "../../core/engine/state.js";
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, setSamplingRate } from "../../core/engine/constants.js";
+import { setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 
 // Pinned to the Kotlin engine's 32 kHz (item 108 moved the web default to
 // 48 kHz): the expectations below are sample counts and reference renders
@@ -177,10 +178,10 @@ test("the ghosted note is the note the ENGINE actually plays", () => {
 
   const ts = eng.playheads[0].trackerState;
   const v = ts.voices[0];
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const rowSamples = 6 * 640; // 6 ticks × 640 samples/tick @125 BPM, 32 kHz
   const renderTo = (samples) => {
-    for (let i = 0; i < Math.ceil(samples / TRACKER_CHUNK); i++) eng.renderChunk(0, out);
+    for (let i = 0; i < Math.ceil(samples / SPAN); i++) eng.renderFrames(0, SPAN, out);
   };
 
   renderTo(rowSamples * 0.5);

@@ -18,7 +18,7 @@ test("vendored fzstd exposes decompress", async () => {
 test("engine constants import and are sane", async () => {
   const c = await import("../../core/engine/constants.js");
   assert.equal(c.SAMPLING_RATE, 48000); // 32000→48000, the browser's own rate (item 108)
-  assert.equal(c.TRACKER_CHUNK, 128); // 512→128 for the AudioWorklet callback budget (bit-exact; see constants.js)
+  assert.equal(c.TRACKER_CHUNK, 512); // a span's capacity; a host with less time renders shorter ones (renderFrames)
   assert.equal(c.MAX_VOICES, 64);
   // the pool: 8 MiB to start, 256 MiB at most (item 427), read off the image
   assert.equal(c.SAMPLE_POOL_MIN, 8 * 1024 * 1024);

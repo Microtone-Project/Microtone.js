@@ -12,8 +12,9 @@ import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
 import {
-  TRACKER_CHUNK, PATTERN_BYTES_WIDE, CELL_BYTES_WIDE, SAMPLING_RATE, setSamplingRate,
+  PATTERN_BYTES_WIDE, CELL_BYTES_WIDE, SAMPLING_RATE, setSamplingRate,
 } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { TaudPlayData } from "../../core/engine/state.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { engineParts } from "../fixtures/engine-parts.js";
@@ -91,11 +92,13 @@ function loadWideSong(eng, rows) {
   return eng;
 }
 
-const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / TRACKER_CHUNK;
+const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / SPAN;
 function render(eng, ticks) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < ticks * CHUNKS_PER_TICK; i++) eng.renderChunk(0, out);
+  const out = new Uint8Array(SPAN * 2);
+  for (let i = 0; i < ticks * CHUNKS_PER_TICK; i++) eng.renderFrames(0, SPAN, out);
 }
+/** One frame: into the tick that has just begun, whose effects have run. */
+const enterTick = (eng) => eng.renderFrames(0, 1, new Uint8Array(2));
 const voice0 = (eng) => eng.playheads[0].trackerState.voices[0];
 
 // ── the codec ────────────────────────────────────────────────────────────
@@ -965,7 +968,7 @@ test("J extended: two full 4096-TET offsets, order-independent of which slot car
       effect2: EffectOp.OP_COLON, arg2: 0x0567 },
   ]);
   const base = 0x5000;
-  render(eng, 1);
+  enterTick(eng);
   assert.equal(voice0(eng).renderPitch, base, "tick 0: base pitch");
   render(eng, 1);
   assert.equal(voice0(eng).renderPitch, base + 0x0234, "tick 1: J's own arg, full resolution");
@@ -978,7 +981,7 @@ test("J extended: two full 4096-TET offsets, order-independent of which slot car
     { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_COLON, arg: 0x0567,
       effect2: EffectOp.OP_J, arg2: 0x0234 },
   ]);
-  render(swapped, 1);
+  enterTick(swapped);
   assert.equal(voice0(swapped).renderPitch, base);
   render(swapped, 1);
   assert.equal(voice0(swapped).renderPitch, base + 0x0234);
@@ -991,7 +994,7 @@ test("J extended does not disturb classic J's own memory (different units, priva
   loadWideSong(eng, [
     { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_J, arg: 0x0500 }, // classic: off1 = $05<<8
   ]);
-  render(eng, 1);
+  enterTick(eng);
   render(eng, 1);
   assert.equal(voice0(eng).renderPitch, 0x5000 + (0x05 << 8), "classic J still <<8-scales its byte");
 });
@@ -1031,11 +1034,11 @@ test("`:` in BOTH effect slots of one row is inert — nothing left for it to ex
   ]);
   const bare = makeWideEngine();
   loadWideSong(bare, [{ row: 0, note: 0x5000, inst: 1 }]);
-  const bufA = new Uint8Array(TRACKER_CHUNK * 2);
-  const bufB = new Uint8Array(TRACKER_CHUNK * 2);
+  const bufA = new Uint8Array(SPAN * 2);
+  const bufB = new Uint8Array(SPAN * 2);
   for (let i = 0; i < 8; i++) {
-    withColons.renderChunk(0, bufA);
-    bare.renderChunk(0, bufB);
+    withColons.renderFrames(0, SPAN, bufA);
+    bare.renderFrames(0, SPAN, bufB);
     assert.deepEqual([...bufA], [...bufB], `chunk ${i} diverged`);
   }
 });

@@ -18,12 +18,12 @@
       "peak": 0.891
     },
     "play: every song of WHEN_AMBI": {
-      "file": "assets/demo_projects/WHEN_AMBI.taud",
+      "file": "test/corpus/WHEN_AMBI.taud",
       "chunks": 2100,
-      "f32": "4f3809b43e2236cb41ca629ff9904bbdbb5643552e7c375d4e7e12e17ffaf966",
-      "u8": "d0a6ab53b858c75973b17bf4dc7973fb236249613565bb327ba6597ef84535b7",
-      "notes": "b7cfe439c99d426bf76e0f51c377f632a5b0bd2625ea36fc15620abe7b7b41fc",
-      "peak": 0.903
+      "f32": "fa51d72cdae13c25d8b241992c0f27462762bfe5586c23e57bbd48e06aa547ca",
+      "u8": "8e774c7aff62f0ebf5c790edb503247a10ac533969486f30b7dce24233cea96c",
+      "notes": "1b236637d965117eebc209fa8efc9cfe3a3856ef5b307974d26b4dc122566a69",
+      "peak": 0.892
     },
     "jam on a stopped transport": {
       "file": "assets/demo_projects/Huygens_clock.taud",
@@ -106,12 +106,12 @@
       "peak": 0.557
     },
     "the song's parameters moved under playback": {
-      "file": "assets/demo_projects/WHEN_AMBI.taud",
+      "file": "test/corpus/WHEN_AMBI.taud",
       "chunks": 830,
-      "f32": "01a685be9f3cdaea79f1398da7f126e40ec0a7c5561505af9c5e879ff12c63ce",
-      "u8": "a25e7967fbb0dc5d5b10dd8ed2f19641847ebdd020436d0a61a1445724bc33ae",
-      "notes": "b3aeadb719162efecc4dec3080efcf2d07c7812512b0850f535650f21ecc2001",
-      "peak": 0.214
+      "f32": "5a56499a0366eb6e07a9845230370a1759f41d7631e1cd99b3cd28c098495d2d",
+      "u8": "ed0b8203a5d0892a54bc93f25212706c24b9f640d39b9008c36dedbcfe5d99fd",
+      "notes": "4747a2e7ecd0bb65f0d652fbc0c42a3177956969f273008c8221404907bb2b19",
+      "peak": 0.196
     },
     "an instrument re-uploaded while its notes sound": {
       "file": "assets/demo_projects/Huygens_clock.taud",
@@ -138,12 +138,12 @@
       "peak": 0.413
     },
     "the master strip metering a surround song, field and speakers": {
-      "file": "assets/demo_projects/WHEN_AMBI.taud",
+      "file": "test/corpus/WHEN_AMBI.taud",
       "chunks": 1140,
-      "f32": "cae7034885a9638e283014bd76ec7e2addbae3dcc2667a5d356f28bf961ff377",
-      "u8": "0a9b929819d5eb2072a200b4eebe307afc088de80c035a1b3fd06d749672d371",
-      "notes": "a4c683fbc7143ab848b7d6a63e34f21812b829164137cae4dac15506aad32bcf",
-      "peak": 0.795
+      "f32": "1e173883ed3e7a120665942552f02ab93d95d4bed3a03b7e84fde90d0ed15e77",
+      "u8": "3166855e7d8a78375cb3ca5b5af65a0b33efab6becf625919ce77cca269d64a1",
+      "notes": "b1b480cdb31c3e3bf9ece6e216fd3ff126b10a46f87a1b58e0a24b13b3d1c292",
+      "peak": 0.75
     },
     "the Mixing tab's meters on two instruments' chains": {
       "file": "assets/demo_projects/Zeta_valley.taud",

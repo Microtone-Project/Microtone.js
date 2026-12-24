@@ -13,7 +13,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, SAMPLING_RATE } from "../../core/engine/constants.js";
+import { SAMPLING_RATE } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import { buildFormantRecord } from "../../core/engine/inst.js";
 import * as F from "../../core/engine/formant.js";
 import {
@@ -90,7 +91,7 @@ function sungPerRow(cells, rows, { lyric = entry(), hook = null, chaseTo = null 
   eng.setCuePosition(0, 0);
   if (chaseTo !== null) { eng.play(0); eng.chaseTrackerRow(0, 0, chaseTo); } else eng.play(0);
   const ts = eng.playheads[0].trackerState;
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const perRow = Math.round((SAMPLING_RATE * 20) / 1000);
   const sung = [];
   const inst = eng.instruments[1];
@@ -100,7 +101,7 @@ function sungPerRow(cells, rows, { lyric = entry(), hook = null, chaseTo = null 
     if (hook) hook(r, eng);
     // Read in the middle of the row, well clear of its neighbours' events.
     const mid = (r - r0) * perRow + perRow / 2;
-    while (done < mid) { eng.renderChunk(0, out); done += TRACKER_CHUNK; }
+    while (done < mid) { eng.renderFrames(0, SPAN, out); done += SPAN; }
     const st = ts.voices[0].formant;
     sung.push(st === null || inst.lyric === null ? -1 : inst.lyric.indexOf(st.patch));
   }

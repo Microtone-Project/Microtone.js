@@ -10,11 +10,11 @@ import en from "../../src/ui/lang/en.js";
 
 test("a debug label: the key whole, the English cut with an ellipsis", () => {
   assert.equal(debugLabel("topbar.playSong", "Song"), "[topbar.playSong] Song");
-  const long = debugLabel("topbar.playSongTitle", "Play from start (Shift+Space)");
-  assert.ok(long.startsWith("[topbar.playSongTitle] Play from"));
-  assert.ok(long.endsWith("…"));
-  assert.equal([...long.slice("[topbar.playSongTitle] ".length)].length, DEBUG_ENGLISH_CHARS);
-  assert.equal(debugLabel("x.y", "line one\nline two"), "[x.y] line one line…", "line breaks fold to spaces");
+  const fits = "가".repeat(DEBUG_ENGLISH_CHARS);
+  assert.equal(debugLabel("x.y", fits), `[x.y] ${fits}`, "as long as the limit is whole");
+  assert.equal(debugLabel("x.y", fits + "나"), `[x.y] ${"가".repeat(DEBUG_ENGLISH_CHARS - 1)}…`,
+    "one more is cut, the ellipsis inside the limit");
+  assert.equal(debugLabel("x.y", "line one\nline two"), "[x.y] line one line two", "line breaks fold to spaces");
   assert.equal(debugLabel("css.font", ""), "[css.font]");
   assert.equal(debugLabel("no.such", undefined), "[no.such] (no English)");
 });
@@ -35,7 +35,7 @@ test("?lang=debug: t() labels every string, placeholders filled, and the picker 
     assert.ok(DEBUG_LANG in pickerLangs());
     assert.equal(t("topbar.playSong"), "[topbar.playSong] Song");
     assert.equal(t("imix.unisDetune", { c: 5 }), "[imix.unisDetune] Detune (±5 ¢)", "the English with its placeholders filled");
-    assert.equal(t("ctx.muteTitle", { ch: 7 }), "[ctx.muteTitle] Silence lane…");
+    assert.equal(t("ctx.muteTitle", { ch: 7 }), "[ctx.muteTitle] Silence lane 7 (click the header)");
     assert.equal(t("no.such.key"), "[no.such.key] (no English)");
     assert.equal(await changeLang("en"), true);
     assert.equal(t("topbar.playSong"), "Song");

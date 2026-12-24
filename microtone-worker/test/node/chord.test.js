@@ -251,7 +251,7 @@ test("each tuning's higher limits are its new, well-approximated harmonics", () 
   assert.ok([9, 13, 15, 17, 21, 23, 31, 33, 35].every((h) => Math.abs(hErr(23, h)) <= 7.5));
   assert.ok(Math.abs(hErr(23, 25)) >= 9.9 && Math.abs(hErr(22, 7)) > 12);
   // and every limit offered anywhere obeys the rule
-  for (let edo = 5; edo <= 96; edo++) {
+  for (let edo = 5; edo <= 100; edo++) {
     const good = [];
     for (let h = 3; h <= 35; h += 2) {
       const e = Math.abs(hErr(edo, h));
@@ -259,7 +259,7 @@ test("each tuning's higher limits are its new, well-approximated harmonics", () 
     }
     const isNew = (h) => !good.some((a) => a < h && h % a === 0 && good.includes(h / a));
     const offered = hlLimits(edo);
-    if (edo > 53 && edo !== 96) {
+    if (edo > 96) {
       assert.deepEqual(offered, [], `${edo}-TET is not in the range`);
       continue;
     }
@@ -394,7 +394,7 @@ test("a neutral third is half the fifth, inside the wiki's 341-361 ¢ band", () 
   // two degrees either side when it is odd — the wiki's artoneutral (11/9) and
   // tendoneutral (16/13) — provided both are within 12 ¢ of the centre.
   const want = {};
-  for (const edo of [...Array.from({ length: 43 }, (_, i) => 11 + i), 96]) {
+  for (let edo = 11; edo <= 96; edo++) {
     const { fifth, proper, L, s } = diatonic(edo);
     const centre = (fifth * 1200) / (2 * edo);
     if (!proper || L === s || centre < 341 || centre > 361) continue;

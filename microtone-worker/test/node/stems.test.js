@@ -203,7 +203,9 @@ test("renderStemsAsync honours the cap, reports progress and can be aborted", as
   const doc = renderable("WHEN");
   const r = await renderStemsAsync(doc, 0, 2, { mode: "instrument", yieldMs: 0 });
   assert.ok(r.stems.length > 0, "produced tracks");
-  assert.equal(r.frames, 2 * SAMPLING_RATE, "stopped at the cap");
+  // The cap is met in whole chunks, as the mixdown meets it (offline-render.js),
+  // so the stems and the mix of a capped song are one length.
+  assert.equal(r.frames, Math.ceil((2 * SAMPLING_RATE) / TRACKER_CHUNK) * TRACKER_CHUNK, "stopped at the cap");
   for (const s of r.stems) assert.equal(s.buf.length, r.frames, "tracks are trimmed to the render");
 
   const ctrl = new AbortController();

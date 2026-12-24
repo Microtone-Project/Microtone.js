@@ -13,7 +13,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { TRACKER_CHUNK, SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SAMPLING_RATE, setSamplingRate } from "../../core/engine/constants.js";
+import { SPAN } from "../fixtures/span.js";
 import {
   buildMetaRecord, makeMetaLayer, decodeFmProgram, defaultFmProgram, fmRecordBytes,
   TaudInst, FmOp, FM_WORD_MOD, FM_WORD_FB, FM_MAX_OPERATORS, FM_BUDGET_BYTES,
@@ -90,13 +91,13 @@ function loadSong(eng, rows) {
   return eng;
 }
 
-const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / TRACKER_CHUNK;
+const CHUNKS_PER_TICK = (SAMPLING_RATE * 2.5) / 125 / SPAN;
 assert.ok(Number.isInteger(CHUNKS_PER_TICK));
 
-/** Render `chunks` chunks, returning the interleaved U8 of the LAST one. */
-function render(eng, chunks) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
-  for (let i = 0; i < chunks; i++) eng.renderChunk(0, out);
+/** Render `spans` spans, returning the interleaved U8 of the LAST one. */
+function render(eng, spans) {
+  const out = new Uint8Array(SPAN * 2);
+  for (let i = 0; i < spans; i++) eng.renderFrames(0, SPAN, out);
   return out;
 }
 
@@ -109,7 +110,7 @@ const liveOperators = (eng) => operators(eng).filter((v) => v.fmParent === voice
 const ghostRacks = (eng) =>
   ts0(eng).backgroundVoices.filter((v) => v.fmRig !== null && v.active);
 
-/** Peak deflection from the U8 midpoint over one rendered chunk. */
+/** Peak deflection from the U8 midpoint over one rendered span. */
 function peak(out) {
   let m = 0;
   for (let i = 0; i < out.length; i += 2) m = Math.max(m, Math.abs(out[i] - 128));
@@ -247,8 +248,11 @@ test("modulation moves the read, not the trajectory", () => {
   loadSong(modulated, [{ row: 0, note: 0x5000, inst: 3 }]);
   render(modulated, 4);
 
-  assert.equal(voice0(modulated).samplePos, voice0(straight).samplePos,
-    "the carrier is exactly where it would have been unmodulated");
+  // Round the 256-frame cycle: a rack with a modulator walks in oversampled
+  // sub-steps (spec §5.5.1), whose sum may stop a rounding short of the wrap.
+  const apart = Math.abs(voice0(modulated).samplePos - voice0(straight).samplePos);
+  assert.ok(Math.min(apart, 256 - apart) < 1e-9,
+    `the carrier is where it would have been unmodulated (${apart} frames apart)`);
 });
 
 test("modulation changes the SIGNAL", () => {
@@ -459,11 +463,11 @@ test("the ADD word sums two carriers", () => {
 
 /** `samples` frames of the LEFT lane, as ±1 floats. */
 function renderMono(eng, samples) {
-  const out = new Uint8Array(TRACKER_CHUNK * 2);
+  const out = new Uint8Array(SPAN * 2);
   const buf = new Float64Array(samples);
   for (let n = 0; n < samples;) {
-    eng.renderChunk(0, out);
-    for (let i = 0; i < TRACKER_CHUNK && n < samples; i++, n++) {
+    eng.renderFrames(0, SPAN, out);
+    for (let i = 0; i < SPAN && n < samples; i++, n++) {
       buf[n] = (out[i * 2] - 128) / 128;
     }
   }

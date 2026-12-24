@@ -7,6 +7,7 @@ import { parseTaud, v1CueToWords, cueInstructionWords } from "../../core/format/
 import { writeTaud } from "../../core/format/taud-write.js";
 import { SAMPLEINST_SIZE, CUE_EMPTY, TAUD_HEADER_SIZE, CAPTURE_SIGNATURE, appSignature } from "../../core/format/taud-const.js";
 import { BPM_MIN, BPM_MAX } from "../../core/engine/constants.js";
+import { SURROUND_SPATIAL } from "../../core/engine/spatial.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const corpusFiles = (await readdir(corpusDir)).filter((f) => f.endsWith(".taud")).sort();
@@ -31,7 +32,7 @@ for (const name of corpusFiles) {
   test(`parse ${name}`, async () => {
     const doc = parseTaud(await readFile(corpusDir + name));
     assert.equal(doc.kind, "taud");
-    assert.ok(doc.fmtVer === 1 || doc.fmtVer === 2, `fmtVer ${doc.fmtVer}`);
+    assert.ok([1, 2, 3].includes(doc.fmtVer), `fmtVer ${doc.fmtVer}`);
     assert.equal(doc.sampleInstImage.length, SAMPLEINST_SIZE);
     assert.ok(doc.songs.length >= 1);
     for (const song of doc.songs) {
@@ -55,7 +56,7 @@ for (const name of corpusFiles) {
 
     assert.equal(doc2.kind, doc.kind);
     assert.equal(doc2.is64Channel, doc.is64Channel);
-    assert.equal(doc2.fmtVer, 2); // always saved as v2
+    assert.equal(doc2.fmtVer, doc.fmtVer === 3 ? 3 : 2); // v1 is saved as v2
     eqBytes(doc2.sampleInstImage, doc.sampleInstImage, "sampleInstImage");
 
     assert.equal(doc2.songs.length, doc.songs.length);
@@ -98,10 +99,10 @@ for (const name of corpusFiles) {
 }
 
 test("BPM bit 9 is byte 28's bit 7, beside the surround model", async () => {
-  const path = fileURLToPath(new URL("../../assets/demo_projects/WHEN_AMBI.taud", import.meta.url));
+  const path = fileURLToPath(new URL("../../assets/demo_projects/Huygens_clock.taud", import.meta.url));
   const doc = parseTaud(await readFile(path));
-  const ss = doc.songs[0].surroundModel;
-  assert.notEqual(ss, 0, "a surround song, so byte 28 carries both");
+  const ss = SURROUND_SPATIAL;
+  doc.songs[0].surroundModel = ss; // a surround song, so byte 28 carries both
   for (const bpm of [BPM_MIN, 280, 281, 535, 536, 537, 791, 1045, 1047, BPM_MAX]) {
     doc.songs[0].bpm = bpm;
     const file = writeTaud(doc);
@@ -128,7 +129,7 @@ test("the app's signature: the Qt desktop build's when its shell names one, else
     assert.equal(appSignature({ __MICROTONE_NATIVE__: { signature: bad } }), CAPTURE_SIGNATURE, `${bad} is not fourteen bytes`);
   }
   // A file keeps the signature it has; only one without a valid one is stamped.
-  const path = fileURLToPath(new URL("../../assets/demo_projects/WHEN_AMBI.taud", import.meta.url));
+  const path = fileURLToPath(new URL("../../assets/demo_projects/Huygens_clock.taud", import.meta.url));
   const doc = parseTaud(await readFile(path));
   const sigOf = (file) => String.fromCharCode(...file.subarray(18, 32));
   assert.equal(sigOf(writeTaud(doc)), doc.signature);

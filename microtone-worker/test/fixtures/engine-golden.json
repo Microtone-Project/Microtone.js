@@ -76,17 +76,17 @@
       "f32": "074cf0f5181f6154f23e05ca1de7cd6e1e653c65d516c83115e244ac758b2264"
     },
     "WHEN_AMBI": {
-      "file": "assets/demo_projects/WHEN_AMBI.taud",
+      "file": "test/corpus/WHEN_AMBI.taud",
       "frames": 960000,
-      "u8": "a35d1ed337b6148030cdcf2ea3beae0b2ce5c27daec298477ac37c75bf77b7f5",
-      "f32": "ec7f2fba82a0f255d6a7fdca8304b7594457150e93ae487a10c30d6ddbed973d"
+      "u8": "15a80c008b508aee5f48f8187391d5ec5ef9b733d8a2515f362c30369d7cb1a0",
+      "f32": "db23324a888b84583d4cace6aaf0a40b3c24dd64fc1fe6c67630fa3b93f199d9"
     },
     "WHEN_AMBI@binaural": {
-      "file": "assets/demo_projects/WHEN_AMBI.taud",
+      "file": "test/corpus/WHEN_AMBI.taud",
       "monitor": 1,
       "frames": 960000,
-      "u8": "2301f89ecabe0fc3e6ecdf300aeb0d82942af2b92c303b7e3f69bcdf086df491",
-      "f32": "cc5f64a7b6aed7ad7768185f4072a8ea3d0c7297f3193eb404ff6a1e5cf049d6"
+      "u8": "f1f972341c3374a37ac27576fca9d5944283902dc29e9bd3a2b19ea640e76bca",
+      "f32": "663eafc5709803076ebd606bf1ae86692a4621c54bfafecad0b38ae2d5a48699"
     },
     "Huygens_clock": {
       "file": "assets/demo_projects/Huygens_clock.taud",
@@ -102,11 +102,11 @@
       "f32": "a8eda853ec1f0c5551e49625162fef377746cbcffebcc04d8c3b2cb531a57e90"
     },
     "WHEN_AMBI@imix": {
-      "file": "assets/demo_projects/WHEN_AMBI.taud",
+      "file": "test/corpus/WHEN_AMBI.taud",
       "imix": true,
       "frames": 960000,
-      "u8": "7601d0db22da0bf6013eee74d4bfd61b873bc7fbef8c65337d11f617283297cf",
-      "f32": "8c32835e52f686f671410da1deb69e9369f7efb5e47d66638a5cc5234dc73580"
+      "u8": "dd9698e0df1e5c5c621e2bdd4b0b14fa18192e56bf04504075765a1e889f0dc7",
+      "f32": "9482242b7c07fb30487d0c2afa60834ce8be5c27055ed2a66cf4e17d9a69c4aa"
     },
     "Huygens_clock@imixbus": {
       "file": "assets/demo_projects/Huygens_clock.taud",

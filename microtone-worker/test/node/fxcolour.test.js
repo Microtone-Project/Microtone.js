@@ -68,7 +68,7 @@ test("T picks one of three layouts from its form", () => {
 test("S is multiplexed — the sub-command nibble takes the OPCODE's ink", () => {
   // 120.3: "S" and its selector are one two-character command, so they share
   // one colour; only what follows is argument.
-  assert.equal(map(fx("s"), 0x3100), "o1.."); // S $3x00 vibrato waveform
+  assert.equal(map(fx("s"), 0x3100), "o122"); // S $3xyy vibrato waveform, phase and shape
   assert.equal(map(fx("s"), 0xc400), "o1.."); // S $Cx00 note cut
   assert.equal(map(fx("s"), 0x8040), "o111"); // S $80xx pan — 9-bit angle, one field
   assert.equal(map(fx("s"), 0xd123), "o123"); // S $Dxny delay, action, action delay

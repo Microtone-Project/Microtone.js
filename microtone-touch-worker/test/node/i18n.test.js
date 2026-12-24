@@ -9,6 +9,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 import en from "../../src/lang/en.js";
+import es from "../../src/lang/es.js";
 import ko from "../../src/lang/ko.js";
 import { LANGS, phoneLang, t, tHtml, html, plural } from "../../src/i18n.js";
 import { PRESETS, DRUMS } from "../../core/sketch/pack.js";
@@ -17,7 +18,9 @@ import { TUNINGS, FX, FX_IDS } from "../../src/sketch.js";
 import { message } from "../../src/saving.js";
 
 const SITE = new URL("../../", import.meta.url);
-const TABLES = { en, ko };
+const TABLES = { en, es, ko };
+/** Still being translated: what such a table lacks shows in English (t()). */
+const PARTIAL = new Set(["es"]);
 const read = (path) => readFileSync(new URL(path, SITE), "utf8");
 const indexHtml = read("index.html");
 
@@ -32,7 +35,7 @@ test("i18n: every language is registered, and has a table", () => {
 test("i18n: every language says everything en.js says, and nothing else", () => {
   for (const [code, table] of Object.entries(TABLES)) {
     assert.deepEqual(Object.keys(table).filter((k) => !(k in en)), [], `${code}: keys en.js does not have`);
-    assert.deepEqual(Object.keys(en).filter((k) => !(k in table)), [], `${code}: keys missing`);
+    if (!PARTIAL.has(code)) assert.deepEqual(Object.keys(en).filter((k) => !(k in table)), [], `${code}: keys missing`);
     for (const [k, v] of Object.entries(table)) {
       assert.equal(typeof v, "string", `${code} ${k}`);
       assert.ok(v.length > 0, `${code} ${k} is empty`);
@@ -44,9 +47,13 @@ test("i18n: every language says everything en.js says, and nothing else", () => 
 test("i18n: a translation is a translation — only notation stays as it is", () => {
   // Codes, marks and figures that read the same in every language.
   const SAME = /\.short$|^cell\.off$|^edit\.fx$|^menu\.bpm$|^tuning\.edo$|^files\.kb$/;
+  // Names, and words the language spells as English does.
+  const SHARED = {
+    es: new Set(["layout.wicki", "layout.bosanquet", "tuning.bp", "preset.piano", "fx.vibrato", "tempo.title", "files.bytes"]),
+  };
   for (const [code, table] of Object.entries(TABLES)) {
     if (code === "en") continue;
-    const untranslated = Object.keys(en).filter((k) => !SAME.test(k) && table[k] === en[k]);
+    const untranslated = Object.keys(en).filter((k) => !SAME.test(k) && !SHARED[code]?.has(k) && table[k] === en[k]);
     assert.deepEqual(untranslated, [], `${code}: still in English`);
   }
 });
@@ -201,11 +208,12 @@ test("i18n: the veil speaks the page's language before any module runs", () => {
   const { words } = earlyWords();
   assert.ok(words["veil.loading"], "Loading… is among them");
   for (const [key, forms] of Object.entries(words)) {
-    assert.deepEqual(Object.keys(forms).sort(), Object.keys(LANGS).sort(), `${key} in every language`);
+    assert.deepEqual(Object.keys(forms).sort(), Object.keys(LANGS).filter((code) => key in TABLES[code]).sort(),
+      `${key} in every language that has it`);
     for (const [code, text] of Object.entries(forms)) assert.equal(text, TABLES[code][key], `${code} ${key}`);
   }
   for (const lang of [...Object.keys(LANGS), "xx"]) {
-    const table = TABLES[lang] ?? en;
+    const table = { ...en, ...TABLES[lang] };
     const { hint, noteShown, replaced } = runVeil(lang);
     assert.equal(hint, table["veil.loading"], lang);
     assert.ok(!noteShown && replaced === null, `${lang}: no note, and the address untouched, unless redirected`);
@@ -217,7 +225,7 @@ test("i18n: sent by microtone.cc's redirect, the veil says so — once — and o
     const { noteShown, parts, replaced } = runVeil(lang, "/?from=tracker");
     assert.ok(noteShown, lang);
     assert.ok(parts.length >= 2);
-    for (const p of parts) assert.equal(p.textContent, TABLES[lang][p.key], `${lang} ${p.key}`);
+    for (const p of parts) assert.equal(p.textContent, TABLES[lang][p.key] ?? en[p.key], `${lang} ${p.key}`);
     assert.equal(replaced, "/", "the parameter is spent");
   }
   assert.ok(!runVeil("en", "/?from=trackers").noteShown, "only the whole parameter");
