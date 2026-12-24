@@ -89,13 +89,9 @@ test("a remembered factor is restored, and a nonsense one is not", () => {
 test("the ladder steps both ways and stops at its ends", () => {
   store.clear();
   initZoom();
-  zoomStep(1);
-  assert.equal(zoomLabel(), "110%");
-  zoomStep(1);
-  assert.equal(zoomLabel(), "125%");
-  zoomStep(-1);
-  zoomStep(-1);
-  assert.equal(zoomLabel(), "100%");
+  const up = ["110%", "120%", "125%", "133%", "150%"];
+  for (const label of up) { zoomStep(1); assert.equal(zoomLabel(), label); }
+  for (const label of ["133%", "125%", "120%", "110%", "100%"]) { zoomStep(-1); assert.equal(zoomLabel(), label); }
 
   for (let i = 0; i < 40; i++) zoomStep(-1);
   assert.equal(canZoomOut(), false);
@@ -110,10 +106,22 @@ test("the ladder steps both ways and stops at its ends", () => {
 test("a factor off the ladder still steps to the next rung either way", () => {
   setUiZoom(1.18); // e.g. restored from a build whose ladder differed
   zoomStep(1);
-  assert.equal(zoomLabel(), "125%");
+  assert.equal(zoomLabel(), "120%");
   setUiZoom(1.18);
   zoomStep(-1);
   assert.equal(zoomLabel(), "110%");
+});
+
+test("133% is four thirds, and is still exactly that after a reload", () => {
+  store.clear();
+  initZoom();
+  while (zoomLabel() !== "133%") zoomStep(1);
+  assert.equal(uiZoom(), 4 / 3);
+  initZoom();
+  assert.equal(uiZoom(), 4 / 3);
+  zoomStep(-1);
+  assert.equal(zoomLabel(), "125%", "a restored rung is a rung, not a place just beside one");
+  resetZoom();
 });
 
 test("100% is forgotten rather than stored, so the default can still change", () => {

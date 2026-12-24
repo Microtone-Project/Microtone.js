@@ -175,6 +175,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - The Music Hub's player bar shows **Loading player…** and then **Loading song…** where it used to stay blank, and says so when one of them cannot be loaded.
 - Fixed: on a phone, the Music Hub's **Song** and **Expand** buttons were pushed off the bottom of the screen, so the full player could not be opened.
 
+**The interface zoom has two more steps, 120% and 133%.**
+
+- The **− 100% +** control in the top bar now goes 110%, 120%, 125%, 133%, 150%.
+
 **A new button in the Welcome page's Sites we like row: Calcophony.**
 
 - [Calcophony](https://calcophony.com/) is a scientific calculator for composers, for tempo modulation, polyrhythms, just-intonation ratios, the harmonic series and tuning.

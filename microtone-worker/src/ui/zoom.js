@@ -29,11 +29,12 @@
 //      and a hit test that works in RATIOS (`delta / rect.width`) needs
 //      nothing, since the factor cancels.
 //
-// The steps are the ones a browser offers, so the buttons feel like the
-// keyboard shortcut they stand in for. The choice is a per-browser preference
-// like the theme: remembered, never part of a document.
+// The steps are the ones browsers offer (Chromium's and Firefox's ladders put
+// together around 125%), so the buttons feel like the keyboard shortcut they
+// stand in for. The choice is a per-browser preference like the theme:
+// remembered, never part of a document.
 
-const STEPS = Object.freeze([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5]);
+const STEPS = Object.freeze([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 4 / 3, 1.5, 1.75, 2, 2.5]);
 const STORAGE_KEY = "microtone-zoom";
 const DEFAULT_ZOOM = 1;
 
