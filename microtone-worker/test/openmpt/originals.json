@@ -1,5 +1,5 @@
 {
- "commit": "9385b1fe4f-dirty",
+ "commit": "3f96d49916",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -92,7 +92,7 @@
     0.959
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/DoubleSlide.it": {
    "program": "it214",
@@ -106,7 +106,7 @@
     0.915
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/DoubleSlideCompatGxx.it": {
    "program": "it214",
@@ -120,7 +120,7 @@
     0.979
    ],
    "lagMs": 10,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/EnvLoopEscape.it": {
    "program": "it214sb",
@@ -134,7 +134,7 @@
     0.994
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/EnvLoops.it": {
    "program": "it214",
@@ -204,7 +204,7 @@
     0.991
    ],
    "lagMs": 10,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/FilterPortaSmpChange-InsMode.it": {
    "program": "it214",
@@ -288,7 +288,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/InitialNoteMemory.it": {
    "program": "it214",
@@ -568,7 +568,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/OffsetWithInstr.it": {
    "program": "it214",
@@ -610,7 +610,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/PanbrelloHold.it": {
    "program": "it214sb",
@@ -778,7 +778,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/PortaSampleCompat.it": {
    "program": "it214sb",
@@ -792,7 +792,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/RandomPan.it": {
    "program": "it214",
@@ -918,7 +918,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/SampleSustainAfterPortaInstrMode.it": {
    "program": "it214sb",
@@ -974,7 +974,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/SusAfterLoop.it": {
    "program": "it214",
@@ -1156,7 +1156,7 @@
     0.962
    ],
    "lagMs": 20,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/extreme-filter-test-1.it": {
    "program": "it214",
@@ -1170,7 +1170,7 @@
     0.993
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/extreme-filter-test-2.it": {
    "program": "it214",
@@ -1184,7 +1184,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/filter-7F.it": {
    "program": "it214",
@@ -1240,7 +1240,7 @@
     0.795
    ],
    "lagMs": 10,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/filter-reset.it": {
    "program": "it214",
@@ -1282,7 +1282,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/freqreset-noins.it": {
    "program": "it214sb",
@@ -1352,7 +1352,7 @@
     0.989
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/ins-flt-porta-reset.it": {
    "program": "it214",
@@ -1366,7 +1366,7 @@
     0.999
    ],
    "lagMs": 10,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/ins-oc.it": {
    "program": "it214",
@@ -1464,7 +1464,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/porta-offset.it": {
    "program": "it214",
@@ -1492,7 +1492,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/retrig.it": {
    "program": "it214",
@@ -1506,7 +1506,7 @@
     0.947
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/s77.it": {
    "program": "it214",
@@ -1674,7 +1674,7 @@
     0.975
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "it/tremolo.it": {
    "program": "it214",
@@ -2416,7 +2416,7 @@
     0.94
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/Arpeggio.xm": {
    "program": "ft2",
@@ -2528,7 +2528,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/EnvOff.xm": {
    "program": "ft2",
@@ -2682,7 +2682,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/NoteOff.xm": {
    "program": "ft2",
@@ -2696,7 +2696,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/NoteOff2.xm": {
    "program": "ft2",
@@ -2710,7 +2710,7 @@
     0.967
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/NoteOffFadeNoEnv.xm": {
    "program": "ft2",
@@ -2766,7 +2766,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/OffDelay.xm": {
    "program": "ft2",
@@ -2850,7 +2850,7 @@
     0.993
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/PanSlideMem.xm": {
    "program": "ft2",
@@ -2878,7 +2878,7 @@
     0.973
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/PanSustainRelease.xm": {
    "program": "ft2",
@@ -2948,7 +2948,7 @@
     0.968
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/PatLoop-Overflow.xm": {
    "program": "ft2",
@@ -2976,7 +2976,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/PatLoop-Weird.xm": {
    "program": "ft2",
@@ -3046,7 +3046,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/Porta-LinkMem.xm": {
    "program": "ft2",
@@ -3074,7 +3074,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/PortaDelay.xm": {
    "program": "ft2",
@@ -3102,7 +3102,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/PortaResetDirection.xm": {
    "program": "ft2",
@@ -3144,7 +3144,7 @@
     0.884
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/SampleChange.xm": {
    "program": "ft2",
@@ -3186,7 +3186,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/TonePortamentoMemory.xm": {
    "program": "ft2",
@@ -3200,7 +3200,7 @@
     0.992
    ],
    "lagMs": -10,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/TremoloVibrato.xm": {
    "program": "ft2",
@@ -3326,7 +3326,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/delay1.xm": {
    "program": "ft2",
@@ -3340,7 +3340,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/delay2.xm": {
    "program": "ft2",
@@ -3368,7 +3368,7 @@
     0.982
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/delaycut.xm": {
    "program": "ft2",
@@ -3382,7 +3382,7 @@
     0.994
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/envretrig.xm": {
    "program": "ft2",
@@ -3410,7 +3410,7 @@
     0.997
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/key_off.xm": {
    "program": "ft2",
@@ -3438,7 +3438,7 @@
     0.976
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/lowest.xm": {
    "program": "ft2",
@@ -3452,7 +3452,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f-dirty"
+   "since": "3f96d49916"
   },
   "xm/pathead.xm": {
    "program": "ft2",
