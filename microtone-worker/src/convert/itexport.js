@@ -44,6 +44,7 @@ import { isDefaultMastering } from "../../core/format/mastering-section.js";
 import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } from "../../core/format/loops-section.js";
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
+import { planShortenSong, SHORTEN_TEMPO_TOLERANCE } from "../doc/songrows.js";
 import {
   findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones,
   onTwelveToneGrid, LanePitch,
@@ -99,6 +100,8 @@ const OP = EffectOp;
 const NOTE_KEYOFF = 1, NOTE_CUT = 2, NOTE_FADE = 3, NOTE_FAST_FADE = 4;
 const SEL_SET = 0, SEL_UP = 1, SEL_DOWN = 2;
 const IT_NOTE_OFF = 255, IT_NOTE_CUT = 254, IT_NOTE_FADE = 246;
+/** S $Dxny's actions that end a note, by $n: key-off, cut, (none,) fade, lift. */
+const NOTE_ENDS = [IT_NOTE_OFF, IT_NOTE_CUT, undefined, IT_NOTE_FADE, IT_NOTE_OFF];
 /** An IT effect letter as its command number (A = 1). */
 const fx = (letter) => letter.charCodeAt(0) - 64;
 
@@ -487,7 +490,10 @@ function effectColumn(cell, st, ctx) {
           // S $D01y, a cut y ticks in with no delay, is IT's own SCy (the
           // import writes SCx so: IT's SCx cuts, Taud's S $Cx mutes).
           if (x === 0 && (lo >>> 4) === 1 && (lo & 0xf) !== 0) return { fx: fx("S"), arg: 0xc0 | (lo & 0xf) };
-          if (lo !== 0) rounded();         // IT's delay takes no follow-up action
+          // IT's delay takes no follow-up action ($n, $y ticks after it): one
+          // that ends the note is said on the next row, where that has room.
+          if (lo !== 0) rounded();
+          if ((lo & 0xf) !== 0 && x + (lo & 0xf) <= st.steps) st.ending = NOTE_ENDS[lo >>> 4] ?? -1;
           return x === 0 ? null : s(sub);
         case 0x8:
           if (x !== 0) { drop("S $8xxx"); return null; }
@@ -827,6 +833,16 @@ function itEnvelope(nodes, loopWord, susWord, kind, tps, counts) {
   return { bytes: out, on: true };
 }
 
+/** Impulse Tracker fades a note let go only from its volume envelope's end,
+ *  unless the envelope has a regular loop: then from the key-off, as Taud does
+ *  where the instrument's fade-out doesn't wait (engine spec §7.6). So such an
+ *  envelope is given a loop, on its last node, where it would stand anyway. */
+function fadeAtKeyOff(env) {
+  if ((env[0] & 3) !== 1) return;                // no envelope, or it loops
+  env[0] |= 2;
+  env[2] = env[3] = env[1] - 1;
+}
+
 /**
  * Which envelope nodes an IT envelope keeps, and their ticks. A segment
  * shorter than half a tick rounds to none, putting several nodes on one tick:
@@ -887,6 +903,71 @@ const cents = (units) => {
 
 // ── the export ──────────────────────────────────────────────────────────────
 
+/** The fastest tempo song `songIndex` plays at: its own, and every `T` in it. */
+function fastestTempo(song, wide) {
+  let bpm = song.bpm;
+  for (const rows of song.patterns) for (const cell of rows ?? []) {
+    for (const [op, arg] of [[cell.effect, cell.effectArg], ...(wide ? [[cell.effect2, cell.effectArg2]] : [])]) {
+      if (op !== OP.OP_T) continue;
+      const hi = arg >>> 8, lo = arg & 0xff;
+      if (hi >= 0xfc && lo !== 0) bpm = Math.max(bpm, 0x118 + (0xff - hi) * 0xff + lo);
+      else if (hi !== 0 && lo === 0) bpm = Math.max(bpm, hi + 0x19);
+    }
+  }
+  return bpm;
+}
+
+/** How many notes a song strikes: not a glide's, nor one delayed past its row. */
+function soundingNotes(song, wide) {
+  let speed = song.tickRate, n = 0;
+  for (const e of song.songMap().entries) for (let r = 0; r < e.rowLimit; r++) {
+    const row = [...song.cues[e.cue]].map((w) => song.patterns[w & 0x7fff]?.[r]).filter(Boolean);
+    const effects = (c) => [[c.effect, c.effectArg], ...(wide ? [[c.effect2, c.effectArg2]] : [])];
+    for (const c of row) for (const [op, arg] of effects(c)) if (op === OP.OP_A && arg >>> 8) speed = arg >>> 8;
+    for (const c of row) if (c.note >= 0x20 && !effects(c).some(([op, arg]) => op === OP.OP_G || op === OP.OP_L ||
+      (op === OP.OP_S && arg >>> 12 === 0xd && ((arg >>> 8) & 0xf) >= speed))) n++;
+  }
+  return n;
+}
+
+/**
+ * A song faster than IT's 255 BPM, at a tempo IT has: every speed and every
+ * tempo scaled alike, so that a row lasts as long as it did (280 BPM at speed 14
+ * is 240 at 12), and where the speed has no ticks to give for that, with rows
+ * folded together too, what the dropped ones held a note delay in (404 at
+ * speed 3 is 202 at 3, two rows in one). Both are Shorten song…'s "speed, then
+ * BPM" (songrows.js planShortenSong); of the ways there are, the one that loses
+ * the fewest notes, and folds the fewest rows. Cut off at 255 instead, the song
+ * would play slow; but 256 BPM is 255 as near as anyone hears. {doc, fold: {n,
+ * bpm, to, speed, lost}}, `fold` null where nothing had to be done or could.
+ */
+function inTempo(doc, songIndex) {
+  const song = doc.songs[songIndex], bpm = fastestTempo(song, doc.wideCells), rows = song.songMap().totalRows;
+  if (bpm * (1 - SHORTEN_TEMPO_TOLERANCE) <= BPM_MAX || rows === 0) return { doc, fold: null };
+  const notes = soundingNotes(song, doc.wideCells);
+  let best = null;
+  for (let n = 1, tried = 0; n <= 16 && tried < 4; n++) {
+    const plan = planShortenSong(song, n, { wide: doc.wideCells, tempo: "bpm", retime: true, instruments: doc.instruments, laneCount: IT_CHANNELS });
+    if (!plan) continue;
+    const s = Object.assign(Object.create(song), { patterns: plan.patterns, cues: plan.cues,
+      tickRate: plan.tickRate ?? song.tickRate, bpm: plan.bpm ?? song.bpm, numVoices: plan.numVoices ?? song.numVoices });
+    if (fastestTempo(s, doc.wideCells) > BPM_MAX) continue;
+    tried++;
+    const length = (x) => (x.songMap().totalRows * x.tickRate) / x.bpm;
+    // (Cues that do not divide by n would leave rows too long; and a tick a row
+    // leaves nothing to slide or delay by.)
+    const bad = Math.max(0, notes - soundingNotes(s, doc.wideCells)) +
+      (Math.abs(length(s) / length(song) - 1) > 2 * SHORTEN_TEMPO_TOLERANCE || (s.tickRate < 2 && song.tickRate >= 2) ? notes : 0);
+    if (best === null || bad < best.bad) best = { n, s, bad };
+    if (bad === 0) break;
+  }
+  if (best === null) return { doc, fold: null };
+  const view = Object.create(doc);
+  view.songs = doc.songs.map((s, i) => (i === songIndex ? best.s : s));
+  view.is64Channel = true;        // the notes that found no room in their lane may stand past the 32nd
+  return { doc: view, fold: { n: best.n, bpm: song.bpm, to: best.s.bpm, speed: best.s.tickRate, lost: Math.max(0, notes - soundingNotes(best.s, doc.wideCells)) } };
+}
+
 /**
  * Export one song. Returns {title, errors, warnings, bytes} — `bytes` is the
  * .it, or null when any error stands (nothing is written then).
@@ -895,7 +976,9 @@ export function exportItSong(doc, songIndex, opts = {}) {
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
-  const narrowed = narrowedForExport(doc, songIndex), whole = doc;
+  opts.tempo ??= inTempo(doc, songIndex);         // (kept by the coarser attempts, whose `doc` is a narrow view)
+  const { doc: whole, fold } = opts.tempo;
+  const narrowed = narrowedForExport(whole, songIndex);
   doc = narrowed.doc;
   opts.bounces ??= new Map();     // one render per instrument and note, whatever the attempt
   const song = doc.songs[songIndex];
@@ -919,6 +1002,10 @@ export function exportItSong(doc, songIndex, opts = {}) {
   if (orders > IT_ORDERS) errors.add("orders", { n: orders });
   if (errors.size > 0) return { title, errors: errors.list(), warnings: warnings.list(), bytes: null };
 
+  if (fold !== null) {
+    warnings.add(fold.n > 1 ? "tempoFolded" : "tempoScaled", { n: fold.n, bpm: fold.bpm, to: fold.to, speed: fold.speed });
+    if (fold.lost > 0) warnings.add("tempoLost", { n: fold.lost });
+  }
   if (song.bpm < BPM_MIN || song.bpm > BPM_MAX) warnings.add("tempo", { bpm: song.bpm });
   if ((song.surroundModel ?? 0) !== 0) warnings.add("surround");
   if (!isDefaultMastering(doc.mastering(songIndex))) warnings.add("mastering");
@@ -956,6 +1043,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
     goal: null, debt: new GlideDebt(),     // a glide's note, and what of it had no room
     scale: 1, rest: 0,     // Amiga slides: the sample's tuning, and what rounding a slide left
     hu: { speed: 0, depth: 0, fine: false, wide: false },
+    ending: -1, steps: 0,  // the note a row's S $Dxny leaves to be ended on the next, the row's ticks but one
     wave: [0, 0, 0],   // the S3x, S4x and S5x waveforms in force (IT starts at 0)
   }));
   const grid = [];
@@ -970,6 +1058,9 @@ export function exportItSong(doc, songIndex, opts = {}) {
         const it = { note: -1, taudNote: 0, slot: 0, inst: 0, vol: 0, porta: false, vc: -1, fx: 0, arg: 0 };
         out.push(it);
         const cell = rows?.[r];
+        if (st.ending >= 0 && !(cell?.note || cell?.inst)) it.note = st.ending;
+        st.ending = -1;
+        st.steps = glides.steps[c][r];
         // A glide under way moves on this row, whatever is on it: Taud's go on
         // by themselves and IT's do not.
         const moves = glides.moves[c][ch][r], reach = st.mem.g * glides.steps[c][r];
@@ -1050,6 +1141,18 @@ export function exportItSong(doc, songIndex, opts = {}) {
           if (s >>> 12 === 3) st.hu.wide = (s & LFO_COMMAND_WIDE) !== 0;
         }
         let main = effectColumn(cell, st, ctx);
+        const second = cell.second ?? [0, 0];
+        if (cell.fx === OP.OP_M && second[0] === OP.OP_M) {
+          // Two lane volumes in a row (Shorten writes them): the second stands.
+          main = effectColumn({ ...cell, arg: second[1], lane8: (second[1] >>> 8) & 0xff }, st, ctx);
+          seconds.kept.add(cell.from);
+        } else if (second[0] === OP.OP_S && second[1] >>> 8 === 0xd0) {
+          // An S $D0ny delays nothing: a note's end, for the next row (or for this
+          // one's own SCy, where the slot is free).
+          const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
+          if (beside === null || main === null) { main ??= beside; seconds.kept.add(cell.from); }
+          else if (st.steps >= (second[1] & 0xf)) { st.ending = IT_NOTE_CUT; rounded(); seconds.kept.add(cell.from); }
+        }
         if (cell.lfo2 !== undefined) {
           // A waveform beside the effect (an importer writes one beside a
           // vibrato): nothing to write when IT already plays that shape there,
@@ -1093,6 +1196,13 @@ export function exportItSong(doc, songIndex, opts = {}) {
           st.pan = panPlus(st.axis, st.shift);
           pan = panSet(st.pan);
         }
+        // What sets the channel's own pan or volume holds until the note, so
+        // where this row has no room it is said on the one before, unless a note
+        // is struck there.
+        const rowBefore = () => {
+          const b = r > 0 ? out[r - 1] : c > 0 && infos[c - 1].flow === null ? grid[c - 1].chans[ch].at(-1) : null;
+          return b && b.taudNote === 0 ? b : null;
+        };
         let vc = -1;
         if (vol) {
           if (vol.alt && main === null) main = vol.alt;
@@ -1101,11 +1211,18 @@ export function exportItSong(doc, songIndex, opts = {}) {
         if (pan) {
           if (pan.set && vc < 0) vc = pan.vc;
           else if (main === null) main = pan.set ? pan.alt : pan;
+          else if (pan.set && rowBefore()?.vc < 0) rowBefore().vc = pan.vc;
+          else if (pan.set && rowBefore()?.fx === 0) Object.assign(rowBefore(), { fx: pan.alt.fx, arg: pan.alt.arg });
           else counts.dropped++;
         }
         // A G and another command in the two effect slots, or a glide under way
         // beside anything: IT's volume column glides too.
-        const second = cell.second ?? [0, 0];
+        // An M beside a note delay goes a row ahead as well, and the delay stays.
+        if (main?.fx === fx("M") && second[0] === OP.OP_S && second[1] >>> 12 === 0xd && second[1] >>> 8 !== 0xd0 && rowBefore()?.fx === 0) {
+          Object.assign(rowBefore(), { fx: main.fx, arg: main.arg });
+          main = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
+          seconds.kept.add(cell.from);
+        }
         // (The last order's break goes on in the first one by itself.)
         if (c === orders - 1 && cell.fx === OP.OP_C && cell.arg > 0 && second[0] === OP.OP_B && second[1] === 0) {
           seconds.kept.add(cell.from);
@@ -1489,6 +1606,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
         : roles.pitch ? itEnvelope(...roles.pitch, "pitch", tpsOf, counts)
         : itEnvelope(null, 0, 0, "pitch", tpsOf, counts);
       fadeout = zone?.hasExtra ? zone.fadeoutStep : fadeoutOf(inst);
+      if (!inst.fadeWaits && fadeout > 0) fadeAtKeyOff(volEnv.bytes);
       filter = zone?.hasExtra
         ? itFilter(zone.filterSfMode, zone.extraCutoff, zone.extraResonance)
         : itFilter(inst.filterSfMode, inst.defaultCutoff16, inst.defaultResonance16);
@@ -1687,7 +1805,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
     title, errors: [], warnings: warnings.list(),
     bytes: writeIt({
       title: latin1(storedTitle, 26),
-      highlight: [meta?.beatPri || 4, meta?.beatSec || 16],
+      highlight: [meta?.beatPri || 4, meta?.beatSec || 16].map((b) => Math.max(1, Math.round(b / (fold?.n ?? 1)))),
       linear, speed, tempo,
       globalVolume: clamp(Math.round((song.globalVolume * 128) / 255), 0, 128),
       mixVolume: clamp(Math.round((song.mixingVolume * 128) / 255), 0, 128),

@@ -2545,7 +2545,9 @@ test("it2taud reads the keyboard at IMPI+0x40, and its note column rides a patch
   }) })));
   const inst = doc.instruments[1];
   const semi = 4096 / 12;
-  const runs = inst.extraPatches.map((p) => [p.pitchStart, p.pitchEnd, p.sampleDetune]);
+  // A detune a step or two off a semitone, and a rate that makes good the rest.
+  const cents = (p) => 1200 * Math.log2(p.samplingRate / IT_SMP.c5) + p.sampleDetune * 1200 / 4096;
+  const runs = inst.extraPatches.map((p) => [p.pitchStart, p.pitchEnd, Math.round(cents(p) * 10) / 10]);
   // TAUD_C4 = IT C-5; a range runs through the whole of its last note word,
   // so its ends are the words that hold the keys' pitches.
   const key = (k) => Math.floor(0x5000 + (k - 60) * semi);
@@ -2553,7 +2555,7 @@ test("it2taud reads the keyboard at IMPI+0x40, and its note column rides a patch
   // those need a patch; key 119 maps to itself, which the base record serves.
   assert.deepEqual(runs, [
     [0, key(59), 0],
-    [key(60), key(118), Math.round(semi)],
+    [key(60), key(118), 100],
   ]);
   assert.equal(inst.samplePtr, inst.extraPatches[1].samplePtr, "the base record is sample 2");
 });
@@ -3414,6 +3416,23 @@ test("xm2taud: with Amiga frequencies a slide counts the periods of the sample's
   near([Math.min(...cents.slice(150))], [-199], [5]);
 });
 
+test("mod2taud, xm2taud: E71's tremolo ramp is up, then down from the volume; backwards past half a vibrato", () => {
+  // ProTracker_v1.1b_CIA.s mt_tre_rampdown reads n_vibratopos; TremoloVibrato.xm in FT2 2.09.
+  // At speed 6 a 72F moves 40 of its 256 steps a row, so 3 rows go by in each half.
+  const UP = 0x4880, DOWN = 0x4100, trem = [7, 0x2f];
+  const waves = (cells) => cells.map((c) => [c.op, c.op2].includes(0x1b) ? (c.op === 0x1c ? c.arg : c.arg2) : 0);
+  const rows = (start) => Object.fromEntries(Array.from({ length: 6 }, (_, i) => [start + i, trem]));
+  const mod = (cells) => waves(laneCells(modToTaud(makeModPatterns([Object.fromEntries(Object.entries({ 0: [0xe, 0x71], ...cells }).map(([r, [c, a]]) => [r, [r === "0" ? 428 : 0, c, a]]))], [0])), 0));
+  assert.deepEqual(mod(rows(1)).slice(1, 7), [UP, UP, UP, DOWN, DOWN, DOWN]);
+  // 480 leaves the vibrato at 5 × 32 = 160 of 256.
+  assert.deepEqual(mod({ 1: [4, 0x81], ...rows(2) }).slice(2, 8), [DOWN, DOWN, DOWN, UP, UP, UP]);
+  const xm = (cells) => waves(laneCells(xmOf(Object.fromEntries(Object.entries({ 0: [0xe, 0x71], ...cells }).map(([r, [c, a]]) => [`${r}:0`, r === "0" ? [49, 1, 0, c, a] : [0, 0, 0, c, a]]))), 0));
+  assert.deepEqual(xm(rows(1)).slice(1, 7), [UP, UP, UP, DOWN, DOWN, DOWN]);
+  assert.deepEqual(xm({ 1: [4, 0x81], ...rows(2) }).slice(2, 8), [DOWN, DOWN, DOWN, UP, UP, UP]);
+  // The depth: 255 × 15 ÷ 64 of 64 volume steps, 59.
+  assert.equal(laneCells(xmOf({ "0:0": [49, 1, 0, 7, 0x2f] }), 0)[0].arg & 0xff, 240);
+});
+
 test("xm2taud: a retrigger is E9x's whole instrument or Rxy's sample alone, and a delayed key-off starts it over", () => {
   const flag = (cells) => { const i = xmOf({ "0:0": [49, 1, 0, 0, 0], ...cells }, { env: FALLING }).sampleInstImage; return i[i.length - 262144 + 256 + 186] & 0x40; };
   assert.equal(flag({ "1:0": [0, 0, 0, 0xe, 0x92] }), 0x40);
@@ -3523,6 +3542,32 @@ test("it2taud: Oxx moves the playhead only beside a note or a number, and not af
   const doc = parseTaud(convert("offset.it", { bytes: makeIt({ channels: 1, samples: [{ ...IT_SMP, data: Uint8Array.from({ length: 2000 }, (_, i) => 100 + (i & 31)) }],
     patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, O(1, {}, 3), O(2, { smp: 1 }), O(3, { note: 60, smp: 1 }, 0), { row: 4, ch: 0, note: 255 }, O(5, { smp: 1 }), O(6, { note: 60, smp: 1 }, 2)]] }) }));
   assert.deepEqual(said(doc, [1, 2, 3, 5, 6]).map((x) => x[2]), ["", "O $0100", "O $0100", "", "O $0200"]);
+});
+
+test("it2taud: the fade-out of an instrument with a volume envelope waits for its end", () => {
+  // Said by the record alone (byte 173 bit 5), with nothing in the pattern.
+  const inst = { keyboard: (k) => [k, 1], nna: 2 };
+  const bytes = makeIt({ channels: 1, samples: [IT_SMP], instruments: [{ ...inst, vol: [[64, 0], [32, 60]] }, inst],
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 2, ch: 0, note: 255 }, { row: 20, ch: 0, note: 60, smp: 2 }]] });
+  for (let at = -1, b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength); (at = b.indexOf("IMPI", at + 1)) >= 0;) bytes[at + 0x14] = 96;
+  const parsed = parseTaud(convert("waits.it", { bytes }));
+  const doc = new Document(parsed);
+  assert.deepEqual([1, 2].map((i) => [doc.instruments[i].volumeFadeoutLow, doc.instruments[i].fadeWaits]), [[96, true], [96, false]]);
+  assert.deepEqual(said(parsed, [0, 2, 10, 20]).map((x) => x[2]), ["", "", "", ""]);
+});
+
+test("it2taud: an L with nothing in the glide's memory jumps up to its note, and never reaches one below", () => {
+  // IT_M_EFF.INC InitCommandG3, CommandG; recorded in IT 2.14 (LxxWith0Portamento-*.it).
+  const L = (row, note, info = 1) => ({ row, ch: 0, ...(note && { note, smp: 1 }), cmd: 12, info });
+  const run = (...cells) => laneCells(parseTaud(convert("l0.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, ...cells]] }) })), 0);
+  const up = run(L(1, 72), L(2, 0, 0xf1));
+  assert.deepEqual([up[1].note, up[1].op, up[1].arg, up[1].op2, up[1].arg2], [0x6000, 0x10, 4096, 0x0d, 0x0100], "an octave in one tick, and the slide");
+  assert.deepEqual([up[2].note, up[2].op, up[2].op2], [0, 0x0d, 0], "nothing left to glide to");
+  const down = run(L(1, 48));
+  assert.deepEqual([down[1].note, down[1].op, down[1].op2], [0, 0x0d, 0]);
+  const known = run({ row: 1, ch: 0, cmd: 7, info: 4 }, L(2, 48));
+  assert.equal(known[2].op, 0x15, "a glide that has a speed is an L still");
 });
 
 test("it2taud: a volume column's motion waits for the note delay beside it", () => {

@@ -429,7 +429,7 @@ If the record's `U32` at offset 0 has its **bit 31** set — a value no real sam
 | 121 | `U16 × 25` | Pitch/filter envelope nodes, slot 1 — value 0…255 (`$80` unity), then offset |
 | 171 | `U8` | Instrument global volume, 0…255 |
 | 172 | `U8` | Volume fadeout, low 8 bits |
-| 173 | `U8` | Fadeout high nibble + filter interpretation mode (below) |
+| 173 | `U8` | Fadeout high nibble, filter interpretation mode, and whether the fadeout waits for the volume envelope (below) |
 | 174 | `U8` | Volume swing, 0…255 |
 | 175 | `U8` | Auto-vibrato speed — the source tracker's 0…64 field × 4 (a full LFO cycle is 1024 ÷ speed ticks) |
 | 176 | `U8` | Auto-vibrato sweep — FT2 convention, ticks to reach full depth |
@@ -482,7 +482,7 @@ Bits 3 and 7 are **RESERVED** and **MUST** be written as 0.
 #### Byte 173 — fadeout high bits and filter mode
 
 ```
-0b 000m ffff
+0b 00wm ffff
 ```
 
 `ffff` is the high nibble of the 12-bit volume fadeout (combined with byte 172). `m` selects how the filter fields are read:
@@ -490,9 +490,11 @@ Bits 3 and 7 are **RESERVED** and **MUST** be written as 0.
 - `m = 0` — **ImpulseTracker units.** Cutoff is byte 182 alone and resonance is byte 183 alone, each 0…254 (255 = off). The IT range 0…127 maps to 0…254 here.
 - `m = 1` — **SoundFont units.** Cutoff is `(byte 182 << 8) | byte 252` in absolute cents; resonance is `(byte 183 << 8) | byte 253` in centibels above the DC gain.
 
+`w` says when a key-off starts the fadeout: 0, at once; 1, only when the volume envelope has been played to its end, as in Impulse Tracker, where a note still held begins to fade as well ([Engine Spec §7.6](TAUD_ENGINE_SPEC.md#7-6-when-the-fade-out-begins)). A reader that does not know the bit plays such an instrument with the fadeout beginning at the key-off, as every instrument did before 2026-12-24. Bits 6 and 7 are **RESERVED** and **MUST** be written as 0.
+
 #### Volume fadeout (bytes 172–173)
 
-The combined 12-bit value drives a per-tick decay of the voice's fadeout multiplier once the voice is in key-off or note-fade state: `fadeout −= stored ÷ 1024` per tick, clamped to 0, at which point the voice deactivates. There is no separate "use fadeout" flag; like IT and XM, both extremes live in the same field:
+The combined 12-bit value drives a per-tick decay of the voice's fadeout multiplier once the voice is in key-off or note-fade state (or, with `w` above, at the end of its volume envelope): `fadeout −= stored ÷ 1024` per tick, clamped to 0, at which point the voice deactivates. There is no separate "use fadeout" flag; like IT and XM, both extremes live in the same field:
 
 | Stored | Behaviour |
 |---|---|

@@ -1716,7 +1716,7 @@ export class InstrumentsView {
 
     const fadeoutRow = this.sliderRow(t("inst.fadeout"), fadeout, 0, 1024, (v, gid) =>
       this.applyQuiet(setInstBytesOp(this.selected,
-        [[172, v & 0xff], [173, (inst.fadeoutHigh & 0x10) | ((v >> 8) & 0x0f)]], gid)),
+        [[172, v & 0xff], [173, (inst.fadeoutHigh & 0x30) | ((v >> 8) & 0x0f)]], gid)),
       { ann: annFadeout, log: true, title: t("inst.fadeoutTitle") });
     // What `Z $Exxx` gives sounding notes stands in the field while they sound
     // (fadeoutLiveFrame), as the Formant tab shows S $9 and S $A.
@@ -1748,7 +1748,7 @@ export class InstrumentsView {
 
     this.group(t("inst.grpFilter"),
       this.selectRow(t("inst.filterModeLabel"), sfMode ? 1 : 0, [[0, "ImpulseTracker"], [1, "SoundFont2"]],
-        (v) => this.setField("fadeoutHigh", (inst.fadeoutHigh & 0x0f) | (v << 4)), t("inst.filterModeTitle")),
+        (v) => this.setField("fadeoutHigh", (inst.fadeoutHigh & 0x2f) | (v << 4)), t("inst.filterModeTitle")),
       sfMode
         // SoundFont: 16-bit cutoff (absolute cents, bytes 182/252) → Hz,
         // resonance (centibels above DC gain, bytes 183/253) → dB.
@@ -2033,6 +2033,9 @@ export class InstrumentsView {
     this.store.undo.apply(setInstFieldOp(this.envSlot, key, nw & 0xffff));
   }
 
+  /** A field of the record whose envelopes are shown. */
+  setEnvField(key, value) { this.store.undo.apply(setInstFieldOp(this.envSlot, key, value)); }
+
   /** Pitch/Filter "envelope present" toggle. Turning it ON CLAIMS the resolved
    *  slot for the role — present bit (13) + role m-bit (bit 7: set = filter,
    *  clear = pitch) — the same claim a first node-drag performs; OFF just clears
@@ -2254,10 +2257,13 @@ export class InstrumentsView {
       // Envelope carry (item 169.1) — LOOP-word bit 6, and the reason it sits
       // beside "present" rather than in the loop row: it is not part of the
       // wrap region, it decides whether a NEW NOTE inherits this playhead
-      // instead of rewinding it. A released note never carries, so this is a
-      // property of tied/repeated notes only.
+      // instead of rewinding it, let go or not, while the last one still sounds.
       chk(t("env.carry"), envCarry(inst[tabDef.loopKey]),
         (on) => this.setEnvWordBit(tabDef.loopKey, 6, on), t("env.carryTitle")),
+      // …and on the volume envelope, whether the fadeout waits for its end
+      // (byte 173 bit 5): the instrument's, for every zone's envelope alike.
+      ...(tabDef.loopKey === "volEnvLoop" ? [chk(t("env.fadeWaits"), inst.fadeWaits,
+        (on) => this.setEnvField("fadeoutHigh", (inst.fadeoutHigh & 0x1f) | (on ? 0x20 : 0)), t("env.fadeWaitsTitle"))] : []),
       logChk,
     ));
     return wrap;

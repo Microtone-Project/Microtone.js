@@ -195,6 +195,14 @@ function nibbleOf(b, rounded) {
   return x;
 }
 
+/** 7xy's depth from R's, 16 of its steps to each (mod2taud). */
+function tremoloDepthOf(b, rounded) {
+  if (b === 0) return 0;
+  const y = Math.min(15, Math.max(1, Math.round(b / 16)));
+  if (y * 16 !== b) rounded();
+  return y;
+}
+
 function semitonesOf(b, rounded) {
   const x = Math.min(15, Math.round(b * 0.75));
   if (J_SEMI[x] !== b) rounded();
@@ -336,7 +344,9 @@ function slideNibbles(xy) {
 /** ProTracker's E4x/E7x nibble for S $3x/$4x's argument. ProTracker's
  *  vibrato bends DOWN first: its sine and square are Taud's half a cycle on,
  *  and its ramp Taud's ramp down from the middle line; its tremolo goes up
- *  first, as Taud's. It has no random ($3 is a square), no one-sided square
+ *  first, as Taud's, but for its ramp: up from the middle line for half the
+ *  cycle, then down from it, for which the importer writes Taud's two in turn
+ *  (TremoloRamp in taud_common.py). It has no random ($3 is a square), no one-sided square
  *  and no ramp up: those, and a phase the other way, are the nearest (a sine
  *  for either random). */
 function ptLfoNibble(arg, pitch, rounded) {
@@ -344,7 +354,9 @@ function ptLfoNibble(arg, pitch, rounded) {
   const { wave, keep } = lfoWaveOfCommand(arg);
   const shape = wave & 7, half = (wave & W.HALF) !== 0;
   let x;
-  if (shape === W.SINE || shape === W.RAMP_DOWN || shape === W.SQUARE) {
+  if (!pitch && wave === (W.RAMP_UP | W.HALF)) {
+    x = 1;
+  } else if (shape === W.SINE || shape === W.RAMP_DOWN || shape === W.SQUARE) {
     x = shape;
     if (half !== pitch) rounded();
   } else {
@@ -428,7 +440,7 @@ function effectColumn(cell, st, bad, rounded) {
       return { fx: 4, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) |
         vibratoDepthOf(lo * (st.wide ? 4 : 1), st.lane.pitch > 0 ? LanePitch.period(st.lane.pitch) : PT_REFERENCE_PERIOD, rounded) };
     case OP.OP_R:
-      return { fx: 7, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) | nibbleOf(lo, rounded) };
+      return { fx: 7, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) | tremoloDepthOf(lo, rounded) };
     case OP.OP_J: {
       if (cell.arp !== undefined) {
         const arg = (arpSemitones(cell.arp[0], rounded) << 4) | arpSemitones(cell.arp[1], rounded);

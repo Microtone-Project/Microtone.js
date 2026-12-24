@@ -22,10 +22,10 @@ import { fileURLToPath } from "node:url";
 
 import {
   planDeleteRows, planInsertRows, planInsertCue, planSplitCue, planCutCue,
-  planLengthenSong, planShortenSong, splitPointAt, PATTERN_ROWS,
+  planLengthenSong, planShortenSong, planShortenRoom, splitPointAt, PATTERN_ROWS,
   shortenTempoRatio, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX, SHORTEN_TEMPO_TOLERANCE,
 } from "../../src/doc/songrows.js";
-import { remapPatternsOp } from "../../src/doc/ops.js";
+import { compositeOp, remapPatternsOp, setLaneModeOp } from "../../src/doc/ops.js";
 import { Document, cueInfo } from "../../src/doc/document.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { UndoStack } from "../../src/doc/undo.js";
@@ -986,7 +986,9 @@ test("Shorten song keeps every nth row's own content, and folds the rows between
     // offset into it (G, L, O).
     const ownEffect = (k[5] === 0x1c && (k[7] >> 4) === 0xd) || [0x10, 0x15, 0x18].includes(k[5]);
     // A glide (E, F, G, L) is the merged row's now, rescaled to it.
-    const glide = [0x0e, 0x0f, 0x10, 0x15].includes(k[5]);
+    const glide = [0x0d, 0x0e, 0x0f, 0x10, 0x15, 0x17, 0x19, 0x20].includes(k[5]);
+    // Of two lane volumes with one slot between them, the later one stands.
+    if (k[5] === 0x16 && d[5] === 0x16) { assert.deepEqual([b[5], b[6], b[7]], [d[5], d[6], d[7]], "the later M"); return; }
     if ((k[5] || k[6] || k[7]) && !(swapped && ownEffect) && !glide) {
       assert.deepEqual([b[5], b[6], b[7]], [k[5], k[6], k[7]], "the kept effect");
     }
@@ -1314,6 +1316,146 @@ test("Shorten song plays the notes a lane cannot keep on a free lane (item 423)"
   const off = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "speed", spill: false, instruments: doc.instruments });
   assert.equal(off.spilled, 0);
   assert.equal(off.numVoices, undefined);
+});
+
+/** town at speed `tick`, its lane 3 cleared and written with `cells` (row →
+ *  {byte: value}), every other lane empty but `busy` of them. */
+function laneOf(cells, { tick = 6, busy = 0 } = {}) {
+  const doc = load("town.taud"); // 14 lanes: 14…31 are free
+  doc.upgradeToWideCells();
+  const song = doc.songs[0], cue = song.cues[song.songMap().entries[0].cue], blank = emptyPatternBytes(true);
+  song.tickRate = tick;
+  for (const p of song.patterns) for (const c of p ?? []) for (let b = 0; b < 16; b++) c.setByteWide(b, blank[b]);
+  const pat = song.patterns[cue[3] & 0x7fff];
+  for (const [r, bytes] of Object.entries(cells)) for (const [b, v] of Object.entries(bytes)) pat[r].setByteWide(+b, v);
+  // `busy` more lanes with something in them, so that a shadow cannot go there.
+  let left = busy;
+  for (let ch = 0; ch < 32 && left > 0; ch++) {
+    if (ch === 3) continue;
+    const n = song.patterns.length;
+    song.patterns.push(pat.map(() => { const c = new TaudPlayData(); for (let b = 0; b < 16; b++) c.setByteWide(b, blank[b]); return c; }));
+    song.patterns[n][60].setByteWide(3, 0x20); song.patterns[n][60].setByteWide(8, 0x03);
+    cue[ch] = (cue[ch] & 0x8000) | n;
+    left--;
+  }
+  return doc;
+}
+/** Where a plan puts the struck notes: [tick of the song, note's high byte], in order; and every ending. */
+function struck(song, { tickRate }, cueLimit = 1) {
+  const notes = [], ends = [];
+  for (const e of song.songMap().entries.slice(0, cueLimit)) for (let r = 0; r < e.rowLimit; r++) for (let ch = 0; ch < 32; ch++) {
+    const c = song.patterns[song.cues[e.cue][ch] & 0x7fff]?.[r];
+    if (!c) continue;
+    const sd = [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].find(([o, a]) => o === 0x1c && a >>> 12 === 0xd)?.[1] ?? 0;
+    const at = r * tickRate + (sd >>> 8 & 15);
+    if (c.note >= 0x20) notes.push([at, c.note >> 8]);
+    if (c.note >= 1 && c.note <= 4) ends.push(at);
+    if (sd & 15) ends.push(at + (sd & 15));
+  }
+  return { notes: notes.sort((a, b) => a[0] - b[0]), ends: ends.sort((a, b) => a - b) };
+}
+const noteAt = (hi, inst = 1) => ({ 0: 0, 1: hi, 2: inst });
+
+test("Shorten song keeps every note of a lane that has one on every row", () => {
+  const run = Object.fromEntries([...Array(8).keys()].map((r) => [r, noteAt(0x50 + r)]));
+  const want = [...Array(8).keys()].map((r) => [r * 6, 0x50 + r]);
+  for (const [busy, shadows] of [[0, 2], [30, 1]]) {
+    const doc = laneOf(run, { busy });
+    const plan = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "bpm", instruments: doc.instruments });
+    assert.deepEqual([plan.lost, plan.early, plan.spilled], [0, 0, 4]);
+    const song = applyPlan(doc, plan);
+    assert.deepEqual(struck(song, plan).notes, want, `${shadows} free: every note on its tick`);
+    // With two lanes to take turns each spilled note ends as the next one of
+    // its lane starts; with one, a tick before the row that has the next.
+    const { ends } = struck(song, plan);
+    for (const t of [12, 24, 36]) assert.ok(ends.includes(shadows === 2 ? t : t - 1), `${shadows} free: an end at ${t}: ${ends}`);
+  }
+  // No lane at all: the notes left out are counted.
+  const full = laneOf(run, { busy: 31 });
+  assert.equal(planShortenSong(full.songs[0], 2, { wide: true, tempo: "bpm", instruments: full.instruments }).lost, 4);
+});
+
+test("Shorten song takes 64 lanes where 32 have no room for the notes, in one undo step", () => {
+  const run = Object.fromEntries([...Array(8).keys()].map((r) => [r, noteAt(0x50 + r)]));
+  const opts = { wide: true, tempo: "bpm" };
+  const of = (doc, more = {}) => planShortenRoom(doc, 0, 2, { ...opts, instruments: doc.instruments, ...more });
+  // Room enough, or notes not to be moved: the project stays as it is.
+  assert.equal(of(laneOf(run)).to64, false);
+  assert.equal(of(laneOf(run, { busy: 31 }), { spill: false }).to64, false);
+  const doc = laneOf(run, { busy: 31 });
+  const was = doc.toBytes();
+  const { plan, to64 } = of(doc);
+  assert.deepEqual([to64, plan.lost, plan.spilled], [true, 0, 4]);
+  const undo = new UndoStack(doc);
+  undo.apply(compositeOp([setLaneModeOp(true),
+    remapPatternsOp(0, plan.patterns, plan.cues, null, null, plan.tickRate, undefined, plan.bpm, plan.numVoices)]));
+  assert.equal(doc.is64Channel, true);
+  // Read back from the file: the notes on lanes 33 and up are there, on their ticks.
+  const again = new Document(parseTaud(doc.toBytes())), song = again.songs[0], heard = [];
+  for (let r = 0; r < 4; r++) for (let ch = 0; ch < MAX_VOICES; ch++) {
+    const c = song.patterns[song.cues[song.songMap().entries[0].cue][ch] & 0x7fff]?.[r];
+    if (c?.note >= 0x20) heard.push([c.note >> 8, ch < 32 ? "old" : "new"]);
+  }
+  assert.deepEqual(heard.sort((a, b) => a[0] - b[0]), [...Array(8).keys()].map((r) => [0x50 + r, r % 2 ? "new" : "old"]));
+  undo.undo();
+  assert.equal(doc.is64Channel, false);
+  assert.deepEqual(doc.toBytes(), was, "one undo gives the 32-lane project back");
+  // A cue sheet too long for 64 lanes: it stays at 32, and says what is lost.
+  const long = laneOf(run, { busy: 31 });
+  const cues = long.songs[0].cues;
+  while (cues.length <= 4096) cues.push(new Uint16Array(MAX_VOICES).fill(CUE_EMPTY));
+  cues[4096] = cues[0].slice();
+  const stuck = of(long);
+  assert.deepEqual([stuck.to64, stuck.plan.lost > 0], [false, true]);
+});
+
+test("Shorten's speed, then BPM keeps every note within reach of a note delay", () => {
+  // Four rows of six ticks: the last would start on tick 18, and `S $Dx` ends at 15.
+  const cells = { 0: noteAt(0x50), 1: noteAt(0x51), 2: noteAt(0x52), 3: noteAt(0x53) };
+  const doc = laneOf(cells);
+  const plan = planShortenSong(doc.songs[0], 4, { wide: true, tempo: "bpm", instruments: doc.instruments });
+  assert.equal(plan.early, 0);
+  const row = (plan.tickRate * 2.5) / plan.bpm, was = (4 * 6 * 2.5) / doc.songs[0].bpm;
+  assert.ok(Math.abs(row / was - 1) <= SHORTEN_TEMPO_TOLERANCE, "the row lasts as long");
+  const song = applyPlan(doc, plan);
+  struck(song, plan).notes.forEach(([t], i) => assert.ok(Math.abs(t / plan.tickRate - i / 4) < 0.03, `note ${i} at ${t} of ${plan.tickRate}`));
+  // Speed × Factor leaves the BPM alone, and says what that costs.
+  const by = laneOf(cells);
+  assert.equal(planShortenSong(by.songs[0], 4, { wide: true, tempo: "speed", instruments: by.instruments }).early, 1);
+});
+
+test("Shorten song: a delay finds room beside lane volumes, and a note a glide leaves from stays on its lane", () => {
+  const M = (hi) => ({ 5: 0x16, 6: 0, 7: hi });
+  // Lane volumes in both rows and the note's own delay: three for two slots.
+  const doc = laneOf({ 0: M(0x20), 1: { ...noteAt(0x50), ...M(0x30), 10: 0x1c, 11: 0, 12: 0xd1 } });
+  const p = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "speed", instruments: doc.instruments });
+  const s = applyPlan(doc, p);
+  assert.deepEqual(struck(s, p).notes, [[7, 0x50]]);
+  const c = s.patterns[s.cues[s.songMap().entries[0].cue][3] & 0x7fff][0];
+  assert.deepEqual([[c.effect, c.effectArg], [c.effect2, c.effectArg2]].find(([o]) => o === 0x16), [0x16, 0x3000], "the later lane volume");
+  // Row 1's note is glided from on row 2: the one of row 0 moves instead.
+  const g = laneOf({ 0: noteAt(0x50), 1: noteAt(0x51), 2: { ...noteAt(0x52), 5: 0x10, 6: 0x40 } });
+  const plan = planShortenSong(g.songs[0], 2, { wide: true, tempo: "speed", instruments: g.instruments });
+  assert.equal(plan.lost, 0);
+  const t = applyPlan(g, plan), at = (r) => t.patterns[t.cues[t.songMap().entries[0].cue][3] & 0x7fff][r];
+  assert.deepEqual(struck(t, plan).notes, [[0, 0x50], [6, 0x51], [12, 0x52]]);
+  assert.deepEqual([at(0).note >> 8, at(1).note >> 8], [0x51, 0x52]);
+});
+
+test("Shorten song: volume and panning slides go as far as they went", () => {
+  const fx = (cells, n = 2, tick = 6) => { const doc = laneOf({ 0: { ...noteAt(0x50), ...cells[0] }, ...Object.fromEntries(cells.slice(1).map((c, i) => [i + 1, c])) }, { tick });
+    const s = applyPlan(doc, planShortenSong(doc.songs[0], n, { wide: true, tempo: "speed", instruments: doc.instruments })), c = s.patterns[s.cues[s.songMap().entries[0].cue][3] & 0x7fff][0];
+    return [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].filter(([o]) => o); };
+  const slide = (op, hi) => ({ 5: op, 6: 0, 7: hi });
+  for (const op of [0x0d, 0x17, 0x19, 0x20]) {
+    // 5 ticks × 2 = 10, over 11: one a tick, not two.
+    assert.deepEqual(fx([slide(op, 0x02)]), [[op, 0x0100]], `${op}: one row of two`);
+    assert.deepEqual(fx([{}, slide(op, 0x20)]), [[op, 0x1000]], `${op}: the other row, up`);
+    assert.deepEqual(fx([slide(op, 0x02), slide(op, 0x02)]), [[op, 0x0200]], `${op}: both`);
+    assert.deepEqual(fx([slide(op, 0x02), slide(op, 0x00)]), [[op, 0x0200]], `${op}: and from its memory`);
+    assert.deepEqual(fx([slide(op, 0x01)]), [[op, 0xf500]], `${op}: too little for a step a tick`);
+    assert.deepEqual(fx([slide(op, 0xf3), slide(op, 0xf4)]), [[op, 0xf700]], `${op}: two fine slides`);
+  }
 });
 
 test("Shorten song rescales the glides to the merged rows' ticks (item 423)", () => {

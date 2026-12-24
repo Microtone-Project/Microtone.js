@@ -69,7 +69,7 @@
           iv.tab = tab;
           iv.refresh();
           const lamps = [...iv.panel.querySelectorAll(".env-controls .env-chk")];
-          const missing = lampNames.filter((k) => !lamps.find((b) => b.textContent.includes(t(k)) && b.title.trim()));
+          const missing = [...lampNames, ...(tab === "env0" ? ["env.fadeWaits"] : [])].filter((k) => !lamps.find((b) => b.textContent.includes(t(k)) && b.title.trim()));
           check(`${iv.tab} tab: envelope lamps have tooltips`, missing.length === 0, missing.join(", "));
         }
 

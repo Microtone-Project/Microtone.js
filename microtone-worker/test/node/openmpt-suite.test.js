@@ -20,9 +20,10 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
   SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, JUDGE, ORIGINALS_AT, runSuite, recordOf, listTests, renderDoc, DOC, WORK_DIR, analyse, panLawOf, panGains,
-  renderOurs,
+  renderOurs, apartOf, compare, verdictOf, judged,
 } from "../../tools/openmpt-suite.js";
 import { runOriginals } from "../../tools/openmpt-originals.js";
+import { SAMPLING_RATE } from "../../core/engine/constants.js";
 import { makeIt, SQUARE } from "../fixtures/it.js";
 
 const have = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
@@ -51,7 +52,11 @@ test("every note names a recorded test, a status, and a reason", { skip: !record
 });
 
 test("originals.json judges the suite's tests, by programs it names", { skip: (!recorded || !originals) && "not recorded" }, () => {
-  assert.deepEqual(Object.keys(originals.tests).sort(), Object.keys(recorded.tests).sort());
+  // All but those that turn on what the recorded program does not have.
+  const beyond = notes.beyond.flatMap((b) => b.tests);
+  assert.deepEqual(beyond.filter((k) => !recorded.tests[k] || originals.tests[k]), []);
+  assert.deepEqual([...Object.keys(originals.tests), ...beyond].sort(), Object.keys(recorded.tests).sort());
+  assert.equal(judged(beyond[0], recorded, originals), recorded.tests[beyond[0]], "libopenmpt decides those");
   for (const [key, r] of Object.entries(originals.tests)) {
     assert.ok(RANK[r.verdict] !== undefined, `${key}: ${r.verdict}`);
     assert.ok(r.error || originals.programs[r.program], `${key}: ${r.program} is not named`);
@@ -61,6 +66,22 @@ test("originals.json judges the suite's tests, by programs it names", { skip: (!
 test("OPENMPT_TEST_SUITE.md is the page results.json and notes.json make", { skip: !recorded && "no results.json yet" }, () => {
   assert.equal(readFileSync(DOC, "utf8"), renderDoc(recorded, notes, originals),
     "regenerate with: node tools/openmpt-suite.js doc");
+});
+
+test("lanes that cancel are judged by whether they cancel, a silence against a voice in full", () => {
+  const N = SAMPLING_RATE, wave = (level, hz = 440) => Float32Array.from({ length: 2 * N }, (_, i) => level * Math.sin(2 * Math.PI * hz * (i >> 1) / SAMPLING_RATE));
+  const squares = (level) => new Float32Array(2 * N).fill(level * level);       // two voices of 0.2, say, one by one
+  const ours = (level, hz, apart) => { const a = analyse(wave(level, hz), N); if (apart) a.apart = apartOf(squares(apart), N); return a; };
+  const verdict = (ref, own) => verdictOf(compare(ref, own, 0));
+  // Leftovers of another colour, 26 and 34 dB under the voices.
+  assert.equal(verdict(analyse(wave(0.01), N), ours(0.004, 3000, 0.2)), "pass");
+  assert.equal(verdict(analyse(wave(0.01), N), ours(0.004, 3000)), "fail", "but for the voices' own level they are two sounds");
+  // One that does not cancel in the original is no leftover, nor is one of ours.
+  assert.equal(verdict(analyse(wave(0.2), N), ours(0.004, 440, 0.2)), "fail");
+  assert.equal(verdict(analyse(wave(0.004), N), ours(0.2, 440, 0.2)), "fail");
+  // Quiet against silent is as far apart as it is loud, not a cliff.
+  const quiet = compare(analyse(new Float32Array(2 * N), N), ours(0.005, 440), 0).sides[0].levelErr;
+  assert.ok(quiet > 0.5 && quiet < 2, `-49 dB against nothing: ${quiet}`);
 });
 
 // libopenmpt and the originals pan MOD and IT linearly, Taud at constant power,

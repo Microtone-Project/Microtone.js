@@ -224,8 +224,8 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   cell(dlg, "songShorten").click();
   let sdlg = null;
   for (let i = 0; i < 80 && !sdlg; i++) { sdlg = doc.querySelector("dialog.modal"); await sleep(20); }
-  const keep = sdlg?.querySelector('[name="keepTempo"]');
-  check(keep?.type === "checkbox" && keep.checked, "Shorten song asks to keep the tempo, ticked");
+  const keep = sdlg?.querySelector('[name="tempo"]');
+  check(keep?.tagName === "SELECT" && keep.value === "bpm", "Shorten song asks how to keep the tempo: speed, then BPM to begin with", keep?.value);
   check(await modal({ factor: 2 }), "…and applies");
   check(store.song.tickRate === speed0 * 2, "the speed doubles", `${speed0} → ${store.song.tickRate}`);
   check(totalRows() <= Math.ceil(rows0 / 2) + 1, "…over half the rows", `${rows0} → ${totalRows()}`);
@@ -235,6 +235,36 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true }));
   await sleep(300);
   check(store.song.tickRate === speed0 && totalRows() === rows0, "undo gives both back");
+
+  // ── …and takes 64 lanes where 32 have no room for the notes ──
+  {
+    const song = store.song, cueNo = song.songMap().entries[0].cue, words = song.cues[cueNo].slice(), count = song.patterns.length;
+    // Every lane of the first cue strikes on two rows running: nowhere to move one to.
+    const donor = song.patterns.find((p) => p);
+    for (let ch = 0; ch < 32; ch++) {
+      const pat = donor.map((c) => Object.assign(Object.create(Object.getPrototypeOf(c)), c));
+      pat.forEach((c, r) => { for (let b = 0; b < 16; b++) c.setByteWide(b, b === 8 ? 0x33 : 0); if (r < 2) { c.note = 0x5000 + 0x100 * r; c.instrment = 1; } });
+      song.cues[cueNo][ch] = (words[ch] & 0x8000) | song.patterns.length;
+      song.patterns.push(pat);
+    }
+    check(!store.doc.is64Channel, "the project has 32 lanes");
+    dlg = await menuAt(TROUGH_X, rowY(2));
+    cell(dlg, "songShorten").click();
+    check(await modal({ factor: 2 }), "Shorten song on a full song applies");
+    let note = null;
+    for (let i = 0; i < 80 && !note; i++) { note = [...doc.querySelectorAll("dialog.modal")].find((d) => d.open && /64 lanes/.test(d.textContent)); await sleep(20); }
+    check(store.doc.is64Channel === true && !!note, "…it takes 64 lanes, and says so", note?.textContent?.slice(0, 160));
+    const moved = store.song.cues[store.song.songMap().entries[0].cue].slice(32).filter((w) => (w & 0x7fff) !== 0x7fff).length;
+    check(moved === 32, "…with the notes that had no room on them", String(moved));
+    note?.querySelector("button")?.click();
+    await sleep(200);
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true }));
+    await sleep(300);
+    check(!store.doc.is64Channel && totalRows() === rows0 && store.song.tickRate === speed0, "one undo gives the 32 lanes back too");
+    store.song.cues[cueNo] = words;
+    store.song.patterns.length = count;
+    store.emit("edit", []);
+  }
 
   // ── row highlights (item 136.1) ──
   const was = store.beats();

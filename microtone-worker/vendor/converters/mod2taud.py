@@ -48,7 +48,7 @@ from taud_common import (
     half_up, TaudLane, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
     flow_protracker, flow_taud, flow_segments, lay_out_walk, round_from, LaneCell, pack_lane,
     cue_instruction_len, cue_instruction_halt_at,
-    LFO_SQUARE, LFO_HALF, lfo_s_arg,
+    LFO_SQUARE, LFO_HALF, lfo_s_arg, TremoloRamp,
     d_arg_to_col, pt_slide_nibbles, resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
     loop_resample_ratio, scale_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
@@ -618,6 +618,8 @@ class PTChannel:
         self.vib = [0, 0]       # n_vibratocmd: speed, depth
         self.trem = [0, 0]      # n_tremolocmd
         self.wave = 0           # E4x
+        self.trem_wave = 0      # E7x
+        self.ramp = TremoloRamp()
         self.smp = 0            # n_samplenum + 1
         self.start = self.len = 0   # n_start (from the sample's), n_length, in bytes
         self.off = 0            # n_sampleoffset, in bytes
@@ -840,6 +842,9 @@ class PTChannel:
             told = sub in (0xA, 0xB) or (sub == 0xC and x == 0)
             cell.vol = vcol_set(vol_from64(self.vol if told else vol0))
 
+        if noted and not porta and not delayed:
+            self.ramp.restart(not self.wave & 4, not self.trem_wave & 4)
+
         swapped = False
         if swap:
             swapped = self._swap(cell, swap, speed, levels)
@@ -1035,10 +1040,14 @@ class PTChannel:
                 lane.hu = (sp or lane.hu[0], dp or lane.hu[1])
             if still:
                 wave_beside(cell, lane, pt_vibrato_s_arg(self.wave), dp)
+            self.ramp.shake(self.vib[0], still)
         elif cmd == 0x7:
             self.trem = [arg >> 4 or self.trem[0], arg & 0xF or self.trem[1]]
-            if still:
-                cell.add(TOP_R, (lfo_speed_byte(self.trem[0], still, ticks) << 8) | self.trem[1] * 17)
+            if still:           # 255 × depth ÷ 64 volume steps to each side
+                cell.add(TOP_R, (lfo_speed_byte(self.trem[0], still, ticks) << 8) | self.trem[1] * 16)
+                wave = self.ramp.row(self.trem[0], still, ticks)
+                if self.trem_wave & 3 == 1:
+                    cell.add(TOP_S, lfo_s_arg(4, wave, (self.trem_wave & 4) != 0))
         elif reps and cmd == 0xE and arg >> 4 in (0xA, 0xB) and arg & 0xF:
             # Once on every repeat, where the volume column's fine slide acts once.
             by = arg & 0xF if arg >> 4 == 0xA else -(arg & 0xF)
@@ -1049,6 +1058,8 @@ class PTChannel:
         elif cmd not in (0x1, 0x2, 0x3, 0x5, 0x9, 0xA) and not (cmd == 0xE and arg >> 4 in (0x1, 0x2, 0x9, 0xD)):
             if cmd == 0xE and arg >> 4 == 0x4:
                 self.wave = arg & 0xF
+            elif cmd == 0xE and arg >> 4 == 0x7:
+                self.trem_wave = arg & 0xF
             if cmd == 0xE and arg >> 4 == 0x5:
                 return              # the note carries it
             op, a, vol, pan = encode_effect(cmd, arg)

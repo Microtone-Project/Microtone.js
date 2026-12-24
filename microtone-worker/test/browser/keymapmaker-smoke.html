@@ -325,9 +325,9 @@
     const from = [...view.panelEl.querySelectorAll("select")][0];
     from.value = "Double-Deck Piano 12"; from.dispatchEvent(new win.Event("change"));
     await sleep(200);
-    ok(view.draft.piano === null && Object.keys(view.draft.overrides).length === 40
+    ok(view.draft.piano?.cycle === 7 && Object.keys(view.draft.overrides).length === 40
       && keymapNote(view.draft, "KeyX", 4, preset) > keymapNote(view.draft, "KeyZ", 4, preset),
-      "Start from the Double-Deck piano gives its keys, not one note on all of them");
+      "Start from the Double-Deck piano gives its keys, not one note on all of them, drawn as a piano");
     await lib.remove(long.name);
 
     await lib.remove(made.name);

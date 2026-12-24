@@ -183,21 +183,27 @@ export function narrowCell(w, lost) {
     c.panStep = az & 0xff;                  // …and past its 63
   }
 
-  c.effect = w.effect;
-  c.effectArg = w.effectArg;
-  if (w.effect === EffectOp.OP_M) {
-    c.effectArg = (narrowVolume((w.effectArg >>> 8) & 0xff) << 8) | (w.effectArg & 0xff);
-    c.lane8 = (w.effectArg >>> 8) & 0xff;   // the wide lane volume, as volume8 is the note's
+  // The row's one effect: a second effect by itself is that as much as a first
+  // (an importer keeps its note delays in the second slot, say). A `:` alone is
+  // nothing, and an LFO's waveform goes the way below in either case.
+  const sub2 = (w.effectArg2 >>> 12) & 0xf;
+  const wave2 = w.effect2 === EffectOp.OP_S && (sub2 === 3 || sub2 === 4 || sub2 === 5);
+  const alone2 = w.effect === 0 && w.effectArg === 0 && w.effect2 !== 0 && w.effect2 !== EffectOp.OP_COLON && !wave2;
+  const op = alone2 ? w.effect2 : w.effect, arg = alone2 ? w.effectArg2 : w.effectArg;
+  c.effect = op;
+  c.effectArg = arg;
+  if (op === EffectOp.OP_M) {
+    c.effectArg = (narrowVolume((arg >>> 8) & 0xff) << 8) | (arg & 0xff);
+    c.lane8 = (arg >>> 8) & 0xff;   // the wide lane volume, as volume8 is the note's
   }
   // A second effect that only names an LFO's waveform (S $3/$4/$5: the
   // shape an importer writes beside every vibrato) rides along as `lfo2`, for
   // the exporter to judge against what its own format already plays.
-  const sub2 = (w.effectArg2 >>> 12) & 0xf;
-  if (w.effect2 === EffectOp.OP_S && (sub2 === 3 || sub2 === 4 || sub2 === 5)) c.lfo2 = w.effectArg2;
+  if (wave2) c.lfo2 = w.effectArg2;
   // J with its `:` is one arpeggio of two sixteen-bit offsets (an importer's
   // way to say whole semitones exactly), so the pair goes across together.
   else if (w.effect === EffectOp.OP_J && w.effect2 === EffectOp.OP_COLON) c.arp = [w.effectArg, w.effectArg2];
-  else if (w.effect2 !== 0 || w.effectArg2 !== 0) {
+  else if (!alone2 && (w.effect2 !== 0 || w.effectArg2 !== 0)) {
     lost.effect2++;
     // …unless the exporter finds it another place (Impulse Tracker's volume
     // column glides), so it goes along to be asked about.

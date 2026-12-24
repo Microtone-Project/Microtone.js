@@ -21,6 +21,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **A keyboard made as a piano now looks like one**: white and black keys instead of hexagons, on the Keymap tab, in the Keymap Maker and on the strip under a grid.
 
 - Two rows of keys are drawn as one piano and four rows as two, one above the other. The key to press is written larger than the note it plays, and a bar marks where the scale begins.
+- **Double-Deck Piano 12**, the layout Microtone starts on, and **Double-Deck Piano 24** are drawn this way too. Every key plays the note it always did; the ones that play nothing, such as `A` and `F`, are no longer drawn. A copy of either that you made earlier keeps its hexagons; duplicate the built-in again for the new look.
 - New layout **Moment of Symmetry**: a piano of the song's own natural notes, whatever its notation. It is the ordinary piano in 12-TET, nine white keys to the tritave in Bohlen–Pierce, and the scale itself in a notation made from a MOS scale; it follows the song when the notation changes.
 - A scale of more than ten notes starts at the bottom left and carries on along the upper keyboard, with an arrow at each end of the turn.
 - The MOS patterns gain **12L 7s**, nineteen notes to the octave. It keeps standard note names, and at 2:1 its notation is 31-TET's, with the scale's nineteen notes on the white keys. The dialog starts it on mode 2, the one that has every natural note, as Ionian does.
@@ -83,7 +84,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: in an imported `.it`, random panning moved notes on a surround channel.
 - Fixed: the pan slide `Pxy` in an imported `.it` moved at a quarter of its speed, and in an `.xm` the pan stuck at the edge after sliding there.
 - Fixed: songs that fade out with a global volume slide faded at half the speed in an imported `.it` and at a quarter in an `.xm`, so many ended abruptly and far too loud. **Export .IT…** writes them at the right speed too.
-- Fixed: in an imported `.it`, a released note could ring on to the end of the song when another note followed it before its volume envelope had ended.
+- Fixed: in an imported `.it`, notes let go by the next note on their channel lost most of their release: a tail of two seconds lasted a fifth of one. Other notes, whose volume envelope ends above silence, rang on for ever where they should have faded out. Import the file again to hear both put right.
+- New: **Fadeout at the end**, a switch on an instrument's volume envelope. With it on, the fadeout waits until the envelope has been played to its end, as in Impulse Tracker. Instruments from an `.it` file come with it on, and **Export .IT…** writes either kind so that Impulse Tracker plays it as you hear it.
+- **Carry** on an envelope now works after a key-off too, as in Impulse Tracker, while the last note can still be heard.
+- IT: `Lxx` on a channel that has had no pitch slide yet does what it does in Impulse Tracker: it jumps up to a higher note, and never reaches a lower one.
 - Fixed: in an imported `.it`, vibrato in the volume column and in the effect column together was half as fast and half as deep as it should be, and `K` after `U` four times too deep.
 - Fixed: in an imported `.it` or `.xm`, a pattern break inside the first 64 rows of a longer pattern jumped to that pattern's second half instead of the next pattern. Pattern loops across row 64, loops and breaks tangled together and, in an `.it`, jumps to a `+++` marker now lead where the original tracker's do too.
 - XM: the pattern after an `E6x` loop starts at the row the loop began at, as FastTracker 2 plays it.
@@ -97,6 +101,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Export .IT leaves out sample offsets on rows without a note, which Impulse Tracker ignores, and tells you how many.
 - Rows held by a pattern delay slide as far as in the original tracker, and `E9x` and `Rxy` strike on its ticks wherever `Q` can.
 - **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
+- Fixed: **Shorten song…** left out notes from busy lanes even with free lanes to spare: in a run with a note on every row, every fourth one. It now uses them all, switches the project to 64 lanes where 32 are too few, and says how many notes it had to leave out if any.
+- Fixed: **Shorten song…** played notes too early where a shortened row came out longer than 16 ticks, the furthest a note delay reaches. Its default tempo choice is now **Speed, then BPM**, which picks a speed that keeps them on time.
+- Fixed: **Shorten song…** made volume and panning slides go too far, twice as far for a slide on one of two merged rows. It fits them to the longer rows now, as it already did for pitch slides.
+- Fixed: **Export .IT…** and **Export .MOD…** left out a command in the second effect column even where the first was empty. That is where songs made from MIDI files keep their note delays, so they lost most of their timing.
+- Fixed: **Export .IT…** slowed songs faster than 255 BPM down to that, Impulse Tracker's limit. They now keep their tempo: speed and BPM are lowered together, or, where the speed is too low for that, every two or more rows become one. Notes between the rows stay on time as note delays.
 - Fixed: **Export .IT…** and **Export .MOD…** stopped a tone portamento after the row with its `G`. It is now written on every row it moves on, beside volume slides and, in an `.it`, beside any other effect.
 - Fixed: **Export .MOD…** wrote pitch slides, tone portamentos and vibratos too fast or too slow for samples not recorded at 8363 Hz, for rendered instruments and wherever it moved a sample by octaves.
 - Fixed: in an `.it` that uses Amiga slides, pitch slides, tone portamentos and vibratos went too far or not far enough, by how much depending on the rate each sample was recorded at. **Export .IT…** had the same fault for projects in Amiga period mode.
@@ -124,6 +133,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Songs with tangled pattern loops, breaks and row delays play their rows in the original order. One whose last pattern breaks into the middle of the first repeats from there, instead of ending.
 - Fixed: in an S3M, `S8x` and `X` panned a note to the wrong place, because the channel's own position was added to it.
 - Fixed: tremolo in an S3M was twice as deep as it should be.
+- Fixed: the ramp-shaped tremolo (`E71`) of a MOD or an XM ran the wrong way for half of its cycle, and every tremolo in both was a little too deep.
 - **Export .MOD…** reads all of this back, so an imported module still comes out as it went in. Exact arpeggios also export to `.it`.
 - A module you have already imported keeps its old conversion; import it again to hear the difference.
 

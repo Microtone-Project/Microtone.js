@@ -11,9 +11,9 @@
 // with carry ON the "instrument byte + G" chain sound like the one written
 // without instrument bytes. The third test here is exactly that comparison.
 //
-// The disqualifiers are IT's own (schismtracker player/effects.c, env_reset's
-// `always` argument): a released note and an instrument change both rewind
-// regardless of the bit.
+// What rewinds regardless of the bit is IT's own rule (IT_MUSIC.ASM
+// AllocateChannel, LastSlaveChannel; CarryNNA.it): no note sounding, or one of
+// another instrument. A note let go still carries.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -153,7 +153,7 @@ test("carry ON makes 'instrument byte + G' sound like the same chain without it"
   assert.equal(c.envIndex, 0, "carry off: the instrument byte re-attacks (item 124)");
 });
 
-test("carry is ignored after a key-off", () => {
+test("carry reaches over a key-off, while the note let go still sounds", () => {
   const eng = makeEngine(new Set(["vol", "pan"]));
   uploadProbe(eng, [
     { row: 2, note: 0x0001 },                     // key off
@@ -162,8 +162,9 @@ test("carry is ignored after a key-off", () => {
   const released = renderToRow(eng, 6);
   assert.equal(released.keyOff, true, "premise: the note is released at row 6");
   const v = renderToRow(eng, 8);
-  assert.equal(v.envIndex, 0, "a released envelope rewinds whatever the bit says");
-  assert.equal(v.envPanIndex, 0, "…both of them");
+  assert.equal(v.keyOff, false, "a note of its own");
+  assert.ok(v.envIndex > 0, `the volume envelope goes on (got ${v.envIndex})`);
+  assert.ok(v.envPanIndex > 0, `…and the panning envelope (got ${v.envPanIndex})`);
 });
 
 test("carry is ignored when the trigger changes instrument", () => {

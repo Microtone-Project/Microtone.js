@@ -297,7 +297,7 @@ int te_get_fadeout_state(const TaudEngine *e, int slot, int *out, int cap)
          * as for its own record. */
         if (!v->active || !v->fadeoutOwn || (v->instrumentId != slot && v->displayInst != slot)) continue;
         out[n * 2] = v->activeFadeoutStep;
-        out[n * 2 + 1] = v->keyOff || v->noteFading;
+        out[n * 2 + 1] = te_fading(v);
         n++;
     }
     return n;

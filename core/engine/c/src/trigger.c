@@ -86,6 +86,7 @@ static void resolve_active_envelopes(TaudVoice *v, const TaudInst *inst, const T
         v->activeDefaultResonance = inst_default_resonance16(inst);
         v->activeAttenGain = te_atten_gain_of(inst->initialAttenOctet);
     }
+    v->fadeWaits = inst_fade_waits(inst);
 }
 
 void te_apply_active_sample(TaudVoice *v, const TaudInst *inst, const TaudPatch *patch)
@@ -715,8 +716,9 @@ void te_trigger_note(TaudEngine *e, TaudVoice *voice, double noteVal, int instId
 static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, int instId, int volOverride, NotePanSeed *seed,
                               const TaudFormantPatch *lyricPatch)
 {
-    bool mayCarry = voice->active && !voice->keyOff && !voice->noteFading &&
-        (instId == 0 || instId == voice->instrumentId);
+    /* Envelope carry (§5.3.2): from the note before, let go or not, while it
+     * still sounds (IT_MUSIC.ASM AllocateChannel: LastSlaveChannel). */
+    bool mayCarry = voice->active && (instId == 0 || instId == voice->instrumentId);
     /* An OPL channel handed over by te_maybe_spawn_background_for_nna (a
      * retrigger the New Note Action cuts) keeps its envelopes, as the chip
      * does — read before anything below marks the voice active. */
@@ -1214,6 +1216,7 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->activeFilterEnvSustain = src->activeFilterEnvSustain;
     v->activeFadeoutStep = src->activeFadeoutStep;
     v->fadeoutOwn = src->fadeoutOwn;
+    v->fadeWaits = src->fadeWaits;
     v->vibratoOwn = src->vibratoOwn;
     v->activeDefaultCutoff = src->activeDefaultCutoff;
     v->activeDefaultResonance = src->activeDefaultResonance;

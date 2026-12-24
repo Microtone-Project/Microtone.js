@@ -829,11 +829,14 @@ void te_apply_tracker_tick(TaudEngine *e)
         TaudVoice *voice = &e->voices[vi];
         if (!voice->active && !voice->ranOut && voice->noteDelayTick < 0 && voice->noteActionTick < 0) continue;
 
+        /* (Ahead of the fade, which may wait for the envelope's end: te_fading.) */
+        te_advance_envelope(e, voice, tickSec);
+        voice->envVolStep = spt > 0.0 ? (voice->envVolume - voice->envVolMix) / spt : 0.0;
         /* The mixer glides fadeoutMix to the new value across the tick, so
          * the voice ends on the tick AFTER the multiplier reaches 0. (Out of
          * sample, the note's clocks go on: a Q strikes it where they are.) */
         if (voice->active || voice->ranOut) {
-            if (voice->keyOff || voice->noteFading) {
+            if (te_fading(voice)) {
                 int fadeStep = voice->activeFadeoutStep;
                 if (fadeStep > 0) {
                     if (voice->fadeoutVolume <= 0.0) voice->active = voice->ranOut = false;
@@ -844,8 +847,6 @@ void te_apply_tracker_tick(TaudEngine *e)
             te_advance_pitch_envelope(voice, tickSec);
             te_advance_filter_envelope(voice, tickSec);
         }
-        te_advance_envelope(e, voice, tickSec);
-        voice->envVolStep = spt > 0.0 ? (voice->envVolume - voice->envVolMix) / spt : 0.0;
     }
 
     /* PSG waveform auto-advance (§5.5.4): the tick's first quarter. The mixer
@@ -897,7 +898,7 @@ void te_apply_tracker_tick(TaudEngine *e)
     /* Background voices: a ghost, a layer child, an operator, a release. */
     for (i = e->bgCount - 1; i >= 0; i--) {
         TaudVoice *bg = e->bg[i];
-        bool fadedOut;
+        bool fading, fadedOut;
         /* Out of sample, but still part of the note its lane sounds: it waits
          * there for a retrigger (Q), its clocks going on. */
         if (!bg->active && !te_is_parked(e, bg)) { te_bg_remove_at(e, i); continue; }
@@ -906,8 +907,9 @@ void te_apply_tracker_tick(TaudEngine *e)
         te_advance_pitch_envelope(bg, tickSec);
         te_advance_filter_envelope(bg, tickSec);
         /* Faded out on an EARLIER tick: its glide to silence is done. */
-        fadedOut = (bg->keyOff || bg->noteFading) && bg->fadeoutVolume <= 0.0;
-        if (bg->keyOff || bg->noteFading) {
+        fading = te_fading(bg);
+        fadedOut = fading && bg->fadeoutVolume <= 0.0;
+        if (fading) {
             int fadeStep = bg->activeFadeoutStep;
             if (fadeStep > 0) bg->fadeoutVolume = dmax(bg->fadeoutVolume - fadeStep / 1024.0, 0.0);
         }

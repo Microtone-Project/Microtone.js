@@ -739,7 +739,7 @@ A note previously silenced by a cut (`^^^` or `SCx` earlier in the row), by its 
 
 **Plain.** Modulates volume with an LFO, symmetrically with H's pitch modulation. `$xx` is LFO speed, `$yy` depth; the waveform is selected by S $4x.
 
-**Compatibility.** Speed as H's. Nibble-repeating the depth gives ProTracker's `7xy`, `255 × y ÷ 64` of 64 volume steps to each side. ST3's and IT's `Rxy` is **half as deep**, `255 × y ÷ 128`: write `round(8 × y)`. Very deep tremolo clips at `VOL_MAX`, where ST3's clipped at $40. R has its own memory slot (not shared with H/U).
+**Compatibility.** Speed as H's. ProTracker's and FastTracker 2's `7xy` swings `255 × y ÷ 64` of 64 volume steps to each side: write `16 × y`. ST3's and IT's `Rxy` is **half as deep**, `255 × y ÷ 128`: write `round(8 × y)`. Very deep tremolo clips at `VOL_MAX`, where ST3's clipped at $40. R has its own memory slot (not shared with H/U).
 
 **Implementation.** Identical machinery to H with a larger shift to fit the narrower volume range:
 
@@ -1486,7 +1486,7 @@ A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and Fa
 
 **Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, which is the vibrato's alone and reserved here. A positive LFO raises the volume.
 
-**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only), but no note restarts its tremolo: a converter **SHOULD** write the form that keeps the phase (`S $4400` for the sine) beside every `R`.
+**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there, and `$1`. Their ramp climbs from the volume for half its cycle, which is Taud's ramp up half a cycle on (`S $4880`), and falls from the volume for the other half, which is its ramp down (`S $4100`); and both halves run backwards while the channel's **vibrato** stands past half its own cycle, a slip of ProTracker's that FastTracker 2 copied. A converter **SHOULD** follow both positions and write beside each `R` the ramp that comes nearest. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only), but no note restarts its tremolo: a converter **SHOULD** write the form that keeps the phase (`S $4400` for the sine) beside every `R`.
 
 **Implementation.** As for `S $3xyy`, but applied to R's separate state (`tremolo_waveform`, `tremolo_retrigger`, and tremolo `lfo_pos`).
 
@@ -2042,7 +2042,7 @@ This table maps each PT effect to its Taud equivalent. Arguments follow PT's two
 | `4 $xy` | `H $sshh` | Vibrato; speed `17 × x × (n − 1) ÷ n` on a row of `n` ticks, depth from `255 × y ÷ 128` periods at the note's own (see H) |
 | `5 $xy` | `L $xy00` | Combined portamento + volume slide. Only the slide nibble that acts crosses: ProTracker slides up by `x` whenever it is set and L lets down win, so `5 $35` becomes `L $3000`. A slide by 15 goes to the volume column, beside `G`. `5 $00` is a portamento with no slide and becomes `G $0000` |
 | `6 $xy` | `K $xy00` | Combined vibrato + volume slide, the slide nibble chosen as for `5`. `6 $00` is a vibrato with no slide and becomes `H $0000` |
-| `7 $xy` | `R $ssyy` | Tremolo; speed as `4`'s, depth nibble-repeated |
+| `7 $xy` | `R $ssyy` | Tremolo; speed as `4`'s, depth `16 × y` |
 | `8 $xx` | `S $80xx` or panning column `0.$xx` | Fine pan |
 | `9 $xx` | `O $xx00` | Sample offset |
 | `A $xy` | `D $x000` or `D $0y00`; by 15, volume column `1.$3C` or `2.$3C` | Volume slide. ProTracker slides up by `x` whenever it is set, else down by `y`, and an `$F` is a speed of 15 — never a fine slide (those are `E $Ax` / `E $Bx`). D's slide by 15 acts on the row's first tick too, so one goes to the volume column |
@@ -2056,7 +2056,7 @@ This table maps each PT effect to its Taud equivalent. Arguments follow PT's two
 | `E $4x` | `S $3x80`, `$3` as `$2` | Vibrato waveform: ProTracker bends the pitch down first, so every shape is Taud's half a cycle on |
 | `E $5x` | `S $2n00` or the note | Set fine-tune; replaces the sample's, `n = 8 + x − f`, both signed |
 | `E $6x` | `S $Bx00` | Pattern loop |
-| `E $7x` | `S $4x00`, `$3` as `$2` | Tremolo waveform; ProTracker has no random |
+| `E $7x` | `S $4x00`, `$3` as `$2`; `$1` by the row | Tremolo waveform; ProTracker has no random, and its ramp is one of Taud's two from row to row ([`S $4xyy`](#s-4xyy-tremolo-lfo-waveform)) |
 | `E $8x` | `S $80xx` or panning column `0.$xx` | Coarse pan (nibble-repeat) |
 | `E $9x` | `Q $0x00`, or a note | Retrigger; also on the row's first tick, counted afresh in every row (see Q) |
 | `E $Ax` | Volume column `3.$1x` | Fine volume slide up |

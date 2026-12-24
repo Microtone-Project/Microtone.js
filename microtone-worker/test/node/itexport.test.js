@@ -191,7 +191,7 @@ function readIt(bytes) {
   return {
     title: str(4, 26), flags: u16(0x2c), special: u16(0x2e), gv: bytes[0x30], mv: bytes[0x31],
     speed: bytes[0x32], tempo: bytes[0x33], chnPan: [...bytes.subarray(0x40, 0x80)],
-    message: str(u32(0x38), u16(0x36)),
+    message: str(u32(0x38), u16(0x36)), highlight: [bytes[0x1e], bytes[0x1f]],
     orders: [...bytes.subarray(0xc0, 0xc0 + ordNum)],
     instruments: insP.map((p) => ({
       nna: bytes[p + 0x11], dct: bytes[p + 0x12], dca: bytes[p + 0x13], fadeout: u16(p + 0x14),
@@ -418,7 +418,10 @@ test("the record's fields are IT's, envelopes timed at the song's tempo", () => 
   assert.deepEqual([ins.dct, ins.dca], [3, 1]);
   assert.equal(ins.ifc & 0x80, 0, "filter off");
   // 125 BPM is 50 ticks a second.
-  assert.deepEqual(ins.env[0], { flags: 5, num: 3, lpb: 0, lpe: 0, slb: 1, sle: 1, nodes: [[0, 0], [64, 5], [0, 30]] });
+  // Its fade-out begins at the key-off; IT's does only where the volume
+  // envelope loops, so there is a loop on the last node.
+  const env = { num: 3, slb: 1, sle: 1, nodes: [[0, 0], [64, 5], [0, 30]] };
+  assert.deepEqual(ins.env[0], { ...env, flags: 7, lpb: 2, lpe: 2 });
   assert.deepEqual(ins.env[2].nodes, [[0, 0], [32, 10]], "a pitch envelope, ±16 semitones");
   assert.equal(ins.env[2].flags & 0x80, 0);
   assert.equal(it.samples[0].vol, 32, "default note volume");
@@ -664,11 +667,62 @@ test("only a linear-frequency song stops the export", () => {
     assert.deepEqual(ok.errors, []);
     assert.equal(readIt(ok.bytes).flags & 0x08, flags === 0 ? 0x08 : 0, "linear slides");
   }
-  // Five lanes, 300 BPM: a module has 64 channels, and the tempo plays at 255.
-  const big = project({ patterns: { 0: busy }, cues: [[0, 0, 0, 0, 0]], instruments: [inst1], bpm: 300 });
+  // Five lanes: a module has 64 channels.
+  const big = project({ patterns: { 0: busy }, cues: [[0, 0, 0, 0, 0]], instruments: [inst1] });
   const r = exportItSong(big, 0);
-  assert.deepEqual(codes(r.warnings), ["tempo"]);
-  assert.equal(readIt(r.bytes).tempo, 255);
+  assert.deepEqual([r.errors, r.warnings], [[], []]);
+});
+
+/** `patterns` in format 3, with `more`: {row: {field: value}} on pattern 0. */
+function wideProject(spec, more = {}) {
+  const doc = project(spec);
+  doc.upgradeToWideCells();
+  for (const [r, fields] of Object.entries(more)) Object.assign(doc.songs[0].patterns[0][r], fields);
+  return doc;
+}
+
+test("a song over 255 BPM keeps its tempo: its rows are folded, each note on its own tick", () => {
+  // cynthia_but_19edo.taud: 404 BPM at speed 3, its delays in the second slot.
+  // Cut off at 255 it played 37 % slow, and folded by hand its `SD4` never came.
+  const S = 0x1c, delay = (x) => ({ effect2: S, effectArg2: 0xd000 | x << 8 });
+  const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1 }, 3: { note: note(1), inst: 1 }, 5: { note: 1 }, 6: { note: note(2), inst: 1 }, 9: { note: note(3), inst: 1 } } },
+    cues: [[0], [0]], instruments: [inst1], bpm: 404, tick: 3 }, { 3: delay(1), 5: delay(1), 6: delay(2) });
+  const before = JSON.stringify(doc.songs[0].patterns[0]);
+  const r = exportItSong(doc, 0), it = readIt(r.bytes);
+  assert.deepEqual(r.warnings.map((w) => [w.code, w.args]), [["tempoFolded", { n: 2, bpm: 404, to: 202, speed: 3 }]]);
+  assert.deepEqual([it.speed, it.tempo, it.patterns[0].length, it.orders.length], [3, 202, 64, 2], "two cues in one pattern");
+  assert.deepEqual(it.highlight, [2, 8], "the row highlights go with the rows");
+  const at = (row) => { const c = it.patterns[0][row][0]; return [c.note, c.fx === L("S") ? c.arg : 0]; };
+  // Old ticks 0; 3·3+1 = 10; 16; 18+2 = 20; 27 — of 6 a new row, at half as many.
+  assert.deepEqual([at(0), at(1), at(2), at(3), at(4)], [[60, 0], [61, 0xd2], [255, 0xd2], [62, 0xd1], [63, 0xd2]]);
+  assert.ok(it.patterns[0].flat().every((c) => c.fx !== L("S") || c.arg >> 4 !== 0xd || (c.arg & 15) < it.speed), "no delay past its row");
+  assert.equal(JSON.stringify(doc.songs[0].patterns[0]), before, "the project itself is not touched");
+});
+
+test("a fast song whose speed has ticks to spare keeps its rows, at a lower speed and tempo", () => {
+  const S = 0x1c;
+  const spec = { patterns: { 0: { 0: { note: C4, inst: 1 }, 1: { note: note(1), inst: 1 } } }, cues: [[0]], instruments: [inst1] };
+  const of = (bpm, tick) => { const r = exportItSong(wideProject({ ...spec, bpm, tick }, { 1: { effect2: S, effectArg2: 0xd700 } }), 0); return [r, readIt(r.bytes)]; };
+  const [r, it] = of(280, 14);          // 14 / 280 = 12 / 240
+  assert.deepEqual(codes(r.warnings), ["tempoScaled"]);
+  assert.deepEqual([it.speed, it.tempo, it.patterns[0][1][0].note, it.patterns[0][1][0].arg], [12, 240, 61, 0xd6], "a delay of half a row is one still");
+  // 256 is 255 to anybody's ear: nothing is touched for it.
+  const [near, at255] = of(256, 14);
+  assert.deepEqual([codes(near.warnings), at255.speed, at255.tempo, at255.patterns[0][1][0].arg], [["tempo"], 14, 255, 0xd7]);
+});
+
+test("an effect in the second slot by itself is the row's effect, and what a delay crowds out goes a row ahead", () => {
+  const S = 0x1c, M = 0x16;
+  const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1, vol: [0, 40], pan: [0, 32] },
+    4: { note: note(1), inst: 1, vol: [0, 30], pan: [0, 10] }, 8: { note: note(2), inst: 1, vol: [0, 20] }, 12: { note: note(3), inst: 1 } } },
+  cues: [[0]], instruments: [inst1] }, { 4: { effect2: S, effectArg2: 0xd200 }, 8: { effect: M, effectArg: 0x8000, effect2: S, effectArg2: 0xd300 }, 12: { effect2: S, effectArg2: 0xd002 } });
+  const r = exportItSong(doc, 0), rows = readIt(r.bytes).patterns[0].map((row) => row[0]);
+  assert.deepEqual(codes(r.warnings), ["rounded"], "only the key-off that comes with the next row");
+  assert.deepEqual([rows[4].note, rows[4].fx, rows[4].arg], [61, L("S"), 0xd2]);
+  assert.ok(rows[4].vc >= 0 && rows[4].vc <= 64, "the volume beside it");
+  assert.ok(rows[3].vc >= 128 && rows[3].vc <= 192, `its pan on the row before (${rows[3].vc})`);
+  assert.deepEqual([rows[7].fx, rows[8].fx, rows[8].arg], [L("M"), L("S"), 0xd3], "a lane volume too");
+  assert.deepEqual([rows[12].note, rows[13].note], [63, 255], "S $D002 lets the note go on the next row");
 });
 
 test("every song is its own module, and the project's message is the song's", () => {

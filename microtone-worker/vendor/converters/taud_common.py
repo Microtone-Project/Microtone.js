@@ -304,6 +304,7 @@ SEL_FINE = 3     # a one-shot delta on tick 0; FINE by 0 is the empty column
 VOL_MAX = 255
 COL_EMPTY = (SEL_FINE, 0)
 INST_VOLENV8 = 0x40   # instrument byte 14 bit 6: the volume envelopes are 0…255 (§7.2)
+INST_FADE_WAITS = 0x20    # …byte 173 bit 5: the fade-out waits for the volume envelope (§7.1)
 
 
 def half_up(x: float) -> int:
@@ -1225,6 +1226,52 @@ def inst_flag_vib_wave(wave: int) -> int:
     """Byte 186's auto-vibrato waveform bits for `wave`: bits 2…4 the shape,
     bit 7 LFO_HALF. OR them into the NNA and retrigger bits."""
     return ((wave & 7) << 2) | ((wave & LFO_HALF) << 4)
+
+
+class TremoloRamp:
+    """Which of Taud's ramps a 7xy plays under E71, row by row (mod2taud, xm2taud).
+
+    ProTracker's ramp climbs from the volume for half its cycle and falls from
+    the volume for the other; and it reads the VIBRATO's position where it means
+    its own (mt_tre_rampdown, ProTracker_v1.1b_CIA.s:837; FastTracker 2 took it
+    over, ft2_replayer.c:2012, heard in 2.09: TremoloVibrato.xm), so both halves
+    run backwards while the vibrato stands past half its cycle, where the last
+    4xy may have left it. Each half is one of Taud's two ramps, up from the
+    middle line or down from the crest: a row says the one that comes nearer to
+    the tracker's over its ticks, Taud's oscillator being where it is by then."""
+    UP, DOWN = LFO_RAMP_UP | LFO_HALF, LFO_RAMP_DOWN
+
+    def __init__(self):
+        self.vib = self.trem = 0        # n_vibratopos, n_tremolopos
+        self.lane = 0                   # Taud's phase, 0…1087
+        self.held = 0                   # what the tracker's tremolo last added
+
+    def restart(self, vibrato: bool, tremolo: bool) -> None:
+        if vibrato:
+            self.vib = 0
+        if tremolo:
+            self.trem = self.lane = self.held = 0
+
+    def shake(self, speed: int, moving: int) -> None:
+        """A vibrato of `speed` (4xy's x) on a row's `moving` ticks."""
+        self.vib = self.vib + 4 * speed * moving & 0xFF
+
+    def row(self, speed: int, moving: int, ticks: int, vibrato: int = 0) -> int:
+        """One row of a tremolo of `speed`, `vibrato` the speed of one beside it:
+        the LFO code."""
+        byte, off = lfo_speed_byte(speed, moving, ticks), {self.UP: 0, self.DOWN: 0}
+        for tick in range(ticks):
+            if tick >= ticks - moving:
+                up = (self.trem >> 2 & 0x1F) << 3
+                up = up ^ 0xFF if self.vib >= 128 else up
+                self.held = -up if self.trem >= 128 else up
+                self.trem = self.trem + 4 * speed & 0xFF
+                self.vib = self.vib + 4 * vibrato & 0xFF
+            self.lane = (self.lane + byte) % 1088
+            i = self.lane // 17
+            off[self.UP] += abs(2 * (((i + 32 & 63) << 2) - 127) - self.held)
+            off[self.DOWN] += abs(2 * (127 - (i << 2)) - self.held)
+        return min(off, key=off.get)
 
 
 J_SEMI_TABLE = [0x00, 0x01, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09,

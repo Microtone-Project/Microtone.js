@@ -175,13 +175,15 @@ export function normaliseKeymap(spec) {
  *   deck   how many white keys further up the scale each keyboard starts than
  *          the one below it. A cycle longer than the ten keys of a row starts
  *          on one keyboard and CARRIES ON on the next (deck 10), which the
- *          board shows with a wraparound mark at the two ends that join.
+ *          board shows with a wraparound mark at the two ends that join. 0 is
+ *          two keyboards starting on the same key of the scale, which is
+ *          Double-Deck Piano 24: its upper one is only a quarter tone higher.
  */
 function normalisePiano(p) {
   if (!p || typeof p !== "object" || !(p.base in ROW_CODES)) return null;
-  const whole = (v) => (Number.isFinite(v) && v >= 1 ? Math.round(v) : 0);
-  const cycle = whole(p.cycle), deck = whole(p.deck);
-  return cycle && deck ? { base: p.base, cycle, deck } : null;
+  const { base, cycle, deck } = p;
+  if (!(Number.isFinite(cycle) && cycle >= 1 && Number.isFinite(deck) && deck >= 0)) return null;
+  return { base, cycle: Math.round(cycle), deck: Math.round(deck) };
 }
 
 /** White keys in one row of the computer keyboard. */
@@ -485,7 +487,8 @@ export const BUILTIN_KEYMAPS = Object.freeze([
   // (unit "semi") so they are notation-aware: each key plays the degree of the
   // song's tuning nearest to where a piano puts it, rather than a run of that
   // tuning's degrees. On their own tunings (12- and 24-TET) that is exactly one
-  // degree per semitone (per quarter tone).
+  // degree per semitone (per quarter tone). And both are drawn as the pianos
+  // they are (`piano`).
   //
   // Double-Deck Piano 12 is the classic FT2/IT tracker keyboard and the
   // DEFAULT: a piano on Z…/ (white) and A…; (black), another an octave up on
@@ -498,6 +501,7 @@ export const BUILTIN_KEYMAPS = Object.freeze([
   normaliseKeymap({
     name: "Double-Deck Piano 12", unit: "semi", rows: ["N", "Q", "A", "Z"],
     origin: { code: "KeyA", value: 0 }, x: 0, y: 0,
+    piano: { base: "Z", cycle: 7, deck: 7 },
     overrides: {
       Digit1: null, Digit2: 13, Digit3: 15, Digit4: null, Digit5: 18, Digit6: 20, Digit7: 22, Digit8: null, Digit9: 25, Digit0: 27,
       KeyQ: 12, KeyW: 14, KeyE: 16, KeyR: 17, KeyT: 19, KeyY: 21, KeyU: 23, KeyI: 24, KeyO: 26, KeyP: 28,
@@ -505,11 +509,13 @@ export const BUILTIN_KEYMAPS = Object.freeze([
       KeyZ: 0, KeyX: 2, KeyC: 4, KeyV: 5, KeyB: 7, KeyN: 9, KeyM: 11, Comma: 12, Period: 14, Slash: 16,
     },
   }),
-  // The same lower piano, and an upper one a quarter tone above it.
+  // The same lower piano, and an upper one a quarter tone above it — the same
+  // white keys again, so the upper keyboard starts none further up (deck 0).
   normaliseKeymap({
     name: "Double-Deck Piano 24", unit: "semi", rows: ["N", "Q", "A", "Z"],
     origin: { code: "KeyA", value: 0 }, x: 0, y: 0,
     notation: 240,
+    piano: { base: "Z", cycle: 7, deck: 0 },
     overrides: {
       Digit1: null, Digit2: 1.5, Digit3: 3.5, Digit4: null, Digit5: 6.5, Digit6: 8.5, Digit7: 10.5, Digit8: null, Digit9: 13.5, Digit0: 15.5,
       KeyQ: 0.5, KeyW: 2.5, KeyE: 4.5, KeyR: 5.5, KeyT: 7.5, KeyY: 9.5, KeyU: 11.5, KeyI: 12.5, KeyO: 14.5, KeyP: 16.5,
@@ -523,7 +529,6 @@ export const BUILTIN_KEYMAPS = Object.freeze([
   // made from a MOS (moment of symmetry) that scale's own five, eight or
   // nineteen. fitMosPiano re-derives it for each; what is written here is the
   // 12-TET one, in semitones, which is what a tuning with no such scale gets.
-  // The one built-in drawn as a piano (`piano`).
   normaliseKeymap({
     name: "Moment of Symmetry", unit: "semi", rows: ["N", "Q", "A", "Z"],
     origin: { code: "KeyZ", value: 0 }, x: 0, y: 0,

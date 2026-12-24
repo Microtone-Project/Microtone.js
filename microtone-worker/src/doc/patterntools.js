@@ -10,6 +10,7 @@
 // narrow cell and 0x33 in the wide cell's shared selector byte — all-zero
 // columns would be real "set volume 0" commands, not blanks.
 
+import { EffectOp } from "../../core/engine/tables.js";
 import { PATTERN_SIZE, PATTERN_SIZE_WIDE } from "../../core/format/taud-const.js";
 
 /** Cell stride in bytes for a format. */
@@ -202,6 +203,8 @@ const isNoteCut = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xc;
 const NOTE_BOUND = new Set([0x10, 0x15, 0x18]);
 /** The slot holding the row's note delay — the first, as the engine reads it — or -1. */
 const delaySlot = (b, o, wide) => effectSlots(wide).find((s) => isNoteDelay(b, o + s)) ?? -1;
+/** The commands that set a level the lane or the song then keeps: `M`, `V`. */
+const SETS_LEVEL = new Set([0x16, 0x1f]);
 /** The effects that run on the note a row sounds and stop with the row
  *  (D E F G H I J K L Q R U Y, and the cut `S $Cx`). */
 const RUNS_ON_NOTE = new Set([0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x1a, 0x1b, 0x1e, 0x22]);
@@ -347,8 +350,22 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
     const x = delay ? delay[2] & 0x0f : Math.min(at(srcX), maxTick);
     dst[dOff + dstDelay + 2] = 0xd0 | (timing ? x : srcX);
     place(carried.filter((e) => !(e[0] === EFFECT_S && (e[2] >>> 4) === 0xd)));
-  } else if (!(delay && place([...carried, delay]))) {
-    if (!place(carried) && delay) place([delay]);
+  } else if (!place(delay ? [...carried, delay] : carried)) {
+    // No room for all. A lane volume the kept row sets is over when this row
+    // sets another; then what the lane or the song keeps (a volume left out
+    // would be wrong until the next one), the note's delay, and the rest.
+    const all = delay ? [...carried, delay] : carried;
+    for (const e of all) {
+      const s = SETS_LEVEL.has(e[0]) ? slots.find((q) => dst[dOff + q] === e[0]) : undefined;
+      if (s === undefined) continue;
+      for (let k = 0; k < 3; k++) dst[dOff + s + k] = e[k];
+      e.done = moved = true;
+    }
+    const isDelay = (e) => e[0] === EFFECT_S && (e[2] >>> 4) === 0xd;
+    const rest = all.filter((e) => !e.done);
+    if (rest.some((e) => e[0] === EffectOp.OP_COLON)) { place(rest); return { moved, left }; } // an argument and its extension: both or neither
+    const rank = (e) => (isDelay(e) ? 1 : effectScope(e[0], e[2]) === "note" ? 2 : 0);
+    for (const e of rest.sort((a, b) => rank(a) - rank(b))) place([e]);
   }
   return { moved, left };
 }

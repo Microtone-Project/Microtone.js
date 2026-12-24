@@ -212,6 +212,27 @@
         log(`env carry toggle: has=${carryHas} set=${carrySet} panClear=${panUntouched} ` +
             `restored=${carryBack} (${carryOk ? "ok" : "FAIL"})`);
 
+        // "Fadeout at the end" is the volume envelope's alone, and writes bit 5 of
+        // the record's byte 173; the filter mode and the fadeout share the byte
+        // and leave it be.
+        const waitsChk = () => [...iv.panel.querySelectorAll("button.lamp-btn")]
+          .find((l) => /^Fadeout at the end/.test(l.textContent.trim()));
+        const byte173 = () => store.doc.instruments[baseSlot].fadeoutHigh;
+        const was173 = byte173();
+        iv.tab = "env1"; iv.renderPanel();
+        const waitsOnlyVol = !waitsChk();
+        iv.tab = "env0"; iv.renderPanel();
+        setLamp(waitsChk(), true); iv.renderPanel();
+        const waitsSet = byte173() === (was173 | 0x20) && lampOn(waitsChk()) === true;
+        iv.tab = "general"; iv.renderPanel();
+        [...iv.panel.querySelectorAll(".sl-buttons button")].find((b) => b.textContent === "SoundFont2").click();
+        const waitsKept = (byte173() & 0x30) === 0x30;
+        store.undo.undo();
+        iv.tab = "env0"; iv.renderPanel();
+        setLamp(waitsChk(), false); iv.renderPanel();
+        const waitsOk = waitsOnlyVol && waitsSet && waitsKept && byte173() === (was173 & ~0x20);
+        log(`fadeout-waits toggle: volOnly=${waitsOnlyVol} set=${waitsSet} kept=${waitsKept} (${waitsOk ? "ok" : "FAIL"})`);
+
         // Item 92: all four envelope tabs share ONE "{label}: present/absent"
         // detail-info header format, with "present" alone carrying --accent
         // (class env-present); "absent" stays plain.

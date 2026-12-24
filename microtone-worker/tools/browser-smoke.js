@@ -31,9 +31,10 @@ if (!page) {
   process.exit(2);
 }
 const budgetMs = (secondsArg ? Number(secondsArg) : 60) * 1000;
-// SMOKE_PORT moves the run off 8932 when something else is serving there.
+// SMOKE_PORT moves the run off 8932 when something else is serving there, and
+// the browser's own port with it, so that two runs at once each get their own.
 const PORT = Number(process.env.SMOKE_PORT) || 8932;
-const DEBUG_PORT = 9333;
+const DEBUG_PORT = 9333 + PORT - 8932;
 
 /** How a smoke page says it has finished. The pages here use one of three
  *  conventions; any of them ends the poll and decides the exit code. */

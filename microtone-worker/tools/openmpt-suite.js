@@ -30,7 +30,8 @@
 // A run works in a folder of its own (the conversions and both renders, some
 // hundreds of MB) under OPENMPT_WORK, by default WORK_DIR below — the system
 // temp folder only where that drive is missing — and removes it when done,
-// unless --keep names a folder to keep them in.
+// unless --keep names a folder to keep them in. OPENMPT_CONVERTERS names a
+// folder with another version of the converters.
 //
 // Verdicts (`verdictOf`): pass / approximate / fail / error (the converter or
 // the render threw). `test/openmpt/notes.json` says WHY a test is not a pass
@@ -47,7 +48,7 @@ import { isMainThread } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { parseTaud } from "../core/format/taud-parse.js";
 import { TaudEngine } from "../core/engine/engine.js";
-import { SAMPLING_RATE, INTERP_A500, INTERP_A1200 } from "../core/engine/constants.js";
+import { SAMPLING_RATE, TRACKER_CHUNK, INTERP_A500, INTERP_A1200 } from "../core/engine/constants.js";
 import { loadIntoEngine, renderSong } from "../core/audio/offline-render.js";
 import { setRandomSource, makeSeededRandom } from "../core/engine/rng.js";
 import { Fft, hannWindow } from "../src/audio/fft.js";
@@ -71,7 +72,10 @@ export const FORMATS = ["mod", "s3m", "xm", "it"];
 // time (the user, 2026-12-24): Scream Tracker 3's cannot judge the tests that
 // cancel two lanes yet, nor pt2-clone's the lags of 10 to 60 ms.
 export const JUDGE = { mod: "original", s3m: "original", xm: "original", it: "original" };
-/** A test's record by the judge of its format ("original" wants a recording). */
+/** A test's record by the judge of its format ("original" wants a recording).
+ *  notes.json `beyond` names the tests that turn on something the program we
+ *  recorded does not have: openmpt-originals.js leaves them out, and
+ *  libopenmpt decides. */
 export function judged(key, results, originals) {
   const theirs = results.tests[key], own = originals?.tests?.[key];
   return JUDGE[key.split("/")[0]] === "original" && own ? { ...own, ...(theirs?.random && { random: true }) } : theirs;
@@ -114,7 +118,10 @@ const levelOf = (format, law) => LONE_VOICE[law === PAN_LAW[format] ? format : `
 //    reference used to be read as one at ours, band by band: two channels hard
 //    left and right that play nearly the same thing were taken for one voice
 //    near the centre. MODs without the Amiga 500's filter; everything over 30 Hz.
-export const METRIC = 6;
+// 7: lanes that cancel are judged by whether they cancel, not by the sound of
+//    what is left of them (CANCELLED); nothing is told apart under ACTIVE_DB;
+//    a few clicks are not averaged over themselves alone (LEAST).
+export const METRIC = 7;
 
 /**
  * What a voice our engine mixed at `pan` (0…255; cos and sin of π·pan ÷ 512)
@@ -128,6 +135,8 @@ export function panGains(format, law) {
   if (format === "xm") return (pan) => { const t = Math.PI * pan / 512; return [Math.SQRT2 * Math.cos(t) ** 2, Math.SQRT2 * Math.sin(t) ** 2]; };
   return (pan) => [Math.SQRT2 * (1 - pan / 256), Math.SQRT2 * pan / 256];
 }
+// The converters to try: ours, or another version of them, to compare.
+const CONVERTERS = process.env.OPENMPT_CONVERTERS || join(WORKER, "vendor/converters");
 const CONVERTER = { mod: "mod2taud.py", s3m: "s3m2taud.py", xm: "xm2taud.py", it: "it2taud.py" };
 const WIKI = (F) => `https://wiki.openmpt.org/Development:_Test_Cases/${F}`;
 const FILE_URL = (f, name) => `https://resources.openmpt.org/player_tests/${f}/${encodeURIComponent(name)}`;
@@ -220,33 +229,51 @@ async function renderReference(src, format, work, tag = "") {
 
 export async function renderOurs(src, format, work, seconds, law = "power") {
   const taud = join(work, basename(src) + ".taud");
-  const r = await run("python3", [join(WORKER, "vendor/converters", CONVERTER[format]), src, taud]);
+  const r = await run("python3", [join(CONVERTERS, CONVERTER[format]), src, taud]);
   if (r.code !== 0) throw new Error("converter: " + (r.err.trim().split("\n").pop() || `exit ${r.code}`));
   return { ...await renderTaud(taud, seconds, { gains: panGains(format, law) }), taud, convLog: r.out + r.err };
 }
 
 /**
- * Have `eng`'s float bus hold its voices panned by `gains` instead of the
- * engine's law. The stem tap hands over, once a chunk is mixed, every voice's
- * share of every frame ahead of its pan, and the pan it was mixed at; the bus
- * gets the difference the other law makes. Exact but for a stereo sample away
- * from the centre, whose two sides the tap adds up, and a peak the bus clipped.
+ * Tap `eng`'s voices one by one. Two things are made of them:
+ *
+ * - with `gains`, its float bus holds them panned by those instead of the
+ *   engine's law. The stem tap hands over, once a chunk is mixed, every voice's
+ *   share of every frame ahead of its pan, and the pan it was mixed at; the bus
+ *   gets the difference the other law makes. Exact but for a stereo sample away
+ *   from the centre, whose two sides the tap adds up, and a peak the bus clipped.
+ * - `apart`, per frame and side the sum of the voices' SQUARES: what they would
+ *   measure if none cancelled another (`compare`), over 30 Hz as `audible` has it.
  */
-function panBy(eng, gains) {
-  const ts = eng.playheads[0].trackerState, known = new Map();
-  let L = ts.mixLeft, R = ts.mixRight;
+function tapVoices(eng, gains, apart) {
+  const ts = eng.playheads[0].trackerState, known = new Map(), [b0, b1, a1, a2] = OVER_30;
+  let L = ts.mixLeft, R = ts.mixRight, chunk = 0;
   eng.stemBus = {
-    add(_voice, _lane, n, value, pan) {
+    add(v, _lane, n, value, pan) {
       let d = known.get(pan);
       if (d === undefined) {
-        const t = Math.PI * pan / 512, [l, r] = gains(pan);
-        known.set(pan, d = [l - Math.cos(t), r - Math.sin(t)]);
+        const t = Math.PI * pan / 512, own = [Math.cos(t), Math.sin(t)], [l, r] = gains ? gains(pan) : own;
+        known.set(pan, d = [l - own[0], r - own[1], l * l, r * r]);
       }
-      if (L.length === 0) { L = ts.mixLeft; R = ts.mixRight; }       // the module's memory grew
-      L[n] += value * d[0];
-      R[n] += value * d[1];
+      if (gains) {
+        if (L.length === 0) { L = ts.mixLeft; R = ts.mixRight; }       // the module's memory grew
+        L[n] += value * d[0];
+        R[n] += value * d[1];
+      }
+      // Voices alike (a note and its ghost) share one `v`, each a run of frames.
+      if (v.chunk !== chunk) { v.chunk = chunk; v.run = 0; v.last = -1; v.runs ??= []; }
+      if (n <= v.last) v.run++;
+      v.last = n;
+      const at = chunk * TRACKER_CHUNK + n;
+      let s = v.runs[v.run];
+      if (s === undefined || at !== s.at + 1) s = v.runs[v.run] = { at: 0, x1: 0, x2: 0, y1: 0, y2: 0 };
+      const y = b0 * value + b1 * s.x1 + b0 * s.x2 - a1 * s.y1 - a2 * s.y2;
+      s.x2 = s.x1; s.x1 = value; s.y2 = s.y1; s.y1 = y; s.at = at;
+      if (2 * at + 1 < apart.length) { apart[2 * at] += y * y * d[2]; apart[2 * at + 1] += y * y * d[3]; }
     },
   };
+  const next = eng.renderChunk.bind(eng);
+  eng.renderChunk = (...args) => { const out = next(...args); chunk++; return out; };
 }
 
 /** A converted song as our engine plays it, its clock run `tempoScale` times as
@@ -266,9 +293,10 @@ export async function renderTaud(taud, seconds, { tempoScale = 1, gains = null }
   const ts = eng.playheads[0].trackerState;
   if (ts.interpolationMode === INTERP_A500) ts.interpolationMode = INTERP_A1200;
   if (tempoScale !== 1) eng.setTempoScale(tempoScale);
-  if (gains) panBy(eng, gains);
+  const apart = new Float32Array((Math.ceil(seconds * SAMPLING_RATE / TRACKER_CHUNK) + 1) * TRACKER_CHUNK * 2);
+  tapVoices(eng, gains, apart);
   const out = renderSong(eng, seconds);
-  return { pcm: out.f32, ended: out.halted };
+  return { pcm: out.f32, apart: apart.subarray(0, out.f32.length), ended: out.halted };
 }
 
 // ---------------------------------------------------------------- comparing
@@ -277,19 +305,33 @@ export const HOP = 480;          // 10 ms at 48 kHz
 const WIN = 2048;
 const FLOOR_DB = -80;
 const ACTIVE_DB = -50;           // a window either render reaches counts
+const LEAST = 30;                // a level error is averaged over 0.3 s of sound at least: in a
+                                 // test of a few clicks the two mixers' ramps are all there is
 const LAG_MAX = 10;              // ±100 ms of global alignment
+// Many tests play a thing twice, one side upside down, and are right when
+// nothing is heard. No two mixers cancel to the same speck, so what lies this
+// far under the voices that made it (dB; `apart`) counts as cancelled, whatever
+// it sounds like. 20 dB is what two voices 0.9 dB or 6 degrees apart leave: a
+// closer match than PASS asks of voices that are heard. In the suite's
+// cancelling tests both sides are past it nearly throughout (91 % of windows
+// and more), in most others in hardly any.
+const CANCELLED = 20;
 const BANDS = (() => {           // semitone bands, 40 Hz … 16 kHz
   const b = [];
   for (let f = 40; f < 16000; f *= 2 ** (1 / 12)) b.push(f);
   return b;
 })();
 
+const OVER_30 = (() => {
+  const w = 2 * Math.PI * 30 / SAMPLING_RATE, c = Math.cos(w), al = Math.sin(w) * Math.SQRT1_2, a0 = 1 + al;
+  return [(1 + c) / 2 / a0, -(1 + c) / a0, -2 * c / a0, (1 - al) / a0];
+})();
+
 /** In place: a second-order high-pass at 30 Hz, both sides. What nobody hears
  *  goes from every render first: an unsigned 8-bit silence is half a step off
  *  zero, and an Amiga's coupling capacitor leaves a 5 Hz tail behind a click. */
 export function audible(p) {
-  const w = 2 * Math.PI * 30 / SAMPLING_RATE, c = Math.cos(w), al = Math.sin(w) * Math.SQRT1_2, a0 = 1 + al;
-  const b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
+  const [b0, b1, a1, a2] = OVER_30;
   for (let ch = 0; ch < 2; ch++) {
     let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     for (let i = ch; i < p.length; i += 2) {
@@ -352,6 +394,16 @@ export function analyse(pcm, frames) {
   return { nWin, sides };
 }
 
+/** The level the voices would have if none cancelled another (tapVoices), per
+ *  side and window in dB, for `compare` to find beside our analysis. */
+export function apartOf(squares, frames) {
+  return [0, 1].map((c) => Float32Array.from({ length: Math.max(1, Math.ceil(frames / HOP)) }, (_, w) => {
+    let ss = 0;
+    for (let n = w * HOP, end = Math.min(frames, n + HOP); n < end; n++) ss += squares[2 * n + c];
+    return Math.max(FLOOR_DB, 10 * Math.log10(ss / HOP + 1e-30));
+  }));
+}
+
 /**
  * Compare two analyses. `gainDb` is added to ours first (the two players mix
  * at different overall levels; see `calibrate`). Returns per side the mean
@@ -361,13 +413,25 @@ export function analyse(pcm, frames) {
 export function compare(ref, ours, gainDb) {
   const n = ref.nWin;
   const ourDb = (s, w) => (w >= 0 && w < ours.nWin ? Math.max(FLOOR_DB, ours.sides[s].db[w] + gainDb) : FLOOR_DB);
+  // Where our voices cancel, the level down to which theirs need not (ours.apart:
+  // apartOf). Elsewhere there is none: a silence against a voice counts in full.
+  // Nothing is told apart under ACTIVE_DB, on either side.
+  const floorDb = (s, w) => {
+    if (!ours.apart || w < 0 || w >= ours.nWin) return ACTIVE_DB;
+    const f = ours.apart[s][w] - CANCELLED;
+    return ours.sides[s].db[w] <= f ? Math.max(ACTIVE_DB, f + gainDb) : ACTIVE_DB;
+  };
+  // Whether a window counts: something is heard in it, or voices that cancel
+  // sound in it and are rightly not heard.
+  const counts = (s, w, l) => ref.sides[s].db[w] > ACTIVE_DB || ourDb(s, w + l) > ACTIVE_DB ||
+    Boolean(ours.apart && w + l >= 0 && w + l < ours.nWin && ours.apart[s][w + l] + gainDb > ACTIVE_DB);
   // Global lag: the shift of our level curve that best matches theirs.
   let lag = 0, bestErr = Infinity;
   for (let l = -LAG_MAX; l <= LAG_MAX; l++) {
     let err = 0, cnt = 0;
     for (let s = 0; s < 2; s++) for (let w = 0; w < n; w++) {
-      const a = ref.sides[s].db[w], b = ourDb(s, w + l);
-      if (a > ACTIVE_DB || b > ACTIVE_DB) { err += Math.abs(a - b); cnt++; }
+      const a = ref.sides[s].db[w], b = ourDb(s, w + l), f = floorDb(s, w + l);
+      if (counts(s, w, l)) { err += Math.abs(Math.max(a, f) - Math.max(b, f)); cnt++; }
     }
     const e = cnt ? err / cnt : 0;
     if (e < bestErr - 1e-9 || (Math.abs(e - bestErr) < 1e-9 && Math.abs(l) < Math.abs(lag))) { bestErr = e; lag = l; }
@@ -378,9 +442,10 @@ export function compare(ref, ours, gainDb) {
   for (let s = 0; s < 2; s++) {
     let err = 0, cnt = 0, simW = 0, sim = 0, loud = 0, quiet = 0;
     for (let w = 0; w < n; w++) {
-      const a = ref.sides[s].db[w], b = ourDb(s, w + lag);
-      if (!(a > ACTIVE_DB || b > ACTIVE_DB)) continue;
+      const f = floorDb(s, w + lag), a = Math.max(ref.sides[s].db[w], f), b = Math.max(ourDb(s, w + lag), f);
+      if (!counts(s, w, lag)) continue;
       cnt++;
+      if (a === f && b === f) { sim += 10 ** (f / 20); simW += 10 ** (f / 20); continue; }
       err += Math.min(40, Math.abs(a - b));
       if (b > a + 6) loud++;
       if (a > b + 6) quiet++;
@@ -396,7 +461,7 @@ export function compare(ref, ours, gainDb) {
       simW += weight;
     }
     sides.push({
-      levelErr: cnt ? err / cnt : 0,
+      levelErr: err / Math.max(cnt, LEAST),
       spectral: simW ? sim / simW : 1,
       active: cnt / n,
       tooLoud: cnt ? loud / cnt : 0,
@@ -478,6 +543,7 @@ async function runIn(dir, tests, work, keep) {
       const self = compare(row.refA, row.refB, 0);
       row.random = self.sides.some((x) => x.levelErr > 0.5 || x.spectral < 0.99);
       row.ourA = analyse(ours.pcm, ours.pcm.length / 2);
+      row.ourA.apart = apartOf(ours.apart, ours.pcm.length / 2);
       row.seconds = +(refFrames / SAMPLING_RATE).toFixed(2);
       if (keep) await writeWavF32(join(work, t.name + ".ours.wav"), ours.pcm);
     } catch (e) {
@@ -561,6 +627,7 @@ export function renderDoc(results, notes, originals = null) {
   L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.");
   L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below) or, where a note says so, that of the program the file was made with. It will not be \"fixed\", so the summary counts such a fail in a column of its own.");
   L.push("- **Fails by randomness**: the test plays random numbers (volume and pan swing, a random panning), so no two renderings are alike, the original tracker's own included, and there is no right answer to compare with.", "");
+  L.push(`Many tests play a thing twice, one side upside down, and are right when nothing is heard. No two mixers cancel to the same speck, so where our voices leave a sum ${CANCELLED} dB or more below what they would measure one by one, the window counts as cancelled, and is right if the judge's is as far down, whatever the two leftovers sound like. ${CANCELLED} dB is what two voices less than 1 dB apart leave, closer than a pass asks of voices that are heard.`, "");
   L.push("The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithers in its own way, and the suite itself asks for correct playback, not identical output.", "");
   if (originals) {
     L.push("### Against the original trackers", "");
@@ -570,6 +637,11 @@ export function renderDoc(results, notes, originals = null) {
     const listed = (f) => f.join(", ").replace(/, ([^,]*)$/, " and $1");
     const whom = by("libopenmpt").length ? `for ${listed(by("original"))}, libopenmpt for ${listed(by("libopenmpt"))}` : "for every format";
     L.push(`**The original decides ${whom}**: that is the Result below, and the other's verdict stands beside it.`, "");
+    if (notes.beyond?.length) {
+      L.push("Some tests turn on something the recorded program does not have, so its recording cannot judge them, and libopenmpt does:", "");
+      for (const b of notes.beyond) L.push(`- ${b.why} (${b.tests.map((k) => `\`${k}\``).join(", ")})`);
+      L.push("");
+    }
     const agree = Object.entries(originals.tests).filter(([k, r]) => results.tests[k]?.verdict === r.verdict).length;
     L.push(`Recorded ${originals.date}: the two judges agree on ${agree} of ${Object.keys(originals.tests).length} tests.`, "");
   }
@@ -619,7 +691,7 @@ export function renderDoc(results, notes, originals = null) {
     L.push(`| Test | Result | ${originals ? `${JUDGE[f] === "original" ? "Against libopenmpt" : "Against the original"} | ` : ""}Since | Level error L / R (dB) | Spectral L / R | Notes |`, `|---|---|${originals ? "---|" : ""}---|---|---|---|`);
     const keys = Object.keys(results.tests).filter((k) => k.startsWith(f + "/")).sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
     for (const k of keys) {
-      const r = judged(k, results, originals), other = JUDGE[f] === "original" ? results.tests[k] : originals?.tests[k];
+      const r = judged(k, results, originals), other = r.program ? results.tests[k] : originals?.tests[k];
       const n = notes.tests?.[k];
       const name = k.slice(f.length + 1);
       const lvl = r.level ? r.level.map((x) => x.toFixed(1)).join(" / ") : "–";

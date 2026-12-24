@@ -376,7 +376,7 @@ static void inst_set_byte(TaudInst *t, int o, int byte)
     case 20: t->pfEnvLoop = (t->pfEnvLoop & 0x00ff) | (byte << 8); break;
     case 171: t->instGlobalVolume = byte & 0xff; break;
     case 172: t->volumeFadeoutLow = byte & 0xff; break;
-    case 173: t->fadeoutHigh = byte & 0x1f; break;
+    case 173: t->fadeoutHigh = byte & 0x3f; break;
     case 174: t->volumeSwing = byte & 0xff; break;
     case 175: t->vibratoSpeed = byte & 0xff; break;
     case 176: t->vibratoSweep = byte & 0xff; break;

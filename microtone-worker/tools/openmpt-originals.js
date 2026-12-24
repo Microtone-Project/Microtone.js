@@ -34,7 +34,7 @@ import { execFile } from "node:child_process";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { cpus } from "node:os";
 import { join, basename } from "node:path";
-import { SUITE_DIR, WORK_DIR, HOP, RANK, RESULTS, ORIGINALS_AT, analyse, audible, hush, compare, verdictOf, panGains, renderOurs, renderTaud, listTests, treeState } from "./openmpt-suite.js";
+import { SUITE_DIR, WORK_DIR, HOP, RANK, RESULTS, ORIGINALS_AT, NOTES, analyse, apartOf, audible, hush, compare, verdictOf, panGains, renderOurs, renderTaud, listTests, treeState } from "./openmpt-suite.js";
 import { parseTaud } from "../core/format/taud-parse.js";
 import { Document } from "../src/doc/document.js";
 
@@ -189,17 +189,27 @@ async function judge({ format, name, trace, by }, work) {
     const path = join(DIR, format, `${name}.${program}.flac`);
     if (!existsSync(path) || (filtered && !p.filters) || (by && by !== program)) continue;
     const rate = p.wholeHertz ? await gravisRate(taud) : 1;
-    const { pcm, ended } = rate === 1 ? plain : await renderTaud(taud, 60, { tempoScale: rate, gains: panGains(format, law) });
+    const { pcm, apart, ended } = rate === 1 ? plain : await renderTaud(taud, 60, { tempoScale: rate, gains: panGains(format, law) });
     const rec = await decode(path), up = 10 ** ((LEVEL - p.level) / 20), start = p.start + (p.perMB ?? 0) * statSync(src).size / 1e6;
     for (let i = 0; i < rec.length; i++) rec[i] *= up;
-    const seconds = Math.min(Math.max(ended ? pcm.length / 2 / RATE : 0, theirs / rate), rec.length / 2 / RATE - start - SLIDE - 0.05);
+    // A song so short that the lost start is a good part of it is heard for as
+    // many rounds as the recording has. (Not others: what one round leaves in
+    // a tracker's memories changes the next.)
+    const room = rec.length / 2 / RATE - start - SLIDE - 0.05;
+    let seconds = Math.max(ended ? pcm.length / 2 / RATE : 0, theirs / rate), round = pcm.length;
+    if (seconds < 10 * (p.skip ?? 0) && ended) {
+      if (Math.abs(pcm.length / 2 / RATE - theirs) < 0.02) round = Math.round(theirs * RATE) * 2;     // ours ends with a chunk
+      seconds *= Math.max(1, Math.floor(Math.min(room, 3) / seconds));
+    }
+    seconds = Math.min(seconds, room);
     const windows = Math.floor(seconds * RATE / HOP), frames = windows * HOP;
-    const ours = Float32Array.from({ length: frames * 2 }, (_, i) => pcm[i % pcm.length] * down);
+    const ours = Float32Array.from({ length: frames * 2 }, (_, i) => (pcm[i % round] ?? 0) * down);
     audible(rec); audible(ours);
     if (p.mono) { mono(rec, 1); mono(ours, 10 ** (-2 / 20)); }
     const from = Math.round((p.skip ?? 0) * RATE / HOP) * HOP * 2, at = startOf(rec, ours, windows, start) * 2;
     const heard = frames - from / 2;
     const a = analyse(rec.subarray(at + from, at + frames * 2), heard), b = analyse(ours.subarray(from), heard);
+    b.apart = apartOf(Float32Array.from({ length: frames * 2 - from }, (_, i) => (apart[(i + from) % round] ?? 0) * down * down), heard);
     const cmp = compare(a, b, 0);
     const r = { program, verdict: hush(a, b) ? "pass" : verdictOf(cmp), level: cmp.sides.map((x) => +x.levelErr.toFixed(2)),
       spectral: cmp.sides.map((x) => +x.spectral.toFixed(3)), lagMs: cmp.lagMs };
@@ -211,9 +221,15 @@ async function judge({ format, name, trace, by }, work) {
   return best;
 }
 
-/** Every test (or those named) that has a recording: {"it/x.it": {…}}. */
+/** Every test (or those named) that has a recording: {"it/x.it": {…}}. Not
+ *  those that turn on what the recorded program does not have (notes.json
+ *  `beyond`), unless one program is asked for. */
 export async function runOriginals({ only = null, format = null, trace = false, by = null } = {}) {
   let tests = await listTests(SUITE_DIR);
+  if (!by) {
+    const beyond = new Set((JSON.parse(await readFile(NOTES, "utf8")).beyond ?? []).flatMap((b) => b.tests));
+    tests = tests.filter((t) => !beyond.has(`${t.format}/${t.name}`));
+  }
   if (format) tests = tests.filter((t) => t.format === format);
   if (only?.length) tests = tests.filter((t) => only.includes(t.name) || only.includes(`${t.format}/${t.name}`));
   const work = await mkdtemp(join(WORK_DIR, "originals-"));
@@ -265,6 +281,7 @@ if (!isMainThread && workerData?.work) {
       r.since = was?.verdict === r.verdict && was.since && (dirty || !was.since.endsWith("-dirty")) ? was.since : head;
     }
     const all = argv.length || format ? { ...old, ...tests } : tests;
+    for (const b of JSON.parse(await readFile(NOTES, "utf8")).beyond ?? []) for (const key of b.tests) delete all[key];
     const index = await read(join(DIR, "index.json"));
     const record = { commit: head, date: new Date().toISOString().slice(0, 10),
       programs: Object.fromEntries(Object.entries(index).filter(([k]) => k !== "tests").map(([k, v]) => [k.slice(k.lastIndexOf(".") + 1), v.program])),

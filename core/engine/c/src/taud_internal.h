@@ -785,6 +785,8 @@ static inline int inst_meta_tier(const TaudInst *i)
 }
 static inline bool inst_is_high_meta(const TaudInst *i) { return inst_meta_tier(i) == META_TIER_HIGH; }
 static inline bool inst_filter_sf_mode(const TaudInst *i) { return ((i->fadeoutHigh >> 4) & 1) != 0; }
+/* The fade-out waits for the volume envelope (byte 173 bit 5). */
+static inline bool inst_fade_waits(const TaudInst *i) { return ((i->fadeoutHigh >> 5) & 1) != 0; }
 static inline int inst_default_azimuth(const TaudInst *i)
 {
     return ((i->loopMode & 0x20) != 0 ? 256 : 0) | (i->defaultPan & 0xff);
@@ -1048,6 +1050,7 @@ struct TaudVoice {
      * (cleared by the next trigger and by a fast fade) — what the instrument
      * tab shows as the note's own fadeout. */
     bool fadeoutOwn;
+    bool fadeWaits;             /* the instrument's fade-out waits for its volume envelope (te_fading) */
     /* activeVibratoSpeed/Depth were written by S $Apsd on an FM rack, not read
      * from the record (cleared by the next trigger) — what the FM and Easy
      * tabs show as the operator's own auto-vibrato. */
@@ -2281,6 +2284,7 @@ bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v);
 bool te_key_off(TaudEngine *e, TaudVoice *v, bool force);
 bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force);
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec);
+bool te_fading(const TaudVoice *v);
 double te_seed_pf_role(const TaudEnvPoint *env, int loopWord, int susWord, int *idxOut, double *timeOut);
 void te_advance_pitch_envelope(TaudVoice *v, double tickSec);
 void te_advance_filter_envelope(TaudVoice *v, double tickSec);

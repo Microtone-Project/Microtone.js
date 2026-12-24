@@ -102,6 +102,20 @@ static inline bool env_turns(int idx, int end, double timeSec, double tickSec)
     return idx >= end && timeSec < tickSec;
 }
 
+/* Whether voice v fades out now. A note fade always does; a key-off does at
+ * once, unless the instrument's fade-out WAITS (byte 173 bit 5), which is
+ * Impulse Tracker's rule (IT_MUSIC.ASM UpdateVolumeEnvelope): then a volume
+ * envelope that runs, and has no regular loop to go round for ever, is played to
+ * its last node first, and there the note fades whether or not it was let go.
+ * Read from where the envelope stands, so one put back stops the fade. */
+bool te_fading(const TaudVoice *v)
+{
+    if (v->noteFading) return true;
+    if (!v->fadeWaits || !v->hasVolEnv || !v->volEnvOn || ((v->activeVolEnvLoop >> 5) & 1) != 0) return v->keyOff;
+    if (!v->keyOff && ((v->activeVolEnvSustain >> 5) & 1) != 0) return false;
+    return v->envIndex >= MAX_IDX || minifloat_to_double(NODE(v->activeVolEnv, v->envIndex).offset) == 0.0;
+}
+
 /* Volume + pan envelope advance (once per tick). */
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec)
 {

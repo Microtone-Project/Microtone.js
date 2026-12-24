@@ -67,7 +67,7 @@ from taud_common import (
     half_up, lfo_speed_byte, arpeggio_slots, min_nibble14, settle_retrigs,
     place_global_slides, wide_depth, depth_byte, period_depth,
     note_pitch, put_cell, blank_pattern,
-    LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave,
+    LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave, TremoloRamp,
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
@@ -129,7 +129,7 @@ class XMInstrument:
 
 class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
-                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave',
+                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave', 'trem_wave',
                  'speed', 'reps', 'every', 'pan_edge', 'note_pan',
                  'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'wait', 'hold_pan',
                  'tune', 'arp', 'slide', 'glide', 'strike_at', 'period')
@@ -164,6 +164,8 @@ class XMRow:
         # The channel's E4x waveform where this row plays a vibrato (4xy, 6xy,
         # a volume column Bx), else None (mark_vibrato_waves_xm).
         self.vib_wave = None
+        # S $4x beside a 7xy that plays E71's ramp, else None (mark_tremolo_ramps_xm).
+        self.trem_wave = None
         # The note whose sample an instrument byte without a note of its own
         # names (mark_ft2_resets): the sounding note's.
         self.lookup_note = None
@@ -629,7 +631,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == 0x07:
         if not theirs:
             return (TOP_NONE, 0, None, None)
-        return (TOP_R, lfo_speed_byte(arg >> 4, theirs, speed * (reps + 1)) << 8 | (arg & 0xF) * 0x11, None, None)
+        return (TOP_R, lfo_speed_byte(arg >> 4, theirs, speed * (reps + 1)) << 8 | (arg & 0xF) * 0x10, None, None)
 
     if cmd == 0x08:
         # Set panning 0..255 → the pan column's azimuth, as it stands.
@@ -696,9 +698,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         if sub == 0x7:
             # Tremolo waveform (E7x → S $4x); bit 2 (no restart on a new
             # note) is Taud's too. $3 is a square, as $2 (ft2-clone tremolo);
-            # its ramp is a ramp down but for an FT2 bug that flips it while
-            # the vibrato's position is past half its cycle (TremoloVibrato.xm,
-            # not kept).
+            # its ramp changes shape from row to row (mark_tremolo_ramps_xm).
             w = val & 3
             return (TOP_S, lfo_s_arg(4, LFO_SQUARE if w == 3 else w, (val & 4) != 0), None, None)
         if sub == 0x5:
@@ -1701,6 +1701,39 @@ def mark_clock_xm(patterns: list, n_channels: int, speed: int) -> None:
                 c.speed, c.reps = speed, reps
 
 
+def mark_tremolo_ramps_xm(patterns: list, n_channels: int) -> None:
+    """In place, in play order: which of Taud's ramps a 7xy under E71 plays
+    (TremoloRamp). An instrument number puts the vibrato's and the tremolo's
+    position back, unless E4x or E7x says not to (their bit 2). After
+    mark_clock_xm."""
+    ctrl = [[0, 0] for _ in range(n_channels)]          # E4x, E7x
+    speed = [[0, 0] for _ in range(n_channels)]         # the vibrato's, the tremolo's
+    ramps = [TremoloRamp() for _ in range(n_channels)]
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell, c, by, ramp = grid[ch][r], ctrl[ch], speed[ch], ramps[ch]
+                if cell.inst > 0 and cell.note != 97:
+                    ramp.restart(not c[0] & 4, not c[1] & 4)
+                sub, val, column = cell.effect_arg >> 4, cell.effect_arg & 0xF, cell.volcol >> 4
+                if cell.effect == 0x0E and sub in (0x4, 0x7):
+                    c[sub == 0x7] = val
+                elif cell.effect in (0x04, 0x07) and sub:
+                    by[cell.effect == 0x07] = sub
+                if column == 0xA:
+                    by[0] = cell.volcol & 0xF
+                shakes = cell.effect in (0x04, 0x06) or column == 0xB
+                moving = slide_ticks(cell.speed, cell.reps)[0]
+                if cell.effect == 0x07:
+                    wave = ramp.row(by[1], moving, cell.speed * (cell.reps + 1), by[0] if shakes else 0)
+                    if c[1] & 3 == 1:
+                        cell.trem_wave = lfo_s_arg(4, wave, (c[1] & 4) != 0)
+                elif shakes:
+                    ramp.shake(by[0], moving)
+
+
 def _strikes_xm(cell) -> bool:
     """The row strikes its note on the first tick."""
     porta = cell.effect in (0x03, 0x05) or (cell.volcol & 0xF0) == 0xF0
@@ -2642,6 +2675,12 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             elif op2 == TOP_H:
                 arg2 |= byte
 
+        if cell.trem_wave is not None and op == TOP_R:
+            if op2 == TOP_NONE:
+                op2, arg2 = TOP_S, cell.trem_wave
+            else:
+                vprint(f"    ch{ch_idx} row{r}: no free slot for the tremolo's waveform")
+
         put_cell(out, r, note=note_taud, inst=taud_slot, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
 
@@ -2758,6 +2797,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
         vprint(f"  [{song_label}] {n_rec} FT2 effect-memory recall(s) resolved")
     resolve_pattern_delays_xm(per_pos, h.channels)
     mark_clock_xm(per_pos, h.channels, h.default_speed if h.default_speed > 0 else 6)
+    mark_tremolo_ramps_xm(per_pos, h.channels)
     rewrite_restrikes(per_pos, h.channels)
     did = follow_ft2_voices(per_pos, h.channels, instruments, h.linear_freq,
                             h.default_speed if h.default_speed > 0 else 6, h.default_bpm or 125, kinds)

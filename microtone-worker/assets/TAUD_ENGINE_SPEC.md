@@ -326,8 +326,9 @@ Each envelope's LOOP word carries a `c` bit (bit 6, TAUD_FILE_FORMAT §7.2). Whe
 Carry applies only where there is a playhead worth keeping. A trigger **MUST** rewind regardless of the bit when any of these holds, read from the voice's state *before* the trigger touches it:
 
 - the voice was not sounding — there is no previous note;
-- the note had been released (key-off, or a Note-Fade in progress) — the playhead is somewhere down a release, and carrying it would start the new note part way through its own decay;
 - the trigger changes the instrument — the playhead belongs to a different envelope.
+
+A note that has been let go **does** carry, for as long as it sounds: the new note takes the playhead up where the release has brought it, whatever the New Note Action does with the old one. This is Impulse Tracker's rule (`AllocateChannel`'s `LastSlaveChannel`; its released source, patch 3 of 2.14 having no carry at all).
 
 The rule is the same wherever a playhead is rewound, which includes the re-attack an instrument byte performs on a tone-portamento row ([§5.4](#5-4-patch-resolution) and the note-event table in [§5.2](#5-2-note-events)): a chain of notes tied by `G`, each naming its instrument, sounds under carry exactly like the same chain written without instrument bytes.
 
@@ -1452,8 +1453,8 @@ The reason is what a listener expects: once a vibrato has stopped and a new note
 For each foreground voice, in order:
 
 1. If the voice is inactive but has an event scheduled, advance its volume envelope and move on (one that has only run out of sample goes through the steps below, for a `Q` to find) — it still needs its envelope walked so that the event sees a coherent state.
-2. **Fadeout**: while key-off or note-fading, subtract `fadeout_step ÷ 1024` from the fadeout multiplier, clamped at 0. A voice whose multiplier was already 0 when this tick ended deactivates instead: the mixer glides the multiplier across the tick ([§10.2](#10-2-the-gain-chain)), so the voice ends one tick after it reaches 0, once the glide has carried it to silence. A `fadeout_step` of 0 never fades.
-3. **Advance the four envelopes**, and set the per-sample slope of the volume one for the coming tick.
+2. **Fadeout**: while the note fades — it is note-fading, or in key-off, unless its fade-out waits ([§7.6](#7-6-when-the-fade-out-begins)) — subtract `fadeout_step ÷ 1024` from the fadeout multiplier, clamped at 0. A voice whose multiplier was already 0 when this tick ended deactivates instead: the mixer glides the multiplier across the tick ([§10.2](#10-2-the-gain-chain)), so the voice ends one tick after it reaches 0, once the glide has carried it to silence. A `fadeout_step` of 0 never fades.
+3. **Advance the four envelopes**, and set the per-sample slope of the volume one for the coming tick. The volume envelope is advanced **before** step 2 is decided, so that a fade-out which waits for its end begins on the tick that reaches it.
 
 A note's first tick therefore plays the first value of each envelope, its second tick the value one tick in, and the pitch and the filter of a tick (step 14 above) read the envelopes as they stand at its start.
 
@@ -1594,6 +1595,15 @@ Background voices apply both identically — and **MUST** branch on the filter m
 ### 7.5 Key lift
 
 An instrument with the key-lift flag treats key-off as a true MIDI key release: the volume envelope playhead jumps straight to the sustain-end node, so the release nodes play at once instead of the playhead first walking the remaining pre-sustain nodes. It applies wherever key-off is delivered — the pattern key-off word, an NNA ghost's release, a Duplicate Check note-off, and past-key-off. Instruments with no volume-envelope sustain region are unaffected, since there is no release boundary to jump to.
+
+### 7.6 When the fade-out begins
+
+A note fade (`$0003`, a New Note Action or a Duplicate Check that fades) starts the fade-out at once, always. What a **key-off** does is the instrument's to say, by bit 5 of its byte 173 ([File Format §7.1](TAUD_FILE_FORMAT.md#byte-173-fadeout-high-bits-and-filter-mode)):
+
+- **Clear: the fade-out begins at the key-off**, under whatever the volume envelope does meanwhile. This is FastTracker 2's rule.
+- **Set: the fade-out waits for the volume envelope**, as in Impulse Tracker (`UpdateVolumeEnvelope`). A volume envelope that is present, switched on (`S $77`) and has **no LOOP region** is played to its last node first; there the note fades, **whether or not it has been let go**. A key held in a SUSTAIN region never gets there. One whose last node is 0 ends there by the cut rule ([§7.2](#7-2-the-volume-and-pan-walker)) and has nothing to fade. An envelope that is absent, off, or has a LOOP region cannot be waited for, and the fade-out begins at the key-off.
+
+Whether a voice fades is read each tick from where its envelope stands, never latched: an envelope put back to its start (`S $7F00`) stops a fade its end had begun. The bit is the instrument's, read when a note takes its record, and holds for the volume envelope and the fade-out of any Ixmp patch of it; a ghost keeps it.
 
 ## 8. The sampler
 

@@ -121,6 +121,8 @@ test("an imported module exports as the same bytes", async () => {
         "1:3": [0, 0, 0xe, 0x31], "2:3": [0, 0, 0xe, 0x42], "3:3": [0, 0, 0xe, 0x71],
         "4:3": [P[20], 2, 0xe, 0x53], "5:3": [P[18], 2, 0xe, 0x93], "6:3": [0, 0, 0xe, 0xf5],
         "7:3": [P[47], 1, 0xc, 0x40], "8:3": [P[12], 1, 0xc, 0x00],
+        // E71's ramp, which goes to Taud as one of two from row to row.
+        "10:3": [0, 0, 0x7, 0x48], "11:3": [0, 0, 0x7, 0x48], "12:3": [0, 0, 0x7, 0x48], "13:3": [0, 0, 0x7, 0x48],
         // (A tempo alone in its cell comes in beside S $D100, ProTracker's tick late.)
         "9:2": [0, 0, 0xf, 0x80], "20:1": [0, 0, 0xf, 0x7d],
         "62:0": [0, 0, 0xe, 0xe1], "63:1": [0, 0, 0xd, 0x16],
@@ -314,9 +316,15 @@ test("a format-3 project exports the module its version-2 original did", () => {
   sameBut[at] = a.bytes[at];
   assert.deepEqual(sameBut, a.bytes, "everything else byte for byte");
 
-  // What a module cannot say is counted, not refused.
+  // An effect by itself is the row's one effect, whichever slot it stands in.
   const cell = wide.songs[0].patterns[0][2];
-  cell.effect2 = 0x0d; cell.effectArg2 = 0x0400;
+  cell.effect2 = 0x1c; cell.effectArg2 = 0xd200;
+  const one = exportModSong(wide, 0);
+  assert.deepEqual(one.warnings, a.warnings);
+  assert.deepEqual([cellOf(one.bytes, 0, 2, 0).fx, cellOf(one.bytes, 0, 2, 0).arg], [0xe, 0xd2]);
+
+  // What a module cannot say is counted, not refused.
+  cell.effect = 0x0d; cell.effectArg = 0x0400;
   const behind = wide.songs[0].patterns[0][1];
   behind.panEff = 0; behind.azimuth = 384; behind.elevation = 0;
   const r = exportModSong(wide, 0);
@@ -444,6 +452,14 @@ test("columns: a slide rides a portamento, a clash keeps the effect, a cut resto
   assert.deepEqual([at(7).fx, at(7).arg], [0, 0x37]);
   assert.deepEqual([at(8).fx, at(8).arg], [0, 0x37]);
   assert.deepEqual(r.warnings.find((w) => w.code === "dropped").args, { n: 1 });
+});
+
+test("at one tick a row an oscillator's speed goes out as it stands", () => {
+  const doc = project({ tick: 1, cues: [[0]], instruments: [inst1],
+    patterns: { 0: { 1: { note: C4, inst: 1, fx: 0x1b, arg: 0x4480 }, 2: { fx: 0x11, arg: 0x3322 } } } });
+  const r = exportModSong(doc, 0), at = (row) => cellOf(r.bytes, 0, row, 0);
+  assert.deepEqual([at(1), at(2)].map((c) => [c.fx, c.arg >> 4]), [[7, 4], [4, 3]]);
+  assert.equal(at(1).arg & 15, 8, "a tremolo's depth, 16 of R's steps to each");
 });
 
 test("slides, glides and vibratos count the periods of the sample as it goes in", () => {

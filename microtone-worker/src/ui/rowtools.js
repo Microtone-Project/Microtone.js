@@ -15,12 +15,12 @@
 
 import { ICON } from "./icons.js";
 import { t } from "./i18n.js";
-import { showModal, showAlert, showConfirm } from "./components/modal.js";
+import { showModal, showAlert, showConfirm, showNotice } from "./components/modal.js";
 import {
   planInsertRows, planDeleteRows, planInsertCue, planSplitCue, planCutCue,
-  planLengthenSong, planShortenSong, splitPointAt, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX, editorForPlan,
+  planLengthenSong, planShortenRoom, splitPointAt, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX, editorForPlan,
 } from "../doc/songrows.js";
-import { remapPatternsOp } from "../doc/ops.js";
+import { compositeOp, remapPatternsOp, setLaneModeOp } from "../doc/ops.js";
 import { encodeNameTable } from "../doc/cleanup.js";
 import { NUM_CUES, NUM_CUES_64 } from "../../core/format/taud-const.js";
 
@@ -137,15 +137,17 @@ const planOpts = (store) => ({
   maxCues: cueCeiling(store),
 });
 
-/** Apply a plan as one undo step. `null` means the planner refused; `changed:
- *  false` means it would have been a no-op. */
-function applyPlan(store, plan, failKey) {
+/** Apply a plan as one undo step, `before` (an op) in it ahead of the plan.
+ *  `null` means the planner refused; `changed: false` means it would have been
+ *  a no-op. */
+function applyPlan(store, plan, failKey, before = null) {
   if (!plan) { showAlert(t(failKey)); return false; }
   if (!plan.changed) return false;
   const editor = editorForPlan(store.doc, store.songIndex, plan, store.beats());
-  store.undo.apply(remapPatternsOp(
+  const op = remapPatternsOp(
     store.songIndex, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null, plan.tickRate,
-    editor, plan.bpm, plan.numVoices));
+    editor, plan.bpm, plan.numVoices);
+  store.undo.apply(before ? compositeOp([before, op]) : op);
   // Shorten folds rows into the second effect column (a key-off turned into
   // `S $D0ny` beside the note's own effect): show it on those lanes, as the
   // song's own setting, or the key-offs are there but out of sight.
@@ -240,13 +242,14 @@ async function resizeSong(ctx, kind) {
       { name: "factor", label: t("pat.factor"), type: "number", value: 2, min: 2, max: 16 },
       // Shorten only: how the song keeps its tempo — speed × Factor, so what
       // lay between the kept rows happens on its own tick; or the speed, then
-      // the BPM, so the BPM stays within 32…255 (item 423); or not at all
-      // (songrows.js planShortenSong).
+      // the BPM, so the BPM stays within 32…255 (item 423) and no note lies
+      // past the ticks a delay can name — the default, being the first where
+      // that does already; or not at all (songrows.js planShortenSong).
       ...(kind === "shorten"
-        ? [{ name: "tempo", label: t("rows.tempo"), type: "select", value: "speed",
+        ? [{ name: "tempo", label: t("rows.tempo"), type: "select", value: "bpm",
           options: [
-            { value: "speed", label: t("rows.tempoSpeed") },
             { value: "bpm", label: t("rows.tempoBpm", { lo: SHORTEN_BPM_MIN, hi: SHORTEN_BPM_MAX }) },
+            { value: "speed", label: t("rows.tempoSpeed") },
             { value: "none", label: t("rows.tempoNone") },
           ] },
           // …and where the notes a lane cannot keep go (item 423): into lanes
@@ -258,13 +261,22 @@ async function resizeSong(ctx, kind) {
   });
   if (!result) return false;
   const n = Math.min(16, Math.max(2, parseInt(result.factor || "2", 10) | 0));
-  const plan = kind === "lengthen"
-    ? planLengthenSong(store.song, n, planOpts(store))
-    : planShortenSong(store.song, n, {
-      ...planOpts(store), tempo: result.tempo ?? "speed", spill: result.spill !== false,
-      instruments: store.doc.instruments, laneCount: store.doc.is64Channel ? 64 : 32,
+  const { plan, to64 } = kind === "lengthen"
+    ? { plan: planLengthenSong(store.song, n, planOpts(store)), to64: false }
+    : planShortenRoom(store.doc, store.songIndex, n, {
+      ...planOpts(store), tempo: result.tempo ?? "bpm", spill: result.spill !== false,
+      instruments: store.doc.instruments,
     });
-  return applyPlan(store, plan, "rows.noRoom");
+  const done = applyPlan(store, plan, "rows.noRoom", to64 ? setLaneModeOp(true) : null);
+  if (done && to64) store.emit("format");
+  // What did not fit is said, not left to be heard (asked for, where the notes
+  // were not to be moved).
+  const notes = [];
+  if (done && to64) notes.push(t("rows.shortenTo64"));
+  if (done && plan.lost > 0 && result.spill !== false) notes.push(t("rows.shortenLost", { n: plan.lost }));
+  if (done && plan.early > 0) notes.push(t(result.tempo === "speed" ? "rows.shortenEarlySpeed" : "rows.shortenEarly", { n: plan.early }));
+  if (notes.length) showNotice({ title: t("rows.shortenTitle"), body: notes.join(" ") });
+  return done;
 }
 
 /** The cues absolute song rows `row0`…`row1` lie in, each once, in order. */

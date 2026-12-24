@@ -772,7 +772,8 @@ test("keymap: Moment of Symmetry is the Double-Deck piano in 12-TET", () => {
     assert.equal(keymapNote(MOSP, code, 4, P12), keymapNote(dd12, code, 4, P12), `${code}, unfitted`);
   }
   assert.deepEqual(fitted.piano, { base: "Z", cycle: 7, deck: 7 });
-  assert.deepEqual(BUILTIN_KEYMAPS.filter((k) => k.piano).map((k) => k.name), ["Moment of Symmetry"]);
+  assert.deepEqual(BUILTIN_KEYMAPS.filter((k) => k.piano).map((k) => k.name),
+    ["Double-Deck Piano 12", "Double-Deck Piano 24", "Moment of Symmetry"], "the built-ins drawn as pianos");
 });
 
 test("keymap: its white keys are the tuning's naturals, its black keys the sharps", () => {
@@ -826,8 +827,10 @@ test("taudkey: the piano look travels, raises no version, and a bad one is no pi
   assert.match(text, /^TAUDKEY 1$/m);
   assert.match(text, /^piano\s+Z 7 7$/m);
   assert.deepEqual(parseTaudkey(text), MOSP);
-  assert.doesNotMatch(buildTaudkey(builtinKeymap("Double-Deck Piano 12")), /^piano/m);
-  for (const bad of ["piano Z", "piano Y 7 7", "piano Z 0 7", "piano Z x 7"]) {
+  assert.doesNotMatch(buildTaudkey(builtinKeymap("Wicki–Hayden")), /^piano/m);
+  // Deck 0 — two keyboards on the same white keys — is a piano, not a bad one.
+  assert.match(buildTaudkey(builtinKeymap("Double-Deck Piano 24")), /^piano\s+Z 7 0$/m);
+  for (const bad of ["piano Z", "piano Z 7", "piano Y 7 7", "piano Z 0 7", "piano Z x 7", "piano Z 7 -1"]) {
     assert.equal(parseTaudkey(text.replace(/^piano.*$/m, bad)).piano, null, bad);
   }
 });
@@ -849,6 +852,31 @@ test("board: a piano is one keyboard on two rows and two on four", () => {
   assert.deepEqual(g.wraps, [], "an octave fits in a row");
   // The letter is the larger print, on every key of either size.
   for (const Z of Object.values(PIANO_SIZES)) assert.ok(Z.key > Z.note && Z.bkey > Z.bnote);
+});
+
+test("board: the Double-Deck pianos are two keyboards, their black keys where a piano has them", () => {
+  for (const [name, tonics] of [
+    ["Double-Deck Piano 12", { KeyZ: 0, Comma: 12, KeyQ: 12, KeyI: 24 }],
+    ["Double-Deck Piano 24", { KeyZ: 0, Comma: 12, KeyQ: 0.5, KeyI: 12.5 }],
+  ]) {
+    const dd = builtinKeymap(name);
+    const values = resolveKeymap(dd);
+    const g = pianoGeometry(dd);
+    const key = (code) => g.keys.find((k) => k.code === code);
+    assert.ok(key("KeyQ").b < key("KeyZ").t, `${name}: Q's keyboard stands above Z's`);
+    assert.deepEqual(g.wraps, [], name);
+    // The bars mark the C's, a quarter tone up on 24's upper keyboard.
+    assert.deepEqual(Object.fromEntries(g.keys.filter((k) => k.tonic).map((k) => [k.code, values.get(k.code)])), tonics, name);
+    // What was a dead cap is a gap between two white keys a semitone apart…
+    assert.deepEqual(g.keys.filter((k) => k.silent).map((k) => k.code).sort(),
+      ["Digit1", "Digit4", "Digit8", "KeyA", "KeyF", "KeyK"], name);
+    assert.ok(g.keys.every((k) => k.black || !k.silent), `${name}: every white key plays`);
+    // …and every black key is a semitone above the white key to its left.
+    for (const k of g.keys.filter((k) => k.black && !k.silent)) {
+      const left = g.keys.find((w) => !w.black && w.t === k.t && w.r === (k.l + k.r) / 2);
+      assert.equal(values.get(k.code), values.get(left.code) + 1, `${name} ${k.code}`);
+    }
+  }
 });
 
 test("board: a cycle longer than ten white keys is marked where it wraps", () => {
