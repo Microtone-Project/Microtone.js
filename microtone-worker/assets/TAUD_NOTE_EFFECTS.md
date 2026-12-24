@@ -1492,13 +1492,11 @@ A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and Fa
 
 ## S $5xyy — Panbrello LFO waveform
 
-**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, reserved here.
+**Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, reserved here. Unlike the other two it also **starts the oscillator over** where it stands, unless `$x` has bit 2 (`$4`): that form changes the shape and keeps the phase.
 
-**Compatibility.** IT `S5x` maps directly.
+**Compatibility.** Impulse Tracker's `S5x` sets the shape and puts its panbrello back at the start of its cycle (its `S3x` and `S4x` only set the shape), and no note does. So `S5x` maps as `S3x` does without Old Effects, to the form that starts over, and a converter **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`.
 
-**Compatibility.** Impulse Tracker's `S5x` maps as its `S3x` does without Old Effects, but no note restarts its panbrello: a converter **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`. `S5x` itself starts its panbrello over, which no Taud command does.
-
-**Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`).
+**Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`). With bit 2 of `$x` clear, `lfo_pos` = 0 and smooth random is made fresh, on the tick the command acts; `panbrello_offset` stays until the next `Y`.
 
 ## S $6x00 — Fine pattern delay
 

@@ -133,6 +133,17 @@ test("an XM's pan law goes by the tracker that wrote it, as libopenmpt's does", 
   assert.equal(panLawOf("it", xm("FastTracker v2.00")), "linear");
 });
 
+test("the summary counts a fail where its note puts it", () => {
+  const fail = (more) => ({ verdict: "fail", level: [9, 9], spectral: [0.5, 0.5], ...more });
+  const tests = { "it/a.it": fail(), "it/b.it": fail(), "it/c.it": fail(), "it/d.it": fail({ random: true }), "it/e.it": { ...fail(), verdict: "approximate" } };
+  const doc = renderDoc({ commit: "abc", date: "", libopenmpt: "", tests }, { deviation: "why", tests: {
+    "it/b.it": { status: "unimplemented", why: "left out" }, "it/c.it": { status: "deviation", why: "another rule" },
+    "it/d.it": { status: "approximate", why: "random" }, "it/e.it": { status: "unimplemented", why: "left out" } } });
+  assert.match(doc, /\| Approximate \| Fails by design \| Fails by randomness \| Left unimplemented \| \*\*Fails\*\* \|/);
+  assert.match(doc, /\| IT \| 5 \| 0 \| 1 \| 1 \| 1 \| 1 \| \*\*1\*\* \|/);
+  assert.match(doc, /b\.it\) \| Fails, left unimplemented \|/);
+});
+
 for (const format of FORMATS) {
   // The judge of the format, where its recordings are here; else libopenmpt.
   const original = JUDGE[format] === "original" && originals && existsSync(join(SUITE_DIR, "originals", "index.json"));

@@ -2680,6 +2680,19 @@ test("it2taud: no note starts a tremolo over, whatever its waveform, and the exp
   assert.deepEqual(itEffects(doc).slice(0, 4), ["R44", "R44", "S41", "R44"]);
 });
 
+test("it2taud: S5x starts the panbrello over and no note does, and the export says it back", () => {
+  // InitCommandS5x writes the position, InitCommandS3x / S4x only the shape
+  // (IT_M_EFF.INC); recorded in PanbrelloHold.it.
+  const S = 19, Y = 25, TY = 0x22, TS = 0x1c;
+  const doc = parseTaud(convert("panover.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP], patterns: [
+    [{ row: 0, ch: 0, note: 60, smp: 1, cmd: Y, info: 0x66 }, { row: 1, ch: 0, note: 60, smp: 1, cmd: Y, info: 0x66 },
+      { row: 2, ch: 0, cmd: S, info: 0x50 }, { row: 3, ch: 0, cmd: Y, info: 0x66 }, { row: 4, ch: 0, cmd: S, info: 0x51 },
+      { row: 5, ch: 0, cmd: Y, info: 0x66 }]] }) }));
+  assert.deepEqual(laneCells(doc, 0).slice(0, 6).map((c) => [c.op, c.op === TS ? c.arg : c.arg2]),
+    [[TY, 0x5400], [TY, 0x5400], [TS, 0x5000], [TY, 0x5400], [TS, 0x5100], [TY, 0x5500]]);
+  assert.deepEqual(itEffects(doc).slice(0, 6), ["Y66", "Y66", "S50", "Y66", "S51", "Y66"]);
+});
+
 test("it2taud: a surround channel plays a swinging instrument by a copy that does not swing", () => {
   // IT_MUSIC.ASM RandomPan leaves a pan of 100 alone; recorded in surround-pan.it.
   const S = 19, X = 24, n = (row, ch, smp, more) => ({ row, ch, note: 60, smp, ...more });

@@ -611,6 +611,8 @@ const byDesign = (r, n) => n?.status === "deviation" && (r.verdict === "fail" ||
 /** Off the reference only because the test draws random numbers. One that has
  *  another cause besides (its note says which) is a plain fail. */
 const byChance = (r, n) => Boolean(r.random) && r.verdict === "fail" && n?.status === "approximate";
+/** Off the reference because what it tests is left out for good. */
+const byOmission = (r, n) => r.verdict === "fail" && n?.status === "unimplemented";
 
 export function renderDoc(results, notes, originals = null) {
   const L = [];
@@ -625,8 +627,9 @@ export function renderDoc(results, notes, originals = null) {
   L.push(`- **Passes**: on average within ${PASS.levelErr} dB of the judge's level, spectra alike (cosine similarity ≥ ${PASS.spectral}), within ${PASS.lagMs} ms.`);
   L.push(`- **Approximate**: within ${APPROX.levelErr} dB and ≥ ${APPROX.spectral}: the same music with a difference a careful listener hears. Where the difference is understood and accepted, the notes below say so.`);
   L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.");
-  L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below) or, where a note says so, that of the program the file was made with. It will not be \"fixed\", so the summary counts such a fail in a column of its own.");
-  L.push("- **Fails by randomness**: the test plays random numbers (volume and pan swing, a random panning), so no two renderings are alike, the original tracker's own included, and there is no right answer to compare with.", "");
+  L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below) or, where a note says so, that of the program the file was made with; or the test asks for what Taud does otherwise on purpose or its format cannot hold. It will not be \"fixed\", so the summary counts such a fail in a column of its own.");
+  L.push("- **Fails by randomness**: the test plays random numbers (volume and pan swing, a random panning), so no two renderings are alike, the original tracker's own included, and there is no right answer to compare with.");
+  L.push("- **Fails, left unimplemented**: the test turns on something Microtone does not do and is not going to (below, with the reasons), so it is not a fault waiting to be fixed.", "");
   L.push(`Many tests play a thing twice, one side upside down, and are right when nothing is heard. No two mixers cancel to the same speck, so where our voices leave a sum ${CANCELLED} dB or more below what they would measure one by one, the window counts as cancelled, and is right if the judge's is as far down, whatever the two leftovers sound like. ${CANCELLED} dB is what two voices less than 1 dB apart leave, closer than a pass asks of voices that are heard.`, "");
   L.push("The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithers in its own way, and the suite itself asks for correct playback, not identical output.", "");
   if (originals) {
@@ -650,26 +653,26 @@ export function renderDoc(results, notes, originals = null) {
   L.push("2. A correct engine behaviour is never changed to accommodate one format's regression test.");
   L.push("3. Every compatibility exception has a named format, a documented rationale, and a regression test (this suite's recorded verdict is one).", "");
   const counts = {};
-  for (const f of FORMATS) counts[f] = { pass: 0, approximate: 0, fail: 0, error: 0, design: 0, random: 0 };
+  for (const f of FORMATS) counts[f] = { pass: 0, approximate: 0, fail: 0, error: 0, design: 0, random: 0, omitted: 0 };
   for (const key of Object.keys(results.tests)) {
     const r = judged(key, results, originals), c = counts[key.split("/")[0]];
     const n = notes.tests?.[key];
-    c[r.verdict !== "fail" ? r.verdict : byDesign(r, n) ? "design" : byChance(r, n) ? "random" : "fail"]++;
+    c[r.verdict !== "fail" ? r.verdict : byDesign(r, n) ? "design" : byChance(r, n) ? "random" : byOmission(r, n) ? "omitted" : "fail"]++;
   }
   L.push("## Summary", "");
   // Every test stands in one column; the last only where something did not convert.
   const errors = FORMATS.some((f) => counts[f].error);
-  L.push(`| Format | Tests | Passes | Approximate | Fails by design | Fails by randomness | **Fails** |${errors ? " Does not convert |" : ""}`, `|---|---:|---:|---:|---:|---:|---:|${errors ? "---:|" : ""}`);
+  L.push(`| Format | Tests | Passes | Approximate | Fails by design | Fails by randomness | Left unimplemented | **Fails** |${errors ? " Does not convert |" : ""}`, `|---|---:|---:|---:|---:|---:|---:|---:|${errors ? "---:|" : ""}`);
   for (const f of FORMATS) {
     const c = counts[f], all = Object.values(c).reduce((x, y) => x + y, 0);
-    L.push(`| ${f.toUpperCase()} | ${all} | ${c.pass} | ${c.approximate} | ${c.design} | ${c.random} | **${c.fail}** |${errors ? ` ${c.error} |` : ""}`);
+    L.push(`| ${f.toUpperCase()} | ${all} | ${c.pass} | ${c.approximate} | ${c.design} | ${c.random} | ${c.omitted} | **${c.fail}** |${errors ? ` ${c.error} |` : ""}`);
   }
   L.push("");
   const unimpl = Object.entries(notes.tests ?? {}).filter(([, n]) => n.status === "unimplemented");
   const approxOk = Object.entries(notes.tests ?? {}).filter(([, n]) => n.status === "approximate");
   const deviations = Object.entries(notes.tests ?? {}).filter(([, n]) => n.status === "deviation");
   if (deviations.length) {
-    L.push("## Off by design: Taud keeps Impulse Tracker's rule", "");
+    L.push("## Off by design", "");
     L.push(notes.deviation, "");
     for (const [k, n] of deviations) L.push(`- \`${k}\`${results.tests[k] && !byDesign(judged(k, results, originals), n) ? " (passes all the same)" : ""}: ${n.why}`);
     L.push("");
@@ -703,7 +706,7 @@ export function renderDoc(results, notes, originals = null) {
       if (n?.status === "deviation") note = "By design: " + note;
       if (r.random) note = "Random: libopenmpt's own renders differ from run to run, so this one is not gated. " + note;
       note = note.replace(/\|/g, "\\|");
-      L.push(`| [${name}](${FILE_URL(f, name)}) | ${VERDICT_WORD[r.verdict]}${byDesign(r, n) ? " by design" : byChance(r, n) ? " by randomness" : ""} | ${originals ? `${VERDICT_WORD[other?.verdict] ?? "–"} | ` : ""}${r.since ? "`" + r.since + "`" : ""} | ${lvl} | ${sp} | ${note} |`);
+      L.push(`| [${name}](${FILE_URL(f, name)}) | ${VERDICT_WORD[r.verdict]}${byDesign(r, n) ? " by design" : byChance(r, n) ? " by randomness" : byOmission(r, n) ? ", left unimplemented" : ""} | ${originals ? `${VERDICT_WORD[other?.verdict] ?? "–"} | ` : ""}${r.since ? "`" + r.since + "`" : ""} | ${lvl} | ${sp} | ${note} |`);
     }
     L.push("");
   }

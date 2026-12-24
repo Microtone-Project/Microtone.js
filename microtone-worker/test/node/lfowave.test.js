@@ -42,6 +42,18 @@ test("S $3x, S $4x and S $5x read one encoding: bit 3 the ramp up, bit 2 no rest
   }
 });
 
+test("S $5x starts the panbrello over unless it keeps the phase, as Impulse Tracker's S5x; S $3x and S $4x never do", () => {
+  const eng = new TaudEngine();
+  const P = engineParts(eng);
+  const v = eng.playheads[0].trackerState.voices[0];
+  const POS = { 3: "vibratoLfoPos", 4: "tremoloLfoPos", 5: "panbrelloLfoPos" };
+  for (const [sub, pos] of Object.entries(POS)) for (let x = 0; x < 16; x++) {
+    v[pos] = 300;
+    P.applyEffectRow(v, 0, EffectOp.OP_S, (sub << 12) | (x << 8), null);
+    assert.equal(v[pos], +sub === 5 && !(x & 4) ? 0 : 300, `S $${sub}${x.toString(16)}00`);
+  }
+});
+
 test("the page's encoding of a waveform is the engine's, smooth random ($B, $F) included", () => {
   for (let wave = 0; wave < 16; wave++) {
     for (const keep of [false, true]) {

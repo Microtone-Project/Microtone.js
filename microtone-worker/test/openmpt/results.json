@@ -1,5 +1,5 @@
 {
- "commit": "a9d8237c6d-dirty",
+ "commit": "dbad6f09b4",
  "date": "2026-12-24",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
@@ -74,7 +74,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/DNA-NoInstr.it": {
    "verdict": "approximate",
@@ -87,7 +87,7 @@
     0.929
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/DoubleSlide.it": {
    "verdict": "approximate",
@@ -152,7 +152,7 @@
     0.93
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/EnvReset.it": {
    "verdict": "pass",
@@ -204,7 +204,7 @@
     0.903
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/FilterPortaSmpChange.it": {
    "verdict": "fail",
@@ -266,7 +266,7 @@
     0.16
    ],
    "spectral": [
-    0.87,
+    0.873,
     0.992
    ],
    "lagMs": 0,
@@ -309,7 +309,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/InstrumentNumberChange.it": {
    "verdict": "approximate",
@@ -387,7 +387,7 @@
     0.981
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/LxxWith0Portamento-Linear.it": {
    "verdict": "pass",
@@ -400,7 +400,7 @@
     0.982
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/MacroExtendedParam.it": {
    "verdict": "pass",
@@ -426,7 +426,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/NoMap.it": {
    "verdict": "pass",
@@ -712,7 +712,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/PortaSample.it": {
    "verdict": "pass",
@@ -744,12 +744,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    15.31,
-    22.37
+    14.52,
+    21.65
    ],
    "spectral": [
-    0.825,
-    0.593
+    0.895,
+    0.642
    ],
    "lagMs": 100,
    "since": "8bb6c97159"
@@ -758,15 +758,15 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.5,
-    5.95
+    6.47,
+    6.12
    ],
    "spectral": [
-    0.985,
-    0.982
+    0.984,
+    0.981
    ],
-   "lagMs": 10,
-   "since": "a9d8237c6d-dirty"
+   "lagMs": 50,
+   "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "verdict": "fail",
@@ -818,7 +818,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/SampleNumberChange.it": {
    "verdict": "pass",
@@ -870,7 +870,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/SlideDelay.it": {
    "verdict": "approximate",
@@ -883,7 +883,7 @@
     0.819
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/SmpInsPanSurround.it": {
    "verdict": "pass",
@@ -935,7 +935,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/VibratoDouble.it": {
    "verdict": "pass",
@@ -1039,7 +1039,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/empty_sample_offset.it": {
    "verdict": "pass",
@@ -1226,8 +1226,8 @@
   "it/gxsmp.it": {
    "verdict": "pass",
    "level": [
-    0.25,
-    0.08
+    0.06,
+    0.28
    ],
    "spectral": [
     0.996,
@@ -1239,11 +1239,11 @@
   "it/gxsmp2.it": {
    "verdict": "approximate",
    "level": [
-    1.49,
-    0.12
+    1.44,
+    0.04
    ],
    "spectral": [
-    0.935,
+    0.934,
     1
    ],
    "lagMs": 0,
@@ -1377,7 +1377,7 @@
     0.951
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/retrig-short.it": {
    "verdict": "pass",
@@ -1495,7 +1495,7 @@
     0.994
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1514,12 +1514,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.65,
-    6.65
+    7.23,
+    7.23
    ],
    "spectral": [
-    0.973,
-    0.973
+    0.985,
+    0.985
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1528,12 +1528,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.74,
-    6.74
+    6.3,
+    6.3
    ],
    "spectral": [
-    0.982,
-    0.982
+    0.986,
+    0.986
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1542,14 +1542,14 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.9,
-    6.9
+    6.08,
+    6.08
    ],
    "spectral": [
-    0.949,
-    0.949
+    0.985,
+    0.985
    ],
-   "lagMs": 90,
+   "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/tickdelay.it": {
@@ -1569,7 +1569,7 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    2.47,
+    2.41,
     0.38
    ],
    "spectral": [
@@ -1577,7 +1577,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/vibrato-oldfx.it": {
    "verdict": "pass",
@@ -1587,7 +1587,7 @@
     0.3
    ],
    "spectral": [
-    0.963,
+    0.959,
     0.99
    ],
    "lagMs": 0,
@@ -1618,7 +1618,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "it/weirdloop.it": {
    "verdict": "pass",
@@ -1787,7 +1787,7 @@
     0.951
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "mod/PTSwapNoLoop.mod": {
    "verdict": "pass",
@@ -2359,7 +2359,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/EnvOff.xm": {
    "verdict": "pass",
@@ -2463,7 +2463,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/KeyOff2.xm": {
    "verdict": "pass",
@@ -2697,7 +2697,7 @@
     0.878
    ],
    "lagMs": -20,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/PatLoop-Break.xm": {
    "verdict": "pass",
@@ -2723,7 +2723,7 @@
     0.998
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/PatLoop-Jumps.xm": {
    "verdict": "fail",
@@ -2866,7 +2866,7 @@
     0.997
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/PortaDelay.xm": {
    "verdict": "approximate",
@@ -3009,7 +3009,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/Tremor.xm": {
    "verdict": "fail",
@@ -3139,7 +3139,7 @@
     0.966
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/delaycut.xm": {
    "verdict": "pass",
@@ -3165,7 +3165,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/finetune.xm": {
    "verdict": "pass",
@@ -3204,7 +3204,7 @@
     0.97
    ],
    "lagMs": 20,
-   "since": "a9d8237c6d-dirty"
+   "since": "dbad6f09b4"
   },
   "xm/lowest.xm": {
    "verdict": "fail",

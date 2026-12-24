@@ -1296,14 +1296,16 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
             # (IT_M_EFF.INC InitCommandS3x/S4x/S5x: `Cmp AL, 3; JA`): there is
             # no keep-the-phase variant, so S34 and up are dropped. A tremolo and
             # a panbrello always keep it: no note restarts one (InitCommandR,
-            # InitCommandY), only S5x the panbrello.
+            # InitCommandY). S5x itself does start the panbrello over, as
+            # Taud's form that does not keep the phase; the next Y has the
+            # keeping one beside it again (mark_vibrato_waves_it).
             # A vibrato starts over in IT only at a note with H or U beside it
             # (InitCommandH), in Taud at every note: left so ON PURPOSE
             # (TAUD_CONVERSION_NOTES 1.12).
             if val > 3:
                 return (TOP_NONE, 0, None, None)
             wave = it_vibrato_wave(val, old_effects) if sub == 0x3 else IT_LFO_WAVES[val]
-            return (TOP_S, lfo_s_arg(sub, wave, keep=sub != 0x3), None, None)
+            return (TOP_S, lfo_s_arg(sub, wave, keep=sub == 0x4), None, None)
         if sub in (0x1, 0x2, 0xB, 0xD, 0xE):
             return (TOP_S, (sub << 12) | (val << 8), None, None)
         if sub == 0x8:
