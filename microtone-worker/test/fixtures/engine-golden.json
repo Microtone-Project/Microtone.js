@@ -12,8 +12,8 @@
     "changing_waves": {
       "file": "test/corpus/changing_waves.taud",
       "frames": 960000,
-      "u8": "084d54e95140da1cb3d62237fd8f9b25401818e5df814aa131588d91c2fbf8b8",
-      "f32": "725838eb377eb06b8e8dd13001b5f79d00d4ef244b4e903598c7dfa98cdab5c8"
+      "u8": "851b742c6797dbbe1c7a53c7f544cfbd8fb1016e5360b43e05713aac7d34dc2e",
+      "f32": "8670c9794fa160b29c6910faa6ead5efaecef136d3dfc6b7a3128da2ec9f07f7"
     },
     "Circus galop": {
       "file": "test/corpus/Circus galop.taud",

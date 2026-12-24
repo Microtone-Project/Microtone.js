@@ -67,7 +67,7 @@ from taud_common import (
     SEL_UP, SEL_DOWN, SEL_SET,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
     pcol_set, pcol_fine, note_pitch, half_up,
-    LaneCell, pack_lane, TaudLane, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
+    LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
     global_slide_args,
     flow_screamtracker, flow_taud, flow_segments, lay_out_walk, round_from,
     cue_instruction_len, cue_instruction_halt_at,
@@ -573,7 +573,7 @@ class ST3Channel:
                 cell.note, self.org = NOTE_KEYOFF, 0
             else:
                 cell.note, self.vol, self.loaded = NOTE_CUT, 0, False
-            lane.active, lane.target = False, None
+            lane.active, lane.target, lane.running = False, None, False
         elif row.note < S3M_NOTE_OFF and row.note & 0xF < 12:
             self.note, self.stopped = row.note, False
             period = self._period(row.note)
@@ -761,7 +761,7 @@ class ST3Channel:
         if self.pan_past and cell.pan == COL_EMPTY:
             cell.pan, self.pan_past = pcol_set(self.pan), False
         if cut:
-            lane.active, lane.target = False, None
+            lane.active, lane.target, lane.running = False, None, False
             self.stopped = not adlib
         if cmd in (0, EFF_D):
             self.count = 0
@@ -779,7 +779,7 @@ class ST3Channel:
         """The lane does not stand at `period`: after an arpeggio, or a note
         heard late."""
         lane = self.lane
-        return (lane.active and lane.target is None and
+        return (lane.active and not lane.running and
                 abs(self._pitch(period) + self.bias - lane.pitch) > OUT_OF_PLACE)
 
     def _put_right(self, cell, cmd: int, period: int) -> int:
@@ -794,7 +794,7 @@ class ST3Channel:
                 cell.add(op, 0xF000 | step)
         elif cell.note == NOTE_NOP and cell.add(TOP_G, 0xFFFF, front=True):
             cell.note = lane.pitch = want
-            lane.g = 0xFFFF
+            lane.g, lane.target = 0xFFFF, None      # (that was Taud's target; a G names its own again)
             return 1
         return 0
 
@@ -897,7 +897,10 @@ class ST3Channel:
             else:
                 speed = max(1, min(0xFFFF, half_up((self.porta << 2) * 4096 / math.log(2) / org0)))
                 note = self.goal_note if noted else 0
-                lane.g = speed
+                lane.rest(note, speed, n)
+            if speed:
+                cell.glide = lane.glided
+                cell.glide.units = self.porta
         if note:
             cell.note = note_pitch(note)
         # (Taud reads a tone portamento in the first slot only.)
@@ -1128,10 +1131,12 @@ def _out_of_flow(cell, repeats: int):
 def play_through(grids: list, lengths: list, walk: list, instruments: list,
                  rules: S3MRules, channels: list, pans: list, speed: int, tempo: int) -> list:
     """Every cell as Taud's: [cue][lane][row] → LaneCell. The rows are played
-    in `walk`'s order, the first time through being the one that is written;
-    rows the song never reaches are played on their own after it."""
+    in `walk`'s order, the first time through being the one that is written (but
+    for its glides: settle_glides); rows the song never reaches are played
+    on their own after it."""
     cells = [[[None] * PATTERN_ROWS for _ in channels] for _ in grids]
     begun = (speed, tempo)
+    looped, passes = looped_rows(walk), {}
 
     def play(steps, speed, tempo):
         lanes = [ST3Channel(instruments, rules, pan) for pan in pans]
@@ -1151,6 +1156,10 @@ def play_through(grids: list, lengths: list, walk: list, instruments: list,
                 pan = lane.pan
                 made = lane.row(rows[v], speed + longer, 2.5 / tempo, reps,
                                 grids[after[0]][channels[v]][after[1]] if after else None)
+                if steps is walk:
+                    passes.setdefault((cue, v, row), []).append((i, made))
+                    if (cue, row) in looped:
+                        lane.lane.g = 0
                 if fresh:
                     # Where the lane stands is said again at the top of every
                     # cue, for playback started there.
@@ -1167,6 +1176,11 @@ def play_through(grids: list, lengths: list, walk: list, instruments: list,
                       or rest[k][1] != rest[k - 1][1] + 1), len(rest))
             play(rest[:n], *begun)
             rest = rest[n:]
+        changed, paused, nearer = settle_glides(cells, walk, passes, looped)
+        if changed:
+            vprint(f"    {changed} tone portamento(s) in a loop written for all of its passes")
+        if paused or nearer:
+            vprint(f"    {paused} tone portamento(s) paused short of their note, {nearer} given a nearer one")
     return cells
 
 

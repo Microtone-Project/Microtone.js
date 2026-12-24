@@ -140,9 +140,25 @@ function waitingSongCommand(w) {
   return [O.OP_A, O.OP_B, O.OP_C, O.OP_T, O.OP_V, O.OP_W].includes(slots[1 - i][0]) ? slots[1 - i] : null;
 }
 
+/** A cell without the plumbing commands a module needs no word for: `Z $D000`,
+ *  since a module's glide rests where its command ends; `Z $D100` beside a glide,
+ *  which takes its instrument number's sample by itself; and any that is not
+ *  defined. The other effect is then the cell's one. */
+function liftPlumbing(w) {
+  const slots = [[w.effect, w.effectArg], [w.effect2, w.effectArg2]];
+  const glides = slots.some(([op]) => op === EffectOp.OP_G || op === EffectOp.OP_L);
+  const kept = slots.filter(([op, a]) => op !== EffectOp.OP_Z || a >>> 12 !== 0xd || a >>> 8 === 0xdf || (a === 0xd100 && !glides));
+  if (kept.length === 2) return w;
+  const [[op, a] = [0, 0], [op2, a2] = [0, 0]] = kept;
+  return Object.create(w, { effect: { value: op }, effectArg: { value: a }, effect2: { value: op2 }, effectArg2: { value: a2 } });
+}
+
 /** One wide cell → its version-2 reading; `lost` counts what did not fit. */
 export function narrowCell(w, lost) {
   const c = new TaudPlayData();
+  // (A glide that rests here: what an exporter makes of the note after it.)
+  c.paused = [[w.effect, w.effectArg], [w.effect2, w.effectArg2]].some(([op, a]) => op === EffectOp.OP_Z && a === 0xd000);
+  w = liftPlumbing(w);
   const waits = waitingSongCommand(w);
   if (waits) w = Object.create(w, { effect: { value: waits[0] }, effectArg: { value: waits[1] }, effect2: { value: 0 }, effectArg2: { value: 0 } });
   c.note = w.note;

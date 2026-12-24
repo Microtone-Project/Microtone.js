@@ -1085,7 +1085,8 @@ struct TaudVoice {
     double pitchModDelta;
 
     int rowEffect, rowEffectArg;
-    int slideMode, slideArg;
+    int slideMode, slideArg;            /* E (1), F (2), coarse; 0 = none */
+    int volSlide;                       /* D, coarse: steps a tick */
     double tonePortaTarget;
     int tonePortaSpeed;
     int arpOff1, arpOff2;
@@ -1115,7 +1116,7 @@ struct TaudVoice {
     int retrigCounter, retrigInterval, retrigVolMod;   /* the counter counts DOWN */
     bool retrigActive;
     bool retrigLoad;    /* a note on this tick: it loads the counter and does not count */
-    /* S $7FFF on this row: its note is struck on top of the one that sounds —
+    /* Z $DFFF on this row: its note is struck on top of the one that sounds —
      * envelopes, key-off and fade go on (trigger.c trigger_note_seed). */
     bool strikeKeeps;
     /* What each envelope gave the tick before this one, at rest for a note
@@ -1180,6 +1181,7 @@ struct TaudVoice {
     int ctlCutoff, ctlResonance;
 
     int invertSpeed, invertAccumulator, invertWritePos;
+    bool invertOnRow;           /* S $F0xx stands on this row */
 
     int funkSpeed, funkMode, funkAccumulator;
     int funkWalk, funkPos, funkWindow;
@@ -2274,7 +2276,7 @@ double te_advance_elev_ramp(const TaudEngine *e, TaudVoice *v, double target);
 void te_apply_key_lift(TaudVoice *v, const TaudInst *inst);
 void te_force_key_lift(TaudVoice *v);
 /* Where an envelope stands, in seconds from its first node, and a playhead put
- * at such a time (S $7Fxx): straight through, whatever loops it has. */
+ * at such a time (Z $DFxx): straight through, whatever loops it has. */
 double te_env_elapsed(const TaudEnvPoint *env, int idx, double timeSec);
 void te_env_seat(const TaudEnvPoint *env, double sec, int *idx, double *timeSec);
 /* A voice's envelopes — volume, pan, pitch, filter — each at its time, their
@@ -2460,6 +2462,7 @@ int te_narrow_vol_axis(const TaudEngine *e, int v);
 void te_apply_duplicate_check(TaudEngine *e, int channel, int instId, double note);
 void te_maybe_spawn_background_for_nna(TaudEngine *e, TaudVoice *v, int channel, int incomingInst);
 void te_retrig_hand_off(TaudEngine *e, TaudVoice *voice, int vi);
+void te_restart_voice(TaudEngine *e, TaudVoice *v);
 void te_apply_past_note_action(TaudEngine *e, int channel, int action);
 void te_apply_vol_column(TaudEngine *e, TaudVoice *v, int value, int sel);
 void te_apply_pan_column(TaudEngine *e, TaudVoice *v, int value, int sel);

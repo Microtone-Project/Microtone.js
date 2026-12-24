@@ -72,6 +72,7 @@ from taud_common import (
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
     encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
+    TOP_Z, PLUMB_ENVELOPES, GlidePass, fit_glides, period_slides, looped_rows, loops_gone_round,
     normalise_sample, encode_song_entry, envelope_offsets, compress_blob,
     CUE_INST_NOP, CUE_INST_HALT, cue_instruction_len,
     cue_instruction_halt_at,
@@ -132,7 +133,7 @@ class XMRow:
                  'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave', 'trem_wave',
                  'speed', 'reps', 'every', 'pan_edge', 'note_pan',
                  'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'wait', 'hold_pan',
-                 'tune', 'arp', 'slide', 'glide', 'strike_at', 'period')
+                 'tune', 'arp', 'slide', 'glide', 'strike_at', 'period', 'slides_on')
     def __init__(self):
         # What follow_ft2_voices makes of the row's pitch: semitones the note is
         # off its key by (E5x, a note picked up between two), 0xy's two offsets
@@ -140,9 +141,11 @@ class XMRow:
         # frame a note picked up again starts at, and the period it all is at.
         self.tune, self.arp, self.slide, self.glide = 0.0, None, None, None
         self.strike_at, self.period = 0, 0.0
+        # A 3xx in a loop that is a period slide on every pass: 1 up, 2 down.
+        self.slides_on = 0
         # A tone portamento with nothing to move (follow_ft2_voices).
         self.mute_porta = False
-        # S $7Fxx's argument: where the envelopes go on from (follow_ft2_voices).
+        # Z $DFxx's argument: where the envelopes go on from (follow_ft2_voices).
         self.envelope = None
         self.wait = 0               # its ticks before it (S $Dx), where no EDx says so
         # S $7900: the panning envelope stays at its sustain point for good.
@@ -1024,7 +1027,7 @@ def rewrite_delayed_keyoffs(patterns: list, n_channels: int, instruments: list) 
     * no instrument, no volume envelope: the volume is 0 from tick x and
       nothing is released — Taud's S $Cx00, which keeps the sample running
       for a later volume command (the EDx becomes ECx);
-    * no instrument, a volume envelope: only the envelopes rewind — S $7F00
+    * no instrument, a volume envelope: only the envelopes rewind — Z $DF00
       under the row's S $Dx, which follow_ft2_voices has written by now.
 
     A row whose volume column also acts is left as it was. Walks the
@@ -1335,8 +1338,8 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
       says: the Mx goes.
     - **Only an instrument number starts the envelopes over** (and lifts a
       key-off, and its fade): one alone does so on the note that sounds
-      (`cell.envelope` $00: S $7F00), and a note without one goes on under the
-      envelopes, the key-off and the fade there are ($FF: S $7FFF). Lxx puts
+      (`cell.envelope` $00: Z $DF00), and a note without one goes on under the
+      envelopes, the key-off and the fade there are ($FF: Z $DFFF). Lxx puts
       them at a tick.
     - **The panning envelope never leaves a sustain point it has reached**: a
       key-off winds it on only when it is switched OFF (FT2.EXE cs:0221). One
@@ -1355,11 +1358,15 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
       slide has left the channel, and stops at the top of eight octaves.
     - **A key-off beside EDx starts the envelopes over** and lets nothing go
       (triggerNote, then triggerInstrument), and a volume-column pan there is not
-      heard: S $7F00, which S $Dx holds back to its tick (`cell.wait`).
+      heard: Z $DF00, which S $Dx holds back to its tick (`cell.wait`).
     - **E9x starts the instrument over with the sample, Rxy the sample alone**, as
       Taud's Q does (`kinds['again']`, `kinds['roll']`: hold_xm_envelopes).
     - **A volume-column slide beside EDx goes by the row, not by the note**: from
       the second tick on, through the delay; a fine one is not run at all.
+
+    Pattern loops are gone round: the cells are those of the first time through,
+    but in an Amiga song the glides, whose speed in pitch is another on every pass,
+    are written for all of them (period_slides, fit_glides).
 
     Needs the rows' clock (mark_clock_xm). Returns counts by kind. (OpenMPT test
     suite: 3xx-no-old-samp.xm, OffsetRange.xm, NoteLimit.xm, PanMemory.xm,
@@ -1373,185 +1380,231 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
     def count(what):
         did[what] = did.get(what, 0) + 1
 
-    for grid, rows in patterns:
-        for r in range(rows):
-            cells = [grid[ch][r] if ch < len(grid) and r < len(grid[ch]) else None for ch in range(n_channels)]
-            for cell in cells:
-                if cell is not None and cell.effect == 0x0F and cell.effect_arg >= 0x20:
-                    tempo = cell.effect_arg
-            for ch, cell in enumerate(cells):
-                if cell is None:
-                    continue
-                v = voices[ch]
-                fx, arg = cell.effect, cell.effect_arg
-                ticks = cell.speed * (cell.reps + 1)
-                second = 2.5 / tempo
-                if 1 <= cell.inst <= 128:
-                    number[ch] = cell.inst
-                delay = arg & 0xF if fx == 0x0E and 0xD1 <= arg <= 0xDF else 0
-                named = 1 <= cell.inst <= 128
-                off = cell.note == XM_NOTE_OFF or (fx == 0x14 and arg == 0)
-                mx = (cell.volcol & 0xF0) == 0xF0
-                if fx == 0x03 and arg:
-                    v.speed = arg * 4
-                if mx and cell.volcol & 0xF and not delay:
-                    v.speed = (cell.volcol & 0xF) * 64
-                note = cell.note if 1 <= cell.note <= 96 else 0
-                k00 = fx == 0x14 and arg == 0
-                if delay and cell.volcol >> 4 in (0x8, 0x9):
+    seq, asked = [], {}                 # the rows as played; a looped pattern's cells as FT2 reads them
+    for k, (grid, rows) in enumerate(patterns):
+        def loops(r):
+            return [(ch, 'L' if col[r].effect_arg >> 4 == 0x6 else 'E', col[r].effect_arg & 0xF)
+                    for ch, col in enumerate(grid) if r < len(col) and col[r].effect == 0x0E and col[r].effect_arg >> 4 in (0x6, 0xE)]
+
+        order = loops_gone_round(rows, loops)
+        seq += [(k, r) for r in order]
+        if len(order) > rows:
+            asked[k] = [[copy.copy(cell) for cell in col] for col in grid]
+    looped, done = looped_rows(seq), set()
+    turns = [[] for _ in range(n_channels)]     # each channel's (step, row, GlidePass or None)
+
+    def after(i, ch):
+        """Whether the row played next glides on, or strikes a note."""
+        if i + 1 >= len(seq):
+            return True
+        k, r = seq[i + 1]
+        col = (asked.get(k) or patterns[k][0])[ch]
+        return r < len(col) and (col[r].effect in (0x03, 0x05) or col[r].volcol >> 4 == 0xF or 1 <= col[r].note <= 96)
+
+    for i, (k, r) in enumerate(seq):
+        afresh = (k, r) not in done     # another time round is played on copies
+        grid = patterns[k][0] if afresh else asked[k]
+        cells = [grid[ch][r] if ch < len(grid) and r < len(grid[ch]) else None for ch in range(n_channels)]
+        if not afresh:
+            cells = [copy.copy(cell) for cell in cells]
+        done.add((k, r))
+        for cell in cells:
+            if cell is not None and cell.effect == 0x0F and cell.effect_arg >= 0x20:
+                tempo = cell.effect_arg
+        for ch, cell in enumerate(cells):
+            if cell is None:
+                continue
+            v = voices[ch]
+            fx, arg = cell.effect, cell.effect_arg
+            ticks = cell.speed * (cell.reps + 1)
+            second = 2.5 / tempo
+            if 1 <= cell.inst <= 128:
+                number[ch] = cell.inst
+            delay = arg & 0xF if fx == 0x0E and 0xD1 <= arg <= 0xDF else 0
+            named = 1 <= cell.inst <= 128
+            off = cell.note == XM_NOTE_OFF or (fx == 0x14 and arg == 0)
+            mx = (cell.volcol & 0xF0) == 0xF0
+            if fx == 0x03 and arg:
+                v.speed = arg * 4
+            if mx and cell.volcol & 0xF and not delay:
+                v.speed = (cell.volcol & 0xF) * 64
+            note = cell.note if 1 <= cell.note <= 96 else 0
+            k00 = fx == 0x14 and arg == 0
+            if delay and cell.volcol >> 4 in (0x8, 0x9):
+                cell.volcol = 0
+            if cell.note == XM_NOTE_OFF and delay:
+                off = False
+                if not named and cell.volcol >> 4 == 0xC:
                     cell.volcol = 0
-                if cell.note == XM_NOTE_OFF and delay:
-                    off = False
-                    if not named and cell.volcol >> 4 == 0xC:
-                        cell.volcol = 0
-                    if delay >= cell.speed:
-                        cell.note = cell.effect = cell.effect_arg = 0
-                    elif not named and v.ins is not None and v.ins.vol_env_type & XM_ENV_ON:
-                        cell.note = cell.effect = cell.effect_arg = 0
-                        cell.envelope, cell.wait = 0x00, delay
-                        count('delayed key-off')
-                        v.attack()
-                    else:
-                        v.vol = 0
-                        v.attack()
-
-                if delay >= cell.speed and not cell.inst and cell.note != XM_NOTE_OFF:
-                    cell.note = note = cell.effect = cell.effect_arg = delay = 0    # never struck
-                    fx, arg = 0, 0
-
-                faded = v.faded() and v.left > 0
-                if (v.left > 0 and v.ended() and not faded
-                        and (named or note or mx or fx in (0x01, 0x02, 0x03, 0x05))):
-                    held.add(id(v.ins))             # it goes on, unheard
-
-                def pick_up():                      # back at the pitch and frame it has got to
-                    cell.note, cell.tune = v.note_at(v.period)
-                    cell.strike_at, v.drift = v.frame(), 0.0
-                    count('note picked up again')
-
-                if (mx or fx in (0x03, 0x05)) and not delay:
-                    if note and v.smp is not None:
-                        if 0 <= note - 1 + v.smp.rel_note < 120:
-                            v.aim(note)
-                            cell.tune = (v.fine - (v.smp.finetune >> 3)) / 16
-                        else:
-                            cell.note = note = 0
-                            count('target off the scale')
-                    if note:
-                        v.note = note
-                    if named and cell.note != XM_NOTE_OFF:
-                        if faded:
-                            pick_up()
-                            cell.mute_porta = True
-                        v.attack()
-                    elif faded:
-                        cell.note, cell.mute_porta = 0, True
-                    if v.left <= 0:
-                        if note:
-                            cell.note = 0
-                            count('portamento on a silent channel')
-                        cell.mute_porta = True
-                elif note and not k00:
-                    if mx:
-                        cell.volcol = 0
-                        count('portamento beside a note delay')
-                    i = number[ch]
-                    ins = instruments[i - 1] if 1 <= i <= len(instruments) else None
-                    k = ins.keymap[note - 1] if ins is not None and ins.keymap else 0
-                    smp = ins.samples[k] if ins is not None and 0 <= k < len(ins.samples) else None
-                    if smp is None or smp.length < 1:
-                        v.ins, v.smp, v.left = ins, smp, 0.0
-                        cell.note, cell.inst = XM_NOTE_CUT, 0
-                        count('note without a sample')
-                    elif not 0 <= note + smp.rel_note < 120:
-                        cell.note = 0
-                        count('note off the scale')
-                    elif note + smp.rel_note == 0 and v.smp is None:
-                        cell.note = 0           # no period of its own, and none before it
-                        count('note off the scale')
-                    else:
-                        v.play(delay * second)
-                        if not named and ins is not v.ins:
-                            # the last number named another: the switch is written
-                            # out (mark_ft2_resets), the volume and pan stay
-                            cell.kept = (v.vol, v.pan)
-                        v.ins, v.smp = ins, smp
-                        v.old_vol, v.old_pan = smp.volume, smp.panning
-                        v.note = note
-                        v.fine = smp.finetune >> 3
-                        if fx == 0x0E and arg >> 4 == 0x5:
-                            v.fine = 2 * (arg & 0xF) - 16
-                            cell.tune = (v.fine - (smp.finetune >> 3)) / 16
-                        if named or delay:
-                            v.attack()
-                        elif faded:
-                            cell.note = 0
-                            count('note under a spent fade')
-                        elif v.off or v.shapes():
-                            cell.envelope = 0xFF
-                        if note + smp.rel_note == 0:        # struck where the last one was
-                            note = cell.note = v.note
-                        if not v.strike(note, arg * 256 if fx == 0x09 else 0):
-                            cell.note, cell.inst = XM_NOTE_CUT, 0
-                            count('offset past the end')
-                        ticks = max(1, ticks - delay)
-
-                elif named and not off and not cell.note and not delay:
-                    was_off = v.off
+                if delay >= cell.speed:
+                    cell.note = cell.effect = cell.effect_arg = 0
+                elif not named and v.ins is not None and v.ins.vol_env_type & XM_ENV_ON:
+                    cell.note = cell.effect = cell.effect_arg = 0
+                    cell.envelope, cell.wait = 0x00, delay
+                    count('delayed key-off')
                     v.attack()
+                else:
+                    v.vol = 0
+                    v.attack()
+
+            if delay >= cell.speed and not cell.inst and cell.note != XM_NOTE_OFF:
+                cell.note = note = cell.effect = cell.effect_arg = delay = 0    # never struck
+                fx, arg = 0, 0
+
+            faded = v.faded() and v.left > 0
+            if (v.left > 0 and v.ended() and not faded
+                    and (named or note or mx or fx in (0x01, 0x02, 0x03, 0x05))):
+                held.add(id(v.ins))             # it goes on, unheard
+
+            def pick_up():                      # back at the pitch and frame it has got to
+                cell.note, cell.tune = v.note_at(v.period)
+                cell.strike_at, v.drift = v.frame(), 0.0
+                count('note picked up again')
+
+            if (mx or fx in (0x03, 0x05)) and not delay:
+                if note and v.smp is not None:
+                    if 0 <= note - 1 + v.smp.rel_note < 120:
+                        v.aim(note)
+                        cell.tune = (v.fine - (v.smp.finetune >> 3)) / 16
+                    else:
+                        cell.note = note = 0
+                        count('target off the scale')
+                if note:
+                    v.note = note
+                if named and cell.note != XM_NOTE_OFF:
                     if faded:
                         pick_up()
-                    elif v.shapes() or was_off:
-                        cell.envelope = 0x00
-                if fx == 0x15 and v.ins is not None and (
-                        v.ins.vol_env_type & XM_ENV_ON or v.ins.vol_env_type & v.ins.pan_env_type & XM_ENV_SUSTAIN):
-                    # (FT2 asks the volume envelope whether the panning one moves)
-                    v.tick = v.pan_tick = arg
-                    cell.envelope = min(arg, 0xFE) or int(v.off)
-                v.level(cell, named, off, delay)
-                late = arg if fx == 0x14 and 0 < arg < ticks and not v.off else 0
-                if v.pan_stop or (off and v.pan_held and not v.off):
-                    cell.hold_pan, v.pan_stop = True, False
-                if off:
-                    if v.turn is not None and not v.off and cell.envelope is None:
-                        # let go on the tick the loop would go round: it does not
-                        v.tick = cell.envelope = min(v.turn, 0xFE)
-                    v.off = True
-                if late:
-                    had = v.pan_held
-                    v.age(late)
-                    if had:                         # S $7900 takes no delay, and needs none here
-                        cell.hold_pan = True
-                    v.off, v.pan_stop = True, v.pan_held and not had
-                v.age(ticks - late)
-                theirs, ours = slide_ticks(cell.speed, cell.reps)
-                if v.left > 0 and v.period:
-                    cell.period, x = v.period, arg & 0xF
-                    if fx == 0x00 and arg and not mx:
-                        cell.arp = tuple(v.semitones(v.arpeggio(by)) for by in ft2_arpeggio(arg, cell.speed))
-                    elif fx in (0x01, 0x02):
-                        cell.slide = v.slide((-4 if fx == 0x01 else 4) * arg * theirs, ours)
-                    elif fx == 0x0E and arg >> 4 in (0x1, 0x2) or fx == 0x21 and arg >> 4 in (0x1, 0x2):
-                        cell.slide = v.slide((4 if fx == 0x0E else 1) * (-x if arg >> 4 == 0x1 else x), cell.reps + 1)
-                    elif fx == 0x0E and arg >> 4 == 0x9 and 0 < x < cell.speed:
-                        again.add(id(v.ins))
-                        v.roll()
+                        cell.mute_porta = True
+                    v.attack()
+                elif faded:
+                    cell.note, cell.mute_porta = 0, True
+                if v.left <= 0:
+                    if note:
+                        cell.note = 0
+                        count('portamento on a silent channel')
+                    cell.mute_porta = True
+            elif note and not k00:
+                if mx:
+                    cell.volcol = 0
+                    count('portamento beside a note delay')
+                i = number[ch]
+                ins = instruments[i - 1] if 1 <= i <= len(instruments) else None
+                k = ins.keymap[note - 1] if ins is not None and ins.keymap else 0
+                smp = ins.samples[k] if ins is not None and 0 <= k < len(ins.samples) else None
+                if smp is None or smp.length < 1:
+                    v.ins, v.smp, v.left = ins, smp, 0.0
+                    cell.note, cell.inst = XM_NOTE_CUT, 0
+                    count('note without a sample')
+                elif not 0 <= note + smp.rel_note < 120:
+                    cell.note = 0
+                    count('note off the scale')
+                elif note + smp.rel_note == 0 and v.smp is None:
+                    cell.note = 0           # no period of its own, and none before it
+                    count('note off the scale')
+                else:
+                    v.play(delay * second)
+                    if not named and ins is not v.ins:
+                        # the last number named another: the switch is written
+                        # out (mark_ft2_resets), the volume and pan stay
+                        cell.kept = (v.vol, v.pan)
+                    v.ins, v.smp = ins, smp
+                    v.old_vol, v.old_pan = smp.volume, smp.panning
+                    v.note = note
+                    v.fine = smp.finetune >> 3
+                    if fx == 0x0E and arg >> 4 == 0x5:
+                        v.fine = 2 * (arg & 0xF) - 16
+                        cell.tune = (v.fine - (smp.finetune >> 3)) / 16
+                    if named or delay:
                         v.attack()
-                        v.age((cell.speed - 1) % x + 1)
-                    elif fx == 0x1B:
-                        rolled.add(id(v.ins))
-                        v.roll()
-                    if (mx or fx in (0x03, 0x05)) and not v.way:
-                        cell.mute_porta = not note
-                        if named and not note and cell.note != XM_NOTE_OFF:
-                            cell.envelope = 0x00            # no G to start them over
-                    elif (mx or fx in (0x03, 0x05)) and not cell.mute_porta:
-                        if not v.aimed and v.period != v.target and not cell.note:
-                            cell.note, cell.tune = v.note_at(v.target)
-                            v.aimed = True
-                        both = 2 if mx and fx in (0x03, 0x05) else 1
-                        cell.glide = v.glide(theirs * both, ours) or None
-                    v.play(ticks * second)
+                    elif faded:
+                        cell.note = 0
+                        count('note under a spent fade')
+                    elif v.off or v.shapes():
+                        cell.envelope = 0xFF
+                    if note + smp.rel_note == 0:        # struck where the last one was
+                        note = cell.note = v.note
+                    if not v.strike(note, arg * 256 if fx == 0x09 else 0):
+                        cell.note, cell.inst = XM_NOTE_CUT, 0
+                        count('offset past the end')
+                    ticks = max(1, ticks - delay)
+
+            elif named and not off and not cell.note and not delay:
+                was_off = v.off
+                v.attack()
+                if faded:
+                    pick_up()
+                elif v.shapes() or was_off:
+                    cell.envelope = 0x00
+            if fx == 0x15 and v.ins is not None and (
+                    v.ins.vol_env_type & XM_ENV_ON or v.ins.vol_env_type & v.ins.pan_env_type & XM_ENV_SUSTAIN):
+                # (FT2 asks the volume envelope whether the panning one moves)
+                v.tick = v.pan_tick = arg
+                cell.envelope = min(arg, 0xFE) or int(v.off)
+            v.level(cell, named, off, delay)
+            late = arg if fx == 0x14 and 0 < arg < ticks and not v.off else 0
+            if v.pan_stop or (off and v.pan_held and not v.off):
+                cell.hold_pan, v.pan_stop = True, False
+            if off:
+                if v.turn is not None and not v.off and cell.envelope is None:
+                    # let go on the tick the loop would go round: it does not
+                    v.tick = cell.envelope = min(v.turn, 0xFE)
+                v.off = True
+            if late:
+                had = v.pan_held
+                v.age(late)
+                if had:                         # S $7900 takes no delay, and needs none here
+                    cell.hold_pan = True
+                v.off, v.pan_stop = True, v.pan_held and not had
+            v.age(ticks - late)
+            theirs, ours = slide_ticks(cell.speed, cell.reps)
+            if v.left > 0 and v.period:
+                cell.period, x = v.period, arg & 0xF
+                if fx == 0x00 and arg and not mx:
+                    cell.arp = tuple(v.semitones(v.arpeggio(by)) for by in ft2_arpeggio(arg, cell.speed))
+                elif fx in (0x01, 0x02):
+                    cell.slide = v.slide((-4 if fx == 0x01 else 4) * arg * theirs, ours)
+                elif fx == 0x0E and arg >> 4 in (0x1, 0x2) or fx == 0x21 and arg >> 4 in (0x1, 0x2):
+                    cell.slide = v.slide((4 if fx == 0x0E else 1) * (-x if arg >> 4 == 0x1 else x), cell.reps + 1)
+                elif fx == 0x0E and arg >> 4 == 0x9 and 0 < x < cell.speed:
+                    again.add(id(v.ins))
+                    v.roll()
+                    v.attack()
+                    v.age((cell.speed - 1) % x + 1)
+                elif fx == 0x1B:
+                    rolled.add(id(v.ins))
+                    v.roll()
+                if (mx or fx in (0x03, 0x05)) and not v.way:
+                    cell.mute_porta = not note
+                    if named and not note and cell.note != XM_NOTE_OFF:
+                        cell.envelope = 0x00            # no G to start them over
+                elif (mx or fx in (0x03, 0x05)) and not cell.mute_porta:
+                    if not v.aimed and v.period != v.target and not cell.note:
+                        cell.note, cell.tune = v.note_at(v.target)
+                        v.aimed = True
+                    both, start, to = 2 if mx and fx in (0x03, 0x05) else 1, v.period, v.target
+                    cell.glide = v.glide(theirs * both, ours) or None
+                    if looped and not linear and cell.glide and ours:
+                        # (Pitches here are as good from any zero: the notes stay.)
+                        turn = GlidePass(*(-4096 * math.log2(max(1.0, p)) for p in (start, to, v.period)),
+                                         ours, after(i, ch), 0, cell.glide)
+                        turn.units = both * v.speed / 4 * 2 ** ((v.smp.rel_note + (v.smp.finetune >> 3) / 16) / 12)
+                        turns[ch].append((i, (k, r), turn))
+                elif note and looped and not linear:
+                    turns[ch].append((i, (k, r), None))
+                v.play(ticks * second)
+
+    for ch, played in enumerate(turns):
+        grids = {key: patterns[key[0]][0][ch][key[1]] for _, key, _ in played}
+        slides = period_slides(played, looped)
+        if any(grids[key].effect != 0x03 or grids[key].inst or grids[key].volcol >> 4 == 0xF for key in slides):
+            slides = {}                         # beside a number Taud's E or F would strike a note
+        for key, by in slides.items():
+            grids[key].slides_on, grids[key].slide, grids[key].glide = 1 if by > 0 else 2, abs(by), None
+        written = {key: (0, grids[key].glide, True) for _, key, p in played
+                   if key in looped and key not in slides and p is not None and grids[key].glide}
+        played = [(i, key, None if key in slides else p) for i, key, p in played]
+        for key, (_, speed, _) in fit_glides(played, written, set(written), dict.fromkeys(written, True)).items():
+            grids[key].glide = speed
     return did
 
 
@@ -1593,6 +1646,10 @@ def resolve_ft2_porta(patterns: list, n_channels: int) -> int:
                 if r >= len(grid[ch]):
                     continue
                 cell = grid[ch][r]
+                if cell.slides_on:          # a period slide (follow_ft2_voices): FT2's memory moves
+                    fm[ch] = cell.effect_arg or fm[ch]
+                    cell.effect, cell.effect_arg, cell.note = cell.slides_on, 1, 0
+                    continue
                 vc = (cell.volcol & 0xF0) == 0xF0
                 eff = cell.effect
                 if not (vc or eff in (0x03, 0x05)):
@@ -2645,11 +2702,11 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
 
         if cell.envelope is not None:
             if op == TOP_NONE:
-                op, arg16 = TOP_S, 0x7F00 | cell.envelope
+                op, arg16 = TOP_Z, PLUMB_ENVELOPES | cell.envelope
             elif op2 == TOP_NONE:
-                op2, arg2 = TOP_S, 0x7F00 | cell.envelope
+                op2, arg2 = TOP_Z, PLUMB_ENVELOPES | cell.envelope
             else:
-                vprint(f"    ch{ch_idx} row{r}: no free slot for the envelopes' S 7F{cell.envelope:02X}")
+                vprint(f"    ch{ch_idx} row{r}: no free slot for the envelopes' Z DF{cell.envelope:02X}")
 
         if cell.hold_pan and cell.envelope is None:
             if op == TOP_NONE:
@@ -2855,11 +2912,11 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
                                         keyoff_zero_rows=row_marks, wide=wide)
     pat_bin = rescale_offset_effects_per_slot(
         bytes(pat_bin), len(cue_list), C, sample_ratio)
-    pat_bin, n_short_glides = stop_short_glides(
+    pat_bin, n_paused, n_nearer = stop_short_glides(
         pat_bin, C, [chunk_lens[ci] for ci in cue_list],
         h.default_speed if h.default_speed > 0 else 6, not h.linear_freq)
-    if n_short_glides:
-        vprint(f"  [{song_label}] {n_short_glides} tone portamento(s) stopped short of their note")
+    if n_paused or n_nearer:
+        vprint(f"  [{song_label}] {n_paused} tone portamento(s) paused short of their note, {n_nearer} given a nearer one")
     if jump:
         pat_bin = write_jump(pat_bin, C, *jump)
 

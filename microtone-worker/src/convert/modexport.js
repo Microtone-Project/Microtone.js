@@ -144,7 +144,7 @@ export function playedRows(doc, songIndex, word, rowLimit) {
       note: raw.note, inst: raw.instrment, vol: raw.volume, volEff: raw.volumeEff,
       vol8: raw.volume8 ?? null,
       pan: raw.pan, panEff: raw.panEff, panStep: raw.panStep, fx: raw.effect, arg: raw.effectArg,
-      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp, second: raw.second, from: raw,
+      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp, second: raw.second, paused: raw.paused === true, from: raw,
     };
     if (active && n >= srcStart + len && n <= endRow) {
       const src = pat[srcStart + ((n - srcStart) % len)];
@@ -165,7 +165,7 @@ export function playedRows(doc, songIndex, word, rowLimit) {
         pan: panSet ? raw.pan : src.pan,
         panEff: panSet ? raw.panEff : src.panEff,
         panStep: panSet ? raw.panStep : src.panStep,
-        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp, second: from.second, from,
+        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp, second: from.second, paused: from.paused === true, from,
       };
     }
     // A ditto command plays nothing of its own once it has been expanded.
@@ -314,7 +314,8 @@ export class LanePitch {
         if (d === miss) same.push(s);
       }
       best = same.includes(last) ? last : same[same.length >> 1];
-      if (miss > 1 && a * ticks < dist) rounded();
+      // (…and a finetune moves what a period is worth by a few per cent.)
+      if (miss > Math.max(1, a / 16) && a * ticks < dist) rounded();
     }
     const gone = Math.min(dist, a * ticks);
     this.pitch += this.goal > this.pitch ? gone : -gone;
@@ -565,7 +566,7 @@ function effectColumn(cell, st, bad, rounded) {
     case OP.OP_Z:
       // Z $F0xx is ProTracker 1.0's funk repeat, the meaning EFx began with.
       if (hi === 0xf0) return funk(lo, rounded);
-      bad("effect", { fx: "Z" });
+      bad("effect", { fx: hi === 0xd1 ? "Z $D100" : hi === 0xdf ? "Z $DFxx" : "Z" }); // (upgrade.js liftPlumbing took the others)
       return null;
     default:
       bad("effect", { fx: opChar(op) });
@@ -1067,10 +1068,13 @@ export function exportModSong(doc, songIndex, opts = {}) {
         st.scale = periodScale(tuned.units);
         const glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
         let cut = null;
-        if (cell.note >= 0x20 && glides && st.lane.pitch > 0 && st.lane.goal !== null &&
+        const rested = st.rested;       // (a glide that was paused gets its next note as a new one)
+        if (cell.paused) st.rested = true; else if (glides || cell.note >= 0x20) st.rested = false;
+        if (cell.note >= 0x20 && glides && !rested && st.lane.pitch > 0 && st.lane.goal !== null &&
             stopsShort(cell, st.lane, tuned.units)) {
-          // The importer ends a glide ProTracker leaves unfinished at the pitch
-          // it got to. ProTracker still knows the note it was after.
+          // Where a row has no room for the pause, the importer ends a glide
+          // ProTracker leaves unfinished at the pitch it got to. ProTracker
+          // still knows the note it was after.
         } else if (cell.note >= 0x20) {
           const pitch = cell.note + tuned.units;
           const slid = glides && st.lane.pitch > 0;

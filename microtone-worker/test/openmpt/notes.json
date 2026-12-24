@@ -436,16 +436,16 @@
    "why": "SCx now cuts the note (S $D01x) instead of muting it, and a lone instrument number after a cut strikes the last note again."
   },
   "it/gxsmp2.it": {
-   "status": "approximate",
-   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is struck as a note, with the right sample but without the glide into it. What is left is that missing glide."
+   "status": "fixed",
+   "why": "Without Compatible Gxx, a tone portamento beside an instrument number whose key maps to another sample switches to that sample, at the rate the old one was playing at, and glides on. Such a row now carries Z $D100, which does the same."
   },
   "it/PortaInsNum.it": {
    "status": "approximate",
-   "why": "Without Compatible Gxx, a tone portamento onto a key that maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's sample; such a row is struck as a note, with the right sample but without the glide into it. What is left is that missing glide."
+   "why": "The samples, envelopes, volumes and the glide onto another sample are right (Z $D100, as gxsmp2.it). What is left is as in PortaInsNumCompat.it: Taud glides a pitch move across its tick instead of stepping."
   },
   "it/SampleSustainAfterPortaInstrMode.it": {
    "status": "approximate",
-   "why": "Without Compatible Gxx, a tone portamento beside an instrument number whose key maps to another sample switches to that sample in Impulse Tracker, where a Taud glide keeps the sounding note's; such a row is struck as a note, with the right sample but without the glide into it, and a sustain loop already released starts over."
+   "why": "The glide onto another sample is right (Z $D100, as gxsmp2.it). But the first such switch after a note-off leaves the new sample's sustain loop released in Impulse Tracker, though not the later ones, and Taud holds it."
   },
   "it/SmpInsPanSurround.it": {
    "status": "fixed",
@@ -453,11 +453,11 @@
   },
   "it/ins-ox.it": {
    "status": "fixed",
-   "why": "With Old Effects an instrument number starts the instrument over on the note that sounds, and lifts a note-off beside it (S $7F00); without them it sets only the volume."
+   "why": "With Old Effects an instrument number starts the instrument over on the note that sounds, and lifts a note-off beside it (Z $DF00); without them it sets only the volume."
   },
   "it/ins-xc.it": {
    "status": "approximate",
-   "why": "With Compatible Gxx an instrument number beside a tone portamento starts the instrument over (S $7F00), as in Impulse Tracker. As ins-oc.it for the rest."
+   "why": "With Compatible Gxx an instrument number beside a tone portamento starts the instrument over (Z $DF00), as in Impulse Tracker. As ins-oc.it for the rest."
   },
   "it/SCx-Reset.it": {
    "status": "fixed",
@@ -633,7 +633,7 @@
   },
   "xm/SampleChange.xm": {
    "status": "fixed",
-   "why": "A note without an instrument number starts neither the envelopes nor the volume over in FastTracker 2, even when the last number named another instrument and the note switches to it; it is written with S $7FFF. libopenmpt plays it otherwise."
+   "why": "A note without an instrument number starts neither the envelopes nor the volume over in FastTracker 2, even when the last number named another instrument and the note switches to it; it is written with Z $DFFF. libopenmpt plays it otherwise."
   },
   "xm/PanSlideZero.xm": {
    "status": "fixed",
@@ -668,8 +668,8 @@
    "why": "Judged against Impulse Tracker with its filters on (they play only under \"MMX, Filtered\" mixing)."
   },
   "it/FilterPortaSmpChange-InsMode.it": {
-   "status": "approximate",
-   "why": "As FilterPortaSmpChange.it."
+   "status": "fixed",
+   "why": "The glide onto another sample is right (Z $D100, as gxsmp2.it), and the filter opens and stays as in Impulse Tracker."
   },
   "it/FilterPortaSmpChange.it": {
    "status": "approximate",
@@ -693,7 +693,7 @@
   },
   "it/PortaSample.it": {
    "status": "fixed",
-   "why": "As PortaInsNum.it: the sample is right, and the glide into it is left out."
+   "why": "As gxsmp2.it: the sample is right, and so is the glide into it."
   },
   "it/PortaSampleCompat.it": {
    "status": "fixed",

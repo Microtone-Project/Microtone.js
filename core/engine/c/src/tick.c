@@ -92,7 +92,7 @@ bool te_psg_live(const TaudEngine *e)
     return false;
 }
 
-static void restart_voice(TaudEngine *e, TaudVoice *v)
+void te_restart_voice(TaudEngine *e, TaudVoice *v)
 {
     /* Out of sample: it sounds again, from silence if it had gone quiet, at
      * the lane's level and pitch as a struck note does. */
@@ -478,7 +478,7 @@ static void pitch_motion_tick(TaudEngine *e, TaudVoice *voice, bool *slidOut, bo
     }
 
     /* Tone portamento (G). */
-    if (voice->tonePortaTarget >= 0) {
+    if (voice->tonePortaTarget >= 0 && voice->tonePortaSpeed > 0) {      /* (Z $D000 pauses it) */
         double target = voice->tonePortaTarget;
         int sp = voice->tonePortaSpeed;
         bool underway = voice->portaUnderway;
@@ -596,11 +596,11 @@ static void retrigger_note(TaudEngine *e, TaudVoice *voice, int vi)
     int i;
     /* Byte 186 bit 6: ghost the outgoing sound per its NNA first. */
     te_retrig_hand_off(e, voice, vi);
-    restart_voice(e, voice);
+    te_restart_voice(e, voice);
     for (i = 0; i < e->bgCount; i++) {
         TaudVoice *bg = e->bg[i];
         if (te_is_note_part(e, bg, vi)) bg->isLayerChild = true;
-        if (te_is_sounding_child(e, bg, vi)) restart_voice(e, bg);
+        if (te_is_sounding_child(e, bg, vi)) te_restart_voice(e, bg);
     }
     voice->noteVolume = te_apply_retrig_vol_mod(voice->noteVolume, voice->retrigVolMod, e->volStep, e->volMax);
     voice->rowVolume = voice->noteVolume;
@@ -649,6 +649,32 @@ static void compose_voice(TaudEngine *e, TaudVoice *v, double pitch)
     te_refresh_voice_filter(e, v);
 }
 
+/* Invert loop (S $F0xx): a step on every tick but a row's first, which counts
+ * on the row of the command and on a pattern delay's repeats. So the tracker
+ * plays it: 1.1B (unpacked, $F4EC) and Detron's 2.3D ($14832) call it from the
+ * later ticks' routine alone ($EC86, $1405E), before the tick's effects, and
+ * EFx runs into it. The published playroutines, and the one 2.3D saves with an
+ * executable module ($1795A), run it on the first tick as well. */
+static void invert_loop_tick(TaudEngine *e)
+{
+    int vi;
+    for (vi = 0; vi < TOTAL_VOICES; vi++) {
+        TaudVoice *voice = &e->voices[vi];
+        TaudInst *inst;
+        if (voice->invertSpeed == 0 || !voice->active) continue;
+        if (e->tickInRow == 0 && !e->patternDelayActive && !voice->invertOnRow) continue;
+        inst = &e->instruments[voice->instrumentId];
+        if (voice->activeSampleLoopEnd <= voice->activeSampleLoopStart) continue;
+        voice->invertAccumulator += voice->invertSpeed;
+        if (voice->invertAccumulator >= 0x80) {
+            int loopLen = imax(voice->activeSampleLoopEnd - voice->activeSampleLoopStart, 1);
+            voice->invertAccumulator = 0;
+            voice->invertWritePos = (voice->invertWritePos + 1) % loopLen;
+            te_inst_toggle_invert_bit(inst, voice->invertWritePos, loopLen);
+        }
+    }
+}
+
 /* The effects of the tick now STARTING (TAUD_ENGINE_SPEC.md §6 "The effects"), run at the
  * boundary that starts it, after the row's events or the ones scheduled for
  * it — where every classic tracker runs them. Which of them act on a row's
@@ -658,6 +684,8 @@ static void compose_voice(TaudEngine *e, TaudVoice *v, double pitch)
 void te_apply_tick_effects(TaudEngine *e)
 {
     int vi, i;
+
+    invert_loop_tick(e);
 
     for (vi = 0; vi < TOTAL_VOICES; vi++) {
         TaudVoice *voice = &e->voices[vi];
@@ -677,8 +705,8 @@ void te_apply_tick_effects(TaudEngine *e)
 
         if (sliding) {
             /* Volume slides (D coarse). */
-            if (voice->slideMode == 5) {
-                voice->noteVolume = iclamp(voice->noteVolume + voice->slideArg * e->volStep, 0, e->volMax);
+            if (voice->volSlide != 0) {
+                voice->noteVolume = iclamp(voice->noteVolume + voice->volSlide * e->volStep, 0, e->volMax);
                 voice->rowVolume = voice->noteVolume;
             }
             if (voice->volColSlideUp != 0) {
@@ -863,22 +891,6 @@ void te_apply_tracker_tick(TaudEngine *e)
      * runs the other three at their own frames. */
     e->psgQuarter = 0;
     te_psg_quarter_pass(e);
-
-    /* Invert loop (S $F0xx). */
-    for (vi = 0; vi < TOTAL_VOICES; vi++) {
-        TaudVoice *voice = &e->voices[vi];
-        TaudInst *inst;
-        if (voice->invertSpeed == 0 || !voice->active) continue;
-        inst = &e->instruments[voice->instrumentId];
-        if (voice->activeSampleLoopEnd <= voice->activeSampleLoopStart) continue;
-        voice->invertAccumulator += voice->invertSpeed;
-        if (voice->invertAccumulator >= 0x80) {
-            int loopLen = imax(voice->activeSampleLoopEnd - voice->activeSampleLoopStart, 1);
-            voice->invertAccumulator = 0;
-            voice->invertWritePos = (voice->invertWritePos + 1) % loopLen;
-            te_inst_toggle_invert_bit(inst, voice->invertWritePos, loopLen);
-        }
-    }
 
     /* Funk repeat (Z $Ffxx). */
     for (vi = 0; vi < TOTAL_VOICES; vi++) {

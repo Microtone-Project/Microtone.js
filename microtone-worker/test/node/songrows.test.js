@@ -1818,6 +1818,35 @@ test("Shorten song rescales the glides to the merged rows' ticks (item 423)", ()
   assert.deepEqual(fx(4), [[0x10, 0x100]], "a portamento that got there keeps its speed");
 });
 
+test("Shorten song: a glide's pause goes to the row after the one the glide is merged into", () => {
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song0 = doc.songs[0]; // speed 3 → 6
+  const pat = song0.cues[song0.songMap().entries[0].cue][3] & 0x7fff;
+  const blank = emptyPatternBytes(true);
+  const put = (r, bytes) => { for (let b = 0; b < 16; b++) song0.patterns[pat][r].setByteWide(b, bytes[b] ?? blank[b]); };
+  for (let r = 0; r < 20; r++) put(r, []);
+  const G = (lo, hi) => ({ 8: 0x33, 5: 0x10, 6: lo, 7: hi }), PAUSE = { 8: 0x33, 5: 0x23, 6: 0x00, 7: 0xd0 };
+  put(0, { 0: 0x00, 1: 0x50, 2: 1, 8: 0x33 });
+  put(2, { ...G(0x00, 0x01), 0: 0x00, 1: 0x60, 2: 0 });   // G $0100 to $6000: two of its ticks…
+  put(3, PAUSE);                                          // …and a rest, in one merged row
+  put(6, G(0x00, 0x00));                                  // on again, a row to itself…
+  put(8, PAUSE);                                          // …and a rest at the top of the next
+  put(10, G(0x00, 0x00));
+  put(11, PAUSE);
+  put(12, { ...G(0x80, 0x00), 0: 0x00, 1: 0x50, 2: 0 });  // the row after glides already: no pause
+  put(14, { 8: 0x33, 5: 0x23, 6: 0x00, 7: 0xd0 });
+  put(15, G(0x00, 0x00));                                 // a rest and then a glide: the glide
+  const song = applyPlan(doc, planShortenSong(song0, 2, { wide: true, tempo: "speed", spill: false }));
+  const out = song.patterns[song.cues[song.songMap().entries[0].cue][3] & 0x7fff];
+  const fx = (r) => [5, 10].map((o) => [out[r].getByteWide(o), out[r].getByteWide(o + 1) | (out[r].getByteWide(o + 2) << 8)]).filter(([op]) => op);
+  const Z = [0x23, 0xd000], ops = (r) => fx(r).map(([op]) => op);
+  assert.deepEqual(fx(1), [[0x10, Math.round(0x200 / 5)]], "as far as it went");
+  assert.deepEqual(fx(2), [Z]);
+  assert.deepEqual([ops(3), fx(4)], [[0x10], [Z]]);
+  assert.deepEqual([ops(5), ops(6), ops(7)], [[0x10], [0x10], [0x10]]);
+});
+
 test("Shorten song gives a late note's slide the ticks after the note, and none of the slide before it", () => {
   const doc = load("town.taud");
   doc.upgradeToWideCells();

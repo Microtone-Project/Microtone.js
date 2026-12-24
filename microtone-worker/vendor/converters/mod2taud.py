@@ -45,7 +45,7 @@ from taud_common import (
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
     TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set, note_pitch,
-    half_up, TaudLane, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
+    half_up, TaudLane, looped_rows, settle_glides, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
     flow_protracker, flow_taud, flow_segments, lay_out_walk, round_from, LaneCell, pack_lane,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SQUARE, LFO_HALF, lfo_s_arg, TremoloRamp,
@@ -873,7 +873,7 @@ class PTChannel:
             slid = self._glide(cell, cmd, arg, noted, want0, arrives, n, after, reps)
         elif cmd == 0x5 and not lane.active and not strike:
             slid = self._slides_as_nibble(arg, reps) and cell.add(TOP_L, pt_slide_nibbles(arg) << 8)
-        elif strict and lane.active and lane.target is None and not strike and not hits:
+        elif strict and lane.active and not lane.running and not strike and not hits:
             # EDx past the row's end: the note is never struck, but the period
             # it set reaches Paula with the next row that has no note of its
             # own (NoteDelay-NextRow.mod); a G's on that row's second tick.
@@ -921,7 +921,7 @@ class PTChannel:
             t = 0
         if kind == 'cut':
             cell.note = NOTE_CUT
-            lane.active, lane.target = False, None
+            lane.active, lane.target, lane.running = False, None, False
         else:
             base, start = self.smp, self.loop[1]
             slot = self.variants.slot(base, start) if t else base
@@ -991,13 +991,15 @@ class PTChannel:
         elif lane.target is None and n:
             # Nowhere to go: the note, if there is one, is where it stands.
             note, speed = self.goal if noted else 0, self._porta_units()
-            lane.g = speed
+            lane.rest(note, speed, n)
             if noted:
                 lane.pitch = self.goal
         else:
             return False
         if not speed:
             return False
+        cell.glide = lane.glided
+        cell.glide.units = self.porta
         if note:
             cell.note = note
         if cmd == 0x5 and speed == was and self._slides_as_nibble(arg, reps):
@@ -1160,10 +1162,12 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
                  variants: StartVariants, strict: bool, n_channels: int,
                  speed: int, tempo: int) -> list:
     """Every cell as Taud's: [cue][channel][row] → LaneCell. The rows are played
-    in `walk`'s order, the first time through being the one that is written;
-    rows the song never reaches are played on their own after it."""
+    in `walk`'s order, the first time through being the one that is written (but
+    for its glides: settle_glides); rows the song never reaches are played
+    on their own after it."""
     cells = [[[None] * PATTERN_ROWS for _ in range(n_channels)] for _ in grids]
     begun = (speed, tempo)
+    looped, passes = looped_rows(walk), {}
 
     def play(steps, speed, tempo):
         channels = [PTChannel(samples, variants, strict) for _ in range(n_channels)]
@@ -1184,6 +1188,11 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
             made = [channels[ch].row(rows[ch], speed, 2.5 / heard, reps,
                                      grids[after[0]][ch][after[1]] if after else None)
                     for ch in range(n_channels)]
+            if steps is walk:
+                for ch, c in enumerate(made):
+                    passes.setdefault((cue, ch, row), []).append((i, c))
+                    if (cue, row) in looped:
+                        channels[ch].lane.g = 0
             if not fresh:
                 late = []
                 continue
@@ -1210,6 +1219,11 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
                       or rest[k][1] != rest[k - 1][1] + 1), len(rest))
             play(rest[:n], *begun)
             rest = rest[n:]
+        changed, paused, nearer = settle_glides(cells, walk, passes, looped)
+        if changed:
+            vprint(f"    {changed} tone portamento(s) in a loop written for all of its passes")
+        if paused or nearer:
+            vprint(f"    {paused} tone portamento(s) paused short of their note, {nearer} given a nearer one")
     return cells
 
 

@@ -3901,7 +3901,7 @@ sidebar (also at [Note Effects](#effects)).
 | W | Global vol slide | `$xy00` |
 | X | Spatial panning | `$eeaa` — elevation, azimuth |
 | Y | Panbrello | `$xxyy` — speed, depth |
-| Z | Special 2 | `$0xxx` spatial slide · `$Ffxx` funk repeat: hop the loop through the sample, `$f` = the hop |
+| Z | Special 2 | `$0xxx` spatial slide · `$Dxyz` plumbing, which imported songs use: `$D000` pauses a tone portamento until the next `G`, `$D100` changes the instrument without striking the note, `$DFxx` places the envelopes for FastTracker 2 songs and is not for new ones · `$Exxx` the sounding note's fadeout · `$Ffxx` funk repeat: hop the loop through the sample, `$f` = the hop |
 | ! | Modulation + aftertouch | `$mmaa` — 00–7F each; `FF` leaves that one alone |
 | @ | Modulation + breath | `$mmbb` — the same |
 | # | Modulation + sustain pedal | `$mmss` — the same; the pedal is down from 40 up |

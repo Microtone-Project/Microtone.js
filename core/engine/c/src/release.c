@@ -210,7 +210,7 @@ void te_release_follow_row_start(TaudEngine *e, int vi)
 void te_release_follow_effect(TaudEngine *e, const TaudVoice *lane, int vi, int op)
 {
     int i;
-    if (op != OP_E && op != OP_F && op != OP_G && op != OP_L) return;
+    if (op != OP_E && op != OP_F && op != OP_G && op != OP_L && op != OP_Z) return;    /* (Z $D000) */
     for (i = 0; i < e->bgCount; i++) {
         TaudVoice *b = e->bg[i];
         if (!follows(b, vi)) continue;

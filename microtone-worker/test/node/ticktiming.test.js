@@ -28,6 +28,18 @@ test("a slide's first step is heard on the row's second tick, and the last on it
   assert.deepEqual(perTick(play(glide), 10, (v) => v.noteVal - C4).slice(6), [0, 32, 64, 64]);
 });
 
+test("a pitch slide and a volume slide in one cell both run, whichever slot each is in", () => {
+  const E = [OP.OP_E, 0x0010], F = [OP.OP_F, 0x0010], D = [OP.OP_D, 0x0400], up = [OP.OP_D, 0x1000];
+  const run = (fx) => perTick(play({ 0: { note: C4, vol: [SET, 200], fx } }), 7, (v) => [v.noteVal - C4, v.rowVolume]);
+  const both = (pitch, vol) => [0, 1, 2, 3, 4, 5, 5].map((t) => [0 + pitch * t, 200 + vol * t]);
+  assert.deepEqual(run([E, D]), both(-16, -16));
+  assert.deepEqual(run([D, E]), both(-16, -16));
+  assert.deepEqual(run([up, F]), both(16, 4));
+  // Two of a kind: the second slot's.
+  assert.deepEqual(run([E, F]), both(16, 0));
+  assert.deepEqual(run([D, up]), both(0, 4));
+});
+
 test("a volume slide by 15 takes a step on the first tick too; the fine forms only that one", () => {
   const run = (arg, vol = 0) => volumes(play({ 0: { note: C4, vol: [SET, vol] }, 1: { fx: [[OP.OP_D, arg]] } }), 13).slice(6);
   assert.deepEqual(run(0x0f00, 250), [190, 130, 70, 10, 0, 0, 0]);

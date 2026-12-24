@@ -137,8 +137,9 @@ export function applyPanColumnWide(ts, voice, row) {
 }
 
 /** Does this row arm a Z slide (in either effect slot)? The twin of
- *  trigger.c row_slides_spatially: `Z $Exxx` is the fadeout, not a slide. */
-const zSlides = (op, arg) => op === EffectOp.OP_Z && (arg & 0xfff) !== 0 && (arg & 0xf000) !== 0xe000;
+ *  trigger.c row_slides_spatially: `Z $Dxxx` is plumbing and `Z $Exxx` the
+ *  fadeout, not a slide. */
+const zSlides = (op, arg) => op === EffectOp.OP_Z && (arg & 0xfff) !== 0 && (arg & 0xf000) !== 0xe000 && (arg & 0xf000) !== 0xd000;
 function rowSlidesSpatially(row) {
   return zSlides(row.effect, row.effectArg) || zSlides(row.effect2, row.effectArg2);
 }

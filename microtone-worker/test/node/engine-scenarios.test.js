@@ -1532,7 +1532,7 @@ test("item 116: the invert loop follows the patch's loop, not the base record's"
   assert.equal(v.activeSampleLoopEnd, 400);
 
   v.invertSpeed = 0x40; // arm the invert loop on this voice
-  renderSamples(eng, SPAN * 8);
+  renderSamples(eng, 4 * 640);   // four ticks: a row's first does not count
 
   const inst = eng.instruments[1];
   assert.notEqual(inst.invertMask, null, "the mask was allocated");

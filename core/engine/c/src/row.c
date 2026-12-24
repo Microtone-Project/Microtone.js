@@ -55,6 +55,7 @@ static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst 
     const TaudFormantPatch *tract;
     te_apply_active_sample(v, newInst, newPatch);
     te_loops_start(v);
+    v->invertWritePos = 0;      /* ProTracker's sample number, with a note or without (§8.4) */
     /* A formant instrument sung from a chip instrument takes the chip's C2SPD
      * where its sample's rate would be, as on a trigger (trigger.c). */
     formantChip = newInst->formant != NULL ? te_formant_chip_source(e, newInst) : NULL;
@@ -151,12 +152,32 @@ int te_cue_row_limit(const TaudCue *c)
     return imin(a, b);
 }
 
-/* S $7FFF in either slot: the row's note keeps the envelopes, key-off and fade
- * of the one that sounds. */
-static bool row_strike_keeps(const TaudEngine *e, const TaudCell *row)
+/* Whether either slot holds the plumbing command Z `arg`. */
+static bool row_says(const TaudEngine *e, const TaudCell *row, int arg)
 {
-    return (row->effect == OP_S && row->effectArg == 0x7fff) ||
-           (e->ts_wideCells && row->effect2 == OP_S && row->effectArg2 == 0x7fff);
+    return (row->effect == OP_Z && row->effectArg == arg) ||
+           (e->ts_wideCells && row->effect2 == OP_Z && row->effectArg2 == arg);
+}
+
+#define PLUMB_TAKE_SAMPLE 0xd100    /* the row's instrument, without a strike */
+#define PLUMB_KEEP_ENVELOPES 0xdfff /* the row's note keeps the envelopes, key-off and fade of the one that sounds */
+
+/* Z $D100: `v`, sounding on, plays the sample `inst` has for `note` — its patch,
+ * from its start — at the rate the last one ran at. What changes is where the
+ * lane's pitch stands: the note at which the new sample runs as fast. (Impulse
+ * Tracker's glide onto another sample: InitCommandG16 loads it and leaves the
+ * frequency, IT_M_EFF.INC.) `wasRate`, `wasDetune`: the sample it leaves. */
+static void take_sample(TaudEngine *e, TaudVoice *v, int wasRate, double wasDetune)
+{
+    if (v->opl != NULL || v->psg != NULL || v->formant != NULL) return;     /* no sample to start */
+    if (wasRate > 0 && v->activeSamplingRate > 0) {
+        double shift = 4096.0 * js_log2((double)wasRate / v->activeSamplingRate) + wasDetune - v->activeSampleDetune;
+        v->noteVal = dclamp(v->noteVal + shift, 0x20, 0xffff);
+        v->basePitch = v->noteVal;
+        v->amigaPeriod = -1.0;
+        v->linearFreq = -1.0;
+    }
+    te_restart_voice(e, v);
 }
 
 /* What lane vi's cell does as it begins: the row's first tick, or the tick its
@@ -165,11 +186,12 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
 {
     TaudVoice *voice = &e->voices[vi];
     int sArg = s_delay_arg(e, row), ext1 = 0, ext2 = 0;
-    bool hasExt1 = false, hasExt2 = false, toneG;
+    bool hasExt1 = false, hasExt2 = false, toneG, take;
     double note;
 
     voice->cellTick = e->tickInRow;
-    voice->strikeKeeps = row_strike_keeps(e, row);
+    voice->strikeKeeps = row_says(e, row, PLUMB_KEEP_ENVELOPES);
+    take = row_says(e, row, PLUMB_TAKE_SAMPLE) && voice->active && !voice->metaForeground && voice->fmRig == NULL;
 
     /* ── Controllers (! @ # $ % ^): before the note, which is struck, or
      * let go, under them ── */
@@ -189,7 +211,7 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
         schedule_dxny_action(e, voice, sArg);
     } else if (note == 0x0000) {
         bool pitchFx = row->effect == OP_E || row->effect == OP_F || row->effect == OP_G;
-        if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20) {
+        if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20 && !take) {
             int trigVol = row->volumeEff == 0 ? row->volume : -1;
             te_apply_duplicate_check(e, vi, row->instrment, voice->noteVal);
             te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
@@ -197,11 +219,14 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
         } else if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
             const TaudInst *newInst;
             const TaudPatch *newPatch;
+            int wasRate = voice->activeSamplingRate;
+            double wasDetune = voice->activeSampleDetune;
             newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
             voice->instrumentId = row->instrment;
             voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
             newInst = &e->instruments[voice->instrumentId];
             apply_instrument_change(e, voice, newInst, newPatch, false, false);
+            if (take) take_sample(e, voice, wasRate, wasDetune);
         }
         schedule_dxny_action(e, voice, sArg);
     } else if (note == 0x0001) {
@@ -237,11 +262,15 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
                 bool mayCarry = !voice->keyOff && !voice->noteFading && row->instrment == voice->instrumentId;
                 const TaudInst *newInst;
                 const TaudPatch *newPatch;
-                newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
+                int wasRate = voice->activeSamplingRate;
+                double wasDetune = voice->activeSampleDetune;
+                newInst = &e->instruments[row->instrment];
+                newPatch = take ? te_inst_resolve_patch(newInst, note, te_narrow_vol_axis(e, voice->noteVolume))
+                                : rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
                 voice->instrumentId = row->instrment;
                 voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
-                newInst = &e->instruments[voice->instrumentId];
                 apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
+                if (take) take_sample(e, voice, wasRate, wasDetune);
             }
             /* A glide triggers nothing, but its row's S $Dxny action is
              * still the row's: $n, $y ticks after tick $x. */
@@ -389,6 +418,8 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->delayedAction = -1;
         voice->slideMode = 0;
         voice->slideArg = 0;
+        voice->volSlide = 0;
+        voice->invertOnRow = false;
         voice->arpActive = false;
         voice->tremorOn = 0;
         voice->vibratoActive = false;

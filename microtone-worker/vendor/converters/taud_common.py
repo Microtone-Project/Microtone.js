@@ -212,6 +212,10 @@ TOP_U    = 0x1E
 TOP_V    = 0x1F
 TOP_W    = 0x20
 TOP_Y    = 0x22
+TOP_Z = 0x23
+PLUMB_PAUSE = 0xD000         # Z: the glide stands still; the next G or L goes on with it
+PLUMB_TAKE_SAMPLE = 0xD100   # Z: the row's instrument without a strike
+PLUMB_ENVELOPES = 0xDF00     # Z $DFxx: the envelopes at tick xx ($FF: this note keeps them)
 TOP_COLON = 0xBA  # `:` — the paired slot's second argument
 TOP_FILTER_CUTOFF    = 0x05   # 5 $xxyy (TAUD_NOTE_EFFECTS.md §5/6)
 TOP_FILTER_RESONANCE = 0x06   # 6 $xxyy
@@ -613,13 +617,14 @@ def same_walk(walk: tuple) -> tuple:
     return seq[:end + n], end
 
 
-def flow_taud(cmds, cues: int, rows=PATTERN_ROWS):
+def flow_taud(cmds, cues: int, rows=PATTERN_ROWS, first: int = 0):
     """The walk by Taud's (row.c te_advance_row_position, effects.c B, C,
-    S $Bx, S $Ex), the last cue halting. `rows`: every cue's, or a list."""
+    S $Bx, S $Ex), the last cue halting. `rows`: every cue's, or a list;
+    `first`: the row the first one is entered at."""
     lengths = rows if isinstance(rows, list) else [rows] * cues
     seq, seen = [], {}
     start, count = {}, {}
-    pos = row = 0
+    pos, row = 0, first
     while True:
         if (pos, row) in seen and not any(count.values()):
             return seq, seen[(pos, row)]
@@ -658,6 +663,14 @@ def flow_taud(cmds, cues: int, rows=PATTERN_ROWS):
         start, count = {}, {}
         if pos >= cues:
             return seq, None
+
+
+def loops_gone_round(rows: int, cmds) -> list:
+    """A pattern's rows as they are played, its pattern loops gone round and
+    nothing else followed: every row is there. `cmds(row)` is flow_taud's, the
+    'L's and 'E's alone."""
+    walk = flow_taud(lambda _, r: cmds(r), 1, [rows]) if rows else ([], None)
+    return [r for _, r, _ in walk[0]] if walk else list(range(rows))
 
 
 def round_from(theirs: tuple, ours: tuple, cmds):
@@ -819,6 +832,108 @@ def lay_out_walk(grids: list, seq: list, end, lanes: int, blank, strip) -> tuple
 
 # ── A lane of Taud, as the rows written so far leave it ──────────────────────
 
+class GlidePass:
+    """What one time round asks of a tone portamento's cell: from `start`, on
+    the way to `goal` (None = nowhere), to stand at `end` after `ticks`; whether
+    the row played next glides on, or ends it with a note (`goes_on`); and the
+    `note` and the `speed` of G that would do it, were it the only one. `units`
+    is the tracker's own speed, in periods of Taud's a tick (0 = not told)."""
+    __slots__ = ('start', 'goal', 'end', 'ticks', 'goes_on', 'note', 'speed', 'units')
+
+    def __init__(self, *what):
+        self.start, self.goal, self.end, self.ticks, self.goes_on, self.note, self.speed = what
+        self.units = 0
+
+    def slide(self) -> int:
+        """The period slide this is where it does not arrive, + = up; else 0."""
+        whole = half_up(self.units)
+        if self.goal is None or abs(self.goal - self.end) < 1 or not whole or abs(whole - self.units) > self.units / 32:
+            return 0
+        return whole if self.goal > self.start else -whole
+
+
+def period_slides(played: list, looped: set) -> dict:
+    """The tone portamentos of a lane that are period slides on every pass:
+    {cell: + up, - down}. A period is more of a pitch the higher the note, so no
+    one speed of G follows a glide which a pattern loop carries on from pass to
+    pass; Taud's E and F, in Amiga mode, do to the bit. But they arrive nowhere,
+    and G's glide runs on under them: so it is all the rows that glide on into
+    one another or none, and only where they never get to their note.
+
+    `played` is [(step, cell, GlidePass or None)], every row of the lane."""
+    group = {}
+
+    def of(cell):
+        while group.setdefault(cell, cell) != cell:
+            cell = group[cell]
+        return cell
+
+    slides, before = {}, None
+    for step, cell, p in played:
+        slides.setdefault(cell, set()).add(p.slide() if p is not None else 0)
+        if p is not None and before is not None and before[0] == step - 1 and before[2] is not None and before[2].goes_on:
+            group[of(cell)] = of(before[1])
+        before = (step, cell, p)
+    whole = {}
+    for cell, ways in slides.items():
+        whole.setdefault(of(cell), []).append((cell, ways))
+    return {cell: min(ways) for cells in whole.values()
+            if any(cell in looped for cell, _ in cells) and all(len(ways) == 1 and 0 not in ways for _, ways in cells)
+            for cell, ways in cells}
+
+
+def fit_glides(played: list, fits: dict, struck: dict, rests: dict) -> dict:
+    """One lane's tone portamentos that a pattern loop plays several times, each
+    time from another pitch: for every cell the note, G's speed, and whether the
+    row after a pass that stops short has to pause what is left of it (Z $D000).
+
+    `played` is the lane in the order it is played: (step, cell, GlidePass), the
+    last None where a note is struck; rows with neither are left out, for what a
+    glide leaves over stands through them. `fits` holds the cells as written, kept
+    where they are as good as any; `struck` the cells that strike their note on
+    some pass, and so keep it; `rests` those whose passes all have room after
+    them for the pause. What is chosen puts the lane nearest to where the tracker's is after
+    every row, each glide going on from where the ones before it really end."""
+    def misses(fits):
+        total = off = 0.0
+        for _, cell, p in played:
+            if p is None or cell not in fits:
+                off = 0.0
+                continue
+            note, speed, pause = fits[cell]
+            start, to = p.start + off, note or p.goal
+            far = 0.0 if to is None else to - start
+            way = min(abs(far), speed * p.ticks)
+            off, left = start + math.copysign(way, far) - p.end, abs(far) - way
+            # (Where the lane rests is heard the longest.)
+            total += off * off * (1 if p.goes_on else 4) + (speed - p.speed) ** 2 / 4096
+            if not p.goes_on:
+                total += min(left * left, 4.0) if pause else 4 * left * left
+        return total
+
+    asked = {}
+    for _, cell, p in played:
+        if p is not None and cell in fits:
+            asked.setdefault(cell, []).append(p)
+    fits, least = dict(fits), misses(fits)
+    for _ in range(4):
+        was = least
+        for cell, passes in asked.items():
+            notes = [p.note for p in passes if p.note]
+            notes = [fits[cell][0]] if cell in struck else notes + [p.goal for p in passes if p.goal] if notes else [0]
+            speeds = {p.speed for p in passes}
+            speeds |= {(a + b) // 2 for a in speeds for b in speeds}
+            for note in dict.fromkeys(notes):
+                for speed in sorted(speeds):
+                    for pause in (False, True)[:1 + rests[cell]]:
+                        n = misses({**fits, cell: (note, speed, pause)})
+                        if n < least - 16:      # (a cent or so)
+                            fits[cell], least = (note, speed, pause), n
+        if least == was:
+            break
+    return fits
+
+
 class TaudLane:
     """The pitch side of one lane, so that a converter which follows its
     source's own playback can write the slide that brings Taud where the
@@ -829,10 +944,10 @@ class TaudLane:
     - G counts in pitch, not in periods (engine spec §3.4), so one 3xx speed is
       another G at every pitch: 1 period is 2 cents at C-1 and 15 at B-3.
     - A glide runs on to its target by itself; a tracker's stops with the last
-      row that carries the command. The last row's target is therefore the
-      pitch the source gets to, and a later 3xx names the target again.
+      row that carries the command. The row after that one pauses Taud's
+      (settle_glides, Z $D000), and a later 3xx goes on with it.
     """
-    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'g', 'hu', 'wide')
+    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'g', 'hu', 'wide', 'glided', 'running')
 
     def __init__(self):
         self.pitch = 0.0
@@ -843,9 +958,11 @@ class TaudLane:
         self.g = 0              # G's memory (L reads it)
         self.hu = (0, 0)        # H's (K reads it)
         self.wide = 0           # LFO_S_WIDE while the last S $3x said so
+        self.glided = None      # the row's GlidePass
+        self.running = False    # the glide goes on over the next row
 
     def strike(self, pitch: float, inst: int = 0) -> None:
-        self.pitch, self.target, self.active = pitch, None, True
+        self.pitch, self.target, self.active, self.running = pitch, None, True, False
         if inst:
             self.inst = inst
 
@@ -872,22 +989,23 @@ class TaudLane:
         G's argument)."""
         if ticks <= 0:
             return (0, 0)
-        stop = goal if arrives else end
+        start, stop = self.pitch, goal if arrives else end
         dist = abs(stop - self.pitch)
-        if arrives:
-            speed = math.ceil(dist / min(arrives, ticks) - 1e-9)
-        else:
-            # …rounded up on the last row, or the rest of a unit a tick is left
-            # for the next one.
-            speed = half_up(dist / ticks) if goes_on else math.ceil(dist / ticks - 1e-9)
+        speed = math.ceil(dist / min(arrives, ticks) - 1e-9) if arrives else half_up(dist / ticks)
         speed = max(1, min(0xFFFF, speed))
-        aim = goal if arrives or goes_on else end
-        note = 0 if self.target == aim else aim
-        travelled = min(speed * ticks, abs(aim - self.pitch))
-        self.pitch = note_pitch(self.pitch + (travelled if aim > self.pitch else -travelled))
-        self.target = None if self.pitch == note_pitch(aim) else aim
+        note = 0 if self.target == goal else goal
+        travelled = min(speed * ticks, abs(goal - self.pitch))
+        self.pitch = note_pitch(self.pitch + (travelled if goal > self.pitch else -travelled))
+        self.target = None if self.pitch == note_pitch(goal) else goal
+        self.running = self.target is not None and goes_on
         self.g = speed
+        self.glided = GlidePass(start, goal, stop, ticks, goes_on, note, speed)
         return (note, speed)
+
+    def rest(self, note: float, speed: int, ticks: int) -> None:
+        """A row with a tone portamento and nowhere to go."""
+        self.g = speed
+        self.glided = GlidePass(note or self.pitch, note or None, note or self.pitch, ticks, True, note, speed)
 
     def run_retrig(self, every: int, ticks: int, load: int = None) -> tuple:
         """What Q with the interval `every` does over a row of `ticks` ticks
@@ -963,10 +1081,11 @@ def settle_retrigs(rows: list) -> None:
 
 class LaneCell:
     """`fx` holds up to two (op, arg)."""
-    __slots__ = ('note', 'inst', 'vol', 'pan', 'fx')
+    __slots__ = ('note', 'inst', 'vol', 'pan', 'fx', 'glide')
 
     def __init__(self):
         self.note, self.inst, self.vol, self.pan, self.fx = NOTE_NOP, 0, COL_EMPTY, COL_EMPTY, []
+        self.glide = None       # its tone portamento's GlidePass
 
     def add(self, op: int, arg: int, front: bool = False) -> bool:
         if op == TOP_NONE:
@@ -975,6 +1094,121 @@ class LaneCell:
             return False
         self.fx.insert(0 if front else len(self.fx), (op, arg))
         return True
+
+
+def rest_room(ops: list) -> bool:
+    """Whether a cell with these (op, arg)s can hold the pause of a glide that
+    rests there (or has it): not one that glides, nor one S $Dx holds back."""
+    ops = [(op, arg) for op, arg in ops if op != TOP_NONE]
+    return (TOP_Z, PLUMB_PAUSE) in ops or len(ops) < 2 and not any(
+        op in (TOP_G, TOP_L) or op == TOP_S and arg >> 12 == 0xD for op, arg in ops)
+
+
+def settle_glides(cells: list, walk: list, passes: dict, looped: set) -> tuple:
+    """In place: what the lanes' own rows cannot say of a tone portamento.
+
+    - One that a pattern loop plays several times is written for all of them and
+      not for the first alone: as the period slide it is (period_slides), else
+      fit_glides.
+    - One that the tracker leaves short of its note is paused on the row after it
+      (Z $D000), where Taud's would go on. Without room there, its last row's note
+      becomes the pitch it stops at, and the next glide names the real one.
+
+    `cells` is [cue][lane][row], as written the first time through; `walk` the
+    rows in the order they are played, `passes` {(cue, lane, row): [(place in
+    `walk`, the LaneCell of that time)]}, every row's. Returns (glides written for
+    all their passes, glides paused, glides given a nearer note).
+
+    (Nothing may read G's memory after a looped row, where another pass's speed
+    may stand: play_through forgets it, and so no L is written.)"""
+    def after(step, lane):
+        if step + 1 >= len(walk):
+            return None
+        cue, row = walk[step + 1][:2]
+        return cells[cue][lane][row]
+
+    changed = paused = nearer = 0
+    lanes = {}
+    for (cue, lane, row), times in passes.items():
+        for step, made in times:
+            if made.glide is not None or made.note > NOTE_FASTFADE:
+                lanes.setdefault(lane, []).append((step, (cue, row), made))
+    for lane, rows in sorted(lanes.items()):
+        if not any(made.glide is not None for *_, made in rows):
+            continue
+        rows.sort(key=lambda r: r[0])
+        slides, fits = {}, {}
+        if any(key in looped and made.glide is not None for _, key, made in rows):
+            slides = period_slides([(step, key, made.glide) for step, key, made in rows], looped)
+            fx = {key: cells[key[0]][lane][key[1]].fx for key in slides}
+            if any(not f or f[0][0] != TOP_G and (f[0][0] != TOP_L or len(f) > 1) for f in fx.values()):
+                slides = {}
+            for key, by in slides.items():
+                cell = cells[key[0]][lane][key[1]]
+                cell.note = NOTE_NOP
+                slide = (TOP_F if by > 0 else TOP_E, abs(by))
+                beside = (TOP_D, fx[key][0][1]) if fx[key][0][0] == TOP_L else (fx[key] + [(TOP_NONE, 0)])[1]
+                # (Beside an instrument number alone, a slide in the first slot strikes a note.)
+                cell.fx = [beside, slide] if cell.inst else [slide] + [beside] * (beside[0] != TOP_NONE)
+            changed += len(slides)
+
+            written, rests, struck, played = {}, {}, set(), []
+            for step, key, made in rows:
+                cell, p = cells[key[0]][lane][key[1]], None if key in slides else made.glide
+                played.append((step, key, p))   # (after a period slide the lane is where the tracker's is)
+                speeds = [arg for op, arg in cell.fx if op == TOP_G]
+                if key not in looped or key in slides:
+                    continue
+                if p is not None and (speeds or len(cell.fx) < 2):
+                    written.setdefault(key, (cell.note, speeds[0] if speeds else p.speed, True))
+                    follows = after(step, lane)
+                    rests[key] = rests.get(key, True) and (p.goes_on or follows is None or rest_room(follows.fx))
+                elif made.note > NOTE_FASTFADE:
+                    struck.add(key)
+            written = {key: (note, speed, rests[key]) for key, (note, speed, _) in written.items()}
+            fits = fit_glides(played, written, struck, rests) if written else {}
+            for key, (note, speed, pause) in fits.items():
+                if (note, speed) == written[key][:2]:
+                    continue
+                changed += 1
+                cell = cells[key[0]][lane][key[1]]
+                cell.note = note_pitch(note) if note else cell.note
+                at = next((k for k, (op, _) in enumerate(cell.fx) if op == TOP_G), None)
+                if at is None:
+                    cell.add(TOP_G, speed, front=True)
+                else:
+                    cell.fx[at] = (TOP_G, speed)
+
+        astray = False                  # Taud's lane has a nearer note for its target
+        for step, key, made in rows:
+            p, cell = made.glide, cells[key[0]][lane][key[1]]
+            if p is None or key in slides:
+                astray = False
+                continue
+            if p.goal is None:
+                continue
+            if astray and cell.note == NOTE_NOP and any(op in (TOP_G, TOP_L) for op, _ in cell.fx):
+                cell.note = note_pitch(p.goal)
+            astray = False
+            follows = after(step, lane)
+            if p.goes_on or follows is None or abs(p.goal - p.end) < 1 or key in fits and not fits[key][2]:
+                continue
+            if rest_room(follows.fx):
+                if (TOP_Z, PLUMB_PAUSE) not in follows.fx:
+                    follows.add(TOP_Z, PLUMB_PAUSE)
+                    paused += 1
+            elif key not in looped:
+                cell.note, astray = note_pitch(p.end), True
+                nearer += 1
+    return changed, paused, nearer
+
+
+def looped_rows(walk: list) -> set:
+    """The (cue, row)s of a walk that it plays more than once."""
+    seen, twice = set(), set()
+    for cue, row, *_ in walk:
+        (twice if (cue, row) in seen else seen).add((cue, row))
+    return twice
 
 
 def pack_lane(rows: list, default_pan: int = None) -> bytes:
@@ -1808,74 +2042,104 @@ def last_note_cue_index(pat_bin: bytes, num_cues: int, num_channels: int) -> int
     return -1
 
 
-def stop_short_glides(pat_bin: bytes, lanes: int, lengths: list, speed: int, amiga: bool) -> tuple:
-    """Taud's tone portamento goes on by itself; a tracker's stops on the last
-    row that has its command. So where a run of G or L ends before the glide is
-    there, its last row's note becomes the pitch the row ends on, and a later G
-    without a note names the real one again.
-
-    `pat_bin` holds one wide pattern per cue and lane, in cue order, `lengths`
-    the rows each cue plays; the pitch is followed as the engine moves it (the
-    written notes, G and L, E and F, linear or in Amiga periods). A row it
-    cannot write on (an instrument number alone, a Q, whose count a note would
-    start again) and a pitch it lost sight of (S $2x) are left as they are.
-    Returns (pat_bin, glides stopped)."""
-    out = bytearray(pat_bin)
-    rows = []                               # (first cell's offset, ticks a pass, passes)
-    start = 0
+def rows_as_played(pat_bin: bytes, lanes: int, lengths: list, speed: int) -> list:
+    """Every cue's rows in the order Taud plays them, its pattern loops (S $Bx)
+    gone round, the cues one after the other (a B is not followed):
+    [(offset of the row's first cell, ticks a pass, passes)]."""
+    out, start = [], 0
     for cue, length in enumerate(lengths):
         base, first, start = cue * lanes * PATTERN_BYTES, min(start, PATTERN_ROWS - 1), 0
-        for r in range(first, min(length, PATTERN_ROWS)):
-            extra, repeats, leaves = 0, -1, False
+        length = min(length, PATTERN_ROWS)
+        if first >= length:
+            continue
+        clock, flow = {}, {}                # a row's own: (A's speed, S $6x's ticks, S $Ex's repeats)
+        for r in range(first, length):
+            tempo, extra, repeats, cmds = 0, 0, -1, []
             for lane in range(lanes):
                 at = base + lane * PATTERN_BYTES + r * CELL_BYTES
                 for o in (5, 10):
-                    op = out[at + o]
+                    op = pat_bin[at + o]
                     if op not in (TOP_A, TOP_B, TOP_C, TOP_S):
                         continue
-                    arg = out[at + o + 1] | out[at + o + 2] << 8
+                    arg = pat_bin[at + o + 1] | pat_bin[at + o + 2] << 8
                     if op == TOP_A:
-                        speed = arg >> 8 or speed
-                    elif op == TOP_S:
-                        if arg >> 12 == 0x6:
-                            extra += arg >> 8 & 0xF
-                        elif arg >> 12 == 0xE and repeats < 0:
-                            repeats = arg >> 8 & 0xF
-                    else:
-                        leaves, start = True, arg & 0xFF if op == TOP_C else 0
-            rows.append((base + r * CELL_BYTES, max(speed + extra, 1), max(repeats, 0) + 1))
-            if leaves:
-                break
+                        tempo = arg >> 8 or tempo
+                    elif op == TOP_B:
+                        cmds.append((lane, 'B', arg))
+                    elif op == TOP_C:
+                        cmds.append((lane, 'C', arg & 0xFF))
+                    elif arg >> 12 == 0x6:
+                        extra += arg >> 8 & 0xF
+                    elif arg >> 12 == 0xB:
+                        cmds.append((lane, 'L', arg >> 8 & 0xF))
+                    elif arg >> 12 == 0xE and repeats < 0:
+                        repeats = arg >> 8 & 0xF
+                        cmds.append((lane, 'E', repeats))
+            clock[r], flow[r] = (tempo, extra, max(repeats, 0)), cmds
+        walk = flow_taud(lambda _, r: flow[r], 1, [length], first)
+        for _, r, _ in walk[0] if walk else [(0, r, 0) for r in range(first, length)]:
+            tempo, extra, repeats = clock[r]
+            speed = tempo or speed
+            out.append((base + r * CELL_BYTES, max(speed + extra, 1), repeats + 1))
+        leaves = [val if kind == 'C' else 0 for _, kind, val in flow[r] if kind in 'BC']
+        start = leaves[-1] if leaves else 0
+    return out
 
-    def write(at, pitch, was=None):
-        steps = pitch * 16                  # rounded back towards where it comes from
-        steps = half_up(steps) if was is None else math.floor(steps) if pitch > was else math.ceil(steps)
-        struct.pack_into('<H', out, at, steps >> 4)
-        out[at + 13] = out[at + 13] & 0x0F | (steps & 0xF) << 4
-        return steps / 16
 
-    stopped = 0
+def stop_short_glides(pat_bin: bytes, lanes: int, lengths: list, speed: int, amiga: bool) -> tuple:
+    """Taud's tone portamento goes on by itself; a tracker's stops on the last
+    row that has its command. So where a run of G or L ends before the glide is
+    there, the row after it holds Z $D000, which pauses Taud's: the target and G's
+    speed stay, and the next G or L goes on. (A row in a pattern loop is one cell
+    and several passes, and may need it after some of them only: a glide that has
+    arrived has nothing to pause.)
+
+    A row without a free slot, or one S $Dx holds back, cannot. Then the last
+    row's note becomes the pitch the row ends on (what most of its passes ask),
+    and a later G without a note names the real one again.
+
+    `pat_bin` holds one wide pattern per cue and lane, in cue order, `lengths`
+    the rows each cue plays; the pitch is followed as the engine moves it (the
+    written notes, G and L, E and F, linear or in Amiga periods). Where it is lost
+    (S $2x, a sample taken by Z $D100) a glide counts as not there yet. Returns
+    (pat_bin, glides paused, glides given a nearer note)."""
+    out = bytearray(pat_bin)
+    rows = rows_as_played(pat_bin, lanes, lengths, speed)
+
+    def sixteenths(pitch, was=None):        # rounded back towards where it comes from
+        steps = pitch * 16
+        return half_up(steps) if was is None else math.floor(steps) if pitch > was else math.ceil(steps)
+
+    slots = lambda at: [(out[at + o], out[at + o + 1] | out[at + o + 2] << 8) for o in (5, 10)]
+    paused = nearer = 0
     for lane in range(lanes):
         pitch = goal = None                 # where the lane is, and its glide's note
+        gliding = False                     # a glide's target stands (pitch or no pitch)
         named = True                        # …which Taud's lane has as its target
         porta = last_ef = 0
-        for i, (offset, ticks, passes) in enumerate(rows):
-            at = offset + lane * PATTERN_BYTES
-            word, inst = out[at] | out[at + 1] << 8, out[at + 2]
-            fx = [(out[at + o], out[at + o + 1] | out[at + o + 2] << 8) for o in (5, 10)]
+        ats = [offset + lane * PATTERN_BYTES for offset, _, _ in rows]
+        asked = {}                          # a glide's cell -> what each pass asks of its note:
+                                            # sixteenths, or None for the one it has
+        for i, (_, ticks, passes) in enumerate(rows):
+            at = ats[i]
+            word, inst = pat_bin[at] | pat_bin[at + 1] << 8, pat_bin[at + 2]
+            fx = [(pat_bin[at + o], pat_bin[at + o + 1] | pat_bin[at + o + 2] << 8) for o in (5, 10)]
             glides = fx[0][0] in (TOP_G, TOP_L)
             steps, cut = (ticks - 1) * passes, word == NOTE_CUT
             if word >= 0x20:
-                note = word + (out[at + 13] >> 4) / 16
-                if glides and pitch is not None:
-                    goal, named = note, True
+                note = word + (pat_bin[at + 13] >> 4) / 16
+                if glides and (pitch is not None or gliding):
+                    goal, named, gliding = note, True, True
                 else:
-                    pitch, goal = note, None
+                    pitch, goal, gliding = note, None, False
             elif glides and inst:           # struck again where it stands, or its volume alone
                 goal = None if fx[0][0] == TOP_G else goal
+                gliding = goal is not None
             for op, arg in fx:
                 if op == TOP_G:
                     porta = arg or porta
+                elif op == TOP_Z and arg == PLUMB_TAKE_SAMPLE:
+                    pitch = None
                 elif op == TOP_S:
                     if arg >> 12 == 0x2:
                         pitch = None
@@ -1889,24 +2153,44 @@ def stop_short_glides(pat_bin: bytes, lanes: int, lengths: list, speed: int, ami
                     by *= times if op == TOP_F else -times
                     pitch = amiga_pitch(max(1.0, amiga_period(pitch) - by)) if amiga else pitch + by
                     pitch = max(0x20, min(0xFFFF, pitch))
-            if glides and pitch is not None and goal is not None and porta:
-                far = goal - pitch
-                there = abs(far) <= porta * steps
-                end = goal if there else pitch + (porta if far > 0 else -porta) * steps
-                nxt = rows[i + 1][0] + lane * PATTERN_BYTES if i + 1 < len(rows) else None
-                goes_on = nxt is not None and out[nxt + 5] in (TOP_G, TOP_L)
-                writable = (word >= 0x20 or not inst) and fx[1][0] != TOP_Q
-                if not there and not goes_on and writable:
-                    end = write(at, end, pitch)
-                    named = False
-                    stopped += 1
-                elif not named and writable:
-                    write(at, goal)
-                    named = True
-                pitch, goal = end, None if there else goal
+            writable = (word >= 0x20 or not inst) and fx[1][0] != TOP_Q
+            ask = None
+            if glides and gliding and goal is not None and porta:
+                far = goal - pitch if pitch is not None else math.inf
+                there = abs(far) <= porta * steps + 2       # (G's rounding: the next tick ends it, half a cent on)
+                end = goal if there else None if pitch is None else pitch + (porta if far > 0 else -porta) * steps
+                follows = ats[i + 1] if i + 1 < len(ats) else None
+                next_word = 0x20 if follows is None else pat_bin[follows] | pat_bin[follows + 1] << 8
+                late = follows is not None and any(op == TOP_S and arg >> 12 == 0xD for op, arg in slots(follows))
+                goes_on = next_word >= 0x20 and not late or next_word == NOTE_CUT or (
+                    follows is not None and pat_bin[follows + 5] in (TOP_G, TOP_L))
+                rests = not there and not goes_on
+                if rests and rest_room(slots(follows)):
+                    if (TOP_Z, PLUMB_PAUSE) not in slots(follows):
+                        o = 5 if out[follows + 5] == out[follows + 6] == out[follows + 7] == 0 else 10
+                        out[follows + o:follows + o + 3] = bytes((TOP_Z, PLUMB_PAUSE & 0xFF, PLUMB_PAUSE >> 8))
+                        paused += 1
+                elif rests and writable and end is not None and abs(goal - end) * 16 > 32:
+                    ask = sixteenths(end, pitch)
+                    end, named = ask / 16, False
+                if ask is None and not named and writable and not rests:
+                    ask, named = sixteenths(goal), True
+                pitch = end
+                if there:
+                    goal, gliding = None, False
+            if glides and writable:
+                asked.setdefault(at, []).append(ask)
             if cut:
                 pitch = goal = None
-    return bytes(out), stopped
+                gliding = False
+
+        for at, asks in asked.items():
+            ask = max(reversed(asks), key=asks.count)
+            if ask is not None:
+                struct.pack_into('<H', out, at, ask >> 4)
+                out[at + 13] = out[at + 13] & 0x0F | (ask & 0xF) << 4
+                nearer += 1
+    return bytes(out), paused, nearer
 
 
 def deduplicate_patterns(pat_bin: bytes, num_pats: int) -> tuple:

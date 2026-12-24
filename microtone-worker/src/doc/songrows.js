@@ -957,7 +957,12 @@ const LEVEL_SLIDES = new Set([EFFECT_D, ...LANE_SLIDES]);
 /** The glide commands: pitch slides down and up, tone portamento, its
  *  continuation with a volume slide, and the slides of a level. */
 const GLIDE_OPS = new Set([EFFECT_E, EFFECT_F, EFFECT_G, EFFECT_L, ...LEVEL_SLIDES]);
-const hasGlide = (b, wide) => (wide ? [5, 10] : [5]).some((s) => GLIDE_OPS.has(b[s]));
+/** `Z $D000`, which pauses a tone portamento: written with the glides, since a
+ *  row merged of a glide and its pause glides, and rests on the row after. */
+const PAUSE = [0x23, 0x00, 0xd0];
+const pausesAt = (b, s) => PAUSE.every((v, k) => b[s + k] === v);
+const glideAt = (b, s) => GLIDE_OPS.has(b[s]) || pausesAt(b, s);
+const hasGlide = (b, wide) => (wide ? [5, 10] : [5]).some((s) => glideAt(b, s));
 /** A glide that reads its effect memory: any `L`, or a level slide of $00xx,
  *  or `E`/`F`/`G` $0000. */
 const glideUsesMemory = (b, wide) => (wide ? [5, 10] : [5]).some((s) =>
@@ -1653,7 +1658,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       for (const s of wide ? [5, 10] : [5]) {
         if (!c.b[s] || effectScope(c.b[s], c.b[s + 2]) !== "note") continue;
         if (c.b[s] === EFFECT_S && (c.b[s + 2] >>> 4) === 0xd) continue; // the delay, written above
-        if (GLIDE_OPS.has(c.b[s])) continue; // the glide pass writes these
+        if (glideAt(c.b, s)) continue; // the glide pass writes these
         const fx = [c.b[s], c.b[s + 1], c.b[s + 2]];
         if (fx[0] === EFFECT_S && (fx[2] >>> 4) === 0xc) fx[2] = 0xc0 | newTickAt(o, c.r, c.fold, fx[2] & 0x0f);
         cell.fx.push(fx);
@@ -1699,7 +1704,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         }
         for (const s of wide ? [5, 10] : [5]) {
           if (!m.b[s] || effectScope(m.b[s], m.b[s + 2]) !== "note") continue;
-          if (GLIDE_OPS.has(m.b[s])) continue; // the glide pass writes these
+          if (glideAt(m.b, s)) continue; // the glide pass writes these
           const fx = [m.b[s], m.b[s + 1], m.b[s + 2]];
           if (fx[0] === EFFECT_S && (fx[2] >>> 4) === 0xc) fx[2] = 0xc0 | newTickAt(mo, m.r, m.fold, fx[2] & 0x0f);
           into.fx.push(fx);
@@ -1838,6 +1843,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       }
     };
     const fxOf = (b) => (wide ? [5, 10] : [5]).map((sl) => [b[sl], b[sl + 1], b[sl + 2]]);
+    const rests = []; // merged rows whose glide rests on the next one: {i, r, dest}
     for (const [k, list] of groups) {
       const [i, r, dest] = k.split(":");
       const lane = dest === "lane";
@@ -1879,6 +1885,13 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         continue;
       }
       const fx = shortenGlides(heard, rowTicks, (o.spans?.[+r] ?? rowTicks) / rowTicks, wide, struck ? holder : null, startOf, held, rows);
+      // A pause no glide follows in the row: at its top where that is where it
+      // stood, else on the next row, the glide having run before it in this one.
+      const at = list.findLastIndex((x) => (wide ? [5, 10] : [5]).some((s) => pausesAt(x.c.b, s)));
+      if (at >= 0 && !list.slice(at + 1).some((x) => glidesIn(x.c.b, wide))) {
+        if (list[at].c.fold === null) fx.push(PAUSE);
+        else rests.push({ i: +i, r: +r, dest });
+      }
       if (lane) {
         markAt(+i, P.ch, +r).glides = fx;
         remember(fx);
@@ -1886,6 +1899,16 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         const cell = shadowCells.get(`${i}:${dest}`)?.rows.get(+r);
         if (cell) cell.fx.push(...fx);
       }
+    }
+    for (const { i, r, dest } of rests) {
+      const last = r + 1 >= (out[i].limit ?? PATTERN_ROWS), to = last ? i + 1 : i, on = last ? 0 : r + 1;
+      if (!out[to]) continue;
+      const next = groups.get(`${to}:${on}:${dest}`) ?? [];
+      if (next.some((x) => glidesIn(x.c.b, wide) || (x.c.fold === null && (x.c.b[0] | (x.c.b[1] << 8)) >= 0x20))) continue;
+      if (dest === "lane") {
+        const m = markAt(to, P.ch, on);
+        m.glides = [...(m.glides ?? next.filter((x) => x.c.fold === null).flatMap((x) => fxOf(x.c.b).filter(([op]) => GLIDE_OPS.has(op)))), PAUSE];
+      } else shadowCell(to, +dest, P.ch, on).fx.push(PAUSE);
     }
   }
 
@@ -2111,7 +2134,7 @@ export function planRowOutline(song, outline, {
       // Its glides rescaled to the merged row's ticks (shortenGlides).
       if (mark?.glides) {
         const slots = wide ? [5, 10] : [5];
-        for (const sl of slots) if (GLIDE_OPS.has(bytes[sl])) { bytes[sl] = 0; bytes[sl + 1] = 0; bytes[sl + 2] = 0; }
+        for (const sl of slots) if (glideAt(bytes, sl)) { bytes[sl] = 0; bytes[sl + 1] = 0; bytes[sl + 2] = 0; }
         for (const fx of mark.glides) {
           const at = slots.find((q) => !bytes[q] && !bytes[q + 1] && !bytes[q + 2]);
           if (at === undefined) break;

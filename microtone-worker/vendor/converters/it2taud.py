@@ -109,7 +109,7 @@ from taud_common import (
     loops_guard, ilup_entries_for_patches,
     OPL_KIND_2OP, opl_block, make_opl_record, tracker_opl_gain,
     renumber_patterns_lane_major, lfo_speed_byte, arpeggio_slots, it_panbrello_arg, place_global_slides, wide_depth, depth_byte,
-    TaudLane, amiga_period, amiga_pitch, period_depth,
+    TaudLane, TOP_Z, PLUMB_TAKE_SAMPLE, PLUMB_ENVELOPES, GlidePass, fit_glides, period_slides, looped_rows, loops_gone_round, amiga_period, amiga_pitch, period_depth,
 )
 
 
@@ -139,7 +139,7 @@ IT_SPECIAL_MESSAGE    = 0x01   # Special word bit 0: a song message is attached
 EFF_ZCUT = 0x101   # a Zxx resolved to a filter cutoff (resolve_it_macros)
 EFF_ZRES = 0x102   # … to a resonance
 EFF_TAUD_S = 0x103  # a Taud S argument written as it is
-TOP_Z = 0x23
+EFF_TAUD_Z = 0x104  # …and a Taud Z's
 
 # Sample flags (Flg byte at IMPS+0x12)
 IT_SMP_ASSOC      = 0x01
@@ -1360,6 +1360,8 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_FILTER_RESONANCE, (arg & 0xFF) << 8, None, None)
     if cmd == EFF_TAUD_S:
         return (TOP_S, arg & 0xFFFF, None, None)
+    if cmd == EFF_TAUD_Z:
+        return (TOP_Z, arg & 0xFFFF, None, None)
     if cmd == EFF_Z:
         vprint(f"    dropped Z{arg:02X} (MIDI macro) at ch{ch} row{row}")
         return (TOP_NONE, 0, None, None)
@@ -1702,7 +1704,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
       note's slid pitch (SCx-Reset.it).
     - In instrument mode, under Old Effects — beside a tone portamento under
       Compatible Gxx — that number starts the note's envelopes over, and lifts
-      its key-off: S $7F00 (ins-ox.it, ins-xc.it).
+      its key-off: Z $DF00 (ins-ox.it, ins-xc.it).
     - Oxx acts only on a row with a note or an instrument number, and not while
       the channel's last note is a note-off, cut or fade (IT_M_EFF.INC
       InitCommandO; OffsetWithInstr.it): Taud's moves whatever sounds. One that
@@ -1823,9 +1825,9 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                         remember[ch] = cell.inst
                     cell.note, cell.inst = -1, 0
                     if cell.aux_effect is None:
-                        cell.aux_effect = (EFF_TAUD_S, 0x7F00)
+                        cell.aux_effect = (EFF_TAUD_Z, PLUMB_ENVELOPES)
                     else:
-                        cell.effect, cell.effect_arg = EFF_TAUD_S, 0x7F00
+                        cell.effect, cell.effect_arg = EFF_TAUD_Z, PLUMB_ENVELOPES
                     if dies[ch] < INF:
                         dies[ch] = now + lifetime(loaded[ch], last_real[ch])
                     if new_note[ch] >= 120:
@@ -2263,16 +2265,17 @@ def unglide_sample_switches(cue_patterns: list, num_channels: int,
     gxsmp2.it; without a number the old one glides on:
     InstrAfterMultisamplePorta.it), where a
     Taud glide stays on the sounding note's patch (engine spec §5.4,
-    rebind_patch). Such a row loses its portamento and strikes the note:
-    the right sample, without the glide into it. With Compatible Gxx IT
-    keeps the old sample, as Taud does, and nothing changes. Runs after
-    resolve_it_recalls (a removed G no longer feeds the G memory). Returns
-    the number of rows changed."""
+    rebind_patch). Such a row says Z $D100, which takes the note's sample and
+    glides on. Where its cell has no slot left, it loses its portamento and
+    strikes the note: the right sample, without the glide into it. With
+    Compatible Gxx IT keeps the old sample, as Taud does, and nothing changes.
+    Runs after resolve_it_recalls (a removed G no longer feeds the G memory).
+    Returns (rows that take the sample, rows struck)."""
     if not instruments or compat_gxx:
-        return 0
+        return 0, 0
     cur_inst = [0] * num_channels
     cur_smp = [None] * num_channels
-    changed = 0
+    taken = changed = 0
     for grid, rows in cue_patterns:
         for r in range(rows):
             for ch in range(min(num_channels, len(grid))):
@@ -2291,7 +2294,15 @@ def unglide_sample_switches(cue_patterns: list, num_channels: int,
                          or VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI)
                 if porta and cur_smp[ch] is not None and cell.inst <= 0:
                     continue
-                if porta and cur_smp[ch] is not None and smp != cur_smp[ch]:
+                column = VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI
+                if porta and cur_smp[ch] is not None and smp != cur_smp[ch] and (
+                        cell.aux_effect is None and (cell.effect == 0 if column else cell.effect in (EFF_G, EFF_L))):
+                    if column:          # the glide out of its column, the sample beside it
+                        cell.effect, cell.effect_arg = EFF_G, VC_TPORTA_TABLE[cell.volcol - VC_TPORTA_LO]
+                        cell.volcol = -1
+                    cell.aux_effect = (EFF_TAUD_Z, PLUMB_TAKE_SAMPLE)
+                    taken += 1
+                elif porta and cur_smp[ch] is not None and smp != cur_smp[ch]:
                     if cell.effect == EFF_G:
                         cell.effect, cell.effect_arg = 0, 0
                     elif cell.effect == EFF_L:
@@ -2306,7 +2317,7 @@ def unglide_sample_switches(cue_patterns: list, num_channels: int,
                     cell.glided = True
                     changed += 1
                 cur_smp[ch] = smp
-    return changed
+    return taken, changed
 
 
 def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict,
@@ -2438,13 +2449,24 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
       routine), so their speed in pitch depends on where the glide is.
     - cell.place keeps (period, scale) for a vibrato's depth (resolve_it_vibrato).
 
+    Pattern loops are gone round. The cells are those of the first time through,
+    but for the glides, which are written for all of them (fit_glides);
+    stop_short_glides then pauses what a pass leaves over.
+
     After resolve_it_recalls, split_fine_kl and unglide_sample_switches. The
     arguments of E, F and G are Taud's from here on (encode_effect_it)."""
-    clock = []
+    clock, count = [], 0            # as played: (row of the song, its ticks, passes)
     for grid, rows in cue_patterns:
-        for r in range(rows):
+        def loops(r):
+            cells = [(ch, grid[ch][r]) for ch in range(min(num_channels, len(grid)))]
+            return [(ch, 'L' if c.effect_arg >> 4 == 0xB else 'E', c.effect_arg & 0xF) for ch, c in cells
+                    if c.effect == EFF_S and c.effect_arg >> 4 in (0xB, 0xE)]
+
+        for r in loops_gone_round(rows, loops):
             speed, repeats, extra = row_clock(grid, r, num_channels, speed)
-            clock.append((max(speed + extra, 1), repeats + 1))
+            clock.append((count + r, max(speed + extra, 1), repeats + 1))
+        count += rows
+    looped = {r for _, r in looped_rows([(0, r) for r, _, _ in clock])}
 
     def tuning(inst, note):
         """The struck sample's rate against 8363 Hz, as the key plays it."""
@@ -2463,13 +2485,18 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
 
     for ch in range(num_channels):
         cells = [grid[ch][r] for grid, rows in cue_patterns if ch < len(grid) for r in range(rows)]
-        if len(cells) != len(clock):
+        if len(cells) != count:
             continue
+        asked = [copy.copy(cell) for cell in cells] if looped else cells        # …and as IT reads them
+        fresh, played, written, struck = set(looped), [], {}, set()
         lane, loaded = TaudLane(), 0
         period = goal = None            # where Impulse Tracker's channel is, in Taud's periods
         scale, porta = 1.0, 0
-        for i, cell in enumerate(cells):
-            ticks, passes = clock[i]
+        for i, (at, ticks, passes) in enumerate(clock):
+            cell = cells[at] if at not in looped or at in fresh else copy.copy(asked[at])
+            fresh.discard(at)
+            if at in looped or (i and clock[i - 1][0] in looped):
+                lane.g = -1                 # what G remembers may be another pass's: no L
             n = (ticks - 1) * passes
             if cell.inst > 0:
                 loaded = cell.inst
@@ -2479,9 +2506,15 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
                 scale = tuning(loaded, cell.note)
                 lane.strike(encode_note_it(cell.note), loaded)
                 period, goal = amiga_period(lane.pitch), None
+                played.append((i, at, None))
+                struck.add(at)
                 if cell.effect == EFF_S and cell.effect_arg >> 4 == 0xD:
                     n = max(0, n - (cell.effect_arg & 0xF))
             elif noted:
+                if cell.aux_effect == (EFF_TAUD_Z, PLUMB_TAKE_SAMPLE):      # the new sample at the old one's rate
+                    before, scale = scale, tuning(loaded, cell.note)
+                    lane.pitch = note_pitch(lane.pitch + 4096 * math.log2(before / scale))
+                    period = amiga_period(lane.pitch)
                 goal = amiga_period(encode_note_it(cell.note))
             elif cell.note == IT_NOTE_CUT:
                 lane.active = False
@@ -2519,19 +2552,26 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
                 porta = VC_TPORTA_TABLE[cell.volcol - VC_TPORTA_LO] or porta
             elif cell.effect != EFF_L:
                 porta = cell.aux_effect[1] or porta
-            was, note, g = lane.g, 0, 0
+            was, note, g, lane.glided, here = lane.g, 0, 0, None, lane.pitch
             if lane.active and goal is not None and porta and n:
                 step, far = porta * scale, abs(goal - period)
                 arrives = max(1, math.ceil(far / step - 1e-9))
                 arrives = arrives if arrives <= n else 0
                 end = goal if arrives else period + (step if goal > period else -step) * n
-                after = cells[i + 1] if i + 1 < len(cells) else None
+                after = asked[clock[i + 1][0]] if i + 1 < len(clock) else None
                 goes_on = after is None or glides(after) or (
                     0 <= after.note <= 119 and not (after.effect == EFF_S and after.effect_arg >> 4 == 0xD))
                 note, g = lane.glide(amiga_pitch(goal), amiga_pitch(end), arrives, n, goes_on)
                 period, goal = end, None if arrives else goal
             elif porta and period is not None:
                 g = max(1, min(0xFFFF, half_up(porta * scale * 4096 / math.log(2) / period)))
+            if looped and g and lane.active:
+                turn = lane.glided or GlidePass(here, None, here, n, True, 0, g)
+                turn.units = porta * scale
+                played.append((i, at, turn))
+                if at in looped:
+                    note = turn.note = note or (note_pitch(encode_note_it(cell.note)) if noted else 0)
+                    written.setdefault(at, (note, g, True))
             if note:
                 cell.pitch = note
             if not g:
@@ -2554,6 +2594,31 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
             elif column and cell.aux_effect is not None:
                 vprint(f"    ch{ch}: no free slot for a volume column's portamento")
             else:
+                cell.aux_effect = (EFF_G, g)
+
+        if not written:
+            continue
+        # (Beside an instrument number Taud's E or F strikes a note.)
+        slides = period_slides(played, looped)
+        if any(cells[at].inst > 0 or EFF_G not in (cells[at].effect, (cells[at].aux_effect or (0,))[0]) for at in slides):
+            slides = {}
+        for at, by in slides.items():
+            cell, slide = cells[at], (EFF_F if by > 0 else EFF_E, abs(by))
+            cell.note, cell.pitch = -1, None
+            if cell.effect == EFF_G:
+                cell.effect, cell.effect_arg = slide
+            else:
+                cell.aux_effect = slide
+            written.pop(at, None)
+        played = [(i, at, None if at in slides else p) for i, at, p in played]
+        for at, (note, g, _) in fit_glides(played, written, struck | set(slides), dict.fromkeys(written, True)).items():
+            cell = cells[at]
+            if (note, g) == written[at][:2]:
+                continue
+            cell.pitch = note or cell.pitch
+            if cell.effect == EFF_G:
+                cell.effect_arg = g
+            elif cell.aux_effect is not None and cell.aux_effect[0] == EFF_G:
                 cell.aux_effect = (EFF_G, g)
 
 
@@ -2627,7 +2692,7 @@ def drop_porta_retriggers(cue_patterns: list, num_channels: int, compat_gxx: boo
                     plays[ch] = kb[cell.note] if kb else 0 if inst_mode else i
                 if cell.inst == 0:
                     continue
-                if (0 <= cell.note <= 119 and glides
+                if (0 <= cell.note <= 119 and glides and cell.aux_effect != (EFF_TAUD_Z, PLUMB_TAKE_SAMPLE)
                         and (cell.inst == current[ch] or compat_gxx and current[ch])):
                     cell.inst = 0
                     dropped += 1
@@ -3795,12 +3860,14 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
     resolve_it_recalls(pats, 64, h.compat_gxx)
     mark_vibrato_waves_it(pats, 64, h.old_effects)
     split_fine_kl(pats, 64)
-    n_unglide = unglide_sample_switches(pats, 64, instruments, h.compat_gxx)
+    n_taken, n_unglide = unglide_sample_switches(pats, 64, instruments, h.compat_gxx)
     if not h.linear_slides:
         play_amiga_slides(pats, 64, instruments or [], samples or [], h.initial_speed or 6)
     resolve_it_vibrato(pats, 64, h.old_effects)
     resolve_it_panning(pats, 64, h.chnl_pan, instruments or [], samples or [],
                        h.initial_speed or 6, still)
+    if n_taken:
+        vprint(f"  [{song_label}] {n_taken} portamento(s) onto another sample")
     if n_unglide:
         vprint(f"  [{song_label}] {n_unglide} portamento(s) onto another sample "
                f"struck as notes")
@@ -3886,10 +3953,10 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
 
     pat_bin = rescale_offset_effects_per_slot(
         bytes(pat_bin), len(cue_list), C, sample_ratio)
-    pat_bin, n_short_glides = stop_short_glides(
+    pat_bin, n_paused, n_nearer = stop_short_glides(
         pat_bin, C, [chunk_lens[ci] for ci in cue_list], speed, not h.linear_slides)
-    if n_short_glides:
-        vprint(f"  [{song_label}] {n_short_glides} tone portamento(s) stopped short of their note")
+    if n_paused or n_nearer:
+        vprint(f"  [{song_label}] {n_paused} tone portamento(s) paused short of their note, {n_nearer} given a nearer one")
     if jump:
         pat_bin = write_jump(pat_bin, C, *jump)
 

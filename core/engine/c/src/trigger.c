@@ -359,7 +359,7 @@ void te_trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double not
     if (voice->relArmed) te_release_fire(e, voice);
     trigger_meta_or_note(e, voice, vi, noteVal, instId, rowVolOverride, lyricReset, glide);
     te_release_unfollow(e, vi);
-    /* A strike that keeps a note let go (S $7FFF) has been let go already. */
+    /* A strike that keeps a note let go (Z $DFFF) has been let go already. */
     if (!(voice->keyOff || voice->noteFading)) te_release_arm(e, voice, noteInst, noteVal);
 }
 
@@ -729,7 +729,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     const TaudInst *formantChip;
     const TaudPatch *patch;
     int seedVolForLookup;
-    /* S $7FFF: what the strike leaves as it was — taken before the new record
+    /* Z $DFFF: what the strike leaves as it was — taken before the new record
      * comes in, whose envelopes then stand as long into themselves. A sampled
      * voice's only: a layered note, a rack, a chip and a tract start afresh. */
     const TaudInst *next = &e->instruments[instId != 0 ? instId : voice->instrumentId];
@@ -814,7 +814,9 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->nesDpcmCounter = 63;
     memset(&voice->right, 0, sizeof voice->right);
     voice->right.nesDpcmCounter = 63;
-    voice->invertWritePos = 0;
+    /* Invert loop goes on from where it was under a note that names no
+     * instrument (§8.4): only ProTracker's sample number moves n_wavestart. */
+    if (instId != 0) voice->invertWritePos = 0;
     voice->funkWalk = -1;
     voice->funkPos = -1;
     voice->funkWindow = -1;
@@ -1454,8 +1456,8 @@ void te_apply_pan_column(TaudEngine *e, TaudVoice *v, int value, int sel)
 
 static bool z_slides(int op, int arg)
 {
-    /* Z $Exxx is the fadeout, not a slide (effects.c OP_Z). */
-    return op == OP_Z && (arg & 0xfff) != 0 && (arg & 0xf000) != 0xe000;
+    /* Z $Dxxx is plumbing and Z $Exxx the fadeout, not a slide (effects.c OP_Z). */
+    return op == OP_Z && (arg & 0xfff) != 0 && (arg & 0xf000) != 0xe000 && (arg & 0xf000) != 0xd000;
 }
 
 static bool row_slides_spatially(const TaudCell *row)

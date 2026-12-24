@@ -228,7 +228,7 @@ The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after 
 
 ## D $xy00 — Volume slide (multiple forms)
 
-D's 16-bit argument encodes four mutually exclusive modes using the top nibble and the following byte. **All forms operate on `note_vol`** (the per-note axis described in §3, analog of IT `chan->volume`) and clip to `$00..VOL_MAX` after each step; each step is the argument's nibble × `VOL_STEP` (§3). The slid value persists into following rows until the next re-trigger; `channel_vol` is **not** touched by D — for the per-lane axis, use N.
+D's 16-bit argument encodes four mutually exclusive modes using the top nibble and the following byte. It runs beside whatever the cell's other effect slot holds: a pitch slide (`E`, `F`) and a `D` in one cell both act. Of two `D`s, or of an `E` and an `F`, the coarse slide in the second slot is the one that runs. **All forms operate on `note_vol`** (the per-note axis described in §3, analog of IT `chan->volume`) and clip to `$00..VOL_MAX` after each step; each step is the argument's nibble × `VOL_STEP` (§3). The slid value persists into following rows until the next re-trigger; `channel_vol` is **not** touched by D — for the per-lane axis, use N.
 
 ### D $0y00 — Volume slide down by $y per non-first tick
 
@@ -359,6 +359,7 @@ Glissando control (S $1x) snaps the output pitch to the nearest semitone after e
 | `G $xxxx` with a note | The note is the new target, and `$xxxx` the speed |
 | `G $0000`, no note | Nothing changes: it recalls the lane's last G speed, the one in force. It does **not** stop the glide |
 | `G $0000` with a note | The note is the new target, at the speed in force |
+| `Z $D000` | The glide pauses; the next G or L goes on with it |
 | A note without G or L | The glide ends, and the note is struck |
 
 For example, up from C4 to E4, slowly at first:
@@ -371,7 +372,7 @@ E-4 ..  G $0010    the glide sets out
 ... ..  .. ....    still at $0040, until it reaches E-4
 ```
 
-To stop a glide short of its note, give it a nearer one.
+To stop a glide short of its note, give it a nearer one, or pause it where it stands with [`Z $D000`](#z-dxyz-plumbing-commands).
 
 The unit of `$xxxx` depends on the song-table tone mode (effect `1`, bits 0-1):
 
@@ -1542,11 +1543,10 @@ S $6x and S $Ex are orthogonal: when S $Ex is active the current row repeats `$x
 | $C | Pitch Envelope On | Enables the currently active note's pitch envelope  |
 | $D | Filter Envelope Off | Disables the currently active note's filter envelope |
 | $E | Filter Envelope On | Enables the currently active note's filter envelope  |
-| $F | Envelope Position | `S $7Fxx`: puts the currently active note's envelopes at tick $xx; $00 starts the note's envelopes over, $FF beside a note strikes it without starting them over |
 
 When the instrument have both pitch and filter envelopes defined, $B/$C toggles pitch envelope only.
 
-**Compatibility.** For $x in 0..$C, IT `S7x` maps directly. $D and $E differs from MPTM and unique to Taud, and so is $F (FastTracker 2's `Lxx` maps to it)
+**Compatibility.** For $x in 0..$C, IT `S7x` maps directly. $D and $E differs from MPTM and unique to Taud
 
 **Implementation.** Engines maintain a *mixer-private* background-voice pool per playhead, separate from the addressable foreground voices. When a fresh note retriggers a still-active foreground voice, the engine reads the effective NNA — the per-voice override set by `S $73..$76` if present, otherwise the instrument's default NNA (instrument record byte 186, low two bits) — and acts on the displaced voice as follows:
 
@@ -1579,15 +1579,7 @@ A gate stops the envelope's **motion**. While it is off the envelope does not ad
 
 Because the engine resolves the byte-19 and byte-197 envelope slots into explicit pitch and filter roles at trigger time (by reading each slot's `m`-bit — the slot order is undefined: on some songs offset 19 is the pitch env, on others it is the filter env), the `$7B`/`$7C` vs `$7D`/`$7E` dispatch reads those resolved roles directly and does not re-inspect the `m`-bits per event.
 
-`S $7Fxx` places the playheads of all four envelopes on the currently active voice.
-
-- **`$00`** starts the note's envelopes over: every playhead at its first node, and the note held again — its key-off, its note fade and what its fadeout has taken are gone, and an envelope `S $77xx`…`S $7Dxx` stopped runs again. The sample goes on where it is. This is what an instrument number alone does in FastTracker 2, and in Impulse Tracker with Old Effects on.
-- **`$01`…`$FE`** put the playheads that many ticks from the first node, a tick being 2.5 ÷ tempo seconds at the row's tempo. The way there is straight: loops and sustain points on it do not hold the playhead back, and past the last node it stands on that node. Key-off, fade and fadeout stay as they are. This is FastTracker 2's `Lxx`.
-- **`$FF`** is read by the note beside it, an `S $Dx00`-delayed one included. The note is struck — its sample from the start, at its pitch and volume, through the New Note Action — and **does not start the envelopes over**: each envelope stands as long into itself as it stood, in the new instrument's envelopes where the instrument changes, and the key-off, the note fade, the fadeout and the step it falls by go on; an envelope that was stopped stays stopped. This is FastTracker 2's note without an instrument number. On a lane that sounds nothing, on a row without a note, and where either note is a metainstrument's, a chip's or a formant instrument's, `$FF` does nothing.
-
-A repetition of the row under a pattern delay does not place them again.
-
-Effect $7..$F applies to ordinary instruments. When used on a metainstrument, the effect **MUST** be applied onto the constituent instruments all at once — the reference engine fans the toggle out across the foreground layer plus every layer-child voice sounding on the lane.
+Effect $7..$E applies to ordinary instruments. When used on a metainstrument, the effect **MUST** be applied onto the constituent instruments all at once — the reference engine fans the toggle out across the foreground layer plus every layer-child voice sounding on the lane.
 
 Effect $0..$2 is a **no-op** on metainstruments: a live meta's layer-child voices are themselves background voices, so a Past-Note action would otherwise cull the very layers that make up the sounding note.
 
@@ -1787,7 +1779,9 @@ Q's countdown does **not** reset between SEx repetitions: their first ticks coun
 ```
 funk_table[16] = { 0, 5, 6, 7, 8, $A, $B, $D, $10, $13, $16, $1A, $20, $2B, $40, $80 }
 
-on every tick (when S $F0xx is active with xx != 0):
+on every tick but a row's first (when S $F0xx is active with xx != 0);
+on that one too where the row itself holds the S $F0xx,
+or is played again by a pattern delay:
     invert_accumulator += invert_speed                # $xx, a funk_table value
     if invert_accumulator >= $80:                     # hard reset, drops residual
         invert_accumulator = 0
@@ -1806,11 +1800,15 @@ Effects `2` and `3` offer the same inversion over a region you choose as one of 
 
 Inversion is an involution, so a byte hit twice is back as it was: one traversal of the loop inverts every byte, a second restores every one, and the cycle is `2 × loop_length` steps. What the ear follows over that cycle is a sweep from clean, through progressively more inverted, to fully inverted — which is *also* clean, reflected — and back. On the signed samples ProTracker used, `$FF − s` is `−s − 1`: a reflection about −0.5 rather than a negation, which is where the buzz comes from.
 
-The middle nibble of the argument is **reserved**: the command is spelled `S $F0xx` and an engine **MUST NOT** read anything from `$x`, so every spelling behaves as `$0` does. `S $F000` **MUST** clear `invert_accumulator` but **MUST** leave `invert_mask` intact (the accumulated inversion pattern persists). This is a deliberate difference from `Z $Ffxx`, whose accumulator runs free the way ProTracker's did: `S $F0xx` has cleared it since it shipped, songs are written against that, and re-phasing an inversion the listener is already hearing is not worth the fidelity. **On every fresh note trigger**, `invert_write_pos` **MUST** reset to 0 (matching PT2's `n_wavestart = n_loopstart`); `invert_accumulator` and `invert_speed` **MUST** persist across notes. The `invert_mask` itself **MUST** be cleared only on cue-start reset (i.e. song-start / stop-and-replay) — within a single playback session it accumulates as PT2's destructive in-place edits would, but a clean replay **MUST** reproduce the same audio without needing to reload the song from disk.
+The middle nibble of the argument is **reserved**: the command is spelled `S $F0xx` and an engine **MUST NOT** read anything from `$x`, so every spelling behaves as `$0` does. `S $F000` stops the walk and **MUST** leave `invert_mask` intact (the accumulated inversion pattern persists). No `S $F0xx` clears `invert_accumulator`: it runs free, as ProTracker's `n_funkoffset` does and as `Z $Ffxx`'s does here.
+
+**Where the walk starts over.** `invert_write_pos` **MUST** go back to 0 wherever the row names an instrument: with a note, beside a `G` or `L`, or with the number alone. A note **without** an instrument number **MUST** leave it where it is, so a run of such notes sweeps on through the loop as one long note does. That is ProTracker's rule, where a sample number sets `n_wavestart` and a note does not. (The voices of a layered instrument start over at every note: each of its layers is an instrument named.) `invert_accumulator` and `invert_speed` **MUST** persist across notes. The `invert_mask` itself **MUST** be cleared only on cue-start reset (i.e. song-start / stop-and-replay) — within a single playback session it accumulates as PT2's destructive in-place edits would, but a clean replay **MUST** reproduce the same audio without needing to reload the song from disk.
 
 The mask is indexed against the loop the instrument **declares**, and `Z $Ffxx` running on the same voice does not move it: the walked window is where the voice is reading, the mask is what the bytes there read as, and each keeps its own frame.
 
-The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical in 1.0C and 1.1B. Because the accumulator is **reset to zero** on overflow rather than reduced by `$80`, the remainder is discarded and the period is exactly `ceil($80 ÷ table_value)` ticks with no jitter — the table was chosen to make that a clean ladder. A tick here is an engine tick, so the step rate does **not** scale with the song's speed: a slower song simply spends more ticks per row and steps more often within it.
+The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical in 1.0C and 1.1B. Because the accumulator is **reset to zero** on overflow rather than reduced by `$80`, the remainder is discarded and the period is exactly `ceil($80 ÷ table_value)` ticks with no jitter — the table was chosen to make that a clean ladder. A tick here is an engine tick, so the step rate does **not** scale with the song's speed: a slower song simply spends more ticks per row and steps more often within it. For `S $F0xx` the ticks to count are the ones it runs on: five of the six in a row at speed 6.
+
+**Which ticks.** ProTracker answers this in two ways. The tracker itself, 1.1B as well as the later 2.3D, runs the invert loop on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine it published for games and demos runs it on every tick, a fifth faster at speed 6. Taud follows the tracker, since that is what the author of a module heard; OpenMPT and pt2-clone do too.
 
 | PT `E $Fx` | Taud `$xx` | Steps every … ticks |
 | ---: | ---: | ---: |
@@ -1833,11 +1831,67 @@ The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical
 
 Taud takes the **table value** as its argument rather than ProTracker's nibble, which is what makes the whole ladder — and everything between its rungs — writable; the `PT $x` column is the conversion. A value of `$00` is off, so an engine **MUST** test for it before doing anything else with the argument.
 
+## Z $Dxyz — Plumbing commands
+
+**Plain.** These are for **imported songs**. A plumbing command does one small thing to its lane that another tracker does by itself and Taud does not, so that a converter can say it in the pattern. A song written in Taud needs none of them, except perhaps the pause.
+
+| Command | What it does | Written for |
+|---|---|---|
+| `Z $D000` | Pauses the lane's tone portamento where it stands | MOD, S3M, IT and XM |
+| `Z $D100` | Changes to the row's instrument without striking the note | IT |
+| `Z $DFxx` | Places the note's envelopes. **Not for new songs** | XM, and IT with Old Effects |
+
+Every other `Z $Dxyz` is undefined. An undefined one does nothing now and may mean something later, so do not write one.
+
+**Compatibility.** Unique to Taud. Each command names something the *lane* does, never a tracker to imitate: there is no "behave like FastTracker 2" among them. **Export .IT…** and **Export .MOD…** end the glide where it is paused, which needs no command there, and tell you when they have to leave out one of the others.
+
+**Implementation.** An undefined code **MUST** be ignored: it touches neither the lane nor the memory of `Z $0xxx`, and it does not turn the row's panning column into the slide's target. These commands act at the start of the row, in slot order, in every surround model. They have no memory: `Z $D000` is a command and not a recall.
+
+### Z $D000 — Pause the tone portamento
+
+**Plain.** Stops the lane's glide where it is. The glide is not forgotten: `G $0000` goes on with it, to the same note at the same speed. So do `G $xxxx` at a speed of its own and `L $xy00`, and a `G` with a note sets out for that note.
+
+```
+C-4 01  .. ....
+C-5 ..  G $0040    the glide sets out
+... ..  Z $D000    it stands still
+... ..  .. ....    …and still does
+... ..  G $0000    on again to C-5, at $0040
+```
+
+In ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker a glide moves only on the rows that carry its command. Taud's goes on by itself (see [G](#g-xxxx-tone-portamento-with-speed-xxxx)), so a converter writes `Z $D000` on the first row where the tracker's stands still.
+
+**Implementation.** Set the lane's portamento speed to 0 and keep its target and `G`'s memory; a glide at speed 0 does not step. On a lane without a glide it does nothing. With a `G` or an `L` in the row's other slot, the later slot has the last word. Release voices that follow the lane ([Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)) pause with it.
+
+### Z $D100 — Change the instrument without a strike
+
+**Plain.** The instrument number on the row takes over the note that sounds: its sample plays from the start, at the rate the old one was playing at, and nothing is struck. Beside a `G` with a note, the glide goes on from there to that note. Without `Z $D100`, an instrument number beside a `G` leaves the old sample playing.
+
+This is what Impulse Tracker does when a tone portamento carries an instrument number and its note is on another sample.
+
+**Implementation.** Read when the row's instrument is latched, in either slot. Resolve the instrument's patch by the row's note where it has one, otherwise by the note the lane stands at. Then set the sample position to 0 and move the lane's pitch so that the playback rate does not change: by `4096 × log2(old rate ÷ new rate)` note-word units, each rate being the patch's sampling rate with its detune. The volume, the envelopes and the New Note Action are as for the instrument number without the command. Beside an `E`, `F` or `G` without a note, where an instrument number would strike the note again, it does not. It does nothing on a row without an instrument number, beside a note that is struck, on a silent lane, and where the lane plays a metainstrument, an OPL, a PSG or a formant instrument.
+
+### Z $DFxx — Place the envelopes
+
+**This command exists for FastTracker 2 compatibility and MUST NOT be used in new songs.** It lets an imported `.xm` play as it did. For a new song, draw the envelope you want, give the instrument a **Carry** on its envelopes, or strike the note again.
+
+**Plain.** Puts the envelopes of the note now sounding on the lane at tick `$xx`. `$00` starts them over, and `$FF` beside a note strikes that note without starting them over.
+
+**Compatibility.** FastTracker 2's `Lxx` maps to `Z $DF01`…`Z $DFFE`, its instrument number alone to `Z $DF00`, and its note without an instrument number to `Z $DFFF`. Impulse Tracker's instrument number alone does the same as `Z $DF00` when Old Effects is on, and `it2taud` writes it for that.
+
+**Implementation.** Places the playheads of all four envelopes on the currently active voice.
+
+- **`$00`** starts the note's envelopes over: every playhead at its first node, and the note held again — its key-off, its note fade and what its fadeout has taken are gone, and an envelope `S $77xx`…`S $7Dxx` stopped runs again. The sample goes on where it is.
+- **`$01`…`$FE`** put the playheads that many ticks from the first node, a tick being 2.5 ÷ tempo seconds at the row's tempo. The way there is straight: loops and sustain points on it do not hold the playhead back, and past the last node it stands on that node. Key-off, fade and fadeout stay as they are.
+- **`$FF`** is read by the note beside it, an `S $Dx00`-delayed one included. The note is struck — its sample from the start, at its pitch and volume, through the New Note Action — and **does not start the envelopes over**: each envelope stands as long into itself as it stood, in the new instrument's envelopes where the instrument changes, and the key-off, the note fade, the fadeout and the step it falls by go on; an envelope that was stopped stays stopped. On a lane that sounds nothing, on a row without a note, and where either note is a metainstrument's, a chip's or a formant instrument's, `$FF` does nothing.
+
+A repetition of the row under a pattern delay does not place them again. On a metainstrument the command **MUST** reach every voice sounding the note, as `S $77..$7E` do.
+
 ## Z $Exxx — The note's fadeout
 
 **Plain.** Gives the note now sounding on the lane a fadeout of its own: `$xxx` is the fadeout step, in the same units as the instrument's **Fadeout** (`$400` cuts the note in one tick after its key-off, `$020` takes 32 ticks, `$000` never fades). It changes nothing you can hear while the key is held; it decides how the note dies once it is released — by a key-off, a note fade, a New Note Action or a past-note action — so a phrase can end its last note long and every other short without a second instrument. The instrument itself is not changed: the next note on the lane fades at the instrument's own rate again, and while a note with its own fadeout sounds, the instrument's General tab shows that fadeout in its Fadeout field.
 
-**Compatibility.** Unique to Taud. The opcode multiplexes on its first nibble: `Z $0xxx` is the spatial slide and `Z $Ffxx` funk repeat. Unlike the slide, this one works in every surround model, stereo included, and it neither reads nor writes the slide's memory: `Z $E000` is a fadeout of 0, not a recall.
+**Compatibility.** Unique to Taud. The opcode multiplexes on its first nibble: `Z $0xxx` is the spatial slide, `Z $Dxyz` the plumbing commands and `Z $Ffxx` funk repeat. Unlike the slide, this one works in every surround model, stereo included, and it neither reads nor writes the slide's memory: `Z $E000` is a fadeout of 0, not a recall.
 
 **Implementation.** Set the voice's active fadeout step ([Engine Spec §5.2](TAUD_ENGINE_SPEC.md#5-2-note-events)) to `$xxx` (0…4095) on the lane's voice and on every voice sounding its note, layer children and FM operands included. The record is not written. The step is the voice's until its next trigger, which reads the record (or the Ixmp patch's own fadeout) again; an instrument byte without a note re-resolves the patch and does the same; a fast fade (note `$0004`) overrides it in turn. A New Note Action ghost carries it with the rest of the voice. A wide cell's panning-column SET on the same row stays a plain SET: only `Z $0xxx` turns it into the slide's target.
 
@@ -1870,7 +1924,7 @@ Taud takes the **table value** as its argument rather than ProTracker's nibble, 
 
 **Compatibility.** A ProTracker module cannot say which of the two its `E $Fx` meant: there is no version field and no flag, and the byte is identical. The scene settled on Invert Loop — everything from PT 2.x onward implements only that — so converters **SHOULD** keep emitting `S $F0yy` (`yy = funk_table[x]`) for `E $Fx` and offer `Z $F0yy` as a deliberate choice for modules known to predate 1.1B. An engine **MUST NOT** guess between them. A converter **MUST NOT** emit any other `$f`: the other fifteen walks have no ProTracker meaning and cannot be what a `.mod` intended. ST3, IT and FT2 implement none of it; FT2's own help lists `E $Fx` as "Funk it! (Not implemented)". Unique to Taud otherwise, and it has no memory slot: `Z $F000` is *off*, not a recall, and it does not disturb the memory `Z $0xxx` keeps.
 
-**Implementation.** Per-lane state: `funk_speed`, `funk_mode` (`$f`), an 8-bit `funk_accumulator`, the deterministic `funk_walk`, the pointer `funk_pointer` that the next restart will take (ProTracker's `n_wavestart`, and the same number as `funk_walk` for `$0`–`$7`) and the `funk_window` the voice is actually sounding, plus whatever the seam crossfade below needs (the reference engine keeps a countdown and the byte offset back to the window the hop replaced). The clock is `S $F0xx`'s, unchanged — same `funk_table`, same overflow test, same hard reset — so the ladder table in that entry serves both commands.
+**Implementation.** Per-lane state: `funk_speed`, `funk_mode` (`$f`), an 8-bit `funk_accumulator`, the deterministic `funk_walk`, the pointer `funk_pointer` that the next restart will take (ProTracker's `n_wavestart`, and the same number as `funk_walk` for `$0`–`$7`) and the `funk_window` the voice is actually sounding, plus whatever the seam crossfade below needs (the reference engine keeps a countdown and the byte offset back to the window the hop replaced). The clock is `S $F0xx`'s ladder — same `funk_table`, same overflow test, same hard reset — counting every tick, a row's first included — so the ladder table in that entry serves both commands.
 
 ```
 hop        = max(1, loop_length >> (funk_mode AND 3))
@@ -1967,7 +2021,7 @@ An implementation **MAY** additionally offer a **binaural monitor** — a head m
 
 **Plain.** Slides the spherical panning by speed `$xxx`. The speed rate is 1/16 of an azimuth unit per tick (see effect `X $eeaa`). `Z 0000` continues the slide by reusing the previously specified slide speed. If the start and target directions are identical, nothing **MUST** happen. If the start and target directions are antipodal, the interpolation path is implementation-defined.
 
-**Compatibility.** Unique to Taud — no ST3/IT/PT equivalent. The effect has its own memory slot, and only this form of `Z` touches it: the opcode multiplexes on its first nibble the way `S` does: `Z $Ffxx` is funk repeat, a sampler command that is live in every song, and `Z $Exxx` the note's fadeout.
+**Compatibility.** Unique to Taud — no ST3/IT/PT equivalent. The effect has its own memory slot, and only this form of `Z` touches it: the opcode multiplexes on its first nibble the way `S` does: `Z $Ffxx` is funk repeat, a sampler command that is live in every song, `Z $Exxx` the note's fadeout, and `Z $Dxyz` the plumbing commands.
 
 **Implementation.** Convert the start and target azimuth/elevation to unit direction vectors. An implementation **MUST** interpolate the source position along the shortest great-circle path at constant angular velocity. Quaternion-based SLERP using minimal-rotation quaternions is the **RECOMMENDED** implementation.
 

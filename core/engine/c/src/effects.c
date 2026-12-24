@@ -49,6 +49,44 @@ static void slide_by_15(TaudEngine *e, TaudVoice *voice, int nibbles)
     voice->rowVolume = voice->noteVolume;
 }
 
+/* Z $Dxyz — the plumbing commands: one plain thing each, done to the lane, that
+ * a converter needs and a song written in Taud does not. What is not defined
+ * here does nothing, for ever: a file may hold one of a later version's. */
+static void plumbing(TaudEngine *e, TaudVoice *voice, int vi, int what, int arg)
+{
+    switch (what) {
+    case 0x0:
+        /* $D000 — the glide stands still: its target and G's memory stay, so the
+         * next G or L goes on with it. */
+        if (arg == 0) voice->tonePortaSpeed = 0;
+        break;
+    /* $D100 — the row's instrument without a strike — is read with the note
+     * (row.c take_sample), and $DFFF by the strike itself. */
+    case 0xf: {
+        /* $DFxx — the envelopes at tick $xx; $00 lets the note begin over, held
+         * again and unfaded, a stopped envelope running again (as
+         * InitPlayInstrument writes the flags afresh). A pattern delay's
+         * repetition does not put them back. */
+        double t = arg * 2.5 / TE_TICK_BPM(e);
+        const double sec[4] = { t, t, t, t };
+        if (arg == 0xff || e->patternDelayActive) break;
+        FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
+            te_env_seek(v, sec);
+            if (arg == 0) {
+                v->volEnvOn = v->panEnvOn = v->pitchEnvOn = v->filterEnvOn = true;
+                v->keyOff = false;
+                v->noteFading = false;
+                v->fadeoutVolume = 1.0;
+                v->fadeoutMix = 1.0;
+                v->fadeoutMixStep = 0.0;
+            }
+        });
+        break;
+    }
+    default: break;
+    }
+}
+
 void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int rawArg, int ext, bool hasExt)
 {
     switch (op) {
@@ -119,9 +157,9 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         } else if (lo == 0xf && hin != 0) {
             voice->noteVolume = imin(voice->noteVolume + hin * e->volStep, e->volMax); voice->rowVolume = voice->noteVolume;
         } else if (hin == 0 && lo != 0) {
-            voice->slideMode = 5; voice->slideArg = -lo;
+            voice->volSlide = -lo;
         } else if (lo == 0 && hin != 0) {
-            voice->slideMode = 5; voice->slideArg = hin;
+            voice->volSlide = hin;
         }
         slide_by_15(e, voice, hi);
         break;
@@ -367,6 +405,10 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
             FOR_EACH_LAYER_TARGET(e, voice, vi, v, { v->activeFadeoutStep = step; v->fadeoutOwn = true; });
             break;
         }
+        if ((rawArg & 0xf000) == 0xd000) {
+            plumbing(e, voice, vi, (rawArg >> 8) & 0xf, rawArg & 0xff);
+            break;
+        }
         if (e->ts_surroundModel == SURROUND_STEREO) break;
         raw = rawArg & 0xfff;
         arg = resolve_arg(raw, voice->mem.z);
@@ -465,28 +507,6 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         case 0xd: case 0xe: FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
             env_run(&v->filterEnvOn, x == 0xe, &v->envFilterValue, &v->envFilterWas);
         }); break;
-        case 0xf: {
-            /* S $7Fxx — the envelopes at tick $xx; $00 lets the note begin
-             * over, held again and unfaded, a stopped envelope running again
-             * (as InitPlayInstrument writes the flags afresh). $FF is the strike's (row.c). A
-             * pattern delay's repetition does not put them back. */
-            int at = arg & 0xff;
-            double t = at * 2.5 / TE_TICK_BPM(e);
-            const double sec[4] = { t, t, t, t };
-            if (at == 0xff || e->patternDelayActive) break;
-            FOR_EACH_LAYER_TARGET(e, voice, vi, v, {
-                te_env_seek(v, sec);
-                if (at == 0) {
-                    v->volEnvOn = v->panEnvOn = v->pitchEnvOn = v->filterEnvOn = true;
-                    v->keyOff = false;
-                    v->noteFading = false;
-                    v->fadeoutVolume = 1.0;
-                    v->fadeoutMix = 1.0;
-                    v->fadeoutMixStep = 0.0;
-                }
-            });
-            break;
-        }
         default: break;
         }
         break;
@@ -547,7 +567,7 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         break;
     case 0xf:
         voice->invertSpeed = arg & 0xff;
-        voice->invertAccumulator = 0;
+        voice->invertOnRow = true;      /* (the count runs on, as n_funkoffset does) */
         break;
     default:
         break;

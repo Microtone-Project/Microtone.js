@@ -65,7 +65,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: two lanes playing the same sample together could start a hair apart, which thinned the sound.
 - New: `S $3x40` makes a lane's vibrato **four times as wide**, up to 6 semitones each way, until the next `S $3x00`. MOD and XM imports use it for vibratos too deep for `H`, which used to be cut short.
 - Fixed: samples with a short ping-pong loop played flat, by up to 20 cents for the shortest. Projects that use them sound in tune now.
-- New: `S $7Fxx` places a note's envelopes. `S $7F00` starts them over on the note that sounds, `S $7F01` to `S $7FFE` jump to that tick, and `S $7FFF` beside a note strikes it without starting them over.
+- New: `Z $D000` pauses a tone portamento where it stands, and the next `G $0000` goes on with it. Taud's glides run on by themselves, where other trackers' stop with their command, so imported songs hold one wherever the original's stops.
+- New, for imported songs only: `Z $D100` changes to the row's instrument without striking the note, for `.it` files, and `Z $DFxx` places a note's envelopes the way FastTracker 2 does. Do not use `Z $DFxx` in new songs.
 - `S $7700`, `S $7900` and `S $7B00` stop an envelope where it stands, as in Impulse Tracker, and `S $7800`, `S $7A00` and `S $7C00` let it go on from there. They used to switch it off, which could make the note jump to full volume.
 - Panbrello `Y` leaves the sound where it last swung it until the next note or panning command, as in Impulse Tracker. It used to jump back at the end of the row.
 - `S $5x00` also starts the panbrello over from the middle, as Impulse Tracker's `S5x` does; with 4 added to `x` it keeps its place. An imported `.it` that uses `S5x` now swings as it should.
@@ -126,10 +127,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: **Export .MOD…** wrote pitch slides, tone portamentos and vibratos too fast or too slow for samples not recorded at 8363 Hz, for rendered instruments and wherever it moved a sample by octaves.
 - Fixed: in an `.it` that uses Amiga slides, pitch slides, tone portamentos and vibratos went too far or not far enough, by how much depending on the rate each sample was recorded at. **Export .IT…** had the same fault for projects in Amiga period mode.
 - Fixed: in an imported `.it` or `.xm`, a tone portamento the song breaks off part-way ran on to its note.
+- Fixed: with a pitch slide (`E`, `F`) and a volume slide (`D`) in the two effect columns of one cell, only the one in the second column worked.
 - Fixed: in most imported `.it` files, `E00`, `F00` and `G00` recalled the wrong slide when a song mixed them. With Old Effects on, `E00`, `F00` and `J00` did nothing at all.
 - Fixed: in an imported `.it`, `Z7F` beside a note left the filter on, so notes meant to be bright stayed dull. It now switches the filter off, and notes on a channel that `Zxx` has filtered keep its filter.
 - Fixed: in an imported `.it`, a tone portamento beside an instrument number did not bring the note back to full volume, so it stayed as quiet as the last volume slide had left it.
-- Fixed: in an imported `.it`, a tone portamento to a key with another sample struck that sample even where the row has no instrument number.
+- Fixed: in an imported `.it`, a tone portamento to a key with another sample struck the note. It now glides on, on the new sample where the row has an instrument number and on the old one where it has none, as in Impulse Tracker.
 - XM: samples are tuned in FastTracker 2's own steps of a sixteenth of a semitone, which lowers most of them by 3 cents, and long runs of `1xx`, `2xx`, `E1x` and `E2x` no longer drift out of tune.
 - XM: a note whose volume envelope has run out goes on unheard, and an instrument number brings it back where it has got to, as in FastTracker 2.
 - XM: `E5x` tunes its note, arpeggios after a slide start from the nearest note, `300` goes back to the last target, a key-off with a note delay starts the envelopes over, and panning envelopes reach as far as they should.
@@ -137,6 +139,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 **MOD and S3M imports play much closer to ProTracker and Scream Tracker 3**, quirks included, measured against OpenMPT's own test modules.
 
+- Fixed: the invert loop, a MOD's `EFx` and Microtone's `S $F0xx`, ran too fast, by a fifth at speed 6 and by half at speed 3, and went back to the start of its loop at every note, so songs built on it sounded wrong. It now goes on through notes that have no instrument number and keeps ProTracker's pace. Songs of your own that use `S $F0xx` will sound different, and need no new import.
 - Tone portamento and vibrato in both formats now have their real speed and depth at every pitch. Low notes used to glide too fast and high notes too slowly, and the vibrato was as wide at the bottom of the keyboard as at the top.
 - Arpeggios are in tune: each note is within a third of a cent of its semitone, where it could be 25 cents out.
 - MOD: sample offsets, retriggers, sample changes without a note, finetune commands and notes delayed past their row now do what ProTracker does with them, and slides stop at the top and bottom of its range.

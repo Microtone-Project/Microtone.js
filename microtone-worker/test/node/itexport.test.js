@@ -363,11 +363,11 @@ test("a 12-tone song writes no microtones, and an off-standard tuning detunes ev
 
 // ── instruments ─────────────────────────────────────────────────────────────
 
-test("an offset Impulse Tracker would ignore, and S $7Fxx, are left out and said", () => {
+test("an offset Impulse Tracker would ignore, and Z $DFxx, are left out and said", () => {
   // IT_M_EFF.INC InitCommandO: Oxx needs a note or an instrument number.
   const O = (arg) => ({ fx: OP.OP_O, arg });
   const r = exportItSong(project({
-    patterns: { 0: { 0: { note: C4, inst: 1, ...O(0x0200) }, 2: O(0x0500), 4: { note: C4, inst: 1, ...O(0) }, 6: { note: C4, inst: 1, ...O(0) }, 8: { fx: OP.OP_S, arg: 0x7f00 } } },
+    patterns: { 0: { 0: { note: C4, inst: 1, ...O(0x0200) }, 2: O(0x0500), 4: { note: C4, inst: 1, ...O(0) }, 6: { note: C4, inst: 1, ...O(0) }, 8: { fx: OP.OP_Z, arg: 0xdf00 } } },
     cues: [[0]], instruments: [inst1],
   }), 0);
   assert.deepEqual(codes(r.warnings), ["effect", "offset"]);
@@ -579,6 +579,24 @@ test("a glide is written on every row it goes on over, wherever there is room", 
   assert.deepEqual([jump.at(0, 3), jump.at(1, 0)], ["", ""], "the rows after a B are not played, nor is the cue");
   const brk = show({ 1: { note: far, fx: G, arg: 0x55 }, 2: { fx: C, arg: 0x20 } }, { 1: {} }, [[0], [1]]);
   assert.deepEqual([brk.at(0, 3), brk.at(1, 0x1f), brk.at(1, 0x20)], ["", "", "G04"], "a break goes on at its row");
+});
+
+test("a paused glide is a G that stops, and what is said of the plumbing is only what is lost", () => {
+  const G = 0x10, Z = 0x23, far = note(24);
+  const show = (cells) => {
+    const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1 }, ...cells } }, cues: [[0]], instruments: [inst1, { ...inst1, slot: 2 }] });
+    doc.upgradeToWideCells();
+    const r = exportItSong(doc, 0);
+    const { patterns } = readIt(r.bytes);
+    return { said: codes(r.warnings), at: (row) => { const c = patterns[0][row][0]; return [c.note ?? 0, c.fx ? String.fromCharCode(64 + c.fx) + c.arg.toString(16).toUpperCase().padStart(2, "0") : ""]; } };
+  };
+  const s = show({ 1: { note: far, fx: G, arg: 0x55 }, 3: { fx: Z, arg: 0xd000 }, 6: { fx: G, arg: 0x55 }, 7: { fx: Z, arg: 0xd000 },
+    9: { note: note(1), fx: G, arg: 0x55 } });
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((r) => s.at(r)[1]), ["G04", "G04", "", "", "", "G04", "", ""]);
+  assert.ok(s.at(9)[0] > 0 && s.at(9)[1].startsWith("G"), "a note after a pause is a new one, near as it is");
+  assert.deepEqual(s.said, []);
+  assert.deepEqual(show({ 2: { fx: Z, arg: 0xd234 } }).said, [], "one that is not defined does nothing here either");
+  assert.deepEqual(show({ 2: { inst: 2, fx: Z, arg: 0xd100 } }).said, ["effect"]);
 });
 
 test("a sample offset is the nearest $100, and never O00 for a real one", () => {

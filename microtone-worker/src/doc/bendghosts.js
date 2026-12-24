@@ -82,7 +82,8 @@ function shadowVoice(ts) {
     noteVal: 0x0000,
     amigaPeriod: -1.0,   // toneMode 1's integrator, seeded on first use
     linearFreq: -1.0,    // toneMode 2's, likewise
-    slideMode: 0, slideArg: 0,
+    slideMode: 0, slideArg: 0, volSlide: 0,
+    inst: null, tuning: null, // what the note plays (sampleTuning), for Z $D100
     tonePortaTarget: -1, tonePortaSpeed: 0,
     active: false,
     // volume — the NOTE axis only. `channel_vol` (M / N) is a second
@@ -167,7 +168,7 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       break;
     }
     case EffectOp.OP_D: {
-      // effects.c OP_D — fine forms land at tick 0, coarse arms slideMode 5.
+      // effects.c OP_D — fine forms land at tick 0, coarse arms volSlide.
       const arg = resolveArg(rawArg, v.mem.d);
       if (rawArg !== 0) v.mem.d = arg;
       const hi = (arg >>> 8) & 0xff;
@@ -180,9 +181,9 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       } else if (lo === 0xf && hin !== 0) {
         v.noteVolume = Math.min(v.noteVolume + hin * ts.volStep, ts.volMax); v.rowVolume = v.noteVolume;
       } else if (hin === 0 && lo !== 0) {
-        v.slideMode = 5; v.slideArg = -lo;
+        v.volSlide = -lo;
       } else if (lo === 0 && hin !== 0) {
-        v.slideMode = 5; v.slideArg = hin;
+        v.volSlide = hin;
       }
       slideBy15(ts, v, hi);
       break;
@@ -287,10 +288,12 @@ function applyBendEffect(ts, st, v, op, rawArg) {
       v.spatialTargetEl = ts.surroundModel === SURROUND_SPATIAL ? spatialArg[1] : 0.0;
       break;
     case EffectOp.OP_Z: {
-      // effects.c OP_Z — `$Ffxx` is the funk repeat and `$Exxx` the note's
-      // fadeout (neither spatial at all); `$0xxx` arms the great-circle slide
-      // for this row.
-      if ((rawArg & 0xf000) === 0xf000 || (rawArg & 0xf000) === 0xe000) break;
+      // effects.c OP_Z — `$Dxyz` is the plumbing, whose `$D000` stops a glide
+      // where it is; `$Ffxx` the funk repeat and `$Exxx` the note's fadeout
+      // (none of them spatial at all); `$0xxx` arms the great-circle slide for
+      // this row.
+      if (rawArg === 0xd000) v.tonePortaSpeed = 0;
+      if ((rawArg & 0xf000) >= 0xd000) break;
       if (ts.surroundModel === SURROUND_STEREO) break;
       const raw = rawArg & 0xfff;
       const arg = resolveArg(raw, v.mem.z);
@@ -344,7 +347,7 @@ function bendTick(ts, v) {
   }
 
   // Tone portamento (G / L) — runs until it ARRIVES, command or no command.
-  if (v.tonePortaTarget >= 0) {
+  if (v.tonePortaTarget >= 0 && v.tonePortaSpeed > 0) {
     const target = v.tonePortaTarget;
     const sp = v.tonePortaSpeed;
     if (ts.toneMode === 2) {
@@ -373,8 +376,8 @@ function bendTick(ts, v) {
   }
 
   // Volume slides (D coarse).
-  if (v.slideMode === 5) {
-    v.noteVolume = clamp(v.noteVolume + v.slideArg * ts.volStep, 0, ts.volMax);
+  if (v.volSlide !== 0) {
+    v.noteVolume = clamp(v.noteVolume + v.volSlide * ts.volStep, 0, ts.volMax);
     v.rowVolume = v.noteVolume;
   }
   // Vol-column slides (selectors 1/2, and K / L's nibbles).
@@ -420,6 +423,27 @@ function reseedNoteVolume(ts, st, v, inst) {
   st.volKnown = true;
 }
 
+/** The rate and detune an instrument has for a note: [Hz, note-word units], or
+ *  null where that is not a sample's to say. */
+function sampleTuning(inst, noteVal, vol) {
+  if (inst === null || inst.isMeta || inst.opl !== null || inst.psg !== null || inst.formant !== null) return null;
+  const p = inst.resolvePatch(noteVal, vol);
+  return p !== null ? [p.samplingRate, p.sampleDetune + p.dDetune]
+    : [inst.samplingRate, inst.sampleDetuneSigned + inst.dSampleDetune];
+}
+
+/** row.c take_sample — `Z $D100`: the sample the instrument has for `note`
+ *  takes over at the rate the last one ran at, so the pitch stands elsewhere. */
+function takeSample(ts, v, inst, note) {
+  const was = v.tuning;
+  v.inst = inst;
+  v.tuning = sampleTuning(inst, note, narrowVolAxis(ts, v.noteVolume));
+  if (was === null || v.tuning === null || !(was[0] > 0 && v.tuning[0] > 0)) return;
+  v.noteVal = clamp(v.noteVal + 4096 * Math.log2(was[0] / v.tuning[0]) + was[1] - v.tuning[1], 0x20, 0xffff);
+  v.amigaPeriod = -1.0;
+  v.linearFreq = -1.0;
+}
+
 /**
  * Seed the two instrument-owned axes on a trigger, the way triggerNote does
  * (trigger.c: the `noteVolume` seed, then the note-pan block gated on the row
@@ -429,6 +453,8 @@ function reseedNoteVolume(ts, st, v, inst) {
  * does.
  */
 function seedFromInstrument(ts, st, v, inst, instId, noteVal, volOverride) {
+  if (instId !== 0) v.inst = inst;
+  v.tuning = sampleTuning(v.inst, noteVal, narrowVolAxis(ts, volOverride >= 0 ? volOverride : v.noteVolume));
   // A metainstrument is several voices at once, each with its own default
   // volume and its own place: no single number describes the cell.
   if (instId !== 0 && inst !== null && inst.isMeta) {
@@ -489,7 +515,7 @@ function applyBendRow(ts, st, v, row, instruments) {
   // row.c "Reset per-row transient state" — every slide re-arms per row. The
   // portamento target does NOT: it is lane state that outlives the row,
   // which is why a G trail keeps going over rows carrying no command at all.
-  v.slideMode = 0; v.slideArg = 0;
+  v.slideMode = 0; v.slideArg = 0; v.volSlide = 0;
   v.volColSlideUp = 0; v.volColSlideDown = 0;
   v.panColSlideRight = 0; v.panColSlideLeft = 0;
   v.chanPanSlideRight = 0; v.chanPanSlideLeft = 0;
@@ -502,12 +528,14 @@ function applyBendRow(ts, st, v, row, instruments) {
   const note = row.note;
   // row.c reads toneG off the FIRST slot only, and so does this.
   const toneG = row.effect === EffectOp.OP_G || row.effect === EffectOp.OP_L;
+  const says = (arg) => (row.effect === EffectOp.OP_Z && row.effectArg === arg) || (row.effect2 === EffectOp.OP_Z && row.effectArg2 === arg);
+  const take = v.active && row.instrment !== 0 && says(0xd100);
   const volOverride = row.volumeEff === 0 ? row.volume : -1;
 
   if (note === 0x0000) {
     const pitchFx = row.effect === EffectOp.OP_E || row.effect === EffectOp.OP_F ||
       row.effect === EffectOp.OP_G;
-    if (row.instrment !== 0 && pitchFx && v.noteVal >= 0x20) {
+    if (row.instrment !== 0 && pitchFx && v.noteVal >= 0x20 && !take) {
       // Note 0 + instrument + a pitch effect triggers at the current pitch
       // (item 43), so the slide has something to move.
       v.active = true;
@@ -521,6 +549,7 @@ function applyBendRow(ts, st, v, row, instruments) {
         // Instrument byte alone: re-seed the note volume from the new record's
         // default without retriggering (row.c applyInstrumentChange).
         reseedNoteVolume(ts, st, v, inst);
+        if (take) takeSample(ts, v, inst, v.noteVal);
       }
     }
   } else if (note === 0x0002) {
@@ -536,6 +565,7 @@ function applyBendRow(ts, st, v, row, instruments) {
       // An instrument byte on a porta row reloads the default volume without
       // retriggering, same call as the note-less row above (row.c).
       if (row.instrment !== 0) reseedNoteVolume(ts, st, v, instOf(row.instrment));
+      if (take) takeSample(ts, v, instOf(row.instrment), note);
     } else {
       // A fresh trigger. Pitch is simulated in WRITTEN-note space: a
       // metainstrument's foreground sounds layer 0's detune above the written

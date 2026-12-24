@@ -270,7 +270,9 @@ ImpulseTracker does not do this: with Compatible Gxx off, an instrument number n
 
 That re-attack is what makes such a row audible at all once the previous note has been released. Clearing key-off without rewinding the envelope re-arms a sustain onto a playhead already sitting in its release tail, and the tail then holds the new note down at whatever level the release had reached — the row appears not to trigger, while starting playback from the row before it, where there is no sounding voice for the portamento to attach to, plays it correctly. FastTracker runs its whole `retrigEnvelopeVibrato` here, and all three of its parts (playheads, sustain, fadeout) are required.
 
-A note-less instrument byte does **not** re-attack. It is the same latch without the rewind, so a released note carries on releasing. `S $7F00` beside it is the rewind ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#s-7x00-note-instrument-actions)).
+A note-less instrument byte does **not** re-attack. It is the same latch without the rewind, so a released note carries on releasing. `Z $DF00` beside it is the rewind ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#z-dxyz-plumbing-commands)).
+
+**`Z $D100`** beside an instrument byte that strikes nothing, on a `G` or `L` note or alone, starts the new instrument's **sample** as well. The patch is resolved by the row's note where it has one, not by the pitch the lane stands at; the sample position goes to 0; and the lane's pitch moves by `4096 × log2(old_rate ÷ new_rate) + old_detune − new_detune` note-word units, the rates and detunes being the two active views', so that the playback rate carries on unbroken. A glide goes on from the pitch that gives. A byte that would strike the lane's note again beside an `E`, `F` or `G` does not. The command is not read where the lane plays a metainstrument, and starts no sample on an OPL, PSG or formant voice.
 
 ### 5.3 Trigger sequence
 
@@ -336,7 +338,7 @@ A carried envelope keeps its current *value* too — the walker re-reads it from
 
 #### 5.3.3 A strike that keeps the envelopes
 
-`S $7FFF` in either effect slot of a row makes its note a **kept** strike ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#s-7x00-note-instrument-actions)). It runs the whole sequence of §5.3, and then puts back what the voice had before it: each envelope's playhead, the key-off, the note fade, the fadeout multiplier, the fadeout step, and the gate and value of an envelope that was stopped. The conditions of §5.3.2 do not apply: a released note stays released. Where the active view changes with the strike, a playhead moves by time: the seconds it stood from the old envelope's first node are counted off in the new one, and past its end it stands on the last node. A kept strike of a note already let go fires and arms no release instrument (§5.10).
+`Z $DFFF` in either effect slot of a row makes its note a **kept** strike ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#z-dxyz-plumbing-commands)). It runs the whole sequence of §5.3, and then puts back what the voice had before it: each envelope's playhead, the key-off, the note fade, the fadeout multiplier, the fadeout step, and the gate and value of an envelope that was stopped. The conditions of §5.3.2 do not apply: a released note stays released. Where the active view changes with the strike, a playhead moves by time: the seconds it stood from the old envelope's first node are counted off in the new one, and past its end it stands on the last node. A kept strike of a note already let go fires and arms no release instrument (§5.10).
 
 It is a kept strike only where the lane is sounding a sampled note and the new note is one; otherwise the row's note is struck as any other.
 
@@ -1339,7 +1341,7 @@ The second group is what the KEY flag is for: Taud's sustain pedal is a New Note
 - **Panning**: the lane's, with the note's own pan offset; a release instrument's zone pan seeds it as a trigger's does.
 - **Kinds**: a plain instrument is one voice; a Layered metainstrument one voice per layer its zones pick (strict layering applied), each at its layer's pitch, mix gain and pan as a trigger would place it; an FM rack ([§5.5.1](#5-5-1-type-4-fm-racks)) a rack, its operators with it. Other metainstrument types sound nothing.
 
-**Following the lane.** A release fired from the note the lane is still playing — not one fired from a note already handed to the background — **follows the lane's pitch commands** until the lane strikes a new note: the bend a player gives the string after the key is let go reaches what is still ringing. On each row the lane's `E` and `F` (coarse and fine, with the argument the lane resolved from its memory) apply to every following voice as they apply to the lane's own; a `G` or `L` with a note aims each following voice at that note plus the voice's own place against the struck note (a layer's detune; a fixed-pitch layer does not follow), at the lane's portamento speed. The motion runs in the tick pass as the lane's does ([§6](#6-the-tick-pass), steps 2 and 3, and a fine slide's step glided across the row), before the background pass, so an FM release's operators hear their rack's pitch in the same tick. A note struck on the lane ends the following of every earlier release on the lane; they ring on where they are.
+**Following the lane.** A release fired from the note the lane is still playing — not one fired from a note already handed to the background — **follows the lane's pitch commands** until the lane strikes a new note: the bend a player gives the string after the key is let go reaches what is still ringing. On each row the lane's `E` and `F` (coarse and fine, with the argument the lane resolved from its memory) apply to every following voice as they apply to the lane's own; a `G` or `L` with a note aims each following voice at that note plus the voice's own place against the struck note (a layer's detune; a fixed-pitch layer does not follow), at the lane's portamento speed, and `Z $D000` pauses them with the lane. The motion runs in the tick pass as the lane's does ([§6](#6-the-tick-pass), steps 2 and 3, and a fine slide's step glided across the row), before the background pass, so an FM release's operators hear their rack's pitch in the same tick. A note struck on the lane ends the following of every earlier release on the lane; they ring on where they are.
 
 The let-go note **sounds on through its release**: while a release follows the lane, a `G` or `L` with a note and no instrument byte is a portamento of that note even when the lane's own voice has gone quiet — it sets the following voices' targets and triggers nothing, where on a lane with nothing following it would start the lane again at the note. With an instrument byte the row strikes a note, as any note with an instrument does. A glide that starts a quiet lane again with no instrument byte (a lyric syllable's, [§5.5.3](#lyric-instruments)) where nothing follows strikes nothing either: it is neither fired nor armed. Nothing else the row says — volume, panning, vibrato, arpeggio — reaches a release.
 
@@ -1413,12 +1415,12 @@ A tick's work is done in two parts, at its two boundaries ([§2.2](#2-2-order-of
 
 ### The effects
 
-For each foreground voice, in order:
+First, once at playhead scope: the invert loop's step ([§8.4](#8-4-invert-loop-and-funk-repeat)), on the ticks it counts. Then, for each foreground voice, in order:
 
 1. If the voice is inactive, only the retrigger (step 13) can act on it.
 2. **Pitch slides** (`E`, `F` coarse) on ticks after the first, in the current tone mode.
-3. **Tone portamento** on ticks after the first: step toward the target and stop exactly on it, in note space or Hz space per the tone mode. The target and the speed belong to the lane, not to the row: a glide **goes on by itself** over rows without a `G` until it arrives or a new note is struck, a key-off included. A `G` without a note only sets the speed — its argument, or for `$0000` the lane's last, which leaves the glide as it is — and a `G` or `L` with one sets the target. No source tracker's glide outlasts its command; this one does on purpose.
-4. **Volume slides** — the effect-column coarse slide and the volume-column slides — on ticks after the first.
+3. **Tone portamento** on ticks after the first: step toward the target and stop exactly on it, in note space or Hz space per the tone mode. The target and the speed belong to the lane, not to the row: a glide **goes on by itself** over rows without a `G` until it arrives or a new note is struck, a key-off included. A `G` without a note only sets the speed — its argument, or for `$0000` the lane's last, which leaves the glide as it is — and a `G` or `L` with one sets the target. `Z $D000` sets the speed to 0 and leaves the target and `G`'s memory: the glide is paused, steps nowhere, and goes on with the next `G` or `L`. No source tracker's glide outlasts its command; this one does on purpose.
+4. **Volume slides** — the effect-column coarse slide and the volume-column slides — on ticks after the first. The effect-column one is a register of its own: a `D` beside an `E` or `F` in the cell's other slot runs with it. Of two coarse slides of one kind in a cell, the second slot's counts.
 5. **Lane-volume slide** (`N`), the **pan-column slides** (note axis) and effect `P`'s slide (lane axis), on ticks after the first.
 6. **Spatial slide** (`Z`) on ticks after the first ([§11.5](#11-5-the-z-slide)).
 7. **Tremor** (`I`), on every tick: if the current phase has lasted its number of ticks, change phase and count from 0; count this tick; while off, force the row volume to 0, and while on set it back to the note volume. The count runs on from row to row.
@@ -1458,7 +1460,7 @@ For each foreground voice, in order:
 
 A note's first tick therefore plays the first value of each envelope, its second tick the value one tick in, and the pitch and the filter of a tick (step 14 above) read the envelopes as they stand at its start.
 
-Then, once per tick at playhead scope: the invert-loop mask advance and the funk-repeat walk, and the sample modifications. Finally the background voices' four envelopes and fadeouts, and fully faded ghosts are reaped.
+Then, once per tick at playhead scope: the funk-repeat walk and the sample modifications. Finally the background voices' four envelopes and fadeouts, and fully faded ghosts are reaped.
 
 ### 6.1 Auto-vibrato
 
@@ -1605,7 +1607,7 @@ A note fade (`$0003`, a New Note Action or a Duplicate Check that fades) starts 
 - **Clear: the fade-out begins at the key-off**, under whatever the volume envelope does meanwhile. This is FastTracker 2's rule.
 - **Set: the fade-out waits for the volume envelope**, as in Impulse Tracker (`UpdateVolumeEnvelope`). A volume envelope that is present, switched on (`S $77`) and has **no LOOP region** is played to its last node first; there the note fades, **whether or not it has been let go**. A key held in a SUSTAIN region never gets there. One whose last node is 0 ends there by the cut rule ([§7.2](#7-2-the-volume-and-pan-walker)) and has nothing to fade. An envelope that is absent, off, or has a LOOP region cannot be waited for, and the fade-out begins at the key-off.
 
-Whether a voice fades is read each tick from where its envelope stands, never latched: an envelope put back to its start (`S $7F00`) stops a fade its end had begun. The bit is the instrument's, read when a note takes its record, and holds for the volume envelope and the fade-out of any Ixmp patch of it; a ghost keeps it.
+Whether a voice fades is read each tick from where its envelope stands, never latched: an envelope put back to its start (`Z $DF00`) stops a fade its end had begun. The bit is the instrument's, read when a note takes its record, and holds for the volume envelope and the fade-out of any Ixmp patch of it; a ghost keeps it.
 
 ## 8. The sampler
 
@@ -1722,9 +1724,9 @@ The cubic overshoots between bytes: beside an edge into a flat run by 4⁄54 of 
 
 ### 8.4 Invert loop and funk repeat
 
-ProTracker's `EFx` is two effects that were never the same one. **Invert loop** (PT 1.1B onwards) is `S $F0xx` and grinds a progressive inversion through the loop's bytes; **funk repeat** (PT 1.0C, whose step body 1.1B threw away) is `Z $F0xx` and hops the loop itself through the sample, leaving every byte alone. They share the speed ladder — an 8-bit accumulator, a table of increments, one step whenever bit 7 of the sum is set, and a reset to zero rather than a subtraction, so the period is exact and free of jitter — and nothing else. Both are per-tick, both are non-destructive here, and both **MAY** run on one voice at once.
+ProTracker's `EFx` is two effects that were never the same one. **Invert loop** (PT 1.1B onwards) is `S $F0xx` and grinds a progressive inversion through the loop's bytes; **funk repeat** (PT 1.0C, whose step body 1.1B threw away) is `Z $F0xx` and hops the loop itself through the sample, leaving every byte alone. They share the speed ladder — an 8-bit accumulator, a table of increments, one step whenever bit 7 of the sum is set, and a reset to zero rather than a subtraction, so the period is exact and free of jitter — and nothing else. Both step by the tick (the invert loop as the tick begins, before its other effects; the funk repeat as it ends), both are non-destructive here, and both **MAY** run on one voice at once.
 
-**Invert loop** keeps a per-instrument bit mask over the loop region. On each step it toggles the mask bit at the current write position, which advances cyclically through the loop; sample bytes whose mask bit is set read inverted. The write position resets on a fresh trigger; the speed and accumulator persist.
+**Invert loop** keeps a per-instrument bit mask over the loop region. On each step it toggles the mask bit at the current write position, which advances cyclically through the loop; sample bytes whose mask bit is set read inverted. It counts on every tick but a row's first; that one counts where the row holds the `S $F0xx`, and when a pattern delay plays the row again. The write position goes back to the loop's start wherever a row names an instrument — with a note, on a tone portamento, or alone — and **MUST** stay where it is under a note that names none. The speed and the accumulator persist, and no `S $F0xx` clears the accumulator.
 
 The loop the mask covers is the **active** one — an Ixmp patch replaces the base record's loop points, and the mask is sized and indexed against whichever loop the voice is actually sounding. A step taken against a loop of another length than the mask's starts a fresh, cleared mask sized for that loop. A **read** against a loop of another length sees no inversion and **MUST NOT** change the mask: reading is free of side effects, so whether an engine visits its voices sample by sample or each voice over a whole span, every voice hears the same bytes. The mask is instrument-scope runtime state and **MUST** be cleared on a transport reset, or a replay will start from a scrambled sample.
 
@@ -1736,7 +1738,7 @@ The restart that installs a moved window is a **step discontinuity** — the rea
 
 The two random spellings keep a **second** pointer: the walk steps forward deterministically and the sounding pointer is a throw measured from it, re-measured from the walk on every step and never from where the last throw landed. Feeding one throw into the next builds a random walk instead, whose spread grows without bound until the narrowest rung of the ladder is the widest — the same rule, and the same reason, as the sample modifications' jumps and scatters ([§8.5](#8-5-sample-modifications)). A throw that would leave the grid is clamped, which is safe only because the walk under it keeps moving.
 
-Both pointers and the window return to the instrument's own loop on a fresh trigger; the speed, the walk selector and the accumulator persist, as invert loop's speed does. Funk repeat's accumulator persists further still: unlike `S $F0xx`'s it is **not** cleared when the command is rewritten or switched off, which is ProTracker's own behaviour and is what makes the ladder a running phase rather than a period counter. An NNA ghost inherits the window it was displaced with — its position is inside it — but not the walk. All of it is voice-scope runtime state and **MUST** be cleared on a transport reset.
+Both pointers and the window return to the instrument's own loop on a fresh trigger; the speed, the walk selector and the accumulator persist, as invert loop's speed and accumulator do. Neither accumulator is cleared when the command is rewritten or switched off, which is ProTracker's own behaviour and is what makes the ladder a running phase rather than a period counter. An NNA ghost inherits the window it was displaced with — its position is inside it — but not the walk. All of it is voice-scope runtime state and **MUST** be cleared on a transport reset.
 
 ### 8.5 Sample modifications
 
@@ -2346,6 +2348,7 @@ Opcodes are base-36 digit values: `0`…`9` are `$00`…`$09` and `A`…`Z` are 
 | `B` / `C` | Playhead | Order jump / pattern break, both resolved at row end |
 | `V` / `W` | Playhead | Set / slide the song global volume |
 | `4` / `X` / `Z $0xxx` | Voice | Spatial target, position and slide — ignored entirely in a stereo song |
+| `Z $D000` / `Z $D100` / `Z $DFxx` | Voice | Plumbing for imported songs: pause the tone portamento ([§6](#6-the-tick-pass)), take the row's instrument without a strike ([§5.2](#5-2-note-events)), place the envelopes ([§5.3.3](#5-3-3-a-strike-that-keeps-the-envelopes)). Every other `Z $Dxyz` **MUST** be ignored |
 | `Z $Ffxx` | Voice | Funk repeat: walk the sounding loop window through the sample, `$f` picking the hop ([§8.4](#8-4-invert-loop-and-funk-repeat)) — a sampler command, live in every song |
 
 ## 17. Conformance summary

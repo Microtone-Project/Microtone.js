@@ -613,6 +613,17 @@ test("a glide is written on every row it goes on over, and finished later where 
   assert.equal(r.warnings.find((w) => w.code === "glide"), undefined, "the volume's row was made good");
 });
 
+test("a paused glide is a 3xx that stops, and the note after it a new one", () => {
+  const G = 0x10, Z = 0x23;
+  const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1 }, 1: { note: note(11), fx: G, arg: 0x0040 }, 3: { fx: Z, arg: 0xd000 },
+    6: { fx: G, arg: 0x0040 }, 7: { fx: Z, arg: 0xd000 }, 9: { note: note(1), fx: G, arg: 0x0040 } } }, cues: [[0]], instruments: [inst1] });
+  doc.upgradeToWideCells();
+  const r = exportModSong(doc, 0), at = (row) => { const o = 1084 + row * 16; return [((r.bytes[o] & 15) << 8) | r.bytes[o + 1], r.bytes[o + 2] & 15]; };
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map((row) => at(row)[1]), [3, 3, 0, 0, 0, 3, 0, 0, 3]);
+  assert.ok(at(9)[0] > at(1)[0], "its own period");
+  assert.deepEqual(codes(r.warnings), ["rounded"], "the speeds, to whole periods; nothing is lost");
+});
+
 test("an OPL instrument is bounced into a looped sample at the engine's level", () => {
   const doc = project({
     patterns: { 0: { 0: { note: C4, inst: 1 }, 16: { note: note(4) } } },

@@ -3116,7 +3116,7 @@ export default {
   "pal.fx.R.n": "Tremolo",
   "pal.fx.R.a": "$xxyy — x speed, y depth",
   "pal.fx.S.n": "Special",
-  "pal.fx.S.a": "$Dx.. delay · $Cx.. cut@tick · $Bx.. loop · $80xx pan ($8xxx = 9-bit angle in surround songs) · $1x gliss · $3/4/5 waveforms · $6x/$Ex delays · $7x NNA/env · $7Fxx envelopes at tick xx ($00 start over, $FF keep them under this note) · $Fx invert loop · $Axxx instrument sound control: $Afgr vowel (formant) · registers (PSG) · $Apsd operator p's vibrato (FM rack) · $9xxx formant control: $90kx nasalised n, r-coloured r, k moves into the coda and holds it · $91xx the note's glide time",
+  "pal.fx.S.a": "$Dx.. delay · $Cx.. cut@tick · $Bx.. loop · $80xx pan ($8xxx = 9-bit angle in surround songs) · $1x gliss · $3/4/5 waveforms · $6x/$Ex delays · $7x NNA/env · $Fx invert loop · $Axxx instrument sound control: $Afgr vowel (formant) · registers (PSG) · $Apsd operator p's vibrato (FM rack) · $9xxx formant control: $90kx nasalised n, r-coloured r, k moves into the coda and holds it · $91xx the note's glide time",
   "pal.fx.T.n": "Tempo",
   "pal.fx.T.a": "$xx00 BPM=xx+25 · xx>0: $FFxx BPM=xx+280, $FExx xx+535, $FDxx xx+790, $FCxx xx+1045 (max 1048) · $000y/$001y slide",
   "pal.fx.U.n": "Fine vibrato",
@@ -3129,8 +3129,8 @@ export default {
   "pal.fx.X.a": "$eeaa — place the source: aa azimuth (00 left, 40 front, 80 right, C0 behind), ee elevation (signed, 80 = −90°) · surround songs only",
   "pal.fx.Y.n": "Panbrello",
   "pal.fx.Y.a": "$xxyy — x speed, y depth",
-  "pal.fx.Z.n": "Pan slide · fadeout · funk",
-  "pal.fx.Z.a": "$0xxx slide toward the 4-command target at xxx/16 azimuth units per tick ($0000 recalls, surround songs only) · $Exxx the sounding note's fadeout step, xxx in the instrument's Fadeout units ($400 cuts in one tick, $000 never fades), until its next note · $Ffxx funk repeat: hop the loop through the sample, xx on the invert-loop ladder ($80 every tick, $40 every other one, $00 off) · f = hop: $0-3 forward, $4-7 backward, $8-B forward with each landing jittered by up to an eighth of the sweep, $C-F thrown anywhere, each in whole/half/quarter/eighth blocks · needs a short loop",
+  "pal.fx.Z.n": "Pan slide · plumbing · fadeout · funk",
+  "pal.fx.Z.a": "$0xxx slide toward the 4-command target at xxx/16 azimuth units per tick ($0000 recalls, surround songs only) · $Dxyz plumbing, for imported songs: $D000 pauses a glide (G $0000 goes on with it), $D100 changes to the row's instrument without striking the note, $DFxx places the envelopes as FastTracker 2 does (not for new songs) · $Exxx the sounding note's fadeout step, xxx in the instrument's Fadeout units ($400 cuts in one tick, $000 never fades), until its next note · $Ffxx funk repeat: hop the loop through the sample, xx on the invert-loop ladder ($80 every tick, $40 every other one, $00 off) · f = hop: $0-3 forward, $4-7 backward, $8-B forward with each landing jittered by up to an eighth of the sweep, $C-F thrown anywhere, each in whole/half/quarter/eighth blocks · needs a short loop",
 
   // Item 162: `:` — argument extension, Format 3 (wide-cell) patterns only.
   // .a is shown when `:` isn't (yet) paired with something that reads it;

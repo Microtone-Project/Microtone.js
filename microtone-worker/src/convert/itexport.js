@@ -473,7 +473,7 @@ function effectColumn(cell, st, ctx) {
       const s = (n) => ({ fx: fx("S"), arg: (n << 4) | x });
       switch (sub) {
         case 0x7:
-          if (x === 0xf) { drop("S $7Fxx"); return null; }     // IT has no word for it
+          if (x === 0xf) return null;           // no command of Taud's
           return s(sub);
         case 0x1: case 0xb:
           return s(sub);
@@ -523,6 +523,12 @@ function effectColumn(cell, st, ctx) {
       return { fx: fx("V"), arg: Math.min(0x80, Math.round(hi / 2)) };
     case OP.OP_COLON:
       return null; // an interrupt's argument, or an extension IT has no use for
+    case OP.OP_Z:
+      // (upgrade.js liftPlumbing took the others: a glide stops here with its command, and
+      // one beside an instrument number takes the note's sample by itself, the
+      // header having no Compatible Gxx.)
+      drop(hi === 0xd1 ? "Z $D100" : hi === 0xdf ? "Z $DFxx" : "Z");
+      return null;
     default:
       drop(opChar(op));
       return null;
@@ -1027,12 +1033,16 @@ export function exportItSong(doc, songIndex, opts = {}) {
           referenced.add(cell.inst);
         }
         const commanded = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
-        // The importer ends a glide Impulse Tracker leaves unfinished at the
-        // very pitch its row gets to. IT still knows the note it was after.
+        // Where a row has no room for the pause, the importer ends a glide
+        // Impulse Tracker leaves unfinished at the very pitch its row gets to.
+        // IT still knows the note it was after. (One that was paused gets its
+        // next note as a new one.)
+        const rested = st.rested;
+        if (cell.paused) st.rested = true; else if (commanded || cell.note >= 0x20) st.rested = false;
         const gets = ((cell.fx === OP.OP_G && cell.arg) || st.mem.g) * glides.steps[c][r];
         const upTo = commanded && at !== null && cell.note >= 0x20 && !onTwelveToneGrid(cell.note) &&
           Math.abs(Math.abs(cell.note - at) - gets) < 1 ? Math.sign(cell.note - at) : 0;
-        const stopsShort = upTo !== 0 && st.goal !== null && (st.goal - cell.note) * upTo > 0;
+        const stopsShort = upTo !== 0 && !rested && st.goal !== null && (st.goal - cell.note) * upTo > 0;
         // …or, where no row has named one, any note past that place will do, as
         // long as the glide ends here.
         const next = rows[r + 1];
