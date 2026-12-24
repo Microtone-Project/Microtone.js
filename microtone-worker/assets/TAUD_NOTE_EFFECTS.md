@@ -163,7 +163,7 @@ A pattern is a rectangular grid of rows and lanes; each cell holds one note even
 
 ProTracker and FastTracker 2 rest the oscillators, the tremor and the slide by 15 there, and ScreamTracker 3 the oscillators. A converter scales an oscillator's speed to match ([H](#h-xxyy-vibrato-with-speed-xx-and-depth-yy)) and writes a slide by 15 in the volume column; the rest is an accepted difference.
 
-Impulse Tracker's rule holds for how `Q` counts and for what `S $Ex00` repeats as well. The **one deliberate exception** is that `Q` starts a sample again that has already run out, where Impulse Tracker's strikes nothing ([Q](#q-xy00-retrigger-note-every-y-ticks-with-volume-modifier-x)).
+Impulse Tracker's rule holds for how `Q` counts and for what `S $Ex00` repeats as well. There are **two deliberate exceptions**. `Q` starts a sample again that has already run out, where Impulse Tracker's strikes nothing ([Q](#q-xy00-retrigger-note-every-y-ticks-with-volume-modifier-x)). And every struck note starts the vibrato over, so that one which comes in later sets out from the note's own pitch; Impulse Tracker's starts over only at a note with a vibrato beside it.
 
 ## 6. Default parameters at song start
 
@@ -714,7 +714,7 @@ on every tick of the row (including tick 0):
             retrigger
 ```
 
-**A sample that has run out is struck again too**, as in ProTracker and FastTracker 2. This is the one place where Taud departs from Impulse Tracker's Q on purpose: a converter can leave a strike out, but cannot write several into one cell ([Engine Spec §6](TAUD_ENGINE_SPEC.md#the-one-exception-to-impulse-tracker-s-rule)).
+**A sample that has run out is struck again too**, as in ProTracker and FastTracker 2. This is the one place where Taud departs from Impulse Tracker's Q on purpose: a converter can leave a strike out, but cannot write several into one cell ([Engine Spec §6](TAUD_ENGINE_SPEC.md#the-two-exceptions-to-impulse-tracker-s-rule)).
 
 The volume modifier table, **computed with arithmetic (no LUT)**, is below; each added or subtracted amount is multiplied by `VOL_STEP`:
 
@@ -1476,7 +1476,7 @@ Smooth random is the shape of a synthesiser's "smooth random" LFO, such as Logic
 | Impulse Tracker `S3x` | `S $3000` | `S $3100` | `S $3900` | `S $3300` |
 | Impulse Tracker `S3x`, Old Effects on | `S $3080` | `S $3800` | `S $3A00` | `S $3300` |
 
-ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
+ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Its vibrato starts over only at a note with `H` or `U` beside it, Taud's at every note: that is on purpose, and a converter leaves it so. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
 
 A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and FastTracker 2 need for their deepest vibratos on high notes. A converter **SHOULD** write the bit only there, and **MUST** then write the `S $3xyy` of the lane's next vibrato that is not so deep without it.
 
@@ -1486,7 +1486,7 @@ A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and Fa
 
 **Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, which is the vibrato's alone and reserved here. A positive LFO raises the volume.
 
-**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only).
+**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only), but no note restarts its tremolo: a converter **SHOULD** write the form that keeps the phase (`S $4400` for the sine) beside every `R`.
 
 **Implementation.** As for `S $3xyy`, but applied to R's separate state (`tremolo_waveform`, `tremolo_retrigger`, and tremolo `lfo_pos`).
 

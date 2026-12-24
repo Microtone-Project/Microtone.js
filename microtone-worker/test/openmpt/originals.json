@@ -1,5 +1,5 @@
 {
- "commit": "a8a8c8c763",
+ "commit": "6492dcac1f-dirty",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -14,11 +14,11 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.37,
-    0.35
+    0.39,
+    0.24
    ],
    "spectral": [
-    0.999,
+    0.998,
     0.993
    ],
    "lagMs": 0,
@@ -28,8 +28,8 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.61,
-    0.43
+    0.62,
+    0.42
    ],
    "spectral": [
     0.997,
@@ -56,12 +56,12 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    1.38,
-    2.3
+    0.32,
+    0.72
    ],
    "spectral": [
     0.368,
-    0.962
+    0.969
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -70,12 +70,12 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    4.8,
-    1.85
+    2.85,
+    0.19
    ],
    "spectral": [
-    0.992,
-    0.996
+    0.996,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -84,8 +84,8 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    5.03,
-    5.07
+    5.04,
+    5.06
    ],
    "spectral": [
     0.958,
@@ -95,15 +95,15 @@
    "since": "3f96d49916"
   },
   "it/DoubleSlide.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    3.36,
+    3.35,
     3.43
    ],
    "spectral": [
-    0.81,
-    0.915
+    0.834,
+    0.939
    ],
    "lagMs": 0,
    "since": "3f96d49916"
@@ -112,40 +112,40 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.41,
-    0.6
+    0.4,
+    0.54
    ],
    "spectral": [
     0.977,
-    0.979
+    0.982
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/EnvLoopEscape.it": {
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.31,
-    0.29
+    0.24,
+    0.25
    ],
    "spectral": [
-    0.995,
-    0.994
+    0.997,
+    0.991
    ],
    "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/EnvLoops.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.38,
-    0.33
+    0.99,
+    1.03
    ],
    "spectral": [
-    0.998,
-    0.995
+    0.999,
+    0.994
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -168,12 +168,12 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.25,
-    0.11
+    0.31,
+    0.4
    ],
    "spectral": [
-    1,
-    0.999
+    0.999,
+    0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -182,12 +182,12 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.14,
-    0.61
+    0.97,
+    0.42
    ],
    "spectral": [
-    0.987,
-    0.988
+    0.991,
+    0.991
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -196,26 +196,26 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    2.4,
-    0.83
+    2.18,
+    0.32
    ],
    "spectral": [
-    0.982,
-    0.991
+    0.977,
+    0.99
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/FilterPortaSmpChange-InsMode.it": {
    "program": "it214",
    "verdict": "fail",
    "level": [
-    9.72,
-    9.36
+    10.63,
+    10.44
    ],
    "spectral": [
-    0.952,
-    0.952
+    0.949,
+    0.949
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -224,12 +224,12 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    8.78,
-    8.2
+    9.38,
+    9.38
    ],
    "spectral": [
-    0.808,
-    0.807
+    0.813,
+    0.814
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -238,28 +238,28 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    11.67,
-    11.67
+    11.9,
+    11.91
    ],
    "spectral": [
-    0.82,
-    0.82
+    0.819,
+    0.819
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/FineVolColSlide.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.2,
-    0.18
+    0.13,
+    0.11
    ],
    "spectral": [
-    1,
-    1
+    0.999,
+    0.999
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/GlobalVolFirstTick.it": {
@@ -278,17 +278,17 @@
   },
   "it/GlobalVolume-Macro.it": {
    "program": "it214",
-   "verdict": "fail",
+   "verdict": "approximate",
    "level": [
-    6.36,
-    3.38
+    5.67,
+    0.32
    ],
    "spectral": [
-    0.868,
+    0.867,
     0.992
    ],
    "lagMs": 0,
-   "since": "3f96d49916"
+   "since": "6492dcac1f-dirty"
   },
   "it/InitialNoteMemory.it": {
    "program": "it214",
@@ -322,8 +322,8 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    4.21,
-    4.21
+    6.89,
+    6.89
    ],
    "spectral": [
     0.706,
@@ -336,8 +336,8 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    4.27,
-    2.99
+    4.3,
+    0.24
    ],
    "spectral": [
     0.988,
@@ -351,7 +351,7 @@
    "verdict": "pass",
    "level": [
     0.22,
-    0.25
+    0.27
    ],
    "spectral": [
     0.985,
@@ -364,8 +364,8 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.08,
-    0.12
+    0.07,
+    0.14
    ],
    "spectral": [
     0.999,
@@ -375,15 +375,15 @@
    "since": "9385b1fe4f"
   },
   "it/LoopBreak.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    2.09,
-    3.63
+    2.4,
+    3.21
    ],
    "spectral": [
     0.997,
-    0.997
+    0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -406,8 +406,8 @@
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    0.14,
-    0.24
+    0.13,
+    0.33
    ],
    "spectral": [
     0.777,
@@ -420,11 +420,11 @@
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    0.14,
-    0.23
+    0.12,
+    0.33
    ],
    "spectral": [
-    0.77,
+    0.769,
     0.98
    ],
    "lagMs": 0,
@@ -434,12 +434,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    33.93,
-    34.71
+    33.76,
+    34.95
    ],
    "spectral": [
     0,
-    0
+    0.162
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -448,8 +448,8 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    23.93,
-    24.06
+    23.92,
+    24.07
    ],
    "spectral": [
     0.799,
@@ -459,43 +459,43 @@
    "since": "9385b1fe4f"
   },
   "it/NoMap.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "pass",
    "level": [
-    0.85,
-    0.19
+    0.8,
+    0.16
    ],
    "spectral": [
-    0.979,
+    0.977,
     1
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/NoMapEffects.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.96,
-    0.44
+    1.02,
+    0.25
    ],
    "spectral": [
-    0.98,
-    0.976
+    0.998,
+    0.994
    ],
-   "lagMs": 20,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/NoSlide.it": {
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.46,
-    0.44
+    0.53,
+    0.15
    ],
    "spectral": [
-    0.994,
-    0.999
+    0.995,
+    1
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -546,12 +546,12 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    2.63,
-    1.23
+    3,
+    0.61
    ],
    "spectral": [
-    0.989,
-    0.994
+    0.984,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -560,8 +560,8 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.45,
-    0.47
+    1.51,
+    0.3
    ],
    "spectral": [
     0.991,
@@ -571,17 +571,17 @@
    "since": "3f96d49916"
   },
   "it/OffsetWithInstr.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "fail",
    "level": [
-    37.6,
-    37.72
+    37.7,
+    37.84
    ],
    "spectral": [
     0.779,
     0.778
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PanReset.it": {
@@ -616,22 +616,22 @@
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    20.71,
-    7.56
+    21.17,
+    8.85
    ],
    "spectral": [
-    0.806,
-    0.817
+    0.795,
+    0.738
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PatternDelay-NoteDelay.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.76,
-    0.66
+    0.58,
+    0.26
    ],
    "spectral": [
     0.997,
@@ -644,8 +644,8 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.49,
-    0.4
+    0.41,
+    0.12
    ],
    "spectral": [
     0.999,
@@ -658,14 +658,14 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.88,
-    0.83
+    0.76,
+    0.73
    ],
    "spectral": [
     0.95,
     0.998
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PitchPanReset.it": {
@@ -683,43 +683,43 @@
    "since": "9385b1fe4f"
   },
   "it/PortaCutCompat.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.31,
-    1.45
+    1.67,
+    1.42
    ],
    "spectral": [
-    0.994,
-    0.994
+    0.995,
+    0.996
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PortaInsNum.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    0.51,
-    0.34
+    0.42,
+    0.14
    ],
    "spectral": [
-    0.892,
-    0.999
+    0.896,
+    0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PortaInsNumCompat.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "approximate",
    "level": [
     0.84,
-    0.19
+    0.14
    ],
    "spectral": [
-    0.839,
-    0.998
+    0.836,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -728,11 +728,11 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.45,
-    0.33
+    0.92,
+    0.5
    ],
    "spectral": [
-    0.997,
+    0.996,
     0.999
    ],
    "lagMs": 0,
@@ -743,7 +743,7 @@
    "verdict": "pass",
    "level": [
     0.25,
-    0.2
+    0.19
    ],
    "spectral": [
     0.98,
@@ -757,39 +757,39 @@
    "verdict": "fail",
    "level": [
     30.65,
-    30.37
+    30.53
    ],
    "spectral": [
     0.279,
-    0.282
+    0.283
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/PortaSample.it": {
-   "program": "it214",
-   "verdict": "approximate",
+   "program": "it214sb",
+   "verdict": "pass",
    "level": [
-    0.6,
-    0.61
+    0.51,
+    0.13
    ],
    "spectral": [
-    0.931,
-    0.992
+    0.957,
+    1
    ],
    "lagMs": 0,
-   "since": "3f96d49916"
+   "since": "6492dcac1f-dirty"
   },
   "it/PortaSampleCompat.it": {
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.04,
-    0.78
+    0.62,
+    0.22
    ],
    "spectral": [
-    0.963,
-    0.999
+    0.972,
+    1
    ],
    "lagMs": 0,
    "since": "3f96d49916"
@@ -798,40 +798,40 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    12.92,
-    17.45
+    14.08,
+    18.53
    ],
    "spectral": [
-    0.911,
-    0.8
+    0.918,
+    0.818
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/RandomWaveform.it": {
    "program": "it214",
-   "verdict": "approximate",
+   "verdict": "fail",
    "level": [
-    4.56,
-    5.22
+    5.59,
+    6.15
    ],
    "spectral": [
-    0.988,
-    0.982
+    0.985,
+    0.979
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "6492dcac1f-dirty"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    16.1,
-    2.36
+    16.15,
+    3.53
    ],
    "spectral": [
-    0.99,
-    0.985
+    0.989,
+    0.982
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -854,12 +854,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0,
-    30.19
+    30.77,
+    33.1
    ],
    "spectral": [
-    1,
-    0
+    0,
+    0.136
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -882,8 +882,8 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.24,
-    0.27
+    1.1,
+    0.22
    ],
    "spectral": [
     0.997,
@@ -893,15 +893,15 @@
    "since": "9385b1fe4f"
   },
   "it/SampleSustainAfterPorta.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "pass",
    "level": [
-    0.68,
-    0.39
+    0.67,
+    0.18
    ],
    "spectral": [
-    0.942,
-    0.987
+    0.946,
+    0.988
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -910,11 +910,11 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.55,
-    0.32
+    0.52,
+    0.1
    ],
    "spectral": [
-    0.994,
+    0.992,
     0.99
    ],
    "lagMs": 0,
@@ -924,26 +924,26 @@
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    6.71,
-    0.37
+    6.68,
+    0.41
    ],
    "spectral": [
-    0.853,
+    0.85,
     0.996
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/SlideDelay.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "fail",
    "level": [
-    17.29,
-    15.89
+    17.35,
+    17.12
    ],
    "spectral": [
-    0.633,
-    0.616
+    0.702,
+    0.697
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -952,7 +952,7 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.85,
+    0.88,
     0.85
    ],
    "spectral": [
@@ -980,12 +980,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.97,
-    1
+    0.88,
+    0.84
    ],
    "spectral": [
-    0.995,
-    0.986
+    0.998,
+    0.989
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1008,11 +1008,11 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.27,
-    0.28
+    0.2,
+    0.19
    ],
    "spectral": [
-    0.997,
+    0.998,
     0.997
    ],
    "lagMs": 0,
@@ -1064,12 +1064,12 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    30.17,
-    30.23
+    30.18,
+    30.24
    ],
    "spectral": [
     0.579,
-    0.588
+    0.589
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1092,12 +1092,12 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    3.44,
-    3.1
+    3.2,
+    2.78
    ],
    "spectral": [
-    0.99,
-    0.991
+    0.989,
+    0.99
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1120,7 +1120,7 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.41,
+    0.4,
     0.43
    ],
    "spectral": [
@@ -1135,7 +1135,7 @@
    "verdict": "pass",
    "level": [
     0.32,
-    0.17
+    0.15
    ],
    "spectral": [
     0.998,
@@ -1148,14 +1148,14 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.64,
-    1.17
+    0.5,
+    0.82
    ],
    "spectral": [
-    0.972,
-    0.962
+    0.982,
+    0.974
    ],
-   "lagMs": 20,
+   "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/extreme-filter-test-1.it": {
@@ -1190,8 +1190,8 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.12,
-    0.31
+    0.22,
+    0.14
    ],
    "spectral": [
     0.998,
@@ -1202,27 +1202,27 @@
   },
   "it/filter-nna.it": {
    "program": "it214",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    3.37,
-    2.11
+    0.16,
+    0.09
    ],
    "spectral": [
     1,
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "6492dcac1f-dirty"
   },
   "it/filter-reset-carry.it": {
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.61,
-    0.56
+    0.31,
+    0.12
    ],
    "spectral": [
-    0.994,
+    0.995,
     1
    ],
    "lagMs": 0,
@@ -1246,12 +1246,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.28,
-    0.31
+    0.31,
+    0.19
    ],
    "spectral": [
-    0.999,
-    0.998
+    0.997,
+    0.996
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1260,12 +1260,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.17,
-    1.12
+    1.22,
+    0.98
    ],
    "spectral": [
     0.981,
-    0.994
+    0.995
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1274,8 +1274,8 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.75,
-    0.43
+    0.63,
+    0.24
    ],
    "spectral": [
     0.997,
@@ -1288,12 +1288,12 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.59,
-    0.57
+    0.14,
+    0.11
    ],
    "spectral": [
     0.998,
-    0.998
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1316,26 +1316,26 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.78,
-    0.65
+    0.91,
+    0.1
    ],
    "spectral": [
-    0.965,
-    0.99
+    0.96,
+    0.997
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/gxsmp2.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "approximate",
    "level": [
-    2.15,
-    0.45
+    2.76,
+    0.37
    ],
    "spectral": [
-    0.92,
-    0.997
+    0.935,
+    1
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1344,11 +1344,11 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.1,
-    1.24
+    1.05,
+    1.29
    ],
    "spectral": [
-    0.962,
+    0.963,
     0.989
    ],
    "lagMs": 0,
@@ -1358,14 +1358,14 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.37,
-    0.45
+    0.24,
+    0.2
    ],
    "spectral": [
-    0.996,
-    0.999
+    0.998,
+    1
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/ins-oc.it": {
@@ -1373,21 +1373,21 @@
    "verdict": "fail",
    "level": [
     8.6,
-    1.9
+    1.76
    ],
    "spectral": [
-    0.875,
-    0.943
+    0.874,
+    0.944
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/ins-ox.it": {
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    4.8,
-    1.24
+    4.72,
+    1.21
    ],
    "spectral": [
     0.901,
@@ -1400,12 +1400,12 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    6.45,
-    1.59
+    6.39,
+    1.57
    ],
    "spectral": [
     0.9,
-    0.949
+    0.95
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1414,26 +1414,26 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.49,
-    1.5
+    0.45,
+    1.46
    ],
    "spectral": [
     0.993,
     0.964
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/macro-lastnote.it": {
    "program": "it214",
    "verdict": "fail",
    "level": [
-    27.58,
-    27.6
+    29.29,
+    29.29
    ],
    "spectral": [
     0.89,
-    0.88
+    0.879
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1442,8 +1442,8 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.98,
-    0.62
+    0.84,
+    0.39
    ],
    "spectral": [
     0.999,
@@ -1456,12 +1456,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.53,
-    0.58
+    0.38,
+    0.34
    ],
    "spectral": [
-    0.999,
-    0.999
+    0.994,
+    0.995
    ],
    "lagMs": 0,
    "since": "3f96d49916"
@@ -1470,11 +1470,11 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    2.57,
-    2.84
+    2.29,
+    2.85
    ],
    "spectral": [
-    0.949,
+    0.95,
     0.951
    ],
    "lagMs": 0,
@@ -1498,50 +1498,50 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.43,
-    1.21
+    1.18,
+    1.26
    ],
    "spectral": [
-    0.988,
-    0.947
+    0.989,
+    0.946
    ],
    "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/s77.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.98,
-    0.71
+    0.68,
+    0.39
    ],
    "spectral": [
-    0.988,
+    0.998,
     0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/s7xinsnum.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "pass",
    "level": [
-    0.82,
-    0.75
+    0.46,
+    0.21
    ],
    "spectral": [
-    0.992,
-    0.987
+    0.994,
+    0.994
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/sbx-priority.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "approximate",
    "level": [
-    2.88,
-    2.93
+    3.14,
+    3.25
    ],
    "spectral": [
     0.991,
@@ -1554,12 +1554,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.6,
-    0.76
+    0.75,
+    0.62
    ],
    "spectral": [
-    0.995,
-    0.968
+    0.997,
+    0.969
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1568,12 +1568,12 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    1.91,
-    5.59
+    2.38,
+    5.72
    ],
    "spectral": [
     0.989,
-    0.904
+    0.906
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1596,8 +1596,8 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    5.19,
-    5.06
+    5.2,
+    5.04
    ],
    "spectral": [
     0.995,
@@ -1639,7 +1639,7 @@
    "verdict": "fail",
    "level": [
     8.47,
-    8.47
+    8.46
    ],
    "spectral": [
     0.931,
@@ -1663,71 +1663,71 @@
    "since": "9385b1fe4f"
   },
   "it/tickdelay.it": {
-   "program": "it214",
+   "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    4.44,
-    4.16
+    3.64,
+    4.61
    ],
    "spectral": [
-    0.986,
-    0.975
+    0.991,
+    0.976
    ],
    "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/tremolo.it": {
    "program": "it214",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    5.89,
-    2.19
+    1.86,
+    0.38
    ],
    "spectral": [
-    0.989,
-    0.991
+    0.99,
+    0.99
+   ],
+   "lagMs": 0,
+   "since": "6492dcac1f-dirty"
+  },
+  "it/vibrato-oldfx.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    0.43,
+    0.38
+   ],
+   "spectral": [
+    0.957,
+    0.988
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
-  "it/vibrato-oldfx.it": {
+  "it/vibrato.it": {
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.65,
-    0.62
+    0.34,
+    0.34
    ],
    "spectral": [
-    0.956,
-    0.988
+    0.98,
+    0.979
    ],
-   "lagMs": -10,
-   "since": "9385b1fe4f"
-  },
-  "it/vibrato.it": {
-   "program": "it214sb",
-   "verdict": "pass",
-   "level": [
-    0.36,
-    0.4
-   ],
-   "spectral": [
-    0.983,
-    0.982
-   ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "it/vol-env-carry.it": {
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    3.76,
-    0.89
+    4.39,
+    0.5
    ],
    "spectral": [
     0.983,
-    0.999
+    1
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1750,12 +1750,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.36,
-    1.62
+    0.1,
+    0.1
    ],
    "spectral": [
-    0.949,
-    0.992
+    0.95,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1764,12 +1764,12 @@
    "program": "pt2",
    "verdict": "fail",
    "level": [
-    1.73,
-    1.48
+    1.45,
+    0.78
    ],
    "spectral": [
-    0.532,
-    0.932
+    0.496,
+    0.926
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1778,12 +1778,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.16,
-    0.88
+    0.77,
+    0.51
    ],
    "spectral": [
     0.987,
-    0.995
+    0.996
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
@@ -1792,12 +1792,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.19,
-    0.61
+    1.2,
+    0.52
    ],
    "spectral": [
-    0.995,
-    0.998
+    0.997,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1806,12 +1806,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.09,
-    1.05
+    0.97,
+    0.94
    ],
    "spectral": [
-    0.998,
-    0.998
+    0.999,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1820,12 +1820,12 @@
    "program": "pt2",
    "verdict": "approximate",
    "level": [
-    1.63,
-    1.04
+    1.36,
+    0.65
    ],
    "spectral": [
-    0.861,
-    0.984
+    0.854,
+    0.989
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
@@ -1834,12 +1834,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.91,
-    1.91
+    0.47,
+    0.41
    ],
    "spectral": [
-    0.992,
-    0.992
+    0.994,
+    0.994
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1862,12 +1862,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.27,
-    1.3
+    0.62,
+    0.57
    ],
    "spectral": [
-    0.981,
-    0.98
+    0.994,
+    0.993
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
@@ -1876,12 +1876,12 @@
    "program": "pt2",
    "verdict": "approximate",
    "level": [
-    4.46,
-    2.78
+    4.28,
+    2.52
    ],
    "spectral": [
-    0.956,
-    0.984
+    0.968,
+    0.992
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1890,12 +1890,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.17,
-    1.01
+    0.65,
+    0.44
    ],
    "spectral": [
-    0.992,
-    0.997
+    0.995,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1904,12 +1904,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.79,
-    0.9
+    0.78,
+    0.61
    ],
    "spectral": [
-    0.979,
-    0.984
+    0.991,
+    0.994
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
@@ -1918,12 +1918,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1,
-    0.93
+    0.92,
+    0.89
    ],
    "spectral": [
-    0.989,
-    0.99
+    0.996,
+    0.997
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1932,12 +1932,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.81,
-    0.7
+    0.34,
+    0.26
    ],
    "spectral": [
-    0.987,
-    0.987
+    0.998,
+    0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1946,12 +1946,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.21,
-    1.18
+    0.95,
+    0.92
    ],
    "spectral": [
-    0.993,
-    0.994
+    0.995,
+    0.996
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1960,12 +1960,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.24,
-    1.24
+    0.4,
+    0.36
    ],
    "spectral": [
-    0.989,
-    0.989
+    0.993,
+    0.993
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1975,11 +1975,11 @@
    "verdict": "pass",
    "level": [
     1.56,
-    1.03
+    1.05
    ],
    "spectral": [
-    0.99,
-    0.989
+    0.994,
+    0.995
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1988,12 +1988,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.65,
-    0.55
+    0.4,
+    0.39
    ],
    "spectral": [
     0.989,
-    0.996
+    0.997
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -2002,12 +2002,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.89,
-    1.9
+    0.14,
+    0.14
    ],
    "spectral": [
-    0.996,
-    0.996
+    0.997,
+    0.997
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -2016,12 +2016,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.99,
-    1.03
+    0.56,
+    0.47
    ],
    "spectral": [
-    0.997,
-    0.999
+    0.999,
+    1
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
@@ -2030,11 +2030,11 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    2.27,
-    1.32
+    2.17,
+    1.14
    ],
    "spectral": [
-    0.963,
+    0.961,
     0.991
    ],
    "lagMs": 0,
@@ -2044,12 +2044,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.2,
-    1.27
+    0.96,
+    1.05
    ],
    "spectral": [
-    0.993,
-    0.987
+    0.995,
+    0.986
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
@@ -2058,12 +2058,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.48,
-    0.39
+    0.34,
+    0.22
    ],
    "spectral": [
-    0.994,
-    0.994
+    0.998,
+    0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"

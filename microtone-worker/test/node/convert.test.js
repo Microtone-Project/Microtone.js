@@ -2665,6 +2665,19 @@ test("it2taud: vibrato and panbrello as deep and as fast as Impulse Tracker's, a
   assert.deepEqual(itEffects(doc).slice(0, 6), ["H44", "U4F", "U8F", "Y44", "Y1F", "J37"]);
 });
 
+test("it2taud: no note starts a tremolo over, whatever its waveform, and the export says it back", () => {
+  // CommandR alone moves IT's tremolo (IT_M_EFF.INC); recorded in tremolo.it.
+  const R = 18, S = 19, D = 4;
+  const doc = parseTaud(convert("tremkeep.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP], patterns: [
+    [{ row: 0, ch: 0, note: 60, smp: 1, cmd: R, info: 0x44 }, { row: 1, ch: 0, note: 60, smp: 1, cmd: R, info: 0 },
+      { row: 2, ch: 0, cmd: S, info: 0x41 }, { row: 3, ch: 0, note: 60, smp: 1, cmd: R, info: 0 },
+      { row: 4, ch: 0, cmd: S, info: 0x46 }, { row: 5, ch: 0, cmd: R, info: 0 }, { row: 6, ch: 0, cmd: D, info: 0x10 }]] }) }));
+  const TR = 0x1b, TS = 0x1c;
+  assert.deepEqual(laneCells(doc, 0).slice(0, 7).map((c) => [c.op, c.op2 ? c.arg2 : c.op === TS ? c.arg : 0]),
+    [[TR, 0x4400], [TR, 0x4400], [TS, 0x4500], [TR, 0x4500], [0, 0], [TR, 0x4500], [0x0d, 0]], "S46 is none of IT's");
+  assert.deepEqual(itEffects(doc).slice(0, 4), ["R44", "R44", "S41", "R44"]);
+});
+
 test("it2taud: a vibrato in both columns is one, at twice the speed and as deep as both", () => {
   // CommandH runs for each and the bends add up (IT_M_EFF.INC; VibratoDouble.it).
   const H = 8, D = 4, K = 11, U = 21, TH = 0x11, TK = 0x14, TU = 0x1e, TD = 0x0d;

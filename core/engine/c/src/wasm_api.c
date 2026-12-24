@@ -547,8 +547,8 @@ const float *tw_analysis_ring(const TaudEngine *e) { return e->analysisTap != NU
 
 /** Switch the stem-export tap on or off. While on, each rendered chunk
  *  leaves a log of every voice's pre-pan mono contribution to every frame —
- *  tw_stem_log, tw_stem_count entries of {i32 frame, lane, top, sub, patch,
- *  pad; f64 value} — in the order the mixer added them. */
+ *  tw_stem_log, tw_stem_count entries of {i32 frame, lane, top, sub, patch;
+ *  f32 pan; f64 value} — in the order the mixer added them. */
 TW_EXPORT(tw_set_stem_tap)
 void tw_set_stem_tap(TaudEngine *e, int on) { e->stemTap = on != 0; e->stemCount = 0; }
 

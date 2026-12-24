@@ -412,7 +412,7 @@ static void stem_push(TaudEngine *e, int frame, int lane, const TaudVoice *v, do
     it->top = v->displayInst != 0 ? v->displayInst : v->instrumentId;
     it->sub = v->instrumentId;
     it->patch = v->activePatchIndex;
-    it->pad = 0;
+    it->pan = e->spatial == NULL ? (float)v->panLawPan : -1.0f;
     it->value = value;
 }
 

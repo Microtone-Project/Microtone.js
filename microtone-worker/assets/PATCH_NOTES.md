@@ -78,6 +78,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - MOD: imported songs are 16 cents lower, the pitch most players and most Amigas give them. **Export .MOD…** takes either.
 - Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune.
 - Fixed: vibrato in an imported `.it` was one and a half times too deep, tremolo twice, and panbrello twice as deep and four times too fast. In an `.xm` vibrato was too shallow and a little too fast.
+- Fixed: in an imported `.it`, every new note started a tremolo over. It now runs on across notes, as in Impulse Tracker: the `S $4400` beside each `R` says so.
 - Fixed: the pan slide `Pxy` in an imported `.it` moved at a quarter of its speed, and in an `.xm` the pan stuck at the edge after sliding there.
 - Fixed: songs that fade out with a global volume slide faded at half the speed in an imported `.it` and at a quarter in an `.xm`, so many ended abruptly and far too loud. **Export .IT…** writes them at the right speed too.
 - Fixed: in an imported `.it`, a released note could ring on to the end of the song when another note followed it before its volume envelope had ended.

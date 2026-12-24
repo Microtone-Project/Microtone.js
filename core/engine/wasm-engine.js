@@ -985,12 +985,13 @@ export class WasmTaudEngine {
   }
 
   /**
-   * Stem-export tap: an object with `add(voice, lane, frame, sample)`, or null.
+   * Stem-export tap: an object with `add(voice, lane, frame, sample, pan)`, or null.
    * While one is set the engine logs every voice's pre-pan mono contribution
    * to each frame of a chunk, and after the chunk they are handed to `add` in
    * the order the mixer made them. `voice` there is not an engine voice but a
    * stand-in carrying what a stem is routed by — displayInst, instrumentId,
-   * activePatchIndex — and whatever the tap memoises on it.
+   * activePatchIndex — and whatever the tap memoises on it. `pan` is the pan
+   * the voice was mixed at, 0…255 with its glide, or -1 off stereo.
    */
   get stemBus() { return this._stemBus; }
   set stemBus(bus) {
@@ -1007,6 +1008,7 @@ export class WasmTaudEngine {
     const buf = x.memory.buffer;
     const ints = new Int32Array(buf, p, count * 8);
     const vals = new Float64Array(buf, p, count * 4);
+    const pans = new Float32Array(buf, p, count * 8);
     const bus = this._stemBus;
     const voices = this._stemVoices;
     for (let i = 0; i < count; i++) {
@@ -1020,7 +1022,7 @@ export class WasmTaudEngine {
         v = { displayInst: top, instrumentId: sub, activePatchIndex: patch, stemKey: -1, stemIndex: -1 };
         voices.set(key, v);
       }
-      bus.add(v, lane, ints[o], vals[i * 4 + 3]);
+      bus.add(v, lane, ints[o], vals[i * 4 + 3], pans[o + 5]);
     }
   }
 }

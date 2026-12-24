@@ -475,10 +475,10 @@ function effectColumn(cell, st, ctx) {
           return s(sub);
         case 0x3: case 0x4: case 0x5: {
           // IT has no keep-the-phase variant (it ignores S34 and up); its
-          // panbrello always keeps it.
+          // tremolo and panbrello always keep it.
           const { wave, keep } = lfoWaveOfCommand(a);
           const w = itLfoWave(wave);
-          if (!w.exact || (keep && sub !== 5)) rounded();
+          if (!w.exact || (keep && sub === 3)) rounded();
           return { fx: fx("S"), arg: (sub << 4) | w.x };
         }
         case 0x6: case 0xc: case 0xe:
@@ -1057,7 +1057,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
           const sub2 = (cell.lfo2 >>> 12) & 0xf;
           const { wave, keep } = lfoWaveOfCommand(cell.lfo2);
           const w = itLfoWave(wave);
-          const exact = w.exact && (!keep || sub2 === 5);
+          const exact = w.exact && (!keep || sub2 !== 3);
           if (exact && w.x === st.wave[sub2 - 3]) { /* already in force */ }
           else if (main === null) { main = { fx: fx("S"), arg: (sub2 << 4) | w.x }; if (!exact) rounded(); }
           else lfoLost++;

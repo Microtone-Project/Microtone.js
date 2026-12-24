@@ -982,7 +982,7 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
-                 'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'vib_wide', 'pan_wave', 'clock',
+                 'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'vib_wide', 'trem_wave', 'pan_wave', 'clock',
                  'place', 'pitch', 'glided')
     def __init__(self):
         # The row's (ticks but the first ones, ticks): what Old Effects'
@@ -998,6 +998,7 @@ class ITRow:
         self.place = self.pitch = None
         self.glided = False         # a glide written as a strike (unglide_sample_switches)
         # The channel's S5x waveform, on a row with a Y.
+        self.trem_wave  = None      # the same for a tremolo's S4x and a panbrello's S5x
         self.pan_wave   = None
         self.note       = -1        # -1=empty, 0-119=pitch, IT_NOTE_*
         self.inst       = 0         # 1-based
@@ -1327,12 +1328,16 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         if sub in (0x3, 0x4, 0x5):
             # Vibrato, tremolo or panbrello waveform. IT takes 0…3 only and IGNORES the rest
             # (IT_M_EFF.INC InitCommandS3x/S4x/S5x: `Cmp AL, 3; JA`): there is
-            # no keep-the-phase variant, so S34 and up are dropped. A panbrello
-            # always keeps it: no note restarts one (InitCommandY), only S5x.
+            # no keep-the-phase variant, so S34 and up are dropped. A tremolo and
+            # a panbrello always keep it: no note restarts one (InitCommandR,
+            # InitCommandY), only S5x the panbrello.
+            # A vibrato starts over in IT only at a note with H or U beside it
+            # (InitCommandH), in Taud at every note: left so ON PURPOSE
+            # (TAUD_CONVERSION_NOTES 1.12).
             if val > 3:
                 return (TOP_NONE, 0, None, None)
             wave = it_vibrato_wave(val, old_effects) if sub == 0x3 else IT_LFO_WAVES[val]
-            return (TOP_S, lfo_s_arg(sub, wave, keep=sub == 0x5), None, None)
+            return (TOP_S, lfo_s_arg(sub, wave, keep=sub != 0x3), None, None)
         if sub in (0x1, 0x2, 0xB, 0xD, 0xE):
             return (TOP_S, (sub << 12) | (val << 8), None, None)
         if sub == 0x8:
@@ -1986,9 +1991,11 @@ def mark_vibrato_waves_it(cue_patterns: list, num_channels: int, old_effects: bo
     plays a shape other than Taud's default sine that shape's S3x value.
     build_pattern_it writes it beside the vibrato as S $3x — under Old Effects
     always, IT's DEFAULT sine then bending down first — so playback started
-    later still hears it. A Y has its S5x beside it always: Taud restarts a
-    panbrello at a note unless told not to, and IT never does."""
+    later still hears it. An R has its S4x beside it always and a Y its S5x: Taud
+    restarts a tremolo and a panbrello at a note unless told not to, and IT
+    never does (tremolo.it)."""
     wave = [0] * num_channels
+    trem_wave = [0] * num_channels
     pan_wave = [0] * num_channels
     for grid, rows in cue_patterns:
         for r in range(rows):
@@ -1999,9 +2006,14 @@ def mark_vibrato_waves_it(cue_patterns: list, num_channels: int, old_effects: bo
                 if cell.effect == EFF_S and ((cell.effect_arg >> 4) & 0xF) == 0x3 \
                         and (cell.effect_arg & 0xF) <= 3:
                     wave[ch] = cell.effect_arg & 0xF
+                elif cell.effect == EFF_S and ((cell.effect_arg >> 4) & 0xF) == 0x4 \
+                        and (cell.effect_arg & 0xF) <= 3:
+                    trem_wave[ch] = cell.effect_arg & 0xF
                 elif cell.effect == EFF_S and ((cell.effect_arg >> 4) & 0xF) == 0x5 \
                         and (cell.effect_arg & 0xF) <= 3:
                     pan_wave[ch] = cell.effect_arg & 0xF
+                elif cell.effect == EFF_R:
+                    cell.trem_wave = trem_wave[ch]
                 elif cell.effect == EFF_Y:
                     cell.pan_wave = pan_wave[ch]
                 if (cell.effect in (EFF_H, EFF_U, EFF_K)
@@ -3481,6 +3493,8 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
                 op2, arg2 = TOP_S, lfo_s_arg(3, it_vibrato_wave(cell.vib_wave, old_effects)) | cell.vib_wide
             else:
                 vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+        if cell.trem_wave is not None and op == TOP_R and op2 == TOP_NONE:
+            op2, arg2 = TOP_S, lfo_s_arg(4, IT_LFO_WAVES[cell.trem_wave], keep=True)
         if cell.pan_wave is not None and op == TOP_Y and op2 == TOP_NONE:
             op2, arg2 = TOP_S, lfo_s_arg(5, IT_LFO_WAVES[cell.pan_wave], keep=True)
 

@@ -1515,9 +1515,12 @@ typedef struct TaudHarmVoice {
 
 /* One voice's contribution to one frame, as the stem exporter routes it: the
  * lane it belongs to (a ghost's is the lane that spawned it), the instrument
- * the pattern named and the one actually sounding, and its Ixmp patch. */
+ * the pattern named and the one actually sounding, and its Ixmp patch. `value`
+ * is ahead of the pan, and `pan` the pan it was mixed at (0…255, its glide
+ * included; -1 where the song renders for speakers or a scene). */
 typedef struct TaudStemEntry {
-    int32_t frame, lane, top, sub, patch, pad;
+    int32_t frame, lane, top, sub, patch;
+    float pan;
     double value;
 } TaudStemEntry;
 

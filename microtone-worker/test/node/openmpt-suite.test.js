@@ -15,13 +15,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, JUDGE, ORIGINALS_AT, runSuite, recordOf, listTests, renderDoc, DOC, analyse, panLawOf,
+  SUITE_DIR, RESULTS, NOTES, FORMATS, RANK, JUDGE, ORIGINALS_AT, runSuite, recordOf, listTests, renderDoc, DOC, WORK_DIR, analyse, panLawOf, panGains,
+  renderOurs,
 } from "../../tools/openmpt-suite.js";
 import { runOriginals } from "../../tools/openmpt-originals.js";
+import { makeIt, SQUARE } from "../fixtures/it.js";
 
 const have = (cmd, args) => spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
 const suiteHere = existsSync(join(SUITE_DIR, "wiki", "IT.wiki")) &&
@@ -61,41 +63,41 @@ test("OPENMPT_TEST_SUITE.md is the page results.json and notes.json make", { ski
     "regenerate with: node tools/openmpt-suite.js doc");
 });
 
-// libopenmpt pans MOD, S3M and IT linearly, Taud at constant power, and the
-// engine keeps its law (TODO 415): the harness reads a linear render as the
-// same voices at constant power, band by band, normalised at the centre.
-test("a linearly panned render reads as the same voices at constant power", () => {
-  const N = 48000;
-  const render = (voices, law) => {
-    const pcm = new Float32Array(N * 2);
-    for (const { hz, x } of voices) {
-      const [l, r] = law === "linear" ? [1 - x, x]
-        : [Math.SQRT1_2 * Math.cos(Math.PI / 2 * x), Math.SQRT1_2 * Math.sin(Math.PI / 2 * x)];
-      for (let i = 0; i < N; i++) {
-        const v = 0.25 * Math.sin(2 * Math.PI * hz * i / 48000);
-        pcm[2 * i] += l * v; pcm[2 * i + 1] += r * v;
-      }
-    }
-    return pcm;
-  };
-  const level = (a, s) => a.sides[s].db[50];
-  const cases = [
-    [{ hz: 440, x: 0.5 }], [{ hz: 440, x: 0.25 }], [{ hz: 440, x: 0.8 }], [{ hz: 440, x: 0 }],
-    // two hard-panned voices in their own bands are not one centred voice
-    [{ hz: 440, x: 0 }, { hz: 3000, x: 1 }],
-  ];
-  for (const voices of cases) {
-    const mapped = analyse(render(voices, "linear"), N, "linear");
-    const power = analyse(render(voices, "power"), N);
-    for (const s of [0, 1]) {
-      if (level(power, s) < -60) continue;
-      assert.ok(Math.abs(level(mapped, s) - level(power, s)) < 0.1,
-        `${JSON.stringify(voices)} side ${s}: ${level(mapped, s).toFixed(2)} against ${level(power, s).toFixed(2)} dB`);
-    }
+// libopenmpt and the originals pan MOD and IT linearly, Taud at constant power,
+// and the engine keeps its law (TODO 415): the harness renders ours with its
+// voices at the other's law (panGains), from the engine's stem tap.
+test("our voices are played at the reference's pan law, two hard-panned twins as two", { skip: !have("python3", ["--version"]) && "no python3" }, async () => {
+  mkdirSync(WORK_DIR, { recursive: true });
+  const work = mkdtempSync(join(WORK_DIR, "panlaw-"));
+  try {
+    const X = 24, sample = { data: SQUARE, loop: true, vol: 32, c5: 16726 };
+    /** Both sides' levels, dB, of one held note a channel at IT's pans 0…64. */
+    const levels = async (pans, law) => {
+      const cells = pans.flatMap((p, ch) => [{ row: 0, ch, note: 60, smp: 1, cmd: X, info: Math.min(255, p * 4) }]);
+      const src = join(work, "pan.it");
+      writeFileSync(src, makeIt({ channels: 2, samples: [sample], patterns: [cells] }));
+      const { pcm } = await renderOurs(src, "it", work, 1, law), a = analyse(pcm, pcm.length / 2);
+      return a.sides.map((s) => s.db[50]);
+    };
+    const [centre] = await levels([32], "power"), full = centre + 20 * Math.log10(Math.SQRT2);    // the voice ahead of its pan
+    const near = (got, gains, what) => got.forEach((db, c) => {
+      const want = Math.max(-80, full + 20 * Math.log10(gains[c] + 1e-9));
+      if (want > -50) assert.ok(Math.abs(db - want) < 0.02, `${what}, side ${c}: ${db.toFixed(2)} against ${want.toFixed(2)} dB`);
+      else assert.ok(db < -45, `${what}, side ${c}: ${db.toFixed(2)} dB`);
+    });
+    const linear = (x) => [Math.SQRT2 * (1 - x), Math.SQRT2 * x];
+    for (const p of [0, 8, 16, 32, 52]) near(await levels([p], "linear"), linear(p / 64), `a voice at ${p}`);
+    // Two of the same, hard left (0) and hard right (255 of 256: a hair is left).
+    near(await levels([0, 64], "linear"), [Math.SQRT2 * 257 / 256, Math.SQRT2 * 255 / 256], "twins, linear");
+    const t = Math.PI * 255 / 512;
+    near(await levels([0, 64], "power"), [1 + Math.cos(t), Math.sin(t)], "twins at our own law");
+    // An XM's pan came through FT2's square root: linear is its square.
+    const [l, r] = panGains("xm", "linear")(64);
+    assert.ok(Math.abs(l / r - (Math.cos(Math.PI / 8) / Math.sin(Math.PI / 8)) ** 2) < 1e-9);
+    assert.equal(panGains("xm", "power"), null);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
-  const centre = render([{ hz: 440, x: 0.5 }], "linear");
-  assert.ok(Math.abs(level(analyse(centre, N, "linear"), 0) - level(analyse(centre, N), 0)) < 0.01,
-    "a centred voice keeps its level");
 });
 
 test("an XM's pan law goes by the tracker that wrote it, as libopenmpt's does", () => {

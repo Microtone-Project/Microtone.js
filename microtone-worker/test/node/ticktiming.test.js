@@ -70,6 +70,18 @@ test("the oscillators step, then are read, on every tick of the row", () => {
   assert.deepEqual(perTick(play(fx(OP.OP_Y, 0x4440)), 12, (v) => v.panbrelloOffset), ticks.map((t) => (at(t, 0x44) * 0x40) >> 7));
 });
 
+test("every struck note starts the vibrato over, one without a vibrato beside it too; a rest does not", () => {
+  const at = (t) => (PARTS.lfoSampleWide(((t + 1) * 0x44) % LFO_PHASE_STEPS, 0) * 0x40) >> 6;
+  const H = [[OP.OP_H, 0x4440]];
+  /** The vibrato of row 3, after one on row 0 and what stands on row 2. */
+  const late = (row2, wave = 0x3000) => perTick(play({ 0: { note: C4, fx: [...H, [OP.OP_S, wave]] }, 2: row2, 3: { fx: H } }), 24, (v) => v.renderPitch - C4).slice(18);
+  const from = (t) => [0, 1, 2, 3, 4, 5].map((k) => at(t + k));
+  assert.notDeepEqual(from(0), from(6));
+  assert.deepEqual(late({ note: C4 }), from(0), "from the note's own pitch: not Impulse Tracker's rule, on purpose (spec §6)");
+  assert.deepEqual(late({}), from(6), "the same note: on from where it stood");
+  assert.deepEqual(late({ note: C4 }, 0x3400), from(6), "S $3400 keeps the phase over a note");
+});
+
 test("S $3xyy's bit 6 makes the lane's vibrato four times as wide, till the next S $3x", () => {
   const at = (t) => PARTS.lfoSampleWide(((t + 1) * 0x44) % LFO_PHASE_STEPS, 0);
   const run = (op, arg, wave, next) => perTick(play({ 0: { note: C4, fx: [[op, arg], [OP.OP_S, wave]] }, 1: { fx: next } }), 12, (v) => v.renderPitch - C4);
