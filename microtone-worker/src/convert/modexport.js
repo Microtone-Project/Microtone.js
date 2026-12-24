@@ -8,16 +8,18 @@
 // Two kinds of finding come back with every song:
 //
 // - ERRORS are the prerequisites. Any one of them stops the export: more than
-//   four lanes with music on them, pitch slides not in Amiga periods, a tempo
-//   or speed out of ProTracker's range, an effect it has no word for, a
-//   metainstrument (an OPL or PSG instrument is not one of those: it is
-//   bounced into a sample, see modchip.js).
+//   four lanes with music on them, pitch slides not in Amiga periods, an
+//   effect ProTracker has no word for, a metainstrument (an OPL or PSG
+//   instrument is not one of those: it is bounced into a sample, see
+//   modchip.js), speeds or tempi so far apart that no scaling brings them all
+//   into ProTracker's range.
 // - WARNINGS are what the module will not keep exactly: a microtonal song (its
 //   notes become raw Amiga periods, which ProTracker plays but other trackers
 //   may not; a song written in the Amiga periods notation writes its periods
 //   as they are, and says so only when one is off ProTracker's table), notes
-//   beyond ProTracker's three octaves, column commands that
-//   shared a row with an effect, arguments rounded to fit.
+//   beyond ProTracker's three octaves, a speed or tempo past ProTracker's, for
+//   which the song is retimed or its rows folded (moduletempo.js), column
+//   commands that shared a row with an effect, arguments rounded to fit.
 //
 // Both are {code, args, count, where} records, so the UI words them (lang/).
 //
@@ -34,6 +36,7 @@ import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import { resample } from "../doc/wavelab.js";
 import { laneGlides, GlideDebt } from "./glides.js";
+import { inTempo } from "./moduletempo.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 
 export const MOD_CHANNELS = 4;
@@ -172,6 +175,42 @@ export function playedRows(doc, songIndex, word, rowLimit) {
   return out;
 }
 
+/** The commands that say where a song goes and how fast. Beside another effect
+ *  in a cell, one of these goes on another channel of its row. */
+const SONG_COMMANDS = new Set([OP.OP_A, OP.OP_B, OP.OP_C, OP.OP_T]);
+export const songCommand = (op, arg) => SONG_COMMANDS.has(op) || (op === OP.OP_S && arg >>> 12 === 0xe);
+
+/** The pattern loop commands (`S $Bx`) in the two slots of a cell: [{x, second}]. */
+export const loopsIn = (cell) => [[cell.fx, cell.arg], cell.second ?? [0, 0]]
+  .flatMap(([op, arg], k) => (op === OP.OP_S && arg >>> 12 === 0xb ? [{ x: (arg >>> 8) & 0xf, second: k === 1 }] : []));
+
+/**
+ * The pattern loops of one lane in one cue, where one of its commands stands
+ * beside another effect: `list` is [{r, x, second}], in order. They have to stay
+ * together, a tracker's channels each looping by themselves, so all go to a
+ * channel with room for them and no loop of its own; without one the effect
+ * beside gives way. A loop of a single row, two commands in one cell, becomes a
+ * row delay, which lasts as long. `on`: {channels, free(ch, r), loops(ch), clear(ch,
+ * r), put(ch, r, kind: "loop" or "delay", x)}. Returns those of the list that an
+ * effect gave way to.
+ */
+export function settleLoops(list, own, on) {
+  const one = (r) => list.filter((q) => q.r === r);
+  for (const { r } of list.filter((q) => q.second)) {
+    const here = one(r);
+    if (here.length < 2 || here[0].x !== 0 || here[1].x === 0) continue;
+    on.put(own, r, "delay", here[1].x);
+    list = list.filter((q) => q.r !== r);
+  }
+  if (!list.some((q) => q.second)) return [];
+  const to = on.channels.find((ch) => ch !== own && !on.loops(ch) && list.every((q) => on.free(ch, q.r)));
+  for (const q of list) {
+    if (to !== undefined && !q.second) on.clear(own, q.r);
+    if (to !== undefined || q.second) on.put(to ?? own, q.r, "loop", q.x);
+  }
+  return to === undefined ? list.filter((q) => q.second) : [];
+}
+
 /** True when the cell makes any sound or changes anything a module keeps. The
  *  panning column does not count: the importer writes one on row 0 of every
  *  pattern, and a module's channels sit where Amiga hardware puts them. */
@@ -179,6 +218,10 @@ function hasMusic(cell) {
   return cell.note !== 0 || cell.inst !== 0 || cell.fx !== 0 ||
     !(cell.volEff === SEL_FINE && cell.vol === 0);
 }
+
+/** ProTracker's effects, from the one a row misses least. (Not among them: Bxx,
+ *  Dxx and Fxx, which nothing displaces; nor E6x and EEx, see `place`.) */
+const GIVES_WAY = [0x8, 0xe, 0x7, 0x4, 0x6, 0x0, 0x1, 0x2, 0xa, 0x5, 0x3, 0x9, 0xc];
 
 /** ProTracker hard-pans its channels L R R L — the pans mod2taud writes on row 0. */
 function amigaPan(ch) {
@@ -827,12 +870,43 @@ export function latin1(escaped, n) {
 // ── the export ──────────────────────────────────────────────────────────────
 
 /**
+ * The song at a speed and tempo ProTracker has (moduletempo.js), in the four
+ * lanes the module's channels are: those with music on them, and for the notes a
+ * folded row cannot keep whatever others are left. A lane with nothing but
+ * pannings (the importer writes one on every channel) is one of those.
+ */
+function inModTempo(doc, songIndex) {
+  const song = doc.songs[songIndex], orders = playedCues(song);
+  const busy = new Set();
+  for (let ch = 0; ch < doc.channelCount; ch++) {
+    for (let c = 0; c < orders && !busy.has(ch); c++) {
+      const rows = song.patterns[song.cues[c][ch] & 0x7fff]?.slice(0, cueInfo(song.cues[c]).rowLimit) ?? [];
+      if (rows.some((r) => r.note !== 0 || r.instrment !== 0 || r.effect !== 0 || r.effect2 !== 0 ||
+        !(r.volumeEff === SEL_FINE && r.volume === 0))) busy.add(ch);
+    }
+  }
+  // The channels stay where they are while all of them are among the first four.
+  const last = Math.max(-1, ...busy), others = Array.from({ length: doc.channelCount }, (_, ch) => ch).filter((ch) => !busy.has(ch));
+  const spare = (last < MOD_CHANNELS ? others : [...others.filter((ch) => ch > last), ...others])
+    .slice(0, Math.max(0, MOD_CHANNELS - busy.size));
+  const view = Object.create(doc);
+  view.songs = doc.songs.map((s, i) => (i !== songIndex ? s : Object.assign(Object.create(s), {
+    cues: s.cues.map((w) => w.map((word, ch) => (busy.has(ch) ? word : word | CUE_EMPTY))),
+  })));
+  const { doc: timed, fold } = inTempo(view, songIndex, { bpmMin: BPM_MIN, bpmMax: BPM_MAX, speedMax: SPEED_MAX, orders: MOD_ORDERS,
+    laneCount: doc.channelCount, onlyLanes: [...busy, ...spare], oneCommand: true });
+  return fold === null ? { doc, fold } : { doc: timed, fold };
+}
+
+/**
  * Export one song. Returns {title, errors, warnings, bytes} — `bytes` is the
  * .mod, or null when any error stands (nothing is written then; the errors
  * say why). `opts` is its own, for the second time over: how each instrument's
- * sample went in, and the renders of the first.
+ * sample went in, the renders of the first and the song in its tempo.
  */
 export function exportModSong(doc, songIndex, opts = {}) {
+  const { doc: timed, fold } = opts.tempo ?? inModTempo(doc, songIndex);
+  doc = timed;
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
@@ -845,6 +919,11 @@ export function exportModSong(doc, songIndex, opts = {}) {
   const title = unescapeName(storedTitle);
 
   // ── the song's own settings ──
+  if (fold !== null) {
+    const { n, bpm, to, was, speed } = fold;
+    warnings.add(n > 1 ? "tempoFolded" : "tempoScaled", { n, bpm, to, was, speed });
+    if (fold.lost > 0) warnings.add("tempoLost", { n: fold.lost });
+  }
   if (narrowed.lost.position > 0) warnings.add("position", { n: narrowed.lost.position });
   if ((song.globalFlags & 3) !== 1) errors.add("toneMode");
   if (song.tickRate < 1 || song.tickRate > SPEED_MAX) errors.add("speed", { n: song.tickRate });
@@ -920,6 +999,9 @@ export function exportModSong(doc, songIndex, opts = {}) {
   };
   const glideMap = laneGlides(whole, songIndex, lanes, infos);
   const roundAgain = new Set();
+  const strays = [];          // song commands that stand beside another effect: {c, r, fx, arg}
+  const loops = new Map();    // `${order}:${channel}` → its pattern loops, for settleLoops
+  const elsewhere = new Set(); // cells whose second effect found a place after all
   let roundedCount = 0, droppedCount = 0, keyOffCount = 0, lfoLost = 0;
   const rounded = () => { roundedCount++; };
   let speed = song.tickRate;
@@ -961,6 +1043,10 @@ export function exportModSong(doc, songIndex, opts = {}) {
           continue;
         }
         const where = { cue: c, lane: ch, row: r };
+        for (const l of loopsIn(cell)) {
+          const k = `${c}:${channelOf[li]}`;
+          (loops.get(k) ?? loops.set(k, []).get(k)).push({ r, ...l, from: cell.from });
+        }
         const bad = (code, args) => errors.add(code, args, where);
 
         if (wholeOf.has(cell.inst)) {
@@ -1035,6 +1121,29 @@ export function exportModSong(doc, songIndex, opts = {}) {
           }
         }
 
+        // Of a late note's two effects the delay goes: early, it would be out of
+        // time; without the other it only sounds plainer. (`G` and `L` strike
+        // nothing, and there is nothing late about their note.)
+        if (cell.second?.[0] === OP.OP_S && cell.second[1] >>> 12 === 0xd && cell.second[1] & 0xf00 && cell.note >= 0x20 &&
+            cell.fx !== 0 && !glides && !songCommand(cell.fx, cell.arg) && !loopsIn(cell).length) {
+          const was = [cell.fx, cell.arg];
+          [cell.fx, cell.arg] = cell.second;
+          cell.second = was;
+        }
+        // A note's end part-way into the row: a delayed key-off, cut or fade, or
+        // the action a note is ended by (`S $D0ny`). ProTracker's ECx is that cut.
+        if (cell.fx === OP.OP_S && cell.arg >>> 12 === 0xd) {
+          const x = (cell.arg >>> 8) & 0xf, y = cell.arg & 0xf, action = (cell.arg >>> 4) & 0xf;
+          const released = st.inst !== 0 && releases(doc.instruments[st.inst]);
+          let at = 0;
+          if (cell.note >= NOTE_KEYOFF && cell.note <= NOTE_FAST_FADE) at = cut !== null ? x : 0;
+          else if (x === 0 && (action === 1 || ((action === 0 || action === 3) && released))) {
+            at = y;
+            if (at > 0 && action !== 1) keyOffCount++;
+          }
+          if (at > 0) { cut = { fx: 0xe, arg: 0xc0 | at }; cell.fx = 0; cell.arg = 0; }
+        }
+
         for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
           if (s >>> 12 === 3) st.wide = (s & LFO_COMMAND_WIDE) !== 0;
         }
@@ -1082,6 +1191,9 @@ export function exportModSong(doc, songIndex, opts = {}) {
         // The last order's break goes on in the first one by itself.
         if (c === orders - 1 && cell.fx === OP.OP_C && cell.arg > 0 && cell.second?.[0] === OP.OP_B && cell.second[1] === 0) {
           roundAgain.add(cell.from);
+        } else if (cell.second && songCommand(...cell.second)) {
+          const stray = effectColumn({ ...cell, fx: cell.second[0], arg: cell.second[1] }, st, bad, rounded);
+          if (stray !== null) { strays.push({ c, r, ...stray }); elsewhere.add(cell.from); }
         }
         if (cell.second?.[0] === OP.OP_G && cell.second[1] !== 0) st.mem.g = cell.second[1];
         if (glides) st.debt.pay(reach, moves);
@@ -1113,7 +1225,17 @@ export function exportModSong(doc, songIndex, opts = {}) {
     grid.push(chans);
   }
 
-  const effect2 = narrowed.lost.effect2 + lfoLost - roundAgain.size;
+  for (const [k, list] of loops) {
+    const [c, own] = k.split(":").map(Number), at = (ch, r) => grid[c][ch][r];
+    const displaced = settleLoops(list, own, {
+      channels: [0, 1, 2, 3], free: (ch, r) => at(ch, r).fx < 0,
+      loops: (ch) => grid[c][ch].some((pt) => pt.fx === 0xe && pt.arg >>> 4 === 6),
+      clear: (ch, r) => { at(ch, r).fx = -1; at(ch, r).arg = 0; },
+      put: (ch, r, kind, x) => { at(ch, r).fx = 0xe; at(ch, r).arg = (kind === "loop" ? 0x60 : 0xe0) | x; },
+    });
+    for (const q of list) if (q.second && !displaced.includes(q)) elsewhere.add(q.from);
+  }
+  const effect2 = narrowed.lost.effect2 + lfoLost - roundAgain.size - elsewhere.size;
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
   const glideCount = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
   if (glideCount > 0) warnings.add("glide", { n: glideCount });
@@ -1205,7 +1327,7 @@ export function exportModSong(doc, songIndex, opts = {}) {
   // as the instrument has it. One that went in otherwise — moved by octaves to
   // reach ProTracker's notes, rendered, or a key map's — has them again.
   if (!opts.tunings && [...laidOut].some(([slot, t]) => Math.abs(t.units - tuning(slot).units) > 0.5)) {
-    return exportModSong(whole, songIndex, { tunings: laidOut, bounces });
+    return exportModSong(whole, songIndex, { tunings: laidOut, bounces, tempo: { doc: whole, fold } });
   }
 
   // ── notes → periods ──
@@ -1249,15 +1371,31 @@ export function exportModSong(doc, songIndex, opts = {}) {
   }
 
   // ── what the cue sheet and the song table say, written into the patterns ──
+  // Each of these is worth more than any one note's effect: without its speed or
+  // its jump the whole song goes wrong. So where a row has no effect to spare,
+  // the least of them gives way.
   let flowLost = 0;
   const place = (chans, row, fx, arg) => {
+    let to = -1, least = GIVES_WAY.length;
     for (let ch = 0; ch < MOD_CHANNELS; ch++) {
-      if (chans[ch][row].fx < 0) { chans[ch][row].fx = fx; chans[ch][row].arg = arg; return true; }
+      const pt = chans[ch][row];
+      const rank = pt.fx < 0 ? -1 : pt.fx === 0xe && [0x6, 0xe].includes(pt.arg >>> 4) ? -2 : GIVES_WAY.indexOf(pt.fx);
+      if (rank === -1 ? pt.fx < 0 : rank >= 0 && rank < least) { to = ch; least = rank; }
+      if (pt.fx < 0) break;
     }
-    flowLost++;
-    return false;
+    if (to < 0) { flowLost++; return; }
+    if (chans[to][row].fx >= 0) droppedCount++;
+    chans[to][row].fx = fx;
+    chans[to][row].arg = arg;
+    // ProTracker's Bxx forgets a Dxx on a channel before it.
+    const [b, d] = [0xb, 0xd].map((x) => chans.findIndex((rows) => rows[row].fx === x));
+    if (d >= 0 && b > d) {
+      const [x, y] = [chans[b][row], chans[d][row]];
+      [x.fx, x.arg, y.fx, y.arg] = [y.fx, y.arg, x.fx, x.arg];
+    }
   };
   const hasFx = (chans, row, test) => chans.some((rows) => rows[row].fx >= 0 && test(rows[row]));
+  for (const { c, r, fx, arg } of strays) place(grid[c], r, fx, arg);
   if (grid.length > 0) {
     const first = grid[0];
     if (song.tickRate !== 6 && !hasFx(first, 0, (p) => p.fx === 0xf && p.arg < 0x20)) place(first, 0, 0xf, song.tickRate);

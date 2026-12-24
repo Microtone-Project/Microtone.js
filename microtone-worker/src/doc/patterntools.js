@@ -320,8 +320,10 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   // The effects that go with the row, as 3-byte images, retimed. A note delay
   // stays with its note — and goes with a sentinel turned into an action.
   const noteLost = srcNote && !noteMoves;
+  const repeats = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xe; // a pattern delay: of two, the first counts
+  const repeated = slots.some((s) => repeats(dst, dOff + s));
   const carried = slots
-    .filter((s) => !effectEmpty(src, sOff + s) &&
+    .filter((s) => !effectEmpty(src, sOff + s) && !(repeated && repeats(src, sOff + s)) &&
       !(noteOut && effectScope(src[sOff + s], src[sOff + s + 2]) === "note") &&
       !(noteLost && (isNoteDelay(src, sOff + s) ||
         (!srcSentinel && NOTE_BOUND.has(src[sOff + s])))))

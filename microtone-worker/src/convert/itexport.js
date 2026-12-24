@@ -44,12 +44,12 @@ import { isDefaultMastering } from "../../core/format/mastering-section.js";
 import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } from "../../core/format/loops-section.js";
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
-import { planShortenSong, SHORTEN_TEMPO_TOLERANCE } from "../doc/songrows.js";
 import {
   findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones,
-  onTwelveToneGrid, LanePitch,
+  onTwelveToneGrid, LanePitch, songCommand, loopsIn, settleLoops,
 } from "./modexport.js";
 import { laneGlides, GlideDebt } from "./glides.js";
+import { inTempo } from "./moduletempo.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 import { volEnvValue63 } from "../doc/volenv.js";
 
@@ -907,71 +907,6 @@ const cents = (units) => {
 
 // ── the export ──────────────────────────────────────────────────────────────
 
-/** The fastest tempo song `songIndex` plays at: its own, and every `T` in it. */
-function fastestTempo(song, wide) {
-  let bpm = song.bpm;
-  for (const rows of song.patterns) for (const cell of rows ?? []) {
-    for (const [op, arg] of [[cell.effect, cell.effectArg], ...(wide ? [[cell.effect2, cell.effectArg2]] : [])]) {
-      if (op !== OP.OP_T) continue;
-      const hi = arg >>> 8, lo = arg & 0xff;
-      if (hi >= 0xfc && lo !== 0) bpm = Math.max(bpm, 0x118 + (0xff - hi) * 0xff + lo);
-      else if (hi !== 0 && lo === 0) bpm = Math.max(bpm, hi + 0x19);
-    }
-  }
-  return bpm;
-}
-
-/** How many notes a song strikes: not a glide's, nor one delayed past its row. */
-function soundingNotes(song, wide) {
-  let speed = song.tickRate, n = 0;
-  for (const e of song.songMap().entries) for (let r = 0; r < e.rowLimit; r++) {
-    const row = [...song.cues[e.cue]].map((w) => song.patterns[w & 0x7fff]?.[r]).filter(Boolean);
-    const effects = (c) => [[c.effect, c.effectArg], ...(wide ? [[c.effect2, c.effectArg2]] : [])];
-    for (const c of row) for (const [op, arg] of effects(c)) if (op === OP.OP_A && arg >>> 8) speed = arg >>> 8;
-    for (const c of row) if (c.note >= 0x20 && !effects(c).some(([op, arg]) => op === OP.OP_G || op === OP.OP_L ||
-      (op === OP.OP_S && arg >>> 12 === 0xd && ((arg >>> 8) & 0xf) >= speed))) n++;
-  }
-  return n;
-}
-
-/**
- * A song faster than IT's 255 BPM, at a tempo IT has: every speed and every
- * tempo scaled alike, so that a row lasts as long as it did (280 BPM at speed 14
- * is 240 at 12), and where the speed has no ticks to give for that, with rows
- * folded together too, what the dropped ones held a note delay in (404 at
- * speed 3 is 202 at 3, two rows in one). Both are Shorten song…'s "speed, then
- * BPM" (songrows.js planShortenSong); of the ways there are, the one that loses
- * the fewest notes, and folds the fewest rows. Cut off at 255 instead, the song
- * would play slow; but 256 BPM is 255 as near as anyone hears. {doc, fold: {n,
- * bpm, to, speed, lost}}, `fold` null where nothing had to be done or could.
- */
-function inTempo(doc, songIndex) {
-  const song = doc.songs[songIndex], bpm = fastestTempo(song, doc.wideCells), rows = song.songMap().totalRows;
-  if (bpm * (1 - SHORTEN_TEMPO_TOLERANCE) <= BPM_MAX || rows === 0) return { doc, fold: null };
-  const notes = soundingNotes(song, doc.wideCells);
-  let best = null;
-  for (let n = 1, tried = 0; n <= 16 && tried < 4; n++) {
-    const plan = planShortenSong(song, n, { wide: doc.wideCells, tempo: "bpm", retime: true, instruments: doc.instruments, laneCount: IT_CHANNELS });
-    if (!plan) continue;
-    const s = Object.assign(Object.create(song), { patterns: plan.patterns, cues: plan.cues,
-      tickRate: plan.tickRate ?? song.tickRate, bpm: plan.bpm ?? song.bpm, numVoices: plan.numVoices ?? song.numVoices });
-    if (fastestTempo(s, doc.wideCells) > BPM_MAX) continue;
-    tried++;
-    const length = (x) => (x.songMap().totalRows * x.tickRate) / x.bpm;
-    // (Cues that do not divide by n would leave rows too long; and a tick a row
-    // leaves nothing to slide or delay by.)
-    const bad = Math.max(0, notes - soundingNotes(s, doc.wideCells)) +
-      (Math.abs(length(s) / length(song) - 1) > 2 * SHORTEN_TEMPO_TOLERANCE || (s.tickRate < 2 && song.tickRate >= 2) ? notes : 0);
-    if (best === null || bad < best.bad) best = { n, s, bad };
-    if (bad === 0) break;
-  }
-  if (best === null) return { doc, fold: null };
-  const view = Object.create(doc);
-  view.songs = doc.songs.map((s, i) => (i === songIndex ? best.s : s));
-  view.is64Channel = true;        // the notes that found no room in their lane may stand past the 32nd
-  return { doc: view, fold: { n: best.n, bpm: song.bpm, to: best.s.bpm, speed: best.s.tickRate, lost: Math.max(0, notes - soundingNotes(best.s, doc.wideCells)) } };
-}
-
 /**
  * Export one song. Returns {title, errors, warnings, bytes} — `bytes` is the
  * .it, or null when any error stands (nothing is written then).
@@ -980,7 +915,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
-  opts.tempo ??= inTempo(doc, songIndex);         // (kept by the coarser attempts, whose `doc` is a narrow view)
+  opts.tempo ??= inTempo(doc, songIndex, { bpmMax: BPM_MAX, orders: IT_ORDERS, laneCount: IT_CHANNELS });         // (kept by the coarser attempts, whose `doc` is a narrow view)
   const { doc: whole, fold } = opts.tempo;
   const narrowed = narrowedForExport(whole, songIndex);
   doc = narrowed.doc;
@@ -1030,6 +965,8 @@ export function exportItSong(doc, songIndex, opts = {}) {
   const glides = laneGlides(whole, songIndex, Array.from({ length: lanes }, (_, ch) => ch), infos);
   // Second effects that found a place after all, and those that once did not.
   const seconds = { kept: new Set(), lost: new Set() };
+  const strays = []; // speeds, tempi, jumps and row delays beside another effect: {c, r, fx, arg}
+  const loops = new Map(); // `${order}:${channel}` → its pattern loops, for settleLoops
   let lfoLost = 0;   // waveforms beside an effect that IT had no room for
   const rounded = () => { counts.rounded++; };
   const referenced = new Set();
@@ -1229,15 +1166,22 @@ export function exportItSong(doc, songIndex, opts = {}) {
           main = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
           seconds.kept.add(cell.from);
         }
+        let stray = songCommand(...second) || (second[0] === OP.OP_S && second[1] >>> 12 === 6);
+        for (const l of loopsIn(cell)) {
+          const k = `${c}:${ch}`;
+          (loops.get(k) ?? loops.set(k, []).get(k)).push({ r, ...l });
+          if (l.second) { seconds.kept.add(cell.from); seconds.lost.delete(cell.from); }
+        }
         // (The last order's break goes on in the first one by itself.)
         if (c === orders - 1 && cell.fx === OP.OP_C && cell.arg > 0 && second[0] === OP.OP_B && second[1] === 0) {
           seconds.kept.add(cell.from);
+          stray = false;
         }
         if (cell.fx === OP.OP_G && main.arg !== 0 && second[0] !== 0 && second[0] !== OP.OP_G) {
           const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
           const placed = beside === null ? { main, vc } : beside.slide ? null : placeGlide(main.arg, beside, vc, st);
           (placed === null ? seconds.lost : seconds.kept).add(cell.from);
-          if (placed !== null) ({ main, vc } = placed);
+          if (placed !== null) { ({ main, vc } = placed); stray = false; }
         } else if (cell.fx === OP.OP_L && main.fx === fx("L") && st.mem.g > 0 && st.slide !== motion.porta(st.mem.g)) {
           // IT's L would glide at the E or F since: the G itself, and the slide
           // in the volume column.
@@ -1245,6 +1189,13 @@ export function exportItSong(doc, songIndex, opts = {}) {
           const slide = vc < 0 ? volumeColumn({ vol: down || up, volEff: down ? SEL_DOWN : SEL_UP }) : null;
           if (slide === null || slide.alt) rounded();
           else { main = { fx: fx("G"), arg: motion.porta(st.mem.g) }; vc = slide.vc; }
+        }
+        if (stray) {
+          // Where the song goes, and how fast, any channel can say.
+          const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
+          if (beside !== null) strays.push({ c, r, ...beside });
+          seconds.kept.add(cell.from);
+          seconds.lost.delete(cell.from);
         }
         if (second[0] === OP.OP_G && second[1] !== 0) st.mem.g = second[1];
         if (commanded) st.debt.pay(reach, moves);
@@ -1741,6 +1692,18 @@ export function exportItSong(doc, songIndex, opts = {}) {
     }
     flowLost++;
   };
+  for (const [k, list] of loops) {
+    const [c, own] = k.split(":").map(Number), chans = grid[c].chans, S = fx("S");
+    const at = (ch, r) => (chans[ch] ??= [])[r] ??= { note: -1, inst: 0, vc: -1, fx: 0, arg: 0 };
+    counts.dropped += settleLoops(list, own, {
+      channels: Array.from({ length: IT_CHANNELS }, (_, ch) => ch),
+      free: (ch, r) => { const p = chans[ch]?.[r]; return !p || (p.fx === 0 && p.arg === 0); },
+      loops: (ch) => (chans[ch] ?? []).some((p) => p && p.fx === S && p.arg >>> 4 === 0xb),
+      clear: (ch, r) => { at(ch, r).fx = 0; at(ch, r).arg = 0; },
+      put: (ch, r, kind, x) => { at(ch, r).fx = S; at(ch, r).arg = (kind === "loop" ? 0xb0 : 0xe0) | x; },
+    }).length;
+  }
+  for (const { c, r, fx: fxn, arg } of strays) place(grid[c].chans, r, fxn, arg);
   for (let c = 0; c < orders; c++) {
     const flow = infos[c].flow;
     if (flow === null) continue;

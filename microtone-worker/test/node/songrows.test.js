@@ -22,9 +22,10 @@ import { fileURLToPath } from "node:url";
 
 import {
   planDeleteRows, planInsertRows, planInsertCue, planSplitCue, planCutCue,
-  planLengthenSong, planShortenSong, planShortenRoom, splitPointAt, PATTERN_ROWS,
+  planLengthenSong, planShortenSong, planShortenRoom, splitPointAt, PATTERN_ROWS, encLen,
   shortenTempoRatio, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX, SHORTEN_TEMPO_TOLERANCE,
 } from "../../src/doc/songrows.js";
+import { songRows } from "../../src/doc/songflow.js";
 import { compositeOp, remapPatternsOp, setLaneModeOp } from "../../src/doc/ops.js";
 import { Document, cueInfo } from "../../src/doc/document.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
@@ -911,6 +912,19 @@ for (const name of ["town.taud", "WHEN.taud", "flourish.taud"]) {
         { wide, patternNames: doc._nameTable("pNam") }));
       const want = [];
       for (const row of before) { want.push(row); for (let k = 1; k < n; k++) want.push(blankRow()); }
+      // What a row does when it is over it does after the blank rows too: a
+      // break (`C`) goes to the last of them.
+      const blank = emptyKey(wide);
+      for (let r = 0; r < want.length; r += n) {
+        const cells = want[r].split("|"), late = want[r + n - 1].split("|");
+        cells.forEach((c, ch) => {
+          if (c.slice(10, 12) !== "0c") return;
+          late[ch] = blank.slice(0, 10) + c.slice(10, 16) + blank.slice(16);
+          cells[ch] = c.slice(0, 10) + "000000" + c.slice(16);
+          if (cells[ch] === blank) cells[ch] = ".";
+        });
+        want[r] = cells.join("|"); want[r + n - 1] = late.join("|");
+      }
       // A break out of the song that is no longer in its last cue says so:
       // ×3 splits WHEN's last cue in three and its row 38 (114) is in the
       // second; ×2 leaves it (76) in the last.
@@ -1422,6 +1436,318 @@ test("Shorten's speed, then BPM keeps every note within reach of a note delay", 
   // Speed × Factor leaves the BPM alone, and says what that costs.
   const by = laneOf(cells);
   assert.equal(planShortenSong(by.songs[0], 4, { wide: true, tempo: "speed", instruments: by.instruments }).early, 1);
+});
+
+/** A song of `cues`: [{rows, lanes: lane → {row: cell fields}, words: instruction
+ *  words, the length if none}], in town's instruments. */
+function songOf(cues, { tick = 6, bpm = 125 } = {}) {
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song = doc.songs[0], blank = emptyPatternBytes(true);
+  Object.assign(song, { tickRate: tick, bpm, patterns: [] });
+  song.cues = cues.map(({ rows = 64, lanes = {}, words = [encLen(rows)] }) => {
+    const w = new Uint16Array(MAX_VOICES).fill(CUE_EMPTY);
+    for (const [ch, cells] of Object.entries(lanes)) {
+      w[ch] = song.patterns.length;
+      song.patterns.push([...Array(64).keys()].map((r) => {
+        const c = new TaudPlayData();
+        for (let b = 0; b < 16; b++) c.setByteWide(b, blank[b]);
+        return Object.assign(c, cells[r]);
+      }));
+    }
+    words.forEach((word, k) => { for (let b = 0; b < 16; b++) if ((word >> b) & 1) w[k * 16 + b] |= 0x8000; });
+    return w;
+  });
+  return doc;
+}
+const HALT = 0x0100, JMP = (cue) => 0xf000 | cue;
+const fx = (op, arg) => ({ effect: op, effectArg: arg });
+const fx2 = (op, arg) => ({ effect2: op, effectArg2: arg });
+const [A, B, C, D, M, N, S, T] = [0x0a, 0x0b, 0x0c, 0x0d, 0x16, 0x17, 0x1c, 0x1d];
+
+/** The song played: every row visited, with its cue, its row, the ticks it
+ *  lasts and when it starts (ms), to its halt or `max` rows. */
+function played(song, max = 400) {
+  const out = [];
+  let cue = 0, row = 0, speed = song.tickRate, bpm = song.bpm, t = 0;
+  while (out.length < max && cue < song.cues.length) {
+    const info = cueInfo(song.cues[cue]);
+    let b = -1, c = -1, again = 0;
+    for (let ch = 0; ch < MAX_VOICES; ch++) {
+      const cell = song.patterns[song.cues[cue][ch] & 0x7fff]?.[row];
+      for (const [op, arg] of cell ? [[cell.effect, cell.effectArg], [cell.effect2, cell.effectArg2]] : []) {
+        if (op === A) speed = arg >> 8;
+        if (op === T) bpm = (arg >> 8) + 25;
+        if (op === B && b < 0) b = arg;
+        if (op === C && c < 0) c = arg;
+        if (op === S && arg >> 12 === 0xe) again = (arg >> 8) & 15;
+      }
+    }
+    const ticks = speed * (1 + again);
+    out.push({ cue, row, ticks, t: Math.round(t) });
+    t += (ticks * 2500) / bpm;
+    if (b < 0 && c < 0 && ++row < info.rowLimit) continue;
+    if (b < 0 && info.isHalt) break;
+    row = Math.max(0, c);
+    cue = b >= 0 ? b : info.flow?.type === INST_JUMP ? info.flow.arg : cue + 1;
+  }
+  return out;
+}
+/** When each cue is come to: [cue, ms]. */
+const entered = (visits) => visits.filter((v, k) => k === 0 || visits[k - 1].cue !== v.cue).map((v) => [v.cue, v.t]);
+const speedsIn = (song) => song.songMap().entries.map((e) => [...Array(e.rowLimit).keys()].flatMap((r) =>
+  [...song.cues[e.cue]].flatMap((w) => { const c = song.patterns[w & 0x7fff]?.[r]; return c ? [[c.effect, c.effectArg], [c.effect2, c.effectArg2]] : []; })
+    .filter(([op]) => op === A).map(([, arg]) => [r, arg >> 8])));
+
+test("Shorten song: the last row of a cue the factor does not divide is as short as it should be (item 449)", () => {
+  const beat = { 0: { 0: { note: 0x5000, instrment: 1 } }, 1: {} };
+  const spec = [{ rows: 64, lanes: beat }, { rows: 40, lanes: beat }, { rows: 64, lanes: beat, words: [encLen(64), JMP(1)] }];
+  for (const tempo of ["speed", "bpm"]) {
+    const doc = songOf(spec);
+    const was = entered(played(doc.songs[0], 1000));
+    const plan = planShortenSong(doc.songs[0], 3, { wide: true, tempo });
+    const song = applyPlan(doc, plan);
+    Object.assign(song, { tickRate: plan.tickRate, bpm: plan.bpm ?? song.bpm });
+    const now = entered(played(song, 330));
+    assert.ok(now.length > 5, "round the loop more than once");
+    assert.deepEqual(now, was.slice(0, now.length), `${tempo}: every cue starts when it did, by the jump as well`);
+    assert.deepEqual(limits(song), [22, 14, 22]);
+    // 21 rows of 18 ticks and one of 6; the 14th of the second is one of 6 too.
+    // The rows that need no speed of their own have none.
+    assert.deepEqual(speedsIn(song), [[[21, 6]], [[0, 18], [13, 6]], [[0, 18], [21, 6]]]);
+    assert.equal(plan.uneven, 0);
+  }
+  // Where the factor divides them all, not one speed is written.
+  const even = songOf(spec);
+  assert.deepEqual(speedsIn(applyPlan(even, planShortenSong(even.songs[0], 2, { wide: true, tempo: "speed" }))), [[], [], []]);
+  // …nor where the tempo is to be left alone.
+  const off = songOf(spec);
+  assert.deepEqual(speedsIn(applyPlan(off, planShortenSong(off.songs[0], 3, { wide: true, tempo: "none" }))), [[], [], []]);
+});
+
+test("Shorten song leaves alone the rows the song comes to at different speeds, and those that lead to them", () => {
+  // Cue 1 is played at speed 6 and, after the jump, at 4.
+  const doc = songOf([{ rows: 64, lanes: { 0: {} } }, { rows: 40, lanes: { 0: {} } },
+    { rows: 64, lanes: { 0: { 0: fx(A, 0x0400) } }, words: [encLen(64), JMP(1)] }]);
+  const plan = planShortenSong(doc.songs[0], 3, { wide: true, tempo: "speed" });
+  const song = applyPlan(doc, plan);
+  song.tickRate = plan.tickRate;
+  const ticks = (from) => { const v = played(song, 200).slice(from, from + 14); assert.ok(v.every((x) => x.cue === 1)); return [...new Set(v.map((x) => x.ticks))]; };
+  assert.deepEqual(ticks(22), [18], "at three times 6 the first time");
+  assert.deepEqual(ticks(22 + 14 + 22), [12], "at three times 4 the second: nothing in the cue says otherwise");
+  assert.deepEqual(speedsIn(song), [[], [], [[0, 12]]]);
+});
+
+test("Shorten song: a row lasts as long as its rows did, whatever changes inside it", () => {
+  const swing = Object.fromEntries([...Array(16).keys()].map((r) => [r, fx(A, r % 2 ? 0x0500 : 0x0700)]));
+  const doc = songOf([{ rows: 16, lanes: { 0: swing } }, { rows: 16, lanes: { 0: { 0: fx(A, 0x0600), 5: fx(T, (250 - 25) << 8), 8: fx(S, 0xe200), 13: fx(A, 0x0300) } }, words: [encLen(16), HALT] }]);
+  const was = played(doc.songs[0]);
+  const plan = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "speed" });
+  const song = applyPlan(doc, plan);
+  song.tickRate = plan.tickRate;
+  const now = played(song);
+  assert.deepEqual(now.map((v) => v.t), was.filter((v) => v.row % 2 === 0).map((v) => v.t), "every kept row starts when it did");
+  assert.deepEqual(now.map((v) => v.ticks), [
+    12, 12, 12, 12, 12, 12, 12, 12,             // swing: 7 + 5
+    12, 12, 18, 12, 24, 12, 9, 6,               // 6 at 125 and 6 at 250 BPM; a row played three times and one; 6 + 3
+  ]);
+  for (const e of song.songMap().entries) for (let r = 0; r < e.rowLimit; r++) {
+    const c = song.patterns[song.cues[e.cue][0] & 0x7fff][r];
+    assert.ok([c.effect, c.effect2].filter((op) => op === A).length <= 1, "one speed a row");
+    assert.ok(![[c.effect, c.effectArg], [c.effect2, c.effectArg2]].some(([op, a]) => op === S && a >> 12 === 0xe), "no pattern delay left");
+  }
+});
+
+test("Shorten song: every jump of a crowded song still leads where it led", () => {
+  for (const n of [2, 3, 4]) {
+    const doc = load("changing_waves.taud"); // four busy lanes; its C stand on odd rows, beside late notes and speeds
+    doc.upgradeToWideCells();
+    const old = songRows(doc.songs[0]);
+    const plan = planShortenSong(doc.songs[0], n, { wide: true, tempo: "bpm", instruments: doc.instruments });
+    const now = songRows(applyPlan(doc, plan));
+    let jumps = 0;
+    old.forEach((row, abs) => {
+      if (!row.leaves) return;
+      jumps++;
+      assert.equal(now[plan.newRowOf(abs)].next[0], plan.newRowOf(row.next[0]), `÷${n}: the jump on row ${abs}`);
+    });
+    assert.ok(jumps > 8);
+  }
+});
+
+test("Shorten song does not play what stood below a jump, nor merge a cue that loops to its top", () => {
+  // Row 5 leaves for the next cue: rows 6 and 7 never played.
+  const late = songOf([{ rows: 16, lanes: { 0: { 4: { note: 0x5000, instrment: 1 }, 5: fx(C, 0), 6: { note: 0x5400, instrment: 1 } } } }, { rows: 16, lanes: { 0: {} } }]);
+  const plan = planShortenSong(late.songs[0], 4, { wide: true, tempo: "speed" });
+  const cut = applyPlan(late, plan);
+  cut.tickRate = plan.tickRate;
+  assert.equal(cut.patterns.flat().filter((c) => c?.note === 0x5400).length, 0);
+  // (The two cues are one now, the second from row 4.)
+  assert.deepEqual(played(cut).slice(0, 3).map((v) => [v.row, v.ticks]), [[0, 24], [1, 12], [4, 24]], "and the row that leaves lasts for two");
+
+  const cue = (cells) => ({ rows: 32, lanes: { 0: cells } });
+  const top = songOf([cue({}), cue({ 31: fx(S, 0xb100) })]);
+  const loops = planShortenSong(top.songs[0], 2, { wide: true, tempo: "speed" });
+  assert.equal(loops.loopsOff, 0);
+  assert.deepEqual(limits(applyPlan(top, loops)), [16, 16], "its top is where it was");
+  const named = songOf([cue({}), cue({ 0: fx(S, 0xb000), 31: fx(S, 0xb100) })]);
+  assert.deepEqual(limits(applyPlan(named, planShortenSong(named.songs[0], 2, { wide: true, tempo: "speed" }))), [32], "a loop that names its start may move");
+});
+
+/** The rows a song plays, pattern loops and all, as [time in ms, the notes struck]. */
+function heard(song) {
+  const out = [];
+  let cue = 0, row = 0, speed = song.tickRate, t = 0, lanes = new Map();
+  while (cue < song.cues.length && out.length < 2000) {
+    const info = cueInfo(song.cues[cue]);
+    let b = -1, c = -1, back = -1, again = 0;
+    const notes = [];
+    for (let ch = 0; ch < MAX_VOICES; ch++) {
+      const cell = song.patterns[song.cues[cue][ch] & 0x7fff]?.[row];
+      let late = 0;
+      for (const [op, arg] of cell ? [[cell.effect, cell.effectArg], [cell.effect2, cell.effectArg2]] : []) {
+        if (op === A) speed = arg >> 8;
+        if (op === B && b < 0) b = arg;
+        if (op === C && c < 0) c = arg;
+        if (op === S && arg >> 12 === 0xe) again = (arg >> 8) & 15;
+        if (op === S && arg >> 12 === 0xd) late = (arg >> 8) & 15;
+        if (op !== S || arg >> 12 !== 0xb) continue;
+        const l = lanes.get(ch) ?? lanes.set(ch, { from: 0, left: 0 }).get(ch), x = (arg >> 8) & 15;
+        if (x === 0) l.from = row;
+        else if (l.left === 0) { l.left = x; back = l.from; } else if (--l.left > 0) back = l.from;
+      }
+      if (cell?.note >= 0x20) notes.push([late, cell.note >> 8]);
+    }
+    for (const [late, hi] of notes) out.push([Math.round(((t + late) * 2500) / song.bpm), hi]);
+    t += speed * (1 + again);
+    if (back >= 0 && b < 0) { row = back; continue; }
+    if (b < 0 && c < 0 && ++row < info.rowLimit) continue;
+    if (b < 0 && info.isHalt) break;
+    row = Math.max(0, c); cue = b >= 0 ? b : cue + 1; lanes = new Map();
+  }
+  return { notes: out.sort((a, b) => a[0] - b[0] || a[1] - b[1]), ms: Math.round((t * 2500) / song.bpm) };
+}
+/** `doc`'s song after a plan, its speed and tempo with it. */
+function after(doc, plan) {
+  const song = applyPlan(doc, plan);
+  return Object.assign(song, { tickRate: plan.tickRate ?? song.tickRate, bpm: plan.bpm ?? song.bpm });
+}
+
+test("Shorten song: a pattern loop goes round the rows it went round, however many (item 451)", () => {
+  // A note on every row, its pitch the row's number; row 0 alone, then rows 1…15
+  // three times, 17…19 twice and 22 four times.
+  const cells = Object.fromEntries([...Array(32).keys()].map((r) => [r, { note: (0x40 + r) << 8, instrment: 1 }]));
+  const loops = { 1: fx(S, 0xb000), 15: fx(S, 0xb200), 17: fx(S, 0xb000), 19: fx(S, 0xb100), 22: { ...fx(S, 0xb000), ...fx2(S, 0xb300) } };
+  const spec = [{ rows: 32, lanes: { 0: cells, 1: loops }, words: [encLen(32), HALT] }];
+  const was = heard(songOf(spec).songs[0]);
+  assert.equal(was.notes.length, 32 + 15 * 2 + 3 + 3);
+  for (const n of [2, 3, 4, 5, 8]) for (const tempo of ["speed", "bpm"]) {
+    const doc = songOf(spec);
+    const plan = planShortenSong(doc.songs[0], n, { wide: true, tempo, instruments: doc.instruments });
+    assert.deepEqual([plan.loopsOff, plan.lost, plan.uneven], [0, 0, 0], `÷${n}`);
+    const now = heard(after(doc, plan));
+    // To the tick, and to half a percent of tempo where the BPM is a rounded one.
+    assert.deepEqual(now.notes.map(([, hi]) => hi), was.notes.map(([, hi]) => hi), `÷${n} ${tempo}: the same notes in the same order`);
+    const stretch = was.ms / now.ms, tick = 2500 / doc.songs[0].bpm;
+    assert.ok(Math.abs(stretch - 1) < 0.012, `÷${n} ${tempo}: ${now.ms} ms of ${was.ms}`);
+    if (plan.early === 0) now.notes.forEach(([t], k) => assert.ok(Math.abs(t * stretch - was.notes[k][0]) <= 1.5 * tick, `÷${n} ${tempo}: note ${k} at ${t} for ${was.notes[k][0]}`));
+  }
+  // The rows of a loop are counted off from where it puts the most notes on
+  // kept rows: this one's beat is on the odd rows, and so are its merged ones.
+  const beat = songOf([{ rows: 32, lanes: { 0: Object.fromEntries([1, 3, 5, 7, 9, 11, 13, 15].map((r) => [r, { note: 0x5000, instrment: 1 }])), 1: { 1: fx(S, 0xb000), 16: fx(S, 0xb200) } } }]);
+  const plan = planShortenSong(beat.songs[0], 2, { wide: true, tempo: "speed", instruments: beat.instruments });
+  assert.equal(plan.spilled, 0);
+  const song = applyPlan(beat, plan);
+  assert.deepEqual(limits(song), [17], "one row more, and no more");
+  assert.ok(song.patterns.flat().every((c) => !c || ![c.effect, c.effect2].includes(S) || (c.effectArg >> 12 === 0xb)), "not one note delayed");
+});
+
+test("Shorten song: what a key-off lets ring on a free lane ends with its lane's next note, as it did", () => {
+  const of = (cells, nna) => {
+    const doc = songOf([{ rows: 16, lanes: { 0: cells }, words: [encLen(16), HALT] }]);
+    const instruments = { 1: Object.create(doc.instruments[1], { newNoteAction: { value: nna } }) };
+    const plan = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "speed", instruments });
+    const song = applyPlan(doc, plan);
+    // The free lane's notes and their ends: [row, note word, its S $Dxxx].
+    return [...song.cues[0]].slice(1).flatMap((w) => (song.patterns[w & 0x7fff] ?? []).slice(0, 8).flatMap((c, r) =>
+      (c.note ? [[r, c.note, [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].find(([op]) => op === S)?.[1] ?? 0]] : [])));
+  };
+  const n = (hi) => ({ note: hi << 8, instrment: 1 }), off = { note: 1 };
+  // Struck on row 1, let go on row 3, and ended by the note on row 4.
+  const cells = { 0: n(0x50), 1: n(0x51), 3: off, 4: n(0x52) };
+  assert.deepEqual(of(cells, 1), [[0, 0x5100, 0xd600], [1, 1, 0xd600], [2, 2, 0]], "cut there");
+  assert.deepEqual(of(cells, 3), [[0, 0x5100, 0xd600], [1, 1, 0xd600], [2, 3, 0]], "or faded");
+  for (const nna of [0, 2]) assert.deepEqual(of(cells, nna), [[0, 0x5100, 0xd600], [1, 1, 0xd600]], "or left to ring, by its New Note Action");
+  // Let go and ended in one merged row: the key-off's own cell says both.
+  assert.deepEqual(of({ 0: n(0x50), 1: n(0x51), 2: off, 3: n(0x52), 6: off }, 1).filter(([r]) => r === 1), [[1, 1, 0xd016], [1, 0x5200, 0xd600]]);
+});
+
+test("Shorten song: a loop whose cell has no room goes to another lane, both ends of it", () => {
+  // Lane 1's cells are full where the loop ends: a volume slide kept, and a panbrello.
+  const cells = { 2: { note: 0x5000, instrment: 1, ...fx(S, 0xb000) }, 4: { ...fx(0x12, 0x4400), ...fx2(0x22, 0x4400) }, 5: fx(S, 0xb300) };
+  const doc = songOf([{ rows: 16, lanes: { 0: cells, 1: { 0: { note: 0x4800, instrment: 1 } } }, words: [encLen(16), HALT] }]);
+  const was = heard(doc.songs[0]);
+  const plan = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "speed", instruments: doc.instruments });
+  assert.equal(plan.loopsOff, 0);
+  const song = after(doc, plan);
+  const says = (ch) => song.patterns[song.cues[0][ch] & 0x7fff].slice(0, 8).flatMap((c, r) =>
+    [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].filter(([op, a]) => op === S && a >> 12 === 0xb).map(([, a]) => [r, (a >> 8) & 15]));
+  assert.deepEqual([says(0), says(1)], [[], [[1, 0], [2, 3]]]);
+  assert.deepEqual(heard(song), was);
+});
+
+test("Lengthen song: loops and jumps wait for the blank rows, and Shorten gives the song back", () => {
+  const cells = { 0: { note: 0x4000, instrment: 1 }, 20: { note: 0x4400, instrment: 1, ...fx(S, 0xb000) }, 40: { note: 0x4800, instrment: 1, ...fx(S, 0xb200) }, 50: fx(S, 0xe100), 60: fx(C, 0) };
+  const spec = [{ rows: 64, lanes: { 0: cells } }, { rows: 64, lanes: { 0: { 0: { note: 0x5000, instrment: 1 } } }, words: [encLen(64), HALT] }];
+  const doc = songOf(spec), was = heard(doc.songs[0]), rows = linear(doc.songs[0], true);
+  const plan = planLengthenSong(doc.songs[0], 3, { wide: true });
+  assert.equal(plan.loopsOff, 0);
+  const song = applyPlan(doc, plan);
+  assert.deepEqual(heard(song).notes, was.notes.map(([t, hi]) => [3 * t, hi]), "every note three times as late");
+  // Its 63 rows are in one cue: that cue begins with them.
+  assert.ok(limits(song).slice(0, 4).every((l) => l <= 64) && limits(song)[0] === 60, `${limits(song)}`);
+  assert.equal(song.patterns.flat().filter((c) => c && [c.effect, c.effect2].includes(S) && (c.effectArg | c.effectArg2) >> 12 === 0xe).length, 3, "a pattern delay on each of its rows");
+  // A loop of more rows than a cue holds cannot be said, and is not half said;
+  // the one after it, in the second of the cues, is no worse for it.
+  const long = songOf([{ rows: 64, lanes: { 0: { 0: fx(S, 0xb000), 40: fx(S, 0xb200), 50: fx(S, 0xb000), 52: fx(S, 0xb300) } } }]);
+  const cut = planLengthenSong(long.songs[0], 2, { wide: true });
+  assert.equal(cut.loopsOff, 1);
+  assert.deepEqual(applyPlan(long, cut).patterns.map((p) => p?.flatMap((c, r) => (c.effect === S ? [[r, c.effectArg]] : [])) ?? []).filter((l) => l.length),
+    [[[36, 0xb000], [41, 0xb300]]]);
+  // There and back again.
+  const again = songOf(spec);
+  applyPlan(again, planLengthenSong(again.songs[0], 2, { wide: true }));
+  assert.deepEqual(linear(applyPlan(again, planShortenSong(again.songs[0], 2, { wide: true })), true), rows);
+});
+
+test("Shorten song: one free lane plays for two busy ones in turn, at each one's volume and place (item 449)", () => {
+  // Eight notes, one a row, and the key-off that ends the last (until then its lane is not free).
+  const run = (from, hi, first, each = {}) => ({ ...Object.fromEntries([...Array(8).keys()].map((k) =>
+    [from + k, { note: (hi + k) << 8, instrment: 1, ...each, ...(k === 0 ? first : {}) }])), [from + 10]: { note: 1 } });
+  const of = (second) => {
+    const doc = songOf([{ rows: 64, lanes: {
+      3: run(0, 0x50, { ...fx(M, 0x4000), ...fx2(S, 0x8020) }, { panEff: 0, azimuth: 32 }),
+      5: run(40, 0x60, second),
+      ...Object.fromEntries([...Array(32).keys()].filter((ch) => ![3, 5, 9].includes(ch)).map((ch) => [ch, { 60: { volumeEff: 0, volume: 32 } }])),
+    }, words: [encLen(64), HALT] }]);
+    doc.instruments[1].extraPatches = null; // its patches place their notes themselves
+    const plan = planShortenSong(doc.songs[0], 2, { wide: true, tempo: "speed", instruments: doc.instruments });
+    return { plan, song: applyPlan(doc, plan) };
+  };
+  const { plan, song } = of({ ...fx(M, 0xc000), ...fx2(S, 0x80e0) });
+  assert.deepEqual([plan.spilled, plan.lost], [8, 0]);
+  // What lane 10 plays, with the lane volume, the lane pan and the note's own pan in force.
+  const heard = [], now = { [M]: 0xff00, [S]: 0x8080, pan: 128 };
+  for (const c of song.patterns[song.cues[0][9] & 0x7fff].slice(0, 32)) {
+    for (const [op, arg] of [[c.effect, c.effectArg], [c.effect2, c.effectArg2]]) if (op === M || (op === S && arg >> 12 === 8)) now[op] = arg;
+    if (c.panEff === 0) now.pan = c.azimuth;
+    if (c.note >= 0x20) heard.push([c.note >> 8, now[M], now[S], now.pan]);
+  }
+  // (The very first says its delay and its volume: there is no row before it for the pan.)
+  assert.deepEqual(heard, [0x51, 0x53, 0x55, 0x57].map((hi) => [hi, 0x4000, hi === 0x51 ? 0x8080 : 0x8020, 32])
+    .concat([0x61, 0x63, 0x65, 0x67].map((hi) => [hi, 0xc000, 0x80e0, 128])));
+  // A lane whose volume slides has no one volume to say: it shares with nobody.
+  assert.equal(of({ ...fx(M, 0xc000), ...fx2(N, 0x0100) }).plan.lost, 4);
 });
 
 test("Shorten song: a delay finds room beside lane volumes, and a note a glide leaves from stays on its lane", () => {

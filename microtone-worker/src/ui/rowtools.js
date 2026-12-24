@@ -274,8 +274,9 @@ async function resizeSong(ctx, kind) {
   const notes = [];
   if (done && to64) notes.push(t("rows.shortenTo64"));
   if (done && plan.lost > 0 && result.spill !== false) notes.push(t("rows.shortenLost", { n: plan.lost }));
+  if (done && plan.loopsOff > 0) notes.push(t(`rows.${kind}Loops`, { n: plan.loopsOff }));
   if (done && plan.early > 0) notes.push(t(result.tempo === "speed" ? "rows.shortenEarlySpeed" : "rows.shortenEarly", { n: plan.early }));
-  if (notes.length) showNotice({ title: t("rows.shortenTitle"), body: notes.join(" ") });
+  if (notes.length) showNotice({ title: t(`rows.${kind}Title`), body: notes.join(" ") });
   return done;
 }
 

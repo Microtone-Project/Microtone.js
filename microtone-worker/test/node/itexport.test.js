@@ -725,6 +725,30 @@ test("an effect in the second slot by itself is the row's effect, and what a del
   assert.deepEqual([rows[12].note, rows[13].note], [63, 255], "S $D002 lets the note go on the next row");
 });
 
+test("a speed, a tempo or a jump beside another effect goes on another channel", () => {
+  const [A, C, D, T] = [0x0a, 0x0c, 0x0d, 0x1d], slide = { effect: D, effectArg: 0x0400 };
+  const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1 } } }, cues: [[0], [0]], instruments: [inst1] },
+    { 4: { ...slide, effect2: A, effectArg2: 0x0300 }, 8: { ...slide, effect2: T, effectArg2: 0x7d00 }, 12: { ...slide, effect2: C, effectArg2: 5 } });
+  const r = exportItSong(doc, 0), rows = readIt(r.bytes).patterns[0];
+  assert.deepEqual(codes(r.warnings), []);
+  for (const [row, letter, arg] of [[4, "A", 3], [8, "T", 150], [12, "C", 5]]) {
+    assert.equal(rows[row][0].fx, L("D"), "the slide stays");
+    assert.ok(rows[row].slice(1).some((c) => c && c.fx === L(letter) && c.arg === arg), `${letter} on row ${row}`);
+  }
+});
+
+test("a pattern loop or a row delay beside another effect goes on another channel", () => {
+  const [D, S] = [0x0d, 0x1c], slide = { effect: D, effectArg: 0x0400 };
+  const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1 } } }, cues: [[0], [0]], instruments: [inst1] },
+    { 2: { effect: S, effectArg: 0xb000 }, 6: { ...slide, effect2: S, effectArg2: 0xb200 }, 10: { ...slide, effect2: S, effectArg2: 0xe300 }, 14: { effect: S, effectArg: 0xb000, effect2: S, effectArg2: 0xb300 } });
+  const r = exportItSong(doc, 0), rows = readIt(r.bytes).patterns[0];
+  assert.deepEqual(codes(r.warnings), []);
+  const on = (row) => rows[row].flatMap((c, ch) => (c && c.fx === L("S") ? [[ch, c.arg]] : []));
+  const [[from, b0]] = on(2), [[to, b2]] = on(6);
+  assert.deepEqual([b0, b2, from === to, from !== 0], [0xb0, 0xb2, true, true], "both ends on one channel, not the slide's");
+  assert.deepEqual([rows[6][0].fx, on(10)[0][1], on(14)], [L("D"), 0xe3, [[0, 0xe3]]]);
+});
+
 test("every song is its own module, and the project's message is the song's", () => {
   const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1 } } }, cues: [[0]], instruments: [inst1], name: "Two songs" });
   doc.songs.push(doc.songs[0]);

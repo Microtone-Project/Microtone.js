@@ -58,8 +58,10 @@ import {
   TaudPlayData, INST_HALT, INST_HALTAT, INST_PATLEN,
   INST_GOBACK, INST_SKIP, INST_JUMP,
 } from "../../core/engine/state.js";
+import { pitchInRange } from "../../core/engine/inst.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_CUES, NUM_CUES_64, NUM_VOICES } from "../../core/format/taud-const.js";
 import { cueInfo, scaleBeat } from "./document.js";
+import { BPM_HI, rowStates, songRows, tempoOfArg, timeOver } from "./songflow.js";
 import { laneModeBlocker } from "./ops.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
 import { emptyPatternBytes, cellStride, foldRowInto, scaleTickArgs, dropNoteColumn, effectScope } from "./patterntools.js";
@@ -101,18 +103,6 @@ const EFFECT_A = 0x0a; // set speed, `A $xx00`
 const MAX_ROW_SPEED = 255;
 const MAX_SONG_SPEED = 127;
 
-/** The speed an `A` in either effect slot of this cell sets, or 0. */
-function speedSetBy(cell, wide) {
-  const slots = wide ? [5, 10] : [5];
-  let v = 0;
-  for (const s of slots) {
-    const op = wide ? cell.getByteWide(s) : cell.getByte(s);
-    const hi = wide ? cell.getByteWide(s + 2) : cell.getByte(s + 2);
-    if (op === EFFECT_A && hi !== 0 && v === 0) v = hi;
-  }
-  return v;
-}
-
 /** Multiply every `A` speed in a cell image by `k`, rounded, clamped to a byte. */
 function scaleSpeedBytes(b, wide, k) {
   for (const s of wide ? [5, 10] : [5]) {
@@ -123,20 +113,10 @@ function scaleSpeedBytes(b, wide, k) {
 const EFFECT_S = 0x1c; // `S $Dx` delay, `S $Cx` cut
 const EFFECT_T = 0x1d; // tempo, `T $xx00` and the extended `T $FCxx`…`T $FFxx`
 const BPM_LO = 25;
-const BPM_HI = 1048;
 /** Where Shorten's "speed, then BPM" keeps every tempo it writes (item 423):
  *  the range trackers have always had, ST3's 32 up to a byte's 255. */
 export const SHORTEN_BPM_MIN = 32;
 export const SHORTEN_BPM_MAX = 255;
-
-/** The BPM a `T` argument sets (TAUD_NOTE_EFFECTS.md §T), or 0 for a slide, a
- *  reserved form or an empty one. */
-function tempoOfArg(lo, hi) {
-  if (hi === 0) return 0;
-  if (lo === 0) return hi + BPM_LO;
-  if (hi >= 0xfc) return Math.min(0x118 + (0xff - hi) * 0xff + lo, BPM_HI);
-  return 0; // reserved
-}
 
 /** The `T` argument [lo, hi] that sets `bpm` (26…1048: 25 has no set form). */
 function tempoArg(bpm) {
@@ -233,14 +213,16 @@ const MAX_DELAY = 15;
  * long), not at 128 BPM with every odd-tick delay rounded to an even one.
  * Candidates are the r that make the starting speed a whole number and those
  * that make a BPM inside the range one. `speeds`/`bpms` are the distinct
- * values the song sets, the starting ones included.
+ * values the song sets, the starting ones included; `maxSpeed` is the highest
+ * speed there may be (a module's is lower than Taud's).
  */
-export function shortenTempoRatio(factor, startSpeed, startBpm, speeds, bpms, offsets = []) {
+export function shortenTempoRatio(factor, startSpeed, startBpm, speeds, bpms, offsets = [], maxSpeed = MAX_ROW_SPEED) {
   const n = factor;
   const cands = new Set([1]);
   for (let p = 1; p <= MAX_SONG_SPEED; p++) cands.add(p / (n * startSpeed));
   for (let q = SHORTEN_BPM_MIN; q <= SHORTEN_BPM_MAX; q++) cands.add(q / startBpm);
   const EPS = 1e-9;
+  const songMax = Math.min(MAX_SONG_SPEED, maxSpeed);
   const scored = [];
   for (const r of cands) {
     let outside = 0, err = 0;
@@ -250,8 +232,8 @@ export function shortenTempoRatio(factor, startSpeed, startBpm, speeds, bpms, of
       err = Math.max(err, Math.abs(clampInt(Math.round(x), lo, hi) - x) / x);
     };
     let speedErr = 0;
-    look(startSpeed * n * r, 1, MAX_SONG_SPEED, 1, MAX_SONG_SPEED);
-    for (const sp of speeds) look(sp * n * r, 1, MAX_ROW_SPEED, 1, MAX_ROW_SPEED);
+    look(startSpeed * n * r, 1, songMax, 1, songMax);
+    for (const sp of speeds) look(sp * n * r, 1, maxSpeed, 1, maxSpeed);
     speedErr = err;
     err = 0;
     for (const b of bpms) look(b * r, BPM_LO + 1, BPM_HI, SHORTEN_BPM_MIN, SHORTEN_BPM_MAX);
@@ -518,15 +500,19 @@ export function planCutCue(song, row, opts = {}) {
  * r × factor, with blank rows between. A pattern holds 64 rows, so a cue that
  * no longer fits becomes several: the fewest that divide the factor and hold
  * the cue's rows at an equal length each (a 32-row cue ×2 is one 64-row cue, a
- * 64-row cue ×2 two of them, a 48-row cue ×2 two 48-row ones). A jump aimed at
+ * 64-row cue ×2 two of them, a 48-row cue ×2 two 48-row ones),
+ * cut nearer the top where that would part a pattern loop. A jump aimed at
  * a cue lands on the first of them; its end — HALT, flow — stays with the
- * last. One undo step, like every outline.
+ * last. What a row does when it is over (`B`, `C`, the `S $Bx` that ends a loop)
+ * it does on the last of its rows, and a pattern delay is on them all, so that
+ * every row lasts `factor` times as long. One undo step, like every outline.
  */
 export function planLengthenSong(song, factor, opts = {}) {
   const n = clampInt(factor | 0, 1, PATTERN_ROWS);
   const { tail, map } = baseOutline(song);
   if (n < 2 || map.entries.length === 0) return null;
   const out = [];
+  const flow = songRows(song);
   for (const e of map.entries) {
     const L = e.rowLimit;
     const rows = [];
@@ -538,15 +524,30 @@ export function planLengthenSong(song, factor, opts = {}) {
     let k = 1;
     while (n % k !== 0 || (L * n) / k > PATTERN_ROWS) k++;
     const len = (L * n) / k;
-    for (let i = 0; i < k; i++) {
+    // A pattern loop goes round within one cue: where a cut would fall inside
+    // one that a cue can hold, it is made before the loop, or, the cue beginning
+    // with it, after.
+    const loops = range(0, L).flatMap((r) => flow[e.startRow + r].loops.map((l) => [(l.from - e.startRow) * n, (r + 1) * n]))
+      .filter(([from, to]) => to - from <= PATTERN_ROWS);
+    for (let at = 0; at < L * n;) {
+      let cut = Math.min(L * n, at + len);
+      for (let k = 0, moved = true; moved && k <= 2 * loops.length; k++) { // (loops across each other may leave no good place)
+        const parted = loops.find(([from, to]) => from < cut && cut < to && (from > at || to - at <= PATTERN_ROWS));
+        moved = parted !== undefined;
+        if (moved) cut = parted[0] > at ? parted[0] : parted[1];
+      }
       out.push({
-        inherit: e.cue, limit: len, srcLimit: L, start: e.startRow,
-        rows: rows.slice(i * len, (i + 1) * len), noEnd: i < k - 1,
+        inherit: e.cue, limit: cut - at, srcLimit: L, start: e.startRow,
+        rows: rows.slice(at, cut), noEnd: cut < L * n,
       });
+      at = cut;
     }
   }
-  const plan = planRowOutline(song, [...out, ...tail], opts);
-  if (plan) plan.beatScale = { mul: n }; // the row highlights go with the rows
+  const plan = planRowOutline(song, [...out, ...tail], { ...opts, stretch: n });
+  if (plan) {
+    plan.beatScale = { mul: n }; // the row highlights go with the rows
+    plan.loopsOff = loopsAstray(song, plan, flow); // loops of more rows than a cue holds now
+  }
   return plan;
 }
 
@@ -559,9 +560,9 @@ export function planLengthenSong(song, factor, opts = {}) {
  * becomes one cue — the largest such run that divides evenly, else the cue
  * alone — so a song lengthened and then shortened by the same factor reads as
  * it did, on the grid it had. The rows kept are counted from the start of each
- * merged run. A cue a jump lands on always starts a run, and one that ends with
- * a HALT or a flow instruction always ends one, so where the song goes is
- * unchanged.
+ * merged run. A cue a jump lands on always starts a run, as does one with a
+ * pattern loop back to its top, and one that ends with a HALT or a flow
+ * instruction always ends one, so where the song goes is unchanged.
  *
  * The rows between are not thrown away: each is FOLDED into the row kept above
  * it (patterntools.js foldCellBytes — a note, a volume, a panning, effects,
@@ -579,6 +580,12 @@ export function planLengthenSong(song, factor, opts = {}) {
  * the dropped rows as {abs, tick}), `rowTicks`, `speedScale` and `tempoScale`;
  * the plan carries the song's new `tickRate` (and `bpm`, when it moved).
  *
+ * A merged row then lasts as long as the rows in it, whatever they were (item
+ * 449): fewer than the factor at the end of a cue it does not divide or above a
+ * jump, or of several speeds, tempi or pattern delays (`lengths` of the outline
+ * entry; fitRowLengths writes the speeds that takes). Only a row the song comes
+ * to at one speed here and at another there is left at the speed in force.
+ *
  * `tempo` says how the tempo is kept: "speed" is `keepTempo` (the speed ×
  * factor, the BPM untouched), "none" leaves both alone, and "bpm" (item 423)
  * moves the speed and then the BPM by one ratio for the whole song
@@ -586,8 +593,9 @@ export function planLengthenSong(song, factor, opts = {}) {
  * SHORTEN_BPM_MIN…SHORTEN_BPM_MAX: a song at 800 BPM shortened ÷4 comes out
  * at 200 BPM and the same speed, rather than at 800 and four times the speed.
  * Where "speed" would already do that, "bpm" is the same plan. With `retime` a
- * factor of 1 is one too: every row kept, the speeds and tempi alone moved (the
- * Impulse Tracker export, for a tempo IT cannot play).
+ * factor of 1 is one too: every row kept, the speeds and tempi alone moved. That
+ * and two bounds are for the module exports (src/convert/moduletempo.js):
+ * `maxSpeed`, the highest speed, and `onlyLanes`, the lanes there are.
  */
 export function planShortenSong(song, factor, opts = {}) {
   const n = clampInt(factor | 0, 1, PATTERN_ROWS);
@@ -616,6 +624,9 @@ export function planShortenSong(song, factor, opts = {}) {
     landings.get(j.cue).push(j.row);
   }
   const ends = (e) => infos.get(e.cue).isHalt || infos.get(e.cue).flow !== null;
+  // A pattern loop back to the top of its cue needs that top where it is.
+  const flow = songRows(song);
+  const loopsToTop = (e) => range(e.startRow, e.startRow + e.rowLimit).some((abs) => flow[abs].loops.some((l) => l.top));
   /** Can entries[i … i+k−1] merge? Equal lengths that divide evenly, no jump
    *  landing inside, nothing ending before the last. */
   const mergeable = (i, k) => {
@@ -623,76 +634,152 @@ export function planShortenSong(song, factor, opts = {}) {
     const len = entries[i].rowLimit;
     if ((len * k) % n !== 0) return false;
     for (let j = i + 1; j < i + k; j++) {
-      if (entries[j].rowLimit !== len || targets.has(entries[j].cue) || ends(entries[j - 1])) return false;
+      if (entries[j].rowLimit !== len || targets.has(entries[j].cue) || ends(entries[j - 1]) || loopsToTop(entries[j])) return false;
       if ((landings.get(entries[j].cue) ?? []).some((x) => ((j - i) * len + x) % n !== 0)) return false;
     }
     return true;
   };
-  // The speed every row of the song plays at, read top to bottom (an `A` on a
-  // row takes effect on that row). Flow is not followed: the speed a row is
-  // reached at by a jump is the speed above it, as it reads.
+  // How the rows play: the speed and tempo each is entered at, top to bottom as
+  // it reads (`above`), and by every way that leads to it (`states`).
   const rowSpeed = new Array(map.totalRows);
   const rowBusy = new Array(map.totalRows).fill(false); // any lane writes anything
   const rowTicks0 = new Array(map.totalRows);           // tick offsets its cells carry
   const startSpeed = song.tickRate > 0 ? song.tickRate : 6;
   const startBpm = song.bpm > 0 ? song.bpm : 125;
-  let speed = startSpeed;
-  const speeds = new Set();          // every speed an `A` sets…
-  const bpms = new Set([startBpm]);  // …and every tempo, for the "bpm" mode
-  for (const e of entries) {
-    for (let r = 0; r < e.rowLimit; r++) {
-      const abs = e.startRow + r;
-      for (let ch = 0; ch < MAX_VOICES; ch++) {
-        const p = song.cues[e.cue][ch] & PAT_MASK;
-        const cell = p === PAT_MASK ? null : song.patterns[p]?.[r];
-        const v = cell ? speedSetBy(cell, wide) : 0;
-        if (v) { speed = v; speeds.add(v); }
-        if (cell && mode === "bpm") {
+  const above = [];
+  flow.reduce((state, row, abs) => {
+    above.push(state);
+    rowSpeed[abs] = row.speed || state.speed;
+    return { speed: rowSpeed[abs], bpm: row.bpm || state.bpm };
+  }, { speed: startSpeed, bpm: startBpm });
+  const states = keepTempo ? rowStates(flow, { speed: startSpeed, bpm: startBpm }) : null;
+  const landed = new Set();          // rows something else than the row above them leads to
+  flow.forEach((row, abs) => { for (const to of row.next) if (to !== abs + 1 || row.leaves) landed.add(to); });
+  const bpms = new Set([startBpm]);  // every tempo a `T` sets, for the "bpm" mode
+  if (mode === "bpm") {
+    for (const e of entries) {
+      for (let r = 0; r < e.rowLimit; r++) {
+        const abs = e.startRow + r;
+        for (let ch = 0; ch < MAX_VOICES; ch++) {
+          const p = song.cues[e.cue][ch] & PAT_MASK;
+          const cell = p === PAT_MASK ? null : song.patterns[p]?.[r];
+          if (!cell) continue;
           for (const b of tempiSetBy(cell, wide)) bpms.add(b);
           if (!cellIsBlank(cell, wide)) rowBusy[abs] = true;
           for (const t of tickOffsetsOf(cell, wide)) (rowTicks0[abs] ??= new Set()).add(t);
         }
       }
-      rowSpeed[abs] = speed;
     }
   }
+  /**
+   * The merged rows of a run of cues (`all`: its rows, `tops`: where in it each
+   * cue began), as {live: the rows it takes in, dead: those that never played,
+   * under a jump}. Every factor-th row begins one; and so does, wherever it
+   * falls, a row something else than the one above leads to — the start of a
+   * pattern loop, where a `B` or `C` lands — and the row after a loop's end. The
+   * rows of such a stretch are counted off from the place in it that puts the
+   * most notes on kept rows, to the next cue or stretch that is on the grid.
+   */
+  const mergedRows = (all, tops) => {
+    const cells = [];
+    for (let x = 0; x < all.length;) {
+      let y = x + 1;
+      while (y < all.length && !landed.has(all[y]) && !flow[all[y - 1]].leaves && !flow[all[y - 1]].loops.length &&
+        !(y % n === 0 && tops.has(y))) y++;
+      let first = n;
+      if (x % n !== 0) {
+        const score = (size) => {
+          let folded = 0, rows = 0;
+          for (let q = x, end = x + size; q < y; q = end, end += n, rows++) {
+            for (let k = q + 1; k < Math.min(end, y); k++) folded += flow[all[k]].notes;
+          }
+          return [folded, rows, size === n - (x % n) ? 0 : 1];
+        };
+        for (let size = n - 1; size > 0; size--) if (better(score(size), score(first))) first = size;
+      }
+      // (A module has one command a cell, and a loop's two want two of them.)
+      if (opts.oneCommand && y - x > 1 && y - x <= first && flow[all[y - 1]].loops.some((l) => l.from === all[x])) first = y - x - 1;
+      for (let q = x, size = first; q < y; q += size, size = n) cells.push({ live: all.slice(q, Math.min(q + size, y)), dead: [] });
+      x = y;
+      if (flow[all[y - 1]].leaves) while (x < all.length && x % n !== 0 && !landed.has(all[x])) cells[cells.length - 1].dead.push(all[x++]);
+    }
+    return cells;
+  };
   // The rows kept and the ones folded into each, with how far in (old ticks)
   // each folded row began — none of it depends on the tempo yet.
   const out = [];
+  const merged = [];   // every merged row: {live: its rows that play, len, out: the speed after it, bpm}
+  const mergedOf = []; // …and which one an old row is in
   for (let i = 0; i < entries.length;) {
-    let k = n;
-    while (k > 1 && (n % k !== 0 || !mergeable(i, k))) k--;
+    let k = n, cells = null;
+    for (; k > 0; k--) {
+      if (k > 1 && (n % k !== 0 || !mergeable(i, k))) continue;
+      const run = entries.slice(i, i + k);
+      cells = mergedRows(run.flatMap((e) => range(e.startRow, e.startRow + e.rowLimit)), new Set(run.map((e) => e.startRow - run[0].startRow)));
+      if (cells.length <= PATTERN_ROWS) break;
+    }
     const group = entries.slice(i, i + k);
-    const rows = [];
-    const folds = [];
-    const spans = []; // each kept row's length, in old ticks
-    let x = 0;
-    let since = 0; // ticks from the kept row's start to this row's, at the old speed
-    for (const e of group) {
-      for (let r = 0; r < e.rowLimit; r++, x++) {
-        const abs = e.startRow + r;
-        if (x % n === 0) {
-          rows.push(abs);
-          folds.push([]);
-          spans.push(0);
-          since = 0;
-        } else {
-          folds[folds.length - 1].push({ abs, since });
-        }
-        since += rowSpeed[abs];
-        spans[spans.length - 1] = since;
+    const o = { rows: [], folds: [], dead: [], spans: [], merged: [] };
+    for (const { live, dead } of cells) {
+      const m = { live, len: null, out: 0, bpm: 0, again: 0 };
+      let at, span;
+      if (keepTempo) {
+        // Its length: what its rows lasted. Where that depends on the way the
+        // song came to it there is no one length, and it is left alone.
+        const rows = live.map((abs) => flow[abs]);
+        const time = timeOver(rows, above[live[0]]);
+        const lens = states[live[0]].map((state) => timeOver(rows, state).len);
+        at = time.at; span = time.len;
+        m.out = time.speed;
+        m.again = time.again;
+        if (live.length > 1 && rows.some((row) => row.bpm)) m.bpm = time.bpm;
+        if (lens.every((len) => Math.abs(len - lens[0]) < 1e-9)) m.len = lens[0];
+      } else {
+        at = []; span = 0;
+        for (const abs of live) { at.push(span); span += rowSpeed[abs]; }
       }
+      o.rows.push(live[0]);
+      o.folds.push(live.slice(1).map((abs, j) => ({ abs, since: at[j + 1] })));
+      o.dead.push(dead);
+      o.spans.push(span);
+      o.merged.push(m);
+      merged.push(m);
+      for (const abs of [...live, ...dead]) mergedOf[abs] = m;
     }
     const last = group[group.length - 1];
     out.push({
       // The LAST cue's place: its end is the group's end, and a jump aimed at
       // any of the others resolves down to it (planRowOutline's newOf).
-      inherit: last.cue, limit: rows.length, srcLimit: last.rowLimit,
-      start: group[0].startRow, rows, folds, spans,
+      inherit: last.cue, limit: o.rows.length, srcLimit: last.rowLimit,
+      start: group[0].startRow, ...o,
       absorbs: group.slice(0, -1).map((e) => e.cue),
     });
     i += k;
   }
+  // A row left alone plays at the speed it is come to with, so the rows that
+  // lead to it must leave that speed behind: they are left alone as well.
+  for (let again = true; again;) {
+    again = false;
+    for (const m of merged) {
+      if (m.len === null || m.len === n * m.out) continue;
+      const leads = m.live.some((abs) => flow[abs].next.some((to) => {
+        const y = mergedOf[to];
+        return y !== m && y.len === null && !y.live.some((q) => flow[q].speed);
+      }));
+      if (leads) { m.len = null; again = true; }
+    }
+  }
+  // The speeds the merged rows want, as multiples of the factor: what the ratio
+  // below keeps exact. A row of several speeds (swing) is one of them where a
+  // good part of the song is; a few such rows, or one cut short, come out to the
+  // nearest tick, and do not choose the ratio for all the others.
+  const speeds = new Set();
+  const mixed = new Map(); // length → how many rows have it
+  for (const m of merged) {
+    if (m.len === null || m.len === n * m.out) speeds.add(m.out);
+    else mixed.set(m.len, (mixed.get(m.len) ?? 0) + 1);
+  }
+  for (const [len, count] of mixed) if (count * 20 > merged.length) speeds.add(len / n);
   // One ratio for the whole song: speeds × n·ratio, tempi × ratio. What it
   // has to keep in place: every tick offset a row's cells carry, from where
   // that row begins inside the row it is kept in or folded into.
@@ -709,12 +796,21 @@ export function planShortenSong(song, factor, opts = {}) {
         for (const f of o.folds[j]) note(f.abs, f.since);
       });
     }
-    ratio = shortenTempoRatio(n, startSpeed, startBpm, speeds, bpms, offsets);
+    ratio = shortenTempoRatio(n, startSpeed, startBpm, speeds, bpms, offsets, opts.maxSpeed);
   }
   const scale = keepTempo ? n * ratio : 1;
   const tempoScale = keepTempo ? ratio : 1;
   for (const o of out) {
-    o.rowTicks = o.rows.map((abs) => clampInt(Math.round(rowSpeed[abs] * scale), 1, MAX_ROW_SPEED));
+    // What each merged row needs of the speed and the tempo (fitRowLengths), and
+    // the ticks it has: a row left alone, those of the speed in force.
+    o.lengths = !keepTempo ? null : o.merged.map((m) => {
+      const plain = clampInt(Math.round(m.out * scale), 1, MAX_ROW_SPEED);
+      const ticks = m.len === null ? 0 : Math.max(1, Math.round(m.len * ratio));
+      return ticks < 1 || ticks > MAX_ROW_SPEED ? null
+        : { ticks, plain, bpm: m.bpm && clampInt(Math.round(m.bpm * ratio), BPM_LO, BPM_HI), several: m.live.length > 1, again: m.again };
+    });
+    o.rowTicks = o.rows.map((abs, j) => o.lengths?.[j]?.ticks ??
+      clampInt(Math.round((keepTempo ? o.merged[j].out : rowSpeed[abs]) * scale), 1, MAX_ROW_SPEED));
     o.folds = o.folds.map((list) => list.map((f) => ({
       abs: f.abs,
       // An old tick is `ratio` new ones (the "bpm" mode's may be longer).
@@ -728,19 +824,24 @@ export function planShortenSong(song, factor, opts = {}) {
   // the ones it cannot keep, moved into lanes the song leaves free.
   planShortenLanes(song, out, map, {
     wide, spill: opts.spill !== false && wide, instruments: opts.instruments ?? null,
-    laneCount: opts.laneCount, rowSpeed,
+    laneCount: opts.laneCount, onlyLanes: opts.onlyLanes, rowSpeed, tickMs: 2500 / (startBpm * ratio),
   });
-  const plan = planRowOutline(song, [...out, ...tail], opts);
+  const tickRate = clampInt(Math.round(startSpeed * scale), 1, MAX_SONG_SPEED);
+  const inTurns = { ...out.inTurns, landed: new Set(merged.flatMap((m, g) => (m.live.some((abs) => landed.has(abs)) ? [g] : []))) };
+  const plan = planRowOutline(song, [...out, ...tail], { ...opts, startSpeed: tickRate, inTurns });
   if (plan) {
     plan.beatScale = { div: n }; // the row highlights go with the rows
     plan.spilled = out.spilled ?? 0;
+    const live = new Set(merged.flatMap((m) => m.live));
+    plan.loopsOff = loopsAstray(song, plan, flow, (abs) => live.has(abs)); // pattern loops no lane had room to say
     plan.lost = out.lost ?? 0;   // struck notes no lane had room for
     plan.early = out.early ?? 0; // …and those a note delay does not reach (past tick 15)
-    const top = Math.max(-1, ...(out[0]?.shadowSrc?.keys() ?? [])) + 1;
+    plan.coarse = out.coarse ?? 0; // …and those 20 ms or more from their time, for any reason
+    const top = Math.max(-1, ...(out[0]?.shadowSrc?.keys() ?? []), ...plan.newLanes) + 1;
     if (top > (song.numVoices || 0)) { plan.numVoices = top; plan.changed = true; }
   }
   if (plan && keepTempo) {
-    plan.tickRate = clampInt(Math.round(startSpeed * scale), 1, MAX_SONG_SPEED);
+    plan.tickRate = tickRate;
     if (plan.tickRate !== song.tickRate) plan.changed = true;
     if (tempoScale !== 1) {
       plan.bpm = clampInt(Math.round(startBpm * tempoScale), BPM_LO, BPM_HI);
@@ -1015,7 +1116,7 @@ function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf, held = 
   return out;
 }
 
-const EFFECT_B = 0x0b, EFFECT_C = 0x0c, EFFECT_M = 0x16;
+const EFFECT_B = 0x0b, EFFECT_C = 0x0c, EFFECT_M = 0x16, EFFECT_COLON = 0xba;
 /** The song's commands that act on the row they stand on, from its first tick:
  *  the mixer's flags, speed, tempo and global volume (`1`, `A`, `T`, `V`, `W`).
  *  The rest act at the row's end or on the lane alone. */
@@ -1075,14 +1176,207 @@ function newTickAt(o, r, fold, x) {
 /** A shadow cell's effects, with the key-off, cut or fade that ends its note
  *  on tick `endAt`: a delayed word, or — where the cell does something else as
  *  well, which a delay would hold back with it — the note's own action
- *  (`S $D0ny`). Mutates the image `b`. */
-function endShadowCell(b, fx, endAt) {
+ *  (`S $D0ny`). `then`: what ends its release a few ticks later, {n: an action,
+ *  tick}. Mutates the image `b`. */
+function endShadowCell(b, fx, endAt, then = null) {
+  if (then) return [[EFFECT_S, (then.n << 4) | (then.tick - endAt), 0xd0 | endAt], ...fx];
   if (!endAt) return fx;
   const action = SENTINEL_TO_ACTION[b[0]];
   const alone = !fx.length && ((b[8] >>> 4) & 7) === 3 && b[3] === 0 && (b[8] & 0x0f) === 3 && b[4] === 0;
   if (alone || action === undefined) return [[EFFECT_S, 0, 0xd0 | endAt], ...fx];
   b[0] = 0;
   return [[EFFECT_S, (action << 4) | endAt, 0xd0], ...fx];
+}
+
+/** Whether shadow `st` can take a note in merged row `g` with nothing cut short:
+ *  what it played has ended in an earlier row. */
+const isFree = (st, g) => st.busy < g;
+/** …and where its last note ends in this very row, started in an earlier one,
+ *  so that it could make way for one here. */
+const endsHere = (st, g) => st.busy === g && st.last !== null && st.last.c.g < g;
+/** Shadow `st` plays `e` from now on. */
+function takeNote(st, e) {
+  st.last = e;
+  st.busy = e.next ? e.next.c.g : Infinity;
+}
+const byNearness = (ch) => (a, b) => Math.abs(a - ch) - Math.abs(b - ch) || a - b;
+
+/**
+ * Shorten's spilled notes in shadow lanes that belong to one lane each for the
+ * whole song: the `free` lanes go to the `plans` that lose the most notes,
+ * nearest first, and what is left to those whose spilled notes get in each
+ * other's way. Returns {placed: event → lane, cut: event → the event it makes
+ * way for in the row it would end in, centred, lost, turns: lane → [{from, src,
+ * ahead: that row is the one before the note}]}.
+ */
+function dedicate(plans, free, spillable) {
+  const pool = free.slice();
+  const shadowsOf = new Map();
+  const take = (P, count) => {
+    const got = shadowsOf.get(P) ?? [];
+    for (; count > 0 && pool.length; count--) {
+      pool.sort(byNearness(P.ch));
+      got.push(pool.shift());
+    }
+    if (got.length) shadowsOf.set(P, got);
+  };
+  for (const P of [...plans].sort((a, b) => b.extra.filter(spillable).length - a.extra.filter(spillable).length)) take(P, P.need);
+  // With this many shadows each of its notes could end just where it did.
+  const wishOf = (P) => {
+    const st = [];
+    for (const e of P.extra) {
+      if (!spillable(e)) continue;
+      const at = st.findIndex((x) => x.last.next === e || isFree(x, e.c.g));
+      if (at < 0) st.push({});
+      takeNote(st[at < 0 ? st.length - 1 : at], e);
+    }
+    return st.length;
+  };
+  for (const P of plans) if (shadowsOf.has(P)) take(P, wishOf(P) - shadowsOf.get(P).length);
+  const placed = new Map(), cut = new Map(), turns = new Map();
+  let lost = 0;
+  for (const P of plans) {
+    const state = (shadowsOf.get(P) ?? []).sort((a, b) => a - b).map((lane) => ({ lane, last: null, busy: -1 }));
+    for (const st of state) turns.set(st.lane, [{ from: 0, src: P.ch }]);
+    for (const e of P.extra) {
+      if (!spillable(e)) continue;
+      const g = e.c.g;
+      // The shadow whose last note this one ends takes it (its own trigger is
+      // that note's New Note Action, as on the lane); else an idle one; else one
+      // whose note came in an earlier row and ends in this one.
+      const st = state.find((x) => x.last?.next === e && x.last.c.g < g) ?? state.find((x) => isFree(x, g)) ??
+        state.find((x) => x.last && x.last.c.g < g);
+      if (!st) { lost++; continue; }
+      if (st.last && st.last.next !== e && st.busy === g) cut.set(st.last, e);
+      placed.set(e, st.lane);
+      takeNote(st, e);
+    }
+  }
+  return { placed, cut, centred: new Set(), lost, turns };
+}
+
+/** Whether an instrument places `note` itself, whatever the note before it was
+ *  panned to: "yes", "no", or "some" where its patches there do not agree. */
+function ownPan(inst, note) {
+  if (!inst) return "no";
+  if (inst.isMeta) return "some";
+  const own = (inst.panEnvLoop >> 7) & 1 ? "yes" : "no";
+  const at = (inst.extraPatches ?? []).filter((p) => pitchInRange(note, p.pitchStart, p.dLo, p.pitchEnd, p.dHi));
+  const placing = at.filter((p) => p.defaultPan !== 0xff).length;
+  return placing === 0 ? own : placing === at.length ? "yes" : "some";
+}
+
+/** The effects a note leaves nothing behind of on its lane: it slides, shakes,
+ *  repeats or places itself, and the next note starts as if it had not been. */
+const LEAVES_NOTHING = new Set([0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x18, 0x1a, 0x1b, 0x1e, 0x22]);
+/** …and those of them that, without an argument, repeat the last they had. */
+const RECALLS = new Set([0x11, 0x12, 0x13, 0x14, 0x1a, 0x1b, 0x1e, 0x22]);
+
+/**
+ * What decides whether a shadow lane may pass from one lane's notes to
+ * another's: `live`, the lane settings in play (lane volume `M`, lane pan
+ * `S $80xx`), which the shadow then has to say anew; `fixed`, the lanes whose
+ * settings slide or lie in space, which no one command says; and of a note,
+ * whether it leaves something of its own behind (`marks`), needs what stood
+ * there before (`recalls`), or how its instrument places it (`pans`: "no",
+ * "yes", or "some" of its patches).
+ */
+function turnFacts(song, plans, instruments, wide) {
+  const slots = wide ? [5, 10] : [5];
+  const live = new Set(), fixed = new Set();
+  const marks = new Set(), recalls = new Set(), moved = new Set();
+  for (const P of plans) {
+    let e = null;
+    for (const c of P.cells) {
+      if (c.ev) e = c.ev;
+      if (e && ((c.b[8] & 0x0f) !== 3 || c.b[4] !== 0 || c.b[9] !== 0)) moved.add(e);
+      for (const s of slots) {
+        const op = c.b[s], sub = c.b[s + 2] >>> 4;
+        if (!op) continue;
+        const scope = effectScope(op, c.b[s + 2]);
+        if (scope === "lane") {
+          if (op === EFFECT_M) live.add(EFFECT_M);
+          else if (op === EFFECT_S) live.add(EFFECT_S);
+          else fixed.add(P);
+        } else if (scope === "note" && e) {
+          if (op === EFFECT_S ? sub !== 0xc && sub !== 0xd : !LEAVES_NOTHING.has(op)) marks.add(e);
+          if (RECALLS.has(op) && !c.b[s + 1] && !c.b[s + 2]) recalls.add(e);
+        }
+      }
+    }
+  }
+  return { live, fixed, marks, recalls, moved, pans: (e) => ownPan(instruments?.[e.laneInst], e.word) };
+}
+
+/**
+ * Shorten's spilled notes in shadow lanes that take turns: a lane idle since
+ * its last note ended, whosever that was, plays the next one that needs it, so
+ * a lane busy only in its chorus keeps none of them for the rest of the song.
+ * In time order, the notes over soonest first: its own lane's shadow before any
+ * other, one not used yet before one that is, and of those the one idle longest,
+ * whose last note has had the longest to ring. A lane that changes hands says its
+ * new lane's volume and pan (planRowOutline), in the note's own cell or, two
+ * commands beside a delay being one too many, in the row before. `early`: rather
+ * end a note a little early than take another lane. Returns what `dedicate` does.
+ */
+function takeTurns(plans, free, spillable, facts, early) {
+  const pool = free.slice();
+  const shadows = []; // {lane, P: whose turn, last, busy, marked, panned, fixed}
+  const placed = new Map(), cut = new Map(), centred = new Set(), turns = new Map();
+  const notes = plans.flatMap((P) => P.extra.filter(spillable).map((e) => ({ P, e })))
+    .sort((a, b) => a.e.c.g - b.e.c.g || (a.e.next?.c.g ?? Infinity) - (b.e.next?.c.g ?? Infinity) || a.P.ch - b.P.ch || a.e.c.t - b.e.c.t);
+  let lost = 0;
+  for (let at = 0; at < notes.length;) {
+    const g = notes[at].e.c.g;
+    let row = [];
+    for (; at < notes.length && notes[at].e.c.g === g; at++) row.push(notes[at]);
+    // A lane that goes on with its own notes asks nothing of the others.
+    row = row.filter(({ P, e }) => {
+      const st = shadows.find((x) => x.P === P && x.last.next === e && x.last.c.g < g) ??
+        shadows.find((x) => x.P === P && isFree(x, g));
+      if (st) put(st, P, e);
+      return !st;
+    });
+    for (const { P, e } of row) {
+      const makesWay = () => shadows.find((x) => x.P === P && endsHere(x, g));
+      const unused = () => {
+        if (!pool.length) return undefined;
+        const st = { lane: pool.sort(byNearness(P.ch)).shift(), P, last: null, busy: -1, marked: false, panned: false, fixed: facts.fixed.has(P) };
+        shadows.push(st);
+        turns.set(st.lane, [{ from: 0, src: P.ch }]);
+        return st;
+      };
+      const passes = (st, there) => there && canPass(st, P, e, g);
+      const idle = () => shadows.filter((x) => passes(x, isFree(x, g))).sort((a, b) => a.busy - b.busy)[0];
+      const st = (early ? makesWay() : undefined) ?? unused() ?? idle() ?? makesWay() ??
+        shadows.find((x) => passes(x, endsHere(x, g)));
+      if (st) put(st, P, e); else lost++;
+    }
+  }
+  /** Whether what `st` holds of its last lane can be said anew for `e` of `P`. */
+  function canPass(st, P, e, g) {
+    if (st.marked || st.fixed || facts.fixed.has(P) || facts.recalls.has(e)) return false;
+    if (st.panned && !e.pan && !hasPan(e) && facts.pans(e) === "some") return false;
+    return facts.live.size <= 1 || st.busy < g - 1;
+  }
+  function hasPan(e) { return (e.c.b[8] & 0x0f) !== 3 || e.c.b[4] !== 0 || e.c.b[9] !== 0; }
+  function put(st, P, e) {
+    const g = e.c.g;
+    if (st.last && st.last.next !== e && st.busy === g) cut.set(st.last, e);
+    if (st.P !== P) {
+      st.passed = true;
+      const ahead = facts.live.size > 1;
+      turns.get(st.lane).push({ from: ahead ? g - 1 : g, src: P.ch, ahead });
+      st.P = P;
+    }
+    // The note before may have left the lane's notes panned.
+    if (st.passed && st.panned && !e.pan && !hasPan(e) && facts.pans(e) === "no") centred.add(e);
+    if (e.pan || facts.moved.has(e) || facts.pans(e) !== "no") st.panned = true;
+    if (facts.marks.has(e)) st.marked = true;
+    placed.set(e, st.lane);
+    takeNote(st, e);
+  }
+  return { placed, cut, centred, lost, turns, live: facts.live };
 }
 
 /**
@@ -1094,9 +1388,11 @@ function endShadowCell(b, fx, endAt) {
  *
  * SPILLING (on unless `spill` is false; format 3 only, where a cell has two
  * effect slots). A note the lane cannot keep is played on a SHADOW lane — one
- * the song leaves empty from end to end, the nearest to its lane — which
- * copies every lane volume and lane pan command of its lane (planRowOutline),
- * so it sounds where and as loud as its lane does. The note keeps its tick,
+ * the song leaves empty from end to end — which copies every lane volume and
+ * lane pan command of its lane (planRowOutline), so it sounds where and as loud
+ * as its lane does. A shadow belongs to one lane for the whole song, the nearest
+ * (`dedicate`), unless that leaves notes without one or cuts some short: then the
+ * shadows take turns between the lanes, note by note (`takeTurns`). The note keeps its tick,
  * spells out the instrument and volume it would have inherited, and takes its
  * note effects and those of the rows after it up to the next event on its
  * lane, as the volume and panning columns there — they acted on it. It ends
@@ -1119,7 +1415,7 @@ function endShadowCell(b, fx, endAt) {
  * struck note (the note it ended is still ended, a row late, by the next).
  * Measured on a MIDI conversion (Route 203) and a tracker module (town).
  */
-function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount, rowSpeed }) {
+function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount, onlyLanes, rowSpeed, tickMs }) {
   const rowOwner = new Array(map.totalRows);
   for (const e of map.entries) for (let r = 0; r < e.rowLimit; r++) rowOwner[e.startRow + r] = e;
   const bytesAt = (abs, ch) => {
@@ -1143,7 +1439,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       if (p === PAT_MASK || !song.patterns[p]) continue;
       if (song.patterns[p].some((c) => !isBlank(cellBytes(c, wide)))) { used = true; break; }
     }
-    if (!used) free.push(ch);
+    if (!used && (!onlyLanes || onlyLanes.includes(ch))) free.push(ch);
   }
   const nnaOf = (slot) => instruments?.[slot]?.newNoteAction ?? 1;
   const defVolOf = (slot) => {
@@ -1182,6 +1478,8 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       const vs = wide ? (b[8] >>> 4) & 7 : 3;
       if (noteColumnBusy(b)) {
         const word = b[0] | (b[1] << 8);
+        // An instrument with a panning of its own places its note anew.
+        if (b[2] && word >= 0x20 && !glidesIn(b, wide) && ownPan(instruments?.[b[2]], word) === "yes") pan = null;
         c.ev = { c, word, inst: b[2], glide: glidesIn(b, wide), struck: word >= 0x20 && !glidesIn(b, wide),
           sentinel: word >= 1 && word <= 4 ? word : 0, laneInst: b[2] || inst, vol, pan };
         events.push(c.ev);
@@ -1236,39 +1534,18 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       P.need = Math.max(P.need, grp.extra.filter(spillable).length);
     }
   }
-  // Free lanes to the lanes that lose the most notes, nearest first.
-  const pool = free.slice();
-  const shadowsOf = new Map();
-  for (const P of [...plans].sort((a, b) => b.extra.filter(spillable).length - a.extra.filter(spillable).length)) {
-    const want = P.extra.some(spillable) ? P.need : 0;
-    const got = [];
-    while (got.length < want && pool.length) {
-      pool.sort((a, b) => Math.abs(a - P.ch) - Math.abs(b - P.ch) || a - b);
-      got.push(pool.shift());
-    }
-    if (got.length) shadowsOf.set(P.ch, got);
-  }
-  // What is left goes to the lanes whose spilled notes still get in each
-  // other's way: with this many shadows each could end just where it did.
-  const wishOf = (P) => {
-    const st = [];
-    for (const grp of P.groups) for (const e of grp.extra) {
-      if (!spillable(e)) continue;
-      const at = st.findIndex((x) => x.last.next === e || x.busy < e.c.g);
-      const s = { last: e, busy: e.next ? e.next.c.g : Infinity };
-      if (at < 0) st.push(s); else st[at] = s;
-    }
-    return st.length;
-  };
-  for (const P of plans) {
-    const got = shadowsOf.get(P.ch);
-    if (!got) continue;
-    for (let more = wishOf(P) - got.length; more > 0 && pool.length; more--) {
-      pool.sort((a, b) => Math.abs(a - P.ch) - Math.abs(b - P.ch) || a - b);
-      got.push(pool.shift());
+  // Where each of those goes: a shadow of its own lane's for the whole song, as
+  // long as that finds room for every note and cuts none short; else the spare
+  // lanes in turns, whichever way loses the fewest, then cuts the fewest.
+  const wanting = plans.filter((P) => P.extra.some(spillable));
+  let laid = dedicate(wanting, free, spillable);
+  if (laid.lost || laid.cut.size) {
+    const facts = turnFacts(song, wanting, instruments, wide);
+    for (const early of [false, true]) {
+      const other = takeTurns(wanting, free, spillable, facts, early);
+      if (other.lost < laid.lost || (other.lost === laid.lost && other.cut.size < laid.cut.size)) laid = other;
     }
   }
-  for (const got of shadowsOf.values()) got.sort((a, b) => a - b);
 
   // Lay the spilled notes into their shadows, in time order.
   const marks = new Map(); // `${i}:${ch}:${r}` → mark
@@ -1291,40 +1568,37 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
     const o = out[e.c.i], t = (e.c.since + delayTicksOf(e.c.b, wide)) * o.tempoScale;
     return o.speedScale !== 1 && t - newTickAt(o, e.c.r, e.c.fold, delayTicksOf(e.c.b, wide)) > 1;
   };
+  // …and one in reach may be moved as far as is heard by ticks too long for it.
+  const COARSE_MS = 20;
+  let coarse = 0;
+  const offBeat = (e) => {
+    const o = out[e.c.i], t = (e.c.since + delayTicksOf(e.c.b, wide)) * o.tempoScale;
+    return Math.abs(t - newTickAt(o, e.c.r, e.c.fold, delayTicksOf(e.c.b, wide))) * tickMs > COARSE_MS;
+  };
+  // The note each spilled one is followed by on its shadow.
+  const followers = new Map(), lastOn = new Map();
+  for (const [e, lane] of [...laid.placed].sort((a, b) => a[0].c.g - b[0].c.g)) {
+    if (lastOn.has(lane)) followers.set(lastOn.get(lane), e);
+    lastOn.set(lane, e);
+  }
   for (const P of plans) {
-    const shadows = shadowsOf.get(P.ch) ?? [];
-    const state = shadows.map(() => ({ busy: -1, last: null, endAt: null }));
-    const placed = new Map(); // event → shadow index
+    const placed = new Map(); // event → shadow lane
     const failed = new Set();
-    for (const grp of P.groups) {
-      for (const e of grp.extra) {
-        if (!spillable(e)) { failed.add(e); continue; }
-        const g = e.c.g;
-        // The shadow whose last note this one ends takes it (its own trigger
-        // is that note's New Note Action, as on the lane); else an idle one.
-        let k = state.findIndex((st) => st.last && st.last.next === e && st.endAt && st.endAt.g <= g);
-        if (k < 0) k = state.findIndex((st) => st.busy < g);
-        // Else one whose note came in an earlier row and ends in this one, as
-        // each does in a lane with a note on every row: it makes way (below).
-        if (k < 0) k = state.findIndex((st) => st.last && st.last.c.g < g);
-        if (k < 0) { failed.add(e); continue; }
-        const st = state[k];
-        if (st.last && st.last.next === e) st.endAt = null; // ended by this note
-        else if (st.last && st.busy === g) st.last.before = e;
-        placed.set(e, k);
-        st.last = e;
-        const n = e.next;
-        st.endAt = n && n.c.g !== g ? { g: n.c.g, e: n } : null;
-        st.busy = n ? n.c.g : Infinity;
-        e.shadow = shadows[k];
-        spilled++;
-      }
+    for (const e of P.extra) {
+      const lane = laid.placed.get(e);
+      if (lane === undefined) { failed.add(e); continue; }
+      placed.set(e, lane);
+      e.before = laid.cut.get(e);
+      spilled++;
     }
     lost += failed.size;
-    for (const e of P.events) if (e.struck && !failed.has(e) && tooLate(e)) early++;
+    for (const e of P.events) {
+      if (!e.struck || failed.has(e)) continue;
+      if (tooLate(e)) early++;
+      if (offBeat(e)) coarse++;
+    }
     // The ends of the spilled notes, now that every shadow is known.
-    for (const [e, k] of placed) {
-      const lane = shadows[k];
+    for (const [e, lane] of placed) {
       const n = e.next;
       const c = e.c, o = out[c.i];
       const x = newTickAt(o, c.r, c.fold, delayTicksOf(c.b, wide));
@@ -1338,8 +1612,9 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       else if (volSet !== null && volSet !== undefined) { cell.bytes[3] = volSet; cell.bytes[8] &= 0x8f; }
       if ((c.b[8] & 0x0f) !== 3 || c.b[4] !== 0 || c.b[9] !== 0) {
         cell.bytes[4] = c.b[4]; cell.bytes[8] = (cell.bytes[8] & 0x70) | (c.b[8] & 0x8f); cell.bytes[9] = c.b[9];
-      } else if (e.pan) {
-        cell.bytes[4] = e.pan[0]; cell.bytes[8] = (cell.bytes[8] & 0x70) | e.pan[1]; cell.bytes[9] = e.pan[2];
+      } else if (e.pan ?? laid.centred.has(e)) {
+        const pan = e.pan ?? [0x80, 0, 0];
+        cell.bytes[4] = pan[0]; cell.bytes[8] = (cell.bytes[8] & 0x70) | pan[1]; cell.bytes[9] = pan[2];
       }
       // Its delay — and, ended in this row, its end as the note's action.
       let action = null;
@@ -1348,7 +1623,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         const y = c.b[own + 1] & 0x0f;
         action = [c.b[own + 1] >>> 4, newTickAt(o, c.r, c.fold, delayTicksOf(c.b, wide) + y) - x];
       }
-      const sameLane = n && placed.get(n) === k;
+      const sameLane = n && placed.get(n) === lane;
       if (!action && n && !sameLane && n.c.i === c.i && n.c.r === c.r) {
         const nx = newTickAt(o, n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
         const act = n.sentinel ? SENTINEL_TO_ACTION[n.sentinel] : (nnaOf(cell.bytes[2]) === 2 ? null : nnaOf(cell.bytes[2]));
@@ -1434,15 +1709,37 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         m.dest = lane;
       }
     }
+    // What a key-off or a fade let go rang on until the lane's next note, whose
+    // trigger ended it (that note's New Note Action), or a cut. On a shadow
+    // neither comes by itself.
+    for (const [e, lane] of placed) {
+      const n = e.next;
+      if (n?.sentinel !== 1 && n?.sentinel !== 3) continue;
+      let k = n.next;
+      while (k && (k.sentinel === 1 || k.sentinel === 3)) k = k.next;
+      const nna = nnaOf(e.c.b[2] || e.laneInst);
+      const n2 = !k ? 0 : k.sentinel ? 1 : k.struck && (nna === 1 || nna === 3) ? nna : 0; // 1 cuts, 3 fades
+      if (!n2 || (n2 === 3 && n.sentinel === 3)) continue;
+      const after = followers.get(e); // the next note this shadow plays ends it as well
+      let at = { i: k.c.i, r: k.c.r }, g = k.c.g, tick = newTickAt(out[k.c.i], k.c.r, k.c.fold, delayTicksOf(k.c.b, wide));
+      const inOne = n.c.g === e.c.g && g === e.c.g; // struck, let go and ended in one row: the end is a tick late
+      if (inOne) { at = rowAt[++g]; tick = 0; }
+      if (!at || (after && after.c.g <= g)) continue;
+      const cell = shadowCell(at.i, lane, P.ch, at.r);
+      if (!noteColumnBusy(cell.bytes)) {
+        cell.bytes[0] = n2 === 1 ? 2 : 3; cell.bytes[1] = 0; cell.bytes[2] = 0;
+        if (tick > 0) cell.endAt = tick;
+      } else if (n.c.g === g && !cell.then && tick > (cell.endAt ?? 0)) cell.then = { n: n2, tick };
+    }
     // The lane's own note in a row it spilled from ends on the first spilled
     // note's tick, by its New Note Action — as the spilled note's trigger
-    // ended it there.
+    // ended it there, and what a key-off had let go.
     for (const grp of P.groups) {
       const first = grp.find((e) => placed.has(e));
       const holder = grp.stays;
-      if (!first || first.c.g !== holder.c.g || first.c.t < holder.c.t || holder.sentinel || !(holder.struck || holder.glide)) continue;
+      if (!first || first.c.g !== holder.c.g || first.c.t < holder.c.t || !(holder.struck || holder.glide || holder.sentinel === 1 || holder.sentinel === 3)) continue;
       const nna = nnaOf(holder.laneInst);
-      if (nna === 2) continue;
+      if (nna === 2 || (holder.sentinel && nna !== 1 && !(nna === 3 && holder.sentinel === 1))) continue;
       const o = out[first.c.i];
       markAt(first.c.i, P.ch, first.c.r).end = { n: nna, tick: newTickAt(o, first.c.r, first.c.fold, delayTicksOf(first.c.b, wide)) };
     }
@@ -1607,19 +1904,30 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         `:${m.glides ? m.glides.map((f) => f.join(".")).join("/") : ""}`).join(";");
     }
   }
-  const shadowSrc = new Map();
-  for (const [src, list] of shadowsOf) for (const lane of list) shadowSrc.set(lane, src);
+  // Whose lane commands each shadow copies on each row: its lane's all along,
+  // or, taking turns, the lane's whose turn it is.
+  out.forEach((o) => { o.shadowSrc = new Map(); o.shadows = new Map(); });
+  for (const [lane, turns] of laid.turns) {
+    let t = 0;
+    rowAt.forEach(({ i, r }, g) => {
+      while (t + 1 < turns.length && turns[t + 1].from <= g) t++;
+      const o = out[i];
+      if (!o.shadowSrc.has(lane)) o.shadowSrc.set(lane, new Array(o.rows.length));
+      o.shadowSrc.get(lane)[r] = turns[t].src;
+    });
+  }
   out.forEach((o, i) => {
-    o.shadowSrc = shadowSrc; // every entry mirrors its lanes' lane commands
-    o.shadows = new Map();
-    for (const lane of shadowSrc.keys()) {
+    for (const lane of laid.turns.keys()) {
       const sc = shadowCells.get(`${i}:${lane}`);
       if (sc) o.shadows.set(lane, sc);
     }
   });
+  const taking = [...laid.turns].filter(([, turns]) => turns.length > 1);
+  out.inTurns = { live: laid.live, lanes: new Map(taking.map(([lane, turns]) => [lane, new Set(turns.filter((q) => q.ahead).map((q) => q.from))])) };
   out.spilled = spilled;
   out.lost = lost;
   out.early = early;
+  out.coarse = coarse;
 }
 
 /**
@@ -1628,7 +1936,8 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
  * pattern number space exhausted). Pure — `song` is not touched.
  */
 export function planRowOutline(song, outline, {
-  wide = false, patternNames = [], maxCues = NUM_CUES,
+  wide = false, patternNames = [], maxCues = NUM_CUES, startSpeed = song.tickRate,
+  laneCount = song.numVoices || NUM_VOICES, onlyLanes = null, inTurns = null, stretch = 1,
 } = {}) {
   if (outline.length === 0 || outline.length > maxCues) return null;
   const oldCount = song.cues.length;
@@ -1871,15 +2180,43 @@ export function planRowOutline(song, outline, {
     while (nextFree <= 0x7ffe && (patterns[nextFree] || inUse.has(nextFree))) nextFree++;
     return nextFree <= 0x7ffe ? nextFree++ : -1;
   };
+  // What a lane's volume and pan stand at, row by row: a shadow that takes turns
+  // says them where it comes to another lane, or a jump to a row of its own.
+  const settings = new Map(); // lane → [{op: arg}] by row of the new song
+  const settingOf = (fx) => (fx[0] === EFFECT_M || (fx[0] === EFFECT_S && fx[2] >>> 4 === 8) ? fx[0] : 0);
+  const settingsOf = (ch) => {
+    if (settings.has(ch)) return settings.get(ch);
+    let now = { [EFFECT_M]: 0xff00, [EFFECT_S]: 0x8080 };
+    const list = [];
+    outline.forEach((o, i) => {
+      if (o.rows === null) return;
+      const cells = patterns[alloc.get(slotKeys[i].get(ch))];
+      for (let r = 0; r < o.limit; r++) {
+        const b = cells ? cellBytes(cells[r], wide) : null;
+        for (const q of b ? [5, 10] : []) {
+          const op = settingOf([b[q], b[q + 1], b[q + 2]]);
+          if (op) now = { ...now, [op]: b[q + 1] | (b[q + 2] << 8) };
+        }
+        list.push(now);
+      }
+    });
+    settings.set(ch, list);
+    return list;
+  };
+  const saidOn = new Map(); // shadow lane → the settings it last said
+  let firstRow = 0;         // of the entry, in the new song
   outline.forEach((o, i) => {
+    const top = firstRow;
+    if (o.rows !== null) firstRow += o.limit;
     if (!o.shadowSrc?.size || o.rows === null) return;
-    for (const [lane, src] of o.shadowSrc) {
-      const srcKey = slotKeys[i].get(src);
-      const srcPat = srcKey !== undefined ? patterns[alloc.get(srcKey)] : null;
+    for (const [lane, srcs] of o.shadowSrc) {
+      const aheadOf = inTurns?.lanes.get(lane); // the rows it changes hands in before its note's, if it does
       const content = o.shadows?.get(lane)?.rows ?? new Map();
       const rows = [];
       let any = false;
       for (let r = 0; r < PATTERN_ROWS; r++) {
+        const srcKey = r < o.limit ? slotKeys[i].get(srcs[r]) : undefined;
+        const srcPat = srcKey !== undefined ? patterns[alloc.get(srcKey)] : null;
         const item = r < o.limit ? content.get(r) : null;
         const b = item ? item.bytes.slice() : cellBytes(blank, wide);
         const slots = [5, 10];
@@ -1892,13 +2229,24 @@ export function planRowOutline(song, outline, {
         // When its note starts or ends comes first; then the lane's commands
         // (of two that set the lane volume, the later), one with no room here
         // a row ahead; then what else acts on the note.
-        const own = item ? endShadowCell(b, item.fx, item.endAt ?? 0) : [];
+        const own = item ? endShadowCell(b, item.fx, item.endAt ?? 0, item.then) : [];
         const timed = (fx) => fx[0] === EFFECT_S && (fx[2] >>> 4) === 0xd;
         for (const fx of own) if (timed(fx)) put(b, fx);
-        if (srcPat && r < o.limit) {
+        let cmds = [];
+        if (srcPat && !aheadOf) {
           const lb = cellBytes(srcPat[r], wide);
-          let cmds = slots.map((sl) => [lb[sl], lb[sl + 1], lb[sl + 2]]).filter((fx) => fx[0] && effectScope(fx[0], fx[2]) === "lane");
+          cmds = slots.map((sl) => [lb[sl], lb[sl + 1], lb[sl + 2]]).filter((fx) => fx[0] && effectScope(fx[0], fx[2]) === "lane");
           if (cmds.length === 2 && cmds[0][0] === EFFECT_M && cmds[1][0] === EFFECT_M) cmds = cmds.slice(1);
+        }
+        if (aheadOf && r < o.limit) {
+          const said = saidOn.get(lane) ?? { [EFFECT_M]: 0xff00, [EFFECT_S]: 0x8080 };
+          if (inTurns.landed.has(top + r)) for (const op of inTurns.live) said[op] = -1; // as the jump left it
+          const now = settingsOf(srcs[r])[top + r + (aheadOf.has(top + r) ? 1 : 0)];
+          for (const op of inTurns.live) {
+            if (said[op] !== now[op] && put(b, [op, now[op] & 0xff, now[op] >>> 8])) said[op] = now[op];
+          }
+          saidOn.set(lane, said);
+        } else {
           for (const fx of cmds) {
             if (!put(b, fx) && r > 0 && put(rows[r - 1], fx) && (rows[r - 1][10] || rows[r - 1][11] || rows[r - 1][12])) fx2Lanes.add(lane);
           }
@@ -1928,55 +2276,18 @@ export function planRowOutline(song, outline, {
     }
   });
 
-  // ── the song's commands a folded note's delay would hold back ──
-  // `S $Dx` delays its whole cell, and a speed or tempo set a few ticks late
-  // is another length of row (a speed past the row's old end never comes at
-  // all). Each goes to a lane whose cell in that row begins with the row; with
-  // no such lane, a speed keeps its row and the note gives up its delay.
-  const jumpEdits = new Map(); // `${i}:${ch}` → [{r, op, arg}] (arg null: take it out)
-  const editAt = (i, ch, edit) => {
-    const k = `${i}:${ch}`;
-    if (!jumpEdits.has(k)) jumpEdits.set(k, []);
-    jumpEdits.get(k).push(edit);
-  };
-  if (heldBack.size) {
-    outline.forEach((o, i) => {
-      if (o.rows === null) return;
-      const taken = new Set();
-      for (const [ch, key] of slotKeys[i]) {
-        for (const { r, op } of heldBack.get(key) ?? []) {
-          if (r >= o.limit) continue;
-          const cell = patterns[cues[i][ch] & PAT_MASK]?.[r];
-          if (!cell) continue;
-          const b = cellBytes(cell, wide);
-          const q = (wide ? [5, 10] : [5]).find((s) => b[s] === op);
-          if (q === undefined) continue;
-          const to = [...Array(MAX_VOICES).keys()].find((l) => {
-            const p = cues[i][l] & PAT_MASK;
-            const c = l === ch || p === CUE_EMPTY || taken.has(`${l}:${r}`) ? null : patterns[p]?.[r];
-            if (!c) return false;
-            const cb = cellBytes(c, wide);
-            return delayTicksOf(cb, wide) === 0 && (wide ? [5, 10] : [5]).some((s) => !cb[s] && !cb[s + 1] && !cb[s + 2]) &&
-              !(wide ? [5, 10] : [5]).some((s) => cb[s] === op);
-          });
-          if (to !== undefined) {
-            taken.add(`${to}:${r}`);
-            editAt(i, ch, { r, op, arg: null });
-            editAt(i, to, { r, op, arg: b[q + 1] | (b[q + 2] << 8) });
-          } else if (op === EFFECT_A) {
-            editAt(i, ch, { r, op: EFFECT_S, arg: null });
-          }
-        }
-      }
-    });
-  }
-
   // ── the rows' own jumps (`B` to a cue, `C` to a row of the next) ──
   // They name cues and rows of the song as it WAS; each is pointed at where
   // that music is now, and given the half it needs where the other no longer
   // says it (a `C` whose landing is not the next cue gets a `B`, a `B` that no
   // longer lands on row 0 a `C`). A pattern played by cues that now need
   // different targets is copied for them.
+  const cellEdits = new Map(); // `${i}:${ch}` → [{r, op, sub, arg, add}] (arg null: take it out; add: beside another of its kind)
+  const editAt = (i, ch, edit) => {
+    const k = `${i}:${ch}`;
+    if (!cellEdits.has(k)) cellEdits.set(k, []);
+    cellEdits.get(k).push(edit);
+  };
   const newPos = new Map(); // old absolute row → [output cue, row]
   outline.forEach((o, i) => {
     if (o.rows === null) {
@@ -1987,57 +2298,144 @@ export function planRowOutline(song, outline, {
   });
   outline.forEach((o, i) => {
     o.folds?.forEach((list, r) => { for (const f of list) if (!newPos.has(f.abs)) newPos.set(f.abs, [i, r]); });
+    o.dead?.forEach((list, r) => { for (const abs of list) if (!newPos.has(abs)) newPos.set(abs, [i, r]); });
   });
   const where = (abs) => {
     for (let a = abs; a < map.totalRows; a++) if (newPos.has(a)) return newPos.get(a);
     return null;
   };
+  const starts = []; // the row of the new song each output cue begins at
+  outline.reduce((at, o, i) => { starts[i] = at; return at + o.limit; }, 0);
+  /** The row whose end is now an old row's end: of a row Lengthen spaced out by
+   *  `stretch`, the last. */
+  const endOf = (abs) => {
+    const p = newPos.get(abs);
+    if (!p || stretch === 1) return p;
+    let i = p[0], r = p[1] + stretch - 1;
+    while (i < outline.length && r >= outline[i].limit) r -= outline[i++].limit;
+    return i < outline.length ? [i, r] : p;
+  };
   // Past the end of the song: the cue after the last one a row went to.
   let songEnd = 0;
   for (const [i] of newPos.values()) songEnd = Math.max(songEnd, i + 1);
   const slotsOf = wide ? [5, 10] : [5];
-  const cellOf = (i, ch, r) => {
+  const newLanes = new Set(); // lanes that got a pattern for a command alone
+  const given = new Map(); // `${i}:${ch}:${r}` → slots promised to edits not yet written
+  const bytesOf = (i, ch, r) => {
     const p = cues[i]?.[ch] & PAT_MASK;
-    return p === undefined || p === CUE_EMPTY ? null : patterns[p]?.[r] ?? null;
+    const cell = p === undefined || p === CUE_EMPTY ? null : patterns[p]?.[r];
+    return cell ? cellBytes(cell, wide) : null;
   };
-  const freeSlotIn = (c) => c && slotsOf.some((q) => {
-    const g = (k) => (wide ? c.getByteWide(k) : c.getByte(k));
-    return !g(q) && !g(q + 1) && !g(q + 2);
-  });
+  /**
+   * The lane that has room for one more of the song's commands on a row, or
+   * undefined: `first` if it has, else the one with the least to say there (a
+   * module keeps one command a cell), else one that plays nothing in the cue,
+   * which gets a pattern for it (applyEdits). `atOnce`: not beside a note delay,
+   * which would hold the command back. Never where a ditto runs: a command
+   * written into a row it repeats hides the one it repeats there.
+   */
+  const laneWithRoom = (i, r, { first = -1, atOnce = false, without = 0 } = {}) => {
+    let best;
+    for (let ch = 0; ch < MAX_VOICES; ch++) {
+      const b = bytesOf(i, ch, r);
+      if (!b || hasDitto(cues[i][ch] & PAT_MASK) || (atOnce && (delayTicksOf(b, wide) || slotsOf.some((q) => b[q] === EFFECT_COLON)))) continue;
+      if (without && slotsOf.some((q) => b[q] === without)) continue;
+      const free = slotsOf.filter((q) => !b[q] && !b[q + 1] && !b[q + 2]).length - (given.get(`${i}:${ch}:${r}`) ?? 0);
+      if (free > 0 && ch === first) return ch;
+      if (free > 0 && (!best || free > best.free)) best = { ch, free };
+    }
+    if (best) return best.ch;
+    const empty = (onlyLanes ?? range(0, Math.min(MAX_VOICES, laneCount))).find((ch) => (cues[i][ch] & PAT_MASK) === CUE_EMPTY);
+    return empty !== undefined && !given.get(`${i}:${empty}:${r}`) ? empty : undefined;
+  };
+  const hasDitto = (p) => patterns[p].some((c) => c && (c.effect === 0x07 || c.effect2 === 0x07));
+  const give = (i, ch, r) => given.set(`${i}:${ch}:${r}`, (given.get(`${i}:${ch}:${r}`) ?? 0) + 1);
+  if (stretch > 1 || outline.some((o) => o.folds)) {
+    const dead = new Set(outline.flatMap((o) => o.dead ?? []).flat());
+    placeLoops(songRows(song).map((row, abs) => (dead.has(abs) ? [] : row.loops)), { newPos, endOf, laneCount, onlyLanes, slotsOf, bytesOf, given, give, editAt, busyIn: (i, ch) => (cues[i][ch] & PAT_MASK) !== CUE_EMPTY && !hasDitto(cues[i][ch] & PAT_MASK),
+      emptyIn: (i, ch) => (cues[i][ch] & PAT_MASK) === CUE_EMPTY, rowsOf: (i) => outline[i].limit });
+  }
+  // A row spaced out is delayed, and lasts longer, as many times over.
+  if (stretch > 1) {
+    newPos.forEach(([i, r], abs) => {
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        const b = bytesOf(i, ch, r);
+        for (const q of b ? slotsOf : []) {
+          const sub = b[q + 2] >>> 4;
+          if (b[q] !== EFFECT_S || (sub !== 0x6 && sub !== 0xe)) continue;
+          for (let k = 1, at = [i, r]; k < stretch; k++) {
+            at = at[1] + 1 < outline[at[0]].limit ? [at[0], at[1] + 1] : [at[0] + 1, 0];
+            editAt(at[0], ch, { r: at[1], op: EFFECT_S, arg: b[q + 1] | (b[q + 2] << 8), add: true });
+            give(at[0], ch, at[1]);
+          }
+        }
+      }
+    });
+  }
   for (const j of rowJumps(song, map, wide)) {
-    const at = newPos.get(j.abs);
+    const at = endOf(j.abs);
     const to = j.cue === null ? [songEnd, 0] : where(map.entries[j.cue].startRow + j.row);
     if (!at || !to) continue;
     const [ji, jr] = at, [ti, tr] = to;
+    if (stretch > 1) {
+      // The jump leaves at the end of its spaced-out row, not after the first of it.
+      const [i, r] = newPos.get(j.abs);
+      for (let ch = 0; ch < MAX_VOICES; ch++) {
+        for (const q of slotsOf) {
+          const op = bytesOf(i, ch, r)?.[q];
+          if (op === EFFECT_B || op === EFFECT_C) editAt(i, ch, { r, op, arg: null });
+        }
+      }
+    }
     // A lone `B` or `C` is the jump itself and stays; beside the other each
     // says only what the other cannot (a `B` to the next cue is redundant).
     const needB = (j.b && !j.c) || ti !== ji + 1, needC = (j.c && !j.b) || tr !== 0;
-    const add = (op, arg, carrier) => {
-      // The carrier's lane, else any lane of the row with a slot free: the
-      // two combine from any lanes.
-      let ch = carrier?.ch;
-      if (arg !== null && (ch === undefined || !(carrier && carrier.op === op) && !freeSlotIn(cellOf(ji, ch, jr)))) {
-        ch = [...Array(MAX_VOICES).keys()].find((q) => freeSlotIn(cellOf(ji, q, jr)));
-      }
+    const add = (op, arg, carrier, needed = true) => {
+      // Where it is said already (the carrier's lane, unless the fold had no
+      // room for it there), else any lane of the row with a slot free: the two
+      // combine from any lanes.
+      const argIn = (ch) => {
+        const b = bytesOf(ji, ch, jr), q = b ? slotsOf.find((x) => b[x] === op) : undefined;
+        return q === undefined ? null : b[q + 1] | (b[q + 2] << 8);
+      };
+      const has = [carrier.ch, ...range(0, MAX_VOICES)].find((ch) => argIn(ch) !== null);
+      if (has !== undefined ? argIn(has) === arg : arg === null || !needed) return;
+      const ch = has ?? laneWithRoom(ji, jr, { first: carrier.ch });
       if (ch === undefined) return;
+      if (has === undefined) give(ji, ch, jr);
       editAt(ji, ch, { r: jr, op, arg });
     };
     const bAt = j.b && { ...j.b, op: EFFECT_B }, cAt = j.c && { ...j.c, op: EFFECT_C };
-    if (needB && (!j.b || j.b.arg !== ti)) add(EFFECT_B, ti, bAt ?? cAt);
-    if (!needB && j.b) add(EFFECT_B, null, bAt);
-    // A `C` that is there names its row whatever it is; one is added only
-    // where a row other than 0 needs naming.
-    if (j.c ? j.c.arg !== tr : needC) add(EFFECT_C, tr, cAt ?? bAt);
+    // The one that was there before the other, which takes what room is left. (A
+    // `C` that is there names its row whatever it is; one is added only where a
+    // row other than 0 needs naming.)
+    const sayB = () => add(EFFECT_B, needB ? ti : null, bAt ?? cAt), sayC = () => add(EFFECT_C, tr, cAt ?? bAt, needC);
+    for (const say of j.c && !j.b ? [sayC, sayB] : [sayB, sayC]) say();
   }
-  if (jumpEdits.size) {
+  /** Write the edits into the cells, each pattern copied for the cues that need
+   *  something else in it than the others do. */
+  const applyEdits = (byCell) => {
+    given.clear();
+    if (!byCell.size) return;
+    for (const k of byCell.keys()) {
+      const [i, ch] = k.split(":").map(Number);
+      if ((cues[i][ch] & PAT_MASK) !== CUE_EMPTY) continue;
+      const num = freeNumber();
+      if (num < 0) continue;
+      for (let q = patterns.length; q < num; q++) patterns[q] = null;
+      patterns[num] = range(0, PATTERN_ROWS).map(() => cloneCell(blank, wide));
+      cues[i][ch] = (cues[i][ch] & 0x8000) | (num & PAT_MASK);
+      newLanes.add(ch);
+    }
     const slots = wide ? [5, 10] : [5];
     const apply = (cells, edits) => {
-      for (const { r, op, arg } of edits) {
+      for (const { r, op, sub, arg, add } of edits) {
         const c = cells[r];
         if (!c) continue;
         const get = (k) => (wide ? c.getByteWide(k) : c.getByte(k));
         const set = (k, v) => (wide ? c.setByteWide(k, v) : c.setByte(k, v));
-        const at = slots.find((q) => get(q) === op) ?? (arg === null ? undefined : slots.find((q) => !get(q) && !get(q + 1) && !get(q + 2)));
+        const at = (add ? undefined : slots.find((q) => get(q) === op && (sub === undefined || get(q + 2) >>> 4 === sub))) ??
+          (arg === null ? undefined : slots.find((q) => !get(q) && !get(q + 1) && !get(q + 2)));
         if (at === undefined) continue;
         if (arg === null) { set(at, 0); set(at + 1, 0); set(at + 2, 0); continue; }
         set(at, op); set(at + 1, arg & 0xff); set(at + 2, (arg >>> 8) & 0xff);
@@ -2049,7 +2447,7 @@ export function planRowOutline(song, outline, {
       for (let ch = 0; ch < MAX_VOICES; ch++) {
         const p = w[ch] & PAT_MASK;
         if (p === CUE_EMPTY || !patterns[p]) continue;
-        const ed = jumpEdits.get(`${i}:${ch}`) ?? [];
+        const ed = byCell.get(`${i}:${ch}`) ?? [];
         if (!users.has(p)) users.set(p, []);
         users.get(p).push({ i, ch, ed, sig: JSON.stringify(ed) });
       }
@@ -2058,10 +2456,11 @@ export function planRowOutline(song, outline, {
       const sigs = [...new Set(list.map((u) => u.sig))];
       if (sigs.length === 1 && sigs[0] === "[]") continue;
       const plain = sigs.includes("[]") ? "[]" : sigs[0]; // keeps the number
+      const was = patterns[p];
       for (const sig of sigs) {
         const who = list.filter((u) => u.sig === sig);
         if (sig === "[]") continue;
-        const cells = patterns[p].map((c) => (c ? cloneCell(c, wide) : c));
+        const cells = was.map((c) => (c ? cloneCell(c, wide) : c));
         apply(cells, who[0].ed);
         let num = p;
         if (sig !== plain) {
@@ -2077,11 +2476,51 @@ export function planRowOutline(song, outline, {
         shadowAlloc++;
       }
     }
+  };
+  applyEdits(cellEdits);
+  cellEdits.clear();
+
+  // ── the song's commands a folded note's delay would hold back ──
+  // `S $Dx` delays its whole cell, and a speed or tempo set a few ticks late
+  // is another length of row (a speed past the row's old end never comes at
+  // all). Each goes to a lane whose cell in that row begins with the row; with
+  // no such lane, a speed keeps its row and the note gives up its delay. (After
+  // the jumps, which can go nowhere else than their row.)
+  if (heldBack.size) {
+    outline.forEach((o, i) => {
+      if (o.rows === null) return;
+      for (const [ch, key] of slotKeys[i]) {
+        for (const { r, op } of heldBack.get(key) ?? []) {
+          if (r >= o.limit) continue;
+          const cell = patterns[cues[i][ch] & PAT_MASK]?.[r];
+          if (!cell) continue;
+          const b = cellBytes(cell, wide);
+          const q = (wide ? [5, 10] : [5]).find((s) => b[s] === op);
+          if (q === undefined) continue;
+          const to = laneWithRoom(i, r, { atOnce: true, without: op });
+          if (to !== undefined) {
+            give(i, to, r);
+            editAt(i, ch, { r, op, arg: null });
+            editAt(i, to, { r, op, arg: b[q + 1] | (b[q + 2] << 8) });
+          } else if (op === EFFECT_A) {
+            editAt(i, ch, { r, op: EFFECT_S, arg: null });
+          }
+        }
+      }
+    });
+  }
+
+  applyEdits(cellEdits);
+
+  // ── how long each row lasts ──
+  let uneven = 0;
+  if (outline.some((o) => o.lengths)) {
+    const fit = fitRowLengths(song, patterns, cues, outline, startSpeed, wide, { laneWithRoom, give });
+    applyEdits(fit.edits);
+    uneven = fit.uneven;
   }
 
   // Where an old absolute row is now (the marker follows its music).
-  const starts = [];
-  outline.reduce((at, o, i) => { starts[i] = at; return at + o.limit; }, 0);
   const newRowOf = (abs) => {
     const p = where(Math.max(0, abs));
     return p ? starts[p[0]] + p[1] : null;
@@ -2093,7 +2532,159 @@ export function planRowOutline(song, outline, {
   // Which cue each output cue came from, for what is kept per cue beside the
   // cue list (its own row highlights, sEdt; item 388): −1 for a new one.
   const cueFrom = outline.map((o) => (o.inherit === null || o.inherit === undefined ? -1 : o.inherit));
-  return { patterns, cues, pNam: names, changed, cueFrom, newRowOf, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
+  return { patterns, cues, pNam: names, changed, uneven, newLanes, cueFrom, newRowOf, endRowOf: (abs) => { const p = endOf(abs); return p ? starts[p[0]] + p[1] : null; }, fx2Lanes: [...fx2Lanes].sort((a, b) => a - b) };
+}
+
+/**
+ * The pattern loops of a song whose rows were folded together or spaced out:
+ * `S $B0` and `S $Bx` belong to one lane, the first on the row the loop goes back
+ * to, the other on the one it ends with (planShortenSong begins and ends a merged
+ * row there). Where the lane's cells there do not say both, all its loops in the
+ * cue go to a lane that has room for them and no loop of its own. What cannot be
+ * said is taken out whole: an end without its start would go back to the cue's
+ * top. `loops`: by row, songRows' own.
+ */
+function placeLoops(loops, { newPos, endOf, laneCount, onlyLanes, slotsOf, bytesOf, given, give, editAt, busyIn, emptyIn, rowsOf }) {
+  const groups = new Map(); // `output cue:lane` → {need: row → the counts to say there, in order, rows: those to look at}
+  const groupAt = (i, ch) => groups.get(`${i}:${ch}`) ?? groups.set(`${i}:${ch}`, { i, ch, need: new Map(), rows: new Set() }).get(`${i}:${ch}`);
+  const said = new Set();   // `abs:lane` of the starts written down
+  loops.forEach((ending, abs) => {
+    for (const { ch, from, times, top } of ending) {
+      const [i, start] = newPos.get(from), was = newPos.get(abs), [j, end] = endOf(abs);
+      if (!top) groupAt(i, ch).rows.add(start);
+      groupAt(was[0], ch).rows.add(was[1]);
+      if (i !== j) continue; // its cue is several now, and its ends in two of them: there is no saying it
+      const { need, rows } = groupAt(i, ch);
+      const say = (r, x) => { rows.add(r); (need.get(r) ?? need.set(r, []).get(r)).push(x); };
+      if (!top && !said.has(`${from}:${ch}`)) { said.add(`${from}:${ch}`); say(start, 0); }
+      say(end, times);
+    }
+  });
+  const loopsOn = (b) => slotsOf.filter((q) => b?.[q] === EFFECT_S && b[q + 2] >>> 4 === 0xb);
+  const taken = new Set(); // `output cue:lane`
+  for (const { i, ch, need, rows } of groups.values()) {
+    const says = (r) => { const b = bytesOf(i, ch, r); return loopsOn(b).map((q) => b[q + 2] & 0x0f); };
+    if ([...rows].every((r) => says(r).join() === (need.get(r) ?? []).join())) continue;
+    const fits = (l) => [...need].every(([r, xs]) => {
+      const b = bytesOf(i, l, r);
+      const free = b ? slotsOf.filter((q) => (!b[q] && !b[q + 1] && !b[q + 2]) || (l === ch && loopsOn(b).includes(q))).length : slotsOf.length;
+      return free - (given.get(`${i}:${l}:${r}`) ?? 0) >= xs.length;
+    });
+    const others = range(0, MAX_VOICES).filter((l) => l !== ch && busyIn(i, l) && !taken.has(`${i}:${l}`) &&
+      range(0, rowsOf(i)).every((r) => !loopsOn(bytesOf(i, l, r)).length));
+    const lane = [ch, ...others].find(fits) ??
+      (onlyLanes ?? range(0, Math.min(MAX_VOICES, laneCount))).find((l) => emptyIn(i, l) && !taken.has(`${i}:${l}`) && fits(l));
+    for (const r of rows) for (const _ of says(r)) editAt(i, ch, { r, op: EFFECT_S, sub: 0xb, arg: null });
+    if (lane === undefined) continue;
+    taken.add(`${i}:${lane}`);
+    for (const [r, xs] of need) {
+      for (const x of xs) {
+        editAt(i, lane, { r, op: EFFECT_S, sub: 0xb, arg: 0xb000 | (x << 8), add: true });
+        if (lane !== ch) give(i, lane, r);
+      }
+    }
+  }
+}
+
+/** How many of a song's pattern loops a plan does not have going round the same
+ *  rows as often: those there was no way to say. `flow`: songRows(song). */
+function loopsAstray(song, plan, flow, live = () => true) {
+  if (!flow.some((row) => row.loops.length)) return 0;
+  const now = songRows(Object.assign(Object.create(song), { patterns: plan.patterns, cues: plan.cues }));
+  let astray = 0;
+  flow.forEach((row, abs) => {
+    if (!live(abs)) return;
+    for (const l of row.loops) {
+      if (!now[plan.endRowOf(abs)]?.loops.some((q) => q.from === plan.newRowOf(l.from) && q.times === l.times)) astray++;
+    }
+  });
+  return astray;
+}
+
+/**
+ * The speeds a shortened song needs so that each merged row lasts as long as the
+ * rows in it did (`lengths` of its outline entries, by planShortenSong: {ticks,
+ * plain: those of the speed in force, bpm: the tempo a folded `T` leaves, or 0,
+ * several: whether it took any row in}). At the factor's multiple of the speed
+ * most rows do; not the last of a cue the factor does not divide, a row with a
+ * change of speed or tempo or a pattern delay inside it, or one a jump leaves
+ * part-way. Such a row gets an `A` of its own, and every row the song goes on to
+ * from it, by whatever way, one that says the speed again. What the rows'
+ * lengths were made of (`S $6x`, `S $Ex`, each other `A` and `T`) goes.
+ *
+ * Returns {edits: `cue:lane` → [{r, op, sub, arg}], uneven}: the rows no lane had
+ * room to say a speed on, which are as long as the speed in force makes them.
+ */
+function fitRowLengths(song, patterns, cues, outline, startSpeed, wide, { laneWithRoom, give }) {
+  const made = Object.assign(Object.create(song), { patterns, cues });
+  const { entries } = made.songMap();
+  const at = entries.flatMap((e) => range(0, e.rowLimit).map((r) => ({ i: e.cue, r })));
+  const want = at.map(({ i, r }) => (outline[i].lengths?.[r] ? { ...outline[i].lengths[r] } : null));
+  const slots = wide ? [5, 10] : [5];
+  const cellsOf = ({ i, r }) => {
+    const list = [];
+    for (let ch = 0; ch < MAX_VOICES; ch++) {
+      const p = cues[i][ch] & PAT_MASK;
+      const cell = p === PAT_MASK ? null : patterns[p]?.[r];
+      if (cell) list.push({ ch, b: cellBytes(cell, wide) });
+    }
+    return list;
+  };
+  const edits = new Map();
+  const edit = (i, ch, e) => { const k = `${i}:${ch}`; (edits.get(k) ?? edits.set(k, []).get(k)).push(e); };
+  /** Say `arg` with `op` on a row, once, whatever says something else with it
+   *  now. */
+  const say = (place, cells, op, arg, sets) => {
+    const { i, r } = place;
+    const has = cells.flatMap(({ ch, b }) => slots.filter((q) => b[q] === op && sets(b[q + 1], b[q + 2]))
+      .map((q) => ({ ch, arg: b[q + 1] | (b[q + 2] << 8), waits: delayTicksOf(b, wide) > 0 })));
+    if (has.length && has.every((h) => h.arg === arg)) return;
+    const to = has.find((h) => !h.waits)?.ch ?? laneWithRoom(i, r, { atOnce: true }) ?? has[0]?.ch;
+    if (to === undefined) return;
+    for (const h of has) edit(i, h.ch, { r, op, arg: null });
+    edit(i, to, { r, op, arg });
+    if (!has.some((h) => h.ch === to)) give(i, to, r);
+  };
+  const speedArg = (lo, hi) => hi !== 0;
+  const flow = songRows(made);
+  const said = flow.map((row) => row.speed);
+  // Where the rows with a length of their own are entered at another speed they
+  // must say it. Where one cannot, whatever led to it at another speed gives up
+  // its own length, or, that being the odd one, the row itself does.
+  let need = [], uneven = 0;
+  for (let round = 0; round < 8; round++) {
+    flow.forEach((row, k) => { row.speed = want[k]?.ticks ?? said[k]; });
+    const states = rowStates(flow, { speed: startSpeed, bpm: 1 });
+    need = want.map((w, k) => w !== null && states[k].some((s) => s.speed !== w.ticks));
+    let stuck = false;
+    need.forEach((yes, k) => {
+      if (!yes || said[k] || laneWithRoom(at[k].i, at[k].r, { atOnce: true }) !== undefined) return;
+      const give = (w) => { w.ticks = w.plain; stuck = true; uneven++; };
+      if (want[k].ticks !== want[k].plain) give(want[k]);
+      else flow.forEach((row, p) => { if (want[p] && want[p].ticks !== want[p].plain && row.next.includes(k)) give(want[p]); });
+    });
+    if (!stuck) break;
+  }
+  at.forEach((place, k) => {
+    const w = want[k];
+    if (!w || !(need[k] || said[k] || w.bpm || (w.several && (flow[k].again || flow[k].extra)))) return;
+    const cells = cellsOf(place);
+    if (w.several) {
+      let kept = false;
+      for (const { ch, b } of cells) for (const q of slots) {
+        const sub = b[q + 2] >>> 4;
+        // (One that all the row's rows had goes on repeating it, said once.)
+        if (b[q] === EFFECT_S && sub === 0xe && w.again && !kept) { kept = true; continue; }
+        if (b[q] === EFFECT_S && (sub === 0x6 || sub === 0xe)) edit(place.i, ch, { r: place.r, op: EFFECT_S, sub, arg: null });
+      }
+    }
+    if (w.bpm) {
+      const [lo, hi] = tempoArg(w.bpm);
+      say(place, cells, EFFECT_T, lo | (hi << 8), (a, b) => tempoOfArg(a, b) !== 0);
+    }
+    if (need[k] || said[k]) say(place, cells, EFFECT_A, w.ticks << 8, speedArg);
+  });
+  return { edits, uneven };
 }
 
 /**

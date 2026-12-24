@@ -269,8 +269,10 @@ test("the prerequisites stop an export, and say where", () => {
   const linear = project({ patterns: { 0: busy }, cues: [[0]], instruments: [inst1], flags: 0 });
   assert.deepEqual(codes(exportModSong(linear, 0).errors), ["toneMode"]);
 
-  const fast = project({ patterns: { 0: busy }, cues: [[0]], instruments: [inst1], bpm: 300, tick: 40 });
-  assert.deepEqual(codes(exportModSong(fast, 0).errors), ["speed", "tempo"]);
+  // Tempi too far apart for one ratio to bring both into 32…255 (any one
+  // alone is no obstacle, below).
+  const apart = project({ patterns: { 0: { ...busy, 8: { fx: 0x1d, arg: 0x0700 } } }, cues: [[0]], instruments: [inst1], bpm: 1000, tick: 40 });
+  assert.deepEqual(codes(exportModSong(apart, 0).errors), ["speed", "tempo"]);
 
   const detuned = project({ patterns: { 0: busy }, cues: [[0]], instruments: [inst1], tuning: [0x5c00, 432] });
   assert.deepEqual(codes(exportModSong(detuned, 0).errors), ["tuning"]);
@@ -330,6 +332,120 @@ test("a format-3 project exports the module its version-2 original did", () => {
   const r = exportModSong(wide, 0);
   assert.notEqual(r.bytes, null);
   assert.deepEqual(codes(r.warnings).filter((c) => c === "effect2" || c === "position"), ["effect2", "position"]);
+});
+
+/** A project in the wide cell, with `cells` ({pattern: {row: fields}}) written over it. */
+function wideProject(spec, cells = {}) {
+  const doc = project(spec);
+  doc.upgradeToWideCells();
+  for (const [p, rows] of Object.entries(cells)) for (const [r, f] of Object.entries(rows)) Object.assign(doc.songs[0].patterns[p][r], f);
+  return doc;
+}
+/** Row `row` of order 0 as its four channels' [note?, effect as three digits]. */
+const rowOf = (bytes, row, p = 0) => [0, 1, 2, 3].map((ch) => {
+  const c = cellOf(bytes, p, row, ch);
+  return [c.period > 0, c.fx.toString(16) + c.arg.toString(16).padStart(2, "0")];
+});
+const S = 0x1c;
+
+test("a song too fast, too slow or at too high a speed for ProTracker keeps its tempo (item 448)", () => {
+  const tune = { patterns: { 0: { 0: { note: C4, inst: 1 }, 1: { note: note(1), inst: 1 } } }, cues: [[0]], instruments: [inst1] };
+  const half = (tick) => Math.min(15, tick >> 1); // as far as a note delay reaches
+  const of = (bpm, tick) => {
+    const r = exportModSong(wideProject({ ...tune, bpm, tick }, { 0: { 1: { effect2: S, effectArg2: 0xd000 | half(tick) << 8 } } }), 0);
+    assert.deepEqual(r.errors, []);
+    const said = rowOf(r.bytes, 0).map(([, f]) => f).filter((f) => f[0] === "f").map((f) => parseInt(f.slice(1), 16));
+    const speed = said.find((v) => v < 32) ?? 6, tempo = said.find((v) => v >= 32) ?? 125;
+    return { r, speed, tempo, row: (speed * 2500) / tempo, late: rowOf(r.bytes, 1)[0][1] };
+  };
+  for (const [bpm, tick] of [[375, 18], [1000, 24], [28, 6], [125, 40], [500, 6]]) {
+    const { r, speed, tempo, row, late } = of(bpm, tick);
+    assert.deepEqual(codes(r.warnings), ["tempoScaled"], `${tick} at ${bpm}`);
+    assert.ok(speed >= 1 && speed <= 31 && tempo >= 32 && tempo <= 255, `${speed} at ${tempo}`);
+    assert.ok(Math.abs(row / ((tick * 2500) / bpm) - 1) <= 0.005, `${tick} at ${bpm}: a row lasts as long, ${row} ms`);
+    assert.equal(late, "ed" + Math.round((half(tick) * speed) / tick).toString(16), "a note half a row late is that late still");
+  }
+  // In range already: the song is not touched, and nothing is said.
+  assert.deepEqual(codes(of(255, 6).r.warnings), []);
+});
+
+test("where a fast song has no ticks to spare, its rows are folded into four channels (item 448)", () => {
+  // Speed 3 at 404 BPM: two rows in one, a tick for each. One lane has music.
+  // (Its slides need more ticks than one a row.)
+  const slides = Object.fromEntries([...Array(8).keys()].map((k) => [20 + 2 * k, { fx: 0x0d, arg: 0x0100 }]));
+  const cells = { ...slides, 0: { note: C4, inst: 1 }, 3: { note: note(1), inst: 1 }, 5: { note: 1 }, 6: { note: note(2), inst: 1 }, 7: { note: note(3), inst: 1 }, 9: { note: 2 } };
+  const doc = wideProject({ patterns: { 0: cells }, cues: [[0], [0]], instruments: [inst1], bpm: 404, tick: 3 });
+  const before = JSON.stringify(doc.songs[0].patterns);
+  const r = exportModSong(doc, 0);
+  assert.deepEqual(r.errors, []);
+  const fold = r.warnings.find((w) => w.code === "tempoFolded");
+  assert.deepEqual(fold.args, { n: 2, bpm: 404, to: 135, was: 3, speed: 2 });
+  assert.ok(!codes(r.warnings).includes("tempoLost"));
+  assert.equal(JSON.stringify(doc.songs[0].patterns), before, "the project itself is not touched");
+  assert.equal(r.bytes[950], 1, "two cues in one pattern");
+  const struck = [...Array(6).keys()].flatMap((row) => rowOf(r.bytes, row).flatMap(([n, f], ch) => (n ? [[row, ch, f.startsWith("ed") ? f : ""]] : [])));
+  // Old rows 0, 3, 6 and 7, of which two make a row: 7 has no room beside 6 and
+  // goes to a channel that is free.
+  assert.deepEqual(struck.map(([row, , f]) => [row, f]), [[0, ""], [1, "ed1"], [3, ""], [3, "ed1"]]);
+  assert.notEqual(struck[2][1], struck[3][1]);
+  // The cut on row 9 is row 4's second half: ECx, on the channel of the note it ends.
+  assert.equal(rowOf(r.bytes, 4)[struck[3][1]][1], "ec1");
+  // With four busy channels there is nowhere to go: the notes are counted.
+  const run = Object.fromEntries([...Array(16).keys()].map((k) => [k, { note: note(k % 12), inst: 1 }]));
+  const full = exportModSong(wideProject({ patterns: { 0: run }, cues: [[0, 0, 0, 0]], instruments: [inst1], bpm: 404, tick: 3 }), 0);
+  assert.notEqual(full.bytes, null);
+  const [one] = full.warnings.filter((w) => w.code.startsWith("tempo") && w.code !== "tempoLost");
+  // …unless a row of one tick keeps them all, nothing in the song needing more.
+  assert.deepEqual([one.code, one.args.speed, codes(full.warnings).includes("tempoLost")], ["tempoScaled", 1, false]);
+});
+
+test("a speed, a tempo or a jump is never lost to another effect", () => {
+  const D = 0x0d, C = 0x0c, A = 0x0a, T = 0x1d;
+  // Four channels with an effect each on the first row, and a song that has to say both its speed and its tempo.
+  const rows = { 0: { 0: { note: C4, inst: 1, fx: S, arg: 0x8000 | 0x40 } }, 1: { 0: { fx: D, arg: 0x0400 } },
+    2: { 0: { note: C4, inst: 1, vol: [0, 20] } }, 3: { 0: { fx: 0x13, arg: 0x4700 } } };
+  const r = exportModSong(project({ patterns: rows, cues: [[0, 1, 2, 3]], instruments: [inst1], bpm: 200, tick: 4 }), 0);
+  const first = rowOf(r.bytes, 0).map(([, f]) => f);
+  assert.ok(first.includes("f04") && first.includes("fc8"), `${first}`);
+  assert.ok(first.includes("c14"), "the volume is worth more than the panning");
+  assert.ok(!codes(r.warnings).includes("flowLost"));
+  // Beside another effect in the cell, each goes to another channel.
+  const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1 } } }, cues: [[0], [0]], instruments: [inst1] },
+    { 0: { 4: { effect: D, effectArg: 0x0400, effect2: A, effectArg2: 0x0300 }, 8: { effect: D, effectArg: 0x0400, effect2: T, effectArg2: 0x7d00 },
+      12: { effect: D, effectArg: 0x0400, effect2: C, effectArg2: 5 } } });
+  const q = exportModSong(doc, 0);
+  assert.deepEqual(codes(q.warnings), []);
+  assert.deepEqual([4, 8, 12].map((row) => rowOf(q.bytes, row).map(([, f]) => f).slice(0, 2)), [["a04", "f03"], ["a04", "f96"], ["a04", "d05"]]);
+});
+
+test("a pattern loop beside another effect goes to another channel, both ends of it (item 451)", () => {
+  const D = 0x0d, slide = { effect: D, effectArg: 0x0400 }, loop = (x) => ({ effect2: S, effectArg2: 0xb000 | x << 8 });
+  const spec = (n) => ({ patterns: Object.fromEntries([...Array(n).keys()].map((p) => [p, { 0: { note: C4, inst: 1 }, ...(p ? { 6: { fx: 0x13, arg: 0x4700 } } : {}) }])),
+    cues: [[...Array(n).keys()], [...Array(n).keys()]], instruments: [inst1] });
+  const cells = { 0: { 2: { effect: S, effectArg: 0xb000 }, 6: { ...slide, ...loop(2) }, 10: { ...slide, effect2: S, effectArg2: 0xe300 }, 14: { effect: S, effectArg: 0xb000, ...loop(3) } } };
+  const effects = (r, row) => rowOf(r.bytes, row).map(([, f]) => f);
+  const r = exportModSong(wideProject(spec(1), cells), 0);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual([effects(r, 2).slice(0, 2), effects(r, 6).slice(0, 2)], [["000", "e60"], ["a04", "e62"]]);
+  assert.deepEqual(effects(r, 10).slice(0, 2), ["a04", "ee3"], "a pattern delay as well");
+  assert.equal(effects(r, 14)[0], "ee3", "a loop of one row is a row that lasts as long");
+  assert.deepEqual(codes(r.warnings), []);
+  // No channel with room at both ends: the slide gives way to the loop.
+  const full = exportModSong(wideProject(spec(4), cells), 0);
+  assert.deepEqual([effects(full, 2)[0], effects(full, 6)[0]], ["e60", "e62"]);
+  assert.ok(codes(full.warnings).includes("effect2"));
+});
+
+test("a note's delay stands before its other effect, and its end comes on its tick", () => {
+  const D = 0x0d;
+  const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1 }, 2: { note: note(2), inst: 1 }, 4: { note: 2 }, 6: { note: C4, inst: 1 }, 8: { note: note(1), inst: 1 }, 9: {}, 10: { note: note(3) } } },
+    cues: [[0]], instruments: [inst1] }, { 0: { 2: { effect: D, effectArg: 0x0400, effect2: S, effectArg2: 0xd300 }, 4: { effect: S, effectArg: 0xd200 },
+    8: { effect: S, effectArg: 0xd014 } } });
+  const r = exportModSong(doc, 0), at = (row) => rowOf(r.bytes, row)[0][1];
+  assert.equal(at(2), "ed3");
+  assert.equal(at(4), "ec2", "a cut on the row's third tick");
+  assert.equal(at(8), "ec4", "S $D014 cuts its own note on the fifth");
+  assert.equal(cellOf(r.bytes, 0, 10, 0).sample, 1, "and the note after it says its sample, for its volume");
 });
 
 test("a 12-tone song takes ProTracker's own periods, a microtonal one raw periods", () => {
