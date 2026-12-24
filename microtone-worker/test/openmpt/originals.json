@@ -1,5 +1,5 @@
 {
- "commit": "70782916d2",
+ "commit": "f5473af812",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -278,17 +278,17 @@
   },
   "it/InstrumentNumberChange.it": {
    "program": "it214",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    3.79,
+    1.04,
     0.24
    ],
    "spectral": [
-    0.988,
+    0.993,
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "f5473af812"
   },
   "it/JxxTicks.it": {
    "program": "it214",
@@ -406,11 +406,11 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.6,
+    0.59,
     0.15
    ],
    "spectral": [
-    0.978,
+    0.997,
     1
    ],
    "lagMs": 0,
@@ -742,14 +742,14 @@
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    5.61,
-    6.12
+    5.77,
+    7.15
    ],
    "spectral": [
-    0.983,
-    0.977
+    0.991,
+    0.987
    ],
-   "lagMs": 60,
+   "lagMs": -70,
    "since": "17be99d76c"
   },
   "it/ResetEnvNoteOffOldFx.it": {
@@ -1204,7 +1204,7 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.91,
+    1.05,
     0.1
    ],
    "spectral": [
@@ -1218,7 +1218,7 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    2.12,
+    2.23,
     0.15
    ],
    "spectral": [
@@ -1426,17 +1426,17 @@
   },
   "it/swing1.it": {
    "program": "it214sb",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    4.45,
-    4.32
+    1.98,
+    1.88
    ],
    "spectral": [
-    0.995,
+    0.996,
     0.995
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "f5473af812"
   },
   "it/swing2.it": {
    "program": "it214",
@@ -1456,8 +1456,8 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    7.01,
-    7.01
+    6.26,
+    6.25
    ],
    "spectral": [
     0.985,
@@ -1470,12 +1470,12 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    5.79,
-    5.79
+    5.39,
+    5.39
    ],
    "spectral": [
-    0.964,
-    0.964
+    0.963,
+    0.963
    ],
    "lagMs": 0,
    "since": "dbad6f09b4"
