@@ -893,9 +893,10 @@ class TaudLane:
         (a row delay's repeats included): (the ticks it strikes on, where its
         countdown stands after them). The countdown is Impulse Tracker's: it
         goes on from the last row with a Q, and a note loads it at tick `load`
-        (None = no note on the row)."""
+        (None = no note on the row), before which the row does nothing: a late
+        note's S $Dx holds the Q back with it."""
         count, hits = self.retrig, set()
-        for t in range(ticks):
+        for t in range(load or 0, ticks):
             if t == load:
                 count = every
                 continue

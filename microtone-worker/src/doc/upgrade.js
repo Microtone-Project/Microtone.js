@@ -127,9 +127,24 @@ export function narrowVolume(v8) {
   return Math.min(63, Math.max(0, v8 | 0) >> 2);
 }
 
+/** The song command a cell with nothing but a place in it makes wait (`S $Dx00` beside
+ *  an A, B, C, T, V or W: mod2taud's way to say that ProTracker's tempo counts
+ *  from the next tick), as [op, arg], or null. A module has one effect a row,
+ *  and there the command matters, not its few ticks. */
+function waitingSongCommand(w) {
+  if (w.note !== 0 || w.instrment !== 0 || w.volumeEff !== SEL_FINE || w.volume !== 0) return null;
+  const slots = [[w.effect, w.effectArg], [w.effect2, w.effectArg2]];
+  const i = slots.findIndex(([op, arg]) => op === EffectOp.OP_S && (arg & 0xf00f) === 0xd000);
+  if (i < 0) return null;
+  const O = EffectOp;
+  return [O.OP_A, O.OP_B, O.OP_C, O.OP_T, O.OP_V, O.OP_W].includes(slots[1 - i][0]) ? slots[1 - i] : null;
+}
+
 /** One wide cell → its version-2 reading; `lost` counts what did not fit. */
 export function narrowCell(w, lost) {
   const c = new TaudPlayData();
+  const waits = waitingSongCommand(w);
+  if (waits) w = Object.create(w, { effect: { value: waits[0] }, effectArg: { value: waits[1] }, effect2: { value: 0 }, effectArg2: { value: 0 } });
   c.note = w.note;
   c.instrment = w.instrment;
 

@@ -549,6 +549,20 @@ test("mod2taud: a lone sample number swaps the sample at the end of the loop pla
   assert.ok(cells.slice(4, 8).some((c) => c.note === CUT), "a sample without a loop ends it");
 });
 
+test("mod2taud: a sample swapped part-way into a volume slide starts at the volume it has got to", () => {
+  // S $Dx holds the whole cell back, the slide with it: struck at the end of
+  // the row's slide, the note went on sliding from there.
+  const looped = { length: 4096, loop: [2048, 2048], volume: 32 };
+  const cells = ptCells(modToTaud(makePtMod([{
+    "0:0": [428, 1, 0, 0], "1:0": [0, 2, 0xa, 0x04] }], [{ length: 1400, loop: [0, 1400] }, looped]))); // 169 ms, tick 2.4
+  const swap = cells[1], late = swap.fx.find(([op, arg]) => op === 0x1c && arg >> 12 === 0xd);
+  assert.ok(late, `late, at the end of the loop: ${JSON.stringify(cells.slice(0, 3))}`);
+  const x = late[1] >> 8 & 15;
+  assert.ok(x >= 1);
+  assert.deepEqual([swap.volSel, swap.vol], [0, Math.round((32 - 4 * x) * 255 / 64)], `after ${x} steps of 4`);
+  assert.deepEqual(swap.fx.find(([op]) => op === 0x0d), [0x0d, 0x0400], "and the rest of them after it");
+});
+
 test("mod2taud: EDx past the row, E9x and 9xx as pt2_replayer.c has them", () => {
   const long = { length: 16384 };
   const cells = ptCells(modToTaud(makePtMod([{
@@ -563,6 +577,26 @@ test("mod2taud: EDx past the row, E9x and 9xx as pt2_replayer.c has them", () =>
   assert.deepEqual(cells[10].fx, [[O, 0x4000]], "past the end: the sample is over");
   assert.deepEqual(cells[13].fx, [[Q, 0x0300]]);
   assert.deepEqual(cells[14].fx, [], "E90 does nothing");
+});
+
+test("mod2taud: a tempo counts from the tick after the row that sets it", () => {
+  // SetTempo writes the latch of a running CIA timer (ProTracker 2.3a's CIA
+  // player): the row's first tick is still the old tempo's, the song's 125 BPM.
+  const T = 0x1d, A = 0x0a;
+  const run = (cells) => { const doc = modToTaud(makePtMod([cells], [LOOPED])); return [doc.songs[0].bpm, (r, l) => ptCells(doc, l)[r].fx]; };
+  const [bpm, at] = run({ "0:0": [428, 1, 0xf, 0x60], "0:1": [428, 1, 0, 0], "2:2": [0, 0, 0xf, 0x80], "4:0": [0, 0, 0xf, 0x80] });
+  assert.equal(bpm, 125, "not the first row's 96");
+  assert.deepEqual(at(0, 0), [], "beside a note it would hold the note back:");
+  assert.deepEqual(at(0, 2), [[S, 0xd100], [T, (0x60 - 25) << 8]], "it goes to a cell with nothing in it");
+  assert.deepEqual(at(2, 2), [[S, 0xd100], [T, (0x80 - 25) << 8]], "its own, where that is free");
+  assert.deepEqual(at(4, 0), [[T, (0x80 - 25) << 8]], "the tempo it already has changes nothing");
+  const [, full] = run(Object.fromEntries([0, 1, 2, 3].map((c) => [`1:${c}`, [428, 1, c ? 0 : 0xf, c ? 0 : 0x60]])));
+  assert.deepEqual(full(1, 0), [[T, (0x60 - 25) << 8]], "no free cell: on the row");
+  // At one tick a row the next tick is the next row's, each time.
+  const [, fast] = run({ "0:0": [428, 1, 0xf, 1], "1:0": [0, 0, 0xf, 0x60], "3:0": [0, 0, 0xf, 0x80], "4:0": [0, 0, 0xf, 0x60] });
+  const rows = [0, 1, 2, 3, 4, 5, 6].map((r) => [0, 1, 2, 3].flatMap((l) => fast(r, l)).filter(([op]) => op === T).map(([, arg]) => (arg >> 8) + 25));
+  assert.deepEqual(rows, [[], [], [0x60], [], [0x80], [0x60], []]);
+  assert.ok(fast(0, 0).some(([op]) => op === A));
 });
 
 test("mod2taud lays a song out as played where its jumps are not Taud's", () => {
@@ -1064,6 +1098,32 @@ json.dumps({
   assert.equal(r.cc, 39, "CC7 100 is (100/127)^2 through the same curve, not 100/127");
   assert.ok(Math.abs(r.boost - 1.995) < 0.01, `a negative attenuation is a +6 dB boost (${r.boost})`);
   assert.equal(r.unity, 159);
+});
+
+test("midi2taud: a tempo goes on a lane whose note does not wait", () => {
+  // S $Dx holds its whole cell back, the tempo beside it too.
+  const r = JSON.parse(py.runPython(`
+import json
+import midi2taud as M
+def song(starts):
+    s = M.Song()
+    s.notes = []
+    s.channels = [M._ChState() for _ in range(16)]
+    for ch, start in starts:
+        n = M.Note(ch, 60, 100, start, ('m', 0, 0), 0.0)
+        n.end_ft, n.slot, n.vol8, n.vol6 = start + 5, 1, 200, 50
+        s.notes.append(n)
+    s.notes.sort(key=lambda n: n.start_ft)
+    s.tempo_ft, s.tempo_bpm = [0, 24], [120.0, 150.0]
+    s.eot_ft = 96
+    return s
+def tempo(starts):
+    cells = M.emit_cells(song(starts), {}, 6, 4, 8, False, 0, 32)[0]
+    at = [(v, r) for (v, r), c in cells.items() if M.TOP_T in ((c.get('eff') or (0,))[0], (c.get('eff2') or (0,))[0])]
+    return at, [M._cell_wait(cells[k]) for k in at]
+json.dumps([tempo([(0, 0), (1, 1), (0, 26), (1, 24)]), tempo([(0, 0), (1, 1), (0, 26), (1, 25)])])`));
+  assert.deepEqual(r[0], [[[1, 4]], [0]], "row 4: not lane 1, whose note is 2 ticks late");
+  assert.deepEqual(r[1], [[[1, 4]], [1]], "every lane waits: the one that waits least");
 });
 
 test("midi2taud: every layer at a key keeps the SoundFont's sample and level (skips without the SF2)",
@@ -2984,6 +3044,22 @@ test("s3m2taud: one memory for the channel's effects, which a bare parameter fil
   assert.deepEqual(cells[6].fx[0], [0x0d, 0x0400], "H's parameter is remembered as well: 44, where down wins");
 });
 
+test("s3m2taud: a vibrato's speed of 0 is the last one, and a depth of 0 none, as ST3.EXE has it", () => {
+  // cs:4057: `test al,0F0h` and nothing for the low nibble. OpenMPT keeps both,
+  // and a file it wrote is read as it reads it.
+  const depths = (cwtv) => ptCells(s3mDoc({ 0: { ...NOTE, cmd: "H", info: 0x48 }, 1: { cmd: "H", info: 0x40 }, 2: { cmd: "H", info: 0x08 }, 3: { cmd: "H", info: 0 } }, { cwtv }))
+    .slice(0, 4).map((c) => c.fx.some(([op]) => op === H));
+  assert.deepEqual(depths(0x1320), [true, false, true, true]);
+  assert.deepEqual(depths(0x5129), [true, true, true, true]);
+});
+
+test("s3m2taud: a sample offset waits with the late note it belongs to", () => {
+  const cells = ptCells(s3mDoc({ 0: { ...NOTE, cmd: "O", info: 0x01 }, 2: { note: 0x40, cmd: "S", info: 0xd2 } },
+    { instruments: [{ ...SQ, data: Uint8Array.from({ length: 2000 }, (_, i) => 100 + (i & 31)), loop: false }] }));
+  assert.deepEqual(cells[2].fx.map(([op]) => op).sort(), [O, S].sort());
+  assert.deepEqual(cells[2].fx.find(([op]) => op === O), [O, 0x0100], "a note without a number starts where the last one did");
+});
+
 test("s3m2taud: a volume slide's first tick is ST3.00's, and K and L have none", () => {
   const slide = (cmd, info, head) => ptCells(s3mDoc({ 0: { ...NOTE, vol: 32 }, 1: { cmd, info } }, head))[1];
   const first = (c) => (c.volSel === FINE && c.vol ? c.vol : null);
@@ -3315,7 +3391,7 @@ test("xm2taud: a retrigger is E9x's whole instrument or Rxy's sample alone, and 
   const flag = (cells) => { const i = xmOf({ "0:0": [49, 1, 0, 0, 0], ...cells }, { env: FALLING }).sampleInstImage; return i[i.length - 262144 + 256 + 186] & 0x40; };
   assert.equal(flag({ "1:0": [0, 0, 0, 0xe, 0x92] }), 0x40);
   assert.equal(flag({ "1:0": [0, 0, 0, 0x1b, 0x02] }), 0);
-  assert.deepEqual(said(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": [97, 0, 0xc0, 0xe, 0xd2] }, { env: FALLING }), [2]), [[0, 0, "S $7F00"]]);
+  assert.deepEqual(said(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": [97, 0, 0xc0, 0xe, 0xd2] }, { env: FALLING }), [2]), [[0, 0, "S $D200 S $7F00"]]);
   // PanOff.xm: the volume column's pan beside it is not heard.
   assert.equal(laneCells(xmOf({ "0:0": [49, 1, 0, 0, 0], "2:0": [97, 0, 0xc0, 0xe, 0xd2] }, { env: FALLING }), 0)[2].panSel, 3);
 });
@@ -3424,12 +3500,15 @@ test("it2taud: Oxx moves the playhead only beside a note or a number, and not af
 
 test("it2taud: a volume column's motion waits for the note delay beside it", () => {
   const at = (vol, x) => laneCells(parseTaud(convert("wait.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
-    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 1, ch: 0, vol, cmd: 19, info: 0xd0 | x }]] }) })), 0)[1];
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1, cmd: 8, info: 0x44 }, { row: 1, ch: 0, vol, cmd: 19, info: 0xd0 | x }]] }) })), 0)[1];
   const none = at(95 + 3, 5);         // D3 beside SD5 at speed 6: no tick left
   assert.deepEqual([none.volSel, none.vol], [3, 0]);
   const some = at(95 + 2, 2);         // as it stands: Taud's waits too
   assert.deepEqual([some.volSel, some.vol], [2, 8]);
-  assert.equal(at(203 + 6, 5).op2, 0, "nor has a vibrato");
+  // A vibrato sounds on the delayed tick itself (SlideDelay.it), as in IT.
+  const v = at(203 + 6, 5);
+  assert.deepEqual([[v.op, v.arg], [v.op2, v.arg2]].map(([op, arg]) => [op, op === 0x1c ? arg : arg & 0xff]).find(([op]) => op === 0x1c), [0x1c, 0xd500]);
+  assert.ok([v.op, v.op2].some((op) => op === 0x11 || op === 0x1e), "H or U beside the delay");
 });
 
 test("a pattern left by a break above its last row's jump goes on to the next order", () => {

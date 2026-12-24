@@ -187,7 +187,7 @@ The converter sets two global behaviour flags: **Amiga period tone mode** and **
 
 **The clock is the PAL Amiga's.** A sample at period 428 is read at `3546895 ÷ 428` = 8287.1 Hz, so the song is tuned to C9 @ 8296.07 Hz ([§1.3](#1-3-pitch)); the samples' rates stay written against the usual 8363. (Until 5.5.0 a conversion declared C9 @ 8363 Hz, 14 cents higher.) OpenMPT and most players of today play modules so.
 
-**Tempo and speed** are ProTracker's: `Fxx` below `$20` a speed, from there up a tempo. A tempo takes effect one tick after it is read, which can only be carried where a row is a single tick long; there it is written on the next row.
+**Tempo and speed** are ProTracker's: `Fxx` below `$20` a speed, from there up a tempo. A tempo counts from the tick after the one it is read on (it goes into the latch of a timer that is running), so the row's first tick still has the old one. `S $D100` beside the `T` says so. It holds back all of its cell, so the pair goes in a cell with nothing else in it, the command's own or another channel's on the row; with none free, the tempo comes on the row itself. At one tick a row it is written on the next row. The song's own tempo is 125 BPM, ProTracker's for its first tick, whatever the first row says; a module from a later tracker keeps its first row's as the song's.
 
 ### 2.2 Pitch and slides
 
@@ -233,6 +233,8 @@ Full ProTracker dispatch per the Note Effects conversion table, with these folds
 
 **`9xx` moves the start and leaves it moved.** ProTracker advances the channel's own sample pointer, so a note struck later without a sample number starts there too, a second `9xx` moves on from there, and a note beside `9xx` has it move twice: once before it is struck, once after, for the next. Past the sample's end one word is read and then the loop, if there is one. The converter follows the pointer and writes the offset each note really starts at.
 
+**A sample that changes part-way into a row** (a sample number alone, which Paula takes up at the end of the loop it is playing) is a late note, and `S $Dx00` holds the row's own effect back with it. So the note is struck at the volume the row's slide has reached by then, and the slide has the ticks that are left.
+
 **`E9x` strikes on every tick it divides**, the row's first included unless a note is struck there, and starts over in every row; `Q` counts on from one row to the next, and starts over at a note beside it. A row's first strike is therefore written as a note (delayed by `S $Dx00` where it is not on the first tick), and the rest as `Q $0x00`.
 
 **A sample number alone swaps the sample**, but only when the hardware has finished with the old one: at the end of its loop, or of its run. Its volume counts at once. The converter times the sample and writes a note, on the tick the swap falls on, from the new sample's loop. Where such a note, or a retrigger, has to start part-way in on a later tick — where `O` does nothing — it names a copy of the instrument that starts there.
@@ -243,7 +245,7 @@ Full ProTracker dispatch per the Note Effects conversion table, with these folds
 
 **A row delay beside a break** (`EEx` with `Dxx`) makes ProTracker step one row too many: the pattern after is entered a row further down, and the converter adds that row. Of several `EEx` on one row the last counts, `EE0` included.
 
-**What stays approximate**: a new tempo is heard one tick later in ProTracker; an arpeggio that passes the top of ProTracker's table wraps round to a low note, where Taud's goes on up.
+**What stays approximate**: an arpeggio that passes the top of ProTracker's table wraps round to a low note, where Taud's goes on up.
 
 ### 2.4 `E $Fx` — one slot, two effects
 
@@ -304,7 +306,7 @@ ST3 keeps **one parameter a channel**. Every non-zero parameter byte goes into i
 - **`G` never forgets its target**: it is the last note named, and a `G` after other slides goes back to it.
 - **`J` starts from the last note named**, not from where slides have taken the channel, and leaves the pitch where its last tick had it. Only a row with no effect, or with `D`, puts the pitch back; until then the next command starts from the arpeggio's note, and the converter puts the lane there.
 - **A period of nothing stops the note.** `F` can slide a pitch to period 0, and the channel is silent until the next note: `S $Cx00`, or a note cut.
-- **`H` and `U` swing by periods** — `255 × depth ÷ 32` of ST3's, a quarter of that for `U` — and rest on a row's first tick, both converted as ProTracker's are. A nibble of 0 is the last one again. (st3play recalls the speed alone; the test made to cancel out in ST3 itself needs the depth as well, and OpenMPT and Schism keep both.)
+- **`H` and `U` swing by periods** — `255 × depth ÷ 32` of ST3's, a quarter of that for `U` — and rest on a row's first tick, both converted as ProTracker's are. A speed of 0 is the last one again, and a depth of 0 is none (read in ST3.EXE 3.21, cs:4057, and heard in a recording of it). OpenMPT and Schism recall the depth as well, so a file they saved is converted that way.
 - **`R` is half as deep as the nibble-repeat makes it**: `255 × y ÷ 128` of the 64 volume steps to each side, where Taud's repeated nibble gives `17 × y × 127 ÷ 512` — so the depth byte is about `8 × y`.
 - **Tremor `Ixy` is one nibble per byte**: ScreamTracker plays `x + 1` ticks on and `y + 1` off, which is what Taud's `I $0x0y` plays.
 - **`O` past a loop's end wraps round the loop**; past the end of a sample without one there is no note. A retrigger beside `O` starts from the sample's beginning.
@@ -347,7 +349,6 @@ From 8bitbubsy's st3play, a port of ST3.21's own replayer ([§1.11](#1-11-vibrat
 ### 3.7 What stays approximate
 
 - **A slide's step glides over its tick** ([Engine Spec §8.8](TAUD_ENGINE_SPEC.md)), where ST3 jumps, **and a fine slide is drawn out over its row**. Under a row delay that repeats it, the steps become a line.
-- **A sample offset on a delayed note** is dropped, since `O` acts on a row's first tick only.
 - **Nothing sounds below C0.** For a sample at 8363 Hz ST3's longest period lies three semitones under that, a later tracker's fifteen.
 
 ## 4. FastTracker 2 — `.xm`
@@ -450,7 +451,7 @@ The converter walks the song in play order, one copy of each pattern per order p
 - **The pan stops at its edges**, 0 and 255. Taud's note axis runs on past them, and would have to come all the way back, so the first row after a slide that reached one says where the pan stands.
 - **`X6x`**, ModPlug's fine pattern delay (OpenMPT plays it in XM; FastTracker 2 ignores it), becomes `S $6x00`.
 - **Re-strikes.** `E90` strikes the lane's last note at once, and a note delay `ED1`…`EDF` with no note strikes it at the delayed tick: in both FastTracker 2 calls its trigger with note 0, which means the last note. The converter writes that note into the cell (and drops the `E90`, which Taud would read as a recall of `Q`). `ED0` does nothing.
-- **A delayed key-off** (`EDx` beside a key-off) lets nothing go: FastTracker 2 starts the instrument over right after it. It keeps its delay when the row names an instrument; otherwise on an instrument without a volume envelope it becomes `S $Cx00` (the mute is all it does), and with an envelope `S $7F00`, on the row's first tick. A `Cx` in its volume column is not heard.
+- **A delayed key-off** (`EDx` beside a key-off) lets nothing go: FastTracker 2 starts the instrument over right after it. It keeps its delay when the row names an instrument; otherwise on an instrument without a volume envelope it becomes `S $Cx00` (the mute is all it does), and with an envelope `S $7F00` beside `S $Dx00`, which holds it back to its tick. A `Cx` in its volume column is not heard.
 - **The volume column beside `EDx`** slides from the row's second tick on, through the delay, and a fine slide there is not run at all; Taud's waits for the note. So a slide is written as the sum it comes to in the ticks after the note, less what an instrument number resets.
 - **Tone portamento.** `3xx` and the volume column's `Mx` share one speed (`Mx` sets `x × 16`). With both on one row — or `Mx` beside `5xy` — FastTracker 2 takes `Mx`'s speed, ignores `3xx`'s and slides twice a tick: `M2 3FF` plays as `M4` alone. The converter writes that doubled speed out as `G`, with `5xy`'s volume slide after it as `D`, and writes the speed out again on a later recall that Taud's `G` memory would get wrong. FastTracker 2 keeps the target too once it is reached, and which way it lay: a later `300` goes back to it, in one step where the channel has slid below. Taud's lane has forgotten it, so the row names it again.
 - **Tremor** `Txy` is `I $0x0y`: `x + 1` ticks on, `y + 1` off. FastTracker 2 does not run tremor on a row's first tick, so its gate falls differently from Taud's; that stays ([§1.12](#1-12-the-first-tick-of-a-row-and-rows-played-twice)).
@@ -574,7 +575,7 @@ The converter walks the song in play order, one copy of each pattern per order p
 - **With Old Effects, an instrument number starts the instrument over** on the note that sounds, alone or beside a note-off, which it lifts again: `S $7F00`. Beside a note-off it does so whichever instrument it names; another's envelopes would then play on the old sample, which Taud cannot say, so the old ones start over and the number is the next note's. Beside a tone portamento it is Compatible Gxx that does this, and Old Effects does not (`IT_M_EFF.INC` `InitNoCommand1`, `InitCommandG18`).
 - **Beside a tone portamento an instrument number puts the volume back** to the sample's own, before the cell's volume column acts (`InitCommandG2`). The converter leaves the number out there ([§5.6](#5-6-portamento-eats-the-instrument-byte)), so it writes that volume in its place.
 - **`Oxx`** acts only on a row with a note or an instrument number, and not while the channel's last note is a note-off, cut or fade (`InitCommandO`). Taud's `O` moves whatever sounds, so any other goes; it still sets the memory `O00` recalls.
-- **Beside `SDx` the whole cell waits**, the volume column included. Taud's does too, so what is there stays; a slide, a glide or a vibrato that has no tick left after the delay goes. (Impulse Tracker's vibrato still sounds on the delayed tick itself, which is lost.)
+- **Beside `SDx` the whole cell waits**, the volume column included. Taud's does too, so what is there stays, and a vibrato sounds on the delayed tick as Impulse Tracker's does; a slide or a glide that has no tick left after the delay goes.
 - **C-0** is the sentinel word 0 in Taud, so a cell holds it as the note word `$0020`, 9 cents sharp. A keyboard zone that is this key's alone has its detune lowered by as much.
 - **After a note-off, cut or fade.** Without Old Effects, an instrument number beside `===`, `^^^` or `~~~`, or alone after one, sets only the volume of the sample it maps the last real note to; Taud's byte would also lift the key-off. The number is remembered, and the next note without one plays it.
 - **A tone portamento onto a stopped note** (cut, or stopped by itself) strikes the note: `G` goes, and `L` becomes its `D`.
@@ -660,7 +661,7 @@ Pinning either axis on the command line auto-fits the other; pinning both overri
 
 As a final step, a bend- or polyphony-heavy song with fewer than 8 rows per beat has its `rpb` doubled and its `speed` halved (leaving tempo and `F` unchanged), up to 8. The extra rows give key-offs, choke events, portamento and lane-volume effects distinct rows to land on, so fewer are lost to same-row collisions — a cell has two effect slots, and a busy row can still fill both.
 
-Sub-row timing is then carried by `S $Dx` note delays.
+Sub-row timing is then carried by `S $Dx00` note delays. A delay holds back its whole cell, so a tempo change goes on a lane whose note is not late, and a lane volume beside a late note comes with that note.
 
 **The declared tempo may not describe the events at all.** Some MIDIs are internally consistent but written on a grid that is not the file's quarter note: the beat is 1.2 or 1.35 quarters long, so bar lines fall mid-phrase, rows-per-beat means nothing, and every analysis above measures against the wrong unit. It happens whenever the tick clock is really a fixed rate — a tempo of 60 at 240 PPQ is 240 ticks per *second*, not a musical tempo — and whenever a part was typed in against the wrong project tempo. The repair is a **rescale, not a rewrite**: multiply every event tick *and* every tempo by one factor `r`. Wall-clock timing is then preserved exactly, since each tick is `r` times shorter and there are `r` times as many of them; no note moves relative to any other; and choosing `r` so that the music's own beat becomes one quarter note leaves the file declaring the tempo it actually plays at. A converter **MUST NOT** snap anything as part of this — quantisation is the separate, later step below, and the two compose.
 

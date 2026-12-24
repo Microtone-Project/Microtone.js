@@ -420,7 +420,7 @@ void te_apply_tick_events(TaudEngine *e)
     for (vi = 0; vi < TOTAL_VOICES; vi++) {
         TaudVoice *voice = &e->voices[vi];
         if (voice->cutAtTick != e->tickInRow && voice->noteDelayTick != e->tickInRow &&
-            voice->noteActionTick != e->tickInRow) continue;
+            voice->keyOffTick != e->tickInRow && voice->noteActionTick != e->tickInRow) continue;
 
         if (voice->cutAtTick == e->tickInRow) {
             te_release_fire(e, voice);
@@ -429,59 +429,10 @@ void te_apply_tick_events(TaudEngine *e)
             voice->noteWasCut = true;
         }
 
-        if (voice->noteDelayTick == e->tickInRow) {
-            /* Only a sentinel (< $20) is a case; a note — which may carry
-             * sixteenths — falls through to the trigger. */
-            switch (voice->delayedNote < 0x20 ? (int)voice->delayedNote : -1) {
-            case 0x0000:                /* its columns alone (below) */
-                break;
-            case 0x0001:
-                te_key_off(e, voice, false);
-                break;
-            case 0x0002:
-                te_release_fire(e, voice);
-                te_start_cut_ramp(e, voice);
-                te_cut_layer_children(e, vi);
-                break;
-            case 0x0003:
-                te_release_fire(e, voice);
-                voice->noteFading = true;
-                break;
-            case 0x0004:
-                te_start_fast_fade(e, voice);
-                break;
-            default:
-                if (voice->delayedNote >= 0x0010 && voice->delayedNote <= 0x001f) {
-                    int k = (int)voice->delayedNote - 0x0010;
-                    e->pendingInterrupts |= 1u << k;
-                    e->interruptArgs[k] = (uint16_t)voice->delayedInterruptArg;
-                    break;
-                }
-                te_apply_duplicate_check(e, vi, voice->delayedInst, voice->delayedNote);
-                te_maybe_spawn_background_for_nna(e, voice, vi, voice->delayedInst);
-                te_trigger_meta_or_note(e, voice, vi, voice->delayedNote, voice->delayedInst, voice->delayedVol,
-                                        true, voice->delayedGlide);
-                voice->struckTick = true;
-                voice->retrigLoad = true;
-                break;
-            }
-            /* The row's columns belong to the event: they land after it, a pan
-             * after the trigger's own, as on a row without a delay. */
-            if (voice->delayedVolCol >= 0) te_apply_vol_column(e, voice, voice->delayedVolCol, voice->delayedVolEff);
-            if (voice->delayedPanVal >= 0) {
-                if (e->ts_wideCells) {
-                    TaudCell pc;
-                    memset(&pc, 0, sizeof pc);
-                    pc.panEff = voice->delayedPanEff;
-                    pc.azimuth = voice->delayedPanVal;
-                    pc.elevation = voice->delayedPanEl;
-                    te_apply_pan_column_wide(e, voice, &pc);
-                } else {
-                    te_apply_pan_column(e, voice, voice->delayedPanVal, voice->delayedPanEff);
-                }
-            }
-            voice->struckTick = true;           /* the row's own first tick: no slide yet */
-            voice->noteDelayTick = voice->delayedVolCol = voice->delayedPanVal = -1;
+        if (voice->noteDelayTick == e->tickInRow) te_begin_delayed_cell(e, vi);
+        if (voice->keyOffTick == e->tickInRow) {
+            voice->keyOffTick = -1;
+            te_key_off(e, voice, false);
         }
 
         if (voice->noteActionTick == e->tickInRow) {
@@ -714,9 +665,8 @@ void te_apply_tick_effects(TaudEngine *e)
         bool slid = false, portaJump = false, lagged;
         /* A slide moves nothing on a row's first tick, nor on the tick a
          * delayed note is struck: that is the note's first. */
-        bool sliding = e->tickInRow > 0 && !voice->struckTick;
+        bool sliding = e->tickInRow > voice->cellTick;
         bool restarted = !voice->active;
-        voice->struckTick = false;
 
         if (restarted) {
             retrigger_tick(e, voice, vi);
@@ -803,7 +753,7 @@ void te_apply_tick_effects(TaudEngine *e)
 
         /* Arpeggio (J): a row's first tick is the note. */
         if (voice->arpActive) {
-            int voiceIdx = e->tickInRow % 3;
+            int voiceIdx = (e->tickInRow - voice->cellTick) % 3;
             int arpDelta = voiceIdx == 1 ? voice->arpOff1 : voiceIdx == 2 ? voice->arpOff2 : 0;
             pitchToMixer = dclamp(voice->basePitch + arpDelta, 0x20, 0xffff);
             voice->lastArpVoice = voiceIdx;
@@ -823,6 +773,7 @@ void te_apply_tick_effects(TaudEngine *e)
          * tick at the playhead level. */
         for (vi = 0; vi < TOTAL_VOICES; vi++) {
             TaudVoice *voice = &e->voices[vi];
+            if (e->tickInRow <= voice->cellTick) continue;     /* its cell's own first tick */
             if (voice->tempoSlideDir != 0) {
                 int tempoByte = iclamp(e->bpm - 0x19 + voice->tempoSlideDir * voice->tempoSlideAmount, 0, 0xff);
                 e->bpm = iclamp(tempoByte + 0x19, 25, 280);
@@ -842,7 +793,9 @@ void te_apply_tick_effects(TaudEngine *e)
         TaudVoice *bg = e->bg[i];
         bool slid = false, portaJump = false, lagged;
         if (!bg->active || !bg->relFollow) continue;
-        if (e->tickInRow > 0) pitch_motion_tick(e, bg, &slid, &portaJump);
+        if (e->tickInRow > e->voices[iclamp(bg->sourceChannel, 0, TOTAL_VOICES - 1)].cellTick) {
+            pitch_motion_tick(e, bg, &slid, &portaJump);
+        }
         lagged = fine_slide_share(e, bg, false);
         bg->layerPitchMod = dclamp(bg->noteVal + bg->fineSlideLag, 0x20, 0xffff) - bg->noteVal;
         bg->pitchModDelta = bg->layerPitchMod;

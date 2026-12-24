@@ -114,10 +114,7 @@ void te_voice_init(TaudVoice *v)
     v->tremoloRetrig = true;
     v->panbrelloRetrig = true;
     v->noteDelayTick = -1;
-    v->delayedVol = -1;
-    v->delayedPanVal = -1;
-    v->delayedVolCol = -1;
-    v->delayedGlide = false;
+    v->keyOffTick = -1;
     v->noteActionTick = -1;
     v->delayedAction = -1;
     v->cutAtTick = -1;
@@ -807,7 +804,7 @@ void te_reset_play_state(TaudEngine *e)
         /* Q's countdown and the tremor's place, which no note resets. */
         e->voices[i].retrigCounter = 0;
         e->voices[i].retrigLoad = false;
-        e->voices[i].struckTick = false;
+        e->voices[i].cellTick = 0;
         e->voices[i].tremorPhaseOn = true;
         e->voices[i].tremorTickInPhase = 0;
     }

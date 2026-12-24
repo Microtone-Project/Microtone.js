@@ -7,6 +7,7 @@
 //   node tools/openmpt-originals.js [names…] [--format f]  compare, print
 //        --write                                           and record: test/openmpt/originals.json
 //        --trace                                           and say where the two part, window by window
+//        --program st3gus                                  by that recording alone (not to be recorded)
 //
 // JUDGE in openmpt-suite.js says for which formats its verdict is the gate's.
 //
@@ -36,7 +37,7 @@ import { execFile } from "node:child_process";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { cpus } from "node:os";
 import { join, basename } from "node:path";
-import { SUITE_DIR, WORK_DIR, HOP, RANK, RESULTS, ORIGINALS_AT, analyse, compare, verdictOf, renderOurs, listTests, treeState } from "./openmpt-suite.js";
+import { SUITE_DIR, WORK_DIR, HOP, RANK, RESULTS, ORIGINALS_AT, analyse, compare, verdictOf, renderOurs, renderTaud, listTests, treeState } from "./openmpt-suite.js";
 import { parseTaud } from "../core/format/taud-parse.js";
 import { Document } from "../src/doc/document.js";
 
@@ -48,7 +49,7 @@ const RATE = 48000;
 // and its first 40 ms are lost while the card starts (`skip`).
 const PROGRAMS = {
   mod: { pt2: { level: -4.08, law: "linear", hardSide: 1 / 8, start: 0 } },
-  s3m: { st3gus: { level: -9.40, law: "power", start: 0.52 }, st3sb: { level: -9.00, law: "power", start: 0.6, mono: true } },
+  s3m: { st3gus: { level: -9.40, law: "power", start: 0.52, wholeHertz: true }, st3sb: { level: -9.00, law: "power", start: 0.6, mono: true } },
   xm: { ft2: { level: -20.16, law: "power", start: 0.535, perMB: 0.23, skip: 0.05 } },
   it: { it214: { level: -3.07, law: "linear", start: 0.52, filters: true }, it214sb: { level: -3.07, law: "linear", start: 0.53 } },
 };
@@ -160,6 +161,17 @@ async function filters(taud) {
   return doc.songs[0].patterns.some((p) => (p.rows ?? p).some((c) => c && (c.effect === 5 || c.effect === 6 || c.effect2 === 5 || c.effect2 === 6)));
 }
 
+/** How much faster than written ST3 plays a song on a Gravis: its timer ticks
+ *  at tempo × 2 ÷ 5 WHOLE hertz, 19 at least (ST3.EXE cs:29C9; st3trace.py
+ *  measures 25 Hz at tempo 64). The converter keeps the tempo as written, which
+ *  is a Sound Blaster's, so ours is played at the card's rate to be compared
+ *  with it. 1 for a song that changes its tempo. */
+async function gravisRate(taud) {
+  const song = new Document(parseTaud(await readFile(taud))).songs[0], hz = song.bpm * 2 / 5;
+  const changes = song.patterns.some((p) => (p?.rows ?? p)?.some((c) => c && (c.effect === 0x1d || c.effect2 === 0x1d)));
+  return changes ? 1 : Math.max(19, Math.floor(hz + 1e-9)) / hz;
+}
+
 /** Where two analyses part, as lines: the stretches of windows whose level is
  *  4 dB out or whose spectrum is under 0.85 alike, each side by itself. */
 function partings(a, b) {
@@ -189,21 +201,23 @@ function partings(a, b) {
 }
 
 /** One test: {program, verdict, level, spectral, lagMs} of the nearest set-up. */
-async function judge({ format, name, trace }, work) {
+async function judge({ format, name, trace, by }, work) {
   const src = join(SUITE_DIR, format, name);
   const info = (await command("openmpt123", ["--info", src])).toString("latin1");
   const [, h, min, s] = /^Duration[. ]*:\s*(?:(\d+):)?(\d+):([\d.]+)/m.exec(info) ?? [0, 0, 0, 10];
   const theirs = Math.min(60, (+h || 0) * 3600 + +min * 60 + +s);
-  const { pcm, ended, taud } = await renderOurs(src, format, work, 60);
+  const plain = await renderOurs(src, format, work, 60), { taud } = plain;
   const filtered = format === "it" && await filters(taud);
   const down = 10 ** (LEVEL / 20);
   let best = null;
   for (const [program, p] of Object.entries(PROGRAMS[format])) {
     const path = join(DIR, format, `${name}.${program}.flac`);
-    if (!existsSync(path) || (filtered && !p.filters)) continue;
+    if (!existsSync(path) || (filtered && !p.filters) || (by && by !== program)) continue;
+    const rate = p.wholeHertz ? await gravisRate(taud) : 1;
+    const { pcm, ended } = rate === 1 ? plain : await renderTaud(taud, 60, rate);
     const rec = await decode(path), up = 10 ** ((LEVEL - p.level) / 20), start = p.start + (p.perMB ?? 0) * statSync(src).size / 1e6;
     for (let i = 0; i < rec.length; i++) rec[i] *= up;
-    const seconds = Math.min(Math.max(ended ? pcm.length / 2 / RATE : 0, theirs), rec.length / 2 / RATE - start - SLIDE - 0.05);
+    const seconds = Math.min(Math.max(ended ? pcm.length / 2 / RATE : 0, theirs / rate), rec.length / 2 / RATE - start - SLIDE - 0.05);
     const windows = Math.floor(seconds * RATE / HOP), frames = windows * HOP;
     const ours = Float32Array.from({ length: frames * 2 }, (_, i) => pcm[i % pcm.length] * down);
     audible(rec); audible(ours);
@@ -223,7 +237,7 @@ async function judge({ format, name, trace }, work) {
 }
 
 /** Every test (or those named) that has a recording: {"it/x.it": {…}}. */
-export async function runOriginals({ only = null, format = null, trace = false } = {}) {
+export async function runOriginals({ only = null, format = null, trace = false, by = null } = {}) {
   let tests = await listTests(SUITE_DIR);
   if (format) tests = tests.filter((t) => t.format === format);
   if (only?.length) tests = tests.filter((t) => only.includes(t.name) || only.includes(`${t.format}/${t.name}`));
@@ -233,7 +247,7 @@ export async function runOriginals({ only = null, format = null, trace = false }
   try {
     await Promise.all(Array.from({ length: Math.min(tests.length, 12, Math.max(1, cpus().length - 2)) }, () => new Promise((ok, no) => {
       const w = new Worker(new URL(import.meta.url), { workerData: { work } });
-      const give = () => (next < tests.length ? w.postMessage({ ...tests[next++], trace }) : w.terminate().then(ok));
+      const give = () => (next < tests.length ? w.postMessage({ ...tests[next++], trace, by }) : w.terminate().then(ok));
       w.on("message", ({ key, r }) => { if (r) out[key] = r; give(); });
       w.on("error", no);
       give();
@@ -255,10 +269,11 @@ if (!isMainThread && workerData?.work) {
   const argv = process.argv.slice(2);
   const f = argv.indexOf("--format"), format = f < 0 ? null : argv.splice(f, 2)[1];
   const tr = argv.indexOf("--trace"), trace = tr >= 0 && argv.splice(tr, 1).length > 0;
-  const w = argv.indexOf("--write"), write = w >= 0 && argv.splice(w, 1).length > 0;
+  const g = argv.indexOf("--program"), by = g < 0 ? null : argv.splice(g, 2)[1];
+  const w = argv.indexOf("--write"), write = w >= 0 && argv.splice(w, 1).length > 0 && !by;
   const read = async (path) => (existsSync(path) ? JSON.parse(await readFile(path, "utf8")) : { tests: {} });
   const theirs = (await read(RESULTS)).tests, before = (await read(ORIGINALS_AT)).tests, t0 = performance.now();
-  const tests = await runOriginals({ only: argv, format, trace });
+  const tests = await runOriginals({ only: argv, format, trace, by });
   const tally = {};
   for (const [key, r] of Object.entries(tests)) {
     const was = theirs[key]?.verdict, then = before[key]?.verdict;

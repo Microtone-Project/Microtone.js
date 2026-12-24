@@ -131,7 +131,7 @@ class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
                  'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave',
                  'speed', 'reps', 'every', 'pan_edge', 'note_pan',
-                 'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'hold_pan',
+                 'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'wait', 'hold_pan',
                  'tune', 'arp', 'slide', 'glide', 'strike_at', 'period')
     def __init__(self):
         # What follow_ft2_voices makes of the row's pitch: semitones the note is
@@ -144,6 +144,7 @@ class XMRow:
         self.mute_porta = False
         # S $7Fxx's argument: where the envelopes go on from (follow_ft2_voices).
         self.envelope = None
+        self.wait = 0               # its ticks before it (S $Dx), where no EDx says so
         # S $7900: the panning envelope stays at its sustain point for good.
         self.hold_pan = False
         # The volume and pan a bare note keeps that switches the instrument.
@@ -1023,9 +1024,8 @@ def rewrite_delayed_keyoffs(patterns: list, n_channels: int, instruments: list) 
     * no instrument, no volume envelope: the volume is 0 from tick x and
       nothing is released — Taud's S $Cx00, which keeps the sample running
       for a later volume command (the EDx becomes ECx);
-    * no instrument, a volume envelope: only the envelopes rewind, which no
-      Taud command can say (there is no envelope-position effect); the
-      key-off is dropped, so at least nothing is released.
+    * no instrument, a volume envelope: only the envelopes rewind — S $7F00
+      under the row's S $Dx, which follow_ft2_voices has written by now.
 
     A row whose volume column also acts is left as it was. Walks the
     per-position copies in play order. Returns the rows rewritten.
@@ -1355,7 +1355,7 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
       slide has left the channel, and stops at the top of eight octaves.
     - **A key-off beside EDx starts the envelopes over** and lets nothing go
       (triggerNote, then triggerInstrument), and a volume-column pan there is not
-      heard. Written on the row's first tick, there being no later one to say.
+      heard: S $7F00, which S $Dx holds back to its tick (`cell.wait`).
     - **E9x starts the instrument over with the sample, Rxy the sample alone**, as
       Taud's Q does (`kinds['again']`, `kinds['roll']`: hold_xm_envelopes).
     - **A volume-column slide beside EDx goes by the row, not by the note**: from
@@ -1408,7 +1408,7 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
                         cell.note = cell.effect = cell.effect_arg = 0
                     elif not named and v.ins is not None and v.ins.vol_env_type & XM_ENV_ON:
                         cell.note = cell.effect = cell.effect_arg = 0
-                        cell.envelope = 0x00
+                        cell.envelope, cell.wait = 0x00, delay
                         count('delayed key-off')
                         v.attack()
                     else:
@@ -2606,6 +2606,9 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 op, arg16 = TOP_O, min(0xFFFF, cell.strike_at)
             elif op2 == TOP_NONE:
                 op2, arg2 = TOP_O, min(0xFFFF, cell.strike_at)
+
+        if cell.wait:                   # the row's S $Dx, for what else it does
+            op, arg16 = TOP_S, 0xD000 | cell.wait << 8
 
         if cell.envelope is not None:
             if op == TOP_NONE:

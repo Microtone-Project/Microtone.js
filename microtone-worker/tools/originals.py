@@ -34,8 +34,8 @@ OUT = os.path.join(SUITE, 'originals')
 RATE, BLOCK, LEAD, TAIL = 48000, 4800, 0.5, 1.5
 
 IT, FT2, ST3 = (os.path.join(REF, d) for d in ('sop/DOSBOXDIR/IT', 'fasttracker_2.09', 'screamtracker_3.21'))
-SB = '[sblaster]\nsbtype=sb16\nsb_filter=off\n[gus]\ngus=false\n'
-GUS = '[sblaster]\nsbtype=none\noplmode=opl2\n[gus]\ngus=true\ngus_filter=off\n'
+SB = '[sblaster]\nsbtype=sb16\nsb_filter=off\nopl_filter=off\n[gus]\ngus=false\n'
+GUS = '[sblaster]\nsbtype=none\noplmode=opl2\nopl_filter=off\n[gus]\ngus=true\ngus_filter=off\n'
 ST3_KEYS = 'AUTOTYPE -w 3 -p 0.3 esc , enter , enter , , t period s 3 m , enter , , enter , , , f5'
 # start: when the song begins, seconds into the recording (measured with a song that starts at once)
 def filtered(driver):
@@ -89,13 +89,22 @@ def screen_says(pid, what):
 
 
 def build_pt2():
-    """pt2-clone, compiled out of its tree."""
-    exe = os.path.join(WORK, 'pt2-clone-bin')
+    """pt2-clone, compiled out of its tree, with one line put right. An empty sample slot has no data pointer in
+    ProTracker, and its trigger then plays one word, round and round (PT2.3D, file offset $13E80: MOVE.L n_start(A6),(A5);
+    BNE; CLR.L n_loopstart(A6); length and replen 1): the next sample is taken up at once (PTSwapEmpty.mod). The clone has
+    the branch and never a NULL pointer, so it plays a length of 0, which Paula counts as 65536 words of silence."""
+    exe = os.path.join(WORK, 'pt2-clone-bin2')
     src = f'{REF}/pt2-clone/src'
+    was, now = 'ch->n_start = &song->sampleData[s->offset];', 'ch->n_start = s->length ? &song->sampleData[s->offset] : NULL;'
     if not os.path.exists(exe):
         flags = subprocess.run(['sdl2-config', '--cflags', '--libs'], capture_output=True, text=True, check=True).stdout.split()
         c = [os.path.join(d, f) for d in (src, f'{src}/gfx', f'{src}/modloaders', f'{src}/smploaders') for f in sorted(os.listdir(d)) if f.endswith('.c')]
-        subprocess.run(['gcc', '-DNDEBUG', '-O2', '-w', *c, *flags, '-lm', '-o', exe], check=True)
+        text = open(f'{src}/pt2_replayer.c').read()
+        assert text.count(was) == 1, 'pt2_replayer.c is another version'
+        mended = os.path.join(WORK, 'pt2_replayer_mended.c')
+        open(mended, 'w').write(text.replace(was, now))
+        c = [mended if f == f'{src}/pt2_replayer.c' else f for f in c]
+        subprocess.run(['gcc', '-DNDEBUG', '-O2', '-w', f'-I{src}', *c, *flags, '-lm', '-o', exe], check=True)
     return exe
 
 
@@ -108,8 +117,10 @@ def record(song, key, seconds):
         os.makedirs(home)
         if key == 'pt2':
             # Amiga 1200 output, and the stereo mod2taud writes: a hard side at 1/8 of the way across
+            # Samples past 64 kB play whole, as on an Amiga, whose lengths are words (AUDxLEN); the clone cuts them by default
             ini = open(f'{REF}/pt2-clone/release/other/protracker.ini').read()
-            open(f'{work}/protracker.ini', 'w').write(ini.replace('STEREOSEPARATION=20', 'STEREOSEPARATION=75'))
+            open(f'{work}/protracker.ini', 'w').write(ini.replace('STEREOSEPARATION=20', 'STEREOSEPARATION=75')
+                                                           .replace('64K_LIMIT=TRUE', '64K_LIMIT=FALSE'))
             shutil.copy(song, f'{work}/t.mod')
             cmd = [build_pt2(), 't.mod']
         else:

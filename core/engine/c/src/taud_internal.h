@@ -875,6 +875,28 @@ typedef struct {
     double band[FM_MAX_OPERATORS];
 } TaudFmRig;
 
+/* One pattern cell, either wire layout (8-byte v1/2 or 16-byte v3). Kept
+ * small: a song holds hundreds of 64-row patterns. The note is stored as it
+ * arrives — the word, and a wide cell's fine nibble (byte 13's high nibble,
+ * the four bits that make its pitch 65536-TET, file format §5.1) — and read
+ * through te_cell_note. */
+typedef struct {
+    uint16_t note;
+    uint8_t instrment, volume, volumeEff, pan, panEff, effect;
+    uint16_t effectArg, azimuth;
+    int8_t elevation;
+    uint8_t effect2;
+    uint16_t effectArg2;
+    uint8_t noteFine;           /* 0..15: byte 13's nibble as a wide decode last left it */
+    /* The sixteenths the note CARRIES — the reference keeps one number, word
+     * plus fraction, and these are its fraction: the nibble under a wide
+     * decode (none under a sentinel word), and none at all once a narrow
+     * decode has written a note byte. A pattern slot is reused across files,
+     * so a narrow song can be decoded into cells a wide one left its nibbles
+     * in; reading noteFine itself would then bend the narrow song's pitch. */
+    uint8_t noteFrac;
+} TaudCell;
+
 /* Renderer gains for a voice's (at most two) sample channels. */
 typedef struct {
     bool valid;
@@ -1098,7 +1120,6 @@ struct TaudVoice {
      * value of this tick is made as the last one ends. While stopped, the
      * value it goes on with. */
     double envVolWas, envPanWas, envPitchWas, envFilterWas;
-    bool struckTick;    /* a delayed note was struck on this tick: no slide moves it yet */
     /* The voice ended because its sample did, not by a cut, a fade or its
      * envelope: Q strikes it again. noteSerial numbers the lane's struck
      * notes; partOfNote is that number on the note's layers and operators
@@ -1109,18 +1130,13 @@ struct TaudVoice {
      * by the restart, whose chip then keys on from silence. */
     bool retrigFresh;
 
+    /* S $Dx: the row's cell, whole, played on tick noteDelayTick (-1 = none) as
+     * if the row began there. cellTick is the tick the lane's cell did begin on:
+     * that is its first tick, on which no slide moves yet. */
     int noteDelayTick;
-    double delayedNote;
-    int delayedInst, delayedVol;
-    /* The delayed note's pan column SET (-1 none), applied again once the
-     * note has sounded, after the instrument's own pan — as on a row
-     * without a delay. delayedPanVal is the narrow column's value or the
-     * wide column's azimuth; delayedPanEl the wide column's elevation. */
-    int delayedPanVal, delayedPanEl, delayedPanEff;
-    /* …and its volume column, value and selector; -1 = none. */
-    int delayedVolCol, delayedVolEff;
-    bool delayedGlide;  /* the delayed note was a G/L's (a lyric's glide, trigger.c) */
-    int delayedInterruptArg;
+    TaudCell delayedCell;
+    int cellTick;
+    int keyOffTick;     /* a key-off held back by `^` (-1 = none) */
     int noteActionTick, delayedAction;
     int cutAtTick;
     bool noteWasCut;
@@ -1205,28 +1221,6 @@ struct TaudVoice {
 };
 
 /* ── pattern data + cue sheet (state.js) ───────────────────────────────── */
-
-/* One pattern cell, either wire layout (8-byte v1/2 or 16-byte v3). Kept
- * small: a song holds hundreds of 64-row patterns. The note is stored as it
- * arrives — the word, and a wide cell's fine nibble (byte 13's high nibble,
- * the four bits that make its pitch 65536-TET, file format §5.1) — and read
- * through te_cell_note. */
-typedef struct {
-    uint16_t note;
-    uint8_t instrment, volume, volumeEff, pan, panEff, effect;
-    uint16_t effectArg, azimuth;
-    int8_t elevation;
-    uint8_t effect2;
-    uint16_t effectArg2;
-    uint8_t noteFine;           /* 0..15: byte 13's nibble as a wide decode last left it */
-    /* The sixteenths the note CARRIES — the reference keeps one number, word
-     * plus fraction, and these are its fraction: the nibble under a wide
-     * decode (none under a sentinel word), and none at all once a narrow
-     * decode has written a note byte. A pattern slot is reused across files,
-     * so a narrow song can be decoded into cells a wide one left its nibbles
-     * in; reading noteFine itself would then bend the narrow song's pitch. */
-    uint8_t noteFrac;
-} TaudCell;
 
 /* The cell's note in 4096-TET units: the word plus the sixteenths it carries. */
 static inline double te_cell_note(const TaudCell *c)
@@ -2477,6 +2471,7 @@ int te_apply_retrig_vol_mod(int vol, int x, int step, int max);
 
 /* row.c */
 void te_apply_tracker_row(TaudEngine *e);
+void te_begin_delayed_cell(TaudEngine *e, int vi);
 void te_advance_row(TaudEngine *e);
 void te_advance_row_position(TaudEngine *e);
 void te_reconstruct_ditto_state(TaudEngine *e, int startRow);

@@ -18,13 +18,13 @@ static int s_delay_arg(const TaudEngine *e, const TaudCell *row)
     return -1;
 }
 
-static void schedule_dxny_action(TaudVoice *v, int sArg, int delayTick)
+static void schedule_dxny_action(const TaudEngine *e, TaudVoice *v, int sArg)
 {
     int y;
     if (sArg < 0) return;
     y = sArg & 0xf;
     if (y == 0) return;
-    v->noteActionTick = delayTick + y;
+    v->noteActionTick = e->tickInRow + y;
     v->delayedAction = (sArg >> 4) & 0xf;
 }
 
@@ -151,40 +151,162 @@ int te_cue_row_limit(const TaudCue *c)
     return imin(a, b);
 }
 
-static void defer_note(TaudVoice *v, int tick, int note)
-{
-    v->noteDelayTick = tick;
-    v->delayedNote = note;
-    v->delayedInst = 0;
-    v->delayedVol = -1;
-    v->delayedPanVal = -1;
-    v->delayedVolCol = -1;
-}
-
-/* The volume and panning columns of a row under a note delay: they act on the
- * tick the delay names, as the note does, a slide from the tick after, and what
- * still sounds keeps its own level and place till then (Impulse Tracker holds
- * the whole cell back: IT_M_EFF.INC InitCommandSDx). */
-static void defer_columns(const TaudEngine *e, TaudVoice *v, const TaudCell *row, int tick)
-{
-    bool vol = row->volumeEff == 0 || row->volume != 0;
-    bool pan = row->panEff == 0 || (e->ts_wideCells ? row->azimuth : row->pan) != 0;
-    if (!vol && !pan) return;
-    if (v->noteDelayTick != tick) defer_note(v, tick, 0);
-    if (vol) { v->delayedVolCol = row->volume; v->delayedVolEff = row->volumeEff; }
-    if (pan) {
-        v->delayedPanVal = e->ts_wideCells ? row->azimuth : row->pan;
-        v->delayedPanEl = row->elevation;
-        v->delayedPanEff = row->panEff;
-    }
-}
-
 /* S $7FFF in either slot: the row's note keeps the envelopes, key-off and fade
  * of the one that sounds. */
 static bool row_strike_keeps(const TaudEngine *e, const TaudCell *row)
 {
     return (row->effect == OP_S && row->effectArg == 0x7fff) ||
            (e->ts_wideCells && row->effect2 == OP_S && row->effectArg2 == 0x7fff);
+}
+
+/* What lane vi's cell does as it begins: the row's first tick, or the tick its
+ * S $Dx names. `again` is a pattern delay's repetition of a cell without one. */
+static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
+{
+    TaudVoice *voice = &e->voices[vi];
+    int sArg = s_delay_arg(e, row), ext1 = 0, ext2 = 0;
+    bool hasExt1 = false, hasExt2 = false, toneG;
+    double note;
+
+    voice->cellTick = e->tickInRow;
+    voice->strikeKeeps = row_strike_keeps(e, row);
+
+    /* ── Controllers (! @ # $ % ^): before the note, which is struck, or
+     * let go, under them ── */
+    te_ctl_row(e, vi, row);
+
+    /* ── Note ── */
+    toneG = row->effect == OP_G || row->effect == OP_L;
+    note = te_cell_note(row);
+
+    /* A pattern delay's repetition re-runs the row's tick-0 events but
+     * strikes nothing (spec §2.1 step 1; Schism's start_note is the
+     * first tick of a NEW row only, FT2 reads notes only when its delay
+     * counter is 0): no note, sentinel, interrupt or instrument byte acts
+     * again. A row under a note delay is the exception — S $Dx plays its cell
+     * on every repetition — and so is the row's S $D0ny action, a tick event. */
+    if (again) {
+        schedule_dxny_action(e, voice, sArg);
+    } else if (note == 0x0000) {
+        bool pitchFx = row->effect == OP_E || row->effect == OP_F || row->effect == OP_G;
+        if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20) {
+            int trigVol = row->volumeEff == 0 ? row->volume : -1;
+            te_apply_duplicate_check(e, vi, row->instrment, voice->noteVal);
+            te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
+            te_trigger_meta_or_note(e, voice, vi, voice->noteVal, row->instrment, trigVol, true, false);
+        } else if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
+            const TaudInst *newInst;
+            const TaudPatch *newPatch;
+            newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
+            voice->instrumentId = row->instrment;
+            voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
+            newInst = &e->instruments[voice->instrumentId];
+            apply_instrument_change(e, voice, newInst, newPatch, false, false);
+        }
+        schedule_dxny_action(e, voice, sArg);
+    } else if (note == 0x0001) {
+        /* (`^` names a tick of the row; a cell S $Dx held back has had its wait.) */
+        if (voice->keyOffDelay > 0 && voice->cellTick == 0) voice->keyOffTick = voice->keyOffDelay;
+        else te_key_off(e, voice, false);
+        schedule_dxny_action(e, voice, sArg);
+    } else if (note == 0x0002) {
+        te_release_fire(e, voice);
+        te_start_cut_ramp(e, voice);
+        te_cut_layer_children(e, vi);
+        schedule_dxny_action(e, voice, sArg);
+    } else if (note == 0x0004) {
+        te_start_fast_fade(e, voice);
+        schedule_dxny_action(e, voice, sArg);
+    } else if (note == 0x0003) {
+        te_release_fire(e, voice);
+        voice->noteFading = true;
+        schedule_dxny_action(e, voice, sArg);
+    } else if (note >= 0x0005 && note <= 0x000f) {
+        /* reserved sentinel range */
+    } else if (note >= 0x0010 && note <= 0x001f) {
+        int k = (int)note - 0x0010;
+        e->pendingInterrupts |= 1u << k;
+        e->interruptArgs[k] = (uint16_t)interrupt_arg_of(e, row);
+    } else {
+        if (toneG && voice->active) {
+            voice->tonePortaTarget = voice->metaForeground && voice->layerFixedNote >= 0
+                ? -1
+                : dclamp(note + voice->metaForegroundDetune, 0x20, 0xffff);
+            te_release_follow_glide(e, vi, note);
+            if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
+                bool mayCarry = !voice->keyOff && !voice->noteFading && row->instrment == voice->instrumentId;
+                const TaudInst *newInst;
+                const TaudPatch *newPatch;
+                newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
+                voice->instrumentId = row->instrment;
+                voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
+                newInst = &e->instruments[voice->instrumentId];
+                apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
+            }
+            /* A glide triggers nothing, but its row's S $Dxny action is
+             * still the row's: $n, $y ticks after tick $x. */
+            schedule_dxny_action(e, voice, sArg);
+        } else if (toneG && row->instrment == 0 && te_release_following(e, vi)) {
+            /* The lane's note was let go, and sounds on through its
+             * release (§5.10): a portamento of that note, which bends
+             * the release and strikes nothing. */
+            te_release_follow_glide(e, vi, note);
+            schedule_dxny_action(e, voice, sArg);
+        } else {
+            int trigVol = row->volumeEff == 0 ? row->volume : -1;
+            te_apply_duplicate_check(e, vi, row->instrment, note);
+            te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
+            /* toneG here = a G/L on a silent lane: it triggers, but as a
+             * glide (a lyric instrument's syllable, trigger.c lyric_trigger). */
+            te_trigger_meta_or_note(e, voice, vi, note, row->instrment, trigVol, true, toneG);
+            schedule_dxny_action(e, voice, sArg);
+        }
+    }
+
+    /* Q counts from a note on its row (tick.c retrigger_tick). */
+    voice->retrigLoad = note >= 0x0020 && !again;
+
+    /* ── Volume / pan columns ── a pattern delay's repetition keeps their
+     * running slides and takes no SET and no fine slide again (Impulse
+     * Tracker: IT_MUSIC.ASM UpdateEffectData re-runs the effect alone). */
+    if (!again || row->volumeEff == 1 || row->volumeEff == 2) {
+        te_apply_vol_column(e, voice, row->volume, row->volumeEff);
+    }
+    if (!again || row->panEff == 1 || row->panEff == 2) {
+        if (e->ts_wideCells) te_apply_pan_column_wide(e, voice, row);
+        else te_apply_pan_column(e, voice, row->pan, row->panEff);
+    }
+
+    /* ── Effect columns (a `:` hands its argument to the other slot) ── */
+    if (e->ts_wideCells) {
+        if (row->effect == OP_COLON && row->effect2 != OP_COLON) { ext2 = row->effectArg; hasExt2 = true; }
+        else if (row->effect2 == OP_COLON && row->effect != OP_COLON) { ext1 = row->effectArg2; hasExt1 = true; }
+    }
+    te_apply_effect_row(e, voice, vi, row->effect, row->effectArg, ext1, hasExt1);
+    te_release_follow_effect(e, voice, vi, row->effect);
+    if (e->ts_wideCells && row->effect2 != 0) {
+        te_apply_effect_row(e, voice, vi, row->effect2, row->effectArg2, ext2, hasExt2);
+        te_release_follow_effect(e, voice, vi, row->effect2);
+    }
+}
+
+/* Whether a cell under S $Dx has anything to hold back beside its action. */
+static bool cell_waits(const TaudEngine *e, const TaudCell *row)
+{
+    bool own1 = row->effect == OP_S && ((row->effectArg >> 12) & 0xf) == 0xd;
+    int other = own1 ? (e->ts_wideCells ? row->effect2 : OP_NONE) : row->effect;
+    return te_cell_note(row) != 0.0 || row->instrment != 0 || other != OP_NONE ||
+           row->volumeEff == 0 || row->volume != 0 ||
+           row->panEff == 0 || (e->ts_wideCells ? row->azimuth : row->pan) != 0;
+}
+
+/* The cell lane vi's S $Dx held back, on its tick: THE ROW IS DELAYED, note,
+ * instrument, columns and the other effect alike (Impulse Tracker's SDx, which
+ * reads nothing of a cell until then: IT_M_EFF.INC InitCommandSDx). */
+void te_begin_delayed_cell(TaudEngine *e, int vi)
+{
+    e->voices[vi].noteDelayTick = -1;
+    begin_cell(e, vi, &e->voices[vi].delayedCell, false);
 }
 
 void te_apply_tracker_row(TaudEngine *e)
@@ -196,14 +318,11 @@ void te_apply_tracker_row(TaudEngine *e)
 
     for (vi = 0; vi < channels; vi++) {
         int patNum = cue->raw[vi] & 0x7fff;
-        int patIdx, n, dittoArmRow, sArg, sDelayTick;
-        double note;
+        int patIdx, n, dittoArmRow, sArg, delay;
         const TaudCell *rows, *rawRow, *row;
         TaudCell dittoRow;
         TaudVoice *voice;
-        bool isArmer, toneG;
-        int ext1 = 0, ext2 = 0;
-        bool hasExt1 = false, hasExt2 = false;
+        bool isArmer;
 
         if (patNum == PATTERN_EMPTY) continue;
         patIdx = iclamp(patNum, 0, NUM_PATTERNS - 1);
@@ -276,8 +395,12 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->tremoloActive = false;
         voice->panbrelloActive = false;
         voice->retrigActive = false;
-        voice->struckTick = false;
-        voice->strikeKeeps = row_strike_keeps(e, row);
+        voice->cellTick = 0;
+        voice->keyOffTick = -1;
+        voice->keyOffDelay = -1;
+        voice->rowRelVel = -1;
+        voice->retrigLoad = false;
+        voice->strikeKeeps = false;
         te_release_follow_row_start(e, vi);
         voice->tempoSlideDir = 0;
         voice->wSlideDir = 0;
@@ -290,150 +413,16 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->rowEffectArg = row->effectArg;
         voice->rowVolume = voice->noteVolume;
 
-        /* ── Controllers (! @ # $ % ^): before the note, which is struck, or
-         * let go, under them ── */
-        te_ctl_row(e, vi, row);
-
-        /* ── Note ── */
-        toneG = row->effect == OP_G || row->effect == OP_L;
-        note = te_cell_note(row);
         sArg = s_delay_arg(e, row);
-        sDelayTick = sArg < 0 ? 0 : (sArg >> 8) & 0xf;
-
-        /* A pattern delay's repetition re-runs the row's tick-0 events but
-         * strikes nothing (spec §2.1 step 1; Schism's start_note is the
-         * first tick of a NEW row only, FT2 reads notes only when its delay
-         * counter is 0): no note, sentinel, interrupt or instrument byte acts
-         * again. A delayed note is the exception — S $Dx re-fires on every
-         * repetition — and so is the row's S $D0ny action, a tick event. */
-        if (e->patternDelayActive && sDelayTick == 0) {
-            schedule_dxny_action(voice, sArg, sDelayTick);
-        } else if (note == 0x0000) {
-            bool pitchFx = row->effect == OP_E || row->effect == OP_F || row->effect == OP_G;
-            if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20) {
-                int trigVol = row->volumeEff == 0 ? row->volume : -1;
-                te_apply_duplicate_check(e, vi, row->instrment, voice->noteVal);
-                te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
-                te_trigger_meta_or_note(e, voice, vi, voice->noteVal, row->instrment, trigVol, true, false);
-            } else if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
-                const TaudInst *newInst;
-                const TaudPatch *newPatch;
-                newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
-                voice->instrumentId = row->instrment;
-                voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
-                newInst = &e->instruments[voice->instrumentId];
-                apply_instrument_change(e, voice, newInst, newPatch, false, false);
-            }
-            schedule_dxny_action(voice, sArg, sDelayTick);
-        } else if (note == 0x0001) {
-            if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0001);
-            else if (voice->keyOffDelay > 0) defer_note(voice, voice->keyOffDelay, 0x0001);
-            else te_key_off(e, voice, false);
-            schedule_dxny_action(voice, sArg, sDelayTick);
-        } else if (note == 0x0002) {
-            if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0002);
-            else {
-                te_release_fire(e, voice);
-                te_start_cut_ramp(e, voice);
-                te_cut_layer_children(e, vi);
-            }
-            schedule_dxny_action(voice, sArg, sDelayTick);
-        } else if (note == 0x0004) {
-            if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0004);
-            else te_start_fast_fade(e, voice);
-            schedule_dxny_action(voice, sArg, sDelayTick);
-        } else if (note == 0x0003) {
-            if (sDelayTick > 0) defer_note(voice, sDelayTick, 0x0003);
-            else { te_release_fire(e, voice); voice->noteFading = true; }
-            schedule_dxny_action(voice, sArg, sDelayTick);
-        } else if (note >= 0x0005 && note <= 0x000f) {
-            /* reserved sentinel range */
-        } else if (note >= 0x0010 && note <= 0x001f) {
-            if (sDelayTick > 0) {
-                defer_note(voice, sDelayTick, (int)note);
-                voice->delayedInterruptArg = interrupt_arg_of(e, row);
-            } else {
-                int k = (int)note - 0x0010;
-                e->pendingInterrupts |= 1u << k;
-                e->interruptArgs[k] = (uint16_t)interrupt_arg_of(e, row);
-            }
-        } else {
-            if (toneG && voice->active) {
-                voice->tonePortaTarget = voice->metaForeground && voice->layerFixedNote >= 0
-                    ? -1
-                    : dclamp(note + voice->metaForegroundDetune, 0x20, 0xffff);
-                te_release_follow_glide(e, vi, note);
-                if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
-                    bool mayCarry = !voice->keyOff && !voice->noteFading && row->instrment == voice->instrumentId;
-                    const TaudInst *newInst;
-                    const TaudPatch *newPatch;
-                    newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
-                    voice->instrumentId = row->instrment;
-                    voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
-                    newInst = &e->instruments[voice->instrumentId];
-                    apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
-                }
-                /* A glide triggers nothing, but its row's S $Dxny action is
-                 * still the row's: $n, $y ticks after tick $x. */
-                schedule_dxny_action(voice, sArg, sDelayTick);
-            } else if (toneG && row->instrment == 0 && te_release_following(e, vi)) {
-                /* The lane's note was let go, and sounds on through its
-                 * release (§5.10): a portamento of that note, which bends
-                 * the release and strikes nothing. */
-                te_release_follow_glide(e, vi, note);
-                schedule_dxny_action(voice, sArg, sDelayTick);
-            } else if (sDelayTick > 0) {
-                /* Only a delay defers: S $D0ny triggers now, as a sentinel's
-                 * does, and its action is scheduled below — deferred to tick 0
-                 * it was never triggered, the tick events running from tick 1. */
-                voice->noteDelayTick = sDelayTick;
-                voice->delayedNote = note;
-                voice->delayedInst = row->instrment;
-                voice->delayedVol = row->volumeEff == 0 ? row->volume : -1;
-                voice->delayedPanVal = voice->delayedVolCol = -1;
-                voice->delayedGlide = toneG; /* a G/L on a silent lane: a glide's trigger (lyrics) */
-                schedule_dxny_action(voice, sArg, sDelayTick);
-            } else {
-                int trigVol = row->volumeEff == 0 ? row->volume : -1;
-                te_apply_duplicate_check(e, vi, row->instrment, note);
-                te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
-                /* toneG here = a G/L on a silent lane: it triggers, but as a
-                 * glide (a lyric instrument's syllable, trigger.c lyric_trigger). */
-                te_trigger_meta_or_note(e, voice, vi, note, row->instrment, trigVol, true, toneG);
-                schedule_dxny_action(voice, sArg, sDelayTick);
-            }
-        }
-
-        /* Q counts from a note on its row (tick.c retrigger_tick). */
-        voice->retrigLoad = note >= 0x0020 && sDelayTick == 0 && !e->patternDelayActive;
-
-        /* ── Volume / pan columns ── a pattern delay's repetition keeps their
-         * running slides and takes no SET and no fine slide again (Impulse
-         * Tracker: IT_MUSIC.ASM UpdateEffectData re-runs the effect alone). */
-        if (sDelayTick > 0) {
-            if (!e->patternDelayActive || (voice->noteDelayTick == sDelayTick && voice->delayedNote >= 0x20)) {
-                defer_columns(e, voice, row, sDelayTick);
-            }
-        } else {
-            if (!e->patternDelayActive || row->volumeEff == 1 || row->volumeEff == 2) {
-                te_apply_vol_column(e, voice, row->volume, row->volumeEff);
-            }
-            if (!e->patternDelayActive || row->panEff == 1 || row->panEff == 2) {
-                if (e->ts_wideCells) te_apply_pan_column_wide(e, voice, row);
-                else te_apply_pan_column(e, voice, row->pan, row->panEff);
-            }
-        }
-
-        /* ── Effect columns (a `:` hands its argument to the other slot) ── */
-        if (e->ts_wideCells) {
-            if (row->effect == OP_COLON && row->effect2 != OP_COLON) { ext2 = row->effectArg; hasExt2 = true; }
-            else if (row->effect2 == OP_COLON && row->effect != OP_COLON) { ext1 = row->effectArg2; hasExt1 = true; }
-        }
-        te_apply_effect_row(e, voice, vi, row->effect, row->effectArg, ext1, hasExt1);
-        te_release_follow_effect(e, voice, vi, row->effect);
-        if (e->ts_wideCells && row->effect2 != 0) {
-            te_apply_effect_row(e, voice, vi, row->effect2, row->effectArg2, ext2, hasExt2);
-            te_release_follow_effect(e, voice, vi, row->effect2);
+        delay = sArg < 0 ? 0 : (sArg >> 8) & 0xf;
+        if (delay == 0) {
+            begin_cell(e, vi, row, e->patternDelayActive);
+        } else if (cell_waits(e, row)) {
+            voice->noteDelayTick = delay;
+            voice->delayedCell = *row;
+        } else if ((sArg & 0xf) != 0) {     /* its action alone, for the note that sounds */
+            voice->noteActionTick = delay + (sArg & 0xf);
+            voice->delayedAction = (sArg >> 4) & 0xf;
         }
     }
 }

@@ -70,7 +70,7 @@ export const FORMATS = ["mod", "s3m", "xm", "it"];
 // tracker's recordings (openmpt-originals.js) or libopenmpt. One format at a
 // time (the user, 2026-12-24): Scream Tracker 3's cannot judge the tests that
 // cancel two lanes yet, nor pt2-clone's the lags of 10 to 60 ms.
-export const JUDGE = { mod: "libopenmpt", s3m: "libopenmpt", xm: "original", it: "original" };
+export const JUDGE = { mod: "original", s3m: "original", xm: "original", it: "original" };
 /** A test's record by the judge of its format ("original" wants a recording). */
 export function judged(key, results, originals) {
   const theirs = results.tests[key], own = originals?.tests?.[key];
@@ -209,6 +209,11 @@ export async function renderOurs(src, format, work, seconds) {
   const taud = join(work, basename(src) + ".taud");
   const r = await run("python3", [join(WORKER, "vendor/converters", CONVERTER[format]), src, taud]);
   if (r.code !== 0) throw new Error("converter: " + (r.err.trim().split("\n").pop() || `exit ${r.code}`));
+  return { ...await renderTaud(taud, seconds), taud, convLog: r.out + r.err };
+}
+
+/** A converted song as our engine plays it, its clock run `tempoScale` times as fast. */
+export async function renderTaud(taud, seconds, tempoScale = 1) {
   const doc = parseTaud(await readFile(taud));
   // Swing and the random waveforms draw from the engine's generator: seed it
   // per test so a verdict does not depend on the run. (libopenmpt randomises
@@ -216,8 +221,9 @@ export async function renderOurs(src, format, work, seconds) {
   setRandomSource(makeSeededRandom(414));
   const eng = new TaudEngine();
   loadIntoEngine(eng, doc, 0);
+  if (tempoScale !== 1) eng.setTempoScale(tempoScale);
   const out = renderSong(eng, seconds);
-  return { pcm: out.f32, ended: out.halted, taud, convLog: r.out + r.err };
+  return { pcm: out.f32, ended: out.halted };
 }
 
 // ---------------------------------------------------------------- comparing
@@ -543,14 +549,16 @@ export function renderDoc(results, notes, originals = null) {
   L.push(`- **Passes**: on average within ${PASS.levelErr} dB of the judge's level, spectra alike (cosine similarity ≥ ${PASS.spectral}), within ${PASS.lagMs} ms.`);
   L.push(`- **Approximate**: within ${APPROX.levelErr} dB and ≥ ${APPROX.spectral}: the same music with a difference a careful listener hears. Where the difference is understood and accepted, the notes below say so.`);
   L.push("- **Fails**: anything further off. **Does not convert**: the converter or the render stopped.");
-  L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below). It is counted with the others and will not be \"fixed\".", "");
+  L.push("- **… by design**: an intentional deviation. The trackers disagree about the rule the test pins, and Taud keeps Impulse Tracker's (below) or, where a note says so, that of the program the file was made with. It is counted with the others and will not be \"fixed\".", "");
   L.push("The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithers in its own way, and the suite itself asks for correct playback, not identical output.", "");
   if (originals) {
     L.push("### Against the original trackers", "");
     L.push(`libopenmpt is not always right, so each test is also compared with the program it is about, recorded without a display: ${Object.values(originals.programs).filter((x, i, a) => a.indexOf(x) === i).sort().join("; ")}. The DOS programs run in DOSBox; there is no Amiga here, so ProTracker is 8bitbubsy's clone of it. The recordings are not published. Where a program was recorded in two set-ups the nearer counts; both sides are looped, since the originals never stop, and high-passed at 30 Hz.`, "");
     L.push("The programs mix as they did in their day (ramps that swallow a 3 ms click, a Sound Blaster that knows only left and right, no interpolation), so a miss may be the mixer's and not the song's; the notes say where that is known.", "");
-    const who = (j) => FORMATS.filter((f) => JUDGE[f] === j).map((f) => f.toUpperCase()).join(" and ");
-    L.push(`**The original decides for ${who("original")}, libopenmpt for ${who("libopenmpt")}**: that is the Result below, and the other's verdict stands beside it.`, "");
+    const by = (j) => FORMATS.filter((f) => JUDGE[f] === j).map((f) => f.toUpperCase());
+    const listed = (f) => f.join(", ").replace(/, ([^,]*)$/, " and $1");
+    const whom = by("libopenmpt").length ? `for ${listed(by("original"))}, libopenmpt for ${listed(by("libopenmpt"))}` : "for every format";
+    L.push(`**The original decides ${whom}**: that is the Result below, and the other's verdict stands beside it.`, "");
     const agree = Object.entries(originals.tests).filter(([k, r]) => results.tests[k]?.verdict === r.verdict).length;
     L.push(`Recorded ${originals.date}: the two judges agree on ${agree} of ${Object.keys(originals.tests).length} tests.`, "");
   }

@@ -180,6 +180,13 @@ function volEmpty(b, o, wide) {
   return sel === SEL_FINE && value === 0;
 }
 
+/** Leave the volume column as an empty cell has it. */
+function clearVol(b, o, wide) {
+  const blank = emptyPatternBytes(wide);
+  b[o + 3] = blank[3];
+  if (wide) b[o + 8] = (b[o + 8] & 0x8f) | (blank[8] & 0x70);
+}
+
 function panEmpty(b, o, wide) {
   const { value, sel } = readPan(b, o, wide);
   return sel === SEL_FINE && value === 0 && (!wide || b[o + 9] === 0);
@@ -195,6 +202,9 @@ const isNoteCut = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xc;
 const NOTE_BOUND = new Set([0x10, 0x15, 0x18]);
 /** The slot holding the row's note delay — the first, as the engine reads it — or -1. */
 const delaySlot = (b, o, wide) => effectSlots(wide).find((s) => isNoteDelay(b, o + s)) ?? -1;
+/** The effects that run on the note a row sounds and stop with the row
+ *  (D E F G H I J K L Q R U Y, and the cut `S $Cx`). */
+const RUNS_ON_NOTE = new Set([0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x1a, 0x1b, 0x1e, 0x22]);
 
 /**
  * Fold the cell at `src[sOff]` (a row Shorten drops) into the cell at
@@ -228,13 +238,28 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   const skipNote = timing?.skipNote === true || noteOut;
   const srcNote = noteEventAt(src, sOff);
   const dstNote = noteEventAt(dst, dOff);
-  const noteMoves = srcNote && !dstNote && !skipNote;
   const srcSentinel = skipNote ? 0 : sentinelAt(src, sOff);
+  // A sentinel for a row that has something else to do is that something's
+  // note's action (`S $D0ny`): under `S $Dx` the rest of the row would wait too.
+  const restOfDst = !volEmpty(dst, dOff, wide) || !panEmpty(dst, dOff, wide) ||
+    slots.some((s) => !effectEmpty(dst, dOff + s));
+  const asAction = !!srcSentinel && !dstNote && !!timing && restOfDst && delaySlot(dst, dOff, wide) < 0 &&
+    SENTINEL_ACTION[srcSentinel] !== undefined && slots.some((s) => effectEmpty(dst, dOff + s));
+  const noteMoves = srcNote && !dstNote && !skipNote && !asAction;
   // The src row's own delay: where in it its note sounded.
   const srcDelay = delaySlot(src, sOff, wide);
   const srcX = srcDelay >= 0 ? src[sOff + srcDelay + 2] & 0x0f : 0;
 
   if (noteMoves) {
+    if (timing && !srcSentinel && at(srcX) > 0 && delaySlot(dst, dOff, wide) < 0) {
+      // The merged row now begins with this note, part-way in. What the kept
+      // row did to the note before it can no longer reach that one, and is
+      // not this one's.
+      for (const s of slots) {
+        if (RUNS_ON_NOTE.has(dst[dOff + s]) || isNoteCut(dst, dOff + s)) dst.fill(0, dOff + s, dOff + s + 3);
+      }
+      if (src[sOff + 2] !== 0) clearVol(dst, dOff, wide);   // it brings its own volume
+    }
     dst[dOff] = src[sOff];
     dst[dOff + 1] = src[sOff + 1];
     dst[dOff + 2] = src[sOff + 2];
@@ -245,7 +270,7 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   // A sentinel meeting a note: that note's own action, on the sentinel's tick.
   let actionPlaced = false;
   const freeSlots = () => slots.filter((s) => effectEmpty(dst, dOff + s));
-  if (srcSentinel && dstNote && timing) {
+  if (srcSentinel && (dstNote || asAction) && timing) {
     const action = SENTINEL_ACTION[srcSentinel];
     // The engine schedules the action on any row — a note, an instrument
     // alone, a key-off — but not on an interrupt marker's (engine spec §5.2).

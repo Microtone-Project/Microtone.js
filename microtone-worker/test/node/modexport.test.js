@@ -121,6 +121,8 @@ test("an imported module exports as the same bytes", async () => {
         "1:3": [0, 0, 0xe, 0x31], "2:3": [0, 0, 0xe, 0x42], "3:3": [0, 0, 0xe, 0x71],
         "4:3": [P[20], 2, 0xe, 0x53], "5:3": [P[18], 2, 0xe, 0x93], "6:3": [0, 0, 0xe, 0xf5],
         "7:3": [P[47], 1, 0xc, 0x40], "8:3": [P[12], 1, 0xc, 0x00],
+        // (A tempo alone in its cell comes in beside S $D100, ProTracker's tick late.)
+        "9:2": [0, 0, 0xf, 0x80], "20:1": [0, 0, 0xf, 0x7d],
         "62:0": [0, 0, 0xe, 0xe1], "63:1": [0, 0, 0xd, 0x16],
       },
       {

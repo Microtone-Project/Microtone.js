@@ -23,12 +23,12 @@
    "why": "ProTracker's arpeggio wraps round to low notes when it passes the top of its period table; Taud's goes on up, and one cell cannot hold both."
   },
   "mod/DelayBreak.mod": {
-   "status": "fails",
-   "why": "The rows are played in ProTracker's order now (a row delay beside a break skips one more row), but ProTracker takes a new tempo one tick later than Taud, which puts the whole test 50 ms apart."
+   "status": "fixed",
+   "why": "The rows are played in ProTracker's order (a row delay beside a break skips one more row), and a new tempo comes a tick after the row that sets it, as there."
   },
   "mod/finetune.mod": {
    "status": "fixed",
-   "why": "`E5x` now replaces the sample's finetune instead of being added to it, its nibble is read as signed, and it counts without a note and beside a tone portamento."
+   "why": "`E5x` replaces the sample's finetune instead of being added to it, its nibble is read as signed, and it counts without a note and beside a tone portamento."
   },
   "mod/InstrDelay.mod": {
    "status": "fixed",
@@ -68,7 +68,7 @@
   },
   "mod/PTOffsetRetrigger.mod": {
    "status": "fixed",
-   "why": "The retrigger starts from the offset that is still in force. ProTracker takes the first row's tempo one tick later than Taud, which puts everything after it 32 ms apart; a test may be 30 ms out."
+   "why": "The retrigger starts from the offset that is still in force, and the song's first tick is at 125 BPM whatever its first row says, as in ProTracker."
   },
   "mod/PTRetrigger.mod": {
    "status": "approximate",
@@ -79,20 +79,20 @@
    "why": "A swap to a stopped or empty sample and back is written where the Amiga's sample pointer takes it."
   },
   "mod/PTSwapEmpty.mod": {
-   "status": "fails",
-   "why": "The swaps are ProTracker's. Where a sample runs out libopenmpt holds its last value, a silent offset the comparison counts as sound; Taud's voice ends."
+   "status": "fixed",
+   "why": "The swaps are ProTracker's, out of an empty slot at once. (pt2-clone waits 16 seconds there; the recording is made with that put right after ProTracker 2.3D's own code.)"
   },
   "mod/PTSwapNoLoop.mod": {
    "status": "fixed",
    "why": "The swaps are ProTracker's, at the PAL Amiga's clock, which this test's recording was made at."
   },
   "mod/TempoChange.mod": {
-   "status": "approximate",
-   "why": "At one tick a row the new tempo is now taken on the next row, as in ProTracker. Its first row is longer, and there ProTracker still plays one tick at the old tempo: 50 ms, to the end of the test."
+   "status": "fixed",
+   "why": "A new tempo counts from the next tick, as the Amiga's timer has it: a tick into the row, or on the next row at one tick a row, where the converter used to lose some."
   },
   "mod/VibratoReset.mod": {
-   "status": "deviation",
-   "why": "ProTracker drops the vibrato for each row's first tick, back to the note; Taud's runs on through it. Its speed over the row and its depth are ProTracker's."
+   "status": "fixed",
+   "why": "The vibrato's speed over the row and its depth are ProTracker's. ProTracker drops it for each row's first tick, back to the note; Taud's runs on through it."
   },
   "s3m/AdlibZeroVolumeNote.s3m": {
    "status": "fixed",
@@ -135,20 +135,20 @@
    "why": "As OxxMemory.s3m, and a retrigger starts from the sample's beginning."
   },
   "s3m/ParamMemory.s3m": {
-   "status": "fixed",
-   "why": "The converter now keeps Scream Tracker 3's memories as it keeps them: one for all commands, one for `H` and `U` by nibble, one for `G`."
+   "status": "deviation",
+   "why": "The converter keeps Scream Tracker 3's memories: one for all commands, one for `H` and `U`, one for `G`. The test expects a vibrato's depth of 0 to be kept as well, and so OpenMPT, which made this file, has it. Scream Tracker 3.21 keeps the speed alone (read in its code, heard in the recording), so there the two channels part for a second and a half. Songs saved by Scream Tracker 3 follow Scream Tracker 3."
   },
   "s3m/PatternDelays.s3m": {
-   "status": "fixed",
-   "why": "Of several row delays the first in Scream Tracker 3's channel order counts, and OpenMPT's tick delays (`S6x`) are added to the row they are on."
+   "status": "deviation",
+   "why": "Of several row delays the first in Scream Tracker 3's channel order counts. The test also uses `S6x`, OpenMPT's delay by ticks, which Scream Tracker 3 does not know; the file was made with OpenMPT, and is played as OpenMPT plays it."
   },
   "s3m/PatternDelaysRetrig.s3m": {
    "status": "approximate",
    "why": "The pitches are right at every row's end. Under a row delay Scream Tracker 3 jumps by a fine slide at each repeat; Taud draws a fine slide out over the row, so the steps become a line."
   },
   "s3m/PeriodLimit.s3m": {
-   "status": "fixed",
-   "why": "Slides stop at the tracker's shortest period, 64."
+   "status": "approximate",
+   "why": "Slides stop at the tracker's shortest period, 64. At that pitch the sample is far above what a Sound Blaster can play, and what is heard of it there is mostly the card's folding of it."
   },
   "s3m/PeriodLimitUpper.s3m": {
    "status": "approximate",
@@ -156,11 +156,11 @@
   },
   "s3m/PortaAfterArp.s3m": {
    "status": "approximate",
-   "why": "A slide after an arpeggio starts from the arpeggio's last note. Each step is on Scream Tracker 3's tick; Taud glides it over the tick, where the tracker jumps."
+   "why": "A slide after an arpeggio starts from the arpeggio's last note. On a Gravis the tested channel is within 0.4 dB; the other plays a sample longer than Scream Tracker 3 can load, which stops early there. Each step is on Scream Tracker 3's tick; Taud glides it over the tick, where the tracker jumps."
   },
   "s3m/PortaSmpChange.s3m": {
-   "status": "fixed",
-   "why": "An instrument number beside a tone portamento gives its volume and leaves the sample."
+   "status": "approximate",
+   "why": "An instrument number beside a tone portamento gives its volume and leaves the sample, as Scream Tracker 3 does on a Gravis: level and tone are the same there. The comparison looks at 10 ms at a time, about one cycle of this note, and catches the two at different points of it. (On a Sound Blaster Scream Tracker 3 does change the sample.)"
   },
   "s3m/RetrigAfterNoteCut.s3m": {
    "status": "fixed",
@@ -171,8 +171,8 @@
    "why": "A strike the converter writes as a note takes the pitch the slides have reached."
   },
   "s3m/TonePortamentoWithAdlibNote.s3m": {
-   "status": "approximate",
-   "why": "The glide's target is heard a row late, as in the versions this test is about. Each step is on the tracker's tick; Taud glides it over the tick, 39 ms at this tempo, where the tracker jumps."
+   "status": "deviation",
+   "why": "The glide's target is heard a row late, as in the versions this test is about. Two channels play the same AdLib note: the card starts them one after the other, a hair apart, and ours start together, so their upper partials add up differently. Each step is on the tracker's tick; Taud glides it over the tick, where the tracker jumps, on purpose."
   },
   "s3m/VibratoTypeChange.s3m": {
    "status": "fixed",
@@ -239,7 +239,7 @@
    "why": "Silent to −56 dB; Impulse Tracker's own is wholly silent. The n letter is evaluated from the last note the converter saw in play order, not Impulse Tracker's exact notion of it."
   },
   "s3m/weirdloop.s3m": {
-   "status": "fails",
+   "status": "approximate",
    "why": "Plays as Scream Tracker 3.21 itself does (run in DOSBox) and as the wiki describes: 1, then 4 2 1 2 for ever. libopenmpt plays 1 4 2 1 4 2 3, and the wiki names no version of OpenMPT that passes. The second channel, a recording of ST3, keeps in step only on a Gravis Ultrasound, where ST3 plays no tempo under 47.5; the file says 33."
   },
   "it/weirdloop.it": {
@@ -527,8 +527,8 @@
    "why": "With S77…S7C an envelope stops where it stands and goes on from there, as in Impulse Tracker; it used to be switched off."
   },
   "it/SlideDelay.it": {
-   "status": "fails",
-   "why": "The volume column waits for the note delay beside it. Impulse Tracker's vibrato there still sounds on the delayed tick itself, the row's last, which no Taud cell can say, and taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose; so the two channels drift apart."
+   "status": "deviation",
+   "why": "The whole row waits for the note delay, and the volume column's vibrato sounds on the delayed tick, as in Impulse Tracker. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, so the two channels, made to cancel, leave a remainder."
   },
   "it/SwapNNA.it": {
    "status": "approximate",

@@ -638,6 +638,29 @@ test("fold, timed: a key-off meeting a note becomes that note's action on the ke
   assert.deepEqual([k3[5], k3[6], k3[7]], [S, 0x32, 0xd0], "S $D032: fade 2 ticks in");
 });
 
+test("fold, timed: a key-off for a row that does something else is the note's action: S $Dx would hold the rest back", () => {
+  const kept = wideCell({ fx1: [M, 0x1000] });
+  assert.deepEqual(foldCellBytes(kept, 0, wideCell({ note: 0x0001 }), 0, true, { tick: 3, rowTicks: 6 }), { moved: true, left: false });
+  assert.deepEqual([kept[0], kept[1], kept[5], kept[7]], [0, 0, M, 0x10], "the M at the row's start");
+  assert.deepEqual([kept[10], kept[11], kept[12]], [S, 0x03, 0xd0], "S $D003: the key-off 3 ticks in");
+  const alone = wideCell();
+  foldCellBytes(alone, 0, wideCell({ note: 0x0001 }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.deepEqual([alone[0], alone[5], alone[6], alone[7]], [1, S, 0x00, 0xd3], "on a row of its own, S $D300");
+});
+
+test("fold, timed: a late note does not take on what the kept row did to the one before it", () => {
+  const kept = wideCell({ fx1: [J, 0x0037], fx2: [M, 0x1000] });
+  kept[3] = 0x20; kept[8] = 0x03;                        // …and set its volume
+  foldCellBytes(kept, 0, wideCell({ note: 0x5000, inst: 2 }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.deepEqual([kept[5], kept[6], kept[7]], [S, 0x00, 0xd3], "the arpeggio gives way to the delay");
+  assert.deepEqual([kept[10], kept[12]], [M, 0x10], "the lane's volume stays");
+  assert.deepEqual([kept[3], kept[8] >> 4], [0, 3], "the note has its instrument's own volume");
+  const k2 = wideCell();
+  k2[3] = 0x20; k2[8] = 0x03;
+  foldCellBytes(k2, 0, wideCell({ note: 0x5000, inst: 0 }), 0, true, { tick: 3, rowTicks: 6 });
+  assert.deepEqual([k2[3], k2[8] >> 4], [0x20, 0], "without an instrument it goes on at the volume that was set");
+});
+
 test("fold, timed: no slot, or an action already there — the key-off is handed back", () => {
   const full = wideCell({ note: 0x5000, inst: 2, fx1: [M, 0x1000], fx2: [J, 0x0037] });
   assert.equal(foldCellBytes(full, 0, wideCell({ note: 0x0001 }), 0, true, { tick: 3, rowTicks: 6 }).left, true);

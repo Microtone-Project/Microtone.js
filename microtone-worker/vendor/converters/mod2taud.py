@@ -750,8 +750,9 @@ class PTChannel:
 
         # ── the ticks ──
         per0, vol0, slid = self.per, self.vol, False
-        hits, arrives, moved = [], 0, 0
+        hits, arrives, moved, levels = [], 0, 0, []
         want0 = self.want
+        self.late = 0
         if cmd == 0x3 and arg:
             self.porta = arg
         for rep in range(reps + 1):
@@ -786,6 +787,7 @@ class PTChannel:
                             arrives = arrives or moved
                     if cmd in (0x5, 0x6, 0xA):
                         self.vol = max(0, min(64, self.vol + ((arg >> 4) or -(arg & 0xF))))
+                levels.append(self.vol)
                 if not delayed or hits:
                     self.out = self.per
                 event = self._play(tick)
@@ -840,7 +842,7 @@ class PTChannel:
 
         swapped = False
         if swap:
-            swapped = self._swap(cell, swap, speed)
+            swapped = self._swap(cell, swap, speed, levels)
         elif sub == 0x9:
             if strict:
                 self._retrigger(cell, hits, strike, speed)
@@ -899,11 +901,13 @@ class PTChannel:
         if cell.vol == COL_EMPTY and s and min(64, s.volume) != volume:
             cell.vol = vcol_set(vol_from64(volume))
 
-    def _swap(self, cell, swap, speed: int) -> bool:
+    def _swap(self, cell, swap, speed: int, levels: list) -> bool:
         """Paula goes over to the sample a lone number chose, at the end of the
         run it was reading: a note at the pitch the channel stands at, from
         the new sample's loop — or, where that has none, the end. False where
-        the cell has a note already."""
+        the cell has a note already. The whole cell waits for the note
+        (S $Dx), so it is struck at the volume the channel has got to by then
+        (`levels`, tick by tick) and a slide has the ticks after it."""
         at, kind = swap
         lane, t = self.lane, min(speed - 1, int(at + 0.5))
         if cell.note != NOTE_NOP:
@@ -920,10 +924,13 @@ class PTChannel:
             cell.note = self._pitch(self.per, base)
             if not t and start:
                 cell.add(TOP_O, start)
-            self._hold_volume(cell, self.vol, base)
+            if t and cell.vol != COL_EMPTY:     # the new number's, from before the slide
+                cell.vol = COL_EMPTY
+            self._hold_volume(cell, levels[t], base)
             lane.strike(cell.note, cell.inst)
         if t:
             cell.add(TOP_S, 0xD000 | (t << 8))
+            self.late = t
         return True
 
     def _retrigger(self, cell, hits: list, strike: bool, speed: int) -> None:
@@ -1006,7 +1013,8 @@ class PTChannel:
         strike."""
         cmd, arg = row.effect, row.effect_arg
         lane = self.lane
-        ticks = speed * (reps + 1)
+        ticks = speed * (reps + 1) - self.late
+        moved -= self.late          # a cell that waits (_swap) has the ticks after its note
         still = moved + reps        # ProTracker's effects also run on a repeat's first tick
         slide = cmd in (0x5, 0x6, 0xA) and not slid
         if cmd == 0x0 and arg:
@@ -1115,6 +1123,28 @@ def _out_of_flow(cell, repeats: int):
     return cell
 
 
+def _tempo_a_tick_late(made: list) -> None:
+    """ProTracker's tempo is a CIA timer's, whose new value counts from its next
+    interrupt (SetTempo writes the latch of a running timer): the row's first
+    tick still has the old one. S $D100 beside a T says so, but holds back all
+    of its cell — so in a cell with nothing else in it, the command's own or
+    another channel's. With none, the tempo comes on the row."""
+    def blank(c, fx):
+        return (c.note == NOTE_NOP and not c.inst and c.vol == COL_EMPTY and c.pan == COL_EMPTY
+                and all(f in fx for f in c.fx))
+
+    told = [(c, fx) for c in made for fx in c.fx if fx[0] == TOP_T]
+    if not told:
+        return
+    own, fx = told[-1]                      # the last channel's counts
+    to = own if blank(own, [fx]) else next((c for c in made if blank(c, [])), None)
+    if to is None:
+        return
+    for c, f in told:
+        c.fx.remove(f)
+    to.fx = [(TOP_S, 0xD100), fx]
+
+
 def play_through(grids: list, lengths: list, walk: list, samples: list,
                  variants: StartVariants, strict: bool, n_channels: int,
                  speed: int, tempo: int) -> list:
@@ -1129,7 +1159,7 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
         late = []
         for i, (cue, row, reps) in enumerate(steps):
             rows = [grids[cue][ch][row] for ch in range(n_channels)]
-            heard = tempo
+            heard = was = tempo
             for c in rows:
                 if c.effect == 0xF and c.effect_arg:
                     if c.effect_arg < 0x20:
@@ -1146,17 +1176,19 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
             if not fresh:
                 late = []
                 continue
-            for fx in late:
-                # A tempo waits for the tick after the one it is read on
-                # (ciaSetBPM): at one tick a row, that is the next row's.
-                if not any(op == TOP_T for c in made for op, _ in c.fx):
-                    next((c for c in made if len(c.fx) < 2), made[0]).add(*fx)
-            late = []
+            waited, late = late, []
             for ch, c in enumerate(made):
                 if speed == 1 and after and strict:
                     late += [fx for fx in c.fx if fx[0] == TOP_T]
                     c.fx = [fx for fx in c.fx if fx[0] != TOP_T]
                 cells[cue][ch][row] = c
+            for fx in waited[-1:]:
+                # A tempo waits for the tick after the one it is read on
+                # (ciaSetBPM): at one tick a row, that is the next row's.
+                if not any(op == TOP_T for c in made for op, _ in c.fx):
+                    next((c for c in made if len(c.fx) < 2), made[0]).add(*fx)
+            if strict and speed > 1 and tempo != was:
+                _tempo_a_tick_late(made)
 
     if n_channels:
         play(walk, *begun)
@@ -1385,6 +1417,8 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
 
     # ── The walk ──
     speed, tempo = find_initial_bpm_speed(patterns, cue_orders)
+    if strict:
+        tempo = 125         # its first tick, whatever row 0 says (_tempo_a_tick_late)
     lengths, back = [PATTERN_ROWS] * len(patterns), None
     theirs = flow_protracker(_flow_commands(patterns, n_channels), len(patterns)) if patterns else None
     if strict:

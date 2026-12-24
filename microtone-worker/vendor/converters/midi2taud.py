@@ -217,15 +217,22 @@ UNITS_PER_SEMI = 4096.0 / 12.0  # 4096-TET units per 12-TET semitone
 # Note delays (S $Dx) always sit in the SECOND effect column, so they never
 # compete for the first: the engine reads an S $Dx in either (row.c
 # s_delay_arg), and a tone portamento must be in the first (it reads slot 1
-# only). A cell's 'prio' therefore describes its FIRST effect alone. Higher
-# wins when a later pass needs that slot: T tempo is global and may evict G/M;
-# M only takes free slots (the first, else the second). PRIO_DELAY is the
-# bound below which an effect may be evicted.
+# only). A delay holds its whole cell back, the first effect with the note, so
+# a tempo goes where nothing waits (_cell_wait). A cell's 'prio' describes its
+# FIRST effect alone. Higher wins when a later pass needs that slot: T tempo is
+# global and may evict G/M; M only takes free slots (the first, else the
+# second). PRIO_DELAY is the bound below which an effect may be evicted.
 PRIO_FREE  = 0
 PRIO_M     = 1
 PRIO_PORTA = 2
 PRIO_DELAY = 3
 PRIO_TEMPO = 4
+
+
+def _cell_wait(c) -> int:
+    """The ticks a cell waits: its S $Dx, which holds back all of it."""
+    op, arg = (c.get('eff2') if c else None) or (0, 0)
+    return arg >> 8 & 0xF if op == TOP_S and arg >> 12 == 0xD else 0
 
 
 def key_to_noteval(key: float) -> float:
@@ -4176,20 +4183,27 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         tb = taud_bpm(b)
         if tb == last:
             continue
+        # On a cell that begins with its row: S $Dx holds the whole cell back,
+        # its tempo too. Only where every lane's waits does it go on the one
+        # that waits least.
+        row_cells = [cells.get((v, row)) for v in range(n_voices)]
+        waits = [_cell_wait(c) for c in row_cells]
+        victims = []
         placed = False
-        victim = None
-        for v in range(n_voices):
-            c = cells.get((v, row))
+        for v in sorted(range(n_voices), key=lambda v: waits[v]):
+            c = row_cells[v]
+            if waits[v] and victims:
+                break
             if c is None or c['eff'] is None:
                 c = _cell(cells, v, row)
                 c['eff']  = (TOP_T, tempo_effarg(tb))
                 c['prio'] = PRIO_TEMPO
                 placed = True
                 break
-            if c['prio'] < PRIO_DELAY and (victim is None
-                                           or c['prio'] < victim['prio']):
-                victim = c
-        if not placed and victim is not None:
+            if c['prio'] < PRIO_DELAY:
+                victims.append(c)
+        if not placed and victims:
+            victim = min(victims, key=lambda c: c['prio'])
             if victim['prio'] == PRIO_PORTA:
                 victim['note'] = NOTE_NOP         # orphan G note would retrigger
             elif victim['prio'] == PRIO_M and victim.get('eff2') is None:

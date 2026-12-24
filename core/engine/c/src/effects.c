@@ -523,7 +523,7 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
             }
         }
         break;
-    case 0xc: if (x != 0) voice->cutAtTick = x; break;
+    case 0xc: if (x != 0) voice->cutAtTick = x; break;  /* a tick of the ROW, a late cell's too */
     case 0xd: break;
     case 0xe:
         if (e->sexWinningChannel < 0) {

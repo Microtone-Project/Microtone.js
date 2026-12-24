@@ -178,6 +178,46 @@ test("beside a note delay the columns wait for the tick it names, a slide for th
   assert.deepEqual(row1({ note: 1, inst: 0, vol: [SET, 100], fx: s(3) }), [200, 200, 200, 100, 100, 100], "nor a key-off's before it");
 });
 
+// `S $Dx` delays the ROW, not the note (Impulse Tracker's SDx reads nothing of
+// its cell before its tick: IT_M_EFF.INC InitCommandSDx).
+test("a note delay holds the other effect back too, and the delayed tick is its first", () => {
+  const s = (x, y = 0) => [OP.OP_S, 0xd000 | x << 8 | y];
+  const row1 = (cell, read = (v) => v.rowVolume, opts) => perTick(play({ 0: { note: C4, vol: [SET, 200] }, 1: cell }, opts), 12, read).slice(6);
+  const pitch = (v) => v.noteVal - C4;
+  assert.deepEqual(row1({ fx: [s(3), [OP.OP_D, 0x0200]] }), [200, 200, 200, 200, 192, 184], "in either slot");
+  assert.deepEqual(row1({ fx: [[OP.OP_F, 0x0010], s(2)] }, pitch), [0, 0, 0, 0x10, 0x20, 0x30], "the slide too, on the note that sounds");
+  assert.deepEqual(row1({ note: C4 + 0x100, inst: 0, fx: [[OP.OP_G, 0x0010], s(3)] }, pitch), [0, 0, 0, 0, 0x10, 0x20], "a glide's target is the delayed tick's");
+  assert.deepEqual(row1({ fx: [[OP.OP_J, 0x4000], s(2)] }, (v) => Math.round(v.pitchModDelta)).map((x) => x !== 0),
+    [false, false, false, true, false, false], "an arpeggio starts from the note");
+  assert.deepEqual(row1({ fx: [[OP.OP_D, 0x0200], s(6)] }), Array(6).fill(200), "past the row's end it never comes");
+  // A cut names a tick of the row, and is read on the cell's.
+  assert.deepEqual(row1({ note: C4, vol: [SET, 100], fx: [s(2), [OP.OP_S, 0xc400]] }), [200, 200, 100, 100, 0, 0]);
+  assert.deepEqual(row1({ note: C4, vol: [SET, 100], fx: [s(3), [OP.OP_S, 0xc200]] }), [200, 200, 200, 100, 100, 100], "one before it never comes");
+  // …and the action of S $Dxny counts from it, as ever.
+  const acted = perTick(play({ 0: { note: C4 }, 1: { fx: [s(2, 0x12), [OP.OP_D, 0x0200]] } }), 12, (v) => v.active && v.rampOutSamples === 0);
+  assert.deepEqual(acted.slice(6, 11), [true, true, true, true, false], "cut on tick 2 + 2");
+});
+
+test("the song's own commands wait with their cell: a speed, a tempo, a pattern delay", () => {
+  const s = (x) => [OP.OP_S, 0xd000 | x << 8];
+  const states = (cell, n) => {
+    const eng = play({ 0: cell });
+    return perTick(eng, n, () => { const t = eng.playheads[0].trackerState; return [t.rowIndex, eng.playheads[0].tickRate, eng.playheads[0].bpm]; });
+  };
+  assert.deepEqual(states({ fx: [[OP.OP_A, 0x0400], s(2)] }, 5).map(([r, sp]) => [r, sp]), [[0, 6], [0, 6], [0, 4], [0, 4], [1, 4]]);
+  const t = play({ 0: { fx: [[OP.OP_T, 0x7d00], s(1)] } });
+  assert.equal(perTick(t, 1, () => t.playheads[0].bpm)[0], 125, "125 till its tick");
+  assert.equal(perTick(t, 1, () => t.playheads[0].bpm)[0], 150);
+  assert.deepEqual(states({ fx: [[OP.OP_S, 0xe100], s(2)] }, 13).map(([r]) => r), [...Array(12).fill(0), 1]);
+  assert.deepEqual(states({ fx: [[OP.OP_A, 0x0300], s(7)] }, 7).map(([r, sp]) => [r, sp]).slice(5), [[0, 6], [1, 6]], "never past the row's end");
+});
+
+test("a pattern delay plays a delayed row again whole, note or none", () => {
+  // IT_MUSIC.ASM UpdateEffectData gives SDx its cell back before the tick.
+  const lanes = [{ 0: { note: C4, vol: [SET, 200] }, 1: { vol: [FINE, 20], fx: [[OP.OP_S, 0xd200]] } }, { 1: { fx: [[OP.OP_S, 0xe100]] } }];
+  assert.deepEqual(volumes(play(null, { lanes }), 18).slice(6), [200, 200, 180, 180, 180, 180, 180, 180, 160, 160, 160, 160]);
+});
+
 test("a retriggered metainstrument brings back the layers that ran out, and only for its own note", () => {
   // Slot 3 layers a short one-shot (1) and a longer one (2).
   const eng = play({});

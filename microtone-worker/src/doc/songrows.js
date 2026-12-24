@@ -851,12 +851,13 @@ const glideUsesMemory = (b, wide) => (wide ? [5, 10] : [5]).some((s) =>
  * `struck`: the entry whose STRUCK note the merged cell plays, or null — a
  * portamento then becomes a slide (a G beside a struck note would make the
  * note its target and never strike it). `startOf(x)`: the tick a portamento's
- * target note now sounds on. Returns the
+ * target note now sounds on; `held`: the tick the merged cell begins on, its
+ * note's delay, which leaves a slide the ticks after it. Returns the
  * effects to write in place of the row's E, F, G and L: a slide (E or F, one
  * for the net distance; fine where the row has no coarse slide and it fits),
  * a portamento (G), and an `L`'s volume slide as `D`.
  */
-function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf) {
+function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf, held = 0) {
   let coarse = 0, fine = 0, port = 0, portFrom = 0, anyPort = false, anyCoarse = false;
   // What the lane's pitch says the portamentos did: how far, in how many of
   // their ticks, and whether they got to the note (null: not known).
@@ -900,7 +901,7 @@ function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf) {
       }
     }
   }
-  const slideTicks = rowTicks - 1;
+  const slideTicks = rowTicks - 1 - held;
   if (anyCoarse && slideTicks > 0) {
     const net = coarse + fine;
     if (net) {
@@ -932,6 +933,10 @@ function shortenGlides(list, rowTicks, oldPerNew, wide, struck, startOf) {
 }
 
 const EFFECT_B = 0x0b, EFFECT_C = 0x0c;
+/** The song's commands that act on the row they stand on, from its first tick:
+ *  the mixer's flags, speed, tempo and global volume (`1`, `A`, `T`, `V`, `W`).
+ *  The rest act at the row's end or on the lane alone. */
+const ON_THE_ROW = new Set([0x01, EFFECT_A, 0x1d, 0x1f, 0x20]);
 
 /**
  * Every row of the song (top to bottom, as the song map reads it) that jumps
@@ -982,6 +987,19 @@ function newTickAt(o, r, fold, x) {
     ? (o.tempoScale !== 1 ? Math.round(x * o.tempoScale) : x)
     : (o.tempoScale !== 1 ? Math.round((fold.since + x) * o.tempoScale) : fold.tick + x);
   return clampInt(t, 0, Math.min(15, (o.rowTicks?.[r] ?? 16) - 1));
+}
+
+/** A shadow cell's effects, with the key-off, cut or fade that ends its note
+ *  on tick `endAt`: a delayed word, or — where the cell does something else as
+ *  well, which a delay would hold back with it — the note's own action
+ *  (`S $D0ny`). Mutates the image `b`. */
+function endShadowCell(b, fx, endAt) {
+  if (!endAt) return fx;
+  const action = SENTINEL_TO_ACTION[b[0]];
+  const alone = !fx.length && ((b[8] >>> 4) & 7) === 3 && b[3] === 0 && (b[8] & 0x0f) === 3 && b[4] === 0;
+  if (alone || action === undefined) return [[EFFECT_S, 0, 0xd0 | endAt], ...fx];
+  b[0] = 0;
+  return [[EFFECT_S, (action << 4) | endAt, 0xd0], ...fx];
 }
 
 /**
@@ -1225,7 +1243,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
           if (!noteColumnBusy(end.bytes)) {
             end.bytes[0] = word; end.bytes[1] = 0; end.bytes[2] = 0;
             const nx = newTickAt(out[n.c.i], n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
-            if (nx > 0) end.fx.unshift([EFFECT_S, 0, 0xd0 | nx]);
+            if (nx > 0) end.endAt = nx; // written with the rest of the cell (endShadowCell)
           }
         }
       }
@@ -1360,15 +1378,6 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       }
       const o = out[+i];
       const rowTicks = o.rowTicks?.[+r] ?? list[0].c.s;
-      // A row as it stood, alone, at its own speed, recalling what the
-      // original recalled: nothing to rescale.
-      const live = list.filter((x) => hasGlide(x.c.b, wide));
-      const only = live[0];
-      if (lane && live.length === 1 && only.c.fold === null && rowTicks === only.c.s &&
-          (!glideUsesMemory(only.c.b, wide) || (only.ef === kept.ef && only.g === kept.g))) {
-        remember(fxOf(only.c.b));
-        continue;
-      }
       // The note the merged cell plays: a struck one is no portamento's
       // target, and a G written beside it would make it one.
       const m = lane ? marks.get(`${i}:${P.ch}:${r}`) : null;
@@ -1378,10 +1387,27 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
           : list.find((x) => noteColumnBusy(x.c.b) && !(x.c.fold && m?.skip.includes(x.c.since))))
         : list.find((x) => x.c === P.cells.find((c) => c.dest === +dest && c.i === +i && c.r === +r && noteColumnBusy(c.b)));
       const struck = !!holder && (holder.c.b[0] | (holder.c.b[1] << 8)) >= 0x20 && !glidesIn(holder.c.b, wide);
-      const fx = shortenGlides(list, rowTicks, (o.spans?.[+r] ?? rowTicks) / rowTicks, wide, struck ? holder : null, (x) => {
+      const startOf = (x) => {
         const d = delayTicksOf(x.c.b, wide);
         return noteColumnBusy(x.c.b) ? newTickAt(o, +r, x.c.fold, d) : 0;
-      });
+      };
+      // The merged cell waits for its note where that comes part-way in, its
+      // glides with it: what came before the note is not in them, and they
+      // have the ticks after it. (A folded key-off, cut or fade is written as
+      // the note's action and holds nothing back.)
+      const ends = !!holder && holder.c.fold !== null && holder.c.b[1] === 0 && holder.c.b[0] < 0x10;
+      const held = holder && !ends ? startOf(holder) : 0;
+      const heard = held && holder.c.fold ? list.slice(list.indexOf(holder)) : list;
+      // A row as it stood, alone, at its own speed, recalling what the
+      // original recalled: nothing to rescale.
+      const live = list.filter((x) => hasGlide(x.c.b, wide));
+      const only = live[0];
+      if (lane && !held && live.length === 1 && only.c.fold === null && rowTicks === only.c.s &&
+          (!glideUsesMemory(only.c.b, wide) || (only.ef === kept.ef && only.g === kept.g))) {
+        remember(fxOf(only.c.b));
+        continue;
+      }
+      const fx = shortenGlides(heard, rowTicks, (o.spans?.[+r] ?? rowTicks) / rowTicks, wide, struck ? holder : null, startOf, held);
       if (lane) {
         markAt(+i, P.ch, +r).glides = fx;
         remember(fx);
@@ -1550,6 +1576,7 @@ export function planRowOutline(song, outline, {
   // Sequences whose second effect slot a fold filled on some row: the page
   // shows that column on their lanes, or what moved there is out of sight.
   const fx2Keys = new Set();
+  const heldBack = new Map(); // key → [{r, op}]: song commands beside a delay the fold wrote
   const patterns = song.patterns.slice();
   const names = patternNames.slice();
   const blank = blankCell(wide);
@@ -1588,6 +1615,14 @@ export function planRowOutline(song, outline, {
         return { src: cellBytes(song.patterns[f.ref.pat][f.ref.row], wide), off: 0, timing };
       }), wide, pending);
       if (mark?.end && rowTicks) endNoteAt(bytes, wide, mark.end, rowTicks[r]);
+      const wait = delayTicksOf(bytes, wide);
+      if (wait && !delayTicksOf(was, wide)) {
+        const on = (b) => [5, 10].filter((q) => (wide || q === 5) && ON_THE_ROW.has(b[q])).map((q) => b[q]);
+        const early = new Set(on(was));
+        for (const op of on(bytes)) {
+          if (early.has(op) || op === EFFECT_A) (heldBack.get(key) ?? heldBack.set(key, []).get(key)).push({ r, op });
+        }
+      }
       // Its glides rescaled to the merged row's ticks (shortenGlides).
       if (mark?.glides) {
         const slots = wide ? [5, 10] : [5];
@@ -1682,7 +1717,7 @@ export function planRowOutline(song, outline, {
             }
           }
         }
-        for (const fx of item?.fx ?? []) {
+        for (const fx of item ? endShadowCell(b, item.fx, item.endAt ?? 0) : []) {
           const at = slots.find((q) => !b[q] && !b[q + 1] && !b[q + 2]);
           if (at === undefined) break;
           b[at] = fx[0]; b[at + 1] = fx[1]; b[at + 2] = fx[2];
@@ -1711,6 +1746,49 @@ export function planRowOutline(song, outline, {
     }
   });
 
+  // ── the song's commands a folded note's delay would hold back ──
+  // `S $Dx` delays its whole cell, and a speed or tempo set a few ticks late
+  // is another length of row (a speed past the row's old end never comes at
+  // all). Each goes to a lane whose cell in that row begins with the row; with
+  // no such lane, a speed keeps its row and the note gives up its delay.
+  const jumpEdits = new Map(); // `${i}:${ch}` → [{r, op, arg}] (arg null: take it out)
+  const editAt = (i, ch, edit) => {
+    const k = `${i}:${ch}`;
+    if (!jumpEdits.has(k)) jumpEdits.set(k, []);
+    jumpEdits.get(k).push(edit);
+  };
+  if (heldBack.size) {
+    outline.forEach((o, i) => {
+      if (o.rows === null) return;
+      const taken = new Set();
+      for (const [ch, key] of slotKeys[i]) {
+        for (const { r, op } of heldBack.get(key) ?? []) {
+          if (r >= o.limit) continue;
+          const cell = patterns[cues[i][ch] & PAT_MASK]?.[r];
+          if (!cell) continue;
+          const b = cellBytes(cell, wide);
+          const q = (wide ? [5, 10] : [5]).find((s) => b[s] === op);
+          if (q === undefined) continue;
+          const to = [...Array(MAX_VOICES).keys()].find((l) => {
+            const p = cues[i][l] & PAT_MASK;
+            const c = l === ch || p === CUE_EMPTY || taken.has(`${l}:${r}`) ? null : patterns[p]?.[r];
+            if (!c) return false;
+            const cb = cellBytes(c, wide);
+            return delayTicksOf(cb, wide) === 0 && (wide ? [5, 10] : [5]).some((s) => !cb[s] && !cb[s + 1] && !cb[s + 2]) &&
+              !(wide ? [5, 10] : [5]).some((s) => cb[s] === op);
+          });
+          if (to !== undefined) {
+            taken.add(`${to}:${r}`);
+            editAt(i, ch, { r, op, arg: null });
+            editAt(i, to, { r, op, arg: b[q + 1] | (b[q + 2] << 8) });
+          } else if (op === EFFECT_A) {
+            editAt(i, ch, { r, op: EFFECT_S, arg: null });
+          }
+        }
+      }
+    });
+  }
+
   // ── the rows' own jumps (`B` to a cue, `C` to a row of the next) ──
   // They name cues and rows of the song as it WAS; each is pointed at where
   // that music is now, and given the half it needs where the other no longer
@@ -1735,7 +1813,6 @@ export function planRowOutline(song, outline, {
   // Past the end of the song: the cue after the last one a row went to.
   let songEnd = 0;
   for (const [i] of newPos.values()) songEnd = Math.max(songEnd, i + 1);
-  const jumpEdits = new Map(); // `${i}:${ch}` → [{r, op, arg}] (arg null: take it out)
   const slotsOf = wide ? [5, 10] : [5];
   const cellOf = (i, ch, r) => {
     const p = cues[i]?.[ch] & PAT_MASK;
@@ -1761,9 +1838,7 @@ export function planRowOutline(song, outline, {
         ch = [...Array(MAX_VOICES).keys()].find((q) => freeSlotIn(cellOf(ji, q, jr)));
       }
       if (ch === undefined) return;
-      const k = `${ji}:${ch}`;
-      if (!jumpEdits.has(k)) jumpEdits.set(k, []);
-      jumpEdits.get(k).push({ r: jr, op, arg });
+      editAt(ji, ch, { r: jr, op, arg });
     };
     const bAt = j.b && { ...j.b, op: EFFECT_B }, cAt = j.c && { ...j.c, op: EFFECT_C };
     if (needB && (!j.b || j.b.arg !== ti)) add(EFFECT_B, ti, bAt ?? cAt);

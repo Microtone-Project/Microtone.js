@@ -595,7 +595,7 @@ class ST3Channel:
                 self.bias = cell.note - self._pitch(period, self.smp)
                 lane.strike(cell.note, self.smp)
                 if self.start and not adlib:
-                    self._offset(cell, delay)
+                    self._offset(cell)
         if row.vol >= 0 and row.vol <= 64:
             self.vol = row.vol
             cell.vol = self._level()
@@ -614,7 +614,7 @@ class ST3Channel:
             cell.vol = self._level()    # Taud would load the instrument's own
         return strike
 
-    def _offset(self, cell, delay: int) -> None:
+    def _offset(self, cell) -> None:
         """Where the note starts: past the loop's end a GUS has wrapped round
         it, past a sample's end there is nothing."""
         ins = self._inst(self.smp)
@@ -626,10 +626,7 @@ class ST3Channel:
         else:
             at = min(at, ins.frames)
         self.at = at
-        if delay:
-            vprint(f"  info: a delayed note's sample offset ${self.start >> 8:02X} dropped "
-                   f"(O acts on a row's first tick)")
-        elif at:
+        if at:                          # (under a delay it waits with its note)
             cell.add(TOP_O, min(0xFFFF, at))
 
     def _level(self) -> tuple:
@@ -669,10 +666,12 @@ class ST3Channel:
             self._finetune(cell, x, strike)
         if cmd in (EFF_H, EFF_U):
             if speed > 1 or reps:
-                # A nibble of 0 is the last one again. (st3play has it so for
-                # the speed only; ParamMemory.s3m, made to cancel out in ST3,
-                # needs the depth to be kept too, as OpenMPT and Schism do.)
-                self.vib = arg = (arg & 0xF0 or self.vib & 0xF0) | (arg & 0x0F or self.vib & 0x0F)
+                # A speed of 0 is the last one again, and a depth of 0 is none
+                # (ST3.EXE 3.21, cs:4057: `test al,0F0h` alone). OpenMPT and
+                # Schism recall the depth as well, and a file of theirs was
+                # written to that.
+                depth = arg & 0x0F or (0 if raw and rules.st3 else self.vib & 0x0F)
+                self.vib = arg = (arg & 0xF0 or self.vib & 0xF0) | depth
         elif cmd == EFF_G:
             self.porta = arg = arg or self.porta
 

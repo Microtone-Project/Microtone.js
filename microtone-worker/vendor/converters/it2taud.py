@@ -1448,7 +1448,10 @@ def mark_clock_it(cue_patterns: list, num_channels: int, speed: int) -> None:
             speed, repeats, extra = row_clock(grid, r, num_channels, speed)
             ticks = speed * (1 + repeats) + extra
             for ch in range(min(num_channels, len(grid))):
-                grid[ch][r].clock = (ticks - 1 - repeats, ticks)
+                cell, late = grid[ch][r], 0
+                if cell.effect == EFF_S and cell.effect_arg >> 4 == 0xD:
+                    late = min(speed - 1, max(1, cell.effect_arg & 0xF)) * (1 + repeats)    # it waits
+                cell.clock = (ticks - 1 - repeats - late, ticks - late)
 
 
 def it_pan_slide(arg: int) -> tuple:
@@ -1701,9 +1704,9 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
       the channel's last note is a note-off, cut or fade (IT_M_EFF.INC
       InitCommandO; OffsetWithInstr.it): Taud's moves whatever sounds. One that
       does nothing still sets the memory.
-    - Beside SDx the whole cell waits, so a slide, glide or vibrato in the
-      volume column has the ticks after the delay only: with none left it goes
-      (a glide's note with it, which would be struck; SlideDelay.it).
+    - Beside SDx the whole cell waits, so a slide or glide in the volume
+      column has the ticks after the delay only: with none left it goes (a
+      glide's note with it, which would be struck; SlideDelay.it).
     Returns counts of what it did."""
     inst_mode = bool(instruments)
 
@@ -1767,7 +1770,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                 if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xD:
                     left = speed - 1 - max(1, cell.effect_arg & 0xF)
                     vc = cell.volcol
-                    if left <= 0 and (VC_VUP_LO <= vc <= VC_PUP_HI or VC_TPORTA_LO <= vc <= VC_VIB_HI):
+                    if left <= 0 and (VC_VUP_LO <= vc <= VC_PUP_HI or VC_TPORTA_LO <= vc <= VC_TPORTA_HI):
                         cell.volcol = -1
                         if is_note and VC_TPORTA_LO <= vc <= VC_TPORTA_HI:
                             cell.note, is_note = -1, False
