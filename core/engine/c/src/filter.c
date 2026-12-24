@@ -102,6 +102,11 @@ void te_refresh_voice_filter(const TaudEngine *e, TaudVoice *v)
     if (iclamp(cut, 0, 255) >= 255) { v->filterActive = false; return; }
     itCutoff = iclamp(cut, 0, 254) * 0.5;
     itResonance = res >= 255 ? 0.0 : iclamp(res, 0, 254) * 0.5;
+    /* At the very top without resonance Impulse Tracker's mixer sets no filter
+     * (MMXMSAM.INC MixChannelFilters: cutoff x envelope = 127 x 255 and Q = 0
+     * jumps past it): a struck note, whose coefficients start at nothing, plays
+     * open, and one that sounds keeps the filter it had. */
+    if (itCutoff >= 127.0 && itResonance == 0.0) return;
     frequency = dmin(110.0 * js_pow(2.0, itCutoff / 24.0 + 0.25), nyquist);
     dmpfac = js_pow(10.0, (-itResonance * (24.0 / 128.0)) / 20.0);
 

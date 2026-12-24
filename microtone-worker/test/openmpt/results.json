@@ -1,5 +1,5 @@
 {
- "commit": "6492dcac1f-dirty",
+ "commit": "17be99d76c-dirty",
  "date": "2026-12-24",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 6,
@@ -222,12 +222,12 @@
   "it/FilterResetPatDelay.it": {
    "verdict": "fail",
    "level": [
-    15.34,
-    15.34
+    14.74,
+    14.74
    ],
    "spectral": [
-    0.805,
-    0.805
+    0.81,
+    0.81
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -262,7 +262,7 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.2,
+    4.91,
     0.16
    ],
    "spectral": [
@@ -270,7 +270,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/InitialNoteMemory.it": {
    "verdict": "pass",
@@ -361,7 +361,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/LoopStartAfterPatternEnd.it": {
    "verdict": "pass",
@@ -504,7 +504,7 @@
     1
    ],
    "lagMs": 10,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/Off-Porta-CompatGxx.it": {
    "verdict": "pass",
@@ -744,12 +744,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    16.44,
-    24.58
+    17.24,
+    20.46
    ],
    "spectral": [
-    0.82,
-    0.67
+    0.816,
+    0.758
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -758,15 +758,15 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    5.91,
-    6.27
+    6.59,
+    6.84
    ],
    "spectral": [
     0.984,
     0.981
    ],
-   "lagMs": -10,
-   "since": "6492dcac1f-dirty"
+   "lagMs": 0,
+   "since": "17be99d76c"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "verdict": "fail",
@@ -870,7 +870,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/SlideDelay.it": {
    "verdict": "fail",
@@ -1070,7 +1070,7 @@
   "it/env-flt-max.it": {
    "verdict": "pass",
    "level": [
-    0.32,
+    0.31,
     0.76
    ],
    "spectral": [
@@ -1104,7 +1104,7 @@
     0.995
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/filter-7F.it": {
    "verdict": "pass",
@@ -1130,33 +1130,33 @@
     1
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/filter-reset-carry.it": {
    "verdict": "pass",
    "level": [
-    0.29,
+    0.26,
     0.05
    ],
    "spectral": [
-    0.995,
+    0.999,
     1
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/filter-reset-envelope.it": {
-   "verdict": "fail",
+   "verdict": "approximate",
    "level": [
-    12.6,
-    12.6
+    3.2,
+    3.2
    ],
    "spectral": [
-    0.875,
-    0.875
+    0.93,
+    0.93
    ],
    "lagMs": 0,
-   "since": "8bb6c97159"
+   "since": "17be99d76c-dirty"
   },
   "it/filter-reset.it": {
    "verdict": "pass",
@@ -1174,7 +1174,7 @@
   "it/flt-env-carry.it": {
    "verdict": "pass",
    "level": [
-    0.32,
+    0.33,
     0.09
    ],
    "spectral": [
@@ -1225,9 +1225,10 @@
   },
   "it/gxsmp.it": {
    "verdict": "pass",
+   "random": true,
    "level": [
-    0.43,
-    0.25
+    0.38,
+    0.18
    ],
    "spectral": [
     0.996,
@@ -1239,11 +1240,11 @@
   "it/gxsmp2.it": {
    "verdict": "approximate",
    "level": [
-    1.94,
-    0.29
+    1.97,
+    0.18
    ],
    "spectral": [
-    0.938,
+    0.934,
     1
    ],
    "lagMs": 0,
@@ -1338,7 +1339,7 @@
     0.832
    ],
    "lagMs": -10,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/noteoff2.it": {
    "verdict": "pass",
@@ -1458,17 +1459,17 @@
    "since": "9385b1fe4f"
   },
   "it/surround-pan.it": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    2.22,
-    5.57
+    0.03,
+    0.03
    ],
    "spectral": [
-    0.993,
-    0.906
+    0.996,
+    0.996
    ],
    "lagMs": 0,
-   "since": "5c444a061a"
+   "since": "17be99d76c-dirty"
   },
   "it/swaptest.it": {
    "verdict": "fail",
@@ -1484,17 +1485,18 @@
    "since": "8bb6c97159"
   },
   "it/swing1.it": {
-   "verdict": "approximate",
+   "verdict": "fail",
+   "random": true,
    "level": [
-    2.8,
-    2.8
+    7.37,
+    7.37
    ],
    "spectral": [
-    0.994,
-    0.994
+    0.99,
+    0.99
    ],
-   "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "lagMs": 10,
+   "since": "17be99d76c-dirty"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1513,40 +1515,40 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    8.15,
-    8.15
+    8.45,
+    8.45
    ],
    "spectral": [
-    0.985,
-    0.985
+    0.95,
+    0.95
    ],
-   "lagMs": 0,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    8.24,
-    8.24
+    8.37,
+    8.37
    ],
    "spectral": [
-    0.947,
-    0.947
+    0.983,
+    0.983
    ],
-   "lagMs": -90,
+   "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    8.25,
-    8.25
+    8.67,
+    8.67
    ],
    "spectral": [
-    0.947,
-    0.947
+    0.945,
+    0.945
    ],
    "lagMs": -90,
    "since": "8bb6c97159"
@@ -1562,13 +1564,13 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/tremolo.it": {
    "verdict": "pass",
    "random": true,
    "level": [
-    2.46,
+    2.49,
     0.38
    ],
    "spectral": [
@@ -1576,7 +1578,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c-dirty"
   },
   "it/vibrato-oldfx.it": {
    "verdict": "pass",
@@ -1586,7 +1588,7 @@
     0.3
    ],
    "spectral": [
-    0.961,
+    0.958,
     0.99
    ],
    "lagMs": 0,
@@ -1596,7 +1598,7 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.28,
+    0.26,
     0.29
    ],
    "spectral": [
@@ -1708,7 +1710,7 @@
     0.988
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "mod/PTInstrSwap.mod": {
    "verdict": "pass",
@@ -1747,7 +1749,7 @@
     0.937
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "mod/PTRetrigger.mod": {
    "verdict": "approximate",
@@ -1942,7 +1944,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "s3m/FreqLimits.s3m": {
    "verdict": "fail",
@@ -2397,7 +2399,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "xm/FineVol-LinkMem.xm": {
    "verdict": "pass",
@@ -3164,7 +3166,7 @@
     0.999
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "xm/finetune.xm": {
    "verdict": "pass",
@@ -3203,7 +3205,7 @@
     0.97
    ],
    "lagMs": 20,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "xm/lowest.xm": {
    "verdict": "fail",

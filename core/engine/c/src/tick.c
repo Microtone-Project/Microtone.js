@@ -587,8 +587,8 @@ static bool follow_parent(TaudEngine *e, TaudVoice *bg)
 /* Q on lane vi: the note is struck again where it stands, a metainstrument's
  * whole (spec §6 "The effects", step 13). What ran out of sample comes back
  * with it — the lane's own voice, and the layers and operators the pool kept
- * for it. That is ProTracker's and FastTracker 2's, and THE ONE DELIBERATE
- * EXCEPTION to following Impulse Tracker, whose Q strikes nothing on a channel
+ * for it. That is ProTracker's and FastTracker 2's, and ONE OF THE TWO DELIBERATE
+ * EXCEPTIONS to following Impulse Tracker (spec §6), whose Q strikes nothing on a channel
  * its sample's end has turned off: a converter can leave a strike out
  * (it2taud does), but cannot write a roll into one cell. */
 static void retrigger_note(TaudEngine *e, TaudVoice *voice, int vi)

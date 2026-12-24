@@ -79,6 +79,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune.
 - Fixed: vibrato in an imported `.it` was one and a half times too deep, tremolo twice, and panbrello twice as deep and four times too fast. In an `.xm` vibrato was too shallow and a little too fast.
 - Fixed: in an imported `.it`, every new note started a tremolo over. It now runs on across notes, as in Impulse Tracker: the `S $4400` beside each `R` says so.
+- Fixed: a note whose filter envelope starts at the top, on an instrument without resonance, was dulled above 5 kHz. It now plays with the filter open, as in Impulse Tracker, and keeps its last filter if the envelope comes back up. Songs already imported sound right too, some of them much brighter.
+- Fixed: in an imported `.it`, random panning moved notes on a surround channel.
 - Fixed: the pan slide `Pxy` in an imported `.it` moved at a quarter of its speed, and in an `.xm` the pan stuck at the edge after sliding there.
 - Fixed: songs that fade out with a global volume slide faded at half the speed in an imported `.it` and at a quarter in an `.xm`, so many ended abruptly and far too loud. **Export .IT…** writes them at the right speed too.
 - Fixed: in an imported `.it`, a released note could ring on to the end of the song when another note followed it before its volume envelope had ended.

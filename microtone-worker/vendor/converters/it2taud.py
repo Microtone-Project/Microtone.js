@@ -1472,7 +1472,7 @@ def it_pan_slide(arg: int) -> tuple:
 
 
 def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
-                       instruments: list, samples: list, speed: int = 6) -> int:
+                       instruments: list, samples: list, speed: int = 6, still: dict = None) -> int:
     """Impulse Tracker's ONE pan per channel, written on Taud's note axis.
 
     IT keeps a channel pan (the header's, then X, S8x and the volume
@@ -1503,8 +1503,10 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
     stops at 0 and 64 where Taud's note axis runs past the edge, so the first
     free column after such a slide states the edge. A column holds one thing:
     where the row also SETs the pan, it sets where the slide would end.
-    `speed` is the song's initial one.
+    `speed` is the song's initial one; `still` the instruments a surround
+    channel plays by a copy (still_instruments).
     Returns the number of channel-pan restores written."""
+    still = still or {}
     def default_pan(inst, note):
         if instruments:
             ins = instruments[inst - 1] if 0 < inst <= len(instruments) else None
@@ -1590,6 +1592,9 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                     cell.effect, cell.effect_arg = 0, 0
                 strikes = (0 <= cell.note <= 119 and cell.effect not in (EFF_G, EFF_L)
                            and not (VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI))
+                if surround[ch] and cell.inst in still and not (
+                        own[ch] if not strikes else default_pan(cell.inst, cell.note) is not None):
+                    cell.inst = loaded[ch] = still[cell.inst]
                 if strikes:
                     dp = default_pan(loaded[ch], cell.note)
                     cur[ch] = pitch_pan(loaded[ch], cell.note)
@@ -1655,6 +1660,31 @@ def _it_pps(pps: int) -> int:
 def _it_ppc_word(ppc: int) -> int:
     """An IT pitch-pan centre (IT note 0…119, C-5 = 60) as a note word."""
     return TAUD_C4 + (max(0, min(119, ppc)) - 60) * 4096 // 12
+
+
+def still_instruments(h: ITHeader, instruments: list, patterns_rows: list) -> dict:
+    """Impulse Tracker plays a surround channel past every pan, a struck note's
+    pan swing included (InitPlayInstrument :1045 leaves a pan of 100 alone;
+    surround-pan.it). Swing is the instrument's in Taud, so an instrument that
+    swings, has no pan of its own and is played on a channel that is ever
+    surround gets a copy without it, or a pan envelope, at the end of
+    `instruments`. Returns {instrument: copy}; resolve_it_panning uses it."""
+    still = {}
+    for ch in range(64):
+        cells = [row for grid, rows in patterns_rows if ch < len(grid) for row in grid[ch][:rows]]
+        if not (ch < len(h.chnl_pan) and h.chnl_pan[ch] == 100) and not any(
+                c.effect == EFF_S and c.effect_arg == 0x91 for c in cells):
+            continue
+        for i in sorted({c.inst for c in cells if 0 < c.inst <= len(instruments)} - set(still)):
+            ins = instruments[i - 1]
+            if ins is None or not ins.rp or ins.dfp is not None or len(instruments) >= 255:
+                continue
+            quiet = copy.copy(ins)
+            quiet.rp, quiet.pan_envelope = 0, None
+            quiet.name = f"{ins.name} (surround)"
+            instruments.append(quiet)
+            still[i] = len(instruments)
+    return still
 
 
 def resolve_instrument_cells(cue_patterns: list, num_channels: int,
@@ -3845,7 +3875,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
                         positions: list, sample_ratio: dict,
                         inst_vols: dict, active_channels: list,
                         *, song_label: str = 'song', opl_tl: dict = None,
-                        instruments: list = None, samples: list = None) -> tuple:
+                        instruments: list = None, samples: list = None,
+                        still: dict = None) -> tuple:
     """Build pattern bin + cue sheet + song-entry kwargs for one subsong.
 
     Returns (pat_comp, cue_comp, entry_kwargs). The caller fills in
@@ -3896,7 +3927,7 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         play_amiga_slides(pats, 64, instruments or [], samples or [], h.initial_speed or 6)
     resolve_it_vibrato(pats, 64, h.old_effects)
     resolve_it_panning(pats, 64, h.chnl_pan, instruments or [], samples or [],
-                       h.initial_speed or 6)
+                       h.initial_speed or 6, still)
     if n_unglide:
         vprint(f"  [{song_label}] {n_unglide} portamento(s) onto another sample "
                f"struck as notes")
@@ -4081,6 +4112,9 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
     # Map IT sample (0-based) → IXMP patch dict template used when building the
     # per-instrument patch list. Populated by the use_instruments branch below.
     it_sample_patch_meta = {}
+    still = still_instruments(h, instruments, patterns_rows) if h.use_instruments else {}
+    if still:
+        vprint(f"  {len(still)} instrument(s) copied without their pan swing, for surround channels")
 
     if h.use_instruments:
         # Build a proxy sample list where Taud inst slot = IT inst index,
@@ -4318,7 +4352,7 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
             sample_ratio, inst_vols, active_channels,
             song_label=label, opl_tl=opl_tl,
             instruments=instruments if h.use_instruments else [],
-            samples=samples))
+            samples=samples, still=still))
 
     # ── Compute layout offsets and assemble song table ───────────────────────
     song_table_off = TAUD_HEADER_SIZE + comp_size

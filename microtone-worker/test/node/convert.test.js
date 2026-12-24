@@ -2678,6 +2678,20 @@ test("it2taud: no note starts a tremolo over, whatever its waveform, and the exp
   assert.deepEqual(itEffects(doc).slice(0, 4), ["R44", "R44", "S41", "R44"]);
 });
 
+test("it2taud: a surround channel plays a swinging instrument by a copy that does not swing", () => {
+  // IT_MUSIC.ASM RandomPan leaves a pan of 100 alone; recorded in surround-pan.it.
+  const S = 19, X = 24, n = (row, ch, smp, more) => ({ row, ch, note: 60, smp, ...more });
+  const b = Buffer.from(makeIt({ channels: 2, samples: [IT_SMP], instruments: [{ keyboard: (k) => [k, 1] }, { keyboard: (k) => [k, 1] }],
+    patterns: [[n(0, 0, 1), n(1, 0, 1, { cmd: S, info: 0x91 }), n(2, 0, 1), n(3, 0, 1, { cmd: X, info: 0x20 }), n(4, 0, 2, { cmd: S, info: 0x91 }), n(0, 1, 1)]] }));
+  b[b.indexOf("IMPI") + 0x1b] = 40;                          // instrument 1 swings
+  const doc = parseTaud(convert("surround.it", { bytes: b })), at = doc.sampleInstImage.length - 1024 * 256;
+  assert.deepEqual(laneCells(doc, 0).slice(0, 5).map((c) => c.inst), [1, 3, 3, 1, 2], "till a pan ends it; instrument 2 has no swing");
+  assert.equal(laneCells(doc, 1)[0].inst, 1, "the other channel is not surround");
+  const swing = (i) => doc.sampleInstImage[at + i * 256 + 181];
+  assert.ok(swing(1) > 0);
+  assert.equal(swing(3), 0);
+});
+
 test("it2taud: a vibrato in both columns is one, at twice the speed and as deep as both", () => {
   // CommandH runs for each and the bends add up (IT_M_EFF.INC; VibratoDouble.it).
   const H = 8, D = 4, K = 11, U = 21, TH = 0x11, TK = 0x14, TU = 0x1e, TD = 0x0d;

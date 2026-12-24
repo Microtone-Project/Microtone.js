@@ -292,7 +292,7 @@ Triggering a note **MUST**:
 - Reset the fadeout multiplier to 1, cancel any sample-end ramp, arm the attack ramp ([§8.6](#8-7-the-attack-ramp)), reset auto-vibrato phase and its sweep counter, and reset the NES DPCM counter and the stereo channel's DSP history.
 - Draw fresh volume- and pan-swing biases, and set the pitch-pan bias from the note ([§4.3](#4-3-instrument-scope-scalars)).
 - Apply the instrument's default position, if the row carried an instrument byte ([§5.3.1](#5-3-1-the-default-position)).
-- Reset the filter to the active defaults and clear its delay lines.
+- Reset the filter to the active defaults, clear its delay lines and switch it off, for the tick's refresh to set ([§9.1](#9-1-the-impulsetracker-filter)).
 - Seed the note volume: from the volume column's SET if present, otherwise from the instrument's default note volume if the row carried an instrument byte, otherwise leave it — a note-only retrigger inherits the lane's current note volume.
 - Clear the per-note overrides (`S $73`…`S $7E` NNA and envelope toggles).
 - Reset the vibrato, tremolo and panbrello LFO phases if their respective retrigger flags are set, and clear what a panbrello left behind ([§6](#6-the-tick-pass) step 11).
@@ -1839,7 +1839,7 @@ Coefficients are recomputed only when cutoff or resonance has changed since the 
 
 A resonant **all-pole** 2-pole low-pass — no feedforward terms. This is not an approximation of the IT filter; it is the topology tracker playback needs to sound byte-faithful.
 
-Cutoff 255 or above turns the filter off entirely. Otherwise, with `nyquist = 15999`:
+Cutoff 255 or above turns the filter off entirely. **A cutoff of 254 with no resonance** (0, or 255) sets no filter: a note struck there plays unfiltered, and one that sounds keeps the coefficients it had. It is the most a filter envelope can reach ([§7.4](#7-4-pitch-and-filter-envelope-application)), so a note whose envelope begins at the top begins open, and one whose envelope comes back up to it stays at the step before. That is Impulse Tracker's mixer, which skips its filter set-up at cutoff × envelope = 127 × 255 with no resonance, and an implementation **MUST** do the same: the formula's own value there is a low-pass at 5.1 kHz. Otherwise, with `nyquist = 15999`:
 
 ```
 c = clamp(cutoff, 0, 254) × 0.5                      → 0…127

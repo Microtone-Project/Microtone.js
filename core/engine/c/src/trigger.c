@@ -855,6 +855,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     }
     voice->currentCutoff = voice->activeDefaultCutoff;
     voice->currentResonance = voice->activeDefaultResonance;
+    voice->filterActive = false;
     voice->filterY1 = 0.0; voice->filterY2 = 0.0; voice->filterX1 = 0.0; voice->filterX2 = 0.0;
     if (voice->harm != NULL) voice->harm->epoch = 0;    /* the harmonic filter, as the voice's own */
     if (voice->harmOuter != NULL) voice->harmOuter->epoch = 0;

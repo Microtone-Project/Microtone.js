@@ -251,8 +251,8 @@
    "why": "The rows are written out in the order FastTracker 2 plays them (run in DOSBox): 1 4 2 1 4 2, then 3 4 2 for ever."
   },
   "it/surround-pan.it": {
-   "status": "approximate",
-   "why": "Panbrello on a surround channel is now dropped, but pan swing still moves a note there; in Impulse Tracker a surround channel ignores every pan."
+   "status": "fixed",
+   "why": "A surround channel ignores every pan, as Impulse Tracker's does: a panbrello there is dropped, the pan envelope switched off, and an instrument with pan swing played by a copy that has none."
   },
   "xm/E90.xm": {
    "status": "fixed",
@@ -476,7 +476,7 @@
   },
   "it/PanbrelloHold.it": {
    "status": "fails",
-   "why": "The panbrello holds until a note or a pan command, as Impulse Tracker's does. The test cancels it against a stereo recording of Impulse Tracker's own linear panning, which Taud's constant-power pan law cannot do; and an S5x starts Impulse Tracker's panbrello over, which Taud cannot say."
+   "why": "The panbrello holds until a note or a pan command, as Impulse Tracker's does. The test cancels it against a stereo recording of Impulse Tracker's own linear panning, which Taud's constant-power pan law cannot do; and an S5x starts Impulse Tracker's panbrello over, which Taud cannot say and is not worth a command of its own."
   },
   "it/VibratoDouble.it": {
    "status": "fixed",
@@ -640,7 +640,7 @@
   },
   "it/FilterResetPatDelay.it": {
    "status": "approximate",
-   "why": "An envelope that opens the filter all the way leaves Impulse Tracker's at the step before, because cutoff 127 changes nothing on a note that sounds; Taud's opens to the top. The test cancels one against the other."
+   "why": "The filter is Impulse Tracker's: open at a struck note whose envelope begins at the top, and left at the step before where one comes back up to it. The test cancels two channels against each other, and what is left is compared: -37 dB of ours against -26 dB of Impulse Tracker's own."
   },
   "it/InstrAfterMultisamplePorta.it": {
    "status": "approximate",
@@ -680,7 +680,7 @@
   },
   "it/filter-reset-envelope.it": {
    "status": "approximate",
-   "why": "As FilterResetPatDelay.it. Ours cancels to about -35 dB."
+   "why": "As FilterResetPatDelay.it: ours cancels to about -35 dB, Impulse Tracker's to -42."
   },
   "it/gxxtest.it": {
    "status": "fixed",

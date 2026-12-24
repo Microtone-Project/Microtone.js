@@ -1,5 +1,5 @@
 {
- "commit": "6492dcac1f-dirty",
+ "commit": "17be99d76c-dirty",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -238,12 +238,12 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    11.9,
-    11.91
+    13.04,
+    13.04
    ],
    "spectral": [
-    0.819,
-    0.819
+    0.78,
+    0.78
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -288,7 +288,7 @@
     0.992
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/InitialNoteMemory.it": {
    "program": "it214",
@@ -778,7 +778,7 @@
     1
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/PortaSampleCompat.it": {
    "program": "it214sb",
@@ -820,7 +820,7 @@
     0.979
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "program": "it214sb",
@@ -1148,7 +1148,7 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.5,
+    0.49,
     0.82
    ],
    "spectral": [
@@ -1212,17 +1212,17 @@
     1
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/filter-reset-carry.it": {
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.31,
+    0.3,
     0.12
    ],
    "spectral": [
-    0.995,
+    0.999,
     1
    ],
    "lagMs": 0,
@@ -1232,14 +1232,14 @@
    "program": "it214",
    "verdict": "fail",
    "level": [
-    19.52,
-    19.51
+    9.14,
+    9.12
    ],
    "spectral": [
-    0.795,
-    0.795
+    0.861,
+    0.858
    ],
-   "lagMs": 10,
+   "lagMs": 0,
    "since": "3f96d49916"
   },
   "it/filter-reset.it": {
@@ -1260,11 +1260,11 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.22,
+    1.24,
     0.98
    ],
    "spectral": [
-    0.981,
+    0.979,
     0.995
    ],
    "lagMs": 0,
@@ -1566,17 +1566,17 @@
   },
   "it/surround-pan.it": {
    "program": "it214sb",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    2.38,
-    5.72
+    0.24,
+    0.24
    ],
    "spectral": [
-    0.989,
-    0.906
+    0.993,
+    0.993
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "17be99d76c-dirty"
   },
   "it/swaptest.it": {
    "program": "it214sb",
@@ -1688,7 +1688,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "6492dcac1f-dirty"
+   "since": "17be99d76c"
   },
   "it/vibrato-oldfx.it": {
    "program": "it214sb",
