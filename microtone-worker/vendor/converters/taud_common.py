@@ -428,6 +428,9 @@ def resolve_row_jumps(grid, rows: int, jump: int, brk: int,
 # place. A machine that returns has stopped the song. tools/flowfuzz.py holds
 # them against the original programs, slot by slot, on random tangles.
 #
+# (rows_protracker and rows_impulsetracker have twins in src/convert/playorder.js,
+# for the exporters: change both.)
+#
 # A walk (flow_*) is a list of [cue, row, repeats]; `end` is the index in it the
 # song goes back to, or None where it ends. `cmds(cue, row)` lists the row's
 # commands in the order the tracker runs its channels, as (lane, kind, value):

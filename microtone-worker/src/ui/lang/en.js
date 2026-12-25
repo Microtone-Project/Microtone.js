@@ -983,6 +983,9 @@ export default {
   "modexport.f.instrumentFeatures": "Instruments {slots} lose their envelopes, fadeout, auto-vibrato, filter or mixing chain.",
   "modexport.f.truncated": "Instruments {slots} were cut short at ProTracker's 128 KB sample size.",
   "modexport.f.flowLost": "Cue commands and starting speeds left out for want of a free effect slot on their row: {n}.",
+  "modexport.f.laidOut": "ProTracker would not play this song's jumps, breaks and pattern loops as Microtone does, so the module has the rows written out in the order they play, in {n} orders.",
+  "modexport.f.playOrder": "ProTracker follows jumps, breaks and pattern loops by rules of its own, and this song's lead somewhere else there, so the module plays its rows in another order. Written out in the order they play, they are too many for a module.",
+  "modexport.f.paceBack": "The song comes back to its start at another speed or BPM than it began with, and a module says its starting ones there: it goes back to them each time round. Another order at the end would keep the song's own, but the module's 128 are taken.",
   "modexport.f.patterns": "The module has {n} patterns, more than ProTracker's 64. It is saved as M!K!, which ProTracker 2.3 and later read.",
 
   // ── Impulse Tracker export (item 268) ──
@@ -1055,6 +1058,8 @@ export default {
   "itexport.f.loopList": "Instruments {slots} play a list of loops that Impulse Tracker cannot hold (more than a sustain loop and a loop, loops that repeat a set number of times, or crossfaded loops); the module keeps the one loop in their loop fields.",
   "itexport.f.offset": "Sample offsets on rows without a note left out: {n}. Impulse Tracker does nothing with them.",
   "itexport.f.flowLost": "Cue commands left out for want of a free effect slot on their row: {n}.",
+  "itexport.f.laidOut": "Impulse Tracker would not play this song's jumps, breaks and pattern loops as Microtone does, so the module has the rows written out in the order they play, in {n} orders.",
+  "itexport.f.playOrder": "Impulse Tracker follows jumps, breaks and pattern loops by rules of its own, and this song's lead somewhere else there, so the module plays its rows in another order. Written out in the order they play, they are too many for a module.",
   "itexport.f.manyPatterns": "The module has {n} patterns, more than Impulse Tracker's own 200. Schism Tracker and OpenMPT read it.",
   "itexport.f.manySlots": "The module has {n} instruments or samples, more than Impulse Tracker's own 99. Schism Tracker and OpenMPT read it.",
   "itexport.f.dropped": "Volume- and panning-column commands left out: {n}. Their row also had an effect, and a module has one volume column and one effect per row.",

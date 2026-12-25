@@ -967,6 +967,9 @@ export default {
   "modexport.f.instrumentFeatures": "악기 {slots}의 엔벨로프, 페이드아웃, 오토 비브라토, 필터나 믹싱 체인이 빠집니다.",
   "modexport.f.truncated": "악기 {slots}을(를) ProTracker의 샘플 크기 128 KB에서 잘랐습니다.",
   "modexport.f.flowLost": "큐 명령이나 시작 속도 {n}개가 그 행에 빈 이펙트 칸이 없어 빠졌습니다.",
+  "modexport.f.laidOut": "ProTracker는 이 곡의 점프, 패턴 브레이크, 패턴 루프를 Microtone과 다르게 재생하므로, 모듈에는 행을 재생되는 순서대로 풀어서, 순서 목록 {n}개 분량으로 적습니다.",
+  "modexport.f.playOrder": "ProTracker는 점프, 패턴 브레이크, 패턴 루프를 자체 규칙대로 따라가므로, 이 곡의 명령은 그곳에서 다른 데로 이어지고, 모듈은 행을 다른 순서로 재생합니다. 재생되는 순서대로 풀어서 적으면 모듈 하나에 다 들어가지 않습니다.",
+  "modexport.f.paceBack": "곡이 처음으로 돌아올 때의 속도나 BPM이 시작할 때와 다르지만, 모듈은 시작 속도와 BPM을 첫 행에 적으므로 돌아올 때마다 그 값으로 되돌아갑니다. 순서 목록 끝에 하나를 더하면 지킬 수 있으나, 모듈의 128개가 이미 다 찼습니다.",
   "modexport.f.patterns": "모듈의 패턴이 {n}개로 ProTracker의 64개를 넘습니다. ProTracker 2.3 이후가 읽는 M!K! 형식으로 저장합니다.",
 
   // ── Impulse Tracker 내보내기 ──
@@ -1039,6 +1042,8 @@ export default {
   "itexport.f.loopList": "악기 {slots}의 루프 목록은 Impulse Tracker가 담을 수 없어(서스테인 루프와 루프 이상이거나, 정해진 횟수만큼 반복하는 루프, 크로스페이드하는 루프), 모듈에는 루프 필드에 있는 루프 하나만 남습니다.",
   "itexport.f.offset": "노트가 없는 행의 샘플 오프셋 {n}개가 빠졌습니다. Impulse Tracker에서는 아무 일도 하지 않는 명령입니다.",
   "itexport.f.flowLost": "큐 명령 {n}개가 그 행에 빈 이펙트 칸이 없어 빠졌습니다.",
+  "itexport.f.laidOut": "Impulse Tracker는 이 곡의 점프, 패턴 브레이크, 패턴 루프를 Microtone과 다르게 재생하므로, 모듈에는 행을 재생되는 순서대로 풀어서, 순서 목록 {n}개 분량으로 적습니다.",
+  "itexport.f.playOrder": "Impulse Tracker는 점프, 패턴 브레이크, 패턴 루프를 자체 규칙대로 따라가므로, 이 곡의 명령은 그곳에서 다른 데로 이어지고, 모듈은 행을 다른 순서로 재생합니다. 재생되는 순서대로 풀어서 적으면 모듈 하나에 다 들어가지 않습니다.",
   "itexport.f.manyPatterns": "모듈의 패턴이 {n}개로 Impulse Tracker 자체의 한도 200개를 넘습니다. Schism Tracker와 OpenMPT는 읽습니다.",
   "itexport.f.manySlots": "모듈의 악기나 샘플이 {n}개로 Impulse Tracker 자체의 한도 99개를 넘습니다. Schism Tracker와 OpenMPT는 읽습니다.",
   "itexport.f.dropped": "음량·패닝 열 명령 {n}개가 빠졌습니다. 같은 행에 이펙트도 있었고, 모듈은 한 행에 음량 열 하나와 이펙트 하나만 둡니다.",

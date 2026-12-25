@@ -2,7 +2,7 @@
 """Random modules whose jumps, breaks, pattern loops and row delays tangle: the order the ORIGINAL trackers play
 their rows in, against what the compilers make of them.
 
-    python3 -B tools/flowfuzz.py [mod|s3m|xm|it|6chn …] [FIRST LAST] [--jobs 22]
+    python3 -B tools/flowfuzz.py [mod|s3m|xm|it|6chn|tomod|toit …] [FIRST LAST] [--jobs 22]
                          ask the originals about seeds FIRST…LAST-1 (0 40), compile the same modules and compare
     … --machines         ask nobody: the compilers' own models (taud_common.py rows_*) stand in, some 40 modules a
                          second. For the layout and for crashes, once --known says the models are right
@@ -11,6 +11,9 @@ their rows in, against what the compilers make of them.
     … --show             print the modules, run nothing
     … --converters DIR   other *2taud.py: an old version, for a before and after
     … --keep DIR         leave the modules and .taud files in it
+
+tomod and toit are the way back: random Taud songs, exported (src/convert/playorder.js) and played by ProTracker and
+IT.EXE, against what the engine played of them. No answers are kept: the module is ours, and changes with the exporter.
 
 Every row strikes a pair of notes of its own on lanes 1 and 2, so what sounds in each row's time IS the row that
 plays: repeats of a delayed row, rows past a pattern's end and a stopped song included. No sound is compared.
@@ -35,6 +38,7 @@ ROOT = os.path.dirname(HERE)
 KNOWN = os.path.join(ROOT, 'test/fixtures/rowflow.json')
 CONVERTERS = os.path.join(ROOT, 'vendor/converters')
 FORMATS = ('mod', 's3m', 'xm', 'it', '6chn')         # 6chn: a six-channel MOD, FastTracker 2's to play
+EXPORTS = {'tomod': 'mod', 'toit': 'it'}             # Taud songs, and what they are exported as
 K = 24                                  # notes used on each of the two lanes
 SPEED = 3
 BLANK = (None, None)
@@ -166,6 +170,126 @@ NAMED = {
         'a jump past the end goes to the restart order': case('6chn', [0, 1], '0:4.1 C0, 1:6.1 B9', restart=0),
     },
 }
+
+
+def generate_taud(fmt, seed):
+    """A Taud song: `patterns` (of flowfuzz-play.mjs documentOf's) and `cues` [pattern, rows, instruction]. The kinds of
+    generate, and a B a cue, a C a row; D a delay of what stands beside it, V a volume slide, Y a Pattern Ditto; A a
+    speed and T a tempo, for a MOD alone (IT.EXE is read by a speed that stands)."""
+    if not str(seed).isdigit():
+        *song, pace = taud_case(*NAMED_TAUD[seed])
+        return taud_song(fmt, *song, **(dict(dict(speed=6, bpm=125), **pace) if pace and fmt == 'tomod' else {}))
+    g = random.Random(f'{fmt} {seed}')
+    n, length = g.randint(1, 4), g.randint(1, 5)
+    size = [g.choice((8, 12, 16, 24)) for _ in range(n)]
+    cues = []
+    for i in range(length):
+        p = g.randrange(n)
+        rows = g.choice((64, 64, size[p], size[p], g.choice((6, 9, 13, 40))))
+        say = g.choice((None,) * 12 + (('jump', g.randrange(length)), ('back', g.randint(0, i + 1)), ('skip', g.randint(1, 2)), ('halt', 0)))
+        cues.append([p, rows, say])
+    if g.random() < .6:
+        cues[-1][2] = ('halt', 0) if g.random() < .6 else ('jump', g.randrange(length))
+    fx = [{} for _ in range(n)]
+    for p in range(n):
+        busy = [g.randrange(size[p]) for _ in range(3)]
+
+        def put(kind, value, at=None):
+            for _ in range(8):
+                r = at if at is not None else g.choice(busy) if g.random() < .5 else g.randrange(size[p])
+                here = fx[p].setdefault((r, g.randrange(4)), [])
+                if len(here) < 2 and (not here or g.random() < .3):
+                    here.append((kind, value))
+                    return
+        for kind, often, value in (('L', (0, 0, 1, 1, 2), lambda: 0), ('L', (0, 1, 1, 2, 2), lambda: g.choice((1, 1, 2, 2, 3, 4, 15 if g.random() < .2 else 1))),
+                                   ('E', (0, 0, 0, 1, 1, 2), lambda: g.choice((0, 1, 1, 2, 3))),
+                                   ('B', (0, 0, 0, 0, 1, 1), lambda: g.choice((g.randrange(length), g.randrange(length), length, length + 3))),
+                                   ('C', (0, 0, 1, 1, 2), lambda: g.choice((0, 0, g.randrange(size[p]), g.choice(busy), 63, 80))),
+                                   ('V', (0, 0, 1, 3), lambda: 2)):
+            for _ in range(g.choice(often)):
+                put(kind, value())
+        if g.random() < .4:
+            put('C', 0, size[p] - 1)
+        if g.random() < .12:                                # what waits for its tick, or for one the row does not have
+            for at in [at for at in sorted(fx[p]) if at[1] > 1 and len(fx[p][at]) == 1][:2]:
+                fx[p][at].insert(g.randrange(2), ('D', g.randint(1, 7)))
+        if g.random() < .12:
+            r = g.randrange(2, size[p])
+            here = fx[p].setdefault((r, g.choice((2, 3))), [])
+            if not here:
+                here.append(('Y', g.randint(1, min(r, 6)) << 8 | g.randint(1, 4)))
+    void = {(p, at) for p in range(n) for at in sorted(fx[p]) if at[1] > 1 and g.random() < .3} if g.random() < .15 else set()
+    pace = random.Random(f'{fmt} {seed} pace')              # (of its own: the songs without one stay what they were)
+    if fmt == 'toit' or pace.random() < .5:
+        return taud_song(fmt, cues, fx, void)
+    for _ in range(pace.choice((0, 1, 1, 2, 3))):
+        p, kind = pace.randrange(n), pace.choice('AAT')
+        here = fx[p].setdefault((pace.choice((0, pace.randrange(size[p]), pace.randrange(size[p]))), pace.randrange(4)), [])
+        if not here:
+            here.append((kind, pace.choice((3, 4, 5, 6)) if kind == 'A' else pace.choice((100, 125, 150))))
+    return taud_song(fmt, cues, fx, void, speed=pace.choice((6, 3, 4)), bpm=pace.choice((125, 125, 150)))
+
+
+def taud_song(fmt, cues, fx, void=(), **pace):
+    patterns = []
+    for p, own in enumerate(fx):
+        cells = {}
+        for r in range(64):
+            k = p * 64 + r
+            for ch, n in ((0, k % K), (1, k // K)):
+                cells[f'{r}.{ch}'] = dict(n=n + BASE[EXPORTS[fmt]], i=1)
+        for (r, ch), said in own.items():
+            if said:
+                cells.setdefault(f'{r}.{ch}', {})['fx'] = said
+            if (p, (r, ch)) in void:                        # a note of the instrument that has no sample
+                cells.setdefault(f'{r}.{ch}', {}).update(n=0, i=2)
+        patterns.append(cells)
+    assert len(fx) * 64 <= K * K
+    return dict(patterns=patterns, cues=cues, **(pace or (dict(speed=SPEED, bpm=250) if fmt == 'toit' else dict(speed=6, bpm=125))))
+
+
+def taud_case(cues, cmds, void='', pace=None):
+    """As `case`, for a Taud song: cues as 'pattern[/rows][ instruction n], …'; two commands of one cell in turn."""
+    fx = {}
+    for word in cmds.split(','):
+        p, r, ch, kind, v = re.fullmatch(r'(\d+):(\d+)\.(\d) ([BCLEDVYAT])(\d+)', word.strip()).groups()
+        fx.setdefault(int(p), {}).setdefault((int(r), int(ch) - 1), []).append((kind, int(v)))
+    order = []
+    for word in cues.split(','):
+        p, rows, what, n = re.fullmatch(r'(\d+)(?:/(\d+))?(?: ([a-z]+) ?(\d*))?', word.strip()).groups()
+        order.append([int(p), int(rows or 64), (what, int(n or 0)) if what else None])
+    gone = {(int(p), (int(r), int(ch) - 1)) for p, r, ch in (x.replace(':', '.').split('.') for x in void.split())}
+    return order, [fx.get(p, {}) for p in range(1 + max(p for p, _, _ in order))], gone, pace
+
+
+#: One rule each, both ways: what Taud plays, and a module has to be made to.
+NAMED_TAUD = {
+    'a loop without a start, after one that has it': ('0/12, 1/12 halt', '0:6.1 L0, 0:8.1 L1, 1:3.1 L1'),
+    'its row 0 is taken, and by a channel that is needed': ('0/12, 1/12 halt', '0:6.1 L0, 0:8.1 L1, 1:3.1 L1, 1:0.1 V2, 1:0.2 V2, 1:0.3 V2, 1:0.4 V2'),
+    'a loop left running by a break': ('0/12, 0/12 halt', '0:3.1 L2, 0:3.2 C0'),
+    'two loops of a lane end on one start': ('0/16 halt', '0:2.1 L0, 0:5.1 L1, 0:9.1 L1'),
+    'a break beside a delay': ('0, 1/9 halt', '0:7.1 C3, 0:7.2 E2'),
+    'a delay on the last row of a short cue': ('0/9, 1/9, 0/9 jump 1', '0:8.3 E1'),
+    'a delay on the last row before the way back': ('0/9, 1 jump 0', '1:63.3 E2'),
+    'a delay of none claims the row': ('0/12 halt', '0:4.3 E0, 0:4.4 E3, 0:6.3 E2, 0:6.4 E3'),
+    'the first of two jumps counts': ('0/12, 1/12 halt, 2/12 halt', '0:7.1 B2, 0:7.2 B1'),
+    'a break on the last row of the song': ('0/12, 1/12 halt', '1:7.1 C5'),
+    'a break past the end of a short cue': ('0/12, 1/12, 0/8 halt', '0:7.1 C30'),
+    'a loop beside a jump': ('0/12, 1/12 halt', '0:2.1 L0, 0:7.1 L2, 0:7.2 B1'),
+    'a row that loops alone': ('0/12 halt', '0:4.1 L0, 0:4.1 L3'),
+    'a jump goes past the halt': ('0/12, 1/12 halt, 2/12 halt', '0:7.1 B2'),
+    'a jump that comes too late for its row': ('0/12, 1/12 halt', '0:7.3 D7, 0:7.3 B0'),
+    'a Pattern Ditto of a loop': ('0/16 halt', '0:2.3 L0, 0:4.3 L1, 0:5.3 Y1026'),
+    'back to the start at another speed': ('0/12, 1/12 jump 0', '1:5.3 A5', '', dict(speed=3)),
+    'the same, by a B, with a loop in the first cue': ('0/12, 1/12 halt', '0:3.1 L0, 0:6.1 L1, 1:5.3 T100, 1:8.2 B0', '', dict(speed=6, bpm=150)),
+    'a song of one cue that comes back faster': ('0/12 jump 0', '0:7.3 A4', '', dict(speed=5)),
+    'commands of a cell without a sample': ('0/12, 1/12 halt', '0:2.3 L0, 0:5.3 L2, 0:7.3 E2, 0:9.3 C4', '0:2.3 0:5.3 0:7.3 0:9.3'),
+}
+
+
+def named_taud(fmt):
+    """The names of NAMED_TAUD for a format: those with a speed of their own are a MOD's (see generate_taud)."""
+    return [k for k, song in NAMED_TAUD.items() if fmt == 'tomod' or len(song) < 4]
 
 
 def ids(song):
@@ -392,9 +516,11 @@ class ProTracker:
                     segs = [open(f'{t}/p.{i}', 'rb').read() for i in range(len(os.listdir(t)))]
             self.programs[version] = segs
 
-    def play(self, module, slots, speed=6, places=None):
+    def play(self, module, slots, speed=6, places=None, paces=None):
         """The two lanes' periods in each row's time, and whether the song was stopped. `places` is given the (order,
-        row) of each as ProTracker has them: a repeat of a delayed row is the one before."""
+        row) of each as ProTracker has them: a repeat of a delayed row is the one before; `paces` its [speed, tempo] on each.
+        An F of $20 and up is a tempo in 1.1B and 2.3D only where their timing is CIA's: a flag they test before the
+        `CMP #$20`, which the start of the program sets, not run here."""
         U, M = self.u, self.m
         hunk, entry, pos, mode, spd, on, rec = PT[self.version]
         base = (hunk + 1) << 28
@@ -413,6 +539,13 @@ class ProTracker:
         long(pos, 0), long(pos + 4, 0), long(pos + 8, speed - 1), long(pos + 16, song), long(spd, speed)
         for i in range(31):
             long(pos + 20 + 4 * i, song + len(module) - len(SINE))
+        code = bytes(self.programs[self.version][hunk][entry:entry + 0x1000])
+        cia, tempo = (re.search(x, code, re.S) for x in (rb'\x4a\x39(.{4})\x67.(?:\xb0\x7c|\x0c\x40)\0 ', rb'(?:\xb0\x7c|\x0c\x40)\0 \x65.\x33\xc0(.{4})'))
+        if cia:
+            u.mem_write(int.from_bytes(cia[1], 'big'), b'\xff')
+        if tempo:
+            tempo = int.from_bytes(tempo[1], 'big')
+            u.mem_write(tempo, struct.pack('>H', 125))
         long(mode, 0x70617470)                              # 'patp': the song plays
         for i in range(4):
             u.mem_write(base + on + 8 * i, b'\xff\xff')
@@ -436,17 +569,23 @@ class ProTracker:
             stopped = read(mode) == 0                       # F00, on a row whose notes ring on
             if read(pos + 8) == 0 or stopped:
                 out.append((read(rec + 16, 2), read(rec + 44 + 16, 2)))
+                if paces is not None:
+                    paces.append([read(spd), int.from_bytes(u.mem_read(tempo, 2), 'big')])
             if stopped:
                 return out, True
         return out, False
 
 
-def ask_mod(module, slots, versions=('2.3D', '1.1B', '1.1A')):
-    """(rows as heard, stopped); an error where the versions differ."""
+def ask_mod(module, slots, versions=('2.3D', '1.1B', '1.1A'), paces=None):
+    """(rows as heard, stopped); an error where the versions differ. `paces` is given each row's
+    [speed, tempo]."""
     back = {per: i - 6 for i, per in enumerate(PERIODS)}
-    said = [ProTracker(v).play(module, slots) for v in versions]
-    if any(x != said[0] for x in said):
+    had = [[] for _ in versions]
+    said = [ProTracker(v).play(module, slots, paces=own) for v, own in zip(versions, had)]
+    if any(x != said[0] for x in said) or any(x != had[0] for x in had):
         raise ValueError(f'ProTracker {versions} differ')
+    if paces is not None:
+        paces += had[0]
     return [tuple(back.get(p) for p in pair) for pair in said[0][0]], said[0][1]
 
 
@@ -737,6 +876,197 @@ def ours(jobs, folder, slots, workers, keep=None):
         return out
 
 
+# ── Taud songs, exported ─────────────────────────────────────────────────────
+
+def read_mod(data):
+    """(orders, rows of each, cells {(pattern, row, lane): (note, command, parameter)}, whether a cell is skipped)."""
+    orders, cells = list(data[952:952 + data[950]]), {}
+    for p in set(orders):
+        for r in range(64):
+            for ch in range(4):
+                a, b, c, d = data[1084 + p * 1024 + r * 16 + ch * 4:][:4]
+                cells[p, r, ch] = ((a & 15) << 8 | b, c & 15, d)
+    return orders, {p: 64 for p in orders}, cells, None
+
+
+def read_it(data):
+    word = lambda at: struct.unpack_from('<H', data, at)[0]
+    long = lambda at: struct.unpack_from('<I', data, at)[0]
+    n_ord, n_ins, n_smp, n_pat = (word(0x20 + 2 * i) for i in range(4))
+    orders, table = [o for o in data[0xC0:0xC0 + n_ord] if o < 254], 0xC0 + n_ord
+    keys = [data[long(table + 4 * i) + 0x40:][:240] for i in range(n_ins)]
+    cells, rows = {}, {}
+    for p in range(n_pat):
+        at = long(table + 4 * (n_ins + n_smp + p))
+        rows[p] = word(at + 2)
+        at, r, masks, last = at + 8, 0, {}, {}
+        while r < rows[p]:
+            v = data[at]
+            at += 1
+            if not v:
+                r += 1
+                continue
+            ch = v - 1 & 63
+            if v & 128:
+                masks[ch] = data[at]
+                at += 1
+            m, was = masks[ch], last.setdefault(ch, [None, 0, None, (0, 0)])
+            for bit, k, size in ((1, 0, 1), (2, 1, 1), (4, 2, 1), (8, 3, 2)):
+                if m & bit:
+                    was[k] = data[at] if size == 1 else (data[at], data[at + 1])
+                    at += size
+            cells[p, r, ch] = (was[0] if m & 0x11 else None, *(was[3] if m & 0x88 else (0, 0)), was[1] if m & 0x22 else 0)
+    return orders, rows, cells, lambda note, ins: ins > 0 and note <= 119 and not (ins <= len(keys) and keys[ins - 1][2 * note + 1])
+
+
+def machine_plays(what, data, slots, paces=None):
+    """What `ask_mod` and `ask_dos` say of a module of ours, by the compilers' machine and the module as it is read here.
+    `paces` is given the [speed, BPM] of each row of a MOD."""
+    if CONVERTERS not in sys.path:
+        sys.path.insert(0, CONVERTERS)
+    T = importlib.import_module('taud_common')
+    orders, rows, cells, silent = (read_mod if what == 'mod' else read_it)(data)
+    by_row = {}
+    for (p, r, ch), cell in sorted(cells.items()):
+        by_row.setdefault((p, r), []).append((ch, cell))
+
+    def names(note, ins):
+        def after(was):
+            now = (note if note is not None else was[0], ins or was[1])
+            return now, silent(*now)
+        return after
+
+    def held(pos, row):
+        out = []
+        for ch, (note, cmd, v, *ins) in by_row.get((orders[pos], row), ()):
+            if what == 'mod':
+                kind = {0xB: 'B', 0xD: 'C'}.get(cmd) or {6: 'L', 14: 'E'}.get(v >> 4) if cmd in (0xB, 0xD, 0xE) else None
+                v = v & 127 if kind == 'B' else (v >> 4) * 10 + (v & 15) if kind == 'C' else v & 15
+            else:
+                if note is not None or ins[0]:
+                    out.append((ch, 'N', names(note, ins[0])))
+                kind = {2: 'B', 3: 'C'}.get(cmd) or {11: 'L', 14: 'E'}.get(v >> 4) if cmd in (2, 3, 19) else None
+                v = v if cmd != 19 else v & 15
+            if kind:
+                out.append((ch, kind, v))
+        return out
+    if what == 'mod':
+        machine = T.rows_protracker(held, len(orders))
+    else:
+        machine = T.rows_impulsetracker(held, orders + [255], {i: rows[p] for i, p in enumerate(orders)})
+    back = {per: i - 6 for i, per in enumerate(PERIODS)}
+    out, now, pace = [], [None, None], [6, 125]
+    for _, pos, row, fresh, _ in machine:
+        if len(out) >= slots:
+            break
+        for ch in (0, 1) if fresh else ():
+            note = cells.get((orders[pos], row, ch), (0, 0, 0))[0]
+            if what == 'mod' and note:
+                now[ch] = back.get(note)
+            elif what == 'it' and note is not None:
+                now[ch] = note - 48
+        for _, cell in by_row.get((orders[pos], row), ()) if fresh and what == 'mod' else ():
+            if cell[1] == 0xF and cell[2]:
+                pace[cell[2] >= 0x20] = cell[2]
+        if paces is not None:
+            paces.append(list(pace))
+        out.append(tuple(now))
+    return out
+
+
+def ask_export(job):
+    """What an original, or its machine, plays of an exported module: pairs of notes and, of a MOD, each row's [speed,
+    tempo], or why not. An answer of IT.EXE's
+    that is not what the engine played counts once it has been given twice: a reader that was kept waiting misses a row."""
+    fmt, data, slots, machines, ours = job
+    what, had, paces = EXPORTS[fmt], [], []
+    if machines:
+        return machine_plays(what, data, slots, paces), paces
+    for _ in range(1 if what == 'mod' else 8):
+        try:
+            said = ask_mod(data, slots, paces=paces) if what == 'mod' else ask_dos(dict(fmt='it', chan=[0, 1, 2, 3]), data, slots)
+        except Exception as e:                              # noqa: BLE001 — one module, not the run
+            if what == 'mod':
+                return f'{type(e).__name__}: {e}'
+            continue                                        # (DOSBox gone while its memory was read)
+        if said is not None and '?' not in said[0] and len(said[0]) >= slots:
+            if what == 'mod' or said[0] in had or not wrong_way(fmt, ours, said[0]):
+                return said[0], paces
+            had.append(said[0])
+    return 'no answer' if not had else 'answers differ'
+
+
+def exports(jobs, workers):
+    """What the engine plays of Taud songs, and what they are exported as: flowfuzz-play.mjs exported's, in turn."""
+    parts = [range(k, len(jobs), workers) for k in range(min(workers, len(jobs)))]
+    node = [subprocess.Popen(['node', os.path.join(HERE, 'flowfuzz-play.mjs'), 'export'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in parts]
+    for p, part in zip(node, parts):
+        p.stdin.write(json.dumps([jobs[i] for i in part]))
+        p.stdin.close()
+    out = [None] * len(jobs)
+    for p, part in zip(node, parts):
+        for i, line in zip(part, p.stdout):
+            out[i] = json.loads(line)
+        p.wait()
+    return out
+
+
+def wrong_way(fmt, ours, theirs, paces=()):
+    """'' where the module plays what the engine did, else what is not the same. After a song's end comes its start.
+    `paces`: the [speed, tempo] of each row of a MOD."""
+    want, got, now = [tuple(n - BASE[EXPORTS[fmt]] for n in pair) for pair in ours['heard']], [], (None, None)
+    want += want[:1] * ours['ended']
+    for pair in theirs:
+        now = tuple(b if a is None else a for a, b in zip(pair, now))
+        got.append(now)
+    at = lambda pair: '?' if None in pair else '%d:%d' % divmod(pair[1] * K + pair[0], 64)
+    for i, (a, b) in enumerate(zip(want, got)):
+        if a != b:
+            return f"row {i}: want {' '.join(map(at, want[max(0, i - 4):i + 10]))} | got {' '.join(map(at, got[max(0, i - 4):i + 10]))}"
+    if len(got) < len(want):
+        return f'{len(got)} rows for {len(want)}'
+    for i, (a, b) in enumerate(zip(ours['paces'], paces) if fmt == 'tomod' else ()):
+        if a != b:
+            return f"row {i} ({at(want[i])}): speed and tempo {a}, and in the module {b}"
+    return ''
+
+
+def run_exports(fmt, which, a, pool):
+    t0, said, shown = time.time(), collections.Counter(), 0
+    songs = [generate_taud(fmt, k) for k in which]
+    if a.show:
+        for k, song in zip(which, songs):
+            print(f'{fmt} {k}: {show_taud(song)}')
+        return 0
+    played = exports([dict(song=song, to=EXPORTS[fmt], slots=a.slots) for song in songs], a.jobs)
+    asked = [(fmt, __import__('base64').b64decode(r['module']), len(r['heard']) + r['ended'], a.machines, r) if r.get('module') else None for r in played]
+    with pool(a.jobs) as p:
+        answers = iter(p.map(ask_export, [x for x in asked if x], chunksize=8 if a.machines else 1))
+    for k, song, r, job in zip(which, songs, played, asked):
+        answer = next(answers) if job else None
+        why = r['error'] if 'error' in r else f"not exported: {r['said']}" if not job else answer if isinstance(answer, str) else wrong_way(fmt, r, *answer)
+        how = next((c for c in r.get('said', ()) if c in ('laidOut', 'playOrder', 'paceBack')), 'as it is or mended')
+        said[('the same, ' if not why else 'NOT the same, ') + how] += 1
+        if why and shown < a.most:
+            shown += 1
+            print(f"--- {fmt} {k} ({how}): {show_taud(song)}\n  {why}")
+        if a.keep and job:
+            os.makedirs(a.keep, exist_ok=True)
+            open(f'{a.keep}/{fmt}-{k}.{EXPORTS[fmt]}'.replace(' ', '_'), 'wb').write(job[1])
+    print(f"{fmt}: {', '.join(f'{n} {what}' for what, n in sorted(said.items()))} of {len(which)}, {time.time() - t0:.0f} s", flush=True)
+    return sum(n for what, n in said.items() if what.startswith('NOT'))
+
+
+def show_taud(song):
+    return f"speed {song['speed']} at {song['bpm']}; {show_cues(song)}"
+
+
+def show_cues(song):
+    cues = ', '.join(f'{p}/{rows}' + (f' {say[0]} {say[1]}' if say else '') for p, rows, say in song['cues'])
+    cells = sorted((p, *map(int, at.split('.')), c) for p, own in enumerate(song['patterns']) for at, c in own.items() if 'fx' in c)
+    return f"cues {cues}; " + ', '.join(f"{p}:{r}.{ch + 1} " + '+'.join(f'{kind}{v}' for kind, v in c['fx']) + ' void' * (c.get('i') == 2) for p, r, ch, c in cells)
+
+
 # ── The comparison ───────────────────────────────────────────────────────────
 
 def as_rows(heard, song):
@@ -843,14 +1173,17 @@ def main():
     ap.add_argument('--most', type=int, default=6, help='how many differences to print for a format')
     a = ap.parse_args()
     seeds = [int(x) for x in a.what if x.isdigit()] or [0, 40]
-    formats = [x for x in a.what if not x.isdigit()] or list(FORMATS)
-    if set(formats) - set(FORMATS):
-        ap.error(f'formats are {", ".join(FORMATS)}')
+    formats = [x for x in a.what if not x.isdigit()] or list(FORMATS) + list(EXPORTS) * (not a.known and not a.record)
+    if set(formats) - set(FORMATS) - set(EXPORTS):
+        ap.error(f'formats are {", ".join((*FORMATS, *EXPORTS))}')
     known = json.load(open(KNOWN)) if os.path.exists(KNOWN) else {}
     pool = __import__('multiprocessing').get_context('spawn').Pool
     bad = 0
     for fmt in formats:
         t0 = time.time()
+        if fmt in EXPORTS:
+            bad += run_exports(fmt, named_taud(fmt) + ([] if a.named else list(range(*(seeds if len(seeds) > 1 else (seeds[0], seeds[0] + 1))))), a, pool)
+            continue
         which = list(NAMED[fmt]) + ([] if a.named else list(range(*(seeds if len(seeds) > 1 else (seeds[0], seeds[0] + 1)))))
         if a.show:
             for k in which:

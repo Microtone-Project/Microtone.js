@@ -646,7 +646,7 @@ test("an instrument with no sample on any key leaves its pan unused", () => {
   assert.equal(it.instruments[1].dfp, 0x80 | 32, "it2taud makes no record of it, so no pan");
 });
 
-test("the cue sheet: a cue's rows are its pattern's, a jump a B in a free channel, a halt the end", () => {
+test("the cue sheet: a cue is a pattern, a short one with a break, a jump a B in a free channel, a halt the end", () => {
   const PATLEN = (n) => 0x0200 | (n - 1);
   const JUMP = (n) => 0xf000 | n;
   const doc = project({
@@ -659,13 +659,27 @@ test("the cue sheet: a cue's rows are its pattern's, a jump a B in a free channe
   const it = readIt(r.bytes);
   assert.deepEqual([it.speed, it.tempo], [3, 150]);
   assert.deepEqual(it.orders, [0, 1, 2, 255], "three orders, then the end");
-  assert.equal(it.patterns[0].length, 16);
+  assert.deepEqual([it.patterns[0].length, it.patterns[0][15][0].fx, it.patterns[0][15][0].arg], [32, L("C"), 0], "16 rows");
   assert.equal(it.patterns[2].length, 64, "cue 2 plays the same lane pattern for longer: its own pattern");
   const jump = it.patterns[1][63][0];
   assert.deepEqual([jump.fx, jump.arg], [L("B"), 0]);
   // The lane's opening pan is the channel's: the header carries it, not the rows.
   assert.equal(it.chnPan[0], 10);
   assert.equal(it.patterns[0][0][0].vc, -1);
+});
+
+test("a cue under 32 rows is a pattern of 32 with a break: Impulse Tracker's play screen can crash on a shorter one", () => {
+  const PATLEN = (n) => 0x0200 | (n - 1);
+  const doc = project({
+    patterns: { 0: { 0: { note: C4, inst: 1 }, 5: { note: C4, inst: 1 } } },
+    cues: [{ lanes: [0], inst: PATLEN(31) }, { lanes: [0], inst: PATLEN(3) }, [0], { lanes: [0], inst: PATLEN(32) }],
+    instruments: [inst1],
+  });
+  const it = readIt(exportItSong(doc, 0).bytes), at = (o) => it.patterns[it.orders[o]];
+  assert.deepEqual([0, 1, 2, 3].map((o) => at(o).length), [32, 32, 64, 32]);
+  assert.deepEqual([at(0)[30][0], at(1)[2][0]].map((c) => [c.fx, c.arg]), [[L("C"), 0], [L("C"), 0]], "on the row the cue ends on");
+  assert.ok(at(3).flat().every((c) => c.fx === 0), "32 rows need none");
+  assert.equal(at(1)[5][0].note, -1, "and nothing after it");
 });
 
 // ── prerequisites and files ─────────────────────────────────────────────────

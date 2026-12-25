@@ -50,6 +50,7 @@ import {
 } from "./modexport.js";
 import { laneGlides, GlideDebt } from "./glides.js";
 import { inTempo } from "./moduletempo.js";
+import { inPlayOrder, rowsImpulseTracker, walkOf } from "./playorder.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 import { volEnvValue63 } from "../doc/volenv.js";
 
@@ -63,6 +64,12 @@ export const IT_SLOTS = 255;
 /** What Impulse Tracker's own editor reaches. */
 export const IT_CLASSIC = 99;
 const IT_CLASSIC_PATTERNS = 200;
+/** The fewest rows its editor gives a pattern, and its play screen can take:
+ *  that shows the rows played before the current one and after it, up to 5 and 6
+ *  as it opens, 22 and 23 at its largest, and of a pattern with fewer it reads on
+ *  into other memory and writes over the program (IT_DISPL.ASM GetBeforeRows,
+ *  `Sub AX, CX`, GotoRow; IT.EXE 2.14p3 dies of 3 or 4 rows at most timings). */
+const IT_CLASSIC_ROWS = 32;
 const IT_MESSAGE_MAX = 8000;
 
 const SEMITONE = 4096 / 12;
@@ -488,8 +495,10 @@ function effectColumn(cell, st, ctx) {
           if (!w.exact || (keep && sub === 3)) rounded();
           return { fx: fx("S"), arg: (sub << 4) | w.x };
         }
-        case 0x6: case 0xc: case 0xe:
+        case 0x6: case 0xc:
           return x === 0 ? null : s(sub); // a zero there does nothing in Taud
+        case 0xe:
+          return s(sub);        // (…and there it is the row's: no later one counts)
         case 0xd:
           // S $D01y, a cut y ticks in with no delay, is IT's own SCy (the
           // import writes SCx so: IT's SCx cuts, Taud's S $Cx mutes).
@@ -917,15 +926,26 @@ const cents = (units) => {
  * Export one song. Returns {title, errors, warnings, bytes} — `bytes` is the
  * .it, or null when any error stands (nothing is written then).
  */
-export function exportItSong(doc, songIndex, opts = {}) {
+export function exportItSong(doc, songIndex) {
+  const { doc: timed, fold } = inTempo(doc, songIndex, { bpmMax: BPM_MAX, orders: IT_ORDERS, laneCount: IT_CHANNELS });
+  const bounces = new Map();      // one render per instrument and note, whatever the attempt
+  return inPlayOrder(timed, songIndex, { orders: IT_ORDERS, skips: false },
+    (view, { mend }) => writeSong(view, songIndex, { fold, bounces, mend }));
+}
+
+/**
+ * The song as it stands, at a tempo Impulse Tracker has. `opts`: the `fold` that
+ * took, the `bounces` so far, `mend` (playorder.js inPlayOrder, whose `walk` and
+ * `forced` the result has too), and what a second time over goes by (`coarser`,
+ * the Amiga slides' `scales`).
+ */
+function writeSong(doc, songIndex, opts) {
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
-  opts.tempo ??= inTempo(doc, songIndex, { bpmMax: BPM_MAX, orders: IT_ORDERS, laneCount: IT_CHANNELS });         // (kept by the coarser attempts, whose `doc` is a narrow view)
-  const { doc: whole, fold } = opts.tempo;
+  const { fold } = opts, whole = doc;
   const narrowed = narrowedForExport(whole, songIndex);
   doc = narrowed.doc;
-  opts.bounces ??= new Map();     // one render per instrument and note, whatever the attempt
   const song = doc.songs[songIndex];
   const stepUnits = opts.coarsen ? (FRACTION_STEPS_CENTS[opts.coarsen - 1] * 4096) / 1200 : 0;
   // A 12-tone note is stored rounded to the unit, so it sits a fraction of
@@ -1307,7 +1327,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   itInsts.forEach((e, i) => { e.number = identity ? e.plan.slot : i + 1; });
   const instCount = itInsts.reduce((n, e) => Math.max(n, e.number), 0);
   // Past the format's numbers with velocity layers split: unify them and try again.
-  if (instCount > IT_SLOTS && coarser(opts) !== null) return exportItSong(doc, songIndex, coarser(opts));
+  if (instCount > IT_SLOTS && coarser(opts) !== null) return writeSong(whole, songIndex, coarser(opts));
   if (instCount > IT_SLOTS) errors.add("instruments", { n: instCount });
   const variantSlots = [...plans.values()].filter((p) => p.layout.some((l) => l.variants.length > 1));
   if (variantSlots.length > 0) warnings.add("variants", { slots: variantSlots.map((p) => hex(p.slot, 2)).join(", ") });
@@ -1619,7 +1639,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
   for (const ins of instruments) {
     if (ins && !ins.keyboard.some((v, i) => (i & 1) === 1 && v !== 0)) ins.dfp = 32 | 0x80;
   }
-  if (samples.length > IT_SLOTS && coarser(opts) !== null) return exportItSong(doc, songIndex, coarser(opts));
+  if (samples.length > IT_SLOTS && coarser(opts) !== null) return writeSong(whole, songIndex, coarser(opts));
   if (samples.length > IT_SLOTS) errors.add("samples", { n: samples.length });
   if (errors.size > 0) return { title, errors: errors.list(), warnings: warnings.list(), bytes: null };
 
@@ -1687,34 +1707,66 @@ export function exportItSong(doc, songIndex, opts = {}) {
         any ||= Math.abs(scale - 1) > 0.003;
       }));
     }
-    if (any) return exportItSong(whole, songIndex, { ...opts, scales });
+    if (any) return writeSong(whole, songIndex, { ...opts, scales });
   }
 
   // ── what the cue sheet says, written into the patterns ──
-  let flowLost = 0;
+  // Impulse Tracker skips a cell whose instrument has no sample for its note,
+  // command and all; no command of the whole song's may stand in one.
+  const silent = (note, inst) => inst > 0 && note <= 119 && !instruments[inst - 1]?.keyboard[note * 2 + 1];
+  const skipped = new Set();
+  for (let ch = 0; ch < lanes; ch++) {
+    let note = 0, inst = 0;
+    grid.forEach(({ chans }, c) => chans[ch].forEach((it, r) => {
+      if (it.note < 0 && it.inst === 0) return;
+      if (it.note >= 0) note = it.note;
+      if (it.inst !== 0) inst = it.inst;
+      if (!silent(note, inst)) return;
+      skipped.add(it);
+      const loop = it.fx === fx("S") && it.arg >>> 4 === 0xb;
+      if (loop) for (const q of loops.get(`${c}:${ch}`) ?? []) if (q.r === r) q.second = true;
+      if (![fx("A"), fx("B"), fx("C"), fx("T"), fx("V"), fx("W")].includes(it.fx) && !loop &&
+          !(it.fx === fx("S") && it.arg >>> 4 === 0xe)) return;
+      if (!loop) strays.push({ c, r, fx: it.fx, arg: it.arg });
+      it.fx = it.arg = 0;
+    }));
+  }
+  const takes = (p) => !p || (p.fx === 0 && p.arg === 0 && !skipped.has(p));
+
+  let flowLost = 0, forced = false;
   const place = (chans, row, fxn, arg) => {
     // The first free effect slot on the row, lanes first, then the channels
-    // past them.
+    // past them. Whether there was one.
     for (let ch = 0; ch < IT_CHANNELS; ch++) {
       chans[ch] ??= [];
       const c = chans[ch][row];
-      if (!c) { chans[ch][row] = { note: -1, inst: 0, vc: -1, fx: fxn, arg }; return; }
-      if (c.fx === 0 && c.arg === 0) { c.fx = fxn; c.arg = arg; return; }
+      if (!takes(c)) continue;
+      if (!c) chans[ch][row] = { note: -1, inst: 0, vc: -1, fx: fxn, arg };
+      else { c.fx = fxn; c.arg = arg; }
+      return true;
     }
-    flowLost++;
+    return false;
   };
   for (const [k, list] of loops) {
     const [c, own] = k.split(":").map(Number), chans = grid[c].chans, S = fx("S");
     const at = (ch, r) => (chans[ch] ??= [])[r] ??= { note: -1, inst: 0, vc: -1, fx: 0, arg: 0 };
-    counts.dropped += settleLoops(list, own, {
+    // Taud's loop without a start goes back to the top of its cue.
+    const start = opts.mend && list[0].x !== 0 ? { r: 0, x: 0, second: !takes(at(own, 0)) } : null;
+    if (start !== null) {
+      list.unshift(start);
+      if (!start.second) Object.assign(at(own, 0), { fx: S, arg: 0xb0 });
+    }
+    const displaced = settleLoops(list, own, {
       channels: Array.from({ length: IT_CHANNELS }, (_, ch) => ch),
-      free: (ch, r) => { const p = chans[ch]?.[r]; return !p || (p.fx === 0 && p.arg === 0); },
+      free: (ch, r) => takes(chans[ch]?.[r]),
       loops: (ch) => (chans[ch] ?? []).some((p) => p && p.fx === S && p.arg >>> 4 === 0xb),
       clear: (ch, r) => { at(ch, r).fx = 0; at(ch, r).arg = 0; },
       put: (ch, r, kind, x) => { at(ch, r).fx = S; at(ch, r).arg = (kind === "loop" ? 0xb0 : 0xe0) | x; },
-    }).length;
+    });
+    counts.dropped += displaced.length;
+    forced ||= displaced.includes(start);
   }
-  for (const { c, r, fx: fxn, arg } of strays) place(grid[c].chans, r, fxn, arg);
+  for (const { c, r, fx: fxn, arg } of strays) if (!place(grid[c].chans, r, fxn, arg)) flowLost++;
   for (let c = 0; c < orders; c++) {
     const flow = infos[c].flow;
     if (flow === null) continue;
@@ -1724,9 +1776,32 @@ export function exportItSong(doc, songIndex, opts = {}) {
     // GOBACK, SKIP and JUMP: the order after this one is somewhere else.
     const target = flow.type === 1 ? Math.max(c - flow.arg, 0) : flow.type === 2 ? c + flow.arg : flow.arg;
     if (target > 0xff) { rounded(); continue; }
-    place(chans, last, fx("B"), target);
+    if (!place(chans, last, fx("B"), target)) flowLost++;
+  }
+  // A shorter cue ends with a break, in a pattern of 32 rows.
+  for (const g of grid) {
+    const last = g.rows - 1, leaves = g.chans.some((rs) => rs?.[last]?.fx === fx("B") || rs?.[last]?.fx === fx("C"));
+    if (g.rows < IT_CLASSIC_ROWS && (leaves || place(g.chans, last, fx("C"), 0))) g.rows = IT_CLASSIC_ROWS;
+  }
+  // Taud's song is over at its last cue's break; a module's goes on in the first
+  // order, at the row the break names.
+  if (opts.mend) {
+    const { chans, rows } = grid[orders - 1], B = fx("B"), C = fx("C");
+    for (let r = 0; r < rows; r++) {
+      if (chans.some((rs) => rs?.[r]?.fx === B)) continue;
+      for (const rs of chans) if (rs?.[r]?.fx === C) rs[r].arg = 0;
+    }
   }
   if (flowLost > 0) warnings.add("flowLost", { n: flowLost });
+  // What of it Impulse Tracker goes by, and where that takes it.
+  const commands = (c, r) => grid[c].chans.flatMap((rows, ch) => {
+    const it = rows?.[r];
+    if (!it) return [];
+    const kind = it.fx === fx("B") ? "B" : it.fx === fx("C") ? "C" : it.fx !== fx("S") ? "" :
+      it.arg >>> 4 === 0xb ? "L" : it.arg >>> 4 === 0xe ? "E" : "";
+    const names = skipped.size > 0 && (it.note >= 0 || it.inst > 0) ? [[ch, "N", [it.note >= 0 ? it.note : null, it.inst || null]]] : [];
+    return kind === "" ? names : [...names, [ch, kind, it.fx === fx("S") ? it.arg & 0xf : it.arg]];
+  });
 
   // ── patterns: one per order, the same ones shared ──
   const patterns = [];
@@ -1782,7 +1857,8 @@ export function exportItSong(doc, songIndex, opts = {}) {
   chnPan.fill(null, lastUsed + 1);
   const meta = doc.meta?.songMeta?.[songIndex];
   return {
-    title, errors: [], warnings: warnings.list(),
+    title, errors: [], warnings: warnings.list(), forced,
+    walk: walkOf(rowsImpulseTracker(commands, grid.map(({ rows }) => rows), silent)),
     bytes: writeIt({
       title: latin1(storedTitle, 26),
       highlight: [meta?.beatPri || 4, meta?.beatSec || 16].map((b) => Math.max(1, Math.round(b / (fold?.n ?? 1)))),

@@ -19,7 +19,8 @@
 //   as they are, and says so only when one is off ProTracker's table), notes
 //   beyond ProTracker's three octaves, a speed or tempo past ProTracker's, for
 //   which the song is retimed or its rows folded (moduletempo.js), column
-//   commands that shared a row with an effect, arguments rounded to fit.
+//   commands that shared a row with an effect, arguments rounded to fit, a song
+//   whose jumps and loops ProTracker would follow another way (playorder.js).
 //
 // Both are {code, args, count, where} records, so the UI words them (lang/).
 //
@@ -37,6 +38,7 @@ import { narrowedForExport } from "../doc/upgrade.js";
 import { resample } from "../doc/wavelab.js";
 import { laneGlides, GlideDebt } from "./glides.js";
 import { inTempo } from "./moduletempo.js";
+import { inPlayOrder, rowsProTracker, walkOf } from "./playorder.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
 
 export const MOD_CHANNELS = 4;
@@ -902,12 +904,22 @@ function inModTempo(doc, songIndex) {
 /**
  * Export one song. Returns {title, errors, warnings, bytes} — `bytes` is the
  * .mod, or null when any error stands (nothing is written then; the errors
- * say why). `opts` is its own, for the second time over: how each instrument's
- * sample went in, the renders of the first and the song in its tempo.
+ * say why).
  */
-export function exportModSong(doc, songIndex, opts = {}) {
-  const { doc: timed, fold } = opts.tempo ?? inModTempo(doc, songIndex);
-  doc = timed;
+export function exportModSong(doc, songIndex) {
+  const { doc: timed, fold } = inModTempo(doc, songIndex);
+  return inPlayOrder(timed, songIndex, { orders: MOD_ORDERS, skips: true, start: [6, 125] },
+    (view, { mend }) => writeSong(view, songIndex, { fold, mend }));
+}
+
+/**
+ * The song as it stands, at a tempo ProTracker has. `opts`: the `fold` that took
+ * and `mend` (playorder.js inPlayOrder, whose `walk` and `forced` the result has
+ * too); for the second time over, how each instrument's sample went in and the
+ * renders of the first.
+ */
+function writeSong(doc, songIndex, opts) {
+  const { fold } = opts;
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
   // panning column): read the format-3 project through its narrow view, and
   // say what it could not carry.
@@ -1229,15 +1241,23 @@ export function exportModSong(doc, songIndex, opts = {}) {
     grid.push(chans);
   }
 
+  let forced = false;
   for (const [k, list] of loops) {
     const [c, own] = k.split(":").map(Number), at = (ch, r) => grid[c][ch][r];
+    // Taud's loop without a start goes back to the top of its cue.
+    const start = opts.mend && list[0].x !== 0 ? { r: 0, x: 0, second: at(own, 0).fx >= 0 } : null;
+    if (start !== null) {
+      list.unshift(start);
+      if (!start.second) Object.assign(at(own, 0), { fx: 0xe, arg: 0x60 });
+    }
     const displaced = settleLoops(list, own, {
       channels: [0, 1, 2, 3], free: (ch, r) => at(ch, r).fx < 0,
       loops: (ch) => grid[c][ch].some((pt) => pt.fx === 0xe && pt.arg >>> 4 === 6),
       clear: (ch, r) => { at(ch, r).fx = -1; at(ch, r).arg = 0; },
       put: (ch, r, kind, x) => { at(ch, r).fx = 0xe; at(ch, r).arg = (kind === "loop" ? 0x60 : 0xe0) | x; },
     });
-    for (const q of list) if (q.second && !displaced.includes(q)) elsewhere.add(q.from);
+    for (const q of list) if (q.from && q.second && !displaced.includes(q)) elsewhere.add(q.from);
+    if (displaced.includes(start)) { forced = true; droppedCount++; }
   }
   const effect2 = narrowed.lost.effect2 + lfoLost - roundAgain.size - elsewhere.size;
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
@@ -1331,7 +1351,7 @@ export function exportModSong(doc, songIndex, opts = {}) {
   // as the instrument has it. One that went in otherwise — moved by octaves to
   // reach ProTracker's notes, rendered, or a key map's — has them again.
   if (!opts.tunings && [...laidOut].some(([slot, t]) => Math.abs(t.units - tuning(slot).units) > 0.5)) {
-    return exportModSong(whole, songIndex, { tunings: laidOut, bounces, tempo: { doc: whole, fold } });
+    return writeSong(whole, songIndex, { ...opts, tunings: laidOut, bounces });
   }
 
   // ── notes → periods ──
@@ -1421,7 +1441,29 @@ export function exportModSong(doc, songIndex, opts = {}) {
       place(grid[c], last, 0xd, 0);
     }
   }
+  // Taud's song is over at its last cue's break; a module's goes on in the first
+  // order, at the row the break names.
+  if (opts.mend) {
+    for (let r = 0; r < 64; r++) {
+      if (hasFx(grid[orders - 1], r, (p) => p.fx === 0xb)) continue;
+      for (const rows of grid[orders - 1]) if (rows[r].fx === 0xd) rows[r].arg = 0;
+    }
+  }
   if (flowLost > 0) warnings.add("flowLost", { n: flowLost });
+  // What of it ProTracker goes by, and where that takes it.
+  const commands = (c, r) => grid[c].slice(0, MOD_CHANNELS).flatMap((rows, ch) => {
+    const { fx, arg } = rows[r];
+    if (fx === 0xb) return [[ch, "B", arg & 0x7f]];
+    if (fx === 0xd) return [[ch, "C", (arg >>> 4) * 10 + (arg & 0xf)]];
+    if (fx === 0xe && arg >>> 4 === 0x6) return [[ch, "L", arg & 0xf]];
+    if (fx === 0xe && arg >>> 4 === 0xe) return [[ch, "E", arg & 0xf]];
+    return [];
+  });
+
+  const says = (c, r) => {
+    const set = grid[c].slice(0, MOD_CHANNELS).filter((rows) => rows[r].fx === 0xf && rows[r].arg > 0).map((rows) => rows[r].arg);
+    return [set.findLast((v) => v < 0x20) ?? null, set.findLast((v) => v >= 0x20) ?? null];
+  };
 
   // ── patterns: one per order, the same ones shared ──
   const patterns = [];
@@ -1461,7 +1503,7 @@ export function exportModSong(doc, songIndex, opts = {}) {
   if (chipNames.length > 0) warnings.add("bounced", { names: chipNames.join(", ") });
 
   return {
-    title, errors: [], warnings: warnings.list(),
+    title, errors: [], warnings: warnings.list(), forced, says, walk: walkOf(rowsProTracker(commands, orders)),
     bytes: writeMod({ title: latin1(storedTitle, 20), samples, orderList, patterns }),
   };
 }
