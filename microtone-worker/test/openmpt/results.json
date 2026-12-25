@@ -1,5 +1,5 @@
 {
- "commit": "6a660b1aed",
+ "commit": "c2701871c2",
  "date": "2026-12-25",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
@@ -262,11 +262,11 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.73,
+    5.14,
     0.16
    ],
    "spectral": [
-    0.867,
+    0.869,
     0.992
    ],
    "lagMs": 0,
@@ -744,12 +744,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    14.01,
-    21.23
+    16.77,
+    20.38
    ],
    "spectral": [
-    0.865,
-    0.697
+    0.8,
+    0.713
    ],
    "lagMs": 100,
    "since": "8bb6c97159"
@@ -758,14 +758,14 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.08,
-    6.64
+    5.7,
+    6.19
    ],
    "spectral": [
-    0.994,
-    0.993
+    0.995,
+    0.994
    ],
-   "lagMs": -50,
+   "lagMs": -10,
    "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
@@ -1239,8 +1239,8 @@
   "it/gxsmp2.it": {
    "verdict": "pass",
    "level": [
-    0.5,
-    0.24
+    0.52,
+    0.22
    ],
    "spectral": [
     0.978,
@@ -1487,8 +1487,8 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.1,
-    0.1
+    1.28,
+    1.28
    ],
    "spectral": [
     0.994,
@@ -1514,40 +1514,40 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    7.24,
-    7.24
+    6.64,
+    6.64
    ],
    "spectral": [
-    0.945,
-    0.945
+    0.95,
+    0.95
    ],
-   "lagMs": -90,
+   "lagMs": 90,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.14,
-    6.14
+    6.69,
+    6.69
    ],
    "spectral": [
-    0.94,
-    0.94
+    0.982,
+    0.982
    ],
-   "lagMs": -90,
+   "lagMs": 0,
    "since": "c42f863016"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    7.02,
-    7.02
+    6.6,
+    6.6
    ],
    "spectral": [
-    0.943,
-    0.943
+    0.95,
+    0.95
    ],
    "lagMs": -90,
    "since": "8bb6c97159"
@@ -1587,7 +1587,7 @@
     0.3
    ],
    "spectral": [
-    0.956,
+    0.957,
     0.99
    ],
    "lagMs": 0,
@@ -1597,7 +1597,7 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.28,
+    0.27,
     0.29
    ],
    "spectral": [

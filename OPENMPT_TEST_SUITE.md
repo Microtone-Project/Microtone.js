@@ -2,7 +2,7 @@
 
 A developer's record, not a feature list: how Microtone's compilers and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's compiler for its format, played by the Taud engine, and compared with the original tracker playing it, or with libopenmpt's rendering, which passes nearly all of them. Both of the latter's renders stop where the song ends (libopenmpt's 100 ms fade-out past the end is switched off).
 
-Results as of commit `6a660b1aed` (2026-12-25), libopenmpt 0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg. Regenerate with `node tools/openmpt-suite.js run --write` and `node tools/openmpt-suite.js doc` (from `microtone-worker/`; the modules are fetched with `node tools/openmpt-suite.js fetch`).
+Results as of commit `c2701871c2` (2026-12-25), libopenmpt 0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg. Regenerate with `node tools/openmpt-suite.js run --write` and `node tools/openmpt-suite.js doc` (from `microtone-worker/`; the modules are fetched with `node tools/openmpt-suite.js fetch`).
 
 ## How a test is judged
 
