@@ -566,11 +566,12 @@
   --fg: #0a2340;            /* navy, never black */
   --fg2: #3a5673;
   --dim: #3f5b78;
-  --accent: #0b57b7;        /* the blue of a default button */
+  --accent: #0058f0;        /* as bright as clears 4.5:1 on every flat ground: any
+                             * deeper and small lettering in it passes for the navy ink */
   --accent-2: #006a78;      /* aqua proper, a step greener than the accent */
   --meter: #1a7f2c;         /* the green of a battery that is doing fine */
   --meter-bg: #b7cfe8;
-  --cv-gonio: #0b57b7;
+  --cv-gonio: #0058f0;
   --border: #8fb3d6;
 
   /* status colours */
@@ -597,7 +598,7 @@
   --cv-fx-op: #c42286;
   --cv-fx-a1: #a04400;
   --cv-fx-a2: #2f7d00;
-  --cv-fx-a3: #0b57b7;
+  --cv-fx-a3: #0058f0;
   --cv-fx-ext: #c62828;     /* item 162: a `:` cell and the one it pairs with */
 
   /* Absolute-pitch plot (item 198.5) — see the DARK block for the ramp. */
@@ -616,7 +617,7 @@
   --cv-wave-funk: #0f8c80;
   --cv-play-cursor: #a86400;
   --cv-wave-cursor: #c1006f;
-  --cv-env-line: #0b57b7;
+  --cv-env-line: #0058f0;
   --cv-env-node: #a86400;
   --cv-env-sus: #d3edcb;
   --cv-env-loop: #ffe58a66;
@@ -3750,12 +3751,15 @@ button.nota-assign { font-size: 0.85rem; }
 .about-modal p { margin: 0.55rem 0; text-align: justify; hyphens: auto; }
 .about-modal p.dim { font-size: 0.85rem; }
 .about-modal .about-version { margin-top: 0.1rem; font-size: 0.85rem; }
-/* Keep Close reachable when the text scrolls (short viewports). */
+/* Keep Close reachable when the text scrolls (short viewports). The row has no
+   ground of its own: the button floats over the text, and what shows beside it
+   (a link, some words to select) is still the pointer's. */
 .about-modal .modal-buttons {
   position: sticky; bottom: 0;
   margin-top: 0.6rem; padding: 0.5rem 0 0;
-  background: var(--panel);
+  pointer-events: none;
 }
+.about-modal .modal-buttons > button { pointer-events: auto; }
 .about-modal h4 {
   margin: 0.9rem 0 0.3rem;
   color: var(--accent);
@@ -5636,7 +5640,7 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
     scrollbar-color: #5aa2ec transparent;
   }
 }
-[data-theme="airy"] :is(.nota-degrees th, .about-modal .modal-buttons) {
+[data-theme="airy"] .nota-degrees th {
   background: rgba(244, 250, 255, 0.86);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);

@@ -2159,6 +2159,11 @@ def resolve_it_recalls(cue_patterns: list,
     so both go by it (v114 beside E02 is E02 twice); under G or L the volume
     column's is, and a `g` there sets both going (DoubleSlide.it).
 
+    A Q whose y is 0, or that has nothing to recall, strikes on every tick: the
+    countdown it loads is 0, and CommandQ takes one off before it looks
+    (IT_M_EFF.INC :2505; OpenMPT and Schism alike). That is a y of 1; Taud's Q
+    $x000 does nothing (ScreamTracker 3's rule).
+
     V, W, H and U are excluded from IT_MEM_EFFECTS and are not resolved here:
     V00 in IT means literal 0 (not recall), and the others have passes of
     their own (resolve_it_global_slides, resolve_it_vibrato).
@@ -2238,6 +2243,8 @@ def resolve_it_recalls(cue_patterns: list,
                     cell.effect_arg = last_mem[ch].get(key, 0)
                 else:
                     last_mem[ch][key] = cell.effect_arg
+                if cell.effect == EFF_Q and not cell.effect_arg & 0xF:
+                    cell.effect_arg |= 1    # a count of 0 is over at once: a strike on every tick
                 if late:
                     column_motion(ch, cell)
                 if cell.effect == EFF_G and VC_TPORTA_LO <= vc <= VC_TPORTA_HI:

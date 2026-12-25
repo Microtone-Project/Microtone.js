@@ -697,7 +697,9 @@ The mixer reads `channel_pan` (8-bit) through the same path as `S $80xx`, and s
 
 **Plain.** Retriggers the currently playing sample at an interval of `$y` ticks, optionally modifying its volume on each retrigger according to `$x`. Only the sample starts again: the note's envelopes, a key-off and its fade go on, so a roll swells and dies as one note does. The count runs on from row to row, and a note beside a Q starts it again.
 
-**Compatibility.** ST3 `Qxy` maps directly. The **`$y == 0` behaviour is preserved from ST3**: the entire effect is ignored (no retrigger, and memory is not updated). Memory is private.
+**Compatibility.** ST3 `Qxy` maps directly. The **`$y == 0` behaviour is preserved from ST3**: the entire effect is ignored (no retrigger, and memory is not updated). In Impulse Tracker a `y` of 0 strikes on every tick: write `Q $x100`. Memory is private, and holds the whole argument: only `Q $0000` recalls it.
+
+**`$x == 0` is no change of volume**, as in ScreamTracker 3 and Impulse Tracker. In FastTracker 2 and MilkyTracker it is the last `x` used, each digit of `Rxy` having a memory of its own, and only `R8y` leaves the volume alone. A compiler from an XM **MUST** therefore write the remembered digit out: `R12` followed by `R02` is `Q $1200` twice. [Conversion Notes §1.13](TAUD_CONVERSION_NOTES.md#1-13-the-digits-of-a-retrigger) compares all five trackers.
 
 ProTracker `E9x` is `Q $0x00` (retrigger only, no volume change) where its ticks agree with Q's countdown: `E9x` counts from each row's first tick and strikes on that one too, unless a note does, while Q counts on from row to row. FastTracker 2's `Rxy` counts the tick a note is struck on, which Q does not, so `R82` beside a note strikes on ticks 1, 3 and 5 of six where `Q $8200` strikes on 2 and 4. A compiler **SHOULD** choose the interval that comes nearest, and write a strike Q cannot make as a note. IT's Q strikes nothing once the note's sample has run out, and Taud's does (below): a compiler from IT **MUST** leave such a Q out.
 

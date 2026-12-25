@@ -64,10 +64,10 @@ from taud_common import (
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
     TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
-    SEL_UP, SEL_DOWN, SEL_SET,
-    COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
+    SEL_UP, SEL_DOWN, SEL_SET, SEL_FINE,
+    COL_EMPTY, INST_VOLENV8, VOL_MAX, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
     pcol_set, pcol_fine, note_pitch, half_up,
-    LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
+    LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, settle_roll_volumes, taud_roll, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
     global_slide_args,
     flow_screamtracker, flow_taud, flow_segments, lay_out_walk, round_from,
     cue_instruction_len, cue_instruction_halt_at,
@@ -676,7 +676,7 @@ class ST3Channel:
             self.porta = arg = arg or self.porta
 
         # ── where the channel is as the row begins ──
-        slides = self._volume_slide(cmd, arg)
+        slides, struck_at = self._volume_slide(cmd, arg), self.vol
         if cmd in (0, EFF_D):
             self.per = self.org     # docmd1: only these two put the pitch back
         elif cmd == EFF_J:
@@ -763,8 +763,13 @@ class ST3Channel:
         if cut:
             lane.active, lane.target, lane.running = False, None, False
             self.stopped = not adlib
+        self._follow_level(cell, cmd, arg, struck_at if cmd == EFF_Q else vol0, slides, moved, reps, adlib, cut)
         if cmd in (0, EFF_D):
             self.count = 0
+        elif sub in (0xC, 0xD) and rules.st3:
+            # The cut and the delay count down in the very byte Q counts up in
+            # (cs:434B, 4362, 42BD: [si+2E]; st3play gives each its own).
+            self.count = max(0, x - (speed - 1))
         if strike and delay < 0 and cmd != EFF_Q:
             self.primed = (cell, speed * (reps + 1))
         return cell
@@ -859,6 +864,29 @@ class ST3Channel:
                 cell.vol = vcol_slide(later)
             else:
                 cell.add(TOP_D, slide_nibble(later))
+
+    def _follow_level(self, cell, cmd: int, arg: int, start: int, slides: tuple, moved: int,
+                      reps: int, adlib: bool, cut: int) -> None:
+        """The row as settle_roll_volumes reads it. A cut (SCx) stops ST3's voice
+        and leaves its volume alone (ST3.EXE 3.21: the speed goes to 0, avol
+        stays), where Taud's takes the volume to 0: the next note without an
+        instrument number has to bring it back, and nothing before it may."""
+        first, later = slides
+        x, by = arg >> 4, 4 * (later * moved + first * reps)
+        hits = len(self.lane.hits) if cmd == EFF_Q else 0
+
+        def play(level):
+            for _ in range(hits):
+                level = taud_roll(x, level)
+            return 0 if cut else max(0, min(VOL_MAX, level + by))
+
+        column, sets = cell.vol[0], cell.vol != COL_EMPTY and cell.vol[0] == SEL_SET
+        cell.level = {
+            'start': cell.vol[1] if sets else vol_from64(start), 'fine': 4 * first, 'play': play,
+            'said': sets or bool(cell.inst) or adlib or cell.note == NOTE_CUT,
+            'free': not self.stopped and (cell.vol != COL_EMPTY and column == SEL_FINE or
+                                          cell.vol == COL_EMPTY and (not first or cmd == EFF_D and not (later or reps))),
+            'strays': bool(cut or hits and x not in (0, 8))}
 
     def _after(self, volume: int) -> tuple:
         now, self.vol = self.vol, volume
@@ -978,6 +1006,7 @@ class ST3Channel:
         is nowhere useful, the last note is given a Q that only sets it going,
         or the first strike is written as a note."""
         lane, x = self.lane, arg & 0xF0
+        lane.hits = set()
         if not self.loaded or self.stopped or not self.org:
             return
         if adlib and self.rules.st3:
@@ -1009,9 +1038,10 @@ class ST3Channel:
                     cell.vol = self._after(hits[0][1])
         if want or then is not None:
             every = lane.fit_retrig(want, ticks, load, then)
-            if every:
-                cell.add(TOP_Q, (x | every) << 8)
+            if every and cell.add(TOP_Q, (x | every) << 8):
                 self.primed = None
+            else:
+                lane.hits = set()
         if hits:
             lane.active = True
 
@@ -1176,6 +1206,17 @@ def play_through(grids: list, lengths: list, walk: list, instruments: list,
                       or rest[k][1] != rest[k - 1][1] + 1), len(rest))
             play(rest[:n], *begun)
             rest = rest[n:]
+        levels = [{} for _ in channels]         # each lane's rows by their place in the walk
+        for (cue, v, row), times in passes.items():
+            for i, made in times:
+                levels[v][i] = {'key': (cue, row), **made.level}
+        for v, played in enumerate(levels):
+            if any(level['strays'] for level in played.values()):
+                for (cue, row), at in settle_roll_volumes([played[i] for i in sorted(played)]).items():
+                    cell = cells[cue][v][row]
+                    if cell.vol == COL_EMPTY and cell.level['fine']:    # the fine D is in it
+                        cell.fx = [fx for fx in cell.fx if fx[0] != TOP_D]
+                    cell.vol = vcol_set(at)
         changed, paused, nearer = settle_glides(cells, walk, passes, looped)
         if changed:
             vprint(f"    {changed} tone portamento(s) in a loop written for all of its passes")

@@ -181,6 +181,46 @@ The second: a struck note starts the lane's **vibrato** over, whether or not the
 
 **A row delay** plays the row again. ScreamTracker 3 and Impulse Tracker begin each repeat by the first tick's rules, as Taud does; ProTracker and FastTracker 2 run the per-tick effects there, so `A04` at speed 6 with one repeat takes 5 + 6 steps. The compilers write the step that makes the row's total the same. Fine slides are taken on every repeat by ProTracker, ScreamTracker 3 and Impulse Tracker's effect column, and once by FastTracker 2 and Impulse Tracker's volume column — in Taud, on every repeat in the effect column and once in the volume and panning columns, so each goes where it is taken as often as in the source.
 
+### 1.13 The digits of a retrigger
+
+`Qxy` (ScreamTracker 3, Impulse Tracker) and `Rxy` (FastTracker 2, MilkyTracker) strike the note again every `y` ticks and change its volume by `x` each time. They agree on what most values of `x` do, and not on what an empty digit means:
+
+| Tracker | `x` = 0 | `x` = 8 | `y` = 0 | What it remembers |
+|---|---|---|---|---|
+| ProTracker `E9x` | there is no volume part: `x` is the interval | – | `E90` does nothing | nothing |
+| ScreamTracker 3 `Qxy` | no change | no change | strikes nothing | the whole parameter, for `Q00` alone, in the one memory all of the channel's effects share |
+| **FastTracker 2 `Rxy`** | **the last `x`** | no change | the last `y` | **each digit by itself** |
+| Impulse Tracker `Qxy` | no change | no change | strikes on **every tick** | the whole parameter, for `Q00` alone, in a memory of `Q`'s own |
+| MilkyTracker `Rxy` | the last `x` | no change | the last `y` | each digit by itself, after FastTracker 2 |
+| **Taud `Q $xy00`** | no change | no change | the command does nothing, and is not remembered | the whole argument, for `Q $0000` alone, in a memory of `Q`'s own |
+
+**FastTracker 2 is the odd one, and Taud keeps the rule of ScreamTracker 3 and Impulse Tracker.** In FastTracker 2, `R12` and then `R02` goes on taking the volume down by 1 a strike, and only `R8y` leaves it alone. Its own manual says otherwise (0 "None", 8 "Unused") and is wrong; MilkyTracker's says it as it is. On a channel that has had no `Rxy` yet, `x` = 0 changes nothing.
+
+Reading `x` = 0 as a recall in Taud would break every `Q02` of the other two formats, so the difference is closed in the compilers:
+
+- **From FastTracker 2**, a compiler **MUST** write both digits out as they are remembered. A song can lean on it heavily: in one that was checked, 88 of the 112 `Rxy` are `R0y`.
+- **From Impulse Tracker**, a `y` of 0, and a `Q00` with nothing to recall, become a `y` of 1.
+- **From ScreamTracker 3**, a `y` of 0 is left as it is, since Taud's does the same.
+
+What `x` does to the volume, at each strike:
+
+| `x` | ScreamTracker 3 | FastTracker 2 | Impulse Tracker, Taud |
+|---|---|---|---|
+| 1 2 3 4 5 | −1 −2 −4 −8 −16 | the same | the same |
+| 6 | × 10 ÷ 16 | × 11 ÷ 16, as a half, an eighth and a sixteenth, each rounded down | × 2 ÷ 3 |
+| 7 | × 1 ÷ 2 | the same | the same |
+| 9 A B C D | +1 +2 +4 +8 +16 | the same | the same |
+| E F | × 3 ÷ 2, × 2 | the same | the same |
+| No higher than | 63 | 64 | 64; Taud 255 |
+
+(Taud counts volumes to 255, and each amount added there is four of its steps.)
+
+**FastTracker 2 puts a volume in the volume column back at every strike.** Beside one, `x` changes nothing, though it is remembered. At speed 6, `v32` with `R12` stays at 32 for the whole row, and an `R02` on the next row takes it down to 29. A compiler writes 0 for `x` there.
+
+**A roll must leave the right volume behind it.** Taud's `Q` cannot always make as many strikes as the source ([§3.3](#3-3-numeric-quirks), [§4.8](#4-8-rows-fasttracker-2-reads-its-own-way)), and an `x` of 6 is another fraction in each tracker. The strikes are soon over, but the volume they end at lasts until something sets it: at speed 6, `R72` on a note at volume 48 leaves 6 in FastTracker 2 and 12 in Taud, twice the level. So the compilers from ScreamTracker 3 and FastTracker 2 follow the channel's volume and the lane's side by side. Where the two part, the next row with room in its volume column says where the tracker stands. A fine slide on that row is added into the value, and in an XM a slide in the volume column moves to the effect column. A row in a pattern loop says it only if the volume is the same each time round.
+
+These rules were taken from the trackers themselves: FastTracker 2.09, ScreamTracker 3.21 and Impulse Tracker 2.14 were run and their volumes or strikes recorded, and ProTracker's was read in the programs of 1.0C, 1.1A, 1.1B and 2.3D. MilkyTracker's are from its source and its manual.
+
 ## 2. ProTracker — `.mod`
 
 ProTracker is the simplest source and the one whose *emulation* details matter most, because so much of its sound is the Amiga hardware rather than the notes.
@@ -322,7 +362,9 @@ ST3 keeps **one parameter a channel**. Every non-zero parameter byte goes into i
 - **`R` is half as deep as the nibble-repeat makes it**: `255 × y ÷ 128` of the 64 volume steps to each side, where Taud's repeated nibble gives `17 × y × 127 ÷ 512` — so the depth byte is about `8 × y`.
 - **Tremor `Ixy` is one nibble per byte**: ScreamTracker plays `x + 1` ticks on and `y + 1` off, which is what Taud's `I $0x0y` plays.
 - **`O` past a loop's end wraps round the loop**; past the end of a sample without one there is no note. A retrigger beside `O` starts from the sample's beginning.
-- **`Q`'s counter goes on over notes**, stands still on a row with another command and starts again on a row with none or with `D`. Taud's counts down, starts over at a note beside it, and strikes at once where it stands at 0. The compiler follows both and writes the interval that strikes on ST3's ticks. Where Taud's would come too early, the last note before it is given a `Q` of its own that is too long to strike and only sets the count going; failing that, the first strike is written as a note. After `^^^` or `SCx` there is nothing to strike until an instrument number or a note comes.
+- **`Q`'s counter goes on over notes**, stands still on a row with another command and starts again on a row with none or with `D`. Taud's counts down, starts over at a note beside it, and strikes at once where it stands at 0. The compiler follows both and writes the interval that strikes on ST3's ticks. Where Taud's would come too early, the last note before it is given a `Q` of its own that is too long to strike and only sets the count going; failing that, the first strike is written as a note. After `^^^` or `SCx` there is nothing to strike until an instrument number or a note comes. `SCx` and `SDx` count down in the same byte, so a row with either leaves the count at 0, or at what the row was too short for (ST3.EXE, `[si+2E]`; st3play keeps three counters).
+- **A retrigger's volume** is ScreamTracker's afterwards, said by the next row where Taud's `Q` left another ([§1.13](#1-13-the-digits-of-a-retrigger)).
+- **`SCx` stops the voice and leaves the channel's volume alone.** Taud's note cut takes the volume to 0, so the next note without an instrument number is given the channel's own.
 - **`SD0`, and a delay past the row's end, play nothing.** `SC0` and `SE0` do nothing.
 - **A row's commands are read in ST3's channel order** — L1…L8, then R1…R8, by the header's settings and not by the columns. The last `A`, `T`, `B` and `C` count, and the **first** `SEx`. The compiler keeps those and drops the others.
 - **Global volume, `V` and note volumes are 0…$40** and cross as `round(v × 255 ÷ 64)`. A `V` above `$40` does nothing. A header volume of 0 is full in files older than ScreamTracker 3.20 and silence from then on.
@@ -459,7 +501,7 @@ The compiler walks the song in play order, one copy of each pattern per order po
 - **Notes off the scale.** A note whose pitch, with the sample's relative note, leaves C-0…B-9 strikes nothing and what sounds goes on; one that comes to the step just below C-0 is struck at the pitch of the note before it.
 - **The panning envelope never leaves a sustain point it reached before the key-off** (FastTracker 2 winds it on only when it is switched off). `S $7900` beside the key-off stops it there. A note let go before the point is reached, or on that very tick, passes it, as in Taud; where the key-off comes later in the row that reaches it, the next row says so.
 - **`EEx`.** Of several pattern delays on one row the rightmost wins, and a rightmost `EE0` cancels the others. The row's slides are written to make FastTracker 2's total, and its fine slides once ([§1.12](#1-12-the-first-tick-of-a-row-and-rows-played-twice)).
-- **Retriggers.** `E9x` strikes on the ticks `x` divides but the row's first. `Rxy` counts from row to row, from the last instrument number, and counts the tick a note is struck on; a row's first tick counts only where the volume column leaves 0 behind (nothing in it, a volume of 0, a pan of 0). Taud's `Q` does neither, so the compiler follows both counts and writes the interval that comes nearest, as for ScreamTracker 3 ([§3.3](#3-3-numeric-quirks)). `R82` beside a note strikes on ticks 1, 3 and 5 in FastTracker 2 and on 2 and 4 in Taud. `Rxy` starts the sample alone again, as `Q` does; `E9x` starts the instrument, its envelopes and fade too, so an instrument the song plays under `E9x` (and never under `Rxy`) gets the flag that has its retriggers follow the New Note Action.
+- **Retriggers.** `E9x` strikes on the ticks `x` divides but the row's first. `Rxy` counts from row to row, from the last instrument number, and counts the tick a note is struck on; a row's first tick counts only where the volume column leaves 0 behind (nothing in it, a volume of 0, a pan of 0). Taud's `Q` does neither, so the compiler follows both counts and writes the interval that comes nearest, as for ScreamTracker 3 ([§3.3](#3-3-numeric-quirks)). `R82` beside a note strikes on ticks 1, 3 and 5 in FastTracker 2 and on 2 and 4 in Taud; the volume a roll ends at is made up for on the next row, and `x` = 0 is the last `x` ([§1.13](#1-13-the-digits-of-a-retrigger)). A note delay and a strike of `E9x` put the count back to 0 as an instrument number does. `Rxy` starts the sample alone again, as `Q` does; `E9x` starts the instrument, its envelopes and fade too, so an instrument the song plays under `E9x` (and never under `Rxy`) gets the flag that has its retriggers follow the New Note Action.
 - **The pan stops at its edges**, 0 and 255. Taud's note axis runs on past them, and would have to come all the way back, so the first row after a slide that reached one says where the pan stands.
 - **`X6x`**, ModPlug's fine pattern delay (OpenMPT plays it in XM; FastTracker 2 ignores it), becomes `S $6x00`.
 - **Re-strikes.** `E90` strikes the lane's last note at once, and a note delay `ED1`…`EDF` with no note strikes it at the delayed tick: in both FastTracker 2 calls its trigger with note 0, which means the last note. The compiler writes that note into the cell (and drops the `E90`, which Taud would read as a recall of `Q`). `ED0` does nothing.
@@ -595,6 +637,7 @@ The compiler walks the song in play order, one copy of each pattern per order po
 - **A tone portamento onto a stopped note** (cut, or stopped by itself) strikes the note: `G` goes, and `L` becomes its `D`.
 - **A tone portamento onto another sample.** Without Compatible Gxx, a portamento beside an instrument number whose note maps to another sample of the instrument switches to that sample (without a number the old one glides on), where a Taud glide stays on the sounding note's patch. Such a row carries `Z $D100`, which takes the new sample from its start at the rate the old one was playing at, and glides on from there. Its volume-column glide moves to the effect column to make room. Where the row has no slot left, it is struck as a note instead, with `S $7000` beside it to cut what the New Note Action would leave.
 - **`Q` on a channel that has stopped** strikes nothing: Impulse Tracker turns a channel off when its sample ends. Taud's `Q` starts such a sample again — a deliberate departure from Impulse Tracker's rule ([§1.12](#1-12-the-first-tick-of-a-row-and-rows-played-twice)) — so there it is left out. The compiler follows `Q`'s count, and leaves it out of a row whose first strike would find the sample over; a sample that ends between two strikes of one row is still struck again.
+- **`Q` with a `y` of 0** strikes on every tick, and so does a `Q00` that has nothing to recall: Impulse Tracker loads the count with 0 and takes one off before it looks (`IT_M_EFF.INC` `CommandQ`, and heard in a recording of 2.14). It is `Q $x100`, since Taud's `Q $x000` does nothing ([§1.13](#1-13-the-digits-of-a-retrigger)).
 - **`SCx` cuts the note**, where Taud's `S $Cx00` is ScreamTracker's mute that a later volume brings back. It becomes `S $D01x`, a cut `x` ticks in (`SC0` cuts on tick 1). Beside a note and a volume-column tone portamento it cuts nothing, and is dropped.
 - **Fine `K` and `L`.** Impulse Tracker's `K` and `L` slide the volume as `D` does, fine slides included. Taud's have no fine slide, so a fine one is written as the motion's continuation (`H $0000` / `G $0000`) with the slide as `D` in the second slot.
 - **`SD0` under a pattern delay.** Impulse Tracker strikes a delayed note again on each repetition of the row, `SD0`'s on each one's first tick; Taud's `S $D000` is no delay at all, and strikes once. It becomes `S $D100`: struck every time, a tick late.

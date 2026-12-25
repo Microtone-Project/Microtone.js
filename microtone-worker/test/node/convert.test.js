@@ -794,6 +794,123 @@ test("xm2taud: E9x and Rxy strike on FT2's ticks as near as Q's countdown can", 
   assert.deepEqual(xmCells({ 0: [49, 1, 0, 0x1b, 0x82] })[0].fx, [[Q, 0x8200]]);
 });
 
+/** The volume (0…64) each lane is at on the last tick of each of its rows, played. */
+function volumeEnds(doc, lanes, rows, speed = 6) {
+  const eng = new TaudEngine(), out = new Uint8Array(4 * TRACKER_CHUNK), tick = SAMPLING_RATE * 2.5 / 125;
+  loadIntoEngine(eng, doc, 0);
+  eng.play(0);
+  const render = (n) => { for (; n > 0; n -= TRACKER_CHUNK) eng.renderFrames(0, Math.min(n, TRACKER_CHUNK), out); };
+  const ends = Array.from({ length: lanes }, () => []);
+  render(tick * (speed - 0.5));
+  for (let r = 0; r < rows; r++, render(tick * speed)) {
+    const ts = eng.playheads[0].trackerState;
+    ends.forEach((lane, l) => lane.push(ts.voices[l].noteVolume * 64 / ts.volMax));
+  }
+  return ends;
+}
+
+/** Every row but those `rolls` says yes to ends within a step of `want`. */
+function endsAt(got, want, rolls, what) {
+  want.forEach((v, r) => { if (!rolls(r)) assert.ok(Math.abs(got[r] - v) <= 1.01, `${what}, row ${r}: ${got[r].toFixed(1)} for ${v}`); });
+}
+
+const atVolume48 = (b) => { b[b.length - 72 + 12] = 48; };
+
+test("xm2taud: Rxy remembers x and y each on its own, and R0y is the last x, not no change", () => {
+  // Measured in FT2.EXE (cs:0989): R12, R02, R82, R02 ends its rows at 45, 42, 42, 42; R30 keeps the 2.
+  const Q = 0x1a, R = 0x1b, qs = (...args) => {
+    const c = xmCells(Object.fromEntries(args.map((a, r) => [r, r ? [0, 0, 0, R, a] : [49, 1, 0, R, a]])));
+    return args.map((_, r) => c[r].fx.find(([op]) => op === Q)?.[1]);
+  };
+  assert.deepEqual(qs(0x12, 0x02, 0x82, 0x02), [0x1200, 0x1200, 0x8200, 0x8200]);
+  assert.deepEqual(qs(0x12, 0x30, 0x00), [0x1200, 0x3200, 0x3200]);
+  assert.deepEqual(qs(0x02, 0x03).map((a) => a >> 12), [0, 0], "nothing to remember: no change");
+});
+
+test("xm2taud: beside a volume in the volume column Rxy leaves the volume alone, and still remembers x", () => {
+  // FT2.EXE (cs:043C): 32 all through the row, then 31, 30, 29.
+  const Q = 0x1a, c = xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, 0x30, 0x1b, 0x12], 2: [0, 0, 0, 0x1b, 0x02] });
+  assert.deepEqual([c[1].volSel, c[1].vol, c[1].fx], [0, 128, [[Q, 0x0200]]]);
+  assert.deepEqual(c[2].fx, [[Q, 0x1200]]);
+  // A slide or a pan there changes nothing about it.
+  for (const vol of [0x92, 0xc4]) assert.deepEqual(xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, vol, 0x1b, 0x12] })[1].fx, [[Q, 0x1200]]);
+});
+
+test("xm2taud: the row after an Rxy says the volume FT2 is at, where Q left another", () => {
+  // R72 beside a note: FT2 strikes on 1, 3, 5 and ends at 6 of 48, Q on 2, 4 and at 12.
+  const SET = 0, TD = 0x0d, after = (cell) => { const c = xmCells({ 0: [49, 1, 0, 0x1b, 0x72], 1: cell }, atVolume48)[1]; return [c.volSel, c.vol, c.fx]; };
+  assert.deepEqual(after([0, 0, 0, 0, 0]), [SET, 24, []]);
+  assert.deepEqual(after([0, 0, 0, 0x0a, 0x02]), [SET, 24, [[TD, 0x0200]]], "beside a slide");
+  assert.deepEqual(after([0, 0, 0x62, 0, 0]), [SET, 24, [[TD, 0x0200]]], "the volume column's slide makes room");
+  assert.deepEqual(after([0, 0, 0x92, 0, 0]), [SET, 32, []], "a fine slide is in it");
+  assert.notEqual(after([49, 1, 0, 0, 0])[0], SET, "a note with an instrument number has its own");
+  // Nothing is said where the two agree.
+  assert.notEqual(xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, 0, 0x1b, 0x12], 2: [0, 0, 0, 0, 0] })[2].volSel, SET);
+});
+
+test("xm2taud: in a pattern loop a row is told a volume only if it has that one every time round", () => {
+  // Rows 1 and 2 are played twice. R62's two thirds are 11/16 in FT2: 48, 33, 22, 14; then 8, 5, 2.
+  const doc = parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], output: "/out.taud", onLog: () => {},
+    inputs: [{ path: "/in.xm", bytes: (() => { const b = makeXmSong([{ "0:0": [49, 1, 0, 0, 0], "1:0": [0, 0, 0, 0x1b, 0x62],
+      "1:1": [0, 0, 0, 0x0e, 0x60], "2:1": [0, 0, 0, 0x0e, 0x61], "5:1": [0, 0, 0, 0x0d, 0] },
+      { "0:0": [49, 1, 0, 0, 0] }]); atVolume48(b); return b; })() }] }));      // (D00, or FT2's E60 bug has it unrolled)
+  const c = ptCells(doc);
+  assert.notEqual(c[2].volSel, 0, "14 the first time and 2 the second");
+  assert.deepEqual([c[3].volSel, c[3].vol], [0, 8]);
+});
+
+test("xm2taud: the volume follows FT2 through rolls among everything else that moves it", () => {
+  // Random channels as FT2.EXE 2.09 played them: its realVol on each row's last tick.
+  const lanes = [
+    [[[49, 1, 151, 27, 226], [0, 0, 0, 0, 0], [0, 0, 0, 14, 209], [0, 0, 156, 27, 180], [0, 0, 0, 27, 228], [0, 0, 124, 27, 226], [0, 0, 0, 27, 2], [0, 0, 97, 27, 98], [0, 0, 0, 0, 0], [0, 1, 0, 27, 114], [0, 0, 200, 0, 0], [0, 1, 0, 0, 0], [49, 0, 159, 27, 49], [49, 0, 0, 27, 3]],
+      [64, 64, 64, 64, 64, 64, 64, 24, 24, 6, 6, 48, 43, 35]],
+    [[[49, 1, 0, 27, 5], [0, 0, 0, 27, 51], [0, 0, 34, 14, 210], [0, 0, 0, 27, 0], [0, 0, 45, 27, 101], [0, 0, 0, 0, 0], [0, 0, 125, 27, 96], [0, 0, 0, 27, 116], [0, 0, 0, 0, 0], [0, 0, 58, 27, 224], [49, 1, 0, 10, 13], [0, 0, 137, 27, 114], [0, 0, 122, 0, 0], [0, 0, 99, 27, 100]],
+      [48, 40, 18, 10, 29, 29, 44, 22, 22, 42, 0, 0, 50, 22]],
+    [[[49, 1, 0, 14, 193], [0, 0, 0, 12, 43], [0, 0, 0, 14, 180], [0, 0, 0, 27, 0], [0, 0, 0, 0, 0], [0, 0, 0, 12, 32], [0, 0, 122, 27, 226], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 27, 99], [0, 0, 0, 0, 0], [0, 0, 0, 27, 99], [0, 0, 0, 0, 0], [0, 0, 0, 14, 162]],
+      [0, 43, 39, 39, 39, 32, 64, 64, 64, 29, 29, 12, 12, 14]],
+    [[[49, 1, 0, 10, 64], [0, 0, 62, 0, 0], [0, 0, 25, 10, 8], [0, 0, 0, 27, 2], [0, 0, 0, 10, 2], [0, 0, 0, 27, 4], [0, 0, 0, 14, 147], [0, 0, 0, 27, 96], [0, 0, 40, 10, 64], [0, 0, 51, 0, 0], [0, 0, 123, 27, 85], [0, 0, 136, 0, 0], [0, 1, 0, 27, 4], [0, 0, 0, 0, 0]],
+      [64, 46, 0, 0, 0, 0, 0, 0, 44, 35, 64, 56, 32, 32]],
+    [[[49, 1, 0, 14, 196], [49, 1, 0, 27, 1], [0, 0, 0, 27, 2], [49, 1, 193, 14, 174], [0, 0, 0, 27, 80], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 147, 27, 100], [0, 0, 150, 14, 147], [0, 0, 0, 27, 3], [49, 1, 23, 27, 4], [0, 0, 0, 27, 53], [49, 0, 151, 0, 0], [0, 0, 0, 0, 0]],
+      [0, 48, 48, 62, 14, 14, 14, 11, 17, 6, 7, 3, 10, 10]],
+  ];
+  const cells = Object.fromEntries(lanes.flatMap(([rows], l) => rows.map((c, r) => [`${r}:${l}`, c])));
+  const bytes = makeXmSong([cells], { lanes: lanes.length });
+  atVolume48(bytes);
+  const got = volumeEnds(parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"],
+    inputs: [{ path: "/in.xm", bytes }], output: "/out.taud", onLog: () => {} })), lanes.length, 14);
+  lanes.forEach(([rows, want], l) => endsAt(got[l], want, (r) => rows[r][3] === 0x1b, `lane ${l}`));
+});
+
+test("the compilers' taud_roll is the engine's Q", () => {
+  // Speed 1, so a row is a tick: SET v and Q $x100 in a row without a note strikes at once.
+  const rows = Array.from({ length: 64 }, (_, r) => r * 4), at = [];
+  const eng = new TaudEngine();
+  const xs = Array.from({ length: 16 }, (_, x) => x), out = new Uint8Array(4 * TRACKER_CHUNK);
+  const doc = s3mDoc(Object.fromEntries(xs.flatMap((x) => [[`0:${x}`, NOTE], ...rows.slice(1).map((_, r) => [`${r + 1}:${x}`, { vol: 32, cmd: "Q", info: x << 4 | 1 }])])), { channels: xs, speed: 1 });
+  for (const cue of doc.songs[0].cues) xs.forEach((x) => { const p = doc.songs[0].patterns[cue[x] & 0x7fff]; if (!p) return;
+    rows.forEach((v, r) => { if (r) p.set([0, 0, 0, v, 0, 0x1a, 0, x << 4 | 1, 0, 0, 0, 0, 0, 0, 0, 0], r * 16); }); });
+  loadIntoEngine(eng, doc, 0);
+  eng.play(0);
+  const tick = SAMPLING_RATE * 2.5 / 125;
+  for (let r = 0; r < 64; r++) {
+    for (let n = r ? tick : tick / 2; n > 0; n -= TRACKER_CHUNK) eng.renderFrames(0, Math.min(n, TRACKER_CHUNK), out);
+    at.push(xs.map((x) => eng.playheads[0].trackerState.voices[x].noteVolume));
+  }
+  const theirs = JSON.parse(py.runPython(`import json, sys
+sys.path.insert(0, "/converters")
+import taud_common as C
+json.dumps([[C.taud_roll(x, v) for x in range(16)] for v in range(0, 256, 4)])`));
+  assert.deepEqual(at.slice(1), theirs.slice(1));
+});
+
+test("a module that jumps to its own cue beside a break is compiled", () => {
+  // B00 and a D30 in a pattern of 16 rows: the walk went on in row 30 of the same cue.
+  const cells = { "0:0": [49, 1, 0, 3, 0x20], "3:0": [60, 0, 0, 3, 0x20], "9:0": [0, 0, 0, 0x0b, 0], "9:1": [0, 0, 0, 0x0d, 0x30] };
+  const doc = parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], output: "/out.taud", onLog: () => {},
+    inputs: [{ path: "/in.xm", bytes: makeXmSong([cells, { "0:0": [49, 1, 0, 0, 0] }], { rows: 16 }) }] }));
+  assert.ok(doc.songs[0].cues.length >= 1);
+});
+
 test("xm2taud: the vibrato's memories are FT2's, which the volume column sets too", () => {
   // Each line measured in FastTracker 2.09 itself (its lanes' variables).
   const H = 0x11, K = 0x14, vib = (c) => c.fx.filter(([op]) => op === H || op === K);
@@ -3123,6 +3240,15 @@ test("it2taud: Q strikes nothing once the sample has run out", () => {
   assert.deepEqual(ops(short, rows).slice(0, 2), [[0, 0], [0, 0]], "Taud's would start it again");
 });
 
+test("it2taud: a Q whose y is 0, or that recalls nothing, strikes on every tick", () => {
+  // Recorded from IT.EXE 2.14p3: Q00 on a fresh channel, Q10, Q80 and the Q00 after it each strike six
+  // times in a row of six ticks. Taud's Q $x000 does nothing.
+  const args = (...infos) => laneCells(parseTaud(convert("q0.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
+    patterns: [infos.map((info, row) => ({ row, ch: 0, ...(row ? {} : { note: 60, smp: 1 }), cmd: 17, info }))] }) })), 0)
+    .slice(0, infos.length).map((c) => c.op === 0x1a ? c.arg : null);
+  assert.deepEqual(args(0x00, 0x10, 0x00, 0x80, 0x03, 0x00), [0x0100, 0x1100, 0x1100, 0x8100, 0x0300, 0x0300]);
+});
+
 test("it2taud: Pxy slides the channel's one pan, in 64ths, and stops at the edges", () => {
   const P = 16, X = 24, S = 19, A = 1;
   const run = (rows, more) => {
@@ -3503,6 +3629,42 @@ test("s3m2taud: Q strikes a sample that is over, but nothing after ^^^", () => {
   assert.deepEqual([cells[2].note, cells[2].fx], [0, [[Q, 0x0100]]]);
   assert.deepEqual(cells[0].fx, [[Q, 0x0700]]);
   assert.deepEqual([cells[5].note, cells[5].fx], [0, []]);
+});
+
+test("s3m2taud: the row after a roll says the volume ST3 is at, where Q left another", () => {
+  // ST3.EXE 3.21: Q62 twice takes 48 to 18 and 3 (its two thirds are 10/16), Q's to 21 and 6.
+  const at48 = { instruments: [{ ...SQ, volume: 48 }] }, SET = 0, TD = 0x0d;
+  const c = ptCells(s3mDoc({ 0: { ...NOTE, cmd: "Q", info: 0x62 }, 1: { cmd: "Q", info: 0x62 }, 3: { cmd: "D", info: 0x01 } }, at48));
+  assert.deepEqual([c[1].volSel, c[1].vol, c[1].fx], [SET, from64(18), [[Q, 0x6200]]]);
+  assert.deepEqual([c[2].volSel, c[2].vol], [SET, from64(3)]);
+  assert.deepEqual([c[3].volSel, c[3].vol, c[3].fx], [FINE, 0, [[TD, 0x0100]]], "said once");
+  const fine = ptCells(s3mDoc({ 0: { ...NOTE, cmd: "Q", info: 0x62 }, 1: { cmd: "D", info: 0x2f } }, at48))[1];
+  assert.deepEqual([fine.volSel, fine.vol, fine.fx], [SET, from64(20), []], "a fine slide is in it");
+  // x = 0 is no change here, and only Q00 recalls.
+  const x0 = ptCells(s3mDoc({ 0: { ...NOTE, cmd: "Q", info: 0x12 }, 1: { cmd: "Q", info: 0x02 }, 2: { cmd: "Q", info: 0x12 }, 3: { cmd: "Q", info: 0 } }, at48));
+  assert.deepEqual(x0.slice(0, 4).map((k) => k.fx[0]?.[1]), [0x1200, 0x0200, 0x1200, 0x1200]);
+});
+
+test("s3m2taud: a note without an instrument number after SCx sounds at the volume the channel had", () => {
+  // ST3's cut stops the voice (speed 0) and leaves avol at 48; Taud's takes the volume to 0.
+  const c = ptCells(s3mDoc({ 0: NOTE, 1: { cmd: "S", info: 0xc2 }, 3: { note: 0x42 } }, { instruments: [{ ...SQ, volume: 48 }] }));
+  assert.notEqual(c[2].volSel, 0, "nothing before the note: it would bring the old one back");
+  assert.deepEqual([c[3].volSel, c[3].vol], [0, from64(48)]);
+});
+
+test("s3m2taud: the volume follows ST3 through rolls, cuts and delays, which share a counter", () => {
+  // Random channels as ST3.EXE 3.21 played them (Sound Blaster): avol after each row. A row that cuts, and
+  // those up to the next note, are silent there whatever it says.
+  const lanes = [
+    [[[64, 1, 255, 17, 1], [64, 1, 255, 0, 0], [64, 1, 255, 17, 101], [66, 0, 255, 0, 0], [255, 0, 255, 17, 98], [255, 0, 255, 17, 114], [64, 1, 255, 17, 98], [255, 0, 255, 4, 248], [255, 0, 255, 17, 98], [255, 0, 255, 17, 99], [255, 0, 255, 4, 253], [255, 0, 255, 0, 0]],
+      [48, 48, 30, 30, 11, 1, 11, 3, 0, 0, 0, 0]],
+    [[[64, 1, 255, 17, 115], [255, 0, 53, 17, 117], [255, 0, 255, 0, 0], [255, 0, 255, 17, 96], [255, 0, 255, 19, 213], [66, 0, 255, 17, 228], [255, 0, 255, 19, 212], [255, 1, 255, 0, 0], [255, 0, 255, 17, 99], [64, 1, 255, 17, 4], [255, 0, 255, 0, 0], [255, 0, 60, 0, 0], [64, 1, 255, 17, 5], [255, 0, 255, 4, 143], [255, 0, 255, 17, 227], [66, 0, 255, 0, 0], [255, 0, 255, 4, 4], [255, 0, 255, 0, 0], [255, 0, 255, 17, 101], [255, 0, 255, 17, 2], [255, 0, 255, 17, 117], [255, 0, 255, 17, 144]],
+      [24, 26, 26, 26, 26, 39, 39, 48, 30, 48, 48, 60, 48, 56, 63, 63, 43, 43, 26, 26, 13, 13]],
+  ];
+  const rows = Object.fromEntries(lanes.flatMap(([cells], l) => cells.map(([note, inst, vol, cmd, info], r) => [`${r}:${l}`,
+    { ...(note === 255 ? {} : { note }), ...(inst ? { inst } : {}), ...(vol === 255 ? {} : { vol }), ...(cmd ? { cmd: String.fromCharCode(64 + cmd), info } : {}) }]).filter(([, c]) => Object.keys(c).length)));
+  const got = volumeEnds(s3mDoc(rows, { channels: [0, 1], instruments: [{ ...SQ, volume: 48 }] }), 2, 22);
+  lanes.forEach(([cells, want], l) => endsAt(got[l], want, (r) => cells[r][3] === 17, `lane ${l}`));
 });
 
 test("s3m2taud: of two row delays the first of ST3's channel order counts", () => {

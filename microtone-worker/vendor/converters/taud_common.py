@@ -949,7 +949,7 @@ class TaudLane:
       row that carries the command. The row after that one pauses Taud's
       (settle_glides, Z $D000), and a later 3xx goes on with it.
     """
-    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'g', 'hu', 'wide', 'glided', 'running')
+    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'hits', 'g', 'hu', 'wide', 'glided', 'running')
 
     def __init__(self):
         self.pitch = 0.0
@@ -957,6 +957,7 @@ class TaudLane:
         self.inst = 0
         self.active = False
         self.retrig = 0         # Q's countdown, which only a note beside a Q loads
+        self.hits = set()       # the ticks the last Q fitted strikes on (fit_retrig)
         self.g = 0              # G's memory (L reads it)
         self.hu = (0, 0)        # H's (K reads it)
         self.wide = 0           # LFO_S_WIDE while the last S $3x said so
@@ -1034,7 +1035,7 @@ class TaudLane:
         one twice as fast. Between equals, the interval that leaves the
         countdown ready for tick `then` of the next row with a Q, then the
         plainest. 0 where leaving Q out comes nearer. Moves the countdown."""
-        want = set(want)
+        want, self.hits = set(want), set()
         first = min(want, default=0)
         plain = first - load if load is not None else min(
             (b - a for a, b in zip(sorted(want), sorted(want)[1:])), default=first)
@@ -1046,10 +1047,10 @@ class TaudLane:
             late = abs(count - 1 - then) if then is not None else 0
             key = (miss, late, y != plain, y)
             if best is None or key < best[0]:
-                best = (key, count)
+                best = (key, count, hits)
         if best[0][0] > len(want):
             return 0
-        self.retrig = best[1]
+        self.retrig, self.hits = best[1:]
         return best[0][3]
 
 
@@ -1079,15 +1080,73 @@ def settle_retrigs(rows: list) -> None:
         last = None
 
 
+#: How far apart two levels of 0…255 may stand and be one volume of 0…64.
+ROLL_NEAR = 2
+
+
+def taud_roll(x: int, vol: int) -> int:
+    """A note volume of 0…255 after one strike of Q $xy00 (the engine's
+    te_apply_retrig_vol_mod)."""
+    x &= 0xF
+    if x in (0, 8):
+        return vol
+    if x in (6, 7, 0xE, 0xF):
+        vol = {6: vol * 2 // 3, 7: vol // 2, 0xE: vol * 3 // 2, 0xF: vol * 2}[x]
+    else:
+        vol += 4 * ((1 << x - 9) if x > 8 else -(1 << x - 1))
+    return max(0, min(VOL_MAX, vol))
+
+
+def settle_roll_volumes(rows: list) -> dict:
+    """What a roll leaves behind it, for one lane. A tracker's roll and the Q
+    that stands in for it can end a row at different volumes: Q strikes once
+    fewer (settle_retrigs), or rounds its two thirds another way. The next row
+    whose volume column is free then says where the tracker stands, or the lane
+    stays too loud until something else sets it. (So it does after a note cut
+    that moves Taud's volume and not the tracker's: ScreamTracker 3's SCx.)
+
+    `rows` in play order, those of a pattern loop as often as they are played,
+    each a dict; levels are 0…255:
+
+    - `key`: its cell;
+    - `start`: the tracker's level once the row's first tick has set or finely
+      slid it, before any strike;
+    - `fine`: that fine slide, which Taud's cell makes too;
+    - `said`: Taud's cell sets the level by itself;
+    - `free`: its volume column can be made to say `start`;
+    - `play`: Taud's level after the row, from its level at `start`.
+
+    Returns {key: the level to say}. A cell played at several levels says none:
+    the next one that can does."""
+    starts, told = {}, {}
+    for row in rows:
+        starts.setdefault(row['key'], set()).add(row['start'])
+    while True:
+        level, more = None, False
+        for row in rows:
+            key = row['key']
+            if level is None or row['said'] or key in told:
+                level = row['start']
+            else:
+                level = max(0, min(VOL_MAX, level + row['fine']))
+                if row['free'] and abs(level - row['start']) > ROLL_NEAR and len(starts[key]) == 1:
+                    level = told[key] = row['start']
+                    more = True
+            level = row['play'](level)
+        if not more:                # (one said in a loop's later pass is said in its first)
+            return told
+
+
 # ── A Taud cell in the making ────────────────────────────────────────────────
 
 class LaneCell:
     """`fx` holds up to two (op, arg)."""
-    __slots__ = ('note', 'inst', 'vol', 'pan', 'fx', 'glide')
+    __slots__ = ('note', 'inst', 'vol', 'pan', 'fx', 'glide', 'level')
 
     def __init__(self):
         self.note, self.inst, self.vol, self.pan, self.fx = NOTE_NOP, 0, COL_EMPTY, COL_EMPTY, []
         self.glide = None       # its tone portamento's GlidePass
+        self.level = None       # its row for settle_roll_volumes
 
     def add(self, op: int, arg: int, front: bool = False) -> bool:
         if op == TOP_NONE:
@@ -2067,7 +2126,7 @@ def rows_as_played(pat_bin: bytes, lanes: int, lengths: list, speed: int) -> lis
                     if op == TOP_A:
                         tempo = arg >> 8 or tempo
                     elif op == TOP_B:
-                        cmds.append((lane, 'B', arg))
+                        cmds.append((lane, 'B', 1))         # out of the one cue walked here, wherever to
                     elif op == TOP_C:
                         cmds.append((lane, 'C', arg & 0xFF))
                     elif arg >> 12 == 0x6:

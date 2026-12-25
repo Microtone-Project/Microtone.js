@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.5.0 (2026-12-23)
+## Version 5.5.0 (2026-12-26)
 
 **A sampled piano can now be played with its pedal**: six new effect commands set a lane's modulation wheel, breath, aftertouch, foot pedal and sustain pedal, and soundfont instruments answer them.
 
@@ -116,6 +116,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - IT: a sample offset without a note, or after a note-off, no longer jumps in the sound that plays, and slides in the volume column wait for a note delay beside them.
 - Export .IT leaves out sample offsets on rows without a note, which Impulse Tracker ignores, and tells you how many.
 - Rows held by a pattern delay slide as far as in the original tracker, and `E9x` and `Rxy` strike on its ticks wherever `Q` can.
+- Fixed: in an imported `.xm` or `.s3m`, a retrigger that changes the volume (`Rxy`, `Qxy`) could leave the note louder or quieter than the original tracker does, until the next volume command. The row after it now says the right volume.
+- Fixed: in an imported `.xm`, `Rxy` beside a volume in the volume column changed the volume. FastTracker 2 puts that volume back at every strike.
+- Fixed: `Qx0` did nothing in an imported `.it`. In Impulse Tracker it strikes on every tick.
+- The [Conversion Notes](docs.html#conversion) compare what each digit of a retrigger means in ProTracker, ScreamTracker 3, FastTracker 2, Impulse Tracker and MilkyTracker. In FastTracker 2 `R0y` repeats the last volume change; in Taud, `Q $0y00` never changes the volume.
 - **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
 - Fixed: **Shorten song…** left out notes from busy lanes even with free lanes to spare: in a run with a note on every row, every fourth one. It now uses them all, switches the project to 64 lanes where 32 are too few, and says how many notes it had to leave out if any.
 - Fixed: **Shorten song…** played notes too early where a shortened row came out longer than 16 ticks, the furthest a note delay reaches. Its default tempo choice is now **Speed, then BPM**, which picks a speed that keeps them on time.
@@ -202,6 +206,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **The interface zoom has two more steps, 120% and 133%.**
 
 - The **− 100% +** control in the top bar now goes 110%, 120%, 125%, 133%, 150%.
+- Fixed: at a large zoom or in a short window, the text of the About box, which opens from the Microtone name in the top bar, was cut off by a blank band beside **Close**.
 
 **A new button in the Welcome page's Sites we like row: Calcophony.**
 

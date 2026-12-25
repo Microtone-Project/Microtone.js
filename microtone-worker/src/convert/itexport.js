@@ -463,8 +463,8 @@ function effectColumn(cell, st, ctx) {
       return { fx: fx("O"), arg: clamp(Math.round(from / 256), 1, 0xff) };
     }
     case OP.OP_Q: {
-      // A Taud Q whose interval is 0 is ignored, memory and all; IT's would
-      // recall its interval.
+      // A Taud Q whose interval is 0 is ignored, memory and all; IT's strikes
+      // on every tick (IT_M_EFF.INC CommandQ).
       if (a !== 0 && ((a >>> 8) & 0xf) === 0) { rounded(); return null; }
       return { fx: fx("Q"), arg: hi };
     }
