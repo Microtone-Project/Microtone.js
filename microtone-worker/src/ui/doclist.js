@@ -47,7 +47,7 @@ export const DOCS = [
   },
   {
     id: "conversion", title: "Conversion Notes", file: "TAUD_CONVERSION_NOTES.md",
-    description: "How MOD, S3M, XM, IT, MIDI with SoundFont and other music formats become Taud songs: what maps cleanly, what has to be approximated, and the traps.",
+    description: "How MOD, S3M, XM, IT, MIDI with SoundFont and other music formats are compiled into Taud songs: what maps cleanly, what has to be approximated, and the traps.",
   },
   {
     id: "archive", title: "Sound Archive", file: "TAUD_SOUND_ARCHIVE.md",

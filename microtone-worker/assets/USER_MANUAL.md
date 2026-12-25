@@ -77,8 +77,8 @@ and the editor snaps entry, display and stepping to that table's degrees. See
 
 ### Opening and creating projects
 
-- **Drop a file anywhere** on the window, or use **Open…** in the top bar. `.taud` (full project) is the native format of the Microtone. Tracker modules (`.mod`, `.s3m`, `.xm`, `.it`, `.mon`) and AdLib songs (`.ims`, `.sop`, and `.imac` from The IMS Archive) are converted on the fly.
-- **Import MIDI…** converts a `.mid` file through a SoundFont — see [Importing music](#importing-music).
+- **Drop a file anywhere** on the window, or use **Open…** in the top bar. `.taud` (full project) is the native format of the Microtone. Tracker modules (`.mod`, `.s3m`, `.xm`, `.it`, `.mon`) and AdLib songs (`.ims`, `.sop`, and `.imac` from The IMS Archive) are compiled into Taud as they open.
+- **Import MIDI…** compiles a `.mid` file through a SoundFont — see [Importing music](#importing-music).
 - **A Motif program** (`.tml`) opens in the Motif view, which builds it into a project — see [Motif](#motif-shift-f7).
 - **New…** opens the New Project wizard, which collects every song setting before the blank project is built:
   - **Tempo** — BPM (25–1048) and speed (ticks per row, 1–127), with a live *blinkenlights* strip previewing the feel of that tempo.
@@ -1720,7 +1720,7 @@ Underneath, the panel names what it found — and these are the things worth
 knowing about, because none of them are visible from the list:
 
 - **Overlapping samples.** Two rows can be different windows onto one recording: the same bytes with different lengths, loop points or rates. Editing either one rewrites the other, which is why the Sample Lab refuses to *change the length* of a sample whose bytes another sample overlaps. A stereo sample's own two channels are not an overlap — it is one sample occupying two spans.
-- **Samples pointing outside the pool.** Versions of Microtone before 5.4.3 could leave a few junk instrument records in projects converted long ago, usually up at the top of the slot range, whose sample pointers land far outside the pool. They appear in the list looking like ordinary samples and they play nothing. [Housekeeping](#housekeeping) drops them.
+- **Samples pointing outside the pool.** Versions of Microtone before 5.4.3 could leave a few junk instrument records in projects imported long ago, usually up at the top of the slot range, whose sample pointers land far outside the pool. They appear in the list looking like ordinary samples and they play nothing. [Housekeeping](#housekeeping) drops them.
 - **Gaps.** Deleting a sample, or replacing one with something that no longer fits its old span, leaves a hole. A new sample is fitted into the first hole big enough for it, so holes are reused rather than wasted — but a pool full of small holes can refuse a large sample while showing plenty free, and the panel gives you the largest run so you can see that coming. **Defragment sample memory** in [Housekeeping](#housekeeping) closes them all up into one run at the top.
 - **Leftover audio.** Freeing bytes does not always blank them, and bytes nothing points at still travel inside the project file. Housekeeping sweeps them.
 
@@ -1821,7 +1821,7 @@ resampling are still reversible.
   - **Import N chunks** lands every kept chunk as its own sample + instrument, named `name 1…N`, in a single undo step.
 - **Chord…** opens the [chord maker](#the-chord-maker) on the take.
 - **Mono / Stereo** — a stereo file or recording opens as a stereo take: two lanes, and every tool applies to both channels (Normalise uses one shared factor, so the image survives; transient detection listens to the mono fold). The **→ Mono** button folds the take down to one channel, halving what it will cost in the pool; **→ Stereo** splits a mono take back into a pair. Both are ordinary Lab edits — Ctrl+Z undoes them.
-- **Rate and the frame budget** — the info line always shows what will land in the pool: each chunk is resampled to the target rate (32 kHz ceiling — a sample can hold 65535 frames, and 32 kHz is also the rate the TSVM device plays the file back at) with a band-limited Kaiser-sinc resampler (the same kernel the converters use), and anything still longer than 65535 frames is squeezed to fit with the rate following, preserving pitch. Both steps are irreversible once imported, which is exactly why the Lab shows them first — crop or chop until the numbers read the way you want.
+- **Rate and the frame budget** — the info line always shows what will land in the pool: each chunk is resampled to the target rate (32 kHz ceiling — a sample can hold 65535 frames, and 32 kHz is also the rate the TSVM device plays the file back at) with a band-limited Kaiser-sinc resampler (the same kernel the compilers of imported songs use), and anything still longer than 65535 frames is squeezed to fit with the rate following, preserving pitch. Both steps are irreversible once imported, which is exactly why the Lab shows them first — crop or chop until the numbers read the way you want.
 - **In the Samples view itself** — with Settings → User interface → **Sample Lab in the Samples view** on, the Lab IS the Samples view's picture of the selected sample, with no dialog around it. Its **Revert** drops the edits made there and puts the sample back as it is; **Replace** and **Import as new** commit as below, and the Lab starts again on what is there now.
 - **Committing** — **Import as new** always mints new samples and instruments. **Replace** appears when the Lab was opened on a sample already in the project and writes the edit back over it, carrying every instrument bound to it along; see [Samples](#samples-f4) for what it will and will not do in place. When the Lab opened on a pooled sample, its loop region is shaded on the waveform and moves with your edits, so you can see where Replace will leave it.
 
@@ -3034,7 +3034,7 @@ choose how the panning column reads.
 - **An 8-bit volume column.** Volumes run 00–FF, and the column's own slides can move by a single unit per tick. Effect-column volume slides (`D`, `K`, `L`, `N`) move four units for each step of their argument, the pace a tracker's step of 1 in 64 had.
 - **A fine note.** 65536 steps per octave (see [The pitch system](#the-pitch-system-65536-tet)).
 - **A panning column as wide as the song needs.** In a stereo song it is two digits, `00` left to `FF` right. In a planar song it is the **angle**, three digits: `000` left, `080` front, `100` right, `180` behind. In a spatial song it carries the **height** (two digits, signed: `00` ear level, `40` = +45°, `C0` = −45°) followed by the **angle** (three digits: `000` left, `080` front, `100` right, `180` behind). The height is drawn in its own colour so the two numbers never read as one, and in a **spatial** song a placed source states its height even when it is `00` — on the sphere, ear level is a position you chose, not an absent value (a planar song has no height to state, and a slide leaves the field unused, so both show dots there). A `Z` slide on the same row turns the column into that slide's *target*, so the source travels there instead of jumping.
-- **A second effect column.** Every cell carries two effect slots, and the second runs straight after the first on every row and every tick — so two commands that would fight over one column can both be written. Converters use it so nothing from a source file has to be discarded; you can write it yourself the same way you write the first one.
+- **A second effect column.** Every cell carries two effect slots, and the second runs straight after the first on every row and every tick — so two commands that would fight over one column can both be written. The compilers of imported songs use it so nothing from a source file has to be discarded; you can write it yourself the same way you write the first one.
 
 #### Showing the second effect
 
@@ -3216,7 +3216,7 @@ your account remains active.
 ### Import and export
 
 - **Import Taud/Module…** — bring a file from your real disk into OPFS, in the folder on show.
-- **Import MIDI…** — convert a MIDI file and save the result straight into OPFS, in the folder on show.
+- **Import MIDI…** — compile a MIDI file and save the result straight into OPFS, in the folder on show.
 - **Demo songs…** — open one of the bundled projects; see [Demo songs](#demo-songs).
 - **Export ⬇** — download the project as a `.taud` file.
 - **Export audio…** — render the current song offline through the same engine. Pick a target from the pictures, a sample rate and a maximum length (songs that never HALT stop at the cap). Every target is the same song re-rendered, not a downmix stage bolted on the end:
@@ -3603,7 +3603,7 @@ A mistake stops the build and is listed under the editor with its line and colum
 
 An `instrument` comes from one of eight places:
 
-- **A soundfont preset**, by bank and program number, built into the project by the same converter **Import MIDI…** uses. A song plays from the bundled GeneralUser GS unless it names another `soundfont` (an `.sf2` or a `.tsar`); then the app asks for that file the first time it is needed in a session.
+- **A soundfont preset**, by bank and program number, built into the project by the MIDI compiler **Import MIDI…** uses. A song plays from the bundled GeneralUser GS unless it names another `soundfont` (an `.sf2` or a `.tsar`); then the app asks for that file the first time it is needed in a session.
 - **An instrument pack** — a `.tsii` bank, or a whole project — by its slot number there or its name. The app asks for the file the first time a build needs it. This is how a song plays instruments a program cannot make: samples you processed yourself, presets from several soundfonts, anything you built in the Instruments view.
 - **A waveform**: one cycle of a sine, a triangle, a saw, a square, noise or one of OPL's eight, looped and tuned, with an envelope if you give it one.
 - **An OPL chip**: one channel of the YM3812 / YMF262, written field for field as the Instruments view's OPL tab shows it — the kind (two or four operators, or one of the chip's five drums), the connection, the feedback, and each operator's multiple, level, envelope and waveform.
@@ -3620,9 +3620,16 @@ The same program always builds the same project. Every random choice is keyed to
 
 ## Importing music
 
-All conversion runs **inside your browser** — the canonical Taud converter
-scripts execute under a bundled Python runtime. The first import boots the
-runtime (a few seconds); a progress popup streams the converter's log.
+Songs in other formats are not copied across cell by cell: they are
+**compiled**. The compiler for a module plays it through as its own tracker
+would, follows every jump, break and pattern loop, and writes the Taud song that
+comes nearest to what it hears; a MIDI file or an AdLib song, which has events
+instead of rows, is given a row grid first. The [Conversion Notes](TAUD_CONVERSION_NOTES.md) say
+what each format brings and what it leaves behind.
+
+It all runs **inside your browser**: the compilers are scripts that execute
+under a bundled Python runtime. The first import boots the runtime (a few
+seconds); a progress popup streams the compiler's log.
 
 ### MIDI
 
@@ -3645,12 +3652,12 @@ A few options shape the conversion:
 
 - **Rows/beat** — pins the pattern grid. *Auto* picks it from the time signatures and note onsets.
 - **Realign tempo grid** (*Off* by default) — for a MIDI whose declared tempo has nothing to do with the music inside it. These files play at the right speed but are written on the wrong grid: a beat comes out 1.2 or 1.35 quarter notes long, so bar lines land mid-phrase, the row highlighting bands against nothing, and no rows-per-beat setting can rescue it. Turning this on rescales the whole timeline onto the real tempo. Nothing plays faster or slower and no note moves against another — only the grid underneath them changes, so the imported song ends up with bars and beats where the music has bars and beats. *Detect it from the note timing* works the beat out from where the notes actually fall, and the import log says which tempo it settled on and what the other readings of the same grid were; a file already on its own grid is left completely untouched, and one whose notes sit on no grid at all is refused rather than guessed at. **…or the real tempo** takes a number instead and wins over the detector — that is the box to use when you know what the piece is really at, and it is the only thing that helps when the timing is fine and the tempo *number* alone is wrong, since that mistake leaves no trace in the notes for anything to find. If the grid is right but the playing is sloppy, that is **Quantise timing** below; the two work together, in that order.
-- **Keep duplicate patterns** (off by default) — the converter normally stores one copy of each distinct pattern and points every cue that repeats it at that same copy, so a song that plays the same bar eight times spends one pattern on it (and a column that is silent all the way through costs exactly one for the whole song). That is compact, but it also means editing such a pattern in one cue changes it in every cue that shares it — the [Patterns](#patterns-f3) view names the cues that would follow along. Tick this box and each cue gets its own private patterns, so the import behaves like something you tracked by hand. The music is note-for-note identical either way; only the pattern count differs, and duplicates cost almost nothing on disk because they compress away.
-- **Quantise timing** (*Off* by default) — snaps every note onset onto a beat grid. A MIDI that was **played** rather than stepped in carries its performance in the sub-row note delays the converter writes, and quantising throws those away: swing, flams, grace notes and any deliberate push or drag go with the mistakes. That is why it is off. When a sloppy take is what you have, *Auto* snaps to the subdivision the piece already uses, *Tracker rows* snaps to the pattern grid itself (after which no note needs a delay at all), and the fractions snap to a fixed beat division. Both ends of every note are snapped, the onset and the release, so a quantised note lasts a whole number of grid steps rather than keeping the ragged release it was played with. Notes shorter than half a step stay as short as the grid can hold them, so a drum hit or a grace note is not fattened into a sixteenth; where that leaves two strikes of the same key on one grid point, they become the one strike they now are.
+- **Keep duplicate patterns** (off by default) — the compiler normally stores one copy of each distinct pattern and points every cue that repeats it at that same copy, so a song that plays the same bar eight times spends one pattern on it (and a column that is silent all the way through costs exactly one for the whole song). That is compact, but it also means editing such a pattern in one cue changes it in every cue that shares it — the [Patterns](#patterns-f3) view names the cues that would follow along. Tick this box and each cue gets its own private patterns, so the import behaves like something you tracked by hand. The music is note-for-note identical either way; only the pattern count differs, and duplicates cost almost nothing on disk because they compress away.
+- **Quantise timing** (*Off* by default) — snaps every note onset onto a beat grid. A MIDI that was **played** rather than stepped in carries its performance in the sub-row note delays the compiler writes, and quantising throws those away: swing, flams, grace notes and any deliberate push or drag go with the mistakes. That is why it is off. When a sloppy take is what you have, *Auto* snaps to the subdivision the piece already uses, *Tracker rows* snaps to the pattern grid itself (after which no note needs a delay at all), and the fractions snap to a fixed beat division. Both ends of every note are snapped, the onset and the release, so a quantised note lasts a whole number of grid steps rather than keeping the ragged release it was played with. Notes shorter than half a step stay as short as the grid can hold them, so a drum hit or a grace note is not fattened into a sixteenth; where that leaves two strikes of the same key on one grid point, they become the one strike they now are.
 - **Import stereo instruments in stereo** (off by default) — SoundFont instruments built from a stereo sample pair normally arrive mixed down to mono. Tick this to keep both channels as a [stereo sample](#stereo-samples); it doubles what each such instrument costs in the pool, so a big bank makes a bigger project. The same option appears on the **Import MIDI…** dialog and on the SoundFont preset picker (Instruments → Import…).
 - **Trim unused patches** (off by default) — each SoundFont preset is imported with its **whole** key/velocity zone map, so an imported instrument stays playable across the entire keyboard, not just at the notes this particular song happens to use. The extra zones are inert: the song sounds exactly the same either way. Tick the box to keep only the zones the song triggers, which makes the bank considerably smaller. You can always trim later with **Project → Housekeeping → Cleanup instrument patches**.
 
-  One caveat worth knowing, through an `.sf2`: the converter's sample pool is capped at 256 MB, and
+  One caveat worth knowing, through an `.sf2`: the compiler's sample pool is capped at 256 MB, and
   when a bank overflows it, *every* sample is resampled down to fit — costing
   audio quality across the whole song. Almost every MIDI stays well under the cap
   untrimmed; trimming still makes the project much smaller.
@@ -3659,7 +3666,7 @@ A few options shape the conversion:
 
 ### Tracker modules
 
-`.mod`, `.s3m`, `.xm`, `.it` and `.mon` files convert directly — just open or
+`.mod`, `.s3m`, `.xm`, `.it` and `.mon` files compile directly — just open or
 drop them. An `.it` whose samples are stereo keeps them as
 [stereo samples](#stereo-samples) — the other formats have no stereo samples to
 begin with.
@@ -3712,12 +3719,12 @@ instrument that is not a sample silences the part until one is selected again.
 every variant of it that was found — a revision, a slightly different copy,
 another person's arrangement — each with the bank and lyrics it travelled with.
 Open one and Microtone lists the `.ims` and `.sop` songs inside; pick one and it
-is converted as above, with its own variant's bank. A variant that holds only a
-`.rol`, `.kis` or `.ong` is not offered, as there is nothing to convert it with.
+is compiled as above, with its own variant's bank. A variant that holds only a
+`.rol`, `.kis` or `.ong` is not offered, as there is nothing to compile it with.
 
 The conversion sets its own tempo and speed: the row grid comes from the song's
 own timing, and the tick is made as short as the tempo register allows, because
-the tick is what the envelope resolution is. A converted song therefore shows a
+the tick is what the envelope resolution is. A compiled song therefore shows a
 much higher BPM and a much larger speed than a tracker module would — 480 BPM at
 speed 8 is one row every 62 ms, exactly as before.
 

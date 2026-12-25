@@ -192,7 +192,7 @@ page has its own codec behind it, for a request that fails. Here, trip included,
 - **The trip is most of it**: the library alone packs the 256 MiB in 0.36 s. A
   request's body goes as a `Blob`, which Chromium sends about five times
   faster than the same bytes as an array.
-- **The converters' output too.** They gzip at level 9 under Pyodide (a full
+- **The compilers' output too.** They gzip at level 9 under Pyodide (a full
   256 MiB pool takes 21 s even in native Python), for the page to unpack at
   once. On the desktop their worker sends the big sections here
   (`src/convert/shellzstd.py`): 0.45 s became 0.07 s for a 16 MiB pool.

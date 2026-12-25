@@ -61,7 +61,7 @@ Four payloads are compressed independently: the sample and instrument image, and
 | gzip | `1F 8B 08` | Universally supported; the safe default for writers |
 | zstd | `28 B5 2F FD` | Usually smaller, especially on sample images |
 
-A decoder **MUST** sniff the magic rather than assume a codec, because a single file **MAY** mix them — the reference converters compress each payload both ways and keep whichever came out smaller. A writer **MAY** emit either; gzip is **RECOMMENDED** when the reading side is unknown.
+A decoder **MUST** sniff the magic rather than assume a codec, because a single file **MAY** mix them — the reference [compilers](TAUD_CONVERSION_NOTES.md#why-a-compiler) compress each payload both ways and keep whichever came out smaller. A writer **MAY** emit either; gzip is **RECOMMENDED** when the reading side is unknown.
 
 Decompressed sizes are implied by the surrounding structures (see each section), so a decoder that needs to pre-allocate can do so without trial decompression.
 
@@ -76,7 +76,7 @@ Fixed 32 bytes, always at file offset 0.
 | 9 | `U8` | Number of songs in the song table (0 for `.tsii`) |
 | 10 | `U32` | Compressed size of the sample and instrument image (0 for `.tpif`) |
 | 14 | `U32` | Absolute offset to Project Data; 0 when absent |
-| 18 | `Byte[14]` | Tracker / converter signature, space-padded |
+| 18 | `Byte[14]` | Tracker / compiler signature, space-padded |
 
 A file whose magic does not match is **INVALID**.
 
@@ -284,7 +284,7 @@ Two rules for a row that also moves the lane:
 
 #### Effect 2
 
-A second effect, with the same opcode and 16-bit argument encoding as the first, applied **after** it on every pass — the row pass and each tick pass alike. Where two effects would write the same lane state, the second therefore lands last. It exists so that a converter is not forced to discard one of two simultaneous source commands.
+A second effect, with the same opcode and 16-bit argument encoding as the first, applied **after** it on every pass — the row pass and each tick pass alike. Where two effects would write the same lane state, the second therefore lands last. It exists so that a compiler is not forced to discard one of two simultaneous source commands.
 
 An editor **MAY** leave it out of its display — it is the only cell field that carries no meaning unless a song actually writes one, and it costs a sixth column in the widest row on screen. An editor that hides it **MUST** still preserve it through every copy, paste and block operation the hidden column is not part of; silently dropping a command the file declares is **NOT** conforming. Microtone.js hides it by default and exposes it per lane.
 
@@ -385,7 +385,7 @@ Reader rules:
 - The flow instruction is word 0's if word 0 carries one, otherwise word 1's.
 - `b30 == $01` with `b31` not matching `01xxxxxx` decodes as a plain HALT. Historic documentation assigned `00000001 00xxxxxx` to a "fade out then stop" instruction; it was never implemented and is now **RESERVED**.
 
-Converters place the HALT on the **last active cue**, not in an empty cue appended after it, so playback stops as the last row completes rather than after a silent 64-row gap.
+Compilers place the HALT on the **last active cue**, not in an empty cue appended after it, so playback stops as the last row completes rather than after a silent 64-row gap.
 
 ### 6.3 Legacy version-1 cue sheet
 
@@ -501,7 +501,7 @@ The combined 12-bit value drives a per-tick decay of the voice's fadeout multipl
 | 0 | **No fade.** The voice rings until the envelope, the sample end or a note cut ends it |
 | 1…1023 | Graduated fade, completing in `1024 ÷ stored` ticks |
 | 1024 | Exactly one tick — the canonical "kill on key-off" |
-| 1025…4095 | Also a one-tick cut; the headroom lets converters pass through out-of-range source values without saturating early |
+| 1025…4095 | Also a one-tick cut; the headroom lets compilers pass through out-of-range source values without saturating early |
 
 At the default 50 Hz tick rate: stored 1 ≈ 20.5 s, stored 32 ≈ 640 ms, stored 1024 ≈ 20 ms.
 
@@ -539,7 +539,7 @@ Types 0…3 and the three Actions are ImpulseTracker's; FT2-sourced instruments 
 
 #### Byte 171 versus byte 196
 
-These are two different volume axes and converters routinely get them confused:
+These are two different volume axes and compilers routinely get them confused:
 
 - **Byte 171, instrument global volume**, is a continuous multiplier on every output sample of the voice. It is orthogonal to the volume column and to `Mxx`/`Nxx`.
 - **Byte 196, default note volume**, seeds the *per-note* volume axis at trigger time, and any explicit volume-column SET on the trigger row overrides it. The stored 0…255 rescales to the engine's 0…63 note-volume range.
@@ -597,7 +597,7 @@ Wrap priority, evaluated every tick:
 
 A single-point sustain (the FT2 idiom) is encoded as `sus_start == sus_end`. A sustain *loop* (the IT idiom) uses `sus_start <= sus_end`. There is no separate "release loop": once sustain releases, the LOOP region — if any — captures the playhead when it walks into that range.
 
-The **`P` bit is the sole presence signal.** A converter **MUST** set `P = 1` whenever it emits envelope nodes, regardless of whether the source enables any wrap. `P = 0` means the source had no envelope of this kind at all: the node array is **IGNORED**, and the engine plays at unity envelope volume, reads pan from the lane value and cutoff/pitch from the sample defaults. `P = 1` means the envelope is evaluated every tick even when neither wrap is enabled — that is the IT idiom for envelope-driven decay tails and shaped attacks. Files written before 2026-05-06 predate the `P` bit and will not have their envelopes evaluated; they need re-converting from source. The volume envelope was read regardless of `P` until 2026-10-06, so a volume envelope an editor let be shaped without setting the bit now plays flat until it is marked present.
+The **`P` bit is the sole presence signal.** A compiler or a converter **MUST** set `P = 1` whenever it emits envelope nodes, regardless of whether the source enables any wrap. `P = 0` means the source had no envelope of this kind at all: the node array is **IGNORED**, and the engine plays at unity envelope volume, reads pan from the lane value and cutoff/pitch from the sample defaults. `P = 1` means the envelope is evaluated every tick even when neither wrap is enabled — that is the IT idiom for envelope-driven decay tails and shaped attacks. Files written before 2026-05-06 predate the `P` bit and will not have their envelopes evaluated; they need re-converting from source. The volume envelope was read regardless of `P` until 2026-10-06, so a volume envelope an editor let be shaped without setting the bit now plays flat until it is marked present.
 
 The two pitch/filter slots (bytes 19/121/193 and 197/201/199) are distinguished by their own `m` bits. A record whose two slots claim the same role is **INVALID**. IT and XM instruments fill one slot and leave the other absent; SoundFont instruments, whose single modulation envelope drives pitch *and* filter simultaneously, use both.
 
@@ -1466,9 +1466,9 @@ A player that knows nothing of modes plays every file as mode 0. A mode-0 file n
 
 A patch whose version byte has bit 6 set is a **fallback**: it sounds only where no ordinary patch contains the trigger, and it is never an alternative. Its use is the **stereo base**: the base record cannot carry a second channel, so an instrument whose own sample is stereo carries a full-range patch over that sample with its `s` block, standing in for the base record. As a fallback it keeps that meaning wherever it sits in the list and whatever the mode, where an ordinary patch covering the whole keyboard would win every trigger in mode 0 and take turns with every zone in modes 1 and 2. A fallback that ordinary patches cover entirely can never sound.
 
-**A pitch range runs through the whole of its last unit.** A trigger's pitch may lie between two note words — a cell's note carries four more bits ([§5.1](#note-words)) — so the inclusive end `E` of a range means every pitch below `E + 1`: a trigger at pitch `p` is inside `S`…`E` when `S ≤ p < E + 1`. Two zones written `…$4FFF` and `$5000…` therefore meet, with no pitch between them that belongs to neither. The same holds for a layer's and an operator's range ([§7.4](#7-4-metainstrument-records)), and a range whose bounds are extended ([§9.18](#9-18-ipit-pitch-extensions)) is tested the same way one step finer. The "no override" sentinels let a converter that has no per-sample data for one axis defer to the base record.
+**A pitch range runs through the whole of its last unit.** A trigger's pitch may lie between two note words — a cell's note carries four more bits ([§5.1](#note-words)) — so the inclusive end `E` of a range means every pitch below `E + 1`: a trigger at pitch `p` is inside `S`…`E` when `S ≤ p < E + 1`. Two zones written `…$4FFF` and `$5000…` therefore meet, with no pitch between them that belongs to neither. The same holds for a layer's and an operator's range ([§7.4](#7-4-metainstrument-records)), and a range whose bounds are extended ([§9.18](#9-18-ipit-pitch-extensions)) is tested the same way one step finer. The "no override" sentinels let a writer that has no per-sample data for one axis defer to the base record.
 
-The IT and XM formats do not define a velocity axis; those converters leave the volume range at 0…63. SoundFont does, but its velocity is not an amplitude, and the volume range is: it is a range of **note volume**, which the engine plays as linear amplitude. A SoundFont converter therefore carries a zone's velocity range through the SoundFont's own velocity curve, onto the note volumes that sound at those velocities' loudness ([Conversion Notes §7.4](TAUD_CONVERSION_NOTES.md#7-4-soundfont-presets-to-taud-instruments)). Rounding velocity linearly onto 0…63 instead makes a volume choose the layer the SoundFont plays at a different loudness.
+The IT and XM formats do not define a velocity axis; their compilers leave the volume range at 0…63. SoundFont does, but its velocity is not an amplitude, and the volume range is: it is a range of **note volume**, which the engine plays as linear amplitude. A SoundFont converter therefore carries a zone's velocity range through the SoundFont's own velocity curve, onto the note volumes that sound at those velocities' loudness ([Conversion Notes §7.4](TAUD_CONVERSION_NOTES.md#7-4-soundfont-presets-to-taud-instruments)). Rounding velocity linearly onto 0…63 instead makes a volume choose the layer the SoundFont plays at a different loudness.
 
 **The sentinels are the only gate.** A `default pan` other than `$FF` is applied at every trigger the patch wins, whether or not the base record's pan envelope carries its `p` bit; likewise a non-zero `default note volume` and an auto-vibrato waveform other than `$FF`. A patch may bring its own pan envelope, whose LOOP word replaces the base record's, so a producer **MUST NOT** rely on `p` to enable or suppress a patch's pan — set `$FF` to defer instead.
 

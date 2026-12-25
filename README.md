@@ -30,10 +30,12 @@ to date.
 ### What it does
 
 - **Opens what you already have.** `.taud` is the native project; `.mod`,
-  `.s3m`, `.xm`, `.it`, `.mon` and AdLib `.ims` and `.sop` are converted on the
-  fly, and **Import MIDI…** renders a `.mid` through any soundfont in your
-  library. A General MIDI bank and an AdLib bank ship with the app, so an import
-  sounds without you hunting for one first.
+  `.s3m`, `.xm`, `.it`, `.mon` and AdLib `.ims` and `.sop` are compiled as they
+  open, and **Import MIDI…** compiles a `.mid` through any soundfont in your
+  library. Each format has a compiler of its own: a module's jumps, breaks and
+  loops are followed as its tracker follows them, and a loop is unrolled where
+  Taud would go round it differently. A General MIDI bank and an AdLib bank ship
+  with the app, so an import sounds without you hunting for one first.
 - **Bring your sample libraries.** SoundFont 2 files, whole folders of SFZ
   instruments and Logic's EXS24 and Sampler instruments (`.exs`: one format, the
   Sampler that replaced EXS24 writes the same files) go into a library once, as
@@ -376,7 +378,7 @@ Paths in `microtone-worker/`, and the `core/` beside it:
 | `src/storage/` | OPFS virtual disk, import/export (the online projects client is `../core/storage/`) |
 | `server/` | the microtone Worker: the online projects API (not published — `.assetsignore`) |
 | `migrations/` | its D1 schema |
-| `vendor/` | the import runtime and converters (see `vendor/VENDOR-VERSIONS.md`) |
+| `vendor/` | the import runtime and the compilers (see `vendor/VENDOR-VERSIONS.md`) |
 | `test/corpus/` | .taud conformance/demo corpus (from the TSVM repo) |
 | `test/fixtures/` | file formats built rather than committed (the .ims/.bnk pair) |
 | `tools/` | Node CLIs: render, compare, inspect, worklet-bundle, taudplay, browser tests |

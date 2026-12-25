@@ -256,7 +256,7 @@ Besides the fades, only an auto-vibrato converted from a rate and a delay needs 
 
 ### 7.5 `IMid` — MIDI playing
 
-OPTIONAL, archive-only. What a MIDI conversion needs to play the program that its records do not say: the **volume** each MIDI velocity sounds at, and the **exclusive classes** that cut one note short when another starts (a closed hi-hat choking an open one). A SoundFont says both through its zones, which a program no longer has; a converter that writes a song through an archive ([§9.5](#9-5-playing-midi-through-an-archive)) reads them here.
+OPTIONAL, archive-only. What a MIDI conversion needs to play the program that its records do not say: the **volume** each MIDI velocity sounds at, and the **exclusive classes** that cut one note short when another starts (a closed hi-hat choking an open one). A SoundFont says both through its zones, which a program no longer has; a compiler that writes a song through an archive ([§9.5](#9-5-playing-midi-through-an-archive)) reads them here.
 
 | Type | Field |
 |---|---|
@@ -439,7 +439,7 @@ The rules are those of the reference implementation's sample fit, written twice 
 
 ### 9.5 Playing MIDI through an archive
 
-A MIDI file converted through an archive takes its instruments from the archive's programs, found by MIDI address: a bank and program change finds the program with that address, else the program at bank 0 with the same program number, else the first with that program number in any bank; a note on the percussion channel finds bank 128's program, else bank 128 program 0. Each program a song plays is imported whole, as an import from the archive would import it ([§9](#9-importing)), at the song's tempo, since a person goes on writing with it — unless asked to keep only what the song plays, or the programs whole do not fit the pool: then each program first loses the Ixmp patches no note of the song can strike (every alternative of a struck note stays), as a cleanup of unreachable patches would remove them after the import, before its samples are fitted — so the fit shrinks nothing for samples the song does not play. Its `IMid` section gives the notes their volumes and their chokes.
+A MIDI file compiled through an archive takes its instruments from the archive's programs, found by MIDI address: a bank and program change finds the program with that address, else the program at bank 0 with the same program number, else the first with that program number in any bank; a note on the percussion channel finds bank 128's program, else bank 128 program 0. Each program a song plays is imported whole, as an import from the archive would import it ([§9](#9-importing)), at the song's tempo, since a person goes on writing with it — unless asked to keep only what the song plays, or the programs whole do not fit the pool: then each program first loses the Ixmp patches no note of the song can strike (every alternative of a struck note stays), as a cleanup of unreachable patches would remove them after the import, before its samples are fitted — so the fit shrinks nothing for samples the song does not play. Its `IMid` section gives the notes their volumes and their chokes.
 
 ### 9.6 The level at the knob
 

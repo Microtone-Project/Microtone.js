@@ -113,7 +113,7 @@ The take runs to about 3:40.
 
 The modules are not in the repository. `make works` converts them from
 `MODS` (by default the TSVM checkout beside this one: `make works
-MODS=/elsewhere`), using the converters the app runs when it imports a module,
+MODS=/elsewhere`), using the compilers the app runs when it imports a module,
 so the film plays what an import plays. **They are not our songs**: publishing
 a take needs their composers' leave.
 

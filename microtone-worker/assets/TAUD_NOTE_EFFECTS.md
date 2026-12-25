@@ -1,6 +1,6 @@
 # Taud Tracker Effect Command Reference
 
-Taud is a tracker-style music format derived from ScreamTracker 3's pattern command set, extended to 16-bit effect arguments and a 65536-tone equal-temperament pitch grid. This document defines every effect command a Taud engine **MUST** implement. Each command entry has three parts: a plain explanation for composers, compatibility notes for converting patterns from ScreamTracker 3 (ST3), ImpulseTracker (IT), FastTracker 2 (FT2) or ProTracker (PT), and implementation details for engine writers.
+Taud is a tracker-style music format derived from ScreamTracker 3's pattern command set, extended to 16-bit effect arguments and a 65536-tone equal-temperament pitch grid. This document defines every effect command a Taud engine **MUST** implement. Each command entry has three parts: a plain explanation for composers, compatibility notes for converting patterns from ScreamTracker 3 (ST3), ImpulseTracker (IT), FastTracker 2 (FT2) or ProTracker (PT), and implementation details for engine writers. The program that turns such a pattern into Taud is called a **compiler** here ([Conversion Notes](TAUD_CONVERSION_NOTES.md#why-a-compiler)).
 
 ## Conformance language
 
@@ -161,7 +161,7 @@ A pattern is a rectangular grid of rows and lanes; each cell holds one note even
 | Both: `speed` steps a row | a volume slide by 15, up or down: `D $F000`, `D $0F00`, and `K` and `L` alike |
 | The note itself | `J` |
 
-ProTracker and FastTracker 2 rest the oscillators, the tremor and the slide by 15 there, and ScreamTracker 3 the oscillators. A converter scales an oscillator's speed to match ([H](#h-xxyy-vibrato-with-speed-xx-and-depth-yy)) and writes a slide by 15 in the volume column; the rest is an accepted difference.
+ProTracker and FastTracker 2 rest the oscillators, the tremor and the slide by 15 there, and ScreamTracker 3 the oscillators. A compiler scales an oscillator's speed to match ([H](#h-xxyy-vibrato-with-speed-xx-and-depth-yy)) and writes a slide by 15 in the volume column; the rest is an accepted difference.
 
 Impulse Tracker's rule holds for how `Q` counts and for what `S $Ex00` repeats as well. There are **two deliberate exceptions**. `Q` starts a sample again that has already run out, where Impulse Tracker's strikes nothing ([Q](#q-xy00-retrigger-note-every-y-ticks-with-volume-modifier-x)). And every struck note starts the vibrato over, so that one which comes in later sets out from the note's own pitch; Impulse Tracker's starts over only at a note with a vibrato beside it.
 
@@ -190,7 +190,7 @@ Most effects recall their last non-zero argument when re-issued with $0000. Unli
 
 Every other memory-carrying effect (D, I, J, K, L, N, O, P, Q, and others) has a private slot.
 
-**Effects without recall (literal zero).** A few effects do *not* recall on $0000 — the argument **MUST** be taken at face value. **M** (set lane volume), **V** (set global volume), and the volume- / panning-column SET selectors all behave this way: writing `M $0000` or `V $0000` is a literal "set to silence", not a memory recall. Converters lifting from source trackers that *do* share memory (notably ST3, where the `$00` argument may cohabit with D/E/F/etc.'s shared slot) **MUST** eagerly resolve the recall to an explicit value before emitting, since the Taud engine takes M / V arguments verbatim.
+**Effects without recall (literal zero).** A few effects do *not* recall on $0000 — the argument **MUST** be taken at face value. **M** (set lane volume), **V** (set global volume), and the volume- / panning-column SET selectors all behave this way: writing `M $0000` or `V $0000` is a literal "set to silence", not a memory recall. Compilers lifting from source trackers that *do* share memory (notably ST3, where the `$00` argument may cohabit with D/E/F/etc.'s shared slot) **MUST** eagerly resolve the recall to an explicit value before emitting, since the Taud engine takes M / V arguments verbatim.
 
 ## 8. Opcode and argument format
 
@@ -222,7 +222,7 @@ The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after 
 
 **Plain.** Finishes the current row, then skips ahead to row $xxyy of the **next** pattern in the cue sequence.
 
-**Compatibility.** ST3 stores `Cxx` as **BCD** (so on-disk `$10` means decimal row 10); Taud stores the argument as plain binary. When converting from ST3, converters **MUST** decode with `row = (byte >> 4) × 10 + (byte & $0F)`. Valid ST3 source bytes are those representing decimal 0..63; out-of-range BCD bytes **SHOULD** clamp to row 0 on import. When exporting back to ST3, converters **MUST** encode with `byte = ((row / 10) << 4) | (row % 10)`, clamped at row 63.
+**Compatibility.** ST3 stores `Cxx` as **BCD** (so on-disk `$10` means decimal row 10); Taud stores the argument as plain binary. When converting from ST3, a compiler **MUST** decode with `row = (byte >> 4) × 10 + (byte & $0F)`. Valid ST3 source bytes are those representing decimal 0..63; out-of-range BCD bytes **SHOULD** clamp to row 0 on import. When exporting back to ST3, an exporter **MUST** encode with `byte = ((row / 10) << 4) | (row % 10)`, clamped at row 63.
 
 **Implementation.** On the last tick of the current row, the engine **MUST** advance the cue index by 1 (or honour a co-occurring B), then set the next row to the argument. If the argument exceeds the destination pattern's row count, the engine **MUST** start the destination pattern at row 0. There is no memory for C.
 
@@ -234,7 +234,7 @@ D's 16-bit argument encodes four mutually exclusive modes using the top nibble a
 
 **Plain.** Each tick after tick 0, `note_vol` decreases by $y × `VOL_STEP`. **A slide by $F decreases on tick 0 as well**, as in ST3 and IT. A D $0400 at speed 8 reduces volume by $70 over the row ($1C in a legacy song).
 
-**Compatibility.** ST3 and IT `D0y` (volume slide down) map to Taud `D $0y00`, `D0F` included. ProTracker's and FT2's `A0F` rests on tick 0: write the volume column's slide. ST3's volumes run 0…$40, which a converter writes as `round(v × 255 ÷ 64)` — ST3's full $40 is Taud's full $FF — while the slide's nibble is copied as it is: `VOL_STEP` keeps its pace.
+**Compatibility.** ST3 and IT `D0y` (volume slide down) map to Taud `D $0y00`, `D0F` included. ProTracker's and FT2's `A0F` rests on tick 0: write the volume column's slide. ST3's volumes run 0…$40, which a compiler writes as `round(v × 255 ÷ 64)` — ST3's full $40 is Taud's full $FF — while the slide's nibble is copied as it is: `VOL_STEP` keeps its pace.
 
 **Implementation.** On ticks > 0, and on tick 0 when $y is $F, subtract the low nibble of the high byte × `VOL_STEP` from `note_vol`; clamp at $00; mirror `row_vol = note_vol`. Memory is private to D and is keyed on the full original byte (so D $0000 recalls whatever form last ran).
 
@@ -283,8 +283,8 @@ Coarse and fine modes are distinguished by the high nibble of the argument:
 - **ST3 / PT song** (Amiga periods → Taud `ff = 1`). ST3 has no linear slides: S3M header flag bit 6 (`$40`) is "ST3.00 volume slides", not a slide mode, and every S3M slides in periods.
   - ST3 `Exx` coarse (where `xx < $E0`) / PT `2xx` → Taud `E $00xx` **verbatim**, with no `× 64/3` scaling. The engine reads the stored byte as Amiga period units and applies it in period space, recovering the original tracker's exact period-step count.
   - ST3 `EFx` fine / PT `E2x` → Taud `E $F00x` **verbatim** (raw period-unit nibble in the low 4 bits): the fine form moves by the coarse unit, once per row. The engine performs the fine slide in Amiga period space, mirroring the coarse arithmetic.
-  - ST3 `EEx` extra-fine moves by a **quarter** of that unit (ST3 runs its fine and extra-fine slides through the same arithmetic as IT, below), which the whole-period argument cannot hold: converters **SHOULD** sum the quarters per lane in play order and write `E $F00n` on the row where the sum is nearest a whole period (nothing on the others), restarting the sum at every note not tied by a portamento.
-  - **The trackers' limits are not Taud's.** ProTracker's periods stop at 113 and 856, ST3's at 64 and 32767 (in its own quarters), and a slide that runs into one stays there. A converter **SHOULD** write the slide that ends where the tracker's does.
+  - ST3 `EEx` extra-fine moves by a **quarter** of that unit (ST3 runs its fine and extra-fine slides through the same arithmetic as IT, below), which the whole-period argument cannot hold: compilers **SHOULD** sum the quarters per lane in play order and write `E $F00n` on the row where the sum is nearest a whole period (nothing on the others), restarting the sum at every note not tied by a portamento.
+  - **The trackers' limits are not Taud's.** ProTracker's periods stop at 113 and 856, ST3's at 64 and 32767 (in its own quarters), and a slide that runs into one stays there. A compiler **SHOULD** write the slide that ends where the tracker's does.
 
 - **Impulse Tracker song** (`linear_slides` set → `ff = 0`, clear → `ff = 1`): IT's fine and extra-fine forms differ by **four** too — the fine form moves by the coarse unit, the extra-fine by a quarter of it:
   - IT `Exx` coarse → Taud `E round($00xx × 64/3)` in linear songs (1 coarse unit = 1/16 semitone ≈ 21.33 note-word units), `E $00xx` in Amiga songs.
@@ -292,11 +292,11 @@ Coarse and fine modes are distinguished by the high nibble of the argument:
   - IT `EEx` extra-fine → Taud `E $F0 round(x × 16/3)` in linear songs (1/64 semitone). In Amiga songs it is a quarter period, carried as for ST3 above.
 
 - **MONOTONE source** (Taud `ff = 2`):
-  - MONOTONE `2xx` → Taud `E $00xx` **verbatim** (Hz/tick). The engine converts the stored pitch to frequency, subtracts the argument, and converts back. MONOTONE has no fine-slide form; converters never emit `E $Fxxx` for ff=2 sources.
+  - MONOTONE `2xx` → Taud `E $00xx` **verbatim** (Hz/tick). The engine converts the stored pitch to frequency, subtracts the argument, and converts back. MONOTONE has no fine-slide form; compilers never emit `E $Fxxx` for ff=2 sources.
 
-The mode flag therefore controls **two** decoder behaviours simultaneously: (a) which numeric scale the converter ought to have used when emitting coarse arguments, and (b) which arithmetic the engine performs on those arguments per tick. Converters **MUST** set bits 0-1 (`ff`) of the song-table flags byte to match the units they emit, and **MUST NOT** mix scales within one Taud song.
+The mode flag therefore controls **two** decoder behaviours simultaneously: (a) which numeric scale the compiler ought to have used when emitting coarse arguments, and (b) which arithmetic the engine performs on those arguments per tick. Compilers **MUST** set bits 0-1 (`ff`) of the song-table flags byte to match the units they emit, and **MUST NOT** mix scales within one Taud song.
 
-Because E and F share memory in Taud (narrower than ST3's broad shared memory), an ST3 song that used `E00` or `F00` to recall a D, G, or Q argument will break on import; the converter **MUST** eagerly resolve ST3 recalls into explicit Taud arguments rather than relying on memory.
+Because E and F share memory in Taud (narrower than ST3's broad shared memory), an ST3 song that used `E00` or `F00` to recall a D, G, or Q argument will break on import; the compiler **MUST** eagerly resolve ST3 recalls into explicit Taud arguments rather than relying on memory.
 
 **Implementation.** Per-tick processing:
 
@@ -379,7 +379,7 @@ The unit of `$xxxx` depends on the song-table tone mode (effect `1`, bits 0-1):
 - `ff = 0` (linear) and `ff = 1` (Amiga): note-word units (sixteen steps) per tick. Amiga sources **SHOULD** be converted to linear units on G, since the original PT G slide already operated semi-linearly within a small range and the shared-memory pitfall of E/F does not apply here.
 - `ff = 2` (linear-frequency): Hz/tick. The engine walks the lane's *frequency* toward the target note's frequency by `±$xxxx` Hz each non-first tick. This is MONOTONE's `3xx` behaviour verbatim (MTSRC/MT_PLAY.PAS:620-630).
 
-**Compatibility.** ST3 `Gxx` and ProTracker `3xx` move a number of **periods** a tick, and G is measured in note-word units even in Amiga mode, so the argument depends on the pitch: a period is worth `4096 ÷ ln 2 ÷ period` units, 21.33 of them at period 277 and half that an octave lower. A converter **MUST** work it out from where the glide is — best as the speed that arrives on the tick the tracker's does — and not with one factor for all notes. The factor `round(xx × 64 ÷ 3)`, 1/16 semitone a step, is right for a source that slides in pitch (IT with linear slides). No tracker's glide goes on by itself, and Taud's does: where a source glide stops short, its last row's target **MUST** be the pitch it stops at, and a later G without a note has to name the real one again. The other way round, a converter from Taud **MUST** write its format's command on every row the glide is still under way. MONOTONE `3xx` → Taud `G $00xx` verbatim under ff=2. G has its **own** memory slot in both ST3 and Taud, so the recall itself is no trouble.
+**Compatibility.** ST3 `Gxx` and ProTracker `3xx` move a number of **periods** a tick, and G is measured in note-word units even in Amiga mode, so the argument depends on the pitch: a period is worth `4096 ÷ ln 2 ÷ period` units, 21.33 of them at period 277 and half that an octave lower. A compiler **MUST** work it out from where the glide is — best as the speed that arrives on the tick the tracker's does — and not with one factor for all notes. The factor `round(xx × 64 ÷ 3)`, 1/16 semitone a step, is right for a source that slides in pitch (IT with linear slides). No tracker's glide goes on by itself, and Taud's does: where a source glide stops short, its last row's target **MUST** be the pitch it stops at, and a later G without a note has to name the real one again. The other way round, an exporter from Taud **MUST** write its format's command on every row the glide is still under way. MONOTONE `3xx` → Taud `G $00xx` verbatim under ff=2. G has its **own** memory slot in both ST3 and Taud, so the recall itself is no trouble.
 
 **Implementation.**
 
@@ -418,7 +418,7 @@ Glissando (S $1x) snaps the output frequency to the nearest semitone ($0155 step
 
 **Compatibility.** The trackers' `Hxy` / `4xy` has 4-bit nibbles for speed and depth. **Speed:** nibble-repeat it, `$2` → `$22`. The phase is 1088 steps precisely so that the nibble-repeat's factor of 17 divides out, and a converted LFO walks the same waveform entries as the tracker it came from (TAUD_ENGINE_SPEC.md §6.2); `x << 4` and friends are 6% off. **Depth:** IT's `Hxy` swings `y ÷ 16` of a semitone to each side (twice that under Old Effects), so its byte is `4096 ÷ 192 × 64 ÷ 127`, 10.75, for each of `y`; FT2's in a linear song `255 × y ÷ 32` of 1/64 semitones, 21.3 for each. ProTracker and ST3 bend the **period**, by `255 × y ÷ 128` of ProTracker's (ST3's quarter periods: `255 × y ÷ 32`) to each side, which is more of a pitch the higher the note; H's peak is `127 ÷ 64` note-word units for each of depth, so the byte is `4096 ÷ ln 2 × swing ÷ period × 64 ÷ 127` at the row's own period. H and U share memory in Taud (they did in ST3 too).
 
-Taud's oscillator moves on **every** tick, as IT's does. ProTracker's, FastTracker 2's and ST3's rest on a row's first (as IT's under Old Effects), so a row of `n` ticks takes them `n − 1` steps along: a converter **SHOULD** scale the speed byte by `(n − 1) ÷ n`. What it cannot give back is the tick itself, on which ProTracker's returns to the note and the others hold still. Tremolo is alike.
+Taud's oscillator moves on **every** tick, as IT's does. ProTracker's, FastTracker 2's and ST3's rest on a row's first (as IT's under Old Effects), so a row of `n` ticks takes them `n − 1` steps along: a compiler **SHOULD** scale the speed byte by `(n − 1) ÷ n`. What it cannot give back is the tick itself, on which ProTracker's returns to the note and the others hold still. Tremolo is alike.
 
 **Implementation.** The reference sine table is OpenMPT's 64-entry 8-bit table, indexed `⌊pos ÷ 17⌋` through a 1088-step logical LFO (equivalently, a 1088-sample 17×-oversampled sine peaking at ±$7F). The 1088 steps, rather than the 256 a 4-bit-speed tracker uses, are what let the 8-bit speed byte cover the same rate range 17× more finely *and* land exactly on the source's rate under nibble-repeat — see TAUD_ENGINE_SPEC.md §6.2:
 
@@ -491,7 +491,7 @@ A zero `$xx` or `$yy` input becomes 1 tick after the `+1`, never zero.
 
 The encoding places each 8-bit offset byte into the **high byte** of a 16-bit pitch delta, giving 256 discrete intervals per arp note with a resolution of $0100 ≈ 0.75 semitone per step. This is coarser than E/F's 16-bit slides, but adequate for arpeggios and well-suited to non-12-TET intervals.
 
-**Compatibility.** The trackers' arpeggio nibbles are 12-TET semitones, and a byte of J's is $0100 note-word units, 0.75 of one. Intervals that are not multiples of 3 semitones therefore miss by 25 cents in the plain form. A converter **SHOULD** use the extended form, which holds each to a third of a cent: `J $aaaa` with `: $bbbb`, each `round(semitones × 4096 ÷ 12)`, an offset of 0 written as 1 (0 recalls). It takes both effect slots; where only one is free, this table gives the best byte for each interval:
+**Compatibility.** The trackers' arpeggio nibbles are 12-TET semitones, and a byte of J's is $0100 note-word units, 0.75 of one. Intervals that are not multiples of 3 semitones therefore miss by 25 cents in the plain form. A compiler **SHOULD** use the extended form, which holds each to a third of a cent: `J $aaaa` with `: $bbbb`, each `round(semitones × 4096 ÷ 12)`, an offset of 0 written as 1 (0 recalls). It takes both effect slots; where only one is free, this table gives the best byte for each interval:
 
 | Semitones | Taud byte | Note-word units | Error (cents) |
 |---|---|---|---|
@@ -526,7 +526,7 @@ on every tick:
     elif selector == 2: voice_pitch = base_pitch + (off2 << 8)
 ```
 
-The `tick_within_row mod 3` counter resets every row start (so every row begins at `base_pitch`). The arpeggio moves only what sounds: a row without J is back at `base_pitch`, and an E/F slide there starts from it. ST3 leaves the channel at the last arpeggiated note until a row with no effect or with `D`, so a slide right after an arpeggio starts from that note (OpenMPT's `kST3PortaAfterArpeggio`); a converter **SHOULD** move the note there first.
+The `tick_within_row mod 3` counter resets every row start (so every row begins at `base_pitch`). The arpeggio moves only what sounds: a row without J is back at `base_pitch`, and an E/F slide there starts from it. ST3 leaves the channel at the last arpeggiated note until a row with no effect or with `D`, so a slide right after an arpeggio starts from that note (OpenMPT's `kST3PortaAfterArpeggio`); a compiler **SHOULD** move the note there first.
 
 
 **Extended (paired with `:`).** `J $xxxx : $yyyy` replaces the two <<8-scaled BYTE offsets above with two full 16-bit offsets in note-word units: `off1` is J's own argument verbatim, `off2` the paired `:`'s argument verbatim, order-independent as every pairing is. Where the base form reaches 256 discrete intervals at $0100 ($0100 ≈ 0.75 semitone) per step, the extended form reaches the full sixteen-bit resolution E and F already have, one note-word unit (sixteen steps) — arpeggios can be as microtonal as any other pitch effect. Memory is private and separate from the base form's (the two are different units, so a row using one form **MUST NOT** recall the other's last value): `off1` recalls when J's own argument is `$0000`, `off2` when the paired `:`'s argument is `$0000`, independently.
@@ -535,7 +535,7 @@ The `tick_within_row mod 3` counter resets every row start (so every row begins 
 
 **Plain.** Continues the previously started vibrato (H or U) without retriggering it, while applying a volume slide of `$xy` per non-first tick (a slide by $F on tick 0 as well, as D's). Fine volume slides are not available in this form. The K command is implemented solely for tracker compatibility — new compositions **SHOULD** prefer an explicit `H $0000` (vibrato recall) plus a volume-column slide (`1.$xy` / `2.$xy`), which carries the same semantics with one less hidden dependency.
 
-**Compatibility.** ST3 / IT `Kxy` map directly to Taud `K $xy00`: the source's `xy` argument byte goes verbatim into the high byte of the Taud argument. ProTracker / FT2 / XM `6xy` map identically but for a slide by $F, which rests on tick 0 there and goes to the volume column. Source-tracker memory cohorts that share K's argument with D (notably the ST3 single-slot shared memory and IT's D/K/L vol-slide cohort) **MUST** be resolved eagerly by the converter — converters **MUST** emit explicit arguments rather than relying on cohort sharing, since Taud's K has its own private slot.
+**Compatibility.** ST3 / IT `Kxy` map directly to Taud `K $xy00`: the source's `xy` argument byte goes verbatim into the high byte of the Taud argument. ProTracker / FT2 / XM `6xy` map identically but for a slide by $F, which rests on tick 0 there and goes to the volume column. Source-tracker memory cohorts that share K's argument with D (notably the ST3 single-slot shared memory and IT's D/K/L vol-slide cohort) **MUST** be resolved eagerly by the compiler — compilers **MUST** emit explicit arguments rather than relying on cohort sharing, since Taud's K has its own private slot.
 
 **Implementation.** On row parse:
 
@@ -569,7 +569,7 @@ The slide writes the per-note axis (same as D); `channel_vol` is untouched. K ha
 
 **Plain.** Continues the previously started tone portamento (G) without retriggering, while applying a volume slide of `$xy` per non-first tick. Fine volume slides are not available here. Like K, L is implemented solely for tracker compatibility — new compositions **SHOULD** write the volume slide alone, in either column: a glide goes on by itself (see G).
 
-**Compatibility.** ST3 / IT `Lxy` map directly to Taud `L $xy00`. ProTracker / FT2 / XM `5xy` map identically but for a slide by $F, as `6xy` under K. As with K, source cohort recalls (ST3 shared memory; IT D/K/L vol-slide cohort) **MUST** be resolved eagerly by the converter; Taud's L has its own private slot.
+**Compatibility.** ST3 / IT `Lxy` map directly to Taud `L $xy00`. ProTracker / FT2 / XM `5xy` map identically but for a slide by $F, as `6xy` under K. As with K, source cohort recalls (ST3 shared memory; IT D/K/L vol-slide cohort) **MUST** be resolved eagerly by the compiler; Taud's L has its own private slot.
 
 **Implementation.** Identical machinery to K with `G` swapped for the LFO update:
 
@@ -602,7 +602,7 @@ The slide writes the per-note axis (same as D); `channel_vol` is untouched. L ha
 
 **Plain.** Sets the per-lane volume axis (`channel_vol`, see §3) to `$xx`, in the same `$00..VOL_MAX` range as a note's volume. M is the analog of IT's `Mxx`, which writes `chan->global_volume` — it does **not** disturb the per-note volume (`note_vol`) set by the volume column or seeded from the instrument default. A vol-col SET of $08 on a note row followed by an `M $FF00` on the next row therefore plays the lane at `8/255 × 255/255 ≈ 3%` of full, *not* at full — exactly as IT would.
 
-**Compatibility.** IT `Mxx` maps directly: the source's 0…$40 **MUST** be written `round(xx × 255 ÷ 64)`, so IT's full $40 is $FF (in the legacy format it was taken verbatim with a clamp to $3F). ST3 has no native M; OpenMPT/Schism's S3M-with-IT-extensions does, and the same rule applies on import. M has **no memory** — `M $0000` is a literal "set lane volume to silence", not a recall. Source-tracker shared-memory recalls (e.g., ST3's single-slot shared memory) **MUST** be eagerly resolved by the converter before emit.
+**Compatibility.** IT `Mxx` maps directly: the source's 0…$40 **MUST** be written `round(xx × 255 ÷ 64)`, so IT's full $40 is $FF (in the legacy format it was taken verbatim with a clamp to $3F). ST3 has no native M; OpenMPT/Schism's S3M-with-IT-extensions does, and the same rule applies on import. M has **no memory** — `M $0000` is a literal "set lane volume to silence", not a recall. Source-tracker shared-memory recalls (e.g., ST3's single-slot shared memory) **MUST** be eagerly resolved by the compiler before emit.
 
 **Implementation.**
 
@@ -648,7 +648,7 @@ on row parse (N):
 
 In surround mode the pan runs right round the listener, so a slide WRAPS at the ends instead of clamping: sliding right past $1FF continues at $000. Where an interpolation has a target (effect `Z`), the path taken is the shorter of the two ways round; if the start and target directions are antipodal, the interpolation path **MUST** be clockwise.
 
-**Compatibility.** IT's `Pxy` has these sub-forms and this memory, but it counts a pan of 0…$40, so each of its steps is **four** of Taud's: `P04` moves 16 a tick, more than a nibble here holds. A converter **SHOULD** write the panning column's slide instead, whose byte takes `4 × y` ([Panning column effects](#panning-column-effects)), with the channel's own place in the column too. ST3 has no native P; OpenMPT's in an S3M is IT's. The four sub-forms are:
+**Compatibility.** IT's `Pxy` has these sub-forms and this memory, but it counts a pan of 0…$40, so each of its steps is **four** of Taud's: `P04` moves 16 a tick, more than a nibble here holds. A compiler **SHOULD** write the panning column's slide instead, whose byte takes `4 × y` ([Panning column effects](#panning-column-effects)), with the channel's own place in the column too. ST3 has no native P; OpenMPT's in an S3M is IT's. The four sub-forms are:
 
 - `P $0y00` — slide right by `$y` per non-first tick.
 - `P $x000` — slide left by `$x` per non-first tick.
@@ -698,7 +698,7 @@ The mixer reads `channel_pan` (8-bit) through the same path as `S $80xx`, and s
 
 **Compatibility.** ST3 `Qxy` maps directly. The **`$y == 0` behaviour is preserved from ST3**: the entire effect is ignored (no retrigger, and memory is not updated). Memory is private.
 
-ProTracker `E9x` is `Q $0x00` (retrigger only, no volume change) where its ticks agree with Q's countdown: `E9x` counts from each row's first tick and strikes on that one too, unless a note does, while Q counts on from row to row. FastTracker 2's `Rxy` counts the tick a note is struck on, which Q does not, so `R82` beside a note strikes on ticks 1, 3 and 5 of six where `Q $8200` strikes on 2 and 4. A converter **SHOULD** choose the interval that comes nearest, and write a strike Q cannot make as a note. IT's Q strikes nothing once the note's sample has run out, and Taud's does (below): a converter from IT **MUST** leave such a Q out.
+ProTracker `E9x` is `Q $0x00` (retrigger only, no volume change) where its ticks agree with Q's countdown: `E9x` counts from each row's first tick and strikes on that one too, unless a note does, while Q counts on from row to row. FastTracker 2's `Rxy` counts the tick a note is struck on, which Q does not, so `R82` beside a note strikes on ticks 1, 3 and 5 of six where `Q $8200` strikes on 2 and 4. A compiler **SHOULD** choose the interval that comes nearest, and write a strike Q cannot make as a note. IT's Q strikes nothing once the note's sample has run out, and Taud's does (below): a compiler from IT **MUST** leave such a Q out.
 
 **Implementation.** Each lane has a countdown, Impulse Tracker's. A note on a row with a Q loads it with `$y` on tick 0 and does not count (a note delayed by `S $Dx` does so on the tick it is struck). Every other tick of a row with a Q, tick 0 included, takes one off; at 0 the sample retriggers (keeping the current pitch, the envelopes, the key-off and the fade: only an instrument whose retriggers follow its New Note Action starts over whole), the countdown is loaded with the row's `$y` again, and the volume modifier `$x` applies to `note_vol` (the per-note axis — IT's `chan->volume`). `channel_vol` is untouched. The countdown stands still on rows without a Q and starts a playback at 0, so a first Q with no note beside it strikes at once:
 
@@ -715,7 +715,7 @@ on every tick of the row (including tick 0):
             retrigger
 ```
 
-**A sample that has run out is struck again too**, as in ProTracker and FastTracker 2. This is the one place where Taud departs from Impulse Tracker's Q on purpose: a converter can leave a strike out, but cannot write several into one cell ([Engine Spec §6](TAUD_ENGINE_SPEC.md#the-two-exceptions-to-impulse-tracker-s-rule)).
+**A sample that has run out is struck again too**, as in ProTracker and FastTracker 2. This is the one place where Taud departs from Impulse Tracker's Q on purpose: a compiler can leave a strike out, but cannot write several into one cell ([Engine Spec §6](TAUD_ENGINE_SPEC.md#the-two-exceptions-to-impulse-tracker-s-rule)).
 
 The volume modifier table, **computed with arithmetic (no LUT)**, is below; each added or subtracted amount is multiplied by `VOL_STEP`:
 
@@ -768,7 +768,7 @@ Taud splits T by which byte carries the value:
 
 **Plain.** Sets the Taud tempo byte to `$xx`. The resulting BPM is `$xx + $19`: Taud byte $00 → 25 BPM, $64 → 125 BPM (default), $FF → 280 BPM. The low byte is ignored — except under a high byte of $FB…$FF, where a non-zero low byte makes it the extended form below.
 
-**Compatibility.** ST3 `Txx` (where `xx ∈ $20..$FF`) stores BPM directly; converters **MUST** convert with `taud_byte = xx − $19`. Taud byte $07 corresponds to ST3's minimum BPM of 32; Taud bytes below $07 are inexpressible in ST3 and **SHOULD** round up to $07 (BPM 32) when exporting. OpenMPT's extended tempo slides (`T $0x` down, `T $1x` up) in S3M files map to Taud `T $00xx` — see below.
+**Compatibility.** ST3 `Txx` (where `xx ∈ $20..$FF`) stores BPM directly; compilers **MUST** convert with `taud_byte = xx − $19`. Taud byte $07 corresponds to ST3's minimum BPM of 32; Taud bytes below $07 are inexpressible in ST3 and **SHOULD** round up to $07 (BPM 32) when exporting. OpenMPT's extended tempo slides (`T $0x` down, `T $1x` up) in S3M files map to Taud `T $00xx` — see below.
 
 ProTracker `Fxx` with `xx ≥ $20` maps to Taud `T $(xx − $19)00`; `Fxx` with `xx < $20` maps to A (speed) instead.
 
@@ -834,7 +834,7 @@ A tempo slide's memory slot is separate from the set-tempo path and is private t
 
 **Plain.** Sets the global mix bus volume (0..$FF). $00 is silence; $FF is full. The default is $80.
 
-**Compatibility.** ST3's global volume is 0..$40; converters **MUST** convert with `taud_v = round(st3_v × 255 ÷ 64)`, and drop a `V` above $40, which ST3 ignores. On export, `st3_v = round(taud_v × 64 ÷ 255)`. IT's global volume is 0..$80; converters **MUST** convert with `taud_v = it_v × 2`, clamped at $FF. On IT, the very first `V 00` command **MUST** be resolved as the song's initial global volume.
+**Compatibility.** ST3's global volume is 0..$40; compilers **MUST** convert with `taud_v = round(st3_v × 255 ÷ 64)`, and drop a `V` above $40, which ST3 ignores. On export, `st3_v = round(taud_v × 64 ÷ 255)`. IT's global volume is 0..$80; compilers **MUST** convert with `taud_v = it_v × 2`, clamped at $FF. On IT, the very first `V 00` command **MUST** be resolved as the song's initial global volume.
 
 **Implementation.** The engine **MUST** write the high byte to `global_volume` on the row the command appears. The low byte is reserved. ST3's `kST3NoMutedChannels` rule applies: V on a muted lane is ignored by ST3; for strict-compatible playback Taud **MUST** follow suit, but new Taud compositions **SHOULD NOT** mute lanes that carry global effects.
 
@@ -842,7 +842,7 @@ A tempo slide's memory slot is separate from the set-tempo path and is private t
 
 **Plain.** Slides the global volume: `$x` up or `$y` down, by that many of its 255 steps on every tick but the row's first. With `$F` as the other nibble it is a fine slide, once a row: `$xF` up, `$Fy` down, and `$FF` up by 15.
 
-**Compatibility.** A tracker's step is a larger one: IT's `Wxy` moves a global volume of 0..$80, so a converter **MUST** write twice the nibble, and FastTracker 2's `Hxy` one of 0..$40, four times. What is more than 15 goes to a second `W` on another lane, since each lane's slide counts. IT's `WFF` slides DOWN by 15.
+**Compatibility.** A tracker's step is a larger one: IT's `Wxy` moves a global volume of 0..$80, so a compiler **MUST** write twice the nibble, and FastTracker 2's `Hxy` one of 0..$40, four times. What is more than 15 goes to a second `W` on another lane, since each lane's slide counts. IT's `WFF` slides DOWN by 15.
 
 **Implementation.** The arguments read as effect D's, on `global_volume` (0..$FF, clamped at both ends). `VOL_STEP` does not apply to them, and a slide by 15 takes no step on the row's first tick, as `D`'s does. Every lane's `W` acts, one after another. $00 recalls the lane's own last argument.
 
@@ -911,7 +911,7 @@ The scatter ladder splits instead on **spread**, and it is short on purpose: `$D
 
 ProTracker's funk-speed ladder (the table `S $F0xx` and `Z $Ffxx` share) does **not** apply here. That table is an accumulator divisor: `EFx` had to fit its timing into a running sum, which buys an uneven ladder whose steps land where the arithmetic puts them rather than where the bar does. Nothing in this command needs that compromise, and `$A` is worth little without exact timing — a randomised drum loop has to re-deal itself ON the tick grid or it is not in time. `S $F0xx` keeps the historical ladder, because it is ProTracker's effect.
 
-**Compatibility.** Unique to Taud — no ST3/IT/PT equivalent, and no converter emits either opcode. `S $F0xx` remains the ProTracker-compatible invert loop and is a **separate, independent** modification: it keeps its own loop-region mask, and a song that never writes `2` or `3` **MUST** render exactly as it did before these effects existed.
+**Compatibility.** Unique to Taud — no ST3/IT/PT equivalent, and no compiler of another format emits either opcode. `S $F0xx` remains the ProTracker-compatible invert loop and is a **separate, independent** modification: it keeps its own loop-region mask, and a song that never writes `2` or `3` **MUST** render exactly as it did before these effects existed.
 
 **Implementation.** An instrument carries **one** modification — writing either opcode replaces it — and the state splits the way `S $F0xx`'s does: the modification belongs to the **instrument** (every lane sounding it hears the same sample) and the clock driving it to the **lane**. Nothing is ever written to the sample pool; the operation is applied as bytes are read.
 
@@ -1115,7 +1115,7 @@ Boundary rules:
 - The block stops at the end of the pattern: a ditto whose nominal span would overflow the pattern's row count clips silently at the final row.
 - `$xx = $00`, `$yy = $00`, and any `$xx` greater than the row index on which the ditto sits are all treated as no-ops — there is nothing valid to copy from.
 - A `7` cell appearing inside a source block is **not** recursively expanded: when that source row is pasted into a destination, its effect column is treated as empty. This keeps expansion single-pass and prevents unbounded nesting.
-- Flow-control effects (B, C, `S $Bx`, `S $Ex`) that fall inside a source block still fire when their copy lands on a destination row, since the engine sees them as ordinary effect cells after expansion. Composers and converters **SHOULD NOT** place `S $Bx` loop bounds wholly inside a ditto'd range — the loop counter is per-voice and the same destination row would be revisited twice with the same state.
+- Flow-control effects (B, C, `S $Bx`, `S $Ex`) that fall inside a source block still fire when their copy lands on a destination row, since the engine sees them as ordinary effect cells after expansion. Composers and compilers **SHOULD NOT** place `S $Bx` loop bounds wholly inside a ditto'd range — the loop counter is per-voice and the same destination row would be revisited twice with the same state.
 
 **Compatibility.** Unique to Taud — no ST3/IT/PT equivalent. The effect has no memory.
 
@@ -1202,7 +1202,7 @@ Six commands define extended behaviour when paired with `:` — `J`, `O`, `2`, `
 
 The one effect that does reach it is `S $Dx`, the note delay, which defers the marker to the tick it names exactly as it defers a key-off or a note cut. Either effect slot may carry it and the `:` the other, in whichever order reads better. A legacy-format song has only one effect slot, so a row there can spell the delay or the argument but not both: a DELAYED marker in that format always fires with argument `0`.
 
-**Compatibility.** Unique to Taud — no ST3/IT/PT/FT2 source ever emits it, and no converter needs to handle it. Its EXTENSION reading needs the second effect slot, which a legacy-format song does not have; its interrupt-argument reading works in every format version, the marker it serves living in the note column rather than beside it.
+**Compatibility.** Unique to Taud — no ST3/IT/PT/FT2 source ever emits it, and no compiler of another format needs to handle it. Its EXTENSION reading needs the second effect slot, which a legacy-format song does not have; its interrupt-argument reading works in every format version, the marker it serves living in the note column rather than beside it.
 
 **Implementation.** `te_apply_tracker_row` (`core/engine/c/src/row.c`) resolves the pairing once per row, before either effect slot dispatches: if exactly one slot holds `:`, the OTHER slot's dispatch call receives the `:`'s argument as an extra, optional parameter (`ext`); if neither or both slots hold `:`, both dispatch calls receive nothing extra. `:` reaching `te_apply_effect_row` (`core/engine/c/src/effects.c`) in its own slot — unpaired, or paired with another `:` — hits a bare no-op case, which is what makes Format 1/2 inert for free: those formats have no second slot, so `:` can never be anything BUT unpaired there.
 
@@ -1338,7 +1338,7 @@ Rules they share:
 
 A controller that no command has set stands where the instrument expects it to rest, so an instrument on a lane without these commands sounds as if they did not exist.
 
-**Compatibility.** Unique to Taud. No tracker module has them, and no converter writes them: a MIDI file's own pedal is played out into longer notes when it is converted ([Conversion Notes §7](TAUD_CONVERSION_NOTES.md)). An export to MOD or IT leaves them out and says so.
+**Compatibility.** Unique to Taud. No tracker module has them, and no compiler of another format writes them: a MIDI file's own pedal is played out into longer notes when it is converted ([Conversion Notes §7](TAUD_CONVERSION_NOTES.md)). An export to MOD or IT leaves them out and says so.
 
 **Implementation.** `te_ctl_row` (`core/engine/c/src/control.c`), called by the row pass before its note; [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers).
 
@@ -1404,7 +1404,7 @@ S is a multiplexing opcode; the **high nibble of the high byte** selects the sub
 
 **Plain.** Overrides the current note's fine-tune by applying a fixed pitch offset. The index `$x` selects one of sixteen predefined pitch offsets, following ScreamTracker 3's Hz-based fine-tune table but expressed directly in note-word units. This command is implemented for ST3 compatibility.
 
-**Compatibility.** The index scheme matches ST3 exactly: `$8` is the baseline (no change), `$0..$7` are progressively flatter, `$9..$F` are progressively sharper. The Hz reference values come from the ST3 User's Manual and are reproduced here for auditability; the Taud offset is `log2(Hz / 8363) × 4096`, rounded to the nearest integer. **Format converters SHOULD apply the offset to the note value directly.**
+**Compatibility.** The index scheme matches ST3 exactly: `$8` is the baseline (no change), `$0..$7` are progressively flatter, `$9..$F` are progressively sharper. The Hz reference values come from the ST3 User's Manual and are reproduced here for auditability; the Taud offset is `log2(Hz / 8363) × 4096`, rounded to the nearest integer. **Compilers SHOULD apply the offset to the note value directly.**
 
 | $x | Reference Hz | Taud offset |
 |---|---|---|
@@ -1482,9 +1482,9 @@ Smooth random is the shape of a synthesiser's "smooth random" LFO, such as Logic
 | Impulse Tracker `S3x` | `S $3000` | `S $3100` | `S $3900` | `S $3300` |
 | Impulse Tracker `S3x`, Old Effects on | `S $3080` | `S $3800` | `S $3A00` | `S $3300` |
 
-ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a converter writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Its vibrato starts over only at a note with `H` or `U` beside it, Taud's at every note: that is on purpose, and a converter leaves it so. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
+ProTracker's and FastTracker 2's `$4`…`$7` (no restart) map to `$4`…`$7`, `$C`…`$E` alike; Scream Tracker 3 restarts the vibrato at every note whatever its `S3x` says (its `S34`…`S37` only skip a restart Taud does not make), so they map as `S30`…`S33`. ProTracker, FastTracker 2 and Scream Tracker 3 bend the pitch DOWN first where Taud bends it up, so their default sine is `S $3080`, not Taud's default: a compiler writes it beside every vibrato, in the second effect column, so that playback started anywhere hears it. Impulse Tracker has no `S34` and up (it ignores them), and with Old Effects its vibrato is turned over. Its vibrato starts over only at a note with `H` or `U` beside it, Taud's at every note: that is on purpose, and a compiler leaves it so. Scream Tracker 3's random is its sine read at a counter that jumps, and its ramp starts on the middle line for one step — both approximate.
 
-A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and FastTracker 2 need for their deepest vibratos on high notes. A converter **SHOULD** write the bit only there, and **MUST** then write the `S $3xyy` of the lane's next vibrato that is not so deep without it.
+A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and FastTracker 2 need for their deepest vibratos on high notes. A compiler **SHOULD** write the bit only there, and **MUST** then write the `S $3xyy` of the lane's next vibrato that is not so deep without it.
 
 **Implementation.** Store `vibrato_wide` = `$yy & $40`, which takes 2 from H's, U's and K's shift, and `vibrato_waveform` = 4, 5, 6 or 7 when `$x & $8` (by `$x & $3`: 0 gives 4, 1 gives 5, 2 gives 6, 3 gives 7), else `$x & $3`, plus 8 when `$yy & $80`; and `vibrato_retrigger = (($x & $4) == 0)` for the lane. The ramp-down shape is `$7F − ((pos & $3F) << 2)` across one logical cycle, the ramp up its negation; the square shape is `sign(sine(pos)) × $7F`, the square up only `$7F` for the first half and 0 for the second, the square down only its negation; random draws a fresh `rand() & $FF − $80` every tick; smooth random draws one each half cycle and eases into it, keeping its course in state of its own ([Engine Specification §6.2](TAUD_ENGINE_SPEC.md#6-2-the-lfo)). Half a cycle on reads the table at `(index + 32) & 63`, and does nothing to either random. On a new note, if `vibrato_retrigger` is true, reset `lfo_pos = 0` and the smooth random's course.
 
@@ -1492,7 +1492,7 @@ A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and Fa
 
 **Plain.** Selects the shape of the tremolo (R) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, which is the vibrato's alone and reserved here. A positive LFO raises the volume.
 
-**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there, and `$1`. Their ramp climbs from the volume for half its cycle, which is Taud's ramp up half a cycle on (`S $4880`), and falls from the volume for the other half, which is its ramp down (`S $4100`); and both halves run backwards while the channel's **vibrato** stands past half its own cycle, a slip of ProTracker's that FastTracker 2 copied. A converter **SHOULD** follow both positions and write beside each `R` the ramp that comes nearest. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only), but no note restarts its tremolo: a converter **SHOULD** write the form that keeps the phase (`S $4400` for the sine) beside every `R`.
+**Compatibility.** ProTracker `E7x` and FastTracker 2 `E7x` map directly, but for `$3`, a square there, and `$1`. Their ramp climbs from the volume for half its cycle, which is Taud's ramp up half a cycle on (`S $4880`), and falls from the volume for the other half, which is its ramp down (`S $4100`); and both halves run backwards while the channel's **vibrato** stands past half its own cycle, a slip of ProTracker's that FastTracker 2 copied. A compiler **SHOULD** follow both positions and write beside each `R` the ramp that comes nearest. Scream Tracker 3's tremolo is not its vibrato turned over: `S4x` plays a sine up first (`S $4000`), a ramp up from the bottom (`S $4800`), a square up only (`S $4900`) or its random (`S $4300`). Impulse Tracker's `S4x` maps as its `S3x` does without Old Effects (its square is up only), but no note restarts its tremolo: a compiler **SHOULD** write the form that keeps the phase (`S $4400` for the sine) beside every `R`.
 
 **Implementation.** As for `S $3xyy`, but applied to R's separate state (`tremolo_waveform`, `tremolo_retrigger`, and tremolo `lfo_pos`).
 
@@ -1500,7 +1500,7 @@ A depth past H's `$FF` is a wide one of a quarter of it, which ProTracker and Fa
 
 **Plain.** Selects the shape of the panbrello (Y) oscillator; value encoding is identical to `S $3xyy`, half a cycle on included, but for the wide bit, reserved here. Unlike the other two it also **starts the oscillator over** where it stands, unless `$x` has bit 2 (`$4`): that form changes the shape and keeps the phase. With **random**, `S $5300`, `Y`'s speed says for how many ticks each value is held: `Y $0Fyy` jumps every 15 ticks, `Y $01yy` on every one.
 
-**Compatibility.** Impulse Tracker's `S5x` sets the shape and puts its panbrello back at the start of its cycle (its `S3x` and `S4x` only set the shape), and no note does. Its random shape holds each value for `x` ticks of `Yxy` too, which its vibrato and tremolo do not. So `S5x` maps as `S3x` does without Old Effects, to the form that starts over, and a converter **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`.
+**Compatibility.** Impulse Tracker's `S5x` sets the shape and puts its panbrello back at the start of its cycle (its `S3x` and `S4x` only set the shape), and no note does. Its random shape holds each value for `x` ticks of `Yxy` too, which its vibrato and tremolo do not. So `S5x` maps as `S3x` does without Old Effects, to the form that starts over, and a compiler **SHOULD** write the form that keeps the phase (`S $5400` for the sine) beside every `Y`.
 
 **Implementation.** As for `S $3xyy`, but applied to Y's separate state (`panbrello_waveform`, `panbrello_retrigger`, panbrello `lfo_pos` and `panbrello_offset`). With bit 2 of `$x` clear, `lfo_pos` = 0 and smooth random is made fresh, on the tick the command acts, and so they are where the shape changes to random or from it, which counts ticks in `lfo_pos`; `panbrello_offset` stays until the next `Y`.
 
@@ -1595,7 +1595,7 @@ On an **FM rack** the same words reach the principal, which is the lane's own vo
 
 In surround mode, the lower 9 bits encodes angle, $000 being left (0°), $080 being front (90°), $100 being right (180°), $180 being behind (270°), $1FF being almost left (~360°). The angle therefore runs CLOCKWISE seen from above, and its low 8 bits are exactly the stereo pan byte — `S $80xx` keeps its old meaning and lands on the front semicircle.
 
-**Compatibility.** IT `Xxx` maps directly. ST3 `S8x` uses a 4-bit value. Convert by nibble-repeat: ST3 `S83` → Taud `S $8033`. ProTracker `8xx` (fine pan) and `E8x` (coarse pan) both map into Taud's 8-bit pan — the ProTracker 8-bit form maps directly; the 4-bit form nibble-repeats. All four source commands write one lane pan register, and this is the command that means what they meant. The panning column's SET is the per-NOTE axis (§3a), which **adds** to this one: a converter that puts the channel's own place in the column **MUST** put these there as well (`mod2taud` and `s3m2taud` do), and one that writes them here **MUST** leave the column at the centre. An S3M's `Xxx` has seven bits: double it.
+**Compatibility.** IT `Xxx` maps directly. ST3 `S8x` uses a 4-bit value. Convert by nibble-repeat: ST3 `S83` → Taud `S $8033`. ProTracker `8xx` (fine pan) and `E8x` (coarse pan) both map into Taud's 8-bit pan — the ProTracker 8-bit form maps directly; the 4-bit form nibble-repeats. All four source commands write one lane pan register, and this is the command that means what they meant. The panning column's SET is the per-NOTE axis (§3a), which **adds** to this one: a compiler that puts the channel's own place in the column **MUST** put these there as well (`mod2taud` and `s3m2taud` do), and one that writes them here **MUST** leave the column at the centre. An S3M's `Xxx` has seven bits: double it.
 
 **Implementation.** Write `channel_pan = arg & $FF`. The mixer sums it with `note_pan` and the pan envelope (§3a) and applies the equal-energy law to the total: `left_gain = cos(π × position ÷ 512)`, `right_gain = sin(π × position ÷ 512)`, both before the global volume stage.
 
@@ -1617,7 +1617,7 @@ The coda bit moves the vowel into the coda's consonant now, as letting the key g
 
 All of it is the NOTE's: the next note starts from the instrument again, and `Q`'s retrigger keeps it. Every other argument is **RESERVED** and does nothing, and on any other instrument the command does nothing.
 
-**Compatibility.** Taud only. IT's `S9x` (sound control: surround and reverb switches) is a different command, and a converter drops it.
+**Compatibility.** Taud only. IT's `S9x` (sound control: surround and reverb switches) is a different command, and a compiler drops it.
 
 **Implementation.** Nasalisation and r-colouring are each an AMOUNT, 0…1, that the tract reads at every control update; without a command it is the record's bit as it stands (TAUD_FILE_FORMAT.md §7.6), so an edit is heard on a sounding note. `S $90kx` gives the note amounts of its own — bit 1 the nasalisation's target, bit 0 the r-colouring's — which edits no longer move. Before the voice's first control update — the trigger row — each is set outright, and a changed nasality builds the syllable again; otherwise each glides linearly from where it stands over the note's glide time, restarted by each new command, the last step landing exactly. Bit 4 (`k`) is a key-off for the tract alone: the coda starts at the first update in the vowel — or at a held nucleus — as a key-off would start it, built from the nasality the vowel has then; the voice's envelopes and fadeout are not keyed off. While the voice is not keyed off, the coda's clock stops at its **hold point** — a nasal or an approximant at the end of its murmur, a fricative or an aspirate at the end of its hiss, a stop or an affricate in its closure 1 ms before the release, a tap just after its tap, a trill repeating its last whole cycle — and the voice goes on sounding there; the key-off lets the clock run on to the coda's end, which ends the note. A coda whose hold point is its end (an unreleased voiceless stop, a glottal stop) ends there as before. Bits 2, 3 and 5…7 must be 0, or the command is reserved. `S $91xx` sets the note's glide time to `$xx × 2` ms, and every glide still under way — the vowel's, each amount's — re-aims from where it stands to cover the rest in that time. Every voice sounding the note takes it, layer children included. See TAUD_ENGINE_SPEC.md §5.5.3.
 
@@ -1672,7 +1672,7 @@ Every other argument is **RESERVED** and does nothing. The write is the **instru
 
 **Compatibility.** ST3 `SBx` maps directly. ProTracker `E6x` maps to Taud `S $Bx00`.
 
-ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A converter **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's (`mod2taud` and `s3m2taud` do).
+ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's (`mod2taud` and `s3m2taud` do).
 
 **Implementation.** State per lane: `loop_start_row` (defaulting to 0 at each pattern entry) and `loop_count` (defaulting to 0).
 
@@ -1700,7 +1700,7 @@ The crucial bug fix relative to ST3: the loop-counter decrement **MUST** happen 
 
 **Plain.** Silences the note on tick `$x` of the current row by forcing the lane's output volume to 0. The sample continues running internally, so a later volume-change or retrigger event can resume audio.
 
-**Compatibility.** ST3 `SCx` maps directly. ProTracker and FastTracker 2 `ECx` map directly for `x` from 1 up. ST3 ignores `SC0` (treats it as no cut at all); Taud preserves this. Both of those trackers differ: `EC0` silences the note at once and leaves the lane at volume 0, so a converter writes it as a volume column SET to 0 and never as `S $C000`.
+**Compatibility.** ST3 `SCx` maps directly. ProTracker and FastTracker 2 `ECx` map directly for `x` from 1 up. ST3 ignores `SC0` (treats it as no cut at all); Taud preserves this. Both of those trackers differ: `EC0` silences the note at once and leaves the lane at volume 0, so a compiler writes it as a volume column SET to 0 and never as `S $C000`.
 
 **Implementation.** On tick `$x`, the engine **MUST** set `output_volume = 0` but **MUST** leave `base_volume` unchanged. If `$x ≥ speed`, the cut **MUST NOT** fire. If `$x == 0`, the command **MUST** be ignored. The engine **MUST** set the `note_was_cut` flag so that a later Q retrigger on the same row is suppressed.
 
@@ -1744,7 +1744,7 @@ If both are zero:
 |---|---|
 |0|Note triggers|
 
-**Compatibility.** ST3 `SDx` maps directly. ProTracker `EDx` also maps directly. FastTracker `Kxx` maps to `S D00xx`. OpenMPT `:xy` maps to `S Dx1y`. `S D0**` plays the note normally on tick 0. If `$x ≥ speed`, the note **MUST NOT** play on this row and **MUST NOT** carry over to the next row. Some trackers allow playback of "malformed" note delays (`$x` greater than current tick speed); Taud **MUST** discard those notes. If such note events have been encountered during conversion, they **MUST** be corrected by the converter. The `$x` delay applies to every note-column event, the sentinels and the interrupt markers included — see the [`:` section](#xxxx-interrupt-argument-and-argument-extension) for what a delayed `Int` means.
+**Compatibility.** ST3 `SDx` maps directly. ProTracker `EDx` also maps directly. FastTracker `Kxx` maps to `S D00xx`. OpenMPT `:xy` maps to `S Dx1y`. `S D0**` plays the note normally on tick 0. If `$x ≥ speed`, the note **MUST NOT** play on this row and **MUST NOT** carry over to the next row. Some trackers allow playback of "malformed" note delays (`$x` greater than current tick speed); Taud **MUST** discard those notes. If such note events have been encountered during conversion, they **MUST** be corrected by the compiler. The `$x` delay applies to every note-column event, the sentinels and the interrupt markers included — see the [`:` section](#xxxx-interrupt-argument-and-argument-extension) for what a delayed `Int` means.
 
 **Effect slots.** Unlike every other `S` sub-command, the note delay has to be resolved BEFORE the row's note event is processed — which is before either effect slot is dispatched — so an engine cannot simply let it arrive through the ordinary per-slot dispatch. In a row of [the pattern cell](TAUD_FILE_FORMAT.md#5-1-the-pattern-cell) it **MUST** therefore be looked for in **both** effect slots: `S $Dxny` means the same thing in either one, exactly as it would if the row had only one slot to put it in. Where a row names it **twice**, a conforming engine **MUST** take the FIRST slot's argument and **MUST** discard the second's entirely — both the `$x` delay and the `$n`/`$y` follow-up come from the winning slot, and the losing one contributes nothing. An `S` in the first slot that is some other sub-command (`S $80xx`, say) has not named a delay and does not win one: the second slot's `S $Dxny` then applies normally.
 
@@ -1758,9 +1758,9 @@ If both are zero:
 
 **Plain.** Repeats the current row `$x` additional times (so `$x = 0` means no repeat and the row plays once; `$x = 3` means the row plays four times total). Notes do not retrigger across repetitions, and the volume and panning columns' SETs and fine slides act once, on the first. Everything in the effect column runs again on each repetition, its fine slides included, and so do the columns' running slides. A lane whose row is under a note delay (`S $Dx00`) plays all of it again. This is IT's rule.
 
-**Compatibility.** ST3 `SEx` maps directly. ProTracker `EEx` also maps directly. Simultaneous SEx on multiple lanes: ST3 uses the first SEx in **pan order** (L1..L8 then R1..R8); **Taud uses the first SEx in ascending lane-index order** for predictability. ProTracker obeys the last on the row. A converter **MUST** keep the one the source obeys and drop the others.
+**Compatibility.** ST3 `SEx` maps directly. ProTracker `EEx` also maps directly. Simultaneous SEx on multiple lanes: ST3 uses the first SEx in **pan order** (L1..L8 then R1..R8); **Taud uses the first SEx in ascending lane-index order** for predictability. ProTracker obeys the last on the row. A compiler **MUST** keep the one the source obeys and drop the others.
 
-The trackers repeat a row differently. ST3 and IT start each repetition with the first tick's rules; ProTracker and FastTracker 2 run the per-tick effects there, so `A04` at speed 6 with one repeat takes 5 + 6 steps, and FastTracker 2 repeats no fine slide. A converter **SHOULD** make the row's total come out the same.
+The trackers repeat a row differently. ST3 and IT start each repetition with the first tick's rules; ProTracker and FastTracker 2 run the per-tick effects there, so `A04` at speed 6 with one repeat takes 5 + 6 steps, and FastTracker 2 repeats no fine slide. A compiler **SHOULD** make the row's total come out the same.
 
 Q's countdown does **not** reset between SEx repetitions: their first ticks count like any other.
 
@@ -1772,7 +1772,7 @@ Q's countdown does **not** reset between SEx repetitions: their first ticks coun
 
 **Which ProTracker effect this is.** `E $Fx` is one slot that held two entirely different algorithms. ProTracker **1.0C** used it for **Funk Repeat**, which moves the playback loop a whole loop length at a time and leaves the sample alone; **1.1B** threw that step away and put **Invert Loop** in its place, one's-complementing the loop's bytes where they lie. Everything since implements the replacement. PT's own sources never renamed the routine around it — `mt_FunkIt`, `n_funkoffset` and `mt_FunkTable` are Invert Loop's code in every version anyone reads — which is how the two came to be treated as one effect described two ways. They are not. **This command is Invert Loop**; Funk Repeat is `Z $Ffxx`, they are independent, and they **MAY** run on one voice at once. Only the speed ladder is genuinely shared, and it keeps its historical name (`funk_table`) here because that is the name it carries in every source that has it.
 
-**Compatibility.** ProTracker `EFx` is destructive — it XORs bytes directly in the sample data, permanently corrupting the sample. **Taud's implementation MUST be non-destructive**: the XOR **MUST** be applied at playback time through a per-instrument bit-mask, leaving source samples pristine. ST3 does not implement SFx at all and will parse Taud's S $Fx00 as a no-op; converters targeting ST3 **SHOULD** drop the effect. ProTracker `EFx` imports as Taud `S $F0yy`, where `yy = funk_table[x]`.
+**Compatibility.** ProTracker `EFx` is destructive — it XORs bytes directly in the sample data, permanently corrupting the sample. **Taud's implementation MUST be non-destructive**: the XOR **MUST** be applied at playback time through a per-instrument bit-mask, leaving source samples pristine. ST3 does not implement SFx at all and will parse Taud's S $Fx00 as a no-op; an exporter to ST3 **SHOULD** drop the effect. ProTracker `EFx` imports as Taud `S $F0yy`, where `yy = funk_table[x]`.
 
 **Implementation.** Each instrument carries an `invert_mask` bit array, one bit per byte of the loop region, all zero at song start. A per-lane counter `invert_accumulator` and a per-lane `invert_write_pos` track progress.
 
@@ -1833,7 +1833,7 @@ Taud takes the **table value** as its argument rather than ProTracker's nibble, 
 
 ## Z $Dxyz — Plumbing commands
 
-**Plain.** These are for **imported songs**. A plumbing command does one small thing to its lane that another tracker does by itself and Taud does not, so that a converter can say it in the pattern. A song written in Taud needs none of them, except perhaps the pause and, for chiptunes built from short loops, `Z $D111`.
+**Plain.** These are for **imported songs**. A plumbing command does one small thing to its lane that another tracker does by itself and Taud does not, so that a compiler can say it in the pattern. A song written in Taud needs none of them, except perhaps the pause and, for chiptunes built from short loops, `Z $D111`.
 
 | Command | What it does | Written for |
 |---|---|---|
@@ -1860,7 +1860,7 @@ C-5 ..  G $0040    the glide sets out
 ... ..  G $0000    on again to C-5, at $0040
 ```
 
-In ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker a glide moves only on the rows that carry its command. Taud's goes on by itself (see [G](#g-xxxx-tone-portamento-with-speed-xxxx)), so a converter writes `Z $D000` on the first row where the tracker's stands still.
+In ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker a glide moves only on the rows that carry its command. Taud's goes on by itself (see [G](#g-xxxx-tone-portamento-with-speed-xxxx)), so a compiler writes `Z $D000` on the first row where the tracker's stands still.
 
 **Implementation.** Set the lane's portamento speed to 0 and keep its target and `G`'s memory; a glide at speed 0 does not step. On a lane without a glide it does nothing. With a `G` or an `L` in the row's other slot, the later slot has the last word. Release voices that follow the lane ([Engine Spec §5.10](TAUD_ENGINE_SPEC.md#5-10-release-triggers)) pause with it.
 
@@ -1951,7 +1951,7 @@ A repetition of the row under a pattern delay does not place them again. On a me
 
 **Which ProTracker effect this is.** ProTracker **1.0C**'s `E $Fx`, the original **Funk Repeat**, extended. Its `mt_UpdateFunk` added `2 × n_replen` — one loop length in bytes — to the lane's repeat pointer and wrote the result straight into Paula's `AUDxLC`; the sample data was never touched. 1.1A shipped the same help file and the same effect list (`EF- FunkRepeat … (add replen to repeat)`), and **1.1B replaced the step body** with the byte inverter that is `S $F0xx` here, keeping the handler, the ladder, the accumulator and every `funk` name — it did not even drop `n_reallength`, the field only Funk Repeat read, which is the clearest sign that one routine was swapped rather than a design revised. Invert Loop is therefore not a later reading of this effect; it is a different effect that inherited its slot.
 
-**Compatibility.** A ProTracker module cannot say which of the two its `E $Fx` meant: there is no version field and no flag, and the byte is identical. The scene settled on Invert Loop — everything from PT 2.x onward implements only that — so converters **SHOULD** keep emitting `S $F0yy` (`yy = funk_table[x]`) for `E $Fx` and offer `Z $F0yy` as a deliberate choice for modules known to predate 1.1B. An engine **MUST NOT** guess between them. A converter **MUST NOT** emit any other `$f`: the other fifteen walks have no ProTracker meaning and cannot be what a `.mod` intended. ST3, IT and FT2 implement none of it; FT2's own help lists `E $Fx` as "Funk it! (Not implemented)". Unique to Taud otherwise, and it has no memory slot: `Z $F000` is *off*, not a recall, and it does not disturb the memory `Z $0xxx` keeps.
+**Compatibility.** A ProTracker module cannot say which of the two its `E $Fx` meant: there is no version field and no flag, and the byte is identical. The scene settled on Invert Loop — everything from PT 2.x onward implements only that — so compilers **SHOULD** keep emitting `S $F0yy` (`yy = funk_table[x]`) for `E $Fx` and offer `Z $F0yy` as a deliberate choice for modules known to predate 1.1B. An engine **MUST NOT** guess between them. A compiler **MUST NOT** emit any other `$f`: the other fifteen walks have no ProTracker meaning and cannot be what a `.mod` intended. ST3, IT and FT2 implement none of it; FT2's own help lists `E $Fx` as "Funk it! (Not implemented)". Unique to Taud otherwise, and it has no memory slot: `Z $F000` is *off*, not a recall, and it does not disturb the memory `Z $0xxx` keeps.
 
 **Implementation.** Per-lane state: `funk_speed`, `funk_mode` (`$f`), an 8-bit `funk_accumulator`, the deterministic `funk_walk`, the pointer `funk_pointer` that the next restart will take (ProTracker's `n_wavestart`, and the same number as `funk_walk` for `$0`–`$7`) and the `funk_window` the voice is actually sounding, plus whatever the seam crossfade below needs (the reference engine keeps a countdown and the byte offset back to the window the hop replaced). The clock is `S $F0xx`'s ladder — same `funk_table`, same overflow test, same hard reset — counting every tick, a row's first included — so the ladder table in that entry serves both commands.
 
@@ -2036,7 +2036,7 @@ An implementation **MAY** additionally offer a **binaural monitor** — a head m
 
 **Compatibility.** Unique to Taud. On IT, this command is called "Fine Set Panning" and sets the panning position of the current lane, $00 being full-left and $FF being full-right. Convert to `S $80xx`.
 
-**Implementation.** The engine **MUST** ignore this command when the song's surround model is stereo (a converter that left an IT `Xxx` in place **MUST NOT** be rewarded with a pan change). Otherwise write the **lane axis** — the exact same register `S $80xx` addresses in a stereo song, extended to a sphere rather than a segment — not the note axis: azimuth = `$aa × 2` in the 9-bit units of `S $8xxx` (so `$00` = left, `$40` = front, `$80` = right, `$C0` = behind), elevation = the signed `$ee`. `S $8xxx` and `X` are therefore interchangeable on the azimuth they share — whichever ran last on the lane wins — and `X`'s elevation term is additional lane state alongside it. A PLANAR song **MUST** force the elevation to zero. The position is lane state: it persists across rows and is inherited by NNA ghosts and metainstrument layer children, exactly as `S $80xx`'s does.
+**Implementation.** The engine **MUST** ignore this command when the song's surround model is stereo (a compiler that left an IT `Xxx` in place **MUST NOT** be rewarded with a pan change). Otherwise write the **lane axis** — the exact same register `S $80xx` addresses in a stereo song, extended to a sphere rather than a segment — not the note axis: azimuth = `$aa × 2` in the 9-bit units of `S $8xxx` (so `$00` = left, `$40` = front, `$80` = right, `$C0` = behind), elevation = the signed `$ee`. `S $8xxx` and `X` are therefore interchangeable on the azimuth they share — whichever ran last on the lane wins — and `X`'s elevation term is additional lane state alongside it. A PLANAR song **MUST** force the elevation to zero. The position is lane state: it persists across rows and is inherited by NNA ghosts and metainstrument layer children, exactly as `S $80xx`'s does.
 
 ### 4 $eeaa — Set target for spherical panning slide
 
@@ -2069,13 +2069,13 @@ The column's values are volumes, not steps, so `VOL_STEP` does not apply to them
 
 Volume-column effects do not consume the main effect slot; a cell can carry both (for instance, a tone portamento in the effect slot and a volume slide in the volume column). Because the volume column writes the per-note axis, an `M $xx00` on the same or following row sets the per-lane axis independently — the two multiply at the mixer (see §3 / §M).
 
-When the converter folds an ST3 K, L, M, or N effect into the volume column, the slide-up / slide-down nibbles map to selectors 1 / 2 at four times their size, the column's units for a tracker's step of 1 in 64. Note that *converted* M and N still target `note_vol` here (vol-col semantics) — to preserve the original per-lane intent, converters **MUST** emit them in the main effect column instead.
+When the compiler folds an ST3 K, L, M, or N effect into the volume column, the slide-up / slide-down nibbles map to selectors 1 / 2 at four times their size, the column's units for a tracker's step of 1 in 64. Note that *converted* M and N still target `note_vol` here (vol-col semantics) — to preserve the original per-lane intent, compilers **MUST** emit them in the main effect column instead.
 
-**A tracker's 0…64.** ST3's volume column and `Cxx`, and XM's and IT's columns, run 0…64, and those players sound a volume *v* at *v*/64. A converter writes it as `round(v × 255 ÷ 64)`, so 64 is $FF and every other volume keeps its level.
+**A tracker's 0…64.** ST3's volume column and `Cxx`, and XM's and IT's columns, run 0…64, and those players sound a volume *v* at *v*/64. A compiler writes it as `round(v × 255 ÷ 64)`, so 64 is $FF and every other volume keeps its level.
 
 NOTE: **`3.00` — is No-op**
 
-**The legacy format.** A legacy-format cell ([File Format §5.2](TAUD_FILE_FORMAT.md#5-2-legacy-format-the-8-byte-cell)) has a 6-bit value and a 2-bit selector: SET is $00..$3F, the slides move by the value per non-first tick, and the fine slide's direction is bit 5 with bits 0…4 the magnitude. Its ceiling is 63, and a legacy converter clamped a source's $40 to $3F rather than rescaling.
+**The legacy format.** A legacy-format cell ([File Format §5.2](TAUD_FILE_FORMAT.md#5-2-legacy-format-the-8-byte-cell)) has a 6-bit value and a 2-bit selector: SET is $00..$3F, the slides move by the value per non-first tick, and the fine slide's direction is bit 5 with bits 0…4 the magnitude. Its ceiling is 63, and a legacy compiler clamped a source's $40 to $3F rather than rescaling.
 
 ## Panning column effects
 
@@ -2177,7 +2177,7 @@ Boundary semantics:
 | `0` | No fade. Voice plays at envelope-driven volume indefinitely. |
 | `1..1023` | Graduated fade — completes in `1024 / storedFadeout` ticks. |
 | `1024` | Exact 1-tick cut. The canonical "kill on key-off" value. |
-| `1025..4095` | Also a 1-tick cut (clamped at 0). Headroom for converter robustness. |
+| `1025..4095` | Also a 1-tick cut (clamped at 0). Headroom for compiler robustness. |
 
 There is no separate "use fadeout" flag — both extremes share the same field, exactly as in the IT and XM file formats.
 
@@ -2187,7 +2187,7 @@ There is no separate "use fadeout" flag — both extremes share the same field, 
 - `storedFadeout = 32` → fade ≈ 640 ms
 - `storedFadeout = 1024` → ~20 ms (one tick)
 
-**Converter unit conversion.** Source trackers each expose fadeout in their own unit; converters **MUST** scale the source value into Taud's 0..4095 field.
+**Unit conversion.** Source trackers each expose fadeout in their own unit; compilers **MUST** scale the source value into Taud's 0..4095 field.
 
 - **IT** (`it2taud.py`): IT files store fadeout as a 16-bit field at instrument-record offset `$14`, range 0..1024 per ITTECH (some loaders accept up to 2048). Schism's per-tick decrement is `stored / 1024` — identical to Taud's unit. **Pass-through with clamp:**
   ```python
@@ -2198,7 +2198,7 @@ There is no separate "use fadeout" flag — both extremes share the same field, 
   taud_fadeout = min((xm_fadeout + 16) // 32, 0x0FFF)
   ```
   XM stored 1..15 round to Taud 0; the originals were >11 min at 50 Hz — effectively no-fade anyway. Stored 32 → Taud 1 (~20 s). Stored 32767 (Milky cut sentinel) → Taud 1024 (1-tick cut).
-- **MOD / S3M / MON**: source has no instrument-level fadeout. Converter writes Taud `0`. Notes retire on sample-end or pattern note-cut.
+- **MOD / S3M / MON**: source has no instrument-level fadeout. Compiler writes Taud `0`. Notes retire on sample-end or pattern note-cut.
 
 **Implementation.**
 - Panning (equal-energy):

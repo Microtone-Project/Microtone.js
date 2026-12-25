@@ -3,12 +3,12 @@
 The compression code — fflate, fzstd and the Zstandard encoder saves use — is
 shared with Microtone Touch and lives in `core/vendor/`; see
 `core/vendor/VENDOR-VERSIONS.md`. What stays here is the tracker's own: the
-import runtime and its converters.
+import runtime and the compilers it runs.
 
 ## pyodide/ — CPython-in-wasm runtime (import features only)
 
 **Exception to the single-file-ESM rule** (approved for the import work): the
-tracker/MIDI/SF2 import features run the canonical `*2taud.py` converters
+tracker/MIDI/SF2 import features run the canonical `*2taud.py` compilers
 VERBATIM in the browser instead of porting ~10k lines of heuristics to JS.
 Pyodide is lazily loaded by `src/convert/` the first time an import runs —
 never on the normal app path.
@@ -19,7 +19,7 @@ never on the normal app path.
 | `pyodide/numpy-2.4.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl` | numpy 2.4.3 (Pyodide 314.0.2 build) | https://cdn.jsdelivr.net/pyodide/v314.0.2/full/numpy-2.4.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl |
 
 The numpy wheel is for `sf2taudify.py` alone (the File view's Soundfonts tab
-converts a soundfont in the browser; the converters themselves are stdlib-only).
+converts a soundfont in the browser; the compilers themselves are stdlib-only).
 Pyodide's `loadPackage("numpy")` finds it beside the runtime through
 `pyodide-lock.json`, which pins its SHA-256 (`0cad9c1b…a98e`) — so when Pyodide
 is updated, take the numpy wheel its new lock file names. Under Pyodide it
@@ -33,7 +33,7 @@ map the `.mjs` extension serve it with no/`text/x-asm` MIME type, and browsers
 refuse to load an ES module without a JS MIME type — the `.js` extension is
 universally recognised. Then run the conversion tests.
 
-## converters/ — the Taud converters (authored here, ported to TSVM)
+## converters/ — the Taud compilers (authored here, ported to TSVM)
 
 `taud_common.py` + `{mod,s3m,it,xm,mon,midi,ims,sop}2taud.py` are part of the
 engine and are authored HERE, in this directory. The TSVM tree
@@ -49,14 +49,14 @@ from the same tree: `opl2taud.py`, which compiles an OPL patch into a Taud FM
 operator rack and is importable on its own, and `johab2unicode.py` +
 `johab_symbols.py`, which decode the 2-byte Johab Korean these songs write their
 titles in (CPython ships a `johab` codec, but Pyodide's stdlib does not carry the
-CJK codec extension, so the decoder travels with the converter). All four are
+CJK codec extension, so the decoder travels with the compiler). All four are
 pure stdlib and travel to TSVM the same way as the rest.
 
 `sop2taud.py` (the Korean OPL3 tracker) shares all three with it and adds nothing
 of its own: the same instrument compiler — four operators wide for a `.sop`, which
 is a YMF262 format — and the same Johab decoder, since both formats come out of
 the same Korean BBS scene and write their titles in it. Port the two together:
-`opl2taud.py` serves both, so an update to either converter can move it.
+`opl2taud.py` serves both, so an update to either compiler can move it.
 
 ## Third-party DATA in `core/engine/` — the binaural HRIR set
 
