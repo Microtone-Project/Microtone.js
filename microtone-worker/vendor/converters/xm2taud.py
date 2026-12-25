@@ -70,7 +70,7 @@ from taud_common import (
     LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave, TremoloRamp,
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
-    loop_resample_ratio, scale_loop,
+    loop_resample_ratio, scale_loop, guard_loop,
     encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
     TOP_Z, PLUMB_ENVELOPES, GlidePass, fit_glides, period_slides, looped_rows, loops_gone_round,
     normalise_sample, encode_song_entry, envelope_offsets, compress_blob,
@@ -2522,6 +2522,11 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
     for slot_idx, s in pcm_list:
         slot_ratios[slot_idx] = global_eff.get(id(s), 1.0) * per_sample_ratio.get(id(s), 1.0)
     ratio = slot_ratios
+
+    for s in {id(s): s for _, s in pcm_list}.values():
+        if s.flags & 1:
+            s.sample_data = guard_loop(s.sample_data, s.loop_begin, s.loop_end, s.pingpong)
+            s.length      = len(s.sample_data)
 
     # The smallest pool (8…256 MiB, item 427) that holds them all.
     pool_size = pool_size_for(sum(len(s.sample_data) for _, s in pcm_list))

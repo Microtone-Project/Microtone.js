@@ -3688,6 +3688,55 @@ test("s3m2taud: slides in periods, from an arpeggio's last pitch, to a stop at n
     "a period of 0 stops the note");
 });
 
+test("s3m2taud, it2taud: what a slide's whole periods leave over is a fine slide beside it", () => {
+  // 2nd_pm.s3m, lane 8: A-4 with F25 at speed 3, a sample of 8203 Hz. ST3 goes from period 1035
+  // to 739 (ST3.EXE 3.21, recorded), in Taud's periods 36.4 a tick; two of 36 end 7 cents short.
+  const s3m = ptCells(s3mDoc({ 0: { note: 0x49, inst: 1, cmd: "F", info: 0x25 }, 1: {} }, { speed: 3, instruments: [{ ...SQ, c2spd: 8203 }] }));
+  const it = ptCells(parseTaud(convert("rest.it", { bytes: makeIt({ channels: 1, linear: false, speed: 3, samples: [{ ...IT_SMP, c5: 8203 }],
+    patterns: [[{ row: 0, ch: 0, note: 69, smp: 1, cmd: 6, info: 0x25 }]] }) })));
+  for (const [name, cells] of [["s3m", s3m], ["it", it]]) {
+    assert.deepEqual(cells[0].fx, [[0x0f, 0x24], [0x0f, 0xf001]], name);
+    const from = 428 * 2 ** (-(pitchOf(cells[0]) - 0x5000) / 4096);
+    assert.ok(Math.abs(periodCents(from, from - 2 * 0x24 - 1) - periodCents(1035, 739)) < 3, name);
+  }
+  // Nothing beside a slide of whole periods, and nothing where a glide still waits to be paused.
+  const plain = ptCells(s3mDoc({ 0: { ...NOTE, cmd: "F", info: 0x25 } }, { speed: 3 }));
+  assert.deepEqual(plain[0].fx, [[0x0f, 0x25]]);
+  const waits = ptCells(s3mDoc({ 0: { note: 0x49, inst: 1 }, 1: { note: 0x59, cmd: "G", info: 0x04 }, 2: { cmd: "F", info: 0x25 } },
+    { speed: 3, instruments: [{ ...SQ, c2spd: 8203 }] }));
+  assert.ok(waits[2].fx.filter(([op]) => op === 0x0f).length === 1 && waits[2].fx.length === 2, JSON.stringify(waits[2].fx));
+});
+
+test("s3m2taud, xm2taud, it2taud: behind a loop's end stand the frames that sound next", () => {
+  // The engine's interpolation reads two frames on, whatever lies there: bb.s3m has silence at
+  // another level behind its loops, a click each time round that neither ST3 nor IT makes.
+  const data = Uint8Array.from({ length: 32 }, (_, i) => (i < 20 ? 150 + i : 0));
+  const sampleOf = (doc) => { const im = doc.sampleInstImage, r = im.subarray(im.length - 262144 + 256), u = (o) => r[o] | (r[o + 1] << 8);
+    return { data: [...im.subarray(u(0) + u(2) * 65536, u(0) + u(2) * 65536 + u(4))], loop: [u(10), u(12), r[14] & 7] }; };
+  const with_ = (at, two) => { const d = [...data]; d[at] = two[0]; d[at + 1] = two[1]; return d; };
+  const cell = [{ row: 0, ch: 0, note: 60, smp: 1 }];
+  const s3m = (loop, d = data) => sampleOf(s3mDoc({ 0: NOTE }, { instruments: [{ ...SQ, data: d, loop }] }));
+  const it = (smp) => sampleOf(parseTaud(convert("guard.it", { bytes: makeIt({ channels: 1, samples: [{ ...IT_SMP, data, ...smp }], patterns: [cell] }) })));
+
+  assert.deepEqual(s3m([4, 20]), { data: with_(20, [154, 155]), loop: [4, 20, 1] });
+  assert.deepEqual(it({ loop: { beg: 4, end: 20 } }), { data: with_(20, [154, 155]), loop: [4, 20, 1] });
+  // A sample that ends with its loop grows by the two; a loop of one frame is that frame again.
+  assert.deepEqual(s3m([4, 20], data.slice(0, 20)), { data: [...data.slice(0, 20), 154, 155], loop: [4, 20, 1] });
+  assert.deepEqual(s3m([4, 5]).data, with_(5, [154, 154]));
+  // No loop: as it was. A sustain loop is left at the key-off, and what is behind it plays.
+  assert.deepEqual(s3m(null).data, [...data]);
+  assert.deepEqual(it({ loop: null, sus: { beg: 4, end: 20 } }).data, [...data]);
+
+  // A ping-pong loop turns round: its last two, last first.
+  const b = makeXmSong([{ rows: 4, "0:0": [49, 1, 0, 0, 0] }]), smp = b.length - 32 - 40, dv = new DataView(b.buffer);
+  const raw = []; for (let i = 0, v = 0; i < 32; i++) { v = (v + b[b.length - 32 + i]) & 0xff; raw.push(v ^ 0x80); }
+  for (const [kind, two] of [[1, [raw[4], raw[5]]], [2, [raw[19], raw[18]]]]) {
+    dv.setUint32(smp + 4, 4, true); dv.setUint32(smp + 8, 16, true); b[smp + 14] = kind;
+    const got = sampleOf(parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], inputs: [{ path: "/in.xm", bytes: b }], output: "/out.taud", onLog: () => {} })));
+    assert.deepEqual(got, { data: [...raw.slice(0, 20), ...two, ...raw.slice(22)], loop: [4, 20, kind] }, `XM loop type ${kind}`);
+  }
+});
+
 test("s3m2taud: a note is held to ST3's longest period in an ST3 file only", () => {
   const low = { ...SQ, c2spd: 1024 };       // C-4 is 13981: G-2 would be 37000
   const pitch = (cwtv) => pitchOf(ptCells(s3mDoc({ 0: { note: 0x27, inst: 1 } }, { instruments: [low], cwtv }))[0]);
@@ -4089,9 +4138,9 @@ test("it2taud: a short ping-pong loop is IT's own lap, one frame short of there 
   const eng = new TaudEngine(48000);
   loadIntoEngine(eng, parseTaud(convert("pong.it", { bytes: at(true) })), 0);
   const i = eng.instruments[1];
-  assert.deepEqual([i.loopMode & 3, i.sampleLoopStart, i.sampleLoopEnd, i.sampleLength], [1, 0, 39, 39]);
-  const got = Array.from({ length: 39 }, (_, k) => eng.sampleBin[i.samplePtr + k]);
-  assert.deepEqual(got, [...data, ...[...data.slice(1)].reverse()]);
+  assert.deepEqual([i.loopMode & 3, i.sampleLoopStart, i.sampleLoopEnd, i.sampleLength], [1, 0, 39, 41]);
+  const got = Array.from({ length: 41 }, (_, k) => eng.sampleBin[i.samplePtr + k]);
+  assert.deepEqual(got, [...data, ...[...data.slice(1)].reverse(), data[0], data[1]]);     // (…and what sounds next)
 });
 
 test("it2taud: with Old Effects a lone instrument number starts the instrument over", () => {

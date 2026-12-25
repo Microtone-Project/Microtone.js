@@ -78,7 +78,7 @@ from taud_common import (
     EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y,
     J_SEMI_TABLE,
     resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
-    loop_resample_ratio, scale_loop,
+    loop_resample_ratio, scale_loop, guard_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
     normalise_sample, encode_song_entry, compress_blob,
     build_project_data, detect_subsongs, order_edges,
@@ -737,6 +737,8 @@ class ST3Channel:
             if lane.active and want != lane.pitch and self.per != per0 and silent != 0:
                 op, step = lane.slide(want, reps + 1, 0xFFF) if fine else lane.slide(want, n)
                 cell.add(op, 0xF000 | step if fine and step else step)
+                if not fine and silent is None and len(cell.fx) < 2:
+                    cell.add(*lane.slide_rest(want))
             if silent is not None:      # a period of nothing stops the voice
                 if silent or cell.note != NOTE_NOP:
                     cell.add(TOP_S, 0xC000 | (min(15, max(1, silent)) << 8))
@@ -1278,6 +1280,11 @@ def build_sample_inst_bin(instruments: list) -> tuple:
         inst.loop_begin, inst.loop_end = scale_loop(inst.loop_begin, inst.loop_end, r, inst.length)
         inst.c2spd        = max(1, round(inst.c2spd * r))
         slot_ratios[i + 1] = r
+
+    for _, inst in pcm_insts:
+        if inst.flags & 1:
+            inst.sample_data = guard_loop(inst.sample_data, inst.loop_begin, inst.loop_end)
+            inst.length      = len(inst.sample_data)
 
     # The smallest pool (8…256 MiB, item 427) that holds them all.
     pool_size  = pool_size_for(sum(len(inst.sample_data) for _, inst in pcm_insts))

@@ -95,7 +95,7 @@ from taud_common import (
     EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y, EFF_Z,
     J_SEMI_TABLE,
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
-    loop_resample_ratio, scale_loop,
+    loop_resample_ratio, scale_loop, guard_loop,
     encode_cue, deduplicate_patterns, stop_short_glides,
     flow_impulsetracker, follow_flow, write_jump, set_aside, put_back,
     finalize_cue_sheet, set_cue_instruction,
@@ -2768,6 +2768,10 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
                 down = cell.volcol <= VC_PDN_HI
                 by = 4 * (cell.volcol - (VC_PDN_LO if down else VC_PUP_LO))
                 cell.aux_effect, cell.volcol = slide(EFF_E if down else EFF_F, by) if by else None, -1
+            if moved and moved[0] and moved[0][1] < 0xF000 and lane.active and cell.aux_effect is None and not _wants_aux(cell):
+                op, rest = lane.slide_rest(amiga_pitch(period))
+                if rest:
+                    cell.aux_effect = EFF_E if op == TOP_E else EFF_F, rest
 
             if not gliding:
                 continue
@@ -3361,6 +3365,14 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
     for slot_idx, s in pcm_list:
         slot_ratios[slot_idx] = global_eff.get(id(s), 1.0) * per_sample_ratio.get(id(s), 1.0)
     ratio = slot_ratios
+
+    for s in {id(s): s for _, s in pcm_list}.values():
+        if s.has_loop and not s.flags & IT_SMP_SUS_LOOP:    # (a sustain loop is left: what is behind it plays)
+            turn = bool(s.flags & IT_SMP_PINGPONG)
+            s.sample_data = guard_loop(s.sample_data, s.loop_beg, s.loop_end, turn)
+            if getattr(s, 'sample_data_r', b''):
+                s.sample_data_r = guard_loop(s.sample_data_r, s.loop_beg, s.loop_end, turn)
+            s.length = len(s.sample_data)
 
     # Laid out end to end, then padded to the smallest pool (8…256 MiB, item
     # 427) that holds what was written — shared samples are written once.

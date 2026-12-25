@@ -1062,6 +1062,10 @@ def fit_glides(played: list, fits: dict, struck: dict, rests: dict) -> dict:
     return fits
 
 
+#: A slide this near its goal is there (note-word units, 3 cents).
+SLIDE_NEAR = 10
+
+
 class TaudLane:
     """The pitch side of one lane, so that a converter which follows its
     source's own playback can write the slide that brings Taud where the
@@ -1109,6 +1113,17 @@ class TaudLane:
         there = max(1.0, here - step * ticks if up else here + step * ticks)
         self.pitch = note_pitch(amiga_pitch(there))
         return (TOP_F if up else TOP_E, step)
+
+    def slide_rest(self, want: float) -> tuple:
+        """What `slide` left of the way to `want`, as a fine slide for the
+        cell's other slot: (op, argument), or (TOP_NONE, 0). A step of whole
+        periods is up to half a period out on EVERY tick, 10 to 40 cents by the
+        end of a row on high notes; one fine slide leaves half a period in all.
+        Not while a glide waits to be paused: that needs the slot (settle_glides)."""
+        if self.target is not None or abs(want - self.pitch) <= SLIDE_NEAR:
+            return (TOP_NONE, 0)
+        op, step = self.slide(want, 1, 0xFFF)
+        return (op, 0xF000 | step) if step else (TOP_NONE, 0)
 
     def glide(self, goal: float, end: float, arrives: int, ticks: int,
               goes_on: bool) -> tuple:
@@ -2024,6 +2039,30 @@ def scale_loop(begin: int, end: int, ratio: float, length: int) -> tuple:
         b = max(0, length - n)
         n = min(n, length - b)
     return b, b + n
+
+
+#: How many frames past the playhead the engine's interpolators read (engine
+#: spec §8.3: s(i0 + 1) and s(i0 + 2)).
+LOOP_GUARD = 2
+
+
+def guard_loop(data: bytes, begin: int, end: int, pingpong: bool = False) -> bytes:
+    """`data` with the frames that sound after the loop's last one written
+    behind it: the loop's first two, or for a ping-pong loop its last two, last
+    first. The engine reads what LIES behind a loop's end, not what comes next,
+    and a tracker's sample may hold anything there: silence at another level is
+    a click each time round (bb.s3m). ScreamTracker 3 does the same as it loads
+    a song, 512 bytes of it (st3play load.c :51-:73, "sample continuing").
+
+    Only for a loop that is never left, whose tail nothing plays. A sample that
+    ends with its loop grows by the two, up to the 65535 frames one may have.
+    A MOD needs none: it plays by the Amiga's hold, which reads one frame, and
+    is exported again byte for byte."""
+    if not 0 <= begin < end <= len(data):
+        return data
+    size = end - begin
+    again = bytes(data[end - 1 - i % size] if pingpong else data[begin + i % size] for i in range(LOOP_GUARD))
+    return (bytes(data[:end]) + again + bytes(data[end + LOOP_GUARD:]))[:max(len(data), min(65535, end + LOOP_GUARD))]
 
 
 def rescale_offset_effects(pat_bin: bytes, ratio: float) -> bytes:

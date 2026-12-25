@@ -176,6 +176,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - MOD: a new tempo counts from the tick after the row that sets it, as on the Amiga, and a song begins at 125 BPM, ProTracker's own starting tempo, so that is what the Project tab shows. Such a tempo stands beside `S $D100`, on a channel with nothing else on that row.
 - Fixed: at one tick a row, an imported MOD lost some of its tempo changes.
 - Fixed: a sample changed in the middle of a volume slide came in at the volume the slide ends at, and slid on from there.
+- Fixed: in an imported `.s3m`, `.xm` or `.it`, a looped sample could click each time its loop came round, because the sound was smoothed into whatever the file holds behind the loop's end. Import the file again to put it right.
+- Fixed: in an imported `.s3m`, and in an `.it` that uses Amiga slides, fast pitch slides (`Exx`, `Fxx`) on high notes could end 10 to 40 cents beside the pitch they should reach, because each tick's step was rounded. Import the file again to put it right.
 - S3M: a vibrato with a depth of 0 (`H40`) is no vibrato, as in Scream Tracker 3; OpenMPT's and Schism Tracker's files keep the last depth, as those do.
 - S3M: any command's parameter is remembered for a later `00`, as in Scream Tracker 3, so songs that lean on that memory play the right thing. Slides after an arpeggio, retriggers after a cut, and sample offsets past the end of a sample are Scream Tracker 3's as well.
 - S3M: the header's master volume, global volume, mono switch and panning table are read, and files saved by OpenMPT or Schism Tracker are told from Scream Tracker 3's own where the two differ.
