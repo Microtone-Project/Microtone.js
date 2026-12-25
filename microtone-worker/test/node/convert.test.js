@@ -2828,8 +2828,8 @@ test("a glide ends where the tracker's stops, for Taud's goes on by itself", () 
     5: { cmd: G, info: 0 }, 6: { cmd: G, info: 0x7f } });
   const cells = laneCells(doc, 0);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((r) => show(cells[r])), [
-    [0x6000, 0x10, 0x55], [0, 0x10, 0x55], [0, 0x23, 0xd000], [0, 0x0d, 0x0100],
-    [0, 0x10, 0x55], [0, 0x10, 0x0a95]], "paused where it rests, the note as written, and on again");
+    [0x6000, 0x10, 0x55], [0, 0x10, 0x56], [0, 0x23, 0xd000], [0, 0x0d, 0x0100],
+    [0, 0x10, 0x55], [0, 0x10, 0x0a95]], "paused where it rests (85⅓ a tick, made up in its last row), the note as written, and on again");
   assert.deepEqual(itEffects(doc).slice(1, 7), ["G04", "G04", "", "D01", "G04", "G7F"], "and back");
   // Fine slides and the volume column's g count; a glide that arrives is left alone.
   const more = laneCells(run({ 0: NOTE, 1: { note: 61, cmd: G, info: 8 }, 2: { vol: 197, note: 72 }, 3: { cmd: 6, info: 0xf1 }, 4: { vol: 193 } }), 0);
@@ -3088,7 +3088,7 @@ test("it2taud: E, F and G share one memory, but under Compatible Gxx", () => {
     { row: 4, ch: 0, cmd: E, info: 0 }]] }); if (compat) bytes[0x2c] |= 0x20;
     return laneCells(parseTaud(convert("gef.it", { bytes })), 0).slice(1, 5).map((c) => c.arg); };
   assert.deepEqual(run(false), [0x155, 0x40, 0x40, 0x40], "G00 goes on at the E's 3");
-  assert.deepEqual(run(true), [0x155, 0x40, 0x155, 0x40]);
+  assert.deepEqual(run(true), [0x155, 0x40, 0x156, 0x40], "(341⅓ a tick, and the glide ends there)");
 });
 
 test("a global volume slide moves as many of Taud's 255 as of the tracker's own", () => {
@@ -3158,10 +3158,61 @@ test("it2taud: a fine slide is the coarse unit once, an extra-fine a quarter of 
       ...rows.map(([cmd, info], i) => ({ row: i + 1, ch: 0, cmd, info }))]],
   }) })), 0).slice(1, 1 + rows.length).map((c) => [c.op, c.arg]);
   const TE = 0x0e, TF = 0x0f;
-  // Linear: 1/16 semitone = 64/3 units, 1/64 = 16/3.
-  assert.deepEqual(song(true), [[TE, 0xf02b], [TE, 0xf00b], [TF, 0xf015], [TF, 0xf010], [TE, 0x0155]]);
+  // Linear: 1/16 semitone = 64/3 units, 1/64 = 16/3; what one leaves over the next makes up: 43 + 10 of 53⅓.
+  assert.deepEqual(song(true), [[TE, 0xf02b], [TE, 0xf00a], [TF, 0xf015], [TF, 0xf010], [TE, 0x0155]]);
   // Amiga: whole periods; FE3 (¾) after EE2 (½) nets ¼ up, carried to nothing.
   assert.deepEqual(song(false), [[TE, 0xf002], [0, 0], [TF, 0xf001], [0, 0], [TE, 0x0010]]);
+});
+
+test("it2taud: a linear slide goes as far as Impulse Tracker's, which counts whole hertz", () => {
+  // Cents from the note after the slides, recorded in IT.EXE 2.14p3 on
+  // 2026-12-25 (IT_MUSIC.ASM PitchSlideDownLinear: a table, the fraction
+  // dropped on every tick; EE7 and F23 read misprinted entries).
+  const E = 5, F = 6;
+  const run = (note, slides, { stamp = [0x4e, 0x7e, 0x58, 0xe4], cwt = 0x214 } = {}) => {
+    const cells = [{ row: 0, ch: 0, note, smp: 1 }];
+    for (const [cmd, info, n] of slides) for (let i = 0; i < n; i++) cells.push({ row: 3 + cells.length, ch: 0, cmd, info });
+    const bytes = makeIt({ speed: 5, channels: 1, samples: [IT_SMP], patterns: [cells] });
+    bytes.set(stamp, 0x3c);                         // the editing time IT saves
+    bytes[0x28] = cwt & 0xff;
+    const ends = rowEnds(parseTaud(convert("slide.it", { bytes })), 60);
+    return 100 * (ends[59][1] - ends[0][1]);
+  };
+  const near = (got, want, what) => assert.ok(Math.abs(got - want) < 1, `${what}: ${got.toFixed(1)} for ${want}`);
+  const down = [[E, 1, 50]], there = [[E, 1, 20], [F, 1, 20]];
+  for (const [note, slides, want] of [[60, down, -1279.5], [60, [[F, 1, 50]], 1235.5], [60, [[E, 2, 50]], -2545.1],
+    [60, [[E, 0xe3, 50]], -239.5], [60, [[E, 0xe7, 40]], -191.7], [60, [[F, 0xe7, 40]], 433.4], [36, [[F, 0x23, 1]], 798.6],
+    [24, there, -158.7]]) near(run(note, slides), want, JSON.stringify(slides));
+  // The released source (2.17 in its files), OpenMPT and whoever else only says "2.14" round.
+  for (const as of [{ cwt: 0x217 }, { stamp: [0, 0, 0, 0] }, { stamp: [...Buffer.from("CHBI")] }]) {
+    near(run(60, down, as), -1249.8, JSON.stringify(as));
+    near(run(24, there, as), 0, JSON.stringify(as));
+  }
+});
+
+test("it2taud: linear glides arrive with Impulse Tracker's, at their own speed beside a D, and EE0 slides nothing", () => {
+  const D = 4, E = 5, F = 6, G = 7, S = 19, NOTE = { note: 60, smp: 1 };
+  const run = (rows, more = {}) => parseTaud(convert("glide.it", { bytes: makeIt({ speed: 5, channels: 2, samples: [IT_SMP], ...more,
+    patterns: [Object.entries(rows).map(([at, c]) => ({ row: Math.floor(at), ch: at % 1 ? 1 : 0, ...c }))] }) }));
+  const show = (c) => [c.op, c.arg, c.op2, c.arg2];
+  // InstrAfterMultisamplePorta.it: four ticks of 85⅓ to the key below, which has another sample.
+  const semi = run({ 0: { note: 61, smp: 1 }, 1: { note: 60, vol: 193 + 2 }, 4: { smp: 1 } },
+    { samples: [IT_SMP, IT_SMP], instruments: [{ keyboard: (k) => [k, k === 60 ? 2 : 1] }] });
+  assert.deepEqual(show(laneCells(semi, 0)[1]), [0x10, 0x56, 0, 0]);
+  assert.equal(rowEnds(semi, 3)[1][1], 0, "on the note as the row ends");
+  // An L glides at the G before it: g4 is 16, whatever that was.
+  for (const before of [{}, { 1: { note: 59, cmd: G, info: 0x40 } }]) {
+    const cells = laneCells(run({ 0: NOTE, ...before, 2: { note: 48, vol: 193 + 4, cmd: D, info: 1 }, 3: { vol: 193 + 4, cmd: D, info: 1 } }), 0);
+    assert.deepEqual(show(cells[2]), [0x10, 0x155, 0x0d, 0x0100]);
+    assert.ok(cells[3].op === 0x15 || (cells[3].op === 0x10 && Math.abs(cells[3].arg - 0x155) <= 1), "and on");
+  }
+  const none = laneCells(run({ 0: NOTE, 1: { cmd: E, info: 0xe0 }, 2: { cmd: F, info: 0xf0 } }), 0);
+  assert.deepEqual([none[1].op, none[2].op], [0, 0]);
+  // A row in a pattern loop is one cell for all its passes; the rows after it make up for them.
+  const loop = run({ 0: NOTE, 1.5: { cmd: S, info: 0xb0 }, 2: { cmd: E, info: 1 }, 3.5: { cmd: S, info: 0xb7 }, 4: { cmd: E, info: 1 }, 5: { cmd: E, info: 1 } });
+  assert.equal(laneCells(loop, 0)[2].arg, 0x15);
+  const ends = rowEnds(loop, 28), last = ends.at(-1)[1];
+  assert.ok(Math.abs(last + 10 * 4 / 16) < 0.01, `${last.toFixed(3)} for -2.5`);
 });
 
 test("it2taud carries an Amiga-mode run of extra-fine slides as whole periods", () => {

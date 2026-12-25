@@ -290,6 +290,7 @@ Coarse and fine modes are distinguished by the high nibble of the argument:
   - IT `Exx` coarse → Taud `E round($00xx × 64/3)` in linear songs (1 coarse unit = 1/16 semitone ≈ 21.33 note-word units), `E $00xx` in Amiga songs.
   - IT `EFx` fine → Taud `E $F0 round(x × 64/3)` in linear songs, `E $F00x` in Amiga songs.
   - IT `EEx` extra-fine → Taud `E $F0 round(x × 16/3)` in linear songs (1/64 semitone). In Amiga songs it is a quarter period, carried as for ST3 above.
+  - In linear songs a compiler **SHOULD** carry what the rounding leaves over to the slide after it, or a long run of slides ends out of tune ([Conversion Notes §5.7](TAUD_CONVERSION_NOTES.md#5-7-effects)).
 
 - **MONOTONE source** (Taud `ff = 2`):
   - MONOTONE `2xx` → Taud `E $00xx` **verbatim** (Hz/tick). The engine converts the stored pitch to frequency, subtracts the argument, and converts back. MONOTONE has no fine-slide form; compilers never emit `E $Fxxx` for ff=2 sources.

@@ -36,8 +36,8 @@
     "M_E1M1": {
       "file": "test/corpus/M_E1M1.taud",
       "frames": 960000,
-      "u8": "bda52ebdfa9e572aa5850a678a55ae1985a15ffdbc7f0a766cdc6af1838d687e",
-      "f32": "75dd1313cf49a34f2bda0573c5e85ea1e71dc87dd127ec00cd1f4c536e52e454"
+      "u8": "eacae6d2cedb366a72a489000a56e857db29c444d31a5485b81f60237ce40d28",
+      "f32": "c037e5abca330ee7588721f6140f0f833452bbef173ad87cc1887489b69622bf"
     },
     "Onestop": {
       "file": "test/corpus/Onestop.taud",
@@ -72,8 +72,8 @@
     "Temjin_speaki": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "frames": 960000,
-      "u8": "69eb0870bdbb0b41980c06d5206f4fa58dcca6dd58dd2d337cdc2acbe45b6855",
-      "f32": "c4640556c49f89545656504d3faaac3b49ed67d29d42a337545ebc97724e4945"
+      "u8": "b2089fa53e4d454e21401976aab27725def2c39717717d0c4db83cf80020ac64",
+      "f32": "cc54675e091726eca47cb7cffe745d0d349b4b673e98d766505cc595f0f1b324"
     },
     "WHEN_AMBI": {
       "file": "test/corpus/WHEN_AMBI.taud",
@@ -132,8 +132,8 @@
     "Zeta_valley": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "frames": 960000,
-      "u8": "e0e71ea1cf1516a300e6b7afefeead0d6bc907a451b43bebf55e5e726b515c69",
-      "f32": "db5b259d1370a45adb44a89fa8519a418fdc8f94ebfbd35eddcf6b440a365d80"
+      "u8": "552434afe5fa12bbde41266875179096a6e1372ade16d131bf8d5b81eee6a79f",
+      "f32": "8616ebdec1f346a154d3507b6c237db1d2950d994d878ed8f4385e31616e58cf"
     },
     "Eighth": {
       "file": "assets/demo_projects/Eighth.taud",

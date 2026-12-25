@@ -137,7 +137,7 @@ static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst 
         v->envPan = v->activePanEnv[0].value / 255.0;
     }
     if (!v->hasPitchEnv) {
-        v->envPitchValue = 0.5; v->envPitchIndex = 0; v->envPitchTimeSec = 0.0;
+        v->envPitchValue = PITCH_ENV_REST; v->envPitchIndex = 0; v->envPitchTimeSec = 0.0;
     } else if (!(mayCarry && te_env_carry(v->activePitchEnvLoop))) {
         v->envPitchValue = te_seed_pf_role(v->activePitchEnv, v->activePitchEnvLoop,
             v->activePitchEnvSustain, &v->envPitchIndex, &v->envPitchTimeSec);

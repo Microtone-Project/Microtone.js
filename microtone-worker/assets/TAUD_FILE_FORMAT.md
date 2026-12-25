@@ -426,7 +426,7 @@ If the record's `U32` at offset 0 has its **bit 31** set — a value no real sam
 | 19 | `U16` | Pitch/filter envelope LOOP word, slot 1 |
 | 21 | `U16 × 25` | Volume envelope nodes — value 0…63 (0…255 when byte 14 bit 6 is set), then offset |
 | 71 | `U16 × 25` | Panning envelope nodes — value 0…255 (`$80` centre), then offset |
-| 121 | `U16 × 25` | Pitch/filter envelope nodes, slot 1 — value 0…255 (`$80` unity), then offset |
+| 121 | `U16 × 25` | Pitch/filter envelope nodes, slot 1 — value 0…255, then offset. Pitch: `$80` is no change and a step an eighth of a semitone. Filter: `$FF` is the whole default cutoff |
 | 171 | `U8` | Instrument global volume, 0…255 |
 | 172 | `U8` | Volume fadeout, low 8 bits |
 | 173 | `U8` | Fadeout high nibble, filter interpretation mode, and whether the fadeout waits for the volume envelope (below) |

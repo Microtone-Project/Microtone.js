@@ -3378,8 +3378,8 @@ def _extra_block(z: SFZone, bpm0: int, fadeout_override) -> dict:
 
 def _pitch_env_block(z: SFZone) -> dict:
     """Pitch ('P') envelope block from the SF2 modulation envelope (DAHDSR),
-    scaled by modEnvToPitch. Engine value mapping (byte/255; 0.5 = 0x80 = unity):
-    envValue 1.0 → +16 semitones, so value = 0.5 + semis/32. The mod-env is
+    scaled by modEnvToPitch. A node of 0x80 changes nothing and a step is an
+    eighth of a semitone, 12.5 cents (engine spec §7.4). The mod-env is
     unipolar 0→1; release returns to unity (0x80). (Filter envelopes are built
     separately in cents domain by [_filter_env_block_sf].)"""
     EPS = 0.004
@@ -3387,8 +3387,7 @@ def _pitch_env_block(z: SFZone) -> dict:
     sus_lvl = 1.0 - z.m_sustain_pc / 1000.0          # mod-env sustain level (0..1)
 
     def mapval(u: float) -> int:
-        val = 0.5 + (amount_cents * u / 100.0) / 32.0
-        return max(0, min(255, round(255 * max(0.0, min(1.0, val)))))
+        return max(0, min(255, 128 + round(amount_cents * u / 12.5)))
 
     pts = []                                          # (value_byte, secs_to_next)
     if z.m_delay >= EPS:

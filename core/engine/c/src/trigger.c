@@ -790,7 +790,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
         voice->envPan = voice->activePanEnv[0].value / 255.0;
     }
     if (!voice->hasPitchEnv) {
-        voice->envPitchValue = 0.5; voice->envPitchIndex = 0; voice->envPitchTimeSec = 0.0;
+        voice->envPitchValue = PITCH_ENV_REST; voice->envPitchIndex = 0; voice->envPitchTimeSec = 0.0;
     } else if (!(mayCarry && te_env_carry(voice->activePitchEnvLoop))) {
         voice->envPitchValue = te_seed_pf_role(voice->activePitchEnv, voice->activePitchEnvLoop,
             voice->activePitchEnvSustain, &voice->envPitchIndex, &voice->envPitchTimeSec);
@@ -898,7 +898,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->panEnvOn = true;
     voice->pitchEnvOn = true;
     voice->filterEnvOn = true;
-    if (!keeps) { voice->envVolWas = 1.0; voice->envPanWas = voice->envPitchWas = voice->envFilterWas = 0.5; }
+    if (!keeps) { voice->envVolWas = 1.0; voice->envPanWas = voice->envFilterWas = 0.5; voice->envPitchWas = PITCH_ENV_REST; }
     if (keeps) {
         te_env_seek(voice, at);
         /* An envelope S $77…$7D stopped stays where it was stopped. */

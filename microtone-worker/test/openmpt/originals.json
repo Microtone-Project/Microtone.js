@@ -1,6 +1,6 @@
 {
- "commit": "b3b32e0980",
- "date": "2026-12-24",
+ "commit": "c42f863016-dirty",
+ "date": "2026-12-25",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
   "it214sb": "Impulse Tracker 2.14p3 (plain Sound Blaster driver)",
@@ -275,6 +275,20 @@
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
+  },
+  "it/InstrAfterMultisamplePorta.it": {
+   "program": "it214sb",
+   "verdict": "pass",
+   "level": [
+    1.96,
+    1.45
+   ],
+   "spectral": [
+    0.943,
+    0.943
+   ],
+   "lagMs": 0,
+   "since": "c42f863016-dirty"
   },
   "it/InstrumentNumberChange.it": {
    "program": "it214",
@@ -1624,12 +1638,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.95,
-    0.93
+    0.32,
+    0.3
    ],
    "spectral": [
-    0.999,
-    0.999
+    1,
+    1
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1652,14 +1666,14 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.43,
-    0.34
+    0.22,
+    0.22
    ],
    "spectral": [
-    0.989,
-    0.989
+    1,
+    1
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "mod/PTInstrVolume.mod": {
@@ -1708,11 +1722,11 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.65,
+    0.66,
     0.44
    ],
    "spectral": [
-    0.995,
+    0.994,
     0.999
    ],
    "lagMs": 0,
@@ -1722,11 +1736,11 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.78,
-    0.48
+    0.39,
+    0.49
    ],
    "spectral": [
-    0.991,
+    0.993,
     0.994
    ],
    "lagMs": 0,
@@ -1736,12 +1750,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.92,
-    0.89
+    0.29,
+    0.26
    ],
    "spectral": [
-    0.996,
-    0.997
+    0.999,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1792,12 +1806,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    1.22,
-    0.99
+    0.79,
+    0.57
    ],
    "spectral": [
-    0.994,
-    0.995
+    0.998,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1806,12 +1820,12 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.4,
-    0.39
+    0.64,
+    0.69
    ],
    "spectral": [
-    0.989,
-    0.997
+    0.995,
+    0.996
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"

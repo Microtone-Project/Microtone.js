@@ -412,7 +412,7 @@ void te_reset_params(TaudEngine *e)
         it->envPanIndex = 0; it->envPanTimeSec = 0.0; it->envPan = 0.5;
         it->hasVolEnv = false;
         it->hasPanEnv = false;
-        it->envPitchIndex = 0; it->envPitchTimeSec = 0.0; it->envPitchValue = 0.5;
+        it->envPitchIndex = 0; it->envPitchTimeSec = 0.0; it->envPitchValue = PITCH_ENV_REST;
         it->envFilterIndex = 0; it->envFilterTimeSec = 0.0; it->envFilterValue = 0.5;
         it->hasPitchEnv = false; it->hasFilterEnv = false;
         it->fadeoutVolume = 1.0; it->fadeoutMix = 1.0; it->fadeoutMixStep = 0.0;

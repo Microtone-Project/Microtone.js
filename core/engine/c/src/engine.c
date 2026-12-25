@@ -76,7 +76,7 @@ void te_voice_init(TaudVoice *v)
     v->envVolume = 1.0;
     v->envVolMix = 1.0;
     v->envPan = 0.5;
-    v->envPitchValue = 0.5;
+    v->envPitchValue = PITCH_ENV_REST;
     v->envFilterValue = 0.5;
     v->fadeoutVolume = 1.0;
     v->fadeoutMix = 1.0;

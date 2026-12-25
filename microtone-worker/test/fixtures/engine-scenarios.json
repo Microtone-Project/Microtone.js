@@ -52,9 +52,9 @@
     "jam the formant voices of Temjin_speaki": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 2120,
-      "f32": "f103e3d4a8755a223d228f669edef6d0ab334b45f6d9727aac893a289b24251e",
-      "u8": "de67294e4f6db2e6af6d775d2a371989b37a826bbc23fffe5484a113d8fdd9d1",
-      "notes": "01f1f6978a59a992b651ce9e93bca129f0bbc1580a238c92e5aa6a1896c39021",
+      "f32": "9758b6308f83aff1ff5fcf430fa54b3f63b657d21fd359e54d5335d54dbfa63b",
+      "u8": "89152a4f8aff9abcb7b684b8dda96039723fcf1308c3d33fcd1a27d6db6b0bee",
+      "notes": "cbe624c433ba406faa796e92bc205771f2f6b5510169e517e79190a5da3f52c7",
       "peak": 0.556
     },
     "jam over playback, stop, play again": {
@@ -84,10 +84,10 @@
     "chase through Zeta_valley and Temjin_speaki": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 1820,
-      "f32": "a711b4b038cded9a74d688d0e908531431e707d25b31d3aadc11f589091a124e",
-      "u8": "a5cb3fd4e2045809008dc394213d91e753e0a17f6abf96c62e2f3ea10eb0620c",
-      "notes": "b245f2c2f0736c4ee6cd39ffb426af67ed8c38a9e87f774336007b54a9759fc0",
-      "peak": 0.864
+      "f32": "4d6dc65918baab6d2b13b6a9561432001070473e73df4fcaa0026eb2720302df",
+      "u8": "3b673359b367b43f36bf91d7fb51d80c1a1d97a37e12af682e6f1ba5cd80fc77",
+      "notes": "a0e961765b107d2482c34d301ce46d688710da4023189a8b105c82fe3f7a44bf",
+      "peak": 0.86
     },
     "start at a row without chasing": {
       "file": "assets/demo_projects/16uba_baion.taud",
@@ -204,10 +204,10 @@
     "the polyphony limit: tight, at its largest, lowered under sounding voices": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 1900,
-      "f32": "b223af3dc0d674813d8bb041375c343fffb5c812c298672d04bf7108e08fd67c",
-      "u8": "b4b7d9b28c7e9ecda8bdefbecc5d4cf9f24991b1541264cd8a2a39bd53abb4fc",
-      "notes": "fac6256d522cf421977ce0cb2f1a29dc168f822358a1d9df0633ee42e168b221",
-      "peak": 0.937
+      "f32": "3d066c08cf25bb3bf42f9424988d889870fef4400382e48b034e1e350c07a3c9",
+      "u8": "1946012affe2ebedd0a9c3c579a3913e93f3bb2faba53e23bc8eac4e88f3f389",
+      "notes": "90ce88d7aba60c8b67ab052ff88bebb2e22268ff55da4c09cd3f240039dd43a9",
+      "peak": 0.935
     },
     "the lane peak meters: on, drained by every snapshot, off and on again": {
       "file": "assets/demo_projects/Daisy_bell.taud",

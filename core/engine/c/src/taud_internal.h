@@ -2301,6 +2301,8 @@ bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force);
 void te_advance_envelope(TaudEngine *e, TaudVoice *v, double tickSec);
 bool te_fading(const TaudVoice *v);
 double te_seed_pf_role(const TaudEnvPoint *env, int loopWord, int susWord, int *idxOut, double *timeOut);
+/* A pitch envelope at rest: node $80, as an envelope's value (node / 255). */
+#define PITCH_ENV_REST (128.0 / 255.0)
 void te_advance_pitch_envelope(TaudVoice *v, double tickSec);
 void te_advance_filter_envelope(TaudVoice *v, double tickSec);
 int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v);

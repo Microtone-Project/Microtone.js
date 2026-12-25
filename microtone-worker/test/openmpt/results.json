@@ -1,6 +1,6 @@
 {
- "commit": "b3b32e0980",
- "date": "2026-12-24",
+ "commit": "c42f863016",
+ "date": "2026-12-25",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
  "gains": {
@@ -262,11 +262,11 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.88,
+    5.8,
     0.16
    ],
    "spectral": [
-    0.87,
+    0.871,
     0.992
    ],
    "lagMs": 0,
@@ -744,28 +744,28 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    16.53,
-    18.28
+    14.65,
+    20.41
    ],
    "spectral": [
-    0.81,
-    0.749
+    0.897,
+    0.663
    ],
-   "lagMs": 100,
+   "lagMs": -100,
    "since": "8bb6c97159"
   },
   "it/RandomWaveform.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    5.37,
-    6.77
+    5.11,
+    6.26
    ],
    "spectral": [
     0.995,
     0.993
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
@@ -1227,8 +1227,8 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.24,
-    0.08
+    0.32,
+    0.3
    ],
    "spectral": [
     0.996,
@@ -1240,8 +1240,8 @@
   "it/gxsmp2.it": {
    "verdict": "pass",
    "level": [
-    0.71,
-    0.08
+    0.72,
+    0.25
    ],
    "spectral": [
     0.978,
@@ -1485,18 +1485,17 @@
    "since": "8bb6c97159"
   },
   "it/swing1.it": {
-   "verdict": "fail",
-   "random": true,
+   "verdict": "pass",
    "level": [
-    6.08,
-    6.08
+    0.14,
+    0.14
    ],
    "spectral": [
-    0.99,
-    0.99
+    0.994,
+    0.994
    ],
-   "lagMs": 10,
-   "since": "b3b32e0980"
+   "lagMs": 0,
+   "since": "c42f863016"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1515,42 +1514,42 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    7.13,
-    7.13
+    6.45,
+    6.45
    ],
    "spectral": [
-    0.985,
-    0.985
+    0.984,
+    0.984
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
-   "verdict": "approximate",
+   "verdict": "fail",
    "random": true,
    "level": [
-    5.63,
-    5.63
+    6.29,
+    6.29
    ],
    "spectral": [
-    0.933,
-    0.933
+    0.941,
+    0.941
    ],
    "lagMs": -90,
-   "since": "b3b32e0980"
+   "since": "c42f863016"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.4,
-    6.4
+    6.87,
+    6.87
    ],
    "spectral": [
-    0.985,
-    0.985
+    0.951,
+    0.951
    ],
-   "lagMs": 0,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/tickdelay.it": {
@@ -1598,11 +1597,11 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.27,
+    0.26,
     0.29
    ],
    "spectral": [
-    0.983,
+    0.982,
     0.99
    ],
    "lagMs": 0,
@@ -1689,12 +1688,12 @@
   "mod/InstrSwapRetrigger.mod": {
    "verdict": "pass",
    "level": [
-    0.72,
-    0.67
+    0.13,
+    0.08
    ],
    "spectral": [
-    0.996,
-    0.996
+    0.997,
+    0.997
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1715,14 +1714,14 @@
   "mod/PTInstrSwap.mod": {
    "verdict": "pass",
    "level": [
-    0.65,
-    0.41
+    0.38,
+    0.18
    ],
    "spectral": [
-    0.977,
-    0.977
+    0.987,
+    0.987
    ],
-   "lagMs": -10,
+   "lagMs": 0,
    "since": "5c444a061a"
   },
   "mod/PTInstrVolume.mod": {
@@ -1767,11 +1766,11 @@
   "mod/PTStoppedSwap.mod": {
    "verdict": "pass",
    "level": [
-    0.74,
+    0.47,
     0.17
    ],
    "spectral": [
-    0.963,
+    0.966,
     0.984
    ],
    "lagMs": 0,
@@ -1780,8 +1779,8 @@
   "mod/PTSwapEmpty.mod": {
    "verdict": "approximate",
    "level": [
-    3.38,
-    1.61
+    3.05,
+    1.63
    ],
    "spectral": [
     0.943,
@@ -1793,12 +1792,12 @@
   "mod/PTSwapNoLoop.mod": {
    "verdict": "pass",
    "level": [
-    0.98,
-    0.87
+    0.24,
+    0.15
    ],
    "spectral": [
-    0.975,
-    0.978
+    0.974,
+    0.977
    ],
    "lagMs": 0,
    "since": "5c444a061a"
@@ -1845,12 +1844,12 @@
   "mod/PortaSmpChange.mod": {
    "verdict": "pass",
    "level": [
-    0.89,
-    1.11
+    0.73,
+    0.77
    ],
    "spectral": [
-    0.986,
-    0.985
+    0.991,
+    0.989
    ],
    "lagMs": 0,
    "since": "37aa163666"
@@ -1858,12 +1857,12 @@
   "mod/PortaSwapPT.mod": {
    "verdict": "pass",
    "level": [
-    0.43,
-    0.37
+    0.67,
+    0.69
    ],
    "spectral": [
-    0.986,
-    0.994
+    0.992,
+    0.993
    ],
    "lagMs": 0,
    "since": "5c444a061a"

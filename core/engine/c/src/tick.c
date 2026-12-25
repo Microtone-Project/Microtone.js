@@ -134,7 +134,7 @@ void te_restart_voice(TaudEngine *e, TaudVoice *v)
             v->envPitchValue = te_seed_pf_role(v->activePitchEnv, v->activePitchEnvLoop,
                 v->activePitchEnvSustain, &v->envPitchIndex, &v->envPitchTimeSec);
         } else {
-            v->envPitchValue = 0.5; v->envPitchIndex = 0; v->envPitchTimeSec = 0.0;
+            v->envPitchValue = PITCH_ENV_REST; v->envPitchIndex = 0; v->envPitchTimeSec = 0.0;
         }
         if (v->hasFilterEnv) {
             v->envFilterValue = te_seed_pf_role(v->activeFilterEnv, v->activeFilterEnvLoop,
@@ -407,10 +407,12 @@ static void update_filter_cutoff(TaudVoice *v)
     }
 }
 
+/* What the pitch envelope adds to the note: node $80 nothing, and a step an
+ * eighth of a semitone (TAUD_ENGINE_SPEC.md §7.4). */
 static int pitch_env_delta(const TaudVoice *v)
 {
     return v->hasPitchEnv
-        ? (int)trunc(((v->envPitchValue - 0.5) * 2.0 * 16.0 * 4096.0) / 12.0)
+        ? (int)js_round(((v->envPitchValue - PITCH_ENV_REST) * 255.0 * 4096.0) / 96.0)
         : 0;
 }
 

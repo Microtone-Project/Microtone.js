@@ -29,12 +29,6 @@
     "s3m/PatternDelays.s3m",
     "xm/PatternDelays.xm"
    ]
-  },
-  {
-   "why": "Two channels that come to the same note by two different slides. Impulse Tracker keeps a pitch in whole hertz, so its two end a fraction apart and drift; the test asks for silence, which the program itself does not give",
-   "tests": [
-    "it/InstrAfterMultisamplePorta.it"
-   ]
   }
  ],
  "deviation": "ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker disagree about what happens on a row's first tick, and about how a retrigger counts. One engine plays all four, and it descends from Impulse Tracker: vibrato, tremolo, panbrello and tremor run on every tick, the first included, and a retrigger's countdown is loaded by the note beside it. The compilers bring the other formats as near as a cell allows — an oscillator's speed is scaled so that it covers the same ground in a row — but where in its cycle it stands on a given tick stays Impulse Tracker's. An arpeggio is counted from the row's first tick and only goes up from its note, as Impulse Tracker's does, where FastTracker 2 counts from the row's end and, at the top of their note tables, ProTracker's and FastTracker 2's come out below it. There are two deliberate exceptions to that lineage. A retrigger starts a sample again that has already run out, as ProTracker's and FastTracker 2's do and Impulse Tracker's does not. The Impulse Tracker compiler leaves such a retrigger out, and `retrig-short.it`, the test of Impulse Tracker's rule, passes. And every struck note starts the vibrato over, as ProTracker's and Scream Tracker 3's do, where Impulse Tracker's starts over only at a note with a vibrato beside it: one that comes in later sets out from the note's own pitch. No test of the suite turns on that. Three tests are off by design for reasons of Taud's own: a pitch move glides across its tick, and a sample holds at most 65535 frames.",
@@ -681,7 +675,7 @@
   },
   "it/InstrAfterMultisamplePorta.it": {
    "status": "fixed",
-   "why": "A tone portamento without an instrument number keeps the sample that sounds, and the number after it only sets the volume. A key played as another is in tune with that key to a hundredth of a cent."
+   "why": "The glide arrives with Impulse Tracker's, keeps the sample that sounds, and the number after it only sets the volume. The test cancels it against a slide down of the same semitone. OpenMPT's slide ends on exactly that note, and all is silent. Impulse Tracker 2.14 patch 3 keeps a pitch in whole hertz, so its two end 0.6 cents apart and are heard drifting; so do ours, at 0.4, a semitone in four ticks being 85⅓ of Taud's steps a tick."
   },
   "it/Off-Porta.it": {
    "status": "fixed",

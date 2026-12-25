@@ -1575,19 +1575,19 @@ The pitch and filter envelopes use a different walker, and the difference is not
 
 - Zero-duration nodes are **skipped**, not frozen. The walker advances past any run of them until it reaches a node with a duration, a sustain boundary, or node 24.
 - Wrap handling is otherwise as in [§7.1](#7-1-wrap-resolution), with the same hold-at-a-point behaviour.
-- Values scale as `value ÷ 255`, with **0.5 as unity**.
+- Values scale as `value ÷ 255`. A pitch envelope rests at node value `$80`, `128 ÷ 255`: that is also its value before a note's first tick.
 
 At note-on (and on a `Q` retrigger that starts the note over whole) the playhead is **seeded** by running the walker once with a zero tick, which settles it past any leading zero-duration nodes. An engine that seeds at node 0 without settling will play a SoundFont-derived attack a step behind.
 
 ### 7.4 Pitch and filter envelope application
 
-The pitch envelope's contribution is ±16 semitones at full scale:
+A pitch envelope's node of `$80` changes nothing, and each step from there is an eighth of a semitone: 16 semitones down at 0, 15⅞ up at 255. In note-word units, rounded half up:
 
 ```
-pitch_delta = ⌊(value − 0.5) × 2 × 16 × 4096 ÷ 12⌋
+pitch_delta = round((value × 255 − 128) × 4096 ÷ 96)
 ```
 
-The filter envelope scales the cutoff, with 0.5 as unity at the instrument's default cutoff:
+The filter envelope scales the cutoff, a value of 1 being the instrument's default cutoff:
 
 ```
 IT units:  base = (default_cutoff < 255)    ? default_cutoff : 254

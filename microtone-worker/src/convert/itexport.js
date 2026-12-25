@@ -804,7 +804,7 @@ function itEnvelope(nodes, loopWord, susWord, kind, tps, counts) {
   for (let i = 0; i < 25; i++) if (nodes[i].offset === 0) { count = i + 1; break; }
   const value = (v) => kind === "vol"
     ? it64(v)
-    : clamp(Math.round((v * 64) / 255 - 32), -32, 32);
+    : clamp(Math.round(kind === "pitch" ? (v - 128) / 4 : (v * 64) / 255 - 32), -32, 32);
   // The importer's stand-in for "no envelope": flat at full volume (it sets
   // the loop bit so the single node is read).
   if (kind === "vol" && nodes.slice(0, count).every((n) => n.value === 63)) {

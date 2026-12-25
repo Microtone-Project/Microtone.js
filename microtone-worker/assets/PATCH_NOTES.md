@@ -137,6 +137,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: **Export .MOD…** wrote pitch slides, tone portamentos and vibratos too fast or too slow for samples not recorded at 8363 Hz, for rendered instruments and wherever it moved a sample by octaves.
 - Fixed: in an `.it` that uses Amiga slides, pitch slides, tone portamentos and vibratos went too far or not far enough, by how much depending on the rate each sample was recorded at. **Export .IT…** had the same fault for projects in Amiga period mode.
 - Fixed: in an imported `.it` or `.xm`, a tone portamento the song breaks off part-way ran on to its note.
+- Fixed: in an imported `.it` with linear slides, long runs of `Exx` and `Fxx` ended out of tune, by up to half a semitone on low notes, because every step was rounded and Impulse Tracker's own rounding was not followed. They now end where Impulse Tracker's do.
+- Fixed: in an imported `.it`, a tone portamento in the volume column beside a volume slide `Dxx` ran at the speed of an earlier portamento, or not at all.
+- Fixed: `EE0` and `FF0`, which do nothing in Impulse Tracker, threw the note several octaves away in an imported `.it`.
+- Fixed: every instrument with a pitch envelope played 6 cents sharp while the envelope stood at its centre, imported or not. `80` now changes nothing, and each step from there is an eighth of a semitone. In a song imported from an `.it` or with a soundfont before this, envelopes that bend up now stop short, by 12 cents or a little more; import it again to put them right.
+- The built-in GeneralUser GS soundfont is rebuilt: its quiet recordings keep more detail and hiss less, at the same loudness, and its pitch envelopes bend as far as the soundfont says. It is 2 MB more to download. Instruments already in your projects stay as they are.
 - Fixed: with a pitch slide (`E`, `F`) and a volume slide (`D`) in the two effect columns of one cell, only the one in the second column worked.
 - Fixed: in most imported `.it` files, `E00`, `F00` and `G00` recalled the wrong slide when a song mixed them. With Old Effects on, `E00`, `F00` and `J00` did nothing at all.
 - Fixed: in an imported `.it`, `Z7F` beside a note left the filter on, so notes meant to be bright stayed dull. It now switches the filter off, and notes on a channel that `Zxx` has filtered keep its filter.
