@@ -80,6 +80,7 @@ function shadowVoice(ts) {
   return {
     // pitch
     noteVal: 0x0000,
+    struckNote: 0x0000,     // …and where the note was struck: what its patch is found by
     amigaPeriod: -1.0,   // toneMode 1's integrator, seeded on first use
     linearFreq: -1.0,    // toneMode 2's, likewise
     slideMode: 0, slideArg: 0, volSlide: 0,
@@ -417,7 +418,7 @@ function reseedNoteVolume(ts, st, v, inst) {
     st.panKnown = false;
     return;
   } else {
-    const patch = inst.resolvePatch(v.noteVal, narrowVolAxis(ts, v.noteVolume));
+    const patch = inst.resolvePatch(v.struckNote, narrowVolAxis(ts, v.noteVolume));
     v.noteVolume = rowVolumeFromDefault(inst, patch, ts.volMax);
   }
   v.rowVolume = v.noteVolume;
@@ -439,6 +440,7 @@ function sampleTuning(inst, noteVal, vol) {
 function takeSample(ts, v, inst, note) {
   const was = v.tuning;
   v.inst = inst;
+  v.struckNote = note;
   v.tuning = sampleTuning(inst, note, narrowVolAxis(ts, v.noteVolume));
   if (was === null || v.tuning === null || !(was[0] > 0 && v.tuning[0] > 0)) return 0;
   const shift = 4096 * Math.log2(was[0] / v.tuning[0]) + was[1] - v.tuning[1];
@@ -545,7 +547,7 @@ function applyBendRow(ts, st, v, row, instruments) {
   if (says(0xd111)) v.takesAtLoop = true;
   else if (says(0xd110)) v.takesAtLoop = false;
   const waits = !take && v.takesAtLoop && v.active && v.tuning !== null && row.instrment !== 0 &&
-    sampleTuning(instOf(row.instrment), v.noteVal, narrowVolAxis(ts, v.noteVolume)) !== null;
+    sampleTuning(instOf(row.instrment), v.struckNote, narrowVolAxis(ts, v.noteVolume)) !== null;
   const volOverride = row.volumeEff === 0 ? row.volume : -1;
 
   if (note === 0x0000) {
@@ -556,6 +558,7 @@ function applyBendRow(ts, st, v, row, instruments) {
       // (item 43), so the slide has something to move.
       v.active = true;
       v.tonePortaTarget = -1;
+      v.struckNote = v.noteVal;
       seedFromInstrument(ts, st, v, instOf(row.instrment), row.instrment, v.noteVal, volOverride);
     } else if (row.instrment !== 0) {
       const inst = instOf(row.instrment);
@@ -565,8 +568,8 @@ function applyBendRow(ts, st, v, row, instruments) {
         // Instrument byte alone: re-seed the note volume from the new record's
         // default without retriggering (row.c applyInstrumentChange).
         reseedNoteVolume(ts, st, v, inst);
-        if (take) takeSample(ts, v, inst, v.noteVal);
-        else if (waits) takeAtLoop(ts, v, inst, v.noteVal);
+        if (take) takeSample(ts, v, inst, v.struckNote);
+        else if (waits) takeAtLoop(ts, v, inst, v.struckNote);
       }
     }
   } else if (note === 0x0002) {
@@ -590,6 +593,7 @@ function applyBendRow(ts, st, v, row, instruments) {
       // note, and that offset is constant, so the trail reads as the notes a
       // composer would type — which is the space the note column is in.
       v.noteVal = note;
+      v.struckNote = note;
       v.amigaPeriod = -1.0;
       v.linearFreq = -1.0;
       v.tonePortaTarget = -1;

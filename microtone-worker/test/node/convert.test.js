@@ -34,7 +34,7 @@ import { loadIntoEngine } from "../../core/audio/offline-render.js";
 import { TRACKER_CHUNK } from "../../core/engine/constants.js";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { SAMPLING_RATE } from "../../core/engine/constants.js";
-import { patchIsStereo } from "../../core/engine/inst.js";
+import { patchIsStereo, patchVibratoInherits } from "../../core/engine/inst.js";
 import {
   OPL_KIND_2OP, OPL_KIND_4OP, OPL_KIND_BD, OPL_KIND_SD, OPL_KIND_TOM, OPL_KIND_TC, OPL_KIND_HH,
 } from "../../core/engine/opl.js";
@@ -4083,6 +4083,135 @@ function tickByTick(doc, n, read) {
   }
   return out;
 }
+
+/** An XM whose instrument 1 is a name and nothing else, and whose instrument 2 has `samples`, each
+ *  [volume, finetune, relative note, pan, frames, looped], on the keys `keyOf(key)` gives them (key 1…96, 49 = C-4). */
+function keyedXm(cells, keyOf, samples, { rows = 16, env = null, pan = null, linear = true } = {}) {
+  const song = makeXmSong([{ rows, ...cells }]), out = [...song.slice(0, song.length - 32 - 40 - 263)];
+  const put = (n, size) => { for (let i = 0; i < size; i++) out.push((n >>> (8 * i)) & 255); };
+  const text = (s, n) => { for (let i = 0; i < n; i++) out.push(s.charCodeAt(i) || 0); };
+  const points = (pts) => { for (let i = 0; i < 12; i++) { put(pts?.[i]?.[0] ?? 0, 2); put(pts?.[i]?.[1] ?? 0, 2); } };
+  out[72] = 2; out[74] = linear ? 1 : 0;
+  put(29, 4); text("by nobody", 22); put(0, 1); put(0, 2);
+  put(263, 4); text("split", 22); put(0, 1); put(samples.length, 2); put(40, 4);
+  for (let key = 1; key <= 96; key++) put(keyOf(key), 1);
+  points(env); points(pan);
+  [env?.length ?? 0, pan?.length ?? 0, 0, 0, 0, 0, 0, 0, env ? 1 : 0, pan ? 1 : 0, 0, 0, 0, 0].forEach((v) => put(v, 1));
+  put(0, 24);
+  for (const [i, [volume, fine, rel, at, frames, loop = true]] of samples.entries()) {
+    put(frames, 4); put(0, 4); put(loop ? frames : 0, 4); put(volume, 1); put(fine, 1); put(loop ? 1 : 0, 1); put(at, 1); put(rel, 1); put(0, 1); text(`smp ${i}`, 22);
+  }
+  for (const [, , , , frames] of samples) for (let k = 0; k < frames; k++) put(k === 0 ? 100 : k % 2 ? -200 : 200, 1);
+  return parseTaud(convert("keyed.xm", { bytes: Uint8Array.from(out) }));
+}
+const THREE = [[48, 0, 0, 128, 40], [30, 40, 12, 40, 60], [64, -64, -5, 200, 80]], LOW_HIGH = (key) => (key < 49 ? 1 : key < 61 ? 0 : 2);
+/** The frames of the sample lane 0 plays (THREE's tell them apart), a cent count of its rate and its volume, 0…64, at the end of each row. */
+const playsAt = (doc, rows) => { const all = tickByTick(doc, 6 * (rows.at(-1) + 1), (v) => [v.activeSampleLength - (v.activeSampleLength % 20),
+  Math.round(1200 * Math.log2(v.activeSamplingRate / 8363) + (v.noteVal + v.activeSampleDetune - 0x5000) * 1200 / 4096), Math.round(v.noteVolume * 64 / 255)]);
+  return rows.map((r) => all[6 * r + 5]); };
+
+test("xm2taud: an instrument is the Taud instrument of its number, the other samples of its keys patches", () => {
+  const doc = keyedXm({ "0:0": [49, 2, 0, 0, 0] }, (key) => (key === 96 ? 7 : LOW_HIGH(key)), [...THREE, [64, 0, 0, 128, 100]], { pan: [[0, 32], [9, 64]] });
+  const d = new Document(doc), inst = d.instruments[2], patches = inst.extraPatches;
+  assert.equal(laneCells(doc, 0)[0].inst, 2);
+  assert.deepEqual([1, 2].map((i) => d._namesOf("INam")[i]), ["by nobody", "split"], "an instrument without a sample keeps its number too");
+  assert.deepEqual([3, 4, 5].map((i) => d.instruments[i].sampleLength), [0, 0, 0]);
+  assert.equal(inst.defaultNoteVolume, 191, "the record is C-4's sample");
+  // Zones from one end of the axis to the other: B-3 and below, C-5 to A#7, and B-7, which has no sample.
+  assert.deepEqual(patches.map((p) => [p.pitchStart, p.pitchEnd]), [[0, 0x4fff], [0x6000, 0x8ea9], [0x8eaa, 0xffff]]);
+  assert.deepEqual(patches.map((p) => [p.defaultNoteVolume, p.defaultPan]), [[120, 66], [255, 177], [0, 255]]);
+  assert.ok(patches.every((p) => patchVibratoInherits(p)), "the vibrato is the instrument's");
+  assert.equal(patches[2].sampleLength, 1, "a frame of silence");
+  // The panning envelope goes from each sample's own pan as far as FT2 has it go: to the right edge.
+  assert.deepEqual([inst.panEnvelopes[1].value, patches[0].panEnv[1].value, patches[1].panEnv[1].value], [246, 159, 197]);
+  assert.equal(patches[2].panEnv, null);
+  assert.deepEqual(d._namesOf("SNam"), ["smp 0", "smp 1", "smp 2", "(rest)"], "a sample no key plays is left out");
+});
+
+test("xm2taud: each note is on its key's sample, also without a number, and stays there", () => {
+  const at = (cells, rows, opts) => playsAt(keyedXm({ "0:0": [49, 2, 0, 0, 0], ...cells }, LOW_HIGH, THREE, opts), rows);
+  // Before item 474 a bare note stayed on the last note's sample. The volume is the one there was.
+  assert.deepEqual(at({ "1:0": [61, 0, 0, 0, 0], "2:0": [48, 0, 0, 0, 0], "3:0": [49, 0, 0, 0, 0] }, [0, 1, 2, 3]),
+    [[40, 0, 48], [80, 650, 48], [60, 1131, 48], [40, 0, 48]]);
+  for (const linear of [true, false]) {
+    // 12 semitones up in five ticks, to C-5, which is the third sample's: the number there changes no sample…
+    const slid = at({ "0:0": [59, 2, 0, 0, 0], "1:0": [0, 0, 0x20, 3, 0xff], "2:0": [61, 0, 0, 3, 0xff], "3:0": [0, 2, 0, 0, 0], "4:0": [0, 2, 0, 3, 0], "5:0": [61, 0, 0, 0, 0] }, [2, 3, 4, 5], { linear });
+    assert.deepEqual(slid.map((x) => x[0]), [40, 40, 40, 80], `linear ${linear}`);
+    assert.deepEqual(slid.map((x) => x[2]), [16, 48, 48, 48], "but puts its volume back");
+  }
+});
+
+test("xm2taud: a note tuned off its key by E5x keeps the key's sample", () => {
+  // C-5 a semitone down is where B-4 is, which has another sample, and is struck there too.
+  const doc = keyedXm({ "0:0": [61, 2, 0, 0xe, 0x50], "1:0": [60, 2, 0, 0, 0], "2:0": [61, 2, 0, 0, 0], "3:0": [60, 2, 0, 0xe, 0x5f] }, LOW_HIGH,
+    [[48, 0, 0, 128, 40], [30, 40, 12, 40, 60], [64, 0, 0, 200, 80]]);
+  const got = playsAt(doc, [0, 1, 2, 3]);
+  assert.deepEqual(got.map((x) => x[0]), [80, 40, 80, 40]);
+  [1100, 1100, 1200, 1188].forEach((cents, r) => assert.ok(Math.abs(got[r][1] - cents) <= 1, `row ${r}: ${got[r][1]}`));
+  const patches = new Document(doc).instruments[2].extraPatches;
+  assert.ok(patches.every((p, i) => !i || p.pitchStart > patches[i - 1].pitchEnd), "no two overlap");
+});
+
+test("xm2taud: an instrument number beside a pitch slide or a glide strikes nothing", () => {
+  const at = (cell) => tickByTick(keyedXm({ "0:0": [49, 2, 0, 0, 0], "1:0": [55, 0, 0, 3, 4], "2:0": cell }, LOW_HIGH, [[48, 0, 0, 128, 4000]], { env: [[0, 64], [40, 0]] }), 18,
+    (v) => [Math.round(v.samplePos), +v.envVolume.toFixed(2)]);
+  for (const cell of [[0, 2, 0, 1, 4], [0, 2, 0, 2, 4], [0, 2, 0, 0xe, 0x14], [0, 2, 0, 3, 0], [0, 2, 0x63, 1, 4]]) {
+    const ticks = at(cell);
+    assert.ok(ticks[12][0] > ticks[11][0], `${cell}: the sample goes on`);
+    assert.ok(ticks[11][1] < 0.8 && ticks[12][1] > 0.95, `${cell}: the envelope starts over`);
+  }
+});
+
+test("xm2taud: 9xx goes as far into a sample that was cut down as that one was", () => {
+  const doc = keyedXm({ "0:0": [49, 2, 0, 9, 0x40], "1:0": [61, 0, 0, 9, 0x40], "2:0": [49, 0, 0, 9, 0x40] }, LOW_HIGH, [[48, 0, 0, 128, 30000], THREE[1], [64, 0, 0, 200, 131070]]);
+  const cells = laneCells(doc, 0);
+  assert.deepEqual([0, 1, 2].map((r) => cells[r].arg), [0x4000, 0x2000, 0x4000]);
+});
+
+/** A split IT instrument: keys below C-5 play a loop of 3200 frames, the others one of `long`. */
+const splitIt = (cells, { long = 1600, compat = false } = {}) => {
+  const wave = (n) => Uint8Array.from({ length: n }, (_, i) => (i % 32 < 16 ? 180 : 76)), smp = (n) => ({ data: wave(n), loop: true, vol: 64, gv: 64, c5: 8363 });
+  const it = makeIt({ channels: 1, samples: [smp(3200), smp(long)], instruments: [{ keyboard: (k) => [k, k < 60 ? 1 : 2] }], patterns: [cells.map((c) => ({ ch: 0, ...c }))] });
+  if (compat) it[0x2c] |= 0x20;
+  return parseTaud(convert("split.it", { bytes: it }));
+};
+
+test("it2taud: a number beside Gxx leaves a note that has slid to other keys on its sample", () => {
+  // IT.EXE 2.14p3: 415, 407, 407, 247 Hz of one sample, then a glide up past the split, which takes the other
+  // sample there (554 Hz) but not under Compatible Gxx (277). The engine went by the slid pitch until item 477.
+  const F = (info) => ({ cmd: 6, info }), G = (info) => ({ cmd: 7, info });
+  const cells = [{ row: 0, note: 58, smp: 1 }, { row: 2, ...F(0x20) }, { row: 4, note: 59, smp: 1, ...G(1) }, { row: 6, smp: 1 }, { row: 8, note: 59, smp: 1 }, { row: 10, note: 61, smp: 1, ...G(0xff) }, { row: 12, smp: 1 }];
+  for (const compat of [true, false]) {
+    const frames = tickByTick(splitIt(cells, { compat }), 84, (v) => v.activeSampleLength).filter((_, t) => t % 12 === 11);
+    const high = compat ? 3200 : 1600;
+    assert.deepEqual(frames.map((n) => n - (n % 100)), [3200, 3200, 3200, 3200, 3200, high, high], `Compatible Gxx ${compat}`);
+  }
+});
+
+test("it2taud: Oxx goes as far into a sample that was cut down as that one was", () => {
+  const O = (row, note, info) => ({ row, ...(note ? { note, smp: 1 } : {}), cmd: 15, info });
+  const at = (long) => { const cells = laneCells(splitIt([O(0, 58, 0x04), O(1, 72, 0x40), O(2, 58, 0x04), { row: 3, note: 72, smp: 1 }], { long }), 0); return [0, 1, 2].map((r) => cells[r].arg); };
+  assert.deepEqual(at(131070), [0x0400, 0x2000, 0x0400], "only the long sample's");
+  assert.deepEqual(at(60000), [0x0400, 0x4000, 0x0400]);
+});
+
+test("xm2taud: a bare note that switches the instrument keeps its volume under a slide in the volume column", () => {
+  // Row 1 names instrument 2 beside a glide: the note goes on at its own sample's volume, 64. The bare note of row 2
+  // plays instrument 2, whose sample's volume is 20, at 64 less the 5 of its volume column.
+  const b = makeXmSong([{ rows: 16, "0:0": [49, 1, 0, 0, 0], "1:0": [0, 2, 0, 3, 0], "2:0": [49, 0, 0x85, 0, 0] }]);
+  const two = Uint8Array.from([...b, ...b.slice(b.length - 335)]);
+  two[72] = 2; two[two.length - 32 - 40 + 12] = 20;
+  assert.deepEqual(volumeEnds(parseTaud(convert("two.xm", { bytes: two })), 1, 3)[0].map(Math.round), [64, 64, 59]);
+});
+
+test("xm2taud: a glide whose target the lane has passed is there in one step, from either side", () => {
+  // FT2.EXE 2.09 (probes/zones.py): the target of row 1 is still the one row 3 goes to.
+  for (const [to, note] of [[55, 67], [43, 31]]) {
+    const cells = { "0:0": [49, 1, 0, 0, 0], "1:0": [to, 0, 0, 3, 1], "2:0": [note, 1, 0, 0, 0], "3:0": [0, 0, 0, 3, 0] };
+    const doc = parseTaud(convert("past.xm", { bytes: makeXmSong([{ rows: 16, ...cells }]) }));
+    assert.equal(playsAt(doc, [3])[0][1], (to - 49) * 100, `to ${to} from ${note}`);
+  }
+});
 
 test("xm2taud: a panning envelope stays at a sustain point it reached before the key-off", () => {
   // PanSustainRelease.xm, recorded in FT2: reached at tick 4 and let go at 12,

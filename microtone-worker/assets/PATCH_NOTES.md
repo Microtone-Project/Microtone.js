@@ -54,6 +54,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Back** in the patch editor returns to the laid-open list, scrolled to the layer you came from.
 - Fixed: with that setting on, editing a layer could scroll the panel back to the top, away from what you were editing, and so could undoing the edit. Changing a layer's tab no longer moves the panel either.
 
+**A bent note keeps its sample.** Guitars and basses from a soundfont no longer change their tone in the middle of a bend.
+
+- Fixed: when a note had slid into the keys of the instrument's next sample, writing its instrument number again, alone or beside `G`, switched it to that sample while it sounded. It now stays on the sample it was struck with. Songs with such bends sound different from before, projects you already have included.
+- An instrument number on a sounding note also puts back the volume of that same sample.
+
 **Songs in the Amiga periods notation no longer look out of tune while they play.**
 
 - Fixed: the note above each Timeline lane turned yellow for many notes that were exactly on their period, because the display dropped the finest part of the pitch. Yellow now means what it says: a vibrato, an arpeggio or a tone portamento has taken the pitch between two periods.
@@ -116,6 +121,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - XM: a note without an instrument number no longer starts the volume and panning envelopes over, and one after a key-off goes on fading, as in FastTracker 2. An instrument number alone starts them over, and `Lxx` (set envelope position) works.
 - Fixed: looping envelopes in an imported `.xm` ran slow, by a tick each time round: an 8-tick wobble took 9. Loops with a sustain point on their end, or behind it, now play as in FastTracker 2 too.
 - XM and IT: every envelope point now comes on its own tick. About half of them used to come one tick late.
+- Fixed: in an imported `.it`, `Oxx` could start too far into a sample of more than 65535 frames, or not far enough, when its instrument has several samples.
+- XM: an instrument with several samples now comes in as one instrument with a keyboard map, as `.it` files do, and every instrument keeps the number it has in FastTracker 2. Each sample used to become an instrument of its own.
+- Fixed: in an imported `.xm`, a note without an instrument number played the sample of the note before it, even where its own key has another one.
+- Fixed: instruments of an imported `.xm` could carry each other's names, because an instrument without a sample, or with several, moved the numbers of all that follow.
+- Fixed: in an imported `.xm`, an instrument number beside `1xx`, `2xx`, `E1x`, `E2x` or `3xx` struck the last note again. It now only puts back the volume, the pan and the envelopes, as in FastTracker 2.
 - XM: a tone portamento no longer starts a note on a silent lane, a sample offset past the end stops the sound, and notes FastTracker 2 cannot play are left out.
 - Fixed: with Old Effects or Compatible Gxx on, an instrument number in an imported `.it` did not start its envelopes over.
 - IT: a sample offset without a note, or after a note-off, no longer jumps in the sound that plays, and slides in the volume column wait for a note delay beside them.

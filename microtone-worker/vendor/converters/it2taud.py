@@ -1715,8 +1715,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
       NoteOffInstr.it).
     - A lone instrument number naming the instrument the channel holds,
       on a note that sounds, sets only the volume too (its sample's, for
-      the note as struck): Taud's byte would find the patch again at the
-      note's slid pitch (SCx-Reset.it).
+      the note as struck), and nothing of what Taud's byte does besides: the
+      key-off, the fade (SCx-Reset.it).
     - In instrument mode, under Old Effects — beside a tone portamento under
       Compatible Gxx — that number starts the note's envelopes over, and lifts
       its key-off: Z $DF00 (ins-ox.it, ins-xc.it).
@@ -3236,6 +3236,22 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
     return patches
 
 
+def ratios_by_key(instruments: list, by_slot: dict, extras: dict) -> dict:
+    """rescale_offset_effects_per_slot's `slot_ratios` for instruments: how much
+    shorter each one's canonical sample has become to fit (`by_slot`) and, where
+    its other keys' samples (`extras`, by 0-based number) have not changed alike,
+    a function of the note struck. An Oxx goes into the sample of its own note."""
+    out = dict(by_slot)
+    for slot, ins in enumerate(instruments[:255], 1):
+        if ins is None or not getattr(ins, 'keyboard', None):
+            continue
+        own = by_slot.get(slot, 1.0)
+        keys = [own if smp == ins.canonical_sample else extras.get(smp - 1, own) for smp in ins.keyboard]
+        if any(ratio != own for ratio in keys):
+            out[slot] = lambda note, keys=keys: keys[max(0, min(119, half_up((note - TAUD_C4) * 12 / 4096) + 60))]
+    return out
+
+
 def _emit_patch(patches, it_lo, it_hi, sample_ptr, s,
                 ls, le, loop_mode, default_pan, dnv,
                 vib_speed, vib_depth, vib_rate, vib_wave, sample_ptr_r=None,
@@ -4528,6 +4544,8 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
                     extras_offsets[('it_smp', si)] = bin_offsets[taud_slot]
                     if taud_slot in bin_offsets_r:
                         extras_offsets_r[('it_smp', si)] = bin_offsets_r[taud_slot]
+        sample_ratio = ratios_by_key(instruments, sample_ratio, {
+            key[1]: sample_ratio.get(extras_base + j, 1.0) for j, key in enumerate(extras_keys) if key != ('rest',)})
     else:
         # Samples referenced directly; proxy is samples list (0-based, slot 0 unused).
         # No instruments in the file → no multi-sample mapping → no Ixmp patches.

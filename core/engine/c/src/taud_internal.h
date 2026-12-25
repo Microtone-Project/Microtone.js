@@ -1081,6 +1081,10 @@ struct TaudVoice {
     double pitchPanBias;        /* pitch-pan separation's offset for this note (§4.3) */
 
     double noteVal, basePitch;  /* 4096-TET; a wide cell's note carries sixteenths */
+    /* The pitch the note was struck at, wherever slides have taken it since: its
+     * KEY. An instrument number that strikes nothing finds the note's patch by it
+     * (row.c rebind_patch), so a bent note keeps its sample. */
+    double struckNote;
     double amigaPeriod, linearFreq;
     double renderPitch;
     double pitchModDelta;
@@ -1123,7 +1127,7 @@ struct TaudVoice {
     /* Z $D111 stands on the lane (Z $D110 takes it back): an instrument number
      * that strikes nothing waits for the end of the sample's loop. takeInst is
      * the instrument that waits (0 = none), takeNote the note its patch is
-     * picked by, the row's (-1 = where the lane stands when it comes in). */
+     * picked by, the row's (-1 = the one that was struck). */
     bool takesAtLoop;
     int takeInst;
     double takeNote;

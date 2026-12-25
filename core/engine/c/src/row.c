@@ -28,23 +28,25 @@ static void schedule_dxny_action(const TaudEngine *e, TaudVoice *v, int sArg)
     v->delayedAction = (sArg >> 4) & 0xf;
 }
 
-/* "Instrument byte without retrigger" (no-note-inst and porta+inst rows). */
 /* The patch an instrument byte re-binds a SOUNDING note to (no trigger: the
- * byte alone, or a glide naming its instrument). It takes no turn. In round
- * robin and random (§9.11) a note re-bound to the instrument it is playing
- * keeps the alternative it sounds, when that one still contains it, rather
- * than the next turn's; first match is the first patch, as always. */
+ * byte alone, or a glide naming its instrument). It is the struck note's, not
+ * that of the pitch a slide has brought the lane to: a note bent into the next
+ * zone keeps its sample, as in FastTracker 2 and Impulse Tracker, which go by
+ * the key (IT_MUSIC.ASM PreInitCommand reads the channel's Nte). It takes no
+ * turn. In round robin and random (§9.11) a note re-bound to the instrument it
+ * is playing keeps the alternative it sounds, when that one still contains it,
+ * rather than the next turn's; first match is the first patch, as always. */
 static const TaudPatch *rebind_patch(TaudEngine *e, const TaudVoice *v, int instId, int vol)
 {
     const TaudInst *inst = &e->instruments[instId];
     const TaudPatch *cur;
     if (inst->patchMode != PATCH_MODE_FIRST && v->active && v->instrumentId == instId &&
             (cur = te_patch_at(inst, v->activePatchIndex)) != NULL && !cur->fallback &&
-            te_pitch_in_range(v->noteVal, cur->pitchStart, cur->dLo, cur->pitchEnd, cur->dHi) &&
+            te_pitch_in_range(v->struckNote, cur->pitchStart, cur->dLo, cur->pitchEnd, cur->dHi) &&
             vol >= cur->volumeStart && vol <= cur->volumeEnd) {
         return cur;
     }
-    return te_inst_resolve_patch(inst, v->noteVal, vol);
+    return te_inst_resolve_patch(inst, v->struckNote, vol);
 }
 
 /* An instrument number holds the note that sounds: at `volume`, its key-off and
@@ -60,6 +62,7 @@ static void hold_note_at(TaudVoice *v, int volume)
     v->fadeoutMixStep = 0.0;
 }
 
+/* "Instrument byte without retrigger" (no-note-inst and porta+inst rows). */
 static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst *newInst,
                                     const TaudPatch *newPatch, bool reAttack, bool mayCarry)
 {
@@ -213,11 +216,12 @@ static bool goes_round(const TaudVoice *v, const TaudInst *inst, const TaudPatch
 bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over)
 {
     const TaudInst *inst = &e->instruments[v->takeInst];
-    const TaudPatch *patch = te_inst_resolve_patch(inst, v->takeNote >= 0.0 ? v->takeNote : v->noteVal,
+    const TaudPatch *patch = te_inst_resolve_patch(inst, v->takeNote >= 0.0 ? v->takeNote : v->struckNote,
                                                    te_narrow_vol_axis(e, v->noteVolume));
     int wasRate = v->activeSamplingRate;
     double wasDetune = v->activeSampleDetune, shift;
     if (over >= 0.0 && !goes_round(v, inst, patch)) return false;
+    if (v->takeNote >= 0.0) v->struckNote = v->takeNote;    /* the key of the sample there is now */
     v->instrumentId = v->takeInst;
     v->takeInst = 0;
     v->layerInst = 0;       /* no longer a layer's note (§12.4 Routing) */
@@ -241,7 +245,7 @@ bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over)
 static void wait_for_loop(TaudEngine *e, TaudVoice *v, int instId, double note)
 {
     const TaudInst *inst = &e->instruments[instId];
-    const TaudPatch *patch = te_inst_resolve_patch(inst, note >= 0.0 ? note : v->noteVal, te_narrow_vol_axis(e, v->noteVolume));
+    const TaudPatch *patch = te_inst_resolve_patch(inst, note >= 0.0 ? note : v->struckNote, te_narrow_vol_axis(e, v->noteVolume));
     v->takeInst = instId;
     v->takeNote = note;
     v->invertWritePos = 0;
@@ -360,7 +364,10 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
                 voice->takeInst = 0;
                 voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
                 apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
-                if (take) take_sample(e, voice, wasRate, wasDetune);
+                if (take) {
+                    voice->struckNote = note;   /* the key of the sample it takes */
+                    take_sample(e, voice, wasRate, wasDetune);
+                }
             }
             /* A glide triggers nothing, but its row's S $Dxny action is
              * still the row's: $n, $y ticks after tick $x. */

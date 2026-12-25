@@ -11,16 +11,11 @@ Limits:
       so pitch is preserved, mirroring it2taud / mod2taud. Any individual
       sample whose 8-bit-mono form still exceeds the u16 length cap
       (SAMPLE_LEN_LIMIT bytes) is then resampled selectively to fit, and
-      TOP_O sample-offset args on the affected channel are rescaled
-      per-slot.
-    - Multi-sample instruments use the sample selected by the *current
-      note's* keymap entry; the converter materialises one Taud
-      instrument slot per (XM instrument, sample-in-instrument) pair.
-      (Note: it2taud uses the alternate Ixmp project-data extension
-      instead — one Taud instrument per IT instrument, plus an Ixmp
-      patch list for the keyboard mapping. XM could be retrofitted the
-      same way to conserve Taud instrument slots; deferred until any
-      real XM file actually hits the 255-slot cap.)
+      TOP_O sample-offset args are rescaled with the sample they start.
+    - An XM instrument is the Taud instrument of the same number. Its
+      record plays the sample of the C-4 key, and Ixmp patches the keys
+      that have another (xm_zones, xm_patches), as it2taud's do. A sample
+      no key reaches is left out: FastTracker 2 cannot play it either.
 
 Pattern length policy:
     - XM patterns ≤ 64 rows → 1 Taud cue with the LEN ($02xx)
@@ -46,6 +41,7 @@ Reference:
 """
 
 import argparse
+import bisect
 import copy
 import math
 import struct
@@ -69,7 +65,7 @@ from taud_common import (
     note_pitch, put_cell, blank_pattern,
     LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave, TremoloRamp,
     J_SEMI_TABLE,
-    d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
+    d_arg_to_col, resample_linear,
     loop_resample_ratio, scale_loop, guard_loop,
     encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
     TOP_Z, PLUMB_ENVELOPES, GlidePass, fit_glides, period_slides, looped_rows, loops_gone_round,
@@ -98,6 +94,11 @@ XM_SMP_16BIT         = 0x10
 XM_ENV_ON       = 0x01
 XM_ENV_SUSTAIN  = 0x02
 XM_ENV_LOOP     = 0x04
+
+# The note word each key's part of the pitch axis begins at, C-0 first: from the
+# word its own pitch is in up to the next key's, the first and the last key
+# taking what is below and above.
+XM_KEY_WORDS = [0] + [math.floor(TAUD_C4 + (key - XM_RELNOTE_C4) * 4096 / 12) for key in range(2, 97)]
 
 SIGNATURE = b"xm2taud/TSVM  "          # 14 bytes
 
@@ -130,7 +131,7 @@ class XMInstrument:
 
 class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
-                 'pan_reset', 'vol_reset', 'lookup_note', 'porta_speed', 'vib_wave', 'trem_wave',
+                 'pan_reset', 'vol_reset', 'smp', 'by', 'begins', 'unnamed', 'ratio', 'porta_speed', 'vib_wave', 'trem_wave',
                  'speed', 'reps', 'every', 'pan_edge', 'note_pan', 'note_vol', 'level',
                  'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'wait', 'hold_pan',
                  'tune', 'arp', 'slide', 'glide', 'strike_at', 'period', 'slides_on')
@@ -172,9 +173,15 @@ class XMRow:
         self.vib_wave = None
         # S $4x beside a 7xy that plays E71's ramp, else None (mark_tremolo_ramps_xm).
         self.trem_wave = None
-        # The note whose sample an instrument byte without a note of its own
-        # names (mark_ft2_resets): the sounding note's.
-        self.lookup_note = None
+        # The sample a note picked up again goes on with, and the number of its
+        # instrument, whatever its pitch and the row's number say
+        # (follow_ft2_voices).
+        self.smp, self.by = None, 0
+        # Where the row names an instrument, whether a voice sounds, and starting
+        # its envelopes over can be heard: None, False, True (follow_ft2_voices);
+        # whether the row has to leave the number out; how much shorter the sample a 9xx starts has become
+        # (keep_samples_xm).
+        self.begins, self.unnamed, self.ratio = None, False, 1.0
         self.porta_speed = None
         # Set by mark_ft2_resets on a row whose instrument number resets the
         # pan and volume without triggering a note (FT2 resetVolumes).
@@ -446,6 +453,38 @@ def parse_instruments(data: bytes, h: XMHeader, off_start: int) -> list:
     return insts, off
 
 
+# ── The keyboard ──────────────────────────────────────────────────────────────
+
+def key_sample(ins: XMInstrument, key: int):
+    """The sample `key` (1…96) of an instrument plays, or None."""
+    i = ins.keymap[key - 1] if ins is not None and ins.keymap else 0
+    s = ins.samples[i] if ins is not None and 0 <= i < len(ins.samples) else None
+    return s if s is not None and s.sample_data else None
+
+
+def sample_at(ins: XMInstrument, pitch: float):
+    """The sample of the key whose part of the pitch axis holds `pitch` (note
+    words): the one Taud strikes there, but for the pins of keep_samples_xm."""
+    return key_sample(ins, bisect.bisect_right(XM_KEY_WORDS, pitch))
+
+
+def xm_zones(ins: XMInstrument, pins: dict) -> list:
+    """An instrument's keyboard as [first word, last word, sample or None], from
+    one end of the pitch axis to the other. `pins`: {word: sample}, the single
+    words at which another sample is struck than the key's own (keep_samples_xm)."""
+    starts = {word: key_sample(ins, key) for key, word in enumerate(XM_KEY_WORDS, 1)}
+    for word in sorted(pins):
+        starts.setdefault(word + 1, sample_at(ins, word + 1))
+        starts[word] = pins[word]
+    zones = []
+    for word in sorted(starts):
+        if not zones or zones[-1][2] is not starts[word]:
+            zones.append([word, 0xFFFF, starts[word]])
+    for zone, after in zip(zones, zones[1:]):
+        zone[1] = after[0] - 1
+    return zones
+
+
 # ── Note / volume column / effect translation ────────────────────────────────
 
 def encode_note_xm(xm_note: int, tune: float = 0.0) -> int:
@@ -459,7 +498,7 @@ def encode_note_xm(xm_note: int, tune: float = 0.0) -> int:
         return NOTE_CUT
     if 1 <= xm_note <= 96:
         semis = xm_note - XM_RELNOTE_C4 + tune
-        return note_pitch(TAUD_C4 + semis * 4096 / 12)
+        return note_pitch(max(0x20, TAUD_C4 + semis * 4096 / 12))
     return NOTE_NOP
 
 
@@ -969,9 +1008,9 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
     either: FT2 only remembers it for the next note (instrNum), while the
     playing instrument (instrPtr) and sample stay — and Taud's instrument
     byte alone would switch the sounding note to the named record. So the
-    row is made to name the SOUNDING instrument and sample (`lookup_note`),
-    and the next note that would have inherited the new number names it
-    explicitly. ("If a tone portamento effect is encountered, the
+    row is made to name the SOUNDING instrument (keep_samples_xm sees to its
+    sample), and the next note that would have inherited the new number names
+    it explicitly. ("If a tone portamento effect is encountered, the
     instrument number next to it is always interpreted as the instrument
     number of the currently playing instrument": 3xxins.xm;
     NoteOffInstrChange.xm.)
@@ -980,7 +1019,6 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
     (OpenMPT test suite: PanMemory2.xm, 3xxins.xm.)"""
     instr = [0] * n_channels
     playing = [0] * n_channels          # instrPtr's number, 0 before any
-    playing_note = [0] * n_channels
     old_pan = [128] * n_channels
     old_vol = [0] * n_channels          # no note yet: an instrument alone sets this
     marked = 0
@@ -1000,14 +1038,13 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
                         cell.inst = instr[ch]
                         if cell.kept is not None:
                             cell.vol_reset, cell.pan_reset = cell.kept
-                    playing[ch], playing_note[ch] = instr[ch], cell.note
-                    i = instr[ch]
-                    if 1 <= i <= len(instruments):
-                        ins = instruments[i - 1]
-                        si = ins.keymap[cell.note - 1] if ins.keymap else 0
-                        if 0 <= si < len(ins.samples):
-                            old_pan[ch] = ins.samples[si].panning
-                            old_vol[ch] = ins.samples[si].volume
+                    if cell.smp is not None:        # picked up again: the voice there is
+                        cell.inst = cell.by
+                    playing[ch] = cell.by or instr[ch]
+                    i = playing[ch]
+                    smp = cell.smp or (key_sample(instruments[i - 1], cell.note) if 1 <= i <= len(instruments) else None)
+                    if smp is not None:
+                        old_pan[ch], old_vol[ch] = smp.panning, smp.volume
                     if inst:
                         cell.note_pan, cell.note_vol = old_pan[ch], old_vol[ch]
                 elif inst:
@@ -1015,9 +1052,72 @@ def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
                     cell.vol_reset = old_vol[ch]
                     if playing[ch]:
                         cell.inst = playing[ch]
-                        cell.lookup_note = playing_note[ch]
                     marked += 1
     return marked
+
+
+def keep_samples_xm(patterns: list, n_channels: int, instruments: list, ratios: dict, struck: dict) -> dict:
+    """In place, in play order: every note on the sample FastTracker 2 plays it
+    with, and struck as often as there. FT2 takes the sample of the note's KEY;
+    Taud finds it by the PITCH the note is struck at (engine spec §5.4). They
+    part in an instrument of more than one sample, at a note struck off its key
+    (E5x, one picked up between two keys) whose pitch is in another sample's part
+    of the keyboard: that one note word gets a zone of its own (`struck`,
+    {(instrument, word): sample}, over all the songs of the file; xm_zones). It
+    is struck two words off, 0.6 cents, where no other note is: FT2's pitches are
+    5 words apart and more. A word taken all the same, by a note that has another
+    sample there, sends the later note to the next free one.
+
+    An instrument number beside a pitch slide or a glide without a note is left
+    out (`cell.unnamed`), where Taud would strike the lane again, and the row says
+    all it does: the volume, the pan (mark_ft2_resets) and Z $DF00.
+
+    A 9xx starts no sample but its own note's, and is scaled with that one
+    (`ratios`). After mark_ft2_resets. Returns counts by kind."""
+    lane, did = [0] * n_channels, {}
+
+    def count(what):
+        did[what] = did.get(what, 0) + 1
+
+    for grid, rows in patterns:
+        for r in range(rows):
+            for ch in range(min(n_channels, len(grid))):
+                if r >= len(grid[ch]):
+                    continue
+                cell = grid[ch][r]
+                fx, sub = cell.effect, cell.effect_arg >> 4
+                if 1 <= cell.inst <= len(instruments):
+                    lane[ch] = cell.inst
+                ins = instruments[lane[ch] - 1] if lane[ch] else None
+                porta = fx in (0x03, 0x05) or (cell.volcol & 0xF0) == 0xF0
+                k00 = fx == 0x14 and cell.effect_arg == 0
+                strikes = 1 <= cell.note <= 96 and not porta and not k00
+                if fx == 0x09 and not strikes:
+                    cell.effect = cell.effect_arg = 0
+                if ins is None:
+                    continue
+                if strikes:
+                    smp = cell.smp or key_sample(ins, cell.note)
+                    if smp is None:
+                        continue
+                    cell.ratio = ratios.get(smp, 1.0)
+                    if len(ins.samples) < 2:
+                        continue
+                    word = int(encode_note_xm(cell.note, cell.tune))
+                    away = 0 if sample_at(ins, word) is smp else 2
+                    by = next(d for d in (n if word < 0x8000 else -n for n in range(away, 64))
+                              if struck.get((lane[ch], word + d), smp) is smp)
+                    cell.tune += by * 12 / 4096
+                    struck[lane[ch], word + by] = smp
+                    if by:
+                        count('note(s) struck off their keys')
+                elif (cell.inst and cell.begins is not None and not cell.note and not k00
+                        and (porta or fx in (0x01, 0x02) or fx in (0x0E, 0x21) and sub in (0x1, 0x2))):
+                    cell.unnamed = True
+                    if cell.envelope is None and cell.begins:
+                        cell.envelope = 0x00
+                    count('instrument number(s) left out')
+    return did
 
 
 def rewrite_delayed_keyoffs(patterns: list, n_channels: int, instruments: list) -> int:
@@ -1132,10 +1232,11 @@ class FT2Voice:
     preparePortamento, portamento; ft2_audio.c voiceTrigger)."""
     __slots__ = ('ins', 'smp', 'left', 'period', 'target', 'speed', 'linear',
                  'vol', 'pan', 'old_vol', 'old_pan', 'note', 'off', 'tick', 'fade', 'fade_by',
-                 'pan_tick', 'pan_held', 'pan_stop', 'fine', 'drift', 'pos', 'way', 'aimed', 'turn')
+                 'pan_tick', 'pan_held', 'pan_stop', 'fine', 'drift', 'pos', 'way', 'aimed', 'turn', 'by')
 
     def __init__(self, linear: bool):
         self.ins = self.smp = None
+        self.by = 0                 # the number of the instrument it was struck with
         self.left = 0.0             # frames to play; infinite in a loop, 0 = silent
         self.period = self.target = 0.0
         self.way = 0                # the target lies: 1 below, 2 above, 0 nowhere
@@ -1334,9 +1435,9 @@ class FT2Voice:
 
         FT2 remembers which way the target lay when it was named, and `down`
         once it has been reached (portamento, PortaResetDirection.xm): a channel
-        that has slid below it since is there in one step."""
+        that has got past it since, by a slide or a note, is there in one step."""
         start, taken, off = self.period, 0, abs(self.drift)
-        leap = self.way == 1 and start - self.target > self.speed
+        leap = (start - self.target if self.way == 1 else self.target - start) > self.speed
         while taken < ticks and (self.way == 2 or self.period != self.target):
             to = self.period + (-self.speed if self.way == 2 else self.speed)
             if to <= self.target if self.way == 2 else to >= self.target:
@@ -1434,6 +1535,7 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
             asked[k] = [[copy.copy(cell) for cell in col] for col in grid]
     looped, done = looped_rows(seq), set()
     turns = [[] for _ in range(n_channels)]     # each channel's (step, row, GlidePass or None)
+    begins = {}                         # rows with a number that find a voice, each time round
 
     def after(i, ch):
         """Whether the row played next glides on, or strikes a note."""
@@ -1464,6 +1566,8 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
                 number[ch] = cell.inst
             delay = arg & 0xF if fx == 0x0E and 0xD1 <= arg <= 0xDF else 0
             named = 1 <= cell.inst <= 128
+            if named and v.left > 0 and v.period:
+                begins[ch, k, r] = begins.get((ch, k, r), False) or v.off or v.shapes()
             off = cell.note == XM_NOTE_OFF or (fx == 0x14 and arg == 0)
             mx = (cell.volcol & 0xF0) == 0xF0
             if fx == 0x03 and arg:
@@ -1500,6 +1604,7 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
 
             def pick_up():                      # back at the pitch and frame it has got to
                 cell.note, cell.tune = v.note_at(v.period)
+                cell.smp, cell.by = v.smp, v.by
                 cell.strike_at, v.drift = v.frame(), 0.0
                 count('note picked up again')
 
@@ -1549,7 +1654,7 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
                         # the last number named another: the switch is written
                         # out (mark_ft2_resets), the volume and pan stay
                         cell.kept = (v.vol, v.pan)
-                    v.ins, v.smp = ins, smp
+                    v.ins, v.smp, v.by = ins, smp, slot
                     v.old_vol, v.old_pan = smp.volume, smp.panning
                     v.note = note
                     v.fine = smp.finetune >> 3
@@ -1634,6 +1739,9 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
                 elif note and looped and not linear:
                     turns[ch].append((i, (k, r), None))
                 v.play(ticks * second)
+
+    for (ch, k, r), heard in begins.items():
+        patterns[k][0][ch][r].begins = heard
 
     for ch, played in enumerate(turns):
         grids = {key: patterns[key[0]][0][ch][key[1]] for _, key, _ in played}
@@ -2274,14 +2382,15 @@ def compute_keyoff_zero_marks_xm(taud_cue_list: list, chunks: list,
 class _XMSampleProxy:
     """Adapter object passed to the inst-bin builder. One per
     (xm_instrument, sample-in-instrument) pair. Envelopes / fadeout /
-    NNA / vibrato are filled from the parent XM instrument."""
+    NNA / vibrato are filled from the parent XM instrument. `smp` is the
+    XMSample, `at` its (instrument, sample) numbers: the pool's order."""
     __slots__ = ('name', 'length', 'loop_begin', 'loop_end', 'volume',
                  'finetune', 'rel_note', 'panning', 'pingpong',
                  'sample_data', 'c2spd', 'flags',
                  'fadeout', 'vib_speed', 'vib_depth', 'vib_sweep', 'vib_wave',
                  'vol_env_pts', 'vol_env_loop_word', 'vol_env_sus_word',
                  'pan_env_pts', 'pan_env_loop_word', 'pan_env_sus_word',
-                 'has_pan_env', 'nna', 'of')
+                 'has_pan_env', 'nna', 'of', 'smp', 'at')
 
 
 def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
@@ -2383,7 +2492,7 @@ def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
 def _xm_sample_to_proxy(inst: XMInstrument, samp: XMSample,
                         ticks_per_sec: float) -> _XMSampleProxy:
     p = _XMSampleProxy()
-    p.of          = inst
+    p.of, p.smp, p.at = inst, samp, None
     p.name        = samp.name
     p.length      = samp.length
     p.loop_begin  = samp.loop_start
@@ -2443,6 +2552,54 @@ def _xm_sample_to_proxy(inst: XMInstrument, samp: XMSample,
     return p
 
 
+def rest_proxy() -> _XMSampleProxy:
+    """One frame of silence (unsigned 8-bit, as the pool holds it), for the keys
+    of an instrument that have no sample."""
+    s = XMSample()
+    s.name, s.sample_data, s.length = '(rest)', bytes([0x80]), 1
+    s.loop_start = s.loop_length = s.finetune = s.flags = s.rel_note = 0
+    s.volume, s.panning, s.is_16bit, s.pingpong = 64, 128, False, False
+    ins = XMInstrument()
+    for field in ins.__slots__:
+        setattr(ins, field, 0)
+    ins.vol_env_pts, ins.pan_env_pts = [], []
+    p = _xm_sample_to_proxy(ins, s, 50.0)
+    p.smp, p.at = None, (256, 0)
+    return p
+
+
+def xm_loop_mode(p) -> int:
+    return (2 if p.pingpong else 1) if p.flags & 1 else 0
+
+
+def xm_patches(ins: XMInstrument, pins: dict, base: _XMSampleProxy, places: dict) -> list:
+    """The Ixmp patches of an instrument whose record plays `base`: its zones
+    (xm_zones) that have another sample, or none. `places` maps a sample to (its
+    proxy, where it is in the pool), None to the rest's. What an XM instrument
+    has once for all its samples, the volume envelope, the fadeout and the
+    vibrato, a patch leaves to the record; a panning envelope is written about
+    its sample's own pan (_xm_envelope_to_taud), so a patch may have its own."""
+    patches = []
+    for start, end, smp in xm_zones(ins, pins):
+        if smp is base.smp:
+            continue
+        p, ptr = places[smp]
+        rate, octaves = fit_rate(p.c2spd)
+        patch = {
+            'pitch_start': start, 'pitch_end': end, 'volume_start': 0, 'volume_end': 63,
+            'sample_ptr': ptr, 'sample_length': min(p.length, 65535),
+            'loop_start': min(p.loop_begin, 65535), 'loop_end': min(p.loop_end, 65535),
+            'sampling_rate': rate, 'sample_detune': octaves, 'loop_mode': xm_loop_mode(p),
+        }
+        if smp is not None:
+            patch['default_pan'] = ft2_pan(p.panning)
+            patch['default_note_volume'] = dnv_from_volume64(p.volume)
+            if p.pan_env_pts is not None and p.pan_env_pts != base.pan_env_pts:
+                patch['pan_env'] = {'loop': p.pan_env_loop_word, 'sustain': p.pan_env_sus_word, 'nodes': p.pan_env_pts}
+        patches.append(patch)
+    return patches
+
+
 def hold_xm_envelopes(raw: bytes, proxies: list, kinds: dict) -> bytes:
     """What the songs ask of the instruments (follow_ft2_voices): one whose note
     goes on, unheard, at the end of an envelope that ends at 0 loops on that last
@@ -2463,15 +2620,21 @@ def hold_xm_envelopes(raw: bytes, proxies: list, kinds: dict) -> bytes:
     return bytes(out)
 
 
-def build_sample_inst_bin_xm(proxies: list) -> tuple:
-    """proxies: list (1-indexed; slot 0 unused) of _XMSampleProxy | None.
+def pooled_xm(proxies: list) -> list:
+    """[(index, proxy)] in the order the pool has them: the XM's own, instrument
+    by instrument."""
+    return sorted(((i, s) for i, s in enumerate(proxies) if s is not None and s.sample_data),
+                  key=lambda e: getattr(e[1], 'at', None) or (0, e[0]))
 
-    Returns (sampleinst_bin, offsets_dict, slot_ratios) where slot_ratios
-    maps Taud slot index → effective TOP_O scale (combined global ×
-    per-sample resample ratio).
+
+def build_sample_inst_bin_xm(proxies: list) -> tuple:
+    """proxies: list (1-indexed; slot 0 unused) of _XMSampleProxy | None. Those
+    from 256 on have no record: they are the samples only patches play.
+
+    Returns (sampleinst_bin, offsets_dict, ratios) where ratios maps an index
+    → effective TOP_O scale (combined global × per-sample resample ratio).
     """
-    pcm_list = [(i, s) for i, s in enumerate(proxies)
-                if s is not None and s.sample_data]
+    pcm_list = pooled_xm(proxies)
 
     def _scale_sample(s, r):
         """Resample `s` by about `r` — exactly the ratio that keeps its loop a
@@ -2515,13 +2678,7 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
                    f"({len(s.sample_data)}); resampling by {r:.4f}")
             per_sample_ratio[id(s)] = _scale_sample(s, r)
 
-    # Effective slot → ratio for TOP_O rescaling. XM keymaps can route
-    # several Taud slots to the same _XMSampleProxy (one slot per XM
-    # sample-in-instrument), so they share the same per-sample ratio.
-    slot_ratios = {}
-    for slot_idx, s in pcm_list:
-        slot_ratios[slot_idx] = global_eff.get(id(s), 1.0) * per_sample_ratio.get(id(s), 1.0)
-    ratio = slot_ratios
+    ratio = {i: global_eff.get(id(s), 1.0) * per_sample_ratio.get(id(s), 1.0) for i, s in pcm_list}
 
     for s in {id(s): s for _, s in pcm_list}.values():
         if s.flags & 1:
@@ -2573,9 +2730,7 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
         c2spd, octaves = fit_rate(s.c2spd)
         ls    = min(s.loop_begin, 65535)
         le    = min(s.loop_end,   65535)
-        loop_mode = 0
-        if s.flags & 1:
-            loop_mode = 2 if s.pingpong else 1
+        loop_mode = xm_loop_mode(s)
         flags_byte = (loop_mode & 0x3) | INST_VOLENV8   # 8-bit volume envelope
 
         # Resolve envelope LOOP / SUSTAIN words from the proxy. When XM has no
@@ -2698,6 +2853,13 @@ def settle_volumes_xm(cell, off: int = None) -> tuple:
     `cell.level` (follow_roll_volumes_xm) has the first tick's in it already."""
     level, fines, (column, effect) = volume_commands_xm(cell)
     vc, fx, arg = cell.volcol, cell.effect, cell.effect_arg
+    # Beside another effect and the Z $DFxx of a number left out, or of a note that
+    # switches the instrument (keep_samples_xm, mark_ft2_resets), there is no room
+    # for a slide: the row stands at its end from the start.
+    at_once = (cell.unnamed or cell.kept) and cell.envelope is not None and (
+        fx in (0x01, 0x02, 0x03, 0x04, 0x06, 0x09, 0x21) or vc >> 4 in (0xB, 0xF)
+        or fx == 0x0E and arg >> 4 not in (0x5, 0xA, 0xB)
+        or fx == 0x05 and (cell.glide or cell.porta_speed is not None))
     in_column = 0x10 <= vc <= 0x50 or 0x60 <= vc <= 0x9F and vc & 0xF
     sets = fx == 0x0C or fx == 0x0E and (arg == 0xC0 or arg >> 4 in (0xA, 0xB) and arg & 0xF)
     if bool(in_column) + bool(sets or effect) + (off is not None) + (cell.level is not None) < 2:
@@ -2712,7 +2874,7 @@ def settle_volumes_xm(cell, off: int = None) -> tuple:
     cell = copy.copy(cell)
     if in_column:
         cell.volcol = 0
-    if (first and abs(effect) != 15 and not cell.reps
+    if (first and abs(effect) != 15 and not cell.reps and not at_once
             and (fx == 0x05 or fx == 0x06 and cell.vib_held)):
         effect = 0                                  # L or K says it
     elif fx in (0x05, 0x06):
@@ -2720,7 +2882,7 @@ def settle_volumes_xm(cell, off: int = None) -> tuple:
     elif sets or effect:
         cell.effect = cell.effect_arg = 0
 
-    if not ours:                                    # Taud has no tick to slide on: at once
+    if not ours or at_once:                         # (Taud has no tick to slide on)
         fines, first = fines + [column, effect] * theirs, True
         column = effect = 0
     if cell.level is not None:
@@ -2740,9 +2902,11 @@ def settle_volumes_xm(cell, off: int = None) -> tuple:
 
 
 def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
-                     inst_to_taud_slot: dict, amiga_mode: bool = False,
+                     recorded: set, amiga_mode: bool = False,
                      keyoff_zero_rows: set = None, wide: dict = None) -> bytes:
     """Render one Taud channel's pattern (wide cells) from a 64-row chunk grid.
+
+    `recorded`: the numbers of the instruments that have a record.
 
     `wide` keeps, from pattern to pattern in play order, the channels whose
     last S $3x made the vibrato wide.
@@ -2764,7 +2928,8 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         lets_go = cell.note == XM_NOTE_OFF or cell.effect == 0x14 and cell.effect_arg == 0
         delayed = cell.effect == 0x0E and cell.effect_arg >> 4 == 0xD       # its reset comes with the note
         muted = lets_go and cell.inst == 0 and r in keyoff_zero_rows
-        cell, settled, slide_too = settle_volumes_xm(cell, 0 if muted else cell.vol_reset if lets_go and not delayed else None)
+        cell, settled, slide_too = settle_volumes_xm(
+            cell, 0 if muted else cell.vol_reset if cell.unnamed or cell.kept or lets_go and not delayed else None)
 
         # ── Volume column → vol/pan/aux-effect overrides ────────────────────
         clock = {'speed': cell.speed, 'reps': cell.reps}
@@ -2892,21 +3057,9 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         if cell.note > 0:
             note_taud = encode_note_xm(cell.note, cell.tune)
 
-        # XM cell.inst==0 means "no instrument change" — preserve verbatim
-        # so the engine retriggers whatever sample slot is currently loaded.
-        # When cell.inst > 0, look up the Taud slot via the keymap (using
-        # the row's own note if present, else the first sample of the
-        # instrument).
-        if cell.inst > 0:
-            if cell.lookup_note:                    # the sounding note's sample
-                note_for_lookup = cell.lookup_note
-            elif 1 <= cell.note <= 96:
-                note_for_lookup = cell.note
-            else:
-                note_for_lookup = cell.note if cell.note > 0 else None
-            taud_slot = inst_to_taud_slot(cell.inst, note_for_lookup) or 0
-        else:
-            taud_slot = 0
+        # No number is "no instrument change" in Taud too; the instrument finds
+        # the note's sample itself (xm_patches, keep_samples_xm).
+        taud_slot = cell.inst if cell.inst in recorded and not cell.unnamed else 0
 
         note_triggers = (1 <= cell.note <= 96)
 
@@ -2975,6 +3128,12 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 op, arg16 = TOP_O, min(0xFFFF, cell.strike_at)
             elif op2 == TOP_NONE:
                 op2, arg2 = TOP_O, min(0xFFFF, cell.strike_at)
+
+        if cell.ratio != 1.0:           # into a sample resampled to fit
+            if op == TOP_O:
+                arg16 = min(0xFFFF, int(arg16 * cell.ratio + 0.5))
+            if op2 == TOP_O:
+                arg2 = min(0xFFFF, int(arg2 * cell.ratio + 0.5))
 
         if cell.wait:                   # the row's S $Dx, for what else it does
             op, arg16 = TOP_S, 0xD000 | cell.wait << 8
@@ -3118,9 +3277,9 @@ def follow_ft2_flow(per_pos: list, playable: list, h: XMHeader, label: str) -> t
 
 def _build_song_payload_xm(h: XMHeader, patterns_template: list,
                            instruments: list, positions: list,
-                           sample_ratio: dict, active_channels: list,
-                           default_pans: list, resolve_inst_slot,
-                           *, song_label: str = 'song', kinds: dict = None) -> tuple:
+                           ratios: dict, active_channels: list,
+                           default_pans: list, recorded: set,
+                           *, song_label: str = 'song', kinds: dict = None, struck: dict = None) -> tuple:
     """Build pattern bin + cue sheet + (subset of) song-entry kwargs for
     one subsong. The caller fills in song_offset, flags_byte, and shared
     globals.
@@ -3154,6 +3313,9 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     resolve_ft2_porta(per_pos, h.channels)
     rewrite_delayed_keyoffs(per_pos, h.channels, instruments)
     mark_ft2_resets(per_pos, h.channels, instruments)
+    did = keep_samples_xm(per_pos, h.channels, instruments, ratios, {} if struck is None else struck)
+    if did:
+        vprint(f"  [{song_label}] on FT2's samples: " + ', '.join(f'{n} {what}' for what, n in did.items()))
     resolve_ft2_vibrato(per_pos, h.channels, not h.linear_freq)
     n_gvol, n_short = resolve_ft2_global_slides(per_pos, h.channels)
     if n_short:
@@ -3202,13 +3364,11 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
         for vi, ch in enumerate(active_channels):
             row_marks = {r for (mvi, r) in chunk_marks if mvi == vi}
             pat_bin += build_pattern_xm(cg, ch, default_pans[vi],
-                                        resolve_inst_slot,
+                                        recorded,
                                         amiga_mode=not h.linear_freq,
                                         keyoff_zero_rows=row_marks, wide=wide)
-    pat_bin = rescale_offset_effects_per_slot(
-        bytes(pat_bin), len(cue_list), C, sample_ratio)
     pat_bin, n_paused, n_nearer = stop_short_glides(
-        pat_bin, C, [chunk_lens[ci] for ci in cue_list],
+        bytes(pat_bin), C, [chunk_lens[ci] for ci in cue_list],
         h.default_speed if h.default_speed > 0 else 6, not h.linear_freq)
     if n_paused or n_nearer:
         vprint(f"  [{song_label}] {n_paused} tone portamento(s) paused short of their note, {n_nearer} given a nearer one")
@@ -3282,50 +3442,39 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
     tempo_for_envs = max(25, min(280, h.default_bpm if h.default_bpm > 0 else 125))
     ticks_per_sec  = max(1.0, tempo_for_envs * 2.0 / 5.0)
 
-    # ── Build XM-instrument → list of Taud slot proxies ─────────────────────
-    # One Taud slot per (xm_inst, sample-in-inst). Slot 0 unused.
-    proxies = [None]
-    inst_to_slots = {}      # xm_inst (1-based) → list of taud slots, one per sample index
-    for ii, inst in enumerate(instruments, start=1):
-        if not inst.samples:
-            inst_to_slots[ii] = []
+    # ── Samples ─────────────────────────────────────────────────────────────
+    # An instrument's record, in the slot of its own number, plays its C-4
+    # key's sample; the others its keys reach go past slot 255, where they get
+    # a place in the pool and no record (xm_patches).
+    proxies, rest, unreached = [None] * 256, None, 0
+    for ii, inst in enumerate(instruments[:255], start=1):
+        by_key = [s for s in (key_sample(inst, key) for key in range(1, 97)) if s is not None]
+        if not by_key:
             continue
-        slots = []
-        for samp in inst.samples:
-            if not samp.sample_data:
-                slots.append(0)
+        base = key_sample(inst, XM_RELNOTE_C4) or by_key[0]
+        for si, samp in enumerate(inst.samples):
+            if not any(samp is s for s in by_key):
+                unreached += bool(samp.sample_data)
                 continue
-            taud_slot = len(proxies)
-            if taud_slot >= 256:
-                vprint(f"  warning: >255 sample slots; clipping at instrument {ii}")
-                slots.append(0)
-                continue
-            proxies.append(_xm_sample_to_proxy(inst, samp, ticks_per_sec))
-            slots.append(taud_slot)
-        inst_to_slots[ii] = slots
-
-    # Closure resolving (xm_inst, note) → taud slot via per-instrument keymap.
-    def resolve_inst_slot(xm_inst: int, note: int):
-        slots = inst_to_slots.get(xm_inst, [])
-        if not slots:
-            return None
-        if note is None or note < 1 or note > 96:
-            # No note context; fall back to first sample of the instrument.
-            for s in slots:
-                if s != 0:
-                    return s
-            return None
-        inst = instruments[xm_inst - 1] if xm_inst - 1 < len(instruments) else None
-        if inst is None:
-            return slots[0] if slots[0] else None
-        sample_idx = inst.keymap[(note - 1) % 96] if inst.keymap else 0
-        if 0 <= sample_idx < len(slots) and slots[sample_idx]:
-            return slots[sample_idx]
-        return slots[0] if slots[0] else None
+            p = _xm_sample_to_proxy(inst, samp, ticks_per_sec)
+            p.at = (ii, si)
+            if samp is base:
+                proxies[ii] = p
+            else:
+                proxies.append(p)
+        if len(by_key) < 96:
+            rest = rest or rest_proxy()
+    if rest:
+        proxies.append(rest)
+    if unreached:
+        vprint(f"  {unreached} sample(s) that no key plays left out")
 
     # ── Sample / instrument bin ─────────────────────────────────────────────
-    vprint(f"  building sample/inst bin… ({len(proxies) - 1} sample slots used)")
-    sampleinst_raw, _, sample_ratio = build_sample_inst_bin_xm(proxies)
+    recorded = {ii for ii, p in enumerate(proxies[:256]) if p is not None}
+    vprint(f"  building sample/inst bin… ({len(recorded)} instruments, {len(pooled_xm(proxies))} samples)")
+    sampleinst_raw, offsets, by_index = build_sample_inst_bin_xm(proxies)
+    places = {p.smp: (p, offsets[i]) for i, p in pooled_xm(proxies)}
+    ratios = {p.smp: by_index[i] for i, p in pooled_xm(proxies)}
 
     # ── Tempo / speed ───────────────────────────────────────────────────────
     speed = h.default_speed if h.default_speed > 0 else 6
@@ -3372,14 +3521,13 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
             vprint(f"    song {i}: entry@{ss['entry']}, {len(ss['positions'])} orders")
 
     # ── Build per-song payloads ──────────────────────────────────────────────
-    song_payloads, kinds = [], {}
+    song_payloads, kinds, struck = [], {}, {}
     for i, ss in enumerate(subsongs):
         label = f"song {i}" if n_songs > 1 else "song"
         song_payloads.append(_build_song_payload_xm(
             h, patterns, instruments, ss['positions'],
-            sample_ratio, active_channels, default_pans,
-            resolve_inst_slot,
-            song_label=label, kinds=kinds))
+            ratios, active_channels, default_pans, recorded,
+            song_label=label, kinds=kinds, struck=struck))
     compressed = compress_blob(hold_xm_envelopes(sampleinst_raw, proxies, kinds), "sample+inst bin")
     comp_size  = len(compressed)
 
@@ -3404,23 +3552,28 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
         song_table += entry
         cur_off += len(pat_comp) + len(cue_comp)
 
-    # Project Data (optional). XM nests samples under instruments and the
-    # converter creates one Taud slot per (xm_inst, sample) pair, so SNam is
-    # populated from the per-Taud-slot proxies and INam carries the parent
-    # XM-level instrument names (1-based; slot 0 empty).
+    # Project Data (optional): the instruments' names by their numbers, the
+    # samples' in the pool's order, 0-based, and the keyboards.
     proj_data = b''
     proj_off  = 0
     if with_project_data:
         inst_names = [''] + [(inst.name if inst is not None else '')
                              for inst in instruments[:255]]
-        # SNam is pool-ordered and 0-based (proxies[0] is the reserved null
-        # proxy, so the real pool starts at proxies[1] = SNam[0]).
-        smp_names = [(p.name if p is not None else '')
-                     for p in proxies[1:256]]
+        ixmp_patches = {}
+        for ii in sorted(recorded):
+            pins = {word: smp for (number, word), smp in struck.items()
+                    if number == ii and smp is not sample_at(instruments[ii - 1], word)}
+            patches = xm_patches(instruments[ii - 1], pins, proxies[ii], places)
+            if patches:
+                ixmp_patches[ii] = patches
+        if ixmp_patches:
+            vprint(f"  ixmp: {sum(len(p) for p in ixmp_patches.values())} "
+                   f"patches across {len(ixmp_patches)} instruments")
         proj_data = build_project_data(
             project_name=h.title,
             instrument_names=inst_names,
-            sample_names=smp_names,
+            sample_names=[p.name for _, p in pooled_xm(proxies)],
+            ixmp_patches=ixmp_patches or None,
         )
         if proj_data:
             proj_off = cur_off

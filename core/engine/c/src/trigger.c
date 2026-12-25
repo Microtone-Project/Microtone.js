@@ -874,6 +874,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
     voice->filterResonanceCached = -1;
     voice->sfCents = NAN; voice->sfCentsLeft = 0; voice->sfQLeft = 0; /* a new note's filter lands at once */
     voice->noteVal = noteVal;
+    voice->struckNote = noteVal;
     voice->basePitch = noteVal;
     voice->renderPitch = noteVal;
     voice->amigaPeriod = -1.0;
@@ -1163,6 +1164,7 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->pitchPanBias = src->pitchPanBias;
     v->panbrelloOffset = src->panbrelloOffset;
     v->noteVal = src->noteVal;
+    v->struckNote = src->struckNote;
     v->basePitch = src->basePitch;
     v->amigaPeriod = src->amigaPeriod;
     v->linearFreq = src->linearFreq;

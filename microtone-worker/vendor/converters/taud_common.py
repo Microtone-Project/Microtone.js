@@ -2098,6 +2098,10 @@ def rescale_offset_effects_per_slot(pat_bin: bytes,
     its arg by `slot_ratios[active_slot]`, falling back to ratio 1.0 if
     the slot is unknown (e.g. row hits an O before any inst byte has
     selected a sample for the channel).
+
+    Where an instrument's keys have several samples, each with a ratio of its
+    own, `slot_ratios` holds a function instead: the ratio for the note word the
+    lane has struck, which a tone portamento's note is not.
     """
     if not pat_bin or not slot_ratios:
         return pat_bin
@@ -2105,6 +2109,7 @@ def rescale_offset_effects_per_slot(pat_bin: bytes,
         return pat_bin
     out = bytearray(pat_bin)
     active = [0] * num_channels
+    struck = [TAUD_C4] * num_channels
     for cue in range(num_cues):
         for ch in range(num_channels):
             block = (cue * num_channels + ch) * PATTERN_BYTES
@@ -2113,9 +2118,14 @@ def rescale_offset_effects_per_slot(pat_bin: bytes,
                 inst = out[rb + 2]
                 if inst != 0:
                     active[ch] = inst
+                note = out[rb] | out[rb + 1] << 8
+                if note >= 0x20 and cell_fx(out, rb, 1) not in (TOP_G, TOP_L):
+                    struck[ch] = note
                 for slot in (1, 2):
                     if cell_fx(out, rb, slot) == TOP_O:
                         ratio = slot_ratios.get(active[ch], 1.0)
+                        if callable(ratio):
+                            ratio = ratio(struck[ch])
                         if ratio != 1.0:
                             arg = cell_arg(out, rb, slot)
                             set_cell_arg(out, rb, max(0, min(0xFFFF, int(arg * ratio + 0.5))), slot)
