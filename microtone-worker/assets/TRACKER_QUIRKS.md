@@ -35,7 +35,7 @@ Jumps, breaks, pattern loops and row delays are harmless one at a time. Two of t
 | When a loop is over, the next one starts | where that one did | on the row after it | where that one did | on the row after it | where that one did |
 | A jump or break beside a loop that goes back | leaves the pattern, for row 0 | waits until the loop is over | leaves the pattern, for the row written last: the break's or the loop's | loses to a loop on its right; beside a loop on its left a break waits and a jump is made | a break waits; a jump is made, to the row the loop began at |
 | A jump or break beside a row delay | is made at once. The row it leads to is spent on the repeats that are left, and never heard | is made again with every repeat: each leaves one pattern more | is made at once, as in ProTracker | waits for the repeats | waits for the repeats |
-| A loop beside a row delay counts | at every repeat | at every repeat | once | at every repeat | once, by its specification ([§2.7](#2-7-songs-that-never-end)) |
+| A loop beside a row delay counts | at every repeat | at every repeat | once | at every repeat | once |
 | Of several jumps and breaks on a row | the last jump names the order and puts the row back to 0, so a break counts only on its right | the last jump and the last break | as ProTracker | the last jump and the last break | the first jump and the first break |
 | Of several row delays | the last, one of 0 included | the first that is not 0 | the last, one of 0 included | the first, one of 0 included | the first, one of 0 included |
 | A break to a row past 63 | goes to row 0 | is no break at all | goes to row 0 | goes to row 0, as does any past the pattern's end | goes to row 0 |
@@ -62,7 +62,7 @@ Two patterns of ten rows, 0 to 9, played one after the other. *Loop 1 at 7* is a
 | The same, the jump on its left | 0–5 → 0–9 | 0–5, 2–5 → 0–9 | 0–5 → **2–9** | 0–5, 2–5 → 0–9 | 0–5 → **2–9** |
 | Loop 1 back to row 2 and, in the next channel, loop 2 back to row 3, both at 5 | 0–5, 3–5, 3–5, 2–5, 3–5, 3–9 → 0–9 | 0–5, **3–5 for ever** | as ProTracker | 0–5, 3–5, 3–9 → 0–9 | as ProTracker |
 | A break to row 4 at row 3, beside a delay of two repeats | 0–3 → **5–9** | 0–3, two patterns skipped, then 4–9 | 0–3 → **5–9** | 0–3 → 4–9 | 0–3 → 4–9 |
-| Start at 2, loop 1 at 5, beside a delay of one repeat | 0–5, **3–5 for ever** | 0–5, **2–5 for ever** | 0–5, 3–9 → 0–9 | 0–5, **2–5 for ever** | see [§2.7](#2-7-songs-that-never-end) |
+| Start at 2, loop 1 at 5, beside a delay of one repeat | 0–5, **3–5 for ever** | 0–5, **2–5 for ever** | 0–5, 3–9 → **2–9** | 0–5, **2–5 for ever** | 0–5, 2–9 → 0–9 |
 
 And these are only the first rounds. Where ProTracker or FastTracker 2 leaves a loop by the jump beside it, the loop's count stays behind, so the song's second round goes another way: ProTracker plays the fourth line as 0–5 → 6–9 the next time, and as written here again the time after that.
 
@@ -127,7 +127,7 @@ From its source (`IT_MUSIC.ASM` `UpdateData`, `UpdateGOTONote`; `IT_M_EFF.INC` `
 
 **Some tangles really never end.** Two loops that share a start start each other again for ever in ProTracker and FastTracker 2 ([§2.2](#2-2-the-same-rows-in-five-players), second line). So do two `E $61` on one row, one of them still counting from before a break. That is a song that repeats there, and a compiler has to write it as one: a list of rows that never comes back to a row with no loop running is no sign that the walk has gone wrong.
 
-**A loop and a delay on one row** seldom do what was meant. In ProTracker, Scream Tracker 3 and Impulse Tracker the loop counts at every repeat, so a loop of 1 beside one repeat is always started again by the repeat after the one that ended it. FastTracker 2 alone counts once. By its specification Taud counts once as well ([Note Effects](TAUD_NOTE_EFFECTS.md#s-bx00-pattern-loop)); its engine does not manage it yet, and stays in such a loop. No compiled song meets this, since the compilers write such rows out.
+**A loop and a delay on one row** seldom do what was meant. In ProTracker, Scream Tracker 3 and Impulse Tracker the loop counts at every repeat, so a loop of 1 beside one repeat is always started again by the repeat after the one that ended it. FastTracker 2 counts once, but goes back before the repeats are over and spends them on the row it goes back to, which is not heard. Taud counts once as well ([Note Effects](TAUD_NOTE_EFFECTS.md#s-bx00-pattern-loop)), and goes back when the repeats are over.
 
 ### 2.8 The tests everyone fails
 
@@ -242,7 +242,7 @@ So nothing is slower than 47.5 BPM on a Gravis, and 128 plays as 127.5. OpenMPT'
 | ProTracker | The slides (`1`, `2`, `A`, `E`) remember nothing. `3`, `4`, `7` and `9` do, `4` and `7` each digit by itself |
 | Scream Tracker 3 | **One parameter a channel, for everything.** Every parameter that is not 0 goes into it, a jump's, a speed's, even that of a cell with no command letter; and a `$00` on `D`, `E`, `F`, `I`, `J`, `K`, `L`, `Q`, `R` or `S` reads it back, whatever it was put there for: `D $01` then `Q $00` is `Q $01`. `H` and `U` have a memory together, `G` one of its own, and `O` remembers its offset |
 | FastTracker 2 | One each for `1`, `2`, `E $1x`, `E $2x`, `E $Ax`, `E $Bx`, `X $1x`, `X $2x`, `H`, `P` and `T`; one between `A`, `5` and `6`; one between `3` and the volume column's `M`; two for `R`, a digit each; one speed and one depth for every vibrato. `9 $xx` is remembered **only when a note is struck beside it** |
-| Impulse Tracker | One between `D`, `K` and `L`; one between `E`, `F` and `G`, the volume column's `e`, `f` and `g` included; one between `H`, `U`, `K` and the volume column's `h`; `S`, `Q` and the rest have their own |
+| Impulse Tracker | One between `D`, `K` and `L`; one between `E`, `F` and `G`, the volume column's `e`, `f` and `g` included; one between `H`, `U`, `K` and the volume column's `h`; `S`, `Q` and the rest have their own. `V` and `X` have none: `X $00` is hard left |
 
 - **Impulse Tracker's *Compatible Gxx* gives `G` a memory of its own** when the header's bit 5 is **set** (`InitCommandG`). `ITTECH.TXT`, the format's own description, says the reverse. OpenMPT and Schism Tracker follow the program.
 - **Impulse Tracker remembers a vibrato's *swing***, not its digit: a `U $00` after an `H` bends as far as the `H` did, four times what its own digit would.
@@ -434,11 +434,13 @@ No player of today does this. Songs hold `S $0` seldom, precisely because it do
 | Tracker | |
 |---|---|
 | ProTracker | The volume counts at once. The sample is swapped **when the hardware has finished with the old one**: at the end of its loop, or of its run. Beside a slide or a glide it strikes nothing |
-| Scream Tracker 3 | The volume counts. Beside a tone portamento the sample stays on a Gravis, and changes on a Sound Blaster |
+| Scream Tracker 3 | The volume counts. Beside a tone portamento the sample stays on a Gravis, and changes on a Sound Blaster. After a `^^` the sample plays again from its start, at the pitch it had |
 | FastTracker 2 | Puts back the volume and the pan of the sample the last **note** played (0 before any note), and not of the instrument it names, which waits for the next note. It starts the envelopes over and lifts a key-off. A voice faded out, or at the end of an envelope that ends at 0, comes back where it has got to |
-| Impulse Tracker | **Strikes the last note again** when it names another instrument, or when the note was cut or has stopped by itself. On a note that sounds, and naming the instrument the channel has, it only puts back the volume. Beside or after a note-off, a cut or a fade it sets the volume, and is remembered |
+| Impulse Tracker | **Strikes the last note again** when it names another instrument, or when the note was cut or has stopped by itself. On a note that sounds, and naming the instrument the channel has, it only puts back the volume. Beside or after a note-off, a cut or a fade it sets the volume, and is remembered: see below |
 
-**With Old Effects, Impulse Tracker starts the instrument over** on the note that sounds, beside a note-off as well, which it lifts again. It does so whichever instrument is named: another's envelopes then play on the old one's sample.
+**With Old Effects, Impulse Tracker starts the instrument over** on the note that sounds, beside or after a note-off as well, which it lifts again. It does so whichever instrument is named: another's envelopes then play on the old one's sample. Beside a note-off the pan goes back to that instrument's default too, or to the channel's; alone on a note that sounds it does not. A cut and a fade are left alone.
+
+**The volume beside a note-off is another sample's.** Impulse Tracker looks an instrument's sample up by the key, and a note-off, a cut or a fade is no key. So it takes the *instrument's* number for a *sample's* (`PreInitCommand`, `InitNoCommand7`): `=== 06` sets the default volume of sample 6, whatever instrument 6 plays, and 64 where there is no sample 6. Under Old Effects the restart takes that sample's default pan as well. In files whose instruments and samples are numbered alike nobody notices.
 
 **Beside a tone portamento in Impulse Tracker** three things happen, each by a rule of its own:
 
@@ -448,8 +450,24 @@ No player of today does this. Songs hold `S $0` seldom, precisely because it do
 
 ### 7.3 A note without an instrument number
 
-- **FastTracker 2 starts nothing over.** The volume, the envelopes, a key-off and its fade all go on under the new note, even when the last number named another instrument and the note switches to it. Only beside an `E $Dx` do the envelopes start over.
-- **ProTracker's `E $C0`** leaves the volume at 0, so a note struck next without a number is silent too.
+It strikes in all of them: the sample plays from its start at the new pitch, and the volume is the one the channel has come to, not the sample's own. The rest differs. Asked of the four programs with the same handful of rows, and of Taud for comparison:
+
+| | ProTracker | Scream Tracker 3 | FastTracker 2 | Impulse Tracker | Taud |
+|---|---|---|---|---|---|
+| It plays | the last number on the channel, a lone one too | the same, one beside `^^` too | the same, one beside a key-off too | the same, one beside a note-off, a cut or a fade too | the same, one beside a key-off, a cut or a fade too |
+| With no number so far | silence | silence; a volume beside it is not taken either | silence | silence | silence |
+| The pan | there is no other | there is no other | stays | goes back to the **default pan** of the instrument or sample, if it has one | stays |
+| The envelopes and the sample's vibrato | – | – | **go on** from where they are | start over | start over |
+| A key-off before it | – | see the cut | **stays in force**, its fade goes on | is over | is over |
+| After a cut | silence: `E $Cx` has left the volume at 0 | after `S $Cx` the volume there was; after `^^` silence | silence, as in ProTracker | the volume there was, after `S $Cx` and after a note cut | after a note cut the volume there was; after `S $Cx` silence |
+| A sample offset before it | **stays** | **stays** | is gone | is gone | is gone |
+
+- **FastTracker 2 starts nothing over**, even when the last number named another instrument and the note switches to it. A key-off fades on: a note let go had 29696 of its 32768 left on the row before, and the bare note began at 29184. On an instrument without a volume envelope the key-off has put the volume at 0, so the bare note is silent. Only beside an `E $Dx` do the envelopes start over.
+- **What a lone number puts back after it is the new sample's.** FastTracker 2 remembers the volume and pan of the sample the last *note* played, and a note without a number is one: `C-4 01`, `03` alone, `E-4` and `03` alone again play at volume 48, 48, 48 and 30, for samples of 48 and 30.
+- **Scream Tracker 3's `^^` takes the sample away**, and not only the volume. The end of the sample is put at 0, and a number alone sets it again. A note without one is silent after it even with a volume of its own beside it, for as long as no number comes.
+- **Impulse Tracker's default pan** counts at every strike (`InitPlayInstrument`; in sample mode `InitNoCommand`). With instruments it goes for that note alone, and the channel keeps the pan an `X` gave it for instruments without one. With samples it becomes the channel's. Taud leaves the pan to the last number or pan command, on purpose.
+- **ProTracker's finetune** (`E $5x`) stays until a sample number comes. FastTracker 2's is for its own note, and the next one has the sample's again, with a number or without.
+- **The oscillators** go by rules of their own ([§5.5](#5-5-vibrato)), and so does the count of a retrigger ([§6.2](#6-2-when-a-retrigger-strikes)).
 - **A default volume of 0 is a volume** in every format, and not "none given".
 
 ### 7.4 Loops
@@ -515,6 +533,8 @@ The two share the handler, the speed digit, the accumulator and the speed table,
 - **Impulse Tracker pans linearly**: left and right add up to the same at every pan (measured, both of its Sound Blaster drivers alike). **FastTracker 2 pans by a square root**: `√((256 − p) ÷ 256)` left, `√(p ÷ 256)` right, which keeps the power the same. OpenMPT pans an XM by either, and goes by the version of OpenMPT that wrote the file.
 - **FastTracker 2 starts every channel centred** and takes each note's pan from its sample. There is no left-right-right-left in it.
 - **In FastTracker 2's volume column** `P $x` pans to `x × 16`. `L $0`, a slide to the left by nothing, pans hard left (cs:0E9A), and `R $0` does nothing. In the effect column `P $xy` goes right when `x` is set and left otherwise, never both.
+- **Impulse Tracker's `X $00` is hard left**, and not a recall of the last `X`: its own tutorial, `TUTE.IT`, uses it so.
+- **After a cut `P` slides the channel's pan** in Impulse Tracker, which the next note without a default pan plays at; while a note sounds it slides that note's, and the channel takes it over.
 - **Impulse Tracker's `P $xy` with two ordinary digits does nothing** (`InitCommandP7`). Schism Tracker slides to the right.
 - **Impulse Tracker's panbrello** swings `2 × y` of the pan's 64 to each side, at a quarter of the vibrato's pace. **It holds**: when its rows are over the pan stays where it was left, until a note or a pan command. No note starts it over, but an `S $5x` does. With the random shape the speed is the number of ticks a value is held.
 - **A surround channel** ignores every pan in Impulse Tracker, and its instrument's random pan as well.
@@ -551,7 +571,8 @@ The two share the handler, the speed digit, the accumulator and the speed table,
 
 - **A break's row is decimal in MOD, S3M and XM, and plain binary in IT.** `$10` is row 10 in three of them and row 16 in the fourth.
 - **An IT instrument's keyboard table starts at `IMPI+$40`**, straight after the MIDI bank word. Read four bytes late, every split lands two keys low, and the topmost keys take the volume envelope's flags and node count for a note and a sample.
-- **An IT default pan is used when bit 7 is *clear* in an instrument, and *set* in a sample.** The instrument's wins over every sample's.
+- **An IT default pan is used when bit 7 is *clear* in an instrument, and *set* in a sample.** Where both have one **the sample's wins**, since 2.13 (`UPDATE.TXT`: "Sample panning reset to override instrument panning due to demand"); from 2.08, where samples got theirs, until then the instrument's did. Schism Tracker still has it so, OpenMPT the sample's.
+- **Every IT note value from 120 to 252 is a fade**, and not only the 246 that today's trackers write (`InitNoCommand4`; 200 was asked).
 - **IT samples say one by one whether they are compressed** (bit 2 of the sample's `cvt` byte). The file's version does not.
 - **Two IT samples may share one block of data**, two headers with nothing but the C-5 speed between them.
 - **An IT sample's vibrato with a rate of 0 is none**, however deep and fast it says it is: the rate alone lifts its depth off 0.
@@ -576,6 +597,7 @@ Documents and players that are right nearly everywhere, and the places found so 
 | `WHATSNEW.321` (Scream Tracker 3) | fast volume slides cover `D`, `K` and `L` | `D` alone |
 | MilkyTracker's manual | `E $60` makes the next pattern start at its row | it takes an `E $6x` that has gone back |
 | OpenMPT's wiki | a global volume in FastTracker 2 reaches the channels on the left "until the second tick" | only those with a volume envelope; the others wait longer |
+| Schism Tracker | an instrument's default pan wins over its sample's | the sample's, since Impulse Tracker 2.13 |
 | ProTracker's published playroutines | run `E $Fx` on every row's first tick | the tracker does not |
 | OpenMPT, ProTracker's modules | a repeat of a delayed row skips slides and oscillators on its first tick | they run: 11 steps where it takes 10 |
 | OpenMPT, S3M | `V` acts on the first tick | on the later ones |

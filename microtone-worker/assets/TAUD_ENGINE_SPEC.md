@@ -102,7 +102,7 @@ At the very start of playback the engine runs one row pass and the effects of it
 
 On advancing a row, in order:
 
-1. If a **pattern delay** (`S $Ex`) is outstanding, decrement it and re-run the *same* row's row pass. Notes do not re-trigger across repetitions, and the volume and panning columns do not say their SETs or their fine slides again: a slide in the effect column goes on from where it was, and does not start over from the row's volume. Everything in the effect column runs again, its fine slides included, and so do the columns' running slides. A delayed note (`S $Dx`) is struck on every repetition. All of this is Impulse Tracker's.
+1. If a **pattern delay** (`S $Ex`) is outstanding, decrement it and re-run the *same* row's row pass. Notes do not re-trigger across repetitions, and the volume and panning columns do not say their SETs or their fine slides again: a slide in the effect column goes on from where it was, and does not start over from the row's volume. Everything in the effect column runs again, its fine slides included, and so do the columns' running slides. A delayed note (`S $Dx`) is struck on every repetition. All of this is Impulse Tracker's. A pattern loop (`S $Bx`) is the exception: it acts on the row's first pass alone, so a row and its repetitions count once, and the jump it latches is made when they are over.
 2. Otherwise, consume the pending jump state latched during the row:
    - A pending **order jump** (`B`) sets the cue position, sets the row to any pending row jump or 0, and resets per-pattern loop state.
    - A pending **local row jump** (`S $Bx` pattern loop) rewinds the row within the current cue, leaving the cue position alone.
@@ -259,10 +259,23 @@ fadeout_step = clamp(round(1024 ÷ ticks), 1, $FFF)
 
 The row effect **`Z $Exxx`** overrides it too, by the number written: `fadeout_step = $xxx`, in the record's own units, on the lane's voice and every voice sounding its note — layer children and FM operands included. Like the fast fade's, the override is the **voice's**: the instrument record is not touched, a New Note Action ghost takes it along with the rest of the active view, and the next trigger (or an instrument byte alone, which re-resolves the patch) reads the record again. It writes nothing else — a held note goes on sounding until something releases it, and then fades at the new step — and it is not a spatial slide in any surround model ([TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#z-exxx-the-note-s-fadeout)). Of the two, the later one wins.
 
+**A pitch without an instrument byte** triggers the **lane's instrument**: the last instrument byte on the lane, whatever stood beside it and whether its row struck a note or not. Before the first one the lane is silent.
+
+**An instrument byte beside a sentinel** (`$0001`…`$001F`) names the lane's instrument, for the next note, and seeds the note volume from its default: the patch is resolved as for a byte alone. It undoes nothing the sentinel does, and the note let go stays on the instrument it was struck with. A volume column's SET on the row has the last word. A type-0 or type-4 metainstrument has no one default, so its byte names the instrument alone. FastTracker 2 and Impulse Tracker both put a volume back on such a row. A pattern delay's repetition ([§2.3](#2-3-row-advance)) reads no byte again.
+
+The lane's instrument is a metainstrument's **own slot**, never that of the layer or the operator its voice is playing. An engine that asks the voice instead strikes layer 0 alone, at the written pitch.
+
+Such a trigger is a whole one ([§5.3](#5-3-trigger-sequence)): the sample, the envelopes, the key-off and the fade start over. What the byte would bring is left as the lane has it:
+
+- the **note volume** stays, and stands in for a volume column's SET wherever a trigger picks by volume: the patch ([§5.4](#5-4-patch-resolution)), and the layers or operators of a metainstrument ([§5.5](#5-5-metainstruments));
+- the **note pan** stays, since the default position is not applied ([§5.3.1](#5-3-1-the-default-position)). The layers of a Layered metainstrument keep their distances from layer 0, which sits where the note pan has it;
+- the invert loop keeps its place ([§8.4](#8-4-invert-loop-and-funk-repeat)), and a lyric instrument sings its next syllable ([§5.5.3](#lyric-instruments));
+- Duplicate Check matches by its lane type alone ([§5.6](#5-6-duplicate-check)).
+
 Two cases of note word `$0000` are **not** silent, and both matter:
 
 - **Instrument byte plus a pitch effect** (`E`, `F` or `G`) on a lane that already has a pitch: this **triggers** the note at the voice's current pitch, so the slide has something to move. Latching the instrument and staying silent — the obvious reading — loses the note.
-- **Instrument byte alone**: latch the instrument, re-resolve its patch by the pitch the note was struck at ([§5.4](#5-4-patch-resolution)) and re-seed the note volume from its default note volume, clear key-off and note-fading and reset the fadeout — **without** retriggering the sample. ProTracker, FT2, IT and Schism all behave this way.
+- **Instrument byte alone**: latch the instrument, re-resolve its patch by the pitch the note was struck at ([§5.4](#5-4-patch-resolution)) and re-seed the note volume from its default note volume, clear key-off and note-fading and reset the fadeout — **without** retriggering the sample. ProTracker, FT2, IT and Schism all behave this way. A type-0 or type-4 metainstrument cannot be put under a sounding note: its byte changes nothing of that note, here and on a `G` or `L` row, and names the lane's instrument all the same.
 
 A pitch on a row carrying `G` (or `L`, which also takes a target) sets the portamento target instead of retriggering. If such a row also carries an instrument byte, the instrument is latched with the same no-retrigger path **and the note is re-attacked**: the four envelope playheads go back to node 0 exactly as they would on a fresh trigger ([§5.3](#5-3-trigger-sequence)) — envelope carry included, so an envelope carrying its `c` bit keeps its playhead here too ([§5.3.2](#5-3-2-envelope-carry)) — and the smoothed volume-envelope value is snapped so the attack lands there immediately. Only the sample position stays where it is.
 
@@ -309,6 +322,8 @@ A trigger takes its default position from one of two places, and either is enoug
 
 - **The resolved patch's `default pan`**, whenever that is not the `$FF` sentinel. A patch override needs no further permission — see below.
 - **The base record**, but only when the pan envelope's LOOP word carries the `p` bit ("use default pan").
+
+It does so **only beside an instrument byte**. A note without one stays where the lane's note pan is ([§5.2](#5-2-note-events)). Impulse Tracker goes back to the default pan at every strike; this engine does not follow it there, on purpose: a pan the pattern has set lasts until a number, as a volume does. A compiler reading such a file writes the pan on the note.
 
 Whichever applies, it is written to the **note-pan axis** — an offset from the lane's own direction, not a lane position (TAUD_NOTE_EFFECTS.md §3a). An instrument never writes `channel_pan`, exactly as it never writes `channel_vol`: the lane says where the part sits, the instrument says where the note sits within it. With the lane at its `$80` / front default the two coincide, which is why a file that predates the split sounds unchanged; once the pattern has moved the lane with `S $80xx`, `P`, `X` or `Z`, the instrument's whole arrangement rotates with it instead of collapsing onto the commanded point.
 
@@ -1142,7 +1157,7 @@ A syllable's consonants are timed one by one. Where this section scales a conson
 
 Which syllable a note sings is **lane state**: each lane keeps a **lyric position**, the syllable its next note of a lyric instrument sings, 0 when the playhead starts.
 
-- **An instrument byte** naming a lyric instrument — on a row with a note or without one — sets the lane's position to the first syllable.
+- **An instrument byte** naming a lyric instrument — on a row with a note, with a sentinel or with neither — sets the lane's position to the first syllable.
 - **Every trigger** of a lyric instrument on the lane ([§5.2](#5-2-note-events)), the note-delayed and the note-0-with-a-pitch-effect ones included, sings the syllable at the position and moves the position on by one, back to the first after the last. A position past the end of the lyrics — they were shortened — is the first syllable.
 - **Tone portamento** (`G`, `L` with a note) does not trigger, so it neither sings a syllable nor moves the position: a melisma is written as one syllable gliding. **`Q`'s retrigger** says the syllable the note is singing again, its position unmoved.
 - A **`G` or `L` note on a lane with nothing sounding** — a play started after the note it glides, or a note that has ended — triggers ([§5.2](#5-2-note-events)), but as the glide it is written as: when the lane's last formant note sang one of this instrument's syllables, it sings that syllable again, its position unmoved, so a melisma moves the lyrics on by the same count whether the note it glides is still sounding or not. With an instrument byte it sets the position to the first syllable as well, and sings the first syllable when the lane's last note sang none of this instrument's, as the instrument byte on a glide hands a sounding note. Otherwise it is an ordinary trigger.

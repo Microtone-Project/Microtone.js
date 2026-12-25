@@ -540,6 +540,8 @@ function applyBendRow(ts, st, v, row, instruments) {
 
   const instOf = (id) => (instruments !== null ? instruments[id] ?? null : null);
   const note = row.note;
+  // The lane's instrument (row.c laneInst): what a note without a number plays.
+  if (row.instrment !== 0) v.inst = instOf(row.instrment);
   // row.c reads toneG off the FIRST slot only, and so does this.
   const toneG = row.effect === EffectOp.OP_G || row.effect === EffectOp.OP_L;
   const says = (arg) => (row.effect === EffectOp.OP_Z && row.effectArg === arg) || (row.effect2 === EffectOp.OP_Z && row.effectArg2 === arg);
@@ -563,7 +565,7 @@ function applyBendRow(ts, st, v, row, instruments) {
     } else if (row.instrment !== 0) {
       const inst = instOf(row.instrment);
       if (inst !== null && inst.isMeta) {
-        // row.c latches nothing for a meta on a note-less row.
+        // It is the lane's from here on, and changes nothing of the note that sounds.
       } else {
         // Instrument byte alone: re-seed the note volume from the new record's
         // default without retriggering (row.c applyInstrumentChange).
@@ -603,7 +605,12 @@ function applyBendRow(ts, st, v, row, instruments) {
     }
   }
   // Sentinels 0x0001 / 0x0003 / 0x0004 and the Int markers move none of the
-  // three axes; they are left to run their trails out.
+  // three axes by themselves; they are left to run their trails out. A number
+  // beside one sets the volume (row.c number_beside_sentinel).
+  if (note !== 0 && note < 0x0020 && row.instrment !== 0 && !st.patternDelayActive) {
+    const inst = instOf(row.instrment);
+    if (inst === null || !inst.isMeta) reseedNoteVolume(ts, st, v, inst);
+  }
 
   // A pattern delay's repetition takes no SET and no fine slide again (row.c).
   const again = st.patternDelayActive;

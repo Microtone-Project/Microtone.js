@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadPyodide } from "../../vendor/pyodide/pyodide.js";
 import { CONVERTER_SOURCES, loadConverterRuntime } from "../../src/convert/convert-core.js";
-import { documentOf, exported, heardRows } from "../../tools/flowfuzz-play.mjs";
+import { documentOf, exported, heardRows, heardSong } from "../../tools/flowfuzz-play.mjs";
 import { rowsImpulseTracker, rowsProTracker, walkSong } from "../../src/convert/playorder.js";
 import { exportModSong } from "../../src/convert/modexport.js";
 import { exportItSong } from "../../src/convert/itexport.js";
@@ -153,6 +153,35 @@ test("a delayed row a short pattern would end on is written out in a MOD, and st
   assert.ok(at(9).some(([fx, arg]) => fx === 0xd && arg === 0));
   const it = exportItSong(documentOf(taudSong(of, "toit")), 0);
   assert.deepEqual(it.warnings, [], "Impulse Tracker plays the delay out before the break, as Taud does");
+});
+
+test("a row and its delay's repeats are one visit of a pattern loop", () => {
+  // In the engine, and in both walks that stand for it (rowsTaud, rows_taud). Each of these went round for ever.
+  for (const [cmds, want] of [
+    ["0:2.1 L0, 0:5.1 L1, 0:5.2 E1", "0:0-5 0:5 0:2-5 0:5-9 1:0-9"],
+    ["0:2.1 L0, 0:5.2 E1, 0:5.3 L2", "0:0-5 0:5 0:0-5 0:5 0:0-5 0:5-9 1:0-9"],                     // the delay on its left, no start
+    ["0:2.1 L0, 0:5.1 L2, 0:5.2 E3, 0:5.3 C4", "0:0-5 0:5x3 0:2-5 0:5x3 0:2-5 0:5x3 1:4-9"],         // a break waits for its end
+    ["0:2.3 L0, 0:5.3 D2, 0:5.3 L2, 0:5.2 E1", "0:0-5 0:5 0:2-5 0:5 0:2-5 0:5-9 1:0-9"],             // it acts on its tick
+    ["0:4.1 L0, 0:4.1 L3, 0:4.2 E1", "0:0-4 0:4x7 0:5-9 1:0-9"],                                     // a row that loops alone
+    ["0:2.1 L0, 0:5.1 L1, 0:5.2 E0", "0:0-5 0:2-9 1:0-9"],                                           // a delay of none
+  ]) {
+    const song = taudSong(["0/10, 1/10 halt", cmds]), doc = documentOf(song);
+    const { heard, ended } = heardSong(doc.toRenderable(0), 90, 2);
+    const walk = walkSong(doc, 0).steps.flatMap(({ pos, row, again }) => Array(again + 1).fill([pos, row]));
+    const [engine, js, python] = ask(`
+at, rows = {(n % F.K + F.BASE['mod'], n // F.K + F.BASE['mod']): (n // 64, n % 64) for n in range(128)}, []
+for pair in g['heard']:
+    rows.append(at.get(tuple(pair), rows[-1] if rows else None))
+import taud_common as T
+fx = [{} for _ in range(2)]
+for p, own in enumerate(g['song']['patterns']):
+    for spot, c in own.items():
+        r, ch = map(int, spot.split('.'))
+        fx[p].setdefault(r, []).extend((ch, k, v) for k, v in c.get('fx', ()) if k in 'BCLE')
+walk = T.flow_taud(lambda c, r: sorted(fx[c].get(r, []), key=lambda x: x[0]), 2, [10, 10])[0]
+json.dumps([F.runs(rows), F.runs([tuple(x) for x in g['walk']]), F.runs([(c, r) for c, r, n in walk for _ in range(n + 1)])])`, { heard, song, walk });
+    assert.deepEqual([engine, js, python, ended], [want, want, want, true], cmds);
+  }
 });
 
 test("a finding of a song laid out names the song's own cue and row", () => {

@@ -945,7 +945,9 @@ other ways on the [Keymap](#keymap-shift-f9) tab, among them Double-Deck Piano
 
 **Alt+↑** and **Alt+↓** shift the octave, and **Alt+←** / **Alt+→** pick the
 previous or next instrument. Entering a note also stamps the current
-instrument into the cell (unless the cell already has one).
+instrument into the cell (unless the cell already has one). A note can do
+without it: see
+[Notes with and without an instrument number](#notes-with-and-without-an-instrument-number).
 
 **Shift+Alt+←** and **Shift+Alt+→** transpose the whole keyboard one step at a
 time — a degree of the song's tuning, or a semitone on the piano layouts —
@@ -1065,6 +1067,43 @@ the digits, so you can also just type a value and leave the symbol alone.
 On the two digit positions, **Delete** / **Backspace** / **.** write the no-op
 sentinel so the cell goes blank. The command palette carries a button for every
 operation.
+
+### Notes with and without an instrument number
+
+**Every note strikes**, with an instrument number or without one: its sample
+plays from the start and its envelopes start over. The number decides what the
+note takes from the instrument, and what it takes over from the lane.
+
+| | With a number | Without one |
+|---|---|---|
+| It plays | the instrument named | the lane's instrument: the last number above it, whatever it stands beside. Before the first number the lane is silent |
+| Volume, with the volume column empty | the instrument's default | the note volume the lane has come to, slides included |
+| Pan, with the pan column empty | the instrument's default, if it has one | where the last note was panned, slides included |
+| A [lyric instrument](#lyric-instruments) sings | its first syllable | the next one |
+
+```
+C-4 01  .. ....    full volume, the instrument's own
+... ..  40 ....    turned down
+E-4 ..  .. ....    struck again, still at 40
+G-4 01  .. ....    full volume again
+```
+
+So write the number where a phrase begins, and leave it out where the notes
+should carry on at the volume and pan you have brought the lane to. A volume in
+the volume column counts either way. Typing a note writes the number for you;
+**Delete** on the instrument column takes it out again.
+
+- **A metainstrument is one instrument here too.** A note without a number plays all its layers, or its whole rack. The volume the lane has come to picks the layers, as a volume written beside the note would.
+- **Beside a tone portamento** (`G` or `L`) the note is a place to glide to, and nothing is struck. Without a number only the pitch moves. With one, the volume goes back to the instrument's default, a note let go is held again, and the envelopes start over. If the lane has gone silent the note is struck after all, unless it has no number and a [release sound](#release-instruments) is still ringing: then it bends that.
+- **A number without a note** strikes nothing. The note that sounds goes on with the new instrument at that one's default volume, and is held again if it had been let go. A metainstrument's number changes nothing until the next note. Beside `E`, `F` or `G` a lone number does strike, at the pitch the lane is at.
+- **Beside a key-off, a cut or a fade** a number is for the next note, and lets the note before it go all the same. It does put the note volume back to that instrument's default, on the note that is fading out too; write a volume beside it to say otherwise.
+- **After `S $Cx00`** the lane's note volume is 0, so a note without a number is silent. After a note cut, `^^^`, it plays at the volume there was.
+- **Duplicate Check** on an instrument notices notes without a number only when it is set to **Lane**.
+
+Other trackers have rules of their own. FastTracker 2's are quite different, and
+Impulse Tracker goes back to an instrument's default pan at every note;
+[Tracker Quirks](TRACKER_QUIRKS.md#7-3-a-note-without-an-instrument-number) sets
+them side by side. Imported songs keep what they had.
 
 ### Note volume vs lane volume, note pan vs lane pan
 

@@ -265,6 +265,18 @@ static bool number_waits(const TaudEngine *e, const TaudVoice *v, int instId)
         !inst_is_meta(inst) && !inst_is_chip(inst) && inst->formant == NULL;
 }
 
+/* An instrument number beside a key-off, a cut, a fade or another sentinel is
+ * the next note's; of the one let go it sets the volume, as FastTracker 2
+ * (getNewNote) and Impulse Tracker (InitNoCommand7) do, and undoes nothing. */
+static void number_beside_sentinel(TaudEngine *e, TaudVoice *v, const TaudInst *inst)
+{
+    if (inst_is_meta(inst)) return;     /* it has no one volume */
+    v->noteVolume = te_row_volume_from_default(inst,
+        te_inst_resolve_patch(inst, v->struckNote, te_narrow_vol_axis(e, v->noteVolume)), e->volMax);
+    v->rowVolume = v->noteVolume;
+    if (inst->lyric != NULL) v->lyricPos = 0;   /* every number starts the lyrics over */
+}
+
 /* What lane vi's cell does as it begins: the row's first tick, or the tick its
  * S $Dx names. `again` is a pattern delay's repetition of a cell without one. */
 static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
@@ -288,6 +300,9 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
     /* ── Note ── */
     toneG = row->effect == OP_G || row->effect == OP_L;
     note = te_cell_note(row);
+    /* The number is the lane's from here on, a metainstrument's too, which
+     * changes nothing of a note it does not strike. */
+    if (!again && row->instrment != 0) voice->laneInst = row->instrment;
 
     /* A pattern delay's repetition re-runs the row's tick-0 events but
      * strikes nothing (spec §2.1 step 1; Schism's start_note is the
@@ -382,13 +397,15 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
             int trigVol = row->volumeEff == 0 ? row->volume : -1;
             te_apply_duplicate_check(e, vi, row->instrment, note);
             te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
-            /* A note without a number plays the lane's last one, still waiting or not. */
-            if (row->instrment == 0 && voice->takeInst != 0) voice->instrumentId = voice->takeInst;
             /* toneG here = a G/L on a silent lane: it triggers, but as a
              * glide (a lyric instrument's syllable, trigger.c lyric_trigger). */
             te_trigger_meta_or_note(e, voice, vi, note, row->instrment, trigVol, true, toneG);
             schedule_dxny_action(e, voice, sArg);
         }
+    }
+
+    if (!again && row->instrment != 0 && note != 0x0000 && note < 0x0020) {
+        number_beside_sentinel(e, voice, &e->instruments[row->instrment]);
     }
 
     /* Q counts from a note on its row (tick.c retrigger_tick). */

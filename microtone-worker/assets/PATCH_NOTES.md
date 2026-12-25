@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.5.0 (2026-12-26)
+## Version 5.5.0 (2026-12-28)
 
 **A sampled piano can now be played with its pedal**: six new effect commands set a lane's modulation wheel, breath, aftertouch, foot pedal and sustain pedal, and soundfont instruments answer them.
 
@@ -86,9 +86,19 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - `S $5x00` also starts the panbrello over from the middle, as Impulse Tracker's `S5x` does; with 4 added to `x` it keeps its place. An imported `.it` that uses `S5x` now swings as it should.
 - With the random shape, `S $5300`, the speed of `Y` now says for how many ticks each value is held, as in Impulse Tracker: `Y $0F80` jumps every 15 ticks. It used to jump on every tick, whatever the speed.
 - An instrument's **Swing** no longer makes a note louder than the instrument at full volume, as in Impulse Tracker; it used to reach double. Lower the instrument's volume to give the swing room above. SFZ files with `amp_random` keep their level and range when you add their folder again; archives made before play them a little quieter.
+- Fixed: `X $00` in an imported `.it`, hard left, was taken for a repeat of the last `X`.
+- Fixed: in an imported `.it`, a note without an instrument number after an `X`, `S $8x` or `P` stayed at that pan. Impulse Tracker takes it back to the default pan of its sample or instrument.
+- Fixed: where an `.it` gives both a sample and its instrument a default pan, the instrument's was used. Impulse Tracker uses the sample's.
+- Fixed: an instrument number beside a note-off, a cut or a fade in an `.it` set the wrong volume where instruments and samples are numbered differently.
+- Fixed: notes without an instrument number could land at another pan in Impulse Tracker after **Export .IT…**, because it moves them to the instrument's default.
 - Fixed: in an imported `.it`, notes after an instrument number that does not exist, or that has no sample for that key, played with the instrument before. Impulse Tracker plays nothing there.
 - Fixed: a note on an instrument with a filter played its first tick unfiltered, which was heard as a click or a flash of brightness.
 - Fixed: with a pattern delay, `S $Ex00`, a volume in the volume column was set again on every repeat, so a slide beside it started over each time.
+- Fixed: a pattern loop, `S $Bx00`, never ended if any lane had a pattern delay, `S $Ex00`, on the same row, because the repeats of that row started it over. The row and its repeats now count as one, and the loop goes round as often as it says.
+- Fixed: a note without an instrument number, after a note of a Layered metainstrument or an FM Rack, played its first layer or operator alone and at the wrong pitch. It now plays the whole instrument, at the volume and pan the lane has come to.
+- Fixed: after an instrument number without a note, the next note without a number went through the mixing chain of the instrument before, and was let go with that one's release sound.
+- An instrument number beside a key-off, a cut or a fade now counts: the next note without a number plays that instrument, and the note volume goes back to its default. It used to be ignored.
+- The manual has a new section on [notes with and without an instrument number](docs.html#manual/notes-with-and-without-an-instrument-number), and [Tracker Quirks](docs.html#quirks/7-3-a-note-without-an-instrument-number) compares what ProTracker, Scream Tracker 3, FastTracker 2, Impulse Tracker and Taud make of them.
 - A project imported from a MOD or XM file by an earlier version may play its slides by 15 a little lower than before. Import the file again to put it right.
 
 **XM and IT imports are closer to FastTracker 2 and Impulse Tracker**, and MODs play at the pitch of a PAL Amiga.

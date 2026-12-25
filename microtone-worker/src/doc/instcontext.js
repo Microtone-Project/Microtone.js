@@ -1,6 +1,7 @@
-// Which instrument a lane is sounding at a given row — for the editor tools
-// whose answer depends on it (item 272: `S $Axxx` is read by the INSTRUMENT,
-// so interpolating one needs to know which reading it is).
+// Which instrument, and which note, a lane is sounding at a given row — for the
+// editor tools whose answer depends on it (item 272: `S $Axxx` is read by the
+// INSTRUMENT, so interpolating one needs to know which reading it is; item 484:
+// steps of an unequal scale are counted from the NOTE).
 //
 // An instrument stays in force on a lane until a note names another, so the
 // answer for a row is the last row at or above it that STRUCK a note with an
@@ -40,11 +41,9 @@ export function soundControlKind(instruments, slot, depth = 0) {
   return kinds.size === 0 ? "none" : kinds.size === 1 ? [...kinds][0] : "mixed";
 }
 
-/**
- * The instrument in force on lane `ch` just BEFORE row `row` of cue `cue`, or
- * 0 when nothing above it struck one.
- */
-export function instrumentBefore(song, ch, cue, row) {
+/** Walk lane `ch` back from just BEFORE row `row` of cue `cue`: the first
+ *  answer `pick(cell)` gives that is not 0, or 0 at the top of the song. */
+function lastAbove(song, ch, cue, row, pick) {
   for (let c = cue; c >= 0; c--) {
     const words = song.cues[c];
     if (!words) continue;
@@ -52,10 +51,25 @@ export function instrumentBefore(song, ch, cue, row) {
     if (!pat) continue;
     const from = c === cue ? row - 1 : cueInfo(words).rowLimit - 1;
     for (let r = Math.min(from, pat.length - 1); r >= 0; r--) {
-      if (strikes(pat[r])) return pat[r].instrment;
+      const v = pick(pat[r]);
+      if (v !== 0) return v;
     }
   }
   return 0;
+}
+
+/**
+ * The instrument in force on lane `ch` just BEFORE row `row` of cue `cue`, or
+ * 0 when nothing above it struck one.
+ */
+export function instrumentBefore(song, ch, cue, row) {
+  return lastAbove(song, ch, cue, row, (cell) => (strikes(cell) ? cell.instrment : 0));
+}
+
+/** The note lane `ch` last struck before row `row` of cue `cue` — what an
+ *  effect on a row without one is heard over — or 0 when there is none. */
+export function noteBefore(song, ch, cue, row) {
+  return lastAbove(song, ch, cue, row, (cell) => (cell?.note >= 0x20 ? cell.note : 0));
 }
 
 /**
@@ -80,6 +94,26 @@ export function patternInstrumentsBefore(song, pat, row) {
     }
   }
   return [...found];
+}
+
+/** The note pattern `pat` is sounding before its row `row`: the last one above
+ *  it in the pattern, and failing that the one its lane comes with where the
+ *  song first plays it. 0 when there is none. */
+export function patternNoteBefore(song, pat, row) {
+  const cells = song.patterns[pat];
+  if (cells) {
+    for (let r = Math.min(row, cells.length) - 1; r >= 0; r--) {
+      if (cells[r].note >= 0x20) return cells[r].note;
+    }
+  }
+  for (let c = 0; c < song.cues.length; c++) {
+    const words = song.cues[c];
+    if (!words) continue;
+    for (let ch = 0; ch < words.length; ch++) {
+      if ((words[ch] & PAT_MASK) === pat) return noteBefore(song, ch, c, 0);
+    }
+  }
+  return 0;
 }
 
 /** The one kind (soundControlKind) every slot in `slots` agrees on, else null. */

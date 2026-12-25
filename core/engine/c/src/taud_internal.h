@@ -924,6 +924,10 @@ struct TaudVoice {
     bool forward;
     int instrumentId;
     int displayInst;
+    /* The LANE's instrument, what a note without a number plays: the last
+     * number on the lane, whatever stood beside it, a metainstrument's own and
+     * never its layer's. Lane state, the foreground voice's alone. */
+    int laneInst;
     /* The layer a layered metainstrument resolved this voice's note to, or 0
      * (engine spec §12.4 Routing: the layer's chain, then the named one's). */
     int layerInst;

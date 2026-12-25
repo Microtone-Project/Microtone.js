@@ -108,11 +108,11 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   // ── 2. the effect column → the quick effect palette ────────────────────
   dlg = await menuAt(charX(0, COL_X.fx), rowY(0));
   const fxIds = rows(dlg)[1];
-  check(fxIds.length === QUICK_FX.length + 2 &&
-    fxIds.slice(0, -2).every((id) => id.startsWith("fx:")),
+  check(fxIds.length === QUICK_FX.length + 3 &&
+    fxIds.slice(0, -3).every((id) => id.startsWith("fx:")),
     "effect column → the quick effect palette", fxIds.join());
-  check(fxIds[fxIds.length - 2] === "setBpm", "…then Set BPM (item 478)", fxIds.join());
-  check(fxIds.slice(0, -2).join() === QUICK_FX.map((n) => "fx:" + n).join(),
+  check(fxIds.slice(-3, -1).join() === "arpeggio,setBpm", "…then Arpeggio (item 484) and Set BPM (item 478)", fxIds.join());
+  check(fxIds.slice(0, -3).join() === QUICK_FX.map((n) => "fx:" + n).join(),
     "…in the surveyed order (most-used first)", fxIds.join());
   check(fxIds[fxIds.length - 1] === "findchange",
     "…with Find & Change closing the row here too (item 132)", fxIds.join());
@@ -174,11 +174,95 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   await sleep(60);
   check(JSON.stringify(fxAt(0)) === beforeT, "…and Undo brings the old effect back");
 
+  // ── 2d. Arpeggio: type two intervals, get the J (and its `:`) ──────────
+  const { setCellOp: setCell } = await import("../../src/doc/ops.js");
+  const bothAt = (row) => { const c = timeline.cellAt(row, 0);
+    const r = store.doc.patternAt(0, c.pat)?.[c.rowInCue]; return JSON.stringify([r.effect, r.effectArg, r.effect2, r.effectArg2]); };
+  const put = (row, fields) => { const c = timeline.cellAt(row, 0); store.undo.apply(setCell(0, c.pat, c.rowInCue, fields)); };
+  put(0, { note: 0x5000, effect: 0, effectArg: 0, effect2: 0x0d, effectArg2: 0x0a00 });
+  await sleep(60);
+  const bare = bothAt(0), below = bothAt(1), depthA = store.undo.undoStack.length;
+  if (store.fx2Chan(0)) store.toggleFx2Chan(0);
+  const openArp = async (row) => {
+    const d = await menuAt(charX(0, COL_X.fx), rowY(row));
+    cell(d, "arpeggio").click();
+    return waitModal();
+  };
+  m = await openArp(0);
+  const box = (n) => m.querySelector(`[name="${n}"]`), line = () => m.querySelector(".modal-preview").textContent.replace(/\u00a0/g, " ");
+  const go = () => m.querySelector(".modal-buttons .proceed");
+  check(box("second").value === "" && box("third").value === "" && go().disabled, "Arpeggio opens empty, and waits", line());
+  typeInto(box("second"), "4");
+  check(go().disabled, "…for both intervals");
+  typeInto(box("third"), "7");
+  check(line().startsWith("J $0555 : $0955") && !go().disabled, "…4 and 7 steps of 12-TET are J $0555 : $0955", line());
+  check(line().endsWith("replaces: 1."), "…and it says a command in the other column goes", line());
+  check([...m.querySelectorAll(".modal-ann")].map((a) => a.textContent).join() === "399.902 ¢,699.902 ¢",
+    "…with what each comes to in cents", [...m.querySelectorAll(".modal-ann")].map((a) => a.textContent).join());
+  typeInto(box("second"), "5/4"); typeInto(box("third"), "702c");
+  check(line().startsWith("J $0527 : $095C"), "…a ratio and cents work too", line());
+  typeInto(box("second"), "-3");
+  check(go().disabled, "…and an interval below the note is refused", line());
+  await runModal({ second: "4", third: "7" });
+  check(bothAt(0) === JSON.stringify([0x13, 0x555, 0xba, 0x955]), "…Apply writes both halves", bothAt(0));
+  check(bothAt(1) === below, "…into the clicked cell alone");
+  check(store.undo.undoStack.length === depthA + 1, "…in one undo step");
+  check(store.fx2Chan(0) === true, "…and brings out the second effect column it wrote into");
+  m = await openArp(0);
+  check(box("second").value === "4" && box("third").value === "7", "…opened again it reads the intervals back", `${box("second").value}, ${box("third").value}`);
+  m.querySelector(".modal-buttons .act-cancel").click();
+  await sleep(60);
+  store.undo.undo();
+  await sleep(60);
+  check(bothAt(0) === bare, "…and Undo brings back what was there", bothAt(0));
+  // A BLOCK: whole cells over two lanes, every cell of them in one step.
+  const cellsOf = (r0, r1, chs) => { const o = []; for (let r = r0; r <= r1; r++) for (const c of chs) { const at = timeline.cellAt(r, c); if (at) o.push(store.doc.patternAt(0, at.pat)[at.rowInCue]); } return o; };
+  const isJ = (c) => c.effect === 0x13 && c.effectArg === 0x400 && c.effect2 === 0xba && c.effectArg2 === 0x955;
+  timeline.sel = { aRow: 0, aCh: 0, aSub: E.SUB_NOTE, row: 5, ch: 1, sub: E.SUB_FX_ARG };
+  const others = cellsOf(0, 5, [0, 1]).reduce((n, c) => n + (c.effect ? 1 : 0) + (c.effect2 ? 1 : 0), 0);
+  const notesB = JSON.stringify(cellsOf(0, 5, [0, 1]).map((c) => [c.note, c.instrment, c.volume, c.pan]));
+  const underB = JSON.stringify(cellsOf(6, 6, [0, 1])), depthB = store.undo.undoStack.length;
+  m = await openArp(1);
+  typeInto(box("second"), "3"); typeInto(box("third"), "7");
+  check(line() === `J $0400 : $0955${others ? `\nOther commands it replaces: ${others}.` : ""}`,
+    "a block of whole cells takes an arpeggio too, and says what goes", line());
+  await runModal({});
+  const blockCells = cellsOf(0, 5, [0, 1]);
+  check(blockCells.length >= 6 && blockCells.every(isJ), "…into every cell of it", String(blockCells.length));
+  check(JSON.stringify(blockCells.map((c) => [c.note, c.instrment, c.volume, c.pan])) === notesB, "…the notes, volumes and pans as they were");
+  check(JSON.stringify(cellsOf(6, 6, [0, 1])) === underB, "…and nothing below the block");
+  check(store.undo.undoStack.length === depthB + 1, "…in one undo step");
+  check(store.fx2Chan(0) && store.fx2Chan(1), "…with both lanes' second effect column brought out");
+  store.undo.undo();
+  await sleep(60);
+  check(!cellsOf(0, 5, [0, 1]).some(isJ), "…which undoes");
+  timeline.sel = null;
+  for (const c of [0, 1]) if (store.fx2Chan(c)) store.toggleFx2Chan(c);
+
+  // A 16-TET song: the short form, in the column clicked, the other left alone.
+  const { finePreset, pitchTablePresets } = await import("../../core/tuning/pitchtables.js");
+  const tuning = store.pitchPreset;
+  store.pitchPreset = finePreset(pitchTablePresets[160]);
+  store.emit("doc");
+  await sleep(60);
+  if (store.fx2Chan(0)) store.toggleFx2Chan(0);
+  m = await openArp(0);
+  typeInto(box("second"), "5"); typeInto(box("third"), "9");
+  check(line() === "J $0509", "in 16-TET, steps make the one-slot J", line());
+  await runModal({});
+  check(bothAt(0) === JSON.stringify([0x13, 0x509, 0x0d, 0x0a00]), "…and the other column keeps its slide", bothAt(0));
+  check(store.fx2Chan(0) === false, "…with nothing to bring out");
+  store.undo.undo();
+  store.pitchPreset = tuning;
+  store.emit("doc");
+  store.undo.undo();
+  await sleep(60);
+
   // ── 3. a multi-column band offers each tool but NOT the effects ────────
   timeline.sel = { aRow: 0, aCh: 0, aSub: E.SUB_PAN, row: 3, ch: 0, sub: E.SUB_FX_ARG };
   dlg = await menuAt(charX(0, COL_X.pan), rowY(1));
-  check(rows(dlg)[1].join() === "pan,panner,toSample,findchange",
-    "pan + effects selected → only the pan tools, and no Interpolate", rows(dlg)[1].join());
+  check(rows(dlg)[1].join() === "pan,panner,arpeggio,toSample,findchange",
+    "pan + effects selected → the pan tools and Arpeggio, and no Interpolate", rows(dlg)[1].join());
   await dismiss(dlg);
 
   // …but volume AND panning together is the one band that DOES offer it.
@@ -190,8 +274,8 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
 
   timeline.sel = { aRow: 0, aCh: 0, aSub: E.SUB_NOTE, row: 3, ch: 0, sub: E.SUB_FX_ARG };
   dlg = await menuAt(charX(0, COL_X.note), rowY(1));
-  check(rows(dlg)[1].join() === "transpose,instrument,volume,pan,panner,toSample,findchange",
-    "the whole cell selected → every column tool, effects and Interpolate excluded", rows(dlg)[1].join());
+  check(rows(dlg)[1].join() === "transpose,instrument,volume,pan,panner,arpeggio,toSample,findchange",
+    "the whole cell selected → every column tool and Arpeggio, the effect palette and Interpolate excluded", rows(dlg)[1].join());
   await dismiss(dlg);
 
   // ── 4. the tools act on the BLOCK, not the whole pattern ───────────────
@@ -396,8 +480,8 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   pane.sel = null;
   dlg = await pMenu(17, 3); // effect column
   const pFx = rows(dlg)[rows(dlg).length - 1];
-  check(pFx.length === QUICK_FX.length + 3 && pFx[pFx.length - 1] === "findchange",
-    "…including the effect palette (plus Set BPM, To sample and Find & Change)", String(pFx.length));
+  check(pFx.length === QUICK_FX.length + 4 && pFx[pFx.length - 1] === "findchange",
+    "…including the effect palette (plus Arpeggio, Set BPM, To sample and Find & Change)", String(pFx.length));
   await dismiss(dlg);
 
   // …and it really edits the pattern it was opened on.

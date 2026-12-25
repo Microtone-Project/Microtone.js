@@ -284,7 +284,7 @@ static void seed_child_lane_context(TaudVoice *child, const TaudVoice *voice, in
 }
 
 static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, const TaudInst *inst,
-                            int rowVolOverride, int seedVol);
+                            int rowVolOverride, int seedVol, bool bare);
 static void strike_layer(TaudEngine *e, TaudVoice *v, int layer);
 
 static bool fm_sounds(TaudEngine *e, const TaudMetaLayer *o, double noteVal, int seedVol)
@@ -350,7 +350,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
 void te_trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, int instId, int rowVolOverride,
                              bool lyricReset, bool glide)
 {
-    int noteInst = instId != 0 ? instId : voice->displayInst;
+    int noteInst = instId != 0 ? instId : voice->laneInst;
     if (glide && instId == 0) {
         trigger_meta_or_note(e, voice, vi, noteVal, instId, rowVolOverride, lyricReset, glide);
         te_release_follow_glide(e, vi, noteVal);
@@ -376,9 +376,26 @@ static int layers_sounding(const TaudEngine *e, int vi, const TaudMetaLayer **la
     return m;
 }
 
+/* Strike the first entry of a table — layer 0, operator 0 — on the lane's own
+ * voice. `bare`: the note named no instrument, and what a number would bring
+ * stays the lane's (§5.2): its note pan, and the invert loop's place. */
+static void strike_first(TaudEngine *e, TaudVoice *voice, const TaudMetaLayer *entry, double noteVal,
+                         int rowVolOverride, bool bare, NotePanSeed *seed)
+{
+    double pan = voice->notePan, elevation = voice->noteElevation;
+    int invertPos = voice->invertWritePos;
+    trigger_note_seed(e, voice, pitch_of(entry, noteVal), entry->instIdx, rowVolOverride, seed, NULL);
+    if (!bare) return;
+    voice->notePan = pan;
+    voice->noteElevation = elevation;
+    voice->invertWritePos = invertPos;
+}
+
+/* `instId` 0: a note without a number, which plays the lane's instrument. */
 static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, int instId,
                                  int rowVolOverride, bool lyricReset, bool glide)
 {
+    bool bare = instId == 0;
     const TaudInst *inst;
     const TaudMetaLayer *layers[META_MAX_LAYERS];
     const TaudMetaLayer *l0;
@@ -388,17 +405,19 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     bool l0HasPan;
     NotePanSeed seed;
 
-    if (instId != 0) voice->displayInst = instId;
+    if (!bare) voice->laneInst = instId;
+    voice->displayInst = voice->laneInst;
     /* A note on an instrument with a mixing chain (item 217): its bus restarts
      * the LFOs that retrigger on a note, at the top of the span this lands in. */
-    e->imixTrig[(voice->displayInst != 0 ? voice->displayInst : voice->instrumentId) & 0x3ff] = 1;
+    e->imixTrig[voice->displayInst & 0x3ff] = 1;
     release_layer_children(e, vi);
     te_drop_fm_operators(e, vi);
     voice->ranOut = false;
     voice->panbrelloOffset = 0;     /* what a Y left (tick.c) was the last note's */
     voice->noteSerial = ++e->noteSerial;
-    inst = instId != 0 ? &e->instruments[instId] : &e->instruments[voice->instrumentId];
+    inst = &e->instruments[voice->laneInst];
     if (!inst_is_meta(inst)) {
+        if (bare) voice->instrumentId = voice->laneInst;    /* one still waiting (Z $D111), too */
         te_trigger_note(e, voice, noteVal, instId, rowVolOverride, lyric_trigger(voice, inst, instId, lyricReset, glide));
         voice->layerMixGain = 1.0;
         voice->layerRelDetune = 0;
@@ -408,10 +427,13 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
         voice->isLayerChild = false;
         return;
     }
+    /* The lane has one note volume, whatever its layers: without a number it
+     * stays, and picks the layers as a volume written out would. */
+    if (bare && rowVolOverride < 0) rowVolOverride = voice->noteVolume;
     gateVol = e->ts_wideCells ? asr32(rowVolOverride, 2) : rowVolOverride;
     seedVol = gateVol >= 0 && gateVol <= 0x3f ? gateVol : 0x3f;
     if (inst_is_fm(inst)) {
-        trigger_fm_rack(e, voice, vi, noteVal, inst, rowVolOverride, seedVol);
+        trigger_fm_rack(e, voice, vi, noteVal, inst, rowVolOverride, seedVol, bare);
         return;
     }
     /* A table of a kind this engine does not know sounds nothing (§7.4): its
@@ -443,7 +465,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     l0 = layers[0];
     chanPan = voice->channelPan; chanRowPan = voice->rowPan;
     chanAzimuth = voice->panAzimuth; chanElevation = voice->panElevation;
-    trigger_note_seed(e, voice, pitch_of(l0, noteVal), l0->instIdx, rowVolOverride, &seed, NULL);
+    strike_first(e, voice, l0, noteVal, rowVolOverride, bare, &seed);
     l0HasPan = seed.present;
     l0Pan = l0HasPan ? seed.pan : 0;
     l0Elevation = l0HasPan ? seed.elevation : 0;
@@ -496,8 +518,9 @@ static void strike_layer(TaudEngine *e, TaudVoice *v, int layer)
 }
 
 static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double noteVal, const TaudInst *inst,
-                            int rowVolOverride, int seedVol)
+                            int rowVolOverride, int seedVol, bool bare)
 {
+    NotePanSeed seed;
     const TaudMeta *meta = inst->meta;
     const TaudMetaLayer *ops = meta->layers;
     uint8_t referenced[FM_MAX_OPERATORS];
@@ -519,7 +542,7 @@ static void trigger_fm_rack(TaudEngine *e, TaudVoice *voice, int vi, double note
     chanAzimuth = voice->panAzimuth; chanElevation = voice->panElevation;
     /* What each operator SOUNDS: the trigger at its ratio, or a FIXED-
      * frequency operator's own note (item 278, the DX7's FIXED mode). */
-    te_trigger_note(e, voice, pitch_of(&ops[0], noteVal), ops[0].instIdx, rowVolOverride, NULL);
+    strike_first(e, voice, &ops[0], noteVal, rowVolOverride, bare, &seed);
     voice->layerMixGain = 1.0;
     voice->layerRelDetune = 0;
     voice->layerFixedNote = ops[0].fixedPitch ? pitch_of(&ops[0], noteVal) : -1;
@@ -641,7 +664,7 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
             r->noteElevation = src->noteElevation;
             r->sourceChannel = vi;
             te_bg_push(e, r);   /* first: the rack's operators are allocated after it */
-            trigger_fm_rack(e, r, vi, noteVal, inst, vol, seedVol);
+            trigger_fm_rack(e, r, vi, noteVal, inst, vol, seedVol, false);
             r->displayInst = instId;
             r->activeAttenGain *= gain;
             r->relFollow = follow; /* its operators follow it as their rack's */
@@ -1043,7 +1066,7 @@ void te_apply_duplicate_check(TaudEngine *e, int channel, int instId, double not
     /* Type 4, Lane (item 216): a note with no instrument byte is checked too,
      * against the lane's instrument; types 1-3 ask only about a named one. */
     bool bare = instId == 0;
-    if (bare) instId = e->voices[channel].instrumentId;
+    if (bare) instId = e->voices[channel].laneInst;
     if (instId == 0) return;
     principal_of(e, instId, note, &k.newInstId, &k.newNote);
     newInst = &e->instruments[k.newInstId];
@@ -1320,16 +1343,17 @@ void te_maybe_spawn_background_for_nna(TaudEngine *e, TaudVoice *voice, int chan
     int nna;
     TaudVoice *bg;
     if (!voice->active) return;
+    if (incomingInst == 0) incomingInst = voice->laneInst;
     nna = voice->nnaOverride >= 0 ? voice->nnaOverride : inst_new_note_action(&e->instruments[voice->instrumentId]);
     if (nna == 1 && voice->opl != NULL && voice->fmRig == NULL &&
-        inst_is_opl(&e->instruments[incomingInst != 0 ? incomingInst : voice->instrumentId])) {
+        inst_is_opl(&e->instruments[incomingInst])) {
         /* An OPL note cut by an OPL note is a retrigger of the same channel
          * (§5.5.2): no ghost, no ramp; te_trigger_note picks it up. */
         voice->oplCarry = true;
         return;
     }
     if (nna == 1 && voice->psg != NULL && voice->fmRig == NULL &&
-        inst_is_psg(&e->instruments[incomingInst != 0 ? incomingInst : voice->instrumentId])) {
+        inst_is_psg(&e->instruments[incomingInst])) {
         /* A PSG note cut by a PSG note re-keys the same pair, as OPL does (§5.5.4). */
         voice->psgCarry = true;
         return;

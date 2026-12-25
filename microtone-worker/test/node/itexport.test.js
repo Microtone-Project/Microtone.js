@@ -633,6 +633,25 @@ test("a channel past the song's last used one keeps the default pan", () => {
   assert.notEqual(pans[2], 32);
 });
 
+// IT.EXE's side of it: tsvm reference_materials/first-tick/probes/it_channels.py --export.
+test("a note without a number keeps the lane's pan, and is told so: Impulse Tracker would go back to the default", () => {
+  const at = (cells) => {
+    const { patterns } = readIt(exportItSong(project({ patterns: { 0: cells }, cues: [[0]],
+      instruments: [{ ...inst1, bytes: { 17: 0x80, 177: 0x40 } }, { ...inst1, slot: 2 }] }), 0).bytes);
+    return (row) => { const c = patterns[0][row][0]; return c.vc >= 128 && c.vc <= 192 ? c.vc - 128 : c.fx === 16 ? "slides" : null; };
+  };
+  // 1 has a pan of its own (16 of 64), 2 none.
+  const s = at({ 0: { note: C4, inst: 1 }, 2: { note: C4 }, 4: { pan: [0, 48] }, 6: { note: C4 }, 8: { note: C4, inst: 1 }, 10: { note: C4 }, 12: { note: C4, inst: 2 } });
+  assert.deepEqual([0, 2].map(s), [null, null], "the same pan in both");
+  assert.equal(s(6), s(4), "said again");
+  assert.deepEqual([8, 10].map(s), [null, null]);
+  assert.equal(s(12), 16, "the channel's is the 48 still; Taud's lane has come to 16");
+  // …and after a slide of it, four of 64 a tick on five ticks.
+  const t = at({ 0: { note: C4, inst: 1 }, 1: { pan: [1, 16] }, 3: { note: C4 } });
+  assert.equal(t(1), "slides");
+  assert.equal(t(3), 37, "36 of 63");
+});
+
 test("an instrument with no sample on any key leaves its pan unused", () => {
   const panned = { bytes: { 17: 0x80, 177: 0x40 } };          // the `p` bit, pan 64
   const doc = project({

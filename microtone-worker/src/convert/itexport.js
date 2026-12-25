@@ -587,6 +587,15 @@ function panColumn(cell, rounded) {
   }
 }
 
+/** Where the panning column's slide leaves a pan of 0…63 (a fraction kept):
+ *  a coarse one steps on the row's ticks but the first, `steps` of them. */
+function panAfter(at, cell, steps) {
+  const fine = cell.panEff !== SEL_UP && cell.panEff !== SEL_DOWN;
+  const by = cell.panStep ?? (fine ? cell.pan & 0x1f : cell.pan);
+  const right = fine ? (cell.pan & 0x20) !== 0 : cell.panEff === SEL_UP;
+  return clamp(at + (right ? by : -by) * (fine ? 1 : steps) / 4, 0, 63);
+}
+
 /** A pan SET of a 0…63 pan: the volume column's pan, else an X. */
 function panSet(v) {
   return { set: true, vc: 128 + it64(v), alt: { fx: fx("X"), arg: Math.round((v * 255) / 63) } };
@@ -681,11 +690,18 @@ function pansItself(inst) {
   return inst.extraPatches !== null && inst.extraPatches.some((p) => p.defaultPan !== 0xff);
 }
 
-/** IT's instrument DfP wins over every sample's pan (Schism
- *  csf_set_instrument_panning), Taud's key-map zone pan over the record's
- *  `p` default: so the record's default is the IT instrument's only while no
- *  zone brings a pan of its own. Otherwise each sample carries the pan it
- *  plays at — its zone's, else the record's. */
+/** The pan (0…255) a note with a number takes from its record, or null: its
+ *  zone's, else the record's under the `p` bit (engine spec §5.3.1). */
+function pansTo(inst, note, vol) {
+  const zone = inst.resolvePatch(note, vol)?.defaultPan ?? 0xff;
+  return zone !== 0xff ? zone : (inst.panEnvLoop & 0x80) !== 0 ? inst.defaultPan : null;
+}
+
+/** The record's default is the IT instrument's only while no zone brings a pan
+ *  of its own. Otherwise each sample carries the pan it plays at — its zone's,
+ *  else the record's — and the instrument none, so it makes no difference
+ *  that a sample's wins over its instrument's (since IT 2.13; before it, and
+ *  in Schism, the instrument's does). */
 function instrumentPans(inst) {
   return (inst.panEnvLoop & 0x80) !== 0
     && !(inst.extraPatches !== null && inst.extraPatches.some((p) => p.defaultPan !== 0xff));
@@ -997,15 +1013,18 @@ function writeSong(doc, songIndex, opts) {
   const rounded = () => { counts.rounded++; };
   const referenced = new Set();
   const triggers = new Map();      // slot → [{note, vol}]
-  const chnPan = new Array(IT_CHANNELS).fill(null);
+  const chnPan = new Array(IT_CHANNELS).fill(null), CENTRE = 32;      // …the header's where a lane opens with none
   // `pan` is the pan IT's channel holds (6-bit; null = unknown): IT keeps a
   // channel's pan from note to note, so a pan SET restating it says nothing.
+  // A note on an instrument with a pan of its own sounds at that, in IT with
+  // a number and without, and leaves the channel's alone (IT_MUSIC.ASM
+  // InitPlayInstrument; asked of IT.EXE): `apart`, until a pan is said.
   // `axis` is Taud's note axis (6-bit; null = unknown) and `shift` the
   // sounding note's pitch-pan offset (8-bit): Taud offsets a struck note from
   // its axis, IT from its channel pan, and IT's pans replace the sounding
   // voice's, offset and all.
   const state = Array.from({ length: lanes }, () => ({
-    slot: 0, vol: 63, pan: null, axis: null, shift: 0, lostOffset: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
+    slot: 0, vol: 63, pan: CENTRE, axis: CENTRE, apart: false, shift: 0, note: 0, lostOffset: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
     slide: 0,              // IT's memory for E, F and G
     goal: null, debt: new GlideDebt(),     // a glide's note, and what of it had no room
     scale: 1, rest: 0,     // Amiga slides: the sample's tuning, and what rounding a slide left
@@ -1090,8 +1109,14 @@ function writeSong(doc, songIndex, opts) {
           it.porta = commanded;
           st.vol = vol;
           st.v64 = v64;
-          // An instrument with a pan of its own sets the channel's at the note.
-          if (!it.porta && pansItself(inst)) { st.pan = null; st.axis = null; }
+          // …and moves Taud's axis, beside a number.
+          it.own = !it.porta && inst && pansItself(inst) ? pansTo(inst, cell.note, vol) : null;
+          if (!it.porta) st.note = cell.note;
+          if (!it.porta) st.apart = it.own !== null;
+          if (it.own !== null) {
+            it.own >>= 2;
+            if (cell.inst !== 0) st.axis = it.own;
+          }
           if (!it.porta) st.shift = pitchPanShift(inst, cell.note);
           if (st.slot !== 0) {
             referenced.add(st.slot);
@@ -1151,10 +1176,10 @@ function writeSong(doc, songIndex, opts) {
         // The lane's opening pan is the channel's (the header), and the
         // row-0 pan the importer writes into every pattern only restates it.
         const strike = cell.note >= 0x20 && !it.porta;
-        const ownPan = strike && pansItself(doc.instruments[st.slot]);
+        const ownPan = strike && it.own !== null;
         if (pan?.set && r === 0) {
           if (c === 0 && chnPan[ch] === null) chnPan[ch] = cell.pan;
-          if (chnPan[ch] === cell.pan) { pan = null; st.pan = st.axis = cell.pan; }
+          if (chnPan[ch] === cell.pan && !st.apart) { pan = null; st.pan = st.axis = cell.pan; }
         }
         if (pan?.set) {
           // A SET moves Taud's axis and the note sounds the offset beside
@@ -1162,15 +1187,27 @@ function writeSong(doc, songIndex, opts) {
           // from IT's channel pan itself, so one that restates it says
           // nothing; any other is written with the offset.
           st.axis = cell.pan;
-          if (st.pan === cell.pan && (strike ? !ownPan : st.shift === 0)) pan = null;
+          if (st.pan === cell.pan && (strike ? !ownPan : st.shift === 0 && !st.apart)) pan = null;
           else { st.pan = panPlus(cell.pan, st.shift); pan = panSet(st.pan); }
-        } else if (pan) {
-          st.pan = st.axis = null;
-        } else if (strike && !ownPan && st.pan !== null && st.axis !== null && st.pan !== st.axis) {
-          // IT's channel pan carries an earlier note's offset: this note
-          // would offset from there, Taud's from its axis.
-          st.pan = panPlus(st.axis, st.shift);
-          pan = panSet(st.pan);
+        } else {
+          // Where IT puts a struck voice, its own pan or the channel's, against
+          // where Taud's lane has it: a note without a number stays there. IT
+          // strikes at a lone number too. With a slide beside it the column has
+          // room for one of the two: where the slide ends.
+          const lone = cell.note === 0 && cell.inst !== 0 && st.note !== 0;
+          const own = lone ? pansTo(doc.instruments[cell.inst], st.note, st.vol) : null;
+          const from = strike ? it.own ?? st.pan : lone ? (own === null ? st.pan : own >> 2) : null;
+          const astray = from !== null && st.axis !== null && Math.round(st.axis) !== from;
+          if (lone) st.apart = own !== null;
+          if (pan) {
+            st.pan = null;
+            if (st.axis !== null) st.axis = panAfter(st.axis, cell, st.steps);
+          }
+          if (astray) {
+            if (pan) rounded();
+            st.pan = panPlus(Math.round(st.axis), st.shift);
+            pan = panSet(st.pan);
+          }
         }
         // What sets the channel's own pan or volume holds until the note, so
         // where this row has no room it is said on the one before, unless a note
@@ -1179,6 +1216,7 @@ function writeSong(doc, songIndex, opts) {
           const b = r > 0 ? out[r - 1] : c > 0 && infos[c - 1].flow === null ? grid[c - 1].chans[ch].at(-1) : null;
           return b && b.taudNote === 0 ? b : null;
         };
+        if (pan) st.apart = false;
         let vc = -1;
         if (vol) {
           if (vol.alt && main === null) main = vol.alt;

@@ -1712,7 +1712,7 @@ Every other argument is **RESERVED** and does nothing. The write is the **instru
 
 **Compatibility.** ST3 `SBx` maps directly. ProTracker `E6x` maps to Taud `S $Bx00`.
 
-ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's, as the module compilers do ([Conversion Notes §1.5](TAUD_CONVERSION_NOTES.md#1-5-the-cue-sheet)); [Tracker Quirks §2](TRACKER_QUIRKS.md#2-which-row-comes-next) has each tracker's order.
+In ST3, ProTracker and Impulse Tracker a loop on the same row as a pattern delay counts at every repetition, so it comes out at another number of rounds, or never ends. **In Taud the row and its repetitions are one visit**, and the loop goes round as often as it says. A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's, as the module compilers do ([Conversion Notes §1.5](TAUD_CONVERSION_NOTES.md#1-5-the-cue-sheet)); [Tracker Quirks §2](TRACKER_QUIRKS.md#2-which-row-comes-next) has each tracker's order.
 
 **Implementation.** State per lane: `loop_start_row` (defaulting to 0 at each pattern entry) and `loop_count` (defaulting to 0).
 
@@ -1721,7 +1721,7 @@ on row event (S $Bx00):
     x = (arg >> 8) & $0F
     if x == 0:
         loop_start_row = current_row
-    else:
+    else if pattern_delay_repetition == 0:      # the row's first pass alone
         if loop_count == 0:
             loop_count = x
             jump next_row -> loop_start_row
@@ -1734,7 +1734,7 @@ on row event (S $Bx00):
 on pattern change: loop_start_row = 0; loop_count = 0
 ```
 
-The crucial bug fix relative to ST3: the loop-counter decrement **MUST** happen **once per actual row playback**, not once per tick-0 invocation. When SBx shares a row with SEx (pattern delay), the pattern-delay machinery replays the row as a unit, but the SBx state machine **MUST** treat the whole delay group as a single visit. Engines **SHOULD** implement this by gating the SBx decrement on `pattern_delay_repetition == 0`.
+When `S $Bx` shares a row with a pattern delay (`S $Ex`, on any lane), the row and its repetitions **MUST** be a single visit: the first pass counts, and decides whether the song goes back; the repetitions do neither, and the jump is made when they are over. It is **not** enough to leave out the decrement on a repetition. On the loop's last visit the first pass takes `loop_count` to 0, and a repetition that then read the 0 would start the loop over, for ever.
 
 ## S $Cx00 — Note cut in $x ticks
 
@@ -1796,7 +1796,7 @@ If both are zero:
 
 ## S $Ex00 — Pattern delay for $x row-repeats
 
-**Plain.** Repeats the current row `$x` additional times (so `$x = 0` means no repeat and the row plays once; `$x = 3` means the row plays four times total). Notes do not retrigger across repetitions, and the volume and panning columns' SETs and fine slides act once, on the first. Everything in the effect column runs again on each repetition, its fine slides included, and so do the columns' running slides. A lane whose row is under a note delay (`S $Dx00`) plays all of it again. This is IT's rule.
+**Plain.** Repeats the current row `$x` additional times (so `$x = 0` means no repeat and the row plays once; `$x = 3` means the row plays four times total). Notes do not retrigger across repetitions, and the volume and panning columns' SETs and fine slides act once, on the first. Everything in the effect column runs again on each repetition, its fine slides included, and so do the columns' running slides. A lane whose row is under a note delay (`S $Dx00`) plays all of it again. This is IT's rule. A pattern loop on the row is the exception: it counts the row and its repetitions as one.
 
 **Compatibility.** ST3 `SEx` maps directly. ProTracker `EEx` also maps directly. Simultaneous SEx on multiple lanes: ST3 uses the first SEx in **pan order** (L1..L8 then R1..R8); **Taud uses the first SEx in ascending lane-index order** for predictability. ProTracker obeys the last on the row. A compiler **MUST** keep the one the source obeys and drop the others.
 
@@ -1804,7 +1804,7 @@ The trackers repeat a row differently. ST3 and IT start each repetition with the
 
 Q's countdown does **not** reset between SEx repetitions: their first ticks count like any other.
 
-**Implementation.** Row duration becomes `speed × (1 + arg_x)` ticks. Treat each repetition as a fresh row for tick-0 purposes (so the effect column's fine slides, delayed notes, and the like re-trigger), but do not reset arpeggio, vibrato, or tremolo LFO positions, and do not decrement SBx's loop counter more than once across the whole delay block.
+**Implementation.** Row duration becomes `speed × (1 + arg_x)` ticks. Treat each repetition as a fresh row for tick-0 purposes (so the effect column's fine slides, delayed notes, and the like re-trigger), but do not reset arpeggio, vibrato, or tremolo LFO positions, and let a pattern loop (`S $Bx`) act on the row's first pass alone ([above](#s-bx00-pattern-loop)).
 
 ## S $F0xx — Invert loop with speed $xx (non-destructive)
 

@@ -173,7 +173,7 @@ VC_TPORTA_TABLE = (0, 1, 4, 8, 16, 32, 64, 96, 128, 255)
 IT_MEM_EFFECTS = frozenset({
     EFF_D, EFF_E, EFF_F, EFF_G, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R,
-    EFF_S, EFF_T, EFF_X, EFF_Y,
+    EFF_S, EFF_T, EFF_Y,
     # EFF_V excluded: V00 means literal 0 in IT, not recall.
     # EFF_H, EFF_U, EFF_W excluded: resolve_it_vibrato and resolve_it_global_slides
     # follow theirs.
@@ -957,7 +957,7 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
                  'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'vib_wide', 'trem_wave', 'pan_wave', 'clock',
-                 'place', 'pitch', 'glided', 'glide', 'overruled')
+                 'place', 'pitch', 'glided', 'glide', 'overruled', 'begun')
     def __init__(self):
         self.overruled = None       # a B or C that a later one replaces (resolve_row_jumps)
         # The row's (ticks but the first ones, ticks): what Old Effects'
@@ -978,6 +978,8 @@ class ITRow:
         self.pan_wave   = None
         self.note       = -1        # -1=empty, 0-119=pitch, IT_NOTE_*
         self.inst       = 0         # 1-based
+        self.begun      = 0         # a number beside a note-off that starts the instrument over
+                                    # (resolve_instrument_cells), for its pan
         self.vol        = -1        # a volume to set beside another volume-column command (_reset_volume)
         self.effect     = 0
         self.effect_arg = 0
@@ -1454,22 +1456,32 @@ def it_pan_slide(arg: int) -> tuple:
     return (right, True) if left == 0xF else None
 
 
+def _it_sample_pan(samples: list, smp: int):
+    """The azimuth of a 1-based sample's own default pan, or None."""
+    sm = samples[smp - 1] if 0 < smp <= len(samples) else None
+    return pan_from64(sm.dfp & 0x7F) if sm is not None and sm.dfp & 0x80 else None
+
+
 def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                        instruments: list, samples: list, speed: int = 6, still: dict = None) -> int:
     """Impulse Tracker's ONE pan per channel, written on Taud's note axis.
 
     IT keeps a channel pan (the header's, then X, S8x and the volume
-    column's pan) and gives each struck note its sample's or instrument's
-    default pan when it has one, else the channel pan — so a note after a
-    panned instrument goes back to where the channel sits (PanResetInstr.it),
-    and a lone instrument number pans nothing (PanReset.it). Taud adds the
+    column's pan) and gives each struck note its sample's default pan, else
+    its instrument's, else the channel pan — so a note after a panned
+    instrument goes back to where the channel sits (PanResetInstr.it), and a
+    lone instrument number pans nothing (PanReset.it). It does so for a note
+    WITHOUT a number too, where Taud leaves the pan alone, on purpose (engine
+    spec §5.3.1). In a song without instruments the sample's pan becomes the
+    channel's (IT_M_EFF.INC InitNoCommand, IT_MUSIC.ASM InitPlayInstrument;
+    all asked of IT.EXE: tsvm first-tick/probes/it_channels.py). Taud adds the
     note's offset to the lane's direction instead, and keeps the offset
     across a trigger whose instrument has no default pan. So, as for XM, the
     lanes stay centred and every IT pan is a pan-column SET (an absolute
     place while the lane is centred): X, S8x and the volume column's pan
-    write one, and a struck note without a default pan gets the channel pan
-    written in when the note axis holds something else. A default pan is
-    left to the instrument record / Ixmp patch, as before. Walks play order.
+    write one, and a struck note gets the pan IT gives it written in where
+    the record would not bring it, or the note axis holds something else.
+    Walks play order.
 
     Pitch-pan separation is the engine's, as IT's: each struck note's own
     offset, never the channel's (IT_MUSIC.ASM InitPlayInstrument). But IT's
@@ -1491,20 +1503,26 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
     Returns the number of channel-pan restores written."""
     still = still or {}
     def default_pan(inst, note):
+        """IT's: the sample's own, else the instrument's, else None."""
+        ins = None
         if instruments:
             ins = instruments[inst - 1] if 0 < inst <= len(instruments) else None
             if ins is None:
                 return None
-            if ins.dfp is not None:
-                return pan_from64(ins.dfp)
             kb = getattr(ins, 'keyboard', None)
             smp = kb[note] if kb else 0
         else:
             smp = inst
-        sm = samples[smp - 1] if 0 < smp <= len(samples) else None
-        if sm is None or not (sm.dfp & 0x80):
-            return None
-        return pan_from64(sm.dfp & 0x7F)
+        own_pan = _it_sample_pan(samples, smp)
+        return own_pan if own_pan is not None or ins is None or ins.dfp is None else pan_from64(ins.dfp)
+
+    def record_pan(inst, note):
+        """What the record brings a note with this number: the same, but for a
+        sample without a pan in an instrument without one, which plays the
+        canonical sample's (build_multi_sample_ixmp_patches_it)."""
+        dp = default_pan(inst, note)
+        ins = instruments[inst - 1] if instruments and 0 < inst <= len(instruments) else None
+        return dp if dp is not None or ins is None else _it_sample_pan(samples, ins.canonical_sample)
 
     def has_pan_env(inst):
         ins = (instruments[inst - 1]
@@ -1586,16 +1604,34 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                         # ...nor its pan envelope: S79 switches it off.
                         cell.aux_effect = (EFF_S, 0x79)
                     struck[ch], own[ch] = True, dp is not None
+                if cell.note == IT_NOTE_CUT:
+                    struck[ch] = False      # P slides the channel's pan now (CommandP)
+                again = None
+                if cell.begun and cell.pan_set is None:
+                    # The instrument over again, its pan with it (InitPlayInstrument),
+                    # the sample of its number standing in for a key's.
+                    dp = _it_sample_pan(samples, cell.begun)
+                    ins = instruments[cell.begun - 1] if cell.begun <= len(instruments) else None
+                    if dp is None and ins is not None and ins.dfp is not None:
+                        dp = pan_from64(ins.dfp)
+                    own[ch], again = dp is not None, chan[ch] if dp is None else dp
                 restore = False
-                if strikes and dp is not None:
-                    held[ch], past[ch] = dp, False
-                elif strikes and cell.pan_set is None:
-                    want = chan[ch]
-                    if surround[ch]:
+                if strikes:
+                    brings = record_pan(loaded[ch], cell.note) if cell.inst > 0 else None
+                    if brings is not None:
+                        held[ch], past[ch] = brings, False
+                    if dp is not None and not instruments:
+                        chan[ch] = dp
+                if strikes and cell.pan_set is None:
+                    want = chan[ch] if dp is None else dp
+                    if surround[ch] and dp is None:
                         want = max(0, min(255, want - cur[ch]))
                     if held[ch] != want or past[ch]:
                         cell.pan_set = held[ch] = want
                         restores += 1
+                    restore = True
+                if again is not None and (held[ch] != again or past[ch]):
+                    cell.pan_set = held[ch] = again
                     restore = True
                 if cell.pan_set is not None and not restore:
                     # The voice sounds the pan IT gives it, the offset gone
@@ -1770,6 +1806,14 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
             life = min(life, sm.length / rate)
         return life
 
+    def unmapped_volume(num):
+        """The volume a number has while the channel's last note is a note-off, a
+        cut or a fade: no key to look up, so IT takes the instrument's number for
+        a sample's (IT_MUSIC.ASM PreInitCommand2, IT_M_EFF.INC InitNoCommand7;
+        asked of IT.EXE, it_channels.py). An empty slot's is 64."""
+        sm = samples[num - 1] if 0 < num <= len(samples) else None
+        return sm.vol if sm is not None else 64
+
     n = {'skipped': 0, 'silenced': 0, 'voided': 0, 'restruck': 0, 'ignored': 0}
     for grid, rows in cue_patterns:
         for r in range(rows):
@@ -1786,6 +1830,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     extra += c.effect_arg & 0xF
             for ch in range(min(num_channels, len(grid))):
                 cell = grid[ch][r]
+                if 119 < cell.note < 253:
+                    cell.note = IT_NOTE_FADE        # every value here is one (IT_M_EFF.INC InitNoCommand4)
                 is_note = 0 <= cell.note <= 119
                 named = cell.note >= 0 or cell.inst > 0
                 if cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xD:
@@ -1812,6 +1858,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                         grid[ch][r] = ITRow()
                         n['skipped' if kb else 'voided'] += 1
                         continue
+                let_go = (cell.note if cell.note >= 0 else new_note[ch]) == IT_NOTE_OFF
                 if (cell.inst > 0 and cell.note < 0 and 0 <= new_note[ch] <= 119
                         and (cell.inst != loaded[ch] or cut[ch]
                              or now >= dies[ch] - 1e-9)):
@@ -1819,7 +1866,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     is_note = True
                     n['restruck'] += 1
                 elif (cell.inst > 0 and inst_mode
-                        and (cell.inst == loaded[ch] or cell.note == IT_NOTE_OFF)
+                        and (cell.inst == loaded[ch] or let_go)
                         and (compat_gxx if cell.effect in (EFF_G, EFF_L)
                              or VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI else old_effects)
                         and (cell.note < 0 or cell.note == IT_NOTE_OFF) and not cut[ch]
@@ -1832,43 +1879,40 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                     # note's.
                     # (IT_M_EFF.INC InitNoCommand1, InitCommandG18; ins-ox.it,
                     # ins-xc.it, ResetEnvNoteOffOldFx.it).
-                    kb = keyboard(cell.inst)
-                    smp = kb[last_real[ch]] if kb else 0
-                    if 0 < smp <= len(samples) and samples[smp - 1] is not None:
-                        _reset_volume(cell, samples[smp - 1].vol)
-                    if cell.inst != loaded[ch]:
-                        remember[ch] = cell.inst
-                    cell.note, cell.inst = -1, 0
+                    # Beside a key-off Taud's byte is just that, so it is written
+                    # there, and Z $DF00 undoes the key-off as IT does.
+                    kb, was = keyboard(cell.inst), loaded[ch]
+                    if let_go:
+                        cell.begun = cell.inst
+                        _reset_volume(cell, unmapped_volume(cell.inst))
+                        cell.note = IT_NOTE_OFF
+                    else:
+                        smp = kb[last_real[ch]] if kb else 0
+                        if 0 < smp <= len(samples) and samples[smp - 1] is not None:
+                            _reset_volume(cell, samples[smp - 1].vol)
+                        cell.note, cell.inst = -1, 0
                     if cell.aux_effect is None:
                         cell.aux_effect = (EFF_TAUD_Z, PLUMB_ENVELOPES)
                     else:
                         cell.effect, cell.effect_arg = EFF_TAUD_Z, PLUMB_ENVELOPES
                     if dies[ch] < INF:
-                        dies[ch] = now + lifetime(loaded[ch], last_real[ch])
-                    if new_note[ch] >= 120:
-                        new_note[ch] = last_real[ch]
+                        dies[ch] = now + lifetime(was, last_real[ch])
                     n['begun over'] = n.get('begun over', 0) + 1
-                elif (cell.inst > 0 and not old_effects
-                        and (cell.note >= 120
-                             or (cell.note < 0 and new_note[ch] >= 120))):
+                elif (cell.inst > 0 and (cell.note if cell.note >= 0 else new_note[ch]) >= 120
+                        and (not old_effects or not let_go or cut[ch])):
                     # After ===, ^^^ or ~~~ the last note is that control
-                    # note: the instrument is ignored but for the default
-                    # volume of the sample it maps the last real note to
-                    # (Schism: `if (!ITOLDEFFECTS) instr = 0`). Taud's byte
-                    # alone would also lift the key-off.
-                    if inst_mode:
-                        kb = keyboard(cell.inst)
-                        smp = kb[last_real[ch]] if kb else 0
-                    else:
-                        smp = cell.inst
-                    if 0 < smp <= len(samples) and samples[smp - 1] is not None:
-                        _reset_volume(cell, samples[smp - 1].vol)
+                    # note: the instrument is ignored but for a volume, and
+                    # that of the SAMPLE of its number (unmapped_volume). A cut
+                    # or a fade does this under Old Effects too (InitNoCommand4
+                    # goes past them).
+                    # Taud's byte alone would also lift the key-off.
+                    _reset_volume(cell, unmapped_volume(cell.inst))
                     # ...but remembered for the next note without one, even
-                    # though nothing plays (StoppedInstrSwap.it).
-                    if cell.inst != loaded[ch]:
-                        remember[ch] = cell.inst
-                    loaded[ch] = cell.inst
-                    cell.inst = 0
+                    # though nothing plays (StoppedInstrSwap.it), at that same
+                    # volume. Beside a control note Taud's byte does just that
+                    # (engine spec §5.2), so a number alone repeats the last one.
+                    if cell.note < 0:
+                        cell.note = new_note[ch]
                     n['ignored'] += 1
                 elif (cell.inst > 0 and cell.note < 0 and cell.inst == loaded[ch]
                         and not (compat_gxx and (cell.effect == EFF_G
@@ -2167,8 +2211,9 @@ def resolve_it_recalls(cue_patterns: list,
     (IT_M_EFF.INC :2505; OpenMPT and Schism alike). That is a y of 1; Taud's Q
     $x000 does nothing (ScreamTracker 3's rule).
 
-    V, W, H and U are excluded from IT_MEM_EFFECTS and are not resolved here:
-    V00 in IT means literal 0 (not recall), and the others have passes of
+    V, W, X, H and U are excluded from IT_MEM_EFFECTS and are not resolved here:
+    V00 and X00 in IT mean 0 and recall nothing (X00 is hard left: InitCommandX,
+    it_channels.py), and the others have passes of
     their own (resolve_it_global_slides, resolve_it_vibrato).
     """
     # last_mem[ch][eff_key] = last_non_zero_arg
@@ -3159,12 +3204,13 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
     instrument; this is guaranteed here because the keyboard mapping itself is
     a partition.
 
-    Default pan: IT's instrument DfP, when it is used, wins over every sample's
-    (Schism csf_set_instrument_panning), and the base record already carries it
-    with the `p` bit — so a patch then leaves the pan to the base record. A
-    sample's own pan rides its patch when the instrument has none. (A sample
-    WITHOUT a pan under a base record whose canonical sample has one cannot say
-    "no default pan" in a patch: it plays the canonical sample's.)"""
+    Default pan: a sample's own wins over its instrument's (UPDATE.TXT, 2.14:
+    "Default sample pan will override instrument pan"; IT_MUSIC.ASM
+    InitPlayInstrument; Schism and OpenMPT have it the other way round), and
+    rides its patch. The base record has the canonical sample's, else the
+    instrument's: where it has the former, a sample without a pan names the
+    instrument's in its patch. (Where there is none to name a patch cannot say
+    "no default pan"; resolve_it_panning writes the channel's in.)"""
     canonical = inst.canonical_sample
     kbd = getattr(inst, 'keyboard', None)
     if not kbd:
@@ -3177,7 +3223,8 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
     canon_stereo = (1 <= canonical <= len(samples)
                     and samples[canonical - 1] is not None
                     and ('it_smp', canonical - 1) in extras_offsets_r)
-    inst_pans = getattr(inst, 'dfp', None) is not None
+    named_pan = (IXMP_PAN_NO_OVERRIDE if getattr(inst, 'dfp', None) is None or _it_sample_pan(samples, canonical) is None
+                 else min(254, pan_from64(inst.dfp)))
 
     def run_key(n):
         """(sample_1based, transposition) the patch for key n needs, or None
@@ -3210,8 +3257,8 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
             fields[smp] = _it_patch_fields(s)
         (ls, le, loop_mode, default_pan, dnv,
          vib_speed_taud, vib_depth_taud, vib_rate_taud, vib_wave_taud) = fields[smp]
-        if inst_pans:
-            default_pan = IXMP_PAN_NO_OVERRIDE
+        if default_pan == IXMP_PAN_NO_OVERRIDE:
+            default_pan = named_pan
         # From the pitch a cell has for the key to the one it has for the key
         # played, so that the two are one pitch to the last step (InstrAfter-
         # MultisamplePorta.it, dct_smp_note_test.it): a zone of several keys goes
@@ -4430,10 +4477,10 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
             # (bit 7), set below exactly when one of the two is used.
             smp_dfp_raw = getattr(src_smp, 'dfp', 0)
             uses_pan = True
-            if inst.dfp is not None:
-                default_pan = min(255, max(0, round(inst.dfp * 255 / 64)))
-            elif smp_dfp_raw & 0x80:
+            if smp_dfp_raw & 0x80:              # (the sample's first: build_multi_sample_ixmp_patches_it)
                 default_pan = min(255, max(0, round(min(smp_dfp_raw & 0x7F, 64) * 255 / 64)))
+            elif inst.dfp is not None:
+                default_pan = min(255, max(0, round(inst.dfp * 255 / 64)))
             else:
                 default_pan = 0x80
                 uses_pan = False

@@ -495,6 +495,7 @@ class ST3Channel:
         self.stopped = False    # m_speed 0 after SCx, until the next note
         self.note = 0           # lastnote
         self.per = 0            # aspd, what is heard
+        self.left = 0           # …and m_speed after a ^^^, which leaves it: what a number alone plays on at
         self.org = 0            # aorgspd, what slides and vibratos start from
         self.goal = 0           # asldspd
         self.goal_note = 0.0    # …as the pitch Taud calls it
@@ -569,7 +570,16 @@ class ST3Channel:
             if row.effect_arg:
                 self.start00 = row.effect_arg << 8
             self.start = self.start00
-        if row.note == S3M_NOTE_OFF:
+        if row.note == S3M_NOTE_EMPTY and row.inst and self.left and self.loaded and not adlib:
+            # ^^^ has taken the sample's end away and left the speed; the number
+            # brings the end back, and the sample plays from its start (ST3.EXE on
+            # both cards: tsvm first-tick/probes/barenote_st3.py).
+            self.per, self.left, self.at, self.stopped, strike = self.left, 0, 0, False, True
+            cell.note, cell.inst = note_pitch(self._pitch(self.per, self.smp)), self.smp
+            self.bias = cell.note - self._pitch(self.per, self.smp)
+            lane.strike(cell.note, self.smp)
+        elif row.note == S3M_NOTE_OFF:
+            self.left = 0 if adlib else self.per or self.left
             self.per, self.goal = 0, 65535
             if adlib:
                 # OpenMPT: "OPL voices are not cut but enter the release
@@ -579,7 +589,7 @@ class ST3Channel:
                 cell.note, self.vol, self.loaded = NOTE_CUT, 0, False
             lane.active, lane.target, lane.running = False, None, False
         elif row.note < S3M_NOTE_OFF and row.note & 0xF < 12:
-            self.note, self.stopped = row.note, False
+            self.note, self.stopped, self.left = row.note, False, 0
             period = self._period(row.note)
             glides = cmd == EFF_G or (cmd == EFF_L and not adlib)
             strike = not (glides and self.org and lane.active)

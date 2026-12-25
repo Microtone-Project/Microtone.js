@@ -2865,16 +2865,19 @@ test("it2taud: an instrument's DfP (bit 7 clear) or a sample's (bit 7 set) sets 
     channels: 1,
     samples: [IT_SMP, { ...IT_SMP, dfp: 0x80 | 48 }, { ...IT_SMP, dfp: 48 }],
     instruments: [
-      { keyboard: (k) => [k, k < 60 ? 2 : 1], dfp: 16 },     // the instrument's wins
+      { keyboard: (k) => [k, k < 60 ? 2 : 1], dfp: 16 },     // the sample's wins where it has one
       { keyboard: (k) => [k, 2] },                           // the sample's
       { keyboard: (k) => [k, 3] },                           // neither: no default pan
       { keyboard: (k) => [k, 1], dfp: 0x80 | 16 },           // "don't use"
+      { keyboard: (k) => [k, k < 60 ? 1 : 2], dfp: 16 },     // …and the record has the sample's
     ],
     patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }]],
   }) })));
   assert.deepEqual(panOf(doc.instruments[1]), [64, 1]);
-  assert.deepEqual(doc.instruments[1].extraPatches.map((p) => p.defaultPan), [0xff],
-    "sample 2's own pan must not override the instrument's");
+  assert.deepEqual(doc.instruments[1].extraPatches.map((p) => p.defaultPan), [191],
+    "sample 2's own pan overrides the instrument's (UPDATE.TXT, 2.13)");
+  assert.deepEqual(panOf(doc.instruments[5]), [191, 1]);
+  assert.deepEqual(doc.instruments[5].extraPatches.map((p) => p.defaultPan), [64], "sample 1 has none: the instrument's");
   assert.deepEqual(panOf(doc.instruments[2]), [191, 1]);
   assert.equal(panOf(doc.instruments[3])[1], 0);
   assert.equal(panOf(doc.instruments[4])[1], 0);
@@ -2885,6 +2888,43 @@ test("it2taud: an instrument's DfP (bit 7 clear) or a sample's (bit 7 set) sets 
   }) })));
   assert.deepEqual(panOf(smpMode.instruments[2]), [191, 1]);
   assert.equal(panOf(smpMode.instruments[1])[1], 0);
+});
+
+// What IT.EXE does, asked of it with random channels: tsvm reference_materials/first-tick/probes/it_channels.py.
+test("it2taud: a note without a number goes back to the default pan, and what an X says is the channel's", () => {
+  const X = 24, pans = (name, song) => laneCells(parseTaud(convert(name, { bytes: makeIt({ channels: 1, ...song }) })), 0)
+    .map((c) => (c.panSel === 0 ? c.az : null));
+  const rows = (...cells) => [cells.map((c, row) => ({ row, ch: 0, ...c }))];
+  const samples = [IT_SMP, { ...IT_SMP, dfp: 0x80 | 48 }];
+  // 1 plays sample 1 and has a pan of its own, 2 none; an X between.
+  const patterns = rows({ note: 60, smp: 1 }, { cmd: X, info: 0xc0 }, { note: 60 }, { note: 60, smp: 1 }, { note: 60, smp: 2 });
+  const inst = pans("bare.it", { samples, patterns, instruments: [{ keyboard: (k) => [k, 1], dfp: 16 }, { keyboard: (k) => [k, 1] }] });
+  assert.deepEqual(inst.slice(0, 5), [null, 0xc0, 64, null, 0xc0], "its own, written in; the next instrument has the channel's");
+  // Without instruments the sample's pan becomes the channel's.
+  const smp = pans("bareS.it", { samples, patterns: rows({ note: 60, smp: 2 }, { cmd: X, info: 0x20 }, { note: 60 }, { note: 60, smp: 1 }) });
+  assert.deepEqual(smp.slice(0, 4), [null, 0x20, 191, null]);
+});
+
+test("it2taud: X00 is hard left, and recalls nothing", () => {
+  const X = 24;
+  const cells = laneCells(parseTaud(convert("x00.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
+    patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 1, ch: 0, cmd: X, info: 0xc0 }, { row: 2, ch: 0, cmd: X, info: 0 }]] }) })), 0);
+  assert.deepEqual(cells.slice(1, 3).map((c) => [c.panSel, c.az]), [[0, 0xc0], [0, 0]]);
+});
+
+test("it2taud: a number beside a note-off, a cut or a fade is the next note's, at the volume of the sample of ITS number", () => {
+  // Instrument 2 plays sample 1; there is no sample 3.
+  const samples = [{ ...IT_SMP, vol: 40 }, { ...IT_SMP, vol: 20 }];
+  const instruments = [1, 1, 1].map((s) => ({ keyboard: (k) => [k, s] }));
+  const run = (cells) => laneCells(parseTaud(convert("num.it", { bytes: makeIt({ channels: 1, samples, instruments,
+    patterns: [cells.map((c, row) => ({ row, ch: 0, ...c }))] }) })), 0).slice(0, cells.length)
+    .map((c) => [c.note < 0x20 ? c.note : "note", c.inst, c.volSel === 0 ? Math.round(c.vol * 64 / 255) : null]);
+  for (const [it, taud] of [[255, 1], [254, 2], [246, 3], [200, 3]]) {
+    assert.deepEqual(run([{ note: 60, smp: 1 }, { note: it, smp: 2 }, { note: 60 }]), [["note", 1, null], [taud, 2, 20], ["note", 0, null]]);
+  }
+  // Alone after one: beside another of the same, which changes nothing.
+  assert.deepEqual(run([{ note: 60, smp: 1 }, { note: 255 }, { smp: 3 }, { note: 60 }]),
+    [["note", 1, null], [1, 0, null], [1, 3, 64], ["note", 0, null]]);
 });
 
 test("it2taud: a tremolo is two volume steps for each of its depth, and comes back from .it so", () => {
@@ -3260,8 +3300,8 @@ test("it2taud: with Old Effects any number beside a note-off starts the note ove
   const KB = { keyboard: (k) => [k, 1] };
   const c = laneCells(parseTaud(convert("off3.it", { bytes: makeIt({ channels: 1, oldEffects: true, samples: [IT_SMP], instruments: [KB, KB],
     patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 2, ch: 0, note: 255, smp: 2 }, { row: 4, ch: 0, note: 62 }]] }) })), 0);
-  assert.deepEqual([c[2].note, c[2].inst, c[2].op, c[2].arg], [0, 0, 35, 0xdf00]);
-  assert.equal(c[4].inst, 2, "and the number is the next note's");
+  assert.deepEqual([c[2].note, c[2].inst, c[2].op, c[2].arg], [1, 2, 35, 0xdf00], "Z $DF00 undoes the key-off on its own tick");
+  assert.equal(c[4].inst, 0, "and the number beside it is the next note's (engine spec §5.2)");
 });
 
 test("it2taud: a filter opens at a note, not on one that sounds", () => {
@@ -4335,7 +4375,7 @@ test("it2taud: with Old Effects a lone instrument number starts the instrument o
     instruments: [{ keyboard: (k) => [k, 1], vol: env }],
     patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 2, ch: 0, smp: 1 }, { row: 4, ch: 0, note: 255, smp: 1 }]] }) }));
   const words = (doc) => said(doc, [2, 4]).map(([note, , fx]) => [note, fx]);
-  assert.deepEqual(words(run(true)), [[0, "Z $DF00"], [0, "Z $DF00"]]);
+  assert.deepEqual(words(run(true)), [[0, "Z $DF00"], [1, "Z $DF00"]]);
   assert.deepEqual(words(run(false)), [[0, ""], [1, ""]]);
 });
 

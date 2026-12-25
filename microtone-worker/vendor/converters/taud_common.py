@@ -729,12 +729,9 @@ def rows_taud(cmds, cues: int, rows=PATTERN_ROWS, first: int = 0):
                 elif kind == 'L':
                     if val == 0:
                         start[ch] = row
-                    elif count.get(ch, 0) == 0:
-                        count[ch] = val
-                        c, local = start.get(ch, 0), True
-                    elif rep == 0:
-                        count[ch] -= 1
-                        if count[ch] > 0:
+                    elif rep == 0:                  # (a delayed row is one visit)
+                        count[ch] = count[ch] - 1 if count.get(ch) else val
+                        if count[ch]:
                             c, local = start.get(ch, 0), True
         if b is None and c is not None and local:
             row = c

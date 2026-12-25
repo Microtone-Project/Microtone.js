@@ -36,9 +36,9 @@ const budgetMs = (secondsArg ? Number(secondsArg) : 60) * 1000;
 const PORT = Number(process.env.SMOKE_PORT) || 8932;
 const DEBUG_PORT = 9333 + PORT - 8932;
 
-/** How a smoke page says it has finished. The pages here use one of three
+/** How a smoke page says it has finished. The pages here use one of four
  *  conventions; any of them ends the poll and decides the exit code. */
-const DONE = /FAILURES:\s*\d+|RESULT:\s*(PASS|FAIL)|^DONE$/m;
+const DONE = /FAILURES:\s*\d+|RESULT:\s*(PASS|FAIL)|^DONE$|^ALL PASS$|^\d+ FAIL(ED)?$|^THREW: /m;
 
 async function cdpTarget() {
   for (let i = 0; i < 100; i++) {
@@ -94,6 +94,8 @@ try {
     exitCode = fails[1] === "0" ? 0 : 1;
   } else if (verdict) {
     exitCode = verdict[1] === "PASS" ? 0 : 1;
+  } else if (/^ALL PASS$|^\d+ FAIL(ED)?$|^THREW: /m.test(text)) {
+    exitCode = /^ALL PASS$/m.test(text) ? 0 : 1;
   } else if (done) {
     // A page that only says DONE marks its own lines: any FAIL or EXCEPTION in
     // the log is the failure.

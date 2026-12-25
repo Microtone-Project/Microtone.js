@@ -555,12 +555,16 @@ static void apply_s_effect(TaudEngine *e, TaudVoice *voice, int vi, int arg)
         te_apply_pan_set(e, voice, arg & (e->ts_surroundModel == SURROUND_STEREO ? 0xff : 0x1ff));
         break;
     case 0xb:
+        /* A row and its pattern delay's repetitions are ONE visit: the first
+         * pass counts it and says where the song goes on, the others do
+         * neither (as FT2; PT, ST3 and IT count at every one). */
         if (x == 0) voice->loopStartRow = e->rowIndex;
+        else if (e->patternDelayActive) break;
         else if (voice->loopCount == 0) {
             voice->loopCount = x;
             e->pendingRowJump = voice->loopStartRow;
             e->pendingRowJumpLocal = true;
-        } else if (!e->patternDelayActive) {
+        } else {
             voice->loopCount--;
             if (voice->loopCount > 0) {
                 e->pendingRowJump = voice->loopStartRow;

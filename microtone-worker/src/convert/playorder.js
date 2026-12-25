@@ -205,8 +205,10 @@ function* rowsTaud(doc, songIndex, paced = false) {
         else if (kind === "B") b ??= Math.min(val, NUM_CUES - 1);
         else if (kind === "C") c ??= val;
         else if (val === 0) start[ch] = row;
-        else if (!count[ch]) { count[ch] = val; c = start[ch] ?? 0; local = true; }
-        else if (rep === 0 && --count[ch] > 0) { c = start[ch] ?? 0; local = true; }
+        else if (rep === 0) {                               // (a delayed row is one visit)
+          count[ch] = count[ch] ? count[ch] - 1 : val;
+          if (count[ch]) { c = start[ch] ?? 0; local = true; }
+        }
       }
     }
     if (b === null && c !== null && local) { row = c; continue; }
