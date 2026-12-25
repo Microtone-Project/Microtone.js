@@ -43,6 +43,7 @@ test("every note names a recorded test, a status, and a reason", { skip: !record
   for (const [key, n] of Object.entries(notes.tests ?? {})) {
     assert.ok(recorded.tests[key], `notes.json: ${key} is not a test`);
     assert.ok(["fails", "approximate", "deviation", "unimplemented", "fixed"].includes(n.status), `${key}: status ${n.status}`);
+    if (n.status === "deviation") assert.ok(n.topic, `${key}: a deviation needs a topic, its label on the page`);
     assert.ok(typeof n.why === "string" && n.why.length > 20, `${key}: no reason`);
   }
   assert.ok(notes.deviation?.length > 20, "what a deviation is, for the page");

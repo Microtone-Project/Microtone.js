@@ -1,5 +1,5 @@
 {
- "commit": "67118b32da",
+ "commit": "b124e643a9",
  "date": "2026-12-25",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -770,12 +770,12 @@
    "program": "it214sb",
    "verdict": "fail",
    "level": [
-    13.35,
-    2.42
+    7.24,
+    1.46
    ],
    "spectral": [
-    0.989,
-    0.982
+    0.937,
+    0.985
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"

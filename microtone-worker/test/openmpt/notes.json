@@ -1,5 +1,5 @@
 {
- "about": "Why a test of OpenMPT's suite is not a plain pass, written by hand; tools/openmpt-suite.js doc puts it on OPENMPT_TEST_SUITE.md. status: fixed (passes or improved because of a named compiler change), approximate (a known, accepted difference), deviation (the trackers disagree and Taud keeps Impulse Tracker's rule on purpose), unimplemented (left out on purpose and for good; the summary counts such a fail in a column of its own), fails (cause known, not fixed yet). Tests with no entry fail for a cause not yet investigated.",
+ "about": "Why a test of OpenMPT's suite is not a plain pass, written by hand; tools/openmpt-suite.js doc puts it on OPENMPT_TEST_SUITE.md. status: fixed (passes or improved because of a named compiler change), approximate (a known, accepted difference), deviation (the trackers disagree and Taud keeps Impulse Tracker's rule on purpose; its topic is the cause in a few words, the label the page groups them by), unimplemented (left out on purpose and for good; the summary counts such a fail in a column of its own), fails (cause known, not fixed yet). Tests with no entry fail for a cause not yet investigated.",
  "beyond": [
   {
    "why": "Envelope Carry. The recordings are of Impulse Tracker 2.14 patch 3, which does not have it: its code, read in memory, puts every envelope back to its start at a note. The released source, a later patch, carries the envelope of the note before, and most of these files hold a recording of that to be compared with",
@@ -31,7 +31,7 @@
    ]
   }
  ],
- "deviation": "ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker disagree about what happens on a row's first tick, and about how a retrigger counts. One engine plays all four, and it descends from Impulse Tracker: vibrato, tremolo, panbrello and tremor run on every tick, the first included, and a retrigger's countdown is loaded by the note beside it. The compilers bring the other formats as near as a cell allows — an oscillator's speed is scaled so that it covers the same ground in a row — but where in its cycle it stands on a given tick stays Impulse Tracker's. An arpeggio is counted from the row's first tick and only goes up from its note, as Impulse Tracker's does, where FastTracker 2 counts from the row's end and, at the top of their note tables, ProTracker's and FastTracker 2's come out below it. There are two deliberate exceptions to that lineage. A retrigger starts a sample again that has already run out, as ProTracker's and FastTracker 2's do and Impulse Tracker's does not. The Impulse Tracker compiler leaves such a retrigger out, and `retrig-short.it`, the test of Impulse Tracker's rule, passes. And every struck note starts the vibrato over, as ProTracker's and Scream Tracker 3's do, where Impulse Tracker's starts over only at a note with a vibrato beside it: one that comes in later sets out from the note's own pitch. No test of the suite turns on that. Three tests are off by design for reasons of Taud's own: a pitch move glides across its tick, and a sample holds at most 65535 frames.",
+ "deviation": "ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker disagree about what happens on a row's first tick, and about how a retrigger counts. One engine plays all four, and it descends from Impulse Tracker:\n\n- **The first tick**: vibrato, tremolo, panbrello and tremor run on every tick, the first included, and a retrigger's countdown is loaded by the note beside it. The compilers bring the other formats as near as a cell allows — an oscillator's speed is scaled so that it covers the same ground in a row — but where in its cycle it stands on a given tick stays Impulse Tracker's.\n- **Arpeggio**: it is counted from the row's first tick and only goes up from its note, as Impulse Tracker's does, where FastTracker 2 counts from the row's end and, at the top of their note tables, ProTracker's and FastTracker 2's come out below it.\n\nThere are two deliberate exceptions to that lineage:\n\n- **A retrigger** starts a sample again that has already run out, as ProTracker's and FastTracker 2's do and Impulse Tracker's does not. The Impulse Tracker compiler leaves such a retrigger out, and `retrig-short.it`, the test of Impulse Tracker's rule, passes.\n- **Every struck note** starts the vibrato over, as ProTracker's and Scream Tracker 3's do, where Impulse Tracker's starts over only at a note with a vibrato beside it: one that comes in later sets out from the note's own pitch. No test of the suite turns on that.\n\nTwo causes are Taud's own: a pitch move glides across its tick instead of stepping, and a sample holds at most 65535 frames.\n\nThe tests, by cause:",
  "unimplemented": [
   {
    "what": "MIDI output from Zxx / SFx macros",
@@ -51,6 +51,7 @@
   },
   "mod/ArpWraparound.mod": {
    "status": "deviation",
+   "topic": "Top of the note table",
    "why": "ProTracker's arpeggio is a walk through its period table, and past the top of it wraps round to low notes. Taud's multiplies the pitch, as Impulse Tracker's does, and goes on up. The test's note is the highest in the table, so every step of its arpeggio differs, and nothing else."
   },
   "mod/DelayBreak.mod": {
@@ -131,6 +132,7 @@
   },
   "s3m/FreqLimits.s3m": {
    "status": "deviation",
+   "topic": "Gliding pitch",
    "why": "The note stops when its period reaches nothing, and only files Scream Tracker 3 saved keep its longest period. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, and these slides are so steep that it is at another pitch for most of it; the last seconds are a tone of 5 to 7 Hz, below Taud's lowest note and too slow for the comparison's windows."
   },
   "s3m/LoopReset.s3m": {
@@ -167,6 +169,7 @@
   },
   "s3m/ParamMemory.s3m": {
    "status": "deviation",
+   "topic": "Effect memory",
    "why": "The compiler keeps Scream Tracker 3's memories: one for all commands, one for `H` and `U`, one for `G`. The test expects a vibrato's depth of 0 to be kept as well, and so OpenMPT, which made this file, has it. Scream Tracker 3.21 keeps the speed alone (read in its code, heard in the recording), so there the two channels part for a second and a half. Songs saved by Scream Tracker 3 follow Scream Tracker 3."
   },
   "s3m/PatternDelays.s3m": {
@@ -203,6 +206,7 @@
   },
   "s3m/TonePortamentoWithAdlibNote.s3m": {
    "status": "deviation",
+   "topic": "Gliding pitch",
    "why": "The glide's target is heard a row late, as in the versions this test is about. Two channels play the same AdLib note: the card starts them one after the other, a hair apart, and ours start together, so their upper partials add up differently. Each step is on the tracker's tick; Taud glides it over the tick, where the tracker jumps, on purpose."
   },
   "s3m/VibratoTypeChange.s3m": {
@@ -315,14 +319,17 @@
   },
   "xm/Tremor.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "FT2 does not run the tremor on a row's first tick, which keeps the gate of the tick before it: of six ticks its cycle covers five. Taud's covers all six, as Impulse Tracker's does. The on and off times are FT2's."
   },
   "xm/TremorInstr.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "As Tremor.xm; an instrument number also starts FT2's tremor over, and Taud's runs on."
   },
   "xm/TremorRecover.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "As Tremor.xm: the gate of a row's first tick, which FT2 keeps from the tick before."
   },
   "xm/VibratoWaveforms.xm": {
@@ -331,14 +338,17 @@
   },
   "xm/TremoloVibrato.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "The tremolo's ramp runs backwards while the vibrato's position is past half its cycle, FastTracker 2's slip and ProTracker's, and the compiler writes the right half of the right ramp beside each row. What is left is where the tremolo stands: it rests on a row's first tick in FastTracker 2 and runs in Taud, as in Impulse Tracker, so its jumps from silence to full volume come a tick or two early."
   },
   "xm/retrig.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "FT2's Rxy counts the tick a note is struck on, and Impulse Tracker's Q does not: R82 beside a note strikes on ticks 1, 3 and 5 in FT2 and on 2 and 4 in Taud. The rows without a note between two such are a tick off with it; the others are exact, a sample that has run out included."
   },
   "xm/PatternDelay-NoteDelay.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "The delayed notes repeat with the pattern delay and keep their row's pan. The other side is Rxy through a delayed row of 96 ticks, a tick early throughout: Taud's countdown strikes the row's first tick and FT2's count does not (see retrig.xm)."
   },
   "xm/PanMemory.xm": {
@@ -491,10 +501,12 @@
   },
   "xm/RetrigTick0.xm": {
    "status": "deviation",
+   "topic": "Tick-zero behaviour",
    "why": "As retrig.xm: every combination of note, instrument and volume beside Rxy, each of which moves FT2's count and not Taud's."
   },
   "xm/Arpeggio.xm": {
    "status": "deviation",
+   "topic": "Arpeggio order",
    "why": "FastTracker 2 counts a row's ticks down, so its arpeggio is counted from the row's end; Taud counts from its start, as Impulse Tracker does. Where the speed divides by 3 the compiler puts the two notes in the other order, and it is the same; elsewhere the three notes sound as long as FastTracker 2's in another order. The test runs at speeds 17 to 19, where FastTracker 2 also reads past the end of its table."
   },
   "it/retrig-short.it": {
@@ -507,6 +519,7 @@
   },
   "it/PanbrelloHold.it": {
    "status": "deviation",
+   "topic": "Sample length limit",
    "why": "The panbrello is Impulse Tracker's: it holds until a note or a pan command, and S5x starts it over. The lane by itself is half a step of 64 from the recording on average, over the whole song. But the test cancels against that recording, 338688 frames long where a Taud sample holds 65535: cut down to fit, it leaves 15 dB under the voice; at its full length our lane would leave 23, where 20 counts as cancelled."
   },
   "it/VibratoDouble.it": {
@@ -559,6 +572,7 @@
   },
   "it/SlideDelay.it": {
    "status": "deviation",
+   "topic": "Gliding pitch",
    "why": "The whole row waits for the note delay, and the volume column's vibrato sounds on the delayed tick, as in Impulse Tracker. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, so the two channels, made to cancel, leave a remainder."
   },
   "it/SwapNNA.it": {
@@ -599,6 +613,7 @@
   },
   "xm/GlobalVolume.xm": {
    "status": "deviation",
+   "topic": "Global volume timing",
    "why": "In FastTracker 2 a global volume reaches a channel without a volume envelope only when something else next changes that channel's volume; Taud's reaches every lane at once, as Impulse Tracker's does. The test sets it on every row."
   },
   "xm/PanSustainRelease.xm": {
@@ -671,6 +686,7 @@
   },
   "it/FilterResetPatDelay.it": {
    "status": "deviation",
+   "topic": "Sample length limit",
    "why": "The filter is Impulse Tracker's: open at a struck note whose envelope begins at the top, and left at the step before where one comes back up to it. But the test cancels against a recording longer than the 65535 frames of a Taud sample, which has to be cut down to fit, so silence is out of reach: ours stays some 18 dB under the voices where 20 would count as cancelled."
   },
   "it/InstrAfterMultisamplePorta.it": {
@@ -747,6 +763,7 @@
   },
   "xm/ArpeggioClamp.xm": {
    "status": "deviation",
+   "topic": "Top of the note table",
    "why": "FastTracker 2 clamps the notes of an arpeggio at the 96th, here below the note they start from. The compiler keeps the clamp wherever it leaves the arpeggio above its note; below it Taud's cannot go, nor can Impulse Tracker's. The base note is in tune."
   },
   "xm/EnvLoops.xm": {

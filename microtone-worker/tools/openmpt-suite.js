@@ -674,7 +674,13 @@ export function renderDoc(results, notes, originals = null) {
   if (deviations.length) {
     L.push("## Off by design", "");
     L.push(notes.deviation, "");
-    for (const [k, n] of deviations) L.push(`- \`${k}\`${results.tests[k] && !byDesign(judged(k, results, originals), n) ? " (passes all the same)" : ""}: ${n.why}`);
+    // Tests of one cause stand together, the commonest cause first. The
+    // label is bold capitals: GitHub strips both styles and <small>.
+    const byTopic = Object.values(Object.groupBy(deviations, ([, n]) => n.topic ?? "")).sort((a, b) => b.length - a.length).flat();
+    for (const [k, n] of byTopic) {
+      const label = n.topic ? `**${n.topic.toUpperCase()}.** ` : "";
+      L.push(`- \`${k}\`${results.tests[k] && !byDesign(judged(k, results, originals), n) ? " (passes all the same)" : ""}: ${label}${n.why}`);
+    }
     L.push("");
   }
   if (notes.unimplemented?.length || unimpl.length) {

@@ -1,5 +1,5 @@
 {
- "commit": "67118b32da",
+ "commit": "b124e643a9",
  "date": "2026-12-25",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
@@ -262,11 +262,11 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.44,
+    5.41,
     0.16
    ],
    "spectral": [
-    0.87,
+    0.871,
     0.992
    ],
    "lagMs": 0,
@@ -744,39 +744,39 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    15.64,
-    19.21
+    15.41,
+    20.93
    ],
    "spectral": [
-    0.865,
-    0.708
+    0.89,
+    0.658
    ],
-   "lagMs": -100,
+   "lagMs": 100,
    "since": "8bb6c97159"
   },
   "it/RandomWaveform.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    5.79,
-    6.41
+    7.05,
+    7.75
    ],
    "spectral": [
-    0.995,
-    0.994
+    0.994,
+    0.992
    ],
-   "lagMs": 0,
+   "lagMs": -100,
    "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
    "verdict": "fail",
    "level": [
-    13.87,
-    2.78
+    7.41,
+    1.83
    ],
    "spectral": [
-    0.989,
-    0.982
+    0.938,
+    0.985
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -1226,8 +1226,8 @@
   "it/gxsmp.it": {
    "verdict": "pass",
    "level": [
-    0.23,
-    0.11
+    0.12,
+    0.29
    ],
    "spectral": [
     0.996,
@@ -1239,8 +1239,8 @@
   "it/gxsmp2.it": {
    "verdict": "pass",
    "level": [
-    0.62,
-    0.1
+    0.51,
+    0.25
    ],
    "spectral": [
     0.978,
@@ -1487,8 +1487,8 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.24,
-    5.24
+    3.95,
+    3.95
    ],
    "spectral": [
     1,
@@ -1514,26 +1514,26 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.84,
-    6.84
+    6.3,
+    6.3
    ],
    "spectral": [
-    0.991,
-    0.991
+    0.955,
+    0.955
    ],
-   "lagMs": 0,
+   "lagMs": 90,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.17,
-    6.17
+    6.34,
+    6.34
    ],
    "spectral": [
-    0.989,
-    0.989
+    0.99,
+    0.99
    ],
    "lagMs": 0,
    "since": "c42f863016"
@@ -1542,14 +1542,14 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    7.5,
-    7.5
+    7.47,
+    7.47
    ],
    "spectral": [
-    0.952,
-    0.952
+    0.984,
+    0.984
    ],
-   "lagMs": 90,
+   "lagMs": 0,
    "since": "8bb6c97159"
   },
   "it/tickdelay.it": {
@@ -1569,7 +1569,7 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    2.4,
+    2.43,
     0.38
    ],
    "spectral": [
@@ -1587,7 +1587,7 @@
     0.3
    ],
    "spectral": [
-    0.96,
+    0.963,
     0.99
    ],
    "lagMs": 0,
@@ -1597,11 +1597,11 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.27,
+    0.25,
     0.29
    ],
    "spectral": [
-    0.987,
+    0.986,
     0.99
    ],
    "lagMs": 0,
