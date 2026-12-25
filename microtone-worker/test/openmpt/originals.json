@@ -1,5 +1,5 @@
 {
- "commit": "c42f863016-dirty",
+ "commit": "6a660b1aed",
  "date": "2026-12-25",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -84,7 +84,7 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.37,
+    0.38,
     0.58
    ],
    "spectral": [
@@ -288,7 +288,7 @@
     0.943
    ],
    "lagMs": 0,
-   "since": "c42f863016-dirty"
+   "since": "6a660b1aed"
   },
   "it/InstrumentNumberChange.it": {
    "program": "it214",
@@ -322,7 +322,7 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.07,
+    0.08,
     0.14
    ],
    "spectral": [
@@ -812,12 +812,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.03,
-    0.03
+    0,
+    0
    ],
    "spectral": [
-    0.996,
-    0.996
+    0.999,
+    0.999
    ],
    "lagMs": 0,
    "since": "dbad6f09b4"
@@ -1317,11 +1317,11 @@
    "verdict": "pass",
    "level": [
     2.29,
-    2.23
+    2.25
    ],
    "spectral": [
     0.95,
-    0.951
+    0.952
    ],
    "lagMs": 0,
    "since": "dbad6f09b4"
@@ -1344,11 +1344,11 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.13,
+    1.14,
     1.25
    ],
    "spectral": [
-    0.989,
+    0.99,
     0.946
    ],
    "lagMs": 0,

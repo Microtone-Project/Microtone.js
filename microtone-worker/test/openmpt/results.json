@@ -1,5 +1,5 @@
 {
- "commit": "c42f863016",
+ "commit": "6a660b1aed",
  "date": "2026-12-25",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
@@ -57,7 +57,7 @@
     0.74
    ],
    "spectral": [
-    0.324,
+    0.32,
     0.967
    ],
    "lagMs": 0,
@@ -66,11 +66,11 @@
   "it/CarryNNA.it": {
    "verdict": "pass",
    "level": [
-    0.47,
+    0.48,
     0.09
    ],
    "spectral": [
-    0.998,
+    0.997,
     0.999
    ],
    "lagMs": 0,
@@ -118,11 +118,11 @@
   "it/EnvLoopEscape.it": {
    "verdict": "pass",
    "level": [
-    0.29,
+    0.31,
     0.13
    ],
    "spectral": [
-    0.998,
+    0.999,
     0.995
    ],
    "lagMs": 0,
@@ -262,11 +262,11 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.8,
+    5.73,
     0.16
    ],
    "spectral": [
-    0.871,
+    0.867,
     0.992
    ],
    "lagMs": 0,
@@ -301,12 +301,12 @@
   "it/InstrAfterMultisamplePorta.it": {
    "verdict": "fail",
    "level": [
-    15.06,
-    15.06
+    16.22,
+    16.22
    ],
    "spectral": [
-    0.47,
-    0.47
+    0.444,
+    0.444
    ],
    "lagMs": -100,
    "since": "b3b32e0980"
@@ -340,11 +340,11 @@
   "it/LinearSlides.it": {
    "verdict": "pass",
    "level": [
-    0.16,
+    0.14,
     0.16
    ],
    "spectral": [
-    0.998,
+    0.999,
     0.999
    ],
    "lagMs": 0,
@@ -744,28 +744,28 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    14.65,
-    20.41
+    14.01,
+    21.23
    ],
    "spectral": [
-    0.897,
-    0.663
+    0.865,
+    0.697
    ],
-   "lagMs": -100,
+   "lagMs": 100,
    "since": "8bb6c97159"
   },
   "it/RandomWaveform.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    5.11,
-    6.26
+    6.08,
+    6.64
    ],
    "spectral": [
-    0.995,
+    0.994,
     0.993
    ],
-   "lagMs": 0,
+   "lagMs": -50,
    "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
@@ -810,8 +810,8 @@
   "it/SCx-Reset.it": {
    "verdict": "pass",
    "level": [
-    0.04,
-    0.04
+    0.01,
+    0.01
    ],
    "spectral": [
     0.998,
@@ -1225,10 +1225,9 @@
   },
   "it/gxsmp.it": {
    "verdict": "pass",
-   "random": true,
    "level": [
-    0.32,
-    0.3
+    0.31,
+    0.08
    ],
    "spectral": [
     0.996,
@@ -1240,8 +1239,8 @@
   "it/gxsmp2.it": {
    "verdict": "pass",
    "level": [
-    0.72,
-    0.25
+    0.5,
+    0.24
    ],
    "spectral": [
     0.978,
@@ -1371,11 +1370,11 @@
    "verdict": "pass",
    "level": [
     2.1,
-    2.22
+    2.24
    ],
    "spectral": [
     0.951,
-    0.951
+    0.952
    ],
    "lagMs": 0,
    "since": "dbad6f09b4"
@@ -1396,7 +1395,7 @@
   "it/retrig.it": {
    "verdict": "approximate",
    "level": [
-    0.56,
+    0.55,
     1.57
    ],
    "spectral": [
@@ -1486,9 +1485,10 @@
   },
   "it/swing1.it": {
    "verdict": "pass",
+   "random": true,
    "level": [
-    0.14,
-    0.14
+    0.1,
+    0.1
    ],
    "spectral": [
     0.994,
@@ -1514,26 +1514,26 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.45,
-    6.45
+    7.24,
+    7.24
    ],
    "spectral": [
-    0.984,
-    0.984
+    0.945,
+    0.945
    ],
-   "lagMs": 0,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.29,
-    6.29
+    6.14,
+    6.14
    ],
    "spectral": [
-    0.941,
-    0.941
+    0.94,
+    0.94
    ],
    "lagMs": -90,
    "since": "c42f863016"
@@ -1542,12 +1542,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.87,
-    6.87
+    7.02,
+    7.02
    ],
    "spectral": [
-    0.951,
-    0.951
+    0.943,
+    0.943
    ],
    "lagMs": -90,
    "since": "8bb6c97159"
@@ -1566,10 +1566,10 @@
    "since": "17be99d76c"
   },
   "it/tremolo.it": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "random": true,
    "level": [
-    2.51,
+    2.45,
     0.38
    ],
    "spectral": [
@@ -1577,7 +1577,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "b3b32e0980"
+   "since": "6a660b1aed"
   },
   "it/vibrato-oldfx.it": {
    "verdict": "pass",
@@ -1587,7 +1587,7 @@
     0.3
    ],
    "spectral": [
-    0.96,
+    0.956,
     0.99
    ],
    "lagMs": 0,
@@ -1597,11 +1597,11 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.26,
+    0.28,
     0.29
    ],
    "spectral": [
-    0.982,
+    0.984,
     0.99
    ],
    "lagMs": 0,
