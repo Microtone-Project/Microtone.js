@@ -1192,6 +1192,7 @@ struct TaudVoice {
     bool invertOnRow;           /* S $F0xx stands on this row */
 
     int funkSpeed, funkMode, funkAccumulator;
+    bool funkOnRow;             /* Z $Ffxx stands on this row */
     int funkWalk, funkPos, funkWindow;
     int funkXfade, funkXfadeLen, funkXfadeOffset;
 

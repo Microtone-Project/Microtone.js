@@ -487,11 +487,11 @@ test("the snapshot's pan follows the panbrello LFO", () => {
 // Both now read the mixer's own voicePanByte.
 
 test("the snapshot's pan carries the instrument's pan swing", () => {
+  setRandomSource(makeSeededRandom(7)); // a throw that is not centre; an engine takes its seed as it is made
   const eng = makeEngine();
   eng.instruments[1].panSwing = 40; // ±40 units of random placement per note
   loadSong(eng, [{ row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_S, arg: 0x8080 }]);
   const snap = new Float64Array(SNAP_HEADER_SIZE + MAX_VOICES * SNAP_VOICE_STRIDE);
-  setRandomSource(makeSeededRandom(7)); // a throw that is not centre
   render(eng, 2);
   setRandomSource(null);
   const bias = voice0(eng).randomPanBias;

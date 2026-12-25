@@ -404,6 +404,7 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
         if ((rawArg & 0xf000) == 0xf000) {
             voice->funkMode = (rawArg >> 8) & 0xf;
             voice->funkSpeed = rawArg & 0xff;
+            voice->funkOnRow = true;
             break;
         }
         if ((rawArg & 0xf000) == 0xe000) {

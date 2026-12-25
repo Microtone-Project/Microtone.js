@@ -84,10 +84,10 @@
     "chase through Zeta_valley and Temjin_speaki": {
       "file": "assets/demo_projects/Zeta_valley.taud",
       "chunks": 1820,
-      "f32": "9c44bb7805f9f874216e0c0336cac72953b15e3648e2aa6d4a69aee6e7a34bf3",
-      "u8": "2f3c36b37204fdd58a997a8cfdffc586f89e59ba3e1b79a1a3481b2978292ce4",
-      "notes": "28ae6d81d51cda6375fb6299a75f09e2c89772d59768505f456d1997bb4994cb",
-      "peak": 0.85
+      "f32": "a711b4b038cded9a74d688d0e908531431e707d25b31d3aadc11f589091a124e",
+      "u8": "a5cb3fd4e2045809008dc394213d91e753e0a17f6abf96c62e2f3ea10eb0620c",
+      "notes": "b245f2c2f0736c4ee6cd39ffb426af67ed8c38a9e87f774336007b54a9759fc0",
+      "peak": 0.864
     },
     "start at a row without chasing": {
       "file": "assets/demo_projects/16uba_baion.taud",
@@ -204,9 +204,9 @@
     "the polyphony limit: tight, at its largest, lowered under sounding voices": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "chunks": 1900,
-      "f32": "40c82d34190c2c482a2d573854f014962cf826f916bbf27344ca32bf1f1f4b45",
-      "u8": "302d9be1c6ec930cf45cd6e37eac410c7f044faa7252728cf74b516f100b8dbb",
-      "notes": "982c76318404b5a47f04ae5648d2880a73eeef6bf2109f44abc398cfb37c2cec",
+      "f32": "b223af3dc0d674813d8bb041375c343fffb5c812c298672d04bf7108e08fd67c",
+      "u8": "b4b7d9b28c7e9ecda8bdefbecc5d4cf9f24991b1541264cd8a2a39bd53abb4fc",
+      "notes": "fac6256d522cf421977ce0cb2f1a29dc168f822358a1d9df0633ee42e168b221",
       "peak": 0.937
     },
     "the lane peak meters: on, drained by every snapshot, off and on again": {

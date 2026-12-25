@@ -1417,7 +1417,7 @@ A tick's work is done in two parts, at its two boundaries ([§2.2](#2-2-order-of
 
 ### The effects
 
-First, once at playhead scope: the invert loop's step ([§8.4](#8-4-invert-loop-and-funk-repeat)), on the ticks it counts. Then, for each foreground voice, in order:
+First, once at playhead scope: the invert loop's step and the funk-repeat walk ([§8.4](#8-4-invert-loop-and-funk-repeat)), on the ticks they count. Then, for each foreground voice, in order:
 
 1. If the voice is inactive, only the retrigger (step 13) can act on it.
 2. **Pitch slides** (`E`, `F` coarse) on ticks after the first, in the current tone mode.
@@ -1462,7 +1462,7 @@ For each foreground voice, in order:
 
 A note's first tick therefore plays the first value of each envelope, its second tick the value one tick in, and the pitch and the filter of a tick (step 14 above) read the envelopes as they stand at its start.
 
-Then, once per tick at playhead scope: the funk-repeat walk and the sample modifications. Finally the background voices' four envelopes and fadeouts, and fully faded ghosts are reaped.
+Then, once per tick at playhead scope: the sample modifications. Finally the background voices' four envelopes and fadeouts, and fully faded ghosts are reaped.
 
 ### 6.1 Auto-vibrato
 
@@ -1738,9 +1738,9 @@ The cubic overshoots between bytes: beside an edge into a flat run by 4⁄54 of 
 
 ### 8.4 Invert loop and funk repeat
 
-ProTracker's `EFx` is two effects that were never the same one. **Invert loop** (PT 1.1B onwards) is `S $F0xx` and grinds a progressive inversion through the loop's bytes; **funk repeat** (PT 1.0C, whose step body 1.1B threw away) is `Z $F0xx` and hops the loop itself through the sample, leaving every byte alone. They share the speed ladder — an 8-bit accumulator, a table of increments, one step whenever bit 7 of the sum is set, and a reset to zero rather than a subtraction, so the period is exact and free of jitter — and nothing else. Both step by the tick (the invert loop as the tick begins, before its other effects; the funk repeat as it ends), both are non-destructive here, and both **MAY** run on one voice at once.
+ProTracker's `EFx` is two effects that were never the same one. **Invert loop** (PT 1.1B onwards) is `S $F0xx` and grinds a progressive inversion through the loop's bytes; **funk repeat** (PT 1.0C, whose step body 1.1B threw away) is `Z $F0xx` and hops the loop itself through the sample, leaving every byte alone. They share the speed ladder — an 8-bit accumulator, a table of increments, one step whenever bit 7 of the sum is set, and a reset to zero rather than a subtraction, so the period is exact and free of jitter — and the ticks they count: every tick but a row's first, and that one too where the row holds the command itself, or is played again by a pattern delay. Nothing else is shared. Both step as the tick begins, before its other effects, both are non-destructive here, and both **MAY** run on one voice at once.
 
-**Invert loop** keeps a per-instrument bit mask over the loop region. On each step it toggles the mask bit at the current write position, which advances cyclically through the loop; sample bytes whose mask bit is set read inverted. It counts on every tick but a row's first; that one counts where the row holds the `S $F0xx`, and when a pattern delay plays the row again. The write position goes back to the loop's start wherever a row names an instrument — with a note, on a tone portamento, or alone — and **MUST** stay where it is under a note that names none. The speed and the accumulator persist, and no `S $F0xx` clears the accumulator.
+**Invert loop** keeps a per-instrument bit mask over the loop region. On each step it toggles the mask bit at the current write position, which advances cyclically through the loop; sample bytes whose mask bit is set read inverted. The write position goes back to the loop's start wherever a row names an instrument — with a note, on a tone portamento, or alone — and **MUST** stay where it is under a note that names none. The speed and the accumulator persist, and no `S $F0xx` clears the accumulator.
 
 The loop the mask covers is the **active** one — an Ixmp patch replaces the base record's loop points, and the mask is sized and indexed against whichever loop the voice is actually sounding. A step taken against a loop of another length than the mask's starts a fresh, cleared mask sized for that loop. A **read** against a loop of another length sees no inversion and **MUST NOT** change the mask: reading is free of side effects, so whether an engine visits its voices sample by sample or each voice over a whole span, every voice hears the same bytes. The mask is instrument-scope runtime state and **MUST** be cleared on a transport reset, or a replay will start from a scrambled sample.
 

@@ -511,7 +511,7 @@ void te_apply_tracker_row(TaudEngine *e)
         voice->slideMode = 0;
         voice->slideArg = 0;
         voice->volSlide = 0;
-        voice->invertOnRow = false;
+        voice->invertOnRow = voice->funkOnRow = false;
         voice->arpActive = false;
         voice->tremorOn = 0;
         voice->vibratoActive = false;

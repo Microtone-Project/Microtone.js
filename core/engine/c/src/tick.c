@@ -654,12 +654,20 @@ static void compose_voice(TaudEngine *e, TaudVoice *v, double pitch)
     te_refresh_voice_filter(e, v);
 }
 
-/* Invert loop (S $F0xx): a step on every tick but a row's first, which counts
- * on the row of the command and on a pattern delay's repeats. So the tracker
- * plays it: 1.1B (unpacked, $F4EC) and Detron's 2.3D ($14832) call it from the
- * later ticks' routine alone ($EC86, $1405E), before the tick's effects, and
- * EFx runs into it. The published playroutines, and the one 2.3D saves with an
- * executable module ($1795A), run it on the first tick as well. */
+/* Whether a tick counts for the invert loop (S $F0xx) and for the funk repeat
+ * (Z $Ffxx), ProTracker's EFx of 1.1B and of 1.0: every tick but a row's first,
+ * and that one on the row of the command and on a pattern delay's repeats. So
+ * the TRACKERS play it: 1.0C (unpacked, $C182), 1.1A ($F324), 1.1B ($F4EC) and
+ * Detron's 2.3D ($14832) call it from the later ticks' routine alone ($B9EA,
+ * $EACA, $EC86, $1405E), before the tick's effects, and EFx runs into it. The
+ * published playroutines, and the one 2.3D saves with an executable module
+ * ($1795A), run it on the first tick as well. */
+static bool efx_tick_counts(const TaudEngine *e, bool onRow)
+{
+    return e->tickInRow != 0 || e->patternDelayActive || onRow;
+}
+
+/* Invert loop (S $F0xx). */
 static void invert_loop_tick(TaudEngine *e)
 {
     int vi;
@@ -667,7 +675,7 @@ static void invert_loop_tick(TaudEngine *e)
         TaudVoice *voice = &e->voices[vi];
         TaudInst *inst;
         if (voice->invertSpeed == 0 || !voice->active) continue;
-        if (e->tickInRow == 0 && !e->patternDelayActive && !voice->invertOnRow) continue;
+        if (!efx_tick_counts(e, voice->invertOnRow)) continue;
         inst = &e->instruments[voice->instrumentId];
         if (voice->activeSampleLoopEnd <= voice->activeSampleLoopStart) continue;
         voice->invertAccumulator += voice->invertSpeed;
@@ -676,6 +684,30 @@ static void invert_loop_tick(TaudEngine *e)
             voice->invertAccumulator = 0;
             voice->invertWritePos = (voice->invertWritePos + 1) % loopLen;
             te_inst_toggle_invert_bit(inst, voice->invertWritePos, loopLen);
+        }
+    }
+}
+
+/* Funk repeat (Z $Ffxx): the pointer the loop's next restart takes. */
+static void funk_repeat_tick(TaudEngine *e)
+{
+    int vi;
+    for (vi = 0; vi < TOTAL_VOICES; vi++) {
+        TaudVoice *voice = &e->voices[vi];
+        int mode, loopStart, loopLen, sampleLen;
+        if (voice->funkSpeed == 0 || !voice->active) continue;
+        if (!efx_tick_counts(e, voice->funkOnRow)) continue;
+        mode = voice->activeLoopMode & 3;
+        if (mode != 1 && mode != 2) continue;
+        loopStart = voice->activeSampleLoopStart;
+        loopLen = voice->activeSampleLoopEnd - loopStart;
+        sampleLen = voice->activeSampleLength;
+        if (loopLen <= 0 || loopStart + loopLen > sampleLen) continue;
+        voice->funkAccumulator = (voice->funkAccumulator + voice->funkSpeed) & 0xff;
+        if ((voice->funkAccumulator & 0x80) != 0) {
+            voice->funkAccumulator = 0;
+            voice->funkWalk = te_funk_walk_step(voice->funkMode, voice->funkWalk, loopStart, loopLen, sampleLen);
+            voice->funkPos = te_funk_walk_pointer(e, voice->funkMode, voice->funkWalk, loopStart, loopLen, sampleLen);
         }
     }
 }
@@ -691,6 +723,7 @@ void te_apply_tick_effects(TaudEngine *e)
     int vi, i;
 
     invert_loop_tick(e);
+    funk_repeat_tick(e);
 
     for (vi = 0; vi < TOTAL_VOICES; vi++) {
         TaudVoice *voice = &e->voices[vi];
@@ -896,25 +929,6 @@ void te_apply_tracker_tick(TaudEngine *e)
      * runs the other three at their own frames. */
     e->psgQuarter = 0;
     te_psg_quarter_pass(e);
-
-    /* Funk repeat (Z $Ffxx). */
-    for (vi = 0; vi < TOTAL_VOICES; vi++) {
-        TaudVoice *voice = &e->voices[vi];
-        int mode, loopStart, loopLen, sampleLen;
-        if (voice->funkSpeed == 0 || !voice->active) continue;
-        mode = voice->activeLoopMode & 3;
-        if (mode != 1 && mode != 2) continue;
-        loopStart = voice->activeSampleLoopStart;
-        loopLen = voice->activeSampleLoopEnd - loopStart;
-        sampleLen = voice->activeSampleLength;
-        if (loopLen <= 0 || loopStart + loopLen > sampleLen) continue;
-        voice->funkAccumulator = (voice->funkAccumulator + voice->funkSpeed) & 0xff;
-        if ((voice->funkAccumulator & 0x80) != 0) {
-            voice->funkAccumulator = 0;
-            voice->funkWalk = te_funk_walk_step(voice->funkMode, voice->funkWalk, loopStart, loopLen, sampleLen);
-            voice->funkPos = te_funk_walk_pointer(e, voice->funkMode, voice->funkWalk, loopStart, loopLen, sampleLen);
-        }
-    }
 
     /* Sample modification (notefx 2 / 3), lane-clocked. */
     for (vi = 0; vi < TOTAL_VOICES; vi++) advance_sample_mod(e, &e->voices[vi]);

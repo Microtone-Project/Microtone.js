@@ -72,8 +72,8 @@
     "Temjin_speaki": {
       "file": "assets/demo_projects/Temjin_speaki.taud",
       "frames": 960000,
-      "u8": "d35595f45e254412f761f88960fd1bd296410041d73d33f2ec8c73eac96d6d38",
-      "f32": "074cf0f5181f6154f23e05ca1de7cd6e1e653c65d516c83115e244ac758b2264"
+      "u8": "69eb0870bdbb0b41980c06d5206f4fa58dcca6dd58dd2d337cdc2acbe45b6855",
+      "f32": "c4640556c49f89545656504d3faaac3b49ed67d29d42a337545ebc97724e4945"
     },
     "WHEN_AMBI": {
       "file": "test/corpus/WHEN_AMBI.taud",

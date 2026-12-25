@@ -18,6 +18,10 @@
 // the accumulator anywhere but on its own overflow — not on a note, not on a
 // speed change, not on `EF $0` — so the ladder is a running phase, not a
 // period counter.
+//
+// The CLOCK is the tracker's, not the published playroutine's: PT1.0 and
+// pt1.1a, unpacked, call mt_UpdateFunk ($C182, $F324) from the later ticks'
+// routine alone ($B9EA, $EACA), before the tick's effects.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -61,9 +65,10 @@ function makeEngine(ls = 100, le = 132, loopMode = 1) {
 
 /**
  * Row 0 sounds C4 on instrument 1; `rows` gives each row's [effect, arg] in
- * turn. `retrigger` re-sounds the note on every row that carries one.
+ * turn. `retrigger` re-sounds the note on every row that carries one. A `speed`
+ * above the ticks a test runs keeps it on row 0, where every tick counts.
  */
-function loadRows(eng, rows, retriggerRows = []) {
+function loadRows(eng, rows, retriggerRows = [], speed = 6) {
   const pat = new Uint8Array(512);
   for (let r = 0; r < 64; r++) { pat[r * 8 + 3] = 0xc0; pat[r * 8 + 4] = 0xc0; }
   pat[0] = 0x00; pat[1] = 0x50; pat[2] = 1;
@@ -79,7 +84,7 @@ function loadRows(eng, rows, retriggerRows = []) {
   cue[0] = 0x00; cue[1] = 0x00;
   eng.uploadCue(0, cue);
   eng.setBPM(0, 125);
-  eng.setTickRate(0, 6);
+  eng.setTickRate(0, speed);
   eng.setMasterVolume(0, 255);
   eng.setCuePosition(0, 0);
   eng.play(0);
@@ -88,6 +93,18 @@ function loadRows(eng, rows, retriggerRows = []) {
 function render(eng, samples) {
   const buf = new Uint8Array(SPAN * 2);
   for (let i = 0; i < Math.ceil(samples / SPAN); i++) eng.renderFrames(0, SPAN, buf);
+}
+
+/** From the start into the song's first tick: a step is taken as its tick
+ *  begins, so a tick is read from inside it. TICKs on from here stay inside. */
+const enter = (eng) => render(eng, 2 * SPAN);
+
+/** `read(voice)` inside each of the song's first `n` ticks. */
+function perTick(eng, n, read = (v) => v.funkPos) {
+  return Array.from({ length: n }, (_, i) => {
+    if (i) render(eng, TICK); else enter(eng);
+    return read(voiceOf(eng));
+  });
 }
 
 const voiceOf = (eng) => eng.playheads[0].trackerState.voices[0];
@@ -99,7 +116,7 @@ test("the window hops a WHOLE LOOP LENGTH per step (§3.2)", () => {
   const v = voiceOf(eng);
   assert.equal(v.funkPos, -1, "nothing has moved before the row runs");
 
-  render(eng, TICK);
+  enter(eng);
   assert.equal(v.funkSpeed, 0x80);
   assert.equal(v.funkPos, 132, "one step = one loop length, not one byte");
   render(eng, TICK * 3);
@@ -111,11 +128,8 @@ test("the walk snaps back to the LOOP START, not the sample start (§3.3)", () =
   // Successive positions 32 48 64 80 96 112 → 16, i.e. seven distinct blocks.
   const eng = makeEngine(16, 32);
   eng.instruments[1].sampleLength = 128;
-  loadRows(eng, [[0x23, 0xf080]]);
-  const v = voiceOf(eng);
-  const seen = [];
-  for (let i = 0; i < 9; i++) { render(eng, TICK); seen.push(v.funkPos); }
-  assert.deepEqual(seen, [32, 48, 64, 80, 96, 112, 16, 32, 48],
+  loadRows(eng, [[0x23, 0xf080]], [], 32);
+  assert.deepEqual(perTick(eng, 9), [32, 48, 64, 80, 96, 112, 16, 32, 48],
     "the last block visited is the last one that fits WHOLE, then back to 16");
 });
 
@@ -133,7 +147,8 @@ test("the window is what SOUNDS, and it follows the walk", () => {
   const eng = makeEngine(100, 132);
   loadRows(eng, [[0x23, 0xf080]]);
   const v = voiceOf(eng);
-  render(eng, TICK * 4);
+  enter(eng);
+  render(eng, TICK * 3);
   assert.equal(v.funkPos, 228);
   assert.ok(v.funkWindow >= 100, "the window has been latched at least once");
   assert.ok(v.samplePos >= v.funkWindow && v.samplePos < v.funkWindow + 32,
@@ -162,7 +177,8 @@ test("the accumulator is a running phase: nothing resets it (§2.1, §7.3)", () 
   const eng = makeEngine(100, 132);
   loadRows(eng, [[0x23, 0xf02b]]);
   const v = voiceOf(eng);
-  render(eng, TICK * 2);
+  enter(eng);
+  render(eng, TICK);
   assert.equal(v.funkAccumulator, 0x2b * 2, "two ticks of phase, unspent");
   assert.equal(v.funkPos, -1, "and no step yet");
   render(eng, TICK);
@@ -215,15 +231,26 @@ test("the ladder fires on the ticks §8.1 tabulates", () => {
   ];
   for (const [speed, tick] of LADDER) {
     const eng = makeEngine(100, 132);
-    loadRows(eng, [[0x23, 0xf000 | speed]]);
-    const v = voiceOf(eng);
-    render(eng, TICK * (tick - 1));
-    assert.equal(v.funkPos, -1,
-      `speed $${speed.toString(16)}: nothing before tick ${tick}`);
-    render(eng, TICK);
-    assert.equal(v.funkPos, 132,
-      `speed $${speed.toString(16)}: the first step lands on tick ${tick}`);
+    loadRows(eng, [[0x23, 0xf000 | speed]], [], 32);
+    assert.deepEqual(perTick(eng, tick), [...Array(tick - 1).fill(-1), 132],
+      `speed $${speed.toString(16)}: the first step lands on tick ${tick}, and nothing before it`);
   }
+});
+
+test("it steps on a row's later ticks, and on the first of the command's own row", () => {
+  // In blocks from the loop start; $80 steps on every tick that counts, and the
+  // invert loop's test (invertloop.test.js) has the same two rows of numbers.
+  const blocks = (rows, n) => {
+    const eng = makeEngine(100, 132);
+    loadRows(eng, rows);
+    return perTick(eng, n, (v) => v.funkPos < 0 ? 0 : (v.funkPos - 100) / 32);
+  };
+  assert.deepEqual(blocks([[0, 0], [0x23, 0xf080]], 24),
+    [0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 11, 11, 12, 13, 14, 15, 16]);
+  // A pattern delay (S $E100) plays its row again from the later ticks' routine,
+  // all six of them.
+  assert.deepEqual(blocks([[0, 0], [0x23, 0xf080], [0x1c, 0xe100]], 25).slice(12),
+    [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 17]);
 });
 
 test("nothing is written to the sample: the pool is untouched", () => {
@@ -242,7 +269,7 @@ test("the funk form of Z is live in a stereo song, and leaves the slide alone", 
   loadRows(eng, [[0x23, 0xf080]]);
   const v = voiceOf(eng);
   assert.equal(eng.getSurroundModel(0), 0, "a plain stereo song");
-  render(eng, TICK);
+  enter(eng);
   assert.equal(v.funkPos, 132, "…which ignores Z $0xxx but must not ignore Z $F0xx");
   assert.equal(v.spatialSlideActive, false);
   assert.equal(v.mem.z, 0, "the spatial slide's memory slot is not the funk speed");
@@ -328,9 +355,7 @@ test("the low two bits of $f size the hop: whole, half, quarter, eighth", () => 
     const eng = makeEngine(100, 132);
     loadRows(eng, [[0x23, 0xf080 | (mode << 8)]]);
     const v = voiceOf(eng);
-    const seen = [];
-    for (let i = 0; i < 3; i++) { render(eng, TICK); seen.push(v.funkPos); }
-    assert.deepEqual(seen, [100 + step, 100 + 2 * step, 100 + 3 * step],
+    assert.deepEqual(perTick(eng, 3), [100 + step, 100 + 2 * step, 100 + 3 * step],
       `$F${mode.toString(16)}80 hops by ${step}`);
     assert.equal(v.funkMode, mode, "the selector is channel state, like the speed");
   }
@@ -354,9 +379,7 @@ test("$f4..$f7 walk BACKWARD, and the first step goes to the top of the sample",
   // is the first thing it does, which is what makes the family audible at all.
   const eng = makeEngine(100, 132);
   loadRows(eng, [[0x23, 0xf480]]);
-  const v = voiceOf(eng);
-  const seen = [];
-  for (let i = 0; i < 3; i++) { render(eng, TICK); seen.push(v.funkPos); }
+  const seen = perTick(eng, 3);
   assert.deepEqual(seen, [100 + 27 * 32, 100 + 26 * 32, 100 + 25 * 32],
     "top of the walk (block 27 of 0…27), then down a block a step");
   assert.ok(seen[0] + 32 <= SAMPLE_LEN, "and the whole window still fits");
@@ -365,11 +388,8 @@ test("$f4..$f7 walk BACKWARD, and the first step goes to the top of the sample",
 test("a backward walk wraps at the bottom, not at zero", () => {
   const eng = makeEngine(16, 32);
   eng.instruments[1].sampleLength = 128;   // positions 16 32 48 64 80 96 112
-  loadRows(eng, [[0x23, 0xf480]]);
-  const v = voiceOf(eng);
-  const seen = [];
-  for (let i = 0; i < 8; i++) { render(eng, TICK); seen.push(v.funkPos); }
-  assert.deepEqual(seen, [112, 96, 80, 64, 48, 32, 16, 112],
+  loadRows(eng, [[0x23, 0xf480]], [], 32);
+  assert.deepEqual(perTick(eng, 8), [112, 96, 80, 64, 48, 32, 16, 112],
     "…and back to the top, never below the loop the instrument declares");
 });
 
@@ -379,9 +399,10 @@ test("changing $f mid-walk re-grids the pointer instead of jumping it", () => {
   const eng = makeEngine(100, 132);
   loadRows(eng, [[0x23, 0xf080], [0x23, 0xf180]]);
   const v = voiceOf(eng);
-  render(eng, ROW);                     // six whole-block steps: 100 + 6×32
+  enter(eng);
+  render(eng, TICK * 5);                // six whole-block steps: 100 + 6×32
   assert.equal(v.funkPos, 292);
-  render(eng, TICK);                    // first half-block step off 292
+  render(eng, TICK);                    // row 1's Z $F180: a half-block step off 292
   assert.equal(v.funkPos, 308, "292 is on the half grid too, so it just adds 16");
 });
 
@@ -398,18 +419,18 @@ test("a loop with no room to move is inert whatever $f says", () => {
 
 // The two random families are pinned through the engine's own seam (rng.js):
 // production draws from Math.random, the tests from a seeded mulberry32, and
-// the engine never calls Math.random itself.
+// the engine never calls Math.random itself. Their rows are long and hold the
+// command every time, so that every tick counts.
+
+const everyTick = (arg) => [Array(8).fill([0x23, arg]), [], 100];
 
 /** Run one walk with a seeded RNG and report every position it visited. */
 function walkPositions(mode, ticks, seed = 12345, ls = 100, le = 132) {
   setRandomSource(makeSeededRandom(seed));
   try {
     const eng = makeEngine(ls, le);
-    loadRows(eng, [[0x23, 0xf080 | (mode << 8)]]);
-    const v = voiceOf(eng);
-    const seen = [];
-    for (let i = 0; i < ticks; i++) { render(eng, TICK); seen.push(v.funkPos); }
-    return seen;
+    loadRows(eng, ...everyTick(0xf080 | (mode << 8)));
+    return perTick(eng, ticks);
   } finally {
     setRandomSource(null);
   }
@@ -420,15 +441,10 @@ test("$f8..$fB keep walking — the throw jitters the landing, not the walk", ()
   setRandomSource(makeSeededRandom(4242));
   try {
     const eng = makeEngine(100, 132);
-    loadRows(eng, [[0x23, 0xf880]]);
-    const v = voiceOf(eng);
+    loadRows(eng, ...everyTick(0xf880));
     const K = 27, reach = 4;
-    const walks = [], landed = [];
-    for (let i = 0; i < 200; i++) {
-      render(eng, TICK);
-      walks.push((v.funkWalk - 100) / 32);
-      landed.push((v.funkPos - 100) / 32);
-    }
+    const seen = perTick(eng, 200, (v) => [(v.funkWalk - 100) / 32, (v.funkPos - 100) / 32]);
+    const walks = seen.map((s) => s[0]), landed = seen.map((s) => s[1]);
     // The WALK is exactly Z $F080's, untouched by the randomness: one block a
     // step, wrapping home at the top.
     walks.forEach((w, i) => assert.equal(w, (i + 1) % (K + 1), `walk at step ${i}`));
@@ -452,13 +468,11 @@ test("the jitter is measured from the WALK, never from the last throw", () => {
   setRandomSource(makeSeededRandom(31337));
   try {
     const eng = makeEngine(100, 132);
-    loadRows(eng, [[0x23, 0xf880]]);
-    const v = voiceOf(eng);
+    loadRows(eng, ...everyTick(0xf880));
     let worst = 0, sweeps = 0, prevWalk = -1;
-    for (let i = 0; i < 600; i++) {
-      render(eng, TICK);
-      const walk = (v.funkWalk - 100) / 32;
-      worst = Math.max(worst, Math.abs((v.funkPos - 100) / 32 - walk));
+    for (const [at, pos] of perTick(eng, 600, (v) => [v.funkWalk, v.funkPos])) {
+      const walk = (at - 100) / 32;
+      worst = Math.max(worst, Math.abs((pos - 100) / 32 - walk));
       if (walk === 0 && prevWalk === 27) sweeps++;
       prevWalk = walk;
     }
@@ -526,7 +540,7 @@ test("Z $F0xx rewrites BOTH halves, so an old song's spelling still means mode 0
   const eng = makeEngine(100, 132);
   loadRows(eng, [[0x23, 0xf480], [0x23, 0xf080]]);
   const v = voiceOf(eng);
-  render(eng, TICK);
+  enter(eng);
   assert.equal(v.funkPos, 100 + 27 * 32, "row 0 walks backward from the top");
   render(eng, TICK * 5);                // the rest of row 0: five blocks down
   assert.equal(v.funkPos, 100 + 22 * 32);
@@ -551,7 +565,8 @@ test("the snapshot carries the selector, so the overlay can name and space it", 
   loadRows(eng, [[0x23, 0xf280]]);
   const f = new Float64Array(SNAP_FLOATS);
   const vField = (vi, k) => f[SNAP_HEADER_SIZE + vi * SNAP_VOICE_STRIDE + k];
-  render(eng, TICK * 3);
+  enter(eng);
+  render(eng, TICK * 2);
   fillSnapshotInto(eng, 0, f);
   assert.equal(vField(0, SNAP_V_FUNK_MODE), 2);
   const hop = vField(0, SNAP_V_FUNK_LEN) / (1 << (vField(0, SNAP_V_FUNK_MODE) & 3));
@@ -597,8 +612,8 @@ function makeStepEngine() {
 
 test("the hop is crossfaded, not cut — no step between two output samples", () => {
   const eng = makeStepEngine();
-  loadRows(eng, [[0x23, 0xf080]]);
-  // The first tick lands the walk on 132 and the next loop restart installs it,
+  loadRows(eng, [[0x23, 0xf040]]);
+  // The second tick lands the walk on 132 and the next loop restart installs it,
   // a little past output sample 640; a whole tick either side of that is plenty.
   const ts = eng.playheads[0].trackerState;
   ts.interpolationMode = INTERP_NONE;        // …again: play() re-reads it from the song flags
@@ -633,9 +648,9 @@ test("an ordinary loop wrap is NOT crossfaded — a plain looped sample is untou
 
 test("the crossfade reads the window the hop replaced, and lasts one grain", () => {
   const eng = makeEngine(100, 132);
-  loadRows(eng, [[0x23, 0xf080]]);
+  loadRows(eng, [[0x23, 0xf040]]);
   const v = voiceOf(eng);
-  // The walk steps on the tick; the window installs at the loop restart just
+  // The walk steps as tick 1 begins; the window installs at the loop restart just
   // after it, which is a few samples into the next chunk.
   render(eng, TICK + SPAN);
   assert.equal(v.funkPos, 132);

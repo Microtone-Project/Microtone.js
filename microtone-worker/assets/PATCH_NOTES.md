@@ -150,6 +150,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **MOD and S3M imports play much closer to ProTracker and Scream Tracker 3**, quirks included, measured against OpenMPT's own test modules.
 
 - Fixed: the invert loop, a MOD's `EFx` and Microtone's `S $F0xx`, ran too fast, by a fifth at speed 6 and by half at speed 3, and went back to the start of its loop at every note, so songs built on it sounded wrong. It now goes on through notes that have no instrument number and keeps ProTracker's pace. Songs of your own that use `S $F0xx` will sound different, and need no new import.
+- Fixed: funk repeat, `Z $Ffxx`, hopped on the first tick of every row too, where ProTracker 1.0 and 1.1A rest, so it ran a fifth too fast at speed 6 and twice too fast at speed 2. Songs of your own that use it will sound different; write the command on every row for a hop on every tick.
 - Tone portamento and vibrato in both formats now have their real speed and depth at every pitch. Low notes used to glide too fast and high notes too slowly, and the vibrato was as wide at the bottom of the keyboard as at the top.
 - Arpeggios are in tune: each note is within a third of a cent of its semitone, where it could be 25 cents out.
 - MOD: sample offsets, retriggers, sample changes without a note, finetune commands and notes delayed past their row now do what ProTracker does with them, and slides stop at the top and bottom of its range.

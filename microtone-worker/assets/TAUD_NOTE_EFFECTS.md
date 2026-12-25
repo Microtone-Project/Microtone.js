@@ -365,11 +365,11 @@ Glissando control (S $1x) snaps the output pitch to the nearest semitone after e
 For example, up from C4 to E4, slowly at first:
 
 ```
-C-4 01  .. ....
-E-4 ..  G $0010    the glide sets out
-... ..  D $0100    still gliding, and getting quieter
-... ..  G $0040    four times as fast from here on
-... ..  .. ....    still at $0040, until it reaches E-4
+C-4 01  .....
+E-4 ..  G0010    the glide sets out
+... ..  D0100    still gliding, and getting quieter
+... ..  G0040    four times as fast from here on
+... ..  .....    still at $0040, until it reaches E-4
 ```
 
 To stop a glide short of its note, give it a nearer one, or pause it where it stands with [`Z $D000`](#z-dxyz-plumbing-commands).
@@ -1843,7 +1843,7 @@ The middle nibble of the argument is **reserved**: the command is spelled `S $F
 
 The mask is indexed against the loop the instrument **declares**, and `Z $Ffxx` running on the same voice does not move it: the walked window is where the voice is reading, the mask is what the bytes there read as, and each keeps its own frame.
 
-The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical in 1.0C and 1.1B. Because the accumulator is **reset to zero** on overflow rather than reduced by `$80`, the remainder is discarded and the period is exactly `ceil($80 ÷ table_value)` ticks with no jitter — the table was chosen to make that a clean ladder. A tick here is an engine tick, so the step rate does **not** scale with the song's speed: a slower song simply spends more ticks per row and steps more often within it. For `S $F0xx` the ticks to count are the ones it runs on: five of the six in a row at speed 6.
+The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical in 1.0C and 1.1B. Because the accumulator is **reset to zero** on overflow rather than reduced by `$80`, the remainder is discarded and the period is exactly `ceil($80 ÷ table_value)` ticks with no jitter — the table was chosen to make that a clean ladder. A tick here is an engine tick, so the step rate does **not** scale with the song's speed: a slower song simply spends more ticks per row and steps more often within it. The ticks to count are the ones the two commands run on: five of the six in a row at speed 6.
 
 **Which ticks.** ProTracker answers this in two ways. The tracker itself, 1.1B as well as the later 2.3D, runs the invert loop on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine it published for games and demos runs it on every tick, a fifth faster at speed 6. Taud follows the tracker, since that is what the author of a module heard; OpenMPT and pt2-clone do too.
 
@@ -1986,19 +1986,20 @@ A repetition of the row under a pattern delay does not place them again. On a me
 
 **It needs a short loop, and the reason is arithmetic.** A step is only taken to a position where the whole window still fits before the end of the sample. A loop occupying the last `n` bytes of its sample therefore has nowhere to go: every candidate overshoots, and the effect is silent — not broken, just out of room, whatever `$f` says. ProTracker's manual said this as "*This command will need a short loop ($10,20,40,80 etc. bytes) to work*", and the arithmetic is why.
 
-**Which ProTracker effect this is.** ProTracker **1.0C**'s `E $Fx`, the original **Funk Repeat**, extended. Its `mt_UpdateFunk` added `2 × n_replen` — one loop length in bytes — to the lane's repeat pointer and wrote the result straight into Paula's `AUDxLC`; the sample data was never touched. 1.1A shipped the same help file and the same effect list (`EF- FunkRepeat … (add replen to repeat)`), and **1.1B replaced the step body** with the byte inverter that is `S $F0xx` here, keeping the handler, the ladder, the accumulator and every `funk` name — it did not even drop `n_reallength`, the field only Funk Repeat read, which is the clearest sign that one routine was swapped rather than a design revised. Invert Loop is therefore not a later reading of this effect; it is a different effect that inherited its slot.
+**Which ProTracker effect this is.** ProTracker **1.0C**'s `E $Fx`, the original **Funk Repeat**, extended. Its `mt_UpdateFunk` added `2 × n_replen` — one loop length in bytes — to the lane's repeat pointer and wrote the result straight into Paula's `AUDxLC`; the sample data was never touched. 1.1A plays it too, with the same routine, and shipped the same help file and the same effect list (`EF- FunkRepeat … (add replen to repeat)`); **1.1B replaced the step body** with the byte inverter that is `S $F0xx` here, keeping the handler, the ladder, the accumulator and every `funk` name — it did not even drop `n_reallength`, the field only Funk Repeat read, which is the clearest sign that one routine was swapped rather than a design revised. Invert Loop is therefore not a later reading of this effect; it is a different effect that inherited its slot.
 
 **Compatibility.** A ProTracker module cannot say which of the two its `E $Fx` meant: there is no version field and no flag, and the byte is identical. The scene settled on Invert Loop — everything from PT 2.x onward implements only that — so compilers **SHOULD** keep emitting `S $F0yy` (`yy = funk_table[x]`) for `E $Fx` and offer `Z $F0yy` as a deliberate choice for modules known to predate 1.1B. An engine **MUST NOT** guess between them. A compiler **MUST NOT** emit any other `$f`: the other fifteen walks have no ProTracker meaning and cannot be what a `.mod` intended. ST3, IT and FT2 implement none of it; FT2's own help lists `E $Fx` as "Funk it! (Not implemented)". Unique to Taud otherwise, and it has no memory slot: `Z $F000` is *off*, not a recall, and it does not disturb the memory `Z $0xxx` keeps.
 
-**Implementation.** Per-lane state: `funk_speed`, `funk_mode` (`$f`), an 8-bit `funk_accumulator`, the deterministic `funk_walk`, the pointer `funk_pointer` that the next restart will take (ProTracker's `n_wavestart`, and the same number as `funk_walk` for `$0`–`$7`) and the `funk_window` the voice is actually sounding, plus whatever the seam crossfade below needs (the reference engine keeps a countdown and the byte offset back to the window the hop replaced). The clock is `S $F0xx`'s ladder — same `funk_table`, same overflow test, same hard reset — counting every tick, a row's first included — so the ladder table in that entry serves both commands.
+**Implementation.** Per-lane state: `funk_speed`, `funk_mode` (`$f`), an 8-bit `funk_accumulator`, the deterministic `funk_walk`, the pointer `funk_pointer` that the next restart will take (ProTracker's `n_wavestart`, and the same number as `funk_walk` for `$0`–`$7`) and the `funk_window` the voice is actually sounding, plus whatever the seam crossfade below needs (the reference engine keeps a countdown and the byte offset back to the window the hop replaced). The clock is `S $F0xx`'s ladder — same `funk_table`, same overflow test, same hard reset, same ticks: all but a row's first, and that one too where the row itself holds the `Z $Ffxx` or is played again by a pattern delay. The ladder table in that entry serves both commands.
 
 ```
 hop        = max(1, loop_length >> (funk_mode AND 3))
 K          = floor((sample_length - loop_length - loop_start) / hop)
 position k = loop_start + k * hop,  for k = 0 … K
 
-on every tick, when funk_speed != 0 and the voice has a real forward or
-ping-pong loop that fits inside its sample:
+on every tick but a row's first, when funk_speed != 0 and the voice has a real
+forward or ping-pong loop that fits inside its sample; on that one too where the
+row itself holds the Z $Ffxx, or is played again by a pattern delay:
     funk_accumulator = (funk_accumulator + funk_speed) AND $FF
     if funk_accumulator AND $80:                      # bit 7 set = step
         funk_accumulator = 0                          # reset, NOT -= $80
@@ -2037,6 +2038,8 @@ With `$f = $0` the hop is one loop length, `K` is the number of whole blocks pas
 
 **The accumulator is a running phase, not a period counter.** ProTracker wrote `n_funkoffset` in exactly three places, all inside the step block: the add, the test and the clear. Nothing else ever touched it — not a note, not an instrument change, not a speed change, not `E $F0`. An engine **MUST** follow that: `Z $Ffxx` **MUST NOT** reset `funk_accumulator`, so the first step after a speed change lands at whatever interval the running phase leaves rather than a clean one. Implementing the ladder as "every N ticks" instead of as this accumulator gets the steady state right and this transient wrong.
 
+**Which ticks.** ProTracker's own programs, 1.0C and 1.1A, run the walk on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine published for 1.0C runs it on every tick, as 1.1B's does the invert loop, and Taud follows the tracker for both. So `$80` steps on five ticks of six at speed 6 and on every other tick at speed 2. For a step on every tick, write the command on every row.
+
 **The window changes only when the loop restarts.** Paula reloaded its internal pointer from `AUDxLC` at the loop wrap, so a step taken mid-block did nothing until that block finished, and the walk was heard as the loop moving *between* repeats. An engine **MUST** keep that: the pointer advances on the tick, the window it names takes effect at the next restart. Moving the window between two output samples instead is a step discontinuity in the middle of a grain that was still sounding. On a ping-pong loop the latch **MUST** happen at one end only (the reference engine latches on the way up), so one down-and-back counts as the single repeat it sounds like. This is what makes the fine hops usable: at `$3` the window moves an eighth of a loop at a time and is still only ever installed at a wrap.
 
 **The seam itself is crossfaded, not cut.** Latching at the restart puts the discontinuity somewhere defensible; it does not remove it. A loop point is continuous only because whoever set it chose it to be, and the walk lands where the arithmetic puts it — so the restart that installs a hop jumps the read into material with nothing to do with the material just playing, and between two output samples that is a **click**: one per hop, up to one per tick at `$xx = $80`. An engine **SHOULD** therefore crossfade the seam, exactly as it crossfades a sample modification's step ([§8.5 of the engine spec](TAUD_ENGINE_SPEC.md)): for a short window it reads the position through **both** the window the hop installed and the window it replaced — the same position offset by (old window − new window), which is what "the previous mapping" means here — and mixes them on a weight that falls on the **output** clock, one weight per output sample shared by both channels of a stereo sample.
@@ -2051,7 +2054,7 @@ The reference engine fades over 64 output samples (2 ms at the reference rate) *
 
 - **The whole window must fit.** PT compared the candidate against `sample_end − loop_length` computed with a *word* shift, so a sample of `$8000` words or more got a wrong limit; and where a module's loop ran past its sample, Paula would read whatever followed it in Chip RAM. The test above is the same one on exact arithmetic, and a conforming engine **MUST NOT** read outside the sample.
 - **A trigger resets the pointer.** PT re-seeded `n_wavestart` only when the row carried a **sample number**, so a bare note left the walk mid-sweep. Here the window is an offset into the voice's *active* sample view, which a trigger rebuilds — carrying it across would aim it into a sample it was never measured against.
-- **No per-row snap-back.** PT's `mt_SetDMA` rewrote `AUDxLC` from `n_loopstart` for all four lanes at the top of every row, undoing the previous row's walk, so the audible 1.0C effect was "home at the top of each row, then out to wherever the cursor has got to". That is a collision between two pieces of replayer plumbing, not the effect's design — the manual describes the free walk — so Taud does not reproduce it. A song that wants the stutter can write the walk against a pattern that re-triggers.
+- **No per-row snap-back.** PT rewrote `AUDxLC` from `n_loopstart` at the top of a row, undoing the previous row's walk, so the audible 1.0C effect was "home at the top of the row, then out to wherever the cursor has got to". The tracker did so for each channel whose cell held anything at all, and left the walk alone over empty cells; the published playroutine (`mt_SetDMA`) did it for all four channels on every row. That is a collision between two pieces of replayer plumbing, not the effect's design — the manual describes the free walk — so Taud does not reproduce it. A song that wants the stutter can write the walk against a pattern that re-triggers.
 
 **Other sample effects keep their own frame.** `S $F0xx`'s mask and the regions of `2 $sexy` / `3 $sexy` are indexed against the loop the instrument **declares**, and the walked window does not move them. Run the walk and the inverter together and the note hops into fresher and fresher material while the bytes under it are ground down; that is the intended composition of the two, not an accident to be corrected.
 

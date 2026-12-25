@@ -1213,15 +1213,16 @@ test("2/3 extended: $101 invert toggles the byte in what the voice actually PLAY
 });
 
 test("2/3 extended: $11x (invert, jittered) is audible the same way $101 is", () => {
+  // Seeded, and before the engine is made, which is when it takes its seed: on
+  // Math.random, about one walk in sixty toggles nothing in the first thousand
+  // bytes the scan below looks at.
+  setRandomSource(makeSeededRandom(1090));
   const eng = makeWideEngine();
   // $xuu = $110 (invertJit, reach rung 0 — the narrowest jitter), same clock.
   loadWideSong(eng, [
     { row: 0, note: 0x5000, inst: 1, effect: EffectOp.OP_3, arg: 0x0f11,
       effect2: EffectOp.OP_COLON, arg2: 0x0100 },
   ]);
-  // Seeded: on Math.random, about one walk in sixty toggles nothing in the
-  // first thousand bytes the scan below looks at.
-  setRandomSource(makeSeededRandom(1090));
   try { render(eng, 6); } finally { setRandomSource(null); }
   const inst = eng.instruments[1];
   const voice = voice0(eng);
