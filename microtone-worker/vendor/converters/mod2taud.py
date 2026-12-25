@@ -46,7 +46,7 @@ from taud_common import (
     TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y, TOP_Z, PLUMB_AT_LOOP,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set, note_pitch,
     half_up, TaudLane, looped_rows, settle_glides, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
-    flow_protracker, flow_taud, flow_segments, lay_out_walk, round_from, LaneCell, pack_lane,
+    flow_protracker, flow_fasttracker, flow_taud, follow_flow, LaneCell, pack_lane,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SQUARE, LFO_HALF, lfo_s_arg, TremoloRamp,
     d_arg_to_col, pt_slide_nibbles, resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
@@ -161,7 +161,7 @@ def parse_mod(data: bytes):
         samples.append(s)
 
     song_length = data[0x3B6]
-    # 0x3B7 = restart byte (unused by us)
+    # 0x3B7: the restart byte, FastTracker 2's order to go round to; ProTracker writes 127
     order_table = list(data[0x3B8:0x438])
 
     magic = data[0x438:0x43C]
@@ -223,6 +223,8 @@ def parse_mod(data: bytes):
                         effect = 0x3
                     elif effect == 0x6:
                         effect = 0x4
+                elif effect == 0xB and n_channels == 4:
+                    arg &= 0x7F         # ProTracker's song position is seven bits (1.1B $EB48)
                 cell = grid[ch][r]
                 cell.period     = period
                 cell.inst       = inst
@@ -254,6 +256,7 @@ def parse_mod(data: bytes):
     return {
         'title':      title,
         'samples':    samples,
+        'restart':       data[0x3B7],
         'order_list': order_table[:song_length],
         'order_full': order_table,
         'n_channels': n_channels,
@@ -1142,7 +1145,8 @@ class PTChannel:
 # ── The song, in the order it is played ──────────────────────────────────────
 
 def _flow_commands(grids: list, n_channels: int):
-    """What flow_protracker and flow_taud read of a row."""
+    """What flow_protracker and flow_taud read of a row: F00 stops the song in
+    ProTracker (1.1B $F0EC), and is nothing in Taud's reading."""
     def cmds(cue: int, row: int) -> list:
         out = []
         for ch in range(min(n_channels, len(grids[cue]))):
@@ -1155,22 +1159,33 @@ def _flow_commands(grids: list, n_channels: int):
                 out.append((ch, 'L', c.effect_arg & 0xF))
             elif c.effect == 0xE and c.effect_arg >> 4 == 0xE:
                 out.append((ch, 'E', c.effect_arg & 0xF))
+            elif c.effect == 0xF and c.effect_arg == 0:
+                out.append((ch, 'X', 0))
         return out
     return cmds
 
 
-def settle_row_delays(grids: list, n_channels: int) -> None:
+def _ft2_reading(held: list, grids: list, cue: int, row: int, n_channels: int) -> list:
+    """A row's commands as FastTracker 2 takes them, which writes the MODs of
+    more than four channels and plays them by its own rules (six-channel ones,
+    run in FT2.EXE): the last speed of the row counts, so F00 stops the song only
+    where it is that one."""
+    speeds = [c.effect_arg for c in (grids[cue][ch][row] for ch in range(n_channels)) if c.effect == 0xF and c.effect_arg < 0x20]
+    return [x for x in held if x[1] != 'X'] + ([(0, 'X', 0)] if speeds and not speeds[-1] else [])
+
+
+def settle_row_delays(grids: list, n_channels: int, strict: bool = True) -> None:
     """In-place: one EEx a row, the last (patternDelay: a later channel's
-    replaces it, EE0 included), where Taud takes the first; and beside a
-    pattern break the row after its target, the target itself being skipped
-    (tickReplayer steps the row once more when the delay is over)."""
+    replaces it, EE0 included), where Taud takes the first; and, ProTracker's
+    alone, beside a pattern break the row after its target, the target itself
+    being skipped (tickReplayer steps the row once more when the delay is over)."""
     for grid in grids:
         for r in range(PATTERN_ROWS):
             cells = [col[r] for col in grid[:n_channels]]
             held = [c for c in cells if c.effect == 0xE and c.effect_arg >> 4 == 0xE]
             for c in held[:-1]:
                 c.effect = c.effect_arg = 0
-            if not held or held[-1].effect_arg & 0xF == 0 or any(c.effect == 0xB for c in cells):
+            if not strict or not held or held[-1].effect_arg & 0xF == 0 or any(c.effect == 0xB for c in cells):
                 continue
             for c in cells:
                 if c.effect == 0xD and pt_break_row(c.effect_arg) + 1 < PATTERN_ROWS:
@@ -1178,7 +1193,7 @@ def settle_row_delays(grids: list, n_channels: int) -> None:
                     c.effect_arg = (row // 10 << 4) | row % 10
 
 
-def _out_of_flow(cell, repeats: int):
+def _out_of_flow(cell, repeats: int, _recalled=None):
     """A copy of a cell with no jump, break or pattern loop, its row delay
     `repeats` long (lay_out_walk)."""
     cell = copy.copy(cell)
@@ -1503,7 +1518,9 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
     patterns = [copy.deepcopy(patterns_template[src]) for src in cue_list]
     cue_orders = list(range(len(patterns)))
 
-    # Bxx remap, cue by cue.
+    # Bxx remap, cue by cue. Past the end ProTracker goes on in the first order,
+    # FastTracker 2 in the one the header restarts at.
+    home = 0 if strict else pos_to_cue.get(mod['restart'], 0)
     crossings = 0
     for grid in patterns:
         for ch in range(min(n_channels, len(grid))):
@@ -1513,40 +1530,32 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
                         row.effect_arg = pos_to_cue[row.effect_arg] & 0xFF
                     else:
                         crossings += 1
-                        row.effect_arg = 0
+                        row.effect_arg = home
     if crossings:
-        vprint(f"  warning: [{song_label}]: {crossings} Bxx target(s) cross "
-               f"subsong boundary; clamped to cue 0")
+        vprint(f"  warning: [{song_label}]: {crossings} Bxx target(s) past the end or "
+               f"across a subsong's; aimed at cue {home}")
 
     # ── The walk ──
     speed, tempo = find_initial_bpm_speed(patterns, cue_orders)
     if strict:
         tempo = 125         # its first tick, whatever row 0 says (_tempo_a_tick_late)
-    lengths, back = [PATTERN_ROWS] * len(patterns), None
-    theirs = flow_protracker(_flow_commands(patterns, n_channels), len(patterns)) if patterns else None
-    if strict:
-        settle_row_delays(patterns, n_channels)
-    else:
-        # A later tracker's module: its recalls remember, and a note delayed
-        # past its row moves to the next.
-        resolve_pt_recalls(patterns, cue_orders, n_channels)
-        relocate_late_note_delays(patterns, cue_orders, n_channels, speed)
-    ours = flow_taud(_flow_commands(patterns, n_channels), len(patterns)) if patterns else None
-    turn = round_from(theirs, ours, _flow_commands(patterns, n_channels)) if strict else None
-    if strict and theirs and ours and theirs != ours and not turn:
-        n = len(flow_segments(*theirs))
-        if n <= 1024:
-            vprint(f"  [{song_label}] its jumps, breaks and loops are not Taud's: "
-                   f"laid out in the order they are played, {n} cues")
-            patterns, lengths, back = lay_out_walk(patterns, *theirs, n_channels, ModRow, _out_of_flow)
-            walk = [(c, r, 0) for c, n in enumerate(lengths) for r in range(n)]
-            held = _flow_commands(patterns, n_channels)
-            walk = [(c, r, next((v for _, k, v in held(c, r) if k == 'E'), 0)) for c, r, _ in walk]
-        else:
-            vprint(f"  warning: [{song_label}] the song is played in {n} pieces; left as written")
-            walk = ours[0]
-    else:
-        walk = ours[0] if ours else [(c, r, 0) for c in range(len(patterns)) for r in range(PATTERN_ROWS)]
+    lengths, jump = [PATTERN_ROWS] * len(patterns), None
+    if patterns:
+        cmds = _flow_commands(copy.deepcopy(patterns), n_channels)
+        theirs = flow_protracker(cmds, len(patterns)) if strict else flow_fasttracker(
+            lambda cue, row: _ft2_reading(cmds(cue, row), patterns, cue, row, n_channels), list(range(len(patterns))),
+            dict.fromkeys(range(len(patterns)), PATTERN_ROWS), home)
+        settle_row_delays(patterns, n_channels, strict)
+        if not strict:
+            # A later tracker's module: its recalls remember, and a note delayed
+            # past its row moves to the next.
+            resolve_pt_recalls(patterns, cue_orders, n_channels)
+            relocate_late_note_delays(patterns, cue_orders, n_channels, speed)
+        laid, jump = follow_flow(theirs, _flow_commands(patterns, n_channels), {i: (g, PATTERN_ROWS) for i, g in enumerate(patterns)},
+                                 n_channels, ModRow, _out_of_flow, song_label)
+        if laid:
+            patterns, lengths = [g for g, _ in laid], [n for _, n in laid]
+    walk = flow_taud(_flow_commands(patterns, n_channels), len(patterns), lengths)[0] if patterns else []
     cue_orders = list(range(len(patterns)))
     tempo = max(25, min(280, tempo))
     bpm_stored = (tempo - 25) & 0xFF
@@ -1554,13 +1563,11 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
 
     cells = play_through(patterns, lengths, walk, mod['samples'], variants, strict,
                          n_channels, speed, tempo)
-    if back is not None:
-        last = [cells[-1][ch][lengths[-1] - 1] for ch in range(n_channels)]
-        if not any(c.add(TOP_B, back) for c in last):
-            last[-1].fx[1] = (TOP_B, back)
-    if turn:                    # beside the C, or on a lane with room
-        any(c.add(TOP_B, 0) for c in sorted((cells[turn[0]][ch][turn[1]] for ch in range(n_channels)),
-                                            key=lambda c: all(op != TOP_C for op, _ in c.fx)))
+    if jump:                    # beside the C, or on a lane with room
+        cue, row, to = jump
+        there = sorted((cells[cue][ch][row] for ch in range(n_channels)), key=lambda c: all(op != TOP_C for op, _ in c.fx))
+        if not any(c.add(TOP_B, to) for c in there):
+            there[-1].fx[1] = (TOP_B, to)
 
     P_used = len(patterns)
     pat_bin = bytearray()

@@ -3225,7 +3225,7 @@ test("a global volume slide moves as many of Taud's 255 as of the tracker's own"
     { row: 1, ch: 0, cmd: W, info: 0x0c }, { row: 2, ch: 1, cmd: W, info: 0x01 }]] });
   muted[0x41] |= 0x80;
   const lanes = parseTaud(convert("mute.it", { bytes: muted }));
-  assert.deepEqual([0, 1, 2].map((r) => laneCells(lanes, 1)[r]).map((c) => [c.note, c.op]), [[0, 0], [0, TW], [0, 0]], "never a muted channel's");
+  assert.deepEqual([0, 1, 2].map((r) => laneCells(lanes, 1)[r]).map((c) => [c.note, c.op]), [[0, 0], [0, TW], [0, TW]], "of a muted channel the commands alone (IT.EXE slides by its W)");
   // XM's is 0…64, its up wins, and an $F is a speed.
   const xm = xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, 0, 0x11, 0x02], 2: [0, 0, 0, 0x11, 0], 3: [0, 0, 0, 0x11, 0x31] });
   assert.deepEqual([1, 2, 3].map((r) => xm[r].fx), [[[TW, 0x0800]], [[TW, 0x0800]], [[TW, 0xc000]]]);
@@ -3560,7 +3560,7 @@ test("s3m2taud: a 16-bit sample keeps all its frames, a volume over 64 does noth
   assert.deepEqual(cells[1].fx, []);
   assert.deepEqual(cells[2].fx, [[0x1f, from64(32) << 8]]);
   assert.deepEqual(cells[3].fx, [], "a tempo below 32 is none");
-  assert.deepEqual(cells[4].fx, [[0x0c, 0]], "a break past row 63 goes to the first");
+  assert.deepEqual(cells[4].fx, [], "a break past row 63 is none (ST3.EXE cs:3DFC)");
 });
 
 test("s3m2taud: a channel has one place, and every way to move it writes the panning column", () => {

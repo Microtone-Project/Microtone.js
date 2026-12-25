@@ -69,7 +69,7 @@ from taud_common import (
     pcol_set, pcol_fine, note_pitch, half_up,
     LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, settle_roll_volumes, taud_roll, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
     global_slide_args,
-    flow_screamtracker, flow_taud, flow_segments, lay_out_walk, round_from,
+    flow_screamtracker, flow_taud, follow_flow,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SINE, LFO_RAMP_DOWN, LFO_RANDOM, LFO_SQUARE_DOWN, LFO_HALF, lfo_s_arg,
     LFO_RAMP_UP, LFO_SQUARE_UP,
@@ -281,9 +281,11 @@ class S3MRow:
         self.effect_arg = 0
 
 def parse_patterns(data: bytes, h: S3MHeader) -> list:
-    """Returns list[pat_idx] of list[channel][row] → S3MRow."""
+    """Returns list[pat_idx] of list[channel][row] → S3MRow. An order may name a
+    pattern the file has not got: 64 blank rows (heard in ST3.EXE)."""
     patterns = []
-    for pi, ptr in enumerate(h.pat_ptrs):
+    missing = max((o for o in h.order_list if o < S3M_ORDER_SKIP), default=-1) + 1 - h.pat_count
+    for pi, ptr in enumerate(h.pat_ptrs + [0] * missing):
         # 32 channels × 64 rows
         grid = [[S3MRow() for _ in range(PATTERN_ROWS)] for _ in range(32)]
         if ptr == 0 or ptr + 2 > len(data):
@@ -365,10 +367,11 @@ def st3_vibrato_s_arg(x: int) -> int:
     return st3_lfo_s_arg(3, x)
 
 
-def st3_break_row(arg: int) -> int:
-    """Cxx is a decimal row; past the pattern's end it is the first."""
+def st3_break_row(arg: int):
+    """Cxx is a decimal row. One that is not, or is past the pattern's end, is no
+    break at all (ST3.EXE cs:3DEA…3E08): None."""
     row = (arg >> 4) * 10 + (arg & 0xF)
-    return row if row < PATTERN_ROWS else 0
+    return row if arg >> 4 < 10 and arg & 0xF < 10 and row < PATTERN_ROWS else None
 
 
 def encode_effect(cmd: int, arg: int, rules) -> tuple:
@@ -445,6 +448,7 @@ OUT_OF_PLACE = 34
 
 
 EFF_HELD = -1               # a command that does nothing, and lets nothing else back in
+EFF_STOP = -2               # BFF: the song stops where the pattern is left (cs:3DDD, 44EB)
 
 
 class S3MRules:
@@ -1116,6 +1120,9 @@ def settle_rows(grids: list, order: list) -> None:
     for grid in grids:
         for r in range(PATTERN_ROWS):
             cells = [grid[ch][r] for ch in order]
+            for c in cells:
+                if c.effect == EFF_C and st3_break_row(c.effect_arg) is None:
+                    c.effect = 0
             for groups in ([c for c in cells if c.effect == EFF_A and c.effect_arg],
                            [c for c in cells if c.effect == EFF_T and c.effect_arg >= 0x20],
                            [c for c in cells if c.effect == EFF_B],
@@ -1131,27 +1138,37 @@ def settle_rows(grids: list, order: list) -> None:
 
 def _flow_commands(grids: list, order: list):
     """What flow_screamtracker and flow_taud read of a row."""
+    recalls = any(c.effect == EFF_S and not c.effect_arg for grid in grids for ch in order for c in grid[ch])
+
     def cmds(cue: int, row: int) -> list:
         out = []
         for ch in order:
             c = grids[cue][ch][row]
+            if recalls and c.effect_arg:
+                out.append((ch, 'M', c.effect_arg))         # one memory for every effect
             if c.effect == EFF_B:
                 out.append((ch, 'B', c.effect_arg))
             elif c.effect == EFF_C:
                 out.append((ch, 'C', st3_break_row(c.effect_arg)))
+            elif c.effect == EFF_STOP:
+                out.append((ch, 'X', 0))
             elif _is_s(c, 0xB):
                 out.append((ch, 'L', c.effect_arg & 0xF))
             elif _is_s(c, 0xE):
                 out.append((ch, 'E', c.effect_arg & 0xF))
+            elif c.effect == EFF_S and not c.effect_arg:
+                out.append((ch, 'S', 0))
         return out
     return cmds
 
 
-def _out_of_flow(cell, repeats: int):
+def _out_of_flow(cell, repeats: int, recalled=None):
     """A copy of a cell with no jump, break or pattern loop, its row delay
     `repeats` long (lay_out_walk). The parameter stays: ST3 remembers it."""
     cell = copy.copy(cell)
-    if cell.effect in (EFF_B, EFF_C) or _is_s(cell, 0xB):
+    if recalled is not None:
+        cell.effect_arg = recalled
+    if cell.effect in (EFF_B, EFF_C, EFF_STOP) or _is_s(cell, 0xB):
         cell.effect = 0
     elif _is_s(cell, 0xE):
         cell.effect_arg = 0xE0 | min(15, repeats)
@@ -1430,13 +1447,17 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         cue_list.append(order)
     pats = [copy.deepcopy(patterns_template[src]) for src in cue_list]
 
-    # Bxx remap: target source-position → cue-index. Cross-subsong jumps
-    # clamp to cue 0 (loop the subsong rather than jump out of bounds).
+    # Bxx remap: target source-position → cue-index, past any marker. Cross-subsong
+    # jumps clamp to cue 0 (loop the subsong rather than jump out of bounds).
     crossings = 0
     for grid in pats:
         for ch in range(min(32, len(grid))):
             for row in grid[ch]:
-                if row.effect == EFF_B:
+                if row.effect == EFF_B and row.effect_arg == 0xFF:
+                    row.effect = EFF_STOP
+                elif row.effect == EFF_B:
+                    while row.effect_arg < h.order_count and h.order_list[row.effect_arg] == S3M_ORDER_SKIP:
+                        row.effect_arg += 1
                     if row.effect_arg in pos_to_cue:
                         row.effect_arg = pos_to_cue[row.effect_arg] & 0xFF
                     else:
@@ -1450,22 +1471,17 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     speed, tempo = find_initial_bpm_speed(pats, h.initial_speed, h.initial_tempo)
     order = st3_order(h, active_channels)
     settle_rows(pats, order)
-    lengths, back = [PATTERN_ROWS] * len(pats), None
-    theirs = flow_screamtracker(_flow_commands(pats, order), len(pats)) if pats else None
-    ours = flow_taud(_flow_commands(pats, active_channels), len(pats)) if pats else None
-    walk = ours[0] if ours else [(c, r, 0) for c in range(len(pats)) for r in range(PATTERN_ROWS)]
-    turn = round_from(theirs, ours, _flow_commands(pats, order))
-    if theirs and ours and theirs != ours and not turn:
-        n = len(flow_segments(*theirs))
-        if n <= 1024:
-            vprint(f"  [{song_label}] its jumps, breaks and loops are not Taud's: "
-                   f"laid out in the order they are played, {n} cues")
-            pats, lengths, back = lay_out_walk(pats, *theirs, 32, S3MRow, _out_of_flow)
-            held = _flow_commands(pats, active_channels)
-            walk = [(c, r, next((v for _, k, v in held(c, r) if k == 'E'), 0))
-                    for c, count in enumerate(lengths) for r in range(count)]
-        else:
-            vprint(f"  warning: [{song_label}] the song is played in {n} pieces; left as written")
+    lengths, jump = [PATTERN_ROWS] * len(pats), None
+    walk = []
+    if pats:
+        ends = {cue for pos, cue in pos_to_cue.items()          # an end marker behind it: only a jump goes past
+                if next((o for o in h.order_list[pos + 1:] if o != S3M_ORDER_SKIP), S3M_ORDER_END) == S3M_ORDER_END}
+        theirs = flow_screamtracker(_flow_commands(pats, order), len(pats), last=ends)
+        laid, jump = follow_flow(theirs, _flow_commands(pats, order), {i: (g, PATTERN_ROWS) for i, g in enumerate(pats)},
+                                 32, S3MRow, _out_of_flow, song_label, _flow_commands(pats, active_channels))
+        if laid:
+            pats, lengths = [g for g, _ in laid], [n for _, n in laid]
+        walk = flow_taud(_flow_commands(pats, active_channels), len(pats), lengths)[0]
     tempo = max(25, min(280, tempo))
     bpm_stored = (tempo - 25) & 0xFF
     vprint(f"  [{song_label}] initial speed={speed}, tempo(BPM)={tempo}")
@@ -1474,13 +1490,11 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     P_used = len(pats)
     cells = play_through(pats, lengths, walk, instruments, rules, active_channels,
                          [channel_pan(h, ch) for ch in active_channels], speed, tempo)
-    if back is not None and C:
-        last = [lane[lengths[-1] - 1] for lane in cells[-1]]
-        if not any(c.add(TOP_B, back) for c in last):
-            last[-1].fx[1] = (TOP_B, back)
-    if turn and C:              # beside the C, or on a lane with room
-        any(c.add(TOP_B, 0) for c in sorted((lane[turn[1]] for lane in cells[turn[0]]),
-                                            key=lambda c: all(op != TOP_C for op, _ in c.fx)))
+    if jump and C:              # beside the C, or on a lane with room
+        cue, row, to = jump
+        there = sorted((lane[row] for lane in cells[cue]), key=lambda c: all(op != TOP_C for op, _ in c.fx))
+        if not any(c.add(TOP_B, to) for c in there):
+            there[-1].fx[1] = (TOP_B, to)
 
     # Pattern bin: one pattern per cue and lane, merged by the dedupe below.
     pat_bin = bytearray()

@@ -1712,7 +1712,7 @@ Every other argument is **RESERVED** and does nothing. The write is the **instru
 
 **Compatibility.** ST3 `SBx` maps directly. ProTracker `E6x` maps to Taud `S $Bx00`.
 
-ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's (`mod2taud` and `s3m2taud` do).
+ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's, as the module compilers do ([Conversion Notes](TAUD_CONVERSION_NOTES.md)).
 
 **Implementation.** State per lane: `loop_start_row` (defaulting to 0 at each pattern entry) and `loop_count` (defaulting to 0).
 

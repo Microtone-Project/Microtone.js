@@ -108,6 +108,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - XM: the pattern after an `E6x` loop starts at the row the loop began at, as FastTracker 2 plays it. This is its well-known `E60` bug, and a `D00` on the last row undoes it, as it does there.
 - The manual and the specifications now call what opens modules, MIDI files and AdLib songs a **compiler**, which is what it has become: it follows a song's jumps, breaks and loops as its tracker does, and writes a loop out in full where Microtone would go round it differently.
 - Fixed: a module could be split into two songs at a pattern that is left by a break but has a jump on its last row.
+- Fixed: in an imported `.mod`, `.s3m`, `.xm` or `.it` whose jumps, breaks, pattern loops and pattern delays run into each other, patterns could play in another order than in the original. The order is now exactly the tracker's, checked against ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker themselves; a loop that never ends there never ends here either.
+- MOD and XM: `F00` ends the song on its row, as in ProTracker and FastTracker 2. A `.mod` with more than four channels now follows FastTracker 2's rules for jumps and loops, its restart position too.
+- S3M: a break to a row past 63 is ignored and `BFF` ends the song, as in Scream Tracker 3.
+- Fixed: in an imported `.it`, the speed, tempo, global volume and jumps written on a muted channel were lost with its notes. Impulse Tracker mutes the notes alone.
+- Fixed: an order that names a pattern the `.s3m`, `.xm` or `.it` file does not contain was left out. It now plays 64 empty rows, as in the original, so a last note can ring out.
 - XM: a note without an instrument number no longer starts the volume and panning envelopes over, and one after a key-off goes on fading, as in FastTracker 2. An instrument number alone starts them over, and `Lxx` (set envelope position) works.
 - Fixed: looping envelopes in an imported `.xm` ran slow, by a tick each time round: an 8-tick wobble took 9. Loops with a sustain point on their end, or behind it, now play as in FastTracker 2 too.
 - XM and IT: every envelope point now comes on its own tick. About half of them used to come one tick late.

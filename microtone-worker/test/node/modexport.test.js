@@ -129,7 +129,8 @@ test("an imported module exports as the same bytes", async () => {
       },
       {
         "0:0": [P[20], 1, 0, 0], "0:1": [P[21], 2, 0, 0], "0:2": [P[22], 1, 0, 0], "0:3": [P[23], 2, 0, 0],
-        "8:0": [0, 0, 0xe, 0x60], "16:0": [0, 0, 0xe, 0x62],
+        // (Behind row 16, where the break comes in: a loop entered past its E60 goes elsewhere the second time round.)
+        "18:0": [0, 0, 0xe, 0x60], "26:0": [0, 0, 0xe, 0x62],
       },
     ],
   });

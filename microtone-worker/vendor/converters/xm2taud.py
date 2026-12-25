@@ -53,7 +53,7 @@ import sys
 
 from taud_common import (
     TUNING_C9, TUNING_FT2, fit_rate,
-    resolve_row_jumps, flow_fasttracker, follow_flow, write_jump,
+    resolve_row_jumps, flow_fasttracker, follow_flow, write_jump, set_aside, put_back,
     dnv_from_volume64, pt_slide_nibbles, pt_volume_slide,
     set_verbose, vprint,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
@@ -280,6 +280,10 @@ def parse_patterns(data: bytes, h: XMHeader, patterns_offset: int):
 
         patterns.append((grid, rows))
         off = body_off + packed_sz
+    # An order may name a pattern the file has not got: 64 blank rows (heard in FT2.EXE).
+    while h.pattern_count <= max((o for o in h.order_list[:h.order_count] if o < 0xFE), default=-1):
+        patterns.append(([[XMRow() for _ in range(64)] for _ in range(h.channels)], 64))
+        h.pattern_count += 1
     return patterns, off
 
 
@@ -2945,14 +2949,15 @@ def follow_ft2_flow(per_pos: list, playable: list, h: XMHeader, label: str) -> t
     outlives its pattern, a break in the last order goes on in the one to restart
     at, and a pattern longer than 64 rows is more than one cue.
 
-    Returns (per_pos, playable, jump) — as they were, or a pattern a cue in play
-    order with no flow commands left; `jump` is write_jump's, or None."""
+    Returns (per_pos, playable, jump, aside) — as they were but for the rows
+    set_aside, or a pattern a cue in play order with no flow commands left;
+    `jump` is write_jump's, or None."""
     pats = {pos: per_pos[i] for i, pos in enumerate(playable) if per_pos[i][1] > 0}
     if not pats:
-        return per_pos, playable, None
+        return per_pos, playable, None, []
 
-    def held(pos, row):
-        out = []
+    def held(pos, row, twice=True):
+        out, speed = [], 1
         for ch, col in enumerate(pats[pos][0]):
             cell = col[row] if row < len(col) else None
             if cell is None:
@@ -2960,21 +2965,32 @@ def follow_ft2_flow(per_pos: list, playable: list, h: XMHeader, label: str) -> t
             if cell.effect == 0x0B:
                 val = cell.effect_arg
                 out.append((ch, 'B', val if val in pats else next(iter(pats))))
+            elif cell.volcol == 0xA0 and twice and (cell.effect == 0x0D or cell.effect == 0x0E and cell.effect_arg == 0xD0):
+                # S0 beside it runs an effect twice, the second time with what is left of it: Dxy goes to
+                # row y, ED0 to row 0 (cs:084A)
+                out.append((ch, 'C', cell.effect_arg & 0xF))
             elif cell.effect == 0x0D:
                 out.append((ch, 'C', ft2_break_row(cell.effect_arg)))
             elif cell.effect == 0x0E and cell.effect_arg >> 4 in (0x6, 0xE):
                 out.append((ch, 'L' if cell.effect_arg >> 4 == 0x6 else 'E', cell.effect_arg & 0xF))
-        return out
+            elif cell.effect == 0x0F and cell.effect_arg < 0x20:
+                speed = cell.effect_arg
+        return out if speed else out + [(0, 'X', 0)]        # the last speed counts
 
-    def out_of_flow(cell, _repeats):
+    def out_of_flow(cell, repeats, _recalled=None):
         cell = copy.copy(cell)
         if cell.effect in (0x0B, 0x0D) or (cell.effect == 0x0E and cell.effect_arg >> 4 == 0x6):
             cell.effect = cell.effect_arg = 0
+        elif cell.effect == 0x0E and cell.effect_arg >> 4 == 0xE:
+            cell.effect_arg = 0xE0 | min(15, repeats)
         return cell
 
     walk = flow_fasttracker(held, list(pats), {pos: rows for pos, (_, rows) in pats.items()}, h.restart_pos)
-    laid, jump = follow_flow(walk, held, pats, h.channels, XMRow, out_of_flow, label)
-    return (per_pos, playable, jump) if laid is None else (laid, list(range(len(laid))), jump)
+    laid, jump = follow_flow(walk, held, pats, h.channels, XMRow, out_of_flow, label, lambda pos, row: held(pos, row, False))
+    if laid:
+        return laid, list(range(len(laid))), jump, []
+    index = {pos: i for i, pos in enumerate(playable)}
+    return per_pos, playable, jump, set_aside(per_pos, {(index[pos], row) for pos, row, _ in walk[0]}, XMRow)
 
 
 def _build_song_payload_xm(h: XMHeader, patterns_template: list,
@@ -2999,7 +3015,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
                 and h.order_list[pos] < len(patterns_template)]
     per_pos = [copy.deepcopy(patterns_template[h.order_list[pos]]) for pos in playable]
     aim_jumps_xm(per_pos, playable, h)
-    per_pos, playable, jump = follow_ft2_flow(per_pos, playable, h, song_label)
+    per_pos, playable, jump, aside = follow_ft2_flow(per_pos, playable, h, song_label)
     n_rec = resolve_ft2_recalls(per_pos, h.channels)
     mark_vibrato_waves_xm(per_pos, h.channels)
     if n_rec:
@@ -3024,6 +3040,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     if n_left:
         vprint(f"  [{song_label}] {n_left} row(s) say the volume an Rxy left")
     mark_pan_edges_xm(per_pos, h.channels)
+    put_back(per_pos, aside)
     chunks, chunk_map, chunk_lens = split_patterns_xm(per_pos)
 
     C = len(active_channels)

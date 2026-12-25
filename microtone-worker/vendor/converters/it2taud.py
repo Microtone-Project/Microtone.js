@@ -97,7 +97,7 @@ from taud_common import (
     d_arg_to_col, resample_linear, rescale_offset_effects_per_slot,
     loop_resample_ratio, scale_loop,
     encode_cue, deduplicate_patterns, stop_short_glides,
-    flow_impulsetracker, follow_flow, write_jump,
+    flow_impulsetracker, follow_flow, write_jump, set_aside, put_back,
     finalize_cue_sheet, set_cue_instruction,
     normalise_sample, normalise_sample_channels,
     encode_song_entry, envelope_offsets, compress_blob,
@@ -957,8 +957,9 @@ def _parse_it_envelope(data: bytes, env_ptr: int, kind: str,
 class ITRow:
     __slots__ = ('note', 'inst', 'vol', 'effect', 'effect_arg', 'volcol',
                  'pan_set', 'pan_slide', 'aux_effect', 'vib_wave', 'vib_wide', 'trem_wave', 'pan_wave', 'clock',
-                 'place', 'pitch', 'glided', 'glide')
+                 'place', 'pitch', 'glided', 'glide', 'overruled')
     def __init__(self):
+        self.overruled = None       # a B or C that a later one replaces (resolve_row_jumps)
         # The row's (ticks but the first ones, ticks): what Old Effects'
         # oscillators move on (mark_clock_it).
         self.clock = (5, 6)
@@ -1039,9 +1040,11 @@ def _parse_one_pattern(data: bytes, ptr: int) -> tuple:
     return grid, row_count
 
 def parse_patterns(data: bytes, h: ITHeader) -> list:
-    """Returns list of (grid, row_count) tuples."""
+    """Returns list of (grid, row_count) tuples. An order may name a pattern the
+    file has not got: 64 blank rows (heard in IT.EXE)."""
     patterns = []
-    for ptr in h.pat_ptrs:
+    missing = max((o for o in h.order_list if o < 200), default=-1) + 1 - h.pat_count
+    for ptr in h.pat_ptrs + [0] * missing:
         grid, rows = _parse_one_pattern(data, ptr)
         patterns.append((grid, rows))
     return patterns
@@ -3944,6 +3947,44 @@ def song_start_tempo(h: ITHeader, patterns_rows: list) -> int:
     _, tempo = find_initial_bpm_speed(first, h.initial_speed, h.initial_tempo)
     return max(25, min(280, tempo))
 
+def keep_muted_commands(h: ITHeader, patterns_rows: list, instruments: list) -> int:
+    """In-place: Impulse Tracker runs the commands of a muted channel like any
+    other's (its InitCommand table knows nothing of the mute; seen in IT.EXE for
+    A, B, C, T, V, W, SBx and SEx), so one that holds a command of the whole song's
+    stays a lane, with those alone, but for cells it skips whole for want of a
+    sample (resolve_instrument_cells). Returns how many do."""
+    kept, seen = 0, set()
+    last = {}                   # channel → the last note and instrument number
+    for order in h.order_list if instruments else ():
+        if order in seen or order >= len(patterns_rows):
+            continue
+        seen.add(order)
+        for ch, col in enumerate(patterns_rows[order][0]):
+            for c in col if h.chnl_pan[ch] & 0x80 or h.chnl_pan[ch] == 0xC0 else ():
+                if c.note < 0 and not c.inst:
+                    continue
+                note, inst = last.get(ch, (0, 0))
+                note, inst = last[ch] = c.note if c.note >= 0 else note, c.inst or inst
+                keys = instruments[inst - 1].keyboard if 0 < inst <= len(instruments) and instruments[inst - 1] else None
+                if inst and 0 <= note <= 119 and not (keys and keys[note]):
+                    c.effect = c.effect_arg = 0
+    for ch, p in enumerate(h.chnl_pan):
+        if not (p & 0x80 or p == 0xC0):
+            continue
+        cells = [c for grid, _ in patterns_rows if ch < len(grid) for c in grid[ch]]
+        songs = lambda c: c.effect in (EFF_A, EFF_B, EFF_C, EFF_T, EFF_V, EFF_W) or (
+            c.effect == EFF_S and (c.effect_arg >> 4 in (0x6, 0xB, 0xE) or not c.effect_arg))
+        if not any(songs(c) and (c.effect != EFF_S or c.effect_arg) for c in cells):
+            continue
+        for c in cells:
+            c.note, c.inst, c.volcol = -1, 0, -1
+            if not songs(c) and c.effect != EFF_S:          # (an S00 recalls any S)
+                c.effect = c.effect_arg = 0
+        h.chnl_pan[ch] = 32
+        kept += 1
+    return kept
+
+
 def _active_channels(h: ITHeader, patterns_rows: list) -> list:
     """Return the channel indices that become lanes (up to MAX_VOICES = 64):
     every non-muted channel up to the last one in use, so IT channel n stays
@@ -3988,19 +4029,21 @@ def _per_pattern_bxx_it(patterns_rows: list):
 
 
 def follow_it_flow(pats: list, virt_of: dict, positions: list, orders: list,
-                   channels: list, label: str) -> tuple:
+                   channels: list, label: str, instruments: list = ()) -> tuple:
     """Where Impulse Tracker's jumps, breaks and pattern loops do not lead where
     Taud's will, the song laid out in the order it is played (taud_common, "Row
     flow"): its loops outlive a pattern, a break past row 63 or out of a pattern
     longer than one cue has no Taud word, and a break in the last order goes on
-    in the first. (An S00 that recalls an SBx is not read as one.)
+    in the first. A cell whose instrument has no sample for its note is skipped
+    with its commands (resolve_instrument_cells; NoMapEffects.it).
 
-    Returns (pats, virt_of, positions, jump): unchanged with no `jump` where the
-    walks agree; else the cells in play order, a cue at a time, without their
-    flow commands. `jump` is write_jump's, or None."""
+    Returns (pats, virt_of, positions, jump, aside): where the walks agree
+    unchanged with no `jump`, but for the rows set_aside; else the cells in play
+    order, a cue at a time, without their flow commands. `jump` is write_jump's,
+    or None."""
     lengths = {pos: pats[virt_of[pos]][1] for pos in virt_of if pats[virt_of[pos]][1] > 0}
     if not lengths:
-        return pats, virt_of, positions, None
+        return pats, virt_of, positions, None, []
 
     def lands(val):
         """The order a B leads to; another subsong's is this one's first."""
@@ -4008,32 +4051,62 @@ def follow_it_flow(pats: list, virt_of: dict, positions: list, orders: list,
             val += 1
         return val if val >= len(orders) or orders[val] == IT_ORD_END or val in lengths else positions[0]
 
-    def held(pos, row):
+    cells = [c for i in virt_of.values() for col in pats[i][0] for c in col]
+    recalls = any(c.effect == EFF_S and not c.effect_arg for c in cells)
+    keys = [getattr(ins, 'keyboard', None) for ins in instruments or ()]
+    skips = bool(keys) and any(c.effect in (EFF_B, EFF_C, EFF_S) and (c.note >= 0 or c.inst) for c in cells) and (
+        any(not kb or not all(kb) for kb in keys) or any(c.inst > len(keys) for c in cells))
+
+    def names(cell):
+        """The cell's note and instrument, and whether they come to no sample."""
+        def after(was):
+            note, inst = cell.note if cell.note >= 0 else was[0], cell.inst or was[1]
+            kb = keys[inst - 1] if 0 < inst <= len(keys) else None
+            return (note, inst), bool(inst and 0 <= note <= 119 and not (kb and kb[note]))
+        return after
+
+    def held(pos, row, over=True):
         grid, out = pats[virt_of[pos]][0], []
         for ch in channels:
             if ch >= len(grid) or row >= len(grid[ch]):
                 continue
             cell = grid[ch][row]
-            if cell.effect == EFF_B:
-                out.append((ch, 'B', lands(cell.effect_arg)))
-            elif cell.effect == EFF_C:
-                out.append((ch, 'C', cell.effect_arg))
-            elif cell.effect == EFF_S and cell.effect_arg >> 4 in (0xB, 0xE):
-                out.append((ch, 'L' if cell.effect_arg >> 4 == 0xB else 'E', cell.effect_arg & 0xF))
+            effect, arg = (over and cell.overruled) or (cell.effect, cell.effect_arg)
+            if skips and (cell.note >= 0 or cell.inst):
+                out.append((ch, 'N', names(cell)))
+            if effect == EFF_B:
+                out.append((ch, 'B', lands(arg)))
+            elif effect == EFF_C:
+                out.append((ch, 'C', arg))
+            elif effect == EFF_S:
+                if recalls:
+                    out.append((ch, 'M', arg) if arg else (ch, 'S', 0))
+                if arg >> 4 in (0xB, 0xE):
+                    out.append((ch, 'L' if arg >> 4 == 0xB else 'E', arg & 0xF))
         return out
 
-    def out_of_flow(cell, _repeats):
+    def out_of_flow(cell, repeats, recalled=None):
         cell = copy.copy(cell)
+        if recalled is not None and recalled >= 0:
+            cell.effect_arg = recalled
         if cell.effect in (EFF_B, EFF_C) or (cell.effect == EFF_S and cell.effect_arg >> 4 == 0xB):
             cell.effect = cell.effect_arg = 0
+        elif cell.effect == EFF_S and cell.effect_arg >> 4 == 0xE:
+            cell.effect_arg = 0xE0 | min(15, repeats)
         return cell
 
-    laid, jump = follow_flow(flow_impulsetracker(held, orders, lengths, positions[0]), held,
+    walk = flow_impulsetracker(held, orders, lengths, positions[0])
+    laid, jump = follow_flow(walk, held,
                              {pos: pats[virt_of[pos]] for pos in positions if pos in lengths},
-                             64, ITRow, out_of_flow, label)
-    if laid is None:
-        return pats, virt_of, positions, jump
-    return laid, {i: i for i in range(len(laid))}, list(range(len(laid))), jump
+                             64, ITRow, out_of_flow, label, lambda pos, row: held(pos, row, False))
+    if laid:
+        return laid, {i: i for i in range(len(laid))}, list(range(len(laid))), jump, []
+    memory = {}
+    for pos, row, _ in walk[0] if recalls else ():          # an S00 says what it recalls where it is played
+        for ch, col in enumerate(pats[virt_of[pos]][0]):
+            if row < len(col) and col[row].effect == EFF_S:
+                col[row].effect_arg = memory[ch] = col[row].effect_arg or memory.get(ch, 0)
+    return pats, virt_of, positions, jump, set_aside(pats, {(virt_of[pos], row) for pos, row, _ in walk[0]}, ITRow)
 
 
 def _build_song_payload(h: ITHeader, patterns_rows_template: list,
@@ -4068,8 +4141,8 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
             continue
         virt_of[pos] = len(pats)
         pats.append(copy.deepcopy(patterns_rows_template[order]))
-    pats, virt_of, positions, jump = follow_it_flow(
-        pats, virt_of, positions, h.order_list, active_channels, song_label)
+    pats, virt_of, positions, jump, aside = follow_it_flow(
+        pats, virt_of, positions, h.order_list, active_channels, song_label, instruments)
 
     seed_channel_volumes(pats, h.chnl_vol)
     if h.old_effects:
@@ -4129,6 +4202,7 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         vprint(f"  [{song_label}] {n_short} of {n_gvol} global volume slide(s) too fast "
                f"for the free lanes: slowed")
 
+    put_back(pats, aside)
     chunks, chunk_map, chunk_lens = split_patterns(pats)
 
     C = len(active_channels)
@@ -4683,10 +4757,13 @@ def main():
     samples     = parse_samples(data, h, decompress=not args.no_decompress,
                                 keep_stereo=not args.mono_samples)
     patterns_rows = parse_patterns(data, h)
-    for grid, rows in patterns_rows:
-        resolve_row_jumps(grid, rows, EFF_B, EFF_C, break_resets=False)
     instruments = (parse_instruments(data, h, song_start_tempo(h, patterns_rows))
                    if h.use_instruments else [])
+    n_kept = keep_muted_commands(h, patterns_rows, instruments)
+    if n_kept:
+        vprint(f"  {n_kept} muted channel(s) kept for their commands")
+    for grid, rows in patterns_rows:
+        resolve_row_jumps(grid, rows, EFF_B, EFF_C, break_resets=False)
 
     taud = assemble_taud(h, samples, instruments, patterns_rows,
                          decompress=not args.no_decompress,
