@@ -1026,6 +1026,7 @@ export function exportItSong(doc, songIndex, opts = {}) {
         }
         const where = { cue: c, lane: ch, row: r };
         const ctx = { linear, motion, toneMode, rounded, counts, drop: (code) => warnings.add("effect", { fx: code }, where) };
+        if (cell.waits) ctx.drop("Z $D111");
 
         if (cell.inst !== 0) {
           st.slot = cell.inst;

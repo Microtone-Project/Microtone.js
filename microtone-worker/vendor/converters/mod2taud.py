@@ -43,7 +43,7 @@ from taud_common import (
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
     NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
-    TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y,
+    TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y, TOP_Z, PLUMB_AT_LOOP,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set, note_pitch,
     half_up, TaudLane, looped_rows, settle_glides, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
     flow_protracker, flow_taud, flow_segments, lay_out_walk, round_from, LaneCell, pack_lane,
@@ -576,8 +576,8 @@ def pt_porta_target(note: int, finetune: int) -> int:
 
 class StartVariants:
     """Instruments that differ from a module's own only in where they start.
-    ProTracker can start a sample part-way in on any tick (a sample swapped in
-    at its loop, a retrigger after 9xx); Taud's O acts on a row's first tick
+    ProTracker can start a sample part-way in on any tick (a retrigger after
+    9xx); Taud's O acts on a row's first tick
     alone, so such a note names a copy of the instrument with that play
     start."""
 
@@ -585,6 +585,12 @@ class StartVariants:
         self.next = n_samples + 1
         self.slots = {}          # (instrument, start in source bytes) → slot
         self.source = {}         # slot → the module's instrument
+
+    def state(self) -> tuple:
+        return self.next, dict(self.slots), dict(self.source)
+
+    def restore(self, state: tuple) -> None:
+        self.next, self.slots, self.source = state[0], dict(state[1]), dict(state[2])
 
     def slot(self, inst: int, start: int) -> int:
         """The instrument to name, or 0 when the slots have run out."""
@@ -603,9 +609,15 @@ class StartVariants:
 class PTChannel:
     """One channel of the replayer and the Taud lane that stands in for it."""
 
-    def __init__(self, samples: list, variants: StartVariants, strict: bool):
+    def __init__(self, samples: list, variants: StartVariants, strict: bool, waits: bool = True):
         self.samples, self.variants, self.strict = samples, variants, strict
         self.lane = TaudLane()
+        self.waits = strict and waits   # the lane's sample numbers wait for the loop's end by
+                                # themselves (Z $D111: `place_waits`)…
+        self.needed = False     # …and one that names another sample has come
+        self.given = 0          # …the last such number, while it waits
+        self.quiet = False      # Taud's voice has run out of sample, and wakes with a number
+        self.empty = False      # …or was struck on an empty slot: only a note brings it back
         self.per = 0            # n_period
         self.out = 0            # …as last written to Paula
         self.ft = 0             # n_finetune
@@ -652,7 +664,7 @@ class PTChannel:
         self.smp = inst
         s = self.samples[inst - 1] if inst <= len(self.samples) else None
         self.start, self.ft = 0, s.finetune if s else 0
-        self.vol = min(64, s.volume) if s else 0
+        self.vol = self._loaded(inst)
         self.len = (s.src_loop[1] if s.src_loop[0] else s.src_len) if s else 0
 
     def _offset(self) -> None:
@@ -705,6 +717,7 @@ class PTChannel:
         porta = cmd in (0x3, 0x5)
         delayed = noted and sub == 0xD
         sounding = lane.active
+        was_quiet, was_empty = self.quiet and not sounding, self.empty
         old_vol = self.vol
 
         # ── playVoice, tick 0 ──
@@ -800,9 +813,11 @@ class PTChannel:
         named = lane.inst           # the instrument Taud's lane sounds with
         if strike:
             inst = self.smp
+            named = self.given or named
             cell.inst = row.inst or (inst if inst != named else 0)
             cell.note = self._note(row, inst or named)
             lane.strike(cell.note, inst)
+            self._struck()
             if first:
                 cell.add(TOP_G, self._porta_units())
             bend = _signed4(x) - _signed4(self._tuned(inst))
@@ -825,15 +840,25 @@ class PTChannel:
         elif delayed and hits:
             inst = self.smp
             slot = (self.variants.slot(inst, begin) if strict and inst else 0) or inst
+            named = self.given or named
             cell.inst = (row.inst and slot) or (slot if slot != named else 0)
             cell.note = self._note(row, inst or named)
             cell.add(TOP_S, 0xD000 | (x << 8))
             lane.strike(cell.note, slot or named)
+            self._struck()
             # (ProTracker loads the sample number's volume on the first tick, under
             # the note that still sounds; the delayed cell's waits with its note.)
         elif delayed and not strict:
             cell.inst, cell.note = row.inst, period_to_taud_note(row.period)
             cell.add(TOP_S, 0xD000 | (x << 8))
+        elif row.inst and not hits and self.waits and (sounding or was_quiet) and not was_empty:
+            # The number as it stands: its volume counts on this row, its sample
+            # from the end of the loop on, by the lane's Z $D111.
+            cell.inst = self.given = row.inst
+            self.needed = self.needed or row.inst != self.variants.source.get(named, named)
+            s = self.samples[row.inst - 1] if row.inst <= len(self.samples) else None
+            if row.vol_set < 0 and not (s and s.sample_data):
+                cell.vol = vcol_set(vol_from64(self._loaded(row.inst)))     # no instrument to say it
         elif row.inst and not hits and (not strict or row.inst == named or not sounding):
             # (A start variant of the same sample keeps sounding: below.)
             cell.inst = lane.inst = row.inst
@@ -845,9 +870,15 @@ class PTChannel:
         if noted and not porta and not delayed:
             self.ramp.restart(not self.wave & 4, not self.trem_wave & 4)
 
-        swapped = False
-        if swap:
+        swapped = taken = False
+        if swap and self.waits and not was_empty and not strike and not hits and (sounding or (
+                was_quiet and row.inst and abs(self._pitch(per0, lane.inst) + self.bias - lane.pitch) < 2)):
+            taken = swap[1] == 'swap'
+            lane.active = lane.active or taken
+        elif swap:
             swapped = self._swap(cell, swap, speed, levels)
+            self.quiet = self.quiet and not swapped
+            self.empty = self.empty and not swapped
         elif sub == 0x9:
             if strict:
                 self._retrigger(cell, hits, strike, speed)
@@ -883,9 +914,31 @@ class PTChannel:
                 cell.add(TOP_G, 0xFFFF, front=True)
                 lane.g = 0xFFFF
         self._effects(cell, row, speed, reps, moved, per0, slid)
+        if taken:
+            self._taken()
         if self.dma and self.dma[3]:
+            self.quiet = self.quiet or lane.active
             lane.active = False
         return cell
+
+    def _struck(self) -> None:
+        s = self.samples[self.smp - 1] if 0 < self.smp <= len(self.samples) else None
+        self.given, self.quiet, self.empty = 0, False, not (s and s.sample_data)
+
+    def _taken(self) -> None:
+        """The waiting sample has come in: at the same rate, so where its finetune
+        is another the lane, and what it glides to, stand at another pitch."""
+        lane = self.lane
+        by = 4096 / 96 * (_signed4(self._tuned(lane.inst)) - _signed4(self._tuned(self.smp)))
+        lane.inst, self.given = self.smp, 0
+        lane.pitch += by
+        self.goal += by
+        if lane.target is not None:
+            lane.target += by
+
+    def _loaded(self, inst: int) -> int:
+        s = self.samples[inst - 1] if 0 < inst <= len(self.samples) else None
+        return min(64, s.volume) if s else 0
 
     def _porta_units(self) -> int:
         """3xx's speed as G's argument where the lane stands: what one period
@@ -1160,17 +1213,19 @@ def _tempo_a_tick_late(made: list) -> None:
 
 def play_through(grids: list, lengths: list, walk: list, samples: list,
                  variants: StartVariants, strict: bool, n_channels: int,
-                 speed: int, tempo: int) -> list:
+                 speed: int, tempo: int, crowded: frozenset = frozenset()) -> list:
     """Every cell as Taud's: [cue][channel][row] → LaneCell. The rows are played
     in `walk`'s order, the first time through being the one that is written (but
     for its glides: settle_glides); rows the song never reaches are played
-    on their own after it."""
+    on their own after it. `crowded`: the channels without a place for Z $D111."""
     cells = [[[None] * PATTERN_ROWS for _ in range(n_channels)] for _ in grids]
     begun = (speed, tempo)
     looped, passes = looped_rows(walk), {}
+    needed = {}                 # channel → the step its sample numbers first wait on
+    kept = variants.state()
 
     def play(steps, speed, tempo):
-        channels = [PTChannel(samples, variants, strict) for _ in range(n_channels)]
+        channels = [PTChannel(samples, variants, strict, ch not in crowded) for ch in range(n_channels)]
         late = []
         for i, (cue, row, reps) in enumerate(steps):
             rows = [grids[cue][ch][row] for ch in range(n_channels)]
@@ -1189,6 +1244,9 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
                                      grids[after[0]][ch][after[1]] if after else None)
                     for ch in range(n_channels)]
             if steps is walk:
+                for ch in range(n_channels):
+                    if channels[ch].needed:
+                        needed.setdefault(ch, i)
                 for ch, c in enumerate(made):
                     passes.setdefault((cue, ch, row), []).append((i, c))
                     if (cue, row) in looped:
@@ -1224,7 +1282,27 @@ def play_through(grids: list, lengths: list, walk: list, samples: list,
             vprint(f"    {changed} tone portamento(s) in a loop written for all of its passes")
         if paused or nearer:
             vprint(f"    {paused} tone portamento(s) paused short of their note, {nearer} given a nearer one")
+        full = place_waits(cells, walk, needed)
+        if full:
+            variants.restore(kept)
+            return play_through(grids, lengths, walk, samples, variants, strict, n_channels, *begun, crowded | full)
+        if needed:
+            vprint(f"    channel(s) {', '.join(str(ch + 1) for ch in sorted(needed))} change samples at the end of a loop")
     return cells
+
+
+def place_waits(cells: list, walk: list, needed: dict) -> frozenset:
+    """Z $D111 on every channel of `needed` ({channel: step of `walk`}), in the
+    first cell it plays that has a slot. The channels without one before a
+    sample has to wait."""
+    full = set()
+    for ch, last in needed.items():
+        cell = next((c for c in (cells[cue][ch][row] for cue, row, _ in walk[:last + 1]) if len(c.fx) < 2), None)
+        if cell is None:
+            full.add(ch)
+        else:
+            cell.add(TOP_Z, PLUMB_AT_LOOP)
+    return frozenset(full)
 
 
 # ── Sample resampling and Taud sample/instrument bin (port of s3m2taud) ──────

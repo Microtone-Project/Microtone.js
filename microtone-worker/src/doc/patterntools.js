@@ -324,7 +324,7 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   const repeated = slots.some((s) => repeats(dst, dOff + s));
   const carried = slots
     .filter((s) => !effectEmpty(src, sOff + s) && !(repeated && repeats(src, sOff + s)) &&
-      !(noteOut && effectScope(src[sOff + s], src[sOff + s + 2]) === "note") &&
+      !(noteOut && effectScope(src[sOff + s], src[sOff + s + 2], src[sOff + s + 1]) === "note") &&
       !(noteLost && (isNoteDelay(src, sOff + s) ||
         (!srcSentinel && NOTE_BOUND.has(src[sOff + s])))))
     .map((s) => {
@@ -366,7 +366,7 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
     const isDelay = (e) => e[0] === EFFECT_S && (e[2] >>> 4) === 0xd;
     const rest = all.filter((e) => !e.done);
     if (rest.some((e) => e[0] === EffectOp.OP_COLON)) { place(rest); return { moved, left }; } // an argument and its extension: both or neither
-    const rank = (e) => (isDelay(e) ? 1 : effectScope(e[0], e[2]) === "note" ? 2 : 0);
+    const rank = (e) => (isDelay(e) ? 1 : effectScope(e[0], e[2], e[1]) === "note" ? 2 : 0);
     for (const e of rest.sort((a, b) => rank(a) - rank(b))) place([e]);
   }
   return { moved, left };
@@ -377,10 +377,11 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
  * flow, global volume, the mixer flags, pattern delays and loops, the Amiga
  * filter, a ditto, and anything in the symbol range — `:` reads its
  * neighbour), the LANE's (lane volume `M` `N`, lane pan `P` `S $80xx` `X` `4`
- * `Z $0xxx`), or else the NOTE's — what acts on the note sounding on the lane.
- * `hi` is the argument's high byte (an `S`'s or `Z`'s sub-command nibble).
+ * `Z $0xxx`, and the setting `Z $D110` / `Z $D111`), or else the NOTE's — what
+ * acts on the note sounding on the lane. `hi` is the argument's high byte (an
+ * `S`'s or `Z`'s sub-command nibble), `lo` the low one.
  */
-export function effectScope(op, hi) {
+export function effectScope(op, hi, lo) {
   if (op >= 0x24 || op === 0x01 || op === 0x07) return "song";
   if ([0x0a, 0x0b, 0x0c, 0x1d, 0x1f, 0x20].includes(op)) return "song"; // A B C T V W
   if ([0x16, 0x17, 0x19, 0x21, 0x04].includes(op)) return "lane";        // M N P X 4
@@ -389,7 +390,7 @@ export function effectScope(op, hi) {
     if (sub === 0x0 || sub === 0x6 || sub === 0xb || sub === 0xe) return "song";
     if (sub === 0x8) return "lane";
   }
-  if (op === 0x23 && (hi >>> 4) === 0) return "lane"; // Z $0xxx, the spatial slide
+  if (op === 0x23 && ((hi >>> 4) === 0 || (hi === 0xd1 && lo >>> 4 === 1))) return "lane";
   return "note";
 }
 

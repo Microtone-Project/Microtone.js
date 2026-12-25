@@ -1833,19 +1833,20 @@ Taud takes the **table value** as its argument rather than ProTracker's nibble, 
 
 ## Z $Dxyz — Plumbing commands
 
-**Plain.** These are for **imported songs**. A plumbing command does one small thing to its lane that another tracker does by itself and Taud does not, so that a converter can say it in the pattern. A song written in Taud needs none of them, except perhaps the pause.
+**Plain.** These are for **imported songs**. A plumbing command does one small thing to its lane that another tracker does by itself and Taud does not, so that a converter can say it in the pattern. A song written in Taud needs none of them, except perhaps the pause and, for chiptunes built from short loops, `Z $D111`.
 
 | Command | What it does | Written for |
 |---|---|---|
 | `Z $D000` | Pauses the lane's tone portamento where it stands | MOD, S3M, IT and XM |
 | `Z $D100` | Changes to the row's instrument without striking the note | IT |
+| `Z $D111`, `Z $D110` | A setting: from here on the lane's lone instrument numbers wait for the end of the sample's loop, or no longer do | MOD |
 | `Z $DFxx` | Places the note's envelopes. **Not for new songs** | XM, and IT with Old Effects |
 
 Every other `Z $Dxyz` is undefined. An undefined one does nothing now and may mean something later, so do not write one.
 
 **Compatibility.** Unique to Taud. Each command names something the *lane* does, never a tracker to imitate: there is no "behave like FastTracker 2" among them. **Export .IT…** and **Export .MOD…** end the glide where it is paused, which needs no command there, and tell you when they have to leave out one of the others.
 
-**Implementation.** An undefined code **MUST** be ignored: it touches neither the lane nor the memory of `Z $0xxx`, and it does not turn the row's panning column into the slide's target. These commands act at the start of the row, in slot order, in every surround model. They have no memory: `Z $D000` is a command and not a recall.
+**Implementation.** An undefined code **MUST** be ignored: it touches neither the lane nor the memory of `Z $0xxx`, and it does not turn the row's panning column into the slide's target. These commands act at the start of the row, in slot order, in every surround model. They have no memory: `Z $D000` is a command and not a recall. `Z $D111` alone lasts beyond its row.
 
 ### Z $D000 — Pause the tone portamento
 
@@ -1870,6 +1871,34 @@ In ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker a glide moves
 This is what Impulse Tracker does when a tone portamento carries an instrument number and its note is on another sample.
 
 **Implementation.** Read when the row's instrument is latched, in either slot. Resolve the instrument's patch by the row's note where it has one, otherwise by the note the lane stands at. Then set the sample position to 0 and move the lane's pitch so that the playback rate does not change: by `4096 × log2(old rate ÷ new rate)` note-word units, each rate being the patch's sampling rate with its detune. The volume, the envelopes and the New Note Action are as for the instrument number without the command. Beside an `E`, `F` or `G` without a note, where an instrument number would strike the note again, it does not. It does nothing on a row without an instrument number, beside a note that is struck, on a silent lane, and where the lane plays a metainstrument, an OPL, a PSG or a formant instrument.
+
+### Z $D11x — Instrument numbers wait for the loop's end
+
+**Plain.** `Z $D111` is a setting of the lane. While it stands, an instrument number **without a struck note** does not change the instrument at once: its volume counts on its row, and the sample that sounds plays its loop to the end first. Then the new instrument plays on from **its** loop, at the same rate, with no gap and nothing struck. `Z $D110` switches back.
+
+```
+C-4 01  Z $D111    from here on, numbers alone wait
+... 02  .. ....    instrument 2, as soon as 1 has finished its loop
+... 03  J $0304    …and 3, with the slots free for something else
+... ..  Z $D110    from here on, they act on their row again
+```
+
+- Beside a `G` or `L` the number waits too, and the glide goes on through the change to the same place.
+- Of several numbers before the loop ends, the last one counts.
+- A sample without a loop is played to its end. Where it has ended already, the new instrument sounds at once.
+- Where the *new* sample has no loop, the lane falls silent when the change comes. The next number brings it back.
+- A note with a number of its own is struck as ever. One without a number plays the instrument that waits, and so does a retrigger, `Q`.
+
+This is how ProTracker changes samples: it hands the Amiga the new sample's loop, and the Amiga takes it up when it has finished reading the old one. Many Amiga chiptunes draw their sound from it, by stepping through a series of single waves.
+
+**Compatibility.** `mod2taud` writes `Z $D111` once on every lane that uses this, in its first cell with a free slot, and the numbers as the module has them. **Export .MOD…** writes the numbers and needs no command. FastTracker 2, Scream Tracker 3 and Impulse Tracker have nothing like it, and **Export .IT…** says so.
+
+**Implementation.** The setting is the lane's: off at the start of the song, and kept across rows, cues and notes until the other one. It is read before the row's instrument, so it counts on its own row. Under it, an instrument byte on a row that strikes nothing:
+
+1. seeds the note volume from the new instrument's default and holds the note again (key-off, note fade and fadeout undone), as the byte does without the setting; and
+2. names the **waiting** instrument, in place of any other, with the patch the row's note picks, or where it has none the note the lane stands at when the change comes.
+
+At the end of a pass (a loop's end, forwards or in a ping-pong loop, or the end of a sample that does not loop) the waiting instrument takes over **on that output sample**: the playhead goes to its loop's start plus the frames the pass had run over; the lane's pitch and its portamento target move by `4096 × log2(old rate ÷ new rate)` note-word units plus the difference of the detunes, so that the playback rate stands; and the rest of the instrument comes in as with an instrument byte alone. A voice that has run out of sample has no pass to wait for. If the new sample does not loop, the voice stops as out of sample, and the instrument waits on. A trigger ends the wait; a retrigger takes the waiting instrument from its play start. The setting does nothing where the lane plays, or the number names, a metainstrument, an OPL, a PSG or a formant instrument.
 
 ### Z $DFxx — Place the envelopes
 

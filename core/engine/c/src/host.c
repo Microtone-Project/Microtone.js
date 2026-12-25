@@ -373,6 +373,7 @@ void te_reset_params(TaudEngine *e)
         it->funkMode = 0;
         it->funkAccumulator = 0;
         it->funkWalk = -1;
+        it->takesAtLoop = false; it->takeInst = 0;
         it->funkPos = -1;
         it->funkWindow = -1;
         it->funkXfade = 0;

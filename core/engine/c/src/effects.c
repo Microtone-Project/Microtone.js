@@ -60,8 +60,9 @@ static void plumbing(TaudEngine *e, TaudVoice *voice, int vi, int what, int arg)
          * next G or L goes on with it. */
         if (arg == 0) voice->tonePortaSpeed = 0;
         break;
-    /* $D100 — the row's instrument without a strike — is read with the note
-     * (row.c take_sample), and $DFFF by the strike itself. */
+    /* $D100 — the row's instrument without a strike — and the setting $D11x are
+     * read with the row's instrument (row.c take_sample, wait_for_loop), and
+     * $DFFF by the strike itself. */
     case 0xf: {
         /* $DFxx — the envelopes at tick $xx; $00 lets the note begin over, held
          * again and unfaded, a stopped envelope running again (as

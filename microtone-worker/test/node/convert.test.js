@@ -542,32 +542,78 @@ test("mod2taud: vibrato by its period, an arpeggio in whole semitones, E5x from 
   assert.deepEqual(cells[5].fx, [[S, 0x2700]], "E5F is −1");
 });
 
-test("mod2taud: a lone sample number swaps the sample at the end of the loop playing", () => {
-  // InstrSwapRetrigger / PTInstrSwap: 8 periods of 32 bytes at 428 end 31 ms
-  // in, on the second tick; the new sample goes on from ITS loop.
+/** Lane 0 as the engine plays it: [seconds, instrument, frames a second its sample runs at, note volume] whenever the instrument
+ *  or whether it sounds changes, and how many notes were struck. */
+function lanePlays(doc, seconds) {
+  const eng = new TaudEngine(), out = new Uint8Array(64), got = [];
+  loadIntoEngine(eng, doc);
+  eng.setCuePosition(0, 0);
+  eng.play(0);
+  const v = eng.playheads[0].trackerState.voices[0];
+  let was = "";
+  for (let i = 0; i < seconds * 6000; i++) {
+    eng.renderFrames(0, 8, out);
+    const now = [v.instrumentId, v.active && v.rampOutSamples === 0].join();
+    if (now !== was) got.push([i * 8 / 48000, v.active && v.rampOutSamples === 0 ? v.instrumentId : 0, v.playbackRate * SAMPLING_RATE, v.noteVolume]);
+    was = now;
+  }
+  return { got, notes: v.noteSerial - 0 };
+}
+const PLUMB = 0x23, AT_LOOP = 0xd111;
+
+test("mod2taud: a lone sample number stands as written, and swaps the sample at the end of the loop playing", () => {
+  // InstrSwapRetrigger / PTInstrSwap: 4 loops of 256 at 428 end 123.6 ms in, 3.6 into row 1; the new sample goes on from ITS loop.
   const looped = { length: 4096, loop: [2048, 2048], volume: 32 };
-  const cells = ptCells(modToTaud(makePtMod([{
-    "0:0": [428, 1, 0, 0], "1:0": [0, 2, 0, 0], "4:0": [0, 3, 0, 0] }], [LOOPED, looped, { length: 512 }])));
-  const swap = cells[1];
-  assert.equal(swap.note, 0x5000);
-  assert.ok(swap.inst === 2 || swap.inst > 3, "the second sample, or a copy that starts at its loop");
-  assert.equal(swap.volSel, 0, "with the volume its number loaded");
-  assert.equal(swap.vol, 128);
-  assert.ok(cells.slice(4, 8).some((c) => c.note === CUT), "a sample without a loop ends it");
+  const doc = modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "1:0": [0, 2, 0, 0], "4:0": [0, 3, 0, 0], "8:0": [0, 1, 0, 0] }], [LOOPED, looped, { length: 512 }]));
+  const cells = ptCells(doc);
+  assert.deepEqual(cells[0].fx, [[PLUMB, AT_LOOP]], "the lane's numbers wait from here on");
+  assert.deepEqual([1, 4, 8].map((r) => [cells[r].note, cells[r].inst, cells[r].volSel, cells[r].fx.length]), [[0, 2, 3, 0], [0, 3, 3, 0], [0, 1, 3, 0]]);
+  const { got } = lanePlays(doc, 1.1), RATE = 3546895 / 428;
+  const ends = [0, 1024 / RATE, (1024 + 2048 * 2) / RATE, 0.96];      // row 4 is at 480 ms, and the second pass of 2048 ends at 618
+  assert.deepEqual(got.map(([, inst]) => inst), [1, 2, 0, 1], "a sample without a loop is silence, and out of it the next comes at once");
+  got.forEach(([t], i) => assert.ok(Math.abs(t - ends[i]) < 0.0005, `${i}: at ${t.toFixed(4)}, not ${ends[i].toFixed(4)}`));
+  assert.deepEqual([got[1][3], got[3][3]], [128, 255], "each with the volume of its number");
 });
 
-test("mod2taud: a sample swapped part-way into a volume slide starts at the volume it has got to", () => {
-  // S $Dx holds the whole cell back, the slide with it: struck at the end of
-  // the row's slide, the note went on sliding from there.
+test("mod2taud: a sample's swap leaves the row its commands, and the pitch where the period has it", () => {
+  // changing_waves.mod: a number beside an arpeggio, which takes both slots.
+  const looped = { length: 4096, loop: [2048, 2048], volume: 32, finetune: 4 };
+  const cells = { "0:0": [428, 1, 0, 0], "1:0": [0, 2, 0, 0x37], "2:0": [0, 2, 0xa, 0x04], "4:0": [214, 0, 3, 8], "5:0": [0, 1, 3, 0], "6:0": [0, 0, 3, 0] };
+  const doc = modToTaud(makePtMod([cells], [LOOPED, looped])), got = ptCells(doc);
+  assert.deepEqual(got[1].fx, [[0x13, 1024], [0xba, 2389]]);
+  assert.deepEqual([got[1].note, got[1].inst, got[2].inst, got[2].fx], [0, 2, 2, [[0x0d, 0x0400]]]);
+  assert.deepEqual([got[4].fx[0][0], got[5].fx[0][0], got[5].inst], [0x10, 0x10, 1]);
+  // Finetune 4 is half a semitone: the rate stands, and the lane's note does not.
+  const eng = new TaudEngine(), out = new Uint8Array(4096), hz = {};
+  loadIntoEngine(eng, doc);
+  eng.setCuePosition(0, 0);
+  eng.play(0);
+  const ts = eng.playheads[0].trackerState, v = ts.voices[0];
+  for (let row = 0, last = 0, guard = 0; row < 8 && guard < 9000; guard++) {
+    last = [v.playbackRate * SAMPLING_RATE, v.instrumentId];
+    eng.renderFrames(0, 64, out);
+    if (ts.rowIndex !== row) { hz[row] = last; row = ts.rowIndex; }
+  }
+  const at = { 0: [428, 1], 2: [428, 2], 3: [428, 2], 4: [388, 2], 5: [348, 2], 6: [308, 1] };        // the loop that ends in row 6
+  for (const [row, [period, inst]] of Object.entries(at)) {
+    assert.equal(hz[row][1], inst, `row ${row}`);
+    assert.ok(Math.abs(cents(0, 4096 * Math.log2(hz[row][0] * period / 3546895))) < 6, `row ${row}: ${(3546895 / hz[row][0]).toFixed(1)}, not ${period}`);
+  }
+});
+
+test("mod2taud: where a swap cannot wait by itself, the new sample is struck", () => {
+  // No slot before it: an arpeggio on every row. The swap is then a note on the tick it falls on, as long as that is the first.
   const looped = { length: 4096, loop: [2048, 2048], volume: 32 };
-  const cells = ptCells(modToTaud(makePtMod([{
-    "0:0": [428, 1, 0, 0], "1:0": [0, 2, 0xa, 0x04] }], [{ length: 1400, loop: [0, 1400] }, looped]))); // 169 ms, tick 2.4
-  const swap = cells[1], late = swap.fx.find(([op, arg]) => op === 0x1c && arg >> 12 === 0xd);
-  assert.ok(late, `late, at the end of the loop: ${JSON.stringify(cells.slice(0, 3))}`);
-  const x = late[1] >> 8 & 15;
-  assert.ok(x >= 1);
-  assert.deepEqual([swap.volSel, swap.vol], [0, Math.round((32 - 4 * x) * 255 / 64)], `after ${x} steps of 4`);
-  assert.deepEqual(swap.fx.find(([op]) => op === 0x0d), [0x0d, 0x0400], "and the rest of them after it");
+  const full = Object.fromEntries(Array.from({ length: 64 }, (_, r) => [`${r}:0`, [r ? 0 : 428, r ? 0 : 1, 0, 0x37]]));
+  const cells = ptCells(modToTaud(makePtMod([{ ...full, "3:0": [0, 2, 0, 0x37] }], [LOOPED, looped])));
+  assert.ok(cells.every((c) => c.fx.every(([op]) => op !== PLUMB)));
+  assert.equal(cells[3].note, 0x5000);
+  assert.ok(cells[3].inst === 2 || cells[3].inst > 2);
+  // PTSwapEmpty.mod: a note on an empty slot leaves a voice that nothing but a note brings back.
+  const empty = ptCells(modToTaud(makePtMod([{ "0:0": [428, 3, 0, 0], "1:0": [0, 1, 0, 0] }], [LOOPED])));
+  assert.deepEqual([empty[1].note, empty[1].inst], [0x5000, 1]);
+  // A number for the sample that plays asks for nothing.
+  assert.ok(ptCells(modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "1:0": [0, 1, 0, 0] }], [LOOPED]))).every((c) => !c.fx.length));
 });
 
 test("mod2taud: EDx past the row, E9x and 9xx as pt2_replayer.c has them", () => {

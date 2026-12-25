@@ -97,7 +97,7 @@
   },
   "mod/PTInstrSwap.mod": {
    "status": "fixed",
-   "why": "The converter follows what the Amiga is reading, and writes a lone sample number's swap on the tick the old loop ends."
+   "why": "A lone sample number waits for the end of the old loop, as on the Amiga (Z $D111)."
   },
   "mod/ptoffset.mod": {
    "status": "fixed",

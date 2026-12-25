@@ -214,6 +214,7 @@ TOP_W    = 0x20
 TOP_Y    = 0x22
 TOP_Z = 0x23
 PLUMB_PAUSE = 0xD000         # Z: the glide stands still; the next G or L goes on with it
+PLUMB_AT_LOOP = 0xD111       # Z: from here on the lane's lone instrument numbers wait for the loop's end
 PLUMB_TAKE_SAMPLE = 0xD100   # Z: the row's instrument without a strike
 PLUMB_ENVELOPES = 0xDF00     # Z $DFxx: the envelopes at tick xx ($FF: this note keeps them)
 TOP_COLON = 0xBA  # `:` — the paired slot's second argument

@@ -274,6 +274,8 @@ A note-less instrument byte does **not** re-attack. It is the same latch without
 
 **`Z $D100`** beside an instrument byte that strikes nothing, on a `G` or `L` note or alone, starts the new instrument's **sample** as well. The patch is resolved by the row's note where it has one, not by the pitch the lane stands at; the sample position goes to 0; and the lane's pitch moves by `4096 × log2(old_rate ÷ new_rate) + old_detune − new_detune` note-word units, the rates and detunes being the two active views', so that the playback rate carries on unbroken. A glide goes on from the pitch that gives. A byte that would strike the lane's note again beside an `E`, `F` or `G` does not. The command is not read where the lane plays a metainstrument, and starts no sample on an OPL, PSG or formant voice.
 
+**`Z $D111`**, a setting of the lane until `Z $D110`, makes an instrument byte that strikes nothing **wait** for the sample's loop to end. The byte seeds the note volume and holds the note on its row; the instrument comes in on the output sample on which the pass ends, at its own loop's start plus what the pass ran over, with the rate kept as above and the portamento target moved with the pitch. The full rule is [TAUD_NOTE_EFFECTS.md](TAUD_NOTE_EFFECTS.md#z-d11x-instrument-numbers-wait-for-the-loop-s-end)'s.
+
 ### 5.3 Trigger sequence
 
 A fresh foreground trigger runs three steps, in this order:
@@ -2348,7 +2350,7 @@ Opcodes are base-36 digit values: `0`…`9` are `$00`…`$09` and `A`…`Z` are 
 | `B` / `C` | Playhead | Order jump / pattern break, both resolved at row end |
 | `V` / `W` | Playhead | Set / slide the song global volume |
 | `4` / `X` / `Z $0xxx` | Voice | Spatial target, position and slide — ignored entirely in a stereo song |
-| `Z $D000` / `Z $D100` / `Z $DFxx` | Voice | Plumbing for imported songs: pause the tone portamento ([§6](#6-the-tick-pass)), take the row's instrument without a strike ([§5.2](#5-2-note-events)), place the envelopes ([§5.3.3](#5-3-3-a-strike-that-keeps-the-envelopes)). Every other `Z $Dxyz` **MUST** be ignored |
+| `Z $D000` / `Z $D100` / `Z $D11x` / `Z $DFxx` | Voice | Plumbing for imported songs: pause the tone portamento ([§6](#6-the-tick-pass)), take the row's instrument without a strike or let instrument numbers wait for the loop's end ([§5.2](#5-2-note-events)), place the envelopes ([§5.3.3](#5-3-3-a-strike-that-keeps-the-envelopes)). Every other `Z $Dxyz` **MUST** be ignored |
 | `Z $Ffxx` | Voice | Funk repeat: walk the sounding loop window through the sample, `$f` picking the hop ([§8.4](#8-4-invert-loop-and-funk-repeat)) — a sampler command, live in every song |
 
 ## 17. Conformance summary

@@ -237,11 +237,11 @@ Full ProTracker dispatch per the Note Effects conversion table, with these folds
 
 **`9xx` moves the start and leaves it moved.** ProTracker advances the channel's own sample pointer, so a note struck later without a sample number starts there too, a second `9xx` moves on from there, and a note beside `9xx` has it move twice: once before it is struck, once after, for the next. Past the sample's end one word is read and then the loop, if there is one. The converter follows the pointer and writes the offset each note really starts at.
 
-**A sample that changes part-way into a row** (a sample number alone, which Paula takes up at the end of the loop it is playing) is a late note, and `S $Dx00` holds the row's own effect back with it. So the note is struck at the volume the row's slide has reached by then, and the slide has the ticks that are left.
-
 **`E9x` strikes on every tick it divides**, the row's first included unless a note is struck there, and starts over in every row; `Q` counts on from one row to the next, and starts over at a note beside it. A row's first strike is therefore written as a note (delayed by `S $Dx00` where it is not on the first tick), and the rest as `Q $0x00`.
 
-**A sample number alone swaps the sample**, but only when the hardware has finished with the old one: at the end of its loop, or of its run. Its volume counts at once. The converter times the sample and writes a note, on the tick the swap falls on, from the new sample's loop. Where such a note, or a retrigger, has to start part-way in on a later tick — where `O` does nothing — it names a copy of the instrument that starts there.
+**A sample number alone swaps the sample**, but only when the hardware has finished with the old one: at the end of its loop, or of its run. Its volume counts at once. `Z $D111` says exactly that of a lane ([Note Effects](TAUD_NOTE_EFFECTS.md#z-d11x-instrument-numbers-wait-for-the-loop-s-end)), so the converter writes it once on a channel that swaps, in the first cell with a free slot, and leaves the numbers as they stand. It still follows what the Amiga reads, since a finetune of its own moves the pitch the lane stands at. Two cases are struck as a note from the new sample's loop, on the tick the swap falls on: a channel with no free slot before its first swap, and a note on an empty sample slot, which leaves Taud no voice to go on with.
+
+**A retrigger after `9xx`** may have to start part-way in on a later tick, where `O` does nothing. Such a note names a copy of the instrument that starts there.
 
 **A sample's default volume of 0 is a volume**, not "unstated": it becomes Default Note Volume 1, which the engine rounds to note volume 0, because DNV 0 is the sentinel for "full" (an Ixmp patch's for "inherit"). The ScreamTracker, FastTracker 2 and ImpulseTracker converters do the same.
 

@@ -613,6 +613,15 @@ test("a glide is written on every row it goes on over, and finished later where 
   assert.equal(r.warnings.find((w) => w.code === "glide"), undefined, "the volume's row was made good");
 });
 
+test("instrument numbers that wait for the loop's end are a MOD's own", () => {
+  const Z = 0x23, second = { ...inst1, slot: 2 };
+  const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1, fx: Z, arg: 0xd111 }, 2: { inst: 2 }, 4: { inst: 1, fx: 0x0d, arg: 0x0100 } } }, cues: [[0]], instruments: [inst1, second] });
+  doc.upgradeToWideCells();
+  const r = exportModSong(doc, 0), at = (row) => { const o = 1084 + row * 16; return [((r.bytes[o] & 15) << 8) | r.bytes[o + 1], (r.bytes[o] & 0xf0) | (r.bytes[o + 2] >> 4), r.bytes[o + 2] & 15, r.bytes[o + 3]]; };
+  assert.deepEqual([at(2), at(4)], [[0, 2, 0, 0], [0, 1, 0xa, 1]]);
+  assert.deepEqual(codes(r.warnings), []);
+});
+
 test("a paused glide is a 3xx that stops, and the note after it a new one", () => {
   const G = 0x10, Z = 0x23;
   const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1 }, 1: { note: note(11), fx: G, arg: 0x0040 }, 3: { fx: Z, arg: 0xd000 },

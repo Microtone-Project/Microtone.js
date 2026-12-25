@@ -142,8 +142,9 @@ function waitingSongCommand(w) {
 
 /** A cell without the plumbing commands a module needs no word for: `Z $D000`,
  *  since a module's glide rests where its command ends; `Z $D100` beside a glide,
- *  which takes its instrument number's sample by itself; and any that is not
- *  defined. The other effect is then the cell's one. */
+ *  which takes its instrument number's sample by itself; `Z $D110` and `Z $D111`,
+ *  a MOD's instrument numbers waiting always and an IT's never (`waits`); and any
+ *  that is not defined. The other effect is then the cell's one. */
 function liftPlumbing(w) {
   const slots = [[w.effect, w.effectArg], [w.effect2, w.effectArg2]];
   const glides = slots.some(([op]) => op === EffectOp.OP_G || op === EffectOp.OP_L);
@@ -157,7 +158,9 @@ function liftPlumbing(w) {
 export function narrowCell(w, lost) {
   const c = new TaudPlayData();
   // (A glide that rests here: what an exporter makes of the note after it.)
-  c.paused = [[w.effect, w.effectArg], [w.effect2, w.effectArg2]].some(([op, a]) => op === EffectOp.OP_Z && a === 0xd000);
+  const says = (arg) => [[w.effect, w.effectArg], [w.effect2, w.effectArg2]].some(([op, a]) => op === EffectOp.OP_Z && a === arg);
+  c.paused = says(0xd000);
+  c.waits = says(0xd111);     // …and what an .it has no word for
   w = liftPlumbing(w);
   const waits = waitingSongCommand(w);
   if (waits) w = Object.create(w, { effect: { value: waits[0] }, effectArg: { value: waits[1] }, effect2: { value: 0 }, effectArg2: { value: 0 } });

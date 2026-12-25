@@ -1,5 +1,5 @@
 {
- "commit": "f5473af812",
+ "commit": "b3b32e0980",
  "date": "2026-12-24",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -70,7 +70,7 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    1.82,
+    1.84,
     1.89
    ],
    "spectral": [
@@ -84,14 +84,14 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.36,
-    0.49
+    0.37,
+    0.58
    ],
    "spectral": [
-    0.977,
-    0.982
+    0.983,
+    0.979
    ],
-   "lagMs": 0,
+   "lagMs": 10,
    "since": "3f96d49916"
   },
   "it/EnvLoopEscape.it": {
@@ -180,17 +180,17 @@
   },
   "it/FilterPortaSmpChange-InsMode.it": {
    "program": "it214",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    2.75,
-    2.76
+    1.77,
+    1.78
    ],
    "spectral": [
-    0.966,
-    0.966
+    0.983,
+    0.982
    ],
    "lagMs": 0,
-   "since": "dbad6f09b4"
+   "since": "b3b32e0980"
   },
   "it/FilterPortaSmpChange.it": {
    "program": "it214",
@@ -627,15 +627,15 @@
    "since": "9385b1fe4f"
   },
   "it/PortaInsNum.it": {
-   "program": "it214sb",
+   "program": "it214",
    "verdict": "approximate",
    "level": [
-    0.42,
-    0.14
+    0.45,
+    0.17
    ],
    "spectral": [
-    0.896,
-    0.998
+    0.912,
+    0.999
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -854,7 +854,7 @@
    "program": "it214sb",
    "verdict": "approximate",
    "level": [
-    5.46,
+    5.47,
     0.31
    ],
    "spectral": [
@@ -1050,7 +1050,7 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.28,
+    0.21,
     0.13
    ],
    "spectral": [
@@ -1216,27 +1216,27 @@
   },
   "it/gxsmp2.it": {
    "program": "it214sb",
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    2.23,
-    0.15
+    1.31,
+    0.27
    ],
    "spectral": [
-    0.91,
-    0.998
+    0.95,
+    0.997
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "b3b32e0980"
   },
   "it/gxxtest.it": {
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    0.94,
+    0.85,
     1.07
    ],
    "spectral": [
-    0.963,
+    0.99,
     0.989
    ],
    "lagMs": 0,

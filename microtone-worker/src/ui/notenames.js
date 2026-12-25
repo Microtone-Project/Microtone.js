@@ -279,10 +279,15 @@ function fxLayout(effect, arg, pairedOp = 0) {
       // Z: $F multiplexes to funk repeat, whose argument is TWO fields — item
       // 163's walk selector and the ladder speed it drives. $D is the plumbing
       // commands, whose next nibble picks the command too: $D000 and $D100 are
-      // all command, $DFxx has a tick, any other is RESERVED and does nothing.
+      // all command, $D110 and $D111 end in a switch's off and on, $DFxx has a
+      // tick, any other is RESERVED and does nothing.
       // Every other selector is one 12-bit field: $E's the note's fadeout
       // (item 345), the rest the spatial slide's speed.
-      if ((arg & 0xf000) === 0xd000) return arg === 0xd000 || arg === 0xd100 ? "oooo" : (arg & 0xf00) === 0xf00 ? "oo11" : "o...";
+      if ((arg & 0xf000) === 0xd000) {
+        if (arg === 0xd000 || arg === 0xd100) return "oooo";
+        if ((arg & 0xfffe) === 0xd110) return "ooo1";
+        return (arg & 0xf00) === 0xf00 ? "oo11" : "o...";
+      }
       return (arg & 0xf000) === 0xf000 ? "o122" : "o111";
     case 29: {
       // T: a zero high byte means "tempo slide" and moves everything into the

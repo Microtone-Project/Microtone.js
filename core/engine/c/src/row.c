@@ -47,10 +47,22 @@ static const TaudPatch *rebind_patch(TaudEngine *e, const TaudVoice *v, int inst
     return te_inst_resolve_patch(inst, v->noteVal, vol);
 }
 
+/* An instrument number holds the note that sounds: at `volume`, its key-off and
+ * its fade undone. */
+static void hold_note_at(TaudVoice *v, int volume)
+{
+    v->noteVolume = volume;
+    v->rowVolume = volume;
+    v->keyOff = false;
+    v->noteFading = false;
+    v->fadeoutVolume = 1.0;
+    v->fadeoutMix = 1.0;
+    v->fadeoutMixStep = 0.0;
+}
+
 static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst *newInst,
                                     const TaudPatch *newPatch, bool reAttack, bool mayCarry)
 {
-    int seedVol;
     const TaudInst *formantChip;
     const TaudFormantPatch *tract;
     te_apply_active_sample(v, newInst, newPatch);
@@ -111,14 +123,7 @@ static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst 
     } else {
         v->formant = NULL;
     }
-    seedVol = te_row_volume_from_default(newInst, newPatch, e->volMax);
-    v->noteVolume = seedVol;
-    v->rowVolume = seedVol;
-    v->keyOff = false;
-    v->noteFading = false;
-    v->fadeoutVolume = 1.0;
-    v->fadeoutMix = 1.0;
-    v->fadeoutMixStep = 0.0;
+    hold_note_at(v, te_row_volume_from_default(newInst, newPatch, e->volMax));
     if (!reAttack) return;
     if (!(mayCarry && te_env_carry(v->activeVolEnvLoop))) {
         v->envIndex = 0;
@@ -160,7 +165,24 @@ static bool row_says(const TaudEngine *e, const TaudCell *row, int arg)
 }
 
 #define PLUMB_TAKE_SAMPLE 0xd100    /* the row's instrument, without a strike */
+#define PLUMB_AT_ONCE 0xd110        /* …instrument numbers act on their row again */
+#define PLUMB_AT_LOOP 0xd111        /* …and from here on at the end of the loop */
 #define PLUMB_KEEP_ENVELOPES 0xdfff /* the row's note keeps the envelopes, key-off and fade of the one that sounds */
+
+/* `v`'s sample has changed under it (from one of `wasRate`, `wasDetune`) and
+ * its rate has not: the lane's pitch moves to the note at which the new sample
+ * runs as fast. Returns how far. */
+static double keep_rate(TaudVoice *v, int wasRate, double wasDetune)
+{
+    double shift;
+    if (wasRate <= 0 || v->activeSamplingRate <= 0) return 0.0;
+    shift = 4096.0 * js_log2((double)wasRate / v->activeSamplingRate) + wasDetune - v->activeSampleDetune;
+    v->noteVal = dclamp(v->noteVal + shift, 0x20, 0xffff);
+    v->basePitch = v->noteVal;
+    v->amigaPeriod = -1.0;
+    v->linearFreq = -1.0;
+    return shift;
+}
 
 /* Z $D100: `v`, sounding on, plays the sample `inst` has for `note` — its patch,
  * from its start — at the rate the last one ran at. What changes is where the
@@ -170,14 +192,73 @@ static bool row_says(const TaudEngine *e, const TaudCell *row, int arg)
 static void take_sample(TaudEngine *e, TaudVoice *v, int wasRate, double wasDetune)
 {
     if (v->opl != NULL || v->psg != NULL || v->formant != NULL) return;     /* no sample to start */
-    if (wasRate > 0 && v->activeSamplingRate > 0) {
-        double shift = 4096.0 * js_log2((double)wasRate / v->activeSamplingRate) + wasDetune - v->activeSampleDetune;
-        v->noteVal = dclamp(v->noteVal + shift, 0x20, 0xffff);
-        v->basePitch = v->noteVal;
-        v->amigaPeriod = -1.0;
-        v->linearFreq = -1.0;
-    }
+    keep_rate(v, wasRate, wasDetune);
     te_restart_voice(e, v);
+}
+
+/* Whether the sample of `inst`, or of its `patch`, goes round for this voice. */
+static bool goes_round(const TaudVoice *v, const TaudInst *inst, const TaudPatch *patch)
+{
+    int mode = patch != NULL ? patch->loopMode : inst->loopMode;
+    return ((mode & 3) == 1 || (mode & 3) == 2) && !((mode & 0x04) != 0 && v->keyOff);
+}
+
+/* Z $D111: the instrument that waits comes in on `v`. `over` ≥ 0 is the end of
+ * the pass it waited for, that many frames gone by: its sample plays on from
+ * its LOOP, as the Amiga reads the pointers ProTracker has left it, or if it
+ * has none nothing does, and the instrument goes on waiting (false: the voice
+ * runs out). `over` < 0 is a restart, which has it whole and sets the playhead
+ * itself. The rate stands, so the lane's pitch moves with the sample's own, and
+ * with it the note a glide is on its way to. */
+bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over)
+{
+    const TaudInst *inst = &e->instruments[v->takeInst];
+    const TaudPatch *patch = te_inst_resolve_patch(inst, v->takeNote >= 0.0 ? v->takeNote : v->noteVal,
+                                                   te_narrow_vol_axis(e, v->noteVolume));
+    int wasRate = v->activeSamplingRate;
+    double wasDetune = v->activeSampleDetune, shift;
+    if (over >= 0.0 && !goes_round(v, inst, patch)) return false;
+    v->instrumentId = v->takeInst;
+    v->takeInst = 0;
+    v->layerInst = 0;       /* no longer a layer's note (§12.4 Routing) */
+    te_apply_active_sample(v, inst, patch);
+    te_loops_start(v);
+    v->funkPos = -1;
+    v->funkWindow = -1;
+    v->modFunkWindow = -1;
+    shift = keep_rate(v, wasRate, wasDetune);
+    if (v->tonePortaTarget >= 0) v->tonePortaTarget = dclamp(v->tonePortaTarget + shift, 0x20, 0xffff);
+    if (over >= 0.0) {
+        v->samplePos = v->activeSampleLoopStart + fmod(over, dmax(v->activeSampleLoopEnd - v->activeSampleLoopStart, 1.0));
+        v->forward = true;
+    }
+    return true;
+}
+
+/* An instrument number on a lane under Z $D111: its volume counts now, the
+ * instrument from the end of the loop on. A voice out of sample, or on an
+ * instrument without one, has no loop to wait for. `note`: the row's, or -1. */
+static void wait_for_loop(TaudEngine *e, TaudVoice *v, int instId, double note)
+{
+    const TaudInst *inst = &e->instruments[instId];
+    const TaudPatch *patch = te_inst_resolve_patch(inst, note >= 0.0 ? note : v->noteVal, te_narrow_vol_axis(e, v->noteVolume));
+    v->takeInst = instId;
+    v->takeNote = note;
+    v->invertWritePos = 0;
+    hold_note_at(v, te_row_volume_from_default(inst, patch, e->volMax));
+    if ((v->ranOut || v->activeSampleLength <= 0 || v->activeSamplingRate <= 0) && te_take_waiting(e, v, 0.0)) {
+        te_wake_voice(e, v);
+    }
+}
+
+/* Whether the row's instrument number waits so: a sampled note's, for another
+ * sample's instrument. */
+static bool number_waits(const TaudEngine *e, const TaudVoice *v, int instId)
+{
+    const TaudInst *inst = &e->instruments[instId];
+    return v->takesAtLoop && instId != 0 && (v->active || v->ranOut) && !v->metaForeground && v->fmRig == NULL &&
+        v->opl == NULL && v->psg == NULL && v->formant == NULL &&
+        !inst_is_meta(inst) && !inst_is_chip(inst) && inst->formant == NULL;
 }
 
 /* What lane vi's cell does as it begins: the row's first tick, or the tick its
@@ -186,12 +267,15 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
 {
     TaudVoice *voice = &e->voices[vi];
     int sArg = s_delay_arg(e, row), ext1 = 0, ext2 = 0;
-    bool hasExt1 = false, hasExt2 = false, toneG, take;
+    bool hasExt1 = false, hasExt2 = false, toneG, take, waits;
     double note;
 
     voice->cellTick = e->tickInRow;
     voice->strikeKeeps = row_says(e, row, PLUMB_KEEP_ENVELOPES);
     take = row_says(e, row, PLUMB_TAKE_SAMPLE) && voice->active && !voice->metaForeground && voice->fmRig == NULL;
+    if (row_says(e, row, PLUMB_AT_LOOP)) voice->takesAtLoop = true;
+    else if (row_says(e, row, PLUMB_AT_ONCE)) voice->takesAtLoop = false;
+    waits = !take && number_waits(e, voice, row->instrment);
 
     /* ── Controllers (! @ # $ % ^): before the note, which is struck, or
      * let go, under them ── */
@@ -211,7 +295,9 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
         schedule_dxny_action(e, voice, sArg);
     } else if (note == 0x0000) {
         bool pitchFx = row->effect == OP_E || row->effect == OP_F || row->effect == OP_G;
-        if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20 && !take) {
+        if (waits) {
+            wait_for_loop(e, voice, row->instrment, -1.0);
+        } else if (row->instrment != 0 && pitchFx && voice->noteVal >= 0x20 && !take) {
             int trigVol = row->volumeEff == 0 ? row->volume : -1;
             te_apply_duplicate_check(e, vi, row->instrment, voice->noteVal);
             te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
@@ -223,6 +309,7 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
             double wasDetune = voice->activeSampleDetune;
             newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
             voice->instrumentId = row->instrment;
+            voice->takeInst = 0;
             voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
             newInst = &e->instruments[voice->instrumentId];
             apply_instrument_change(e, voice, newInst, newPatch, false, false);
@@ -253,12 +340,14 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
         e->pendingInterrupts |= 1u << k;
         e->interruptArgs[k] = (uint16_t)interrupt_arg_of(e, row);
     } else {
-        if (toneG && voice->active) {
+        if (toneG && (voice->active || (waits && voice->ranOut))) {
             voice->tonePortaTarget = voice->metaForeground && voice->layerFixedNote >= 0
                 ? -1
                 : dclamp(note + voice->metaForegroundDetune, 0x20, 0xffff);
             te_release_follow_glide(e, vi, note);
-            if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
+            if (waits) {
+                wait_for_loop(e, voice, row->instrment, note);
+            } else if (row->instrment != 0 && !inst_is_meta(&e->instruments[row->instrment])) {
                 bool mayCarry = !voice->keyOff && !voice->noteFading && row->instrment == voice->instrumentId;
                 const TaudInst *newInst;
                 const TaudPatch *newPatch;
@@ -268,6 +357,7 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
                 newPatch = take ? te_inst_resolve_patch(newInst, note, te_narrow_vol_axis(e, voice->noteVolume))
                                 : rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
                 voice->instrumentId = row->instrment;
+                voice->takeInst = 0;
                 voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
                 apply_instrument_change(e, voice, newInst, newPatch, true, mayCarry);
                 if (take) take_sample(e, voice, wasRate, wasDetune);
@@ -285,6 +375,8 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
             int trigVol = row->volumeEff == 0 ? row->volume : -1;
             te_apply_duplicate_check(e, vi, row->instrment, note);
             te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
+            /* A note without a number plays the lane's last one, still waiting or not. */
+            if (row->instrment == 0 && voice->takeInst != 0) voice->instrumentId = voice->takeInst;
             /* toneG here = a G/L on a silent lane: it triggers, but as a
              * glide (a lyric instrument's syllable, trigger.c lyric_trigger). */
             te_trigger_meta_or_note(e, voice, vi, note, row->instrment, trigVol, true, toneG);

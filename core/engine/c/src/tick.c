@@ -92,27 +92,32 @@ bool te_psg_live(const TaudEngine *e)
     return false;
 }
 
+/* A voice out of sample sounds again, from silence if it had gone quiet, at
+ * the lane's level and pitch as a struck note does. */
+void te_wake_voice(TaudEngine *e, TaudVoice *v)
+{
+    if (!v->ranOut) return;
+    if (!v->active) {
+        v->active = true;
+        v->attackRampSamples = inst_is_chip(&e->instruments[v->instrumentId]) ? 0 : e->attackRampSamples;
+        v->snapMixVolume = true;
+        v->snapPlaybackRate = true;
+        v->snapPan = true;
+        /* …where its envelope and fade have got to meanwhile. */
+        v->envVolMix = v->envVolume;
+        v->envVolStep = 0.0;
+        v->fadeoutMix = v->fadeoutVolume;
+        v->fadeoutMixStep = 0.0;
+    }
+    v->ranOut = false;
+    v->rampOutSamples = 0;
+    v->rampOutGain = 0.0;
+}
+
 void te_restart_voice(TaudEngine *e, TaudVoice *v)
 {
-    /* Out of sample: it sounds again, from silence if it had gone quiet, at
-     * the lane's level and pitch as a struck note does. */
-    if (v->ranOut) {
-        if (!v->active) {
-            v->active = true;
-            v->attackRampSamples = inst_is_chip(&e->instruments[v->instrumentId]) ? 0 : e->attackRampSamples;
-            v->snapMixVolume = true;
-            v->snapPlaybackRate = true;
-            v->snapPan = true;
-            /* …where its envelope and fade have got to meanwhile. */
-            v->envVolMix = v->envVolume;
-            v->envVolStep = 0.0;
-            v->fadeoutMix = v->fadeoutVolume;
-            v->fadeoutMixStep = 0.0;
-        }
-        v->ranOut = false;
-        v->rampOutSamples = 0;
-        v->rampOutGain = 0.0;
-    }
+    if (v->takeInst != 0) te_take_waiting(e, v, -1.0);     /* Z $D111: a restart waits for no loop */
+    te_wake_voice(e, v);
     v->samplePos = v->activeSamplePlayStart;
     v->forward = true;
     /* The SAMPLE starts over, and nothing else of the note: its envelopes, its

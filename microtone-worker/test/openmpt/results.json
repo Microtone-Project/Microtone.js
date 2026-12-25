@@ -1,5 +1,5 @@
 {
- "commit": "f5473af812",
+ "commit": "b3b32e0980",
  "date": "2026-12-24",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
@@ -92,7 +92,7 @@
   "it/DoubleSlide.it": {
    "verdict": "approximate",
    "level": [
-    1.89,
+    1.9,
     2
    ],
    "spectral": [
@@ -105,11 +105,11 @@
   "it/DoubleSlideCompatGxx.it": {
    "verdict": "pass",
    "level": [
-    0.31,
+    0.29,
     0.51
    ],
    "spectral": [
-    0.976,
+    0.981,
     0.981
    ],
    "lagMs": 0,
@@ -196,12 +196,12 @@
   "it/FilterPortaSmpChange-InsMode.it": {
    "verdict": "approximate",
    "level": [
-    5.71,
-    5.71
+    4.6,
+    4.6
    ],
    "spectral": [
-    0.903,
-    0.903
+    0.94,
+    0.94
    ],
    "lagMs": 0,
    "since": "dbad6f09b4"
@@ -262,11 +262,11 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    5.47,
+    5.88,
     0.16
    ],
    "spectral": [
-    0.868,
+    0.87,
     0.992
    ],
    "lagMs": 0,
@@ -299,17 +299,17 @@
    "since": "71b7a27d7e"
   },
   "it/InstrAfterMultisamplePorta.it": {
-   "verdict": "pass",
+   "verdict": "fail",
    "level": [
-    0,
-    0
+    15.06,
+    15.06
    ],
    "spectral": [
-    1,
-    1
+    0.47,
+    0.47
    ],
-   "lagMs": 0,
-   "since": "dbad6f09b4"
+   "lagMs": -100,
+   "since": "b3b32e0980"
   },
   "it/InstrumentNumberChange.it": {
    "verdict": "pass",
@@ -652,11 +652,11 @@
   "it/PortaInsNum.it": {
    "verdict": "approximate",
    "level": [
-    0.38,
+    0.14,
     0.12
    ],
    "spectral": [
-    0.893,
+    0.912,
     0.999
    ],
    "lagMs": 0,
@@ -744,28 +744,28 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    19.73,
-    18.7
+    16.53,
+    18.28
    ],
    "spectral": [
-    0.765,
-    0.777
+    0.81,
+    0.749
    ],
-   "lagMs": 0,
+   "lagMs": 100,
    "since": "8bb6c97159"
   },
   "it/RandomWaveform.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    5.23,
-    6.65
+    5.37,
+    6.77
    ],
    "spectral": [
     0.995,
-    0.992
+    0.993
    ],
-   "lagMs": 100,
+   "lagMs": -10,
    "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
@@ -1057,7 +1057,7 @@
   "it/emptyslot.it": {
    "verdict": "pass",
    "level": [
-    0.24,
+    0.32,
     0.07
    ],
    "spectral": [
@@ -1225,8 +1225,9 @@
   },
   "it/gxsmp.it": {
    "verdict": "pass",
+   "random": true,
    "level": [
-    0.31,
+    0.24,
     0.08
    ],
    "spectral": [
@@ -1237,26 +1238,26 @@
    "since": "71b7a27d7e"
   },
   "it/gxsmp2.it": {
-   "verdict": "approximate",
+   "verdict": "pass",
    "level": [
-    1.38,
-    0.22
+    0.71,
+    0.08
    ],
    "spectral": [
-    0.937,
+    0.978,
     1
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "b3b32e0980"
   },
   "it/gxxtest.it": {
    "verdict": "pass",
    "level": [
-    0.44,
+    0.33,
     0.27
    ],
    "spectral": [
-    0.957,
+    0.996,
     0.994
    ],
    "lagMs": 0,
@@ -1484,17 +1485,18 @@
    "since": "8bb6c97159"
   },
   "it/swing1.it": {
-   "verdict": "pass",
+   "verdict": "fail",
+   "random": true,
    "level": [
-    0.1,
-    0.1
+    6.08,
+    6.08
    ],
    "spectral": [
-    0.994,
-    0.994
+    0.99,
+    0.99
    ],
-   "lagMs": 0,
-   "since": "f5473af812"
+   "lagMs": 10,
+   "since": "b3b32e0980"
   },
   "it/swing2.it": {
    "verdict": "pass",
@@ -1513,8 +1515,8 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.61,
-    6.61
+    7.13,
+    7.13
    ],
    "spectral": [
     0.985,
@@ -1524,25 +1526,25 @@
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
-   "verdict": "fail",
+   "verdict": "approximate",
    "random": true,
    "level": [
-    6.2,
-    6.2
+    5.63,
+    5.63
    ],
    "spectral": [
-    0.985,
-    0.985
+    0.933,
+    0.933
    ],
-   "lagMs": 0,
-   "since": "8bb6c97159"
+   "lagMs": -90,
+   "since": "b3b32e0980"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.61,
-    6.61
+    6.4,
+    6.4
    ],
    "spectral": [
     0.985,
@@ -1565,10 +1567,10 @@
    "since": "17be99d76c"
   },
   "it/tremolo.it": {
-   "verdict": "pass",
+   "verdict": "approximate",
    "random": true,
    "level": [
-    2.4,
+    2.51,
     0.38
    ],
    "spectral": [
@@ -1576,7 +1578,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "f5473af812"
+   "since": "b3b32e0980"
   },
   "it/vibrato-oldfx.it": {
    "verdict": "pass",
@@ -1600,7 +1602,7 @@
     0.29
    ],
    "spectral": [
-    0.982,
+    0.983,
     0.99
    ],
    "lagMs": 0,

@@ -918,7 +918,7 @@ function stripNotePart(b, wide) {
   b[3] = blank[3]; b[4] = blank[4];
   if (wide) { b[8] = blank[8]; b[9] = blank[9]; }
   for (const s of wide ? [5, 10] : [5]) {
-    if (b[s] && effectScope(b[s], b[s + 2]) === "note") { b[s] = 0; b[s + 1] = 0; b[s + 2] = 0; }
+    if (b[s] && effectScope(b[s], b[s + 2], b[s + 1]) === "note") { b[s] = 0; b[s + 1] = 0; b[s + 2] = 0; }
   }
 }
 
@@ -1298,7 +1298,7 @@ function turnFacts(song, plans, instruments, wide) {
       for (const s of slots) {
         const op = c.b[s], sub = c.b[s + 2] >>> 4;
         if (!op) continue;
-        const scope = effectScope(op, c.b[s + 2]);
+        const scope = effectScope(op, c.b[s + 2], c.b[s + 1]);
         if (scope === "lane") {
           if (op === EFFECT_M) live.add(EFFECT_M);
           else if (op === EFFECT_S) live.add(EFFECT_S);
@@ -1656,7 +1656,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         cell.fx.push([EFFECT_S, action ? ((action[0] << 4) | Math.max(1, Math.min(15, action[1]))) : 0, 0xd0 | x]);
       }
       for (const s of wide ? [5, 10] : [5]) {
-        if (!c.b[s] || effectScope(c.b[s], c.b[s + 2]) !== "note") continue;
+        if (!c.b[s] || effectScope(c.b[s], c.b[s + 2], c.b[s + 1]) !== "note") continue;
         if (c.b[s] === EFFECT_S && (c.b[s + 2] >>> 4) === 0xd) continue; // the delay, written above
         if (glideAt(c.b, s)) continue; // the glide pass writes these
         const fx = [c.b[s], c.b[s + 1], c.b[s + 2]];
@@ -1703,7 +1703,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
           into.bytes[4] = m.b[4]; into.bytes[8] = (into.bytes[8] & 0x70) | (m.b[8] & 0x8f); into.bytes[9] = m.b[9];
         }
         for (const s of wide ? [5, 10] : [5]) {
-          if (!m.b[s] || effectScope(m.b[s], m.b[s + 2]) !== "note") continue;
+          if (!m.b[s] || effectScope(m.b[s], m.b[s + 2], m.b[s + 1]) !== "note") continue;
           if (glideAt(m.b, s)) continue; // the glide pass writes these
           const fx = [m.b[s], m.b[s + 1], m.b[s + 2]];
           if (fx[0] === EFFECT_S && (fx[2] >>> 4) === 0xc) fx[2] = 0xc0 | newTickAt(mo, m.r, m.fold, fx[2] & 0x0f);
@@ -2258,7 +2258,7 @@ export function planRowOutline(song, outline, {
         let cmds = [];
         if (srcPat && !aheadOf) {
           const lb = cellBytes(srcPat[r], wide);
-          cmds = slots.map((sl) => [lb[sl], lb[sl + 1], lb[sl + 2]]).filter((fx) => fx[0] && effectScope(fx[0], fx[2]) === "lane");
+          cmds = slots.map((sl) => [lb[sl], lb[sl + 1], lb[sl + 2]]).filter((fx) => fx[0] && effectScope(fx[0], fx[2], fx[1]) === "lane");
           if (cmds.length === 2 && cmds[0][0] === EFFECT_M && cmds[1][0] === EFFECT_M) cmds = cmds.slice(1);
         }
         if (aheadOf && r < o.limit) {

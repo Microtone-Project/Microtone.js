@@ -1119,6 +1119,13 @@ struct TaudVoice {
     /* Z $DFFF on this row: its note is struck on top of the one that sounds —
      * envelopes, key-off and fade go on (trigger.c trigger_note_seed). */
     bool strikeKeeps;
+    /* Z $D111 stands on the lane (Z $D110 takes it back): an instrument number
+     * that strikes nothing waits for the end of the sample's loop. takeInst is
+     * the instrument that waits (0 = none), takeNote the note its patch is
+     * picked by, the row's (-1 = where the lane stands when it comes in). */
+    bool takesAtLoop;
+    int takeInst;
+    double takeNote;
     /* What each envelope gave the tick before this one, at rest for a note
      * just struck: where S $77…$7D stop it (effects.c env_run), since the
      * value of this tick is made as the last one ends. While stopped, the
@@ -2462,7 +2469,9 @@ int te_narrow_vol_axis(const TaudEngine *e, int v);
 void te_apply_duplicate_check(TaudEngine *e, int channel, int instId, double note);
 void te_maybe_spawn_background_for_nna(TaudEngine *e, TaudVoice *v, int channel, int incomingInst);
 void te_retrig_hand_off(TaudEngine *e, TaudVoice *voice, int vi);
+void te_wake_voice(TaudEngine *e, TaudVoice *v);
 void te_restart_voice(TaudEngine *e, TaudVoice *v);
+bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over);
 void te_apply_past_note_action(TaudEngine *e, int channel, int action);
 void te_apply_vol_column(TaudEngine *e, TaudVoice *v, int value, int sel);
 void te_apply_pan_column(TaudEngine *e, TaudVoice *v, int value, int sel);

@@ -818,6 +818,7 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
      * instrument (§8.4): only ProTracker's sample number moves n_wavestart. */
     if (instId != 0) voice->invertWritePos = 0;
     voice->funkWalk = -1;
+    voice->takeInst = 0;
     voice->funkPos = -1;
     voice->funkWindow = -1;
     voice->funkXfade = 0;

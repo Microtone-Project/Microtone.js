@@ -144,7 +144,7 @@ export function playedRows(doc, songIndex, word, rowLimit) {
       note: raw.note, inst: raw.instrment, vol: raw.volume, volEff: raw.volumeEff,
       vol8: raw.volume8 ?? null,
       pan: raw.pan, panEff: raw.panEff, panStep: raw.panStep, fx: raw.effect, arg: raw.effectArg,
-      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp, second: raw.second, paused: raw.paused === true, from: raw,
+      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp, second: raw.second, paused: raw.paused === true, waits: raw.waits === true, from: raw,
     };
     if (active && n >= srcStart + len && n <= endRow) {
       const src = pat[srcStart + ((n - srcStart) % len)];
@@ -165,7 +165,7 @@ export function playedRows(doc, songIndex, word, rowLimit) {
         pan: panSet ? raw.pan : src.pan,
         panEff: panSet ? raw.panEff : src.panEff,
         panStep: panSet ? raw.panStep : src.panStep,
-        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp, second: from.second, paused: from.paused === true, from,
+        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp, second: from.second, paused: from.paused === true, waits: from.waits === true, from,
       };
     }
     // A ditto command plays nothing of its own once it has been expanded.

@@ -83,7 +83,8 @@ function shadowVoice(ts) {
     amigaPeriod: -1.0,   // toneMode 1's integrator, seeded on first use
     linearFreq: -1.0,    // toneMode 2's, likewise
     slideMode: 0, slideArg: 0, volSlide: 0,
-    inst: null, tuning: null, // what the note plays (sampleTuning), for Z $D100
+    inst: null, tuning: null, // what the note plays (sampleTuning), for Z $D1xx
+    takesAtLoop: false,       // Z $D111 stands on the lane
     tonePortaTarget: -1, tonePortaSpeed: 0,
     active: false,
     // volume — the NOTE axis only. `channel_vol` (M / N) is a second
@@ -433,15 +434,26 @@ function sampleTuning(inst, noteVal, vol) {
 }
 
 /** row.c take_sample — `Z $D100`: the sample the instrument has for `note`
- *  takes over at the rate the last one ran at, so the pitch stands elsewhere. */
+ *  takes over at the rate the last one ran at, so the pitch stands elsewhere.
+ *  Returns how far it moved. */
 function takeSample(ts, v, inst, note) {
   const was = v.tuning;
   v.inst = inst;
   v.tuning = sampleTuning(inst, note, narrowVolAxis(ts, v.noteVolume));
-  if (was === null || v.tuning === null || !(was[0] > 0 && v.tuning[0] > 0)) return;
-  v.noteVal = clamp(v.noteVal + 4096 * Math.log2(was[0] / v.tuning[0]) + was[1] - v.tuning[1], 0x20, 0xffff);
+  if (was === null || v.tuning === null || !(was[0] > 0 && v.tuning[0] > 0)) return 0;
+  const shift = 4096 * Math.log2(was[0] / v.tuning[0]) + was[1] - v.tuning[1];
+  v.noteVal = clamp(v.noteVal + shift, 0x20, 0xffff);
   v.amigaPeriod = -1.0;
   v.linearFreq = -1.0;
+  return shift;
+}
+
+/** row.c wait_for_loop — an instrument number under `Z $D111`. Where in its
+ *  loop the sample stands is not followed here, so what the engine does at the
+ *  loop's end, most often within milliseconds, is shown from the row on. */
+function takeAtLoop(ts, v, inst, note) {
+  const shift = takeSample(ts, v, inst, note);
+  if (v.tonePortaTarget >= 0) v.tonePortaTarget = clamp(v.tonePortaTarget + shift, 0x20, 0xffff);
 }
 
 /**
@@ -530,12 +542,16 @@ function applyBendRow(ts, st, v, row, instruments) {
   const toneG = row.effect === EffectOp.OP_G || row.effect === EffectOp.OP_L;
   const says = (arg) => (row.effect === EffectOp.OP_Z && row.effectArg === arg) || (row.effect2 === EffectOp.OP_Z && row.effectArg2 === arg);
   const take = v.active && row.instrment !== 0 && says(0xd100);
+  if (says(0xd111)) v.takesAtLoop = true;
+  else if (says(0xd110)) v.takesAtLoop = false;
+  const waits = !take && v.takesAtLoop && v.active && v.tuning !== null && row.instrment !== 0 &&
+    sampleTuning(instOf(row.instrment), v.noteVal, narrowVolAxis(ts, v.noteVolume)) !== null;
   const volOverride = row.volumeEff === 0 ? row.volume : -1;
 
   if (note === 0x0000) {
     const pitchFx = row.effect === EffectOp.OP_E || row.effect === EffectOp.OP_F ||
       row.effect === EffectOp.OP_G;
-    if (row.instrment !== 0 && pitchFx && v.noteVal >= 0x20 && !take) {
+    if (row.instrment !== 0 && pitchFx && v.noteVal >= 0x20 && !take && !waits) {
       // Note 0 + instrument + a pitch effect triggers at the current pitch
       // (item 43), so the slide has something to move.
       v.active = true;
@@ -550,6 +566,7 @@ function applyBendRow(ts, st, v, row, instruments) {
         // default without retriggering (row.c applyInstrumentChange).
         reseedNoteVolume(ts, st, v, inst);
         if (take) takeSample(ts, v, inst, v.noteVal);
+        else if (waits) takeAtLoop(ts, v, inst, v.noteVal);
       }
     }
   } else if (note === 0x0002) {
@@ -566,6 +583,7 @@ function applyBendRow(ts, st, v, row, instruments) {
       // retriggering, same call as the note-less row above (row.c).
       if (row.instrment !== 0) reseedNoteVolume(ts, st, v, instOf(row.instrment));
       if (take) takeSample(ts, v, instOf(row.instrment), note);
+      else if (waits) takeAtLoop(ts, v, instOf(row.instrment), note);
     } else {
       // A fresh trigger. Pitch is simulated in WRITTEN-note space: a
       // metainstrument's foreground sounds layer 0's detune above the written

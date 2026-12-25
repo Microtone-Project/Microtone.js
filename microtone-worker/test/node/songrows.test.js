@@ -1847,6 +1847,24 @@ test("Shorten song: a glide's pause goes to the row after the one the glide is m
   assert.deepEqual([ops(5), ops(6), ops(7)], [[0x10], [0x10], [0x10]]);
 });
 
+test("Shorten song keeps the setting that makes instrument numbers wait", () => {
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song0 = doc.songs[0];
+  const pat = song0.cues[song0.songMap().entries[0].cue][3] & 0x7fff;
+  const blank = emptyPatternBytes(true);
+  const put = (r, bytes) => { for (let b = 0; b < 16; b++) song0.patterns[pat][r].setByteWide(b, bytes[b] ?? blank[b]); };
+  for (let r = 0; r < 8; r++) put(r, []);
+  put(0, { 0: 0x00, 1: 0x50, 2: 1, 8: 0x33, 5: 0x11, 6: 0x42, 7: 0x42 });                       // a vibrato in the kept row…
+  put(1, { 8: 0x33, 5: 0x18, 6: 0x02, 7: 0x00, 10: 0x23, 11: 0x11, 12: 0xd1 });                 // …and one slot for two commands: the lane's
+  put(4, { 2: 2, 8: 0x33 });
+  const song = applyPlan(doc, planShortenSong(song0, 2, { wide: true, tempo: "speed", spill: false }));
+  const out = song.patterns[song.cues[song.songMap().entries[0].cue][3] & 0x7fff];
+  const fx = (r) => [5, 10].map((o) => [out[r].getByteWide(o), out[r].getByteWide(o + 1) | (out[r].getByteWide(o + 2) << 8)]);
+  assert.deepEqual(fx(0)[1], [0x23, 0xd111]);
+  assert.equal(out[2].getByteWide(2), 2, "and the number under it");
+});
+
 test("Shorten song gives a late note's slide the ticks after the note, and none of the slide before it", () => {
   const doc = load("town.taud");
   doc.upgradeToWideCells();

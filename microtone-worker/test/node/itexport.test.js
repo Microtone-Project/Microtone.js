@@ -597,6 +597,7 @@ test("a paused glide is a G that stops, and what is said of the plumbing is only
   assert.deepEqual(s.said, []);
   assert.deepEqual(show({ 2: { fx: Z, arg: 0xd234 } }).said, [], "one that is not defined does nothing here either");
   assert.deepEqual(show({ 2: { inst: 2, fx: Z, arg: 0xd100 } }).said, ["effect"]);
+  assert.deepEqual([0xd110, 0xd111].map((arg) => show({ 1: { fx: Z, arg }, 2: { inst: 2 } }).said), [[], ["effect"]], "no number waits in an .it");
 });
 
 test("a sample offset is the nearest $100, and never O00 for a real one", () => {
