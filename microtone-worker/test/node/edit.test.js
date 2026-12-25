@@ -794,7 +794,7 @@ test("narrow arguments: the caret and a click agree on every position, and the c
 test("the effect column takes the controller commands' symbols (item 422)", () => {
   const cell = { note: 0, instrment: 0, volume: 0, volumeEff: 3, pan: 0, panEff: 3, effect: 0, effectArg: 0, effect2: 0, effectArg2: 0 };
   const ctx = { octave: 4, inst: 1, noteFor: () => 0 };
-  for (const [key, op] of [["!", 0xa1], ["#", 0xa3], ["$", 0xa4], ["%", 0xa5], [":", 0xba], ["@", 0xc0], ["^", 0xde]]) {
+  for (const [key, op] of [["!", 0xa1], ["#", 0xa3], ["$", 0xa4], ["%", 0xa5], [":", 0xba], ["@", 0xc0], ["^", 0xde], ["/", 0xaf]]) {
     assert.deepEqual(interpretEditKey({ code: "Digit1", key }, SUB_FX_OP, 0, cell, ctx),
       { fields: { effect: op }, advanceNib: true }, key);
   }

@@ -196,7 +196,7 @@ Every other memory-carrying effect (D, I, J, K, L, N, O, P, Q, and others) has a
 
 Opcodes are single base-36 digits (0-9, then A-Z); arguments are 16-bit hexadecimal values prefixed with `$`. A cell is notated `OPCODE $HHLL` where HH is the high byte and LL is the low byte. Where an effect partitions its argument into sub-fields (for instance, H's speed and depth), the split is spelled out in the command description.
 
-The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after it filled lives in a second, ASCII-symbol space instead: on-disk opcode bytes `$A0`…`$FE` decode as `opcode − $80`, the effect's own ASCII character — the controller commands `!`, `#`, `$`, `%`, `@` and `^` are `$A1`, `$A3`, `$A4`, `$A5`, `$C0` and `$DE`; `:` is `$3A`, so its on-disk opcode is `$BA`. An editor renders such an opcode as that character, exactly as it renders a base-36 opcode as its digit or letter; nothing else about the format changes.
+The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after it filled lives in a second, ASCII-symbol space instead: on-disk opcode bytes `$A0`…`$FE` decode as `opcode − $80`, the effect's own ASCII character — the controller commands `!`, `#`, `$`, `%`, `@` and `^` are `$A1`, `$A3`, `$A4`, `$A5`, `$C0` and `$DE`; the envelope position `/` is `$AF`; `:` is `$3A`, so its on-disk opcode is `$BA`. An editor renders such an opcode as that character, exactly as it renders a base-36 opcode as its digit or letter; nothing else about the format changes.
 
 # The effects
 
@@ -1190,13 +1190,13 @@ Effect dispatch sees the synthesised effect, never the literal `7` opcode of the
 - On a row whose note column holds an **interrupt marker** (`Int0`…`IntF`, note words `$0010`…`$001F` — [File Format](TAUD_FILE_FORMAT.md#note-words), [Engine Spec §14](TAUD_ENGINE_SPEC.md#14-interrupts-and-the-host-interface)), `:` is **the interrupt's argument**: the 0…65535 the song hands to whatever program is playing it. This reading works in every format version.
 - On any other row, `:` **extends** the argument of the effect sharing its row. That needs a row able to carry two effects at once, as [a pattern cell](TAUD_FILE_FORMAT.md#5-1-the-pattern-cell) can — so in a legacy-format cell, which has one effect slot, or alone in a cell with nothing in the other slot, it is a well-formed but **inert** command, and a conforming engine **MUST** treat it as a no-op there, the same as an unrecognised opcode. `:` in **both** slots of such a row is likewise inert: there is nothing left for it to extend.
 
-The two readings do not compete. `:` on an interrupt row that also sits beside a `J`, `O`, `2`, `3`, `!` or `@` is read by **both** — once as the interrupt's argument, once as that command's extension — because reading it does not consume it.
+The two readings do not compete. `:` on an interrupt row that also sits beside a `J`, `O`, `2`, `3`, `!`, `@` or `/` is read by **both** — once as the interrupt's argument, once as that command's extension — because reading it does not consume it.
 
 **Which slot.** As an extension, `:` is intended to sit in the row's second effect slot, the extended command in the first — `J $xxxx : $yyyy` — but a conforming engine **MUST NOT** depend on that order: `: $yyyy J $xxxx` means exactly the same thing. As an interrupt argument the slot does not matter either, and there is one rule for the one arrangement that has to resolve somehow: where **both** slots of an interrupt row hold a `:`, the engine **MUST** take the FIRST slot's argument and ignore the second's.
 
 These spellings mean the same thing to the engine but not necessarily to a reader, so an editor **SHOULD** flag, by painting the whole 5-character cell in a distinct colour, every `:` whose argument nothing reads: `:` paired with a command that does not read its argument at all on a row that is not an interrupt row (a silent no-op), the second `:` of an interrupt row, and both of them where a non-interrupt row holds two. It **SHOULD** also flag the one arrangement a reader is most likely to misread even though the engine is happy with it — a `:` extending a command from the FIRST slot — along with the command it extends. A `:` that is doing a job, extending from the second slot or carrying an interrupt's argument from either, needs no flag and renders through its ordinary per-field colouring like any other row. The reference implementation is `src/ui/notenames.js` `fxColonWarns`, which returns one flag per slot, painting through `src/ui/cellpaint.js` `paintFxCell` in red.
 
-Six commands define extended behaviour when paired with `:` — `J`, `O`, `2`, `3`, `!` and `@` — each described under its own heading, in a subsection headed **Extended (paired with `:`)**. `:` paired with any other effect is defined to do nothing beyond what that effect already does with its own argument; a future item may give another command an extended meaning the same way, without touching this section's mechanism.
+Seven commands define extended behaviour when paired with `:` — `J`, `O`, `2`, `3`, `!`, `@` and `/` — each described under its own heading, in a subsection headed **Extended (paired with `:`)**. `:` paired with any other effect is defined to do nothing beyond what that effect already does with its own argument; a future item may give another command an extended meaning the same way, without touching this section's mechanism.
 
 **What an interrupt row ignores.** An interrupt marker with no `:` on its row fires with argument `0`, and `: $0000` is the same thing said explicitly — there is no recall and no memory here, so a marker never inherits the previous one's argument. Everything else on the marker's row — the instrument byte, the volume and panning columns, and any effect that is not the `:` being read — is not the interrupt's business: the marker ignores all of it, and each of those columns still does exactly what it would do on any other row.
 
@@ -1314,6 +1314,43 @@ on output sample (per voice):
 When both effects 8 and 9 are active on the same voice the chain is **filter → overdrive (×gain → clip) → bitcrusher (bit-depth quantise → sample-skip hold)**. Because the clipper is shared, changing `clipMode` from either effect propagates to the other on the next sample — there is one mode per voice, not one per stage.
 
 **Metainstruments.** As with effect 8: the amplification and the clip mode **MUST** be written to every voice the lane is sounding, and a layer child spawned while an overdrive is in force **MUST** start out driven.
+
+## / $vvpp — Put the envelopes on a node
+
+**Plain.** Moves the note now sounding on the lane to another place in its envelopes: the volume envelope to node `$vv`, the panning envelope to node `$pp`. From there each envelope runs on. Nodes are counted from 0, in hexadecimal, so `$00` is the first and `$0A` the eleventh, which the instrument editor's **Node** field calls 10.
+
+- `$FF` leaves that envelope where it is: `/ $03FF` moves the volume envelope alone.
+- A number past the envelope's last node means the last node.
+- An envelope the instrument does not have is left out.
+
+```
+C-4 01  .....
+... ..  /00FF    the volume envelope from its start, under the same note
+... ..  /FF02    the panning envelope to node 2; the volume goes on as it was
+C-4 01  /02FF    a new note that begins at node 2: no attack
+```
+
+The command moves the envelope and nothing else. The sample plays on, and a note that has been let go stays let go. The envelope's own **Sustain** and **Loop** still count: from a node inside the loop it goes round as ever, and from one behind the loop, or behind the sustain while the key is held, it goes back into it on the next tick. A volume envelope put on a last node of 0 ends the note, as it does when it gets there by itself.
+
+**Extended (paired with `:`).** `/ $vvpp` with `: $ccff` moves all four envelopes on one row: `$cc` is the pitch envelope's node and `$ff` the filter envelope's. Any of the four bytes may be `$FF`.
+
+An instrument that has only one of the two takes `$cc`, or `$ff` where `$cc` is `$FF`, whichever of the two envelopes it is:
+
+| Written | The one envelope goes to |
+|---|---|
+| `: $03FF` | node `$03` |
+| `: $FF14` | node `$14` |
+| `: $0314` | node `$03` |
+
+To stop an envelope on a node, put the command that stops it (`S $7700` for the volume envelope, `S $7900` for the panning envelope, `S $7B00` for the pitch envelope, `S $7D00` for the filter envelope) in the other effect slot. The order does not matter.
+
+**Compatibility.** Unique to Taud. FastTracker 2's `Lxx` counts ticks and not nodes, and is converted to [`Z $DFxx`](#z-dfxx-place-the-envelopes). An export to MOD or IT has no such command: **Export .IT…** leaves it out and says so, and **Export .MOD…** lists it with the other effects ProTracker does not have.
+
+**Implementation.** `te_env_place` (`core/engine/c/src/envelope.c`); [Engine Spec §7.7](TAUD_ENGINE_SPEC.md#7-7-envelope-position). The command acts at the start of the row, after the row's note, in slot order, and has no memory: `/ $0000` is node 0 for both envelopes. Editors **SHOULD** show a `$FF` byte dim, in the `:` beside it too.
+
+- It **MUST** reach every voice sounding the note, layer children and a rack's operands included. Each voice reads the numbers by its own envelopes: its own last node, and its own choice between `$cc` and `$ff`.
+- A note delay (`S $Dx00`) holds it back with the rest of its cell.
+- A repetition of the row under a pattern delay does not move the envelopes again, except where a note delay strikes the note again.
 
 # The lane's controllers
 
@@ -1902,7 +1939,7 @@ At the end of a pass (a loop's end, forwards or in a ping-pong loop, or the end 
 
 ### Z $DFxx — Place the envelopes
 
-**This command exists for FastTracker 2 compatibility and MUST NOT be used in new songs.** It lets an imported `.xm` play as it did. For a new song, draw the envelope you want, give the instrument a **Carry** on its envelopes, or strike the note again.
+**This command exists for FastTracker 2 compatibility and MUST NOT be used in new songs.** It lets an imported `.xm` play as it did. For a new song, use [`/ $vvpp`](#vvpp-put-the-envelopes-on-a-node), draw the envelope you want, give the instrument a **Carry** on its envelopes, or strike the note again.
 
 **Plain.** Puts the envelopes of the note now sounding on the lane at tick `$xx`. `$00` starts them over, and `$FF` beside a note strikes that note without starting them over.
 

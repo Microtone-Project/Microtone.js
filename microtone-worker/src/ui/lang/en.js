@@ -3137,12 +3137,13 @@ export default {
   // .aJ/.aO/.aMod are the CONTEXTUAL descriptions once it is — see palette.js
   // fxArgHint, which picks between them by looking at the row's other slot.
   "pal.fx.:.n": "Interrupt argument / extension",
-  "pal.fx.:.a": "$xxxx — on an interrupt row (I·0..I·F), the number handed to the program playing the song. Otherwise Format 3 only: hands this argument to the OTHER effect on the row (J, O, 2, 3, ! or @), which reads it as the rest of a wider argument. Expected on the SECOND effect slot; does nothing paired with anything else, or alone",
+  "pal.fx.:.a": "$xxxx — on an interrupt row (I·0..I·F), the number handed to the program playing the song. Otherwise Format 3 only: hands this argument to the OTHER effect on the row (J, O, 2, 3, !, @ or /), which reads it as the rest of a wider argument. Expected on the SECOND effect slot; does nothing paired with anything else, or alone",
   "pal.fx.:.aInt": "$xxxx — the 0..65535 this row's interrupt marker hands the program playing the song. With two of these on one row the LEFT one wins",
   "pal.fx.:.aJ": "$yyyy — paired with J: the arpeggio's SECOND offset, each unit 16 steps ($1000 an octave; J's own argument here is the first)",
   "pal.fx.:.aO": "$efgh — paired with O: the LOW word of a 32-bit sample offset (O's own argument here is the high word)",
   "pal.fx.:.aMod": "$fuuk — paired with 2/3: f narrows the region further, uu extends the operation to 12 bits, k extends the speed to two digits",
   "pal.fx.:.aCtl": "$ppss — paired with ! or @: pp foot pedal (CC 4), ss sustain pedal (CC 64: 40 and up is down), each 00..7F · FF leaves that one as it is",
+  "pal.fx.:.aEnv": "$ccff — paired with /: cc pitch envelope node, ff filter envelope node, counted from 0 in hex · FF leaves that one as it is · with only one of the two envelopes it takes cc, or ff where cc is FF",
   "pal.fx.!.n": "Modulation + aftertouch",
   "pal.fx.!.a": "$mmaa — mm modulation (CC 1), aa aftertouch, each 00..7F · FF leaves that one as it is · with `:` in the second effect, two more",
   "pal.fx.!.aExt": "$mmaa — paired with `:`: modulation and aftertouch, and `:` sets the foot pedal and the sustain pedal",
@@ -3157,6 +3158,9 @@ export default {
   "pal.fx.@.aExt": "$mmbb — paired with `:`: modulation and breath, and `:` sets the foot pedal and the sustain pedal",
   "pal.fx.^.n": "Key-off delay + velocity",
   "pal.fx.^.a": "$ddrr — dd ticks before this row's key-off acts, rr how fast the key is let go, each 00..7F · FF leaves that one as it is",
+  "pal.fx./.n": "Envelope position",
+  "pal.fx./.a": "$vvpp — put the sounding note's envelopes on a node: vv volume, pp panning, counted from 0 in hex (node 10 is 0A) · FF leaves that one as it is · past the last node means the last · with `:` in the second effect, pitch and filter too",
+  "pal.fx./.aExt": "$vvpp — paired with `:`: volume and panning envelope nodes, and `:` gives the pitch and the filter envelope's",
 
   // ── project view ──
   "proj.untitledProject": "(untitled project)",

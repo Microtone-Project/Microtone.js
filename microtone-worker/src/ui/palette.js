@@ -65,6 +65,8 @@ export const FX_INFO = {
   0xa5: { l: "%" },
   0xc0: { l: "@" },
   0xde: { l: "^" },
+  // Item 458: the envelopes, each to a node.
+  0xaf: { l: "/" },
 };
 
 /** An effect's display name / argument format. Exported because the right-click
@@ -96,6 +98,7 @@ export function fxArgHint(cur, other, note = 0) {
     else if (other === EffectOp.OP_O) desc = t("pal.fx.:.aO");
     else if (other === EffectOp.OP_2 || other === EffectOp.OP_3) desc = t("pal.fx.:.aMod");
     else if (other === EffectOp.OP_BANG || other === EffectOp.OP_AT) desc = t("pal.fx.:.aCtl");
+    else if (other === EffectOp.OP_SLASH) desc = t("pal.fx.:.aEnv");
     else desc = fxArg(info);
   } else if (other === EffectOp.OP_COLON && EXT_CAPABLE_OPS.has(cur)) {
     desc = t(`pal.fx.${info.l}.aExt`);

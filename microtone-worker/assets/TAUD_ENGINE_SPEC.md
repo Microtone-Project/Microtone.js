@@ -1611,6 +1611,18 @@ A note fade (`$0003`, a New Note Action or a Duplicate Check that fades) starts 
 
 Whether a voice fades is read each tick from where its envelope stands, never latched: an envelope put back to its start (`Z $DF00`) stops a fade its end had begun. The bit is the instrument's, read when a note takes its record, and holds for the volume envelope and the fade-out of any Ixmp patch of it; a ghost keeps it.
 
+### 7.7 Envelope position
+
+`/ $vvpp`, with `: $ccff` in the row's other slot, puts playheads on nodes ([Note Effects](TAUD_NOTE_EFFECTS.md#vvpp-put-the-envelopes-on-a-node)). For each voice sounding the lane's note, and for each of its envelopes that is present and whose byte is not `$FF`:
+
+1. The node is the smaller of the byte and the envelope's **last node**. For the volume and pan envelopes that is the first node whose duration is 0, or node 24 if there is none. For the pitch and filter envelopes, whose walker passes over such nodes ([§7.3](#7-3-the-pitch-and-filter-walker)), it is the node after the last one whose duration is not 0, or node 0 if there is none.
+2. The playhead stands on that node with a time carry of 0, and the envelope's value is the node's. It is the row's first tick, so the clocks that end that tick move it on ([§6](#6-the-tick-pass)), by the wrap rules as they stand ([§7.1](#7-1-wrap-resolution)).
+3. The value the envelope gave on the tick before becomes the node's as well. `S $77`…`S $7E` in the other slot therefore stops the envelope on the node, and an envelope already stopped stands on the node and stays stopped.
+
+A voice with both a pitch and a filter envelope takes `$cc` for the one and `$ff` for the other. A voice with one of them takes `$cc` for it, or `$ff` where `$cc` is `$FF`.
+
+The per-sample smoothing of the envelope volume ([§10.2](#10-2-the-gain-chain)) glides from where it stands to the node's value over the row's first tick, so a jump under a sounding note does not click. A note struck on the same row begins at the node's value. The key-off, the fades, the fadeout multiplier and the sample are untouched.
+
 ## 8. The sampler
 
 ### 8.1 Reading a sample
@@ -2336,11 +2348,12 @@ Because nothing is mixed, the walk never sees a sample run out: a note it starts
 
 The effect column is specified in full in the **Note Effects** reference, including per-effect memory cohorts, recall rules and the conversion tables for ProTracker, ScreamTracker 3, FastTracker 2 and ImpulseTracker sources. This document defines only the machinery those commands drive.
 
-Opcodes are base-36 digit values: `0`…`9` are `$00`…`$09` and `A`…`Z` are `$0A`…`$23` — except `:`, which lives in a second, ASCII-symbol opcode space (`$A0`…`$FE`, decoded as `opcode − $80`) opened once the base-36 one filled. A few carry engine-scope rather than voice-scope meaning and are worth naming here:
+Opcodes are base-36 digit values: `0`…`9` are `$00`…`$09` and `A`…`Z` are `$0A`…`$23` — except `:` and the other symbols, which live in a second, ASCII-symbol opcode space (`$A0`…`$FE`, decoded as `opcode − $80`) opened once the base-36 one filled. A few carry engine-scope rather than voice-scope meaning and are worth naming here:
 
 | Opcode | Scope | Engine effect |
 |---|---|---|
 | `:` | Row | On an interrupt row, that interrupt's argument ([§14](#14-interrupts-and-the-host-interface)); otherwise argument extension — hands its argument to whichever other effect shares the row, resolved once per row before either slot dispatches ([Note Effects](TAUD_NOTE_EFFECTS.md#xxxx-interrupt-argument-and-argument-extension)), and a bare no-op in a legacy-format song |
+| `/` | Voice | Put the volume and pan envelopes on a node each, and with a `:` beside it the pitch and filter envelopes ([§7.7](#7-7-envelope-position)) |
 | `1` | Playhead | Set the global behaviour flags — tone mode and interpolation — from the argument's high byte |
 | `5` / `6` | Instrument | Cutoff / resonance override, `$FFFF` to clear |
 | `S $Axxx` | Instrument | Instrument Sound Control. On a PSG instrument, a register write into the instrument's run-time overlay ([§5.5.4](#5-5-4-type-9-psg-instruments)); on a formant instrument, `S $Afgr`, the note's vowel; on an FM rack, `S $Apsd`, operator *p*'s auto-vibrato for the note ([§5.5.1](#5-5-1-type-4-fm-racks)) |

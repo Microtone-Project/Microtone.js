@@ -131,6 +131,7 @@ enum {
     OP_Y, OP_Z,
     /* The symbols: the character + $80. The lane controllers (control.c)… */
     OP_BANG = 0xa1, OP_HASH = 0xa3, OP_DOLLAR = 0xa4, OP_PERCENT = 0xa5,
+    OP_SLASH = 0xaf, /* …the envelope position… */
     OP_COLON = 0xba, /* …and the argument extension */
     OP_AT = 0xc0, OP_CARET = 0xde
 };
@@ -2289,6 +2290,10 @@ void te_env_seat(const TaudEnvPoint *env, double sec, int *idx, double *timeSec)
 /* A voice's envelopes — volume, pan, pitch, filter — each at its time, their
  * values with them. */
 void te_env_seek(TaudVoice *v, const double sec[4]);
+/* …and each at a node (`/`): volume, pan, pitch, filter; ENV_LEAVE leaves one
+ * where it stands. */
+#define ENV_LEAVE 0xff
+void te_env_place(const TaudEngine *e, TaudVoice *v, const int node[4]);
 bool te_plays_through_key_off(const TaudEngine *e, const TaudVoice *v);
 bool te_key_off(TaudEngine *e, TaudVoice *v, bool force);
 bool te_key_off_now(TaudEngine *e, TaudVoice *v, bool force);

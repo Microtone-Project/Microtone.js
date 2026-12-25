@@ -142,7 +142,8 @@ const S_LAYOUT = {
  * effect-column colouring. Returns Int8Array-like array of 4 numbers:
  * 0 = opcode (the S / Z multiplexer nibble), 1..3 = argument field, -1 =
  * reserved, 4 = a value the engine refuses (a controller byte past $7F, item
- * 422 — its $FF, "leave this one as it is", counts as reserved). Pure — the grids map the numbers onto inks themselves.
+ * 422). A $FF that means "leave this one as it is" — a controller's, or a node
+ * number's in `/` (item 458) — counts as reserved. Pure — the grids map the numbers onto inks themselves.
  *
  * `pairedOp` (item 162): the OTHER effect slot on this row, if any — reused
  * by fxLayout to colour a correctly-paired `:` (and the command it extends)
@@ -152,10 +153,11 @@ const S_LAYOUT = {
  * unflagged caller passing 0 just gets the ordinary per-effect layout back.
  */
 export function fxArgFields(effect, arg, pairedOp = 0) {
-  if (isLaneControl(effect, pairedOp)) {
+  const control = isLaneControl(effect, pairedOp);
+  if (control || isEnvelopePosition(effect, pairedOp)) {
     return [arg >>> 8, arg >>> 8, arg, arg].map((v, i) => {
       const b = v & 0xff;
-      return b === 0xff ? -1 : b > 0x7f ? 4 : i < 2 ? 1 : 2;
+      return b === 0xff ? -1 : control && b > 0x7f ? 4 : i < 2 ? 1 : 2;
     });
   }
   const layout = fxLayout(effect, arg, pairedOp);
@@ -172,6 +174,12 @@ export function fxArgFields(effect, arg, pairedOp = 0) {
 function isLaneControl(effect, pairedOp) {
   return effect in LANE_CONTROL_FIELDS ||
     (effect === EffectOp.OP_COLON && pairedOp in LANE_CONTROL_FIELDS && EXT_CAPABLE_OPS.has(pairedOp));
+}
+
+/** Is this argument two node numbers (`/`, and the `:` beside it) — any number,
+ *  one past the envelope's last node meaning the last, or $FF for "leave it"? */
+function isEnvelopePosition(effect, pairedOp) {
+  return effect === EffectOp.OP_SLASH || (effect === EffectOp.OP_COLON && pairedOp === EffectOp.OP_SLASH);
 }
 
 /**

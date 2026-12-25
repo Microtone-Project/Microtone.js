@@ -309,6 +309,59 @@ void te_env_seek(TaudVoice *v, const double sec[4])
     }
 }
 
+/* The node an envelope ends on when nothing holds it. The volume and pan walker
+ * freezes on the first node without a duration (§7.2); the pitch and filter
+ * walker skips those (§7.3), so its last comes after the last that has one. */
+static int env_last_node(const TaudEnvPoint *env, bool skips)
+{
+    int i;
+    if (skips) {
+        for (i = MAX_IDX; i > 0; i--) if (minifloat_to_double(NODE(env, i - 1).offset) != 0.0) break;
+    } else {
+        for (i = 0; i < MAX_IDX; i++) if (minifloat_to_double(NODE(env, i).offset) == 0.0) break;
+    }
+    return i;
+}
+
+/* `/` (note effects "/ $vvpp"): the playheads put on nodes, one past an
+ * envelope's end on its last. Only the envelopes the voice has are moved, and
+ * where of pitch and filter it has the one alone, that takes the pitch's node,
+ * or the filter's where the pitch's is ENV_LEAVE. The key, the fade and the
+ * wraps are as they were: from the node on the envelope runs by its own rules.
+ *
+ * What an envelope gave on the tick before is the node's too, so S $77…$7E in
+ * the row's other slot stop it there, or let a stopped one go on from there. */
+void te_env_place(const TaudEngine *e, TaudVoice *v, const int node[4])
+{
+    int pitch = node[2], filter = node[3];
+    if (!(v->hasPitchEnv && v->hasFilterEnv)) pitch = filter = pitch != ENV_LEAVE ? pitch : filter;
+    if (v->hasVolEnv && node[0] != ENV_LEAVE) {
+        double tick = e->rate * 2.5 / TE_TICK_BPM(e);
+        v->envIndex = imin(node[0], env_last_node(v->activeVolEnv, false));
+        v->envTimeSec = 0.0;
+        v->envVolume = v->envVolWas = vol_of(v, NODE(v->activeVolEnv, v->envIndex).value);
+        /* A note that sounds glides to the node's level over the tick, as it
+         * does between any two ticks' (§10.2); one struck on this row begins there. */
+        if (v->snapMixVolume) v->envVolMix = v->envVolume;
+        v->envVolStep = tick > 0.0 ? (v->envVolume - v->envVolMix) / tick : 0.0;
+    }
+    if (v->hasPanEnv && node[1] != ENV_LEAVE) {
+        v->envPanIndex = imin(node[1], env_last_node(v->activePanEnv, false));
+        v->envPanTimeSec = 0.0;
+        v->envPan = v->envPanWas = NODE(v->activePanEnv, v->envPanIndex).value / 255.0;
+    }
+    if (v->hasPitchEnv && pitch != ENV_LEAVE) {
+        v->envPitchIndex = imin(pitch, env_last_node(v->activePitchEnv, true));
+        v->envPitchTimeSec = 0.0;
+        v->envPitchValue = v->envPitchWas = NODE(v->activePitchEnv, v->envPitchIndex).value / 255.0;
+    }
+    if (v->hasFilterEnv && filter != ENV_LEAVE) {
+        v->envFilterIndex = imin(filter, env_last_node(v->activeFilterEnv, true));
+        v->envFilterTimeSec = 0.0;
+        v->envFilterValue = v->envFilterWas = NODE(v->activeFilterEnv, v->envFilterIndex).value / 255.0;
+    }
+}
+
 /* IT-style auto-vibrato: a 4096-TET pitch delta for this tick. */
 int te_advance_auto_vibrato(TaudEngine *e, TaudVoice *v)
 {

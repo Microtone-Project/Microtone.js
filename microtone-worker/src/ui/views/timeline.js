@@ -2029,8 +2029,11 @@ export class TimelineView {
       if (audio && audio.getVoiceActive(ch) && !mini) {
         const groupX = x + Math.round((colW - 7 * CHAR_W) / 2);
         const noteY = narrow ? NAME_Y - NOTE_H / 2 : UP_Y;
-        paintNoteCell(ctx, audio.getVoiceNote(ch), store.notationFor(ch, audio.getVoiceInstrument(ch)), groupX, noteY,
-          CHAR_W, NOTE_H, headPal, store.rawNoteView);
+        // The same cell as the grid's: a wide one has its pitch prefix before
+        // the four cells, for the first of a raw pitch's five digits.
+        const wide = this.wide();
+        paintNoteCell(ctx, audio.getVoiceNote(ch), store.notationFor(ch, audio.getVoiceInstrument(ch)),
+          groupX - (wide ? NOTE_PREFIX_CHARS * CHAR_W : 0), noteY, CHAR_W, NOTE_H, headPal, store.rawNoteView, wide);
         ctx.fillStyle = C.dim;
         ctx.fillText(hex2(audio.getVoiceInstrument(ch)), groupX + 5 * CHAR_W, noteY + NOTE_H / 2);
       }

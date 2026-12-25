@@ -241,3 +241,16 @@ test("a controller command is two bytes: $FF leaves one alone, $80…$FE is refu
   assert.equal(fxColonWarns(OP_AT, OP_COLON), 0);
   assert.equal(fxColonWarns(OP_HASH, OP_COLON), 3, "# reads no `:`");
 });
+
+test("/ and the : beside it are two node numbers each: $FF is dim, every other number counts", () => {
+  const { OP_SLASH, OP_COLON } = EffectOp;
+  for (const [op, paired] of [[OP_SLASH, 0], [OP_SLASH, OP_COLON], [OP_COLON, OP_SLASH]]) {
+    assert.equal(map(op, 0x0314, paired), "1122");
+    assert.equal(map(op, 0x03ff, paired), "11..");
+    assert.equal(map(op, 0xff14, paired), "..22");
+    assert.equal(map(op, 0xffff, paired), "....");
+    assert.equal(map(op, 0x80fe, paired), "1122", "past the last node is the last, not an error");
+  }
+  assert.equal(fxColonWarns(OP_SLASH, OP_COLON), 0);
+  assert.equal(fxColonWarns(OP_COLON, OP_SLASH), 3, "the extension belongs second");
+});

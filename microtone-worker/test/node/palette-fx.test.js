@@ -96,3 +96,10 @@ test("fxArg(FX_INFO[:]) still answers something on its own — used as the fallb
   assert.ok(fxArg(info).length > 0);
   assert.match(fxArg(info), /Format 3/);
 });
+
+test("/ names the volume and panning nodes, and the `:` beside it the pitch and the filter's", () => {
+  assert.deepEqual(FX_INFO[EffectOp.OP_SLASH], { l: "/" });
+  assert.match(fxArgHint(EffectOp.OP_SLASH, 0), /volume.*panning.*FF/i);
+  assert.match(fxArgHint(EffectOp.OP_SLASH, EffectOp.OP_COLON), /paired with/i);
+  assert.match(fxArgHint(EffectOp.OP_COLON, EffectOp.OP_SLASH), /pitch.*filter/i);
+});

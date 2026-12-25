@@ -933,8 +933,9 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
     // Argument extension (item 162): ':' is outside the base-36 opcode space
     // (the ASCII-symbol range, $A0..$FE — see tables.js EffectOp), so it
     // bypasses base36Digit entirely rather than trying to fit it in.
-    // The controller commands ! # $ % @ ^ (item 422) sit there with it.
-    if (key.length === 1 && ":!#$%@^".includes(key)) {
+    // The controller commands ! # $ % @ ^ (item 422) and the envelope position
+    // / (item 458) sit there with it.
+    if (key.length === 1 && ":!#$%@^/".includes(key)) {
       return { fields: { [opKey]: 0x80 + key.charCodeAt(0) }, advanceNib: true };
     }
     const d = base36Digit(key);

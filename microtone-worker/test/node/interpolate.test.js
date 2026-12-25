@@ -357,9 +357,11 @@ test("fx: fields outside the ramp are inherited, and memory-recall args are not 
 
 test("fx: the interpolatable table excludes every nibble-packed slide pair", () => {
   for (const op of [EffectOp.OP_D, EffectOp.OP_K, EffectOp.OP_L, EffectOp.OP_N,
-    EffectOp.OP_P, EffectOp.OP_Q, EffectOp.OP_W]) {
+    EffectOp.OP_P, EffectOp.OP_Q, EffectOp.OP_W,
+    EffectOp.OP_SLASH]) { // a node's number is a place, not a quantity
     assert.equal(FX_INTERP[op], undefined, `opcode ${op.toString(16)} stays out`);
   }
+  assert.equal(isInterpolatableFx(EffectOp.OP_COLON, 0x0304), false);
   // The forms that multiplex on a nibble are gated on the form, not the opcode.
   assert.equal(isInterpolatableFx(EffectOp.OP_S, 0x8040), true);
   assert.equal(isInterpolatableFx(EffectOp.OP_S, 0x7040), false);

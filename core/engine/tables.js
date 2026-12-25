@@ -33,15 +33,16 @@ export const EffectOp = Object.freeze({
   // two `:` adds for ! and @, is LANE_CONTROL_FIELDS below.
   OP_BANG: 0xa1, OP_HASH: 0xa3, OP_DOLLAR: 0xa4, OP_PERCENT: 0xa5,
   OP_AT: 0xc0, OP_CARET: 0xde,
+  OP_SLASH: 0xaf, // '/' — envelope position, one node number a byte
 });
 
 /** Which opcodes read `:`'s argument when paired with it (effects.c's `ext`
- *  parameter) — J, O, the sample-mod pair, and the controllers ! and @. Shared with the UI so the
+ *  parameter) — J, O, the sample-mod pair, the controllers ! and @, and `/`. Shared with the UI so the
  *  pattern grid's "this pairing needs a second look" highlight (see
  *  cellpaint.js paintFxCell) agrees with what the engine actually does. */
 export const EXT_CAPABLE_OPS = Object.freeze(new Set([
   EffectOp.OP_J, EffectOp.OP_O, EffectOp.OP_2, EffectOp.OP_3,
-  EffectOp.OP_BANG, EffectOp.OP_AT,
+  EffectOp.OP_BANG, EffectOp.OP_AT, EffectOp.OP_SLASH,
 ]));
 
 /** The lane-controller commands (engine spec §5.11): opcode → what its high

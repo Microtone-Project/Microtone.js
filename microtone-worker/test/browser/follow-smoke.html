@@ -51,7 +51,7 @@
         // ── the toolbox in its four groups, Pitch on in a fresh browser ──
         const order = [...wdoc.getElementById("toolbox").children].map((e) => e.id || e.className).join(",");
         check(`toolbox order (${order})`, order ===
-          "tbInstList,tb-sep,tbFx2,tbCells,tbKeymapBar,tbPitchPlot,tbRaw,tbGhosts,tbRadar,tb-sep," +
+          "tbInstList,tb-sep,tbFx2,tbCells,tbKeymapBar,tbPitchPlot,tbRaw,tbGhosts,tbScope,tbRadar,tb-sep," +
           "tbPanner,tbToSample,tbRetune,tbMasterSep,tbBinaural,tbMaster");
         const seps = [...wdoc.querySelectorAll("#toolbox .tb-sep")];
         check("…its three separators are drawn", seps.length === 3 &&
@@ -172,6 +172,28 @@
           pane._playRow >= 40 && pane.scrollRow === 0);
         audio.stop(0);
         store.follow = true;
+        await sleep(150);
+
+        // ── Raw: the note above a lane is the five digits its cells are ──
+        wdoc.querySelector('#tabs button[data-view="timeline"]').click();
+        await playAt(target, 0);
+        const rawWas = store.rawNoteView;
+        store.rawNoteView = true;
+        {
+          const proto = win.CanvasRenderingContext2D.prototype, fillText = proto.fillText;
+          let last = "", five = 0, four = 0;
+          proto.fillText = function (text, x, y, ...rest) {
+            // (the lane's pattern number, four digits too, is written from the right)
+            if (y < 30 && this.textAlign !== "right" && /^[0-9A-F]{4}$/.test(text)) { if (/^[0-9A-F]$/.test(last)) five++; else four++; }
+            last = String(text);
+            return fillText.call(this, text, x, y, ...rest);
+          };
+          await waitFor(() => five + four > 40, 4000);
+          proto.fillText = fillText;
+          check(`Raw: the note above a lane has five digits (${five} drawn with five, ${four} with four)`, five > 0 && four === 0);
+        }
+        store.rawNoteView = rawWas;
+        audio.stop(0);
         await sleep(150);
 
         // ── a kind that cannot be made says why ──

@@ -464,7 +464,7 @@ test("column values are typed in the column's own base", () => {
   assert.equal(parseFieldValue("note", "$5155.5"), null, "no hex point");
   assert.equal(parseFieldValue("fx1", "S"), 0x1c);
   assert.equal(parseFieldValue("fx1", "G"), 0x10);
-  for (const [c, op] of [["!", 0xa1], ["#", 0xa3], ["$", 0xa4], ["%", 0xa5], [":", 0xba], ["@", 0xc0], ["^", 0xde]]) {
+  for (const [c, op] of [["!", 0xa1], ["#", 0xa3], ["$", 0xa4], ["%", 0xa5], [":", 0xba], ["@", 0xc0], ["^", 0xde], ["/", 0xaf]]) {
     assert.equal(parseFieldValue("fx1", c), op, c);
     assert.equal(formatFieldValue("fx1", op, true), c);
   }

@@ -93,6 +93,15 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
     switch (op) {
     case OP_NONE: break;
     case OP_COLON: break;
+    case OP_SLASH: {
+        /* A pattern delay's repetition leaves the envelopes to run on, but where
+         * S $Dx strikes the note again it puts them back too (row.c begin_cell). */
+        const int node[4] = { (rawArg >> 8) & 0xff, rawArg & 0xff,
+                              hasExt ? (ext >> 8) & 0xff : ENV_LEAVE, hasExt ? ext & 0xff : ENV_LEAVE };
+        if (e->patternDelayActive && voice->cellTick == 0) break;
+        FOR_EACH_LAYER_TARGET(e, voice, vi, v, { te_env_place(e, v, node); });
+        break;
+    }
     case OP_7: break;
     case OP_1:
         te_update_global_behaviour(e, rawArg >> 8);

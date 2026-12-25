@@ -18,6 +18,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Interpolate** ramps each controller on its own, and leaves every `FF` an `FF`.
 - Fixed: a new project made from an instrument bank lost the bank's release sounds, fine tunings, loop lists and lyrics.
 
+**A note can jump to any point of its envelopes**: the new effect `/ $vvpp` moves the sounding note to node `vv` of its volume envelope and node `pp` of its panning envelope.
+
+- A `: $ccff` in the other effect column does the same for the pitch and the filter envelope. An instrument with only one of the two uses `cc`, or `ff` when `cc` is `FF`.
+- Nodes are counted from `00`, in hexadecimal. `FF` leaves an envelope where it is and is drawn dim; a number past the last node means the last one.
+- Beside a new note it chooses where the note begins: `/ $02FF` skips the attack of an envelope whose attack ends at node 2. Under a held note the volume glides to its new place within a tick, so it does not click.
+
 **A keyboard made as a piano now looks like one**: white and black keys instead of hexagons, on the Keymap tab, in the Keymap Maker and on the strip under a grid.
 
 - Two rows of keys are drawn as one piano and four rows as two, one above the other. The key to press is written larger than the note it plays, and a bar marks where the scale begins.
@@ -51,6 +57,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **Songs in the Amiga periods notation no longer look out of tune while they play.**
 
 - Fixed: the note above each Timeline lane turned yellow for many notes that were exactly on their period, because the display dropped the finest part of the pitch. Yellow now means what it says: a vibrato, an arpeggio or a tone portamento has taken the pitch between two periods.
+- Fixed: with **Raw** on, the note above each Timeline lane showed four digits where the grid shows five, for the same reason.
 - Fixed: long `E` and `F` slides went slightly out of tune in songs whose tone mode is **Amiga period** or linear frequency, by up to about a cent, because every row rounded the pitch. They now go from period to period exactly, as on an Amiga, so songs that use them sound very slightly different.
 
 **Slides, arpeggios and retriggers now land exactly on the beat**: they used to be heard one tick, 20 ms at the usual tempo, after every tracker they come from.
