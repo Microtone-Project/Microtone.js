@@ -98,7 +98,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - IT: `Lxx` on a channel that has had no pitch slide yet does what it does in Impulse Tracker: it jumps up to a higher note, and never reaches a lower one.
 - Fixed: in an imported `.it`, vibrato in the volume column and in the effect column together was half as fast and half as deep as it should be, and `K` after `U` four times too deep.
 - Fixed: in an imported `.it` or `.xm`, a pattern break inside the first 64 rows of a longer pattern jumped to that pattern's second half instead of the next pattern. Pattern loops across row 64, loops and breaks tangled together and, in an `.it`, jumps to a `+++` marker now lead where the original tracker's do too.
-- XM: the pattern after an `E6x` loop starts at the row the loop began at, as FastTracker 2 plays it.
+- XM: the pattern after an `E6x` loop starts at the row the loop began at, as FastTracker 2 plays it. This is its well-known `E60` bug, and a `D00` on the last row undoes it, as it does there.
+- The manual and the specifications now call what opens modules, MIDI files and AdLib songs a **compiler**, which is what it has become: it follows a song's jumps, breaks and loops as its tracker does, and writes a loop out in full where Microtone would go round it differently.
 - Fixed: a module could be split into two songs at a pattern that is left by a break but has a jump on its last row.
 - XM: a note without an instrument number no longer starts the volume and panning envelopes over, and one after a key-off goes on fading, as in FastTracker 2. An instrument number alone starts them over, and `Lxx` (set envelope position) works.
 - Fixed: looping envelopes in an imported `.xm` ran slow, by a tick each time round: an 8-tick wobble took 9. Loops with a sustain point on their end, or behind it, now play as in FastTracker 2 too.

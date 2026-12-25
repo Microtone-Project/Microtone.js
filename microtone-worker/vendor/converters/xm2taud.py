@@ -1388,7 +1388,7 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
 
         order = loops_gone_round(rows, loops)
         seq += [(k, r) for r in order]
-        if len(order) > rows:
+        if len(set(order)) < len(order):    # not by its length: an endless loop leaves rows out
             asked[k] = [[copy.copy(cell) for cell in col] for col in grid]
     looped, done = looped_rows(seq), set()
     turns = [[] for _ in range(n_channels)]     # each channel's (step, row, GlidePass or None)
@@ -1487,10 +1487,10 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
                 if mx:
                     cell.volcol = 0
                     count('portamento beside a note delay')
-                i = number[ch]
-                ins = instruments[i - 1] if 1 <= i <= len(instruments) else None
-                k = ins.keymap[note - 1] if ins is not None and ins.keymap else 0
-                smp = ins.samples[k] if ins is not None and 0 <= k < len(ins.samples) else None
+                slot = number[ch]
+                ins = instruments[slot - 1] if 1 <= slot <= len(instruments) else None
+                key = ins.keymap[note - 1] if ins is not None and ins.keymap else 0
+                smp = ins.samples[key] if ins is not None and 0 <= key < len(ins.samples) else None
                 if smp is None or smp.length < 1:
                     v.ins, v.smp, v.left = ins, smp, 0.0
                     cell.note, cell.inst = XM_NOTE_CUT, 0

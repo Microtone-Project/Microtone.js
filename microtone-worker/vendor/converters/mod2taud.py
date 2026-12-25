@@ -998,7 +998,7 @@ class PTChannel:
         a note, which starts the count again, and Q gives the rest."""
         lane = self.lane
         ticks = sorted({h for h in hits if h < speed})
-        if not ticks:
+        if not ticks or not self.per:       # no note yet: nothing to strike again
             return
         base = self.smp
         slot = self.variants.slot(base, self.start) or base

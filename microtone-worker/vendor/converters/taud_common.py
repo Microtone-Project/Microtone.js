@@ -668,7 +668,8 @@ def flow_taud(cmds, cues: int, rows=PATTERN_ROWS, first: int = 0):
 
 def loops_gone_round(rows: int, cmds) -> list:
     """A pattern's rows as they are played, its pattern loops gone round and
-    nothing else followed: every row is there. `cmds(row)` is flow_taud's, the
+    nothing else followed: every row is there, but for those after a loop that
+    never ends. `cmds(row)` is flow_taud's, the
     'L's and 'E's alone."""
     walk = flow_taud(lambda _, r: cmds(r), 1, [rows]) if rows else ([], None)
     return [r for _, r, _ in walk[0]] if walk else list(range(rows))
@@ -2054,7 +2055,7 @@ def rows_as_played(pat_bin: bytes, lanes: int, lengths: list, speed: int) -> lis
         if first >= length:
             continue
         clock, flow = {}, {}                # a row's own: (A's speed, S $6x's ticks, S $Ex's repeats)
-        for r in range(first, length):
+        for r in range(length):             # a loop without a start goes back to row 0, wherever a break came in
             tempo, extra, repeats, cmds = 0, 0, -1, []
             for lane in range(lanes):
                 at = base + lane * PATTERN_BYTES + r * CELL_BYTES

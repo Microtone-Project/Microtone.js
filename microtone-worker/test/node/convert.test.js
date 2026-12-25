@@ -3572,6 +3572,44 @@ test("xm2taud: jumps, breaks and pattern loops lead where FastTracker 2's do", (
   assert.equal(heard([{ rows: 80, "60:1": L(0), "70:1": L(1) }, { "0:0": N }]), "0:0-63 1:0-6 2:0-19 3:0-3 end");
 });
 
+test("xm2taud: the E60 bug is an E6x's, and a Dxx or Bxx on the way out undoes it", () => {
+  // MilkyTracker's manual: "when E60 is used on a pattern row x, the following pattern also starts from row x". FT2.EXE
+  // 2.09, run on these very shapes: only once an E6x has gone back to it (cs:0A17; E60 alone writes the lane's loopRow).
+  const fx = (e, x) => [0, 0, 0, e, x], L = (x) => fx(0x0e, 0x60 | x), N = [49, 1, 0, 0, 0], after = { rows: 16, "0:0": N };
+  const heard = (first, second = after) => heardRows(parseTaud(convert("e60.xm", { bytes: makeXmSong([{ rows: 16, "0:0": N, ...first }, second, after]) })));
+  const LOOP = { "4:1": L(0), "7:1": L(1) }, looped = "0:0-7 0:4-15";
+  assert.equal(heard({ "4:1": L(0) }), "0:0-15 1:0-15 2:0-15 end", "E60 alone");
+  assert.equal(heard({ "0:1": L(0), "3:1": L(3) }), "0:0-3 0:0-3 0:0-3 0:0-15 1:0-15 2:0-15 end", "the manual's own example: from row 0 nobody can tell");
+  assert.equal(heard(LOOP), "0:0-7 1:0-11 2:0-11 3:0-15 end", "rows 4 to 15 again, then the next from its row 4, and the one after it from its top");
+  assert.equal(heard({ ...LOOP, "15:0": fx(0x0d, 0) }), `${looped} 1:0-15 2:0-15 end`, "D00 on the last row");
+  assert.equal(heard({ ...LOOP, "15:0": fx(0x0d, 5) }), `${looped} 1:5-15 2:0-15 end`, "D05");
+  assert.equal(heard({ ...LOOP, "15:0": fx(0x0b, 2) }, { rows: 8 }), `${looped} 1:0-15 end`, "B02: the 16 rows of order 2; order 1's 8 never play, and make no cue");
+  assert.equal(heard({ "5:1": L(0) }, { ...after, "9:1": L(1) }), "0:0-15 1:0-9 2:0-10 3:0-10 end", "an E60 is the lane's, and holds for the next pattern's E61");
+});
+
+test("module import: loops, breaks and glides tangled together still open", () => {
+  // Each of these stopped the import, or put a glide into another pattern (random modules, 2026-12-25).
+  const fx = (e, x) => [0, 0, 0, e, x], L = (x) => fx(0x0e, 0x60 | x), N = [49, 1, 0, 0, 0];
+  const xm = (patterns, linear = true, opts = {}) => { const b = makeXmSong(patterns, { lanes: 4, ...opts }); if (!linear) b[74] = 0;
+    return parseTaud(convert("tangle.xm", { bytes: b })); };
+  // A loop with two ends never ends: fewer rows are played than the pattern has, and some of them twice.
+  xm([{ rows: 16, "0:0": N, "4:3": L(1), "5:3": L(1) }]);
+  // A break into the middle of a pattern whose loop has no start: it goes back to row 0.
+  xm([{ rows: 16, "0:0": N, "9:1": fx(0x0d, 5) }, { rows: 16, "0:0": N, "6:0": [56, 1, 0, 3, 8], "8:1": L(1), "15:1": fx(0x0d, 0) }]);
+  // E9x on a channel that never had a note.
+  modToTaud(makeModPatterns([{}], [0]));
+  modToTaud(makePtMod([{ "0:0": [0, 1, 0x0e, 0x92], "2:0": [0, 0, 0x0e, 0x91], "4:0": [428, 1, 0, 0] }], [LOOPED]));
+  // A looped glide in Amiga periods has nothing to do with the notes other lanes strike beside it, nor with the pattern before.
+  const glide = { rows: 32, "0:0": N, "0:2": [54, 1, 0, 0, 0], "1:1": L(0), "2:2": [64, 1, 0, 3, 4], "4:2": [54, 1, 0, 3, 5], "6:2": [61, 1, 0, 3, 16],
+    "9:1": L(2), "12:2": N, "31:1": fx(0x0d, 0) };
+  const beside = Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((r) => [`${r}:0`, N]));
+  const lane = (doc, cue) => ptCells(doc, 2).slice(cue * 64, cue * 64 + 32), before = { rows: 32, "0:0": N, "31:1": fx(0x0d, 0), "31:2": fx(0x0c, 0) };
+  const alone = lane(xm([glide], false), 0), doc = xm([before, { ...glide, ...beside }], false);
+  assert.deepEqual(lane(xm([{ ...glide, ...beside }], false), 0), alone);
+  assert.deepEqual(lane(doc, 1), alone);
+  assert.deepEqual(lane(doc, 0).filter((c) => c.note || c.fx.length), []);
+});
+
 /** makeXmSong's instrument with a volume envelope [[tick, value 0…64], …], a
  *  fadeout, a panning envelope and its sustain point; `len` frames, looped or not. */
 function xmOf(cells, { rows = 16, env = null, sustain = null, envLoop = null, fade = 0, pan = null, panSustain = null, loop = true } = {}) {
