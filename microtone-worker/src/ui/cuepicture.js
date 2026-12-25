@@ -5,7 +5,8 @@
 // a small piano roll (the pitch across the slot, a bright tick where a note
 // starts and a thin line while it holds) and, at the right edge, one mark per
 // column a row writes besides the note — the volume, the panning, an effect —
-// in the inks the full cell writes them in.
+// in the inks the full cell writes them in. A very short cue's block is taller
+// than its rows, and they are drawn as tall as it takes to fill it (item 485).
 //
 // A picture belongs to a pattern NUMBER and the rows its cue plays, never to a
 // placement, so the view draws it once and stamps it wherever that pattern
@@ -72,11 +73,12 @@ const HOLD_W = 1;
 const HOLD_ALPHA = 0.45;
 
 /**
- * Paint `pic` into a w × rows box at the origin of `ctx`, which is in DEVICE
+ * Paint `pic` into a w × h box at the origin of `ctx`, which is in DEVICE
  * pixels (`dpr` per CSS pixel): every row starts and ends on a whole device
- * pixel, so the 1-pixel rows stay crisp at any zoom.
+ * pixel, so the rows stay crisp at any zoom. `h` is a pixel a row unless the
+ * box is taller than that, and then the rows share it out.
  */
-export function paintPatternPicture(ctx, pic, w, dpr, C) {
+export function paintPatternPicture(ctx, pic, w, dpr, C, h = pic.rows.length) {
   const rows = pic.rows;
   const px = (v) => Math.round(v * dpr);
   const plotX = 2, plotW = Math.max(4, w - 4 - MARKS_W);
@@ -88,12 +90,13 @@ export function paintPatternPicture(ctx, pic, w, dpr, C) {
   };
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
-    const y0 = px(r), h = Math.max(1, px(r + 1) - y0);
+    const y0 = px(r * h / rows.length);
+    const rh = Math.max(1, px((r + 1) * h / rows.length) - y0);
     if (row.x !== null) {
       ctx.fillStyle = C.pitchPole;
       ctx.globalAlpha = row.onset ? 1 : HOLD_ALPHA;
       const [x0, tw] = tick(row.x, row.onset ? ONSET_W : HOLD_W);
-      ctx.fillRect(x0, y0, tw, h);
+      ctx.fillRect(x0, y0, tw, rh);
       ctx.globalAlpha = 1;
     }
     const marks = [row.vol && C.meter, row.pan && C.colPan, row.fx && C.fxOp];
@@ -101,7 +104,7 @@ export function paintPatternPicture(ctx, pic, w, dpr, C) {
       if (!marks[m]) continue;
       ctx.fillStyle = marks[m];
       const mx = px(markX + m * (MARK_W + 1));
-      ctx.fillRect(mx, y0, Math.max(1, px(markX + m * (MARK_W + 1) + MARK_W) - mx), h);
+      ctx.fillRect(mx, y0, Math.max(1, px(markX + m * (MARK_W + 1) + MARK_W) - mx), rh);
     }
   }
 }

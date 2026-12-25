@@ -13,7 +13,15 @@ function holds(on, v) {
   return on.is !== undefined ? among(on.is) : !among(on.not);
 }
 
-export function showModal({ title, fields = [], okLabel = "OK", body = null }) {
+/**
+ * `preview: (values) => { text, ok?, warn? }` is a line under the fields for what they
+ * come to TOGETHER — the command two boxes make — read again at every change.
+ * `ok: false` says the values cannot be used as they stand: Proceed waits, and
+ * the text says why. `warn` is a sentence under it, in the warning colour, for
+ * what proceeding would change that nobody asked for. A field's own readout is
+ * its `ann` or its `hint`.
+ */
+export function showModal({ title, fields = [], okLabel = "OK", body = null, preview = null }) {
   return new Promise((resolve) => {
     const dlg = document.createElement("dialog");
     // `modal-text` caps the width: these dialogs are title + prose + fields, and
@@ -168,7 +176,35 @@ export function showModal({ title, fields = [], okLabel = "OK", body = null }) {
       sync();
     }
     dlg.appendChild(form);
+    const readValues = () => {
+      const values = {};
+      for (const [name, input] of Object.entries(inputs)) {
+        values[name] = input.type === "checkbox" ? input.checked
+          : mapped.has(name) ? input.rawValue : input.value;
+      }
+      return values;
+    };
     const { row, proceed: ok, cancel } = actionRow({ cancel: true, proceed: okLabel });
+    if (preview) {
+      const line = document.createElement("p");
+      line.className = "modal-preview";
+      const sync = () => {
+        const { text, ok: usable = true, warn = "" } = preview(readValues());
+        line.textContent = text;
+        if (warn) {
+          const w = document.createElement("span");
+          w.className = "modal-warn";
+          w.textContent = warn;
+          line.append("\n", w);
+        }
+        line.classList.toggle("dim", !usable);
+        ok.disabled = !usable;
+      };
+      sync();
+      form.addEventListener("input", sync);
+      form.addEventListener("change", sync);
+      dlg.appendChild(line);
+    }
     dlg.appendChild(row);
     document.body.appendChild(dlg);
 
@@ -179,12 +215,7 @@ export function showModal({ title, fields = [], okLabel = "OK", body = null }) {
     };
     ok.addEventListener("click", (e) => {
       e.preventDefault();
-      const values = {};
-      for (const [name, input] of Object.entries(inputs)) {
-        values[name] = input.type === "checkbox" ? input.checked
-          : mapped.has(name) ? input.rawValue : input.value;
-      }
-      finish(values);
+      finish(readValues());
     });
     cancel.addEventListener("click", (e) => { e.preventDefault(); finish(null); });
     dlg.addEventListener("cancel", () => finish(null));

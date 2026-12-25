@@ -2185,6 +2185,11 @@ body.dragsorting { cursor: grabbing; user-select: none; }
   text-align: left;
   hyphens: manual;
 }
+/* What the fields come to together (modal.js `preview`): the dialog's answer,
+   so it is written as one, and it keeps two lines so that the buttons do not
+   move while it is typed. */
+.modal .modal-preview { margin: 0.2rem 0 0; min-height: 2.9em; line-height: 1.45; white-space: pre-line; }
+.modal .modal-warn { color: var(--err-fg); }
 /* The action row (components/actions.js builds every one): Cancel at the left
    end, then whatever goes with the actions, then the alternatives, then Proceed
    at the right end. The DOM is already in that order; all this adds is the

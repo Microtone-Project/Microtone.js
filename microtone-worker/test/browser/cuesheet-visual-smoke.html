@@ -91,6 +91,28 @@
         }
         check("cueAtY is cueY's inverse over each band", roundTrip);
 
+        // A very short cue is as tall as a line of the text sheet (item 485).
+        const len = (n) => store.undo.apply(setCuesOp(store.songIndex, cuesView.cmdWrites(1, 0, 0x0200 | (n - 1))));
+        const heights = [];
+        for (const n of [1, 4, 13, 14, 15]) { len(n); heights.push(cuesView.bandH(1)); }
+        check("no cue is under 16 pixels, and 14 rows are the last a pixel each",
+          heights.join() === "16,16,16,16,17", heights.join());
+        len(4);
+        await frames(3);
+        {
+          // Its pattern's block fills the band: ground only in the two-pixel gap.
+          const lane = [...Array(8).keys()].find((ch) => (cuesView.wordAt(1, ch) & 0x7fff) !== 0x7fff);
+          const g = canvas.getContext("2d"), d = cuesView.dpr;
+          const at = (dy) => g.getImageData(Math.floor((cuesView.chanX(lane) - 1) * d),
+            Math.floor((cuesView.cueY(1) + dy + 0.5) * d), 1, 1).data.join();
+          check("a LEN 4 block is filled to the foot of its band",
+            at(13) !== at(14) && at(14) === at(15), `lane ${lane}: ${at(13)} | ${at(14)}`);
+          let inverse = true;
+          for (let y = cuesView.cueY(1); y < cuesView.cueY(2); y++) if (cuesView.cueAtY(y) !== 1) inverse = false;
+          check("and every pixel of it is that cue", inverse);
+        }
+        len(16);
+
         // A click in the middle of cue 2's block, lane 3.
         press(cuesView.chanX(3) + 10, cuesView.cueY(2) + 30);
         check("a click lands on the cue and lane under it",

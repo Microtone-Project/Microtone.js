@@ -55,12 +55,15 @@ const CMD_W = Math.ceil(9 * CHAR_W); // "HALT·40 " per word
 const COL_W = Math.ceil(4 * CHAR_W) + 8; // 4 hex digits per lane (0000..7FFE)
 // The visual cue sheet (item 397): a cue is a block ONE PIXEL PER ROW it
 // plays — 64 for a whole pattern, fewer under LEN or HALT — with this much
-// ground between one cue's blocks and the next's.
+// ground between one cue's blocks and the next's. A cue too short to be read
+// or clicked at that scale has its rows drawn taller, so that no cue is
+// thinner than a line of the text sheet (item 485).
 const VIS_GAP = 2;
-/** A visual block's pattern number: its size, and the least block height it
- *  is written in (a shorter one is too short to carry it). */
+const VIS_MIN_H = ROW_H - VIS_GAP;
+/** Height of the visual block of a cue that plays `rows` rows. */
+const visBlockH = (rows) => Math.max(rows, VIS_MIN_H);
+/** A visual block's pattern number: its size. The least block has room for it. */
 const VIS_LABEL_PX = 10;
-const VIS_LABEL_MIN_H = 14;
 /** The text/visual switch in the header's corner, over the cue numbers: two
  *  halves, lines and blocks, the one in force filled. */
 const SHEET_SWITCH = { x: 5, y: LAMP_BAND_H + 3, w: 40, h: NAME_BAND_H - 6 };
@@ -282,8 +285,8 @@ export class CuesView {
   }
 
   /** A cue's height on the grid: a line of text, or in visual mode its block
-   *  (a pixel a row) and the ground under it. */
-  bandH(cue) { return this.visualMode ? this.rowsOfCue(cue) + VIS_GAP : ROW_H; }
+   *  (a pixel a row, and never under a line of text) and the ground under it. */
+  bandH(cue) { return this.visualMode ? visBlockH(this.rowsOfCue(cue)) + VIS_GAP : ROW_H; }
 
   /** Canvas y where cue `cue` begins (above the grid for one scrolled past),
    *  given up once it passes `cap` — a cue that far down is off the canvas
@@ -504,7 +507,7 @@ export class CuesView {
     const x = c.col < 2
       ? GUTTER_W + c.col * CMD_W + CMD_W / 2
       : this.chanX(c.col - 2 - this.scrollCh) + COL_W / 2;
-    return { x, y: this.cueY(c.cue) + Math.min(ROW_H, this.bandH(c.cue)) / 2 };
+    return { x, y: this.cueY(c.cue) + ROW_H / 2 };
   }
 
   moveCursor(dRow, dCol) {
@@ -1400,12 +1403,12 @@ export class CuesView {
 
   /**
    * The visual cue sheet (item 397): every cue a band as tall as the rows it
-   * plays, a pixel each, and in it a block per filled lane slot carrying its
-   * pattern's picture (cuepicture.js) under the pattern number. The cue's
-   * number and its commands head the band on the left; the playing cue's
-   * playhead is a line one pixel high that walks down its blocks row by row.
-   * The cursor, the selection and the linked pattern are marked as in text
-   * mode, on whole blocks.
+   * plays, a pixel each (more in a very short cue, visBlockH), and in it a
+   * block per filled lane slot carrying its pattern's picture (cuepicture.js)
+   * under the pattern number. The cue's number and its commands head the band
+   * on the left; the playing cue's playhead is a line one pixel high that
+   * walks down its blocks row by row. The cursor, the selection and the linked
+   * pattern are marked as in text mode, on whole blocks.
    */
   drawVisual(ctx, C, W, H, visCh, { hiPat, link, playCue, sb }) {
     const { store } = this;
@@ -1426,42 +1429,39 @@ export class CuesView {
       const words = song.cues[cue]; // undefined on a row past the cue list
       const info = words ? cueInfo(words) : null;
       const rows = info ? info.rowLimit : 64;
-      const next = y + rows + VIS_GAP;
+      const h = visBlockH(rows);
+      const next = y + h + VIS_GAP;
 
       // ── the cue's own columns: its number and its two commands ──
       if (cue === playCue) {
         ctx.fillStyle = C.playhead;
-        ctx.fillRect(0, y, lanesX, rows);
-        playY = y + Math.min(Math.max(playRow, 0), rows - 1);
+        ctx.fillRect(0, y, lanesX, h);
+        playY = y + Math.floor(Math.min(Math.max(playRow, 0), rows - 1) * h / rows);
       } else if (cue % 4 === 0) {
         ctx.fillStyle = C.panel;
-        ctx.fillRect(0, y, lanesX, rows);
+        ctx.fillRect(0, y, lanesX, h);
       }
       if (c.cue === cue) {
         ctx.fillStyle = C.cursor;
-        ctx.fillRect(0, y, GUTTER_W - 2, rows);
+        ctx.fillRect(0, y, GUTTER_W - 2, h);
       }
       for (let slot = 0; slot < 2; slot++) {
         const here = c.cue === cue && c.col === slot;
         const inSel = sb?.cmd && cue >= sb.r0 && cue <= sb.r1 && slot >= sb.c0 && slot <= sb.c1;
         if (!here && !inSel) continue;
         ctx.fillStyle = here ? C.cursor : C.sel;
-        ctx.fillRect(GUTTER_W + slot * CMD_W, y, CMD_W - 2, rows);
+        ctx.fillRect(GUTTER_W + slot * CMD_W, y, CMD_W - 2, h);
       }
-      // A block under ten pixels has no room for a line of text: its number
-      // and commands are read off the text sheet, or from the cursor.
-      if (rows >= 10) {
-        const ty = y + Math.min(ROW_H, rows) / 2;
-        ctx.font = rowFont;
-        ctx.fillStyle = cue % 4 === 0 ? C.accent : C.fg;
-        ctx.fillText(cue.toString(16).toUpperCase().padStart(4, "0"), 6, ty);
-        if (info) {
-          for (let slot = 0; slot < 2; slot++) {
-            const inst = slot === 0 ? info.inst0 : info.inst1;
-            if (inst.type === INST_NOP) continue;
-            ctx.fillStyle = C.accent2;
-            ctx.fillText(instToStr(inst), GUTTER_W + slot * CMD_W + 4, ty);
-          }
+      const ty = y + Math.min(ROW_H, h) / 2;
+      ctx.font = rowFont;
+      ctx.fillStyle = cue % 4 === 0 ? C.accent : C.fg;
+      ctx.fillText(cue.toString(16).toUpperCase().padStart(4, "0"), 6, ty);
+      if (info) {
+        for (let slot = 0; slot < 2; slot++) {
+          const inst = slot === 0 ? info.inst0 : info.inst1;
+          if (inst.type === INST_NOP) continue;
+          ctx.fillStyle = C.accent2;
+          ctx.fillText(instToStr(inst), GUTTER_W + slot * CMD_W + 4, ty);
         }
       }
 
@@ -1478,7 +1478,7 @@ export class CuesView {
           : pat !== CUE_EMPTY ? this.blockColour(pat, C) : null;
         if (fill) {
           ctx.fillStyle = fill;
-          ctx.fillRect(bx, y, blockW, rows);
+          ctx.fillRect(bx, y, blockW, h);
         }
         if (pat !== CUE_EMPTY) {
           const img = this.pictureFor(pat, rows, C, dpr);
@@ -1488,7 +1488,7 @@ export class CuesView {
           ctx.drawImage(img, Math.round(bx * dpr), Math.round(y * dpr));
           ctx.restore();
         }
-        if ((pat !== CUE_EMPTY || own) && rows >= VIS_LABEL_MIN_H) {
+        if (pat !== CUE_EMPTY || own) {
           const label = pat === CUE_EMPTY ? "····" : pat.toString(16).toUpperCase().padStart(4, "0");
           const cw = ctx.measureText("0").width;
           ctx.fillStyle = fill ?? C.bg;
@@ -1508,7 +1508,7 @@ export class CuesView {
           ctx.strokeStyle = C.accent2;
           ctx.lineWidth = thick ? 2 : 1;
           const inset = thick ? 1 : 0.5;
-          ctx.strokeRect(bx + inset, y + inset, blockW - 2 * inset, Math.max(rows - 2 * inset, 0));
+          ctx.strokeRect(bx + inset, y + inset, blockW - 2 * inset, h - 2 * inset);
           ctx.lineWidth = 1;
         }
       }
@@ -1565,10 +1565,11 @@ export class CuesView {
     const w = COL_W - 2;
     img = document.createElement("canvas");
     img.width = Math.max(1, Math.round(w * dpr));
-    img.height = Math.max(1, Math.round(rows * dpr));
+    const h = visBlockH(rows);
+    img.height = Math.max(1, Math.round(h * dpr));
     const pattern = store.doc.patternAt(store.songIndex, pat);
     paintPatternPicture(img.getContext("2d"),
-      patternPicture(pattern, rows, store.doc.wideCells === true), w, dpr, C);
+      patternPicture(pattern, rows, store.doc.wideCells === true), w, dpr, C, h);
     if (this._pics.size >= 1024) this._pics.clear(); // a song's worth, and then some
     this._pics.set(key, img);
     return img;

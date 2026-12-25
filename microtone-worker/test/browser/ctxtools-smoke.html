@@ -236,6 +236,20 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   store.undo.undo();
   await sleep(60);
   check(!cellsOf(0, 5, [0, 1]).some(isJ), "…which undoes");
+  // …and an interrupt on one of its rows is warned about: its argument is a `:`.
+  put(3, { note: 0x12 });
+  await sleep(60);
+  m = await openArp(1);
+  check(!m.querySelector(".modal-warn"), "nothing to warn of before anything is typed");
+  typeInto(box("second"), "3"); typeInto(box("third"), "7");
+  const warned = m.querySelector(".modal-warn");
+  check(warned?.textContent === "Interrupts that will send a different argument: 1." &&
+    win.getComputedStyle(warned).color !== win.getComputedStyle(warned.parentElement).color,
+    "an interrupt in the block is warned about, in the warning colour", line());
+  m.querySelector(".modal-buttons .act-cancel").click();
+  await sleep(60);
+  store.undo.undo();
+  await sleep(60);
   timeline.sel = null;
   for (const c of [0, 1]) if (store.fx2Chan(c)) store.toggleFx2Chan(c);
 

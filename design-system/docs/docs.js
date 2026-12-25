@@ -380,6 +380,8 @@ const DEMOS = {
           { name: "norm", label: "Normalise each stem", type: "checkbox", value: true,
             hint: "Each file is brought up to full scale on its own." },
         ],
+        preview: ({ prefix, cap }) => (prefix.trim() === "" ? { text: "The files need a prefix.", ok: false }
+          : { text: `${prefix}-01.wav, ${prefix}-02.wav …, ${cap} seconds each` }),
         okLabel: "Export",
       });
       out.textContent = `resolved ${JSON.stringify(r)}`;

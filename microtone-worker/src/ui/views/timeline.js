@@ -21,7 +21,7 @@ import {
 import { setCellOp, setCellsBytesOp, setCellsEachOp, setCuesOp } from "../../doc/ops.js";
 import { dittoGhosts } from "../../doc/ditto.js";
 import { planNewPatternNumbers } from "../../doc/cleanup.js";
-import { instrumentBefore } from "../../doc/instcontext.js";
+import { instrumentBefore, noteBefore } from "../../doc/instcontext.js";
 import { createBendSim, createRowClock, bendContext } from "../../doc/bendghosts.js";
 import {
   makeBlock, blockCell, cellToBytes, emptyCellBytes, overlayCols, filledCols,
@@ -900,7 +900,8 @@ export class TimelineView {
     if (isBlockTool(pick)) {
       const anchor = this.toolAnchor(hit, ch);
       if (await runBlockTool(pick, { store, cells, cols, lanes: this.toolLanes(hit, ch),
-        leadInsts: this.toolLeadInsts(hit, ch), anchor, column: ch, scope: this.toolScope(cells), render: this.renderSpec() })) {
+        ...this.toolLeads(hit, ch), anchor, column: ch, scope: this.toolScope(cells), render: this.renderSpec(),
+        showFx2: (chs) => { for (const c of chs) if (!this.fx2On(c)) store.toggleFx2Chan(c); } })) {
         this.invalidate();
       }
       return;
@@ -999,16 +1000,21 @@ export class TimelineView {
     return [...seen.values()];
   }
 
-  /** Per lane of toolLanes(), the instrument in force just above the block's
-   *  first row — walking back through the song as it is laid out here. */
-  toolLeadInsts(hit, ch) {
+  /** Per lane of toolLanes(): its number, and the instrument and the note in
+   *  force just above the block's first row — walking back through the song as
+   *  it is laid out here. */
+  toolLeads(hit, ch) {
     const b = this.selBounds();
     const r0 = b ? b.r0 : hit?.row;
     const loc = r0 === undefined ? null : this.locate(r0);
-    if (!loc) return [];
-    const song = this.store.song;
-    const chans = b ? Array.from({ length: b.c1 - b.c0 + 1 }, (_, k) => b.c0 + k) : [ch];
-    return chans.map((c) => [instrumentBefore(song, c, loc.entry.cue, loc.rowInCue)]);
+    const laneChs = b ? Array.from({ length: b.c1 - b.c0 + 1 }, (_, k) => b.c0 + k) : [ch];
+    if (!loc) return { laneChs, leadInsts: [], leadNotes: [] };
+    const song = this.store.song, { cue } = loc.entry;
+    return {
+      laneChs,
+      leadInsts: laneChs.map((c) => [instrumentBefore(song, c, cue, loc.rowInCue)]),
+      leadNotes: laneChs.map((c) => noteBefore(song, c, cue, loc.rowInCue)),
+    };
   }
 
   /**

@@ -221,6 +221,9 @@ export const ICON = {
     '<circle cx="17.9" cy="7" r="1.4"/>' +
     '<circle cx="3.5" cy="19.5" r="2.2" fill="currentColor" stroke="none"/>' +
     '<circle cx="20.5" cy="10.5" r="2.2" fill="currentColor" stroke="none"/>'),
+  /** Arpeggio (item 484): three notes climbing, and the climb begun again. */
+  arpeggio: SVG(
+    '<path d="M2 18.5h3M5.5 12h3M9 5.5h3M12.5 18.5h3M16 12h3M19.5 5.5h2.5"/>'),
   /** Set BPM (item 478): a metronome, its arm swung out to one side. */
   setBpm: SVG(
     '<path d="M8.5 3h7l4 18h-15z"/>' +

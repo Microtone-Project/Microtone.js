@@ -459,7 +459,7 @@ column you clicked (or, with a block selected, at the columns the block covers):
 | Instrument | **Instrument** — replace instrument numbers |
 | Volume | **Volume** — rescale volumes |
 | Panning | **Panning** — widen / narrow / shift; a **Panner** cell sits beside it, opening the same dial as the toolbox button |
-| Effect | five much-used effect commands: **G** Tone portamento, **H** Vibrato, **D** Volume slide, **E** / **F** Pitch slide down / up. Picking one writes the opcode and leaves the argument alone; everything else is in the command palette at the foot of the screen. **Set BPM…** sits beside them. |
+| Effect | five much-used effect commands: **G** Tone portamento, **H** Vibrato, **D** Volume slide, **E** / **F** Pitch slide down / up. Picking one writes the opcode and leaves the argument alone; everything else is in the command palette at the foot of the screen. **Arpeggio…** and **Set BPM…** sit beside them. |
 
 **Delete pattern** empties the slot: this cue simply has no pattern on that
 lane any more. Over a block it empties every filled slot the block covers and
@@ -479,6 +479,38 @@ draws a curve between the values the block already holds. See
 and type its argument, and every cell of the block gets that effect and
 argument in one undo step — `(none)` clears them. The quick effects beside it
 change only the effect letter and keep each cell's own argument.
+
+**Arpeggio…** works out the arpeggio command for you: type how far above the
+note the second and the third note are, and it writes the `J` that plays the
+three in turn, one a tick. Each box takes any of these:
+
+| Typed | Means |
+|---|---|
+| `7` | Seven steps of the notation the note is written in (semitones in 12-TET) |
+| `386c` | Cents |
+| `5/4` | A ratio |
+| `$5550` | 65536-TET steps, in hexadecimal |
+| `0` | The note itself |
+
+The cents beside each box are what the command really plays, and the command
+stands under them as you type: `4` and `7` in 12-TET are `J $0555` with
+`: $0955`. That takes both effect columns, so the second one is brought out if
+it was hidden. In 1-, 2-, 4-, 8- and 16-TET, steps fit the short form, `J $0509`
+for `5` and `9`, which takes only the column you clicked. An arpeggio can only
+go up from its note, so an interval below it is refused.
+
+On a block it goes into every cell the block covers, notes or no notes, and the
+dialog says how many other commands it would replace. The block may cover other
+columns too, as long as it reaches an effect column; only the effects are
+written. Steps are counted from the note each cell sounds, its own or the last
+one above it, so in a scale with unequal steps the cells can get different
+commands. Opened on a cell that has an arpeggio, the boxes start from its
+intervals.
+
+A row with an [interrupt marker](#interrupts) needs care, since a `:` there is
+the number the interrupt sends. The long form gives it a new one, and the short
+form takes away one it had. The dialog says in red how many interrupts that
+changes, before anything is written.
 
 **Set BPM…** works out the tempo command for you: type a tempo from 26 to 1048
 BPM and it writes the `T` command that sets it — `T $6400` for 125 BPM,
@@ -504,7 +536,8 @@ which is what a `Z` slide wants anyway: it has to be re-issued on every row it
 moves over. A selection covering several
 columns offers one tool per column but never the effect palette: picking an
 effect is a write, not a transform, and stamping one across a band that merely
-happens to include the effect column is never what was meant.
+happens to include the effect column is never what was meant. **Arpeggio…** is
+the one exception, since it asks before it writes.
 
 The **Cues** view has the same menu — a column there is a lane too — except
 that *Paste* needs no pattern under it, because a cue cell holds the pattern
@@ -1252,14 +1285,15 @@ that cue.
 song** (the blocks), or, with the two-way switch in the header's corner over
 the cue numbers, as pattern numbers (the lines, a line per cue). In the picture every cue is a band
 one pixel high for each row it plays — 64 for a whole pattern, fewer under
-**LEN** or **HALT**, so a shortened cue is that much shorter — and each filled
+**LEN** or **HALT**, so a shortened cue is that much shorter, though never
+lower than a line of the text sheet: a cue of fewer than 14 rows has them drawn
+taller, to stay readable and easy to click — and each filled
 lane slot is a block with its pattern drawn in it as a small piano roll: a
 bright tick where a note starts and a thin line while it holds (until a key-off,
 cut or fade), spread across the range the pattern spans (an octave at least),
 and at the block's right edge a mark on every row that writes a volume, a
-panning or an effect. A block tall enough to carry it is headed by its pattern
-number. Each block is **coloured by what is in its pattern**, so a pattern is the
-same colour wherever it is placed (and so is an identical copy under another
+panning or an effect. Every block is headed by its pattern number, and is
+**coloured by what is in its pattern**, so a pattern is the same colour wherever it is placed (and so is an identical copy under another
 number): the instruments it plays decide the colour family — every instrument
 has a hue and a lightness of its own — a higher register stands a little further
 from the page, and two patterns that differ only in a note or two are near in

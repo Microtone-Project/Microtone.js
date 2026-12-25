@@ -251,6 +251,19 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - On a cell that sets a tempo already, the box starts from that one, so it also tells you what a `T` means.
 - Fixed: **Shorten song…** left some tempo commands at their old tempo, because it did not take a `T` such as `T $6405` for one; the last two digits say nothing there, and it is 125 BPM.
 
+**Arpeggios can be typed as chords**: right-click an effect cell or a block, pick **Arpeggio…** and say how far above the note the other two notes are.
+
+- Each box takes steps of the note's own tuning (`7`), cents (`386c`) or a ratio (`5/4`), and shows in cents what will really play.
+- It writes `J $0555` with `: $0955` for `4` and `7` in 12-TET, and the one-column `J $0509` for steps of 1-, 2-, 4-, 8- and 16-TET.
+- On a block it fills every cell, across lanes and patterns, and says how many other commands it would replace. In a scale with unequal steps each cell is worked out from its own note.
+- It warns when an interrupt in the block would send a different argument, since that argument is a `:` too.
+- On a cell that has an arpeggio already, the boxes start from its intervals, so it also tells you what a `J` means.
+
+**Very short cues can be read in the picture of the cue sheet**: in the Cues view's picture no cue is lower than a line of text any more.
+
+- A cue of one to thirteen rows used to be a sliver a few pixels high, with no cue number, commands or pattern numbers, and was hard to click. It now shows all of them, and its rows are drawn taller to fill the space.
+- Longer cues look as they did, one pixel for each row.
+
 **The interface zoom has two more steps, 120% and 133%.**
 
 - The **− 100% +** control in the top bar now goes 110%, 120%, 125%, 133%, 150%.

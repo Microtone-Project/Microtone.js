@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { patternPicture, MIN_SPAN } from "../../src/ui/cuepicture.js";
+import { paintPatternPicture, patternPicture, MIN_SPAN } from "../../src/ui/cuepicture.js";
 import { TaudPlayData } from "../../core/engine/state.js";
 import { OP_DITTO } from "../../src/doc/ditto.js";
 
@@ -89,4 +89,27 @@ test("a cue's row limit cuts the picture, and a ditto repeat draws what it plays
 
 test("an unmaterialised pattern draws nothing", () => {
   assert.deepEqual(patternPicture(null, 64).rows, []);
+});
+
+/** The boxes the painter fills down the pitch plot, in device pixels. */
+function paintedRows(pic, dpr, h) {
+  const boxes = [];
+  const ctx = { set fillStyle(_) {}, set globalAlpha(_) {}, fillRect: (x, y, w, bh) => boxes.push([y, y + bh]) };
+  paintPatternPicture(ctx, pic, 38, dpr, {}, h);
+  return boxes;
+}
+
+test("the picture is a pixel a row, and a very short cue's rows fill the box it is given", () => {
+  const p = pattern();
+  p[0].note = 0x5000; // held to the end: one box a row
+  assert.deepEqual(paintedRows(patternPicture(p, 16), 1), Array.from({ length: 16 }, (_, r) => [r, r + 1]));
+  for (const dpr of [1, 1.1, 1.25, 1.5, 2]) {
+    for (let n = 1; n <= 14; n++) {
+      const boxes = paintedRows(patternPicture(p, n), dpr, 14);
+      assert.equal(boxes.length, n);
+      assert.equal(boxes[0][0], 0);
+      assert.equal(boxes[n - 1][1], Math.round(14 * dpr), `${n} rows at ${dpr} reach the foot`);
+      for (let r = 1; r < n; r++) assert.equal(boxes[r][0], boxes[r - 1][1], "no gap and no overlap");
+    }
+  }
 });

@@ -6,7 +6,9 @@
 // volume column offers the volume tool and nothing else. A band spanning
 // several columns offers each of their tools EXCEPT the effect palette: picking
 // an effect is a write, not a transform, and stamping one across a band that
-// only happens to include the effect column is never what was meant.
+// only happens to include the effect column is never what was meant. Arpeggio is
+// the exception: it is about the notes as much as the effects, it can need both
+// effect columns, and its dialog says what it would write over before it does.
 //
 // Every tool acts on a CELL LIST the view supplies — the selection when there
 // is one, else the single cell that was clicked — so the same code serves the
@@ -16,13 +18,18 @@
 
 import { ICON, fxGlyph } from "./icons.js";
 import { t } from "./i18n.js";
-import { transposeNotations } from "./notationat.js";
+import { runningInst, transposeNotations } from "./notationat.js";
 import { showModal, showAlert, showConfirm } from "./components/modal.js";
-import { stepsMap, stepsCentsText } from "./spinmaps.js";
+import { stepsMap, stepsCentsText, centsText, centsOfUnits, CENTS_DIGITS } from "./spinmaps.js";
+import { parsePitchText } from "./components/spinner.js";
+import { arpOffsets } from "./pitchplot.js";
 import { COL_NOTE, COL_INST, COL_VOL, COL_PAN, COL_FX, COL_FX2, SUB_PAN } from "./edit.js";
 import { scaleVolumeAt, transformPanAt, changeInstrumentAt } from "../doc/patterntools.js";
 import { setCellsBytesOp, setCellsFieldsOp, bulkNotesOp } from "../doc/ops.js";
 import { cellToBytes } from "../doc/clipboard.js";
+import {
+  intervalUnits, planArpeggio, stepsOfOffset,
+} from "../doc/arpeggio.js";
 import {
   transposePatternNotes, transposeUnitKeys, pitchTablePresets, gridDelta,
 } from "../../core/tuning/pitchtables.js";
@@ -50,7 +57,9 @@ import { showBanner } from "./components/banner.js";
  */
 export const QUICK_FX = [0x10, 0x11, 0x0d, 0x0e, 0x0f];
 
+const OP_J = 0x13; // arpeggio
 const OP_T = 0x1d; // tempo
+const OP_COLON = 0xba; // `:`, the other half of a long arpeggio
 
 /** Which tool a logical column offers, if any. */
 const TOOL_FOR_COL = {
@@ -76,6 +85,8 @@ const TOOL_ITEM = {
     icon: ICON.interpolate, title: t("ctx.interpolateTitle") }),
   fxFill: () => ({ id: "fxFill", label: t("ctx.fxFill"), icon: ICON.cmdFill,
     title: t("ctx.fxFillTitle") }),
+  arpeggio: () => ({ id: "arpeggio", label: t("ctx.arpeggio"), icon: ICON.arpeggio,
+    title: t("ctx.arpeggioTitle") }),
   setBpm: () => ({ id: "setBpm", label: t("ctx.setBpm"), icon: ICON.setBpm,
     title: t("ctx.setBpmTitle") }),
   toSample: () => ({ id: "toSample", label: t("ctx.toSample"), icon: ICON.toSample,
@@ -111,7 +122,9 @@ export function interpKinds(cols, wide = false) {
 /**
  * The second row for a set of logical columns (edit.js COL_*). One column gets
  * that column's tool — the effect column gets the quick palette instead. Several
- * columns get one tool each, effects excluded.
+ * columns get one tool each, effects excluded but for a block's Arpeggio, which
+ * is there whenever the band reaches an effect column (a narrow cell's block
+ * holds the note and both effects at once, and has no smaller band to offer).
  *
  * The panning column always gets the Panner beside its own tool — the same
  * popup the toolbox button opens, which every song has now: a surround song's
@@ -137,9 +150,10 @@ export function blockToolItems(cols, { wide = false, block = false, render = fal
   // Either effect column alone gets the quick palette, writing to that column's
   // own slot — `fx:` is effect 1, `fx2:` the second effect (§5.5). A block of
   // one also gets Fill (item 259): the palette changes only the opcode, Fill
-  // writes an effect AND its argument into every cell. Set BPM (item 478) is
-  // there for one cell too: a tempo takes one cell, and its argument is the one
-  // nobody can work out in their head past 280 BPM.
+  // writes an effect AND its argument into every cell. Arpeggio (item 484) and
+  // Set BPM (item 478) are there for one cell too, being arguments nobody can
+  // work out in their head: a third in sixteen bits, a tempo past 280 BPM. An
+  // arpeggio takes both effect slots, so it needs a cell that has two.
   if (cols.length === 1 && (cols[0] === COL_FX || cols[0] === COL_FX2)) {
     const prefix = cols[0] === COL_FX2 ? "fx2" : "fx";
     // The name and the argument format are i18n lookups, not fields on FX_INFO
@@ -150,7 +164,8 @@ export function blockToolItems(cols, { wide = false, block = false, render = fal
         title: `${info.l} ${fxName(info)} — ${fxArg(info)}` };
     });
     const fill = block ? [TOOL_ITEM.fxFill()] : [];
-    return [...quick, TOOL_ITEM.setBpm(), ...fill, ...interp, ...toSample, TOOL_ITEM.findchange()];
+    const arpeggio = wide ? [TOOL_ITEM.arpeggio()] : [];
+    return [...quick, ...arpeggio, TOOL_ITEM.setBpm(), ...fill, ...interp, ...toSample, TOOL_ITEM.findchange()];
   }
   const items = [];
   for (const col of cols) {
@@ -158,6 +173,7 @@ export function blockToolItems(cols, { wide = false, block = false, render = fal
     if (tool) items.push(TOOL_ITEM[tool]());
     if (col === COL_PAN) items.push(TOOL_ITEM.panner());
   }
+  if (block && wide && arpeggioSlot(cols)) items.push(TOOL_ITEM.arpeggio());
   items.push(...interp, ...toSample, TOOL_ITEM.findchange());
   return items;
 }
@@ -211,6 +227,9 @@ function applyCellBytes(ctx, fn) {
  * what To sample renders. `leadInsts` (optional, aligned with `lanes`) lists
  * per lane the instrument slots that can be in force just above its first
  * row — what Interpolate needs to read `S $Axxx` the way that instrument does.
+ * `laneChs` and `leadNotes` (likewise aligned) are each lane's number and the
+ * note it was sounding there, which Arpeggio counts steps from, and
+ * `showFx2(chs)` brings out the second effect column of those lanes.
  * Resolves true when the document changed.
  */
 export async function runBlockTool(id, ctx) {
@@ -224,6 +243,7 @@ export async function runBlockTool(id, ctx) {
     case "panner": return pannerTool(ctx);
     case "interpolate": return interpolateTool(ctx);
     case "fxFill": return fxFillTool(ctx);
+    case "arpeggio": return arpeggioTool(ctx);
     case "setBpm": return setBpmTool(ctx);
     case "findchange": return findChangeTool(ctx);
     case "toSample": {
@@ -412,6 +432,10 @@ function writeFx({ store, cells }, slot, op, lo, hi) {
   return true;
 }
 
+/** An effect as the documents write it: `J $0555`, the space unbreakable. */
+const effectText = (op, arg) =>
+  `${FX_INFO[op].l}\u00a0$${arg.toString(16).toUpperCase().padStart(4, "0")}`;
+
 /** What a typed tempo means: whole BPM within what `T` can set, or null for
  *  text that is no number. */
 function typedBpm(text) {
@@ -434,7 +458,7 @@ async function setBpmTool(ctx) {
     const bpm = typedBpm(text);
     if (bpm === null) return "";
     const [lo, hi] = tempoArg(bpm);
-    return `${FX_INFO[OP_T].l}\u00a0$${((hi << 8) | lo).toString(16).toUpperCase().padStart(4, "0")}`;
+    return effectText(OP_T, (hi << 8) | lo);
   };
   const result = await showModal({
     title: t("setbpm.title"),
@@ -448,6 +472,110 @@ async function setBpmTool(ctx) {
   });
   const bpm = result ? typedBpm(result.bpm) : null;
   return bpm === null ? false : writeFx(ctx, slot, OP_T, ...tempoArg(bpm));
+}
+
+/** A typed interval: a whole number is steps of the tuning, and `386c`, `5/4`
+ *  and `$155` (65536-TET steps) are what they are in every pitch field. Null for
+ *  anything else — `1.5` is no number of steps. */
+export function typedInterval(text) {
+  const s = String(text ?? "").trim();
+  if (/^[+-]?\d+$/.test(s)) return { steps: Number(s) };
+  if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  const n = parsePitchText(s, "units", 65536);
+  return Number.isFinite(n) ? { units: n / 16 } : null;
+}
+
+/** …and back: an offset a `J` holds as the text that writes it again — steps
+ *  where it is a whole number of them, else cents. The long form's 1 is how it
+ *  says nothing. */
+function intervalText(offset, note, preset) {
+  if (offset <= 1) return "0";
+  const steps = stepsOfOffset(offset, note, preset);
+  return steps !== null ? String(steps) : `${centsOfUnits(offset).toFixed(CENTS_DIGITS)}c`;
+}
+
+/** The block's cells as planArpeggio reads them: each with the note sounding
+ *  there — its own, or the last one above it on its lane — and that note's
+ *  notation, found by walking every lane down from what it came in with. */
+function arpeggioCells(ctx) {
+  const { store, cells, lanes, laneChs, leadInsts, leadNotes } = ctx;
+  const found = new Map();
+  (lanes ?? []).forEach((lane, k) => {
+    let note = leadNotes?.[k] ?? 0, inst = leadInsts?.[k]?.[0] ?? 0;
+    for (const at of lane) {
+      if (!at) continue;
+      const rows = store.doc.patternAt(store.songIndex, at.pat);
+      const own = rows?.[at.row]?.note ?? 0;
+      if (own >= 0x20) note = own;
+      inst = runningInst(store, rows, at.row) || inst;
+      const key = `${at.pat}:${at.row}`;
+      if (found.has(key)) continue; // one pattern on two lanes: one cell to write
+      const bytes = cellBytesAt(store, at.pat, at.row);
+      if (bytes) {
+        found.set(key, { pat: at.pat, row: at.row, bytes, note, ch: laneChs?.[k] ?? -1,
+          preset: store.notationFor(laneChs?.[k] ?? -1, inst), interrupt: own >= 0x10 && own < 0x20 });
+      }
+    }
+  });
+  return cells.map((c) => found.get(`${c.pat}:${c.row}`)).filter(Boolean);
+}
+
+/** The effect column an arpeggio over `cols` belongs to: the first the band
+ *  covers, as a cell's byte offset, or 0 when it covers neither. */
+const arpeggioSlot = (cols) => (cols?.includes(COL_FX) ? 5 : cols?.includes(COL_FX2) ? 10 : 0);
+
+/**
+ * Arpeggio (item 484): type two intervals above the note, get the `J` that
+ * plays them — `J $xxyy` for steps of a tuning whose steps are whole bytes,
+ * else `J $xxxx : $yyyy` across both effect columns (doc/arpeggio.js has the
+ * rule). Steps are counted from the note each cell sounds, in that note's own
+ * notation. Opened on an arpeggio it starts from the intervals that one holds.
+ */
+async function arpeggioTool(ctx) {
+  const { store } = ctx;
+  const slot = arpeggioSlot(ctx.cols);
+  if (!slot || store.doc.wideCells !== true) return false;
+  const cells = arpeggioCells(ctx);
+  if (!cells.length) return false;
+  const { pat, row, note, preset } = cells[0];
+  const firstCell = store.doc.patternAt(store.songIndex, pat)?.[row];
+  const now = firstCell ? arpOffsets(firstCell, true, { j: 0, jExt1: 0, jExt2: 0 }) : null;
+  const seed = (i) => (now && (now[0] || now[1]) ? intervalText(now[i], note, preset) : "");
+  const plan = (v) => {
+    const intervals = [typedInterval(v.second), typedInterval(v.third)];
+    return intervals.includes(null) ? { error: "read" } : planArpeggio(cells, intervals, slot);
+  };
+  const cents = (text) => {
+    const iv = typedInterval(text);
+    const units = iv ? intervalUnits(iv, note, preset) : -1;
+    return units < 0 || units > 0xffff ? "" : centsText(Math.round(units));
+  };
+  const result = await showModal({
+    title: t("arp.title"),
+    body: t("arp.body", { scope: ctx.scope }),
+    fields: [
+      { name: "second", label: t("arp.second"), value: seed(0), ann: cents, select: true },
+      { name: "third", label: t("arp.third"), value: seed(1), ann: cents,
+        hint: t("arp.hint", { notation: preset.name }) },
+    ],
+    preview: (v) => {
+      const p = plan(v);
+      if (p.error) return { text: t(`arp.${p.error}`), ok: false };
+      const texts = p.commands.map((c) => effectText(OP_J, c.arg) +
+        (c.ext === null ? "" : ` ${effectText(OP_COLON, c.ext)}`));
+      const lines = [texts.every((x) => x === texts[0]) ? texts[0] : t("arp.each", { command: texts[0] })];
+      if (p.lost > 0) lines.push(t("arp.lost", { n: p.lost }));
+      return { text: lines.join("\n"), warn: p.interrupts > 0 ? t("arp.interrupts", { n: p.interrupts }) : "" };
+    },
+    okLabel: t("common.apply"),
+  });
+  if (!result) return false;
+  const { commands, writes, error } = plan(result);
+  if (error || !writes.length) return false;
+  store.undo.apply(setCellsBytesOp(store.songIndex, writes));
+  // The `:` goes into the second effect column: bring it out where it is hidden.
+  if (commands.some((c) => c.ext !== null)) ctx.showFx2?.([...new Set(cells.map((c) => c.ch))]);
+  return true;
 }
 
 /**
