@@ -848,6 +848,81 @@ test("xm2taud: the row after an Rxy says the volume FT2 is at, where Q left anot
   assert.notEqual(xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, 0, 0x1b, 0x12], 2: [0, 0, 0, 0, 0] })[2].volSel, SET);
 });
 
+/** Pairs of volume commands in one XM cell: [volume before, the cell, the volume
+ *  FT2.EXE ends that row at, speed 6] (probes.py two-volumes; table of item 467). */
+const TWO_VOLUMES = [
+  [48, [0, 0, 0x50, 0x0e, 0xb1], 63], [48, [0, 0, 0x18, 0x0e, 0xa4], 12],     // a volume, then a fine slide
+  [48, [0, 0, 0x50, 0x0c, 0x10], 16], [48, [0, 0, 0x84, 0x0c, 0x10], 16],     // Cxx beats what came first
+  [48, [0, 0, 0x67, 0x0c, 0x20], 0], [64, [0, 0, 0x71, 0x0c, 0x10], 21],      // a slide goes on from it
+  [48, [0, 0, 0x74, 0x0e, 0xc0], 20],
+  [48, [0, 0, 0x84, 0x0e, 0xb3], 41], [48, [0, 0, 0x64, 0x0e, 0xa2], 30], [48, [0, 0, 0x82, 0x0a, 0x03], 31],
+  [48, [0, 0, 0x62, 0x0a, 0x03], 23], [48, [0, 0, 0x62, 0x05, 0x03], 23],     // two slides one way
+  [64, [0, 0, 0x74, 0x0a, 0x09], 35], [64, [0, 0, 0x64, 0x0a, 0x90], 64],     // and two that pull apart, from the edge
+  [48, [0, 0, 0x74, 0x05, 0x09], 23],
+  [48, [97, 0, 0x74, 0, 0], 20], [48, [97, 0, 0, 0x0e, 0xa5], 5],             // up from a key-off's cut
+  [20, [97, 1, 0x99, 0x0e, 0xb1], 56], [20, [97, 1, 0x64, 0x0c, 0x20], 12],   // or from the sample's volume, 48
+];
+const xmSong = (cells, lanes, patch = () => {}) => {
+  const bytes = makeXmSong([cells], { lanes, rows: 16 });
+  patch(bytes);
+  return parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], inputs: [{ path: "/in.xm", bytes }], output: "/out.taud", onLog: () => {} }));
+};
+
+test("xm2taud: both volume commands of a cell count, the volume column's first", () => {
+  const cells = {};
+  TWO_VOLUMES.forEach(([from, cell], l) => { cells[`0:${l}`] = [49, 1, 0x10 + from, 0, 0]; cells[`1:${l}`] = cell; });
+  const ends = volumeEnds(xmSong(cells, TWO_VOLUMES.length, atVolume48), TWO_VOLUMES.length, 3);
+  TWO_VOLUMES.forEach(([from, cell, want], l) => {
+    const what = `${cell[2].toString(16)} beside ${cell[3].toString(16)}${cell[4].toString(16).padStart(2, "0")} from ${from}`;
+    assert.ok(Math.abs(ends[l][1] - want) < 0.5, `${what}: ${ends[l][1].toFixed(1)} for ${want}`);
+    assert.ok(Math.abs(ends[l][2] - want) < 0.5, `${what}, the row after`);
+  });
+});
+
+test("xm2taud: two volume commands are one volume column, and a slide that is left goes to D", () => {
+  const SET = 0, UP = 1, DOWN = 2, FINE = 3, TD = 0x0d, G = 0x10, L = 0x15;
+  const at = (...cell) => { const c = xmCells({ 0: [49, 1, 0, 0, 0], 1: [0, 0, ...cell] })[1]; return [c.volSel, c.vol, c.fx]; };
+  assert.deepEqual(at(0x50, 0x0e, 0xb1), [SET, 251, []]);
+  assert.deepEqual(at(0x67, 0x0c, 0x20), [SET, 128, [[TD, 0x0700]]]);
+  assert.deepEqual(at(0x84, 0x0e, 0xb3), [FINE, 28, []], "down 4 and down 3 is down 7");
+  assert.deepEqual(at(0x62, 0x0a, 0x03), [DOWN, 20, []]);
+  // Taud's D is before its volume column, as FT2's column is before its effect.
+  assert.deepEqual(at(0x74, 0x0a, 0x09), [DOWN, 36, [[TD, 0x4000]]]);
+  // A glide keeps its L beside a volume, and is a G beside another slide.
+  const glide = (vol, arg) => { const c = xmCells({ 0: [49, 1, 0, 0, 0], 1: [61, 0, 0, 0x03, 0x04], 2: [0, 0, vol, 0x05, arg] })[2]; return [c.volSel, c.vol, c.fx]; };
+  assert.deepEqual(glide(0x30, 0x04), [SET, 128, [[L, 0x0400]]]);
+  assert.deepEqual(glide(0x74, 0x09).slice(0, 2), [DOWN, 36]);
+  assert.deepEqual(glide(0x74, 0x09)[2].map(([op]) => op), [G, TD]);
+  // One command, or a second that does nothing, is written as ever.
+  assert.deepEqual(at(0x67, 0, 0), [DOWN, 28, []]);
+  assert.deepEqual(at(0x60, 0x0c, 0x20), [SET, 128, []]);
+  assert.deepEqual(at(0x71, 0x0e, 0xa0), [UP, 4, []], "EA0 with nothing to recall");
+});
+
+test("xm2taud: a volume column that slides up after ECx's cut leaves FT2's volume on the next row", () => {
+  // FT2.EXE: 48, 51, 54, 0, 3, 6. Taud cuts before that tick's slide: 9.
+  const [ends] = volumeEnds(xmSong({ "0:0": [49, 1, 0, 0, 0], "1:0": [0, 0, 0x73, 0x0e, 0xc3] }, 2, atVolume48), 1, 4);
+  endsAt(ends, [48, 6, 6, 6], (r) => r === 1, "73 EC3");
+});
+
+test("xm2taud: beside a row delay EC0 cuts again each time round, and a slide starts over from it", () => {
+  // FT2.EXE: 0, 4, 8, 12, 16, 20, and the same once more. (volumeEnds counts the delayed row twice.)
+  const [ends] = volumeEnds(xmSong({ "0:0": [49, 1, 0, 0, 0], "1:0": [0, 0, 0x74, 0x0e, 0xc0], "1:1": [0, 0, 0, 0x0e, 0xe1] }, 2, atVolume48), 1, 4);
+  assert.ok(Math.abs(ends[2] - 20) < 0.5 && Math.abs(ends[3] - 20) < 0.5, `${ends}`);
+});
+
+test("xm2taud: a bare note that switches the instrument keeps the volume a cut, or a slide beside Cxx, left", () => {
+  // FT2 resets the volume at an instrument number only, so the second instrument's note goes on at the first's.
+  const second = (cell) => {
+    const one = makeXmSong([{ "0:0": [49, 1, 0, 0, 0], "1:0": cell, "2:0": [0, 2, 0, 0x03, 0x00], "3:0": cell, "4:0": [49, 0, 0, 0, 0] }], { lanes: 2, rows: 16 });
+    const inst = one.slice(one.length - 335), bytes = new Uint8Array(one.length + 335);
+    bytes.set(one); bytes.set(inst, one.length); bytes[72] = 2;
+    return volumeEnds(parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], inputs: [{ path: "/in.xm", bytes }], output: "/out.taud", onLog: () => {} })), 1, 6)[0];
+  };
+  endsAt(second([0, 0, 0, 0x0e, 0xc3]), [64, 0, 64, 0, 0, 0], () => false, "EC3");
+  endsAt(second([0, 0, 0x64, 0x0c, 0x20]), [64, 12, 64, 12, 12, 12], () => false, "64 C20");
+});
+
 test("xm2taud: in a pattern loop a row is told a volume only if it has that one every time round", () => {
   // Rows 1 and 2 are played twice. R62's two thirds are 11/16 in FT2: 48, 33, 22, 14; then 8, 5, 2.
   const doc = parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], output: "/out.taud", onLog: () => {},

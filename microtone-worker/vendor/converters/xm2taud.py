@@ -654,8 +654,8 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         # Volume slide, read as FT2 reads it (and ProTracker): the up nibble
         # wins, and $F is a speed, never a fine slide — see pt_volume_slide.
         # A slide by 15, or one on a delayed row, comes back as a volume-column
-        # slide; build_pattern falls back to D when the row's own volume column
-        # is taken.
+        # slide. (Beside a volume command in the row's own volume column it never
+        # gets here: settle_volumes_xm.)
         if reps:
             xy = pt_slide_nibbles(arg)
             return (TOP_NONE, 0, vcol_slide(xy >> 4 or -xy, theirs, ours), None)
@@ -1090,6 +1090,42 @@ def resolve_pattern_delays_xm(patterns: list, n_channels: int) -> int:
     return removed
 
 
+def volume_commands_xm(cell) -> tuple:
+    """What a row does to the volume, both columns together: (level, fines,
+    slides). FT2 runs the volume column and then the effect, on the first tick
+    (handleEffects_TickZero) and on every later one (handleEffects_TickNonZero),
+    each on what the other left and each stopped at 0 and 64 by itself.
+
+    `level` is what the first tick sets (0…64), None where it sets nothing;
+    `fines` the fine slides it takes after that; `slides` the two steps, the
+    column's and the effect's, of every later tick. Not here: what an instrument
+    number, a key-off, ECx, a note delay or Rxy does. After resolve_ft2_recalls."""
+    vc, fx, arg = cell.volcol, cell.effect, cell.effect_arg
+    x, sub, y = vc & 0xF, arg >> 4, arg & 0xF
+    level, fines, column, effect = None, [], 0, 0
+    if 0x10 <= vc <= 0x50:
+        level = vc - 0x10
+    elif 0x60 <= vc <= 0x7F:
+        column = x if vc >= 0x70 else -x
+    elif 0x80 <= vc <= 0x9F:
+        fines.append(x if vc >= 0x90 else -x)
+    # (The effect runs second, so its volume beats the column's.)
+    if fx == 0x0C or fx == 0x0E and arg == 0xC0:
+        level, fines = min(64, arg) if fx == 0x0C else 0, []
+    elif fx == 0x0E and sub in (0xA, 0xB):
+        fines.append(y if sub == 0xA else -y)
+    elif fx in (0x05, 0x06, 0x0A):
+        effect = sub or -y
+    return level, fines, (column, effect)
+
+
+def after_ticks(vol: int, steps: tuple) -> int:
+    """A volume of FT2's (0…64) after some steps, stopped at each end of each."""
+    for by in steps:
+        vol = max(0, min(64, vol + by))
+    return vol
+
+
 class FT2Voice:
     """One channel's mixer voice as FastTracker 2 drives it: whether a sample
     sounds, and how much of a one-shot is left (ft2_replayer.c triggerNote,
@@ -1247,26 +1283,21 @@ class FT2Voice:
             self.vol = 0
         if instrument:
             self.vol, self.pan = self.old_vol, self.old_pan
-        v, p, x = self.vol, self.pan, vc & 0xF
-        if 0x10 <= vc <= 0x50:
-            v = vc - 0x10
-        elif vc >= 0x60:
-            by = {0x6: (-x * ticks, 0), 0x7: (x * ticks, 0), 0x8: (-x, 0), 0x9: (x, 0),
-                  0xD: (0, -x * ticks), 0xE: (0, x * ticks)}.get(vc >> 4, (0, 0))
-            v, p = v + by[0], p + by[1]
-            if vc >> 4 == 0xC:
-                p = x << 4
-        if fx == 0x0C:
-            v = min(64, arg)
-        elif fx in (0x05, 0x06, 0x0A):
-            v += ((arg >> 4) or -(arg & 0xF)) * ticks
-        elif fx == 0x0E and arg >> 4 in (0xA, 0xB):
-            v += (arg & 0xF) * (1 if arg >> 4 == 0xA else -1)
-        elif fx == 0x08:
+        p, x = self.pan, vc & 0xF
+        level, fines, slides = volume_commands_xm(cell)
+        v = after_ticks(self.vol if level is None else level, fines)
+        if fx == 0x0E and arg >> 4 == 0xC and arg & 0xF < cell.speed:
+            v, ticks = 0, cell.speed - 1 - (arg & 0xF)  # cut each time round of a delayed row
+        self.vol = after_ticks(v, slides * ticks) if any(slides) else v
+        if vc >> 4 in (0xD, 0xE):
+            p += (x if vc >= 0xE0 else -x) * ticks
+        elif vc >> 4 == 0xC:
+            p = x << 4
+        if fx == 0x08:
             p = arg
         elif fx == 0x19:
             p += ((arg >> 4) or -(arg & 0xF)) * ticks
-        self.vol, self.pan = max(0, min(64, v)), max(0, min(255, p))
+        self.pan = max(0, min(255, p))
 
     def note_at(self, period: float) -> tuple:
         """The XM note nearest a period, and the semitones it is off."""
@@ -1936,14 +1967,45 @@ def rolls_the_volume(cell) -> bool:
     return cell.effect == 0x1B and cell.effect_arg >> 4 not in (0, 8) and not 0x10 <= cell.volcol <= 0x50
 
 
+def _slides_after_cut(cell) -> bool:
+    """The volume column slides up from the 0 an ECx has cut to: FT2 slides and
+    then cuts, Taud cuts before that tick's slide, and is a step higher."""
+    return (cell.effect == 0x0E and cell.effect_arg >> 4 == 0xC and 0 < cell.effect_arg & 0xF < cell.speed
+            and 0x71 <= cell.volcol <= 0x7F)
+
+
+def _parts_from_ft2(cell) -> bool:
+    """After the row Taud's lane may be at another volume than FT2's channel:
+    a roll, a slide up beside a cut, or two fine slides that pull apart, of
+    which Taud takes the sum and FT2 stops at 0 or 64 between them."""
+    fines = volume_commands_xm(cell)[1]
+    return rolls_the_volume(cell) or _slides_after_cut(cell) or len(fines) == 2 and fines[0] * fines[1] < 0
+
+
+def _has_room_xm(cell) -> bool:
+    """The row's volume column can say a level: its slide, if it has one, can
+    go beside it as D, or as the L or K it is (settle_volumes_xm)."""
+    column, effect = volume_commands_xm(cell)[2]
+    if not column and not effect:
+        return True
+    if cell.reps or column * effect < 0 or abs(column + effect) > 14:
+        return False
+    if cell.effect == 0x0E and cell.effect_arg >> 4 == 0xD:
+        return False                            # a D beside S $Dx waits with the note
+    if cell.effect == 0x06:                     # H would need D's slot for its waveform
+        return bool(cell.vib_held and not column)
+    return cell.effect != 0x04 and (cell.effect != 0x00 or not cell.effect_arg) and cell.volcol >> 4 != 0xB
+
+
 def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -> int:
-    """In place: the volume FT2's channel is at after an Rxy, said on a later row
-    (`cell.level`) where Taud's lane stands at another: beside a note FT2 strikes
+    """In place: the volume FT2's channel is at after an Rxy, or another row that
+    parts the two (_parts_from_ft2), said on a later row (`cell.level`) where
+    Taud's lane stands at another. Beside a note FT2 strikes
     once more than Q does, so R72 leaves 6 of 48 and Q $7200 twelve; and its two
     thirds are 11/16, each part rounded down. The channel's volume (realVol) is
     followed tick by tick through everything that moves it; an instrument number
     a bare note has waiting keeps it too (`cell.kept`). A slide in the volume
-    column makes room for it as an Axy, where the effect column is free.
+    column makes room for it (settle_volumes_xm), where the effect column is free.
 
     After resolve_ft2_recalls, mark_ft2_resets and place_retrigs_xm. Returns the
     rows that say one."""
@@ -1952,7 +2014,7 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
     for ch in range(n_channels):
         cells = {(k, r): patterns[k][0][ch][r] for k, r in seq
                  if ch < len(patterns[k][0]) and r < len(patterns[k][0][ch])}
-        if not any(rolls_the_volume(cell) for cell in cells.values()):
+        if not any(_parts_from_ft2(cell) for cell in cells.values()):
             continue
         lane, vol, count, bound, cut = TaudLane(), 0, 0, 0, False
         rows, kept = [], {}
@@ -1971,25 +2033,21 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
             cut = cut and not strikes and not delay
             # ── the first tick ──
             said, column = False, vc - 0x10 if 0x10 <= vc <= 0x50 else None
+            level, fines, slides = volume_commands_xm(cell)
             reset = cell.vol_reset if cell.vol_reset is not None else cell.note_vol
             if cell.kept is not None:
                 kept.setdefault(key, set()).add(vol)
                 said, reset = True, vol
-            fine = 0
-            if not delay:
+            if delay:
+                fines = []
+            else:
                 if (cell.note == XM_NOTE_OFF or (fx == 0x14 and arg == 0)) and not env:
                     vol, said = 0, True
                 if reset is not None:
                     vol, said = reset, True
-                if column is not None:
-                    vol, said = column, True
-                elif 0x80 <= vc <= 0x9F:
-                    fine = (vc & 0xF) * (1 if vc >= 0x90 else -1)
-                if fx == 0x0C or (fx == 0x0E and arg == 0xC0):
-                    vol, said = min(64, arg) if fx == 0x0C else 0, True
-                elif fx == 0x0E and sub in (0xA, 0xB):
-                    fine += x if sub == 0xA else -x
-                vol = max(0, min(64, vol + fine))
+                if level is not None:
+                    vol, said = level, True
+                vol = after_ticks(vol, fines)
             start, waits = vol, delay and (reset is not None or column is not None)
             # ── the others, and the strikes of both ──
             want, hits, ends = (), (), False
@@ -1998,23 +2056,25 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
             if cell.every:
                 hits, lane.retrig = lane.run_retrig(cell.every, ticks, 0 if strikes else None)
             rolls = rolls_the_volume(cell)
-            column_by = (vc & 0xF) * (1 if vc >= 0x70 else -1) if 0x60 <= vc <= 0x7F else 0
-            effect_by = (sub or -x) if fx in (0x05, 0x06, 0x0A) else 0
             for t in range(ticks):
                 if t:
-                    vol = max(0, min(64, max(0, min(64, vol + column_by)) + effect_by))
+                    vol = after_ticks(vol, slides)
                     if delay and t % cell.speed == delay:
                         if reset is not None:
                             vol, ends = reset, True
                         if column is not None:
                             vol, ends = column, True
+                    elif arg == 0xC0 and t % cell.speed == 0 and fx == 0x0E:
+                        vol = 0
                     elif x and t % cell.speed == x and fx == 0x0E and sub == 0xC:
                         vol, ends, cut = 0, True, True
                     elif fx == 0x14 and arg and t % cell.speed == arg and not env:
                         vol, ends, cut = 0, True, True
                 if rolls and t in want:
                     vol = ft2_roll(sub, vol)
-            slide, end = 4 * (column_by + effect_by), vol_from64(vol)
+            slide, end = 4 * sum(slides), vol_from64(vol)
+            if _slides_after_cut(cell):
+                end = min(VOL_MAX, slide * (cell.speed - x))
             hits = () if cut or not rolls else hits
 
             def play(level, ticks=ticks, slide=slide, hits=hits, x=sub, end=end if ends else None):
@@ -2027,17 +2087,10 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
                         level = max(0, min(VOL_MAX, level + slide))
                 return level
 
-            in_column = (0x60 <= vc <= 0x7F or fx == 0x06 or fx in (0x05, 0x0A) and (
-                cell.reps or pt_slide_nibbles(arg) in (0xF0, 0x0F) or 0xB0 <= vc <= 0xBF))
-            moves_over = (0x60 <= vc <= 0x7F and vc & 0xF != 0xF and not (fx or arg or cell.reps or cell.every))
-            rows.append({'key': key, 'start': vol_from64(start), 'fine': 4 * fine, 'said': said, 'play': play,
-                         'free': moves_over or not (in_column or waits)})
+            rows.append({'key': key, 'start': vol_from64(start), 'fine': 4 * sum(fines), 'said': said, 'play': play,
+                         'free': _has_room_xm(cell) and not waits})
         for key, level in settle_roll_volumes(rows).items():
-            cell = cells[key]
-            cell.level, marked = level, marked + 1
-            if 0x60 <= cell.volcol <= 0x7F:
-                by = cell.volcol & 0xF
-                cell.volcol, cell.effect, cell.effect_arg = 0, 0x0A, by << 4 if cell.volcol >= 0x70 else by
+            cells[key].level, marked = level, marked + 1
         for key, at in kept.items():
             if len(at) == 1:
                 cells[key].vol_reset = at.pop()
@@ -2622,6 +2675,65 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
 
 # ── Pattern bin builder ───────────────────────────────────────────────────────
 
+def settle_volumes_xm(cell, off: int = None) -> tuple:
+    """What a row with more than one volume command says in Taud: (a copy of the
+    cell without them, its volume column, D's slide or 0); with one or none, the
+    cell itself, None and 0.
+
+    Taud's cell has one volume column. What the first tick does goes there, added
+    up: v40 EB1 is 39, v20 C10 is 16, two fine slides are their sum. A slide
+    beside it is D, or stays in the L or K that has it. Two slides one way are
+    one of both steps in the column; of two that pull apart D takes the column's
+    and the column the effect's, for Taud's D acts before its volume column, as
+    FT2's column does before its effect, and each stops at 0 and 64 by itself.
+
+    `off`: the volume (0…64) a key-off leaves before them, where it is not the
+    one before the row: 0 of a cut (compute_keyoff_zero_marks_xm), or what the
+    instrument number beside it puts back, which Taud's key-off does not.
+    `cell.level` (follow_roll_volumes_xm) has the first tick's in it already."""
+    level, fines, (column, effect) = volume_commands_xm(cell)
+    vc, fx, arg = cell.volcol, cell.effect, cell.effect_arg
+    in_column = 0x10 <= vc <= 0x50 or 0x60 <= vc <= 0x9F and vc & 0xF
+    sets = fx == 0x0C or fx == 0x0E and (arg == 0xC0 or arg >> 4 in (0xA, 0xB) and arg & 0xF)
+    if bool(in_column) + bool(sets or effect) + (off is not None) + (cell.level is not None) < 2:
+        return cell, None, 0
+    theirs, ours = slide_ticks(cell.speed, cell.reps)
+    if fx == 0x0E and arg == 0xC0:                  # FT2 cuts again at each repeat
+        theirs = cell.speed - 1
+    if level is None:
+        level = off
+    first = level is not None or cell.level is not None or bool(fines)
+
+    cell = copy.copy(cell)
+    if in_column:
+        cell.volcol = 0
+    if (first and abs(effect) != 15 and not cell.reps
+            and (fx == 0x05 or fx == 0x06 and cell.vib_held)):
+        effect = 0                                  # L or K says it
+    elif fx in (0x05, 0x06):
+        cell.effect, cell.effect_arg = fx - 2, 0    # the glide or the vibrato goes on
+    elif sets or effect:
+        cell.effect = cell.effect_arg = 0
+
+    if not ours:                                    # Taud has no tick to slide on: at once
+        fines, first = fines + [column, effect] * theirs, True
+        column = effect = 0
+    if cell.level is not None:
+        vol = vcol_set(cell.level)
+    elif level is not None:
+        vol = vcol_set(vol_from64(after_ticks(level, fines)))
+    elif first:
+        vol = vcol_fine64(max(-31, min(31, sum(fines))))
+    elif column * effect > 0:
+        vol, column, effect = vcol_slide(column + effect, theirs, ours), 0, 0
+    else:
+        vol, effect = vcol_slide(effect, theirs, ours), 0
+    by = column + effect
+    if by:                                          # 15 would act on the first tick (min_nibble14)
+        by = max(1, min(14, half_up(abs(by) * theirs / ours))) * (1 if by > 0 else -1)
+    return cell, vol, by
+
+
 def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                      inst_to_taud_slot: dict, amiga_mode: bool = False,
                      keyoff_zero_rows: set = None, wide: dict = None) -> bytes:
@@ -2643,6 +2755,12 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         rows = chunk_grid[ch_idx]
 
     for r, cell in enumerate(rows[:PATTERN_ROWS]):
+        # ── Several volume commands in one cell ─────────────────────────────
+        lets_go = cell.note == XM_NOTE_OFF or cell.effect == 0x14 and cell.effect_arg == 0
+        delayed = cell.effect == 0x0E and cell.effect_arg >> 4 == 0xD       # its reset comes with the note
+        muted = lets_go and cell.inst == 0 and r in keyoff_zero_rows
+        cell, settled, slide_too = settle_volumes_xm(cell, 0 if muted else cell.vol_reset if lets_go and not delayed else None)
+
         # ── Volume column → vol/pan/aux-effect overrides ────────────────────
         clock = {'speed': cell.speed, 'reps': cell.reps}
         lost = cell.effect_arg & 0xF if cell.effect == 0x0E and cell.effect_arg >> 4 == 0xD and cell.inst == 0 else 0
@@ -2752,6 +2870,18 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 op2, arg2 = aux_eff
             aux_eff = None
 
+        # The slide of two volume commands (settle_volumes_xm). A G or L stays in slot 1.
+        if slide_too:
+            d = (TOP_D, (slide_too << 4 if slide_too > 0 else -slide_too) << 8)
+            if op == TOP_NONE:
+                op, arg16 = d
+            elif op2 != TOP_NONE:
+                vprint(f"    ch{ch_idx} row{r}: no free slot for the volume slide {slide_too:+d}")
+            elif op in (TOP_G, TOP_L):
+                op2, arg2 = d
+            else:
+                (op, arg16), (op2, arg2) = d, (op, arg16)
+
         # ── Note ────────────────────────────────────────────────────────────
         note_taud = NOTE_NOP
         if cell.note > 0:
@@ -2776,20 +2906,12 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         note_triggers = (1 <= cell.note <= 96)
 
         # ── Volume column resolution ────────────────────────────────────────
-        if cell.effect == 0x0E and cell.effect_arg == 0xC0:
-            # The effect runs after the column, so EC0's volume of 0 wins.
-            vol = vol_override
-        elif cell.level is not None:            # its fine slide, if any, is in it
+        if settled is not None and settled != COL_EMPTY:
+            vol = settled
+        elif cell.level is not None:
             vol = vcol_set(cell.level)
         elif vc_vol != COL_EMPTY:
             vol = vc_vol
-            if (vol_override is not None and cell.effect == 0x0A
-                    and op == TOP_NONE):
-                # A slide the column was to take, beside a volume-column
-                # command: the column keeps its own, and the slide takes the
-                # effect slot as the nearest D can say (by 14 for 15, which
-                # acts on the first tick too in Taud).
-                op, arg16 = TOP_D, min_nibble14(pt_slide_nibbles(cell.effect_arg)) << 8
         elif vol_override is not None:
             vol = vol_override
         elif cell.vol_reset is not None:
@@ -2821,12 +2943,8 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
         # back) and then handleEffects_TickZero (the volume column, Cxx), so
         # a key-off row with an instrument or a volume SET keeps sounding and
         # fades instead (OpenMPT NoteOffVolume.xm, key_off.xm; item 414).
-        # A volume-column SLIDE on the row is replaced (it would slide from 0).
-        if (r in keyoff_zero_rows and note_taud == NOTE_KEYOFF
-                and cell.inst == 0 and not (vol != COL_EMPTY and vol[0] == SEL_SET)):
-            if vol != COL_EMPTY:
-                vprint(f"    ch{ch_idx} row{r}: FT2 key-off zero overrides "
-                       f"vol-col (sel={vol[0]}, val={vol[1]})")
+        # A slide on the row starts from that 0 (settle_volumes_xm).
+        if muted and vol == COL_EMPTY:
             vol = vcol_set(0)
         elif (r in keyoff_zero_rows and cell.effect == 0x14
               and op == TOP_S and (arg16 & 0xF000) == 0xD000):

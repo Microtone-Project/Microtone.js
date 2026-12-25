@@ -123,6 +123,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Rows held by a pattern delay slide as far as in the original tracker, and `E9x` and `Rxy` strike on its ticks wherever `Q` can.
 - Fixed: in an imported `.xm` or `.s3m`, a retrigger that changes the volume (`Rxy`, `Qxy`) could leave the note louder or quieter than the original tracker does, until the next volume command. The row after it now says the right volume.
 - Fixed: in an imported `.xm`, `Rxy` beside a volume in the volume column changed the volume. FastTracker 2 puts that volume back at every strike.
+- Fixed: in an imported `.xm`, notes with a volume command in the volume column and another in the effect column could play at the wrong volume, some of them four times too loud, because only one of the two was kept. Both now count, as in FastTracker 2: `Cxx`, `EAx`, `EBx` and the volume slides beside anything the volume column does to the volume.
+- Fixed: in an imported `.xm`, a key-off with an instrument number forgot the volume that number brings back when a volume slide stood beside it.
 - Fixed: `Qx0` did nothing in an imported `.it`. In Impulse Tracker it strikes on every tick.
 - The [Conversion Notes](docs.html#conversion) compare what each digit of a retrigger means in ProTracker, ScreamTracker 3, FastTracker 2, Impulse Tracker and MilkyTracker. In FastTracker 2 `R0y` repeats the last volume change; in Taud, `Q $0y00` never changes the volume.
 - **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
