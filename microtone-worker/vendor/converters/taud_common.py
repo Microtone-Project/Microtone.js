@@ -1125,6 +1125,22 @@ class TaudLane:
         op, step = self.slide(want, 1, 0xFFF)
         return (op, 0xF000 | step) if step else (TOP_NONE, 0)
 
+    def stops_at(self, way: list) -> int:
+        """Where the tracker's slide runs into the shortest or longest period, goes
+        there at its speed and stops, and Taud's E and F go on: the tick on which
+        G should arrive there, or 0 where a slide over the whole row is nearer.
+        `way` is the tracker's pitch on each of the row's ticks, the first
+        included. G is as straight in pitch as the slide is in periods, but it
+        stops; tick by tick it is nearer unless the limit comes late in the row."""
+        end, ticks = way[-1], len(way) - 1
+        here, there, dist = amiga_period(self.pitch), amiga_period(end), abs(end - self.pitch)
+        arrives = way.index(end)
+        speed = math.ceil(dist / arrives - 1e-9) if arrives else 0
+        up = 1 if end > self.pitch else -1
+        by_glide = sum(abs(self.pitch + up * min(speed * t, dist) - at) for t, at in enumerate(way))
+        by_slide = sum(abs(amiga_pitch(here + (there - here) * t / ticks) - at) for t, at in enumerate(way))
+        return arrives if by_glide < by_slide else 0
+
     def glide(self, goal: float, end: float, arrives: int, ticks: int,
               goes_on: bool) -> tuple:
         """One row of a tone portamento: toward `goal`, standing at `end` when
@@ -1423,6 +1439,9 @@ def pack_lane(rows: list, default_pan: int = None) -> bytes:
             continue
         pan = c.pan if c.pan != COL_EMPTY or r or default_pan is None else pcol_set(default_pan)
         (op, arg), (op2, arg2) = (c.fx + [(TOP_NONE, 0)] * 2)[:2]
+        if c.inst and c.note == NOTE_NOP and op in (TOP_E, TOP_F) and op2 not in (TOP_E, TOP_F, TOP_G, TOP_L):
+            # Beside a number alone a slide in the first slot strikes the note again.
+            (op, arg), (op2, arg2) = (op2, arg2), (op, arg)
         put_cell(out, r, note=c.note, inst=c.inst, vol=c.vol, pan=pan,
                  fx=op, arg=arg, fx2=op2, arg2=arg2)
     return bytes(out)
@@ -2409,7 +2428,7 @@ def stop_short_glides(pat_bin: bytes, lanes: int, lengths: list, speed: int, ami
                 elif rests and writable and end is not None and abs(goal - end) * 16 > 32:
                     ask = sixteenths(end, pitch)
                     end, named = ask / 16, False
-                if ask is None and not named and writable and not rests:
+                if ask is None and not named and writable:      # (paused after it or not)
                     ask, named = sixteenths(goal), True
                 pitch = end
                 if there:

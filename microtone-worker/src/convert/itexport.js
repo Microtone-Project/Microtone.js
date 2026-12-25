@@ -46,7 +46,7 @@ import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import {
   findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones,
-  onTwelveToneGrid, LanePitch, songCommand, loopsIn, settleLoops,
+  onTwelveToneGrid, LanePitch, songCommand, loopsIn, settleLoops, takeRest,
 } from "./modexport.js";
 import { laneGlides, GlideDebt } from "./glides.js";
 import { inTempo } from "./moduletempo.js";
@@ -297,7 +297,7 @@ function motionOf(linear, st, at, ticks) {
     },
     // One period of swing, in H's depth (it2taud's period_depth).
     vibrato: ((4096 / Math.LN2) * 64) / 127 / LanePitch.period(pitch),
-    slide: (by, once, rounded) => periodSlide(by / st.scale, ticks, once, st, rounded),
+    slide: (by, once, rounded, more = 0) => periodSlide(by / st.scale, ticks, once, st, rounded, more / st.scale),
   };
 }
 
@@ -308,8 +308,8 @@ function motionOf(linear, st, at, ticks) {
  * one of IT's that rounds to the same is meant, not the quarters beside it.
  * `st.rest` is what the rounding left for the next.
  */
-function periodSlide(by, ticks, once, st, rounded) {
-  const n = once ? 1 : ticks, want = by * n + st.rest, size = Math.abs(want), quarters = Math.round(size * 4);
+function periodSlide(by, ticks, once, st, rounded, more = 0) {
+  const n = once ? 1 : ticks, want = by * n + more + st.rest, size = Math.abs(want), quarters = Math.round(size * 4);
   let arg = 0, went = 0;
   const run = (over) => { const x = clamp(Math.round(size / over), 1, 0xdf); arg = x; went = x * over; };
   const whole = Math.round(size);
@@ -408,7 +408,7 @@ function effectColumn(cell, st, ctx) {
       const told = a !== 0 ? rounded : () => {};      // a recall was counted where it was set
       if (motion.slide) {
         const fine = (v & 0xf000) === 0xf000, by = (fine ? v & 0x0fff : v) * (op === OP.OP_F ? 1 : -1);
-        return motion.slide(by, fine, told);
+        return motion.slide(by, fine, told, cell.rest);
       }
       if ((v & 0xf000) === 0xf000) {
         const m = v & 0x0fff;
@@ -1114,8 +1114,10 @@ function writeSong(doc, songIndex, opts) {
           if (s >>> 12 === 3) st.hu.wide = (s & LFO_COMMAND_WIDE) !== 0;
           if (s >>> 12 === 5) st.panRandom = (lfoWaveOfCommand(s).wave & 7) === LFO_WAVE.RANDOM;
         }
+        if (!linear && takeRest(cell)) seconds.kept.add(cell.from);
         let main = effectColumn(cell, st, ctx);
         const second = cell.second ?? [0, 0];
+        if (cell.rest !== undefined) st.mem.ef = second[1];
         if (cell.fx === OP.OP_M && second[0] === OP.OP_M) {
           // Two lane volumes in a row (Shorten writes them): the second stands.
           main = effectColumn({ ...cell, arg: second[1], lane8: (second[1] >>> 8) & 0xff }, st, ctx);

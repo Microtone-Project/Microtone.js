@@ -125,7 +125,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - XM: an instrument with several samples now comes in as one instrument with a keyboard map, as `.it` files do, and every instrument keeps the number it has in FastTracker 2. Each sample used to become an instrument of its own.
 - Fixed: in an imported `.xm`, a note without an instrument number played the sample of the note before it, even where its own key has another one.
 - Fixed: instruments of an imported `.xm` could carry each other's names, because an instrument without a sample, or with several, moved the numbers of all that follow.
-- Fixed: in an imported `.xm`, an instrument number beside `1xx`, `2xx`, `E1x`, `E2x` or `3xx` struck the last note again. It now only puts back the volume, the pan and the envelopes, as in FastTracker 2.
+- Fixed: in an imported `.xm` or `.mod`, an instrument number beside `1xx`, `2xx`, `E1x`, `E2x` or `3xx` struck the last note again. It now only puts back the volume, and in an `.xm` the pan and the envelopes, as in FastTracker 2 and ProTracker.
+- Fixed: in an imported `.mod`, a fast `1xx` or `2xx` that runs into ProTracker's highest or lowest note took the whole row to get there. It now gets there as fast as in ProTracker and stops, and **Export .MOD…** writes it as `1xx` or `2xx` again.
+- Fixed: **Export .MOD…** and **Export .IT…** lost the fine half of slides that an imported `.s3m` has in both effect columns.
+- Fixed: in an imported `.mod`, a `3xx` whose note the channel had already slid past crept back to it. It now jumps there at once, as in ProTracker.
 - XM: a tone portamento no longer starts a note on a silent lane, a sample offset past the end stops the sound, and notes FastTracker 2 cannot play are left out.
 - Fixed: with Old Effects or Compatible Gxx on, an instrument number in an imported `.it` did not start its envelopes over.
 - IT: a sample offset without a note, or after a note-off, no longer jumps in the sound that plays, and slides in the volume column wait for a note delay beside them.

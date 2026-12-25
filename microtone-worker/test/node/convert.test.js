@@ -671,7 +671,8 @@ test("mod2taud keeps ProTracker's limits out of other trackers' modules", () => 
   // Six channels: FastTracker or later. A slide below 113 goes on there.
   const mod = makePtMod([{ "0:0": [120, 1, 0, 0], "1:0": [0, 0, 1, 4] }], [LOOPED]);
   const inside = ptCells(modToTaud(mod));
-  assert.deepEqual(inside[1].fx, [[0x0f, 1]], "ProTracker stops at 113: 7 periods over 5 ticks");
+  assert.deepEqual([inside[1].fx.length, inside[1].fx[0][0]], [1, 0x10], "ProTracker stops at 113, on the second tick: a glide to there");
+  assert.equal(Math.round(428 / 2 ** ((inside[1].note - 0x5000) / 4096)), 113);
   const off = makePtMod([{ "0:0": [120, 1, 0, 0], "1:0": [0, 0, 1, 4], "2:3": [57, 1, 0, 0] }], [LOOPED]);
   assert.deepEqual(ptCells(modToTaud(off))[1].fx, [[0x0f, 4]], "a note off its table: not ProTracker's");
 });
@@ -4175,6 +4176,62 @@ const splitIt = (cells, { long = 1600, compat = false } = {}) => {
   if (compat) it[0x2c] |= 0x20;
   return parseTaud(convert("split.it", { bytes: it }));
 };
+
+/** Lane 0's pitch at the end of each row, in cents above C-4, at speed 6. */
+const centsOf = (doc, rows) => tickByTick(doc, rows * 6, (v) => Math.round((v.noteVal - 0x5000) * 1200 / 4096)).filter((_, t) => t % 6 === 5);
+
+test("xm2taud: 300 goes back to the real target of a glide that was given a nearer one", () => {
+  // Row 2 has no room for the pause (its slide, and the envelopes its number starts over), so row 1's note is where
+  // the glide stops; row 3 needs the real one, and is itself cut short by row 4. FT2.EXE 2.09: probes/zones.py 88.
+  const doc = xmOf({ "0:0": [67, 1, 0, 0, 0], "1:0": [54, 0, 0, 3, 0x0c], "2:0": [0, 1, 0, 1, 0x2e], "3:0": [0, 0, 0, 3, 0], "5:0": KEYOFF }, { env: FALLING });
+  assert.deepEqual(centsOf(doc, 5), [1800, 1425, 2862, 2487, 2487]);
+});
+
+test("a tone portamento before any speed was set moves nothing, but back to a note the channel is past", () => {
+  // Taud's G $0000 is the last speed. FT2.EXE (probes/zones.py 211), ST3.EXE 3.21 by its pitch; ProTracker's mt_TonePortNoChange.
+  const xm = (cells) => centsOf(parseTaud(convert("still.xm", { bytes: makeXmSong([{ rows: 16, "0:0": [56, 1, 0, 0, 0], ...cells }]) })), 6);
+  assert.deepEqual(xm({ "1:0": [62, 0, 0, 3, 0], "2:0": [0, 0, 0, 3, 0], "3:0": [59, 0, 0, 5, 0x10], "4:0": [0, 0, 0, 3, 0x10] }), [700, 700, 700, 700, 1000, 1000], "the last note is the target");
+  assert.deepEqual(xm({ "1:0": [62, 0, 0, 3, 0], "2:0": [68, 0, 0, 0, 0], "3:0": [0, 0, 0, 3, 0], "4:0": [59, 0, 0, 3, 0] }), [700, 700, 1900, 1300, 1300, 1300]);
+  const still = Array.from({ length: 12 }, (_, i) => i + 2);
+  const s3m = parseTaud(convert("still.s3m", { bytes: makeS3m({ channels: [0], instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }],
+    patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1 }, { row: 1, ch: 0, note: 0x47, cmd: 7, info: 0 }, ...still.map((row) => ({ row, ch: 0, cmd: 7, info: 0 }))]] }) }));
+  assert.deepEqual(new Set(centsOf(s3m, 14)), new Set([0]), "it used to creep, twice as far on every row");
+  const mod = (effects) => { const b = makeMod([428, 285, ...Array(12).fill(0)], effects); b[20 + 29] = 8; return centsOf(modToTaud(b), 12); };     // looped
+  const glide = Object.fromEntries(still.map((r) => [r, [3, 0]]));
+  assert.deepEqual(new Set(mod({ 1: [3, 0], ...glide })), new Set([0]));
+  // Slid past it first, ProTracker is at the note in one step, whatever the speed: it remembers which way the note
+  // lay when it was named (n_toneportdirec; 1.1A, 1.1B and 2.3D themselves: periods 428, 428, 188, 285).
+  assert.deepEqual(mod({ 1: [3, 0], 2: [1, 0x30], 3: [3, 0] }).slice(0, 5), [0, 0, 1424, 704, 704]);
+  assert.deepEqual(mod({ 1: [3, 2], 2: [1, 0x30], 3: [3, 0] }).slice(0, 5), [0, 41, 1519, 704, 704]);
+});
+
+test("mod2taud: a slide that runs into ProTracker's limit is there on its tick, and stops", () => {
+  const ticks = (periods, effects) => { const b = makeMod([...periods, ...Array(14 - periods.length).fill(0)], effects); b[20 + 29] = 8;
+    return tickByTick(modToTaud(b), 18, (v) => Math.round((v.noteVal - 0x5000) * 1200 / 4096)); };
+  // 1.1A, 1.1B and 2.3D: 190 and 120 end at 113 (2306 cents) on tick 3 of 5, 428 and 2C8 at 856 on tick 3, 1FF's like at once.
+  assert.deepEqual(ticks([190], { 1: [1, 0x20] }).slice(9, 18), Array(9).fill(2306));
+  assert.deepEqual(ticks([428], { 1: [2, 0xc8] }).slice(9, 18), Array(9).fill(-1200));
+  assert.deepEqual(ticks([160], { 1: [1, 0x40] }).slice(6, 9), [1703, 2306, 2306]);
+  // Beside a struck note only a slide will do: the note starts within a period or two of itself, and ends there too.
+  const struck = ticks([428, 180], { 1: [1, 0x0f] }).slice(6);
+  assert.ok(Math.abs(struck[0] - 1500) <= 20, `starts at ${struck[0]}`);
+  assert.deepEqual(struck.slice(5), Array(7).fill(2306));
+  // One that ends exactly on the limit, or short of it, is the slide it was.
+  const exact = makeMod([188, 0, 428, 0], { 1: [1, 0x0f], 3: [1, 0x20] }); exact[20 + 29] = 8;
+  const c = laneCells(modToTaud(exact), 0);
+  // (In the second slot, for the sample number beside it.)
+  assert.deepEqual([1, 3].map((r) => [c[r].op, c[r].op2, c[r].arg2, c[r].note]), [[0, 0x0f, 0x0f, 0], [0, 0x0f, 0x20, 0]]);
+});
+
+test("mod2taud: a sample number beside a slide or a glide strikes nothing", () => {
+  // ProTracker reloads the volume and plays on. (1500 random modules in 1.1A, 1.1B and 2.3D: 1367 of 3000 channels
+  // were off with such numbers, 21 now.) Taud strikes the note again at a number beside E, F or G in the first slot.
+  const b = makeMod([428, 285, ...Array(12).fill(0)], { 1: [3, 4], 2: [3, 0], 3: [1, 2], 4: [2, 2], 5: [5, 1], 6: [3, 4] });
+  const long = Uint8Array.from([...b, ...Array(20000).fill(0)]); long[20 + 22] = 10000 >> 8; long[20 + 23] = 10000 & 255;     // a one-shot of 20000 bytes
+  const at = tickByTick(modToTaud(long), 48, (v) => [Math.round(v.samplePos), v.noteVal]);
+  at.forEach(([pos], t) => t && assert.ok(pos > at[t - 1][0], `tick ${t}: the sample goes on`));
+  assert.deepEqual([2, 3, 4, 5].map((r) => Math.round(428 / 2 ** ((at[6 * r + 5][1] - 0x5000) / 4096))), [388, 378, 388, 368]);
+});
 
 test("it2taud: a number beside Gxx leaves a note that has slid to other keys on its sample", () => {
   // IT.EXE 2.14p3: 415, 407, 407, 247 Hz of one sample, then a glide up past the split, which takes the other

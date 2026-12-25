@@ -1479,6 +1479,8 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
     - **A note off the end of the scale is no note**: with the sample's relative
       note it leaves C-0…B-9, FT2 returns before it strikes and what sounds goes
       on; as a portamento's target it is ignored.
+      Nor is a portamento at speed 0 written, before any 3xx: it moves nothing.
+      Its note is FT2's target all the same, and the next that moves names it.
     - **An instrument that names no sample, or a note before any instrument**,
       plays the empty one: silence.
     - **Beside EDx a note is struck, not glided to**, whatever the volume column
@@ -1730,6 +1732,10 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
                         v.aimed = True
                     both, start, to = 2 if mx and fx in (0x03, 0x05) else 1, v.period, v.target
                     cell.glide = v.glide(theirs * both, ours) or None
+                    if not v.speed and v.period == start:   # which G $0000, the last speed, cannot say
+                        cell.note, cell.mute_porta, v.aimed = 0, True, False
+                        if named:
+                            cell.envelope = 0x00            # no G to start them over
                     if looped and not linear and cell.glide and ours:
                         # (Pitches here are as good from any zero: the notes stay.)
                         turn = GlidePass(*(-4096 * math.log2(max(1.0, p)) for p in (start, to, v.period)),

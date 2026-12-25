@@ -27,6 +27,7 @@ import { UndoStack } from "../../src/doc/undo.js";
 import { importBankOp } from "../../src/doc/ops.js";
 import { planCreateOpl } from "../../src/doc/bankmerge.js";
 import { defaultOplRecord } from "../../src/doc/opledit.js";
+import { exportItSong } from "../../src/convert/itexport.js";
 import { exportModSong, exportModSongs, modFileName } from "../../src/convert/modexport.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -261,6 +262,22 @@ function cellOf(bytes, order, row, ch) {
 }
 
 const codes = (list) => list.map((f) => f.code).sort();
+
+test("a slide into ProTracker's limit goes out as a slide again, and its rest is not a lost effect", async () => {
+  const mod = makeMod({ title: "limits", samples: [{ name: "looped", finetune: 0, volume: 64, data: ramp(64, 7), loop: [0, 64] }], orders: [0], patterns: [{
+    "0:0": [190, 1, 0, 0], "1:0": [0, 0, 1, 0x20], "3:0": [180, 1, 1, 0x0f], "5:0": [428, 1, 0, 0], "6:0": [0, 0, 2, 0xc8], "8:0": [240, 0, 3, 0x05],
+    "0:1": [508, 1, 2, 0x50], "2:1": [151, 1, 0, 0], "3:1": [0, 0, 3, 0x10], "4:1": [113, 0, 3, 0x04] }] });
+  const doc = new Document(parseTaud(await imported(mod))), r = exportModSong(doc, 0);
+  assert.deepEqual([r.errors, r.warnings], [[], []]);
+  const at = (row, ch) => { const o = 1084 + (row * 4 + ch) * 4; return [((r.bytes[o] & 15) << 8) | r.bytes[o + 1], r.bytes[o + 2] & 15, r.bytes[o + 3]]; };
+  // The least speed that is there on the same tick (77 periods in 3, 428 in 3): ProTracker stops at 113 and 856 by itself.
+  assert.deepEqual([at(1, 0), at(6, 0)], [[0, 1, 26], [0, 2, 143]]);
+  assert.deepEqual([at(3, 0), at(0, 1)], [[180, 1, 14], [508, 2, 70]], "beside a note, the coarse slide and its rest as one");
+  assert.equal(at(8, 0)[1], 3, "a glide elsewhere stays one");
+  assert.equal(at(4, 1)[1], 3, "so does one that is not there within its row");
+  const it = exportItSong(doc, 0);
+  assert.deepEqual(it.warnings.filter((w) => (w.code ?? w) === "effect2"), []);
+});
 
 test("the prerequisites stop an export, and say where", () => {
   const busy = { 0: { note: C4, inst: 1 } };

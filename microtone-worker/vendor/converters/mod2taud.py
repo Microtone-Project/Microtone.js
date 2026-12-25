@@ -625,6 +625,7 @@ class PTChannel:
         self.out = 0            # …as last written to Paula
         self.ft = 0             # n_finetune
         self.want = 0           # n_wantedperiod, 0 = none
+        self.up = False         # n_toneportdirec: it was above the channel when it was named
         self.goal = 0.0         # …as the pitch Taud calls it
         self.bias = 0.0         # how far a note's pitch is from its period's:
                                 # the table is rounded, and a slide is not to
@@ -733,6 +734,7 @@ class PTChannel:
             self.goal = (period_to_taud_note(row.period)
                          if self.ft == self._tuned(lane.inst or self.smp) or not strict
                          else self._pitch(self.want, lane.inst or self.smp))
+            self.up = self.want < self.per
             if self.want == self.per:
                 self.want = 0
         elif noted:
@@ -798,9 +800,10 @@ class PTChannel:
                     elif cmd == 0x2:
                         self._bend(arg)
                     elif porta and self.want:
-                        step = self.porta if self.want > self.per else -self.porta
-                        self.per += step
-                        if (self.per - self.want) * step >= 0 and step:
+                        # The way there is the one it was when the note was named: a
+                        # channel that has slid past it since is there in one step.
+                        self.per += -self.porta if self.up else self.porta
+                        if self.per <= self.want if self.up else self.per >= self.want:
                             self.per, self.want = self.want, 0
                             arrives = arrives or moved
                     if cmd in (0x5, 0x6, 0xA):
@@ -898,7 +901,10 @@ class PTChannel:
             pass
         elif cmd in (0x1, 0x2):
             if lane.active and self.per != per0:
-                cell.add(*lane.slide(self._pitch(self.per, lane.inst) + self.bias, n))
+                if strict and abs(self.per - per0) != arg * n:
+                    self._into_limit(cell, per0, arg, n)
+                else:
+                    cell.add(*lane.slide(self._pitch(self.per, lane.inst) + self.bias, n))
         elif sub in (0x1, 0x2):
             if lane.active and self.per != per0:
                 op, step = lane.slide(self._pitch(self.per, lane.inst) + self.bias, reps + 1, 0xFFF)
@@ -954,6 +960,24 @@ class PTChannel:
         if self.strict:
             self.per = (max if by < 0 else min)(self.per, PERIOD_MIN if by < 0 else PERIOD_MAX)
         self.per = max(1, self.per)
+
+    def _into_limit(self, cell, per0: int, arg: int, n: int) -> None:
+        """1xx or 2xx from `per0` into 113 or 856, where it stays for the rest of
+        the row's `n` slide ticks: G to there, or a slide that ends there, with
+        what whole periods a tick leave of it as a fine slide. A struck note
+        starts at its pitch, so it has the slide alone: G would strike nothing."""
+        lane, by = self.lane, arg if self.per > per0 else -arg
+        way = [self._pitch(max(PERIOD_MIN, min(PERIOD_MAX, per0 + by * t)), lane.inst) + self.bias for t in range(n + 1)]
+        arrives = lane.stops_at(way) if cell.note == NOTE_NOP and not cell.fx else 0
+        if arrives:
+            _, speed = lane.glide(way[-1], way[-1], arrives, n, False)
+            cell.note, cell.glide = way[-1], lane.glided
+            cell.glide.units = arg
+            cell.add(TOP_G, speed)
+            return
+        cell.add(*lane.slide(way[-1], n))
+        if len(cell.fx) < 2 and (cell.note != NOTE_NOP or not cell.inst):   # (pack_lane: beside a number alone one of two would strike)
+            cell.add(*lane.slide_rest(way[-1]))
 
     def _hold_volume(self, cell, volume: int, inst: int) -> None:
         """An instrument number the module does not have loads a volume the
@@ -1034,6 +1058,10 @@ class PTChannel:
         keeps one a new note has interrupted. True where the volume slide of
         5xx went along (as L)."""
         lane, was = self.lane, self.lane.g
+        if want0 and not self.porta and not arrives:
+            # Before any 3xx with a speed it moves nothing, but back to a note the
+            # channel is past; and G has no speed 0 (G $0000 is the last one).
+            return False
         if want0:
             # Only a channel that plays on without the command has to be
             # stopped: a new note ends the glide by itself.
@@ -1042,9 +1070,9 @@ class PTChannel:
             note, speed = lane.glide(self.goal, self._pitch(self.per, lane.inst) + self.bias, arrives, n, goes_on)
             if arrives:
                 self.bias = self.goal - self._pitch(self.per, lane.inst)
-            if noted and speed:
+            if (noted or cell.inst) and speed:      # (beside a number alone G strikes the note again)
                 note = note or lane.target or self.goal
-        elif lane.target is None and n:
+        elif lane.target is None and n and (noted or not cell.inst):
             # Nowhere to go: the note, if there is one, is where it stands.
             note, speed = self.goal if noted else 0, self._porta_units()
             lane.rest(note, speed, n)

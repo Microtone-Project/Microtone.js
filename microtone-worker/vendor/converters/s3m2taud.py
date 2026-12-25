@@ -919,7 +919,9 @@ class ST3Channel:
         noted = row.note < S3M_NOTE_OFF and not strike
         note = speed = 0
         if lane.active and not strike and org0 and goal0 not in (0, 65535) and n:
-            if org0 != goal0:
+            if org0 != goal0 and not self.porta and not arrives:
+                pass                        # before any speed: G $0000 would be the last one
+            elif org0 != goal0:
                 on = after is None or after.effect in (EFF_G, EFF_L) or (
                     after.note < S3M_NOTE_OFF and not (after.effect == EFF_S and after.effect_arg >> 4 == 0xD))
                 note, speed = lane.glide(self.goal_note, self._pitch(self.org) + self.bias, arrives, n, on)

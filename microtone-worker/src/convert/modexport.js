@@ -331,6 +331,38 @@ export class LanePitch {
  *  moved the sample down: how many of the module's make one of Taud's. */
 const periodScale = (units) => 2 ** (-units / 4096);
 
+/** ProTracker's shortest and longest period, where 1xx and 2xx stop. */
+const atLimit = (period) => Math.abs(period - 113) < 0.5 || Math.abs(period - 856) < 0.5;
+
+/**
+ * A slide of whole periods a tick and a fine one beside it are one slide: the
+ * importers write what the whole periods leave of a row's way so (taud_common's
+ * slide_rest). Sets `cell.rest`, the fine one's periods (+ = up), and returns
+ * whether that is what the cell is.
+ */
+export function takeRest(cell) {
+  const slides = (op) => op === OP.OP_E || op === OP.OP_F, [op, arg] = cell.second ?? [0, 0];
+  if (!slides(cell.fx) || !slides(op) || cell.arg === 0 || (cell.arg & 0xf000) === 0xf000 || (arg & 0xf000) !== 0xf000) return false;
+  cell.rest = (arg & 0xfff) * (op === OP.OP_F ? 1 : -1);
+  return true;
+}
+
+/**
+ * A glide that is at one of ProTracker's limits before its row is over is the
+ * 1xx or 2xx that runs into it (mod2taud's stops_at); else null. Moves the lane.
+ */
+function limitSlide(cell, st, units) {
+  const goal = cell.note + units, a = cell.arg || st.mem.g, dist = Math.abs(goal - st.lane.pitch);
+  if (!st.limited || cell.second || st.lane.pitch === 0 || a === 0 || dist < 1 || !atLimit(LanePitch.period(goal))) return null;
+  const k = Math.ceil(dist / a - 1e-9), far = Math.abs(LanePitch.period(goal) - LanePitch.period(st.lane.pitch));
+  const step = Math.ceil(far / k - 0.01);
+  if (k > st.speed - 1 || step > 0xff) return null;
+  const fx = goal > st.lane.pitch ? 1 : 2;
+  st.lane.strike(goal);
+  st.mem.g = a;
+  return { fx, arg: Math.max(1, step) };
+}
+
 /** Past a finetune's half semitone a slide rarely comes to whole periods. */
 const SCALED = 2 ** (1 / 24);
 
@@ -338,12 +370,18 @@ const SCALED = 2 ** (1 / 24);
  * One row of E or F: `by` module periods (+ = up) on each of `ticks`, or
  * `once`. As 1xx or 2xx, or E1x or E2x where that says it better: a fine slide
  * over 15 goes over the row's ticks, a slow one under a period a tick at once.
- * `st.rest` is what the rounding left for the lane's next slide.
+ * `st.rest` is what the rounding left for the lane's next slide, `more` the
+ * periods of a fine slide beside it (takeRest).
  */
-function periodSlide(by, ticks, once, st, rounded) {
+function periodSlide(by, ticks, once, st, rounded, more = 0) {
   const scaled = st.scale > SCALED || st.scale < 1 / SCALED;
-  const n = once ? 1 : ticks, want = by * n + (scaled ? st.rest : 0);
-  st.lane.slide(-by, n);
+  const n = once ? 1 : ticks, want = by * n + more + (scaled ? st.rest : 0);
+  st.lane.slide(-by * n - more, 1);
+  if (st.limited && n > 0 && !once && atLimit(LanePitch.period(st.lane.pitch))) {
+    // It ends where ProTracker stops by itself: the speed that is there in time.
+    const step = Math.min(0xff, Math.ceil(Math.abs(want) / n - 0.01));
+    if (step > 0 && step * n >= Math.abs(want) - 0.5) return { fx: want > 0 ? 1 : 2, arg: step };
+  }
   let step = Math.min(0xff, Math.round(Math.abs(want) / Math.max(1, n))), over = n, fine = once;
   if (once && step > 0xf && scaled && ticks > 0) {
     step = Math.min(0xff, Math.round(Math.abs(want) / ticks)); over = ticks; fine = false;
@@ -474,7 +512,7 @@ function effectColumn(cell, st, bad, rounded) {
         return mag === 0 ? null
           : periodSlide((upward ? mag : -mag) * st.scale, st.speed - 1, true, st, rounded);
       }
-      return periodSlide((upward ? v : -v) * st.scale, st.speed - 1, false, st, rounded);
+      return periodSlide((upward ? v : -v) * st.scale, st.speed - 1, false, st, rounded, (cell.rest ?? 0) * st.scale);
     }
     case OP.OP_G: {
       const s = st.lane.porta(a !== 0 ? a : st.mem.g, st.speed - 1, st.porta, rounded);
@@ -972,6 +1010,7 @@ function writeSong(doc, songIndex, opts) {
   const state = lanes.map(() => ({
     inst: 0, cutPending: false,
     lane: new LanePitch(), finetune: 0, scale: 1, rest: 0, speed: song.tickRate, retrig: 0, start: 0,
+    limited: lanes.length <= MOD_CHANNELS,      // by ProTracker; with more channels it is FastTracker 2's to play
     mem: { d: 0, ef: 0, g: 0, j: 0, k: 0, l: 0, q: 0 },
     porta: 0, vibSpeed: 0, vibDepth: 0, wide: false,
     debt: new GlideDebt(),      // what of a glide had no room
@@ -1080,6 +1119,8 @@ function writeSong(doc, songIndex, opts) {
         st.scale = periodScale(tuned.units);
         const glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
         let cut = null;
+        const into = cell.fx === OP.OP_G && cell.note >= 0x20 ? limitSlide(cell, st, tuned.units) : null;
+        if (into !== null) { cell.note = 0; cell.fx = 0; cell.arg = 0; }
         const rested = st.rested;       // (a glide that was paused gets its next note as a new one)
         if (cell.paused) st.rested = true; else if (glides || cell.note >= 0x20) st.rested = false;
         if (cell.note >= 0x20 && glides && !rested && st.lane.pitch > 0 && st.lane.goal !== null &&
@@ -1163,7 +1204,9 @@ function writeSong(doc, songIndex, opts) {
         for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
           if (s >>> 12 === 3) st.wide = (s & LFO_COMMAND_WIDE) !== 0;
         }
-        let main = effectColumn(cell, st, bad, rounded);
+        if (takeRest(cell)) elsewhere.add(cell.from);
+        let main = into ?? effectColumn(cell, st, bad, rounded);
+        if (cell.rest !== undefined) st.mem.ef = cell.second[1];
         if (cell.lfo2 !== undefined) {
           // A waveform beside the effect (an importer writes one beside every
           // vibrato): nothing to write when ProTracker already plays that
