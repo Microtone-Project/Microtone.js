@@ -108,10 +108,11 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   // ── 2. the effect column → the quick effect palette ────────────────────
   dlg = await menuAt(charX(0, COL_X.fx), rowY(0));
   const fxIds = rows(dlg)[1];
-  check(fxIds.length === QUICK_FX.length + 1 &&
-    fxIds.slice(0, -1).every((id) => id.startsWith("fx:")),
+  check(fxIds.length === QUICK_FX.length + 2 &&
+    fxIds.slice(0, -2).every((id) => id.startsWith("fx:")),
     "effect column → the quick effect palette", fxIds.join());
-  check(fxIds.slice(0, -1).join() === QUICK_FX.map((n) => "fx:" + n).join(),
+  check(fxIds[fxIds.length - 2] === "setBpm", "…then Set BPM (item 478)", fxIds.join());
+  check(fxIds.slice(0, -2).join() === QUICK_FX.map((n) => "fx:" + n).join(),
     "…in the surveyed order (most-used first)", fxIds.join());
   check(fxIds[fxIds.length - 1] === "findchange",
     "…with Find & Change closing the row here too (item 132)", fxIds.join());
@@ -139,6 +140,39 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   store.undo.undo();
   await sleep(60);
   timeline.sel = null;
+
+  // ── 2c. Set BPM: type the tempo, get the T that sets it ────────────────
+  const waitModal = async () => {
+    let m = null;
+    for (let i = 0; i < 100 && !m; i++) { m = doc.querySelector("dialog.modal"); await sleep(30); }
+    return m;
+  };
+  const typeInto = (input, v) => { input.value = v; input.dispatchEvent(new win.Event("input", { bubbles: true })); };
+  const beforeT = JSON.stringify(fxAt(0)), belowT = JSON.stringify(fxAt(1));
+  dlg = await menuAt(charX(0, COL_X.fx), rowY(0));
+  const depthT = store.undo.undoStack.length;
+  cell(dlg, "setBpm").click();
+  let m = await waitModal();
+  const bpmBox = m.querySelector('[name="bpm"]'), ann = m.querySelector(".modal-ann");
+  check(bpmBox.value === String(store.song.bpm), "Set BPM starts from the song's tempo", bpmBox.value);
+  const shown = [];
+  for (const v of ["125", "280", "281", "380", "1000", "24", "9999", ""]) { typeInto(bpmBox, v); shown.push(ann.textContent.replace("\u00a0", " ")); }
+  check(shown.join() === "T $6400,T $FF00,T $FF01,T $FF64,T $FDD2,T $0100,T $FC03,",
+    "…and shows the command for what is typed", shown.join());
+  check(await runModal({ bpm: "380" }) && JSON.stringify(fxAt(0)) === JSON.stringify([0x1d, 0xff64]),
+    "…380 BPM writes T $FF64", JSON.stringify(fxAt(0)));
+  check(JSON.stringify(fxAt(1)) === belowT, "…into the clicked cell alone");
+  check(store.undo.undoStack.length === depthT + 1, "…in one undo step");
+  dlg = await menuAt(charX(0, COL_X.fx), rowY(0));
+  cell(dlg, "setBpm").click();
+  m = await waitModal();
+  check(m.querySelector('[name="bpm"]').value === "380", "…and opened again it reads the tempo back", m.querySelector('[name="bpm"]').value);
+  m.querySelector(".modal-buttons .act-cancel").click();
+  await sleep(60);
+  check(store.undo.undoStack.length === depthT + 1, "…Cancel writes nothing");
+  store.undo.undo();
+  await sleep(60);
+  check(JSON.stringify(fxAt(0)) === beforeT, "…and Undo brings the old effect back");
 
   // ── 3. a multi-column band offers each tool but NOT the effects ────────
   timeline.sel = { aRow: 0, aCh: 0, aSub: E.SUB_PAN, row: 3, ch: 0, sub: E.SUB_FX_ARG };
@@ -362,8 +396,8 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   pane.sel = null;
   dlg = await pMenu(17, 3); // effect column
   const pFx = rows(dlg)[rows(dlg).length - 1];
-  check(pFx.length === QUICK_FX.length + 2 && pFx[pFx.length - 1] === "findchange",
-    "…including the effect palette (plus To sample and Find & Change)", String(pFx.length));
+  check(pFx.length === QUICK_FX.length + 3 && pFx[pFx.length - 1] === "findchange",
+    "…including the effect palette (plus Set BPM, To sample and Find & Change)", String(pFx.length));
   await dismiss(dlg);
 
   // …and it really edits the pattern it was opened on.

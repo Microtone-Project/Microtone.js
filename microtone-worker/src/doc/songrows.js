@@ -61,7 +61,7 @@ import {
 import { pitchInRange } from "../../core/engine/inst.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_CUES, NUM_CUES_64, NUM_VOICES } from "../../core/format/taud-const.js";
 import { cueInfo, scaleBeat } from "./document.js";
-import { BPM_HI, rowStates, songRows, tempoOfArg, timeOver } from "./songflow.js";
+import { BPM_HI, rowStates, songRows, tempoArg, tempoOfArg, timeOver } from "./songflow.js";
 import { laneModeBlocker } from "./ops.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
 import { emptyPatternBytes, cellStride, foldRowInto, scaleTickArgs, dropNoteColumn, effectScope } from "./patterntools.js";
@@ -117,14 +117,6 @@ const BPM_LO = 25;
  *  the range trackers have always had, ST3's 32 up to a byte's 255. */
 export const SHORTEN_BPM_MIN = 32;
 export const SHORTEN_BPM_MAX = 255;
-
-/** The `T` argument [lo, hi] that sets `bpm` (26…1048: 25 has no set form). */
-function tempoArg(bpm) {
-  const v = clampInt(bpm, BPM_LO + 1, BPM_HI);
-  if (v <= 280) return [0, v - BPM_LO];
-  const k = Math.floor((v - 281) / 255);
-  return [v - 280 - 255 * k, 0xff - k];
-}
 
 /** The BPMs the `T`s of this cell set (either slot). */
 function tempiSetBy(cell, wide) {

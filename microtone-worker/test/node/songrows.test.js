@@ -1968,6 +1968,23 @@ test("Shorten song with speed, then BPM scales A, T and the song's own pair (ite
   }));
 });
 
+test("Shorten song scales a T whose low byte says nothing, too", () => {
+  // `T $FA10` is 275 BPM, as `T $FA00` is: a plain set ignores its low byte.
+  const doc = load("town.taud");
+  doc.upgradeToWideCells();
+  const song = doc.songs[0];
+  song.tickRate = 3;
+  song.bpm = 800;
+  const cellOf = (patterns, cues) => patterns[cues[song.songMap().entries[0].cue][3] & 0x7fff][0];
+  const c = cellOf(song.patterns, song.cues);
+  c.setByteWide(10, 0x1d); c.setByteWide(11, 0x10); c.setByteWide(12, 0xfa);
+  const plan = planShortenSong(song, 4, { wide: true, tempo: "bpm" });
+  assert.equal(plan.bpm, 200);
+  new UndoStack(doc).apply(remapPatternsOp(0, plan.patterns, plan.cues, null, null, plan.tickRate, undefined, plan.bpm));
+  const out = cellOf(doc.songs[0].patterns, doc.songs[0].cues);
+  assert.deepEqual([10, 11, 12].map((k) => out.getByteWide(k)), [0x1d, 0, Math.round(275 / 4) - 25]);
+});
+
 test("Shorten song keeps state written between the kept rows (item 390)", () => {
   // A converted song sets a lane volume and plays its first note on row 1:
   // dropping row 1 left the lane at full volume and silent until its next note.

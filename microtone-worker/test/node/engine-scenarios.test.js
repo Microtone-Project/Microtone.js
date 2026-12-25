@@ -18,6 +18,7 @@ import { EffectOp } from "../../core/engine/tables.js";
 import { engineParts } from "../fixtures/engine-parts.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { loadIntoEngine } from "../../core/audio/offline-render.js";
+import { BPM_SET_LO, tempoArg, tempoOfArg } from "../../src/doc/songflow.js";
 
 // Pinned to the Kotlin engine's 32 kHz (item 108 moved the web default to
 // 48 kHz): the expectations below are sample counts and reference renders
@@ -1608,6 +1609,28 @@ test("T sets all ten bits of tempo: $xx00, then $FFxx…$FCxx with xx > 0", () =
   // $FBxx (xx > 0) is RESERVED: the tempo stays where it was
   assert.equal(bpmAfter(0xfb01, 333), 333);
   assert.equal(bpmAfter(0xfbff, 333), 333);
+});
+
+test("the T argument the editor works out for a tempo sets that tempo", () => {
+  const P = engineParts();
+  for (let bpm = BPM_SET_LO; bpm <= BPM_MAX; bpm++) {
+    const [lo, hi] = tempoArg(bpm);
+    P.eng.setBPM(0, bpm === 125 ? 126 : 125);
+    P.applyEffectRow(P.eng.playheads[0].trackerState.voices[0], 0, EffectOp.OP_T, lo | (hi << 8));
+    assert.equal(P.eng.getBPM(0), bpm);
+    assert.equal(tempoOfArg(lo, hi), bpm);
+  }
+  // …and every argument reads as the tempo the engine takes from it, 0 for none
+  for (let arg = 0; arg <= 0xffff; arg++) {
+    P.eng.setBPM(0, 1000);
+    P.applyEffectRow(P.eng.playheads[0].trackerState.voices[0], 0, EffectOp.OP_T, arg);
+    const got = P.eng.getBPM(0), read = tempoOfArg(arg & 0xff, arg >> 8);
+    if (got !== (read || 1000)) assert.fail(`T $${arg.toString(16)}: the engine plays ${got}, read as ${read}`);
+  }
+  // held to what T can say: $0000 is a slide, so 25 has no set form
+  assert.deepEqual(tempoArg(24), tempoArg(BPM_SET_LO));
+  assert.deepEqual(tempoArg(5000), tempoArg(BPM_MAX));
+  assert.deepEqual(tempoArg(379.6), [0x64, 0xff]);
 });
 
 test("setBPM clamps to the ten-bit register", () => {

@@ -27,6 +27,7 @@ import {
   transposePatternNotes, transposeUnitKeys, pitchTablePresets, gridDelta,
 } from "../../core/tuning/pitchtables.js";
 import { FX_INFO, fxName, fxArg } from "./palette.js";
+import { BPM_HI, BPM_SET_LO, tempoArg, tempoOfArg } from "../doc/songflow.js";
 import { planInterpolate, INTERP_SHAPES, PITCH_MODES } from "../doc/interpolate.js";
 import { soundControlKind, agreedKind } from "../doc/instcontext.js";
 import { harmoniseSongNotes } from "../doc/harmonise.js";
@@ -48,6 +49,8 @@ import { showBanner } from "./components/banner.js";
  * screen.
  */
 export const QUICK_FX = [0x10, 0x11, 0x0d, 0x0e, 0x0f];
+
+const OP_T = 0x1d; // tempo
 
 /** Which tool a logical column offers, if any. */
 const TOOL_FOR_COL = {
@@ -73,6 +76,8 @@ const TOOL_ITEM = {
     icon: ICON.interpolate, title: t("ctx.interpolateTitle") }),
   fxFill: () => ({ id: "fxFill", label: t("ctx.fxFill"), icon: ICON.cmdFill,
     title: t("ctx.fxFillTitle") }),
+  setBpm: () => ({ id: "setBpm", label: t("ctx.setBpm"), icon: ICON.setBpm,
+    title: t("ctx.setBpmTitle") }),
   toSample: () => ({ id: "toSample", label: t("ctx.toSample"), icon: ICON.toSample,
     title: t("ctx.toSampleTitle") }),
 };
@@ -132,7 +137,9 @@ export function blockToolItems(cols, { wide = false, block = false, render = fal
   // Either effect column alone gets the quick palette, writing to that column's
   // own slot — `fx:` is effect 1, `fx2:` the second effect (§5.5). A block of
   // one also gets Fill (item 259): the palette changes only the opcode, Fill
-  // writes an effect AND its argument into every cell.
+  // writes an effect AND its argument into every cell. Set BPM (item 478) is
+  // there for one cell too: a tempo takes one cell, and its argument is the one
+  // nobody can work out in their head past 280 BPM.
   if (cols.length === 1 && (cols[0] === COL_FX || cols[0] === COL_FX2)) {
     const prefix = cols[0] === COL_FX2 ? "fx2" : "fx";
     // The name and the argument format are i18n lookups, not fields on FX_INFO
@@ -143,7 +150,7 @@ export function blockToolItems(cols, { wide = false, block = false, render = fal
         title: `${info.l} ${fxName(info)} — ${fxArg(info)}` };
     });
     const fill = block ? [TOOL_ITEM.fxFill()] : [];
-    return [...quick, ...fill, ...interp, ...toSample, TOOL_ITEM.findchange()];
+    return [...quick, TOOL_ITEM.setBpm(), ...fill, ...interp, ...toSample, TOOL_ITEM.findchange()];
   }
   const items = [];
   for (const col of cols) {
@@ -217,6 +224,7 @@ export async function runBlockTool(id, ctx) {
     case "panner": return pannerTool(ctx);
     case "interpolate": return interpolateTool(ctx);
     case "fxFill": return fxFillTool(ctx);
+    case "setBpm": return setBpmTool(ctx);
     case "findchange": return findChangeTool(ctx);
     case "toSample": {
       if (!ctx.render) return false;
@@ -368,6 +376,80 @@ async function pannerTool(ctx) {
   return changed;
 }
 
+/** The byte the effect column in play starts at in a cell — 5, or 10 for the
+ *  second effect (§5.5) — or 0 where the cell has no such column. */
+function fxSlot(ctx) {
+  if (ctx.cols?.[0] !== COL_FX2) return 5;
+  return ctx.store.doc.wideCells === true ? 10 : 0;
+}
+
+/** One cell's bytes. A pattern a cue names but nobody has edited yet reads as
+ *  the empty one it shows as. */
+function cellBytesAt(store, pat, row) {
+  const cell = (store.doc.patternAt(store.songIndex, pat) ?? store.doc.emptyPattern())[row];
+  return cell ? cellToBytes(cell, store.doc.wideCells === true) : null;
+}
+
+/** The effect the block's first cell holds in `slot`, as {op, lo, hi}. */
+function anchorFx({ store, anchor }, slot) {
+  const b = anchor && anchor.pat >= 0 ? cellBytesAt(store, anchor.pat, anchor.row) : null;
+  return b ? { op: b[slot], lo: b[slot + 1], hi: b[slot + 2] } : { op: 0, lo: 0, hi: 0 };
+}
+
+/** Write one effect, opcode and argument, into `slot` of every cell, as one
+ *  undo step. True when a cell changed. */
+function writeFx({ store, cells }, slot, op, lo, hi) {
+  const writes = [];
+  for (const { pat, row } of cells) {
+    const bytes = cellBytesAt(store, pat, row);
+    if (!bytes) continue;
+    if (bytes[slot] === op && bytes[slot + 1] === lo && bytes[slot + 2] === hi) continue;
+    bytes[slot] = op; bytes[slot + 1] = lo; bytes[slot + 2] = hi;
+    writes.push({ pat, row, bytes });
+  }
+  if (!writes.length) return false;
+  store.undo.apply(setCellsBytesOp(store.songIndex, writes));
+  return true;
+}
+
+/** What a typed tempo means: whole BPM within what `T` can set, or null for
+ *  text that is no number. */
+function typedBpm(text) {
+  const n = parseFloat(text);
+  return Number.isFinite(n) ? Math.max(BPM_SET_LO, Math.min(BPM_HI, Math.round(n))) : null;
+}
+
+/**
+ * Set BPM (item 478): type the tempo, get the `T` that sets it. Past 280 BPM
+ * the argument is a prefix and a remainder (TAUD_NOTE_EFFECTS.md §T), so the
+ * dialog does the sum and shows the command beside the number. It starts from
+ * the tempo the first cell sets already, else from the song's own.
+ */
+async function setBpmTool(ctx) {
+  const slot = fxSlot(ctx);
+  if (!slot) return false;
+  const now = anchorFx(ctx, slot);
+  const seed = (now.op === OP_T && tempoOfArg(now.lo, now.hi)) || ctx.store.song.bpm;
+  const command = (text) => {
+    const bpm = typedBpm(text);
+    if (bpm === null) return "";
+    const [lo, hi] = tempoArg(bpm);
+    return `${FX_INFO[OP_T].l}\u00a0$${((hi << 8) | lo).toString(16).toUpperCase().padStart(4, "0")}`;
+  };
+  const result = await showModal({
+    title: t("setbpm.title"),
+    body: t("setbpm.body", { scope: ctx.scope }),
+    fields: [
+      { name: "bpm", label: t("proj.bpm"), type: "number", value: Math.max(BPM_SET_LO, seed),
+        min: BPM_SET_LO, max: BPM_HI, select: true, ann: command,
+        hint: t("setbpm.hint", { lo: BPM_SET_LO, hi: BPM_HI }) },
+    ],
+    okLabel: t("common.apply"),
+  });
+  const bpm = result ? typedBpm(result.bpm) : null;
+  return bpm === null ? false : writeFx(ctx, slot, OP_T, ...tempoArg(bpm));
+}
+
 /**
  * Fill (item 259): one effect, opcode AND argument, into every cell of the
  * block's effect column — the Cues view's "Fill with command…" for notes. The
@@ -377,18 +459,11 @@ async function pannerTool(ctx) {
  * a no-op.
  */
 async function fxFillTool(ctx) {
-  const { store, cells, cols, anchor } = ctx;
-  const wide = store.doc.wideCells === true;
-  const second = cols?.[0] === COL_FX2;
-  if (second && !wide) return false;
-  const slot = second ? 10 : 5;
-  const readCell = (pat, row) => {
-    const cell = (store.doc.patternAt(store.songIndex, pat) ?? store.doc.emptyPattern())[row];
-    return cell ? cellToBytes(cell, wide) : null;
-  };
-  const seed = anchor && anchor.pat >= 0 ? readCell(anchor.pat, anchor.row) : null;
-  const seedOp = seed && FX_INFO[seed[slot]] ? seed[slot] : 0;
-  const seedArg = seed && seedOp ? seed[slot + 1] | (seed[slot + 2] << 8) : 0;
+  const slot = fxSlot(ctx);
+  if (!slot) return false;
+  const seed = anchorFx(ctx, slot);
+  const seedOp = FX_INFO[seed.op] ? seed.op : 0;
+  const seedArg = seedOp ? seed.lo | (seed.hi << 8) : 0;
   const ops = Object.keys(FX_INFO).map(Number);
   const result = await showModal({
     title: t("fxfill.title"),
@@ -409,17 +484,7 @@ async function fxFillTool(ctx) {
   const op = parseInt(result.op ?? "0", 10) & 0xff;
   const argStr = String(result.arg ?? "").replace(/^\$/, "").trim();
   const arg = op === 0 ? 0 : (parseInt(argStr || "0", 16) || 0) & 0xffff;
-  const writes = [];
-  for (const { pat, row } of cells) {
-    const bytes = readCell(pat, row);
-    if (!bytes) continue;
-    if (bytes[slot] === op && bytes[slot + 1] === (arg & 0xff) && bytes[slot + 2] === arg >>> 8) continue;
-    bytes[slot] = op; bytes[slot + 1] = arg & 0xff; bytes[slot + 2] = arg >>> 8;
-    writes.push({ pat, row, bytes });
-  }
-  if (!writes.length) return false;
-  store.undo.apply(setCellsBytesOp(store.songIndex, writes));
-  return true;
+  return writeFx(ctx, slot, op, arg & 0xff, arg >>> 8);
 }
 
 /** Write an effect opcode across the cells, keeping each one's argument — the

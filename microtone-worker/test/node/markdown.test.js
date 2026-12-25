@@ -255,6 +255,7 @@ for (const [file, h1, minToc] of [
   ["TAUD_ENGINE_SPEC.md", "Taud Engine Specification", 20],
   ["TAUD_FILE_FORMAT.md", "Taud File Format Specification", 20],
   ["TAUD_CONVERSION_NOTES.md", "Taud Conversion Notes", 20],
+  ["TRACKER_QUIRKS.md", "Tracker Quirks", 40],
   ["MICROTONE_SKETCH_FORMAT.md", "Microtone Sketch File Format Specification", 15],
 ]) {
   test(`renders ${file} + TOC + every in-page anchor resolves`, () => {
@@ -293,7 +294,7 @@ test("the docs' escaped pipes and indented diagrams render as written", () => {
   assert.match(renderMarkdown(assetText("TAUD_NOTE_EFFECTS.md")), /<pre><code>0b 000 rrr ff<\/code><\/pre>/);
   // an indented block read as a paragraph shows up as one opening on spaces
   for (const file of ["USER_MANUAL.md", "TAUD_NOTE_EFFECTS.md", "TAUD_ENGINE_SPEC.md", "TAUD_FILE_FORMAT.md",
-    "TAUD_CONVERSION_NOTES.md", "MICROTONE_SKETCH_FORMAT.md", "TAUD_MOTIF_LANGUAGE.md", "PATCH_NOTES.md"]) {
+    "TAUD_CONVERSION_NOTES.md", "TRACKER_QUIRKS.md", "MICROTONE_SKETCH_FORMAT.md", "TAUD_MOTIF_LANGUAGE.md", "PATCH_NOTES.md"]) {
     assert.doesNotMatch(renderMarkdown(assetText(file)), /<p> {4}/, file);
   }
 });

@@ -699,7 +699,7 @@ The mixer reads `channel_pan` (8-bit) through the same path as `S $80xx`, and s
 
 **Compatibility.** ST3 `Qxy` maps directly. The **`$y == 0` behaviour is preserved from ST3**: the entire effect is ignored (no retrigger, and memory is not updated). In Impulse Tracker a `y` of 0 strikes on every tick: write `Q $x100`. Memory is private, and holds the whole argument: only `Q $0000` recalls it.
 
-**`$x == 0` is no change of volume**, as in ScreamTracker 3 and Impulse Tracker. In FastTracker 2 and MilkyTracker it is the last `x` used, each digit of `Rxy` having a memory of its own, and only `R8y` leaves the volume alone. A compiler from an XM **MUST** therefore write the remembered digit out: `R12` followed by `R02` is `Q $1200` twice. [Conversion Notes §1.13](TAUD_CONVERSION_NOTES.md#1-13-the-digits-of-a-retrigger) compares all five trackers.
+**`$x == 0` is no change of volume**, as in ScreamTracker 3 and Impulse Tracker. In FastTracker 2 and MilkyTracker it is the last `x` used, each digit of `Rxy` having a memory of its own, and only `R8y` leaves the volume alone. A compiler from an XM **MUST** therefore write the remembered digit out: `R12` followed by `R02` is `Q $1200` twice. [Tracker Quirks §6.1](TRACKER_QUIRKS.md#6-1-the-digits-of-a-retrigger) compares all five trackers.
 
 ProTracker `E9x` is `Q $0x00` (retrigger only, no volume change) where its ticks agree with Q's countdown: `E9x` counts from each row's first tick and strikes on that one too, unless a note does, while Q counts on from row to row. FastTracker 2's `Rxy` counts the tick a note is struck on, which Q does not, so `R82` beside a note strikes on ticks 1, 3 and 5 of six where `Q $8200` strikes on 2 and 4. A compiler **SHOULD** choose the interval that comes nearest, and write a strike Q cannot make as a note. IT's Q strikes nothing once the note's sample has run out, and Taud's does (below): a compiler from IT **MUST** leave such a Q out.
 
@@ -769,7 +769,7 @@ Taud splits T by which byte carries the value:
 
 ### T $xx00 (high byte non-zero) — Set tempo
 
-**Plain.** Sets the Taud tempo byte to `$xx`. The resulting BPM is `$xx + $19`: Taud byte $00 → 25 BPM, $64 → 125 BPM (default), $FF → 280 BPM. The low byte is ignored — except under a high byte of $FB…$FF, where a non-zero low byte makes it the extended form below.
+**Plain.** Sets the Taud tempo byte to `$xx`. The resulting BPM is `$xx + $19`: Taud byte $00 → 25 BPM, $64 → 125 BPM (default), $FF → 280 BPM. The low byte is ignored — except under a high byte of $FC…$FF, where a non-zero low byte makes it the extended form below, and under $FB, where a non-zero low byte is reserved and the command does nothing.
 
 **Compatibility.** ST3 `Txx` (where `xx ∈ $20..$FF`) stores BPM directly; compilers **MUST** convert with `taud_byte = xx − $19`. Taud byte $07 corresponds to ST3's minimum BPM of 32; Taud bytes below $07 are inexpressible in ST3 and **SHOULD** round up to $07 (BPM 32) when exporting. OpenMPT's extended tempo slides (`T $0x` down, `T $1x` up) in S3M files map to Taud `T $00xx` — see below.
 
@@ -799,7 +799,7 @@ hi = arg >> 8
 lo = arg & $FF
 if hi >= $FC and lo != 0:
     BPM = min($118 + ($FF - hi) × $FF + lo, 1048)
-elif hi != 0 and lo != 0:
+elif hi == $FB and lo != 0:
     do nothing (RESERVED)
 ```
 
@@ -1712,7 +1712,7 @@ Every other argument is **RESERVED** and does nothing. The write is the **instru
 
 **Compatibility.** ST3 `SBx` maps directly. ProTracker `E6x` maps to Taud `S $Bx00`.
 
-ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's, as the module compilers do ([Conversion Notes](TAUD_CONVERSION_NOTES.md)).
+ST3 has a long-documented bug where pattern delay (SEx) inside a pattern-loop range causes the loop counter to decrement multiple times per visit, producing unintended behaviour. **Taud fixes this bug.** A compiler **SHOULD** compare the order in which the source tracker and Taud play a song's rows, and where they differ write the rows out in the tracker's, as the module compilers do ([Conversion Notes §1.5](TAUD_CONVERSION_NOTES.md#1-5-the-cue-sheet)); [Tracker Quirks §2](TRACKER_QUIRKS.md#2-which-row-comes-next) has each tracker's order.
 
 **Implementation.** State per lane: `loop_start_row` (defaulting to 0 at each pattern entry) and `loop_count` (defaulting to 0).
 

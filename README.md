@@ -392,7 +392,8 @@ WebAssembly; it keeps the Kotlin-era function and field names (`applyTrackerRow`
 `tsvm/tsvm_core/src/net/torvald/tsvm/peripheral/AudioAdapter.kt` stay readable.
 The specifications live in `microtone-worker/assets/`: `TAUD_FILE_FORMAT.md`,
 `TAUD_ENGINE_SPEC.md`, `TAUD_NOTE_EFFECTS.md`, `TAUD_CONVERSION_NOTES.md` and,
-for the soundfont library, `TAUD_SOUND_ARCHIVE.md`.
+for the soundfont library, `TAUD_SOUND_ARCHIVE.md`. Beside them, `TRACKER_QUIRKS.md`
+collects what the old trackers really do with the modules made in them.
 
 Two banks ship with the app so an import can sound without the user hunting for
 one: `assets/GeneralUser-GS.tsar.gz` (GeneralUser GS as a sound archive, for New…, MIDI and Motif) and

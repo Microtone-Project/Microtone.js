@@ -219,6 +219,8 @@ export default {
   "ctx.interpolateTitle": "이 열에 이미 적힌 값 사이의 빈 행을 곡선으로 채웁니다",
   "ctx.fxFill": "이펙트로 채우기…",
   "ctx.fxFillTitle": "선택 영역의 모든 칸에 같은 이펙트와 인수를 씁니다",
+  "ctx.setBpm": "BPM 설정…",
+  "ctx.setBpmTitle": "템포를 BPM으로 입력하면 그에 맞는 T 명령을 대신 계산해 씁니다",
   "ctx.toSample": "샘플로",
   "ctx.toSampleTitle": "이 블록을 새 샘플로 렌더하고 블록 대신 한 번 트리거합니다 — 화음 스택이라면 레이어드 메타악기로 만들 수도 있습니다",
   // ── the effect fill (Fill with effect…) ──
@@ -228,6 +230,10 @@ export default {
   "fxfill.none": "(없음)",
   "fxfill.noneHint": "모든 칸에서 이펙트와 인수를 지웁니다.",
   "fxfill.arg": "인수($ 16진수)",
+  // ── Set BPM… ──
+  "setbpm.title": "BPM 설정",
+  "setbpm.body": "{scope}에 이 템포의 T 명령을 씁니다. 그 자리에 있던 이펙트는 덮어씁니다.",
+  "setbpm.hint": "{lo}부터 {hi}까지. 다음 T 명령이 나올 때까지 곡 전체가 이 템포로 재생됩니다.",
   "p2s.title": "샘플로",
   "p2s.needBlock": "먼저 타임라인에서 블록을 선택하세요. Ctrl+A는 레인 전체를, Ctrl+→는 옆 레인까지 선택합니다.",
   "p2s.empty": "이 블록에는 렌더할 음이 없습니다.",

@@ -16,13 +16,25 @@ const OP_A = 0x0a, OP_B = 0x0b, OP_C = 0x0c, OP_S = 0x1c, OP_T = 0x1d;
 const BPM_LO = 25;
 export const BPM_HI = 1048;
 
-/** The BPM a `T` argument sets (TAUD_NOTE_EFFECTS.md §T), or 0 for a slide, a
- *  reserved form or an empty one. */
+/** The BPM a `T` argument sets (effects.c OP_T), or 0 for a slide, a reserved
+ *  form or an empty one. The plain set ignores its low byte: `T $6405` is 125. */
 export function tempoOfArg(lo, hi) {
   if (hi === 0) return 0;
-  if (lo === 0) return hi + BPM_LO;
-  if (hi >= 0xfc) return Math.min(0x118 + (0xff - hi) * 0xff + lo, BPM_HI);
-  return 0; // reserved
+  if (hi >= 0xfc && lo !== 0) return Math.min(0x118 + (0xff - hi) * 0xff + lo, BPM_HI);
+  if (hi === 0xfb && lo !== 0) return 0; // reserved
+  return hi + BPM_LO;
+}
+
+/** The slowest tempo a `T` can set: 25 has no set form, `T $0000` being a slide. */
+export const BPM_SET_LO = BPM_LO + 1;
+
+/** …and back: the `T` argument [lo, hi] that sets `bpm`, rounded and held to
+ *  BPM_SET_LO…BPM_HI. */
+export function tempoArg(bpm) {
+  const v = Math.max(BPM_SET_LO, Math.min(BPM_HI, Math.round(bpm)));
+  if (v <= 280) return [0, v - BPM_LO];
+  const k = Math.floor((v - 281) / 255);
+  return [v - 280 - 255 * k, 0xff - k];
 }
 
 /**

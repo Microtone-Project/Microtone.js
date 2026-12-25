@@ -741,6 +741,12 @@ test("the menu cell needs a BLOCK, not just the right column", () => {
   assert.ok(!ids([COL_FX], {}).includes("fxFill"));
   assert.ok(!ids([COL_PAN, COL_FX], { block: true }).includes("fxFill"));
   assert.equal(isBlockTool("fxFill"), true);
+  // Set BPM (item 478) is there for one cell as well: a tempo takes one.
+  assert.ok(ids([COL_FX], {}).includes("setBpm"));
+  assert.ok(ids([COL_FX], { block: true }).includes("setBpm,fxFill"));
+  assert.ok(ids([COL_FX2], { wide: true }).includes("setBpm"));
+  assert.ok(!ids([COL_PAN, COL_FX], { block: true }).includes("setBpm"));
+  assert.equal(isBlockTool("setBpm"), true);
 });
 
 test("a curve's name and its description are separate strings", () => {

@@ -50,6 +50,10 @@ export const DOCS = [
     description: "How MOD, S3M, XM, IT, MIDI with SoundFont and other music formats are compiled into Taud songs: what maps cleanly, what has to be approximated, and the traps.",
   },
   {
+    id: "quirks", title: "Tracker Quirks", file: "TRACKER_QUIRKS.md",
+    description: "What ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker really do with MOD, S3M, XM and IT files: jumps, pattern loops, effect memories, retriggers, envelopes and more, asked of the original programs.",
+  },
+  {
     id: "archive", title: "Sound Archive", file: "TAUD_SOUND_ARCHIVE.md",
     description: "The Taud Sound Archive (.tsar): a library of ready-made Taud instruments and their samples, what a SoundFont or a folder of SFZ instruments becomes, and how an editor imports from it.",
   },

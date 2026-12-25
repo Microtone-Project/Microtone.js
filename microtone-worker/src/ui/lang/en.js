@@ -222,6 +222,8 @@ export default {
   "ctx.interpolateTitle": "Fill the gaps between the values already in this column with a curve",
   "ctx.fxFill": "Fill with effect…",
   "ctx.fxFillTitle": "Write one effect, with its argument, into every cell of the selection",
+  "ctx.setBpm": "Set BPM…",
+  "ctx.setBpmTitle": "Type a tempo in BPM; the T command that sets it is worked out for you",
   "ctx.toSample": "To sample",
   "ctx.toSampleTitle": "Render this block into a new sample and play it with one trigger in place of the block — a chord stack can become a layered instrument instead",
   // ── the effect fill (Fill with effect…) ──
@@ -231,6 +233,10 @@ export default {
   "fxfill.none": "(none)",
   "fxfill.noneHint": "Clears the effect and its argument from every cell.",
   "fxfill.arg": "Argument ($ hex)",
+  // ── Set BPM… ──
+  "setbpm.title": "Set BPM",
+  "setbpm.body": "Writes the T command for this tempo into {scope}, replacing the effect there.",
+  "setbpm.hint": "From {lo} to {hi}. The whole song keeps this tempo until the next T command.",
   "p2s.title": "To sample",
   "p2s.needBlock": "Select a block on the Timeline first. Ctrl+A takes the whole lane, and Ctrl+→ takes the lane beside it as well.",
   "p2s.empty": "There is no note in this block to render.",

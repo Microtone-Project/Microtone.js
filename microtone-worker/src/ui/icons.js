@@ -221,6 +221,11 @@ export const ICON = {
     '<circle cx="17.9" cy="7" r="1.4"/>' +
     '<circle cx="3.5" cy="19.5" r="2.2" fill="currentColor" stroke="none"/>' +
     '<circle cx="20.5" cy="10.5" r="2.2" fill="currentColor" stroke="none"/>'),
+  /** Set BPM (item 478): a metronome, its arm swung out to one side. */
+  setBpm: SVG(
+    '<path d="M8.5 3h7l4 18h-15z"/>' +
+    '<path d="M5.6 16h12.8M12 16 18.5 5.5"/>' +
+    '<circle cx="15.2" cy="10.8" r="1.9" fill="currentColor" stroke="none"/>'),
   /** To sample (item 242): three lanes of notes folded into one waveform. */
   toSample: SVG(
     '<path d="M2.5 6h5M2.5 12h5M2.5 18h5"/>' +

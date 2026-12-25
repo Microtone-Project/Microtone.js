@@ -139,7 +139,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: in an imported `.xm`, notes with a volume command in the volume column and another in the effect column could play at the wrong volume, some of them four times too loud, because only one of the two was kept. Both now count, as in FastTracker 2: `Cxx`, `EAx`, `EBx` and the volume slides beside anything the volume column does to the volume.
 - Fixed: in an imported `.xm`, a key-off with an instrument number forgot the volume that number brings back when a volume slide stood beside it.
 - Fixed: `Qx0` did nothing in an imported `.it`. In Impulse Tracker it strikes on every tick.
-- The [Conversion Notes](docs.html#conversion) compare what each digit of a retrigger means in ProTracker, ScreamTracker 3, FastTracker 2, Impulse Tracker and MilkyTracker. In FastTracker 2 `R0y` repeats the last volume change; in Taud, `Q $0y00` never changes the volume.
+- [Tracker Quirks](docs.html#quirks) compares what each digit of a retrigger means in ProTracker, ScreamTracker 3, FastTracker 2, Impulse Tracker and MilkyTracker. In FastTracker 2 `R0y` repeats the last volume change; in Taud, `Q $0y00` never changes the volume.
 - **Export .IT…** writes vibrato, tremolo, panbrello and panning to match, so a song that goes out and comes back is unchanged.
 - Fixed: **Shorten song…** left out notes from busy lanes even with free lanes to spare: in a run with a note on every row, every fourth one. It now uses them all, switches the project to 64 lanes where 32 are too few, and says how many notes it had to leave out if any.
 - Fixed: **Shorten song…** played notes too early where a shortened row came out longer than 16 ticks, the furthest a note delay reaches. Its default tempo choice is now **Speed, then BPM**, which picks a speed that keeps them on time.
@@ -201,6 +201,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Export .MOD…** reads all of this back, so an imported module still comes out as it went in. Exact arpeggios also export to `.it`.
 - A module you have already imported keeps its old conversion; import it again to hear the difference.
 
+**A new document, [Tracker Quirks](docs.html#quirks), collects the obscure things old trackers do with their modules**: loops that never end, commands that remember somebody else's number, and files that crash the program they were made for.
+
+- It covers ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker, and says of each oddity how it is known; most were found by asking the original programs.
+- The largest part is about jumps, breaks, pattern loops and pattern delays: ten small tangles are shown as each tracker plays them, and as Taud does.
+- It lists where the trackers' own manuals, and the players of today, have it wrong.
+- The [Conversion Notes](docs.html#conversion) are shorter for it, and keep to what an import writes.
+
 **Motif writes drums by name, and tunes each instrument its own way.**
 
 - `'Kick1'`, `'Snar1'`, `'HHCls'` and the other General MIDI drums are pitches in any tuning: `hit(drums, 0, 'Kick1')`, or a whole bar as `"Kick1:4 HHCls:4 Snar1:4 HHOpn:4"`. Each plays exactly its own key. `midi(37)` gives the nearest step instead, which in 8-TET plays the snare where the side stick was asked for.
@@ -227,6 +234,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **FM racks share their helper instrument again**, so a project with many of them stays small.
 
 - Fixed: every FM rack made on the **Easy** tab with a feedback depth, or with **Convert to FM rack**, added one more `FM const` sub-instrument, because the one already in the project was not recognised. Copies a project already has do no harm.
+
+**Tempo commands no longer need working out**: right-click an effect cell, pick **Set BPM…** and type any tempo from 26 to 1048 BPM.
+
+- It writes the `T` that sets the tempo, `T $FF64` for 380 BPM, and shows the command as you type.
+- On a cell that sets a tempo already, the box starts from that one, so it also tells you what a `T` means.
+- Fixed: **Shorten song…** left some tempo commands at their old tempo, because it did not take a `T` such as `T $6405` for one; the last two digits say nothing there, and it is 125 BPM.
 
 **The interface zoom has two more steps, 120% and 133%.**
 

@@ -459,7 +459,7 @@ column you clicked (or, with a block selected, at the columns the block covers):
 | Instrument | **Instrument** — replace instrument numbers |
 | Volume | **Volume** — rescale volumes |
 | Panning | **Panning** — widen / narrow / shift; a **Panner** cell sits beside it, opening the same dial as the toolbox button |
-| Effect | the eight most-used effect commands: **S** Special, **D** Volume slide, **G** Tone portamento, **H** Vibrato, **E** / **F** Pitch slide down / up, **O** Sample offset, **A** Set tick rate. Picking one writes the opcode and leaves the argument alone; everything else is in the command palette at the foot of the screen. |
+| Effect | five much-used effect commands: **G** Tone portamento, **H** Vibrato, **D** Volume slide, **E** / **F** Pitch slide down / up. Picking one writes the opcode and leaves the argument alone; everything else is in the command palette at the foot of the screen. **Set BPM…** sits beside them. |
 
 **Delete pattern** empties the slot: this cue simply has no pattern on that
 lane any more. Over a block it empties every filled slot the block covers and
@@ -479,6 +479,13 @@ draws a curve between the values the block already holds. See
 and type its argument, and every cell of the block gets that effect and
 argument in one undo step — `(none)` clears them. The quick effects beside it
 change only the effect letter and keep each cell's own argument.
+
+**Set BPM…** works out the tempo command for you: type a tempo from 26 to 1048
+BPM and it writes the `T` command that sets it — `T $6400` for 125 BPM,
+`T $FF64` for 380. The dialog shows the command as you type. It starts from
+the tempo the cell already sets, or from the song's own. On a block it goes into
+every cell, though one is enough: the whole song keeps the tempo until the next
+`T`.
 
 **Find & Change** closes that row whatever column you opened it on — it is the
 general case of the tools beside it and has no column of its own. See
@@ -3626,7 +3633,9 @@ Songs in other formats are not copied across cell by cell: they are
 would, follows every jump, break and pattern loop, and writes the Taud song that
 comes nearest to what it hears; a MIDI file or an AdLib song, which has events
 instead of rows, is given a row grid first. The [Conversion Notes](TAUD_CONVERSION_NOTES.md) say
-what each format brings and what it leaves behind.
+what each format brings and what it leaves behind, and
+[Tracker Quirks](TRACKER_QUIRKS.md) what the old trackers really do with their
+modules, which is not always what their manuals say.
 
 It all runs **inside your browser**: the compilers are scripts that execute
 under a bundled Python runtime. The first import boots the runtime (a few
