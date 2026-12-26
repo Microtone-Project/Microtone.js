@@ -1,6 +1,6 @@
 {
- "commit": "b124e643a9",
- "date": "2026-12-25",
+ "commit": "1cc4ddada7",
+ "date": "2026-12-26",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
   "it214sb": "Impulse Tracker 2.14p3 (plain Sound Blaster driver)",
@@ -84,7 +84,7 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.37,
+    0.36,
     0.58
    ],
    "spectral": [
@@ -182,12 +182,12 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.77,
-    1.77
+    1.81,
+    1.82
    ],
    "spectral": [
-    0.985,
-    0.985
+    0.986,
+    0.986
    ],
    "lagMs": 0,
    "since": "b3b32e0980"
@@ -308,11 +308,11 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.22,
+    0.15,
     0.27
    ],
    "spectral": [
-    0.985,
+    0.989,
     0.984
    ],
    "lagMs": 0,
@@ -518,7 +518,7 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    1.06,
+    1.05,
     0.3
    ],
    "spectral": [
@@ -644,7 +644,7 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    0.44,
+    0.43,
     0.17
    ],
    "spectral": [
@@ -658,11 +658,11 @@
    "program": "it214",
    "verdict": "approximate",
    "level": [
-    0.24,
+    0.23,
     0.14
    ],
    "spectral": [
-    0.852,
+    0.853,
     0.999
    ],
    "lagMs": 0,
@@ -854,7 +854,7 @@
    "program": "it214",
    "verdict": "pass",
    "level": [
-    0.48,
+    0.47,
     0.1
    ],
    "spectral": [
@@ -1232,7 +1232,7 @@
    "program": "it214sb",
    "verdict": "pass",
    "level": [
-    1.31,
+    1.32,
     0.27
    ],
    "spectral": [
@@ -1594,17 +1594,17 @@
   },
   "mod/ArpWraparound.mod": {
    "program": "pt2",
-   "verdict": "fail",
+   "verdict": "approximate",
    "level": [
-    1.45,
-    0.78
+    1.4,
+    0.86
    ],
    "spectral": [
-    0.496,
-    0.926
+    0.979,
+    0.927
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "1cc4ddada7"
   },
   "mod/DelayBreak.mod": {
    "program": "pt2",
@@ -1652,11 +1652,11 @@
    "program": "pt2",
    "verdict": "approximate",
    "level": [
-    1.36,
-    0.65
+    1.42,
+    0.71
    ],
    "spectral": [
-    0.854,
+    0.856,
     0.989
    ],
    "lagMs": 0,
@@ -1820,7 +1820,7 @@
    "program": "pt2",
    "verdict": "pass",
    "level": [
-    0.64,
+    0.65,
     0.69
    ],
    "spectral": [
@@ -1877,7 +1877,7 @@
    "verdict": "pass",
    "level": [
     0.96,
-    1.03
+    1.02
    ],
    "spectral": [
     0.995,
@@ -2100,12 +2100,12 @@
    "program": "st3sb",
    "verdict": "approximate",
    "level": [
-    2.01,
-    2.01
+    2.03,
+    2.03
    ],
    "spectral": [
-    0.852,
-    0.852
+    0.853,
+    0.853
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -2156,12 +2156,12 @@
    "program": "st3sb",
    "verdict": "fail",
    "level": [
-    3.02,
-    3.02
+    2.96,
+    2.96
    ],
    "spectral": [
-    0.774,
-    0.774
+    0.776,
+    0.776
    ],
    "lagMs": -10,
    "since": "9385b1fe4f"
@@ -2226,11 +2226,11 @@
    "program": "ft2",
    "verdict": "approximate",
    "level": [
-    0.7,
+    0.44,
     0.43
    ],
    "spectral": [
-    0.893,
+    0.948,
     0.94
    ],
    "lagMs": 0,
@@ -2240,11 +2240,11 @@
    "program": "ft2",
    "verdict": "fail",
    "level": [
-    0.35,
+    0.27,
     0.21
    ],
    "spectral": [
-    0.612,
+    0.613,
     0.993
    ],
    "lagMs": 0,
@@ -2254,12 +2254,12 @@
    "program": "ft2",
    "verdict": "fail",
    "level": [
-    0.28,
+    0.24,
     0.23
    ],
    "spectral": [
-    0.453,
-    0.815
+    0.641,
+    0.966
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -2436,7 +2436,7 @@
    "program": "ft2",
    "verdict": "pass",
    "level": [
-    0.36,
+    0.32,
     0.36
    ],
    "spectral": [
@@ -2506,12 +2506,12 @@
    "program": "ft2",
    "verdict": "pass",
    "level": [
-    1.04,
-    0.77
+    0.42,
+    0.31
    ],
    "spectral": [
-    0.976,
-    0.996
+    0.998,
+    0.999
    ],
    "lagMs": 0,
    "since": "3f96d49916"
@@ -2524,7 +2524,7 @@
     0.64
    ],
    "spectral": [
-    0.998,
+    0.999,
     0.967
    ],
    "lagMs": 0,
@@ -2996,14 +2996,14 @@
    "program": "ft2",
    "verdict": "pass",
    "level": [
-    0.36,
-    0.24
+    0.47,
+    0.26
    ],
    "spectral": [
-    0.958,
-    0.993
+    0.956,
+    0.992
    ],
-   "lagMs": 0,
+   "lagMs": -10,
    "since": "dbad6f09b4"
   },
   "xm/TremoloVibrato.xm": {
@@ -3290,7 +3290,7 @@
    "program": "ft2",
    "verdict": "pass",
    "level": [
-    0.27,
+    0.26,
     0.25
    ],
    "spectral": [

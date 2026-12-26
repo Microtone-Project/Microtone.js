@@ -62,6 +62,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A project saved by this version of the desktop app opens in about half the time, and the window no longer freezes while its samples unpack. Older projects, and ones saved in a browser, open as before until you save them again.
 - Importing MIDI files and soundfonts finishes sooner when they bring many samples.
 
+**Free downloads of the desktop app end on 1 February 2027**; the website stays free, with every feature.
+
+- From that day the desktop app is for sale only. Until then it is US$9.90 on [itch.io](https://curioustorvald.itch.io/microtone), before the price goes up, or free from GitHub.
+- A copy you already have keeps working. It also goes on getting updates if it is version 5.4.1 or later by that day, so start an older one before then and let it update.
+- The [About page](https://microtone.cc/about/#desktop) has the details.
+
 **Advanced Edit… works on layers laid open**: with Settings → **Lay layered instruments open** on, a layer's zones open in the patch editor, as they should.
 
 - Fixed: with that setting on, **Advanced Edit…** on a layer's Zones tab opened the layer's ordinary editor instead of the patch editor. A release instrument laid open below its Release group had the same fault.

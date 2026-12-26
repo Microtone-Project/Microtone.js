@@ -22,10 +22,41 @@ own machine. Three demo songs sit on the welcome screen if you would rather hear
 it before writing anything, the **?** button opens the keyboard reference, and
 the [full manual](https://microtone.cc/docs.html) is inside the app.
 
-Rather have it as an application? Microtone for Linux, Windows and macOS is on
-the [releases page](https://github.com/Microtone-Project/Microtone.js/releases):
-the same tracker in a window of its own, working offline and keeping itself up
-to date.
+It is the whole tracker rather than a trial of it, and it stays free of charge for
+as long as the site is running.
+
+### The desktop app
+
+Microtone is also an application for Linux, Windows and macOS: the same tracker
+in a window of its own, playing straight to ASIO, WASAPI, JACK or Core Audio,
+working offline and keeping itself up to date.
+
+> [!IMPORTANT]
+> **Free downloads of the desktop app end on 1 February 2027.** From that day the
+> ready-built app is for sale only, and the builds here on GitHub are removed. The
+> browser edition and the source code stay free.
+
+- **To get it before then**, buy it on
+  [itch.io](https://curioustorvald.itch.io/microtone) for US$9.90, before the
+  price goes up, or take the free build from the
+  [releases page](https://github.com/Microtone-Project/Microtone.js/releases/latest)
+  while it is still there. The one here is version 5.4.1, which updates itself to
+  the newest.
+- **If you have it already**, start it before 1 February and let it update.
+  Version 5.4.1 and later go on getting updates after that day, wherever you got
+  them. An older copy keeps working for as long as you like, but will not hear of
+  another update. Version 5.0.6 and older is the previous desktop app, which is no
+  longer supported: get the current one now.
+- **You pay once.** There is no subscription. The app you have goes on working for
+  good, as nothing in it can be locked remotely, and updates come with it for as
+  long as making them is technically feasible.
+- **Contributors and GitHub sponsors** get the app free of charge after 1 February
+  too: write to <microtone@curioustorvald.com>.
+- **You can still build it yourself.** All of its source is in this repository
+  under the GPL. Expect to work some of it out: it depends on your system, its
+  compilers and its copy of Qt, so there can be no step-by-step guide that is right
+  for everyone. Our own build notes are in
+  [`desktop-qt/README.md`](desktop-qt/README.md).
 
 ### What it does
 
@@ -231,7 +262,7 @@ Four parts live here:
   microtone.cc site it is served as.
 - **`microtone-touch-worker/`** — Microtone Touch, a phone sketchpad built
   around an isomorphic keyboard (a prototype), with its own version number.
-- **`desktop/`** — the tracker as a desktop application.
+- **`desktop-qt/`** — the tracker as a desktop application.
 
 Each web app reaches `core/` through a committed `core → ../core` symlink, so
 either one runs straight from its own directory with no build step. What ships
@@ -252,7 +283,7 @@ cd microtone-touch-worker
 npm run serve            # python3 -m http.server 8738 — Microtone Touch
 ```
 
-## Desktop app
+## How the desktop app is built
 
 `desktop-qt/`, beside `microtone-worker/` rather than in it, is the desktop
 app: the web app in a Qt WebEngine window, with the sound engine running
@@ -322,7 +353,7 @@ locally — never in a committed file, since everything tracked here is public.
 SceneID only sends people back to registered callbacks, so every origin that
 signs in needs `<origin>/api/online/auth/callback` registered with SceneID.
 
-The desktop app (`desktop/`) signs in through the system's browser instead of a
+The desktop app (`desktop-qt/`) signs in through the system's browser instead of a
 pop-up (`server/online/desktop.js`): its sign-in runs on this site as usual, then
 hands the app a one-time code through the app's `cc.microtone.desktop:` scheme,
 which the app swaps — with a PKCE verifier only it holds — for an access token it

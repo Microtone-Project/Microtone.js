@@ -82,6 +82,8 @@ html:has(.about-page) { scroll-padding-top: 5rem; }
   text-decoration: none;
 }
 .ab-ribbon .ab-ref, .ab-h2 .ab-ref { font-size: 0.6em; }
+/* beside reading text, where some of them carry the terms of a price */
+.ab-feature-copy .ab-ref, .ab-plan .ab-ref { font-size: 0.7em; }
 
 /* ── buttons: flat pills, as the genre has them ───────────────────────── */
 .ab-btn {
@@ -442,5 +444,5 @@ html:has(.about-page) { scroll-padding-top: 5rem; }
   .ab-table td { text-align: left; }
   .ab-table th, .ab-table td { display: block; }
   .ab-table td { border-top: 0; padding-top: 0; }
-  .ab-table th { padding-bottom: 0.2rem; }
+  .ab-table th, .ab-table tr:last-child th { padding-bottom: 0.2rem; border-bottom: 0; }
 }
