@@ -208,6 +208,7 @@ A few things differ from the browser:
 - **It updates itself.** A few seconds after it starts, a note in the corner says when a new version is out. **Download** fetches it; then **Restart now** installs it at once, and **When I quit** leaves it until you close Microtone.
 - **The manual opens beside it** in a window of its own, and links to websites open in your browser.
 - **Audio and settings.** Settings → **Audio** chooses the output: the audio system, the device, the sample rate and the buffer. The rest of the [Settings](#settings) are the website's, kept in `config.toml` in your Microtone folder.
+- **It converts much faster.** Importing a module or a MIDI file, and adding soundfonts and folders of SFZ or EXS24 instruments to the [library](#soundfonts), run in native code instead of the web page's: a soundfont of 150 MB is ready in about two seconds, and one too large for a browser works too.
 - **It can sound more at once.** Settings → Performance → **Polyphony** sets how many voices may sound besides each lane's own — the notes a New Note Action leaves ringing, a layered instrument's further layers (an FM rack counts as one, however many operators it has): 64 to 2048, starting at 256 (the website plays 64). Past the limit the oldest is faded out. Exports from the app use the same limit.
 - **Online projects sign in through your browser.** **Sign in with SceneID** on the File tab opens your usual browser at microtone.cc; sign in there (if you already are, there is nothing to do) and it hands you back to Microtone — the browser may ask whether to open it. The app then stays signed in until you sign out, separately from the browser.
 
@@ -3359,7 +3360,7 @@ it, and leaving the page asks first while one is running.
   - Picking a single `.exs` with **Add soundfont…** points you here instead.
 - **sfArk** files (`.sfArk`) are compressed soundfonts Microtone cannot unpack. Unpack one into an `.sf2` with an sfArk extractor (such as `sfarkxtc`) first, and add that.
 - **Add soundfont…** also takes a `.tsar` file as it is — one downloaded from here, or made on a computer — and so does dropping one onto the window or opening it with **Open…**: it goes into the library, and this tab opens.
-- Very large soundfonts (around a gigabyte) are more than a browser can convert. `sf2taudify.py`, linked under the table, does the heavy part of the conversion on a computer (it needs Python 3 and numpy); add the `.taud.sf2.gz` it makes here, and the browser builds the archive from it.
+- Very large soundfonts (around a gigabyte) are more than a browser can convert; the [desktop app](#the-desktop-app) takes them as they are. For the browser, `sf2taudify.py`, linked under the table, does the heavy part of the conversion on a computer (it needs Python 3 and numpy); add the `.taud.sf2.gz` it makes here, and the browser builds the archive from it.
 - Like your projects, the library lives in this browser only: clearing the browser's data takes it with it, notes and all.
 
 ### Instrument packs
@@ -3760,6 +3761,12 @@ the value it recalls, and a slide or glide gets the numbers that reach the same
 pitch on the same tick. Where the module's pattern loops, breaks and row delays
 would play in another order here, its rows are laid out in the original's, so
 such a song can have more cues than the module has orders.
+
+When something in the module could not be brought over, a message lists it as soon
+as the song is open: samples missing or damaged in the file, commands with no
+equivalent here, and commands left out because their row had no free effect slot,
+with how often each happened (`×3`). Click anywhere to put it away. AdLib songs and
+MIDI files say so in the same way, and a song that came across whole says nothing.
 
 A Scream Tracker `.s3m` may play **AdLib** instruments beside its samples, and
 OpenMPT saves its own OPL instruments into `.it` files; both arrive as

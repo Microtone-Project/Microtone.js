@@ -129,6 +129,11 @@ class Shell : public QObject {
    *  "save" (a download), its `title` ("" for the shell's own), and the
    *  page's language. */
   void announceDialog(const QString &kind, const QString &title, const QString &lang);
+  /** Hears what the page's file dialogs gave it (converter.h). */
+  void setPicked(std::function<void(const QStringList &)> sink) { picked_ = std::move(sink); }
+  void picked(const QStringList &paths) {
+    if (picked_ && !paths.isEmpty()) picked_(paths);
+  }
   /** The title of a dialog of `kind` opening now: what the page announced
    *  for it in the last ten seconds, taken once; otherwise Open or Save in
    *  the page's language. */
@@ -145,6 +150,7 @@ class Shell : public QObject {
   QPointer<AppWindow> main_;
   QPointer<AppWindow> docs_;
   std::function<void(std::function<void()>)> farewellHook_;
+  std::function<void(const QStringList &)> picked_;
   bool farewellSaid_ = false;
 };
 

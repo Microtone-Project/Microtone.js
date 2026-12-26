@@ -55,6 +55,7 @@ export function loopSamplesOf(instruments, slots) {
   return out;
 }
 
+const placeKey = (s) => `${s.inst}:${s.patch}`;
 const geomKey = (f) => `${f.length}:${f.playStart}:${f.loopStart}:${f.loopEnd}:${f.loopMode & 7}`;
 /** The PCM an entry plays: its 32-bit length from the pointer. */
 const pcmOf = (bin, ptr, length) => bin.subarray(Math.min(ptr, bin.length), Math.min(ptr + length, bin.length));
@@ -70,14 +71,18 @@ const sameBytes = (a, b) => {
  *  play it either). */
 export function loopAnchors(payload, samples, bin) {
   if (payload === null || bin === null) return [];
-  const at = new Map(samples.map((s) => [`${s.inst}:${s.patch}`, s]));
-  const out = [];
+  const at = new Map(samples.map((s) => [placeKey(s), s]));
+  const out = [], done = new Set(), copies = new Map();
   for (const e of parseLoopsSection(payload)) {
-    const s = at.get(`${e.inst}:${e.patch}`);
+    const place = placeKey(e), s = at.get(place);
     if (!s || loopsGuard(s.f) !== e.guard) continue;
-    if (out.some((a) => a.inst === e.inst && a.patch === e.patch)) continue;   // the first stands
+    if (done.has(place)) continue;                                             // the first stands
+    done.add(place);
+    // one copy for all who play it: an instrument may have a patch a key (midi2taud _key_patches)
+    const span = `${s.f.ptr}:${e.length}`;
+    if (!copies.has(span)) copies.set(span, pcmOf(bin, s.f.ptr, e.length).slice());
     out.push({ inst: e.inst, patch: e.patch, key: geomKey(s.f), length: e.length, playStart: e.playStart,
-      loops: e.loops, pcm: pcmOf(bin, s.f.ptr, e.length).slice() });
+      loops: e.loops, pcm: copies.get(span) });
   }
   return out;
 }
@@ -88,18 +93,30 @@ export function loopAnchors(payload, samples, bin) {
  *  else the first. In instrument, then patch order (the record first). */
 export function anchoredEntries(anchors, samples, bin) {
   if (anchors.length === 0 || bin === null) return [];
+  // geometry → the copies its anchors hold (loopAnchors shares them), each with those anchors by
+  // their places, in the anchors' order; a copy is held against an address once
   const byKey = new Map();
   for (const a of anchors) {
-    if (!byKey.has(a.key)) byKey.set(a.key, []);
-    byKey.get(a.key).push(a);
+    if (!byKey.has(a.key)) byKey.set(a.key, new Map());
+    const copies = byKey.get(a.key);
+    if (!copies.has(a.pcm)) copies.set(a.pcm, { places: new Map(), first: a, at: new Map() });
+    copies.get(a.pcm).places.set(placeKey(a), a);
   }
+  const holds = (pcm, copy, ptr) => {
+    if (!copy.at.has(ptr)) copy.at.set(ptr, sameBytes(pcm, pcmOf(bin, ptr, pcm.length)));
+    return copy.at.get(ptr);
+  };
   const out = [];
   for (const s of samples) {
-    const cands = byKey.get(geomKey(s.f));
-    if (!cands) continue;
-    const fits = cands.filter((a) => sameBytes(a.pcm, pcmOf(bin, s.f.ptr, a.length)));
-    if (fits.length === 0) continue;
-    const a = fits.find((x) => x.inst === s.inst && x.patch === s.patch) ?? fits[0];
+    const place = placeKey(s);
+    let a = null;
+    for (const [pcm, copy] of byKey.get(geomKey(s.f)) ?? []) {
+      const own = copy.places.get(place);
+      if ((a !== null && !own) || !holds(pcm, copy, s.f.ptr)) continue;
+      a = own ?? copy.first;
+      if (own) break;
+    }
+    if (a === null) continue;
     out.push({ inst: s.inst, patch: s.patch, guard: loopsGuard(s.f), length: a.length, playStart: a.playStart, loops: a.loops });
   }
   return out.sort((x, y) => x.inst - y.inst || (x.patch === ILUP_RECORD ? -1 : x.patch) - (y.patch === ILUP_RECORD ? -1 : y.patch));

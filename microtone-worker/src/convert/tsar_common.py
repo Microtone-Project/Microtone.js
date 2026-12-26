@@ -56,6 +56,7 @@ and sections are what they would be without them.
 """
 import argparse
 import array
+import functools
 import json
 import math
 import os
@@ -76,7 +77,7 @@ from midi2taud import (  # noqa: E402
     _RELEASE_PERCEPTUAL_SCALE, GEN_INSTRUMENT, GEN_SAMPLEID,
 )
 from samplefit import capped_frames  # noqa: E402
-from taud_common import (build_project_data, atten_cb_to_octet, loops_guard,  # noqa: E402
+from taud_common import (build_project_data, unsigned8, atten_cb_to_octet, loops_guard,  # noqa: E402
                          encode_ilup_payload, LOOP_FORWARD, LOOP_PHASE_ALWAYS,
                          LOOP_PHASE_HELD)
 import tsar  # noqa: E402
@@ -249,6 +250,7 @@ def octet_eighths(o):
     return -688
 
 
+@functools.lru_cache(maxsize=None)
 def nearest_octet(e):
     """The octet (1…255) nearest a level in eighths; a tie goes to the louder."""
     best, best_d = 1, None
@@ -312,7 +314,7 @@ def raised_bytes(chans, g):
     """16-bit channels (array('h')) raised by `g` eighths — half away from
     zero, held to 16 bits — as their top bytes (unsigned, $80 the zero)."""
     if g == 0:
-        return [bytes(((x >> 8) + 128) & 0xFF for x in c) for c in chans]
+        return [unsigned8(c.tobytes(), True, True) for c in chans]
     k = gain_of(g)
     out = []
     if _np is not None:            # the same arithmetic, binary64 elementwise
@@ -1268,13 +1270,13 @@ def source_notes(inp):
     root = inp if os.path.isdir(inp) else (os.path.dirname(inp) or '.')
     found = []
     for d, dirs, fs in os.walk(root):
-        dirs.sort()
+        dirs[:] = sorted(n for n in dirs if n[0] != '.')
         rel_d = os.path.relpath(d, root)
         if rel_d != '.' and os.sep in rel_d:
             dirs[:] = []
             continue
         for f in sorted(fs):
-            if NOTE_FILE.search(f) and os.path.splitext(f)[1].lower() in ('', '.txt', '.md', '.text', '.nfo'):
+            if f[0] != '.' and NOTE_FILE.search(f) and os.path.splitext(f)[1].lower() in ('', '.txt', '.md', '.text', '.nfo'):
                 path = os.path.join(d, f)
                 try:
                     text = read_text(path)

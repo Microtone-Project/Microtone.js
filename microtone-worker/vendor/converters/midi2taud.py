@@ -54,10 +54,12 @@ Behaviour (per midi2taud.md):
     key-offs are dropped by default (GM percussion ignores note-off, and
     emitting them would chop one-shot drum tails); --drum-keyoff re-enables.
     A note only a handful of MIDI ticks long lands on the fine tick it started
-    on and would be dropped as zero-length; anything the source gave a duration
-    is held to MIN_NOTE_FT instead. This matters most for percussion, where a
-    one-tick note-on is the ordinary idiom precisely because note-off is
-    ignored. A note the source itself wrote as zero-length is still dropped.
+    on; it is held to MIN_NOTE_FT, as is one the source itself gave no length.
+    This matters most for percussion, where a one-tick note-on is the ordinary
+    idiom precisely because note-off is ignored. A note-off on the tick its note
+    began is first asked whose it is: where the key was struck over a note of
+    its own that still waits for its note-off, it is that older note's
+    (extract_song).
   * The SF2 key/velocity sample-layering model is recreated faithfully. Each
     preset's zones are partitioned into the fewest mutually-DISJOINT layers
     (--max-layers cap, default 4); each layer becomes one normal Taud instrument
@@ -171,7 +173,7 @@ import struct
 import sys
 
 from taud_common import (
-    set_verbose, vprint, fit_rate,
+    set_verbose, vprint, warn, print_warnings, fit_rate,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     TAUD_KIND_FULL, TAUD_KIND_SAMPLEINST, TAUD_KIND_PATTERN,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
@@ -198,10 +200,10 @@ import tsar
 
 SIGNATURE = b'midi2taud/TSVM'   # 14 bytes
 
-# Shortest length, in fine ticks, a note that HAD a duration in the MIDI is
-# allowed to come out with. A note only a handful of MIDI ticks long lands on
-# the same fine tick it started on — the Taud grid is coarser than the
-# performance — and a zero-length note is dropped. That silently deleted
+# Shortest length, in fine ticks, a note is allowed to come out with. A note
+# only a handful of MIDI ticks long lands on the same fine tick it started on —
+# the Taud grid is coarser than the performance — and one of no length at all
+# cannot be written. Dropping those silently deleted
 # PERCUSSION above all: GM drums ignore note-off, so sequencers write drum hits
 # as the shortest note they can, one or two ticks, and a whole kit could vanish
 # from a converted song. (Measured on flourish.mid: 50 notes lost, 49 of them on
@@ -210,8 +212,14 @@ SIGNATURE = b'midi2taud/TSVM'   # 14 bytes
 # One fine tick is the shortest length the grid can hold, and it is enough:
 # a drum keeps its trigger and no key-off (so the sample rings out in full),
 # and a melodic note's key-off rounds up to the next row through the sub-row
-# path in emit_cells.
+# path in emit_cells. A note-on and a note-off on one MIDI tick are held to it
+# too: a synth sounds them (FluidSynth for 10 ms, its synth.min-note-length).
 MIN_NOTE_FT = 1
+
+# Keys that are not a semitone apart share a patch, tuned at their middle, only
+# while none of them is further than this from its own pitch (_key_patches).
+KEY_TUNE_CENTS = 0.5
+
 UNITS_PER_SEMI = 4096.0 / 12.0  # 4096-TET units per 12-TET semitone
 
 # Note delays (S $Dx) always sit in the SECOND effect column, so they never
@@ -267,7 +275,7 @@ def _parse_track(data: bytes, pos: int, end: int) -> list:
             status = b
             pos += 1
         elif status < 0x80:
-            vprint(f"  warning: corrupt track data at {pos:#x}, truncating track")
+            warn('tracks', f"  warning: corrupt track data at {pos:#x}, truncating track")
             break
 
         if status == 0xFF:                       # meta
@@ -349,7 +357,7 @@ def parse_midi(path: str):
     hlen = struct.unpack_from('>I', data, 4)[0]
     fmt, ntrk, div = struct.unpack_from('>HHH', data, 8)
     if fmt == 2:
-        vprint("  warning: SMF format 2 — tracks merged on a shared timeline")
+        warn('merged', "  warning: SMF format 2 — tracks merged on a shared timeline")
 
     if div & 0x8000:
         fps = -struct.unpack_from('b', data, 12)[0]
@@ -406,9 +414,9 @@ class Note:
         self.key      = key
         self.vel      = vel
         self.start_ft = start_ft
-        # The SOURCE tick the note-on sat on. Kept only so end_note can tell a
-        # note the source itself wrote as zero-length from one the fine-tick
-        # grid collapsed (MIN_NOTE_FT).
+        # The SOURCE tick the note-on sat on: what tells a note-off on that very
+        # tick, and a note the source itself gave no length, from one the
+        # fine-tick grid collapsed (extract_song).
         self.start_tick = start_tick
         self.end_ft   = None
         self.inst_key = inst_key
@@ -426,7 +434,7 @@ class _ChState:
     __slots__ = ('bank', 'prog', 'rpn_msb', 'rpn_lsb', 'range_semi',
                  'range_cents', 'cur_bend', 'bend_ft', 'bend_val',
                  'cc7_ft', 'cc7_val', 'cc11_ft', 'cc11_val',
-                 'cc10_ft', 'cc10_val', 'sus', 'pending', 'active')
+                 'cc10_ft', 'cc10_val', 'sus', 'pending', 'active', 'owed')
     def __init__(self):
         self.bank = 0
         self.prog = 0
@@ -442,6 +450,7 @@ class _ChState:
         self.sus = False
         self.pending = []        # notes held by the sustain pedal
         self.active  = {}        # key → Note
+        self.owed    = {}        # key → notes struck over, their note-offs still to come
 
 
 def _curve_at(fts: list, vals: list, ft: int, default):
@@ -519,14 +528,11 @@ def extract_song(division, merged, rpb: int, speed: int) -> Song:
     eot_ft = None                             # latest End-of-Track ft (loop-end fallback)
 
     extended = [0]      # notes rescued by the MIN_NOTE_FT floor, for the log
+    no_length = []      # notes the source ended on the tick they began
 
     def end_note(n: Note, ft: int, tick: int, floor: bool = True):
-        """Close `n` at fine tick `ft` (source tick `tick`).
-
-        A note the SOURCE gave a duration keeps at least MIN_NOTE_FT, even when
-        the ft conversion collapsed it onto its own start — see the constant.
-        A note the source itself wrote as zero-length (note-on and note-off on
-        the same tick) is left zero-length and dropped below, as before.
+        """Close `n` at fine tick `ft` (source tick `tick`), MIN_NOTE_FT after
+        its start at the soonest — see the constant.
 
         `floor=False` is the RE-STRIKE case: the note is being closed because
         the same key sounds again, so the floor must not push its end past its
@@ -537,12 +543,29 @@ def extract_song(division, merged, rpb: int, speed: int) -> Song:
         if n.end_ft is not None:
             return
         end = max(ft, n.start_ft)
-        if floor and tick > n.start_tick and end < n.start_ft + MIN_NOTE_FT:
+        if floor and end < n.start_ft + MIN_NOTE_FT:
             end = n.start_ft + MIN_NOTE_FT
-            extended[0] += 1
+            if tick > n.start_tick:
+                extended[0] += 1
+            else:
+                no_length.append(n)
         n.end_ft = end
 
-    for tick, _seq, ev in merged:
+    # The note-offs whose key has another note-off for its next event. Where a
+    # key is struck while an older note of it still sounds (two tracks on one
+    # channel, or a legato repeat) and a note-off comes on that same tick, the
+    # note-off is the OLDER one's: the new note's own is the one that follows.
+    # Read as the new note's it left a note of no length, and its real end with
+    # nothing to close.
+    another_off, coming = set(), {}
+    for _tick, seq, ev in reversed(merged):
+        if ev[0] in ('on', 'off'):
+            if ev[0] == 'off' and coming.get(ev[1:3]) == 'off':
+                another_off.add(seq)
+            coming[ev[1:3]] = ev[0]
+    overlapped = 0
+
+    for tick, seq, ev in merged:
         ft = to_ft(tick)
         if ft > max_ft:
             max_ft = ft
@@ -556,6 +579,7 @@ def extract_song(division, merged, rpb: int, speed: int) -> Song:
             prev = st.active.pop(key, None)
             if prev is not None:                 # re-strike: close the old one
                 end_note(prev, ft, tick, floor=False)
+                st.owed[key] = st.owed.get(key, 0) + 1
             ik = ('d', st.prog) if ch == 9 else ('m', st.bank, st.prog)
             n = Note(ch, key, vel, ft, ik, st.cur_bend, tick)
             st.active[key] = n
@@ -564,8 +588,13 @@ def extract_song(division, merged, rpb: int, speed: int) -> Song:
         elif kind == 'off':
             _, ch, key = ev
             st = chs[ch]
-            n = st.active.pop(key, None)
-            if n is not None:
+            owed = st.owed.get(key, 0)
+            n = st.active.get(key)
+            if owed and (n is None or (tick == n.start_tick and seq in another_off)):
+                st.owed[key] = owed - 1          # an older note's, not n's
+                overlapped += n is not None
+            elif n is not None:
+                del st.active[key]
                 if st.sus:
                     n.pedal_ft = ft
                     st.pending.append(n)
@@ -666,9 +695,8 @@ def extract_song(division, merged, rpb: int, speed: int) -> Song:
             if eot_ft is None or ft > eot_ft:
                 eot_ft = ft
 
-    # Close anything still ringing at end-of-file. `max_tick` is the last event
-    # in the file, so a note still held there is a note the source never ended —
-    # it has a duration, and the MIN_NOTE_FT floor applies to it like any other.
+    # Close anything still ringing at end-of-file (`max_tick` is the last event
+    # in the file): notes the source never ended.
     for st in chs:
         for n in list(st.active.values()):
             end_note(n, max_ft, max_tick)
@@ -680,11 +708,28 @@ def extract_song(division, merged, rpb: int, speed: int) -> Song:
     if extended[0]:
         vprint(f"  info: {extended[0]} note(s) shorter than one fine tick held "
                f"to {MIN_NOTE_FT} (they would have been dropped)")
-    # What is left here is genuinely zero-length IN THE SOURCE: a note-on and a
-    # note-off on the same tick, or a key struck twice on one fine tick.
-    dropped = [n for n in notes if n.end_ft <= n.start_ft]
+    if overlapped:
+        vprint(f"  info: {overlapped} note-off(s) on the tick a key was struck again "
+               f"taken as the older note's")
+    # Of the notes the source gave no length, one a key and fine tick is held:
+    # the loudest, and none where another note of that key begins there anyway.
+    if no_length:
+        short = {id(n) for n in no_length}
+        held = {(n.ch, n.key, n.start_ft) for n in notes if n.end_ft > n.start_ft and id(n) not in short}
+        rescued = 0
+        for n in sorted(no_length, key=lambda n: -n.vel):
+            place = (n.ch, n.key, n.start_ft)
+            if place in held:
+                n.end_ft = n.start_ft
+            else:
+                held.add(place)
+                rescued += 1
+        vprint(f"  info: {rescued} note(s) with no length in the file held to {MIN_NOTE_FT} fine tick")
+    # What has no length now is a key struck twice on one fine tick: the other
+    # strike sounds.
+    dropped = sum(n.end_ft <= n.start_ft for n in notes)
     if dropped:
-        vprint(f"  info: dropped {len(dropped)} zero-length note(s)")
+        vprint(f"  info: {dropped} note(s) struck again on the same fine tick left out")
     notes = [n for n in notes if n.end_ft > n.start_ft]
     notes.sort(key=lambda n: (n.start_ft, n.ch, n.key))
 
@@ -1184,12 +1229,13 @@ def realign_tempo(division, merged, spec):
     if spec == 'auto':
         found = detect_musical_grid(division, merged)
         if found is None:
-            vprint("  realign: too few onsets to infer a grid — left alone")
+            warn('beat', "  realign: too few onsets to infer a grid — left alone")
             return merged
         vprint(f"  realign: grid {found['grid']:.4f} tick(s) over "
                f"{found['clusters']} onset(s), coherence {found['coherence']:.2f}, "
                f"mean deviation {found['deviation'] * 100:.1f}% of a grid step")
         if found['coherence'] < _REALIGN_COHERENCE_MIN:
+            warn('beat', '  realign: no consistent grid — left alone')
             print(f"warning: --realign-tempo auto found no consistent grid in this "
                   f"MIDI (coherence {found['coherence']:.2f}) — the timeline was "
                   f"left alone. Pass --realign-tempo BPM if you know the tempo.",
@@ -1214,9 +1260,9 @@ def realign_tempo(division, merged, spec):
 
     # Ticks stay FRACTIONAL. Rounding them to integers would be tidier to look
     # at and would silently merge events a hair apart — which for a two-tick
-    # drum note means a note-on and a note-off on one tick, i.e. the note
-    # extract_song drops as zero-length in the source. Every consumer of these
-    # ticks divides them into fine ticks and rounds once, at the end.
+    # drum note means a note-on and a note-off on one tick, i.e. a note of no
+    # length. Every consumer of these ticks divides them into fine ticks and
+    # rounds once, at the end.
     out = []
     have_tempo = False
     for tick, seq, ev in merged:
@@ -1461,7 +1507,7 @@ GEN_ROOTKEY          = 58
 _SIGNED_GENS = frozenset({GEN_START_OFF, GEN_END_OFF, GEN_STARTLOOP_OFF,
                           GEN_ENDLOOP_OFF, GEN_START_COARSE, GEN_END_COARSE,
                           GEN_STARTLOOP_COARSE, GEN_ENDLOOP_COARSE,
-                          GEN_PAN, GEN_COARSETUNE, GEN_FINETUNE,
+                          GEN_PAN, GEN_COARSETUNE, GEN_FINETUNE, GEN_SCALETUNING,
                           GEN_DELAY_VOLENV, GEN_ATTACK_VOLENV, GEN_HOLD_VOLENV,
                           GEN_DECAY_VOLENV, GEN_RELEASE_VOLENV,
                           GEN_MODENV2PITCH, GEN_MODENV2FILT,
@@ -2242,7 +2288,6 @@ def assemble_sf2(shdrs: list, inst_zones: list, rows: list, frames) -> SF2:
         s.chunk = frames
     n_inst = len(inst_zones)
     sf.presets = {}
-    scale_warned = False
     for pname, bank, preset, (pglob, pglob_m, pzones) in rows:
         zones = []
         for pz_raw, pz_mods in pzones:
@@ -2285,11 +2330,10 @@ def assemble_sf2(shdrs: list, inst_zones: list, rows: list, frames) -> SF2:
                 z.modes = iz.get(GEN_SAMPLEMODES, 0) & 3
                 z.pan   = max(-500, min(500, iz.get(GEN_PAN, 0)
                                         + pz.get(GEN_PAN, 0)))
-                z.scale = iz.get(GEN_SCALETUNING, 100)
-                if z.scale != 100 and klo != khi and not scale_warned:
-                    vprint("  warning: scaleTuning != 100 on a multi-key zone "
-                           "— pitch is exact only at the zone's centre key")
-                    scale_warned = True
+                # scaleTuning is valid at both levels (SF2.04 §8.1.3), the preset's
+                # added to the instrument's: the sum is held in its range
+                z.scale = max(0, min(1200, iz.get(GEN_SCALETUNING, 100)
+                                           + pz.get(GEN_SCALETUNING, 0)))
                 # Volume-envelope ADSR (timecents at inst level, preset adds).
                 z.env_delay  = _timecents_to_sec(iz.get(GEN_DELAY_VOLENV,  -12000)
                                                  + pz.get(GEN_DELAY_VOLENV,  0))
@@ -2378,6 +2422,11 @@ def assemble_sf2(shdrs: list, inst_zones: list, rows: list, frames) -> SF2:
 
 
 # ── Preset resolution / Taud instrument building ──────────────────────────────
+
+def preset_address(inst_key) -> str:
+    """An instrument key as the app's lists number a preset: bank:program."""
+    return f'{128 if inst_key[0] == "d" else inst_key[1]}:{inst_key[-1]:03d}'
+
 
 def resolve_preset(sf: SF2, inst_key, perc_force):
     """inst_key: ('m', bank, prog) or ('d', prog). Returns (name, zones) or None."""
@@ -2526,6 +2575,15 @@ def assign_note_volumes(song, sf, perc_force) -> None:
         n.vol8 = ax.fwd8[v]
 
 
+def _key_span(lo: int, hi: int) -> tuple:
+    """The note values of MIDI keys lo…hi, first and last: half a semitone past
+    either, and to the end of the scale at key 0 and key 127."""
+    def edge(k):
+        return max(0, min(0xFFFF, round(TAUD_C4 + (k - 0.5 - 60) * UNITS_PER_SEMI)))
+    return (0x0000 if lo <= 0 else edge(lo),
+            0xFFFF if hi >= 127 else max(0, edge(hi + 1) - 1))
+
+
 def _rects_of_zone(z: SFZone, axes: list) -> list:
     """Zone key/vel ranges → [((pitch_lo, pitch_hi, vol_lo, vol_hi), axis)], one per run
     of keys sharing a note-volume axis — a single rect unless the zone spans keys whose
@@ -2542,15 +2600,7 @@ def _rects_of_zone(z: SFZone, axes: list) -> list:
             kb += 1
         vr = ax.vrange(z.vello, z.velhi)
         if vr is not None:
-            if k <= 0:
-                plo = 0x0000
-            else:
-                plo = max(0, min(0xFFFF, round(TAUD_C4 + (k - 0.5 - 60) * UNITS_PER_SEMI)))
-            if kb >= 127:
-                phi = 0xFFFF
-            else:
-                phi = max(0, min(0xFFFF, round(TAUD_C4 + (kb + 0.5 - 60) * UNITS_PER_SEMI) - 1))
-            out.append(((plo, phi, vr[0], vr[1]), ax))
+            out.append((_key_span(k, kb) + (vr[0], vr[1]), ax))
         k = kb + 1
     return out
 
@@ -2737,10 +2787,13 @@ class LazyPool:
 
 
 class Patch:
-    """One Ixmp-patch-to-be: a disjoint rect plus the zone's sample fields."""
+    """One Ixmp-patch-to-be: a disjoint rect plus the zone's sample fields.
+    `key` is the MIDI key it is in tune at, the zone's middle one unless given;
+    it matters only where the zone's keys are not a semitone apart
+    (_key_patches)."""
     __slots__ = ('rect', 'zone', 'ms', 'loop_start', 'loop_end', 'loop_mode',
                  'detune', 'pan8', 'hits')
-    def __init__(self, rect, z: SFZone, ms: MonoSample):
+    def __init__(self, rect, z: SFZone, ms: MonoSample, key: float = None):
         self.rect = rect
         self.zone = z
         self.ms   = ms
@@ -2758,10 +2811,10 @@ class Patch:
             self.loop_end   = 0
         # samplingRate = SF2 rate; the rootkey/tuning shift goes into the
         # signed 4096-TET detune so MIDI key 60 always means noteVal 0x5000.
-        # scaleTuning (cents per key, 0 = fixed-pitch drums) is folded in
-        # around the zone's centre key: exact for single-key zones, exact
-        # everywhere when scale = 100.
-        k_ref = (z.keylo + z.keyhi) / 2.0
+        # The engine moves a semitone a key; where the zone does not (its
+        # scale: cents per key, 0 = fixed-pitch drums) the detune makes up the
+        # difference at one key, k_ref.
+        k_ref = (z.keylo + z.keyhi) / 2.0 if key is None else key
         det = round(((k_ref - z.rootkey) * (z.scale / 100.0)
                      - (k_ref - 60.0)) * UNITS_PER_SEMI
                     + z.tune_cents * 4096.0 / 1200.0)
@@ -2887,6 +2940,26 @@ class Patch:
         return d
 
 
+def _key_patches(rect, z: SFZone, ms: MonoSample) -> list:
+    """The patches of one disjoint piece of a zone: one, unless the zone's keys
+    are not a semitone apart (SF2 scaleTuning, SFZ pitch_keytrack, an EXS24's
+    key-to-pitch routing). A patch has one detune, so there each key has a patch
+    of its own — or each run of keys that one detune keeps within
+    KEY_TUNE_CENTS of their pitches."""
+    off = abs(100.0 - z.scale)               # what a key further away adds (cents)
+    if z.keylo == z.keyhi or off * (z.keyhi - z.keylo) / 2.0 <= KEY_TUNE_CENTS:
+        return [Patch(rect, z, ms)]
+    run = 1 + int(2.0 * KEY_TUNE_CENTS / off)
+    out = []
+    for lo in range(z.keylo, z.keyhi + 1, run):
+        hi = min(lo + run - 1, z.keyhi)
+        n0, n1 = _key_span(lo, hi)
+        n0, n1 = max(n0, rect[0]), min(n1, rect[1])
+        if n0 <= n1:
+            out.append(Patch((n0, n1, rect[2], rect[3]), z, ms, (lo + hi) / 2.0))
+    return out
+
+
 class TaudInstrument:
     __slots__ = ('slot', 'inst_key', 'name', 'patches', 'canonical', 'usable',
                  # True when this instrument is a LAYER of a multi-layer Metainstrument
@@ -2963,17 +3036,22 @@ def _partition_layers(zones: list, registry: dict, max_layers: int, axes: list):
 def _build_layer_instrument(name: str, items: list, trig: dict, trim: bool = False):
     """One normal TaudInstrument from a layer's disjoint (rect, zone, ms) items.
 
-    Trigger hits are always counted — the most-hit patch becomes the canonical one
-    (the base record's sample + ADSR). With `trim` (--trim-unused-patches) the
+    Trigger hits are always counted — the most-hit item's patch becomes the canonical
+    one (the base record's sample + ADSR); of an item with a patch a key
+    (_key_patches) the most-hit of them, or of several the nearest C4. With `trim` (--trim-unused-patches) the
     patches this song never triggers are dropped, and a layer nothing hits returns
     None (silent for the whole song → dropped). Trimming is OFF by default: the
     bank then carries the preset's full zone map, and the editor's Housekeeping
     ("Cleanup instrument patches") removes what the user doesn't want."""
-    all_patches = [Patch(r, z, ms) for (r, z, ms) in items]
+    groups = [_key_patches(r, z, ms) for (r, z, ms) in items]
+    all_patches = [p for g in groups for p in g]
+    at_pitch = {}               # a note value -> the patches that reach it, in order
     for (nv, v6), cnt in trig.items():
-        for p in all_patches:
-            r = p.rect
-            if r[0] <= nv <= r[1] and r[2] <= v6 <= r[3]:
+        reach = at_pitch.get(nv)
+        if reach is None:
+            reach = at_pitch[nv] = [p for p in all_patches if p.rect[0] <= nv <= p.rect[1]]
+        for p in reach:
+            if p.rect[2] <= v6 <= p.rect[3]:
                 p.hits += cnt
                 break
     kept = [p for p in all_patches if p.hits > 0] if trim else all_patches
@@ -2982,7 +3060,8 @@ def _build_layer_instrument(name: str, items: list, trig: dict, trim: bool = Fal
     ti = TaudInstrument()
     ti.name = name
     ti.patches = kept
-    ti.canonical = max(kept, key=lambda p: p.hits)
+    lead = max(groups, key=lambda g: sum(p.hits for p in g))
+    ti.canonical = max(lead, key=lambda p: (p.hits, -abs((p.rect[0] + p.rect[1]) / 2 - TAUD_C4)))
     ti.usable = True
     ti.slot = 0
     ti.inst_key = None
@@ -3074,7 +3153,7 @@ def build_presets(sf: SF2, slot_keys: list, triggers: dict, perc_force,
     for ik in slot_keys:
         res = resolve_preset(sf, ik, perc_force)
         if res is None:
-            vprint(f"  warning: no SF2 preset for {ik!r} — its notes are dropped")
+            warn('presets', f"  warning: no SF2 preset for {ik!r} — its notes are dropped", preset_address(ik))
             presets[ik] = ('(missing preset)', [])
             continue
         name, zones = res
@@ -3084,8 +3163,8 @@ def build_presets(sf: SF2, slot_keys: list, triggers: dict, perc_force,
         layer_items, dropped, unreachable = _partition_layers(zones, registry,
                                                               max_layers, axes)
         if dropped:
-            vprint(f"  warning: '{name}': {dropped} zone(s) exceed the "
-                   f"{max_layers}-layer cap and were dropped (raise --max-layers)")
+            warn('layers', f"  warning: '{name}': {dropped} zone(s) exceed the "
+                 f"{max_layers}-layer cap and were dropped (raise --max-layers)", name)
         if unreachable:
             vprint(f"  '{name}': {unreachable} zone(s) span velocities too narrow for "
                    f"any note volume to select — dropped")
@@ -3100,7 +3179,7 @@ def build_presets(sf: SF2, slot_keys: list, triggers: dict, perc_force,
             # mean trigger pitch so the preset still sounds (matches the old path).
             mean_nv = (sum(nv * c for (nv, _), c in trig.items())
                        / max(1, sum(trig.values()))) if trig else TAUD_C4
-            flat = [Patch(r, z, ms) for items in layer_items for (r, z, ms) in items]
+            flat = [p for items in layer_items for it in items for p in _key_patches(*it)]
             best = min(flat, key=lambda p: abs((p.rect[0] + p.rect[1]) / 2 - mean_nv))
             ti = TaudInstrument()
             ti.name = name; ti.patches = [best]; ti.canonical = best
@@ -3113,7 +3192,7 @@ def build_presets(sf: SF2, slot_keys: list, triggers: dict, perc_force,
             vprint(f"  preset '{name}': {len(zones)} zone(s) → {len(layers)} layer(s)"
                    + (" → Metainstrument" if len(layers) > 1 else ""))
         else:
-            vprint(f"  warning: '{name}': no usable zones — notes dropped")
+            warn('presets', f"  warning: '{name}': no usable zones — notes dropped", preset_address(ik))
     return presets
 
 
@@ -3490,8 +3569,11 @@ def build_sample_inst_bin(sf: SF2, pool: list, layer_insts: list, meta_records: 
 
     if fit:
         # The per-sample 65535-frame cap and the 256 MB pool (samplefit.py).
-        fit_samples(pool, lambda ms: zone_loops.get(id(ms), ()), SAMPLE_POOL_MAX,
-                    force_synth_loop, vprint)
+        fitted = fit_samples(pool, lambda ms: zone_loops.get(id(ms), ()), SAMPLE_POOL_MAX,
+                             force_synth_loop, vprint)
+        if fitted < 1.0:
+            warn('poolShrunk', f"  warning: every sample at {fitted:.1%} of its rate, to fit the pool",
+                 percent=round(100 * fitted))
         sample_bin = _fitted_pool(pool)
     else:
         sample_bin, spans = _whole_pool(sf, pool, bits, lazy=True)
@@ -3611,12 +3693,12 @@ def _fitted_pool(pool: list) -> bytearray:
         # back to mono rather than pointing channel 2 at someone else's bytes.
         need = len(ms.data) * (2 if ms.data_r else 1)
         if ms.data_r and pos + need > SAMPLE_POOL_MAX:
-            vprint(f"  warning: pool full, '{ms.name}' falls back to mono")
+            warn('poolFull', f"  warning: pool full, '{ms.name}' falls back to mono", ms.name)
             ms.data_r = None
             ms.stereo = False
         n = min(len(ms.data), SAMPLE_POOL_MAX - pos)
         if n < len(ms.data):
-            vprint(f"  warning: pool full, truncating '{ms.name}'")
+            warn('poolFull', f"  warning: pool full, truncating '{ms.name}'", ms.name)
             ms.data = ms.data[:n]
             if ms.data_r:
                 ms.data_r = ms.data_r[:n]
@@ -3967,8 +4049,8 @@ def allocate_voices(notes: list, speed: int, max_voices: int) -> tuple:
         _, total_stolen = _schedule_part(notes, speed, cap)
 
     if total_stolen:
-        vprint(f"  info: simultaneous polyphony exceeded {cap} voices; {total_stolen} "
-               f"note(s) released early (NNA ghost keeps the tail)")
+        warn('polyphony', f"  info: simultaneous polyphony exceeded {cap} voices; {total_stolen} "
+             f"note(s) released early (NNA ghost keeps the tail)", count=total_stolen, to=cap)
 
     n_voices = max((n.voice for n in notes), default=-1) + 1
     part_tally = [dict() for _ in range(n_voices)]
@@ -4000,8 +4082,8 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
     def taud_bpm(b):
         t = round(b * scale)
         if not (_TAUD_BPM_LO <= t <= _TAUD_BPM_HI):
-            vprint(f"  warning: tempo {b:.1f} BPM maps to Taud {t}, "
-                   f"clamped to {_TAUD_BPM_LO}..{_TAUD_BPM_HI} (try a different --rpb/--speed)")
+            warn('tempos', f"  warning: tempo {b:.1f} BPM maps to Taud {t}, "
+                 f"clamped to {_TAUD_BPM_LO}..{_TAUD_BPM_HI} (try a different --rpb/--speed)", f'{round(b)} BPM')
         return max(_TAUD_BPM_LO, min(_TAUD_BPM_HI, t))
 
     # T $xx00 set-tempo (BPM = xx+$19) up to 280; T $FFxx…$FCxx extended above.
@@ -4114,8 +4196,8 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
                 cur = target
                 seg_count += 1
     elif any(len(st.bend_ft) > 1 for st in song.channels):
-        vprint("  warning: --speed 1 cannot express portamento; "
-               "pitch-bend movement dropped")
+        warn('bends', "  warning: --speed 1 cannot express portamento; "
+             "pitch-bend movement dropped")
     if seg_count:
         vprint(f"  bend: {seg_count} portamento segment(s) emitted")
 
@@ -4205,8 +4287,11 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
             victim = min(victims, key=lambda c: c['prio'])
             if victim['prio'] == PRIO_PORTA:
                 victim['note'] = NOTE_NOP         # orphan G note would retrigger
+                warn('noSlot', f"  tempo: a bend gave way to it on row {row}", 'bend')
             elif victim['prio'] == PRIO_M and victim.get('eff2') is None:
                 victim['eff2'] = victim['eff']    # an M keeps its row in the second column
+            elif victim['prio'] == PRIO_M:
+                warn('noSlot', f"  tempo: a channel volume gave way to it on row {row}", 'level')
             victim['eff']  = (TOP_T, tempo_effarg(tb))
             victim['prio'] = PRIO_TEMPO
             placed = True
@@ -4214,6 +4299,8 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         if placed:
             last = tb
             t_emitted += 1
+        else:
+            warn('noSlot', f"  warning: row {row} had no free effect column for its tempo", 'tempo')
     if t_emitted:
         vprint(f"  tempo: {t_emitted} T effect(s)"
                + (f" ({t_evict} evicted a lesser effect)" if t_evict else ""))
@@ -4402,14 +4489,14 @@ def _inject_loop(pat_bin: bytes, cue_starts: list, cue_lens: list, n_voices: int
     if vb is None:                       # every cell on this row already has two effects
         vb, ob = 0, (ce * n_voices) * PATTERN_BYTES + re_off * CELL_BYTES
         fb = ob + 5
-        vprint("  warning: loop-end row crowded — overwriting an effect with the B jump")
+        warn('noSlot', "  warning: loop-end row crowded — overwriting an effect with the B jump", 'effect')
     buf[fb] = TOP_B
     struct.pack_into('<H', buf, fb + 1, cs & 0xFFFF)
     if rs_off > 0:
         vc, oc, fc = free_voice({vb})
         if vc is None:
-            vprint("  warning: no free slot for the C row-jump — looping to the "
-                   "loop-start cue's first row instead")
+            warn('noSlot', "  warning: no free slot for the C row-jump — looping to the "
+                 "loop-start cue's first row instead", 'loopRow')
         else:
             buf[fc] = TOP_C
             struct.pack_into('<H', buf, fc + 1, rs_off & 0xFFFF)
@@ -4519,7 +4606,7 @@ def build_song_section(song: Song, speed: int, rpb: int, src_path: str,
         rs = max(0, min(rs, song_end_row - 1))
         re = min(re, song_end_row)
         if re <= rs:
-            vprint(f"  warning: {loop_src} loop region empty after clamping — not looping")
+            warn('loop', f"  warning: {loop_src} loop region empty after clamping — not looping")
         else:
             pat_bin, cue_starts, cue_lens, loop_jump = _inject_loop(
                 pat_bin, cue_starts, cue_lens, n_voices, rs, re)
@@ -5031,6 +5118,8 @@ def main():
                          'omits Ixmp, collapsing every instrument to its '
                          'canonical sample')
     ap.add_argument('-v', '--verbose', action='store_true')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     args = ap.parse_args()
     set_verbose(args.verbose)
 
@@ -5061,6 +5150,8 @@ def main():
         run_directory(args)
     else:
         run_single(args)
+    if args.warnings:
+        print_warnings()
 
 
 # ── Pipeline helpers (shared by single-file and directory modes) ───────────────
@@ -5167,7 +5258,7 @@ def allocate_slots(presets: dict, slot_keys: list):
         if len(layers) == 1:
             # Single layer: a plain instrument the pattern references directly.
             if next_norm > 255:
-                vprint(f"  warning: $01..$FF budget exhausted — preset '{name}' dropped")
+                warn('noRoom', f"  warning: $01..$FF budget exhausted — preset '{name}' dropped", name)
                 note_slot[ik] = 0
                 continue
             ti = layers[0]
@@ -5180,7 +5271,7 @@ def allocate_slots(presets: dict, slot_keys: list):
             # Multi-layer: the Metainstrument goes in the directly-addressable bin;
             # its layer subinstruments go in the auxiliary bin.
             if next_norm > 255 or next_aux + len(layers) - 1 > 0x3FF:
-                vprint(f"  warning: instrument budget exhausted — preset '{name}' dropped")
+                warn('noRoom', f"  warning: instrument budget exhausted — preset '{name}' dropped", name)
                 note_slot[ik] = 0
                 continue
             meta_slot = next_norm; next_norm += 1
@@ -5329,12 +5420,13 @@ def run_single_tsar(args) -> None:
             continue
         idx = src.resolve(n.inst_key, args.perc_force_mapping)
         if idx is None:
-            vprint(f"  warning: no program for {n.inst_key!r} — its notes are dropped")
+            warn('presets', f"  warning: no program for {n.inst_key!r} — its notes are dropped", preset_address(n.inst_key))
             note_slot[n.inst_key] = 0
             continue
         if idx not in programs:
             if len(programs) >= 255:
-                vprint(f"  warning: $01..$FF budget exhausted — {src.arc.programs[idx].name} dropped")
+                warn('noRoom', f"  warning: $01..$FF budget exhausted — {src.arc.programs[idx].name} dropped",
+                     src.arc.programs[idx].name)
                 note_slot[n.inst_key] = 0
                 continue
             programs.append(idx)

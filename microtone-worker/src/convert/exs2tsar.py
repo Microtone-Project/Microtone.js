@@ -504,8 +504,8 @@ def collect(inp, progress, bank):
         root = inp.rstrip('/')
         files = []
         for d, dirs, fs in os.walk(root):
-            dirs.sort()
-            files += [os.path.join(d, f) for f in fs if f.lower().endswith('.exs')]
+            dirs[:] = sorted(n for n in dirs if n[0] != '.')  # not .git, nor macOS's ._ files
+            files += [os.path.join(d, f) for f in fs if f.lower().endswith('.exs') and f[0] != '.']
         files.sort(key=lambda p: os.path.relpath(p, root).replace(os.sep, '/'))
         index = E.SampleIndex(root)
     else:

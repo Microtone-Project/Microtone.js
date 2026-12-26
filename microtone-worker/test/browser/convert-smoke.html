@@ -57,6 +57,21 @@
         const itOk = store.fileName === "TUTE.taud" && store.doc.usedInstrumentSlots().length > 0;
         log(`it import (runtime reuse): ${store.fileName}, insts: ${store.doc.usedInstrumentSlots().length} → ${itOk ? "ok" : "FAIL"}`);
 
+        // a module that loses something says so once it is open, and a click
+        // anywhere (here on the backdrop) puts the notice away; the two above
+        // came whole and said nothing
+        const doc = win.document;
+        const quiet = !doc.querySelector("dialog.modal");
+        const { makeLossyMod } = await import("../fixtures/lossymod.js");
+        store.doc.dirty = false;
+        await loadBytes("lossy.mod", makeLossyMod());
+        const notice = doc.querySelector("dialog.modal[open]");
+        const lines = [...(notice?.querySelectorAll(".convwarn-list li") ?? [])].map((li) => li.textContent);
+        notice?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+        const warnOk = quiet && store.fileName === "lossy.taud" && lines.length === 2 &&
+          notice.textContent.includes("lossy.mod") && !doc.querySelector("dialog.modal");
+        log(`mod with losses: ${JSON.stringify(lines)}, closed: ${!doc.querySelector("dialog.modal")} → ${warnOk ? "ok" : "FAIL"}`);
+
         // MIDI with the bundled GeneralUser GS — an archive: its programs
         // imported as they are under the converter's song
         store.doc.dirty = false;
@@ -64,8 +79,22 @@
         await loadBytes("M_E1M1.mid", midBytes);
         const used = store.doc.usedInstrumentSlots();
         const hasMeta = used.some((s) => store.doc.instruments[s].isMeta);
-        const midOk = store.fileName === "M_E1M1.taud" && used.length > 0 && hasMeta;
+        const midQuiet = !win.document.querySelector("dialog.modal");   // it lost nothing
+        const midOk = midQuiet && store.fileName === "M_E1M1.taud" && used.length > 0 && hasMeta;
         log(`mid import (bundled archive): ${store.fileName}, insts: ${used.length}, meta: ${hasMeta} → ${midOk ? "ok" : "FAIL"}`);
+
+        // …and one that loses something, through the same archive
+        const { makeLossyMidi } = await import("../fixtures/lossymid.js");
+        store.doc.dirty = false;
+        await loadBytes("lossy.mid", makeLossyMidi());
+        const midNotice = doc.querySelector("dialog.modal[open]");
+        const midLines = [...(midNotice?.querySelectorAll(".convwarn-list li") ?? [])].map((li) => li.textContent);
+        midNotice?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+        const midWarnOk = store.fileName === "lossy.taud" && midLines.length === 3 && !doc.querySelector("dialog.modal");
+        log(`mid with losses: ${JSON.stringify(midLines)} → ${midWarnOk ? "ok" : "FAIL"}`);
+        // the legs after it go on over the whole song's bank
+        store.doc.dirty = false;
+        await loadBytes("M_E1M1.mid", midBytes);
 
         // SF2 instrument import (1.1): drive the IFRAME's own modules so the
         // already-booted conversion worker is reused, exactly like the picker.
@@ -160,7 +189,7 @@
           patterns: [[{ row: 0, ch: 0, note: 60, smp: 2 }]],
         })), 1);
 
-        const all = xmOk && itOk && midOk && sf2Ok && bnkOk && tpOk && imsOk && sopOk && drumsOk &&
+        const all = xmOk && itOk && warnOk && midOk && midWarnOk && sf2Ok && bnkOk && tpOk && imsOk && sopOk && drumsOk &&
           s3mOk && itOplOk;
         log(all ? "ALL PASS" : "FAILURES");
         log("RESULT: " + (all ? "PASS" : "FAIL"));

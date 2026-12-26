@@ -301,6 +301,7 @@ import { importBankOp, renumberInstrumentOp, setInstPatchesOp, setInstFieldOp } 
 import { planImport, buildIxmpSection } from "../../src/doc/bankmerge.js";
 import { planRenumberInstrument, planBankExport } from "../../src/doc/cleanup.js";
 import { planPoolDefrag } from "../../src/doc/pooldefrag.js";
+import { loopAnchors, anchoredEntries } from "../../src/doc/loops.js";
 
 const A = { ptr: 3000, len: 2000 };   // a hole below it, for the defrag
 const B = { ptr: 6000, len: 500 };
@@ -349,6 +350,28 @@ test("the editor: a list follows its sample through a renumber, and back through
   assert.deepEqual(where(doc), [[2, 1], [9, ILUP_RECORD]]);
   undo.undo();
   assert.deepEqual(where(doc), [[1, ILUP_RECORD], [2, 1]]);
+});
+
+test("the editor: thousands of patches on one sample, each with its list, are placed at once", () => {
+  // an instrument with a patch a key has them (midi2taud's _key_patches): every
+  // patch held against every other's 60000 frames took minutes
+  const len = 60000, n = 3000, image = new Uint8Array(SAMPLEINST_SIZE);
+  for (let i = 0; i < len; i++) { image[i] = (i * 31) & 0xff; image[100000 + i] = image[i]; }
+  image[100000 + len - 1] ^= 1;                    // a second sample, another by its last frame alone
+  const f = (k) => ({ ptr: k % 2 ? 100000 : 0, length: len, playStart: 0, loopStart: 1000, loopEnd: 1300, loopMode: 1 });
+  const samples = Array.from({ length: n }, (_, k) => ({ inst: 1, patch: k, f: f(k) }));
+  const lists = samples.map((s, k) => ({ inst: 1, patch: k, guard: loopsGuard(s.f), length: len, playStart: 0,
+    loops: [{ ...IT_LIST[0], start: k % 2 ? 1000 : 900 }] }));
+  const t0 = performance.now();
+  const anchors = loopAnchors(buildLoopsSection(lists), samples, image);
+  // each patch in its place, then all of them moved one down and one with no place of its own
+  const moved = [...samples.slice(1).map((s) => ({ ...s, patch: s.patch - 1 })), { inst: 2, patch: 0, f: f(1) }];
+  const still = anchoredEntries(anchors, samples, image), after = anchoredEntries(anchors, moved, image);
+  assert.ok(performance.now() - t0 < 5000, `${Math.round(performance.now() - t0)} ms`);
+  assert.equal(new Set(anchors.map((a) => a.pcm)).size, 2, "one copy a sample");
+  assert.deepEqual(still.map((e) => [e.patch, e.loops[0].start]), samples.map((_, k) => [k, k % 2 ? 1000 : 900]));
+  assert.deepEqual(after.map((e) => [e.inst, e.patch, e.loops[0].start]),
+    moved.map((s) => [s.inst, s.patch, s.f.ptr ? 1000 : 900]), "a list goes with the sample it was written for");
 });
 
 test("the editor: a defrag moves the sample, and the list is guarded by where it went", () => {

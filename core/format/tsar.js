@@ -443,7 +443,7 @@ export async function programBank(arc, i, opts = {}) {
  * import; the archive-only sections are left out.
  * @param {{bpm?: number, fold?: boolean, budget?: number, onProgress?: (f: number) => void,
  *          trim?: (k: number, program: object) => void, log?: (msg: string) => void,
- *          prepare?: (program: object) => object}} opts
+ *          prepare?: (program: object) => object, onShrunk?: (ratio: number) => void}} opts
  *   `bpm` defaults to the archive's reference tempo; `budget` to a whole pool.
  *   `trim(k, program)` may drop patches from the k-th program before it is
  *   fitted (`program.entries[…].patches`, a version 2 archive only; looseBank
@@ -452,8 +452,10 @@ export async function programBank(arc, i, opts = {}) {
  *   and `lead`, the slot whose record's samples go first where that is not 1,
  *   and `nameRest`, to name the samples `SNam` does not — before it is read
  *   loose: what an import does with its controllers (src/doc/tsarcontrol.js).
+ *   `onShrunk(ratio)` is told when they did not fit `budget`, and every sample
+ *   was resampled by `ratio`.
  */
-export async function programBanks(arc, programs, { bpm = null, fold = false, budget = POOL_MAX, trim = null, log = null, onProgress = null, prepare = null } = {}) {
+export async function programBanks(arc, programs, { bpm = null, fold = false, budget = POOL_MAX, trim = null, log = null, onProgress = null, prepare = null, onShrunk = null } = {}) {
   const tempo = bpm ?? arc.refBpm;
   if (arc.version === 1) {
     const out = [];
@@ -471,7 +473,7 @@ export async function programBanks(arc, programs, { bpm = null, fold = false, bu
     trim?.(k, lp);
     loose.push(lp);
   }
-  const out = await fitPrograms(arc, loose, { budget, log, onProgress: (f) => onProgress?.(0.1 + 0.9 * f) });
+  const out = await fitPrograms(arc, loose, { budget, log, onShrunk, onProgress: (f) => onProgress?.(0.1 + 0.9 * f) });
   onProgress?.(1);
   return out;
 }
@@ -1018,7 +1020,7 @@ const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0
 /** Loose programs → their banks: every sample they play fitted together
  *  (§9.4), then each program's laid out in a pool of its own and its
  *  records and patches pointed at it. */
-async function fitPrograms(arc, loose, { budget, log, onProgress }) {
+async function fitPrograms(arc, loose, { budget, log, onShrunk, onProgress }) {
   const pcmCache = new Map();
   const pcmOf = async (n) => {
     let p = pcmCache.get(n);
@@ -1084,7 +1086,8 @@ async function fitPrograms(arc, loose, { budget, log, onProgress }) {
     const ll = longLoop(w.floats(), w.rate, { authorLoop: w.loopNative, limit: SAMPLE_LEN_LIMIT });
     return ll && { chans: ll.chans, loop: [ll.loopStart, ll.loopEnd], curve: { volume: ll.volume, cutoff: ll.cutoff }, count: ll.count, report: ll.report };
   };
-  fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log, synthesize });
+  const fitted = fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log, synthesize });
+  if (fitted < 1) onShrunk?.(fitted);
   return loose.map((lp, k) => layOut(lp, perProgram[k], windows, log));
 }
 

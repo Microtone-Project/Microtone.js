@@ -34,7 +34,7 @@ for case in req['fits']:
             rate=s['rate'], loop_native=tuple(s['loop']) if s['loop'] else None,
             name=s['name'], loops=[tuple(l) for l in s['loops']], one_shot=s['oneShot'],
             ratio=1.0, synth_loop=None, synth_decay=None))
-    samplefit.fit_samples(ss, lambda m: m.loops, case['budget'], case['force'])
+    out.setdefault('shrunk', []).append(samplefit.fit_samples(ss, lambda m: m.loops, case['budget'], case['force']))
     fits.append([{'data': base64.b64encode(m.data).decode(),
                   'dataR': base64.b64encode(m.data_r).decode() if m.data_r else None,
                   'ratio': m.ratio, 'synth': list(m.synth_loop) if m.synth_loop else None,
@@ -122,7 +122,8 @@ test("samplefit.py and samplefit.js fit the same samples to the same bytes", { s
 
   FITS.forEach((c, k) => {
     const ss = c.samples.map((s) => ({ ...s }));
-    fitSamples(ss, (m) => m.loops, { budget: c.budget, forceSynthLoop: c.force });
+    const shrunk = fitSamples(ss, (m) => m.loops, { budget: c.budget, forceSynthLoop: c.force });
+    assert.equal(shrunk, py.shrunk[k], "by how much all of them were shrunk together");
     ss.forEach((m, j) => {
       const want = py.fits[k][j];
       const what = `${m.name}`;

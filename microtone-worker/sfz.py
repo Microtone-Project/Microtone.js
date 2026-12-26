@@ -667,9 +667,9 @@ def collect(input_path, progress, compile_region):
         root = input_path.rstrip('/')
         files = []
         for d, dirs, fs in os.walk(root):
-            dirs.sort()
+            dirs[:] = sorted(n for n in dirs if n[0] != '.')  # not .git, nor macOS's ._ files
             for f in fs:
-                if f.lower().endswith(ext):
+                if f.lower().endswith(ext) and f[0] != '.':
                     files.append(os.path.join(d, f))
         files.sort(key=lambda p: os.path.relpath(p, root).replace(os.sep, '/'))
     else:

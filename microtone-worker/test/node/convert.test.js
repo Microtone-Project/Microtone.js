@@ -118,127 +118,127 @@ test("converterFor maps extensions", () => {
 test("buildArgv pins MIDI rows-per-beat only when requested (item 62)", () => {
   const midi = (rpb) => buildArgv({ isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud", rpb });
   // auto (null / omitted / "auto") → no --rpb, converter picks the grid
-  assert.deepEqual(midi(null), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+  assert.deepEqual(midi(null), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
-  assert.deepEqual(midi("auto"), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
+  assert.deepEqual(midi("auto"), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   // pinned value → --rpb N appended (string, matching the argparse choices)
-  assert.deepEqual(midi(8), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "8"]);
-  assert.deepEqual(midi("16"), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "16"]);
+  assert.deepEqual(midi(8), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "8"]);
+  assert.deepEqual(midi("16"), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "16"]);
   // rpb is MIDI-only — tracker argv never carries it
   assert.deepEqual(buildArgv({ isMidi: false, inPath: "/in.xm", outPath: "/out.taud", rpb: 8 }),
-    ["/in.xm", "/out.taud", "-v"]);
+    ["/in.xm", "/out.taud", "-v", "--warnings"]);
 });
 
 test("buildArgv opts IN to stereo samples only when asked (item 90.1)", () => {
   const base = { isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud" };
-  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, stereoSamples: false }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, stereoSamples: true }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--stereo-samples"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--stereo-samples"]);
   // Stacks with the other MIDI options, in argparse-safe order.
   assert.deepEqual(buildArgv({ ...base, rpb: 8, trimPatches: true, stereoSamples: true }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "8", "--trim-unused-patches", "--stereo-samples"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "8", "--trim-unused-patches", "--stereo-samples"]);
   // Tracker argv never carries it — it is a SoundFont concern.
   assert.deepEqual(buildArgv({ isMidi: false, inPath: "/in.it", outPath: "/out.taud", stereoSamples: true }),
-    ["/in.it", "/out.taud", "-v"]);
+    ["/in.it", "/out.taud", "-v", "--warnings"]);
 });
 
 test("buildArgv opts IN to patch trimming only when asked (item 75)", () => {
   const base = { isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud" };
   // Default: NO flag — the converter keeps each preset's full zone map and the
   // editor's Housekeeping decides what to drop.
-  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, trimPatches: false }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, trimPatches: true }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--trim-unused-patches"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--trim-unused-patches"]);
   // Composes with --rpb, and stays MIDI-only.
   assert.deepEqual(buildArgv({ ...base, rpb: 8, trimPatches: true }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "8", "--trim-unused-patches"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "8", "--trim-unused-patches"]);
   assert.deepEqual(buildArgv({ isMidi: false, inPath: "/in.xm", outPath: "/out.taud", trimPatches: true }),
-    ["/in.xm", "/out.taud", "-v"]);
+    ["/in.xm", "/out.taud", "-v", "--warnings"]);
 });
 
 test("buildArgv opts IN to keeping duplicate patterns only when asked", () => {
   const base = { isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud" };
   // Default: NO flag — the converter pools byte-identical patterns.
-  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, keepDuplicatePatterns: false }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, keepDuplicatePatterns: true }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--no-dedup-patterns"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--no-dedup-patterns"]);
   // Stacks with the other MIDI options, in argparse-safe order.
   assert.deepEqual(buildArgv({ ...base, rpb: 8, trimPatches: true, stereoSamples: true,
                                keepDuplicatePatterns: true }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "8", "--trim-unused-patches",
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "8", "--trim-unused-patches",
      "--stereo-samples", "--no-dedup-patterns"]);
   // Pattern pooling is a MIDI-converter concern — tracker argv never carries it.
   assert.deepEqual(buildArgv({ isMidi: false, inPath: "/in.mod", outPath: "/out.taud",
                                keepDuplicatePatterns: true }),
-    ["/in.mod", "/out.taud", "-v"]);
+    ["/in.mod", "/out.taud", "-v", "--warnings"]);
 });
 
 test("buildArgv opts IN to quantisation only when asked (item 168)", () => {
   const base = { isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud" };
   // Default: NO flag — the performance's own timing is what gets converted.
-  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, quantise: null }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, quantise: "off" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, quantise: "auto" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--quantise", "auto"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--quantise", "auto"]);
   assert.deepEqual(buildArgv({ ...base, quantise: "row" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--quantise", "row"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--quantise", "row"]);
   assert.deepEqual(buildArgv({ ...base, quantise: 16 }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--quantise", "16"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--quantise", "16"]);
   // Full strength is the converter's own default, so it is never spelled out.
   assert.deepEqual(buildArgv({ ...base, quantise: 8, quantiseStrength: 100 }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--quantise", "8"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--quantise", "8"]);
   assert.deepEqual(buildArgv({ ...base, quantise: 8, quantiseStrength: 50 }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--quantise", "8", "--quantise-strength", "50"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--quantise", "8", "--quantise-strength", "50"]);
   // A strength with no grid is not a request to quantise.
   assert.deepEqual(buildArgv({ ...base, quantiseStrength: 50 }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   // Stacks with the other MIDI options, in argparse-safe order.
   assert.deepEqual(buildArgv({ ...base, rpb: 8, trimPatches: true, stereoSamples: true,
                                keepDuplicatePatterns: true, quantise: "auto" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "8", "--trim-unused-patches",
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "8", "--trim-unused-patches",
      "--stereo-samples", "--no-dedup-patterns", "--quantise", "auto"]);
   // Timing quantisation is a MIDI concern — tracker argv never carries it.
   assert.deepEqual(buildArgv({ isMidi: false, inPath: "/in.mod", outPath: "/out.taud",
                                quantise: "auto" }),
-    ["/in.mod", "/out.taud", "-v"]);
+    ["/in.mod", "/out.taud", "-v", "--warnings"]);
 });
 
 test("buildArgv opts IN to tempo realignment only when asked (item 183)", () => {
   const base = { isMidi: true, inPath: "/in.mid", sf2Path: "/sf.sf2", outPath: "/out.taud" };
   // Default: NO flag — the file's own declared tempo is believed.
-  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+  assert.deepEqual(buildArgv(base), ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, realign: null }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, realign: "off" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings"]);
   assert.deepEqual(buildArgv({ ...base, realign: "auto" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--realign-tempo", "auto"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--realign-tempo", "auto"]);
   // A punched-in tempo goes through as the number it is, fractions included.
   assert.deepEqual(buildArgv({ ...base, realign: 81 }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--realign-tempo", "81"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--realign-tempo", "81"]);
   assert.deepEqual(buildArgv({ ...base, realign: 83.5 }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--realign-tempo", "83.5"]);
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--realign-tempo", "83.5"]);
   // Realignment precedes quantisation on the command line as in the pipeline:
   // the grid has to be right before anything is snapped onto it.
   assert.deepEqual(buildArgv({ ...base, rpb: 8, trimPatches: true, stereoSamples: true,
                                keepDuplicatePatterns: true, realign: "auto", quantise: "row" }),
-    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--rpb", "8", "--trim-unused-patches",
+    ["/in.mid", "/sf.sf2", "/out.taud", "-v", "--warnings", "--rpb", "8", "--trim-unused-patches",
      "--stereo-samples", "--no-dedup-patterns", "--realign-tempo", "auto",
      "--quantise", "row"]);
   // A tempo map is a MIDI concern — tracker argv never carries it.
   assert.deepEqual(buildArgv({ isMidi: false, inPath: "/in.mod", outPath: "/out.taud",
                                realign: "auto" }),
-    ["/in.mod", "/out.taud", "-v"]);
+    ["/in.mod", "/out.taud", "-v", "--warnings"]);
 });
 
 /** Drive midi2taud\'s tempo-realignment entry points on a synthetic event list.
@@ -1732,8 +1732,8 @@ test("midi2taud --rpb pins the grid: more rows-per-beat → more rows (item 62; 
  *  sequencer writes for GM percussion, which ignores note-off. Synthesised
  *  rather than shipped as a corpus binary so the durations under test are
  *  visible right here. One beat apart, a distinct melodic pitch each, a snare
- *  alongside every one of them, and a final note the SOURCE itself writes as
- *  zero-length. */
+ *  alongside every one of them, and a final note the SOURCE itself gives no
+ *  length: on and off on one tick. */
 function makeShortNoteMidi({ tpq = 480, len = 3, count = 8 } = {}) {
   const ev = [];
   const varlen = (n) => {
@@ -1754,7 +1754,7 @@ function makeShortNoteMidi({ tpq = 480, len = 3, count = 8 } = {}) {
     at(t + len, 0x80, 60 + i, 0);
     at(t + len, 0x89, 38, 0);
   }
-  const z = count * tpq;                        // zero-length: on and off together
+  const z = count * tpq;                        // no length: on and off together
   at(z, 0x90, 72, 100);
   at(z, 0x80, 72, 0);
   at(z + tpq, 0xff, 0x2f, 0x00);
@@ -1785,26 +1785,56 @@ test("midi2taud keeps notes only a few MIDI ticks long (skips without the SF2)",
       onLog: () => {},
     });
     const cells = triggerCells(parseTaud(out));
-    assert.equal(cells.length, COUNT * 2,
-      `every 3-tick note survives: ${COUNT} melodic + ${COUNT} drum`);
+    assert.equal(cells.length, COUNT * 2 + 1,
+      `every 3-tick note survives: ${COUNT} melodic + ${COUNT} drum, and the one of no length`);
 
     // The melodic run is eight ASCENDING pitches, one per beat — so this also
     // says the rescued notes kept their own pitch and their own place, rather
     // than being smeared onto one row.
     const notes = [...new Set(cells.map((c) => c.note))].sort((a, b) => a - b);
-    assert.equal(notes.length, COUNT + 1, "8 melodic pitches + the snare's");
-    const melodic = notes.slice(-COUNT);
+    assert.equal(notes.length, COUNT + 2, "8 melodic pitches, the snare's and the last note's");
+    const melodic = notes.slice(-COUNT - 1);
     for (let i = 1; i < melodic.length; i++) {
       assert.ok(melodic[i] > melodic[i - 1], "the melodic pitches ascend");
     }
 
-    // …and a note the SOURCE wrote as zero-length is still dropped: that is an
-    // artefact, not a performance, and the floor deliberately does not rescue
-    // it. Its key 72 is an exact octave above middle C, so it would be $6000 —
-    // a ninth pitch, above all eight — and nothing may carry it.
-    assert.ok(!notes.includes(0x6000),
-      `the zero-length note produced no trigger (pitches ${notes.map((n) => n.toString(16))})`);
+    // …and so does a note the SOURCE gave no length, as a synth sounds it. Its
+    // key 72 is an exact octave above middle C: $6000, above all eight.
+    assert.equal(notes.at(-1), 0x6000, `pitches ${notes.map((n) => n.toString(16))}`);
   });
+
+test("midi2taud: a note-off on the tick a key is struck again is the older note's; a note of no length is held one tick", () => {
+  // [tick, note-on velocity or 0 for a note-off] on one key, 480 ticks a beat of
+  // 24 fine ticks → [start, end, velocity] in fine ticks
+  const song = (events, { pedal = [], end = 4800, channel = 0 } = {}) => {
+    const evs = [...events.map(([t, v], i) => [t, i, v ? ["on", channel, 60, v] : ["off", channel, 60]]),
+      ...pedal.map(([t, v]) => [t, -1, ["cc", channel, 64, v]]), [end, 1000, ["eot"]]].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return JSON.parse(py.runPython(`
+import json, midi2taud
+json.dumps([[n.start_ft, n.end_ft, n.vel] for n in midi2taud.extract_song(('ppq', 480),
+    [(t, i, tuple(e)) for t, i, e in json.loads(${JSON.stringify(JSON.stringify(evs))})], 4, 6).notes])`));
+  };
+  const B = 480;
+  // struck over: the first note-off ends the older note, the second this one
+  assert.deepEqual(song([[0, 90], [B, 100], [B, 0], [3 * B, 0]]), [[0, 24, 90], [24, 72, 100]]);
+  // two tracks on the channel, the older note's end twice over
+  assert.deepEqual(song([[0, 80], [0, 90], [B, 0], [B, 100], [B, 0], [2 * B, 0]]), [[0, 24, 90], [24, 48, 100]]);
+  // three deep: each note-off finds the oldest
+  assert.deepEqual(song([[0, 80], [B, 90], [2 * B, 100], [2 * B, 0], [2 * B, 0], [4 * B, 0]]),
+    [[0, 24, 80], [24, 48, 90], [48, 96, 100]]);
+  // no note-off of its own to come: it has no length, and is held one fine tick
+  assert.deepEqual(song([[0, 90], [B, 100], [B, 0], [3 * B, 70], [4 * B, 0]]), [[0, 24, 90], [24, 25, 100], [72, 96, 70]]);
+  // nothing older sounded: a note-off much later is not this note's
+  assert.deepEqual(song([[B, 100], [B, 0], [8 * B, 0]]), [[24, 25, 100]]);
+  assert.deepEqual(song([[B, 100], [B, 0]], { channel: 9 }), [[24, 25, 100]], "a drum too");
+  // struck three times on one tick: one note, the loudest; none where another begins there
+  assert.deepEqual(song([[B, 50], [B, 0], [B, 90], [B, 0], [B, 70], [B, 0]]), [[24, 25, 90]]);
+  assert.deepEqual(song([[B, 100], [B, 0], [B, 60], [2 * B, 0]]), [[24, 48, 60]]);
+  // the pedal holds a note of no length as it holds any other
+  assert.deepEqual(song([[B, 100], [B, 0]], { pedal: [[0, 127], [4 * B, 0]] }), [[24, 96, 100]]);
+  // an overlap that ends later is as it was: the first note-off after a strike ends it
+  assert.deepEqual(song([[0, 90], [B, 100], [2 * B, 0], [3 * B, 0]]), [[0, 24, 90], [24, 48, 100]]);
+});
 
 /** A phrase played by hand: eight notes a beat apart on ONE pitch, every onset
  *  and every release a few ticks off the grid, plus a flam — a ninth strike of
@@ -2263,10 +2293,10 @@ test("buildArgv passes AdLib banks most-specific-first", () => {
   assert.deepEqual(
     buildArgv({ needsBank: true, inPath: "/in.ims", outPath: "/out.taud",
                 bankPaths: ["/bank0.bnk", "/bank1.bnk"] }),
-    ["/in.ims", "/out.taud", "-v", "-b", "/bank0.bnk", "-b", "/bank1.bnk"]);
+    ["/in.ims", "/out.taud", "-v", "--warnings", "-b", "/bank0.bnk", "-b", "/bank1.bnk"]);
   // No bank paths is still a legal argv — the converter warns and goes silent.
   assert.deepEqual(buildArgv({ needsBank: true, inPath: "/in.ims", outPath: "/out.taud" }),
-    ["/in.ims", "/out.taud", "-v"]);
+    ["/in.ims", "/out.taud", "-v", "--warnings"]);
 });
 
 test("ims2taud: an AdLib song plus its bank → a playable OPL-instrument document", () => {
@@ -2361,7 +2391,7 @@ test("converterFor knows a .sop needs no bank", () => {
   assert.ok(!converterFor("SONG.SOP").needsBank);
   assert.deepEqual(
     buildArgv({ needsBank: false, isMidi: false, inPath: "/in.sop", outPath: "/out.taud" }),
-    ["/in.sop", "/out.taud", "-v"]);
+    ["/in.sop", "/out.taud", "-v", "--warnings"]);
 });
 
 test("sop2taud: an OPL3 tracker song → a playable OPL-instrument document", () => {

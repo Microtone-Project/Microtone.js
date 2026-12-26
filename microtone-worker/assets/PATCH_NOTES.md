@@ -42,6 +42,20 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A sketch in such a scale keeps its notation when you save it, and opens with it in the tracker.
 - Fixed: on a phone in Spanish, the start screen said **Loading…** in English.
 
+**The desktop app converts soundfonts, instrument libraries and imported songs many times faster**: it now does this work with native code of its own instead of the web page's.
+
+- A soundfont of 150 MB is in your library about two seconds after you pick it, instead of half a minute. One of 1.8 GB, which used to be too much for many computers, takes about 15 seconds.
+- A folder of SFZ or EXS24 instruments takes about as long as your disk needs to read it. A piano of 3520 FLAC recordings, half an hour before, took under two and a half minutes from a hard disk.
+- Big `.it` and `.xm` files open in a second or two, instead of up to half a minute.
+- A conversion runs at a low priority, to keep out of the way of a playing song, and **✕** stops it at once.
+- Fixed: with Settings → Soundfonts → **Minify every soundfont added** switched on, the desktop app left the archives of SFZ and EXS folders as they were.
+- The app is some 25 MB more to download.
+
+**Imports and soundfonts convert about twice as fast in a browser too**, with the same result.
+
+- The gain is in the slow ones: modules with many long samples, and large soundfonts. Small files were quick already.
+- Fixed: some `.sop` songs never finished importing. The converter went on for ever trying to bend a note by less than the smallest step there is.
+
 **The desktop app saves and opens big projects several times faster**: it now compresses with native code instead of the web page's.
 
 - Saving a project with 256 MiB of samples takes about a second instead of three and a half, exports and autosaves included.
@@ -210,6 +224,27 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: the ramp-shaped tremolo (`E71`) of a MOD or an XM ran the wrong way for half of its cycle, and every tremolo in both was a little too deep.
 - **Export .MOD…** reads all of this back, so an imported module still comes out as it went in. Exact arpeggios also export to `.it`.
 - A module you have already imported keeps its old conversion; import it again to hear the difference.
+
+**An import now tells you what it could not bring over**: when a module, an AdLib song or a MIDI file loses something on the way in, a message lists it once the song is open.
+
+- It names samples that are missing or damaged in the file, commands with no equivalent in Microtone, and what was left out because its row had no free effect slot, with how often each happened.
+- It also says when a song had too many channels or was too long, when the sample pool was full, and when an `.ims` song asks for an instrument that is in no bank.
+- For a MIDI file it names the instruments your soundfont does not have, and counts the notes let go early because more than 64 sounded at once, and the tempo changes, bends and volume changes that found no room.
+- Click anywhere to put it away. A song that came across whole shows nothing.
+- The log shown during an import no longer says that `Lxx` of an `.xm` and `SFx` of an `.it` were dropped. They never were.
+
+**Soundfont instruments whose keys are less than a semitone apart now play in tune**: Taiko, Wood Block, Melodic Tom, Synth Drum, Seashore and most of the other sound effects of the built-in soundfont were right on one key only, and could be more than an octave out on others.
+
+- This holds for MIDI files, for **New…** on the Instruments tab, and for soundfonts, SFZ folders and EXS24 instruments you add to the library.
+- **What you made before keeps its old pitches.** Import the MIDI file or the instrument again to correct a project, and add a soundfont of your own to the library again to correct that; the built-in one is already new.
+- Such an instrument now has a zone for every key, so the Zones tab shows it as many narrow stripes.
+- SFZ instruments whose pitch goes down as you play up the keyboard (a negative `pitch_keytrack`) do so now. They used to sound one pitch on every key.
+- Fixed: adding an instrument with thousands of zones on one long sample could freeze the app.
+
+**MIDI files keep notes that used to go missing**, most of all where several tracks share a channel.
+
+- Fixed: when a key was struck again just as its last note ended, the new note could be left out: the end of the old note was taken for its own. It now lasts as long as the file says.
+- Fixed: a note switched on and off at the same instant was left out. It now sounds, as briefly as it can, and a drum rings out in full.
 
 **A new document, [Tracker Quirks](docs.html#quirks), collects the obscure things old trackers do with their modules**: loops that never end, commands that remember somebody else's number, and files that crash the program they were made for.
 

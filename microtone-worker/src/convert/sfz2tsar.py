@@ -209,8 +209,6 @@ def region_zones(region, cx, excl_of, gone, bank, infos):
     # pitch
     cents = cx.f('tune') + 100 * cx.f('transpose')
     keytrk = cx.f('pitch_keytrack', 100.0)
-    if keytrk < 0:
-        gone.note('negative pitch_keytrack (held at 0)')
 
     # the window played, the loop
     reverse = op.get('direction', 'forward').strip().lower() == 'reverse'
@@ -321,7 +319,7 @@ def region_zones(region, cx, excl_of, gone, bank, infos):
                 z.pair = (left, right, start)
             z.rootkey = center
             z.tune_cents = cents + pitch_vt * vmid / 127.0
-            z.scale = max(0.0, keytrk)
+            z.scale = keytrk
             p = max(-500.0, min(500.0, 5.0 * pan))
             z.pan = p if p else None
             z.atten_cb = cb_of_db(gain_db + kg[0])

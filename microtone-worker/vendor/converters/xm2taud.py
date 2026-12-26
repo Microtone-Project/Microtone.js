@@ -43,15 +43,17 @@ Reference:
 import argparse
 import bisect
 import copy
+import itertools
 import math
 import struct
 import sys
 
 from taud_common import (
+    copy_cells,
     TUNING_C9, TUNING_FT2, fit_rate,
     resolve_row_jumps, flow_fasttracker, follow_flow, write_jump, set_aside, put_back,
     dnv_from_volume64, pt_slide_nibbles, pt_volume_slide,
-    set_verbose, vprint,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -205,7 +207,7 @@ def parse_xm_header(data: bytes) -> XMHeader:
     if data[:17] != XM_MAGIC:
         sys.exit(f"error: not an XM file (bad magic: {data[:17]!r})")
     if data[37] != 0x1A:
-        vprint(f"  warning: expected 0x1A marker at offset 37, got 0x{data[37]:02X}")
+        warn('header', f"  warning: expected 0x1A marker at offset 37, got 0x{data[37]:02X}")
 
     h = XMHeader()
     h.title         = data[17:37].rstrip(b'\x00 ').decode('latin-1', errors='replace')
@@ -224,9 +226,9 @@ def parse_xm_header(data: bytes) -> XMHeader:
     h.order_list    = list(data[80:80 + 256])
 
     if h.version not in (0x0102, 0x0103, 0x0104):
-        vprint(f"  warning: unusual XM version 0x{h.version:04X}")
+        warn('header', f"  warning: unusual XM version 0x{h.version:04X}")
     if h.channels < 2 or h.channels > 32:
-        vprint(f"  warning: unusual channel count {h.channels}")
+        warn('header', f"  warning: unusual channel count {h.channels}")
 
     return h
 
@@ -301,7 +303,8 @@ def parse_instruments(data: bytes, h: XMHeader, off_start: int) -> list:
     off = off_start
     for ii in range(h.instrument_count):
         if off + 29 > len(data):
-            vprint(f"  warning: truncated instrument {ii} at offset {off}")
+            for k in range(ii, h.instrument_count):
+                warn('silent', f"  warning: truncated instrument {k} at offset {off}", f'#{k + 1}')
             break
         hdr_size = _read_u32(data, off)
         name = data[off + 4:off + 26].rstrip(b'\x00 ').decode('latin-1', errors='replace')
@@ -339,7 +342,7 @@ def parse_instruments(data: bytes, h: XMHeader, off_start: int) -> list:
         # Extended header begins at off + 29 (per LoaderXM.cpp:162)
         ext = off + 29
         if ext + 214 > len(data):
-            vprint(f"  warning: truncated extended header for inst {ii}")
+            warn('silent', f"  warning: truncated extended header for inst {ii}", f'#{ii + 1}')
             insts.append(inst)
             off += hdr_size
             continue
@@ -381,7 +384,7 @@ def parse_instruments(data: bytes, h: XMHeader, off_start: int) -> list:
         for si in range(n_samples):
             sh = sample_hdrs_off + si * sample_hdr_size
             if sh + 40 > len(data):
-                vprint(f"  warning: truncated sample header inst {ii} sample {si}")
+                warn('silent', f"  warning: truncated sample header inst {ii} sample {si}", f'#{ii + 1}')
                 break
             s = XMSample()
             s.length      = _read_u32(data, sh + 0)
@@ -409,33 +412,16 @@ def parse_instruments(data: bytes, h: XMHeader, off_start: int) -> list:
             off += s.length
             # Integrate delta encoding
             if s.is_16bit:
-                pcm = bytearray(s.length)
-                last = 0
-                for i in range(0, s.length, 2):
-                    if i + 2 > s.length:
-                        break
-                    delta = struct.unpack_from('<h', raw, i)[0]
-                    last = (last + delta) & 0xFFFF
-                    if last >= 0x8000:
-                        signed = last - 0x10000
-                    else:
-                        signed = last
-                    struct.pack_into('<h', pcm, i, signed)
+                deltas = struct.unpack(f'<{len(raw) // 2}h', raw[:len(raw) & ~1])
+                pcm = struct.pack(f'<{len(deltas)}H', *[v & 0xFFFF for v in itertools.accumulate(deltas)])
                 # Update length / loop fields to be in sample units (not byte units)
                 s.length      //= 2
                 s.loop_start  //= 2
                 s.loop_length //= 2
-                s.sample_data = bytes(pcm)
+                s.sample_data = pcm
             else:
-                pcm = bytearray(s.length)
-                last = 0
-                for i in range(s.length):
-                    delta = raw[i]
-                    if delta >= 0x80:
-                        delta -= 0x100
-                    last = (last + delta) & 0xFF
-                    pcm[i] = last  # signed-stored, will be flipped by normalise_sample
-                s.sample_data = bytes(pcm)
+                # signed-stored, will be flipped by normalise_sample
+                s.sample_data = bytes([v & 0xFF for v in itertools.accumulate(raw)])
 
             # Normalise to unsigned 8-bit mono
             s.sample_data = normalise_sample(
@@ -812,8 +798,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         return (TOP_S, 0xD000 | y, None, None)
 
     if cmd == 0x15:
-        vprint(f"    dropped L{arg:02X} (set envelope position) at ch{ch} row{row}")
-        return (TOP_NONE, 0, None, None)
+        return (TOP_NONE, 0, None, None)   # the Z $DFxx of cell.envelope, where it moves one
 
     if cmd == 0x19:
         # Pan slide → a pan-column slide, in azimuth units as FT2's. FT2
@@ -2327,8 +2312,8 @@ def remap_b_effects_xm(chunks: list, chunk_map: list,
                     else:
                         row.effect_arg = xm_ord & 0xFF
     if crossings and warn_label:
-        vprint(f"  warning: {warn_label}: {crossings} Bxx target(s) cross "
-               f"subsong boundary; clamped to cue {default_target}")
+        warn('jumps', f"  warning: {warn_label}: {crossings} Bxx target(s) cross "
+             f"subsong boundary; clamped to cue {default_target}", count=crossings)
 
 
 def compute_keyoff_zero_marks_xm(taud_cue_list: list, chunks: list,
@@ -2659,8 +2644,8 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
     global_eff = {}           # id(s) → the ratio pass 1 actually applied to s
     if total > SAMPLE_POOL_MAX:
         global_ratio = SAMPLE_POOL_MAX / total
-        vprint(f"  info: sample bin overflow ({total} bytes); "
-               f"resampling all by {global_ratio:.4f}")
+        warn('poolShrunk', f"  info: sample bin overflow ({total} bytes); "
+             f"resampling all by {global_ratio:.4f}", percent=round(100 * global_ratio))
         for _, s in pcm_list:
             if id(s) in global_eff:
                 continue
@@ -2699,14 +2684,15 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
     for idx, s in pcm_list:
         n = min(len(s.sample_data), pool_size - pos)
         if n <= 0:
-            vprint(f"  warning: sample bin full, dropping '{s.name}'")
+            warn('poolFull', f"  warning: sample bin full, dropping '{s.name}'", s.name.strip() or f'#{idx}')
             offsets[idx] = 0
             s.length = 0
             continue
         sample_bin[pos:pos + n] = s.sample_data[:n]
         offsets[idx] = pos
         if n < len(s.sample_data):
-            vprint(f"  warning: '{s.name}' truncated {len(s.sample_data)} → {n}")
+            warn('poolFull', f"  warning: '{s.name}' truncated {len(s.sample_data)} → {n}",
+                 s.name.strip() or f'#{idx}')
             s.length = n
             s.loop_end = min(s.loop_end, n)
         pos += n
@@ -3052,7 +3038,7 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             if op == TOP_NONE:
                 op, arg16 = d
             elif op2 != TOP_NONE:
-                vprint(f"    ch{ch_idx} row{r}: no free slot for the volume slide {slide_too:+d}")
+                warn('noSlot', f"    ch{ch_idx} row{r}: no free slot for the volume slide {slide_too:+d}", 'volume')
             elif op in (TOP_G, TOP_L):
                 op2, arg2 = d
             else:
@@ -3121,8 +3107,8 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             if op2 == TOP_NONE:
                 op2, arg2 = TOP_S, 0xC000 | (y << 8)
             else:
-                vprint(f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} "
-                       f"on vol-env-off instrument — no free slot for its mute")
+                warn('noSlot', f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} "
+                     f"on vol-env-off instrument — no free slot for its mute", 'mute')
 
         # An arpeggio with both slots to itself is exact (arpeggio_slots).
         if cell.effect == 0 and op == TOP_J and op2 == TOP_NONE:
@@ -3150,7 +3136,8 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             elif op2 == TOP_NONE:
                 op2, arg2 = TOP_Z, PLUMB_ENVELOPES | cell.envelope
             else:
-                vprint(f"    ch{ch_idx} row{r}: no free slot for the envelopes' Z DF{cell.envelope:02X}")
+                warn('noSlot', f"    ch{ch_idx} row{r}: no free slot for the envelopes' Z DF{cell.envelope:02X}",
+                     'envelope')
 
         if cell.hold_pan and cell.envelope is None:
             if op == TOP_NONE:
@@ -3158,7 +3145,8 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             elif op2 == TOP_NONE:
                 op2, arg2 = TOP_S, 0x7900
             else:
-                vprint(f"    ch{ch_idx} row{r}: no free slot to stop the panning envelope (S 7900)")
+                warn('noSlot', f"    ch{ch_idx} row{r}: no free slot to stop the panning envelope (S 7900)",
+                     'envelope')
 
         # A vibrato carries its waveform beside it (mark_vibrato_waves_xm).
         if cell.vib_wave is not None and (TOP_H in (op, op2) or TOP_K in (op, op2)):
@@ -3170,7 +3158,7 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 wide[ch_idx] = bit
             else:
                 byte = depth_byte(depth, wide.get(ch_idx, 0))
-                vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+                warn('noSlot', f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform", 'waveform')
             if op == TOP_H:
                 arg16 |= byte
             elif op2 == TOP_H:
@@ -3180,7 +3168,7 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             if op2 == TOP_NONE:
                 op2, arg2 = TOP_S, cell.trem_wave
             else:
-                vprint(f"    ch{ch_idx} row{r}: no free slot for the tremolo's waveform")
+                warn('noSlot', f"    ch{ch_idx} row{r}: no free slot for the tremolo's waveform", 'waveform')
 
         put_cell(out, r, note=note_taud, inst=taud_slot, vol=vol, pan=pan,
                  fx=op, arg=arg16, fx2=op2, arg2=arg2)
@@ -3200,7 +3188,8 @@ def _active_channels_xm(h: XMHeader, patterns: list) -> list:
                     break
     active = sorted(in_use)
     if len(active) > NUM_VOICES:
-        vprint(f"  warning: {len(active)} active channels; capping at {NUM_VOICES}")
+        warn('lanes', f"  warning: {len(active)} active channels; capping at {NUM_VOICES}",
+             **{'from': len(active), 'to': NUM_VOICES})
         active = active[:NUM_VOICES]
     return active
 
@@ -3301,7 +3290,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     playable = [pos for pos in positions
                 if h.order_list[pos] < h.pattern_count
                 and h.order_list[pos] < len(patterns_template)]
-    per_pos = [copy.deepcopy(patterns_template[h.order_list[pos]]) for pos in playable]
+    per_pos = [copy_cells(patterns_template[h.order_list[pos]]) for pos in playable]
     aim_jumps_xm(per_pos, playable, h)
     per_pos, playable, jump, aside = follow_ft2_flow(per_pos, playable, h, song_label)
     n_rec = resolve_ft2_recalls(per_pos, h.channels)
@@ -3345,7 +3334,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
 
     if not cue_list:
         # Degenerate subsong (e.g. all orders point to invalid patterns).
-        vprint(f"  warning: [{song_label}] no playable cues; emitting halt-only song")
+        warn('empty', f"  warning: [{song_label}] no playable cues; emitting halt-only song")
 
     remap_b_effects_xm(chunks, chunk_map, h.order_list, pos_to_cue, C,
                        default_target=0, warn_label=song_label,
@@ -3516,7 +3505,7 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
                                terminators=(),
                                skip_marker=skip_set)
     if not subsongs:
-        vprint("  warning: no traversable orders in source; emitting empty song")
+        warn('empty', "  warning: no traversable orders in source; emitting empty song")
         subsongs = [{'entry': 0, 'positions': []}]
     n_songs = len(subsongs)
     if n_songs == 1:
@@ -3615,6 +3604,8 @@ def main():
     ap.add_argument('input',  help='Input .xm file')
     ap.add_argument('output', help='Output .taud file')
     ap.add_argument('-v', '--verbose', action='store_true')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-project-data', action='store_true',
                     help='Omit the optional Project Data section '
                          '(song / instrument / sample names)')
@@ -3649,6 +3640,8 @@ def main():
         print(f"  magic ok: {taud[:8].hex()}", file=sys.stderr)
         sig_off = TAUD_HEADER_SIZE - 14
         print(f"  signature: {taud[sig_off:sig_off + 14]}", file=sys.stderr)
+    if args.warnings:
+        print_warnings()
 
 
 if __name__ == '__main__':

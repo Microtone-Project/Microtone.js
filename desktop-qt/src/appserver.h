@@ -33,6 +33,7 @@ class QWebSocket;
 namespace microtone {
 
 class Codec;
+class Converter;
 class FileStore;
 class Online;
 class Updater;
@@ -65,6 +66,8 @@ class AppServer : public QObject {
   void setFileStore(const FileStore *files) { files_ = files; }
   /** Zstandard for the page at /api/codec (codec.h). */
   void setCodec(Codec *codec) { codec_ = codec; }
+  /** The converters under the app's own Python, at /api/convert (converter.h). */
+  void setConverter(Converter *converter) { converter_ = converter; }
   /** Online projects (online.h): /api/online is sent on to the site, and
    *  http://127.0.0.1:<port>/signed-in is the one page served without the
    *  token — the system's browser coming back from a sign-in. */
@@ -92,6 +95,7 @@ class AppServer : public QObject {
   std::function<void(std::unique_ptr<QWebSocket>)> midiSockets_;
   const FileStore *files_ = nullptr;
   Codec *codec_ = nullptr;
+  Converter *converter_ = nullptr;
   Online *online_ = nullptr;
   Updater *updater_ = nullptr;
   std::function<void()> quitForUpdate_;

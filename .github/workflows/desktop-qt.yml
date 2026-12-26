@@ -207,6 +207,10 @@ jobs:
           $crt = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
           if (-not $crt) { throw "no C runtime under '$env:VCToolsRedistDir'" }
           Copy-Item "$($crt.FullName)\*.dll" $out
+          # The Python the converters run with (src/converter.h), and libFLAC
+          # for it: after windeployqt, which looks at what lies there.
+          node desktop-qt/tools/stage-python.js "$out/python" --target windows-x64 --flac build/microtone-flac.dll
+          if ($LASTEXITCODE -ne 0) { throw "the app's Python could not be laid in" }
           Copy-Item COPYING "$out/LICENSE.txt"
           # The third-party notices (Qt, Chromium, RtAudio, the ASIO SDK,
           # Monocypher, the C runtime) and the licence texts they point to.
@@ -356,6 +360,16 @@ jobs:
           node desktop-qt/tools/collect-notices.js --platform macos --out "$app/Contents/Resources" --qmake qmake
           # Qt's frameworks, WebEngine's helper app and resources among them.
           macdeployqt "$app" -always-overwrite
+          # The Python the converters run with (src/converter.h), one for each
+          # kind of Mac, and libFLAC for it (universal, as the app is). Each of
+          # their programs is signed by itself: codesign --deep signs what lies
+          # where a bundle keeps code, and takes Resources as it is.
+          for arch in arm64 x86_64; do
+            node desktop-qt/tools/stage-python.js "$app/Contents/Resources/python-$arch" \
+              --target "macos-${arch/x86_64/x64}" --flac build/microtone-flac.dylib
+            find "$app/Contents/Resources/python-$arch" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/python*' \) \
+              -exec codesign --force --sign - {} +
+          done
           # An Apple-silicon Mac runs nothing unsigned: an ad hoc signature,
           # not a Developer ID, so Gatekeeper still asks once (README).
           codesign --force --deep --sign - "$app"

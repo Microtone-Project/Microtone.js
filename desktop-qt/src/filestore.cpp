@@ -146,6 +146,16 @@ bool FileStore::portableName(const QString &name) {
   return !name.endsWith(u'.') && !name.endsWith(u' ') && name.trimmed() == name;
 }
 
+QString FileStore::pathFor(const QString &store, const QString &path) const {
+  const QString top = stores_.value(store);
+  if (top.isEmpty() || path.isEmpty()) return {};
+  for (const QString &name : path.split(u'/')) {
+    if (!portableName(name) && !QFileInfo::exists(top + u'/' + path)) return {};  // one already there may be called anything
+    if (!safeName(name)) return {};
+  }
+  return top + u'/' + path;
+}
+
 FileStore::FileStore(const QString &dataDir) {
   root_ = qEnvironmentVariable("MICROTONE_FILES_ROOT");
   if (root_.isEmpty()) root_ = QDir::homePath() + QStringLiteral("/Microtone");

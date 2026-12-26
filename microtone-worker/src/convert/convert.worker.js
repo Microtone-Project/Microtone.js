@@ -1,5 +1,7 @@
 // Conversion worker — owns the Pyodide runtime (13 MB wasm; loaded once on
 // the first conversion, kept for the session) so the UI thread never blocks.
+// The desktop app has a Python of its own for the same jobs (native-convert.js),
+// and comes here only when that does not run.
 //
 // in : {t:"convert", id, fileName, bytes, sf2?: {name, bytes}, tsar?: {name, blob},
 //        banks?: [{name, bytes}], zstd?}
@@ -22,11 +24,8 @@
 //      | {t:"error", id, message}
 
 import {
-  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SF2TAUDIFY_SOURCE, SHELLZSTD_SOURCE, SOUNDFONT_SOURCES,
-  SF2TSAR_SOURCE, TSAR_DOCS,
-  converterFor, loadConverterRuntime, runConverter, buildArgv, taudifyArgv, sfzJob, tsarArgv,
-  progressOf,
-  progressStepOf,
+  CONVERTER_SOURCES, SF2BANK_SOURCE, BNKBANK_SOURCE, SHELLZSTD_SOURCE, SOUNDFONT_SOURCES, TSAR_DOCS,
+  jobSpec, loadConverterRuntime, runConverter, progressOf, progressStepOf,
 } from "./convert-core.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url);
@@ -98,142 +97,20 @@ function ensureShellZstd(py, url) {
   return shellZstdReady;
 }
 
-/** Build the runConverter spec for one incoming message. */
-function jobSpec(m) {
-  if (m.t === "sfz") {
-    // The picked folder's files stay Blobs, read by Python only as it needs
-    // each one (WORKERFS): an orchestra's samples never sit in memory whole.
-    return {
-      label: `converting ${m.name}…`,
-      // on the desktop the archive goes straight into the shell's store (its name there)
-      ...sfzJob(`/sfz/${m.root}`, m.store ? `${m.name}.tsar` : "/out.tsar", "/out.json", m.name, m.root,
-                { exs: !!m.exs, store: m.store ?? null }),
-      inputs: [],
-      mount: { path: "/sfz", blobs: m.files.map((f) => ({ name: f.path, data: f.file })) },
-      output: "/out.json",
-      read: (py) => JSON.parse(new TextDecoder().decode(py.FS.readFile("/out.json"))).map((part) => {
-        if (part.stored) return { name: part.name, stored: part.file };
-        const bytes = py.FS.readFile(part.file);
-        py.FS.unlink(part.file);
-        return { name: part.name, bytes };
-      }),
-    };
-  }
-  if (m.t === "tsar") {
-    return {
-      label: "converting the soundfont…",
-      script: SF2TSAR_SOURCE,
-      argv: tsarArgv("/sf.sf2", "/out.tsar", m.source || "soundfont.sf2"),
-      inputs: [{ path: "/sf.sf2", bytes: new Uint8Array(m.bytes) }],
-      output: "/out.tsar",
-      cleanup: ["/out.tsar.taud.sf2.tmp"],
-    };
-  }
-  if (m.t === "taudify") {
-    return {
-      label: "converting the soundfont…",
-      script: SF2TAUDIFY_SOURCE,
-      argv: taudifyArgv("/sf.sf2", "/out.taud.sf2"),
-      inputs: [{ path: "/sf.sf2", bytes: new Uint8Array(m.bytes) }],
-      output: "/out.taud.sf2.gz",
-      cleanup: ["/out.taud.sf2"],
-    };
-  }
-  if (m.t === "convert") {
-    const conv = converterFor(m.fileName);
-    if (!conv) throw new Error(`no converter for ${m.fileName}`);
-    if (conv.isMidi && !m.sf2 && !m.tsar) throw new Error("MIDI conversion needs a soundfont");
-    if (conv.needsBank && !(m.banks?.length)) {
-      throw new Error("AdLib conversion needs an instrument bank (.bnk)");
-    }
-    const inPath = "/in." + m.fileName.toLowerCase().split(".").pop();
-    const inputs = [{ path: inPath, bytes: new Uint8Array(m.bytes) }];
-    if (conv.isMidi && m.sf2) inputs.push({ path: "/sf.sf2", bytes: new Uint8Array(m.sf2.bytes) });
-    if (conv.isMidi && m.tsar) {
-      // The archive is read where it lies (WORKERFS): the converter reads its
-      // indexes and its programs' IMid sections, never a sample.
-      return {
-        label: `converting ${m.fileName}…`,
-        script: conv.script,
-        argv: buildArgv({
-          isMidi: true, inPath, sf2Path: "/tsar/library.tsar", tsar: true, outPath: "/out.tpif",
-          rpb: m.rpb ?? null,
-          keepDuplicatePatterns: m.keepDuplicatePatterns === true,
-          realign: m.realign ?? null,
-          quantise: m.quantise ?? null, quantiseStrength: m.quantiseStrength ?? 100,
-        }),
-        inputs,
-        mount: { path: "/tsar", blobs: [{ name: "library.tsar", data: m.tsar.blob }] },
-        output: "/out.tpif",
-        cleanup: ["/out.tpif.json"],
-        read: (py) => ({
-          bytes: py.FS.readFile("/out.tpif"),
-          programs: JSON.parse(new TextDecoder().decode(py.FS.readFile("/out.tpif.json"))).programs,
-        }),
-      };
-    }
-    const bankPaths = (m.banks ?? []).map((b, i) => `/bank${i}.bnk`);
-    bankPaths.forEach((path, i) => {
-      inputs.push({ path, bytes: new Uint8Array(m.banks[i].bytes) });
-    });
-    return {
-      label: `converting ${m.fileName}…`,
-      script: conv.script,
-      argv: buildArgv({
-        isMidi: conv.isMidi, needsBank: conv.needsBank, inPath, sf2Path: "/sf.sf2",
-        bankPaths, outPath: "/out.taud",
-        rpb: m.rpb ?? null, trimPatches: m.trimPatches === true,
-        stereoSamples: m.stereoSamples === true,
-        keepDuplicatePatterns: m.keepDuplicatePatterns === true,
-        realign: m.realign ?? null,
-        quantise: m.quantise ?? null, quantiseStrength: m.quantiseStrength ?? 100,
-      }),
-      inputs,
-      output: "/out.taud",
-    };
-  }
-  if (m.t === "sf2") {
-    // the sf2bank driver — list presets or build a bank
-    const inputs = [{ path: "/sf.sf2", bytes: new Uint8Array(m.bytes) }];
-    if (m.mode === "list") {
-      return {
-        label: "reading soundfont presets…",
-        script: SF2BANK_SOURCE,
-        argv: ["list", "/sf.sf2", "/out.json"],
-        inputs,
-        output: "/out.json",
-      };
-    }
-    inputs.push({ path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify(m.selection)) });
-    return {
-      label: `building bank (${m.selection.length} presets)…`,
-      script: SF2BANK_SOURCE,
-      argv: ["build", "/sf.sf2", "/sel.json", "/out.tsii", "--bpm", String(m.bpm ?? 125),
-             ...(m.stereo ? ["--stereo"] : [])],
-      inputs,
-      output: "/out.tsii",
-    };
-  }
-  // m.t === "bnk": the bnkbank driver — list patches or build a bank
-  const inputs = [{ path: "/in.bnk", bytes: new Uint8Array(m.bytes) }];
-  if (m.mode === "list") {
-    return {
-      label: "reading AdLib bank patches…",
-      script: BNKBANK_SOURCE,
-      argv: ["list", "/in.bnk", "/out.json"],
-      inputs,
-      output: "/out.json",
-    };
-  }
-  inputs.push({ path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify(m.selection)) });
-  return {
-    label: `building bank (${m.selection.length} patches)…`,
-    script: BNKBANK_SOURCE,
-    argv: ["build", "/in.bnk", "/sel.json", "/out.tsii"],
-    inputs,
-    output: "/out.tsii",
-  };
-}
+/** How a job's result is read back (jobSpec `result`), from the runtime's own
+ *  file system; "bytes" is runConverter's own way. */
+const READ = {
+  song: (spec) => (py) => ({
+    bytes: py.FS.readFile(spec.output),
+    programs: JSON.parse(new TextDecoder().decode(py.FS.readFile(spec.programs))).programs,
+  }),
+  archive: (spec) => (py) => JSON.parse(new TextDecoder().decode(py.FS.readFile(spec.output))).map((part) => {
+    if (part.stored) return { name: part.name, stored: part.file };
+    const bytes = py.FS.readFile(part.file);
+    py.FS.unlink(part.file);
+    return { name: part.name, bytes };
+  }),
+};
 
 self.onmessage = (e) => {
   const m = e.data;
@@ -256,13 +133,13 @@ self.onmessage = (e) => {
       if (m.t === "taudify" || m.t === "tsar" || m.t === "sfz") await ensureTaudify(py, status);
       if (m.zstd) await ensureShellZstd(py, m.zstd);
       status(spec.label);
-      const out = runConverter(py, { ...spec, onLog: log, release: true });
-      if (m.t === "sfz") {
+      const out = runConverter(py, { ...spec, read: READ[spec.result]?.(spec) ?? null, onLog: log, release: true });
+      if (spec.result === "archive") {
         const parts = out.map((p) => (p.stored ? p : { name: p.name, bytes: p.bytes.slice().buffer }));
         self.postMessage({ t: "done", id: m.id, parts }, parts.filter((p) => p.bytes).map((p) => p.bytes));
         return;
       }
-      if (out.programs) {
+      if (spec.result === "song") {
         const buf = out.bytes.slice().buffer;
         self.postMessage({ t: "done", id: m.id, bytes: buf, programs: out.programs }, [buf]);
         return;

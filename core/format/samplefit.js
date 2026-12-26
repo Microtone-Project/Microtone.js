@@ -226,7 +226,8 @@ function rescaleRight(ms, transform) {
 
 /**
  * samplefit.fit_samples: every sample to the 65535-frame cap, then all of them
- * together into `budget` bytes. In place.
+ * together into `budget` bytes. In place. Returns what the last step resampled
+ * them all by, 1 where they fitted without it.
  * @param samples  [{data, dataR, rate, loopNative, oneShot?, name}] (ratio, synthLoop,
  *                 synthDecay set here)
  * @param loopsOf  (sample) → iterable of [begin, end], every loop an
@@ -320,5 +321,7 @@ export function fitSamples(samples, loopsOf, { budget = SAMPLEBIN_BYTES, forceSy
       ms.ratio *= r;
       if (ms.synthLoop !== null) ms.synthLoop = scaleLoop(ms.synthLoop[0], ms.synthLoop[1], r, ms.data.length - 1);
     }
+    return g;
   }
+  return 1;
 }

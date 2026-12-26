@@ -164,3 +164,56 @@ Steinberg's own GPLv3 download (sdk.steinberg.net); the names match.
   - `zstd_errors.h` sha256 `66a8c3f71d12ea6e797e4f622f31f3f8f81c41b36f48cad4f5de7d8bfb6aac0a`
 - Used by `src/codec.cpp` only: a project's sections packed and unpacked for
   the page.
+
+## FLAC 1.5.0 — `flac/`
+
+- Source: https://github.com/xiph/flac/releases/download/1.5.0/flac-1.5.0.tar.xz,
+  sha256 `f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920`
+  (as Xiph publishes it at https://downloads.xiph.org/releases/flac/SHA256SUMS.txt).
+- Files: what `libFLAC`'s stream decoder needs and nothing of the encoder, Ogg
+  or the metadata editors: ten of `src/libFLAC/*.c` with the two
+  `deduplication/` files they include, `win_utf8_io.c` (Windows), the headers
+  they reach, and `COPYING.Xiph` (BSD-3-Clause; only the command-line tools,
+  which are not here, are under the GPL). Unpatched.
+- Built by CMakeLists.txt with `src/flacread.c` into `microtone-flac`, a small
+  library with one function that the bundled Python loads
+  (`microtone-worker/samplefiles.py`). `FLAC__NO_ASM`: the vector code is the
+  encoder's.
+
+| file | sha256 |
+|---|---|
+| `COPYING.Xiph` | `7866ee98760fc1f0156b4fe6bf530257e02be487ab3fd94e2b63799dd32d6b2c` |
+| `include/FLAC/assert.h` | `f819c5f88e7b6ea1efbcf5476faf4042db65915b519231449b7895e5d16ac539` |
+| `include/FLAC/export.h` | `0020243b53cafd9a9f7f5185c02984e450b74d9318a02e717f8071cebb240a26` |
+| `include/FLAC/format.h` | `7311a9c8e5be7aa44b3f48c0d98c96a6fde937a009ac9d4311d82f01b1b6d512` |
+| `include/FLAC/ordinals.h` | `206c45b8573fd50fec359028e4d69c626a5dfbeb75a53027195704d5f9a60c63` |
+| `include/FLAC/stream_decoder.h` | `375f08a6983ce0f75a00169b114d753965d0176fd95c620ecf265244e61be5f3` |
+| `include/private/bitmath.h` | `687511ca27090c1ff7ff080883a1f629a5e45d732ac2ab596db05e433608bd8f` |
+| `include/private/bitreader.h` | `425fb01e1383d38e19b0c8cd3687292e58c76c2ba447ed18a1bc996f42e5100f` |
+| `include/private/cpu.h` | `623b765b9cfa178ad49e862e0c07ad45825fc78a2ab8b38d25dce425f74b57f1` |
+| `include/private/crc.h` | `bb1a9af109fc678bfdfcb60d28425d2c7fd9b6472589c7026c69755931c38bc7` |
+| `include/private/fixed.h` | `0d1f62c4bdd6ba7652833e1cdd9302f7876d8adfc888335d3cc09cd87394cd3a` |
+| `include/private/float.h` | `8c208a330ccaa8af64c223bfa9cbebb1fdf405344daa6e9c4c33b43b35e27e83` |
+| `include/private/format.h` | `8584f6f273e035b4ecbd71498fad020363f5237b8deb539b002b799851953e6d` |
+| `include/private/lpc.h` | `15dd96d33cca0a271e05cd4f0c414a27a8493a5d0bfcc7be4464f678614baba1` |
+| `include/private/macros.h` | `c65bf4aa24b94a9a9b3ba677ab5b7f5cf1701da95c4fb8dae5cde565b9480e6a` |
+| `include/private/md5.h` | `12a739cb6b87c4ebcd77b4af2ccd9c9d7297b1d912f88bf968b3bcbaeca60cc0` |
+| `include/private/memory.h` | `c551e0a46bd7f3853cce550ba4a84cac457a0179d42e170c8ff63e7ae046c5f9` |
+| `include/protected/stream_decoder.h` | `03427a7e84cab8d5c78da1d2c88824c415a145f30eb785a38372fcb1e2792d26` |
+| `include/share/alloc.h` | `93498f69a58e9f6e34b5addc421ea6c88aadf117937cf746badd3f9f8fb3e23c` |
+| `include/share/compat.h` | `08bb2ab6f787f715c5a3c0da4ce51fa9bfa1c16bc6a33cf7856e53229de0b60a` |
+| `include/share/endswap.h` | `4238d57dbff1b4ec37ef6a2f188b77c12852ac9c9984d11343c9f3dc2eb1dac4` |
+| `include/share/win_utf8_io.h` | `15fc0a9d5e8e9424c6d2c1f75b19172596b651aba62ffa366462a0566c51e0f6` |
+| `src/bitmath.c` | `2828549b728a53b95057648bf47493ea42a5ff09bcc6aa15f99058b67c661abe` |
+| `src/bitreader.c` | `02c05b82e9602e361e6ca361781767d208b65f01730829e2f71948fa3169dd6d` |
+| `src/cpu.c` | `eb55848f2804923a21fba28e41ffd4ce0b27e5257706d7fcd8e0e88cbcb1dcba` |
+| `src/crc.c` | `f68c52d4ef1ba4a554cac155eb056acca9b86f96059fbbf763da773ac223597e` |
+| `src/fixed.c` | `af00d6e403ba9462012505a6cefeb4539922ff38b8eadf91ec55a0b39b2f172d` |
+| `src/format.c` | `3ce4418dab19436e83d1aa622a324241916e88c5829b5b9afb48352c6ad0fa51` |
+| `src/lpc.c` | `7f900f142b3567495147a1a68777b563fbe240186aabdd93c7ec237093895d91` |
+| `src/md5.c` | `c4204332491e5c4e58052a6f565c8f25937ddf38a094a8f5b8ddbf413a351e06` |
+| `src/memory.c` | `eb185f7b5e14f6552ee65fb98b6a642eaf0663a84cec4887ff6c2ad94b1491ce` |
+| `src/stream_decoder.c` | `9a075fbc07ebc19bac6e02bb7e3e1b1e4ca847485e15430d327c6c7130fd1723` |
+| `src/win_utf8_io.c` | `956b698835073a8a9c73fb3e133a531211fadfe09859c71ebd8c36c365a6b7c3` |
+| `src/deduplication/bitreader_read_rice_signed_block.c` | `abaf9793452f60bfa91e6a7e94b2d3f0efbbb81ff683eb76f6649814bf8c8cf8` |
+| `src/deduplication/lpc_compute_autocorrelation_intrin.c` | `2dfd5b204c82b81f75ca31cda4465d42e4a4299105a6fed5f4cf26d07e1a14ea` |

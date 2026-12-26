@@ -171,7 +171,8 @@ def _quiet(msg):
 def fit_samples(samples, loops_of, budget: int = SAMPLE_POOL_MAX,
                 force_synth_loop: bool = False, log=_quiet):
     """Fit every sample of `samples` (the module's description) to the 65535-frame
-    cap, then all of them together into `budget` bytes. In place."""
+    cap, then all of them together into `budget` bytes. In place. Returns what
+    the last step resampled them all by, 1.0 where they fitted without it."""
 
     def _loops(ms):
         """The loops `ms` will be written with, in its CURRENT frames."""
@@ -296,6 +297,8 @@ def fit_samples(samples, loops_of, budget: int = SAMPLE_POOL_MAX,
             if ms.synth_loop is not None:
                 ms.synth_loop = scale_loop(ms.synth_loop[0], ms.synth_loop[1], r,
                                            len(ms.data) - 1)
+        return g
+    return 1.0
 
 
 def capped_frames(frames: int, rate: int, loop_native, loops, force_synth_loop: bool = False) -> int:

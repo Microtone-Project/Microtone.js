@@ -167,6 +167,28 @@ if(NOT MSVC)
   target_compile_options(zstd PRIVATE -O3)
 endif()
 
+# libFLAC's decoder (vendor/flac) behind one function (src/flacread.c): a
+# library of its own, which the bundled Python's sample reader loads
+# (src/converter.h; tools/stage-python.js fetches the Python). Packaged beside
+# the interpreter; a build tree has it beside the app.
+file(GLOB FLAC_SOURCES CONFIGURE_DEPENDS vendor/flac/src/*.c)
+if(NOT WIN32)
+  list(FILTER FLAC_SOURCES EXCLUDE REGEX "win_utf8_io\\.c$")
+endif()
+add_library(microtone-flac MODULE src/flacread.c ${FLAC_SOURCES})
+set_target_properties(microtone-flac PROPERTIES AUTOMOC OFF PREFIX "" C_VISIBILITY_PRESET hidden)
+if(APPLE)
+  set_target_properties(microtone-flac PROPERTIES SUFFIX ".dylib")
+endif()
+target_include_directories(microtone-flac PRIVATE vendor/flac/include vendor/flac/src)
+target_compile_definitions(microtone-flac PRIVATE NDEBUG FLAC__NO_DLL FLAC__NO_ASM FLAC__HAS_OGG=0
+  PACKAGE_VERSION="1.5.0" HAVE_STDINT_H HAVE_INTTYPES_H HAVE_LROUND HAVE_FSEEKO)
+if(NOT MSVC)
+  target_compile_definitions(microtone-flac PRIVATE HAVE_BSWAP16 HAVE_BSWAP32)
+  target_compile_options(microtone-flac PRIVATE -O2)
+  target_link_libraries(microtone-flac PRIVATE m)
+endif()
+
 qt_add_executable(microtone
   src/main.cpp
   src/appserver.cpp src/appserver.h
@@ -178,6 +200,7 @@ qt_add_executable(microtone
   src/diagnostics.cpp src/diagnostics.h src/crashlog.c src/crashlog.h
   src/filestore.cpp src/filestore.h
   src/codec.cpp src/codec.h
+  src/converter.cpp src/converter.h
   src/oldapp.cpp src/oldapp.h
   src/online.cpp src/online.h
   src/minisign.cpp src/minisign.h src/updatekey.h

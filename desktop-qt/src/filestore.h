@@ -79,6 +79,11 @@ class FileStore {
    *  each user-visible folder as the person would write it. */
   QJsonObject describe() const;
 
+  /** The file `path` ("A/B/x.tsar") of a store on the disk, for the shell's
+   *  own use of it (converter.h), or empty: no such store, or a name it would
+   *  not create. */
+  QString pathFor(const QString &store, const QString &path) const;
+
   /** A name the store will create (see above). */
   static bool portableName(const QString &name);
 

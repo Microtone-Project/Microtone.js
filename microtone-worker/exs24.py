@@ -325,10 +325,10 @@ class SampleIndex:
     def __init__(self, root):
         self.by_name, self.by_stem = {}, {}
         for d, dirs, fs in os.walk(root):
-            dirs.sort()
+            dirs[:] = sorted(n for n in dirs if n[0] != '.')  # not .git, nor macOS's ._ files
             for f in sorted(fs):
                 stem, ext = os.path.splitext(f)
-                if ext.lower() not in AUDIO_EXT:
+                if ext.lower() not in AUDIO_EXT or f[0] == '.':
                     continue
                 path = os.path.join(d, f)
                 self.by_name.setdefault(f.lower(), []).append(path)

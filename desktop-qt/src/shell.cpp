@@ -175,10 +175,16 @@ QStringList AppPage::chooseFiles(FileSelectionMode mode, const QStringList &oldF
   const QString filter = nameFilters(acceptedMimeTypes, wordsFor(pageLanguage(this))).join(QStringLiteral(";;"));
   const QString start = oldFiles.isEmpty() ? QString() : oldFiles.first();
   const auto one = [](const QString &path) { return path.isEmpty() ? QStringList() : QStringList{path}; };
+  // What the page is given it knows by name alone; the shell remembers where
+  // it lies, so that a converter reads it there (converter.h).
+  const auto told = [this](const QStringList &paths) {
+    shell_->picked(paths);
+    return paths;
+  };
   switch (mode) {
-    case FileSelectOpen: return one(QFileDialog::getOpenFileName(parent, title, start, filter));
-    case FileSelectOpenMultiple: return QFileDialog::getOpenFileNames(parent, title, start, filter);
-    case FileSelectUploadFolder: return one(QFileDialog::getExistingDirectory(parent, title, start));
+    case FileSelectOpen: return told(one(QFileDialog::getOpenFileName(parent, title, start, filter)));
+    case FileSelectOpenMultiple: return told(QFileDialog::getOpenFileNames(parent, title, start, filter));
+    case FileSelectUploadFolder: return told(one(QFileDialog::getExistingDirectory(parent, title, start)));
     case FileSelectSave: return one(QFileDialog::getSaveFileName(parent, title, start, filter));
   }
   return {};

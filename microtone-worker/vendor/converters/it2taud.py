@@ -73,10 +73,11 @@ import struct
 import sys
 
 from taud_common import (
+    copy_cells,
     TUNING_C9, TUNING_IT, fit_rate,
     resolve_row_jumps, half_up,
     dnv_from_volume64,
-    set_verbose, vprint,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
     image_pool_size, is_image_size,
@@ -597,11 +598,11 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
     # via the file's cwt. Reference: OpenMPT ITTools.cpp, libxmp it_load.c.
     for i, ptr in enumerate(h.smp_ptrs):
         if ptr == 0 or ptr + 0x50 > len(data):
-            vprint(f"  warning: sample {i+1} pointer {ptr:#x} out of range, skipping")
+            warn('silent', f"  warning: sample {i+1} pointer {ptr:#x} out of range, skipping", f'#{i + 1}')
             samples.append(None)
             continue
         if data[ptr:ptr+4] != IT_SMP_MAGIC:
-            vprint(f"  warning: sample {i+1} at {ptr:#x} has bad magic, skipping")
+            warn('silent', f"  warning: sample {i+1} at {ptr:#x} has bad magic, skipping", f'#{i + 1}')
             samples.append(None)
             continue
 
@@ -642,7 +643,8 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
             if s.smp_point + 12 <= len(data):
                 s.opl = bytes(data[s.smp_point:s.smp_point + 12])
             else:
-                vprint(f"  warning: OPL sample '{s.name}' patch out of range, silent")
+                warn('silent', f"  warning: OPL sample '{s.name}' patch out of range, silent",
+                     s.name.strip() or f'#{i + 1}')
             s.length = 0
             samples.append(s)
             continue
@@ -651,7 +653,8 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
         if has_data:
             if s.is_compressed:
                 if not decompress:
-                    vprint(f"  warning: '{s.name}' is IT2.14 compressed, --no-decompress → silent")
+                    warn('silent', f"  warning: '{s.name}' is IT2.14 compressed, --no-decompress → silent",
+                         s.name.strip() or f'#{i + 1}')
                 else:
                     try:
                         is_it215 = bool(s.cvt & 0x04)
@@ -669,11 +672,13 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
                         s.sus_beg = min(s.sus_beg, s.length)
                         s.sus_end = min(s.sus_end, s.length)
                     except Exception as e:
-                        vprint(f"  warning: '{s.name}' decompression failed ({e}), silent")
+                        warn('silent', f"  warning: '{s.name}' decompression failed ({e}), silent",
+                             s.name.strip() or f'#{i + 1}')
             else:
                 byte_len = s.length * (2 if s.is_16bit else 1) * (2 if s.is_stereo else 1)
                 if s.smp_point + byte_len > len(data):
-                    vprint(f"  warning: '{s.name}' sample data out of range, zeroing")
+                    warn('silent', f"  warning: '{s.name}' sample data out of range, zeroing",
+                         s.name.strip() or f'#{i + 1}')
                     s.sample_data = bytes(min(s.length, 256))
                 else:
                     raw = data[s.smp_point : s.smp_point + byte_len]
@@ -1337,11 +1342,11 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         if sub == 0x9:
             return (TOP_NONE, 0, None, None)  # sound control — drop silently
         if sub == 0xA:
-            vprint(f"    dropped SA{val:X} (high offset) at ch{ch} row{row}")
+            if val:                         # SA0 asks for nothing
+                warn('command', f"    dropped SA{val:X} (high offset) at ch{ch} row{row}", 'SAx')
             return (TOP_NONE, 0, None, None)
         if sub == 0xF:
-            vprint(f"    dropped SF{val:X} (MIDI macro) at ch{ch} row{row}")
-            return (TOP_NONE, 0, None, None)
+            return (TOP_NONE, 0, None, None)  # its choice is in the Zxx after it (resolve_it_macros)
         return (TOP_NONE, 0, None, None)
 
     if cmd == EFF_T:
@@ -1409,7 +1414,7 @@ def seed_channel_volumes(cue_patterns: list, chnl_vol: list) -> int:
         elif cell.aux_effect is None:
             cell.aux_effect = (EFF_M, v)
         else:
-            vprint(f"    channel {ch}: no room for its initial volume M{v:02X}")
+            warn('noSlot', f"    channel {ch}: no room for its initial volume M{v:02X}", 'start')
             continue
         seeded += 1
     return seeded
@@ -2146,7 +2151,7 @@ def resolve_it_vibrato(cue_patterns: list, num_channels: int, old_effects: bool)
                     if cell.aux_effect is None:
                         cell.aux_effect = vibrato
                     elif vibrato:
-                        vprint(f"    ch{ch}: no free slot for a volume column's vibrato")
+                        warn('noSlot', f"    ch{ch}: no free slot for a volume column's vibrato", 'vibrato')
                         continue
                 elif slide and plain and vibrato and (vibrato == held or cell.aux_effect is not None):
                     cell.effect, cell.effect_arg = EFF_K, slide
@@ -2449,7 +2454,9 @@ def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict,
                         else:
                             state[kind == 'res'] = min(127, v)
                     if buf is None:
-                        vprint(f"    dropped Z{p:02X} ('{macro}': reads playback state) at ch{ch} row{r}")
+                        warn('command', f"    dropped Z{p:02X} ('{macro}': reads playback state) at ch{ch} row{r}", 'Zxx')
+                    elif buf and not msgs:
+                        warn('command', f"    dropped Z{p:02X} ('{macro}': no filter's) at ch{ch} row{r}", 'Zxx')
                     told = bool(msgs)
                     dropped += not told
                     cell.effect, cell.effect_arg = 0, 0
@@ -2469,6 +2476,8 @@ def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict,
                         cell.aux_effect = (op, want[k])
                     else:
                         dropped += told
+                        if told:
+                            warn('noSlot', f"    ch{ch} row{r}: no free slot for the filter's {'resonance' if k else 'cutoff'}", 'filter')
                         continue
                     has[cur[ch]][k] = want[k]
                 done += told
@@ -2865,9 +2874,9 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
                 elif cell.aux_effect is None or cell.aux_effect[0] == EFF_G:
                     cell.effect, cell.effect_arg, cell.aux_effect = EFF_G, g, (EFF_D, slid)
                 elif cell.effect != EFF_L:
-                    vprint(f"    ch{ch}: no free slot for a volume column's portamento")
+                    warn('noSlot', f"    ch{ch}: no free slot for a volume column's portamento", 'glide')
             elif column and cell.aux_effect is not None:
-                vprint(f"    ch{ch}: no free slot for a volume column's portamento")
+                warn('noSlot', f"    ch{ch}: no free slot for a volume column's portamento", 'glide')
             else:
                 cell.aux_effect = (EFF_G, g)
 
@@ -3080,8 +3089,8 @@ def _remap_bc_effects(chunks: list, chunk_map: list,
                     else:
                         row.effect_arg = it_tgt & 0xFF
     if crossings and warn_label:
-        vprint(f"  warning: {warn_label}: {crossings} Bxx target(s) cross "
-               f"subsong boundary; clamped to cue {default_target}")
+        warn('jumps', f"  warning: {warn_label}: {crossings} Bxx target(s) cross "
+             f"subsong boundary; clamped to cue {default_target}", count=crossings)
 
 
 # ── Ixmp patch builder (multi-sample IT instruments) ─────────────────────────
@@ -3398,7 +3407,8 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
     global_eff = {}           # id(s) → the ratio pass 1 actually applied to s
     if total > SAMPLE_POOL_MAX:
         global_ratio = SAMPLE_POOL_MAX / total
-        vprint(f"  info: sample bin overflow ({total} bytes); resampling all by {global_ratio:.4f}")
+        warn('poolShrunk', f"  info: sample bin overflow ({total} bytes); resampling all by {global_ratio:.4f}",
+             percent=round(100 * global_ratio))
         for _, s in pcm_list:
             if id(s) in global_eff:
                 continue
@@ -3477,7 +3487,7 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
             continue
         n = min(len(s.sample_data), SAMPLE_POOL_MAX - pos)
         if n <= 0:
-            vprint(f"  warning: sample bin full, dropping '{s.name}'")
+            warn('poolFull', f"  warning: sample bin full, dropping '{s.name}'", s.name.strip() or f'#{idx + 1}')
             offsets[idx] = 0; s.length = 0; continue
         sample_bin[pos:pos+n] = s.sample_data[:n]
         offsets[idx] = pos
@@ -3486,7 +3496,8 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         if n == len(s.sample_data):          # a truncated sample is nobody's twin
             by_block.setdefault(s.smp_point, []).append(s)
         if n < len(s.sample_data):
-            vprint(f"  warning: '{s.name}' truncated {len(s.sample_data)} → {n}")
+            warn('poolFull', f"  warning: '{s.name}' truncated {len(s.sample_data)} → {n}",
+                 s.name.strip() or f'#{idx + 1}')
             s.length = n
             s.loop_end = min(s.loop_end, n)
             s.sus_end  = min(s.sus_end,  n)
@@ -3498,7 +3509,8 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         if right:
             nr = min(n, SAMPLE_POOL_MAX - pos)
             if nr < n:
-                vprint(f"  warning: sample bin full, '{s.name}' falls back to mono")
+                warn('poolFull', f"  warning: sample bin full, '{s.name}' falls back to mono",
+                     s.name.strip() or f'#{idx + 1}')
                 s.sample_data_r = b''
             else:
                 sample_bin[pos:pos+nr] = right[:nr]
@@ -3898,7 +3910,7 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
             if op2 == TOP_NONE:
                 op2, arg2 = TOP_S, lfo_s_arg(3, it_vibrato_wave(cell.vib_wave, old_effects)) | cell.vib_wide
             else:
-                vprint(f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform")
+                warn('noSlot', f"    ch{ch_idx} row{r}: no free slot for the vibrato's waveform", 'waveform')
         if cell.trem_wave is not None and op == TOP_R and op2 == TOP_NONE:
             op2, arg2 = TOP_S, lfo_s_arg(4, IT_LFO_WAVES[cell.trem_wave], keep=True)
         if cell.pan_wave is not None and op == TOP_Y:
@@ -4089,7 +4101,8 @@ def _active_channels(h: ITHeader, patterns_rows: list) -> list:
     last = max((i for i in in_use if i not in muted), default=-1)
     active = [i for i in range(last + 1) if i not in muted]
     if len(active) > MAX_VOICES:
-        vprint(f"  warning: {len(active)} active channels; capping at {MAX_VOICES}")
+        warn('lanes', f"  warning: {len(active)} active channels; capping at {MAX_VOICES}",
+             **{'from': len(active), 'to': MAX_VOICES})
         active = active[:MAX_VOICES]
     return active
 
@@ -4215,7 +4228,7 @@ def _build_song_payload(h: ITHeader, patterns_rows_template: list,
         if order >= IT_ORD_END or order >= len(patterns_rows_template):
             continue
         virt_of[pos] = len(pats)
-        pats.append(copy.deepcopy(patterns_rows_template[order]))
+        pats.append(copy_cells(patterns_rows_template[order]))
     pats, virt_of, positions, jump, aside = follow_it_flow(
         pats, virt_of, positions, h.order_list, active_channels, song_label, instruments)
 
@@ -4644,7 +4657,7 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
                                skip_marker=IT_ORD_SKIP)
     if not subsongs:
         # Degenerate file: every order is a terminator. Emit one empty subsong.
-        vprint("  warning: no traversable orders in source; emitting empty song")
+        warn('empty', "  warning: no traversable orders in source; emitting empty song")
         subsongs = [{'entry': 0, 'positions': []}]
     n_songs = len(subsongs)
     if n_songs == 1:
@@ -4808,6 +4821,8 @@ def main():
     ap.add_argument('input',  help='Input .it file')
     ap.add_argument('output', help='Output .taud file')
     ap.add_argument('-v', '--verbose', action='store_true')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-decompress', action='store_true',
                     help='Treat compressed IT samples as silent (debug)')
     ap.add_argument('--no-project-data', action='store_true',
@@ -4854,6 +4869,9 @@ def main():
         print(f"  magic ok: {taud[:8].hex()}", file=sys.stderr)
         sig_off = TAUD_HEADER_SIZE - 14
         print(f"  signature: {taud[sig_off:sig_off+14]}", file=sys.stderr)
+    if args.warnings:
+        print_warnings()
+
 
 if __name__ == '__main__':
     main()

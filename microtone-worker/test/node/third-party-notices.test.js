@@ -23,14 +23,16 @@ function scratch(fn) {
 
 const vars = {
   VERSION: "1.2.3", QT_VERSION: "6.11.3", QT_SERIES: "6.11",
-  RTAUDIO_VERSION: "6.0.1", RTMIDI_VERSION: "6.1.0", MONOCYPHER_VERSION: "4.0.2", ZSTD_VERSION: "1.5.7", LINUX_LIBRARIES: "(the libraries)",
+  RTAUDIO_VERSION: "6.0.1", RTMIDI_VERSION: "6.1.0", MONOCYPHER_VERSION: "4.0.2", ZSTD_VERSION: "1.5.7",
+  FLAC_VERSION: "1.5.0", PYTHON_VERSION: "3.14.11", PYTHON_RELEASE: "20261215", NUMPY_VERSION: "2.5.5", LINUX_LIBRARIES: "(the libraries)",
 };
 
 test("each platform's notices keep their own sections and no marker or placeholder", () => {
   const text = Object.fromEntries(["windows", "macos", "linux"].map((p) => [p, render(template, vars, p)]));
   for (const [platform, t] of Object.entries(text)) {
     assert.ok(!/\{\{|\}\}|@[A-Z_]+@/.test(t), `${platform}: a marker or placeholder is left`);
-    for (const must of ["Qt 6.11.3", "RtAudio 6.0.1", "RtMidi 6.1.0", "Monocypher 4.0.2", "Zstandard 1.5.7", "licences/qtwebengine-third-party.txt", "LGPL-3.0.txt"]) {
+    for (const must of ["Qt 6.11.3", "RtAudio 6.0.1", "RtMidi 6.1.0", "Monocypher 4.0.2", "Zstandard 1.5.7", "FLAC 1.5.0",
+      "Python 3.14.11 and NumPy 2.5.5", "licences/qtwebengine-third-party.txt", "LGPL-3.0.txt"]) {
       assert.ok(t.includes(must), `${platform} names ${must}`);
     }
   }
@@ -38,6 +40,8 @@ test("each platform's notices keep their own sections and no marker or placehold
   assert.ok(!text.linux.includes("Steinberg") && !text.macos.includes("Steinberg"), "ASIO is Windows' alone");
   assert.ok(text.linux.includes("(the libraries)") && !text.windows.includes("(the libraries)"));
   assert.ok(text.macos.includes("codesign") && !text.windows.includes("codesign"));
+  assert.ok(text.windows.includes("python, beside microtone.exe") && text.macos.includes("python-arm64") && text.linux.includes("\nlib/python.\n"));
+  assert.ok(text.linux.includes("OpenSSL") && !/OpenSSL .*\n?.*inside the interpreter/.test(text.windows), "Windows' OpenSSL is a file, and left out");
   // The contents list and the headings agree, whatever the platform.
   for (const [platform, t] of Object.entries(text)) {
     const listed = [...t.matchAll(/^ {2}(\d+)\. (.+)$/gm)].map((m) => `${m[1]}. ${m[2]}`);
@@ -50,7 +54,7 @@ test("each platform's notices keep their own sections and no marker or placehold
 
 test("every library vendored for the desktop app has a section", () => {
   const vendored = [...vendor.matchAll(/^## (\S+) (\S+)/gm)].map((m) => ({ name: m[1], version: m[2] }));
-  assert.ok(vendored.length >= 4, "VENDOR-VERSIONS.md names RtAudio, RtMidi, Monocypher and Zstandard");
+  assert.ok(vendored.length >= 5, "VENDOR-VERSIONS.md names RtAudio, RtMidi, Monocypher, Zstandard and FLAC");
   for (const { name } of vendored) {
     assert.ok(template.includes(name), `desktop-qt/licences/THIRD-PARTY-NOTICES.txt says nothing of ${name}`);
   }
@@ -61,6 +65,7 @@ test("every library vendored for the desktop app has a section", () => {
     assert.equal(readFileSync(join(dir, "licences", "RtMidi-LICENSE.txt"), "utf8"), read("vendor/rtmidi/LICENSE"));
     assert.equal(readFileSync(join(dir, "licences", "Monocypher-LICENCE.md"), "utf8"), read("vendor/monocypher/LICENCE.md"));
     assert.equal(readFileSync(join(dir, "licences", "Zstandard-LICENSE.txt"), "utf8"), read("vendor/zstd/LICENSE"));
+    assert.equal(readFileSync(join(dir, "licences", "FLAC-COPYING.Xiph.txt"), "utf8"), read("vendor/flac/COPYING.Xiph"));
     const notice = readFileSync(join(dir, "THIRD-PARTY-NOTICES.txt"), "utf8");
     for (const { name, version } of vendored) assert.ok(notice.includes(`${name} ${version}`), `${name} ${version} in the notices`);
     assert.ok(notice.startsWith("﻿"), "Windows' copy has a byte-order mark");

@@ -15,7 +15,9 @@
 // (SharedArrayBuffer), with OPFS; the file store (~/Microtone, here a
 // folder of the test's own) takes a 40 MB project and gives it back; the
 // shell's Zstandard packs a sample pool that the page's own decoder unpacks
-// and it unpacks itself, and refuses a damaged one; what an
+// and it unpacks itself, and refuses a damaged one; the app's own Python makes
+// a folder of instruments (WAV and FLAC) into the archive the page's Pyodide
+// makes of it; what an
 // earlier desktop app kept (a store laid out as WebKit keeps it) comes over
 // into that folder and the page says so; online projects reach the site
 // through the app (one GET of https://microtone.cc/api/online/me: TLS works
@@ -35,6 +37,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeSfzLibrary } from "../../microtone-worker/test/fixtures/sfz.js";
 
 const REPO = new URL("../../", import.meta.url);
 const args = process.argv.slice(2);
@@ -203,6 +206,62 @@ if (!target) {
   report.checks.codec = report.codec?.packed && report.codec.back && report.codec.refused
     ? "ok" : `the shell's Zstandard failed: ${JSON.stringify(report.codec)}`;
 
+  // The app's own Python (converter.h): a folder of instruments, FLAC samples
+  // among them, made into an archive by it and by the page's Pyodide. The two
+  // agree on everything but, now and then, a last bit of the system's libm, so
+  // whether they are the same to the byte is told and not judged.
+  const library = makeSfzLibrary().map((f) => ({ path: f.path, bytes: Buffer.from(f.bytes).toString("base64") }));
+  for (const name of ["mono16-loop.flac", "stereo24.flac"]) {
+    library.push({ path: `Lib/Flac/${name}`, bytes: readFileSync(new URL(`microtone-worker/test/fixtures/samples/${name}`, REPO)).toString("base64") });
+  }
+  library.push({ path: "Lib/Flac/flac.sfz", bytes: Buffer.from(
+    "<region> sample=mono16-loop.flac key=60\n<region> sample=stereo24.flac key=62\n").toString("base64") });
+  report.convert = await ev(`(async () => {
+    const { convert } = window.__MICROTONE_NATIVE__;
+    if (!convert?.api) return { error: "the shell has no Python" };
+    const { runInShell } = await import("/src/convert/native-convert.js");
+    const { openTsar } = await import("/core/format/tsar.js");
+    const files = ${JSON.stringify(library)}.map((f) => ({
+      path: f.path, file: new File([Uint8Array.from(atob(f.bytes), (c) => c.charCodeAt(0))], f.path.split("/").pop()) }));
+    const job = { t: "sfz", root: "Lib", name: "Lib", files, exs: false };
+    try {
+      const said = [];
+      const t0 = performance.now();
+      const made = await runInShell(job, { onStatus: (line) => said.push(line) });
+      if (!made) return { error: "Python did not do it: see the app's log" };
+      const t1 = performance.now();
+      const mine = new Uint8Array(made.parts[0].bytes);
+      const theirs = await new Promise((resolve, reject) => {
+        const w = new Worker("/src/convert/convert.worker.js", { type: "module" });
+        w.onmessage = ({ data }) => {
+          if (data.t === "done") resolve(new Uint8Array(data.parts[0].bytes));
+          else if (data.t === "error") reject(new Error(data.message));
+        };
+        w.postMessage({ ...job, id: 1 });
+      });
+      const t2 = performance.now();
+      const ask = (path, body) => fetch(convert.api + "/" + path, { method: "POST", body: body && JSON.stringify(body) });
+      const { id } = await (await ask("job")).json();
+      let refused = true;
+      for (const body of [{ script: "../x.py", argv: [] }, { script: "sf2tsar.py", argv: ["/etc/hosts"] }, { script: "sf2tsar.py", argv: ["-o/tmp/x"] },
+                          { script: "sf2tsar.py", argv: [{ job: "../x" }] }, { script: "sf2tsar.py", argv: [{ store: "soundfonts", path: "../x" }] },
+                          { script: "sf2tsar.py", argv: [{ picked: 0 }] }]) {
+        refused &&= (await ask("job/" + id + "?run", body)).status === 400;
+      }
+      await fetch(convert.api + "/job/" + id, { method: "DELETE" });
+      const [a, b] = await Promise.all([mine, theirs].map((x) => openTsar(x)));
+      return { python: convert.python, numpy: convert.numpy, flac: convert.flac && !said.some((l) => l.includes("libFLAC")),
+               programs: a.programs.length, samples: a.samples.length,
+               agree: a.programs.length === b.programs.length && a.samples.length === b.samples.length && mine.length === theirs.length,
+               identical: mine.length === theirs.length && mine.every((v, i) => v === theirs[i]),
+               refused, ms: Math.round(t1 - t0), inPageMs: Math.round(t2 - t1) };
+    } catch (err) {
+      return { error: String(err) };
+    }
+  })()`);
+  report.checks.convert = report.convert?.flac && report.convert.refused && report.convert.programs > 0 && report.convert.agree
+    ? "ok" : `the app's own Python failed: ${JSON.stringify(report.convert)}`;
+
   // What the earlier app kept: in the folder, and said once.
   report.oldApp = await ev(`(async () => {
     const c = await import("/src/storage/carry-over.js");
@@ -236,7 +295,7 @@ if (!target) {
   if (!audio?.native) {
     report.checks.audio = "no native audio (no output device?): the page plays through Web Audio";
     ws.close();
-    const quiet = ["page", "files", "codec", "oldApp", "online"].every((k) => report.checks[k] === "ok");
+    const quiet = ["page", "files", "codec", "convert", "oldApp", "online"].every((k) => report.checks[k] === "ok");
     finish(quiet ? 3 : 1);
   } else {
     report.checks.audio = audio.playing ? "ok" : "the song is not playing";

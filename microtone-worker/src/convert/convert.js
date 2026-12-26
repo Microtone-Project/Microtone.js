@@ -1,8 +1,11 @@
 // Main-thread conversion API. convertToTaud() lazily spawns the module
 // worker (which lazily boots Pyodide) and resolves with .taud container
-// bytes ready for the normal loadBytes path.
+// bytes ready for the normal loadBytes path. The desktop app has a Python of
+// its own, which is asked first (native-convert.js); the worker does what
+// that does not.
 
-import { converterFor } from "./convert-core.js";
+import { converterFor, warningsOf } from "./convert-core.js";
+import { runInShell } from "./native-convert.js";
 import { ZSTD_URL } from "../../core/format/native-codec.js";
 
 export { converterFor };
@@ -46,8 +49,11 @@ function ensureWorker() {
  * @param fileName  original name (extension selects the converter)
  * @param bytes     Uint8Array of the file
  * @param opts.sf2  {name, bytes} soundfont (.mid/.midi need it or `tsar`)
- * @param opts.tsar  {name, blob}: a Taud Sound Archive instead of `sf2`, read
- *                  where it lies. The promise then resolves with {tpif,
+ * @param opts.tsar  {name, blob, fetchBlob?, place?}: a Taud Sound Archive
+ *                  instead of `sf2`, read where it lies: `blob`, or what
+ *                  `fetchBlob()` gets when that is null, or for the desktop
+ *                  app's Python the library's file `place` ({store, path}).
+ *                  The promise then resolves with {tpif,
  *                  programs}: the song alone and the archive's programs it
  *                  plays, slot by slot — src/doc/tsarbank.js lays the song
  *                  over them (songOverArchive).
@@ -68,48 +74,62 @@ function ensureWorker() {
  *                          note onsets onto that grid
  * @param opts.quantiseStrength  MIDI: 0..100, how far each onset moves
  * @param opts.onStatus  (line) => void progress stream
+ * @param opts.onWarnings  (list) => void, once, before the promise resolves:
+ *                         what the song lost on the way (warningsOf's list,
+ *                         never empty; ui/popups/convwarnings.js has the words)
  */
-export function convertToTaud(fileName, bytes,
-                              { sf2 = null, tsar = null, banks = null, rpb = null, trimPatches = false,
-                                stereoSamples = false, keepDuplicatePatterns = false,
-                                realign = null, quantise = null, quantiseStrength = 100,
-                                onStatus = null } = {}) {
+export async function convertToTaud(fileName, bytes,
+                                    { sf2 = null, tsar = null, banks = null, rpb = null, trimPatches = false,
+                                      stereoSamples = false, keepDuplicatePatterns = false,
+                                      realign = null, quantise = null, quantiseStrength = 100,
+                                      onStatus = null, onWarnings = null } = {}) {
+  let warnings = [];   // the last report counts: the worker may do again what the shell gave up
+  const line = (text) => {
+    const said = warningsOf(text);
+    if (said) warnings = said;
+    else onStatus?.(text);
+  };
+  const done = (out) => {
+    if (warnings.length) onWarnings?.(warnings);
+    return out;
+  };
+  const job = { t: "convert", fileName, bytes, sf2, tsar, banks, rpb, trimPatches, stereoSamples,
+                keepDuplicatePatterns, realign, quantise, quantiseStrength };
+  const made = await runInShell(job, { onStatus: line });
+  if (made) {
+    return done(made.programs ? { tpif: new Uint8Array(made.bytes), programs: made.programs } : new Uint8Array(made.bytes));
+  }
+  const transfer = [];
+  const sent = (from) => {        // a copy: the worker takes it over, the caller keeps its own
+    const buf = from.slice().buffer;
+    transfer.push(buf);
+    return buf;
+  };
+  const msg = { ...job, bytes: sent(bytes), sf2: sf2 && { name: sf2.name, bytes: sent(sf2.bytes) },
+                tsar: tsar && { name: tsar.name, blob: tsar.blob ?? await tsar.fetchBlob() },
+                banks: banks?.map((b) => ({ name: b.name, bytes: sent(b.bytes) })) ?? null };
+  return done(await inWorker(msg, transfer, line));
+}
+
+/** A job of the shared worker's: resolves with its "done". */
+function inWorker(msg, transfer, onStatus) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
     pending.set(id, { resolve, reject, onStatus });
-    const buf = bytes.slice().buffer;
-    const msg = { t: "convert", id, fileName, bytes: buf, rpb, trimPatches,
-                  stereoSamples, keepDuplicatePatterns, realign,
-                  quantise, quantiseStrength, zstd: ZSTD_URL };
-    const transfer = [buf];
-    if (sf2) {
-      const sfBuf = sf2.bytes.slice().buffer;
-      msg.sf2 = { name: sf2.name, bytes: sfBuf };
-      transfer.push(sfBuf);
-    }
-    if (tsar) msg.tsar = { name: tsar.name, blob: tsar.blob };
-    if (banks?.length) {
-      msg.banks = banks.map((b) => {
-        const buf = b.bytes.slice().buffer;
-        transfer.push(buf);
-        return { name: b.name, bytes: buf };
-      });
-    }
-    ensureWorker().postMessage(msg, transfer);
+    ensureWorker().postMessage({ ...msg, id, zstd: ZSTD_URL }, transfer);
   });
 }
 
-function bankRequest(msg, onStatus) {
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject, onStatus });
-    ensureWorker().postMessage({ ...msg, id, zstd: ZSTD_URL }, [msg.bytes]);
-  });
+async function bankRequest(msg, onStatus) {
+  const made = await runInShell(msg, { onStatus });
+  if (made) return new Uint8Array(made.bytes);
+  const bytes = msg.bytes.slice().buffer;
+  return inWorker({ ...msg, bytes }, [bytes], onStatus);
 }
 
 /** List an .sf2's presets: [{bank, program, name}] (bank 128 = drum kits). */
 export async function listSf2Presets(sf2Bytes, { onStatus = null } = {}) {
-  const out = await bankRequest({ t: "sf2", mode: "list", bytes: sf2Bytes.slice().buffer }, onStatus);
+  const out = await bankRequest({ t: "sf2", mode: "list", bytes: sf2Bytes }, onStatus);
   return JSON.parse(new TextDecoder().decode(out));
 }
 
@@ -120,7 +140,7 @@ export async function listSf2Presets(sf2Bytes, { onStatus = null } = {}) {
  */
 export function buildSf2Bank(sf2Bytes, selection, { bpm = 125, stereo = false, onStatus = null } = {}) {
   return bankRequest(
-    { t: "sf2", mode: "build", bytes: sf2Bytes.slice().buffer, selection, bpm, stereo },
+    { t: "sf2", mode: "build", bytes: sf2Bytes, selection, bpm, stereo },
     onStatus,
   );
 }
@@ -128,7 +148,7 @@ export function buildSf2Bank(sf2Bytes, selection, { bpm = 125, stereo = false, o
 /** List an AdLib .BNK's patches: [{index, name}], bank order. `index` is what
  *  buildBnkBank's selection addresses by (BNK names are not unique). */
 export async function listBnkPresets(bnkBytes, { onStatus = null } = {}) {
-  const out = await bankRequest({ t: "bnk", mode: "list", bytes: bnkBytes.slice().buffer }, onStatus);
+  const out = await bankRequest({ t: "bnk", mode: "list", bytes: bnkBytes }, onStatus);
   return JSON.parse(new TextDecoder().decode(out));
 }
 
@@ -139,23 +159,32 @@ export async function listBnkPresets(bnkBytes, { onStatus = null } = {}) {
  */
 export function buildBnkBank(bnkBytes, selection, { onStatus = null } = {}) {
   return bankRequest(
-    { t: "bnk", mode: "build", bytes: bnkBytes.slice().buffer, selection },
+    { t: "bnk", mode: "build", bytes: bnkBytes, selection },
     onStatus,
   );
 }
 
 /**
- * Convert an .sf2 with sf2tsar.py → the bytes of its Taud Sound Archive (the
- * File view's Soundfonts tab): every preset a program, every sample whole. `source` is the file name the soundfont came as (the archive's
- * provenance). A worker of its own, as taudifySoundfont below; `bytes`' buffer
- * is TRANSFERRED when the view spans it whole.
+ * Convert an .sf2 with sf2tsar.py into a Taud Sound Archive (the File view's
+ * Soundfonts tab), every preset a program, every sample whole → [{name,
+ * bytes}], one part as sfzSoundfonts gives it. `data` is the soundfont: its
+ * File, read only by whoever converts it, or its bytes, whose buffer is
+ * TRANSFERRED when the view spans it whole. `source` is the file name it came
+ * as (the archive's provenance), `name` the part's. A worker of its own, as
+ * taudifySoundfont below. With `store` (opfs.soundfontStoreBase) the desktop
+ * app's own Python writes the archive there, and the part is {name, stored}.
  */
-export function tsarSoundfont(bytes, source, { onStatus = null, onProgress = null, signal = null } = {}) {
-  const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-  const buf = whole ? bytes.buffer : bytes.slice().buffer;
-  return soundfontJob({ t: "tsar", id: 1, bytes: buf, source }, [buf], { onStatus, onProgress, signal })
-    .then((m) => new Uint8Array(m.bytes));
+export async function tsarSoundfont(data, source, name, { store = null, onStatus = null, onProgress = null, signal = null } = {}) {
+  const made = await runInShell({ t: "tsar", bytes: data, source, name, store: !!store }, { onStatus, onProgress, signal });
+  if (made) return made.parts ?? [{ name, bytes: new Uint8Array(made.bytes) }];
+  const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+  const buf = wholeBuffer(bytes);
+  const m = await soundfontJob({ t: "tsar", id: 1, bytes: buf, source }, [buf], { onStatus, onProgress, signal });
+  return [{ name, bytes: new Uint8Array(m.bytes) }];
 }
+
+/** The buffer of a view that spans it whole, else a copy's. */
+const wholeBuffer = (b) => (b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer);
 
 /**
  * Convert an .sf2 with sf2taudify.py → the bytes of its .taud.sf2.gz (the File
@@ -167,8 +196,7 @@ export function tsarSoundfont(bytes, source, { onStatus = null, onProgress = nul
  * view spans it whole — the caller gives it up.
  */
 export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, signal = null } = {}) {
-  const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-  const buf = whole ? bytes.buffer : bytes.slice().buffer;
+  const buf = wholeBuffer(bytes);
   return soundfontJob({ t: "taudify", id: 1, bytes: buf }, [buf], { onStatus, onProgress, signal })
     .then((m) => new Uint8Array(m.bytes));
 }
@@ -185,9 +213,11 @@ export function taudifySoundfont(bytes, { onStatus = null, onProgress = null, si
  * opfs.soundfontStoreBase) the worker writes the archive there itself and a
  * part is {name, stored}: its path in the store, under converting/.
  */
-export function sfzSoundfonts(files, root, name, { exs = false, store = null, onStatus = null, onProgress = null, signal = null } = {}) {
-  return soundfontJob({ t: "sfz", id: 1, root, name, files, exs, store }, [], { onStatus, onProgress, signal })
-    .then((m) => m.parts.map((p) => (p.stored ? p : { name: p.name, bytes: new Uint8Array(p.bytes) })));
+export async function sfzSoundfonts(files, root, name, { exs = false, store = null, onStatus = null, onProgress = null, signal = null } = {}) {
+  const job = { t: "sfz", root, name, files, exs };
+  const { parts } = await runInShell({ ...job, store: !!store }, { onStatus, onProgress, signal })
+    ?? await soundfontJob({ ...job, id: 1, store }, [], { onStatus, onProgress, signal });
+  return parts.map((p) => (p.stored ? p : { name: p.name, bytes: new Uint8Array(p.bytes) }));
 }
 
 function soundfontJob(message, transfer, { onStatus, onProgress, signal }) {

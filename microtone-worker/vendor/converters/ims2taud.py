@@ -40,7 +40,7 @@ import struct
 import sys
 
 from taud_common import (
-    set_verbose, vprint,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEINST_SIZE, PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX,
     NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -533,8 +533,8 @@ def build_cells(song, seq, row_ticks, speed, slot_of, level_of, num_voices):
             if writes and cell.eff2 == TOP_NONE:      # format 3: the second effect too
                 cell.eff2, cell.arg2 = writes.pop(0)
         if writes:
-            vprint(f"  warning: row {row} had no free effect column for a "
-                   f"tempo change")
+            warn('noSlot', f"  warning: row {row} had no free effect column for a "
+                 f"tempo change", 'tempo')
     return cells, last_row + 1
 
 
@@ -593,8 +593,9 @@ def assemble_taud(song, banks, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_da
     tick_beat = song['tick_beat']
     if tick_beat / row_ticks > MAX_ROWS_PER_BEAT:
         coarse = max(1, round(tick_beat / MAX_ROWS_PER_BEAT))
-        vprint(f"  warning: {tick_beat // row_ticks} rows a beat is too fine; "
-               f"quantising to {tick_beat // coarse}")
+        warn('grid', f"  warning: {tick_beat // row_ticks} rows a beat is too fine; "
+             f"quantising to {tick_beat // coarse}",
+             **{'from': tick_beat // row_ticks, 'to': tick_beat // coarse})
         row_ticks = coarse
     speed, bpm = speed_bpm_for(row_seconds(song, song['tempo'], row_ticks), song['tempo'])
     vprint(f"  grid: {row_ticks} ticks a row ({tick_beat / row_ticks:g} rows a beat), "
@@ -616,8 +617,8 @@ def assemble_taud(song, banks, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_da
         patch, name = patch_of(idx, role)
         if patch is None:
             # FILE_FORMATS §1.4: IMPLAY plays the driver's built-in timbre.
-            vprint(f"  warning: patch '{name or idx}' is in no bank; "
-                   f"using IMPLAY's built-in {role} default")
+            warn('bank', f"  warning: patch '{name or idx}' is in no bank; "
+                 f"using IMPLAY's built-in {role} default", str(name or f'#{idx}'))
             patch = default_patch(role)
         entry = {'patch': patch, 'kind': role, 'name': name or f'patch {idx}'}
         if role in opl.PARTNER_ROLE:
@@ -633,8 +634,8 @@ def assemble_taud(song, banks, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_da
         entries.append(entry)
         keys.append(key)
     if len(entries) > opl.MAIN_SLOTS:
-        vprint(f"  warning: {len(entries)} instruments > {opl.MAIN_SLOTS} "
-               f"slots; dropping the least used")
+        warn('instruments', f"  warning: {len(entries)} instruments > {opl.MAIN_SLOTS} "
+             f"slots; dropping the least used", **{'from': len(entries), 'to': opl.MAIN_SLOTS})
         order = sorted(range(len(entries)), key=lambda i: -usage[keys[i]])
         keep = set(order[:opl.MAIN_SLOTS])
         entries = [e for i, e in enumerate(entries) if i in keep]
@@ -661,8 +662,8 @@ def assemble_taud(song, banks, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_da
         # A handful of corpus files carry a bogus tail — one puts its last event
         # three hours in — and a song longer than the cue sheet is better
         # truncated than refused.  The grid stays where the composer put it.
-        vprint(f"  warning: {num_cues} cues is past the {NUM_CUES} the cue "
-               f"sheet holds; truncating the song")
+        warn('cut', f"  warning: {num_cues} cues is past the {NUM_CUES} the cue "
+             f"sheet holds; truncating the song")
         num_cues = NUM_CUES
 
     blank = Cell().pack()
@@ -683,8 +684,8 @@ def assemble_taud(song, banks, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_da
         # limit; when even that is not enough there is nothing left but to keep
         # less of it.
         num_cues = max(1, num_cues // 2)
-        vprint(f"  warning: {num_patterns} distinct patterns is past the "
-               f"{NUM_PATTERNS_MAX} limit; keeping {num_cues} cues")
+        warn('cut', f"  warning: {num_patterns} distinct patterns is past the "
+             f"{NUM_PATTERNS_MAX} limit; keeping {num_cues} cues")
     vprint(f"  patterns: {orig} → {num_patterns} unique")
 
     sheet = bytearray(NUM_CUES * CUE_SIZE)
@@ -754,6 +755,8 @@ def main():
     ap.add_argument('-v', '--verbose', action='store_true')
     ap.add_argument('--mixingvol', type=int, default=DEFAULT_MIXING_VOL,
                     dest='mixing_vol', help='Song mixing volume, 0…255')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-project-data', action='store_true',
                     help='Omit the title / instrument / sample name section')
     args = ap.parse_args()
@@ -774,13 +777,15 @@ def main():
             banks.append(opl.parse_bnk(f.read()))
         vprint(f"  bank '{path}': {len(banks[-1]['patches'])} patches")
     if not banks:
-        vprint("  warning: no bank given; every patch will be silent")
+        warn('noSound', "  warning: no bank given; every patch will be silent")
 
     taud = assemble_taud(song, banks, mixing_vol=args.mixing_vol,
                          with_project_data=not args.no_project_data)
     with open(args.output, 'wb') as f:
         f.write(taud)
     print(f"wrote {len(taud)} bytes to '{args.output}'")
+    if args.warnings:
+        print_warnings()
 
 
 if __name__ == '__main__':

@@ -427,7 +427,10 @@ test("programs fitted together into a budget: every sample shrunk by one ratio, 
   const whole = room(await programBanks(arc, all, { fold: false }));
   const budget = Math.floor(whole / 3);
   const logs = [];
-  const fitted = await programBanks(arc, all, { fold: false, budget, log: (m) => logs.push(m) });
+  const shrunk = [];
+  const fitted = await programBanks(arc, all, { fold: false, budget, log: (m) => logs.push(m), onShrunk: (r) => shrunk.push(r) });
+  assert.ok(shrunk.length === 1 && shrunk[0] > 0.2 && shrunk[0] < 1, `told once, by how much: ${shrunk}`);
+  await programBanks(arc, all, { fold: false, onShrunk: () => assert.fail("they fit a whole pool") });
   const used = room(fitted);
   assert.ok(used <= budget && used > budget * 0.9, `${used} of ${budget}`);
   // the same programs through tsarBank, budget given: one bank, within it
@@ -686,7 +689,7 @@ const TURNS = {
 `,
   // the second turn split where the first is not, and reaching a key the
   // first never plays (which once fell out of the program)
-  split: `<group> seq_length=2 pitch_keytrack=0
+  split: `<group> seq_length=2
 <region> seq_position=1 lokey=60 hikey=64 sample=a.wav
 <region> seq_position=2 lokey=60 hikey=62 sample=b.wav
 <region> seq_position=2 lokey=63 hikey=66 sample=c.wav
@@ -824,6 +827,68 @@ test("a sample recorded above 65535 Hz keeps its pitch: octaves of the rate go i
   for (let slot = 1; slot < 1024; slot++) { const o = i.length - 262144 + slot * 256; if (dv.getUint16(o + 4, true) && dv.getUint16(o + 6, true)) rates.push([dv.getUint16(o + 6, true), dv.getInt16(o + 184, true)]); }
   assert.ok(rates.length > 0);
   for (const [rate, detune] of rates) assert.ok(Math.abs(rate * 2 ** (detune / 4096) / 96000 - 1) < 1e-4, `${rate} Hz, detune ${detune}`);
+});
+
+/** The pitch MIDI key `key` sounds at in a bank's instrument $01, in cents from its
+ *  sample's own (every alternative's, as one list): its patches', else the record's. */
+function keyCents(bank, key) {
+  const at = 0x5000 + ((key - 60) * 4096) / 12;
+  const ix = bank.ixmp.find((e) => (e.instId & 0x3ff) === 1);
+  const on = (ix ? parsePatchesBlob(ix.blob) : []).filter((p) => p.pitchStart <= at && at <= p.pitchEnd);
+  const i = bank.sampleInstImage, rec = new DataView(i.buffer, i.byteOffset).getInt16(SAMPLEBIN_SIZE + 256 + 184, true);
+  return (on.length ? on.map((p) => p.sampleDetune) : [rec]).map((d) => ((at - 0x5000 + d) * 1200) / 4096);
+}
+
+test("scaleTuning: every key of a soundfont's zone at its own pitch, a preset's added to its instrument's", async () => {
+  const bytes = makeStereoSf2({ spacing: true, level: 30000 });
+  const arc = await openTsar(runConverter(py, {
+    script: SF2TSAR_SOURCE, argv: tsarArgv("/s.sf2", "/s.tsar", "spacing.sf2"),
+    inputs: [{ path: "/s.sf2", bytes }], output: "/s.tsar", onLog: quiet, cleanup: ["/s.tsar.taud.sf2.tmp"],
+  }));
+  for (const [program, name, perKey] of [[4, "spread", 50], [5, "narrowed", 10]]) {
+    const built = parseTaud(runConverter(py, {
+      script: SF2BANK_SOURCE, argv: ["build", "/in.sf2", "/sel.json", "/out.tsii", "--bpm", "125"],
+      inputs: [{ path: "/in.sf2", bytes },
+               { path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify([[0, program]])) }],
+      output: "/out.tsii", onLog: quiet,
+    }));
+    const i = arc.programs.findIndex((p) => p.name === name);
+    const bank = await programBank(arc, i, { bpm: 125, fold: true });
+    assert.deepEqual(bankDiff(bank, built), [], `${name}: the archive's program is the conversion's`);
+    for (let key = 36; key <= 84; key++) {
+      const want = -300 + (key <= 60 ? (key - 60) * perKey : 0);
+      const [got] = keyCents(bank, key);
+      assert.ok(Math.abs(got - want) < 0.2, `${name}, key ${key}: ${got} cents, not ${want}`);
+    }
+  }
+});
+
+test("SFZ pitch_keytrack: every key at its own pitch, downwards too, and no more patches than that takes", async () => {
+  const region = (track) => `<region> lokey=48 hikey=72 pitch_keycenter=60 pitch_keytrack=${track}`;
+  const arc = await archiveOf("Track", folder("Track", {
+    whole: `${region(100)} sample=a.wav\n`,
+    nearly: `${region(99)} sample=a.wav\n`,
+    half: `${region(50)} sample=a.wav\n`,
+    down: `${region(-100)} sample=a.wav\n`,
+    fixed: `${region(0)} sample=a.wav\n`,
+    turns: `${region(50)} seq_length=2 seq_position=1 sample=a.wav\n${region(50)} seq_length=2 seq_position=2 tune=7 sample=b.wav\n`,
+  }, ["a", "b"]));
+  assert.ok(!/keytrack/.test(arc.comment ?? ""), "nothing is said to be left out");
+  const patches = {};
+  for (const [name, perKey, turns] of [["whole", 100, [0]], ["nearly", 99, [0]], ["half", 50, [0]], ["down", -100, [0]],
+    ["fixed", 0, [0]], ["turns", 50, [0, 7]]]) {
+    const bank = await programBank(arc, arc.programs.findIndex((p) => p.name.endsWith(name)), { bpm: 125 });
+    for (let key = 48; key <= 72; key++) {
+      const got = keyCents(bank, key);
+      assert.equal(got.length, turns.length, `${name}, key ${key}: ${turns.length} alternatives`);
+      turns.forEach((tune, k) => assert.ok(Math.abs(got[k] - tune - (key - 60) * perKey) < 0.7,
+        `${name}, key ${key}: ${got[k]} cents, not ${tune + (key - 60) * perKey}`));
+    }
+    const ix = bank.ixmp.find((e) => (e.instId & 0x3ff) === 1);
+    patches[name] = ix ? parsePatchesBlob(ix.blob).length : 0;
+  }
+  // one of a program's patches is its record's; a cent a key is within reach of a neighbour
+  assert.deepEqual(patches, { whole: 0, nearly: 12, half: 24, down: 24, fixed: 24, turns: 50 });
 });
 
 // ── Trimmed to the song: what Trim asks for, and what a full pool gets ──

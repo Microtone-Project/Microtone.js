@@ -8,7 +8,9 @@ duplicate verbatim.
 """
 
 import bisect
+import functools
 import gzip as _gzip
+import json
 import math
 import struct
 import sys
@@ -25,12 +27,39 @@ except ImportError:
 VERBOSE = False
 
 def set_verbose(b: bool) -> None:
+    """The first thing every compiler's main does: a run begins, with nothing
+    lost yet (the browser's Python keeps this module from one to the next)."""
     global VERBOSE
     VERBOSE = bool(b)
+    WARNINGS.clear()
 
 def vprint(*a, **kw) -> None:
     if VERBOSE:
         print(*a, **kw, file=sys.stderr)
+
+WARNINGS = {}                # kind → {kind, count, of: {what: how often}, …facts}
+
+def warn(kind: str, line: str, of=None, count: int = 1, **facts) -> None:
+    """Something of the song is lost: `line` goes to the log as vprint's do, and
+    the tally keeps it for print_warnings. `kind` and `of` (a sample's name, a
+    command, or a slot's key) are what the app has words for: a new one goes
+    into src/ui/popups/convwarnings.js too, and `facts` are the numbers those
+    words ask for.
+
+    Only for what one could miss. A command the tracker itself ignores, or one
+    written as something else, is a vprint."""
+    vprint(line)
+    entry = WARNINGS.setdefault(kind, {'kind': kind, 'count': 0, 'of': {}})
+    entry['count'] += count
+    if of is not None:
+        entry['of'][of] = entry['of'].get(of, 0) + count
+    entry.update(facts)
+
+def print_warnings() -> None:
+    """The tally as one line, `warnings [{…}, …]`, `of` as [what, how often]
+    pairs: a compiler's last with --warnings, for the app (warningsOf in
+    src/convert/convert-core.js)."""
+    print('warnings ' + json.dumps([{**w, 'of': list(w['of'].items())} for w in WARNINGS.values()]))
 
 
 # ── Compression (gzip vs zstd; whichever is smaller) ─────────────────────────
@@ -443,8 +472,9 @@ def resolve_row_jumps(grid, rows: int, jump: int, brk: int,
 FLOW_LIMIT = 64 * 1024       # rows; a longer walk is cut there
 
 
-def walk_of(rows) -> tuple:
-    """The walk of a machine: to its end, or once round."""
+def walk_of(rows, say=warn) -> tuple:
+    """The walk of a machine: to its end, or once round. `say`: how a walk that
+    had to be cut is reported."""
     seq, seen, ended = [], {}, False
     for state, pos, row, fresh, over in rows:
         ended = ended or over
@@ -456,7 +486,7 @@ def walk_of(rows) -> tuple:
         if state in seen:
             return seq, seen[state]
         if len(seq) >= FLOW_LIMIT:
-            vprint(f"  warning: over {FLOW_LIMIT} rows without a repeat; cut there")
+            say('cut', f"  warning: over {FLOW_LIMIT} rows without a repeat; cut there")
             break
         seen[state] = len(seq)
         seq.append([pos, row, 0])
@@ -762,7 +792,8 @@ def flow_fasttracker(cmds, order: list, lengths: dict, restart=None) -> tuple:
 
 
 def flow_taud(cmds, cues: int, rows=PATTERN_ROWS, first: int = 0) -> tuple:
-    return walk_of(rows_taud(cmds, cues, rows, first))
+    # (a try at how Taud would go: cut short, it only fails to match)
+    return walk_of(rows_taud(cmds, cues, rows, first), lambda kind, line: vprint(line))
 
 
 def same_walk(walk: tuple) -> tuple:
@@ -900,7 +931,7 @@ def write_jump(pat_bin: bytes, lanes: int, cue: int, row: int, target: int) -> b
                 free.append((out[at + 5] != TOP_C, lane, at + o))
                 break
     if not free:
-        vprint(f"    no free slot for the jump back to cue {target}")
+        warn('noSlot', f"    no free slot for the jump back to cue {target}", 'jump')
         return pat_bin
     at = min(free)[2]
     out[at] = TOP_B
@@ -939,7 +970,7 @@ def lay_out_walk(grids, seq: list, end, lanes: int, blank, strip, said: list = N
         pieces = [(at, min(PATTERN_ROWS, stop - at)) for begin, stop in ((0, turn), (turn, len(seq)))
                   for at in range(begin, stop, PATTERN_ROWS)]
         if len(pieces) > most:
-            vprint(f"  warning: {len(seq)} rows are too many; cut after {most} cues")
+            warn('cut', f"  warning: {len(seq)} rows are too many; cut after {most} cues")
             pieces, end = pieces[:most], None
     out, lengths, back = [], [], None
     for first, count in pieces:
@@ -1903,6 +1934,32 @@ def pt_volume_slide(arg: int) -> tuple:
         return (TOP_D, xy << 8, None, None)
     return (TOP_NONE, 0, None, None)
 
+_CELL_COPIERS = {}
+
+def _cell_copier(cls):
+    """f(cell) -> a copy of a cell of the class `cls`, slot by slot."""
+    f = _CELL_COPIERS.get(cls)
+    if f is None:
+        ns = {'new': cls.__new__, 'cls': cls}
+        exec("def copy_cell(c):\n    n = new(cls)\n"
+             + ''.join(f"    n.{s} = c.{s}\n" for s in cls.__slots__) + "    return n\n", ns)
+        f = _CELL_COPIERS[cls] = ns['copy_cell']
+    return f
+
+
+def copy_cells(x):
+    """A private copy of a pattern, or of lists or tuples of patterns: every
+    list and every cell its own. What copy.deepcopy does, some fifteen times
+    faster, for cells whose class names all its slots, sets each of them and
+    keeps nothing in one that is changed in place (numbers, strings, None,
+    tuples of those) — the *Row classes of the compilers."""
+    if not isinstance(x, (list, tuple)):
+        return x
+    if x and hasattr(type(x[0]), '__slots__') and not isinstance(x[0], (list, tuple)):
+        return [_cell_copier(type(x[0]))(c) for c in x]
+    return type(x)([copy_cells(y) for y in x])
+
+
 _SINC_TABLE_CACHE = {}
 _KAISER_BETA = 8.0          # ~-70 dB stop-band, near-flat pass-band to the corner
 
@@ -1917,6 +1974,25 @@ def _bessel_i0(x: float) -> float:
         if t < 1e-12 * s:
             return s
         k += 1
+
+_KAISER_CACHE = {}
+
+def _kaiser_window(half_width: int, phases: int) -> list:
+    """The Kaiser window over [-half_width, +half_width] at every tap of every
+    phase of _windowed_sinc_table: the same for every cutoff."""
+    key = (half_width, phases)
+    window = _KAISER_CACHE.get(key)
+    if window is None:
+        inv_i0 = 1.0 / _bessel_i0(_KAISER_BETA)
+        window = _KAISER_CACHE[key] = []
+        for p in range(phases):
+            row = []
+            for k in range(2 * half_width):
+                r = (k - (half_width - 1) - p / phases) / half_width    # -1..1
+                row.append(_bessel_i0(_KAISER_BETA * math.sqrt(max(0.0, 1.0 - r * r))) * inv_i0)
+            window.append(row)
+    return window
+
 
 def _windowed_sinc_table(cutoff: float, half_width: int, phases: int):
     """Precompute a polyphase Kaiser-windowed-sinc kernel.
@@ -1935,10 +2011,11 @@ def _windowed_sinc_table(cutoff: float, half_width: int, phases: int):
     if cached is not None:
         return cached
     n_taps = 2 * half_width
-    inv_i0 = 1.0 / _bessel_i0(_KAISER_BETA)
+    window = _kaiser_window(half_width, phases)
     table  = []
     for p in range(phases):
         frac = p / phases
+        win  = window[p]
         row  = [0.0] * n_taps
         s    = 0.0
         for k in range(n_taps):
@@ -1946,16 +2023,66 @@ def _windowed_sinc_table(cutoff: float, half_width: int, phases: int):
             x = t - frac                        # distance from the output position
             a = 2.0 * cutoff * x
             sinc = 1.0 if a == 0.0 else math.sin(math.pi * a) / (math.pi * a)
-            # Kaiser window over [-half_width, +half_width]
-            r   = x / half_width                # -1..1
-            win = _bessel_i0(_KAISER_BETA * math.sqrt(max(0.0, 1.0 - r * r))) * inv_i0
-            c = sinc * win
+            c = sinc * win[k]
             row[k] = c
             s += c
         inv = 1.0 / s if s else 1.0
         table.append([c * inv for c in row])
     _SINC_TABLE_CACHE[key] = table
     return table
+
+
+_NUMPY_FROM = 40000         # output frames that repay numpy's import (a tenth of a second)
+
+def _numpy_for(n_out: int):
+    """numpy, for a resample of `n_out` frames: when a script has it loaded
+    already, or when the resample is long enough to load it for. None where
+    there is no numpy (the compilers need none: the loop below gives the same
+    bytes)."""
+    np = sys.modules.get('numpy')
+    if np is None and n_out >= _NUMPY_FROM:
+        try:
+            import numpy as np
+        except ImportError:
+            pass
+    return np
+
+
+def _resample_np(np, held: bytes, table: list, n_out: int, inv_ratio: float) -> bytes:
+    """resample_bandlimited's loop, a block of output frames at a time. The
+    products are added tap by tap in the loop's order, in binary64, so the
+    sums are the same to the bit."""
+    held  = np.frombuffer(held, dtype=np.uint8).astype(np.float64)
+    table = np.array(table, dtype=np.float64)
+    phases, n_taps = table.shape
+    out = []
+    for at in range(0, n_out, 1 << 16):
+        src  = np.arange(at, min(n_out, at + (1 << 16)), dtype=np.float64) * inv_ratio
+        i0   = src.astype(np.int64)
+        rows = table[((src - i0) * phases).astype(np.int64) & (phases - 1)]
+        acc  = np.zeros(len(src))
+        for k in range(n_taps):
+            acc += held[i0 + 1 + k] * rows[:, k]
+        out.append(np.clip((acc + 0.5).astype(np.int64), 0, 255).astype(np.uint8).tobytes())
+    return b''.join(out)
+
+
+_DOT_PRODUCTS = {}
+
+def _dot_product(n: int):
+    """f(xs, ys) -> xs[0]*ys[0] + xs[1]*ys[1] + … of `n` terms, added from the
+    left, written out with both in locals: three times as fast as a loop.
+    (Python's sum() and math.sumprod() round differently.)"""
+    f = _DOT_PRODUCTS.get(n)
+    if f is None:
+        xs, ys = [f'x{k}' for k in range(n)], [f'y{k}' for k in range(n)]
+        ns = {}
+        exec(f"def dot(xs, ys):\n"
+             f"    {', '.join(xs)}, = xs\n"
+             f"    {', '.join(ys)}, = ys\n"
+             f"    return {' + '.join(f'{x} * {y}' for x, y in zip(xs, ys))}\n", ns)
+        f = _DOT_PRODUCTS[n] = ns['dot']
+    return f
 
 
 def resample_bandlimited(data: bytes, ratio: float) -> bytes:
@@ -1984,25 +2111,19 @@ def resample_bandlimited(data: bytes, ratio: float) -> bytes:
     half_width = max(8, min(24, round(12.0 / min(1.0, ratio))))
     PHASES = 512                                # power of two → cheap phase index
     table  = _windowed_sinc_table(cutoff, half_width, PHASES)
-    out    = bytearray(n_out)
     inv_ratio = 1.0 / ratio
-    last   = n_in - 1
+    # The first and last samples go on past the ends, as far as a kernel reaches.
+    held   = data[:1] * half_width + data + data[-1:] * (half_width + 1)
+    np = _numpy_for(n_out)
+    if np is not None:
+        return _resample_np(np, held, table, n_out, inv_ratio)
+    out    = bytearray(n_out)
+    dot    = _dot_product(2 * half_width)
     n_taps = 2 * half_width
     for i in range(n_out):
-        src  = i * inv_ratio
-        i0   = int(src)
-        frac = src - i0
-        row  = table[int(frac * PHASES) & (PHASES - 1)]
-        base = i0 - (half_width - 1)
-        acc  = 0.0
-        for k in range(n_taps):
-            idx = base + k
-            if idx < 0:
-                idx = 0
-            elif idx > last:
-                idx = last
-            acc += data[idx] * row[k]
-        v = int(acc + 0.5)
+        src = i * inv_ratio
+        i0  = int(src)
+        v = int(dot(held[i0 + 1:i0 + 1 + n_taps], table[int((src - i0) * PHASES) & (PHASES - 1)]) + 0.5)
         out[i] = 0 if v < 0 else (255 if v > 255 else v)
     return bytes(out)
 
@@ -3090,6 +3211,7 @@ META_GAIN = (
 )
 
 
+@functools.lru_cache(maxsize=65536)
 def atten_cb_to_octet(atten_cb: float) -> int:
     """SF2 initialAttenuation (centibels) → nearest [META_GAIN] octet (159 = 0 dB /
     unity). Returns 159 for 0 attenuation and never 0 — octet 0 is the engine's "unset"
@@ -3435,6 +3557,16 @@ def build_project_data(*, project_name: str = '',
 
 # ── Sample normalisation ─────────────────────────────────────────────────────
 
+_FLIP_SIGN = bytes(b ^ 0x80 for b in range(256))
+
+def unsigned8(raw: bytes, signed: bool, is_16bit: bool) -> bytes:
+    """One channel's little-endian bytes as unsigned 8-bit samples: of a 16-bit
+    sample (always signed) the top byte."""
+    if is_16bit:
+        return bytes(raw[1::2]).translate(_FLIP_SIGN)
+    return bytes(raw).translate(_FLIP_SIGN) if signed else bytes(raw)
+
+
 def normalise_sample_channels(raw: bytes, signed: bool, is_16bit: bool,
                               is_stereo: bool, name: str) -> list:
     """Return unsigned 8-bit sample bytes PER CHANNEL — [mono] or [left, right].
@@ -3451,16 +3583,7 @@ def normalise_sample_channels(raw: bytes, signed: bool, is_16bit: bool,
     chan_bytes = n_frames * bps
     out = []
     for c in range(chans):
-        base = c * chan_bytes
-        buf = bytearray(n_frames)
-        for i in range(n_frames):
-            if is_16bit:
-                s16 = struct.unpack_from('<h', raw, base + i * 2)[0]
-                buf[i] = ((s16 >> 8) + 128) & 0xFF
-            else:
-                b = raw[base + i]
-                buf[i] = ((b ^ 0x80) & 0xFF) if signed else b
-        out.append(bytes(buf))
+        out.append(unsigned8(raw[c * chan_bytes:(c + 1) * chan_bytes], signed, is_16bit))
     if is_16bit or is_stereo:
         vprint(f"  info: '{name}' converted to unsigned 8-bit "
                f"{'stereo' if chans == 2 else 'mono'} ({n_frames} frames)")
@@ -3475,38 +3598,23 @@ def normalise_sample(raw: bytes, signed: bool, is_16bit: bool,
     left channel block followed by the full right channel block — matching the
     on-disk format used by IT, S3M, and XM (Schism's SF_SS).
     """
-    out = []
     bps     = 2 if is_16bit else 1
     chans   = 2 if is_stereo else 1
     n_frames = len(raw) // (bps * chans)
     chan_bytes = n_frames * bps
 
-    for i in range(n_frames):
+    if not is_stereo:
+        out = unsigned8(raw[:chan_bytes], signed, is_16bit)
+    else:
+        kind  = 'h' if is_16bit else ('b' if signed else 'B')
+        left  = struct.unpack(f'<{n_frames}{kind}', raw[:chan_bytes])
+        right = struct.unpack(f'<{n_frames}{kind}', raw[chan_bytes:2 * chan_bytes])
         if is_16bit:
-            if is_stereo:
-                l16 = struct.unpack_from('<h', raw, i*2)[0]
-                r16 = struct.unpack_from('<h', raw, chan_bytes + i*2)[0]
-                s = (l16 + r16) >> 1
-            else:
-                s = struct.unpack_from('<h', raw, i*2)[0]
-            v = (s >> 8) + 128
+            out = bytes([((l + r) >> 9) + 128 for l, r in zip(left, right)])
+        elif signed:
+            out = bytes([((l + r) >> 1) + 128 for l, r in zip(left, right)])
         else:
-            if is_stereo:
-                l8 = raw[i]
-                r8 = raw[chan_bytes + i]
-                if signed:
-                    l_s = l8 - 256 if l8 >= 0x80 else l8
-                    r_s = r8 - 256 if r8 >= 0x80 else r8
-                    v = ((l_s + r_s) >> 1) + 128
-                else:
-                    v = (l8 + r8) >> 1
-            else:
-                raw_s = raw[i]
-                if signed:
-                    v = (raw_s ^ 0x80) & 0xFF
-                else:
-                    v = raw_s
-        out.append(v & 0xFF)
+            out = bytes([(l + r) >> 1 for l, r in zip(left, right)])
     if is_16bit or is_stereo:
         vprint(f"  info: '{name}' converted to unsigned 8-bit mono ({len(out)} samples)")
-    return bytes(out)
+    return out

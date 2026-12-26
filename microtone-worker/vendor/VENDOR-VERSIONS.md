@@ -11,7 +11,9 @@ import runtime and the compilers it runs.
 tracker/MIDI/SF2 import features run the canonical `*2taud.py` compilers
 VERBATIM in the browser instead of porting ~10k lines of heuristics to JS.
 Pyodide is lazily loaded by `src/convert/` the first time an import runs —
-never on the normal app path.
+never on the normal app path. The desktop app runs the same files with a CPython
+of its own and needs this one only when that fails (`desktop-qt/README.md`,
+"Conversions"): a change of Python here is a change of two.
 
 | File | Version | Source |
 |---|---|---|

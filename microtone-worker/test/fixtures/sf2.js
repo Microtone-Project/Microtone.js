@@ -16,6 +16,12 @@
 //                        5 Hz, 0.5 s delay), 43–85 the modulation LFO (40
 //                        cents, 3 Hz, no delay), 86–127 the vibrato LFO 300
 //                        cents deep (a sound effect, not a vibrato)
+// or, with { spacing: true }, keys that are not a semitone apart (scaleTuning):
+//   preset 4  "spread"   two zones on one sample, rooted at key 60 and tuned
+//                        three semitones down: keys 36–60 50 cents a key, 61–84 all
+//                        at one pitch
+//   preset 5  "narrowed" that instrument, 40 cents a key less (generator 56 at
+//                        the preset's level, which adds; never below 0)
 // Deterministic: the noise is an LCG, not Math.random. `level` scales every
 // sample (20000: about −2 dBFS at its loudest; 30000 clips it at full scale).
 
@@ -36,7 +42,7 @@ function tone(n, freq, rate, envEnd, seed, level = 20000) {
 }
 
 /** The SoundFont's bytes. */
-export function makeStereoSf2({ vibrato = false, level = 20000 } = {}) {
+export function makeStereoSf2({ vibrato = false, spacing = false, level = 20000 } = {}) {
   const samples = [ // name, data, rate, link, type (1 mono, 2 right, 4 left)
     ["A(L)", tone(100000, 440, 44100, 110000, 1, level), 44100, 1, 4],
     ["A(R)", tone(100000, 443, 44100, 90000, 2, level), 44100, 0, 2],
@@ -66,14 +72,23 @@ export function makeStereoSf2({ vibrato = false, level = 20000 } = {}) {
     ["panned", [z(4, [17, -500]), z(5, [17, 500])]],
     ["mono", [z(6, [34, -7271])]],
   ];
+  const keys = (lo, hi) => [43, lo | (hi << 8)];
   if (vibrato) {
-    const keys = (lo, hi) => [43, lo | (hi << 8)];
     const cents = (hz) => Math.round(1200 * Math.log2(hz / 8.176));
     insts.push(["vibrato", [
       [keys(0, 42), [6, 20], [24, cents(5)], [23, -1200], [53, 6]],
       [keys(43, 85), [5, 40], [22, cents(3)], [53, 6]],
       [keys(86, 127), [6, 300], [24, cents(5)], [53, 6]],
     ]]);
+  }
+  // presets: [name, instrument, its zone's own generators]
+  const presets = insts.map(([name], i) => [name, i, []]);
+  if (spacing) {
+    const i = insts.push(["spread", [
+      [keys(36, 60), [51, -3], [56, 50], [58, 60], [53, 6]],
+      [keys(61, 84), [51, -3], [56, 0], [58, 60], [53, 6]],
+    ]]) - 1;
+    presets.push(["spread", i, []], ["narrowed", i, [[56, -40]]]);
   }
   const inst = [], ibag = [], igen = [];
   let gi = 0, bi = 0;
@@ -90,13 +105,14 @@ export function makeStereoSf2({ vibrato = false, level = 20000 } = {}) {
   igen.push(new Uint8Array(4));
 
   const phdr = [], pbag = [], pgen = [];
-  insts.forEach(([name], p) => {
+  let pg = 0;
+  presets.forEach(([name, i, gens], p) => {
     phdr.push(concat(str(name, 20), u16(p), u16(0), u16(p), u32(0), u32(0), u32(0)));
-    pbag.push(concat(u16(2 * p), u16(0)));
-    pgen.push(concat(u16(43), u16(FULL_RANGE), u16(41), u16(p)));
+    pbag.push(concat(u16(pg), u16(0)));
+    for (const [op, amt] of [[43, FULL_RANGE], ...gens, [41, i]]) { pgen.push(concat(u16(op), u16(amt & 0xffff))); pg++; }
   });
-  phdr.push(concat(str("EOP", 20), u16(0), u16(0), u16(insts.length), u32(0), u32(0), u32(0)));
-  pbag.push(concat(u16(2 * insts.length), u16(0)));
+  phdr.push(concat(str("EOP", 20), u16(0), u16(0), u16(presets.length), u32(0), u32(0), u32(0)));
+  pbag.push(concat(u16(pg), u16(0)));
   pgen.push(new Uint8Array(4));
 
   const info = list("INFO", [["ifil", concat(u16(2), u16(1))], ["isng", str("EMU8000", 8)], ["INAM", str("stereo test", 12)]]);

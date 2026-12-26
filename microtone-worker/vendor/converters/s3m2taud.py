@@ -55,9 +55,10 @@ import struct
 import sys
 
 from taud_common import (
+    copy_cells,
     TUNING_C9, TUNING_ST3,
     dnv_from_volume64,
-    set_verbose, vprint,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     INSTBIN_SIZE, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
     PATTERN_ROWS, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -209,7 +210,7 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
     insts = []
     for ptr in h.inst_ptrs:
         if ptr + 0x50 > len(data):
-            vprint(f"  warning: instrument pointer {ptr:#x} out of range, skipping")
+            warn('silent', f"  warning: instrument pointer {ptr:#x} out of range, skipping", f'#{len(insts) + 1}')
             insts.append(None)
             continue
         inst = S3MInstrument()
@@ -252,7 +253,8 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
             # follow one another.
             sample_len = inst.length * (2 if is_16bit else 1) * (2 if is_stereo else 1)
             if sample_off + sample_len > len(data):
-                vprint(f"  warning: sample '{inst.name}' data out of range, zeroing")
+                warn('silent', f"  warning: sample '{inst.name}' data out of range, zeroing",
+                     inst.name.strip() or f'#{len(insts) + 1}')
                 inst.sample_data = bytes(min(sample_len, 256))
             else:
                 raw = data[sample_off:sample_off + sample_len]
@@ -1274,7 +1276,8 @@ def build_sample_inst_bin(instruments: list) -> tuple:
     slot_ratios = {}
     if total > SAMPLE_POOL_MAX:
         ratio = SAMPLE_POOL_MAX / total
-        vprint(f"  info: sample bin overflow ({total} bytes); resampling all by {ratio:.4f}")
+        warn('poolShrunk', f"  info: sample bin overflow ({total} bytes); resampling all by {ratio:.4f}",
+             percent=round(100 * ratio))
         slot_ratios[0] = ratio
     for i, inst in pcm_insts:
         # An instrument holds 65535 frames at 65535 Hz.
@@ -1306,14 +1309,16 @@ def build_sample_inst_bin(instruments: list) -> tuple:
     for idx, inst in pcm_insts:
         n = min(len(inst.sample_data), pool_size - pos)
         if n <= 0:
-            vprint(f"  warning: sample bin full, dropping '{inst.name}'")
+            warn('poolFull', f"  warning: sample bin full, dropping '{inst.name}'",
+                 inst.name.strip() or f'#{idx + 1}')
             offsets[idx] = 0
             inst.length  = 0
             continue
         sample_bin[pos:pos+n] = inst.sample_data[:n]
         offsets[idx] = pos
         if n < len(inst.sample_data):
-            vprint(f"  warning: '{inst.name}' truncated from {len(inst.sample_data)} to {n}")
+            warn('poolFull', f"  warning: '{inst.name}' truncated from {len(inst.sample_data)} to {n}",
+                 inst.name.strip() or f'#{idx + 1}')
             inst.length = n
             inst.loop_end = min(inst.loop_end, n)
         pos += n
@@ -1464,7 +1469,7 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
             continue
         pos_to_cue[pos] = len(cue_list)
         cue_list.append(order)
-    pats = [copy.deepcopy(patterns_template[src]) for src in cue_list]
+    pats = [copy_cells(patterns_template[src]) for src in cue_list]
 
     # Bxx remap: target source-position → cue-index, past any marker. Cross-subsong
     # jumps clamp to cue 0 (loop the subsong rather than jump out of bounds).
@@ -1483,8 +1488,8 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
                         crossings += 1
                         row.effect_arg = 0
     if crossings:
-        vprint(f"  warning: [{song_label}]: {crossings} Bxx target(s) cross "
-               f"subsong boundary; clamped to cue 0")
+        warn('jumps', f"  warning: [{song_label}]: {crossings} Bxx target(s) cross "
+             f"subsong boundary; clamped to cue 0", count=crossings)
 
     # ── The walk ──
     speed, tempo = find_initial_bpm_speed(pats, h.initial_speed, h.initial_tempo)
@@ -1599,7 +1604,7 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
                                terminators=(S3M_ORDER_END,),
                                skip_marker=S3M_ORDER_SKIP)
     if not subsongs:
-        vprint("  warning: no traversable orders in source; emitting empty song")
+        warn('empty', "  warning: no traversable orders in source; emitting empty song")
         subsongs = [{'entry': 0, 'positions': []}]
     n_songs = len(subsongs)
     if n_songs == 1:
@@ -1682,6 +1687,8 @@ def main():
     ap.add_argument('output', help='Output .taud file')
     ap.add_argument('-v', '--verbose', action='store_true',
                     help='Print conversion details to stderr')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-project-data', action='store_true',
                     help='Omit the optional Project Data section '
                          '(song / instrument / sample names)')
@@ -1709,6 +1716,8 @@ def main():
     print(f"wrote {len(taud)} bytes to '{args.output}'")
     if args.verbose:
         print(f"  magic ok: {taud[:8].hex()}", file=sys.stderr)
+    if args.warnings:
+        print_warnings()
 
 
 if __name__ == '__main__':

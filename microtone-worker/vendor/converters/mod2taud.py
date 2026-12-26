@@ -34,10 +34,11 @@ import struct
 import sys
 
 from taud_common import (
+    copy_cells,
     TUNING_C9, TUNING_PT_PAL,
     resolve_row_jumps,
     dnv_from_volume64,
-    set_verbose, vprint,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -188,7 +189,7 @@ def parse_mod(data: bytes):
         grid = [[ModRow() for _ in range(MOD_PATTERN_ROWS)] for _ in range(n_channels)]
         base = pat_data_off + pi * pattern_size
         if base + pattern_size > len(data):
-            vprint(f"  warning: pattern {pi} truncated; padding with empty rows")
+            warn('patterns', f"  warning: pattern {pi} truncated; padding with empty rows", f'#{pi}')
             patterns.append(grid)
             continue
         for r in range(MOD_PATTERN_ROWS):
@@ -1363,7 +1364,8 @@ def build_sample_inst_bin(samples: list) -> tuple:
     slot_ratios = {}
     if total > SAMPLE_POOL_MAX:
         ratio = SAMPLE_POOL_MAX / total
-        vprint(f"  info: sample bin overflow ({total} bytes); resampling all by {ratio:.4f}")
+        warn('poolShrunk', f"  info: sample bin overflow ({total} bytes); resampling all by {ratio:.4f}",
+             percent=round(100 * ratio))
         slot_ratios[0] = ratio
     for i, s in pcm:
         r = min(ratio, 65535 / len(s.sample_data))
@@ -1389,14 +1391,15 @@ def build_sample_inst_bin(samples: list) -> tuple:
     for idx, s in pcm:
         n = min(len(s.sample_data), pool_size - pos)
         if n <= 0:
-            vprint(f"  warning: sample bin full, dropping '{s.name}'")
+            warn('poolFull', f"  warning: sample bin full, dropping '{s.name}'", s.name.strip() or f'#{idx + 1}')
             offsets[idx] = 0
             s.length = 0
             continue
         sample_bin[pos:pos+n] = s.sample_data[:n]
         offsets[idx] = pos
         if n < len(s.sample_data):
-            vprint(f"  warning: '{s.name}' truncated from {len(s.sample_data)} to {n}")
+            warn('poolFull', f"  warning: '{s.name}' truncated from {len(s.sample_data)} to {n}",
+                 s.name.strip() or f'#{idx + 1}')
             s.length   = n
             s.loop_end = min(s.loop_end, n)
         pos += n
@@ -1543,7 +1546,7 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
             continue
         pos_to_cue[pos] = len(cue_list)
         cue_list.append(order)
-    patterns = [copy.deepcopy(patterns_template[src]) for src in cue_list]
+    patterns = [copy_cells(patterns_template[src]) for src in cue_list]
     cue_orders = list(range(len(patterns)))
 
     # Bxx remap, cue by cue. Past the end ProTracker goes on in the first order,
@@ -1560,8 +1563,8 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
                         crossings += 1
                         row.effect_arg = home
     if crossings:
-        vprint(f"  warning: [{song_label}]: {crossings} Bxx target(s) past the end or "
-               f"across a subsong's; aimed at cue {home}")
+        warn('jumps', f"  warning: [{song_label}]: {crossings} Bxx target(s) past the end or "
+             f"across a subsong's; aimed at cue {home}", count=crossings)
 
     # ── The walk ──
     speed, tempo = find_initial_bpm_speed(patterns, cue_orders)
@@ -1569,7 +1572,7 @@ def _build_song_payload_mod(mod: dict, patterns_template: list,
         tempo = 125         # its first tick, whatever row 0 says (_tempo_a_tick_late)
     lengths, jump = [PATTERN_ROWS] * len(patterns), None
     if patterns:
-        cmds = _flow_commands(copy.deepcopy(patterns), n_channels)
+        cmds = _flow_commands(copy_cells(patterns), n_channels)
         theirs = flow_protracker(cmds, len(patterns)) if strict else flow_fasttracker(
             lambda cue, row: _ft2_reading(cmds(cue, row), patterns, cue, row, n_channels), list(range(len(patterns))),
             dict.fromkeys(range(len(patterns)), PATTERN_ROWS), home)
@@ -1664,7 +1667,8 @@ def assemble_taud(mod: dict, with_project_data: bool = True) -> bytes:
     n_patterns = mod['n_patterns']
 
     if n_channels > NUM_VOICES:
-        vprint(f"  warning: MOD has {n_channels} channels; truncating to {NUM_VOICES}")
+        warn('lanes', f"  warning: MOD has {n_channels} channels; truncating to {NUM_VOICES}",
+             **{'from': n_channels, 'to': NUM_VOICES})
         n_channels = NUM_VOICES
     vprint(f"  channels: {n_channels}, mod patterns: {n_patterns}")
 
@@ -1696,7 +1700,7 @@ def assemble_taud(mod: dict, with_project_data: bool = True) -> bytes:
                                terminators=(0xFF,),
                                skip_marker=skip_set)
     if not subsongs:
-        vprint("  warning: no traversable orders in source; emitting empty song")
+        warn('empty', "  warning: no traversable orders in source; emitting empty song")
         subsongs = [{'entry': 0, 'positions': []}]
     n_songs = len(subsongs)
     if n_songs == 1:
@@ -1782,6 +1786,8 @@ def main():
     ap.add_argument('output', help='Output .taud file')
     ap.add_argument('-v', '--verbose', action='store_true',
                     help='Print conversion details to stderr')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-project-data', action='store_true',
                     help='Omit the optional Project Data section '
                          '(song / instrument / sample names)')
@@ -1809,6 +1815,8 @@ def main():
     print(f"wrote {len(taud)} bytes to '{args.output}'")
     if args.verbose:
         print(f"  magic ok: {taud[:8].hex()}", file=sys.stderr)
+    if args.warnings:
+        print_warnings()
 
 
 if __name__ == '__main__':

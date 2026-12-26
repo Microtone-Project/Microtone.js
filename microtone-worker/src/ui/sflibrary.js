@@ -166,12 +166,14 @@ export async function downloadSoundfont(file) {
  *  lies, in parts) — { kind: "tsar", name, blob, arc, fetchBlob } — or an
  *  older soundfont unzipped for the bank build — { kind: "sf2", name, bytes }.
  *  An archive's `blob` (the whole file, for the MIDI converter) is null where
- *  the store reads in parts (the desktop): `fetchBlob()` gets it then. */
+ *  the store reads in parts (the desktop): `fetchBlob()` gets it then, and
+ *  `place` names the file to the app's own Python (native-convert.js). */
 export async function loadSoundfont(file) {
   if (file.endsWith(EXT)) {
     const src = await opfs.soundfontSource(file);
     return { kind: "tsar", name: file, blob: src instanceof Blob ? src : null, arc: await openTsar(src),
-             fetchBlob: () => opfs.soundfontFile(file) };
+             fetchBlob: () => opfs.soundfontFile(file),
+             ...(opfs.soundfontStoreBase() ? { place: { store: "soundfonts", path: file } } : {}) };
   }
   return { kind: "sf2", name: file.replace(/\.gz$/, ""), bytes: await gunzip(await opfs.soundfontFile(file)) };
 }
@@ -227,6 +229,27 @@ export async function minifySoundfont(file) {
 /** Is every soundfont added to be minified (Settings → Soundfonts)? */
 const minifyOnImport = () => pref("soundfonts.minify_on_import");
 
+/** A conversion's part minified before it is kept. One the converter wrote
+ *  into the store is read there, and its place given up for the smaller one. */
+async function minifyPart(part, signal, onProgress) {
+  if (!part.stored) {
+    part.bytes = await minified(part.bytes, part.name, signal, onProgress);
+    return;
+  }
+  const whole = await opfs.soundfontSource(part.stored);
+  let small;
+  try {
+    small = await minified(whole, part.name, signal, onProgress);
+  } catch (err) {
+    await opfs.removeSoundfont(part.stored);
+    throw err;
+  }
+  if (small === whole) return;
+  await opfs.removeSoundfont(part.stored);
+  part.bytes = small;
+  delete part.stored;
+}
+
 /** An archive's bytes (or Blob) minified, or as they were when that would not
  *  make them smaller. */
 async function minified(bytes, title, signal, onProgress) {
@@ -273,27 +296,31 @@ export async function addSoundfontFiles(files, { confirmReplace }) {
     jobs.filter((j) => j.file === file).forEach((j) => cancelJob(j.id));
     let bytes;
     try {
-      bytes = /\.gz$/i.test(f.name) ? await gunzip(f) : new Uint8Array(await f.arrayBuffer());
+      // An .sf2 is not read here: whoever converts it reads the File.
+      const plain = !/\.gz$/i.test(f.name);
+      bytes = plain && isSf2(new Uint8Array(await f.slice(0, 12).arrayBuffer())) ? null
+        : plain ? new Uint8Array(await f.arrayBuffer()) : await gunzip(f);
       // An instrument bank (.tsii) is made into an archive here, every
       // instrument a program (tsarexport.js buildBankTsar): what is left out
       // is said in the archive's comment.
-      if (/\.tsii(\.gz)?$/i.test(f.name)) bytes = await bankArchive(bytes, title, f.name);
-      if (isTsar(bytes)) await openTsar(bytes);   // whole enough to read: else it says why
-      else if (!isSf2(bytes)) throw new Error(t("sf.notSf2"));
+      if (bytes && /\.tsii(\.gz)?$/i.test(f.name)) bytes = await bankArchive(bytes, title, f.name);
+      if (bytes && isTsar(bytes)) await openTsar(bytes);   // whole enough to read: else it says why
+      else if (bytes && !isSf2(bytes)) throw new Error(t("sf.notSf2"));
     } catch (err) {
       failed(title, err);
       continue;
     }
-    if (isTsar(bytes)) {
+    if (bytes && isTsar(bytes)) {
       await retireLegacy(title);
       await store(file, bytes, f.name);
       titles.add(title);
       if (minifyOnImport()) await minifySoundfont(file);
     } else {
-      enqueue(file, title, f.name, async (opts) => {
-        const arc = await tsarSoundfont(bytes, f.name, opts);
-        bytes = null;
-        return [{ name: title, bytes: arc }];
+      let data = bytes ?? f;
+      enqueue(file, title, f.name, (opts) => {
+        const soundfont = data;
+        data = null;
+        return converted(title, (store) => tsarSoundfont(soundfont, f.name, title, { ...opts, store }));
       });
     }
     taken++;
@@ -347,10 +374,8 @@ export async function convertLegacySoundfont(file) {
   const index = await opfs.readSoundfontIndex();
   const source = index[file]?.source ?? `${title}.sf2`;
   enqueue(title + EXT, title, source, async (opts) => {
-    let bytes = await gunzip(await opfs.soundfontFile(file));
-    const arc = await tsarSoundfont(bytes, source, opts);
-    bytes = null;
-    return [{ name: title, bytes: arc }];
+    const bytes = await gunzip(await opfs.soundfontFile(file));
+    return converted(title, (store) => tsarSoundfont(bytes, source, title, { ...opts, store }));
   });
   return true;
 }
@@ -379,23 +404,27 @@ export async function addSfzFolder(files, { confirmReplace, exs = false }) {
   if ((stored.some(ours) || jobs.some((j) => j.file === title + EXT)) && !(await confirmReplace(title))) return false;
   jobs.filter((j) => j.file === title + EXT).forEach((j) => cancelJob(j.id));
   const parts = list.map((file) => ({ path: rel(file), file }));
-  // On the desktop the converter writes the archive into the store itself,
-  // under converting/: an archive of gigabytes never passes through the page.
-  const storeBase = opfs.soundfontStoreBase();
   enqueue(title + EXT, title, root, async (opts) => {
-    let made;
-    try {
-      made = await sfzSoundfonts(parts, root, title, { ...opts, exs, store: storeBase });
-    } catch (err) {
-      // a cancelled (ended) or failed converter leaves its parts behind
-      if (storeBase) for (const f of [`${CONVERTING}/${title}${EXT}`, `${CONVERTING}/${title}${EXT}.wavs`]) await opfs.removeSoundfont(f);
-      throw err;
-    }
+    const made = await converted(title, (store) => sfzSoundfonts(parts, root, title, { ...opts, exs, store }));
     // the parts an older library made of the folder go with its archive
     await retireLegacy(title, true);
     return made;
   }, { tooBig: "sf.tooBigFolder" });
   return true;
+}
+
+/** `convert(store)`'s parts. On the desktop the converter writes the archive
+ *  into the store itself, under converting/ (`store`, else null): an archive
+ *  of gigabytes never passes through the page. One that failed, or was
+ *  cancelled, leaves its pieces there. */
+async function converted(title, convert) {
+  const store = opfs.soundfontStoreBase();
+  try {
+    return await convert(store);
+  } catch (err) {
+    if (store) for (const f of [`${CONVERTING}/${title}${EXT}`, `${CONVERTING}/${title}${EXT}.wavs`]) await opfs.removeSoundfont(f);
+    throw err;
+  }
 }
 
 /** Queue a conversion: `run({signal, onProgress})` → [{name, bytes}], the
@@ -432,8 +461,7 @@ function enqueue(file, title, source, run, { kind = "convert", readyText = null,
         job.progress = 0;
         job.step = null;
         changed();
-        // (an archive the converter wrote into the store is kept as made)
-        for (const part of made) if (part.bytes) part.bytes = await minified(part.bytes, part.name, job.abort.signal, onProgress);
+        for (const part of made) await minifyPart(part, job.abort.signal, onProgress);
       }
       // a big archive takes a while to write into the library
       onProgress(1, { step: "store" });

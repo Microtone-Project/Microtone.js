@@ -22,12 +22,12 @@ Limits: numVoices ≤ 20, numPatterns × numVoices ≤ 4095.
 """
 
 import argparse
-import copy
 import struct
 import sys
 
 from taud_common import (
-    set_verbose, vprint,
+    copy_cells,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -322,10 +322,10 @@ def _build_song_payload_mon(mon: dict, patterns_template: list,
                             positions: list, num_voices: int,
                             *, song_label: str = 'song') -> tuple:
     """Build pattern bin + cue sheet + song-entry kwargs for one Monotone
-    subsong. Mutates a deepcopy of the patterns to remap Bxx targets to
+    subsong. Mutates a copy of the patterns to remap Bxx targets to
     per-song cue indices.
     """
-    patterns = copy.deepcopy(patterns_template)
+    patterns = copy_cells(patterns_template)
     order_list = mon['order_list']
     n_patterns = mon['n_patterns']
     virtual_orders = [order_list[pos] for pos in positions]
@@ -369,8 +369,8 @@ def _build_song_payload_mon(mon: dict, patterns_template: list,
                         crossings += 1
                         row.effect_arg = 0
     if crossings:
-        vprint(f"  warning: [{song_label}]: {crossings} Bxx target(s) cross "
-               f"subsong boundary; clamped to cue 0")
+        warn('jumps', f"  warning: [{song_label}]: {crossings} Bxx target(s) cross "
+             f"subsong boundary; clamped to cue 0", count=crossings)
 
     pat_bin = bytearray()
     for src_pat in used_ordered:
@@ -430,7 +430,8 @@ def assemble_taud(mon: dict, with_project_data: bool = True) -> bytes:
     n_patterns = mon['n_patterns']
 
     if num_voices > NUM_VOICES:
-        vprint(f"  warning: {num_voices} voices > {NUM_VOICES}; truncating")
+        warn('lanes', f"  warning: {num_voices} voices > {NUM_VOICES}; truncating",
+             **{'from': num_voices, 'to': NUM_VOICES})
         num_voices = NUM_VOICES
     vprint(f"  voices: {num_voices}, mon patterns: {n_patterns}")
 
@@ -450,7 +451,7 @@ def assemble_taud(mon: dict, with_project_data: bool = True) -> bytes:
                                terminators=(),
                                skip_marker=skip_set)
     if not subsongs:
-        vprint("  warning: no traversable orders in source; emitting empty song")
+        warn('empty', "  warning: no traversable orders in source; emitting empty song")
         subsongs = [{'entry': 0, 'positions': []}]
     n_songs = len(subsongs)
     if n_songs == 1:
@@ -524,6 +525,8 @@ def main():
     ap.add_argument('output', help='Output .taud file')
     ap.add_argument('-v', '--verbose', action='store_true',
                     help='Print conversion details to stderr')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-project-data', action='store_true',
                     help='Omit the optional Project Data section '
                          '(song / instrument / sample names)')
@@ -547,6 +550,8 @@ def main():
     print(f"wrote {len(taud)} bytes to '{args.output}'")
     if args.verbose:
         print(f"  magic ok: {taud[:8].hex()}", file=sys.stderr)
+    if args.warnings:
+        print_warnings()
 
 
 if __name__ == '__main__':

@@ -47,6 +47,8 @@ import { controllerProgram } from "./tsarcontrol.js";
  *          and what the wheel, the breath, aftertouch and the pedals move,
  *          routes (`IMod`). Without it a program is what it is with every
  *          controller at rest. A version 1 archive has none to take.
+ * @param opts.onShrunk (ratio) => void: they did not fit the budget, and every
+ *          sample was resampled by `ratio` (a version 2 archive)
  * @returns {Promise<{doc: Document, roots: number[]}>} the bank, and the slot
  *          each program's instrument landed in. A pool that cannot take a
  *          program throws an Error with `pool: true` (a version 1 archive,
@@ -54,7 +56,7 @@ import { controllerProgram } from "./tsarcontrol.js";
  *          for the programs' own instruments).
  */
 export async function tsarBank(arc, programs, { bpm = null, fold = false, onProgress = null, trim = null, demands = null,
-                                                budget = POOL_MAX, keepLevels = false, controllers = false } = {}) {
+                                                budget = POOL_MAX, keepLevels = false, controllers = false, onShrunk = null } = {}) {
   const bank = new Document(bankParsed(new Uint8Array(SAMPLEINST_SIZE)));
   const roots = [];
   const levels = keepLevels ? (b) => b : foldLevels;
@@ -82,7 +84,7 @@ export async function tsarBank(arc, programs, { bpm = null, fold = false, onProg
     }
   } else {
     const banks = await programBanks(arc, programs, {
-      bpm, fold, budget, onProgress: (f) => onProgress?.(0.9 * f), prepare: controllers ? controllerProgram : null,
+      bpm, fold, budget, onShrunk, onProgress: (f) => onProgress?.(0.9 * f), prepare: controllers ? controllerProgram : null,
       trim: trims ? (k, lp) => { const d = demandOf(k); if (d) trimLoose(lp, d); } : null,
     });
     sources = banks.map((b) => new Document(levels(b)));

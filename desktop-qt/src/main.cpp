@@ -48,6 +48,7 @@
 
 #include "appserver.h"
 #include "codec.h"
+#include "converter.h"
 #include "diagnostics.h"
 #include "filestore.h"
 #include "online.h"
@@ -270,6 +271,9 @@ int main(int argc, char **argv) {
   // Zstandard for the page's saves and loads.
   Codec codec;
   server.setCodec(&codec);
+  // Imports and soundfonts, by the app's own Python.
+  Converter converter(root, &files, dataDir);
+  server.setConverter(&converter);
   // What the earlier desktop app kept comes over too, in the background.
   files.startOldAppCopy();
   // Online projects, through the site with the app's own token.
@@ -333,6 +337,8 @@ int main(int argc, char **argv) {
                           {QStringLiteral("files"), files.describe()},
                           // core/format/native-codec.js
                           {QStringLiteral("codec"), Codec::describe()},
+                          // src/convert/native-convert.js: empty without a Python
+                          {QStringLiteral("convert"), converter.describe()},
                           // src/midi/ports.js: the surface's and the keyboards' ports
                           {QStringLiteral("midi"), midiSocket},
                           {QStringLiteral("online"), online.describe()},
@@ -346,6 +352,8 @@ int main(int argc, char **argv) {
   server.setDialogs([&shell](const QString &kind, const QString &title, const QString &lang) {
     shell.announceDialog(kind, title, lang);
   });
+
+  shell.setPicked([&converter](const QStringList &paths) { converter.picked(paths); });
 
   // Chromium is up now, and may have put its own crash filter first.
   reinstallCrashReporter();

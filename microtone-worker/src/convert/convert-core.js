@@ -163,6 +163,19 @@ export function progressStepOf(line) {
   }
 }
 
+/** What a compiler says the song lost, in the last line it prints
+ *  (taud_common.py print_warnings): [{kind, count, of: [[what, how often], …],
+ *  …facts}], empty when nothing was; null for any other line. */
+export function warningsOf(line) {
+  const m = /^warnings (\[.*\])$/.exec(line.trim());
+  if (!m) return null;
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return null;
+  }
+}
+
 /** Microtone.js's own BNK→bank driver (src/convert/bnkbank.py) — installed
  *  alongside the vendored converters; imports opl2taud from the same dir. */
 export const BNKBANK_SOURCE = "bnkbank.py";
@@ -280,7 +293,8 @@ except SystemExit as e:
  *  soundfont. Converter defaults are used as-is — notably far-loop
  *  synth-loop rescue, which upstream midi2taud now applies by default
  *  (opt-out is --no-force-synth-loop). -v streams the converter's vprint
- *  diagnostics through the status callback (the import progress popup).
+ *  diagnostics through the status callback (the import progress popup), and
+ *  --warnings has the compiler end with what was lost (warningsOf).
  *  `rpb` (MIDI only) pins midi2taud's rows-per-beat grid axis (one of
  *  2/4/8/16/32/64 — argparse choices); null/"auto" leaves it auto-picked.
  *  `stereoSamples` (MIDI only, item 90.1) opts IN to keeping SF2 stereo sample
@@ -316,17 +330,17 @@ export function buildArgv({ isMidi, needsBank = false, inPath, sf2Path, tsar = f
   if (needsBank) {
     // The song's own bank first, then the general one: patch names resolve
     // most-specific-first, and case-insensitively.
-    const argv = [inPath, outPath, "-v"];
+    const argv = [inPath, outPath, "-v", "--warnings"];
     for (const b of bankPaths) argv.push("-b", b);
     return argv;
   }
-  if (!isMidi) return [inPath, outPath, "-v"];
+  if (!isMidi) return [inPath, outPath, "-v", "--warnings"];
   // Through a Taud Sound Archive (`tsar`, at sf2Path) the converter writes the
   // song alone, as a .tpif, and the programs it plays beside it (outPath +
   // ".json"): the instruments are the archive's whole programs, laid under the
   // song by the page (src/doc/tsarbank.js) — so trimming and stereo are not
   // the converter's to do.
-  const argv = [inPath, sf2Path, outPath, "-v"];
+  const argv = [inPath, sf2Path, outPath, "-v", "--warnings"];
   if (rpb != null && rpb !== "auto") argv.push("--rpb", String(rpb));
   if (trimPatches && !tsar) argv.push("--trim-unused-patches");
   if (stereoSamples && !tsar) argv.push("--stereo-samples");
@@ -339,4 +353,148 @@ export function buildArgv({ isMidi, needsBank = false, inPath, sf2Path, tsar = f
     if (quantiseStrength !== 100) argv.push("--quantise-strength", String(quantiseStrength));
   }
   return argv;
+}
+
+/** A message's bytes as a run takes them: an ArrayBuffer's as an array, a File
+ *  as it is (the desktop app's shell reads it where it lies). */
+const bytesOf = (b) => (b instanceof ArrayBuffer ? new Uint8Array(b) : b);
+
+/**
+ * A job as one run of a script: what the conversion worker hands runConverter,
+ * and the desktop app its own Python (native-convert.js). `m` is the message
+ * convert.js makes (convert.worker.js lists them). Returns {label, script,
+ * argv, inputs, output, cleanup?, mount?} as runConverter takes them — every
+ * file by a path of the job's own, "/…", which no other argument starts with —
+ * and `result`, how it is read back:
+ *   "bytes"    the file `output`
+ *   "song"     that, and `programs` out of the JSON file at `programs`
+ *   "archive"  `output` lists the archives made: [{name, file, stored}]
+ */
+export function jobSpec(m) {
+  if (m.t === "sfz") {
+    // The picked folder's files stay Blobs, read by Python only as it needs
+    // each one (WORKERFS): an orchestra's samples never sit in memory whole.
+    return {
+      label: `converting ${m.name}…`,
+      // on the desktop the archive goes straight into the shell's store (its name there)
+      ...sfzJob(`/sfz/${m.root}`, m.store ? `${m.name}.tsar` : "/out.tsar", "/out.json", m.name, m.root,
+                { exs: !!m.exs, store: m.store ?? null }),
+      inputs: [],
+      mount: { path: "/sfz", blobs: m.files.map((f) => ({ name: f.path, data: f.file })) },
+      output: "/out.json",
+      result: "archive",
+    };
+  }
+  if (m.t === "tsar") {
+    return {
+      label: "converting the soundfont…",
+      script: SF2TSAR_SOURCE,
+      argv: tsarArgv("/sf.sf2", "/out.tsar", m.source || "soundfont.sf2"),
+      inputs: [{ path: "/sf.sf2", bytes: bytesOf(m.bytes) }],
+      output: "/out.tsar",
+      cleanup: ["/out.tsar.taud.sf2.tmp"],
+    };
+  }
+  if (m.t === "taudify") {
+    return {
+      label: "converting the soundfont…",
+      script: SF2TAUDIFY_SOURCE,
+      argv: taudifyArgv("/sf.sf2", "/out.taud.sf2"),
+      inputs: [{ path: "/sf.sf2", bytes: bytesOf(m.bytes) }],
+      output: "/out.taud.sf2.gz",
+      cleanup: ["/out.taud.sf2"],
+    };
+  }
+  if (m.t === "convert") {
+    const conv = converterFor(m.fileName);
+    if (!conv) throw new Error(`no converter for ${m.fileName}`);
+    if (conv.isMidi && !m.sf2 && !m.tsar) throw new Error("MIDI conversion needs a soundfont");
+    if (conv.needsBank && !(m.banks?.length)) {
+      throw new Error("AdLib conversion needs an instrument bank (.bnk)");
+    }
+    const inPath = "/in." + m.fileName.toLowerCase().split(".").pop();
+    const inputs = [{ path: inPath, bytes: bytesOf(m.bytes) }];
+    if (conv.isMidi && m.sf2) inputs.push({ path: "/sf.sf2", bytes: bytesOf(m.sf2.bytes) });
+    if (conv.isMidi && m.tsar) {
+      // The archive is read where it lies (WORKERFS): the converter reads its
+      // indexes and its programs' IMid sections, never a sample.
+      return {
+        label: `converting ${m.fileName}…`,
+        script: conv.script,
+        argv: buildArgv({
+          isMidi: true, inPath, sf2Path: "/tsar/library.tsar", tsar: true, outPath: "/out.tpif",
+          rpb: m.rpb ?? null,
+          keepDuplicatePatterns: m.keepDuplicatePatterns === true,
+          realign: m.realign ?? null,
+          quantise: m.quantise ?? null, quantiseStrength: m.quantiseStrength ?? 100,
+        }),
+        inputs,
+        mount: { path: "/tsar", blobs: [{ name: "library.tsar", data: m.tsar.blob }] },
+        output: "/out.tpif",
+        cleanup: ["/out.tpif.json"],
+        result: "song",
+        programs: "/out.tpif.json",
+      };
+    }
+    const bankPaths = (m.banks ?? []).map((b, i) => `/bank${i}.bnk`);
+    bankPaths.forEach((path, i) => {
+      inputs.push({ path, bytes: bytesOf(m.banks[i].bytes) });
+    });
+    return {
+      label: `converting ${m.fileName}…`,
+      script: conv.script,
+      argv: buildArgv({
+        isMidi: conv.isMidi, needsBank: conv.needsBank, inPath, sf2Path: "/sf.sf2",
+        bankPaths, outPath: "/out.taud",
+        rpb: m.rpb ?? null, trimPatches: m.trimPatches === true,
+        stereoSamples: m.stereoSamples === true,
+        keepDuplicatePatterns: m.keepDuplicatePatterns === true,
+        realign: m.realign ?? null,
+        quantise: m.quantise ?? null, quantiseStrength: m.quantiseStrength ?? 100,
+      }),
+      inputs,
+      output: "/out.taud",
+    };
+  }
+  if (m.t === "sf2") {
+    // the sf2bank driver — list presets or build a bank
+    const inputs = [{ path: "/sf.sf2", bytes: bytesOf(m.bytes) }];
+    if (m.mode === "list") {
+      return {
+        label: "reading soundfont presets…",
+        script: SF2BANK_SOURCE,
+        argv: ["list", "/sf.sf2", "/out.json"],
+        inputs,
+        output: "/out.json",
+      };
+    }
+    inputs.push({ path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify(m.selection)) });
+    return {
+      label: `building bank (${m.selection.length} presets)…`,
+      script: SF2BANK_SOURCE,
+      argv: ["build", "/sf.sf2", "/sel.json", "/out.tsii", "--bpm", String(m.bpm ?? 125),
+             ...(m.stereo ? ["--stereo"] : [])],
+      inputs,
+      output: "/out.tsii",
+    };
+  }
+  // m.t === "bnk": the bnkbank driver — list patches or build a bank
+  const inputs = [{ path: "/in.bnk", bytes: bytesOf(m.bytes) }];
+  if (m.mode === "list") {
+    return {
+      label: "reading AdLib bank patches…",
+      script: BNKBANK_SOURCE,
+      argv: ["list", "/in.bnk", "/out.json"],
+      inputs,
+      output: "/out.json",
+    };
+  }
+  inputs.push({ path: "/sel.json", bytes: new TextEncoder().encode(JSON.stringify(m.selection)) });
+  return {
+    label: `building bank (${m.selection.length} patches)…`,
+    script: BNKBANK_SOURCE,
+    argv: ["build", "/in.bnk", "/sel.json", "/out.tsii"],
+    inputs,
+    output: "/out.tsii",
+  };
 }

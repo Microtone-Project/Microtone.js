@@ -33,6 +33,7 @@ Then, from this directory:
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j
+node tools/stage-python.js   # once: the Python imports run with ("Conversions", below)
 build/microtone
 ```
 
@@ -161,7 +162,9 @@ a demo song (`--song`, default `Eighth.taud`) and checks, over the DevTools
 protocol, that the page is cross-origin isolated and has OPFS, and that the
 native host plays. It then captures `--seconds` (default 10) of the host's
 output at 48 kHz and compares it with the WebAssembly engine's render: it
-must be bit-identical. Exit 0 if all is well, 1 if anything failed, 3 if no
+must be bit-identical. In between it tries the file store, the compression, and
+a conversion by the app's own Python (which a build tree must have been given:
+"Conversions", below). Exit 0 if all is well, 1 if anything failed, 3 if no
 audio device opened (the page was checked, the audio was not).
 
 Testing it headless on a Wayland session: Qt picks Wayland over `DISPLAY`
@@ -172,6 +175,73 @@ folders to keep your own projects out of it. To keep the sound off the
 speakers, give the test its own sink: `pactl load-module module-null-sink
 sink_name=microtone_test` (it prints the module number to unload afterwards),
 then `PULSE_SINK=microtone_test` for the app.
+
+## Conversions: the app's own Python
+
+An import (a module, a MIDI file, an AdLib song), a soundfont and a folder of
+SFZ or EXS24 instruments are the work of Python scripts, which the page runs
+under Pyodide. Here they run in a process of the shell's instead
+(`src/converter.cpp`; the page's side is
+`microtone-worker/src/convert/native-convert.js`): native CPython with numpy,
+and libFLAC for the FLAC samples of an instrument library. On a 16-core
+desktop, from the click to the finished import:
+
+| | in the page | by the shell |
+|---|---|---|
+| FluidR3 GM, a 148 MB `.sf2` | 13 s | 1.9 s |
+| a 1.8 GB `.sf2` | – | 15 s |
+| 1486 files of EXS24 instruments, 1.5 GB (cached) | – | 2.4 s |
+| a piano of 3520 FLAC files, 5 GB, from a hard disk | some 30 min | 2 min 25 s |
+| a heavy `.it` of 1 MB | 19 s | 2.0 s |
+| a 15 MB `.xm` | 6 s | 1.5 s |
+
+- **The same scripts.** They are the web app's own files, run in place from
+  `www` by `src/convert/shellrun.py`, with the arguments the worker would use
+  (`convert-core.js` `jobSpec`). One script, three Pythons: this one, Pyodide
+  and a command line. The bytes are the same but for two things: how the
+  sections are compressed, and now and then a sample one step apart, where a
+  system's `sin` rounds its last bit another way than Pyodide's.
+- **Nothing big is sent.** What someone picks in one of the app's dialogs the
+  shell remembers (`AppPage::chooseFiles`), and the page asks for it by name,
+  size and date; an archive of the library is named by its place in the store.
+  The script reads both where they lie, and writes a sound archive straight into
+  the store. Only what the page made itself, or was dropped on it, is sent.
+- **A job** has a folder of its own in the app's data (`converting/<n>`), a
+  process at low priority (a song may be playing), and an answer that is its
+  output, line by line. Cancelling kills the process and removes the folder.
+  Quitting does too.
+- **The page can name files, never say where they are**: `converter.h` has the
+  protocol. Python runs isolated (`-I`), so nothing of a Python on the
+  computer is read, and its compiled files go to the app's data, never into the
+  installed folder (a signed bundle would no longer match its signature).
+- **Pyodide stays, for when this does not work**: no Python in the build, a
+  Python that does not start (a virus scanner, say), or one that crashes. The
+  page then converts as in a browser, and says so in the log. An error of the
+  script's own is an error, and not tried twice.
+
+**The Python** is laid in by `tools/stage-python.js`: CPython from
+python-build-standalone and numpy's wheel, each pinned to a version and a
+checksum, without Tk, pip, SQLite, the tests and the rest that no converter
+touches. It adds 48 to 78 MiB to an installed copy and 22 to 28 MB to a Linux
+download. A
+build tree has none until you ask for it:
+
+```sh
+node desktop-qt/tools/stage-python.js     # into desktop-qt/build/python
+```
+
+`MICROTONE_PYTHON=<dir>` names another such folder. A macOS bundle has two, one
+for each kind of Mac. **libFLAC** (`vendor/flac`, the decoder alone) is built
+with one function (`src/flacread.c`) as `microtone-flac`, a small library that
+`samplefiles.py` loads: some fifty times faster than its own decoder. It
+decodes a whole, sound stream or gives up, and then the Python decoder says
+what is wrong with the file.
+
+Tried on Linux in the app itself (the dialogs, a cancelled job, every kind of
+import), in the AppImage, and from the .deb on Ubuntu 24.04. The Windows Python
+and a MinGW build of the FLAC library ran the scripts under Wine, with the
+same results. The shell's side on Windows and macOS is CI's to try: the smoke
+test makes an archive of a folder with FLAC samples both ways and compares them.
 
 ## Compression: the page's Zstandard, done here
 
@@ -192,10 +262,11 @@ page has its own codec behind it, for a request that fails. Here, trip included,
 - **The trip is most of it**: the library alone packs the 256 MiB in 0.36 s. A
   request's body goes as a `Blob`, which Chromium sends about five times
   faster than the same bytes as an array.
-- **The compilers' output too.** They gzip at level 9 under Pyodide (a full
+- **The compilers' output too.** On a command line they gzip at level 9 (a full
   256 MiB pool takes 21 s even in native Python), for the page to unpack at
-  once. On the desktop their worker sends the big sections here
-  (`src/convert/shellzstd.py`): 0.45 s became 0.07 s for a 16 MiB pool.
+  once. The app's own Python packs the big sections with its own Zstandard
+  (`src/convert/shellrun.py`), and where Pyodide does the work its worker sends
+  them here (`src/convert/shellzstd.py`): 0.45 s became 0.07 s for 16 MiB.
 - **gzip needs nothing from the shell**: the page unpacks it with Chromium's
   own `DecompressionStream`.
 - **Frames packed here carry a checksum, and only those are unpacked here.**
@@ -237,7 +308,8 @@ theme, the cues view and the polyphony carry over from before the file.
   own origin. A rename or a folder move is a real one, not a copy.
 - **A file written a piece at a time.** A soundfont converted from a folder
   of SFZ or EXS24 instruments can be gigabytes, more than the page's worker
-  can hold in its wasm32 memory or send in one message. So on the desktop the
+  can hold in its wasm32 memory or send in one message. The app's own Python
+  (above) simply writes the file. Where Pyodide does the work instead, the
   converter writes its archive straight into the soundfont store from its
   worker, under `converting/` (`microtone-worker/src/convert/storefile.py`,
   synchronous requests): `POST …?append` adds the request's body to a file,

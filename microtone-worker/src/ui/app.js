@@ -54,6 +54,7 @@ import { convertToTaud, converterFor, CONVERT_ACCEPT } from "../convert/convert.
 import { isImac, imacSongs } from "../convert/imac.js";
 import { isSketch, sketchFileToTaud } from "../../core/sketch/mtsk.js";
 import { showImportProgress } from "./popups/importlog.js";
+import { showConversionWarnings } from "./popups/convwarnings.js";
 import { showProgress } from "./popups/progress.js";
 import { fetchDemo } from "./demos.js";
 import { getSoundfont, getBundledSoundfont, pickUserSoundfont } from "./soundfont.js";
@@ -221,7 +222,8 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
                                             rpb = null,
                                             trimPatches = false, stereoSamples = false,
                                             keepDuplicatePatterns = false, realign = null,
-                                            quantise = null, quantiseStrength = 100 } = {}) {
+                                            quantise = null, quantiseStrength = 100,
+                                            onWarnings = null } = {}) {
   let sf2 = sf2Override;
   const conv = converterFor(name);
   if (!sf2 && conv.isMidi) {
@@ -248,9 +250,10 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
       // the song alone and names the programs it plays; those are read from
       // the archive as they are, fades fitted to the song's tempo, and the
       // song laid over them — already parsed, for loadBytes.
+      const lost = [];   // by the converter, then by the fit below
       const { tpif, programs } = await convertToTaud(name, bytes,
-        { tsar: { name: sf2.name, blob: sf2.blob ?? await sf2.fetchBlob() }, rpb, keepDuplicatePatterns,
-          realign, quantise, quantiseStrength, onStatus: progress.log });
+        { tsar: sf2, rpb, keepDuplicatePatterns,
+          realign, quantise, quantiseStrength, onStatus: progress.log, onWarnings: (list) => { lost.push(...list); } });
       const song = parseTaud(tpif);
       progress.log(t("midi.tsarPrograms", { count: programs.length, name: sf2.name }));
       // Trimmed, every program keeps only the patches the song strikes: what
@@ -259,9 +262,13 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
       // path does (TAUD_SOUND_ARCHIVE.md §9.4).
       const songDoc = new Document(combineTpif(bankParsed(new Uint8Array(SAMPLEINST_SIZE)), song));
       const trim = trimPatches || tsarPoolNeed(sf2.arc, programs) > POOL_MAX;
-      if (trim && !trimPatches) progress.log(t("midi.tsarTrimmed"));
+      if (trim && !trimPatches) {
+        progress.log(t("midi.tsarTrimmed"));
+        lost.push({ kind: "zones" });
+      }
       const made = await tsarBank(sf2.arc, programs,
-        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples, trim: trim ? songDoc : null })
+        { bpm: song.songs[0]?.bpm ?? 125, fold: !stereoSamples, trim: trim ? songDoc : null,
+          onShrunk: (ratio) => { lost.push({ kind: "poolShrunk", percent: Math.round(100 * ratio) }); } })
         .catch((err) => {
           // only an archive of an earlier version cannot shrink its samples
           if (err.pool) throw new Error(t("midi.tsarTooBig", { count: programs.length, name: sf2.name }));
@@ -270,11 +277,12 @@ async function convertImport(name, bytes, { sf2: sf2Override = null, bank = null
       const { doc: bankDoc, roots } = made;
       if (roots.some((slot, k) => slot !== k + 1)) throw new Error("the archive's programs did not take $01 onwards");
       progress.done();
+      if (lost.length) onWarnings?.(lost);
       return { parsed: combineTpif(bankDoc, song) };
     }
     const out = await convertToTaud(name, bytes,
       { sf2, banks, rpb, trimPatches, stereoSamples, keepDuplicatePatterns,
-        realign, quantise, quantiseStrength, onStatus: progress.log });
+        realign, quantise, quantiseStrength, onStatus: progress.log, onWarnings });
     progress.done();
     return out;
   } catch (err) {
@@ -366,6 +374,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   }
   let converted = false;
   let preParsed = null;
+  let lost = null;   // what a song lost in its conversion, said once it is open: {file, list}
   // Only a Taud file the user opens is told it was widened (below): a sketch,
   // a module or MIDI conversion and a Motif build are new projects anyway.
   let foreign = fromMotif || quietUpgrade;
@@ -385,7 +394,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   } else if (converterFor(name)) {
     const out = await convertImport(name, bytes,
       { sf2, bank, rpb, trimPatches, stereoSamples, keepDuplicatePatterns,
-        realign, quantise, quantiseStrength });
+        realign, quantise, quantiseStrength, onWarnings: (list) => { lost = { file: name, list }; } });
     if (out === null) return;
     if (out instanceof Uint8Array) bytes = out;
     else preParsed = out.parsed;   // a MIDI through an archive, laid over its programs
@@ -543,6 +552,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
     store.emit("saved", path);
   }
   updateStatus();
+  if (lost) showConversionWarnings(lost.file, lost.list);
   if (openedVersion < 3 && !foreign) {
     showNotice({ title: t("fmt3.title"), body: t("fmt3.body", { name, ver: openedVersion }), clickAnywhere: true });
   }

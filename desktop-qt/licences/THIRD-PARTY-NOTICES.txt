@@ -21,16 +21,22 @@ Contents
   6. Steinberg's ASIO SDK
   7. Monocypher @MONOCYPHER_VERSION@
   8. Zstandard @ZSTD_VERSION@
-  9. Microsoft's C runtime
+  9. FLAC @FLAC_VERSION@
+  10. Python @PYTHON_VERSION@ and NumPy @NUMPY_VERSION@
+  11. Microsoft's C runtime
 {{/windows}}
 {{#linux}}
   6. Monocypher @MONOCYPHER_VERSION@
   7. Zstandard @ZSTD_VERSION@
-  8. The libraries this package carries
+  8. FLAC @FLAC_VERSION@
+  9. Python @PYTHON_VERSION@ and NumPy @NUMPY_VERSION@
+  10. The libraries this package carries
 {{/linux}}
 {{#macos}}
   6. Monocypher @MONOCYPHER_VERSION@
   7. Zstandard @ZSTD_VERSION@
+  8. FLAC @FLAC_VERSION@
+  9. Python @PYTHON_VERSION@ and NumPy @NUMPY_VERSION@
 {{/macos}}
 
 
@@ -206,20 +212,88 @@ by its own script.
 {{#windows}}
 
 
-9. Microsoft's C runtime
-------------------------
+9. FLAC @FLAC_VERSION@
+{{/windows}}
+{{#linux macos}}
+
+
+8. FLAC @FLAC_VERSION@
+{{/linux macos}}
+-------------
+
+The FLAC files of an instrument library are decoded with libFLAC, © 2000–2009
+Josh Coalson, © 2011–2025 Xiph.Org Foundation, in a library of its own beside
+the Python below (microtone-flac).
+
+Licence: the BSD 3-Clause licence (licences/FLAC-COPYING.Xiph.txt).
+Source: https://xiph.org/flac/, release @FLAC_VERSION@: desktop-qt/vendor/flac in
+Microtone's source is that release's decoder, unmodified.
+{{#windows}}
+
+
+10. Python @PYTHON_VERSION@ and NumPy @NUMPY_VERSION@
+{{/windows}}
+{{#linux macos}}
+
+
+9. Python @PYTHON_VERSION@ and NumPy @NUMPY_VERSION@
+{{/linux macos}}
+---------------------------------
+
+Imports and soundfonts are converted by programs of Microtone's written in
+Python. The app carries the interpreter that runs them, apart from any Python
+the computer has, in a folder of its own:
+{{#windows}}
+python, beside microtone.exe.
+{{/windows}}
+{{#macos}}
+python-arm64 and python-x86_64, beside this file, one for each kind of Mac.
+{{/macos}}
+{{#linux}}
+lib/python.
+{{/linux}}
+Its licences are in that folder too, under "licences".
+
+CPython, © 2001 Python Software Foundation and its earlier authors, comes as
+the python-build-standalone project builds it (release @PYTHON_RELEASE@), without the
+parts Microtone has no use for. Licence: the Python Software Foundation
+Licence, version 2 (python/LICENSE.cpython.txt).
+Source: https://www.python.org/ and
+https://github.com/astral-sh/python-build-standalone
+
+Compiled into it, each under its own licence in the same place: zlib and
+zlib-ng (the zlib licence), bzip2 (its own BSD-style licence), liblzma of XZ
+Utils (0BSD), libffi and Expat (MIT), libmpdec (BSD 2-Clause), Zstandard (BSD
+3-Clause).
+{{#linux macos}}
+OpenSSL (the Apache Licence, version 2.0) is inside the interpreter as well;
+nothing here uses it.
+{{/linux macos}}
+
+NumPy, © 2005 NumPy Developers, comes as its own project builds it, without its
+tests and developers' files. Licence: the BSD 3-Clause licence
+(numpy/LICENSE.txt), which also gives the licences of what the build carries:
+OpenBLAS and LAPACK (BSD 3-Clause) and GCC's Fortran runtime (the GNU GPL,
+version 3 or later, with the GCC Runtime Library Exception). The other files
+there are those of code inside NumPy.
+Source: https://numpy.org/
+{{#windows}}
+
+
+11. Microsoft's C runtime
+-------------------------
 
 The Visual C++ runtime DLLs (the MSVC and VCRUNTIME files) beside
-microtone.exe are Microsoft's, from the Visual Studio redistributable files
-that its licence allows an app to carry with it ("local deployment"), so that
-the app needs no installer of theirs. They are not under the GPL; they are
+microtone.exe and in the python folder are Microsoft's, from the Visual Studio
+redistributable files that its licence allows an app to carry with it ("local
+deployment"), so that the app needs no installer of theirs. They are not under the GPL; they are
 under Microsoft's terms for those files.
 {{/windows}}
 {{#linux}}
 
 
-8. The libraries this package carries
--------------------------------------
+10. The libraries this package carries
+--------------------------------------
 
 @LINUX_LIBRARIES@
 {{/linux}}

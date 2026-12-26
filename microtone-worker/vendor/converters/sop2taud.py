@@ -64,7 +64,7 @@ import struct
 import sys
 
 from taud_common import (
-    set_verbose, vprint,
+    set_verbose, vprint, warn, print_warnings,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     SAMPLEINST_SIZE, PATTERN_ROWS, NUM_PATTERNS_MAX,
     NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -281,7 +281,7 @@ def parse_sop(data: bytes) -> dict:
         })
     song['control'] = read_track(SOP_EVENT_VALUE_SIZE, 'control track')
     if o != len(data):
-        vprint(f"  warning: {len(data) - o} bytes after the control track")
+        warn('header', f"  warning: {len(data) - o} bytes after the control track")
     return song
 
 
@@ -892,6 +892,13 @@ def build_cells(song, seq, speed, slot_of, level_of, fallback, num_voices,
             return sample_note_word(note[v], bend[v])
         return sop_note_word(note[v], bend[v] if role in PITCH_ROLES else CENTRE_PITCH)
 
+    def slide_due(v):
+        """Is the lane's sounding note off its pitch by as much as a slide can
+        move it? A slide moves whole units: what is left under half of one is
+        as near as it gets, and must not be waited for."""
+        return (sounding[v] and note[v] is not None and roles[v] not in PITCHLESS_ROLES
+                and round(abs(want_pitch(v) - cur_pitch[v])) != 0)
+
     def retire(v, before_row):
         """Spend the pending note-off, unless a fresh note has overtaken it.
 
@@ -1003,8 +1010,7 @@ def build_cells(song, seq, speed, slot_of, level_of, fallback, num_voices,
                 # patch's rate.  The same instrument byte with no note.
                 swap = instrument_key(role, patch[v], patch)
                 note_patch[v] = swap
-            pitch_due = (sounding[v] and note[v] is not None and role not in PITCHLESS_ROLES
-                         and want_pitch(v) != cur_pitch[v])
+            pitch_due = slide_due(v)
             pan_due = pan[v] is not None and written_pan[v] != pan[v]
             if trigger[v] is None and not vol_changed[v] and not bend_changed[v] \
                     and not pan_changed[v] and off_row[v] != row \
@@ -1088,9 +1094,7 @@ def build_cells(song, seq, speed, slot_of, level_of, fallback, num_voices,
         nxt = row + 1
         if nxt not in rows_of_events and any(
                 (pan[v] is not None and written_pan[v] != pan[v]) or
-                (sounding[v] and note[v] is not None and roles[v] not in PITCHLESS_ROLES
-                 and want_pitch(v) != cur_pitch[v])
-                for v in range(num_voices)):
+                slide_due(v) for v in range(num_voices)):
             rows_of_events[nxt] = []
             rows.insert(i, nxt)
 
@@ -1129,8 +1133,8 @@ def build_cells(song, seq, speed, slot_of, level_of, fallback, num_voices,
                 cell.eff, cell.arg = writes.pop(0)
                 _defer_pan(cells, v, row, pan_arg)
         if writes:
-            vprint(f"  warning: row {row} had no free effect column for "
-                   f"{len(writes)} playhead command(s)")
+            warn('noSlot', f"  warning: row {row} had no free effect column for "
+                 f"{len(writes)} playhead command(s)", 'tempo', len(writes))
         last_row = max(last_row, row)
     return cells, last_row + 1
 
@@ -1255,7 +1259,7 @@ def assemble_taud(song, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_data=True
     # ── Instruments ──────────────────────────────────────────────────────────
     usage, toms, fallback = collect_usage(song, seq)
     if fallback is None:
-        vprint("  warning: no instrument in this file yields a patch")
+        warn('noSound', "  warning: no instrument in this file yields a patch")
     entries, keys, silent = [], [], set()
     def sort_key(k):
         return tuple(-1 if x is None else x if isinstance(x, int) else str(x) for x in k)
@@ -1280,7 +1284,7 @@ def assemble_taud(song, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_data=True
             # that is not one — kept as a guard rather than relied on.
             silent.add(idx)
             what = 'a comment line' if inst else 'past the end of the table'
-            vprint(f"  warning: instrument {idx} is {what}; silent slot")
+            warn('silent', f"  warning: instrument {idx} is {what}; silent slot", f'#{idx}')
         entry = {'patch': patch, 'kind': rack_kind(role), 'low_fnum': True,
                  'name': (patch.name if patch else '') or f'inst {idx}'}
         if role in opl.PARTNER_ROLE:
@@ -1296,8 +1300,8 @@ def assemble_taud(song, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_data=True
         entries.append(entry)
         keys.append(key)
     if len(entries) > opl.MAIN_SLOTS:
-        vprint(f"  warning: {len(entries)} instrument/role pairs > "
-               f"{opl.MAIN_SLOTS} slots; dropping the least used")
+        warn('instruments', f"  warning: {len(entries)} instrument/role pairs > "
+             f"{opl.MAIN_SLOTS} slots; dropping the least used", **{'from': len(entries), 'to': opl.MAIN_SLOTS})
         order = sorted(range(len(entries)), key=lambda i: -usage[keys[i]])
         keep = set(order[:opl.MAIN_SLOTS])
         entries = [e for i, e in enumerate(entries) if i in keep]
@@ -1323,8 +1327,8 @@ def assemble_taud(song, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_data=True
     vprint(f"  {num_rows} rows → {num_cues} cues of {cue_rows} rows "
            f"({rows_per_bar} a bar) × {num_voices} lanes")
     if num_cues > NUM_CUES:
-        vprint(f"  warning: {num_cues} cues is past the {NUM_CUES} the cue "
-               f"sheet holds; truncating the song")
+        warn('cut', f"  warning: {num_cues} cues is past the {NUM_CUES} the cue "
+             f"sheet holds; truncating the song")
         num_cues = NUM_CUES
 
     blank = Cell().pack()
@@ -1345,8 +1349,8 @@ def assemble_taud(song, *, mixing_vol=DEFAULT_MIXING_VOL, with_project_data=True
         # limit; when even that is not enough there is nothing left but to keep
         # less of it.
         num_cues = max(1, num_cues // 2)
-        vprint(f"  warning: {num_patterns} distinct patterns is past the "
-               f"{NUM_PATTERNS_MAX} limit; keeping {num_cues} cues")
+        warn('cut', f"  warning: {num_patterns} distinct patterns is past the "
+             f"{NUM_PATTERNS_MAX} limit; keeping {num_cues} cues")
     vprint(f"  patterns: {orig} → {num_patterns} unique")
 
     sheet = bytearray(NUM_CUES * CUE_SIZE)
@@ -1420,6 +1424,8 @@ def main():
     ap.add_argument('-v', '--verbose', action='store_true')
     ap.add_argument('--mixingvol', type=int, default=DEFAULT_MIXING_VOL,
                     dest='mixing_vol', help='Song mixing volume, 0…255')
+    ap.add_argument('--warnings', action='store_true',
+                    help='End with a line of JSON saying what of the song was lost')
     ap.add_argument('--no-project-data', action='store_true',
                     help='Omit the title / credits / instrument / sample names')
     args = ap.parse_args()
@@ -1440,6 +1446,8 @@ def main():
     with open(args.output, 'wb') as f:
         f.write(taud)
     print(f"wrote {len(taud)} bytes to '{args.output}'")
+    if args.warnings:
+        print_warnings()
 
 
 if __name__ == '__main__':

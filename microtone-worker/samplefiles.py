@@ -5,7 +5,8 @@ Every soundfont reader that names sample files (sfz.py for SFZ, exs2tsar.py for
 EXS24) reads them here: read_sample_info / read_sample_frames / Decoded at the
 end of this file, any format by what its bytes say. Pure Python and numpy, no
 codec library: it runs on a command line and under Pyodide alike, and gives the
-same samples in both.
+same samples in both. (The desktop app lends it one for FLAC, LIBFLAC below:
+the same samples, sooner.)
 
   read_info(path)  -> SampleInfo (rate, channels, frames, loop, unity …) or a
                       string saying why the file cannot be read; reads the
@@ -46,6 +47,11 @@ import os
 import struct
 
 import numpy as np
+
+# The desktop app's FLAC library (libFLAC behind one function,
+# desktop-qt/src/flacread.c), named in the environment by the shell that brings
+# it (src/converter.cpp): what it decodes, it decodes some fifty times faster.
+LIBFLAC = os.environ.get('MICROTONE_LIBFLAC') or None
 
 
 class SampleInfo:
@@ -358,6 +364,7 @@ def flac_info(path):
 
 def flac_blocks(f, path):
     pos = flac_start(f)
+    start = pos - 4
     i = SampleInfo(path, 'flac')
     md5 = None
     maxblock = maxframe = 0
@@ -396,7 +403,7 @@ def flac_blocks(f, path):
             break
     if i.rate <= 0:
         raise FormatError('a FLAC file without a sample rate')
-    i.aux = (pos, md5 if md5 and any(md5) else None, maxframe, maxblock)
+    i.aux = (pos, md5 if md5 and any(md5) else None, maxframe, maxblock, start)
     if riff_smpl is not None:
         i.loop, i.unity = smpl_loop(riff_smpl)
     elif aiff_inst is not None:
@@ -414,7 +421,9 @@ def flac_frames(info):
     with open(info.path, 'rb') as f:
         data = f.read()
     pos, md5 = info.aux[:2]
-    out = flac_decode(data, pos, info)
+    out = libflac_decode(data, info)
+    if out is None:
+        out = flac_decode(data, pos, info)
     if md5 is not None:
         width = (info.bits + 7) // 8
         dt = {1: '<i1', 2: '<i2', 3: None, 4: '<i4'}[width]
@@ -428,6 +437,36 @@ def flac_frames(info):
     if len(out) < info.frames:
         out = np.concatenate([out, np.zeros((info.frames - len(out), info.channels), np.int64)])
     return out[:info.frames]
+
+
+_libflac = {}                # LIBFLAC -> its function, or None where it does not load
+
+
+def libflac_decode(data, info):
+    """flac_decode's samples by LIBFLAC — or None, for flac_decode to do or to
+    say what is wrong: no library, or anything but a whole, sound stream of
+    the length its header gives."""
+    if LIBFLAC is None:
+        return None
+    import ctypes
+    if LIBFLAC not in _libflac:
+        try:
+            f = ctypes.CDLL(LIBFLAC).microtone_flac_decode
+            f.restype = ctypes.c_int64
+            f.argtypes = (ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_uint64,
+                          ctypes.c_uint32, ctypes.c_uint32)
+        except (OSError, AttributeError) as e:
+            print(f"warning: libFLAC does not load ({e}); decoding in Python")
+            f = None
+        _libflac[LIBFLAC] = f
+    f = _libflac[LIBFLAC]
+    if f is None or not 0 < info.frames * info.channels < 1 << 29:
+        return None
+    if info.aux[4]:
+        data = data[info.aux[4]:]           # an ID3 tag before the stream
+    out = np.empty((info.frames, info.channels), np.int32)
+    done = f(data, len(data), out.ctypes.data, info.frames, info.channels, info.bits)
+    return out.astype(np.int64) if done == info.frames else None
 
 
 def flac_decode(data, pos, info):

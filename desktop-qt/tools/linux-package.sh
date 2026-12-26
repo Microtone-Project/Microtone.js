@@ -118,6 +118,13 @@ done
 rm -f "$appdir"/usr/lib/libwayland-client.so* "$appdir"/usr/lib/libwayland-cursor.so* \
       "$appdir"/usr/lib/libwayland-egl.so* "$appdir"/usr/lib/libwayland-server.so*
 
+# ── the Python the converters run with ──
+# (src/converter.h; tools/stage-python.js: CPython and numpy, each pinned to
+# its checksum), and libFLAC for it. After linuxdeploy, which would take their
+# libraries for the app's; it needs none of the system's but glibc.
+node "$here/tools/stage-python.js" "$appdir/usr/lib/python" --target linux-x64 --cache "$tools/python" \
+  --flac "$build/microtone-flac.so"
+
 # ── the third-party notices ──
 # Beside LICENSE.txt: the notices for Qt, Chromium, RtAudio, Monocypher and the
 # libraries the tree carries now (every library in lib/ that is not Qt's must
@@ -185,7 +192,9 @@ rpm=$out/rpm
 stage "$rpm" rpm
 # rpmbuild works out what the programs need, as dpkg-shlibdeps does; the
 # tree's own libraries are neither needed from the system nor offered to it.
-bundled=$(find "$rpm/opt/microtone/lib" -maxdepth 1 -name '*.so*' -printf '%f\n' | sed 's/[.+]/\\&/g' | paste -sd '|')
+# (Qt's and the others in lib/, and what numpy brings for itself.)
+bundled=$({ find "$rpm/opt/microtone/lib" -maxdepth 1 -name '*.so*' -printf '%f\n'
+            find "$rpm/opt/microtone/lib/python" -path '*/numpy.libs/*' -printf '%f\n'; } | sed 's/[.+]/\\&/g' | paste -sd '|')
 cat > "$out/microtone.spec" << EOF
 %global debug_package %{nil}
 %global __os_install_post %{nil}
@@ -219,5 +228,12 @@ rpmbuild -bb --quiet \
   --define "_topdir $out/rpmbuild" --define "_rpmdir $out" \
   --define "_build_name_fmt Microtone-%{VERSION}-linux-x86_64.rpm" \
   "$out/microtone.spec"
+# One it asks the system for all the same could not be installed.
+asked=$(rpm -qpR "$out/Microtone-$version-linux-x86_64.rpm" | sed -n 's/^\(lib[^(]*\)(.*/\1/p' | sort -u)
+carried=$(find "$rpm/opt/microtone/lib" -name '*.so*' -printf '%f\n' | sort -u)
+if both=$(comm -12 <(echo "$asked") <(echo "$carried")) && [ -n "$both" ]; then
+  echo "the .rpm asks the system for libraries it carries itself: $both" >&2
+  exit 1
+fi
 
 ls -l "$image" "$out/Microtone-$version-linux-amd64.deb" "$out/Microtone-$version-linux-x86_64.rpm"

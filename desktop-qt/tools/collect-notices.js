@@ -9,13 +9,14 @@
 //   THIRD-PARTY-NOTICES.txt   desktop-qt/licences/THIRD-PARTY-NOTICES.txt for
 //                             the platform, with the versions filled in: the
 //                             app's, Qt's (from qmake), RtAudio's, RtMidi's,
-//                             Monocypher's and Zstandard's (from
-//                             vendor/VENDOR-VERSIONS.md),
+//                             Monocypher's, Zstandard's and FLAC's (from
+//                             vendor/VENDOR-VERSIONS.md), Python's and
+//                             NumPy's (stage-python.js),
 //                             and — Linux — the libraries the tree carries
 //   licences/                 the licence texts it points to: Qt's LGPL and
 //                             Chromium's, the Chromium credits compiled from
 //                             Qt's documentation (qtwebengine-credits.js), RtAudio's,
-//                             RtMidi's, Monocypher's and Zstandard's own files from vendor/, the list of
+//                             RtMidi's, Monocypher's, Zstandard's and FLAC's own files from vendor/, the list of
 //                             what Qt carries inside itself (from the SBOM of
 //                             the Qt that is installed), and — Linux — each
 //                             carried library's Debian copyright file
@@ -33,6 +34,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { VERSIONS as PYTHON } from "./stage-python.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const qtDir = join(here, "..");          // desktop-qt
@@ -268,6 +270,10 @@ export function collect(argv) {
     RTMIDI_VERSION: vendorVersion("RtMidi"),
     MONOCYPHER_VERSION: vendorVersion("Monocypher"),
     ZSTD_VERSION: vendorVersion("Zstandard"),
+    FLAC_VERSION: vendorVersion("FLAC"),
+    PYTHON_VERSION: PYTHON.python,
+    PYTHON_RELEASE: PYTHON.release,
+    NUMPY_VERSION: PYTHON.numpy,
     LINUX_LIBRARIES: "",
   };
   const licences = join(out, "licences");
@@ -280,6 +286,7 @@ export function collect(argv) {
     ["vendor/rtmidi/LICENSE", "RtMidi-LICENSE.txt"],
     ["vendor/monocypher/LICENCE.md", "Monocypher-LICENCE.md"],
     ["vendor/zstd/LICENSE", "Zstandard-LICENSE.txt"],
+    ["vendor/flac/COPYING.Xiph", "FLAC-COPYING.Xiph.txt"],
     // ICU 73 is a library of Qt's Linux installation (Linux's section names it).
     ...(platform === "linux" ? [["licences/texts/ICU-73.2-LICENSE.txt", "ICU-73.2-LICENSE.txt"]] : []),
   ]) copyFileSync(join(qtDir, from), join(licences, to));

@@ -21,6 +21,7 @@
 #endif
 
 #include "codec.h"
+#include "converter.h"
 #include "filestore.h"
 #include "online.h"
 #include "updater.h"
@@ -174,6 +175,11 @@ void AppServer::handle(const QHttpServerRequest &request, QHttpServerResponder &
   // A project's sections packed and unpacked (codec.h).
   if (codec_ != nullptr && Codec::handles(request.url())) {
     codec_->handle(request, responder);
+    return;
+  }
+  // An import or a soundfont converted (converter.h).
+  if (converter_ != nullptr && Converter::handles(request.url())) {
+    converter_->handle(request, responder);
     return;
   }
   // Online projects: the API sent on to the site, and the File view's Sign
