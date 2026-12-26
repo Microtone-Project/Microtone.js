@@ -11,6 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,8 @@ import { importBankOp } from "../../src/doc/ops.js";
 import { planCreateOpl } from "../../src/doc/bankmerge.js";
 import { defaultOplRecord } from "../../src/doc/opledit.js";
 import { exportItSong } from "../../src/convert/itexport.js";
-import { exportModSong, exportModSongs, modFileName } from "../../src/convert/modexport.js";
+import { arpSemitones, exportModSong, exportModSongs, modFileName } from "../../src/convert/modexport.js";
+import { PT_WALK } from "../../src/convert/ptarpeggio.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -154,7 +156,9 @@ test("alternate past (31-TET) comes back as the same music", { skip: !existsSync
   const tail = (f) => f.subarray(1084 + (Math.max(...f.subarray(952, 952 + 128)) + 1) * 1024);
   assert.deepEqual(tail(out), tail(mod), "sample data");
   // Taud writes what a 3xx DOES at its place, so another speed that gets there
-  // on the same tick may come back; imported again, it is the same song.
+  // on the same tick may come back; imported again, it is the same song. (The
+  // steps on the way are the exporter's own sixteenth out at most: this file's
+  // finetuned samples slide by the period as written, a ProTracker's by the tuned one.)
   const cellsOf = (bytes) => {
     const song = parseTaud(bytes).songs[0];
     return song.cues.map((cue) => [...cue.slice(0, 4)].map((w) => song.patterns[w & 0x7fff]));
@@ -166,7 +170,7 @@ test("alternate past (31-TET) comes back as the same music", { skip: !existsSync
       const x = pat.subarray(row * 16, row * 16 + 16), y = b[c][lane].subarray(row * 16, row * 16 + 16);
       const glide = x[5] === 0x10 && y[5] === 0x10;
       const g = (cell) => cell[6] | (cell[7] << 8);
-      if (glide) assert.ok(Math.abs(g(x) - g(y)) <= 2, `cue ${c} lane ${lane} row ${row}: G ${g(x)} → ${g(y)}`);
+      if (glide) assert.ok(Math.abs(g(x) - g(y)) <= Math.max(2, g(x) / 16), `cue ${c} lane ${lane} row ${row}: G ${g(x)} → ${g(y)}`);
       const rest = (cell) => [...cell].filter((_, i) => !glide || (i !== 6 && i !== 7));
       assert.deepEqual(rest(y), rest(x), `cue ${c} lane ${lane} row ${row}`);
     }
@@ -586,6 +590,84 @@ test("columns: a slide rides a portamento, a clash keeps the effect, a cut resto
   assert.deepEqual([at(7).fx, at(7).arg], [0, 0x37]);
   assert.deepEqual([at(8).fx, at(8).arg], [0, 0x37]);
   assert.deepEqual(r.warnings.find((w) => w.code === "dropped").args, { n: 1 });
+});
+
+test("an arpeggio that goes down is the same notes above, for a tracker's only goes up (item 490)", () => {
+  let told = 0;
+  const semis = (units) => arpSemitones(units & 0xffff, () => told++);
+  const at = (n) => Math.round((n * 4096) / 12) || 1;
+  assert.deepEqual([0, 3, 7, 15].map((n) => semis(at(n))), [0, 3, 7, 15]);
+  assert.equal(told, 0);
+  assert.deepEqual([-1, -5, -12, -17, -24].map((n) => semis(at(n))), [11, 7, 12, 7, 12]);
+  assert.equal(told, 5, "and each of them is told");
+  assert.equal(semis(-0x8000), 0, "a sample ProTracker has stopped is no note");
+});
+
+test("the arpeggio's table is the importer's", { skip: spawnSync("python3", ["-c", "pass"]).status !== 0 }, () => {
+  const run = spawnSync("python3", ["-B", "-c", "import json, mod2taud; print(json.dumps(mod2taud.PT_WALK))"],
+    { encoding: "utf8", cwd: root + "vendor/converters", env: { ...process.env, PYTHONPATH: root + "vendor/converters" } });
+  assert.deepEqual(JSON.parse(run.stdout), PT_WALK, run.stderr);
+});
+
+test("an arpeggio comes back as the digits it was, off the top of the table and after a slide (item 491)", async () => {
+  const P = PT_PERIODS, sample = (finetune) => ({ name: "s", finetune, volume: 64, data: ramp(64, 7), loop: [0, 64] });
+  for (const finetune of [0, 7, -8, -1, 3]) {
+    const mod = makeMod({ title: "arpeggio", samples: [sample(finetune)], orders: [0], patterns: [{
+      "0:0": [P[47], 1, 0, 0x34], "1:0": [0, 0, 0, 0x8f], "2:0": [P[44], 1, 0, 0x37], "3:0": [P[46], 1, 0, 0x03], "4:0": [P[40], 1, 0, 0x7d],
+      "5:0": [P[12], 1, 0, 0x47], "6:0": [P[24], 1, 0, 0], "7:0": [0, 0, 2, 3], "8:0": [0, 0, 0, 0x37], "9:0": [0, 0, 1, 7], "10:0": [0, 0, 0, 0xcf],
+      "0:1": [P[36], 1, 0, 0], "1:1": [P[43], 0, 3, 20], "2:1": [0, 0, 3, 20], "3:1": [0, 0, 0, 0x4c], "4:1": [0, 0, 0xe, 0x25], "5:1": [0, 0, 0, 0x4c],
+    }] });
+    const r = exportModSong(new Document(parseTaud(await imported(mod))), 0);
+    assert.deepEqual(r.errors, []);
+    for (let ch = 0; ch < 2; ch++) {
+      for (let row = 0; row < 11; row++) {
+        const [was, now] = [mod, r.bytes].map((b) => cellOf(b, 0, row, ch));
+        if (was.fx === 0) assert.deepEqual([now.fx, now.arg.toString(16)], [0, was.arg.toString(16)], `finetune ${finetune}, channel ${ch + 1}, row ${row}`);
+      }
+    }
+    // (Slides on a tuned sample come to no whole periods of the note, and are told as rounded.)
+    if (finetune === 0) assert.deepEqual(r.warnings, []);
+  }
+});
+
+test("an arpeggio that would leave ProTracker's table: the sample goes down an octave, or the note does", () => {
+  const J = 0x13;       // (B-3 is C4 + 23)
+  const run = (cells) => {
+    const r = exportModSong(project({ cues: [[0]], instruments: [inst1], patterns: { 0: cells } }), 0);
+    return { r, at: (row) => cellOf(r.bytes, 0, row, 0) };
+  };
+  // Room below: every note an octave lower, on a sample of half the length.
+  const fits = run({ 0: { note: note(20), inst: 1, fx: J, arg: 0x0509 } });
+  assert.deepEqual([fits.at(0).period, fits.at(0).arg], [PT_PERIODS[PT_PERIODS.indexOf(428) + 20 - 12], 0x47]);
+  // None: a note as low as ProTracker has holds the sample where it is. What has no place is the note itself again.
+  const full = run({ 0: { note: note(20), inst: 1, fx: J, arg: 0x0309 }, 1: { note: note(-12), inst: 1 }, 2: { note: note(20), inst: 1, fx: J, arg: 0x0410 } });
+  assert.deepEqual([full.at(0).period, full.at(0).arg, full.at(2).arg], [PT_PERIODS[PT_PERIODS.indexOf(428) + 20], 0x20, 0x30]);
+  assert.equal(full.r.warnings.find((w) => w.code === "rounded").args.n, 2);
+  // A song with a note beyond the three octaves is not ProTracker's to play, and what does play it goes up.
+  const beyond = run({ 0: { note: note(20), inst: 1, fx: J, arg: 0x0509 }, 1: { note: note(-14), inst: 1 }, 2: { note: note(25), inst: 1 } });
+  assert.ok(beyond.r.warnings.some((w) => w.code === "range"));
+  assert.equal(beyond.at(0).arg, 0x47);
+});
+
+test("a slide into ProTracker's limit on a tuned sample is that slide again, and the arpeggio after it the same", async () => {
+  // 113 is no note of finetune -3's, whose highest is 116. (107, past the table, once had the whole song taken for another tracker's.)
+  const P = PT_PERIODS;
+  const mod = makeMod({ title: "limit", samples: [{ name: "s", finetune: -3, volume: 64, data: ramp(64, 7), loop: [0, 64] }], orders: [0],
+    patterns: [{ "0:0": [P[47], 1, 0, 0x5f], "1:0": [0, 0, 1, 0x0a], "2:0": [0, 0, 0, 0x75], "3:0": [P[47], 1, 0, 0x34] }] });
+  const r = exportModSong(new Document(parseTaud(await imported(mod))), 0);
+  const cells = (b) => [0, 1, 2, 3].map((row) => cellOf(b, 0, row, 0));
+  assert.deepEqual(cells(r.bytes).map((c) => [c.period, c.fx]), cells(mod).map((c) => [c.period, c.fx]));
+  assert.deepEqual([0, 2, 3].map((row) => cells(r.bytes)[row].arg), [0x5f, 0x75, 0x34]);
+  assert.ok(!r.warnings.some((w) => w.code === "range"));
+});
+
+test("the pitch correction an importer writes is nothing to the module it came from", async () => {
+  // 1 period a tick on a sample of finetune +7 is 1.06 of Taud's: the lane is put right by a G $FFFF of its own.
+  const P = PT_PERIODS;
+  const mod = makeMod({ title: "right", samples: [{ name: "s", finetune: 6, volume: 64, data: ramp(64, 7), loop: [0, 64] }], orders: [0],
+    patterns: [{ "0:0": [P[38], 1, 0, 0], "1:0": [0, 0, 1, 6], "3:0": [0, 0, 0, 0x37], "4:0": [0, 0, 2, 0x0b], "6:0": [P[36], 1, 0, 0] }] });
+  const r = exportModSong(new Document(parseTaud(await imported(mod))), 0);
+  for (let row = 0; row < 7; row++) assert.deepEqual(cellOf(r.bytes, 0, row, 0), cellOf(mod, 0, row, 0), `row ${row}`);
 });
 
 test("at one tick a row an oscillator's speed goes out as it stands", () => {

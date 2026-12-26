@@ -35,7 +35,7 @@ from taud_common import (
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_E, TOP_F, TOP_G, TOP_H, TOP_J,
     SEL_SET, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, pcol_set, note_pitch, put_cell, blank_pattern,
-    J_SEMI_TABLE,
+    arpeggio_slots,
     encode_cue, deduplicate_patterns, encode_song_entry, compress_blob,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
     build_project_data, detect_subsongs, order_edges,
@@ -164,9 +164,7 @@ def encode_effect(eff_code: int, data: int) -> tuple:
     if letter == '0':
         if data == 0:
             return (TOP_NONE, 0)
-        x = (data >> 3) & 0x7
-        y = data & 0x7
-        return (TOP_J, (J_SEMI_TABLE[x] << 8) | J_SEMI_TABLE[y])
+        return arpeggio_slots(data >> 3, data & 0x7)[0]     # (its `:`: build_taud_pattern)
 
     if letter == '1':                                # slide up Hz/tick → Taud F (Hz/tick under ff=2)
         return (TOP_F, data & 0xFFFF)
@@ -256,7 +254,9 @@ def build_taud_pattern(grid: list, voice: int) -> bytes:
         # Volume column: Monotone has none → permanent no-op (FINE 0).
         # Pan column: SET the centre (azimuth 128) on row 0, no-op afterwards.
         pan = pcol_set(128) if r == 0 else COL_EMPTY
-        put_cell(out, r, note=note_taud, inst=1 if triggers else 0, pan=pan, fx=op, arg=arg)
+        # A cell has one effect, so an arpeggio has both of Taud's slots.
+        op2, arg2 = arpeggio_slots(0, row.effect_arg & 0x7)[1] if op == TOP_J else (TOP_NONE, 0)
+        put_cell(out, r, note=note_taud, inst=1 if triggers else 0, pan=pan, fx=op, arg=arg, fx2=op2, arg2=arg2)
 
     return bytes(out)
 

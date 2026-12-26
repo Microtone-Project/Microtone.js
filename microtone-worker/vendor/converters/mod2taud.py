@@ -46,7 +46,7 @@ from taud_common import (
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
     TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_Y, TOP_Z, PLUMB_AT_LOOP,
     COL_EMPTY, INST_VOLENV8, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set, note_pitch,
-    half_up, TaudLane, looped_rows, settle_glides, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots,
+    half_up, TaudLane, looped_rows, settle_glides, amiga_pitch, lfo_speed_byte, period_depth, wave_beside, add_arpeggio,
     flow_protracker, flow_fasttracker, flow_taud, follow_flow, LaneCell, pack_lane,
     cue_instruction_len, cue_instruction_halt_at,
     LFO_SQUARE, LFO_HALF, lfo_s_arg, TremoloRamp,
@@ -550,6 +550,14 @@ PT_PERIODS = (
 )
 
 
+#: The table as 0xy walks it: 37 words to a finetune, the last of them 0, and past finetune -1's the editor's own data
+#: (CursorPosTable, UnshiftedKeymap). Read out of 1.1A, 1.1B and 2.3D by playing them; 1.0C has 233 for 224 at finetune 2.
+PT_WALK = tuple(p for row in PT_PERIODS for p in (*row, 0)) + (
+    774, 1800, 2314, 3087, 4113, 4627, 5400, 6426, 6940, 7713, 8739, 9253, 24625, 12851, 13365)
+PT_STANDSTILL = 65536 / PAULA_PAL       # seconds: how long Paula holds a byte at period 0, whatever is written meanwhile
+PT_STOP = -96                           # …as an arpeggio's offset, semitones: as far down as J goes
+
+
 def plays_as_protracker(mod: dict) -> bool:
     """Is this a module ProTracker itself could have made: four channels, its
     own signatures, every note one of its 36? Only then do its replayer's
@@ -622,6 +630,7 @@ class PTChannel:
         self.given = 0          # …the last such number, while it waits
         self.quiet = False      # Taud's voice has run out of sample, and wakes with a number
         self.empty = False      # …or was struck on an empty slot: only a note brings it back
+        self.tick = 0.02        # a tick of the row, seconds
         self.per = 0            # n_period
         self.out = 0            # …as last written to Paula
         self.ft = 0             # n_finetune
@@ -662,6 +671,26 @@ class PTChannel:
         if self.ft == self._tuned(inst) or not self.strict:
             return period_to_taud_note(row.period)
         return self._pitch(self.per, inst)
+
+    def _arpeggio(self, by: int) -> float:
+        """mt_Arpeggio: how many semitones above the lane 0xy's digit `by` sounds.
+        It looks for the first period of the finetune's row that is no longer than
+        the channel's, and takes the one `by` places on: from a channel that has
+        slid the notes are the table's all the same, and past its top come a 0,
+        at which Paula all but stands still, and the next finetune's low notes."""
+        lane, row = self.lane, 37 * self.ft
+        if not (self.strict and self.per > 0 and lane.active):
+            return by
+
+        def pitch(k: int) -> float:     # …as `_note` names it, in tune with the sample
+            if k < 36 and self.ft == self._tuned(lane.inst):
+                return period_to_taud_note(PT_PERIODS[0][k])
+            return self._pitch(PT_WALK[row + k], lane.inst)
+
+        i = next(k for k in range(37) if self.per >= PT_WALK[row + k])
+        if i + by < 36 and abs(pitch(i) - lane.pitch) < 1:
+            return by
+        return (pitch(i + by) - lane.pitch) * 12 / 4096 if PT_WALK[row + i + by] else PT_STOP
 
     # ── the sample ──
     def _load(self, inst: int) -> None:
@@ -723,6 +752,7 @@ class PTChannel:
         delayed = noted and sub == 0xD
         sounding = lane.active
         was_quiet, was_empty = self.quiet and not sounding, self.empty
+        self.tick = tick
         old_vol = self.vol
 
         # ── playVoice, tick 0 ──
@@ -772,7 +802,7 @@ class PTChannel:
         # ── the ticks ──
         per0, vol0, slid = self.per, self.vol, False
         hits, arrives, moved, levels = [], 0, 0, []
-        want0 = self.want
+        want0, way = self.want, []
         self.late = 0
         if cmd == 0x3 and arg:
             self.porta = arg
@@ -807,6 +837,7 @@ class PTChannel:
                         if self.per <= self.want if self.up else self.per >= self.want:
                             self.per, self.want = self.want, 0
                             arrives = arrives or moved
+                        way.append(self.per)
                     if cmd in (0x5, 0x6, 0xA):
                         self.vol = max(0, min(64, self.vol + ((arg >> 4) or -(arg & 0xF))))
                 levels.append(self.vol)
@@ -911,15 +942,19 @@ class PTChannel:
                 op, step = lane.slide(self._pitch(self.per, lane.inst) + self.bias, reps + 1, 0xFFF)
                 cell.add(op, 0xF000 | step)
         elif porta and lane.active and not strike:
-            slid = self._glide(cell, cmd, arg, noted, want0, arrives, n, after, reps)
+            slid = self._glide(cell, cmd, arg, noted, want0, arrives, n, after, reps, way)
         elif cmd == 0x5 and not lane.active and not strike:
             slid = self._slides_as_nibble(arg, reps) and cell.add(TOP_L, pt_slide_nibbles(arg) << 8)
         elif strict and lane.active and not lane.running and not strike and not hits:
             # EDx past the row's end: the note is never struck, but the period
             # it set reaches Paula with the next row that has no note of its
             # own (NoteDelay-NextRow.mod); a G's on that row's second tick.
-            goal = self._pitch(self.out, lane.inst) + self.bias
-            if not delayed and speed > 1 and abs(goal - lane.pitch) > 40 and len(cell.fx) < 2:
+            # An arpeggio's other notes are right without it. Beside a G they are
+            # 75 cents apart, and none is below: it takes 25 cents for one.
+            goal, near = self._pitch(self.out, lane.inst) + self.bias, 40
+            if cmd == 0 and arg:
+                near = 85 if min(self._arpeggio(arg >> 4), self._arpeggio(arg & 0xF)) > -1 else math.inf
+            if not delayed and speed > 1 and abs(goal - lane.pitch) > near and len(cell.fx) < 2:
                 cell.note, _ = lane.glide(goal, goal, 1, n, False)
                 cell.add(TOP_G, 0xFFFF, front=True)
                 lane.g = 0xFFFF
@@ -1054,7 +1089,7 @@ class PTChannel:
                 cell.add(TOP_Q, every << 8)
 
     def _glide(self, cell, cmd: int, arg: int, noted: bool, want0: int, arrives: int,
-               n: int, after, reps: int) -> bool:
+               n: int, after, reps: int, way: list) -> bool:
         """3xx and 5xx. ProTracker forgets the target once it is reached, and
         keeps one a new note has interrupted. True where the volume slide of
         5xx went along (as L)."""
@@ -1068,7 +1103,8 @@ class PTChannel:
             # stopped: a new note ends the glide by itself.
             goes_on = after is None or after.effect in (0x3, 0x5) or (
                 after.period > 0 and not (after.effect == 0xE and after.effect_arg >> 4 == 0xD))
-            note, speed = lane.glide(self.goal, self._pitch(self.per, lane.inst) + self.bias, arrives, n, goes_on)
+            note, speed = lane.glide(self.goal, self._pitch(self.per, lane.inst) + self.bias, arrives, n, goes_on,
+                                     [self._pitch(p, lane.inst) + self.bias for p in way])
             if arrives:
                 self.bias = self.goal - self._pitch(self.per, lane.inst)
             if (noted or cell.inst) and speed:      # (beside a number alone G strikes the note again)
@@ -1110,8 +1146,10 @@ class PTChannel:
         still = moved + reps        # ProTracker's effects also run on a repeat's first tick
         slide = cmd in (0x5, 0x6, 0xA) and not slid
         if cmd == 0x0 and arg:
-            for op, a in arpeggio_slots(arg >> 4, arg & 0xF):
-                cell.add(op, a)
+            first, second = self._arpeggio(arg >> 4), self._arpeggio(arg & 0xF)
+            if first == PT_STOP and math.ceil(self.tick / PT_STANDSTILL) * PT_STANDSTILL > 1.5 * self.tick:
+                second = first          # the byte is held for most of the next tick too
+            add_arpeggio(cell, first, second)
         elif cmd in (0x4, 0x6):
             if cmd == 0x4:
                 self.vib = [arg >> 4 or self.vib[0], arg & 0xF or self.vib[1]]

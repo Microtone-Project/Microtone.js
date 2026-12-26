@@ -278,7 +278,7 @@ function arpFrom(rawArg, ext, mem) {
     const off2 = ext !== 0 ? ext : mem.jExt2;
     if (rawArg !== 0) mem.jExt1 = off1;
     if (ext !== 0) mem.jExt2 = off2;
-    return [off1, off2];
+    return [(off1 << 16) >> 16, (off2 << 16) >> 16]; // signed: from $8000 on they go down
   }
   const arg = rawArg !== 0 ? rawArg : mem.j;
   if (rawArg !== 0) mem.j = arg;

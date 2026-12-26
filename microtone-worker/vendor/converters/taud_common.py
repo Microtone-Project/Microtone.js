@@ -1094,6 +1094,23 @@ def fit_glides(played: list, fits: dict, struck: dict, rests: dict) -> dict:
 SLIDE_NEAR = 10
 
 
+def glide_speed(way: list) -> int:
+    """G's speed for a tone portamento that arrives: `way` is how far from its
+    start the tracker's is after each slide tick, the last one its note. A
+    period tracker's steps are of one size in periods and not in pitch, and its
+    last is what was left: ScreamTracker 3 goes up an octave at GF0 by 1090
+    cents and 110, and two steps of 600 are a swoop where that is a new note
+    (engine spec 8.8). So it is the speed whose steps lie nearest to the
+    tracker's, of those that arrive on the same tick."""
+    n, dist = len(way), way[-1]
+    least = max(1, math.ceil(dist / n - 1e-9))
+    if n == 1:
+        return min(0xFFFF, least)
+    most = math.ceil(dist / (n - 1) - 1e-9) - 1         # one more would be there a tick early
+    near = half_up(sum(t * d for t, d in enumerate(way[:-1], 1)) / sum(t * t for t in range(1, n)))
+    return min(0xFFFF, max(least, min(most, near)))
+
+
 class TaudLane:
     """The pitch side of one lane, so that a converter which follows its
     source's own playback can write the slide that brings Taud where the
@@ -1170,16 +1187,19 @@ class TaudLane:
         return arrives if by_glide < by_slide else 0
 
     def glide(self, goal: float, end: float, arrives: int, ticks: int,
-              goes_on: bool) -> tuple:
+              goes_on: bool, way: list = ()) -> tuple:
         """One row of a tone portamento: toward `goal`, standing at `end` when
         the row is over, there at slide tick `arrives` (0 = not in this row).
-        `goes_on`: the next row slides on too. Returns (note to write or 0,
-        G's argument)."""
+        `goes_on`: the next row slides on too. `way`: the tracker's pitch after
+        each slide tick until it arrives, for a glide that goes there as it does
+        (glide_speed). Returns (note to write or 0, G's argument)."""
         if ticks <= 0:
             return (0, 0)
         start, stop = self.pitch, goal if arrives else end
         dist = abs(stop - self.pitch)
         speed = math.ceil(dist / min(arrives, ticks) - 1e-9) if arrives else half_up(dist / ticks)
+        if arrives and len(way) == arrives <= ticks:
+            speed = glide_speed([abs(p - self.pitch) for p in way[:-1]] + [dist])
         speed = max(1, min(0xFFFF, speed))
         note = 0 if self.target == goal else goal
         travelled = min(speed * ticks, abs(goal - self.pitch))
@@ -1586,14 +1606,33 @@ def wave_beside(cell, lane, wave_arg: int, depth: int) -> None:
     cell.fx = [(op, arg & 0xFF00 | byte) if op in (TOP_H, TOP_U) else (op, arg) for op, arg in cell.fx]
 
 
-def arpeggio_slots(x: int, y: int) -> tuple:
+def arpeggio_slots(x: float, y: float) -> tuple:
     """A tracker's semitone arpeggio as J's extended form, ((op, arg), (op,
     arg)): two sixteen-bit offsets, J's own and the paired `:`'s, each to a
-    note-word unit (0.3 cents) where the plain form's bytes are 75 cents apart.
-    An offset of 0 would recall the last one, so none is written as 1."""
+    note-word unit (0.3 cents) where the plain form's bytes are 75 cents apart,
+    and signed (FastTracker 2's and ProTracker's can lie below the note). An
+    offset of 0 would recall the last one, so none is written as 1."""
     def units(semitones):
-        return max(1, half_up(semitones * 4096 / 12))
+        return (max(-0x8000, min(0x7FFF, half_up(semitones * 4096 / 12))) or 1) & 0xFFFF
     return ((TOP_J, units(x)), (TOP_COLON, units(y)))
+
+
+def arpeggio_bytes(x: float, y: float) -> int:
+    """The same in J's plain form, for a cell with one slot left: two bytes, 75
+    cents apart, that only go up. A note below becomes the one of its name
+    above. 0 where neither moves (J $0000 is the last one again)."""
+    a, b = (min(255, half_up((s if s >= 0 else s % 12) * 4 / 3)) for s in (x, y))
+    return a << 8 | b
+
+
+def add_arpeggio(cell, x: float, y: float) -> None:
+    """An arpeggio of `x` and `y` semitones in a LaneCell: exact where both of
+    its slots are free."""
+    if not cell.fx:
+        for op, arg in arpeggio_slots(x, y):
+            cell.add(op, arg)
+    elif arpeggio_bytes(x, y):
+        cell.add(TOP_J, arpeggio_bytes(x, y))
 
 
 def pcol_set(az, el=0) -> tuple:

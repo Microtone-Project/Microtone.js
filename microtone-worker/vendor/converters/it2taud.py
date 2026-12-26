@@ -2845,7 +2845,9 @@ def play_amiga_slides(cue_patterns: list, num_channels: int, instruments: list,
                 after = asked[clock[i + 1][0]] if i + 1 < len(clock) else None
                 goes_on = after is None or glides(after) or (
                     0 <= after.note <= 119 and not (after.effect == EFF_S and after.effect_arg >> 4 == 0xD))
-                note, g = lane.glide(amiga_pitch(goal), amiga_pitch(end), arrives, n, goes_on)
+                by = step if goal > period else -step
+                note, g = lane.glide(amiga_pitch(goal), amiga_pitch(end), arrives, n, goes_on, [
+                    amiga_pitch(period + by * t if t < arrives else goal) for t in range(1, arrives + 1)])
                 period, goal = end, None if arrives else goal
             elif porta and period is not None:
                 g = max(1, min(0xFFFF, half_up(porta * scale * 4096 / math.log(2) / period)))

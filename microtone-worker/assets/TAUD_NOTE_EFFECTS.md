@@ -351,6 +351,8 @@ Glissando control (S $1x) snaps the output pitch to the nearest semitone after e
 
 **Plain.** Slides the lane's current pitch toward the note specified in the same row, at $xxxx units per tick (after tick 0), stopping when the target is reached. A row with G and a note does **not** re-trigger the sample — the note's pitch becomes the portamento target and the already-sounding sample continues at its current pitch.
 
+**A bend or a new note.** The steps of a glide are heard as one smooth bend. A speed high enough to go two thirds of the way or more in the first step, with at most one more step to finish, is heard as a change of note without a new strike: each step is there at once. From `$5000` to `$6000`, `G $0800` is a quick swoop over two ticks, and `G $0C00` or more a new note.
+
 **The glide goes on by itself.** One G is enough: the glide runs on over the rows after it until it arrives, whatever those rows hold — nothing at all, a volume slide, a vibrato, an arpeggio, a retrigger, even a key-off. `G $0000` need not be repeated on them, so their effect columns are free for other commands. A new note without a G ends the glide.
 
 | On a row while the glide is under way | What it does |
@@ -530,7 +532,7 @@ on every tick:
 The `tick_within_row mod 3` counter resets every row start (so every row begins at `base_pitch`). The arpeggio moves only what sounds: a row without J is back at `base_pitch`, and an E/F slide there starts from it. ST3 leaves the channel at the last arpeggiated note until a row with no effect or with `D`, so a slide right after an arpeggio starts from that note (OpenMPT's `kST3PortaAfterArpeggio`); a compiler **SHOULD** move the note there first.
 
 
-**Extended (paired with `:`).** `J $xxxx : $yyyy` replaces the two <<8-scaled BYTE offsets above with two full 16-bit offsets in note-word units: `off1` is J's own argument verbatim, `off2` the paired `:`'s argument verbatim, order-independent as every pairing is. Where the base form reaches 256 discrete intervals at $0100 ($0100 ≈ 0.75 semitone) per step, the extended form reaches the full sixteen-bit resolution E and F already have, one note-word unit (sixteen steps) — arpeggios can be as microtonal as any other pitch effect. Memory is private and separate from the base form's (the two are different units, so a row using one form **MUST NOT** recall the other's last value): `off1` recalls when J's own argument is `$0000`, `off2` when the paired `:`'s argument is `$0000`, independently.
+**Extended (paired with `:`).** `J $xxxx : $yyyy` replaces the two <<8-scaled BYTE offsets above with two full 16-bit offsets in note-word units: `off1` is J's own argument, `off2` the paired `:`'s, order-independent as every pairing is. Both are **signed**: `$0001`…`$7FFF` go up from the note and `$8000`…`$FFFF` down (`$FFFF` is one unit below it, `$F000` an octave, `$8000` eight octaves), so `J $FC00` with `: $F955` is a minor third and a fifth below. The base form's bytes are not: they only go up. A pitch below `$0020` is held at `$0020`. Where the base form reaches 256 discrete intervals at $0100 ($0100 ≈ 0.75 semitone) per step, the extended form reaches the full sixteen-bit resolution E and F already have, one note-word unit (sixteen steps) — arpeggios can be as microtonal as any other pitch effect. Memory is private and separate from the base form's (the two are different units, so a row using one form **MUST NOT** recall the other's last value): `off1` recalls when J's own argument is `$0000`, `off2` when the paired `:`'s argument is `$0000`, independently.
 
 ## K $xy00 — Dual: vibrato continuation and volume slide $xy
 
@@ -2164,7 +2166,7 @@ This table maps each PT effect to its Taud equivalent. Arguments follow PT's two
 
 | PT effect | Taud effect | Notes |
 |---------|---------|-------|
-| `0 $xy` | `J $aaaa` with `: $bbbb` | Arpeggio; each offset `round(semitones × 4096 ÷ 12)`, 0 written as 1. One slot only: `J` with the bytes of the table under J |
+| `0 $xy` | `J $aaaa` with `: $bbbb` | Arpeggio; each offset `round(semitones × 4096 ÷ 12)`, 0 written as 1. Past the top of ProTracker's table the note is a low one and the offset leads down ([Conversion Notes §2.2](TAUD_CONVERSION_NOTES.md#2-2-pitch-and-slides)). One slot only: `J` with the bytes of the table under J |
 | `1 $xx` | `F $00xx` (Amiga mode, `f` set) | Portamento up; raw PT period units, applied in period space |
 | `2 $xx` | `E $00xx` (Amiga mode, `f` set) | Portamento down; raw PT period units, applied in period space |
 | `3 $xx` | `G`, `round(xx × 4096 ÷ ln 2 ÷ period)` | Portamento to note; G is always linear (note-word units) regardless of mode, and `xx` is periods |

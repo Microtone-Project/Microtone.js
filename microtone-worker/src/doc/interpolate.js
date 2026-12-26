@@ -169,6 +169,9 @@ const F_DIRECTION = [{ shift: 8, bits: 8, signed: true }, { shift: 0, bits: 8, w
 // $FF leaves its controller alone, $80…$FE is refused. Such a byte is a HOLE:
 // no control point on its own track, which runs past it, and never written over.
 const F_CONTROLLERS = [{ shift: 8, bits: 8, max: 0x7f, hole: 0xff }, { shift: 0, bits: 8, max: 0x7f, hole: 0xff }];
+// The long arpeggio's offset (`J $xxxx : $yyyy`), one in each effect: signed, and
+// 0 is no offset but the last one recalled, so nothing is written as 1.
+const F_OFFSET = [{ shift: 0, bits: 16, signed: true, zero: 1 }];
 const NIBBLES = (...shifts) => shifts.map((shift) => ({ shift, bits: 4 }));
 const isSA = (a) => (a >>> 12) === 0xa;
 const nonZero = (a) => a !== 0;
@@ -185,7 +188,13 @@ export const FX_INTERP = {
   [EffectOp.OP_Y]: { fields: F_BYTES, ok: nonZero },
   // Tremor's on/off times and the arpeggio's two offsets are the same shape.
   [EffectOp.OP_I]: { fields: F_BYTES, ok: nonZero },
-  [EffectOp.OP_J]: { fields: F_BYTES, ok: nonZero },
+  // (Beside a `:` it is one offset, and the `:` the other. A row between two of
+  // those gets its `:` after its J, so an empty effect beside it will do.)
+  [EffectOp.OP_J]: { forms: [
+    { match: (a, k, other) => other === EffectOp.OP_COLON, fields: F_OFFSET, ok: nonZero,
+      beside: (other) => other === EffectOp.OP_COLON || other === EffectOp.OP_NONE },
+    { match: (a, k, other) => other !== EffectOp.OP_COLON, fields: F_BYTES, ok: nonZero },
+  ] },
   // Sample offset — a sweep down a recording, the granular one.
   [EffectOp.OP_O]: { fields: F16, ok: nonZero },
   // Absolute levels. M and V take their argument at face value (§7), so zero
@@ -238,15 +247,19 @@ export const FX_INTERP = {
   // travels to; both are DIRECTIONS, so they travel the great circle.
   [EffectOp.OP_X]: { fields: F_DIRECTION, sphere: true },
   [EffectOp.OP_4]: { fields: F_DIRECTION, sphere: true },
-  // The lane's controllers; `:` carries two more of them beside a ! or an @,
-  // and only there (`other` is the row's other effect).
+  // The lane's controllers; `:` carries two more of them beside a ! or an @, an
+  // arpeggio's second offset beside a J, and nothing anywhere else (`other` is
+  // the row's other effect).
   [EffectOp.OP_BANG]: { fields: F_CONTROLLERS },
   [EffectOp.OP_AT]: { fields: F_CONTROLLERS },
   [EffectOp.OP_HASH]: { fields: F_CONTROLLERS },
   [EffectOp.OP_DOLLAR]: { fields: F_CONTROLLERS },
   [EffectOp.OP_PERCENT]: { fields: F_CONTROLLERS },
   [EffectOp.OP_CARET]: { fields: F_CONTROLLERS },
-  [EffectOp.OP_COLON]: { fields: F_CONTROLLERS, beside: (other) => other === EffectOp.OP_BANG || other === EffectOp.OP_AT },
+  [EffectOp.OP_COLON]: { forms: [
+    { match: (a, k, other) => other === EffectOp.OP_BANG || other === EffectOp.OP_AT, fields: F_CONTROLLERS },
+    { match: (a, k, other) => other === EffectOp.OP_J, fields: F_OFFSET, ok: nonZero },
+  ] },
 };
 
 // Every form gets a key of its own — the curve's group tag — and its opcode.
@@ -260,8 +273,8 @@ for (const [op, entry] of Object.entries(FX_INTERP)) {
 function fxSpec(op, arg, kind = null, other = 0) {
   const entry = FX_INTERP[op];
   if (!entry) return null;
-  const spec = entry.forms ? entry.forms.find((f) => f.match(arg, kind)) : entry;
-  if (!spec || (spec.ok && !spec.ok(arg)) || (spec.beside && !spec.beside(other))) return null;
+  const spec = entry.forms ? entry.forms.find((f) => f.match(arg, kind, other)) : entry;
+  if (!spec || (spec.ok && !spec.ok(arg))) return null;
   // nothing but holes: a row that leaves every controller alone
   if (spec.fields.every((f) => fieldGet(arg, f) === null)) return null;
   return spec;
@@ -289,7 +302,7 @@ const fieldLimit = (f) => (f.wrap ? (v) => wrapTo(v, 1 << f.bits)
   : (v) => clamp(v, 0, (1 << f.bits) - 1));
 const fieldsArg = (spec, raw, vals) => {
   let arg = raw;
-  spec.fields.forEach((f, k) => { arg = fieldSet(arg, f, vals[k] ?? f.hole); });
+  spec.fields.forEach((f, k) => { arg = fieldSet(arg, f, (vals[k] ?? f.hole) || (f.zero ?? 0)); });
   return arg;
 };
 
@@ -452,10 +465,10 @@ export function columnAccess(kind, wide) {
         // …nor on a row where the instrument sounding there reads the command
         // differently from the control points either side (a PSG note struck
         // in the middle of a formant vowel glide).
-        // (A `:` fits only beside its ! or @, which the first effect's curve
+        // (A `:` fits only beside its !, @ or J, which the first effect's curve
         // has written by the time the second's runs.)
-        fits: (src, kind, b) => (!src.spec.match || src.spec.match(src.raw, kind)) &&
-          (!src.spec.beside || src.spec.beside(b[other])),
+        fits: (src, kind, b) => (src.spec.beside ? src.spec.beside(b[other])
+          : !src.spec.match || src.spec.match(src.raw, kind, wide ? b[other] : 0)),
         write(b, vals, src) {
           const arg = fieldsArg(src.spec, src.raw, vals);
           b[op] = src.spec.code & 0xff;

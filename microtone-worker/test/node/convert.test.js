@@ -508,6 +508,28 @@ test("mod2taud: 3xx covers the periods it covers in ProTracker, wherever it is p
   }
 });
 
+test("a quick glide keeps the tracker's own steps: a leap, and what was left of it", () => {
+  // An octave at speed C0, 192 of its 214 periods in the first tick: 1030 cents and 170, where
+  // two of 600 were a swoop (2nd_pm.s3m; ST3.EXE 3.21 recorded, 2026-12-26). There on the same tick.
+  const amiga = makeXmSong([{ rows: 16, "0:0": [49, 1, 0, 0, 0], "1:0": [61, 0, 0, 3, 0xc0] }]);
+  amiga[74] = 0;
+  const songs = {
+    mod: modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "1:0": [214, 0, 3, 0xc0] }], [LOOPED])),
+    s3m: s3mDoc({ 0: NOTE, 1: { note: 0x50, cmd: "G", info: 0xc0 } }),
+    it: parseTaud(convert("leap.it", { bytes: makeIt({ channels: 1, linear: false, samples: [IT_SMP],
+      patterns: [[{ row: 0, ch: 0, note: 60, smp: 1 }, { row: 1, ch: 0, note: 72, cmd: 7, info: 0xc0 }]] }) })),
+    xm: parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], inputs: [{ path: "/in.xm", bytes: amiga }], output: "/out.taud", onLog: () => {} })),
+  };
+  for (const [name, doc] of Object.entries(songs)) {
+    const [op, arg] = ptCells(doc)[1].fx[0];
+    assert.equal(op, G, name);
+    assert.ok(Math.abs(cents(0, arg) - periodCents(428, 236)) < 1, `${name}: a first step of ${cents(0, arg).toFixed(1)} cents`);
+  }
+  // Three steps and more: the nearest to the tracker's that is there no sooner and no later.
+  const three = ptCells(modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "1:0": [214, 0, 3, 80] }], [LOOPED])))[1].fx[0][1];
+  assert.ok(three * 3 >= 4096 && three * 2 < 4096, `$${three.toString(16)} is there on the third tick`);
+});
+
 test("mod2taud: a glide left unfinished stops where ProTracker leaves it", () => {
   // Taud's G runs on to its target through rows without the command.
   const cells = ptCells(modToTaud(makePtMod([{
@@ -580,7 +602,8 @@ test("mod2taud: a sample's swap leaves the row its commands, and the pitch where
   const looped = { length: 4096, loop: [2048, 2048], volume: 32, finetune: 4 };
   const cells = { "0:0": [428, 1, 0, 0], "1:0": [0, 2, 0, 0x37], "2:0": [0, 2, 0xa, 0x04], "4:0": [214, 0, 3, 8], "5:0": [0, 1, 3, 0], "6:0": [0, 0, 3, 0] };
   const doc = modToTaud(makePtMod([cells], [LOOPED, looped])), got = ptCells(doc);
-  assert.deepEqual(got[1].fx, [[0x13, 1024], [0xba, 2389]]);
+  // The number's finetune is ProTracker's at once: 428 and its row 4, whose nearest notes 3 and 7 on are 350 and 278.
+  assert.deepEqual(got[1].fx, [350, 278].map((p, i) => [[0x13, 0xba][i], Math.round(4096 * Math.log2(428 / p))]));
   assert.deepEqual([got[1].note, got[1].inst, got[2].inst, got[2].fx], [0, 2, 2, [[0x0d, 0x0400]]]);
   assert.deepEqual([got[4].fx[0][0], got[5].fx[0][0], got[5].inst], [0x10, 0x10, 1]);
   // Finetune 4 is half a semitone: the rate stands, and the lane's note does not.
@@ -3744,6 +3767,77 @@ test("s3m2taud: O recalls, wraps round the loop, and past the end plays nothing"
   assert.equal(offset(at({ 0: { ...NOTE, cmd: "O", info: 7 } }, [500, 1500])[0]), 500 + (1792 - 1500), "a GUS has wrapped");
 });
 
+// ── arpeggios that do not go so many semitones up (item 491) ────────────────
+
+/** J's two offsets of a cell in semitones; -8 octaves is a sample that stands still. */
+const arpOf = (c) => {
+  assert.deepEqual(c.fx.map(([op]) => op), [J, COLON]);
+  return c.fx.map(([, a]) => +(((a << 16) >> 16) * 12 / 4096).toFixed(2) + 0);
+};
+
+test("mod2taud: past the top of ProTracker's table an arpeggio comes round to low notes", () => {
+  // Every number here is what the programs 1.1A, 1.1B and 2.3D send to Paula (tsvm protracker_1/probes/arpeggio.py).
+  const at = (finetune, cells) => ptCells(modToTaud(makePtMod([cells], [{ ...LOOPED, finetune }])));
+  const semis = (from, to) => 12 * Math.log2(from / to);
+  const near = (got, want) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.12, `${got} for ${want}`));
+  const top = at(0, { "0:0": [113, 1, 0, 0x23], "1:0": [0, 0, 0, 0x4f], "2:0": [127, 1, 0, 0x13], "3:0": [120, 1, 0, 0x0c], "4:0": [113, 1, 0, 0x11], "5:0": [214, 1, 0, 0xbd] });
+  near(arpOf(top[0]), [semis(113, 850), semis(113, 802)]);          // finetune +1's C-1 and C#1
+  near(arpOf(top[1]), [semis(113, 757), semis(113, 401)]);
+  assert.deepEqual([top[2].note, ...arpOf(top[2])], [at(0, { "0:0": [127, 1, 0, 0] })[0].note, 1, -96], "one past B-3 is a period of 0");
+  near(arpOf(top[3]), [0, semis(120, 505)]);
+  assert.deepEqual(arpOf(top[4]), [-96, -96]);
+  near(arpOf(top[5]), [11, semis(214, 850)]);
+  // …of the next finetune, +7's being -8, and behind -1 the editor's own data.
+  near(arpOf(at(7, { "0:0": [113, 1, 0, 0x23] })[0]), [semis(108, 907), semis(108, 856)]);
+  near(arpOf(at(-1, { "0:0": [113, 1, 0, 0x24] })[0]), [semis(114, 774), semis(114, 2314)]);
+  // Paula holds the byte it has for 37 ms at 125 BPM: the second note of such a round is not heard either.
+  assert.deepEqual(arpOf(at(0, { "0:0": [113, 1, 0, 0x15] })[0]), [-96, -96]);
+  assert.ok(arpOf(at(0, { "0:0": [113, 1, 0xf, 180], "1:0": [0, 0, 0, 0x15] })[1])[1] > -40, "at 180 it is");
+  // changing waves.mod, order 23: a real song.
+  assert.ok(at(0, { "0:0": [120, 1, 0, 0xc0] })[0].fx[0][1] > 0x8000);
+});
+
+test("mod2taud: an arpeggio's notes are the table's, wherever a slide has left the channel", () => {
+  const one = (cells) => ptCells(modToTaud(makePtMod([cells], [LOOPED])));
+  const slid = one({ "0:0": [428, 1, 0, 0], "1:0": [0, 0, 0xe, 0x1a], "2:0": [0, 0, 0, 0x37], "3:0": [0, 0, 0, 0x30] });
+  // 418 lies between C-2 and C#2 (404): the three semitones count from C#2, and the 0 is C#2 itself.
+  const from = 12 * Math.log2(428 / 418);
+  [[slid[2], [4, 8]], [slid[3], [4, 1]]].forEach(([c, want]) =>
+    arpOf(c).forEach((v, i) => assert.ok(Math.abs(v - (want[i] - from)) < 0.12, `${v}, not ${want[i] - from}`)));
+  // A module with a note ProTracker has not came from a tracker without its table.
+  const later = one({ "0:0": [113, 1, 0, 0x47], "1:0": [107, 1, 0, 0] });
+  assert.deepEqual(arpOf(later[0]), [4, 7].map((n) => +(Math.round(n * 4096 / 12) * 12 / 4096).toFixed(2)));
+});
+
+test("s3m2taud: ScreamTracker 3's limits stop an arpeggio's notes as they do any other", () => {
+  // ST3.EXE 3.21, run: with the Amiga limits (flag $10) the E01 after a B-5 with J5C goes on from 453, without them from 226.
+  const rows = { 0: { note: 0x59, inst: 1, cmd: "J", info: 0x15 }, 1: { note: 0x5b, inst: 1, cmd: "J", info: 0x5c }, 2: { note: 0x79, inst: 1, cmd: "J", info: 0x37 } };
+  const free = ptCells(s3mDoc(rows)), held = ptCells(s3mDoc(rows, { flags: 0x10 }));
+  assert.deepEqual([0, 1, 2].map((r) => arpOf(free[r]).map(Math.round)), [[1, 5], [5, 12], [3, 7]]);
+  assert.deepEqual([0, 1, 2].map((r) => arpOf(held[r]).map(Math.round)), [[1, 2], [0, 0], [0, 0]]);
+});
+
+test("xm2taud: an arpeggio with one slot left counts from the nearest note too, in 75 cent steps", () => {
+  // Up by 7 sixteenths the nearest note is the one below, by 9 the one above.
+  const fx = (r) => xmCells({ 0: [49, 1, 0, 4, 0x44], 1: [0, 0, 0, 0xe, 0x17], 2: [0, 0, 0xb4, 0, 0x37], 3: [0, 0, 0, 0xe, 0x12], 4: [0, 0, 0xb4, 0, 0x37] }, setSpeed(4))[r].fx;
+  const coarse = (r) => fx(r).find(([op]) => op === J)[1];
+  assert.equal(fx(2).length, 2, "a vibrato of the volume column beside it");
+  assert.equal(coarse(2), 0x0309, "2.56 and 6.56 semitones");
+  assert.equal(coarse(4), 0x050a, "and 3.44 and 7.44 from the other side");
+});
+
+test("mon2taud: MONOTONE's arpeggio is whole semitones, not J's 75 cent bytes", () => {
+  const bytes = new Uint8Array(0x15f + 64 * 2).fill(0);
+  bytes.set([8, ...[..."MONOTONE"].map((c) => c.charCodeAt(0))]);
+  bytes[0x5c] = bytes[0x5d] = 1;
+  bytes.fill(0xff, 0x60, 0x15f);
+  const cell = (row, note, arg) => new DataView(bytes.buffer).setUint16(0x15f + row * 2, (note << 9) | arg, true);
+  cell(0, 40, 0o47); cell(1, 0, 0o37); cell(2, 40, 0);
+  const cells = ptCells(parseTaud(convert("song.mon", { bytes })));
+  assert.deepEqual([0, 1].map((r) => arpOf(cells[r]).map((v) => +v.toFixed(1))), [[4, 7], [3, 7]]);
+  assert.deepEqual(cells[2].fx, []);
+});
+
 test("s3m2taud: slides in periods, from an arpeggio's last pitch, to a stop at nothing", () => {
   const C4 = 1712;        // ST3 counts quarters of an Amiga period
   const cells = ptCells(s3mDoc({ 0: NOTE, 1: { cmd: "F", info: 0x10 }, 2: { note: 0x47, cmd: "G", info: 0x04 },
@@ -4088,6 +4182,9 @@ test("xm2taud: the pitch is FastTracker 2's, sixteenths of a semitone and all", 
   const arp = laneCells(tuned(0, 0, { "1:0": [0, 0, 0, 0xe, 0x13], "2:0": [0, 0, 0, 0, 0x37] }), 0)[2];
   const slid = 3 / 16 * 4096 / 12;
   assert.deepEqual([arp.arg, arp.arg2], [7, 3].map((n) => Math.round(n * 4096 / 12 - slid)));
+  // …and may lie below it (item 490): a slide up of 7 sixteenths, and 0 semitones from the note.
+  const under = laneCells(tuned(0, 0, { "1:0": [0, 0, 0, 0xe, 0x17], "2:0": [0, 0, 0, 0, 0x30] }), 0)[2];
+  assert.deepEqual([under.arg, under.arg2], [0, 3].map((n) => Math.round(n * 4096 / 12 - 7 / 16 * 4096 / 12) & 0xffff));
 });
 
 test("xm2taud: with Amiga frequencies a slide counts the periods of the sample's own pitch", () => {

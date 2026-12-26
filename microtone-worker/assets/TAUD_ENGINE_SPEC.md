@@ -52,7 +52,7 @@ A host whose output is at another rate **MAY** run the engine at that rate inste
 | Ramp-out on sample end/cut ([§12](#12-output-stage)) | 8 ms — 256 samples at 32 kHz |
 | Volume-change ramp ([§12](#12-output-stage)) | 2 ms — 64 samples at 32 kHz |
 | Attack ramp-in on fresh trigger ([§8.6](#8-7-the-attack-ramp)) | ~⅔ ms — 21 samples at 32 kHz |
-| Pitch glide ([§8.7](#8-8-the-pitch-glide)) | One tick, shortened by the interval; floor is the attack ramp |
+| Pitch glide ([§8.7](#8-8-the-pitch-glide)) | One tick for a slide, shortened by the interval otherwise; floor is the attack ramp |
 | Voice filter coefficients ([§9](#9-filters)) | `rate` in §9's formulae is the running rate, so the cutoff clamp rises with it |
 | Amiga LPF / LED coefficients ([§10.4](#10-4-the-post-mix-amiga-chain)) | Recomputed at the running rate, so both corners stay at their analogue frequencies (4420.971 Hz, 3090.533 Hz) |
 
@@ -1447,7 +1447,7 @@ First, once at playhead scope: the invert loop's step and the funk-repeat walk (
 9. **Glissando** (`S $1x`): snap the *sounding* pitch to the nearest 12-TET semitone while leaving the note word smooth.
 10. **Tremolo** (`R`), on every tick, its phase advanced and then read: `row_volume = clamp(note_volume + ((lfo × depth) >> 9), 0, 63)`.
 11. **Panbrello** (`Y`), on every tick, its phase advanced and then read: `panbrello_offset = (lfo × depth) >> 7`. This is a signed offset the mixer sums with the two pan axes ([§10.3](#10-3-panning)), **not** a write to either of them — so the LFO swings around wherever the lane and the note have put the voice, without consuming the instrument's own pan seed, and the same offset steers the surround models ([§11](#11-the-spatial-model)). On a tick where `Y` is not active the offset **holds**: Impulse Tracker's panbrello moves the pan that plays, and nothing puts it back when its row ends. What ends it is a new note, or anything that sets or slides either pan axis (`S $8x`, `X`, `4`, `P`, `Z`, the panning column); a tone portamento and a `Q` strike do not.
-12. **Arpeggio** (`J`): the tick index modulo 3 selects offset 0, the first argument byte or the second, each shifted left 8 bits (one argument byte is 256 note-word units, `$1000` steps ≈ 0.75 semitones). This *overrides* the sounding pitch for the tick; a row's first tick is therefore always the note itself.
+12. **Arpeggio** (`J`): the tick index modulo 3 selects offset 0, the first argument byte or the second, each shifted left 8 bits (one argument byte is 256 note-word units, `$1000` steps ≈ 0.75 semitones). Beside a `:` the two offsets are J's argument and the `:`'s instead, each a **signed** sixteen-bit count of note-word units, and the sum is clamped to `$0020`…`$FFFF`. This *overrides* the sounding pitch for the tick; a row's first tick is therefore always the note itself.
 13. **Retrigger** (`Q`), on every tick: see below.
 14. **The pitch and the filter of the tick**: the lane's controllers ([§5.11](#5-11-lane-controllers)), the auto-vibrato ([§6.1](#6-1-auto-vibrato)) and the pitch envelope ([§7.4](#7-4-pitch-and-filter-envelope-application)) are added on top of the sounding pitch; clamp it to `$0020`…`$FFFF` and update the playback rate. Apply the filter envelope to the cutoff and refresh the filter's coefficients if cutoff or resonance changed. A note is therefore filtered from its first sample.
 
@@ -1848,12 +1848,22 @@ n        = samples_per_tick                                if interval ≤ 2^(25
            clamp(samples_per_tick × (2^(25/1200) − 1) ÷ interval, attack_ramp, samples_per_tick)   otherwise
 ```
 
-The budget is **(interval × time)**, not time. A control move — a vibrato, an ordinary slide — travels a cent or two between ticks and is given the whole tick, which is the entire point of the glide. An **event** is not: an arpeggio step or a fast tone portamento arriving is meant to be at the new pitch *now*, and bending two semitones across a tick's 20 ms is heard as a bend rather than a note change — a row of quick portamento notes becomes one continuous swoop. So a wider move gets a proportionally shorter glide, floored at the attack ramp's ~⅔ ms: enough to round the corner off, far too short to hear as pitch movement. Because it is a curve and not a threshold, a vibrato that widens shortens its glide smoothly rather than snapping between two behaviours.
+The budget is **(interval × time)**, not time. A control move — a vibrato, a pitch envelope — travels a cent or two between ticks and is given the whole tick, which is the entire point of the glide. A wider move gets a proportionally shorter glide, floored at the attack ramp's ~⅔ ms. Because it is a curve and not a threshold, a vibrato that widens shortens its glide smoothly rather than snapping between two behaviours.
 
-**A slide is motion, not an event.** On a tick whose pitch moved by a coarse pitch slide (`E`, `F`) or a tone-portamento step ([§6](#6-the-tick-pass), steps 2 and 3), the glide is `n = samples_per_tick` whatever the interval, so a wide slide sounds as one continuous bend and not as a staircase of jumps — at `G $0400` each step is three semitones, and the budget above would land each in under 2 ms and hold it for the rest of the tick. Two exceptions keep the budget on such a tick:
+**A change of note is over at once.** An arpeggio's step, a glissando's, the step back to the note on the tick after either, and a quick tone portamento's are meant to be at the new pitch *now*: bending two semitones across a tick's 20 ms is heard as a bend rather than a note change, and a row of quick portamento notes becomes one continuous swoop. Their glide is the budget's share of the tick taken twice:
 
-- a tone portamento that **arrives on the step it began with**: the previous tick's step, if any, reached its target, so this one is a note change written as a portamento — the legato chain of quick portamento notes above. A step that arrives after one that did not is the end of a bend, and glides the whole tick;
-- an **arpeggio** sounding on that tick, and **glissando** (`S $1x`), both of which make the sounding pitch step on purpose.
+```
+n = clamp(samples_per_tick × ((2^(25/1200) − 1) ÷ interval)², attack_ramp, samples_per_tick)
+```
+
+which is on the floor from about a tone upwards. A tone portamento changes the note when
+
+- it **arrives on the step it began with**: the previous tick's step, if any, reached its target; or
+- **its first step leaves no more to go than half that step's size**, `2 × remaining ≤ speed` in the unit of the tone mode. That step is a change of note, and so is the next one if it arrives. This is a period tracker's quick glide: Scream Tracker 3 goes up an octave at `G $F0` by 1090 cents and then the 110 that were left. A portamento in equal steps, as a bend cut into rows is written, is not one, however few its steps are.
+
+**The floor is not there for the corner.** The position never jumps, so the output is continuous whatever the rate does, and its slope follows the rate: with any glide at all, there is no corner in it. What a shorter glide costs is a click, the spread of the bend that is left. For a full-scale sine leaping an octave at its steepest point, the part of it above eight times the higher pitch (1 kHz at least) peaks at −34 dBFS with no glide, and at 32 samples of 48 kHz at −53 dBFS from 60 Hz, −58 from 100 Hz and −70 from 440 Hz. Waiting for the waveform itself to turn, where its slope is zero, gains little and holds the note back by up to half its period; cancelling the change of slope over the same 32 samples is 11 to 14 dB louder.
+
+**A slide is motion, not an event.** On a tick whose pitch moved by a coarse pitch slide (`E`, `F`) or a tone-portamento step ([§6](#6-the-tick-pass), steps 2 and 3), the glide is `n = samples_per_tick` whatever the interval, so a wide slide sounds as one continuous bend and not as a staircase of jumps — at `G $0400` each step is three semitones, and the budget above would land each in under 2 ms and hold it for the rest of the tick. The changes of note above are the exception: a portamento that is one, and an arpeggio or glissando (`S $1x`) sounding on that tick or the one before.
 
 Every other source of pitch movement — vibrato, the pitch envelope, a row's own pitch change — keeps the budget as written, and on a tick that also slides it rides the slide's glide.
 
@@ -1865,7 +1875,7 @@ A row's first tick moves no coarse slide, so a bend that runs across rows still 
 - the effects of tick `t`, from the first, release `lag ÷ (T − t)` of it, so the row's last tick releases what is left and glides onto the note;
 - the remaining lag is added to the sounding pitch after vibrato ([§6](#6-the-tick-pass), step 8), so a layer child or an operator, which follows the lane's overlay, hears it too.
 
-Every tick that releases a share glides it over the whole tick, as a slide's step is (`n = samples_per_tick`). The fine slide is heard at once instead — the lag is emptied and the budget above applies — on the row that strikes a note, which begins at its slid pitch; on a row of a single tick; and under an arpeggio or glissando. A struck note empties the lag; an NNA ghost does not carry one.
+Every tick that releases a share glides it over the whole tick, as a slide's step is (`n = samples_per_tick`). The fine slide is heard at once instead — the lag is emptied — on the row that strikes a note, which begins at its slid pitch; on a row of a single tick; and under an arpeggio or glissando. A struck note empties the lag; an NNA ghost does not carry one.
 
 **A row event that moves the note keeps the overlays.** The pitch of a tick is composed after the row's events, from the note as it then stands and what this tick's effects lay over it ([§6](#the-effects), step 14). So a row event that moves the note word — a fine slide, or a finetune (`S $2x`) — moves only the note under its vibrato, auto-vibrato, pitch envelope and lag, never drops them for a tick.
 
@@ -2398,7 +2408,7 @@ An implementation conforms when all of the following hold.
 - A note cut, a delayed note event and its follow-up action fire at the boundary that starts their tick, before that tick's effects: `S $Dx` sounds exactly x ticks into its row.
 - Sample ends and envelope cuts ramp out over 8 ms; volume changes ramp over 2 ms, and `current_mix_volume` snaps rather than ramps on a trigger.
 - A fresh trigger separately fades `ramp_gain` in from silence over a ~⅔ ms half-cosine attack ramp, inherited by an NNA ghost spawned mid-ramp.
-- Pitch glides toward the tick's target on an (interval × time) budget, so a vibrato is smoothed across the tick while an arpeggio step or a portamento arriving in one step still lands at once; a slide's or portamento's step glides over the whole tick however wide it is, a fine slide is heard across its row in equal shares a tick, a row event that moves the note keeps the vibratos and the pitch envelope, and a glide whose target moves restarts from where it stands.
+- Pitch glides toward the tick's target on an (interval × time) budget, so a vibrato is smoothed across the tick; an arpeggio's or glissando's step, and a portamento that goes most of the way in its first step, land at once; any other slide's or portamento's step glides over the whole tick however wide it is, a fine slide is heard across its row in equal shares a tick, a row event that moves the note keeps the vibratos and the pitch envelope, and a glide whose target moves restarts from where it stands.
 - An OPL voice runs the chip at 49716.05 Hz on its playhead's chip clock, from the stated integer tables, with the note volume in its output operators' attenuation, and is read back by linear interpolation; a retrigger its New Note Action cuts keys the same channel on, envelopes carried.
 - A PSG voice runs both oscillators on the same chip clock under the OPL envelope, the noises on their exact cycles, mixes them in volts with a mute a no-op on the other, maps 0…1 V onto the lane's −1…+1 before the gains act, applies the note volume to the finished pair, keeps each oscillator's internal status across notes unless its X flag is set, runs its LFOs from the chip clock's 0 (from the note's first frame under X) and never from an earlier note's origin, and reads its auto-advance, levels and mutes through the instrument's `S $Axxx` overlay, which only a per-instrument runtime reset clears.
 - A planar or spatial song that uses only ordinary pan renders bit-identically to the stereo model.

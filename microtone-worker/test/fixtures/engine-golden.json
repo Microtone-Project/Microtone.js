@@ -6,14 +6,14 @@
     "4THSYM": {
       "file": "test/corpus/4THSYM.taud",
       "frames": 960000,
-      "u8": "24a7ee6e2daeb24af94dd6006f2ac9c995d116515c4f1e2fc7713da6e9914e06",
-      "f32": "e03239a2b5b8dcf5a279d97b74d23f977bcdced05fed30d4d1e67c73de1ec936"
+      "u8": "e79fbe9d3099d1de336cae68afd0312e6eeaee385c5a0349374b7f8f595b9783",
+      "f32": "4cfe3cee0ee7fa9a984e89c8ebf29d13fd568720214378b453b2d7590506cf08"
     },
     "changing_waves": {
       "file": "test/corpus/changing_waves.taud",
       "frames": 960000,
-      "u8": "851b742c6797dbbe1c7a53c7f544cfbd8fb1016e5360b43e05713aac7d34dc2e",
-      "f32": "8670c9794fa160b29c6910faa6ead5efaecef136d3dfc6b7a3128da2ec9f07f7"
+      "u8": "424399ca585bbc34f9d40ee16e76d5a3d54d691a5195cb21d0703fe458fbe17f",
+      "f32": "7a579616cdc6f775d5f444df5bc34c27993101d4140a5dd64cdfdf138c63285b"
     },
     "Circus galop": {
       "file": "test/corpus/Circus galop.taud",
@@ -60,8 +60,8 @@
     "WHEN": {
       "file": "test/corpus/WHEN.taud",
       "frames": 960000,
-      "u8": "b003f24f6fa323b2c296b0b888c1aa04e80c1b75ce726708b0c5fab1a73f6d39",
-      "f32": "fe8405344df091789ede2663c28d6087f345651fb509cdf57123b727424766c7"
+      "u8": "2794bc0404b71bad03bcc460b3b7739c06f657517f51618a4cb9e20e77a5581a",
+      "f32": "b41876872a381e875b03c66c7b3385abeaa4fba81119604a28062be843eadfb7"
     },
     "16uba_baion": {
       "file": "assets/demo_projects/16uba_baion.taud",
@@ -78,15 +78,15 @@
     "WHEN_AMBI": {
       "file": "test/corpus/WHEN_AMBI.taud",
       "frames": 960000,
-      "u8": "15a80c008b508aee5f48f8187391d5ec5ef9b733d8a2515f362c30369d7cb1a0",
-      "f32": "db23324a888b84583d4cace6aaf0a40b3c24dd64fc1fe6c67630fa3b93f199d9"
+      "u8": "78285284d2be7b4667be3ff733261c1b8ae3f10149ccb5c57880108e62f25448",
+      "f32": "3ee1d1bbacbf492d91693c90abd4e5c0e73e5b14b64211f080b9c6bdfc4822ff"
     },
     "WHEN_AMBI@binaural": {
       "file": "test/corpus/WHEN_AMBI.taud",
       "monitor": 1,
       "frames": 960000,
-      "u8": "f1f972341c3374a37ac27576fca9d5944283902dc29e9bd3a2b19ea640e76bca",
-      "f32": "663eafc5709803076ebd606bf1ae86692a4621c54bfafecad0b38ae2d5a48699"
+      "u8": "7b57edb815d5681dff96335d55d8a5210eacbb0bf30f34c7d195368d800cd36d",
+      "f32": "fe6490b823dbd8d1309cf6ff939fbbdace4473546c8559c021538ad357dfb525"
     },
     "Huygens_clock": {
       "file": "assets/demo_projects/Huygens_clock.taud",
@@ -105,8 +105,8 @@
       "file": "test/corpus/WHEN_AMBI.taud",
       "imix": true,
       "frames": 960000,
-      "u8": "dd9698e0df1e5c5c621e2bdd4b0b14fa18192e56bf04504075765a1e889f0dc7",
-      "f32": "9482242b7c07fb30487d0c2afa60834ce8be5c27055ed2a66cf4e17d9a69c4aa"
+      "u8": "4afad042556011323ccbb601273d22ee4c46657f0fd2b57824d4a387728bd051",
+      "f32": "7dea974fafceb35dd760e2372d8b60f90206e8caa58c97266f001ad728497539"
     },
     "Huygens_clock@imixbus": {
       "file": "assets/demo_projects/Huygens_clock.taud",

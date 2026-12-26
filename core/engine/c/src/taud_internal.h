@@ -53,6 +53,12 @@
  * samples at its default 44.1 kHz, carried as a time. */
 #define SF_FILTER_GLIDE_SEC (64.0 / 44100.0)
 #define PITCH_GLIDE_FULL_RATIO 0.014545334937523746
+/* How a tick's pitch move is spread over its samples (§8.8, TaudVoice.pitchGlide). */
+enum {
+    PITCH_GLIDE_MOVE = 0,       /* a modulation: the budget, interval x time */
+    PITCH_GLIDE_SLIDE,          /* a slide's step: the whole tick */
+    PITCH_GLIDE_NOTE            /* a change of note: as short as does not click */
+};
 
 /* The sample pool (item 427): 8, 16, 32, 64, 128 or 256 MiB, the instrument
  * bin right after it (file format §3). SAMPLE_POOL_MIN is the pool every file
@@ -917,8 +923,10 @@ struct TaudVoice {
     int pitchRampSamples;
     double pitchRampStep;
     double pitchRampTarget;     /* where the running glide heads (§8.8) */
-    bool pitchGlideWhole;       /* this tick's move is a slide: glide the whole tick */
+    int pitchGlide;             /* what this tick's move is: PITCH_GLIDE_* */
+    bool pitchStepped;          /* the last tick had an arpeggio or a glissando */
     bool portaUnderway;         /* the last G step left its target unreached */
+    bool portaQuick;            /* ... but had gone most of the way: a change of note (§8.8) */
     double fineSlideLag;        /* a fine slide's step not yet heard, note-word units (§8.8) */
     bool snapPlaybackRate;
     bool forward;

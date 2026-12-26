@@ -907,6 +907,32 @@ test("controllers: a curve never leaves $00…$7F", () => {
   }
 });
 
+test("a long arpeggio's offsets run as two signed numbers, down through the note (item 490)", () => {
+  const { OP_J, OP_COLON, OP_D } = EffectOp;
+  const run = (kinds, more = () => {}) => {
+    const b = bench(5, true);
+    setFx(b.at(0), OP_J, 0xfe00); setFx(b.at(0), OP_COLON, 0x0400, true);
+    setFx(b.at(4), OP_J, 0x0200); setFx(b.at(4), OP_COLON, 0xfc00, true);
+    more(b);
+    b.commit(planInterpolate({ lanes: [b.lane], readCell: b.readCell, kinds, wide: true }).writes);
+    return b;
+  };
+  const b = run(["fx", "fx2"]);
+  assert.deepEqual([1, 2, 3].map((i) => [getFx(b.at(i)), getFx(b.at(i), true)]),
+    [[{ op: OP_J, arg: 0xff00 }, { op: OP_COLON, arg: 0x0200 }],
+     [{ op: OP_J, arg: 1 }, { op: OP_COLON, arg: 1 }],          // on the note itself: 0 would recall
+     [{ op: OP_J, arg: 0x0100 }, { op: OP_COLON, arg: 0xfe00 }]]);
+  // A J there without its `:` would be two bytes: none beside another command, and no `:` without a J.
+  const full = run(["fx", "fx2"], (x) => setFx(x.at(2), OP_D, 0x0a00, true));
+  assert.deepEqual([getFx(full.at(2)), getFx(full.at(2), true)], [{ op: 0, arg: 0 }, { op: OP_D, arg: 0x0a00 }]);
+  assert.deepEqual(getFx(run(["fx2"]).at(2), true), { op: 0, arg: 0 });
+  // The short form is its two bytes, as it was.
+  const s = bench(3, true);
+  setFx(s.at(0), OP_J, 0x0408); setFx(s.at(2), OP_J, 0x080c);
+  s.commit(planInterpolate({ lanes: [s.lane], readCell: s.readCell, kinds: ["fx"], wide: true }).writes);
+  assert.deepEqual(getFx(s.at(1)), { op: OP_J, arg: 0x060a });
+});
+
 test("controllers: `:` runs with its ! or @, never on a row that has neither", () => {
   const { OP_BANG, OP_COLON } = EffectOp;
   const fill = () => {

@@ -36,7 +36,8 @@ import { unescapeName } from "../../core/format/names.js";
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import { resample } from "../doc/wavelab.js";
-import { laneGlides, GlideDebt } from "./glides.js";
+import { laneGlides, glideSpeed, GlideDebt } from "./glides.js";
+import { arpeggioDigit, tablePeriod } from "./ptarpeggio.js";
 import { inTempo } from "./moduletempo.js";
 import { inPlayOrder, rowsProTracker, walkOf } from "./playorder.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
@@ -255,11 +256,46 @@ function semitonesOf(b, rounded) {
 }
 
 /** The exact arpeggio's sixteen-bit offset as whole semitones. The importer
- *  writes 0 as 1, since 0 there recalls the last offset. */
+ *  writes 0 as 1, since 0 there recalls the last offset. A note below is
+ *  written as the one of its name above, for a tracker's only goes up; one
+ *  five octaves down is no note any more (a sample ProTracker has stopped). */
 export function arpSemitones(units, rounded) {
-  const x = Math.min(15, Math.round((units * 12) / 4096));
+  const semis = Math.round((((units << 16) >> 16) * 12) / 4096);
+  if (semis <= -60) { rounded(); return 0; }
+  if (semis < 0) { rounded(); return ((semis % 12) + 12) % 12 || 12; }
+  const x = Math.min(15, semis);
   if (Math.max(1, Math.round((x * 4096) / 12)) !== units) rounded();
   return x;
+}
+
+/** The long arpeggio's two offsets, a 0 being the lane's last (`mem.arp`). */
+export function arpOffsets(arp, mem) {
+  mem.arp = arp.map((v, i) => v || mem.arp?.[i] || 0);
+  return mem.arp;
+}
+
+/**
+ * 0xy for two offsets of a lane, `units` for each of J's bytes or words. From
+ * where the channel stands ProTracker's digit is a place in its table
+ * (ptarpeggio.js), and near the top that is another note than so many semitones
+ * up. `plain` is the digit of an offset where the place is not known.
+ */
+function arpeggioArg(offsets, st, plain, rounded) {
+  const at = st.walk ? st.lane.at : 0;
+  const digits = offsets.map((units) => {
+    if (at === 0) return plain(units, rounded);
+    let coarse = false;
+    const nominal = plain(units, () => { coarse = true; });
+    const { digit, exact } = arpeggioDigit(units, at, st.finetune);
+    if (digit === nominal ? coarse && !exact : !exact) rounded();
+    if (digit !== nominal) st.walk.taken = true;
+    return digit;
+  });
+  if (st.inst !== 0 && st.lane.pitch > 0) {
+    const tops = st.tops.get(st.inst) ?? st.tops.set(st.inst, []).get(st.inst);
+    tops.push(...offsets.filter((units) => units > SEMITONE / 2).map((units) => st.lane.pitch - st.units + units));
+  }
+  return (digits[0] << 4) | digits[1];
 }
 
 // ── a lane's pitch, as the period ProTracker would have there ───────────────
@@ -275,12 +311,31 @@ export class LanePitch {
   constructor() {
     this.pitch = 0;      // note-word units, the instrument's tuning included
     this.goal = null;    // the note a glide is on its way to
+    this.finetune = 0;   // its sample's, in the module
+    this.at = 0;         // the very period the module's channel is at, 0 unknown
   }
 
   static period(pitch) { return PT_REFERENCE_PERIOD * 2 ** ((MIDDLE_C - pitch) / 4096); }
   static pitchAt(period) { return MIDDLE_C + 4096 * Math.log2(PT_REFERENCE_PERIOD / period); }
 
-  strike(pitch) { this.pitch = pitch; this.goal = null; }
+  strike(pitch) {
+    this.pitch = pitch; this.goal = null;
+    this.at = this.noteAt(pitch);
+  }
+
+  /** The period ProTracker has for a note, 0 for a pitch that is none of its. */
+  noteAt(pitch) { return tablePeriod(LanePitch.period(pitch), this.finetune); }
+
+  /** Whether the module's channel is at `pitch` already, to the period where that is a note. */
+  isAt(pitch) {
+    const note = this.noteAt(pitch);
+    return this.at > 0 && (note > 0 ? note === this.at : Math.abs(LanePitch.period(pitch) - this.at) <= Math.max(1, this.at / 100));
+  }
+
+  /** What the module's own command does to its channel: `by` periods up. */
+  wind(by) {
+    if (this.at > 0 && by !== 0) this.at = by > 0 ? Math.max(PT_RANGE_HIGH, this.at - by) : Math.min(PT_RANGE_LOW, this.at - by);
+  }
 
   /** E and F: `step` of the module's periods on each of `ticks`. */
   slide(step, ticks) {
@@ -291,9 +346,9 @@ export class LanePitch {
   /** The G a 3xx of `s` periods a tick is written as, toward `goal`. */
   unitsOf(s, goal, ticks) {
     const from = LanePitch.period(this.pitch), far = Math.abs(LanePitch.period(goal) - from);
-    const k = Math.ceil(far / s - 1e-9);
-    if (k <= ticks) return Math.max(1, Math.ceil(Math.abs(goal - this.pitch) / Math.max(1, k) - 1e-9));
-    const end = LanePitch.pitchAt(from + (goal > this.pitch ? -s : s) * ticks);
+    const k = Math.max(1, Math.ceil(far / s - 1e-9)), at = (t) => LanePitch.pitchAt(from + (goal > this.pitch ? -s : s) * t);
+    if (k <= ticks) return glideSpeed(Array.from({ length: k }, (_, t) => Math.abs((t + 1 < k ? at(t + 1) : goal) - this.pitch)));
+    const end = at(ticks);
     return Math.max(1, Math.round(Math.abs(end - this.pitch) / ticks));
   }
 
@@ -306,7 +361,7 @@ export class LanePitch {
     const dist = Math.abs(this.goal - this.pitch);
     let best = plain;
     if (dist > 0) {
-      // Every speed that gets there on the same tick is the same slide: the
+      // Speeds whose G is the same, as all are that get there at once: the
       // middle one, so that no rounding of a period moves it to another tick.
       let miss = Infinity, same = [];
       for (let s = 1; s <= 0xff; s++) {
@@ -320,7 +375,12 @@ export class LanePitch {
       if (miss > Math.max(1, a / 16) && a * ticks < dist) rounded();
     }
     const gone = Math.min(dist, a * ticks);
-    this.pitch += this.goal > this.pitch ? gone : -gone;
+    const up = this.goal > this.pitch, note = this.noteAt(this.goal);
+    if (this.at > 0) {
+      const there = this.at + (up ? -best : best) * ticks;
+      this.at = note === 0 ? there : up ? Math.max(note, there) : Math.min(note, there);
+    }
+    this.pitch += up ? gone : -gone;
     if (gone === dist) this.goal = null;
     return best;
   }
@@ -347,18 +407,24 @@ export function takeRest(cell) {
   return true;
 }
 
+/** …where a tuned sample's lane is a few cents beside them, the table being
+ *  rounded: a glide to there, and to no note. */
+const nearLimit = (period, lane, goal) => atLimit(period) ||
+  lane.at > 0 && lane.noteAt(goal) === 0 && (Math.abs(period / PT_RANGE_HIGH - 1) < 0.01 || Math.abs(period / PT_RANGE_LOW - 1) < 0.01);
+
 /**
  * A glide that is at one of ProTracker's limits before its row is over is the
  * 1xx or 2xx that runs into it (mod2taud's stops_at); else null. Moves the lane.
  */
 function limitSlide(cell, st, units) {
   const goal = cell.note + units, a = cell.arg || st.mem.g, dist = Math.abs(goal - st.lane.pitch);
-  if (!st.limited || cell.second || st.lane.pitch === 0 || a === 0 || dist < 1 || !atLimit(LanePitch.period(goal))) return null;
+  if (!st.limited || cell.second || st.lane.pitch === 0 || a === 0 || dist < 1 || !nearLimit(LanePitch.period(goal), st.lane, goal)) return null;
   const k = Math.ceil(dist / a - 1e-9), far = Math.abs(LanePitch.period(goal) - LanePitch.period(st.lane.pitch));
   const step = Math.ceil(far / k - 0.01);
   if (k > st.speed - 1 || step > 0xff) return null;
   const fx = goal > st.lane.pitch ? 1 : 2;
   st.lane.strike(goal);
+  st.lane.at = fx === 1 ? PT_RANGE_HIGH : PT_RANGE_LOW;
   st.mem.g = a;
   return { fx, arg: Math.max(1, step) };
 }
@@ -380,7 +446,10 @@ function periodSlide(by, ticks, once, st, rounded, more = 0) {
   if (st.limited && n > 0 && !once && atLimit(LanePitch.period(st.lane.pitch))) {
     // It ends where ProTracker stops by itself: the speed that is there in time.
     const step = Math.min(0xff, Math.ceil(Math.abs(want) / n - 0.01));
-    if (step > 0 && step * n >= Math.abs(want) - 0.5) return { fx: want > 0 ? 1 : 2, arg: step };
+    if (step > 0 && step * n >= Math.abs(want) - 0.5) {
+      st.lane.wind(want > 0 ? step * n : -step * n);
+      return { fx: want > 0 ? 1 : 2, arg: step };
+    }
   }
   let step = Math.min(0xff, Math.round(Math.abs(want) / Math.max(1, n))), over = n, fine = once;
   if (once && step > 0xf && scaled && ticks > 0) {
@@ -388,6 +457,7 @@ function periodSlide(by, ticks, once, st, rounded, more = 0) {
   } else if (once) step = Math.min(0xf, step);
   else if (step === 0 && scaled) { step = Math.min(0xf, Math.round(Math.abs(want))); over = 1; fine = true; }
   const up = want > 0, went = (up ? step : -step) * over;
+  st.lane.wind(went);
   if (scaled) st.rest = want - went;
   if (Math.abs(want - went) > (scaled ? 0.05 : 0.5) * over) rounded();
   if (step === 0) return null;
@@ -527,13 +597,13 @@ function effectColumn(cell, st, bad, rounded) {
       return { fx: 7, arg: (lfoSpeedOf(hi, st.speed, rounded) << 4) | tremoloDepthOf(lo, rounded) };
     case OP.OP_J: {
       if (cell.arp !== undefined) {
-        const arg = (arpSemitones(cell.arp[0], rounded) << 4) | arpSemitones(cell.arp[1], rounded);
+        const arg = arpeggioArg(arpOffsets(cell.arp, st.mem).map((v) => (v << 16) >> 16), st, arpSemitones, rounded);
         return arg === 0 ? null : { fx: 0, arg };
       }
       const v = a !== 0 ? a : st.mem.j;
       if (a !== 0) st.mem.j = a;
       if (v === 0) return null;
-      const arg = (semitonesOf((v >>> 8) & 0xff, rounded) << 4) | semitonesOf(v & 0xff, rounded);
+      const arg = arpeggioArg([v & 0xff00, (v & 0xff) << 8], st, (units, told) => semitonesOf(units >>> 8, told), rounded);
       return arg === 0 ? null : { fx: 0, arg };
     }
     case OP.OP_K:
@@ -791,22 +861,24 @@ function pitchPlan(rate, detune) {
 /**
  * The octave a sample is resampled by (2^k) so that the notes it plays fall in
  * ProTracker's range and the sample fits a module: the size limit first, then
- * the fewest notes out of range, then the smallest change.
+ * the fewest notes out of range, then the fewest notes of an arpeggio past the
+ * top (`tops`), then the smallest change.
  */
-function octaveFit(notes, shift, length) {
+function octaveFit(notes, tops, shift, length) {
   const lowest = -4096 * Math.log2(PT_RANGE_LOW / PT_REFERENCE_PERIOD) - 20;
   const highest = 4096 * Math.log2(PT_REFERENCE_PERIOD / PT_RANGE_HIGH) + 20;
   let best = null;
   for (let k = -4; k <= 2; k++) {
     const fits = length * 2 ** k <= MOD_SAMPLE_MAX;
-    let out = 0;
+    let out = 0, past = 0;
     for (const n of notes) {
       const m = n + shift + 4096 * k - MIDDLE_C;
       if (m < lowest || m > highest) out++;
     }
+    for (const n of tops) if (n + shift + 4096 * k - MIDDLE_C > highest) past++;
     // Lexicographic: fits, then fewest notes out (or, if nothing fits, the
     // smallest sample), then the smallest change, then the smaller sample.
-    const score = [fits ? 0 : 1, fits ? out : k, Math.abs(k), k];
+    const score = [fits ? 0 : 1, fits ? out : k, past, Math.abs(k), k];
     if (best === null || lexLess(score, best.score)) best = { k, score };
   }
   return best.k;
@@ -954,7 +1026,7 @@ export function exportModSong(doc, songIndex) {
  * The song as it stands, at a tempo ProTracker has. `opts`: the `fold` that took
  * and `mend` (playorder.js inPlayOrder, whose `walk` and `forced` the result has
  * too); for the second time over, how each instrument's sample went in and the
- * renders of the first.
+ * renders of the first, or that the song is `beyond` ProTracker's notes.
  */
 function writeSong(doc, songIndex, opts) {
   const { fold } = opts;
@@ -1005,12 +1077,17 @@ function writeSong(doc, songIndex, opts) {
 
   // ── walk the song in cue order: cells → ProTracker cells ──
   const notesOf = new Map();     // slot → Taud notes it plays
+  const tops = new Map();        // …and those its arpeggios go up to
+  // Arpeggios by ProTracker's table, unless the song leaves its three octaves
+  // (below): what plays that has no such table.
+  const walk = lanes.length <= MOD_CHANNELS && !opts.beyond ? { taken: false } : null;
   const referenced = new Set();
   const grid = [];               // [order][channel][row] → abstract cell
   const state = lanes.map(() => ({
     inst: 0, cutPending: false,
-    lane: new LanePitch(), finetune: 0, scale: 1, rest: 0, speed: song.tickRate, retrig: 0, start: 0,
+    lane: new LanePitch(), finetune: 0, units: 0, scale: 1, tops, rest: 0, speed: song.tickRate, retrig: 0, start: 0,
     limited: lanes.length <= MOD_CHANNELS,      // by ProTracker; with more channels it is FastTracker 2's to play
+    walk,
     mem: { d: 0, ef: 0, g: 0, j: 0, k: 0, l: 0, q: 0 },
     porta: 0, vibSpeed: 0, vibDepth: 0, wide: false,
     debt: new GlideDebt(),      // what of a glide had no room
@@ -1077,9 +1154,11 @@ function writeSong(doc, songIndex, opts) {
         out.push(pt);
         // A glide under way moves on this row, whatever is on it: Taud's go on
         // by themselves and ProTracker's do not. {fx: 3} for it, or null.
-        const moves = glideMap.moves[c][li][r], reach = st.mem.g * glideMap.steps[c][r];
+        let moves = glideMap.moves[c][li][r];
+        const reach = st.mem.g * glideMap.steps[c][r];
         const goOn = () => {
           if (!(moves > 0 || (st.debt.units > 0 && reach > 0))) return null;
+          if (moves === 0) st.lane.at = st.lane.noteAt(st.lane.pitch);
           const s = moves > 0 && st.lane.goal !== null
             ? st.lane.porta(st.mem.g, st.speed - 1, st.porta, () => {}) : st.porta;
           return { fx: 3, arg: s === st.porta ? 0 : s };
@@ -1115,12 +1194,24 @@ function writeSong(doc, songIndex, opts) {
         }
         st.speed = speeds[r];
         const tuned = tuning(st.inst);
-        st.finetune = tuned.finetune;
+        st.finetune = st.lane.finetune = tuned.finetune;
+        st.units = tuned.units;
         st.scale = periodScale(tuned.units);
-        const glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
-        let cut = null;
+        let glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L, cut = null;
         const into = cell.fx === OP.OP_G && cell.note >= 0x20 ? limitSlide(cell, st, tuned.units) : null;
         if (into !== null) { cell.note = 0; cell.fx = 0; cell.arg = 0; }
+        // The importer puts a lane right that slides of whole periods have left a
+        // little off: the module's own channel stands there already.
+        if (cell.fx === OP.OP_G && cell.note >= 0x20 && cell.arg === 0xffff && st.lane.goal === null &&
+            st.lane.isAt(cell.note + tuned.units)) {
+          st.lane.pitch = cell.note + tuned.units;
+          st.mem.g = cell.arg;
+          moves = 0;
+          glides = false;
+          cell.note = 0;
+          [cell.fx, cell.arg] = cell.second ?? [0, 0];
+          cell.second = undefined;
+        }
         const rested = st.rested;       // (a glide that was paused gets its next note as a new one)
         if (cell.paused) st.rested = true; else if (glides || cell.note >= 0x20) st.rested = false;
         if (cell.note >= 0x20 && glides && !rested && st.lane.pitch > 0 && st.lane.goal !== null &&
@@ -1257,10 +1348,13 @@ function writeSong(doc, songIndex, opts) {
         if (cell.second?.[0] === OP.OP_G && cell.second[1] !== 0) st.mem.g = cell.second[1];
         if (glides) st.debt.pay(reach, moves);
         else {
-          const on = goOn();
+          const was = st.lane.at, on = goOn();
           if (on !== null && picks.length === 0) picks.push(on);
           else if (on !== null && picks.length === 1 && picks[0].fx === 0xa) picks[0] = { fx: 5, arg: picks[0].arg };
-          else if (on !== null) st.debt.owe(moves);
+          else if (on !== null) {
+            st.debt.owe(moves);
+            st.lane.at = was;
+          }
           if (on !== null && (picks[0].fx === 3 || picks[0].fx === 5)) st.debt.pay(reach, moves);
         }
         if (picks.length > 0) {
@@ -1379,7 +1473,7 @@ function writeSong(doc, songIndex, opts) {
     }
     if (src === null) { samples[modSlot - 1] = { name, volume, finetune: 0, data: null, loop: null }; continue; }
     const plan = pitchPlan(src.rate, src.detune);
-    plan.k = opts.tunings?.get(slot)?.k ?? octaveFit(notes, plan.shift, src.pcm.length);
+    plan.k = opts.tunings?.get(slot)?.k ?? octaveFit(notes, tops.get(slot) ?? [], plan.shift, src.pcm.length);
     if (plan.k !== 0) resampledCount++;
     plans.set(slot, plan);
     laidOut.set(slot, { units: plan.shift + plan.finetune * FINETUNE_STEP + 4096 * plan.k, finetune: plan.finetune, k: plan.k });
@@ -1408,7 +1502,7 @@ function writeSong(doc, songIndex, opts) {
   if (!twelveTone) warnings.add(periods ? "rawPeriods" : "microtonal");
   if (periods) twelveTone = false;
   const zero = { finetune: 0, semis: 0, shift: 0, k: 0 };
-  let outOfRange = 0;
+  let outOfRange = 0, beyond = false;
   for (const chans of grid) {
     for (const rows of chans) {
       for (const pt of rows) {
@@ -1421,9 +1515,16 @@ function writeSong(doc, songIndex, opts) {
             pt.period = PT_PERIODS[Math.max(0, Math.min(PT_PERIODS.length - 1, at + pt.past))];
           }
         }
-        if (pt.period > PT_RANGE_LOW || pt.period < PT_RANGE_HIGH) outOfRange++;
+        if (pt.period > PT_RANGE_LOW || pt.period < PT_RANGE_HIGH) {
+          outOfRange++;
+          beyond ||= !pt.past;      // (a note only a glide's way leads to is none of the song's)
+        }
       }
     }
+  }
+
+  if (beyond && walk?.taken) {
+    return writeSong(whole, songIndex, { ...opts, tunings: opts.tunings ?? laidOut, bounces, beyond: true });
   }
 
   // ── sample offsets follow the sample's resampling ──

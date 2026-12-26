@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { TaudEngine } from "../../core/engine/engine.js";
-import { setSamplingRate, BPM_MIN, BPM_MAX } from "../../core/engine/constants.js";
+import { setSamplingRate, SAMPLING_RATE, BPM_MIN, BPM_MAX } from "../../core/engine/constants.js";
 import { SPAN } from "../fixtures/span.js";
 import {
   envPoint, buildMetaRecord, makeMetaLayer, makeInstPatch, writePatchesBlob,
@@ -423,6 +423,79 @@ test("arpeggio steps between pitches instead of wobbling between them (item 144)
   assert.ok(share < 15, `pitch is in transit ${share.toFixed(0)}% of the time — that is a wobble`);
 });
 
+test("a change of note glides no longer than keeps it from clicking (item 487)", () => {
+  const P = engineParts();
+  const samples = (cents, kind, spt = 960) => {
+    const v = P.voice();
+    v.snapPlaybackRate = false;
+    v.pitchGlide = kind;
+    v.currentPlaybackRate = 1.0;
+    v.playbackRate = 2 ** (cents / 1200);
+    let n = 0;
+    while (v.currentPlaybackRate !== v.playbackRate && n < spt * 4) { P.advancePitchRamp(v, spt); n++; }
+    return n;
+  };
+  const MOVE = 0, SLIDE = 1, NOTE = 2;
+  const floor = samples(4800, NOTE);                     // the attack ramp, 2/3 ms
+  assert.equal(floor, Math.round(SAMPLING_RATE * 32 / 48000));
+  // From a tone up a change of note is on the floor, where a modulation takes longer.
+  for (const cents of [200, -200, 400, 700, 1200]) assert.equal(samples(cents, NOTE), floor, `${cents} cents`);
+  assert.ok(samples(200, MOVE) > 3 * floor);
+  assert.ok(samples(100, NOTE) < samples(100, MOVE) / 3);
+  // It is a curve and meets the others at 25 cents: a small one is still a whole tick.
+  assert.equal(samples(25, NOTE), 960);
+  assert.equal(samples(1200, SLIDE), 960);
+});
+
+/** Lane 0 at 137 BPM, speed 6: a C4, then G $arg to `cents` above it on row 1.
+ *  The sounding pitch in cents, once every 32 frames from row 1 on. */
+function glideTo(cents, arg, flags = 0) {
+  const eng = makeTestEngine();
+  const pat = new Uint8Array(512);
+  for (let r = 0; r < 64; r++) { pat[r * 8 + 3] = 0xc0; pat[r * 8 + 4] = 0xc0; }
+  pat[0] = 0x00; pat[1] = 0x50; pat[2] = 1;
+  const note = 0x5000 + Math.round((cents * 4096) / 1200);
+  pat[8] = note & 0xff; pat[9] = note >> 8;
+  pat[13] = 0x10; pat[14] = arg & 0xff; pat[15] = arg >> 8;
+  eng.uploadPattern(0, pat);
+  const cue = new Uint8Array(64);
+  for (let ch = 0; ch < 32; ch++) { cue[ch * 2] = 0xff; cue[ch * 2 + 1] = 0x7f; }
+  cue[0] = 0x00; cue[1] = 0x00;
+  eng.uploadCue(0, cue);
+  eng.setTrackerMixerFlags(0, flags);
+  eng.setBPM(0, 137); eng.setTickRate(0, 6); eng.setMasterVolume(0, 255);
+  eng.setCuePosition(0, 0); eng.play(0);
+  const v = eng.playheads[0].trackerState.voices[0];
+  const out = new Uint8Array(64);
+  const spt = (SAMPLING_RATE * 2.5) / 137, at = [];
+  for (let f = 0; f < spt * 13; f += 32) {
+    eng.renderFrames(0, 32, out);
+    if (f >= spt * 6) at.push(1200 * Math.log2(v.currentPlaybackRate));
+  }
+  return { at, tick: spt / 32 };
+}
+
+for (const [mode, flags, up] of [["linear", 0, 0x0e80], ["Hz", 2, 238]]) {
+  test(`a portamento that goes most of the way in one step is a new note, not a swoop (${mode}, item 487)`, () => {
+    // An octave as ScreamTracker 3 goes up it at GF0: 1090 cents, then what is left.
+    const { at, tick } = glideTo(1200, up, flags);
+    const between = at.filter((c) => c > 20 && c < 1050).length;
+    assert.ok(between <= 2, `${between * 32} frames between the two notes`);
+    const first = at[Math.round(tick * 1.5)];
+    assert.ok(first > 1050 && first < 1190, `after one step it stands at ${first.toFixed(0)} cents`);
+    assert.ok(Math.abs(at[Math.round(tick * 2.5)] - 1200) < 1, "and after two it is there");
+  });
+}
+
+test("a portamento in equal steps is a bend, however few they are (item 487)", () => {
+  // What midi2taud writes at speed 3 for each row of a pitch bend: half and half.
+  const { at, tick } = glideTo(400, Math.ceil((400 * 4096) / 1200 / 2));
+  let jump = 0;
+  for (let i = 1; i < at.length; i++) jump = Math.max(jump, at[i] - at[i - 1]);
+  assert.ok(jump < 200 / tick * 1.5, `${jump.toFixed(1)} cents in 32 frames: it steps`);
+  assert.ok(Math.abs(at.at(-1) - 400) < 1);
+});
+
 for (const [name, op, note] of [["G $0400 (tone portamento)", 0x10, 0x8000], ["F $0400 (pitch slide)", 0x0f, 0]]) {
   test(`a wide ${name} bends across the tick; it does not step (item 333)`, () => {
     const eng = makeTestEngine();
@@ -513,7 +586,7 @@ test("a glide whose target moves before it ends glides on from where it stands (
   const P = engineParts();
   const v = P.voice();
   v.snapPlaybackRate = false;
-  v.pitchGlideWhole = true;
+  v.pitchGlide = 1;                                            // PITCH_GLIDE_SLIDE
   v.currentPlaybackRate = 1.0;
   v.playbackRate = 2 ** (300 / 1200);
   for (let i = 0; i < 639; i++) P.advancePitchRamp(v, 640);  // one sample short of the tick
@@ -786,6 +859,33 @@ test("renderPitch display tap: follows arpeggio per tick; noteVal stays at base"
   // The arp overlay shifts the SOUNDING pitch off the base on some ticks.
   assert.ok([...seen].some((p) => p !== 0x5000), "renderPitch deviates from base per tick");
   assert.ok(seen.size >= 2, "renderPitch varies across ticks");
+});
+
+test("J with a `:` goes down from $8000 on, and no lower than a pitch can (item 490)", () => {
+  const heard = (note, arg, ext) => {
+    const eng = makeTestEngine();
+    eng.setCellFormat(true);
+    const pat = new Uint8Array(1024);
+    pat[0] = note & 0xff; pat[1] = note >> 8; pat[2] = 1;
+    pat[5] = EffectOp.OP_J; pat[6] = arg & 0xff; pat[7] = arg >> 8;
+    if (ext !== null) { pat[10] = EffectOp.OP_COLON; pat[11] = ext & 0xff; pat[12] = ext >> 8; }
+    // Row 1 recalls both.
+    pat[16 + 5] = EffectOp.OP_J; if (ext !== null) pat[16 + 10] = EffectOp.OP_COLON;
+    eng.uploadPattern(0, pat);
+    const cue = new Uint8Array(64);
+    for (let ch = 0; ch < 32; ch++) { cue[ch * 2] = 0xff; cue[ch * 2 + 1] = 0x7f; }
+    cue[0] = 0; cue[1] = 0;
+    eng.uploadCue(0, cue);
+    eng.setBPM(0, 125); eng.setTickRate(0, 3); eng.setCuePosition(0, 0); eng.play(0);
+    const v = eng.playheads[0].trackerState.voices[0], out = [], bytes = new Uint8Array(128);
+    const half = () => { for (let k = 0; k < 5; k++) eng.renderFrames(0, 64, bytes); };     // of a tick of 640
+    for (let i = 0; i < 6; i++) { half(); out.push(v.renderPitch - note); half(); }
+    return out;
+  };
+  assert.deepEqual(heard(0x5000, 0xf955, 0x0955), [0, -0x6ab, 0x955, 0, -0x6ab, 0x955]);
+  assert.deepEqual(heard(0x5000, 0xffff, 0xf000), [0, -1, -0x1000, 0, -1, -0x1000]);
+  assert.deepEqual(heard(0x5000, 0x7fff, 0x8000), [0, 0x7fff, 0x20 - 0x5000, 0, 0x7fff, 0x20 - 0x5000], "eight octaves below C4 is off the keyboard");
+  assert.deepEqual(heard(0x2000, 0xf9f0, null), [0, 0xdfff, 0xdfff, 0, 0xdfff, 0xdfff], "bytes only go up: $F900 and $F000 are the top");
 });
 
 test("setTrackerRow clears NNA ghosts + transient state (no lingering notes on replay)", () => {

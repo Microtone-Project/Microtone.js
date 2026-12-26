@@ -20,9 +20,9 @@
     "play: every song of WHEN_AMBI": {
       "file": "test/corpus/WHEN_AMBI.taud",
       "chunks": 2100,
-      "f32": "fa51d72cdae13c25d8b241992c0f27462762bfe5586c23e57bbd48e06aa547ca",
-      "u8": "8e774c7aff62f0ebf5c790edb503247a10ac533969486f30b7dce24233cea96c",
-      "notes": "1b236637d965117eebc209fa8efc9cfe3a3856ef5b307974d26b4dc122566a69",
+      "f32": "bc5bfb8399415400037bcd06e59c0c77c1a61f9a3fd8ac27cd76b2a5eeab87b1",
+      "u8": "81aa3ba7c7ec3e16f262f4b5a6bfbb28cb663d1eed5ec729a3b18680bdc77352",
+      "notes": "9a38ea56dc18d497703d2d83dc6d3c54bc2d1c6c2cf2b32aebe428d95dc2ef81",
       "peak": 0.892
     },
     "jam on a stopped transport": {

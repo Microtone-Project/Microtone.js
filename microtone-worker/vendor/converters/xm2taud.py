@@ -62,7 +62,7 @@ from taud_common import (
     TOP_J, TOP_K, TOP_L, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
     SEL_SET, SEL_UP, SEL_DOWN,
     COL_EMPTY, INST_VOLENV8, VOL_MAX, vcol_set, vcol_slide, vcol_fine64, vol_from64, pcol_set,
-    half_up, lfo_speed_byte, arpeggio_slots, min_nibble14, TaudLane, settle_retrigs, settle_roll_volumes, taud_roll,
+    half_up, lfo_speed_byte, arpeggio_slots, arpeggio_bytes, min_nibble14, TaudLane, settle_retrigs, settle_roll_volumes, taud_roll,
     place_global_slides, wide_depth, depth_byte, period_depth,
     note_pitch, put_cell, blank_pattern,
     LFO_SINE, LFO_RAMP_DOWN, LFO_SQUARE, LFO_RAMP_UP, LFO_HALF, lfo_s_arg, inst_flag_vib_wave, TremoloRamp,
@@ -70,7 +70,7 @@ from taud_common import (
     d_arg_to_col, resample_linear,
     loop_resample_ratio, scale_loop, guard_loop,
     encode_cue, deduplicate_patterns, stop_short_glides, finalize_cue_sheet, set_cue_instruction,
-    TOP_Z, PLUMB_ENVELOPES, GlidePass, fit_glides, period_slides, looped_rows, loops_gone_round,
+    TOP_Z, PLUMB_ENVELOPES, GlidePass, fit_glides, glide_speed, period_slides, looped_rows, loops_gone_round,
     normalise_sample, encode_song_entry, envelope_offsets, compress_blob,
     CUE_INST_NOP, CUE_INST_HALT, cue_instruction_len,
     cue_instruction_halt_at,
@@ -1421,14 +1421,15 @@ class FT2Voice:
         FT2 remembers which way the target lay when it was named, and `down`
         once it has been reached (portamento, PortaResetDirection.xm): a channel
         that has got past it since, by a slide or a note, is there in one step."""
-        start, taken, off = self.period, 0, abs(self.drift)
+        start, off, way = self.period, abs(self.drift), []
         leap = (start - self.target if self.way == 1 else self.target - start) > self.speed
-        while taken < ticks and (self.way == 2 or self.period != self.target):
+        while len(way) < ticks and (self.way == 2 or self.period != self.target):
             to = self.period + (-self.speed if self.way == 2 else self.speed)
             if to <= self.target if self.way == 2 else to >= self.target:
                 to, self.way = self.target, 1
-            self.period, taken = to, taken + 1
-        up = self.period < start
+            self.period = to
+            way.append(abs(start - to) * 16 / 3 if self.linear else 4096 * abs(math.log2(to / start)))
+        up, taken = self.period < start, len(way)
         if self.period == self.target:
             self.drift, self.aimed = 0.0, False
         elif self.linear and taken:
@@ -1436,10 +1437,12 @@ class FT2Voice:
             self.drift += (ours - theirs) * (1 if up else -1)
         if self.linear and not leap or not taken or times < 1 or self.period == start:
             return 0
-        way = abs(start - self.period) * 16 / 3 if self.linear else 4096 * abs(math.log2(self.period / start))
         if self.period == self.target:
-            return min(0xFFFF, math.ceil((way + off + 1) / min(taken, times)))      # there, roundings and all
-        return max(1, half_up(way / times))
+            way[-1] += off + 1                                          # there, roundings and all
+            both = max(1, ticks // times)                               # a volume column's beside 3xx: two of FT2's a tick
+            return glide_speed(way[both - 1:-1:both] + way[-1:]) if taken <= times * both else \
+                min(0xFFFF, math.ceil(way[-1] / times))
+        return max(1, half_up(way[-1] / times))
 
 
 def _as_played_xm(grid: list, rows: int) -> list:
@@ -3110,9 +3113,18 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
                 warn('noSlot', f"    ch{ch_idx} row{r}: delayed K{cell.effect_arg:02X} "
                      f"on vol-env-off instrument — no free slot for its mute", 'mute')
 
-        # An arpeggio with both slots to itself is exact (arpeggio_slots).
-        if cell.effect == 0 and op == TOP_J and op2 == TOP_NONE:
-            (op, arg16), (op2, arg2) = arpeggio_slots(*(cell.arp or ft2_arpeggio(cell.effect_arg, cell.speed)))
+        # An arpeggio with both slots to itself is exact (arpeggio_slots); with
+        # one it still starts from the nearest note and stops at the 96th.
+        if cell.effect == 0 and TOP_J in (op, op2):
+            arp = cell.arp or ft2_arpeggio(cell.effect_arg, cell.speed)
+            if op2 == TOP_NONE:
+                (op, arg16), (op2, arg2) = arpeggio_slots(*arp)
+            else:
+                coarse = (TOP_J if arpeggio_bytes(*arp) else TOP_NONE, arpeggio_bytes(*arp))
+                if op == TOP_J:
+                    op, arg16 = coarse
+                else:
+                    op2, arg2 = coarse
 
         # A note picked up again, at the frame it had reached.
         if cell.strike_at and note_triggers:

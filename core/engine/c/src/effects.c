@@ -231,8 +231,9 @@ void te_apply_effect_row(TaudEngine *e, TaudVoice *voice, int vi, int op, int ra
             int off2 = resolve_arg(ext, voice->mem.jExt2);
             if (rawArg != 0) voice->mem.jExt1 = off1;
             if (ext != 0) voice->mem.jExt2 = off2;
-            voice->arpOff1 = off1;
-            voice->arpOff2 = off2;
+            /* Signed: from $8000 on they go down. (The bytes below do not.) */
+            voice->arpOff1 = off1 - ((off1 & 0x8000) << 1);
+            voice->arpOff2 = off2 - ((off2 & 0x8000) << 1);
         } else {
             int arg = resolve_arg(rawArg, voice->mem.j);
             if (rawArg != 0) voice->mem.j = arg;

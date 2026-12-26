@@ -45,7 +45,7 @@ import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } 
 import { cueInfo } from "../doc/document.js";
 import { narrowedForExport } from "../doc/upgrade.js";
 import {
-  findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones,
+  findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones, arpOffsets,
   onTwelveToneGrid, LanePitch, songCommand, loopsIn, settleLoops, takeRest,
 } from "./modexport.js";
 import { laneGlides, GlideDebt } from "./glides.js";
@@ -431,7 +431,7 @@ function effectColumn(cell, st, ctx) {
     case OP.OP_Y: return { fx: fx("Y"), arg: panbrelloOf(a, rounded, st.panRandom) };
     case OP.OP_J: {
       if (cell.arp !== undefined) {
-        const arp = (arpSemitones(cell.arp[0], rounded) << 4) | arpSemitones(cell.arp[1], rounded);
+        const [x, y] = arpOffsets(cell.arp, st.mem).map((v) => arpSemitones(v, rounded)), arp = (x << 4) | y;
         return arp === 0 ? null : { fx: fx("J"), arg: arp };
       }
       if (a === 0) return { fx: fx("J"), arg: 0 };

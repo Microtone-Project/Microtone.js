@@ -489,7 +489,7 @@ export function typedInterval(text) {
  *  where it is a whole number of them, else cents. The long form's 1 is how it
  *  says nothing. */
 function intervalText(offset, note, preset) {
-  if (offset <= 1) return "0";
+  if (offset === 0 || offset === 1) return "0";
   const steps = stepsOfOffset(offset, note, preset);
   return steps !== null ? String(steps) : `${centsOfUnits(offset).toFixed(CENTS_DIGITS)}c`;
 }
@@ -525,8 +525,8 @@ function arpeggioCells(ctx) {
 const arpeggioSlot = (cols) => (cols?.includes(COL_FX) ? 5 : cols?.includes(COL_FX2) ? 10 : 0);
 
 /**
- * Arpeggio (item 484): type two intervals above the note, get the `J` that
- * plays them — `J $xxyy` for steps of a tuning whose steps are whole bytes,
+ * Arpeggio (items 484, 490): type two intervals up or down from the note, get the `J` that
+ * plays them — `J $xxyy` for steps up in a tuning whose steps are whole bytes,
  * else `J $xxxx : $yyyy` across both effect columns (doc/arpeggio.js has the
  * rule). Steps are counted from the note each cell sounds, in that note's own
  * notation. Opened on an arpeggio it starts from the intervals that one holds.
@@ -547,8 +547,8 @@ async function arpeggioTool(ctx) {
   };
   const cents = (text) => {
     const iv = typedInterval(text);
-    const units = iv ? intervalUnits(iv, note, preset) : -1;
-    return units < 0 || units > 0xffff ? "" : centsText(Math.round(units));
+    const units = iv ? Math.round(intervalUnits(iv, note, preset)) : NaN;
+    return Math.abs(units) <= 0xffff ? centsText(units || 0) : "";
   };
   const result = await showModal({
     title: t("arp.title"),

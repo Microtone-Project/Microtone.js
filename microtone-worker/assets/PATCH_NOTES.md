@@ -115,13 +115,20 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - The manual has a new section on [notes with and without an instrument number](docs.html#manual/notes-with-and-without-an-instrument-number), and [Tracker Quirks](docs.html#quirks/7-3-a-note-without-an-instrument-number) compares what ProTracker, Scream Tracker 3, FastTracker 2, Impulse Tracker and Taud make of them.
 - A project imported from a MOD or XM file by an earlier version may play its slides by 15 a little lower than before. Import the file again to put it right.
 
+**Quick glides sound like new notes again, not like swoops**: a tone portamento that gets most of the way in one tick is now there at once.
+
+- Old modules use `G` at a high speed (`3xx` in a MOD or XM) to change a note without striking it. Microtone drew each of those out into a bend of two ticks or more, which stood out in songs such as Purple Motion's *2nd PM*.
+- An imported S3M, MOD, IT or XM with Amiga slides now glides in the steps its own tracker takes: a leap, then the little that is left. Import a module again to hear it; projects you already have keep the speeds they were given.
+- In your own songs, a `G` whose speed covers two thirds of the way or more in its first tick is a new note, and anything slower is still one smooth bend. Bends from MIDI files stay as smooth as they were.
+- Each step of an arpeggio (`J`) or a glissando (`S $1100`) settles in about a thousandth of a second, up to four times sooner than before, and still does not click.
+
 **XM and IT imports are closer to FastTracker 2 and Impulse Tracker**, and MODs play at the pitch of a PAL Amiga.
 
 - Fixed: samples recorded above 65535 Hz, which many `.it` files and some SFZ libraries have, played flat when imported: by one or two octaves for the highest.
 - Fixed: every imported module played 1.87 cents flat of the tracker it was made in. It is now tuned exactly as that tracker plays it.
 - Project tab: **Tuning** names each tracker instead of one "Tracker default": FastTracker 2 and Impulse Tracker, ScreamTracker 3, and ProTracker on a PAL or an NTSC Amiga. Projects you already have keep the tuning they were saved with (C9 @ 8363 Hz, last in the list); pick a tracker there to correct one.
 - MOD: imported songs are 16 cents lower, the pitch most players and most Amigas give them. **Export .MOD…** takes either.
-- Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune.
+- Fixed: XM arpeggios played their two notes in the wrong order, and both formats' were up to a quarter of a semitone out of tune. One that falls below its note, as FastTracker 2's does after a slide or at the top of its range, now does so.
 - Fixed: vibrato in an imported `.it` was one and a half times too deep, tremolo twice, and panbrello twice as deep and four times too fast. In an `.xm` vibrato was too shallow and a little too fast.
 - Fixed: in an imported `.it`, every new note started a tremolo over. It now runs on across notes, as in Impulse Tracker: the `S $4400` beside each `R` says so.
 - Fixed: a note whose filter envelope starts at the top, on an instrument without resonance, was dulled above 5 kHz. It now plays with the filter open, as in Impulse Tracker, and keeps its last filter if the envelope comes back up. Songs already imported sound right too, some of them much brighter.
@@ -208,7 +215,9 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: the invert loop, a MOD's `EFx` and Microtone's `S $F0xx`, ran too fast, by a fifth at speed 6 and by half at speed 3, and went back to the start of its loop at every note, so songs built on it sounded wrong. It now goes on through notes that have no instrument number and keeps ProTracker's pace. Songs of your own that use `S $F0xx` will sound different, and need no new import.
 - Fixed: funk repeat, `Z $Ffxx`, hopped on the first tick of every row too, where ProTracker 1.0 and 1.1A rest, so it ran a fifth too fast at speed 6 and twice too fast at speed 2. Songs of your own that use it will sound different; write the command on every row for a hop on every tick.
 - Tone portamento and vibrato in both formats now have their real speed and depth at every pitch. Low notes used to glide too fast and high notes too slowly, and the vibrato was as wide at the bottom of the keyboard as at the top.
-- Arpeggios are in tune: each note is within a third of a cent of its semitone, where it could be 25 cents out.
+- Arpeggios are in tune: each note is within a third of a cent of its semitone, where it could be 25 cents out. Monotone's `.mon` files gain the same.
+- MOD: an arpeggio on a very high note drops to low notes, as in ProTracker, whose arpeggios run off the top of its note table and come in again at the bottom. Some songs have a snare or a zap made that way. After a slide, an arpeggio plays the notes nearest to where the slide ended.
+- S3M: an arpeggio's notes stop at Scream Tracker 3's highest and lowest pitch. That is heard in songs that ask for the Amiga's limits.
 - MOD: sample offsets, retriggers, sample changes without a note, finetune commands and notes delayed past their row now do what ProTracker does with them, and slides stop at the top and bottom of its range.
 - MOD: a new tempo counts from the tick after the row that sets it, as on the Amiga, and a song begins at 125 BPM, ProTracker's own starting tempo, so that is what the Project tab shows. Such a tempo stands beside `S $D100`, on a channel with nothing else on that row.
 - Fixed: at one tick a row, an imported MOD lost some of its tempo changes.
@@ -223,6 +232,8 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: tremolo in an S3M was twice as deep as it should be.
 - Fixed: the ramp-shaped tremolo (`E71`) of a MOD or an XM ran the wrong way for half of its cycle, and every tremolo in both was a little too deep.
 - **Export .MOD…** reads all of this back, so an imported module still comes out as it went in. Exact arpeggios also export to `.it`.
+- Fixed: an arpeggio near the top of ProTracker's range came out of **Export .MOD…** with notes that ProTracker plays far too low. Its instrument is now moved down an octave to make room, like one with notes out of range.
+- Fixed: after a pitch slide on a finetuned sample, **Export .MOD…** could add a portamento to the wrong note.
 - A module you have already imported keeps its old conversion; import it again to hear the difference.
 
 **An import now tells you what it could not bring over**: when a module, an AdLib song or a MIDI file loses something on the way in, a message lists it once the song is open.
@@ -286,9 +297,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - On a cell that sets a tempo already, the box starts from that one, so it also tells you what a `T` means.
 - Fixed: **Shorten song…** left some tempo commands at their old tempo, because it did not take a `T` such as `T $6405` for one; the last two digits say nothing there, and it is 125 BPM.
 
-**Arpeggios can be typed as chords**: right-click an effect cell or a block, pick **Arpeggio…** and say how far above the note the other two notes are.
+**Arpeggios can be typed as chords, and can go down**: right-click an effect cell or a block, pick **Arpeggio…** and say how far from the note the other two notes are.
 
 - Each box takes steps of the note's own tuning (`7`), cents (`386c`) or a ratio (`5/4`), and shows in cents what will really play.
+- A minus sign goes down: `-5` and `-12`, `-386c`, or `4/5`. In the long form of the command, `J $xxxx` with `: $yyyy`, a number from `$8000` up now counts down from the note: `$F000` is an octave below.
 - It writes `J $0555` with `: $0955` for `4` and `7` in 12-TET, and the one-column `J $0509` for steps of 1-, 2-, 4-, 8- and 16-TET.
 - On a block it fills every cell, across lanes and patterns, and says how many other commands it would replace. In a scale with unequal steps each cell is worked out from its own note.
 - It warns when an interrupt in the block would send a different argument, since that argument is a `:` too.

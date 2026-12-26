@@ -1,22 +1,23 @@
-// Two intervals above a note → the `J` that cycles through them (item 484),
+// Two intervals from a note → the `J` that cycles through them (item 484),
 // and a `J` read back into the intervals it holds.
 //
 // `J` has two forms (TAUD_NOTE_EFFECTS.md, "J $xxyy"):
 //
 //   J $xxxx : $yyyy   two sixteen-bit offsets in note-word units, one in each
 //                     effect slot. Holds any interval to a sixth of a cent.
+//                     Signed: $8000…$FFFF go down.
 //   J $xxyy           two bytes of $0100 units, one slot. A unit is a step of
 //                     16-TET, so it is exact there and in the tunings 16-TET
 //                     contains (1, 2, 4, 8), and nowhere else by design.
+//                     Unsigned: it only goes up.
 //
 // The short form is written only where the tuning's every step is a whole byte
-// AND both intervals were given as steps of it; a ratio or a figure in cents
+// AND both intervals were given as steps of it, none of them down; a ratio or a figure in cents
 // that happens to land on a byte still gets the long one, so what a person
 // typed decides the form, not a coincidence of its size.
 //
-// Both offsets are unsigned and the engine adds them to the note (tick.c), so
-// an arpeggio only ever goes UP. And 0 means "the one before" (effects.c
-// OP_J), so an interval of nothing is written as 1 in the long form.
+// 0 means "the one before" (effects.c OP_J), so an interval of nothing is
+// written as 1 in the long form.
 //
 // Pure: notes, presets and cell bytes in, cell bytes out. Pitches are in
 // 4096-TET units carrying sixteenths, as a note is.
@@ -29,7 +30,7 @@ import {
 
 const { OP_J, OP_COLON } = EffectOp;
 const FX1 = 5, FX2 = 10; // the two effect slots of a cell's sixteen bytes
-const OFFSET_MAX = 0xffff;
+const LONG_MIN = -0x8000, LONG_MAX = 0x7fff, SHORT_MAX = 0xffff;
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const startOf = (note) => (note >= 0x20 ? note : ANCHOR_NOTE);
@@ -82,24 +83,24 @@ export function stepsFitBytes(preset) {
     preset.table.every((v) => v % 0x100 === 0);
 }
 
-/** An interval — `{steps}` or `{units}` — in units above `note`. */
+/** An interval — `{steps}` or `{units}` — in units above `note`, or below it (−). */
 export const intervalUnits = (iv, note, preset) =>
   (iv.steps !== undefined ? stepUnits(iv.steps, note, preset) : iv.units);
 
 /**
- * The command for two intervals above `note`: `{arg, ext}`, `ext` null in the
- * one-slot form — or `{error}`: "range" for an interval below the note or past
- * what sixteen bits hold, "still" when neither leaves the note.
+ * The command for two intervals from `note`: `{arg, ext}`, `ext` null in the
+ * one-slot form — or `{error}`: "range" for one past what its form holds,
+ * "still" when neither leaves the note.
  */
 export function arpeggioCommand(intervals, note, preset) {
-  const units = intervals.map((iv) => intervalUnits(iv, note, preset));
-  const off = units.map(Math.round);
-  if (units.some((u) => u < 0) || off.some((o) => o > OFFSET_MAX)) return { error: "range" };
+  const off = intervals.map((iv) => Math.round(intervalUnits(iv, note, preset)));
+  const within = (lo, hi) => off.every((o) => o >= lo && o <= hi);
   if (off.every((o) => o === 0)) return { error: "still" };
-  if (stepsFitBytes(preset) && intervals.every((iv) => iv.steps !== undefined)) {
+  if (stepsFitBytes(preset) && intervals.every((iv) => iv.steps !== undefined) && within(0, SHORT_MAX)) {
     return { arg: off[0] | (off[1] >>> 8), ext: null };
   }
-  return { arg: Math.max(off[0], 1), ext: Math.max(off[1], 1) };
+  if (!within(LONG_MIN, LONG_MAX)) return { error: "range" };
+  return { arg: (off[0] || 1) & 0xffff, ext: (off[1] || 1) & 0xffff };
 }
 
 /** What an interrupt marker on a cell with these effects hands the program that

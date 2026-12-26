@@ -1,4 +1,5 @@
-// Arpeggio… (item 484): two intervals above a note → the `J` that plays them.
+// Arpeggio… (items 484, 490): two intervals up or down from a note → the `J`
+// that plays them.
 // What the command means is read back through pitchplot.js `arpOffsets`, the
 // twin of effects.c OP_J, so nothing here restates the format.
 
@@ -67,13 +68,26 @@ test("0 recalls, so an interval of nothing is a 1 in the long form", () => {
   for (const p of [P[120], P[160], P[0]]) assert.deepEqual(cmd("0", "0", p), { error: "still" });
 });
 
-test("J only goes up, and sixteen bits far", () => {
-  assert.deepEqual(cmd("-3", "7", P[120]), { error: "range" });
-  assert.deepEqual(cmd("4", "4/5", P[160]), { error: "range" });
-  assert.deepEqual(cmd("4", "-1c", P[120]), { error: "range" });
-  assert.deepEqual(cmd("4", "192", P[120]), { error: "range" });
+test("the long form goes down as well, and is heard as typed (item 490)", () => {
+  assert.deepEqual(cmd("-3", "7", P[120]), { arg: 0xfc00, ext: 0x0955 });
+  assert.deepEqual(cmd("-5", "-12", P[120]), { arg: 0xf955, ext: 0xf000 });
+  assert.deepEqual(cmd("4/5", "-1200c", P[120]), { arg: 0xfad9, ext: 0xf000 });
+  for (const [a, b, want] of [["-3", "7", [-0x400, 0x955]], ["-5", "-12", [-0x6ab, -0x1000]], ["0", "-1", [1, -0x155]]]) {
+    const { writes } = planArpeggio([cell()], typed(a, b), 5);
+    assert.deepEqual(played(writes[0].bytes), want, `${a} ${b}`);
+  }
+  // The short form is bytes and only goes up, so one interval down is enough for the long one.
+  assert.deepEqual(cmd("5", "-4", P[160]), { arg: 0x0500, ext: 0xfc00 });
+  assert.deepEqual(cmd("5", "4", P[160]), { arg: 0x0504, ext: null });
+});
+
+test("how far each form reaches", () => {
+  assert.deepEqual(cmd("95", "-96", P[120]), { arg: 0x7eab, ext: 0x8000 });
+  assert.deepEqual(cmd("96", "7", P[120]), { error: "range" }, "eight octaves up is one unit too many");
+  assert.deepEqual(cmd("7", "-97", P[120]), { error: "range" });
   assert.deepEqual(cmd("255", "1", P[160]), { arg: 0xff01, ext: null });
   assert.deepEqual(cmd("256", "1", P[160]), { error: "range" });
+  assert.deepEqual(cmd("255", "-1", P[160]), { error: "range" }, "…and the long form less far than the short");
 });
 
 test("steps of an unequal scale are counted from the note", () => {
@@ -104,13 +118,14 @@ test("a J read back gives the steps that wrote it, in every notation", () => {
     for (const i of roots) {
       const note = (p.base ?? C4) + p.table[i];
       const top = isAbsolute(p) ? p.table.length - 1 - i : 2 * p.table.length + 1;
-      for (let k = 0; k <= top; k++) {
+      const low = isAbsolute(p) ? 0 - i : -2 * p.table.length - 1;
+      for (let k = low; k <= top; k++) {
         assert.equal(stepsOfOffset(Math.round(stepUnits(k, note, p)), note, p), k, `${p.name} degree ${i}, ${k} steps`);
         n++;
       }
     }
   }
-  assert.ok(n > 10000);
+  assert.ok(n > 20000);
   assert.equal(stepsOfOffset(0x527, C4, P[120]), null); // 5/4 is no number of semitones
   assert.equal(stepsOfOffset(0x527, C4, P[0]), 0x5270);
   assert.equal(stepsOfOffset(Math.round(stepUnits(28, C4, P[2])), C4, P[2]), 28);

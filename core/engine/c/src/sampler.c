@@ -636,17 +636,25 @@ void te_start_fast_fade(TaudEngine *e, TaudVoice *v)
     v->fadeoutOwn = false;
 }
 
-static int pitch_glide_samples(const TaudEngine *e, double cur, double target, double spt)
+/* How many samples a move from one rate to another takes (§8.8). The slope of
+ * the output follows the rate, so any glide at all leaves it without a corner;
+ * what a shorter one costs is the click, and the attack ramp's length keeps
+ * that some 55 dB down at the worst (a full-scale bass note leaping an octave
+ * where it is steepest; no glide at all is 20 dB louder). */
+static int pitch_glide_samples(const TaudEngine *e, double cur, double target, double spt, int kind)
 {
     int tick = spt >= 1 ? (int)js_round(spt) : 1;
-    double up, down, interval;
+    double up, down, interval, len;
     int n, fl;
+    if (kind == PITCH_GLIDE_SLIDE) return tick;     /* motion, whatever its size */
     if (!(cur > 0.0) || !(target > 0.0)) return 1;
     up = target / cur;
     down = cur / target;
     interval = (up > down ? up : down) - 1.0;
     if (interval <= PITCH_GLIDE_FULL_RATIO) return tick;
-    n = (int)js_round((tick * PITCH_GLIDE_FULL_RATIO) / interval);
+    len = (tick * PITCH_GLIDE_FULL_RATIO) / interval;
+    if (kind == PITCH_GLIDE_NOTE) len = (len * PITCH_GLIDE_FULL_RATIO) / interval;
+    n = (int)js_round(len);
     fl = e->attackRampSamples < tick ? e->attackRampSamples : tick;
     return n < fl ? fl : n;
 }
@@ -670,10 +678,7 @@ void te_advance_pitch_ramp(TaudEngine *e, TaudVoice *v, double spt)
         v->pitchRampSamples--;
         if (v->pitchRampSamples == 0) v->currentPlaybackRate = target;
     } else if (v->currentPlaybackRate != target) {
-        /* A slide is motion, not an event: its step is spread over the tick
-         * whatever its size (pitchGlideWhole, set by the tick pass). */
-        int n = v->pitchGlideWhole ? (spt >= 1 ? (int)js_round(spt) : 1)
-                                   : pitch_glide_samples(e, v->currentPlaybackRate, target, spt);
+        int n = pitch_glide_samples(e, v->currentPlaybackRate, target, spt, v->pitchGlide);
         v->pitchRampTarget = target;
         if (n <= 1) {
             v->currentPlaybackRate = target;

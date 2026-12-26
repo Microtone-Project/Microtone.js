@@ -522,9 +522,10 @@ class ProTracker:
                     segs = [open(f'{t}/p.{i}', 'rb').read() for i in range(len(os.listdir(t)))]
             self.programs[version] = segs
 
-    def play(self, module, slots, speed=6, places=None, paces=None):
+    def play(self, module, slots, speed=6, places=None, paces=None, paula=None):
         """The two lanes' periods in each row's time, and whether the song was stopped. `places` is given the (order,
-        row) of each as ProTracker has them: a repeat of a delayed row is the one before; `paces` its [speed, tempo] on each.
+        row) of each as ProTracker has them: a repeat of a delayed row is the one before; `paces` its [speed, tempo] on each;
+        `paula`, after every tick, the four period registers as they then stand.
         An F of $20 and up is a tempo in 1.1B and 2.3D only where their timing is CIA's: a flag they test before the
         `CMP #$20`, which the start of the program sets, not run here."""
         U, M = self.u, self.m
@@ -564,6 +565,13 @@ class ProTracker:
             uc.reg_write(M.UC_M68K_REG_A7, sp + 4)
         u.hook_add(U.UC_HOOK_CODE, elsewhere, begin=base, end=base + rec - 1)
         u.hook_add(U.UC_HOOK_CODE, elsewhere, begin=base + entry + 0x1000, end=base + 0x3FFFF)
+        registers = [None] * 4
+
+        def period(uc, _, address, size, value, __):
+            if address & 15 == 6 and size == 2:
+                registers[(address - 0xDFF0A0) >> 4] = value & 0xFFFF
+        if paula is not None:
+            u.hook_add(U.UC_HOOK_MEM_WRITE, period, begin=0xDFF0A0, end=0xDFF0DF)
         out = []
         while len(out) < slots:
             if places is not None and read(pos + 8) + 1 >= read(spd):   # the next tick is a row's first
@@ -572,6 +580,8 @@ class ProTracker:
             u.reg_write(M.UC_M68K_REG_A7, stack)
             u.mem_write(stack, struct.pack('>I', back))
             u.emu_start(base + entry, back, count=100000)
+            if paula is not None:
+                paula.append(tuple(registers))
             stopped = read(mode) == 0                       # F00, on a row whose notes ring on
             if read(pos + 8) == 0 or stopped:
                 out.append((read(rec + 16, 2), read(rec + 44 + 16, 2)))

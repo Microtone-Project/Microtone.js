@@ -31,7 +31,7 @@
    ]
   }
  ],
- "deviation": "ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker disagree about what happens on a row's first tick, and about how a retrigger counts. One engine plays all four, and it descends from Impulse Tracker:\n\n- **The first tick**: vibrato, tremolo, panbrello and tremor run on every tick, the first included, and a retrigger's countdown is loaded by the note beside it. The compilers bring the other formats as near as a cell allows — an oscillator's speed is scaled so that it covers the same ground in a row — but where in its cycle it stands on a given tick stays Impulse Tracker's.\n- **Arpeggio**: it is counted from the row's first tick and only goes up from its note, as Impulse Tracker's does, where FastTracker 2 counts from the row's end and, at the top of their note tables, ProTracker's and FastTracker 2's come out below it.\n\nThere are two deliberate exceptions to that lineage:\n\n- **A retrigger** starts a sample again that has already run out, as ProTracker's and FastTracker 2's do and Impulse Tracker's does not. The Impulse Tracker compiler leaves such a retrigger out, and `retrig-short.it`, the test of Impulse Tracker's rule, passes.\n- **Every struck note** starts the vibrato over, as ProTracker's and Scream Tracker 3's do, where Impulse Tracker's starts over only at a note with a vibrato beside it: one that comes in later sets out from the note's own pitch. No test of the suite turns on that.\n\nTwo causes are Taud's own: a pitch move glides across its tick instead of stepping, and a sample holds at most 65535 frames.\n\nThe tests, by cause:",
+ "deviation": "ProTracker, Scream Tracker 3, FastTracker 2 and Impulse Tracker disagree about what happens on a row's first tick, and about how a retrigger counts. One engine plays all four, and it descends from Impulse Tracker:\n\n- **The first tick**: vibrato, tremolo, panbrello and tremor run on every tick, the first included, and a retrigger's countdown is loaded by the note beside it. The compilers bring the other formats as near as a cell allows — an oscillator's speed is scaled so that it covers the same ground in a row — but where in its cycle it stands on a given tick stays Impulse Tracker's.\n- **Arpeggio**: it is counted from the row's first tick, as Impulse Tracker's is, where FastTracker 2 counts from the row's end.\n\nThere are two deliberate exceptions to that lineage:\n\n- **A retrigger** starts a sample again that has already run out, as ProTracker's and FastTracker 2's do and Impulse Tracker's does not. The Impulse Tracker compiler leaves such a retrigger out, and `retrig-short.it`, the test of Impulse Tracker's rule, passes.\n- **Every struck note** starts the vibrato over, as ProTracker's and Scream Tracker 3's do, where Impulse Tracker's starts over only at a note with a vibrato beside it: one that comes in later sets out from the note's own pitch. No test of the suite turns on that.\n\nTwo causes are Taud's own: a pitch move glides across its tick instead of stepping, and a sample holds at most 65535 frames.\n\nThe tests, by cause:",
  "unimplemented": [
   {
    "what": "MIDI output from Zxx / SFx macros",
@@ -50,9 +50,8 @@
    "why": "Our two notes are a true octave apart throughout, as the wiki asks; libopenmpt holds the upper one at period 113, 42 cents flat. MODs are converted at the PAL Amiga's clock now, as libopenmpt plays them."
   },
   "mod/ArpWraparound.mod": {
-   "status": "deviation",
-   "topic": "Top of the note table",
-   "why": "ProTracker's arpeggio is a walk through its period table, and past the top of it wraps round to low notes. Taud's multiplies the pitch, as Impulse Tracker's does, and goes on up. The test's note is the highest in the table, so every step of its arpeggio differs, and nothing else."
+   "status": "approximate",
+   "why": "ProTracker's arpeggio is a walk through its period table, and past the top of it comes round to low notes. The compiler walks the same table, and every note is the original's. What is left is the test's other channel, a recording of the right answer: it is longer than a Taud sample can be, so it is resampled, and it plays 8 cents beside ProTracker's hand-made table."
   },
   "mod/DelayBreak.mod": {
    "status": "fixed",
@@ -759,12 +758,12 @@
   },
   "xm/ArpSlide.xm": {
    "status": "approximate",
-   "why": "The arpeggio starts from the note nearest the slid pitch, as FastTracker 2's does. Where that is below the slid pitch the offset would be negative, which Taud's arpeggio cannot say; and at the test's speeds of 1 and 2 most of what sounds is the change from note to note."
+   "why": "The arpeggio starts from the note nearest the slid pitch, as FastTracker 2's does, below it too. At the test's speeds of 1 and 2 most of what sounds is the change from note to note."
   },
   "xm/ArpeggioClamp.xm": {
    "status": "deviation",
-   "topic": "Top of the note table",
-   "why": "FastTracker 2 clamps the notes of an arpeggio at the 96th, here below the note they start from. The compiler keeps the clamp wherever it leaves the arpeggio above its note; below it Taud's cannot go, nor can Impulse Tracker's. The base note is in tune."
+   "topic": "Arpeggio order",
+   "why": "FastTracker 2 clamps the notes of an arpeggio at the 96th, here below the note they start from, and the compiler writes the clamped notes. What is left is their order, as in Arpeggio.xm: at speed 5 FastTracker 2 plays the note, `x`, the note, `y`, `x`, and Taud the note, `x`, `y`, the note, `x`."
   },
   "xm/EnvLoops.xm": {
    "status": "fixed",

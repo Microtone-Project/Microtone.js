@@ -59,6 +59,20 @@ export function laneGlides(doc, songIndex, lanes, infos) {
 }
 
 /**
+ * G's speed for a period tracker's tone portamento that arrives: `way` is how far
+ * from its start it is after each slide tick, the last its note. The twin of
+ * taud_common.py's glide_speed, which says why: change both.
+ */
+export function glideSpeed(way) {
+  const n = way.length, dist = way[n - 1], least = Math.max(1, Math.ceil(dist / n - 1e-9));
+  if (n === 1) return Math.min(0xffff, least);
+  const most = Math.ceil(dist / (n - 1) - 1e-9) - 1;
+  let sum = 0, squares = 0;
+  for (let t = 1; t < n; t++) { sum += t * way[t - 1]; squares += t * t; }
+  return Math.min(0xffff, Math.max(least, Math.min(most, Math.floor(sum / squares + 0.5))));
+}
+
+/**
  * What a module still owes of a glide: rows that had no room for the command,
  * made good on later ones, since the module's glide stands still meanwhile.
  */

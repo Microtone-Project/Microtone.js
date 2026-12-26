@@ -68,7 +68,7 @@ from taud_common import (
     SEL_UP, SEL_DOWN, SEL_SET, SEL_FINE,
     COL_EMPTY, INST_VOLENV8, VOL_MAX, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
     pcol_set, pcol_fine, note_pitch, half_up,
-    LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, settle_roll_volumes, taud_roll, lfo_speed_byte, period_depth, wave_beside, arpeggio_slots, it_panbrello_arg,
+    LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, settle_roll_volumes, taud_roll, lfo_speed_byte, period_depth, wave_beside, add_arpeggio, it_panbrello_arg,
     global_slide_args,
     flow_screamtracker, flow_taud, follow_flow,
     cue_instruction_len, cue_instruction_halt_at,
@@ -77,7 +77,6 @@ from taud_common import (
     EFF_A, EFF_B, EFF_C, EFF_D, EFF_E, EFF_F, EFF_G, EFF_H, EFF_I, EFF_J,
     EFF_K, EFF_L, EFF_M, EFF_N, EFF_O, EFF_P, EFF_Q, EFF_R, EFF_S, EFF_T,
     EFF_U, EFF_V, EFF_W, EFF_X, EFF_Y,
-    J_SEMI_TABLE,
     resample_linear, rescale_offset_effects_per_slot, encode_cue, deduplicate_patterns,
     loop_resample_ratio, scale_loop, guard_loop,
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
@@ -936,7 +935,9 @@ class ST3Channel:
             elif org0 != goal0:
                 on = after is None or after.effect in (EFF_G, EFF_L) or (
                     after.note < S3M_NOTE_OFF and not (after.effect == EFF_S and after.effect_arg >> 4 == 0xD))
-                note, speed = lane.glide(self.goal_note, self._pitch(self.org) + self.bias, arrives, n, on)
+                by = (self.porta << 2) * (1 if goal0 > org0 else -1)
+                way = [self._pitch(org0 + by * t if t < arrives else goal0) + self.bias for t in range(1, arrives + 1)]
+                note, speed = lane.glide(self.goal_note, self._pitch(self.org) + self.bias, arrives, n, on, way)
                 if arrives:
                     self.bias = self.goal_note - self._pitch(self.org)
                 note = note or (lane.target or self.goal_note if noted else 0)
@@ -990,17 +991,24 @@ class ST3Channel:
 
     def _arpeggio(self, arg: int, t: int) -> int:
         """s_arp: from the last NOTE, wherever slides have taken the channel."""
-        semis = (self.note >> 4) * 12 + (self.note & 0xF) + (0, arg >> 4, arg & 0xF)[t % 3]
-        return self._period((semis // 12) << 4 | semis % 12)
+        return min(self.rules.longest, self._up((0, arg >> 4, arg & 0xF)[t % 3]))
+
+    def _up(self, by: int) -> int:
+        """The period `by` semitones over the last note, before any limit."""
+        semis = (self.note >> 4) * 12 + (self.note & 0xF) + by
+        return self._period_asked((semis // 12) << 4 | semis % 12)
 
     def _write_arpeggio(self, cell, arg: int) -> None:
         if not self.per:
             return
-        if cell.fx:             # beside a fine slide there is one slot: whole bytes
-            cell.add(TOP_J, (J_SEMI_TABLE[arg >> 4] << 8) | J_SEMI_TABLE[arg & 0xF])
-        else:
-            for op, a in arpeggio_slots(arg >> 4, arg & 0xF):
-                cell.add(op, a)
+
+        def heard(by: int) -> float:
+            """setspd stops an arpeggio's notes at its limits like any other."""
+            note, base = self._up(by), self._up(0)
+            if self._heard(note) == note and self._heard(base) == base:
+                return by
+            return (self._pitch(note) - self._pitch(base)) * 12 / 4096
+        add_arpeggio(cell, heard(arg >> 4), heard(arg & 0xF))   # (beside a fine slide there is one slot)
 
     # ── retrigger ──
     def _retrigs(self, arg: int) -> bool:

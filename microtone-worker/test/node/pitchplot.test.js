@@ -201,6 +201,11 @@ test("a paired colon makes both bytes full 4096-TET deltas, from their own memor
     [0x0123, 0x0456]);
   assert.deepEqual(arpOffsets({ effect: OP_J, effectArg: 0 }, false, mem), [0, 0],
     "classic J's own memory is untouched by the extended form");
+  // From $8000 on the long form goes down (item 490), its memory too; the bytes never do.
+  const down = { effect: OP_J, effectArg: 0xf955, effect2: OP_COLON, effectArg2: 0x8000 }, low = freshMem();
+  assert.deepEqual(arpOffsets(down, true, low), [-0x6ab, -0x8000]);
+  assert.deepEqual(arpOffsets({ effect: OP_J, effectArg: 0, effect2: OP_COLON, effectArg2: 0x7fff }, true, low), [-0x6ab, 0x7fff]);
+  assert.deepEqual(arpOffsets({ effect: OP_J, effectArg: 0xf980 }, true, low), [0xf900, 0x8000]);
   // The colon reads the same either way round, and two colons extend nothing.
   assert.deepEqual(
     arpOffsets({ effect: OP_COLON, effectArg: 0x0456, effect2: OP_J, effectArg2: 0x0123 }, true, freshMem()),

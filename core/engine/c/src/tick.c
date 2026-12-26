@@ -465,9 +465,9 @@ static void tempo_glide_step(TaudEngine *e, double tickSec)
 }
 
 /* A step of the voice's pitch slide (E, F coarse) and tone portamento (G,
- * L), on a tick they run: its note moves; *slid says it moved, *portaJump that a portamento
- * arrived in the step it began with (§8.8). The lane's own voices and the
- * release voices following a lane (release.c) alike. */
+ * L), on a tick they run: its note moves; *slid says it moved, *portaJump that
+ * it is a portamento changing the note, not bending it (§8.8). The lane's own
+ * voices and the release voices following a lane (release.c) alike. */
 static void pitch_motion_tick(TaudEngine *e, TaudVoice *voice, bool *slidOut, bool *portaJumpOut)
 {
     bool slid, portaJump;
@@ -488,13 +488,15 @@ static void pitch_motion_tick(TaudEngine *e, TaudVoice *voice, bool *slidOut, bo
     if (voice->tonePortaTarget >= 0 && voice->tonePortaSpeed > 0) {      /* (Z $D000 pauses it) */
         double target = voice->tonePortaTarget;
         int sp = voice->tonePortaSpeed;
-        bool underway = voice->portaUnderway;
+        bool underway = voice->portaUnderway, arrived;
+        double left;                                /* still to go after this step, in sp's unit */
         if (e->toneMode == 2) {
             double targetFreq, dir;
             if (voice->linearFreq < 0.0) voice->linearFreq = te_note_val_to_freq_hz(voice->noteVal);
             targetFreq = te_note_val_to_freq_hz(target);
             dir = targetFreq > voice->linearFreq ? 1.0 : -1.0;
             voice->linearFreq += dir * sp;
+            left = (targetFreq - voice->linearFreq) * dir;
             if ((dir > 0 && voice->linearFreq >= targetFreq) || (dir < 0 && voice->linearFreq <= targetFreq)) {
                 voice->linearFreq = targetFreq;
                 voice->noteVal = target;
@@ -507,6 +509,7 @@ static void pitch_motion_tick(TaudEngine *e, TaudVoice *voice, bool *slidOut, bo
         } else {
             int delta = target > voice->noteVal ? sp : -sp;
             voice->noteVal += delta;
+            left = fabs(target - voice->noteVal);
             if ((delta > 0 && voice->noteVal >= target) || (delta < 0 && voice->noteVal <= target)) {
                 voice->noteVal = target;
                 voice->tonePortaTarget = -1;
@@ -516,12 +519,17 @@ static void pitch_motion_tick(TaudEngine *e, TaudVoice *voice, bool *slidOut, bo
             voice->linearFreq = -1.0;
         }
         /* A portamento that arrives in the step it began with is a note
-         * change (the legato chain of G $FFFF), not a bend (§8.8). */
+         * change (the legato chain of G $FFFF), not a bend; and so is one
+         * whose first step leaves no more than half its own size to go: a
+         * tracker's quick glide, a leap and then what was left (§8.8). */
         slid = true;
-        portaJump = voice->tonePortaTarget < 0 && !underway;
-        voice->portaUnderway = voice->tonePortaTarget >= 0;
+        arrived = voice->tonePortaTarget < 0;
+        portaJump = underway ? arrived && voice->portaQuick : arrived || 2.0 * left <= sp;
+        voice->portaUnderway = !arrived;
+        voice->portaQuick = portaJump;
     } else {
         voice->portaUnderway = false;
+        voice->portaQuick = false;
     }
 
     *slidOut = slid;
@@ -552,7 +560,7 @@ static bool follow_parent(TaudEngine *e, TaudVoice *bg)
             }
         }
         bg->isLayerChild = false;
-        bg->pitchGlideWhole = false;
+        bg->pitchGlide = PITCH_GLIDE_MOVE;
         bg->layerPitchMod = 0;
         bg->layerFixedNote = -1;
         return true;
@@ -568,7 +576,7 @@ static bool follow_parent(TaudEngine *e, TaudVoice *bg)
         bg->pitchExcess = full - bg->noteVal;
     }
     bg->layerPitchMod = parent->pitchModDelta;
-    bg->pitchGlideWhole = parent->pitchGlideWhole;
+    bg->pitchGlide = parent->pitchGlide;
     bg->basePitch = bg->noteVal;
     bg->amigaPeriod = -1.0;
     bg->linearFreq = -1.0;
@@ -730,7 +738,7 @@ void te_apply_tick_effects(TaudEngine *e)
     for (vi = 0; vi < TOTAL_VOICES; vi++) {
         TaudVoice *voice = &e->voices[vi];
         double pitchToMixer;
-        bool slid = false, portaJump = false, lagged;
+        bool slid = false, portaJump = false, lagged, stepped;
         /* A slide moves nothing on a row's first tick, nor on the tick a
          * delayed note is struck: that is the note's first. */
         bool sliding = e->tickInRow > voice->cellTick;
@@ -841,9 +849,14 @@ void te_apply_tick_effects(TaudEngine *e)
 
         voice->pitchModDelta = pitchToMixer - voice->noteVal;
         compose_voice(e, voice, pitchToMixer);
-        /* A slide's step glides over the whole tick whatever its size; an
-         * arpeggio or glissando on top makes the pitch STEP, so not then. */
-        voice->pitchGlideWhole = (lagged || (slid && !portaJump)) && !voice->arpActive && !voice->glissandoOn;
+        /* A slide's step glides over the whole tick whatever its size, and a
+         * change of note is over at once: a quick portamento's, and each of an
+         * arpeggio's or a glissando's, the one back to the note included. */
+        stepped = voice->arpActive || voice->glissandoOn;
+        voice->pitchGlide = stepped || voice->pitchStepped ? PITCH_GLIDE_NOTE
+                          : lagged || (slid && !portaJump) ? PITCH_GLIDE_SLIDE
+                          : portaJump ? PITCH_GLIDE_NOTE : PITCH_GLIDE_MOVE;
+        voice->pitchStepped = stepped;
     }
 
     if (e->tickInRow > 0) {
@@ -877,7 +890,8 @@ void te_apply_tick_effects(TaudEngine *e)
         lagged = fine_slide_share(e, bg, false);
         bg->layerPitchMod = dclamp(bg->noteVal + bg->fineSlideLag, 0x20, 0xffff) - bg->noteVal;
         bg->pitchModDelta = bg->layerPitchMod;
-        bg->pitchGlideWhole = lagged || (slid && !portaJump);
+        bg->pitchGlide = lagged || (slid && !portaJump) ? PITCH_GLIDE_SLIDE
+                       : portaJump ? PITCH_GLIDE_NOTE : PITCH_GLIDE_MOVE;
     }
 
     /* The background voices: a layer child or an operator takes its parent's
