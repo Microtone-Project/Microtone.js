@@ -91,7 +91,7 @@
         // misrepresent the batch as a single change.
         const notesMd = await (await fetch("../../assets/PATCH_NOTES.md")).text();
         const { firstSection, sectionHeadlines, topLevelBullets } =
-          await win.eval('import("/src/ui/markdown.js")');
+          await win.eval('import("/core/docs/markdown.js")');
         const section = firstSection(notesMd);
         const heads = sectionHeadlines(section.body);
         const NEWS_BULLETS = 4; // welcome.js's own budget; not exported, kept in sync by eye

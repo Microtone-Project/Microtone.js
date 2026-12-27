@@ -28,6 +28,8 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   for (let i = 0; i < 200 && !M.store.song; i++) await sleep(50);
   const doc = win.document;
   const { store, timeline } = M;
+  // showConfirm() (a render that clips): answer it with Proceed
+  new win.MutationObserver(() => { for (const d of doc.querySelectorAll("dialog.modal-confirm[open]")) d.querySelector(".proceed").click(); }).observe(doc.body, { childList: true });
   const MIDDLE_C = 0x5000;
   const waitFor = async (sel, ms = 8000) => {
     for (let t = 0; t < ms; t += 40) { const el = doc.querySelector(sel); if (el) return el; await sleep(40); }
@@ -50,14 +52,15 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   if (note) await gone(note);
 
   // ── 2. a block's right-click menu → the Lab → Import ───────────────────
-  // Cue 1 rows 0–15 (song rows 64–79), lanes 0–2: a melody and its harmony.
-  timeline.sel = { aRow: 64, aCh: 0, aSub: 0, row: 79, ch: 2, sub: 4 };
-  timeline.centreRow(70);
+  // Cue 1 rows 0–15, lanes 0–2: a melody and its harmony.
+  const top = timeline.getMap().entries[1].startRow;
+  timeline.sel = { aRow: top, aCh: 0, aSub: 0, row: top + 15, ch: 2, sub: 4 };
+  timeline.centreRow(top + 6);
   timeline.invalidate();
   await sleep(100);
   const canvas = doc.getElementById("timeline");
   const r = canvas.getBoundingClientRect();
-  const y = timeline.headerH() + (70 - Math.floor(timeline.scrollRow)) * 16 + 8;
+  const y = timeline.headerH() + (top + 6.5 - Math.floor(timeline.scrollRow)) * timeline.rowH();
   canvas.dispatchEvent(new win.MouseEvent("contextmenu", {
     clientX: r.left + 76 + 20, clientY: r.top + y, bubbles: true, cancelable: true, button: 2 }));
   const menu = await waitFor("dialog.ctxmenu");
@@ -76,16 +79,16 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   await sleep(200);
   const slots = store.doc.usedInstrumentSlots();
   check(slots.length === instsBefore + 1, "Import made one instrument", `${instsBefore} → ${slots.length}`);
-  const trig = cellOf(1, 0, 2);
+  const trig = cellOf(1, 0, 0);
   check(trig.note === MIDDLE_C && slots.includes(trig.instrment) && trig.instrment !== 1,
     "the block's first note is now a C-4 of it", `${trig.note.toString(16)} / ${trig.instrment}`);
-  check(cellOf(1, 1, 2).note === 0 && cellOf(1, 2, 8).note === 0, "and the rest of the block is clear");
+  check(cellOf(1, 0, 12).note === 0 && cellOf(1, 1, 4).note === 0 && cellOf(1, 2, 8).note === 0, "and the rest of the block is clear");
   const inst = store.doc.instruments[trig.instrment];
   check(inst.initialAttenOctet > 0, "the new instrument carries the block's level in its attenuation",
     String(inst.initialAttenOctet));
   check(store.undo.undoStack.length === undoBefore + 2, "two undo steps", String(store.undo.undoStack.length - undoBefore));
   store.undo.undo();
-  check(cellOf(1, 0, 2).note === 0x4c00, "the first Ctrl+Z brings the music back");
+  check(cellOf(1, 0, 0).note === 0x4000 && cellOf(1, 2, 8).note !== 0, "the first Ctrl+Z brings the music back");
   check(store.doc.usedInstrumentSlots().length === instsBefore + 1, "…and keeps the instrument");
   store.undo.undo();
   check(store.doc.usedInstrumentSlots().length === instsBefore, "the second removes the instrument");
@@ -141,8 +144,8 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   if (lab2) await gone(lab2, 8000);
   await sleep(200);
   const p3 = store.doc.patternAt(store.songIndex, 3);
-  check(p3[2].note === MIDDLE_C && store.doc.instruments[p3[2].instrment] !== undefined && p3[5].note === 0,
-    "the pattern's first note is the trigger, the rest cleared", `${p3[2].note.toString(16)} ${p3[5].note.toString(16)}`);
+  check(p3[0].note === MIDDLE_C && store.doc.instruments[p3[0].instrment] !== undefined && p3[12].note === 0,
+    "the pattern's first note is the trigger, the rest cleared", `${p3[0].note.toString(16)} ${p3[12].note.toString(16)}`);
  } catch (e) {
   fails++;
   log("EXCEPTION " + (e.stack ?? e));

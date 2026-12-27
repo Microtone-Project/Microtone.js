@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { MOTIF, MUSIC, motifCells } from "../../core/fonts/motifglyphs.js";
-import { readWoff2 as readWoff2At, cmapOf, advancesOf } from "../fixtures/woff2.js";
+import { readWoff2 as readWoff2At, cmapOf, advancesOf, weightAxis } from "../fixtures/woff2.js";
 
 const FONTS = new URL("../../core/fonts/", import.meta.url);
 const CONFIG = readFileSync(new URL("../../../design-system/fonts/motif.toml", import.meta.url), "utf8");
@@ -20,18 +20,6 @@ const LU = "黃大太夾姑仲蕤林夷南無應";
 const CELL = 600;
 
 const readWoff2 = (name) => readWoff2At(new URL(name, FONTS));
-
-function weightAxis(t) {
-  const f = t.fvar;
-  const axesOff = f.readUInt16BE(4), count = f.readUInt16BE(8), size = f.readUInt16BE(10);
-  for (let i = 0; i < count; i++) {
-    const a = axesOff + i * size;
-    if (f.toString("latin1", a, a + 4) === "wght") {
-      return [f.readInt32BE(a + 4), f.readInt32BE(a + 8), f.readInt32BE(a + 12)].map((v) => v / 65536);
-    }
-  }
-  return null;
-}
 
 function face(name) {
   const t = readWoff2(name);

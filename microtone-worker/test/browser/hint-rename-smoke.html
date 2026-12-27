@@ -41,7 +41,7 @@ async function bootFrame(id, needDoc) {
   // WHEN boots with record ON (store.record = true), so Timeline shows the
   // record-mode hint first.
   await showTab("timeline");
-  check(stHint() === en["status.hint.timelineRec"], "Timeline (record) hint", stHint());
+  check(stHint() === en["status.hint.timelineRecZ"], "Timeline (record) hint, for a layout with notes on Z", stHint());
 
   // Toggle record off via the ● button → the navigate-mode hint.
   doc.getElementById("recBtn").click();

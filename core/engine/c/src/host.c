@@ -482,20 +482,37 @@ static int last_used_cue(const TaudEngine *e)
     return -1;
 }
 
+/* The ways the path has ENTERED a cue: a hash table of their keys (0: a free
+ * place), twice as large as the budget, which allows one a row. */
+#define CHASE_ENTRIES (CHASE_ROW_BUDGET * 2)
+
+/* Note the cue, row and speed the playhead stands at; false when the path has
+ * been there before. Those three are the whole of it: a cue change clears the
+ * pattern loops and the dittos, but not the speed, which decides whether a jump
+ * an S $Dx holds back is reached before its row is over. */
+static bool chase_note_entry(const TaudEngine *e, uint32_t *entries)
+{
+    uint32_t key = 1 + (((uint32_t)e->cuePos * 64 + (uint32_t)e->rowIndex) << 8 | ((uint32_t)e->tickRate & 0xff));
+    uint32_t at = (key * 2654435761u) >> 15 & (CHASE_ENTRIES - 1);
+    while (entries[at] != 0 && entries[at] != key) at = (at + 1) & (CHASE_ENTRIES - 1);
+    if (entries[at] == key) return false;
+    entries[at] = key;
+    return true;
+}
+
 /* Follow the song's own path from cue 0 row 0 and stop at the FIRST arrival
  * at (cue, row), before that row is applied. False when the song never gets
- * there: it halted, it re-entered a cue at a row it had entered it at before,
- * it went past the last cue holding anything, or the budget ran out. */
+ * there: it halted, it entered a cue as it had entered it before, it went past
+ * the last cue holding anything, or the budget ran out. */
 static bool chase_song_path(TaudEngine *e, int cue, int row)
 {
     int last = last_used_cue(e), rows;
-    /* Every (cue, row) the path has ENTERED a cue at: NUM_CUES × 64 bits. */
-    uint8_t *entries = (uint8_t *)calloc((size_t)NUM_CUES * 64 / 8, 1);
+    uint32_t *entries = (uint32_t *)calloc(CHASE_ENTRIES, sizeof *entries);
     bool reached = false;
     if (entries == NULL) { e->oom = true; return false; }
-    entries[0] = 1;
+    chase_note_entry(e, entries);
     for (rows = 0; rows < CHASE_ROW_BUDGET; rows++) {
-        int fromCue, entry;
+        int fromCue;
         bool jumps;
         if (e->cuePos == cue && e->rowIndex == row && !e->patternDelayActive) { reached = true; break; }
         chase_row(e);
@@ -505,9 +522,7 @@ static bool chase_song_path(TaudEngine *e, int cue, int row)
         if (!e->isPlaying) break;
         if (e->patternDelayActive || (!jumps && e->cuePos == fromCue)) continue;
         if (e->cuePos > last && cue <= last) break;
-        entry = e->cuePos * 64 + e->rowIndex;
-        if (entries[entry >> 3] & (1 << (entry & 7))) break;
-        entries[entry >> 3] |= (uint8_t)(1 << (entry & 7));
+        if (!chase_note_entry(e, entries)) break;
     }
     free(entries);
     return reached;

@@ -41,7 +41,9 @@ function aboutHtml() {
       <p class="about-fine about-version" hidden></p>
       <p>${tHtml("about.blurb1")}</p>
       <p>${tHtml("about.blurb2")}</p>
-      <p class="about-fine">${tHtml("about.license")}</p>
+      <p class="about-fine">${tHtml("about.license")}
+        ${link("https://microtone.cc/docs/eula-touch/", tHtml("about.agreement"))} ·
+        ${link("https://microtone.cc/privacy", tHtml("about.privacy"))}</p>
       <p>
         ${link("https://microtone.cc/?tracker=1", "Microtone")} ·
         ${link("https://microtone.cc/about/", tHtml("about.why"))} ·

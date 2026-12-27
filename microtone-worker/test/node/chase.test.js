@@ -20,6 +20,7 @@ import { loadIntoEngine } from "../../core/audio/offline-render.js";
 import { CMD } from "../../core/worklet/protocol.js";
 import { applyAudioCommand, isTransportReset } from "../../core/worklet/engine-commands.js";
 import { GOLDEN_SET, goldenPath } from "../../tools/golden-set.js";
+import { documentOf } from "../../tools/flowfuzz-play.mjs";
 
 // ── what a chase promises: the lanes, their memory, the playhead's tempo ──
 
@@ -277,6 +278,22 @@ test("a row after a pattern break in its own cue goes by the cue order; the song
   assert.equal(chaseTo(after, DEFAULT_START, 1, 2).reached, true);
   assert.equal(after.playheads[0].trackerState.voices[0].channelVolume, 0x30,
     "the song breaks at row 7, so row 10's M never played");
+});
+
+test("a cue come to again at another speed is not the song come round", () => {
+  // S $D400 holds the B back to tick 4: there at speed 6, over before it at speed 3.
+  const wide = (doc) => { const eng = new TaudEngine(); loadIntoEngine(eng, doc.toRenderable(0), 0); return eng; };
+  const doc = documentOf({ speed: 6, bpm: 125,
+    patterns: [{ "0.0": { fx: [["D", 4], ["B", 2]] } }, {}, { "0.0": { fx: [["A", 3]] }, "1.0": { fx: [["B", 0]] } }],
+    cues: [[0, 4, null], [1, 4, ["halt"]], [2, 4, null]] });
+  const { reached, eng } = chaseTo(wide(doc), DEFAULT_START, 1, 2);
+  assert.equal(reached, true, "the second time through cue 0 the jump is not reached, and cue 1 plays");
+  assert.equal(eng.getTickRate(0), 3, "at the speed cue 2 set");
+  // …and a song that does come round, by two speeds in turn, is given up and not followed for ever.
+  const round = documentOf({ speed: 6, bpm: 125,
+    patterns: [{ "0.0": { fx: [["A", 3]] } }, { "0.0": { fx: [["A", 6]] } }, {}],
+    cues: [[0, 4, null], [1, 4, ["back", 1]], [2, 4, null]] });
+  assert.equal(chaseTo(wide(round), DEFAULT_START, 2, 1).reached, false);
 });
 
 test("inside a pattern loop, a chase lands on the first time round", () => {

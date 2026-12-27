@@ -5,7 +5,7 @@
 //             SQLite (node:sqlite), loaded from migrations/ — so the SQL under
 //             test is the SQL that ships, constraints and RETURNING included.
 //             batch() is one transaction, as on D1.
-//   FakeR2  — an in-memory bucket with R2's put/get/delete, including the
+//   FakeR2  — an in-memory bucket with R2's put/get/list/delete, including the
 //             onlyIf.etagMatches condition put returns null for. ETags are the
 //             MD5 of the content, as R2's are for a single-part upload.
 //   browser — a cookie jar in front of handle(), standing in for the browser.
@@ -75,6 +75,8 @@ export class FakeR2 {
     this.objects = new Map();
     /** Set to make the next put throw, as a failed R2 write would. */
     this.failNextPut = false;
+    this.failNextDelete = false;
+    this.pageSize = 1000;
   }
 
   async put(key, value, { onlyIf } = {}) {
@@ -98,7 +100,17 @@ export class FakeR2 {
     return { key, etag: obj.etag, httpEtag: obj.httpEtag, size: obj.size, body: new Blob([obj.bytes]).stream() };
   }
 
+  /** At most `pageSize` keys (R2: 1000), and `truncated` when there are more. */
+  async list({ prefix = "" } = {}) {
+    const keys = [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+    return { objects: keys.slice(0, this.pageSize).map((key) => ({ key })), truncated: keys.length > this.pageSize };
+  }
+
   async delete(keys) {
+    if (this.failNextDelete) {
+      this.failNextDelete = false;
+      throw new Error("R2 delete failed (injected)");
+    }
     for (const k of [].concat(keys)) this.objects.delete(k);
   }
 }

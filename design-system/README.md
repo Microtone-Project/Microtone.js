@@ -12,7 +12,7 @@ This directory is the system's home. Start here, whether you are a person or a p
 | Token notes | `notes.json` | the curated half of `tokens.json`: what each token is for, the text styles |
 | Components and rules | `components.json` | the component library and the rules, machine-readable |
 | Component library | `components/` → `microtone-worker/src/ui/components/` | the reusable components themselves |
-| Typefaces | `fonts/` | Motif, built from Chivo Mono (its own README) |
+| Typefaces | `fonts/` | Motif, built from Chivo Mono, and the cuts of Open Sans, Geist and the Korean faces (its own README) |
 
 The stylesheet `microtone-worker/css/microtone.css` is the source of truth for every value; `tokens.json` is copied out of it by `node tools/design-tokens.js` (from the repo root) and pinned to it by `microtone-worker/test/node/design-system.test.js`.
 
@@ -46,7 +46,7 @@ Every dialog's button row is built by `actionRow()` (`components/actions.js`); n
 - Something that is not a button but belongs with the actions — a status line, an option that changes what Proceed does — goes in `extras`, just before the alternatives.
 - The DOM order is the visual order and the Tab order. Never reorder with CSS.
 
-The one exception is the Analogue Warmth Edition's splash, a parody advert with its own centred button.
+Two exceptions. The Analogue Warmth Edition's splash is a parody advert with its own centred button. The licence agreement (`popups/agreement.js`; Touch's own dialog simply cancels) has the ordinary row, but Esc does nothing, because its Cancel leaves the app, and the caret starts in the text rather than on Proceed, so that a stray Enter accepts nothing.
 
 Microtone Touch follows the same order in its sheets by hand: `<div class="row actions">`, the Cancel first with `.cancel`, the primary last.
 
@@ -109,8 +109,9 @@ Five themes, switched by `data-theme` on `<html>` and cycled by the theme button
 ### Type
 
 - **Open Sans** sets all chrome, narrowed (`--ui-font`, wdth 86.67) with tabular figures so numbers never jitter; compact strips (status bar, palette, hints, uppercase heads) open it to `--ui-small-font` (wdth 96); tab labels, the project title and IPA take `--ui-full-font` (wdth 100); one twelve-digit picker takes `--ui-condensed-font` (wdth 75).
-  - **Never pick a width with `font-variation-settings`**: the faces are static, with no axes to vary. Each width is a family of its own (`Open Sans W87` …), served by the app because Google Fonts sent the Linux desktop app's webview static files at three named widths, without 86.67 or 96. They are baked by `fonts/opensans.py` into `microtone-worker/fonts/` at weights 400–800, upright and italic — a new width or weight is an entry there, a rebuild, and (for a width) a token.
-- **Geist** 900 oblique is for the wordmark only.
+  - **Never pick a width with `font-variation-settings`**: the faces are static, with no axes to vary. Each width is a family of its own (`Open Sans W87` …). They are baked by `fonts/opensans.py` into `microtone-worker/fonts/` at weights 400–800, upright and italic — a new width or weight is an entry there, a rebuild, and (for a width) a token.
+- **Geist** 900 oblique is for the wordmark only. The product page's headings and the player's titles use it upright. `fonts/geist.py` cuts it into `core/fonts/`.
+- **Every face is served by the app itself**, never by Google Fonts or another company: the app must look the same without a connection, and the privacy policy says that nobody else hears of a visit. `geist-font.test.js` holds every page to it.
 - **Motif** (`fonts/`) is every monospace, always through its token, never by name:
   - `--cv-font` **Motif Grid** — the grids, the chord and notation makers, the keymap, and every note written as a symbol (`noteGlyph()`).
   - `--mono-font` **Motif Mono** — what someone types or reads as a value: hex and number fields, indexes, readouts, key names, canvas labels.

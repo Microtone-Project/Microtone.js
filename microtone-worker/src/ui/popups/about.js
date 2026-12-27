@@ -13,6 +13,7 @@
 import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { linkTouch } from "../touchlink.js";
+import { AGREEMENTS } from "../../../core/docs/agreement.js";
 
 // The product page (microtone.cc/about/), by its full address: the desktop
 // shell sends an outside link to the system's browser, but would take a page
@@ -48,7 +49,9 @@ export function showAbout() {
     <p>${esc(t("about.blurb1"))}</p>
     <p>${esc(t("about.blurb2"))}</p>
     <p>${esc(t("about.blurb3"))}</p>
-    <p class="dim">${esc(t("about.license"))}</p>
+    <p class="dim">${esc(t("about.license"))}
+      <a href="docs.html#${AGREEMENTS[globalThis.__MICROTONE_NATIVE__ ? "desktop" : "web"].doc}" target="_blank" rel="noopener">${esc(t("about.agreement"))}</a> ·
+      <a href="docs.html#privacy" target="_blank" rel="noopener">${esc(t("about.privacy"))}</a></p>
     <p>
       <a href="docs.html" target="_blank" rel="noopener">${esc(t("about.docs"))}</a> ·
       <a href="docs.html#patchnotes" target="_blank" rel="noopener">${esc(t("about.patchNotes"))}</a> ·

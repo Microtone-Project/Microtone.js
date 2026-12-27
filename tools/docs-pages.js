@@ -16,6 +16,11 @@
 //                          its own <title>, description and canonical address.
 //                          docs.js still runs there, for the theme and the
 //                          drawer only (it sees `data-doc` on #content).
+//   privacy.html           the same, for the one document with a page at the
+//                          top of the site (doclist.js `page`): /privacy,
+//                          answered at that very address, without a redirect
+//                          or a script in the way, since app stores ask for it
+//                          by machine.
 //   docs.html              replaced by a page that sends the addresses the app
 //   docs/index.html        and the world already use (`docs.html#motif`,
 //                          `docs.html#format/9-project-data`) on to the page
@@ -33,17 +38,22 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { renderMarkdown, extractToc } from "../microtone-worker/src/ui/markdown.js";
+import { renderMarkdown, extractToc } from "../core/docs/markdown.js";
 import {
-  DOCS, DEFAULT_DOC, SITE, docTarget, docNavHtml, headingsHtml, escapeText,
+  DOCS, DEFAULT_DOC, SITE, docById, docPath, docFile, docTarget, docNavHtml, headingsHtml, escapeText,
 } from "../microtone-worker/src/ui/doclist.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = join(ROOT, "microtone-worker");
 
-/** A document page's address, relative to another document page. */
-const pageHref = (id, slug) => `../${id}/${slug ? `#${slug}` : ""}`;
-const canonical = (id) => `${SITE}/docs/${id}/`;
+/** The way from document `from`'s page to the site's root, and to `id`'s page. */
+const toRoot = (from) => (from.page ? "" : "../../");
+function pageHref(from, id, slug) {
+  const to = docById(id);
+  const path = !from.page && !to.page ? `../${id}/` : toRoot(from) + docPath(to);
+  return path + (slug ? `#${slug}` : "");
+}
+const canonical = (id) => `${SITE}/${docPath(docById(id))}`;
 
 /** Replace the one occurrence of `find` in `text`, or fail: docs.html is the
  *  template, and an edit to it that moves what is filled in must be noticed. */
@@ -70,12 +80,12 @@ export function renderDocument(doc, md) {
       if (!to) return null;
       return to.id === doc.id
         ? { href: to.slug ? `#${to.slug}` : "#", newTab: false }
-        : { href: pageHref(to.id, to.slug), newTab: false };
+        : { href: pageHref(doc, to.id, to.slug), newTab: false };
     },
   });
 }
 
-/** docs/<id>/index.html for one document. `template` is docs.html. */
+/** The page of one document. `template` is docs.html. */
 export function docPage(template, doc, md) {
   const title = `Microtone — ${doc.title}`;
   const head = [
@@ -87,12 +97,12 @@ export function docPage(template, doc, md) {
     `<meta property="og:description" content="${escapeText(doc.description)}" />`,
     `<meta property="og:url" content="${canonical(doc.id)}" />`,
   ].join("\n  ");
-  let page = rebase(template, "../../");
+  let page = rebase(template, toRoot(doc));
   page = fillOnce(page, "<title>Microtone Documentation</title>", `<title>${escapeText(title)}</title>`, "the <title>");
   page = page.replace(/\n\s*<meta name="description"[^>]*>/, "");
   page = fillOnce(page, "</head>", `  ${head}\n</head>`, "</head>");
   page = fillOnce(page, '<nav class="docs-toc" id="toc"></nav>',
-    `<nav class="docs-toc" id="toc">${docNavHtml(doc.id, (id) => pageHref(id))}${headingsHtml(extractToc(md))}</nav>`,
+    `<nav class="docs-toc" id="toc">${docNavHtml(doc.id, (id) => pageHref(doc, id))}${headingsHtml(extractToc(md))}</nav>`,
     "the empty contents list");
   page = fillOnce(page, '<main class="docs-content" id="content"></main>',
     `<main class="docs-content" id="content" data-doc="${doc.id}">\n${renderDocument(doc, md)}\n</main>`,
@@ -110,8 +120,8 @@ export function docPage(template, doc, md) {
  * each.
  */
 export function redirectPage() {
-  const ids = JSON.stringify(DOCS.map((d) => d.id));
-  const list = DOCS.map((d) => `<li><a href="/docs/${d.id}/">${escapeText(d.title)}</a></li>`).join("\n    ");
+  const pages = JSON.stringify(Object.fromEntries(DOCS.map((d) => [d.id, `/${docPath(d)}`])));
+  const list = DOCS.map((d) => `<li><a href="/${docPath(d)}">${escapeText(d.title)}</a></li>`).join("\n    ");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -124,13 +134,13 @@ export function redirectPage() {
     // The documentation used to be this one page, a document picked by the
     // hash; each now has a page of its own (tools/docs-pages.js).
     (function () {
-      var ids = ${ids};
+      var pages = ${pages};
       var h = decodeURIComponent(location.hash.replace(/^#/, ""));
       var cut = h.indexOf("/");
       var id = cut < 0 ? h : h.slice(0, cut);
       var heading = cut < 0 ? "" : h.slice(cut + 1);
-      if (ids.indexOf(id) < 0) { id = ${JSON.stringify(DEFAULT_DOC)}; heading = h; }
-      location.replace("/docs/" + id + "/" + location.search + (heading ? "#" + encodeURIComponent(heading) : ""));
+      if (!Object.prototype.hasOwnProperty.call(pages, id)) { id = ${JSON.stringify(DEFAULT_DOC)}; heading = h; }
+      location.replace(pages[id] + location.search + (heading ? "#" + encodeURIComponent(heading) : ""));
     })();
   </script>
   <noscript><meta http-equiv="refresh" content="0; url=/docs/${DEFAULT_DOC}/" /></noscript>
@@ -174,16 +184,18 @@ ${urls}
 export function checkReferences(html, pagePath, out, headingsOf) {
   const bad = [];
   const base = new URL(pagePath, "https://site.invalid/");
+  const idOf = new Map(DOCS.map((d) => [docFile(d), d.id]));
   for (const [, url] of html.matchAll(/\b(?:href|src)="([^"]*)"/g)) {
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) continue; // another site
     const u = new URL(url.replace(/&amp;/g, "&"), base);
     let path = decodeURIComponent(u.pathname).replace(/^\//, "");
     if (path === "" || path.endsWith("/")) path += "index.html";
+    else if (!existsSync(join(out, path)) && existsSync(join(out, `${path}.html`))) path += ".html"; // as Cloudflare serves it
     if (!existsSync(join(out, path))) { bad.push(`${pagePath}: ${url} (no ${path})`); continue; }
     const slug = decodeURIComponent(u.hash.replace(/^#/, ""));
-    const m = path.match(/^docs\/([^/]+)\/index\.html$/);
-    if (slug && m && headingsOf.has(m[1]) && !headingsOf.get(m[1]).has(slug)) {
-      bad.push(`${pagePath}: ${url} (no heading #${slug} in ${m[1]})`);
+    const id = idOf.get(path);
+    if (slug && headingsOf.has(id) && !headingsOf.get(id).has(slug)) {
+      bad.push(`${pagePath}: ${url} (no heading #${slug} in ${id})`);
     }
   }
   return bad;
@@ -202,14 +214,14 @@ export function stageDocs({ out }) {
     const md = readFileSync(join(APP, "assets", doc.file), "utf8");
     const html = docPage(template, doc, md);
     headingsOf.set(doc.id, new Set([...html.matchAll(/<h[1-6] id="([^"]+)"/g)].map((m) => m[1])));
-    pages.push([`docs/${doc.id}/index.html`, html]);
+    pages.push([docFile(doc), html]);
   }
   pages.push(["docs.html", redirectPage()], ["docs/index.html", redirectPage()]);
 
   const entries = [
     { loc: `${SITE}/`, lastmod: null },
     { loc: `${SITE}/about/`, lastmod: lastChanged("microtone-worker/about/index.html") },
-    ...DOCS.map((d) => ({ loc: canonical(d.id), lastmod: lastChanged(`microtone-worker/assets/${d.file}`) })),
+    ...DOCS.map((d) => ({ loc: canonical(d.id), lastmod: lastChanged(join("microtone-worker/assets", d.file).replace(/^microtone-worker\/core\//, "core/")) })),
   ];
   const files = [
     ...pages,

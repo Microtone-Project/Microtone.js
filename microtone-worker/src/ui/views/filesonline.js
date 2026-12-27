@@ -166,6 +166,15 @@ export class OnlineSection {
     note.className = "files-disclaimer";
     note.textContent = t("files.online.policy", { limit: this.limit, mb: Math.round(this.sizeLimit / MB) });
     parts.push(note);
+    if (st.signedIn) {
+      // Under everything else, away from the buttons of every day.
+      const bar = document.createElement("div");
+      bar.className = "files-bar";
+      const goodbye = mkBtn(t("files.online.deleteAccount"), () => this.deleteAccount(listing?.projects ?? []));
+      goodbye.dataset.act = "delete-account";
+      bar.append(goodbye);
+      parts.push(bar);
+    }
     if (!(st.signedIn && !failure)) this.selUi = null;
     host.replaceChildren(...parts);
     host.hidden = false;
@@ -383,6 +392,36 @@ export class OnlineSection {
     this.cb.refresh();
   }
 
+  /** Delete the account itself, after one question that names what goes with
+   *  it. Nothing is focused but Cancel, so Enter alone never answers yes. */
+  async deleteAccount(projects) {
+    const names = nameList(projects.map((p) => p.name).sort((a, b) => a.localeCompare(b)));
+    const yes = await showModal({
+      title: t("files.online.deleteAccountAsk"),
+      body: [t("files.online.deleteAccountBody"), names, t("files.online.deleteAccountStays")].filter(Boolean).join("\n\n"),
+      okLabel: t("files.online.deleteAccountOk"),
+    });
+    if (!yes) return;
+    try {
+      await this.waiting(online.deleteAccount());
+    } catch (err) {
+      await this.report(err);
+      this.cb.refresh();
+      return;
+    }
+    if (this.store.onlineProject) this.leaveOnline();
+    this.cb.refresh();
+    await showNotice({ title: t("files.online.accountDeleted"), okLabel: t("common.ok") });
+  }
+
+  /** The open project's online copy is gone: it is unsaved work now, and the
+   *  next Save keeps it in this browser under the same name. */
+  leaveOnline() {
+    this.store.online = null;
+    this.store.doc.dirty = true;
+    this.store.emit("status");
+  }
+
   async open(p) {
     const got = await this.fetchProject(p, "files.online.opening");
     if (!got) {
@@ -586,13 +625,7 @@ export class OnlineSection {
         return false;
       }
     }
-    if (this.store.onlineProject?.id === p.id) {
-      // Still open here, but with no home now: it is unsaved work, and the
-      // next Save keeps it in this browser under the same name.
-      this.store.online = null;
-      this.store.doc.dirty = true;
-      this.store.emit("status");
-    }
+    if (this.store.onlineProject?.id === p.id) this.leaveOnline();
     return true;
   }
 

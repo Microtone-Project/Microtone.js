@@ -4,9 +4,9 @@
 // to these strings. "{name}" placeholders are substituted at runtime.
 
 export default {
-  // Per-language UI font (item 52): raw CSS injected by i18n.applyLangChrome —
-  // an @import for the webfont plus the rules that apply it. Empty = the default
-  // Latin UI stack. A translation may override this with a script-specific face.
+  // Per-language UI font (item 52): raw CSS injected by i18n.applyLangChrome,
+  // for a script the app's own faces (Latin, Greek, Cyrillic, Hangul) lack. Its
+  // font must be one the app serves, never one from another server.
   "css.font": "",
 
   // ── topbar ──
@@ -240,7 +240,7 @@ export default {
   "arp.body": "Writes J into {scope}: the note, then these two, one a tick, over and over.",
   "arp.second": "Second note",
   "arp.third": "Third note",
-  "arp.hint": "A plain number counts steps of {notation}. 386c is cents, 5/4 is a ratio, and 0 is the note itself. A minus sign goes down: -5, -386c.",
+  "arp.hint": "A plain number counts steps of {notation}. 386c is cents, 5/4 is a ratio, [-2 0 1> is that ratio as a monzo, and 0 is the note itself. A minus sign goes down: -5, -386c.",
   "arp.read": "Type how far from the note each one is.",
   "arp.range": "J reaches less than 8 octaves up from the note, and 8 down.",
   "arp.still": "Both are the note itself, so there is no arpeggio.",
@@ -379,7 +379,7 @@ export default {
   "meta.subInst": "sub-inst",
   "fm.level": "level",
   "fm.ratio": "ratio",
-  "fm.ratioTitle": "The operator's frequency ratio, in cents above the key: +1200 ¢ is twice the frequency, +1902 ¢ three times — or type the ratio itself (3/1). − and + step degrees of the song's tuning system.",
+  "fm.ratioTitle": "The operator's frequency ratio, in cents above the key: +1200 ¢ is twice the frequency, +1902 ¢ three times — or type the ratio itself (3/1, or the monzo [0 1>). − and + step degrees of the song's tuning system.",
   "fm.fixedTitle": "Fixed frequency, as on a DX7: this operator sounds one note whatever key is played, and its ratio becomes that note. A fixed modulator keeps its formant or noise band in the same place on every key. The pitch range still decides which keys reach the operator.",
   "fm.phase": "phase",
   "fm.phaseTitle": "Where in its cycle this operator starts every note, from 0 to just under 100%. It is the play start of the operator's own waveform, so it changes that instrument. Phase matters where operators meet: a modulator that starts at its peak bends a note's attack differently from one that starts at zero, and two carriers at the same pitch add up or cancel.",
@@ -518,6 +518,15 @@ export default {
   "about.patchNotes": "Patch notes",
   "about.why": "Why Microtone?",
   "about.version": "Version {version}",
+  "about.agreement": "Licence agreement",
+  "about.privacy": "Privacy policy",
+
+  // ── the licence agreement, asked for as the app starts ──
+  "agreement.first": "Please read this before you start. You are asked once, and again only if the text changes.",
+  "agreement.changed": "This agreement has changed since you accepted it. Please read the new text before you go on.",
+  "agreement.agree": "I agree",
+  "agreement.quit": "Quit Microtone",
+  "agreement.leave": "Leave",
   "profiler.title": "Audio profiler",
   "profiler.waiting": "Waiting for audio: it starts at the first click or key press.",
   "profiler.engine": "Engine",
@@ -732,7 +741,6 @@ export default {
   "files.colCopyright": "copyright",
   "files.colVoices": "lanes",
   "files.colPatterns": "patterns",
-  "files.wavCap": "Max seconds",
   "files.render": "Render",
   "files.wavRendering": "Rendering WAV…",
   "files.disclaimer": "These songs live in this browser only. Clearing the browser's data takes them with it, so download anything you mean to keep.",
@@ -943,9 +951,14 @@ export default {
   "export.qualityGritty": "Gritty — 8-bit, as the device plays it",
   "export.qualityHint": "Clean writes 16 bits with a light dither, so quiet fades stay smooth. Gritty writes the 8 bits the Taud device plays, noise-shaped dither and all — at 48 kHz, the very same bytes.",
   "export.rate": "Sample rate",
-  "export.cap": "Max seconds",
+  "export.length": "Length",
+  "export.ends": "This song ends by itself after {time}.",
+  "export.endsPastLimit": "This song ends by itself after {time}, but a WAV file of this kind holds {limit} at most. The rest is left out.",
+  "export.neverEnds": "This song never ends by itself. After {time} it has played everything once.",
+  "export.noHalt": "This song does not loop, but it has no HALT either: once it is over it plays on in silence. Add a HALT to cue {cue} on the Cues tab.",
+  "export.neverEndsLimit": "This song never ends by itself, and a WAV file of this kind holds {limit} at most.",
   "export.masteringHint": "This song has a mastering chain, and a multichannel file gets it as a multichannel master: the same trim, filters and gain on every channel, one compressor and limiter linked across all of them, and the width applied as surround width to an ambisonic file and skipped for speaker layouts.",
-  "export.sizeHint": "About {mb} MiB at the cap ({n} channels).",
+  "export.sizeHint": "About {mb} MiB ({n} channels).",
   "export.render": "Render",
   "files.exportStems": "Export stems…",
   "files.stemsTitle": "Export stems (offline render)",
@@ -1104,6 +1117,12 @@ export default {
   "files.online.signInFailed": "Signing in did not complete. Try again.",
   "files.online.signedInAs": "Signed in as {name}",
   "files.online.signOut": "Sign out",
+  "files.online.deleteAccount": "Delete account…",
+  "files.online.deleteAccountAsk": "Delete your online account?",
+  "files.online.deleteAccountBody": "Every project and sketch you keep online is deleted from the server for good, and you are signed out on every device. This cannot be undone: download what you want to keep first.",
+  "files.online.deleteAccountStays": "What is on this device stays. So does your SceneID, which belongs to scene.org; signing in with it again starts a new, empty account.",
+  "files.online.deleteAccountOk": "Delete account",
+  "files.online.accountDeleted": "Your online account has been deleted.",
   "files.online.saveOnline": "Save online…",
   "files.online.saveOnlineTitle": "Save as an online project",
   "files.online.none": "no online projects yet — Save online… puts the open project here",
@@ -1463,8 +1482,8 @@ export default {
   "chord.apply": "Apply",
   "chord.onTitle": "Sound this note",
   "chord.stepTitle": "Degrees of the song's own tuning system — negative goes down, and counts wrap into the next period",
-  "chord.unitsTitle": "Raw offset in 65536-TET steps (65536 = $10000 = an octave). Also takes cents (700c) and a ratio (3/2)",
-  "chord.ratioTitle": "Playback ratio, 2 = an octave up. N:M and N/M are accepted too, e.g. 3:2 or 3/2 for a perfect fifth",
+  "chord.unitsTitle": "Raw offset in 65536-TET steps (65536 = $10000 = an octave). Also takes cents (700c), a ratio (3/2) and a monzo ([-1 1>)",
+  "chord.ratioTitle": "Playback ratio, 2 = an octave up. N:M and N/M are accepted too, e.g. 3:2 or 3/2 for a perfect fifth, and so is a monzo: [-1 1>",
   "chord.cents": "{v} cents",
   "chord.maxError": "max error {v} cents",
   "chord.noteErrors": "Each note against just intonation, from the bass: {list} cents",
@@ -2482,7 +2501,7 @@ export default {
   "rel.decayTitle": "How much quieter the release comes for each second the note was held, as the string it imitates has rung down: held 2 s at 3 dB/s, it starts 6 dB down. 0 dB/s: always at its own level",
   "rel.isReleaseOf": "The release instrument of {insts}",
   "inst.detune": "Detune",
-  "inst.detuneTitle": "Shifts the pitch of every note this instrument plays, in cents: 100 ¢ is a 12-TET semitone. Use it to bring a sample that is slightly off into tune. A ratio (81/80) or 65536-TET steps in hex ($100) work too; − and + step degrees of the song's tuning system.",
+  "inst.detuneTitle": "Shifts the pitch of every note this instrument plays, in cents: 100 ¢ is a 12-TET semitone. Use it to bring a sample that is slightly off into tune. A ratio (81/80), a monzo ([-4 4 -1>) or 65536-TET steps in hex ($100) work too; − and + step degrees of the song's tuning system.",
   // annotation readouts (secondary; unit symbols like Hz/dB/cents stay literal)
   "inst.annNone": "none",
   "inst.annCut": "cut",
@@ -2536,7 +2555,7 @@ export default {
   "meta.linked": "linked ×{n}",
   "meta.linkedTitle": "{n} layers share this sub-instrument — editing it changes all of them. Unlink gives this layer its own copy.",
   "meta.mixTitle": "Layer mix level in decibels. \u2212 and + step one raw mix octet, the unit the file stores.",
-  "meta.detuneTitle": "Layer detune in cents. 100 ¢ is a 12-TET semitone; a few cents is a chorus spread. A ratio (3/2) or 65536-TET steps in hex ($5555) work too.",
+  "meta.detuneTitle": "Layer detune in cents. 100 ¢ is a 12-TET semitone; a few cents is a chorus spread. A ratio (3/2), a monzo ([-1 1>) or 65536-TET steps in hex ($5555) work too.",
   "meta.detuneDownTitle": "Down one degree of the song's tuning system",
   "meta.detuneUpTitle": "Up one degree of the song's tuning system",
   "meta.fixed": "Fixed",
@@ -2872,7 +2891,7 @@ export default {
   "pat.unitPeriods": "Periods",
   "pat.unitRaw": "Raw 65536-TET steps (ignore tuning system)",
   "pat.rawSteps": "65536-TET steps",
-  "pat.rawStepsHint": "65536 is an octave. Hex ($10000), cents (700c) and a ratio (3/2) work too.",
+  "pat.rawStepsHint": "65536 is an octave. Hex ($10000), cents (700c), a ratio (3/2) and a monzo ([-1 1>) work too.",
   "pat.trMode": "Mode",
   "pat.trModeChromatic": "Chromatic (exact interval)",
   "pat.trModeHarmonic": "Harmonic (follow the scale)",

@@ -8,6 +8,7 @@
 //     live viewer renders, with its own title, description and canonical
 //     address, and every address on it resolves (stageDocs fails otherwise —
 //     a link to a missing heading included);
+//   - the privacy policy's page is /privacy itself, the text in it as served;
 //   - docs.html becomes a page that sends every old address on;
 //   - the sitemap names every document.
 
@@ -17,8 +18,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { renderMarkdown, extractToc } from "../../src/ui/markdown.js";
-import { DOCS, docTarget, docNavHtml, headingsHtml } from "../../src/ui/doclist.js";
+import { renderMarkdown, extractToc } from "../../core/docs/markdown.js";
+import { DOCS, docFile, docPath, docTarget, docNavHtml, headingsHtml } from "../../src/ui/doclist.js";
 import { stageSite } from "../../../tools/stage-site.js";
 import { stageDocs, renderDocument, redirectPage, rebase } from "../../../tools/docs-pages.js";
 
@@ -35,6 +36,8 @@ test("docTarget recognises every way a document links another", () => {
     ["TAUD_FILE_FORMAT.md", { id: "format", slug: null }],
     ["TAUD_FILE_FORMAT.md#tuning", { id: "format", slug: "tuning" }],
     ["assets/TAUD_ENGINE_SPEC.md#14-interrupts", { id: "engine", slug: "14-interrupts" }],
+    ["../../core/docs/EULA_TOUCH.md", { id: "eula-touch", slug: null }], // as GitHub finds it
+    ["PRIVACY_POLICY.md#4-cookies", { id: "privacy", slug: "4-cookies" }],
     ["#saving-and-autosave", null], // a heading of the document it is in
     ["README.md", null],
     ["https://microtone.cc/docs.html#motif", null],
@@ -73,18 +76,26 @@ test("a staged site carries every document as a page of its own", (t) => {
   const template = readFileSync(new URL("docs.html", APP), "utf8");
   for (const doc of DOCS) {
     const md = readFileSync(new URL(`assets/${doc.file}`, APP), "utf8");
-    const page = readFileSync(join(out, "docs", doc.id, "index.html"), "utf8");
+    const page = readFileSync(join(out, docFile(doc)), "utf8");
+    const up = doc.page ? "" : "../../"; // to the site's root
     assert.ok(page.includes(`<title>Microtone — ${doc.title}</title>`), `${doc.id}: title`);
-    assert.ok(page.includes(`<link rel="canonical" href="https://microtone.cc/docs/${doc.id}/" />`), `${doc.id}: canonical`);
+    assert.ok(page.includes(`<link rel="canonical" href="https://microtone.cc/${docPath(doc)}" />`), `${doc.id}: canonical`);
     assert.equal(page.match(/<meta name="description"/g).length, 1, `${doc.id}: one description, its own`);
     assert.ok(page.includes(`<main class="docs-content" id="content" data-doc="${doc.id}">\n${renderDocument(doc, md)}\n</main>`),
       `${doc.id}: the text is the renderer's`);
-    assert.ok(page.includes(docNavHtml(doc.id, (id) => `../${id}/`) + headingsHtml(extractToc(md))), `${doc.id}: contents`);
+    assert.ok(page.includes(docNavHtml(doc.id, (id) => (id === "privacy" ? `${up}privacy` : doc.page ? `docs/${id}/` : `../${id}/`)) + headingsHtml(extractToc(md))), `${doc.id}: contents`);
     assert.ok(page.includes('aria-current="page">' + doc.title.replace("&", "&amp;")), `${doc.id}: marked current`);
     // docs.html's own styles and script, reached from two levels down
-    assert.ok(page.includes('<script type="module" src="../../src/ui/docs.js"></script>'), `${doc.id}: docs.js`);
+    assert.ok(page.includes(`<script type="module" src="${up}src/ui/docs.js"></script>`), `${doc.id}: docs.js`);
     assert.ok(page.includes(template.match(/<style>[\s\S]*?<\/style>/)[0]), `${doc.id}: docs.html's styles`);
   }
+
+  // Cloudflare answers /privacy with privacy.html itself: no redirect, and no
+  // script needed to read it (an app store's check runs none).
+  const policy = readFileSync(join(out, "privacy.html"), "utf8");
+  assert.match(policy, /<main[^>]*>\s*<h1 id="microtone-privacy-policy">[\s\S]*<h1 id="microtone-개인정보-처리방침">/);
+  const web = readFileSync(join(out, "docs/eula-web/index.html"), "utf8");
+  assert.ok(web.includes('<a href="../../privacy">Microtone Privacy Policy</a>'), "the agreement leads there");
 
   // the old single page sends its addresses on
   const redirect = readFileSync(join(out, "docs.html"), "utf8");
@@ -102,9 +113,12 @@ test("a staged site carries every document as a page of its own", (t) => {
   assert.equal(go("#format/9-project-data"), "/docs/format/#9-project-data");
   assert.equal(go("#saving-and-autosave"), "/docs/manual/#saving-and-autosave");
   assert.equal(go("#effects", "?theme=warmth"), "/docs/effects/?theme=warmth");
+  assert.equal(go("#privacy"), "/privacy");
+  assert.equal(go("#privacy/4-cookies"), "/privacy#4-cookies");
+  assert.equal(go("#constructor"), "/docs/manual/#constructor", "a word every object knows is no document");
 
   const sitemap = readFileSync(join(out, "sitemap.xml"), "utf8");
-  for (const doc of DOCS) assert.ok(sitemap.includes(`<loc>https://microtone.cc/docs/${doc.id}/</loc>`), `sitemap: ${doc.id}`);
+  for (const doc of DOCS) assert.ok(sitemap.includes(`<loc>https://microtone.cc/${docPath(doc)}</loc>`), `sitemap: ${doc.id}`);
   assert.match(readFileSync(join(out, "robots.txt"), "utf8"), /^Sitemap: https:\/\/microtone\.cc\/sitemap\.xml$/m);
 });
 

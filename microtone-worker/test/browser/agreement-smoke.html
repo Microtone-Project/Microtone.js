@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The licence agreement at the start (item 445)</title>
+<pre id="out"></pre>
+<div id="stage"></div>
+<img src="/hang" alt="" hidden>
+<script type="module">
+  // browser-smoke.js accepts the agreement for every page; here that is undone.
+  const out = document.getElementById("out");
+  const log = (s) => { out.textContent += s + "\n"; };
+  let fails = 0;
+  const check = (name, ok, detail = "") => { if (!ok) fails++; log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` — ${detail}`}`); };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const cookie = () => /(?:^|; )eulaAgreed=([^;]*)/.exec(document.cookie)?.[1] ?? null;
+  const forget = () => { document.cookie = "eulaAgreed=; Path=/; Max-Age=0"; };
+  const until = async (fn, ms = 20000) => {
+    for (const end = performance.now() + ms; performance.now() < end;) { const v = fn(); if (v) return v; await sleep(50); }
+    return null;
+  };
+  async function open() {
+    const f = document.createElement("iframe");
+    f.style = "width:1200px;height:800px";
+    f.src = "../../index.html";
+    document.getElementById("stage").replaceChildren(f);
+    await until(() => f.contentWindow.__microtone?.store);
+    return f;
+  }
+  const dialog = (f) => f.contentDocument.querySelector("dialog.agreement-modal[open]");
+  try {
+    localStorage.setItem("microtone-lang", "en");
+    forget();
+    let f = await open();
+    let d = await until(() => dialog(f));
+    check("a first visit is asked", !!d);
+    const box = d.querySelector(".agreement-text");
+    check("in English", d.querySelector("h3").textContent === "Microtone Web End User Licence Agreement", d.querySelector("h3").textContent);
+    check("the text scrolls in its box, the buttons in view", box.scrollHeight > box.clientHeight + 100
+      && d.querySelector(".proceed").getBoundingClientRect().bottom <= 800);
+    check("the caret is in the text, not on the button", f.contentDocument.activeElement === box);
+    check("nothing is accepted yet", cookie() === null, cookie());
+    box.querySelector("a[href^='#']").click();
+    check("the link at its top turns it to Korean", box.lang === "ko" && /웹 최종 사용자/.test(d.querySelector("h3").textContent));
+    box.querySelector("a[href^='#']").click();
+    check("and back", box.lang === "en");
+    check("the app's address is as it was", f.contentWindow.location.hash === "", f.contentWindow.location.hash);
+    d.close();   // as a second Esc does in Chromium
+    await sleep(200);
+    check("it cannot be put aside", d.open);
+    d.querySelector(".proceed").click();
+    await sleep(200);
+    check("accepted: gone", !dialog(f));
+    const hash = cookie();
+    check("and remembered", /^[0-9a-f]{64}$/.test(hash ?? ""), hash);
+
+    f = await open();
+    await sleep(1500);
+    check("the next visit is not asked", !dialog(f));
+    check("nor is anything else in the way", !f.contentDocument.querySelector("dialog[open]"));
+
+    document.cookie = `eulaAgreed=${"0".repeat(64)}; Path=/`;
+    localStorage.setItem("microtone-lang", "ko");
+    f = await open();
+    d = await until(() => dialog(f));
+    check("another text accepted before: asked again, in the app's language", d?.querySelector(".agreement-text").lang === "ko");
+    check("and told that it changed", /바뀌었습니다/.test(d?.querySelector("p.dim").textContent ?? ""));
+    d.querySelector(".proceed").click();
+    await sleep(200);
+    check("the new hash replaces the old", cookie() === hash, cookie());
+  } catch (err) {
+    fails++;
+    log(`THREW ${err.stack ?? err}`);
+  }
+  localStorage.removeItem("microtone-lang");
+  log(`FAILURES: ${fails}`);
+</script>

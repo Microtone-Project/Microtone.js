@@ -296,7 +296,10 @@ in the app's data folder.
 `config.toml` is read once, as the page starts (`GET /api/files/config`, a
 synchronous request: the theme and the grids' geometry are needed before the
 first paint), and written whole a moment after each change (`PUT`, through
-QSaveFile). A table or key the page does not know is kept. Until the file has
+QSaveFile). A table or key the page does not know is kept. `eulaAgreed`, at its
+top, is no setting: it is the hash of the licence agreement the person accepted
+(`core/docs/agreement.js`), and one that does not match the text brings the
+agreement up again. Until the file has
 a setting, the page's own remembered choice (its localStorage) stands, so the
 theme, the cues view and the polyphony carry over from before the file.
 
@@ -463,7 +466,8 @@ the browser itself (its header has the recipe):
 - only the way back answers without the token, and a forged one is refused;
 - the token is kept, owner-only;
 - create, read back byte for byte, save, a conflict, rename, delete;
-- still signed in after a restart; sign-out forgets the token;
+- still signed in after a restart; sign-out forgets the token, and so does
+  deleting the account;
 - "offline".
 
 The smoke test asks the real site whether anyone is signed in, through the
@@ -1050,8 +1054,10 @@ language):
   `Local\microtone-desktop` (`main.cpp`). If it is held, the installer asks
   you to close the app and retry. Unattended, it waits up to ten seconds, then
   stops with exit code 2.
-- **The licence page is not an agreement.** The GPL asks for none, so its
-  button is Next, not "I Agree".
+- **The licence page is not an agreement.** It shows the GPL, which asks for
+  none, so its button is Next, not "I Agree". The agreement for the app itself
+  (`microtone-worker/assets/EULA_DESKTOP.md`) is asked for by the page when the
+  app first starts, on every system alike (`core/docs/agreement.js`).
 - Switches, besides NSIS's `/S` and `/D=`: `/P` (passive: only the progress,
   for an update) and `/R` (with `/P` or `/S`, start Microtone afterwards).
 - Tested under Wine with the CI artifact:

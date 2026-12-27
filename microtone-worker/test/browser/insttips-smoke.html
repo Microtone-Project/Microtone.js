@@ -45,7 +45,7 @@
         iv.selected = slot;
 
         const untitled = () => [...iv.panel.querySelectorAll(".slider-row .sl-label")]
-          .filter((l) => !l.title.trim()).map((l) => l.textContent);
+          .filter((l) => l.textContent.trim() && !l.title.trim()).map((l) => l.textContent);
         const labelCount = () => iv.panel.querySelectorAll(".slider-row .sl-label").length;
 
         iv.tab = "general";

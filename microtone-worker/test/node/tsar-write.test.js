@@ -310,6 +310,30 @@ test("import: a window too long to resample whole is given minify's loop (recipe
   }
 });
 
+test("import: the fitted envelopes do not hang on the last digit of a host's exp and log", async (t) => {
+  // Every browser's Math.exp, log and log10 round their last digit their own way.
+  const src = await openTsar(await bytesOf(sineArchive([
+    { frames: 100000, name: "long", env: [[0, nearestMinifloat(0.05)], [255, 0]] },
+    { frames: 130000, loop: [90000, 110000], name: "far" },
+  ]).build({ source: "test", name: "Host", docs })));
+  const envelopes = async (i) => {
+    const r = (await programBank(src, i, { bpm: 125 })).sampleInstImage.subarray(SAMPLEBIN_SIZE + 256, SAMPLEBIN_SIZE + 512);
+    return [...r.subarray(15, 17), ...r.subarray(21, 71), ...r.subarray(121, 171), ...r.subarray(201, 251)];
+  };
+  const here = [await envelopes(0), await envelopes(1)];
+  let seed = 1;
+  for (const name of ["exp", "log", "log10", "sin", "cos"]) {
+    const own = Math[name];
+    t.mock.method(Math, name, (x) => {
+      seed = (seed * 16807) % 2147483647;
+      return own(x) * (1 + ((seed % 3) - 1) * 2 ** -52);
+    });
+  }
+  for (let host = 0; host < 4; host++) {
+    assert.deepEqual([await envelopes(0), await envelopes(1)], here, `host ${host}`);
+  }
+});
+
 test("minify: a cut window's curve is laid onto the program's own envelope, which keeps its attack", async () => {
   // an attack of 0.05 s to full, then held
   const attack = nearestMinifloat(0.05);

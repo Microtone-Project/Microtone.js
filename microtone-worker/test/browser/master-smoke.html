@@ -137,10 +137,10 @@ function painted(cv) {
   // The scope keeps its phosphor between frames and sweeps only the samples
   // that arrived since the last one, so what is on screen is a continuous
   // trace with energy behind it rather than a window's worth of dots.
-  const beamCell = masterStrip.beams[1];
+  const beamCell = masterStrip.crt[1].cell;
   check(!!beamCell && beamCell.beam.totalEnergy() > 0, "the Goniometer panel has a lit beam",
     beamCell ? beamCell.beam.totalEnergy().toFixed(1) : "no beam");
-  check(masterStrip.beams[0] === null, "…and a blobs panel does not pay for one");
+  check(masterStrip.crt[0].cell === null, "…and a blobs panel does not pay for one");
   check(masterStrip.freshFrames > 0 && masterStrip.freshFrames < 4096,
     "…swept with the samples since the last frame, not the whole ring every time",
     String(masterStrip.freshFrames));
@@ -156,17 +156,22 @@ function painted(cv) {
     `${litWhilePlaying.toFixed(1)} → ${litAfterStop.toFixed(1)}`);
   doc.getElementById("playSong").click();
   await sleep(600);
-  check(masterStrip.beams[1].beam.totalEnergy() > 0, "…and lights again when it starts");
+  check(masterStrip.crt[1].cell.beam.totalEnergy() > 0, "…and lights again when it starts");
 
-  // The vectorscope auto-gain slews (~300 ms) instead of snapping: shove it far
-  // from where the music wants it and it has to walk back, not jump.
-  masterStrip.scopeGain[1] = 50;
-  await sleep(50);
-  const gain50 = masterStrip.scopeGain[1];
+  // The vectorscope auto-gain comes DOWN at once, so a transient never leaves
+  // the dial, and goes back up slowly: too high it is right within a frame or
+  // two, too low it has to walk.
+  const gain = () => masterStrip.crt[1].gain;
+  masterStrip.crt[1].gain = 50;
+  await sleep(100);
+  const settled = gain();
+  check(settled < 25, "the scope gain comes down at once", `50 → ${settled.toFixed(1)}`);
+  masterStrip.crt[1].gain = 1;
+  await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
+  const up1 = gain();
   await sleep(700);
-  const gain750 = masterStrip.scopeGain[1];
-  check(gain50 > 20, "the scope gain does not snap in one frame", gain50.toFixed(1));
-  check(gain750 < gain50 / 2, "…but it does get there", `${gain50.toFixed(1)} → ${gain750.toFixed(1)}`);
+  check(up1 < (1 + settled) / 2, "…does not snap up in one frame", `${up1.toFixed(2)} of ${settled.toFixed(1)}`);
+  check(gain() > up1, "…but it does get there", `${up1.toFixed(2)} → ${gain().toFixed(1)}`);
 
   // ── 3b. the radiation panel is one field seen through many cameras ───────
   // Item 129: the analysis is per STRIP, not per panel — put two radiation

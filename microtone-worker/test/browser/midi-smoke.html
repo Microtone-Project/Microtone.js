@@ -166,7 +166,7 @@
         check(oldPort.log.includes("close") && oldPort.log.includes("open"), `Reconnect closed and opened the port: ${oldPort.log.join()}`);
         check(midiLink.ports.keyboardNames.join() === "Keys A" && typeof keys("Keys A").onmidimessage === "function",
           "and it is listened to again");
-        check(again.querySelector("input[data-key=velocity]").checked, "and shows velocity on");
+        check(again.querySelector("[data-key=velocity]").getAttribute("aria-pressed") === "true", "and shows velocity on");
         const opts = [...again.querySelector("select[data-key=surface-in]").options].map((o) => o.value);
         check(!opts.includes("Keys A") && opts.includes("X-Touch One"), `surface inputs offered: ${opts.join(" | ")}`);
 

@@ -411,23 +411,41 @@ int16_t te_dither_s16(uint32_t *xs, float v)
     return (int16_t)(q < -32768 ? -32768 : q > 32767 ? 32767 : q);
 }
 
+void te_wav_quantise(TeWavDither *d, const float *pcm, size_t frames, TaudWavQuality quality, uint8_t *out)
+{
+    float l[256], r[256];
+    size_t f0, k;
+    if (quality != TAUD_WAV_GRITTY) {
+        for (k = 0; k < frames * 2; k++) wr16(out + k * 2, (uint16_t)te_dither_s16(&d->xs, pcm[k]));
+        return;
+    }
+    /* The device's own dither: at the engine's rate these are the bytes
+     * taud_render_chunk_u8 gives. */
+    for (f0 = 0; f0 < frames; f0 += 256) {
+        size_t n = frames - f0 < 256 ? frames - f0 : 256;
+        for (k = 0; k < n; k++) {
+            l[k] = pcm[(f0 + k) * 2];
+            r[k] = pcm[(f0 + k) * 2 + 1];
+        }
+        te_dither_u8(&d->xs, d->err, l, r, n, out + f0 * 2);
+    }
+}
+
 uint8_t *taud_encode_wav_quality(const float *interleaved, size_t frames, int src_rate, int dst_rate,
                                  TaudWavQuality quality, size_t *out_len)
 {
     const float *pcm = interleaved;
     float *resampled = NULL;
-    const int gritty = quality == TAUD_WAV_GRITTY;
-    const unsigned bytesPer = gritty ? 1 : 2;
-    size_t outFrames = frames, numSamples, dataBytes, i;
-    uint32_t xs = TE_XORSHIFT_SEED;
+    const unsigned bytesPer = quality == TAUD_WAV_GRITTY ? 1 : 2;
+    size_t outFrames = frames, dataBytes;
+    TeWavDither dither = TE_WAV_DITHER_START;
     uint8_t *buf;
     if (src_rate != dst_rate) {
         resampled = te_resample_interleaved(interleaved, frames, 2, src_rate, dst_rate, &outFrames);
         if (resampled == NULL) return NULL;
         pcm = resampled;
     }
-    numSamples = outFrames * 2;
-    dataBytes = numSamples * bytesPer;
+    dataBytes = outFrames * 2 * bytesPer;
     buf = (uint8_t *)malloc(44 + dataBytes);
     if (buf == NULL) { free(resampled); return NULL; }
     memcpy(buf, "RIFF", 4);
@@ -443,22 +461,7 @@ uint8_t *taud_encode_wav_quality(const float *interleaved, size_t frames, int sr
     wr16(buf + 34, 8 * bytesPer);
     memcpy(buf + 36, "data", 4);
     wr32(buf + 40, (uint32_t)dataBytes);
-    if (gritty) {
-        /* The device's own dither, from a fresh state, a block at a time: at
-         * the engine's rate these are the bytes taud_render_chunk_u8 gives. */
-        float l[256], r[256], err[4] = { 0, 0, 0, 0 };
-        size_t f0, k;
-        for (f0 = 0; f0 < outFrames; f0 += 256) {
-            size_t n = outFrames - f0 < 256 ? outFrames - f0 : 256;
-            for (k = 0; k < n; k++) {
-                l[k] = pcm[(f0 + k) * 2];
-                r[k] = pcm[(f0 + k) * 2 + 1];
-            }
-            te_dither_u8(&xs, err, l, r, n, buf + 44 + f0 * 2);
-        }
-    } else {
-        for (i = 0; i < numSamples; i++) wr16(buf + 44 + i * 2, (uint16_t)te_dither_s16(&xs, pcm[i]));
-    }
+    te_wav_quantise(&dither, pcm, outFrames, quality, buf + 44);
     free(resampled);
     *out_len = 44 + dataBytes;
     return buf;

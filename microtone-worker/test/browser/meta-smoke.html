@@ -262,12 +262,12 @@
         const boxes = () => [...panel().querySelectorAll(".slider-row.check button.lamp-btn")];
         const on = (b) => b.getAttribute("aria-pressed") === "true";
         check("the Options tab is showing", instrumentsView.tab === "metaopts");
-        check("…with the two record flags", boxes().length === 2);
-        // …and under them the instrument's own notation (item 374).
-        check("…named, then the notation", [...panel().querySelectorAll(".sl-label")].map((e) => e.textContent)
-          .join("|") === "Percussion|Strict layering|Notation");
+        check("…with the three record flags", boxes().length === 3);
+        // …and under them the instrument's own notation (item 374) and its release (404).
+        check("…named, then the notation and the release", [...panel().querySelectorAll(".sl-label")].map((e) => e.textContent)
+          .join("|") === "Percussion|Strict layering|Random phase|Notation|Release instrument");
         check("…each explaining what it does",
-          panel().querySelectorAll(".sl-hint").length === 2);
+          panel().querySelectorAll(".sl-hint").length === 3);
         check("…and the flag byte quoted for a bug report",
           /flag byte \$[0-9A-F]{2}/.test(panel().querySelector(".detail-info").textContent));
 

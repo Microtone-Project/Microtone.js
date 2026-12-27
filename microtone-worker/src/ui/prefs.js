@@ -23,6 +23,9 @@
 // it is read until the file has the setting, and a `mirror` is written there
 // too (the theme, which pages read before any script of theirs runs) — when it
 // is chosen, and again at each start, since a hand may have edited the file.
+// (The desktop's file also holds, at its top and in no table, what the app
+// noted for itself — `note()`: the licence agreement a person accepted,
+// core/docs/agreement.js. That is not a setting, and the website has a cookie for it.)
 // `fileOnly` names further values that count in the desktop's file and nowhere
 // else: a person writes one there; the app never offers it and set() refuses it.
 
@@ -148,12 +151,13 @@ const HEADER = [
 ];
 
 /** {table: {key: value}} as the file, tables in the order given, the known
- *  ones first in PREFS order. */
+ *  ones first in PREFS order — after the keys of no table (""), which TOML
+ *  can only hold above the first one. */
 export function serialiseToml(data) {
   const lines = [...HEADER];
   const tables = Object.keys(data);
   const known = [...new Set(PREFS.map((p) => p.id.split(".")[0]))];
-  const order = [...known.filter((t) => tables.includes(t)), ...tables.filter((t) => !known.includes(t))];
+  const order = ["", ...known, ...tables.filter((t) => t !== "" && !known.includes(t))].filter((t) => tables.includes(t));
   for (const table of order) {
     const entries = Object.entries(data[table] ?? {});
     if (!entries.length) continue;
@@ -257,6 +261,14 @@ export function createPrefs(backend) {
       for (const fn of listeners) fn(id, value);
       return true;
     },
+    /** What the app noted for itself under `key`, or undefined. */
+    note(key) { return data[""]?.[key]; },
+    /** Note it: kept at the top of the store, and written at once. */
+    setNote(key, value) {
+      data = { ...data, "": { ...(data[""] ?? {}), [key]: value } };
+      if (!writable) return;
+      try { backend.write(data); backend.flush?.(); } catch { /* storage refused: it lasts the session */ }
+    },
     /** `fn(id, value)` after every change; returns the unsubscribe. */
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     /** Where they are kept, for the tab to say. */
@@ -337,6 +349,9 @@ if (typeof window !== "undefined") window.addEventListener("pagehide", () => pre
 export const pref = (id) => prefs.get(id);
 /** Choose a value for setting `id`; false if it does not fit. */
 export const setPref = (id, value) => prefs.set(id, value);
+/** What the app noted for itself in the settings file (see the header). */
+export const prefNote = (key) => prefs.note(key);
+export const setPrefNote = (key, value) => prefs.setNote(key, value);
 /** `fn(id, value)` after every change; returns the unsubscribe. */
 export const onPrefChange = (fn) => prefs.onChange(fn);
 /** Where the settings are kept: {kind: "browser"} or {kind: "file", path}. */

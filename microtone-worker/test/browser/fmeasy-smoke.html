@@ -234,7 +234,7 @@
         iv.renderTabs(); iv.renderPanel();
         await sleep(100);
         const boxes = [...iv.panel.querySelectorAll(".slider-row.check button.sl-check")];
-        boxes[2].click();
+        boxes.at(-1).click();
         const notice = await waitFor(() => d.querySelector("dialog.modal-text"));
         check(`conversion refused: "${notice.querySelector("p")?.textContent}"`, /ring-modulates/.test(notice.textContent));
         notice.querySelector(".act-dismiss").click();

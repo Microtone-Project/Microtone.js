@@ -172,6 +172,14 @@ export async function signOut() {
   announce("signed-out");
 }
 
+/** Delete the signed-in account and everything the server keeps for it:
+ *  projects, sketches, every sign-in on every device (server/online/account.js).
+ *  There is no way back. Every open tab hears "signed-out". */
+export async function deleteAccount() {
+  await call("/account", { method: "DELETE" });
+  announce("signed-out");
+}
+
 /** Call `callback(type)` whenever any tab signs in or out ("signed-in",
  *  "sign-in-failed", "signed-out"). Returns the unsubscribe. */
 export function onAuthChange(callback) {

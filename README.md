@@ -15,8 +15,8 @@ and that is the entire install.
 
 ## Try it
 
-Simply visit **[microtone.cc](https://microtone.cc)** and start tracking; no
-strings attached. There is no account and no server side — projects live in your
+Simply visit **[microtone.cc](https://microtone.cc)**, accept a short agreement
+once, and start tracking. There is no account and no server side — projects live in your
 browser's private storage, and even MIDI and module conversion happens on your
 own machine. Three demo songs sit on the welcome screen if you would rather hear
 it before writing anything, the **?** button opens the keyboard reference, and
@@ -373,6 +373,11 @@ npx wrangler d1 migrations apply microtone-online --local
 npx wrangler dev --port 8788    # http://localhost:8788/
 ```
 
+`DELETE /api/online/account` (`server/online/account.js`) deletes a person's account and
+everything with it, from the apps' **Delete account…**. A new table that names a
+user must do so with `ON DELETE CASCADE`, and a new place that keeps something
+of theirs must be emptied there; the privacy policy promises both.
+
 `test/node/online-*.test.js` run the same server code under Node, against a
 real SQLite loaded from `migrations/` and an in-memory R2.
 
@@ -469,6 +474,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 The players — `taudplay`, [libtaudplay](https://github.com/Microtone-Project/taudplay-c)
 and [Taudplay for Godot](https://github.com/Microtone-Project/taudplay-godot) —
 are under the GNU Lesser General Public License, version 3 or later.
+
+### The ready-made app and the website
+
+Using Microtone at microtone.cc, Microtone Touch, or the desktop app as we
+publish it comes with a short agreement about everything the GPL does not speak of: the price, updates,
+refunds, online projects and the name. The app asks you to accept it once. It
+takes away nothing the GPL gives you.
+
+- [Microtone Desktop End User Licence Agreement](microtone-worker/assets/EULA_DESKTOP.md)
+- [Microtone Web End User Licence Agreement](microtone-worker/assets/EULA_WEB.md)
+- [Microtone Touch End User Licence Agreement](core/docs/EULA_TOUCH.md)
+
+What personal data the apps and websites involve is in the
+[Microtone Privacy Policy](https://microtone.cc/privacy)
+([source](microtone-worker/assets/PRIVACY_POLICY.md)).
 
 ### Proprietary licence
 

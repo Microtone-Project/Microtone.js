@@ -23,15 +23,20 @@
 //   "voice"      — one track per lane; NNA ghosts and metainstrument layer
 //                  children follow the lane that spawned them.
 
-import { Zip, ZipPassThrough } from "../../core/vendor/fflate.esm.js";
+import { ZipPassThrough } from "../../core/vendor/fflate.esm.js";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { SAMPLING_RATE, TRACKER_CHUNK } from "../../core/engine/constants.js";
 import { loadIntoEngine } from "../../core/audio/offline-render.js";
-import { resampleInterleaved } from "../../core/audio/resampler.js";
 import { unescapeName } from "../../core/format/names.js";
+import { WavWriter, WAV_MAX_DATA } from "./wavwrite.js";
 
-/** First allocation per track — ~22 s at 48 kHz (4 MiB), doubling from there. */
-const INITIAL_STEM_FRAMES = 1 << 20;
+/** The longest a track can be, in whole seconds: 4 GB is all a WAV holds. */
+export const STEM_LIMIT = Math.floor(WAV_MAX_DATA / (SAMPLING_RATE * 3));
+
+/** Chunks a render gathers of every track before it writes them (1.4 s). */
+const WINDOW_CHUNKS = 128;
+/** A track's bytes before they are packed: there may be a hundred tracks. */
+const TRACK_PACK_BYTES = 4 << 20;
 
 /**
  * The engine tap. Attaches itself as `eng.stemBus`; the mixer then hands every
@@ -39,12 +44,13 @@ const INITIAL_STEM_FRAMES = 1 << 20;
  * the main output stays bit-identical (pinned by test/node/stems.test.js).
  */
 export class StemBus {
-  /** @param frames total frames the buffers must hold (chunk-aligned). */
+  /** @param frames how many frames each track's `buf` holds (whole chunks): the
+   *    render, or a window of it that the caller writes out and clears. */
   constructor(eng, perVoice, frames) {
     this.eng = eng;
     this.perVoice = perVoice;
     this.frames = frames;
-    this.base = 0;          // frame offset of the chunk being rendered
+    this.base = 0;          // where in the buffers the chunk being rendered goes
     this.stems = [];
     this.byId = new Map();
 
@@ -111,9 +117,7 @@ export class StemBus {
         top: 0, sub: 0, patchIdx: -1, split: false,
         insts: new Set(),
         peak: 0,
-        // Grows on demand: the cap is usually far longer than the song, and a
-        // full-cap buffer per track would be tens of megabytes of nothing.
-        buf: new Float32Array(Math.min(this.frames, INITIAL_STEM_FRAMES)),
+        buf: new Float32Array(this.frames),
       };
       this.byId.set(id, stem);
       this.stems.push(stem);
@@ -141,30 +145,14 @@ export class StemBus {
     }
     const stem = this.stems[voice.stemIndex];
     const i = this.base + n;
-    if (i >= stem.buf.length) {
-      if (i >= this.frames) return; // past the cap — the render is about to stop
-      let len = stem.buf.length;
-      while (len <= i) len *= 2;
-      const grown = new Float32Array(Math.min(len, this.frames));
-      grown.set(stem.buf);
-      stem.buf = grown;
-    }
     stem.buf[i] += s;
     const a = s < 0 ? -s : s;
     if (a > stem.peak) stem.peak = a;
   }
 
-  /** Drop silent tracks, make every track exactly `frames` long, order stably. */
-  finish(frames) {
+  /** The tracks that sounded, in a stable order. */
+  finish() {
     const out = this.stems.filter((s) => s.peak > 0);
-    for (const s of out) {
-      if (s.buf.length === frames) continue;
-      // Tracks that fell silent early are zero-padded: a DAW needs them all
-      // to start and end together.
-      const exact = new Float32Array(frames);
-      exact.set(s.buf.subarray(0, Math.min(s.buf.length, frames)));
-      s.buf = exact;
-    }
     const pitchOf = (s) => {
       const pp = this.patchPitch[s.sub];
       return pp !== null && s.patchIdx >= 0 && s.patchIdx * 2 < pp.length ? pp[s.patchIdx * 2] : -1;
@@ -177,25 +165,44 @@ export class StemBus {
 
 /**
  * Render `docLike` (a Document.toRenderable() shape) capturing per-stem mono
- * buses. Yields to the event loop like renderSongAsync so a progress UI paints.
+ * buses, `maxSeconds` long or as long as the song. Yields to the event loop like
+ * renderExportAsync so a progress UI paints.
+ *
+ * Every track is a WAV of its own, written as it is rendered: `blocks`, the whole
+ * file, some of them packed where there is a `pack` (WavWriter). They all start
+ * and end together, as a DAW needs them, silence filled in.
+ *
  * Returns {stems, frames, seconds, halted, aborted}.
  */
 export async function renderStemsAsync(docLike, songIndex, maxSeconds, {
-  mode = "instrument", onProgress = null, signal = null, yieldMs = 60,
+  mode = "instrument", onProgress = null, signal = null, yieldMs = 60, pack = null,
 } = {}) {
   const eng = new TaudEngine();
   loadIntoEngine(eng, docLike, songIndex);
 
-  const maxFrames = maxSeconds * SAMPLING_RATE;
-  const nChunks = Math.ceil(maxFrames / TRACKER_CHUNK);
-  const bus = new StemBus(eng, mode === "voice", nChunks * TRACKER_CHUNK);
+  const maxFrames = Math.floor(maxSeconds * SAMPLING_RATE);
+  const window = WINDOW_CHUNKS * TRACKER_CHUNK;
+  const bus = new StemBus(eng, mode === "voice", window);
   bus.attach();
 
   const chunk = new Uint8Array(TRACKER_CHUNK * 2);
+  const silence = new Float32Array(window);
   eng.setCuePosition(0, 0);
   eng.play(0);
 
   let frames = 0;
+  let written = 0; // …of `frames`, by every track's writer: whole windows
+  const write = () => {
+    for (const s of bus.stems) {
+      if (!s.track) {
+        s.track = new WavWriter({ channels: 1, sampleRate: SAMPLING_RATE, bits: 24, pack, packBytes: TRACK_PACK_BYTES });
+        for (let at = 0; at < written; at += window) s.track.push(silence, window); // it comes in late
+      }
+      s.track.push(s.buf, frames - written);
+      s.buf.fill(0);
+    }
+    written = frames;
+  };
   let halted = false;
   let aborted = false;
   let lastYield = (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -203,9 +210,10 @@ export async function renderStemsAsync(docLike, songIndex, maxSeconds, {
     while (frames < maxFrames) {
       if (signal?.aborted) { aborted = true; break; }
       if (!eng.isPlaying(0)) { halted = true; break; }
-      bus.base = frames;
+      bus.base = frames - written;
       if (eng.renderChunk(0, chunk) === null) { halted = true; break; }
-      frames += TRACKER_CHUNK;
+      frames = Math.min(frames + TRACKER_CHUNK, maxFrames);
+      if (frames - written === window) write();
 
       const now = (typeof performance !== "undefined" ? performance.now() : Date.now());
       if (now - lastYield >= yieldMs) {
@@ -218,77 +226,101 @@ export async function renderStemsAsync(docLike, songIndex, maxSeconds, {
     bus.detach();
   }
   onProgress?.(1);
-
-  return {
-    stems: aborted ? [] : bus.finish(frames),
-    frames,
-    seconds: frames / SAMPLING_RATE,
-    halted,
-    aborted,
-  };
+  const stems = aborted ? [] : bus.finish();
+  if (!aborted && frames > written) write();
+  for (const s of stems) {
+    s.blocks = s.track.finish();
+    s.track = s.buf = null;
+  }
+  return { stems, frames, seconds: frames / SAMPLING_RATE, halted, aborted };
 }
 
-/** Encode a mono float bus (engine rate) as a 24-bit mono WAV at `outRate`. */
-export function encodeWav24Mono(f32, outRate = 48000, srcRate = SAMPLING_RATE) {
-  const pcm = resampleInterleaved(f32, 1, srcRate, outRate);
-  const n = pcm.length;
-  const dataBytes = n * 3;
-  const pad = dataBytes & 1; // RIFF chunks are word-aligned
-  const buf = new ArrayBuffer(44 + dataBytes + pad);
-  const dv = new DataView(buf);
-  const u8 = new Uint8Array(buf);
-  const wstr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
-  wstr(0, "RIFF");
-  dv.setUint32(4, 36 + dataBytes + pad, true);
-  wstr(8, "WAVE");
-  wstr(12, "fmt ");
-  dv.setUint32(16, 16, true);
-  dv.setUint16(20, 1, true);           // PCM
-  dv.setUint16(22, 1, true);           // mono
-  dv.setUint32(24, outRate, true);
-  dv.setUint32(28, outRate * 3, true); // byte rate
-  dv.setUint16(32, 3, true);           // block align
-  dv.setUint16(34, 24, true);          // bits
-  wstr(36, "data");
-  dv.setUint32(40, dataBytes, true);
-  for (let i = 0; i < n; i++) {
-    const v = pcm[i] < -1 ? -1 : pcm[i] > 1 ? 1 : pcm[i];
-    const q = Math.round(v * 8388607);
-    const u = q < 0 ? q + 0x1000000 : q;
-    const o = 44 + i * 3;
-    u8[o] = u & 0xff;
-    u8[o + 1] = (u >>> 8) & 0xff;
-    u8[o + 2] = (u >>> 16) & 0xff;
+const U32 = 0xffffffff, U16 = 0xffff;
+
+/** A record of a ZIP: [size in bytes, value] fields in order, then `tail`. */
+function zipRecord(fields, ...tail) {
+  const head = new Uint8Array(fields.reduce((n, [size]) => n + size, 0));
+  const dv = new DataView(head.buffer);
+  let o = 0;
+  for (const [size, v] of fields) {
+    if (size === 2) dv.setUint16(o, v, true);
+    else if (size === 4) dv.setUint32(o, v, true);
+    else dv.setBigUint64(o, BigInt(v), true);
+    o += size;
   }
-  return u8;
+  const out = new Uint8Array(o + tail.reduce((n, t) => n + t.length, 0));
+  out.set(head);
+  for (const t of tail) { out.set(t, o); o += t.length; }
+  return out;
+}
+
+/** The CRC-32 and size of what `push` is given (fflate's sum). */
+class ZipSum {
+  constructor() { this.sum = new ZipPassThrough(""); this.sum.ondata = () => {}; }
+  push(bytes) { this.sum.push(bytes); }
+  end() { this.sum.push(new Uint8Array(0), true); return { crc: this.sum.crc >>> 0, size: this.sum.size }; }
 }
 
 /**
- * Streaming (STORE, no deflate) ZIP builder. Files are pushed one at a time so
- * the caller can free each encoded WAV immediately — PCM barely compresses, so
- * storing keeps a multi-hundred-megabyte export fast and memory-flat.
+ * ZIP builder (STORE, no deflate: PCM barely compresses, so storing keeps a
+ * multi-gigabyte export fast). It holds what it is given and copies none of it.
+ * An archive past 4 GB, or of more than 65534 files, is a ZIP64 one, which
+ * fflate's own writer is not: that wraps its offsets round, and says nothing.
  */
 export class StemZip {
   constructor() {
     this.chunks = [];
-    this.error = null;
-    this.zip = new Zip((err, dat) => {
-      if (err) { this.error = err; return; }
-      if (dat) this.chunks.push(dat);
-    });
+    this.entries = [];
+    this.size = 0;
+    const d = new Date();
+    this.time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    this.date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
   }
 
   addFile(name, bytes) {
-    const entry = new ZipPassThrough(name);
-    this.zip.add(entry);
-    entry.push(bytes, true);
-    if (this.error) throw this.error;
+    const sum = new ZipSum();
+    sum.push(bytes);
+    this._add(name, [bytes], sum.end());
   }
 
-  /** @returns Uint8Array[] — the archive, in order. */
+  /** A file in `parts`, byte arrays and Blobs. The Blobs are read for the sum:
+   *  a browser that had no room for one says so there. */
+  async addParts(name, parts) {
+    const sum = new ZipSum();
+    for (const p of parts) sum.push(p instanceof Uint8Array ? p : new Uint8Array(await p.arrayBuffer()));
+    this._add(name, parts, sum.end());
+  }
+
+  _add(name, parts, { crc, size }) {
+    if (size >= U32) throw new Error(`${name}: 4 GB is too large for one file`);
+    const utf8 = new TextEncoder().encode(name);
+    const shared = [[2, 0x0800], [2, 0], [2, this.time], [2, this.date], [4, crc], [4, size], [4, size], [2, utf8.length]];
+    const head = zipRecord([[4, 0x04034b50], [2, 20], ...shared, [2, 0]], utf8);
+    this.entries.push({ utf8, shared, at: this.size });
+    this.chunks.push(head);
+    for (const p of parts) this.chunks.push(p);
+    this.size += head.length + size;
+  }
+
+  /** @returns the archive, in order: byte arrays, and the Blobs it was given. */
   finish() {
-    this.zip.end();
-    if (this.error) throw this.error;
+    const dirAt = this.size;
+    for (const { utf8, shared, at } of this.entries) {
+      const far = at >= U32;                                   // its place goes into a ZIP64 field
+      const extra = far ? zipRecord([[2, 1], [2, 8], [8, at]]) : new Uint8Array(0);
+      const entry = zipRecord([[4, 0x02014b50], [2, far ? 45 : 20], [2, far ? 45 : 20], ...shared,
+        [2, extra.length], [2, 0], [2, 0], [2, 0], [4, 0], [4, far ? U32 : at]], utf8, extra);
+      this.chunks.push(entry);
+      this.size += entry.length;
+    }
+    const n = this.entries.length, dirSize = this.size - dirAt;
+    if (dirAt >= U32 || dirSize >= U32 || n >= U16) {
+      this.chunks.push(zipRecord([[4, 0x06064b50], [8, 44], [2, 45], [2, 45], [4, 0], [4, 0], [8, n], [8, n], [8, dirSize], [8, dirAt]]));
+      this.chunks.push(zipRecord([[4, 0x07064b50], [4, 0], [8, this.size], [4, 1]]));
+    }
+    const count = Math.min(n, U16);
+    this.chunks.push(zipRecord([[4, 0x06054b50], [2, 0], [2, 0], [2, count], [2, count],
+      [4, Math.min(dirSize, U32)], [4, Math.min(dirAt, U32)], [2, 0]]));
     return this.chunks;
   }
 }

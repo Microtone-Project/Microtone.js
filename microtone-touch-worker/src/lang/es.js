@@ -138,11 +138,26 @@ export default {
   "copy.copiedOnline": "Copiado “{name}” en línea.",
   "copy.copiedLocal": "Copiado “{name}” a este teléfono.",
   "delete.delete": "Borrar",
+  "account.delete": "Borrar la cuenta…",
+  "account.title": "¿Borrar tu cuenta en línea?",
+  "account.body": "Todas las maquetas y proyectos que guardas en línea se borran del servidor para siempre, y se cierra tu sesión en todos los dispositivos. Esto no puede deshacerse.",
+  "account.projects.one": "Eso incluye {n} proyecto que guardaste en Microtone.",
+  "account.projects.other": "Eso incluye {n} proyectos que guardaste en Microtone.",
+  "account.stays": "Lo que está en este teléfono se queda. También tu SceneID, que es de scene.org; si vuelves a iniciar sesión con él, empiezas con una cuenta nueva y vacía.",
+  "account.confirm": "Borrar la cuenta",
+  "account.done": "Tu cuenta en línea se ha borrado.",
   "load.title": "Cargar",
 
   // ── About (about.js) ──
   "about.version": "Versión {version}",
+  "about.agreement": "Acuerdo de licencia",
+  "about.privacy": "Política de privacidad",
   "about.why": "¿Por qué Microtone?",
   "about.donate": "Donar",
   "about.sponsor": "Patrocinador",
+
+  // ── the licence agreement, asked for by the tap that starts Touch (agreement.js) ──
+  "agreement.first": "Léelo antes de empezar (está en inglés). Se te pregunta una sola vez, y de nuevo solo si el texto cambia.",
+  "agreement.changed": "Este acuerdo ha cambiado desde que lo aceptaste. Lee el nuevo texto (en inglés) antes de continuar.",
+  "agreement.agree": "Acepto",
 };

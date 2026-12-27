@@ -79,13 +79,13 @@ window.addEventListener('error', (e) => log('ERROR ' + e.message));
   // command editor, and none of the lane cells.
   dlg = await menuOn(cueCv, CUE_G + 10, cueY(0));
   check(!!dlg, "the Cmd1 column opens its own menu");
-  check(ids(dlg).join() === "cmdFill",
-    "with nothing selected and nothing copied, only the command editor", ids(dlg).join());
+  check(ids(dlg).join() === "cmdFill,cueBeats",
+    "with nothing selected and nothing copied, the command editor and the cue's metre", ids(dlg).join());
   await dismiss(dlg);
   // …and over a command BLOCK it turns into the fill, with Copy and Cut beside it.
   cuesView.sel = { aCue: 0, aCh: 0, cue: 3, ch: 1, cmd: true };
   dlg = await menuOn(cueCv, CUE_G + 10, cueY(0));
-  check(ids(dlg).join() === "copy,cut,cmdFill",
+  check(ids(dlg).join() === "copy,cut,cmdFill,cueBeats",
     "a command block adds Copy and Cut", ids(dlg).join());
   cell(dlg, "copy").click();
   await sleep(80);
@@ -181,13 +181,14 @@ window.addEventListener('error', (e) => log('ERROR ' + e.message));
   store.undo.apply(setCuesOp(store.songIndex, [{ cue: 0, ch: 1,
     value: (store.song.cues[0][1] & 0x8000) | 0x7fff }]));
   await sleep(60);
-  const free = store.song.firstFreePattern();
+  const { planNewPatternNumbers } = await import("../../src/doc/cleanup.js");
+  const [free] = planNewPatternNumbers(store.song, [{ cue: 0, ch: 1 }]);
   dlg = await menuOn(cueCv, cueX(1), cueY(0));
-  check(ids(dlg).join() === "paste,pastePorous,insLeft,insRight,newPat",
+  check(ids(dlg).join() === "paste,pastePorous,insLeft,insRight,newPat,cueFindChange",
     "an empty cue slot offers New pattern", ids(dlg).join());
   cell(dlg, "newPat").click();
   await sleep(80);
-  check(cuePat(0, 1) === free, "…which assigns the lowest free pattern number",
+  check(cuePat(0, 1) === free, "…which assigns the number the lane's own run comes to",
     `$${cuePat(0, 1).toString(16)} vs $${free.toString(16)}`);
   check(cuesView.cursor.col === 3, "…and puts the cursor on it", `col ${cuesView.cursor.col}`);
   store.undo.undo();
@@ -210,7 +211,8 @@ window.addEventListener('error', (e) => log('ERROR ' + e.message));
     [{ cue: 1, ch: 5, value: (store.song.cues[1][5] & 0x8000) | 0x0042 }]));
   await sleep(60);
 
-  const wantNums = store.song.freePatternNumbers(5);
+  const wantNums = planNewPatternNumbers(store.song,
+    [[1, 4], [1, 6], [2, 4], [2, 5], [2, 6]].map(([cue, ch]) => ({ cue, ch })));
   cuesView.sel = { aCue: 1, aCh: 4, cue: 2, ch: 6 };
   const depthB = store.undo.undoStack.length;
   dlg = await menuOn(cueCv, cueX(4), cueY(1));

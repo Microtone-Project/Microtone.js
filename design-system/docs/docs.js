@@ -24,7 +24,7 @@ import { charPalette } from "../../microtone-worker/src/ui/components/charpalett
 import { showBanner } from "../../microtone-worker/src/ui/components/banner.js";
 import { noteRun, rangeGlyph } from "../../microtone-worker/src/ui/components/noteglyph.js";
 import { BTN_ICON, ICON, icon } from "../../microtone-worker/src/ui/icons.js";
-import { renderMarkdown } from "../../microtone-worker/src/ui/markdown.js";
+import { renderMarkdown } from "../../microtone-worker/core/docs/markdown.js";
 import { pitchTablePresets, ANCHOR_NOTE } from "../../microtone-worker/core/tuning/pitchtables.js";
 
 const THEMES = ["dark", "dim", "light", "warmth", "airy"];

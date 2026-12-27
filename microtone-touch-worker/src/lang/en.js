@@ -297,15 +297,30 @@ export default {
   "files.signedInAs": "Signed in as {name}",
   "files.you": "you",
   "files.noneOnline": "No sketches online yet. Save as… → Online puts the sketch you are working on here.",
+  "account.delete": "Delete account…",
+  "account.title": "Delete your online account?",
+  "account.body": "Every sketch and project you keep online is deleted from the server for good, and you are signed out on every device. This cannot be undone.",
+  "account.projects.one": "That includes {n} project you saved in Microtone.",
+  "account.projects.other": "That includes {n} projects you saved in Microtone.",
+  "account.stays": "What is kept on this phone stays. So does your SceneID, which belongs to scene.org; signing in with it again starts a new, empty account.",
+  "account.confirm": "Delete account",
+  "account.done": "Your online account has been deleted.",
 
   // ── About (about.js) ──
   "about.version": "Version {version}",
   "about.blurb1": "Microtone Touch is a sketchpad for the notes a piano cannot play: an isomorphic keyboard in 4- to 53-tone equal temperaments, Bohlen–Pierce and the twelve lü, eight lanes of preset instruments, and a pattern grid cut down to notes and a handful of effects.",
   "about.blurb2": "A sketch is kept on your phone, or online with the account you use in Microtone — which opens it as an ordinary project, to carry on with everything the tracker can do.",
   "about.license": "Microtone Touch is free software distributed under the terms of the GNU General Public License version 3.",
+  "about.agreement": "Licence agreement",
+  "about.privacy": "Privacy policy",
   "about.why": "Why Microtone?",
   "about.supportHead": "Keeping it free",
   "about.support": "Microtone has no ads, no tracking and no paid tier — and it is not going to grow any. It is written by one person in their spare time; donations and sponsorships cover the hosting and buy the hours that go into it.",
   "about.donate": "Donate",
   "about.sponsor": "Sponsor",
+
+  // ── the licence agreement, asked for by the tap that starts Touch (agreement.js) ──
+  "agreement.first": "Please read this before you start. You are asked once, and again only if the text changes.",
+  "agreement.changed": "This agreement has changed since you accepted it. Please read the new text before you go on.",
+  "agreement.agree": "I agree",
 };

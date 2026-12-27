@@ -8,6 +8,7 @@
 //   PUT    /api/online/projects/:id         save over it (If-Match: its ETag)
 //   PATCH  /api/online/projects/:id         rename it ({"name": …})
 //   DELETE /api/online/projects/:id
+//   DELETE /api/online/account              this person's account, and all of the above
 //   GET    /api/online/auth/login           → SceneID  (sceneid.js)
 //   GET    /api/online/auth/callback        ← SceneID
 //   POST   /api/online/auth/logout
@@ -21,6 +22,7 @@
 
 import { fail, json, explain } from "./util.js";
 import { currentUser, signOut, devSignIn, devSignInAllowed, desktopToken } from "./auth.js";
+import { deleteAccount } from "./account.js";
 import { beginDesktopSignIn } from "./desktop.js";
 import { sceneIdConfigured, beginSignIn, finishSignIn } from "./sceneid.js";
 import {
@@ -40,6 +42,7 @@ const ROUTES = [
     path: /^\/projects\/(?<id>p_[0-9A-Za-z]{16})$/, session: "required",
     GET: readProject, PUT: overwriteProject, PATCH: renameProject, DELETE: deleteProject,
   },
+  { path: /^\/account$/, session: "required", DELETE: deleteAccount },
   { path: /^\/auth\/login$/, GET: (c) => beginSignIn(c.request, c.env) },
   { path: /^\/auth\/callback$/, GET: (c) => finishSignIn(c.request, c.env) },
   { path: /^\/auth\/logout$/, POST: (c) => signOut(c.request, c.env) },

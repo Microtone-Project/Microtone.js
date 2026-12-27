@@ -13,7 +13,7 @@ import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
 import { createProfileOverlay } from "./profileoverlay.js";
 import { applyPolyphony } from "./polyphony.js";
-import { pref, setPref, onPrefChange } from "./prefs.js";
+import { pref, setPref, onPrefChange, prefNote, setPrefNote } from "./prefs.js";
 import { setNarrowArguments } from "./edit.js";
 import { Store } from "./store.js";
 import { TimelineView } from "./views/timeline.js";
@@ -41,6 +41,8 @@ import { emptyPatternBytes } from "../doc/patterntools.js";
 import { hex2 } from "./notenames.js";
 import { showHelp } from "./popups/help.js";
 import { showAbout } from "./popups/about.js";
+import { showAgreement } from "./popups/agreement.js";
+import { AGREEMENTS, checkAgreement, cookieRecord, fileRecord } from "../../core/docs/agreement.js";
 import { showWarmthSplash } from "./popups/warmth.js";
 import { warmthInSeason } from "./warmth.js";
 import { showNewProject } from "./popups/newproject.js";
@@ -75,7 +77,7 @@ import { initI18n, applyDom, t, pickerLangs, changeLang, onLangChange, currentLa
 import { escapeNonAscii, unescapeName } from "../../core/format/names.js";
 import { ZSTD_LEVEL_SAVE, ZSTD_LEVEL_AUTOSAVE } from "../../core/format/zstd.js";
 import { appSignature } from "../../core/format/taud-const.js";
-import { appVersion } from "./popups/about.js";
+import { appVersion, ABOUT_PAGE } from "./popups/about.js";
 import { FILE_APP, newerVersionNote } from "./loaderror.js";
 import { withSaveProgress, saveInProgress } from "./saveprogress.js";
 import { loadCanvasFonts, refreshCanvasFont } from "./fonts.js";
@@ -92,6 +94,18 @@ initZoom();  // …and before anything measures itself: the factor scales the la
 holdBrowserZoom(); // the browser's own touch zoom stays off: the zoom control above is the zoom
 await initI18n(); // strings before any UI is built
 applyDom(); // translate the static index.html chrome
+// The licence agreement (core/docs/agreement.js): read and checked while the app is
+// built, so that whoever accepted it waits for nothing; asked for at the end.
+const DESKTOP = !!globalThis.__MICROTONE_NATIVE__;
+const agreement = checkAgreement({
+  read: async () => {
+    const res = await fetch(new URL(`../../${AGREEMENTS[DESKTOP ? "desktop" : "web"].file}`, import.meta.url));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
+  record: DESKTOP ? fileRecord({ note: prefNote, setNote: setPrefNote })
+    : cookieRecord(document, location.protocol === "https:"),
+});
 {
   // ?theme=dark|dim|light overrides for this load (and persists like the toggle).
   // The hidden ones (themenames.js) are accepted too — on the web it is the
@@ -3166,7 +3180,19 @@ requestAnimationFrame(frame);
 // only way none of them can be forgotten.
 startControlEnhancer();
 
-window.__splash?.done(); // app shell ready — fade out the boot splash (item 67)
+// Nothing under it can be used until the agreement is accepted, once per text.
+{
+  const a = await agreement;
+  window.__splash?.done(); // app shell ready — fade out the boot splash (item 67)
+  if (a.ask) {
+    if (await showAgreement({ ...a, desktop: DESKTOP })) a.accept();
+    else {
+      if (DESKTOP) window.close(); // the shell quits
+      else location.replace(ABOUT_PAGE);
+      await new Promise(() => {}); // the page is going: start nothing more
+    }
+  }
+}
 
 // The desktop app keeps projects, soundfonts and keymaps as files in
 // ~/Microtone: what earlier builds kept inside this profile goes there, once

@@ -292,15 +292,30 @@ export default {
   "files.signedInAs": "{name}(으)로 로그인됨",
   "files.you": "사용자",
   "files.noneOnline": "온라인 스케치가 아직 없습니다. 다른 이름으로 저장… → 온라인을 고르면 작업 중인 스케치가 여기에 보관됩니다.",
+  "account.delete": "계정 삭제…",
+  "account.title": "온라인 계정을 삭제할까요?",
+  "account.body": "온라인에 보관한 스케치와 프로젝트가 모두 서버에서 완전히 삭제되고, 모든 기기에서 로그아웃됩니다. 되돌릴 수 없습니다.",
+  "account.projects.one": "Microtone에서 저장한 프로젝트 {n}개도 함께 삭제됩니다.",
+  "account.projects.other": "Microtone에서 저장한 프로젝트 {n}개도 함께 삭제됩니다.",
+  "account.stays": "이 휴대폰에 보관한 것은 그대로 남습니다. SceneID도 scene.org의 계정이므로 그대로 남으며, 그것으로 다시 로그인하면 비어 있는 새 계정으로 시작합니다.",
+  "account.confirm": "계정 삭제",
+  "account.done": "온라인 계정을 삭제했습니다.",
 
   // ── About ──
   "about.version": "버전 {version}",
   "about.blurb1": "Microtone Touch는 피아노로 낼 수 없는 음을 위한 스케치패드입니다. 4평균율부터 53평균율까지, 볼렌-피어스와 십이율을 연주하는 아이소모픽 건반, 프리셋 악기를 하나씩 맡는 여덟 개의 레인, 그리고 음표와 몇 가지 이펙트만 남긴 패턴 격자로 이루어져 있습니다.",
   "about.blurb2": "스케치는 휴대폰에, 또는 Microtone에서 쓰는 계정으로 온라인에 보관합니다. Microtone은 스케치를 일반 프로젝트로 열어 주므로, 트래커의 모든 기능으로 이어서 작업할 수 있습니다.",
   "about.license": "Microtone Touch는 GNU 일반 공중 사용 허가서 제3판에 의해 배포되는 자유 소프트웨어입니다.",
+  "about.agreement": "사용권 계약",
+  "about.privacy": "개인정보 처리방침",
   "about.why": "왜 Microtone일까요?",
   "about.supportHead": "무료로 지켜 가기",
   "about.support": "Microtone에는 광고도, 추적기도, 유료 등급도 없으며 앞으로도 만들지 않습니다. 한 사람이 여유 시간에 만들고 있으며, 후원과 스폰서가 서버 비용과 여기에 들어가는 시간을 지탱합니다.",
   "about.donate": "후원",
   "about.sponsor": "스폰서",
+
+  // ── the licence agreement, asked for by the tap that starts Touch (agreement.js) ──
+  "agreement.first": "시작하기 전에 읽어 주세요. 한 번만 묻고, 내용이 바뀌었을 때에만 다시 묻습니다.",
+  "agreement.changed": "동의하신 뒤로 계약의 내용이 바뀌었습니다. 계속하기 전에 새 내용을 읽어 주세요.",
+  "agreement.agree": "동의합니다",
 };

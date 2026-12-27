@@ -1,5 +1,6 @@
-// Surround and ambisonic export (#998.4/.5/.6) — the render targets a song can
-// be written to, and the pipeline that gets there.
+// Audio export (#998.4/.5/.6) — the render targets a song can be written to, and
+// the pipeline that gets there: a file is written as it is rendered, so its
+// length is bounded by what a WAV holds (exportLimit) and not by memory.
 //
 // The engine is format-agnostic by construction (spatial.js): a voice is a
 // source at a direction, and a SpatialRenderer is the only thing that knows
@@ -9,8 +10,9 @@
 // that describes it to whoever opens the file.
 //
 // ── The list ──
-//   stereo      — the fold (or the binaural head, #998.3), 16-bit. Handled by
-//                 offline-render.js, since a stereo song has no object bus.
+//   stereo      — the fold (or the binaural head, #998.3), 16-bit or the device's
+//                 8, both through the engine's own dithers: at the engine's rate,
+//                 the bytes of offline-render.js encodeWav.
 //   quad/5.1/7.1— ITU speaker feeds (speakers.js), 24-bit, WAVE_FORMAT_EXTENSIBLE
 //                 with the layout's channel mask + ADM DirectSpeakers metadata.
 //   ambix1/2/3  — AmbiX: ACN order, SN3D normalisation, 24-bit, channel mask 0,
@@ -19,7 +21,7 @@
 //                 z-dependent harmonics (ACN 6 is −½ at ear level, not zero),
 //                 so dropping them and zero-filling would be a different scene.
 //
-// A stereo song can be exported to any of these: it is promoted to the planar
+// A stereo song can be exported to any surround one: it is promoted to the planar
 // model for the render, which is bit-identical for ordinary pan (#998.0) and
 // differs only in that a pan SLIDE wraps round the circle instead of stopping
 // at the ends.
@@ -35,15 +37,16 @@
 // would ever hear.
 
 import { TaudEngine } from "../../core/engine/engine.js";
-import { SAMPLING_RATE, TRACKER_CHUNK } from "../../core/engine/constants.js";
+import { SAMPLING_RATE, TRACKER_CHUNK, MONITOR_BINAURAL } from "../../core/engine/constants.js";
 import { masteringEngaged, defaultMastering } from "../../core/engine/mastering.js";
 import {
   SURROUND_STEREO, SURROUND_PLANAR, AmbisonicRenderer, AMBISONIC_ORDER_MAX,
 } from "../../core/engine/spatial.js";
 import { SPEAKER_LAYOUTS, SpeakerRenderer } from "../../core/engine/speakers.js";
-import { loadIntoEngine } from "../../core/audio/offline-render.js";
+import { instantiateEngine } from "../../core/engine/wasm-module.js";
+import { loadIntoEngine, WAV_CLEAN, WAV_GRITTY } from "../../core/audio/offline-render.js";
 import { StreamResampler } from "../../core/audio/resampler.js";
-import { WavWriter, riffChunk } from "./wavwrite.js";
+import { WavWriter, WAV_MAX_DATA, riffChunk } from "./wavwrite.js";
 import {
   buildAdmXml, buildChna, admXmlBytes, speakerChannelSpecs, hoaChannelSpecs,
 } from "./adm.js";
@@ -68,6 +71,17 @@ export function exportFormat(id) {
   const f = AUDIO_EXPORT_FORMATS.find((x) => x.id === id);
   if (!f) throw new Error(`unknown export format: ${id}`);
   return f;
+}
+
+/** The bits a target's samples have; `quality` is the stereo file's alone. */
+export function exportBits(id, quality = WAV_CLEAN) {
+  const f = exportFormat(id);
+  return f.kind === "stereo" && quality === WAV_GRITTY ? 8 : f.bits;
+}
+
+/** The longest file of a target, in whole seconds: 4 GB is all a WAV holds. */
+export function exportLimit(id, outRate, quality = WAV_CLEAN) {
+  return Math.floor(WAV_MAX_DATA / (exportFormat(id).channels * (exportBits(id, quality) >> 3) * outRate));
 }
 
 /** The renderer a target installs. Stereo has none — it is the engine default. */
@@ -111,27 +125,50 @@ export function admChunksFor(id, { title, sampleRate, bitDepth }) {
 }
 
 /**
- * Render a song to a multichannel WAV. Yields to the event loop like every
- * other long export so a progress bar can paint, and returns the file as byte
- * BLOCKS — a five-minute third-order export is half a gigabyte, and it is never
- * held twice.
+ * The stereo file's quantiser, the engine's own (player.c te_wav_quantise), for
+ * at most `maxFrames` at a time: its dither runs on from call to call.
+ */
+function stereoQuantiser(quality, maxFrames) {
+  const x = instantiateEngine();
+  const dither = x.tw_wav_dither_new() >>> 0;
+  const src = x.malloc(maxFrames * 8) >>> 0;
+  const out = x.malloc(maxFrames * 4) >>> 0;
+  if (!dither || !src || !out) throw new Error("taud engine: out of memory");
+  const gritty = quality === WAV_GRITTY;
+  return (f32, frames) => {
+    new Float32Array(x.memory.buffer, src, frames * 2).set(f32.subarray(0, frames * 2));
+    x.tw_wav_quantise(dither, src, frames, gritty ? 1 : 0, out);
+    return new Uint8Array(x.memory.buffer, out, frames * (gritty ? 2 : 4)).slice();
+  };
+}
+
+/**
+ * Render a song to a WAV, `maxSeconds` long or as long as the song. Yields to
+ * the event loop like every other long export so a progress bar can paint, and
+ * returns the file as byte BLOCKS (with `pack`, some of them packed: WavWriter).
+ * `monitor` ("fold" or "binaural": how a surround song comes down to two
+ * channels) and `quality` (WAV_CLEAN, WAV_GRITTY) are the stereo target's.
  *
  * @returns {blocks, channels, frames, seconds, halted, aborted, mastered}
  */
-export async function renderMultichannelAsync(docLike, songIndex, maxSeconds, {
-  format, outRate = 48000, title = "", onProgress = null, signal = null, yieldMs = 60,
+export async function renderExportAsync(docLike, songIndex, maxSeconds, {
+  format, outRate = 48000, title = "", monitor = "fold", quality = WAV_CLEAN,
+  onProgress = null, signal = null, yieldMs = 60, pack = null,
 } = {}) {
   const f = exportFormat(format);
-  if (f.kind === "stereo") throw new Error("stereo export goes through renderToWavAsync");
+  const stereo = f.kind === "stereo";
 
   const eng = new TaudEngine();
   loadIntoEngine(eng, docLike, songIndex);
-  // No object bus in a stereo song — promote it (see the header).
-  if (eng.getSurroundModel(0) === SURROUND_STEREO) eng.setSurroundModel(0, SURROUND_PLANAR);
-  const renderer = makeExportRenderer(format);
-  eng.setSpatialRenderer(0, renderer);
+  if (stereo) {
+    if (monitor === "binaural") eng.setMonitorMode(0, MONITOR_BINAURAL);
+  } else {
+    // No object bus in a stereo song — promote it (see the header).
+    if (eng.getSurroundModel(0) === SURROUND_STEREO) eng.setSurroundModel(0, SURROUND_PLANAR);
+    eng.setSpatialRenderer(0, makeExportRenderer(format));
+  }
 
-  const channels = renderer.numChannels;
+  const channels = f.channels;
   const ts = eng.playheads[0].trackerState;
 
   // The chain, moved off the pair and onto the bus (see the header). Read the
@@ -139,20 +176,21 @@ export async function renderMultichannelAsync(docLike, songIndex, maxSeconds, {
   // loadIntoEngine put whatever the song declared.
   const masterParams = eng.getMastering(0);
   const mastered = masteringEngaged(masterParams);
-  if (mastered) {
+  if (mastered && !stereo) {
     eng.setBusMastering(0, masterParams);
     eng.setMastering(0, defaultMastering());
   }
-  const writer = new WavWriter({
-    channels, sampleRate: outRate, bits: f.bits,
-    mask: f.kind === "speakers" ? SPEAKER_LAYOUTS[f.layout].mask : 0,
-  });
   const resampler = new StreamResampler(channels, SAMPLING_RATE, outRate);
   const inter = new Float32Array(TRACKER_CHUNK * channels);
   const out = new Float32Array(resampler.maxOut(TRACKER_CHUNK) * channels);
+  const writer = new WavWriter({
+    channels, sampleRate: outRate, bits: exportBits(format, quality), pack,
+    mask: stereo ? null : f.kind === "speakers" ? SPEAKER_LAYOUTS[f.layout].mask : 0,
+    quantise: stereo ? stereoQuantiser(quality, resampler.maxOut(TRACKER_CHUNK)) : null,
+  });
   const device = new Uint8Array(TRACKER_CHUNK * 2); // the engine still wants its U8 sink
 
-  const maxFrames = maxSeconds * SAMPLING_RATE;
+  const maxFrames = Math.floor(maxSeconds * SAMPLING_RATE);
   eng.setCuePosition(0, 0);
   eng.play(0);
 
@@ -164,12 +202,18 @@ export async function renderMultichannelAsync(docLike, songIndex, maxSeconds, {
     if (signal?.aborted) { aborted = true; break; }
     if (!eng.isPlaying(0)) { halted = true; break; }
     if (eng.renderChunk(0, device) === null) { halted = true; break; }
-    const bus = ts.spatial.data; // channel-major, one chunk deep, mastered
-    for (let n = 0; n < TRACKER_CHUNK; n++) {
-      for (let c = 0; c < channels; c++) inter[n * channels + c] = bus[c * TRACKER_CHUNK + n];
+    const take = Math.min(TRACKER_CHUNK, maxFrames - frames);
+    if (stereo) {
+      const { mixLeft, mixRight } = ts;
+      for (let n = 0; n < take; n++) { inter[n * 2] = mixLeft[n]; inter[n * 2 + 1] = mixRight[n]; }
+    } else {
+      const bus = ts.spatial.data; // channel-major, one chunk deep, mastered
+      for (let n = 0; n < take; n++) {
+        for (let c = 0; c < channels; c++) inter[n * channels + c] = bus[c * TRACKER_CHUNK + n];
+      }
     }
-    writer.push(out, resampler.process(inter, TRACKER_CHUNK, out));
-    frames += TRACKER_CHUNK;
+    writer.push(out, resampler.process(inter, take, out));
+    frames += take;
 
     const now = (typeof performance !== "undefined" ? performance.now() : Date.now());
     if (now - lastYield >= yieldMs) {

@@ -55,6 +55,7 @@ import { resolve } from "./phrase.js";
 import { compileScore } from "./compile.js";
 import { retune } from "./retune.js";
 import { pitchTableOf } from "../../core/format/pitch-ext-section.js";
+import { releasesToFades } from "../../core/format/minify-envelopes.js";
 import {
   splitOffset, layerDetune, layerLow, layerHigh, layerDetuneFields, layerLowFields, layerHighFields,
 } from "../doc/pitchedit.js";
@@ -274,6 +275,12 @@ export async function buildProject(source, host) {
   // ── per-instrument overrides, before cleanup (they decide what is reachable) ──
   progress("instruments", 0);
   const recOf = (slot) => doc.sampleInstImage.subarray(doc.poolSize + slot * 256, doc.poolSize + (slot + 1) * 256);
+  /** A soundfont's release may be in its envelopes; an option that sets fadeouts needs it there. */
+  const fadesOf = (slot) => {
+    const own = doc.ixmp.filter((e) => (e.instId & 0x3ff) === slot).map((e) => [e, parsePatchesBlob(e.blob)]);
+    if (!doc.instruments[slot].isMeta) releasesToFades(recOf(slot), own.flatMap(([, zones]) => zones), song.tempo);
+    for (const [e, zones] of own) e.blob = writePatchesBlob(zones);
+  };
   const layersOf = (slot) => {
     const inst = doc.instruments[slot];
     return inst.isMeta ? inst.metaLayers.filter((l) => l.instIdx >= 1).map((l) => l.instIdx & 0x3ff) : [slot];
@@ -306,6 +313,7 @@ export async function buildProject(source, host) {
         const rec = recOf(L);
         if (i.nna !== null) rec[186] = (rec[186] & ~0x23) | (i.nna & 3) | (((i.nna >> 2) & 1) << 5);
         if (i.fadeout !== null) {
+          fadesOf(L);
           rec[172] = i.fadeout & 0xff;
           rec[173] = (rec[173] & 0xf0) | ((i.fadeout >> 8) & 0x0f);
           for (const e of doc.ixmp) {
@@ -342,6 +350,7 @@ export async function buildProject(source, host) {
       const layers = new Set(doc.instruments[i.slot].isMeta
         ? doc.instruments[i.slot].metaLayers.map((l) => l.instIdx & 0x3ff)
         : [i.slot]);
+      for (const slot of layers) fadesOf(slot);
       for (const e of doc.ixmp) {
         if (!layers.has(e.instId & 0x3ff)) continue;
         const zones = parsePatchesBlob(e.blob);

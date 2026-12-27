@@ -68,11 +68,39 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A copy you already have keeps working. It also goes on getting updates if it is version 5.4.1 or later by that day, so start an older one before then and let it update.
 - The [About page](https://microtone.cc/about/#desktop) has the details.
 
+**Microtone now has a licence agreement and a privacy policy**; the browser edition, the desktop app and Microtone Touch each ask you to accept an agreement of their own when they start.
+
+- It puts in writing what we have been saying: the browser edition is free for as long as the site runs, the desktop app is paid for once and is never locked from a distance, updates come with it for as long as they are technically feasible, and what you make is yours.
+- It takes away nothing the GNU GPL gives you.
+- You are asked once, and again only when the text changes. The desktop app notes your answer in `config.toml`, the website in a cookie, so clearing the site's data brings the question back.
+- It is in English and Korean, with a summary in plain words at the top. Read it at any time from **About**, or here: [Desktop](docs.html#eula-desktop), [Web](docs.html#eula-web), [Touch](docs.html#eula-touch).
+- The [privacy policy](docs.html#privacy), at microtone.cc/privacy, says what stays on your device, what our servers and those of others see, which cookies there are, and how to delete your account.
+
+**You can delete your online account yourself**: **Delete account…**, at the end of the File tab's **Online projects** and of Touch's online files, removes it with every project and sketch in it, and signs you out on every device.
+
+- It happens at once and cannot be undone. The question before it names what goes. Files on your device stay, and so does your SceneID, which belongs to scene.org.
+
+**Microtone looks the same without a connection**: the last typeface that came from Google, the one of the name at the top, now comes with the website, the desktop app and Touch.
+
+- Neither the website, the desktop app nor Touch asks Google for anything as it opens. The films on the [About page](https://microtone.cc/about/) still come from YouTube, once you press Play.
+
+**Bounce… and Export stems… know how long your song is**: a song that ends by itself is rendered to its end, and you are no longer asked for a maximum length.
+
+- For a song that loops, or has no HALT, the dialog offers the time in which everything has played once: the intro and one time round the loop. Type another **Length** if you want more of it, as `3:07`, `1:02:03` or plain seconds.
+- A file can now be as long as a WAV can hold, 4 GB: over six hours of 16-bit stereo at 48000 Hz. The limit used to be one hour. The dialog says when a target cannot hold the whole song.
+- A song that neither loops nor has a HALT plays on in silence once it is over. **Bounce…**, **Export stems…** and **Send to Music Hub…** now warn you of that, and name the cue to add a HALT to on the Cues tab.
+- **Export stems…** no longer keeps every track in memory until it is done, so long songs with many tracks come out where they could run out of it.
+- Fixed: a song longer than five minutes was cut off there, in a bounce as in its stems, unless you raised **Max seconds**.
+- Fixed: stems of more than 4 GB together came out as a ZIP that could not be opened.
+- Fixed: a file could run up to a hundredth of a second past the length you asked for, into the first note of the next time round.
+- Fixed: playing from the cursor could start with the wrong volumes, panning and speed, in a song that comes back to the same cue at another speed and goes on somewhere else from there.
+
 **Advanced Edit… works on layers laid open**: with Settings → **Lay layered instruments open** on, a layer's zones open in the patch editor, as they should.
 
 - Fixed: with that setting on, **Advanced Edit…** on a layer's Zones tab opened the layer's ordinary editor instead of the patch editor. A release instrument laid open below its Release group had the same fault.
 - **Back** in the patch editor returns to the laid-open list, scrolled to the layer you came from.
 - Fixed: with that setting on, editing a layer could scroll the panel back to the top, away from what you were editing, and so could undoing the edit. Changing a layer's tab no longer moves the panel either.
+- Fixed: in the Notation Maker every edit moved the table of degrees on by about a row, and an edit near the end of the patch editor moved that up a little. Both now stay where they were.
 
 **A bent note keeps its sample.** Guitars and basses from a soundfont no longer change their tone in the middle of a bend.
 
@@ -258,6 +286,24 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - SFZ instruments whose pitch goes down as you play up the keyboard (a negative `pitch_keytrack`) do so now. They used to sound one pitch on every key.
 - Fixed: adding an instrument with thousands of zones on one long sample could freeze the app.
 
+**Soundfont instruments fade as their soundfont says**: notes let go in MIDI imports and imported instruments used to stay too loud and then stop short.
+
+- Organs, strings, winds and other sounds that hold now fall evenly to silence after the key-off, over the release time in the soundfont. The release is drawn in the instrument's volume envelope, after the sustain point, and its **New Note Action** is **Release**.
+- Pianos, guitars, bells and other sounds that die away fade a little sooner than they did, from wherever the note has got to.
+- Fixed: sounds that die away were up to 7 dB too loud on their way down, as their long decays were drawn with only three to eight straight lines.
+- Fixed: a sound that is held before it dies away began to fall at once.
+- Fixed: basses, guitars and electric pianos died away as fast on low keys as on middle ones, where the soundfont lets low notes ring longer. In the built-in soundfont this changes 77 of 287 presets, *Acoustic Bass* most of all.
+- This holds for MIDI files, for **New…** on the Instruments tab, and for soundfonts, SFZ folders and EXS24 instruments you add to the library.
+- What you made before keeps its old fades. Import the MIDI file or the instrument again to change a project, and add a soundfont of your own to the library again to change that; the built-in one is already new.
+- **Export .MOD…** writes a cut for a key-off that such a release would end, as it does for a fadeout.
+
+**Looping MIDI files loop cleanly**: what sounds at the end of the loop no longer spills into its start.
+
+- Fixed: a note that ended exactly where the song jumps back was never let go, and sounded on until its lane's next note. One held across the jump now goes on for the rest of its length.
+- Fixed: a lane whose volume the loop changes, and a song whose tempo it changes, kept the last value in every pass after the first.
+- Fixed: a song on a single lane could loop to the start of a cue instead of the row its loop marker names.
+- This holds for MIDI files with loop markers. Import the file again to correct a project.
+
 **MIDI files keep notes that used to go missing**, most of all where several tracks share a channel.
 
 - Fixed: when a key was struck again just as its last note ended, the new note could be left out: the end of the old note was taken for its own. It now lasts as long as the file says.
@@ -277,6 +323,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - An instrument or a lane takes a `notation` of its own. Its melodies are read in that notation, and the built project shows and types them in it.
 - `note("E4", GONG)` is a pitch of that instrument's notation, and adding to it moves by that notation's steps. `'E4'` stays the song's own E on every lane.
 - A layer can answer one drum's key (`notes: 'Kick1'`), so a drum kit can be made of any instruments, a layer for each drum.
+- Fixed: the same program built in two browsers could give files that differed in a few envelope points, because each browser rounds the last digit of a logarithm its own way.
 
 **The Music Hub streams its songs**, so they start sooner, ask little of a phone and play on with the screen locked.
 
@@ -311,6 +358,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - On a block it fills every cell, across lanes and patterns, and says how many other commands it would replace. In a scale with unequal steps each cell is worked out from its own note.
 - It warns when an interrupt in the block would send a different argument, since that argument is a `:` too.
 - On a cell that has an arpeggio already, the boxes start from its intervals, so it also tells you what a `J` means.
+
+**Intervals can be typed as monzos**: `[-1 1>` is 3/2 and `[-2 0 1>` is 5/4, in every box that takes a ratio.
+
+- The numbers are the powers of the primes 2, 3, 5, 7, 11 and so on, in that order, so `[0 0 -1 1>` is 7/5. Zeros at the end can be left out.
+- That is an instrument's or a layer's detune, an FM operator's ratio, the Notation Maker's cents, **Arpeggio…**, the raw steps of **Transpose…**, and the Chord Maker's **Ratio ×** and **65536-TET**.
+- A minus sign in front goes down, as with a ratio. Commas between the numbers and a closing `⟩` are fine too, so one copied from the Xenharmonic Wiki can be pasted as it is.
+- Fixed: on a phone, the detune boxes and the Chord Maker's **Ratio ×** brought up a number pad with no `/` on it, so a ratio could not be typed.
 
 **Very short cues can be read in the picture of the cue sheet**: in the Cues view's picture no cue is lower than a line of text any more.
 

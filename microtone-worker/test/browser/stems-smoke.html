@@ -79,7 +79,9 @@
           const dlg = [...win.document.querySelectorAll("dialog.modal")].pop();
           dlg.querySelector('input[name="prefix"]').value = prefix;
           dlg.querySelector('select[name="mode"]').value = mode;
-          dlg.querySelector('input[name="cap"]').value = String(cap);
+          const field = dlg.querySelector('input[name="length"]');
+          field.value = String(cap);
+          field.dispatchEvent(new win.Event("change", { bubbles: true }));
           dlg.querySelector(".modal-buttons .proceed").click(); // Render
           for (let i = 0; i < 600 && !captured; i++) await new Promise((r) => setTimeout(r, 100));
           if (!captured) throw new Error("no download after 60 s");
@@ -104,6 +106,26 @@
         await new Promise((r) => setTimeout(r, 100));
         const closedOk = !win.document.querySelector("dialog.modal");
         log(`empty prefix refused, re-asks, cancels out: ${warnOk && reaskOk && closedOk ? "ok" : "FAIL"}`);
+
+        // ── how long: asked only of a song that never halts ──
+        const { songLength } = await import("../../src/convert/playorder.js");
+        const { clockText } = await import("../../src/ui/songlength.js");
+        const look = async () => {
+          stemsBtn.click();
+          await new Promise((r) => setTimeout(r, 100));
+          const d = [...win.document.querySelectorAll("dialog.modal")].pop();
+          const seen = { field: d.querySelector('input[name="length"]')?.value ?? null, text: d.querySelector(".modal-preview").textContent };
+          d.querySelector(".modal-buttons .act-cancel").click();
+          return seen;
+        };
+        const halting = await look(), ends = songLength(store.doc, 0);
+        const haltOk = ends.halts && halting.field === null && halting.text.includes(clockText(ends.seconds)) && !/HALT/.test(halting.text);
+        log(`a song that halts is not asked about ("${halting.text}"): ${haltOk ? "ok" : "FAIL"}`);
+        const last = store.song.lastUsedCue(), words = store.song.cues[last], kept = words.slice();
+        for (let b = 0; b < 32; b++) words[b] &= 0x7fff; // no halt from here on: a length can be asked for
+        const open = await look(), never = songLength(store.doc, 0);
+        const openOk = open.field === clockText(never.seconds, true) && open.text.includes("HALT to cue $" + last.toString(16).toUpperCase());
+        log(`one with no halt is, and warned of (${open.field}, "${open.text}"): ${openOk ? "ok" : "FAIL"}`);
 
         // ── per-instrument (default): drums split per kit piece ──
         const inst = await runExport("smoke", "instrument", 24); // long enough for several kit pieces
@@ -130,7 +152,7 @@
         // ── per-voice: one track per channel ──
         const voice = await runExport("smoke", "voice", 6);
         const voiceNames = Object.keys(voice.files).sort();
-        const voiceShapeOk = voiceNames.every((n) => /^smoke_\d\d_Ch\d\d/.test(n));
+        const voiceShapeOk = voiceNames.every((n) => /^smoke_\d\d_Lane\d\d/.test(n));
         const voiceFmtOk = voiceNames.every((n) => {
           const w = readWav24(voice.files[n]);
           return w.channels === 1 && w.rate === 48000 && w.bits === 24 && w.peak > 0;
@@ -138,15 +160,17 @@
         log(`per-voice: ${voiceNames.length} tracks — ${voiceNames.join(", ")}`);
         log(`per-voice export: ${voiceNames.length > 1 && voiceShapeOk && voiceFmtOk ? "ok" : "FAIL"}`);
 
+        words.set(kept);
         // ── the document is untouched by an export ──
         const cleanOk = store.doc.dirty === false && store.undo.undoStack.length === 0;
         log(`export leaves the project clean (no ops, not dirty): ${cleanOk ? "ok" : "FAIL"}`);
 
         win.URL.createObjectURL = realCreate;
         win.HTMLAnchorElement.prototype.click = realClick;
-        log(out.some((l) => /FAIL/.test(l)) ? "SOME LEGS FAILED" : "ALL PASS");
+        log(out.some((l) => /FAIL/.test(l)) ? "FAILURES" : "ALL PASS");
       } catch (err) {
         log("EXCEPTION: " + (err?.stack ?? err));
+        log("FAILURES");
       }
     })();
   </script>

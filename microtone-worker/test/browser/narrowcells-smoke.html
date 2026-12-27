@@ -130,8 +130,10 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     check(tl.colWFor(0) < fullW / 2.5, "narrower again", String(tl.colWFor(0)));
     tl.draw(-1);
     btn.click(); await frames(win, 2);
+    check(store.timelineCells === 3, "three clicks: mini cells");
+    btn.click(); await frames(win, 2);
     check(store.timelineCells === 0 && tl.colWFor(0) === fullW && tl.headerH() === fullH,
-      "three clicks: back to the full cell");
+      "four clicks: back to the full cell");
 
     // ── the pitch plot under G ───────────────────────────────────────────
     store.pitchPlot = true;

@@ -38,7 +38,7 @@ import { unescapeName } from "../../../core/format/names.js";
 import {
   annFadeout, annFilter, annHex2, SEG_MINIFLOAT_MAP,
 } from "../units.js";
-import { mapSpinner } from "../components/spinner.js";
+import { enhanceControls, mapSpinner } from "../components/spinner.js";
 import { lampButton } from "../components/lampbutton.js";
 import { t } from "../i18n.js";
 import { uiDpr, localPoint } from "../zoom.js";
@@ -244,7 +244,9 @@ export class AdvancedZoneEditor {
 
     this.drawMap();
     this.drawEnvArea();
-    // Restore scroll AFTER the canvases are sized (scrollHeight is settled).
+    // Restore scroll AFTER the canvases are sized and the controls have their
+    // steppers, which make the panel taller (scrollHeight is settled).
+    enhanceControls(panel);
     list.scrollTop = prevListScroll;
     main.scrollTop = prevMainScroll;
     if (paneEl) paneEl.scrollTop = prevPaneScroll;

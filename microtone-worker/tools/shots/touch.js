@@ -169,6 +169,7 @@ async function ready({ timeout }) {
 
 export default {
   name: "touch",
+  agreement: "touch", // whose agreement is accepted beforehand (tools/agreed.js)
   root: at("../../../microtone-touch-worker/"),
   viewport: { width: 390, height: 844, deviceScaleFactor: 3, mobile: true },
   ready,

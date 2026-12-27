@@ -14,9 +14,11 @@ import { TaudEngine } from "../../core/engine/engine.js";
 import { loadIntoEngine, renderSong } from "../../core/audio/offline-render.js";
 import { TRACKER_CHUNK, SAMPLING_RATE } from "../../core/engine/constants.js";
 import {
-  StemBus, renderStemsAsync, encodeWav24Mono, zipStems, labelStems,
+  StemBus, StemZip, renderStemsAsync, zipStems, labelStems,
   sanitiseName, stemFileName,
 } from "../../src/audio/stem-export.js";
+
+import { encodeWavBuffer } from "../../src/audio/wavwrite.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const load = (name) => new Document(parseTaud(readFileSync(corpusDir + name + ".taud")));
@@ -47,7 +49,7 @@ function renderWithBus(docLike, seconds, perVoice) {
     frames += TRACKER_CHUNK;
   }
   bus.detach();
-  return { stems: bus.finish(frames), frames, u8: u8.subarray(0, frames * 2), f32: f32.subarray(0, frames * 2) };
+  return { stems: bus.finish(), frames, u8: u8.subarray(0, frames * 2), f32: f32.subarray(0, frames * 2) };
 }
 
 test("attaching a stem bus leaves the main render bit-identical", () => {
@@ -147,9 +149,12 @@ test("sanitiseName strips path separators and keeps non-ASCII", () => {
   assert.equal(stemFileName("song", 12, "Hat/Open"), "song_12_Hat Open.wav");
 });
 
-test("encodeWav24Mono writes a 24-bit 48 kHz mono header and exact samples", () => {
+/** A mono track as the export writes it. */
+const wav24 = (f32) => encodeWavBuffer(f32, { channels: 1, sampleRate: 48000, bits: 24 });
+
+test("a track is a 24-bit 48 kHz mono WAV of exact samples", () => {
   const src = new Float32Array([0, 0.5, -0.5, 1, -1, 2, -2]);
-  const wav = encodeWav24Mono(src, 48000, 48000); // source already at 48 kHz: no resampling
+  const wav = wav24(src);
   const dv = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
   assert.equal(String.fromCharCode(...wav.subarray(0, 4)), "RIFF");
   assert.equal(String.fromCharCode(...wav.subarray(8, 12)), "WAVE");
@@ -176,37 +181,62 @@ test("encodeWav24Mono writes a 24-bit 48 kHz mono header and exact samples", () 
   assert.equal(sample(6), -8388607, "clamped");
 });
 
-test("encodeWav24Mono resamples 32 kHz → 48 kHz", () => {
-  const src = new Float32Array(32000); // 1 s at 32 kHz
-  const wav = encodeWav24Mono(src, 48000, 32000);
-  const dv = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
-  assert.equal(dv.getUint32(40, true) / 3, 48000, "one second at 48 kHz");
-});
-
 test("zipStems produces an archive fflate can read back", () => {
   const files = [
-    { name: "song_01_Piano.wav", bytes: encodeWav24Mono(new Float32Array([0.25, -0.25]), SAMPLING_RATE, SAMPLING_RATE) },
-    { name: "song_02_피아노.wav", bytes: encodeWav24Mono(new Float32Array([0.5]), SAMPLING_RATE, SAMPLING_RATE) },
+    { name: "song_01_Piano.wav", bytes: wav24(new Float32Array([0.25, -0.25])) },
+    { name: "song_02_피아노.wav", bytes: wav24(new Float32Array([0.5])) },
   ];
-  const chunks = zipStems(files);
-  const total = chunks.reduce((a, c) => a + c.length, 0);
-  const zip = new Uint8Array(total);
-  let o = 0;
-  for (const c of chunks) { zip.set(c, o); o += c.length; }
-
-  const out = unzipSync(zip);
+  const out = unzipSync(new Uint8Array(Buffer.concat(zipStems(files))));
   assert.deepEqual(Object.keys(out).sort(), files.map((f) => f.name).sort());
   for (const f of files) assert.deepEqual(out[f.name], f.bytes, `${f.name} round-trips byte-exact`);
 });
 
-test("renderStemsAsync honours the cap, reports progress and can be aborted", async () => {
+test("a file given in parts, Blobs among them, is the file given whole", async () => {
+  const bytes = Uint8Array.from({ length: 5000 }, (_, i) => (i * 37) & 255);
+  const whole = new StemZip(), parts = new StemZip();
+  whole.addFile("a.wav", bytes);
+  await parts.addParts("a.wav", [bytes.subarray(0, 44), new Blob([bytes.subarray(44, 3000)]), bytes.subarray(3000)]);
+  parts.time = whole.time; parts.date = whole.date;
+  const flat = async (chunks) => new Uint8Array(await new Blob(chunks).arrayBuffer());
+  const out = unzipSync(await flat(parts.finish()));
+  assert.deepEqual(out["a.wav"], bytes);
+  assert.equal(parts.entries[0].shared[4][1], whole.entries[0].shared[4][1], "the same sum");
+});
+
+test("an archive past 4 GB is a ZIP64 one: no offset wraps round", () => {
+  const zip = new StemZip(), five = 5 * 2 ** 30;
+  zip.addFile("near.wav", new Uint8Array([1, 2, 3]));
+  zip.size = five;                                    // as if gigabytes had gone in here
+  zip.addFile("far.wav", new Uint8Array([4, 5]));
+  const dirAt = zip.size, tail = Buffer.concat(zip.finish().slice(4)), dv = new DataView(tail.buffer, tail.byteOffset, tail.length);
+  const far = 46 + 8;                                 // the second entry
+  assert.equal(dv.getUint32(0, true), 0x02014b50);
+  assert.deepEqual([dv.getUint32(42, true), dv.getUint16(30, true)], [0, 0], "a file near the start stays as it was");
+  assert.equal(dv.getUint32(far, true), 0x02014b50);
+  assert.equal(dv.getUint32(far + 42, true), 0xffffffff);
+  assert.deepEqual([dv.getUint16(far + 53, true), dv.getUint16(far + 55, true), Number(dv.getBigUint64(far + 57, true))], [1, 8, five]);
+  const end = tail.length - 22, locator = end - 20, end64 = locator - 56;
+  assert.equal(dv.getUint32(end, true), 0x06054b50);
+  assert.deepEqual([dv.getUint16(end + 10, true), dv.getUint32(end + 16, true)], [2, 0xffffffff]);
+  assert.equal(dv.getUint32(locator, true), 0x07064b50);
+  assert.equal(Number(dv.getBigUint64(locator + 8, true)), dirAt + end64, "the locator points at the ZIP64 end record");
+  assert.equal(dv.getUint32(end64, true), 0x06064b50);
+  assert.deepEqual([Number(dv.getBigUint64(end64 + 32, true)), Number(dv.getBigUint64(end64 + 48, true))], [2, dirAt]);
+});
+
+/** The audio of a track's file. */
+const samplesOf = (stem) => {
+  const wav = Buffer.concat(stem.blocks);
+  assert.equal(wav.toString("latin1", 36, 40), "data");
+  return wav.subarray(44, 44 + wav.readUInt32LE(40));
+};
+
+test("renderStemsAsync is as long as it was asked to be, reports progress and can be aborted", async () => {
   const doc = renderable("WHEN");
-  const r = await renderStemsAsync(doc, 0, 2, { mode: "instrument", yieldMs: 0 });
+  const r = await renderStemsAsync(doc, 0, 2.0071, { mode: "instrument", yieldMs: 0 });
   assert.ok(r.stems.length > 0, "produced tracks");
-  // The cap is met in whole chunks, as the mixdown meets it (offline-render.js),
-  // so the stems and the mix of a capped song are one length.
-  assert.equal(r.frames, Math.ceil((2 * SAMPLING_RATE) / TRACKER_CHUNK) * TRACKER_CHUNK, "stopped at the cap");
-  for (const s of r.stems) assert.equal(s.buf.length, r.frames, "tracks are trimmed to the render");
+  assert.equal(r.frames, Math.floor(2.0071 * SAMPLING_RATE), "as the mixdown is (surround-export.js)");
+  for (const s of r.stems) assert.equal(samplesOf(s).length, r.frames * 3, "every track is the whole render");
 
   const ctrl = new AbortController();
   let ticks = 0;
@@ -219,24 +249,20 @@ test("renderStemsAsync honours the cap, reports progress and can be aborted", as
   assert.deepEqual(aborted.stems, []);
 });
 
-test("track buffers grow past the initial allocation without a seam", async () => {
-  // Buffers start at 1<<20 frames (~33 s) and double; a longer render must
-  // cross that boundary with the audio intact and every track the same length.
-  const BOUNDARY = 1 << 20;
-  const r = await renderStemsAsync(renderable("WHEN"), 0, 40, { mode: "voice", yieldMs: 1000 });
-  assert.ok(r.frames > BOUNDARY, "the render crossed the growth boundary");
-  for (const s of r.stems) assert.equal(s.buf.length, r.frames, "all tracks are the full length");
-
-  const rms = (buf, from, to) => {
-    let sum = 0;
-    for (let i = from; i < to; i++) sum += buf[i] * buf[i];
-    return Math.sqrt(sum / (to - from));
-  };
-  const loudest = r.stems.reduce((a, b) => (a.peak >= b.peak ? a : b));
-  const before = rms(loudest.buf, BOUNDARY - 16000, BOUNDARY);
-  const after = rms(loudest.buf, BOUNDARY, BOUNDARY + 16000);
-  assert.ok(before > 0 && after > 0, `audio on both sides (${before} / ${after})`);
-  assert.ok(after / before > 0.1 && after / before < 10, "no level seam at the boundary");
+test("tracks written window by window are the ones gathered whole, those that come in late too", async () => {
+  const seconds = 480 * TRACKER_CHUNK / SAMPLING_RATE; // 5.1 s: three windows and a part
+  for (const mode of ["voice", "instrument"]) {
+    const whole = renderWithBus(renderable("Onestop"), seconds, mode === "voice");
+    const r = await renderStemsAsync(renderable("Onestop"), 0, seconds, { mode, yieldMs: 1000 });
+    assert.equal(r.stems.length, whole.stems.length);
+    let late = 0;
+    r.stems.forEach((s, k) => {
+      const want = Buffer.from(wav24(whole.stems[k].buf)).subarray(44, 44 + r.frames * 3);
+      assert.ok(samplesOf(s).equals(want), `${mode} track ${k}`);
+      if (whole.stems[k].buf.findIndex((v) => v !== 0) >= 128 * TRACKER_CHUNK) late++;
+    });
+    assert.ok(late > 0, `${mode}: a track that begins after the first window`);
+  }
 });
 
 test("stem content is the pre-pan voice signal (a hard-panned voice keeps full level)", async () => {

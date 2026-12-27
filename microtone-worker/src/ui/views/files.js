@@ -26,10 +26,10 @@ import { converterFor, CONVERT_ACCEPT } from "../../convert/convert.js";
 import { isImac } from "../../convert/imac.js";
 import { isSketch } from "../../../core/sketch/mtsk.js";
 import { showModal, showNotice } from "../components/modal.js";
-import { renderToWavAsync } from "../../../core/audio/offline-render.js";
+import { clockMap, lengthHint, noHaltWarning, offeredSeconds, renderSeconds } from "../songlength.js";
 import { prepareEngineModule } from "../../../core/engine/wasm-module.js";
 import {
-  renderStemsAsync, labelStems, encodeWav24Mono, stemFileName, sanitiseName, StemZip,
+  renderStemsAsync, labelStems, stemFileName, sanitiseName, StemZip, STEM_LIMIT,
 } from "../../audio/stem-export.js";
 import { showProgress } from "../popups/progress.js";
 import { unescapeName } from "../../../core/format/names.js";
@@ -859,7 +859,8 @@ export class FilesView {
    * (#998.4). Stereo stays the fold it always was, clean (16-bit) or gritty
    * (the device's 8-bit); the surround and
    * ambisonic targets re-render the same song with a different SpatialRenderer
-   * installed and carry ADM metadata so the channels mean something.
+   * installed and carry ADM metadata so the channels mean something. A song that
+   * halts is rendered to its end; the dialog asks how much of any other.
    */
   async exportWav() {
     const { doc, fileName } = this.cb.currentDoc();
@@ -869,15 +870,18 @@ export class FilesView {
     const surroundModel = song?.surroundModel ?? 0;
     const { showExportAudio } = await import("../popups/exportaudio.js");
     const { masteringEngaged } = await import("../../../core/engine/mastering.js");
+    const { songLength } = await import("../../convert/playorder.js");
+    const { renderExportAsync, exportFileSuffix, exportLimit } = await import("../../audio/surround-export.js");
     const choice = await showExportAudio({
       surroundModel,
       // A multichannel target is written from the object bus, upstream of the
       // mastering chain — worth saying, but only to someone who has one.
       mastered: masteringEngaged(doc.mastering(songIndex)),
+      // (No file holds more than the smallest one's limit.)
+      length: songLength(doc, songIndex, { limit: exportLimit("stereo", 32000, "gritty") }),
       defaults: {
         format: this._lastExport?.format ?? (surroundModel === 2 ? "ambix3" : surroundModel === 1 ? "5.1" : "stereo"),
         outRate: this._lastExport?.outRate ?? 48000,
-        cap: this._lastExport?.cap ?? 300,
         monitor: this._lastExport?.monitor,
         quality: this._lastExport?.quality,
       },
@@ -889,65 +893,51 @@ export class FilesView {
     const title = unescapeName(doc.meta?.songMeta?.[songIndex]?.name ?? "") || base;
     const progress = showProgress(t("files.wavRendering"), { cancellable: true });
     const t0 = performance.now();
-
-    if (choice.format === "stereo") {
-      let wav;
-      try {
-        // The module is compiled off the page's thread before the render
-        // builds its engine (a browser may refuse to compile one this size
-        // synchronously here).
-        await prepareEngineModule();
-        wav = await renderToWavAsync(doc.toRenderable(songIndex), songIndex, choice.cap, {
-          outRate: choice.outRate, monitor: choice.monitor, quality: choice.quality,
-          onProgress: (f) => progress.set(f), signal: progress.signal,
-        });
-      } catch (err) {
-        progress.fail(err.message ?? String(err));
-        console.error("WAV render failed:", err);
-        return;
-      }
-      if (wav.aborted) { progress.done(); return; } // user cancelled
-      progress.done();
-      console.info(`WAV render: ${wav.seconds.toFixed(1)}s in ${(performance.now() - t0).toFixed(0)}ms (halted=${wav.halted})`);
-      download(wav.bytes, `${base}.wav`);
-      return;
-    }
-
-    const { renderMultichannelAsync, exportFileSuffix } = await import("../../audio/surround-export.js");
-    let render;
+    let render, blob;
     try {
-      render = await renderMultichannelAsync(doc.toRenderable(songIndex), songIndex, choice.cap, {
-        format: choice.format, outRate: choice.outRate, title,
+      // The module is compiled off the page's thread before the render
+      // builds its engine (a browser may refuse to compile one this size
+      // synchronously here).
+      await prepareEngineModule();
+      render = await renderExportAsync(doc.toRenderable(songIndex), songIndex, choice.cap, {
+        format: choice.format, outRate: choice.outRate, monitor: choice.monitor, quality: choice.quality, title,
         onProgress: (f) => progress.set(f), signal: progress.signal,
+        pack: (blocks) => new Blob(blocks),
       });
+      if (render.aborted) { progress.done(); return; } // user cancelled
+      blob = new Blob(render.blocks, { type: "audio/wav" });
+      // A browser with no room left for it says so only when it is read.
+      await blob.slice(0, 1).arrayBuffer();
     } catch (err) {
       progress.fail(err.message ?? String(err));
-      console.error("Surround render failed:", err);
+      console.error("Audio render failed:", err);
       return;
     }
-    if (render.aborted) { progress.done(); return; }
     progress.done();
-    const bytes = render.blocks.reduce((n, b) => n + b.length, 0);
     console.info(`${choice.format} render: ${render.seconds.toFixed(1)}s, ${render.channels} ch, ` +
-      `${(bytes / 1048576).toFixed(1)} MiB in ${(performance.now() - t0).toFixed(0)}ms (halted=${render.halted})`);
-    downloadBlob(new Blob(render.blocks, { type: "audio/wav" }),
-      `${base}${exportFileSuffix(choice.format)}`);
+      `${(blob.size / 1048576).toFixed(1)} MiB in ${(performance.now() - t0).toFixed(0)}ms (halted=${render.halted})`);
+    downloadBlob(blob, `${base}${exportFileSuffix(choice.format)}`);
   }
 
   /**
    * Offline-render the current song into one 24-bit 48 kHz mono WAV per track
    * (item 93), zipped. Per-instrument splits a percussion kit into its pieces;
    * per-lane gives one track per lane. Tracks are PRE-PAN: every volume is
-   * baked in, the pan law is not — you re-pan them in the DAW.
+   * baked in, the pan law is not — you re-pan them in the DAW. How long they are
+   * is asked as exportWav's dialog asks it.
    */
   async exportStems() {
     const { doc, fileName } = this.cb.currentDoc();
     if (!doc) return;
     const base = sanitiseName((fileName ?? "untitled.taud").replace(/\.taud$/, ""), "song");
 
+    const songIndex = this.cb.songIndex?.() ?? 0;
+    const { songLength } = await import("../../convert/playorder.js");
+    const length = songLength(doc, songIndex, { limit: STEM_LIMIT });
+
     let prefix = "";
     let mode = "instrument";
-    let cap = 300;
+    let typed = null; // the length asked for, in seconds; null: the song's own
     for (;;) {
       const result = await showModal({
         title: t("files.stemsTitle"),
@@ -961,29 +951,33 @@ export class FilesView {
               { value: "voice", label: t("files.stemsPerVoice") },
             ],
           },
-          { name: "cap", label: t("files.wavCap"), type: "number", value: cap, min: 1, max: 3600 },
+          ...(length.halts ? [] : [{
+            name: "length", label: t("export.length"), value: offeredSeconds(length, STEM_LIMIT, typed), map: clockMap(() => STEM_LIMIT),
+          }]),
         ],
+        preview: () => ({ text: lengthHint(length, STEM_LIMIT), warn: noHaltWarning(length) }),
         okLabel: t("files.render"),
       });
       if (!result) return;
       prefix = sanitiseName(result.prefix ?? "", "");
       mode = result.mode === "voice" ? "voice" : "instrument";
-      cap = Math.min(Math.max(parseInt(result.cap || "300", 10), 1), 3600);
+      typed = result.length ?? null;
       if (prefix) break;
       // The prefix is the one mandatory option — ask again rather than guess.
       await showNotice({ title: t("files.stemsNeedPrefix"), okLabel: t("common.ok") });
     }
 
-    const songIndex = this.cb.songIndex?.() ?? 0;
     const progress = showProgress(t("files.stemsRendering"), { cancellable: true });
     const t0 = performance.now();
     let render;
     try {
-      render = await renderStemsAsync(doc.toRenderable(songIndex), songIndex, cap, {
+      await prepareEngineModule(); // as in exportWav
+      render = await renderStemsAsync(doc.toRenderable(songIndex), songIndex, renderSeconds(length, STEM_LIMIT, typed), {
         mode,
-        // The render is the long pole; leave the last 15% for encode + zip.
+        // The render is the long pole; leave the last 15% for the zip.
         onProgress: (f) => progress.set(f * 0.85),
         signal: progress.signal,
+        pack: (blocks) => new Blob(blocks),
       });
     } catch (err) {
       progress.fail(err.message ?? String(err));
@@ -1002,8 +996,8 @@ export class FilesView {
     try {
       for (let i = 0; i < render.stems.length; i++) {
         const stem = render.stems[i];
-        zip.addFile(stemFileName(prefix, i + 1, stem.label), encodeWav24Mono(stem.buf));
-        stem.buf = null; // free each track as it lands in the archive
+        if (progress.signal.aborted) { progress.done(); return; }
+        await zip.addParts(stemFileName(prefix, i + 1, stem.label), stem.blocks);
         progress.set(0.85 + (0.15 * (i + 1)) / render.stems.length);
         await new Promise((r) => setTimeout(r, 0)); // let the bar paint
       }
@@ -1014,9 +1008,8 @@ export class FilesView {
       return;
     }
     progress.done();
-    const bytes = chunks.reduce((a, c) => a + c.length, 0);
     console.info(`Stems: ${render.stems.length} tracks, ${render.seconds.toFixed(1)}s, ` +
-      `${(bytes / 1048576).toFixed(1)} MiB in ${(performance.now() - t0).toFixed(0)}ms`);
+      `${(zip.size / 1048576).toFixed(1)} MiB in ${(performance.now() - t0).toFixed(0)}ms`);
     downloadBlob(new Blob(chunks, { type: "application/zip" }), `${prefix}-stems.zip`);
   }
 

@@ -463,13 +463,13 @@
           const slot = res?.firstSlot;
           const inst = slot != null ? doc.instruments[slot] : null;
           const madeOk = !!res && !usedBefore.has(slot) && inst && inst.sampleLength === 128 &&
-            inst.loopMode === 1 && inst.sampleLoopEnd === 128 &&
+            (inst.loopMode & 3) === 1 && inst.sampleLoopEnd === 128 &&
             doc.instrumentName(slot) === "SmokePaint" && store.undo.undoStack.length === depth0 + 1;
           store.undo.undo();
           const undoneOk = !doc.usedInstrumentSlots().includes(slot) && store.undo.undoStack.length === depth0;
           const iv = win.__microtone.instrumentsView; iv.show();
           const instBtn = [...(iv.listEl?.querySelectorAll("button") ?? [])]
-            .some((b) => /Paint sample/.test(b.textContent));
+            .some((b) => /^Paint/.test(b.textContent));
           iv.hide?.();
 
           // EDIT: repaint a pooled sample in place → pool bytes change (1 undo step).

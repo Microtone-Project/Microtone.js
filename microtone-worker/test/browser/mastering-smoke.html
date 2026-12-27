@@ -40,7 +40,7 @@ function painted(cv) {
 
   // ── 1. the tab is there, in front of Project ─────────────────────────────
   const tabs = [...doc.querySelectorAll("#tabs button")].map((b) => b.dataset.view);
-  check(tabs.join() === "timeline,cues,pattern,samples,instruments,mastering,project,files",
+  check(tabs.join() === "timeline,cues,pattern,samples,instruments,mastering,project,files,keymap,motif,settings",
     "the Mastering tab sits before Project", tabs.join());
 
   doc.querySelector('[data-view="mastering"]').click();

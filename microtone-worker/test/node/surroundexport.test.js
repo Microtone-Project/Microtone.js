@@ -11,11 +11,10 @@ import { fileURLToPath } from "node:url";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
 import {
-  AUDIO_EXPORT_FORMATS, renderMultichannelAsync,
+  AUDIO_EXPORT_FORMATS, renderExportAsync,
   makeExportRenderer, exportFileSuffix, admChunksFor,
 } from "../../src/audio/surround-export.js";
 import { StreamResampler } from "../../core/audio/resampler.js";
-import { renderToWavAsync } from "../../core/audio/offline-render.js";
 import { encodeWavBuffer, quantisePcm } from "../../src/audio/wavwrite.js";
 import { acnOrderDegree, buildChna, buildAdmXml, hoaChannelSpecs } from "../../src/audio/adm.js";
 import { SPEAKER_LAYOUTS } from "../../core/engine/speakers.js";
@@ -181,7 +180,7 @@ test("identical rates pass the samples through untouched", () => {
 
 test("a 5.1 export is a readable EXTENSIBLE WAV with ADM metadata", async () => {
   const doc = loadSong("WHEN.taud");
-  const r = await renderMultichannelAsync(doc, 0, 2, {
+  const r = await renderExportAsync(doc, 0, 2, {
     format: "5.1", outRate: 48000, title: "WHEN",
   });
   assert.equal(r.channels, 6);
@@ -217,7 +216,7 @@ test("a 5.1 export is a readable EXTENSIBLE WAV with ADM metadata", async () => 
 
 test("an AmbiX export declares ACN/SN3D and leaves the mask unassigned", async () => {
   const doc = loadSong("WHEN.taud");
-  const r = await renderMultichannelAsync(doc, 0, 1, {
+  const r = await renderExportAsync(doc, 0, 1, {
     format: "ambix1", outRate: 48000, title: "WHEN",
   });
   const bytes = flatten(r.blocks);
@@ -236,7 +235,7 @@ test("an AmbiX export declares ACN/SN3D and leaves the mask unassigned", async (
 
 test("the W channel of an AmbiX export is the song, and the rest is the scene", async () => {
   const doc = loadSong("WHEN.taud");
-  const r = await renderMultichannelAsync(doc, 0, 2, { format: "ambix1", outRate: SAMPLING_RATE });
+  const r = await renderExportAsync(doc, 0, 2, { format: "ambix1", outRate: SAMPLING_RATE });
   const bytes = flatten(r.blocks);
   const chunks = riffChunks(bytes);
   const data = chunks.get("data");
@@ -270,7 +269,7 @@ test("elevation written in the pattern reaches the exported Z channel", async ()
     pat[6] = 0x40;   // azimuth $40 = front
     pat[7] = 0x40;   // elevation +$40 = +45°
   }
-  const r = await renderMultichannelAsync(doc, 0, 2, { format: "ambix1", outRate: SAMPLING_RATE });
+  const r = await renderExportAsync(doc, 0, 2, { format: "ambix1", outRate: SAMPLING_RATE });
   const bytes = flatten(r.blocks);
   const data = riffChunks(bytes).get("data");
   let peakZ = 0;
@@ -292,8 +291,8 @@ test("elevation written in the pattern reaches the exported Z channel", async ()
 test("the same song, same target, twice — byte for byte", async () => {
   const doc = loadSong("WHEN.taud");
   const opts = { format: "quad", outRate: 48000, title: "WHEN" };
-  const a = flatten((await renderMultichannelAsync(doc, 0, 1, opts)).blocks);
-  const b = flatten((await renderMultichannelAsync(doc, 0, 1, opts)).blocks);
+  const a = flatten((await renderExportAsync(doc, 0, 1, opts)).blocks);
+  const b = flatten((await renderExportAsync(doc, 0, 1, opts)).blocks);
   assert.deepEqual(a, b);
 });
 
@@ -301,7 +300,7 @@ test("an aborted export produces no file at all", async () => {
   const doc = loadSong("WHEN.taud");
   const ctrl = new AbortController();
   let ticks = 0;
-  const r = await renderMultichannelAsync(doc, 0, 60, {
+  const r = await renderExportAsync(doc, 0, 60, {
     format: "5.1", yieldMs: 0, signal: ctrl.signal,
     onProgress: () => { if (++ticks === 2) ctrl.abort(); },
   });
@@ -342,25 +341,25 @@ test("quantisation clips instead of wrapping round", () => {
 
 test("the binaural stereo downmix differs from the fold, and only for surround", async () => {
   const doc = loadSong("WHEN.taud");
-  const fold = await renderToWavAsync(doc, 0, 1, { monitor: "fold" });
-  const head = await renderToWavAsync(doc, 0, 1, { monitor: "binaural" });
+  const fold = await renderExportAsync(doc, 0, 1, { format: "stereo", monitor: "fold" });
+  const head = await renderExportAsync(doc, 0, 1, { format: "stereo", monitor: "binaural" });
   // WHEN is a stereo song: it has no object bus, so the head model cannot and
   // must not touch it.
-  assert.deepEqual(head.bytes, fold.bytes, "a stereo song must be untouched");
+  assert.deepEqual(flatten(head.blocks), flatten(fold.blocks), "a stereo song must be untouched");
 
   const surroundDoc = loadSong("WHEN.taud");
   surroundDoc.songs[0].surroundModel = 2;
-  const sFold = await renderToWavAsync(surroundDoc, 0, 1, { monitor: "fold" });
-  const sHead = await renderToWavAsync(surroundDoc, 0, 1, { monitor: "binaural" });
-  assert.notDeepEqual(sHead.bytes, sFold.bytes, "the head model must change a surround song");
-  assert.equal(sHead.bytes.length, sFold.bytes.length);
+  const sFold = await renderExportAsync(surroundDoc, 0, 1, { format: "stereo", monitor: "fold" });
+  const sHead = await renderExportAsync(surroundDoc, 0, 1, { format: "stereo", monitor: "binaural" });
+  assert.notDeepEqual(flatten(sHead.blocks), flatten(sFold.blocks), "the head model must change a surround song");
+  assert.equal(sHead.frames, sFold.frames);
 });
 
 test("every listed format renders and lands in a container", async () => {
   const doc = loadSong("WHEN.taud");
   for (const f of AUDIO_EXPORT_FORMATS) {
     if (f.kind === "stereo") continue;
-    const r = await renderMultichannelAsync(doc, 0, 0.5, { format: f.id, outRate: 44100 });
+    const r = await renderExportAsync(doc, 0, 0.5, { format: f.id, outRate: 44100 });
     const bytes = flatten(r.blocks);
     const chunks = riffChunks(bytes);
     const fmt = parseFmt(bytes, chunks.get("fmt "));
@@ -402,12 +401,12 @@ function masteredSong(name, patch) {
 
 test("a multichannel export carries the song's chain", async () => {
   const opts = { format: "5.1", outRate: SAMPLING_RATE, title: "WHEN" };
-  const plain = await renderMultichannelAsync(loadSong("WHEN.taud"), 0, 2, opts);
+  const plain = await renderExportAsync(loadSong("WHEN.taud"), 0, 2, opts);
   assert.equal(plain.mastered, false, "no chain, nothing to do");
 
   // A chain that is nothing but a scalar: at matching rates the resampler is a
   // copy, so the two files must differ by exactly that scalar on every channel.
-  const quiet = await renderMultichannelAsync(
+  const quiet = await renderExportAsync(
     masteredSong("WHEN.taud", { trimDb: -6 }), 0, 2, opts);
   assert.equal(quiet.mastered, true);
 
@@ -429,7 +428,7 @@ test("…on every channel of an ambisonic export, and with the ceiling held", as
   const doc = masteredSong("WHEN.taud", {
     trimDb: 24, limOn: true, limCeilingDb: -3, limReleaseMs: 60,
   });
-  const r = await renderMultichannelAsync(doc, 0, 3, opts);
+  const r = await renderExportAsync(doc, 0, 3, opts);
   assert.equal(r.mastered, true);
   const { out } = decode24(flatten(r.blocks), 4);
 
@@ -443,8 +442,8 @@ test("…on every channel of an ambisonic export, and with the ceiling held", as
 
 test("a chain whose only stage is width leaves a multichannel file alone", async () => {
   const opts = { format: "quad", outRate: SAMPLING_RATE };
-  const plain = flatten((await renderMultichannelAsync(loadSong("WHEN.taud"), 0, 1, opts)).blocks);
-  const wide = await renderMultichannelAsync(
+  const plain = flatten((await renderExportAsync(loadSong("WHEN.taud"), 0, 1, opts)).blocks);
+  const wide = await renderExportAsync(
     masteredSong("WHEN.taud", { widthOn: true, width: 2 }), 0, 1, opts);
   // The chain IS installed — it just has nothing that means anything here.
   assert.equal(wide.mastered, true);

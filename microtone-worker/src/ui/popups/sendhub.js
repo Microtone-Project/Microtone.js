@@ -13,12 +13,15 @@
 // rights to the original.
 //
 // A project with no title or no author is not sent at all — the Hub would
-// refuse it — and the dialog says where to fill them in.
+// refuse it — and the dialog says where to fill them in. A song that neither
+// halts nor loops is sent, with a warning: it would play on there in silence.
 
 import { actionRow } from "../components/actions.js";
 import { songFacts, displayTempo } from "../../player/songfacts.js";
 import { ZSTD_LEVEL_SAVE } from "../../../core/format/zstd.js";
+import { songLength } from "../../convert/playorder.js";
 import { withSaveProgress } from "../saveprogress.js";
+import { noHaltWarning } from "../songlength.js";
 import { appVersion } from "./about.js";
 import { t } from "../i18n.js";
 
@@ -56,6 +59,8 @@ const check = (name, label) =>
  */
 export function showSendToHub(doc, store) {
   const facts = songFacts(doc, 0);
+  const noHalt = noHaltWarning(songLength(doc, 0));
+  const warning = () => (noHalt ? [el("p", { class: "modal-warn", text: noHalt })] : []);
   return new Promise((resolve) => {
     const dlg = el("dialog", { class: "modal modal-text sendhub" });
     const finish = () => { dlg.close(); dlg.remove(); resolve(); };
@@ -67,7 +72,7 @@ export function showSendToHub(doc, store) {
     if (missing.length) {
       const a = actionRow({ dismiss: true });
       dlg.append(el("h3", { text: t("sendhub.title") }), ...missing.map((m) => el("p", { text: m })),
-        el("p", { class: "dim", text: t("sendhub.fillIn") }), a.row);
+        el("p", { class: "dim", text: t("sendhub.fillIn") }), ...warning(), a.row);
       a.dismiss.addEventListener("click", finish);
       document.body.append(dlg);
       dlg.showModal();
@@ -112,7 +117,7 @@ export function showSendToHub(doc, store) {
     dlg.append(
       el("h3", { text: t("sendhub.title") }),
       el("p", { class: "dim", text: t("sendhub.intro") }),
-      shown, message,
+      shown, message, ...warning(),
       el("fieldset", { class: "sendhub-kind" }, el("legend", { text: t("sendhub.kind") }),
         el("label", {}, kindOwn, " ", t("sendhub.kindOwn")),
         el("label", {}, kindCover, " ", t("sendhub.kindCover"))),

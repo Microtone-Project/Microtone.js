@@ -73,10 +73,11 @@ export async function initI18n() {
 }
 
 /** Apply the per-language page chrome (item 52): set <html lang="…"> and inject
- *  the language's `css.font` CSS (an `@import` for the webfont plus the rules
- *  that apply it) into a dedicated <style> after the main stylesheet, so it
- *  overrides the default UI font. Safe before or after the UI is built; a
- *  no-op in non-DOM contexts (Node tests). */
+ *  the language's `css.font` CSS (rules for a script the stylesheet's own
+ *  faces do not cover, set in a font of ours, never one from another server)
+ *  into a dedicated <style> after the main stylesheet, so it overrides the
+ *  default UI font. Safe before or after the UI is built; a no-op in non-DOM
+ *  contexts (Node tests). */
 export function applyLangChrome() {
   if (typeof document === "undefined") return;
   document.documentElement.lang = activeCode === DEBUG_LANG ? "en" : activeCode;

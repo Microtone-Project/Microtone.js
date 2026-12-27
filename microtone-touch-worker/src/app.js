@@ -37,6 +37,7 @@ import { fitBrand, initMenu } from "./topbar.js";
 import { initSplit } from "./split.js";
 import { THEMES, themeChoice, setTheme, initTheme } from "./theme.js";
 import { openAbout } from "./about.js";
+import { checkTouchAgreement, askAgreement } from "./agreement.js";
 import { openMosBuilder } from "./mosbuilder.js";
 import { t, tHtml, html, initLang, setLang, langChoice, LANGS } from "./i18n.js";
 
@@ -72,6 +73,9 @@ if (navigator.maxTouchPoints > 0) {
 
 // The language first: a new sketch is named in it.
 initLang(() => relabel());
+// The licence agreement (agreement.js), read while everything else is built.
+const agreement = checkTouchAgreement();
+let toAgree = { ask: false }; // what it says, once it is known (the end of this file)
 
 const bank = buildBank();
 const stored = load(STORE_KEY, (raw) => raw, () => null);
@@ -408,10 +412,18 @@ function warnUnfit() {
 
 // ── audio ────────────────────────────────────────────────────────────────────
 
-/** The tap on the veil. The sound starts inside it (a browser starts audio
- *  only from a gesture), and the veil stays up, its keys lit, until the
- *  engine runs — on a slow connection, until the worklet has arrived — so no
- *  key is played into an engine that is not there yet. */
+/** The tap on the veil: the licence agreement first, where it is still to be
+ *  accepted. Accepting is a tap too, so the sound starts inside that one;
+ *  thinking better of it leads back to the veil. */
+function start() {
+  if (toAgree.ask) askAgreement(toAgree, () => { toAgree = { ask: false }; startAudio(); });
+  else startAudio();
+}
+
+/** The sound starts inside a tap (a browser starts audio only from a gesture),
+ *  and the veil stays up, its keys lit, until the engine runs — on a slow
+ *  connection, until the worklet has arrived — so no key is played into an
+ *  engine that is not there yet. */
 async function startAudio() {
   const veil = $("startVeil");
   veil.dataset.state = "starting";
@@ -919,7 +931,7 @@ function labelLayouts() {
 }
 labelLayouts();
 
-$("startBtn").addEventListener("click", startAudio);
+$("startBtn").addEventListener("click", start);
 $("playBtn").addEventListener("click", togglePlay);
 $("recBtn").addEventListener("click", () => {
   ui.record = !ui.record;
@@ -1041,6 +1053,7 @@ window.__touch = {
 
 // Everything has loaded and is wired: the veil stops saying "Loading…" and
 // takes the tap that starts the sound.
+toAgree = await agreement;
 $("startVeil").dataset.state = "ready";
 $("startBtn").disabled = false;
 showText($("startHint"), t("veil.tap"));

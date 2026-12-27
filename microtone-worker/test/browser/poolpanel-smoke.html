@@ -63,15 +63,21 @@
         // ── what the map says about 4THSYM ──
         ok(map.stats.spans === store.doc.sampleList().flatMap((e) =>
           [e, ...(e.chanPtrs ?? [])]).length, "c1 one claim per pool span");
-        ok(map.outside.length === 3,
-          `c2 the three junk records are flagged as outside the pool (${map.outside.length})`);
+        ok(map.outside.length === 0, `c2 every record points into the pool (${map.outside.length})`);
         ok(map.highWater === 8410, `c3 the real high-water mark is 8410 (${map.highWater})`);
         ok(map.stats.holeCount === 0 && map.stats.overlapPairs === 0,
           "c4 the converter packed it: no holes, nothing shared");
         ok(map.lanes === 1, "c5 …so the map draws on one lane");
+        // a junk record, as earlier versions could leave: a pointer past the pool's end
+        const { setInstFieldOp } = await import("../../src/doc/ops.js");
+        store.undo.apply(setInstFieldOp(store.doc.usedInstrumentSlots().at(-1), "samplePtr", store.doc.poolSize - 8));
+        store.emit("edit", [{ kind: "bank" }]);
         const notes = [...sv.pool.notes.querySelectorAll("li")].map((li) => li.textContent);
-        ok(notes.some((n) => n.includes("outside the 8 MB pool")),
-          "c6 the panel SAYS so, in words: " + JSON.stringify(notes[0]?.slice(0, 60)));
+        ok(sv.pool.map.outside.length === 1 && notes.some((n) => n.includes("outside the pool")),
+          "c6 a junk record is flagged as outside the pool, in words: " + JSON.stringify(notes[0]?.slice(0, 60)));
+        store.undo.undo();
+        store.emit("edit", [{ kind: "bank" }]);
+        ok(sv.pool.map.outside.length === 0, "c6b …and is gone with the undo");
         ok(sv.pool.stats.textContent.includes("8.00 MB"),
           "c7 the stats line names the pool size: " + JSON.stringify(sv.pool.stats.textContent));
 

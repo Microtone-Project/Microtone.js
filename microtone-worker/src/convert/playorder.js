@@ -34,6 +34,9 @@ const OP = EffectOp;
 const ROWS = 64;
 /** A longer walk is cut there (taud_common.py FLOW_LIMIT). */
 const WALK_LIMIT = 64 * 1024;
+/** …and one for a song's length there: loops inside loops can go on for longer
+ *  than anyone will listen. */
+const LENGTH_LIMIT = 256 * 1024;
 
 // ── the machines ────────────────────────────────────────────────────────────
 //
@@ -127,7 +130,9 @@ export function* rowsImpulseTracker(cmds, lengths, silent = () => false) {
  *  is an end too. Yields `src` besides: the row each lane's ditto takes its cell
  *  from (-1: none), or null; and `pace`: the [speed, tempo] the row sets, null for
  *  neither, once the next has been asked for. `paced`: a row played at another
- *  speed or tempo is another. */
+ *  speed or tempo is another. `after`, likewise filled in by then: how many
+ *  `seconds` the row lasts, its repeats included, and whether the song `halts` at
+ *  its end. */
 function* rowsTaud(doc, songIndex, paced = false) {
   const song = doc.songs[songIndex], wide = doc.wideCells, lanes = doc.channelCount;
   const cues = song.lastUsedCue() + 1;
@@ -142,7 +147,11 @@ function* rowsTaud(doc, songIndex, paced = false) {
       if (op === OP.OP_B) out.push(["B", arg, at]);
       else if (op === OP.OP_C) out.push(["C", Math.min(arg, 63), at]);
       else if (op === OP.OP_A) { if (arg >>> 8) out.push(["A", arg >>> 8, at]); }
-      else if (op === OP.OP_T) { if (tempoOfArg(arg & 0xff, arg >>> 8)) out.push(["T", tempoOfArg(arg & 0xff, arg >>> 8), at]); }
+      else if (op === OP.OP_T) {
+        const bpm = tempoOfArg(arg & 0xff, arg >>> 8);
+        if (bpm) out.push(["T", bpm, at]);
+        else if (arg < 0x20) out.push(["U", arg < 0x10 ? -arg : arg & 0xf, at]);
+      }
       else if (op === OP.OP_S && arg >>> 12 === 0xb) out.push(["L", x, at]);
       else if (op === OP.OP_S && arg >>> 12 === 0xe) out.push(["E", x, at]);
       else if (op === OP.OP_S && arg >>> 12 === 0x6) out.push(["X", x, at]);
@@ -155,7 +164,7 @@ function* rowsTaud(doc, songIndex, paced = false) {
     if (!patterns.has(p)) {
       const rows = song.patterns[p] ?? null;
       const cells = rows && rows.map(read), ditto = rows !== null && rows.some((c) => c.effect === OP.OP_7 && c.effectArg !== 0);
-      timed ||= cells !== null && cells.some((list) => list.some(([kind, , at]) => at > 0 && !"AXT".includes(kind)));
+      timed ||= cells !== null && cells.some((list) => list.some(([kind, , at]) => at > 0 && !"AXTU".includes(kind)));
       dittos ||= ditto;
       patterns.set(p, rows && { rows, cells, ditto });
     }
@@ -168,7 +177,12 @@ function* rowsTaud(doc, songIndex, paced = false) {
   }));
   const start = {}, count = {};
   const ditto = {};                   // lane → [first row of the source, its rows, the last row of the copies]
-  let pos = 0, row = 0, speed = song.tickRate, tempo = song.bpm;
+  let pos = 0, row = 0, speed = song.tickRate > 0 ? song.tickRate : 6, tempo = song.bpm;
+  // The clock: `bpm` is the tempo with its slides, and `slides` theirs, lane →
+  // [a tick's, the tick its cell is read at]. A row takes a lane's slide away,
+  // but only where the lane has a pattern: it goes on through a cue without one.
+  let bpm = song.bpm;
+  const slides = {};
   while (pos < cues) {
     const { rowLimit, isHalt, flow } = infos[pos];
     const cells = [];
@@ -192,14 +206,25 @@ function* rowsTaud(doc, songIndex, paced = false) {
     const state = `${pos}.${row}/${held(start)}/${held(count)}${timed || paced ? `/${speed}` : ""}${paced ? `/${tempo}` : ""}${dittos ? `/${held(ditto)}` : ""}`;
     cells.sort((a, b) => a[3] - b[3]);
     let b = null, c = null, local = false, times = null;
-    const pace = [null, null];
+    const pace = [null, null], after = { seconds: 0, halts: false };
     for (let rep = 0; rep <= (times ?? 0); rep++) {
-      yield { state, pos, row, fresh: rep === 0, over: false, src, pace };
-      let extra = 0;
+      yield { state, pos, row, fresh: rep === 0, over: false, src, pace, after };
+      played[pos].forEach((p, ch) => { if (p !== null) delete slides[ch]; });
+      let extra = 0, tick = 0;
+      const ticksTo = (end) => {
+        for (; tick < end; tick++) {
+          for (const [by, from] of Object.values(slides)) {
+            if (tick > from) bpm = Math.min(Math.max(bpm + by, 25), 280);
+          }
+          after.seconds += 2.5 / bpm;
+        }
+      };
       for (const [ch, kind, val, at] of cells) {
         if (at > 0 && at >= speed + extra) break;           // the row is over before its tick
+        ticksTo(at);
         if (kind === "A") speed = pace[0] = val;
-        else if (kind === "T") tempo = pace[1] = val;
+        else if (kind === "T") tempo = bpm = pace[1] = val;
+        else if (kind === "U") slides[ch] = [val, at];
         else if (kind === "X") extra += val;
         else if (kind === "E") times ??= val;
         else if (kind === "B") b ??= Math.min(val, NUM_CUES - 1);
@@ -210,11 +235,12 @@ function* rowsTaud(doc, songIndex, paced = false) {
           if (count[ch]) { c = start[ch] ?? 0; local = true; }
         }
       }
+      ticksTo(Math.max(speed + extra, tick + 1));           // (the tick a lower speed is set on plays out)
     }
     if (b === null && c !== null && local) { row = c; continue; }
     if (b === null && c === null && row + 1 < rowLimit) { row++; continue; }
     if (b === null) {
-      if (isHalt) return;
+      if (isHalt) { after.halts = true; return; }
       pos = flow === null ? pos + 1 : flow.type === INST_GOBACK ? Math.max(pos - flow.arg, 0)
         : flow.type === INST_SKIP ? pos + flow.arg : flow.arg;
     } else pos = b;
@@ -581,3 +607,28 @@ export function inPlayOrder(doc, songIndex, { orders, skips, start = null }, mak
 
 /** Taud's own walk through a song, for the tests and tools/flowfuzz.py. */
 export const walkSong = (doc, songIndex) => walkOf(rowsTaud(doc, songIndex));
+
+/**
+ * Whether song `songIndex` ever `halts`, and the `seconds` until it does — or, of
+ * one that does not, until everything it plays has played once: it comes round to
+ * a row as it has already played it, or goes past its last used cue. `openAt` is
+ * the cue it does that from, having neither a halt nor a way back (the engine goes
+ * on through the empty cues), else null. Infinity past `limit` seconds, or where
+ * nested loops go on past LENGTH_LIMIT rows: `halts` is false then, for want of an
+ * answer.
+ */
+export function songLength(doc, songIndex, { limit = Infinity } = {}) {
+  const seen = new Set();
+  let seconds = 0, last = null, cue = null;
+  for (const { state, pos, fresh, after } of rowsTaud(doc, songIndex)) {
+    if (!fresh) continue;
+    seconds += last?.seconds ?? 0;
+    if (seen.has(state)) return { halts: false, seconds, openAt: null };
+    if (seconds > limit || seen.size >= LENGTH_LIMIT) return { halts: false, seconds: Infinity, openAt: null };
+    seen.add(state);
+    last = after;
+    cue = pos;
+  }
+  const halts = last?.halts ?? false;
+  return { halts, seconds: seconds + (last?.seconds ?? 0), openAt: halts ? null : cue };
+}

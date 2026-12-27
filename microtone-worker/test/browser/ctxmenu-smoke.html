@@ -140,7 +140,8 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     value: (store.song.cues[0][emptyCh] & 0x8000) | 0x7fff }]));
   await sleep(60);
   check(pat(0, emptyCh) === 0x7fff, "the slot is empty now");
-  const free = store.song.firstFreePattern();
+  const { planNewPatternNumbers } = await import("../../src/doc/cleanup.js");
+  const [free] = planNewPatternNumbers(store.song, [{ cue: 0, ch: emptyCh }]);
   dlg = await rightClick(colX(emptyCh), gridY);
   check(!!dlg && ids(dlg).join() === "insLeft,insRight,newPat",
     "an empty slot's menu gains the new-pattern cell — and none of the filled-slot ones",
@@ -150,7 +151,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     "…and it is the new-pattern action", newPat.textContent);
   newPat.click();
   await sleep(80);
-  check(pat(0, emptyCh) === free, "the slot now points at the lowest free pattern number",
+  check(pat(0, emptyCh) === free, "the slot now points at the number the lane's own run comes to",
     `$${pat(0, emptyCh).toString(16)} vs $${free.toString(16)}`);
   check(store.cursor.ch === emptyCh, "the cursor moved onto what was just created");
   check(timeline.cellAt(store.cursor.row, emptyCh) !== null, "…and that cell is editable");

@@ -625,3 +625,23 @@ int tw_sounding_voices(const TaudEngine *e)
  *  unsigned 8-bit, interleaved stereo, 2 × tw_span_frames bytes into `out`. */
 TW_EXPORT(tw_pcm8)
 void tw_pcm8(TaudEngine *e, uint8_t *out) { te_pcm32f_to_pcm8(e, out); }
+
+/* ── a stereo WAV written as it is rendered ── */
+
+/** A dither at its start (free it with free()). */
+TW_EXPORT(tw_wav_dither_new)
+TeWavDither *tw_wav_dither_new(void)
+{
+    static const TeWavDither start = TE_WAV_DITHER_START;
+    TeWavDither *d = (TeWavDither *)malloc(sizeof *d);
+    if (d != NULL) *d = start;
+    return d;
+}
+
+/** The next `frames` interleaved frames as taud_encode_wav_quality would write
+ *  them: 4 bytes each into `out`, 2 when `gritty`. */
+TW_EXPORT(tw_wav_quantise)
+void tw_wav_quantise(TeWavDither *d, const float *pcm, uint32_t frames, int gritty, uint8_t *out)
+{
+    te_wav_quantise(d, pcm, frames, gritty ? TAUD_WAV_GRITTY : TAUD_WAV_CLEAN, out);
+}

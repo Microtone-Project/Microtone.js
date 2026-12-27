@@ -8,15 +8,20 @@
 //
 // The pictures come from the layout tables (speakerdiagram.js), so what you
 // pick is what the renderer does.
+//
+// How long the file is, is a question only for a song that never halts
+// (../songlength.js).
 
 import {
-  AUDIO_EXPORT_FORMATS, exportFormat,
+  AUDIO_EXPORT_FORMATS, exportFormat, exportBits, exportLimit,
 } from "../../audio/surround-export.js";
 import { SURROUND_STEREO, SURROUND_PLANAR, SURROUND_SPATIAL } from "../../../core/engine/spatial.js";
 import { WAV_CLEAN, WAV_GRITTY } from "../../../core/audio/offline-render.js";
 import { speakerDiagram } from "../speakerdiagram.js";
 import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
+import { mapSpinner, setMapped } from "../components/spinner.js";
+import { clockMap, lengthHint, noHaltWarning, offeredSeconds, renderSeconds } from "../songlength.js";
 
 const RATES = [32000, 44100, 48000, 96000];
 
@@ -42,14 +47,16 @@ export function targetKindFor(formatId, surroundModel) {
 }
 
 /**
- * @param opts {surroundModel, mastered, fileName, defaults}
- * @returns Promise<null | {format, outRate, cap, monitor, quality}>
+ * @param opts {surroundModel, mastered, length, defaults}; `length`: the song's
+ *   {halts, seconds, openAt} (playorder.js songLength)
+ * @returns Promise<null | {format, outRate, cap, monitor, quality}>, `cap` the
+ *   seconds to render at most
  */
-export function showExportAudio({ surroundModel = 0, mastered = false, defaults = {} } = {}) {
+export function showExportAudio({ surroundModel = 0, mastered = false, length, defaults = {} } = {}) {
   return new Promise((resolve) => {
     let format = defaults.format ?? "stereo";
     let outRate = defaults.outRate ?? 48000;
-    let cap = defaults.cap ?? 300;
+    let typed = null; // the length asked for, in seconds; null: the song's own
     let monitor = defaults.monitor ?? (surroundModel === SURROUND_STEREO ? "fold" : "binaural");
     // Clean or gritty: the stereo file's depth and dither. The multichannel
     // targets are always 24-bit, so it rides the stereo target alone.
@@ -131,21 +138,29 @@ export function showExportAudio({ surroundModel = 0, mastered = false, defaults 
 
     mkSelect("export.rate", outRate, RATES.map((r) => [r, `${r} Hz`]), (v) => { outRate = Number(v); });
 
-    const capLab = document.createElement("label");
-    capLab.className = "modal-field";
-    capLab.append(t("export.cap") + " ");
-    const capInp = document.createElement("input");
-    capInp.type = "number";
-    capInp.min = 1;
-    capInp.max = 3600;
-    capInp.value = String(cap);
-    capInp.addEventListener("input", () => {
-      const v = parseInt(capInp.value || "300", 10);
-      cap = Number.isFinite(v) ? Math.min(Math.max(v, 1), 3600) : 300;
-      refresh();
-    });
-    capLab.appendChild(capInp);
-    opts.appendChild(capLab);
+    const limit = () => exportLimit(format, outRate, quality);
+    const seconds = () => offeredSeconds(length, limit(), typed);
+    let lengthInp = null;
+    if (!length.halts) {
+      const lab = document.createElement("label");
+      lab.className = "modal-field";
+      lab.append(t("export.length") + " ");
+      lengthInp = document.createElement("input");
+      lengthInp.className = "export-length";
+      mapSpinner(lengthInp, clockMap(limit), seconds());
+      lengthInp.addEventListener("change", () => {
+        if (lengthInp.rawValue !== seconds()) typed = lengthInp.rawValue;
+        refresh();
+      });
+      lab.appendChild(lengthInp);
+      opts.appendChild(lab);
+    }
+    const lengthLine = document.createElement("p");
+    lengthLine.className = "dim export-hint";
+    const warnLine = document.createElement("p");
+    warnLine.className = "modal-warn export-hint";
+    warnLine.textContent = noHaltWarning(length);
+    warnLine.hidden = warnLine.textContent === "";
 
     // The mastering chain (item 178) reaches a multichannel target too, but as
     // a MULTICHANNEL master (item 178.1): identical filtering per channel, the
@@ -162,7 +177,7 @@ export function showExportAudio({ surroundModel = 0, mastered = false, defaults 
 
     const { row, proceed: ok, cancel } = actionRow({ cancel: true, proceed: t("export.render") });
 
-    dlg.append(h, intro, cards, opts, monitorHint, masterHint, size, row);
+    dlg.append(h, intro, cards, opts, lengthLine, warnLine, monitorHint, masterHint, size, row);
     document.body.appendChild(dlg);
 
     function refresh() {
@@ -174,13 +189,13 @@ export function showExportAudio({ surroundModel = 0, mastered = false, defaults 
       monitorField.hidden = !foldable;
       monitorHint.hidden = !foldable;
       qualityField.hidden = f.kind !== "stereo";
-      const stereoBits = quality === WAV_GRITTY ? 8 : 16;
-      if (stereoSub) stereoSub.sub.textContent = stereoSub.subText(stereoBits);
+      if (stereoSub) stereoSub.sub.textContent = stereoSub.subText(exportBits("stereo", quality));
+      if (lengthInp && lengthInp.rawValue !== seconds()) setMapped(lengthInp, seconds());
+      lengthLine.textContent = lengthHint(length, limit());
       // Only worth saying when the song HAS a chain and the target would miss it.
       masterHint.hidden = f.kind === "stereo" || !mastered;
       // …and a rough idea of what is about to land in the downloads folder.
-      const bits = f.kind === "stereo" ? stereoBits : f.bits;
-      const bytes = cap * outRate * f.channels * (bits >> 3);
+      const bytes = seconds() * outRate * f.channels * (exportBits(format, quality) >> 3);
       size.textContent = t("export.sizeHint", {
         mb: (bytes / 1048576).toFixed(0), n: f.channels,
       });
@@ -194,7 +209,7 @@ export function showExportAudio({ surroundModel = 0, mastered = false, defaults 
     ok.addEventListener("click", (e) => {
       e.preventDefault();
       const stereo = exportFormat(format).kind === "stereo";
-      finish({ format, outRate, cap, monitor: stereo ? monitor : "fold", quality });
+      finish({ format, outRate, cap: renderSeconds(length, limit(), typed), monitor: stereo ? monitor : "fold", quality });
     });
     cancel.addEventListener("click", (e) => { e.preventDefault(); finish(null); });
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
@@ -209,13 +224,13 @@ export function showExportAudio({ surroundModel = 0, mastered = false, defaults 
       pick: (id) => { format = id; refresh(); },
       set: (o) => {
         if (o.outRate !== undefined) outRate = o.outRate;
-        if (o.cap !== undefined) cap = o.cap;
+        if (o.seconds !== undefined) typed = o.seconds;
         if (o.monitor !== undefined) monitor = o.monitor;
         if (o.quality !== undefined) quality = o.quality;
         refresh();
       },
       state: () => ({
-        format, outRate, cap, monitor, quality,
+        format, outRate, seconds: seconds(), monitor, quality, lengthShown: lengthInp !== null,
         monitorShown: !monitorField.hidden, qualityShown: !qualityField.hidden,
       }),
       ok: () => ok.click(),

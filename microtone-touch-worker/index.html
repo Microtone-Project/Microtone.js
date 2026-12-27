@@ -46,15 +46,10 @@
     })();
   </script>
   <link rel="stylesheet" href="css/touch.css">
-  <!-- The notes' face (css/touch.css): asked for at once, so the first paint of
-       the grid and the keys already has it. -->
+  <!-- The notes' face and the wordmark's (css/touch.css): asked for at once, so
+       the first paint of the grid, the keys and the veil already has them. -->
   <link rel="preload" href="core/fonts/motif-grid.woff2" as="font" type="font/woff2" crossorigin>
-  <!-- The wordmark's face, Geist (as microtone.css has it), without holding up
-       the first paint: the veil must be on screen while the rest loads, and
-       the mark sets itself in sans-serif until the font arrives. -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..900&display=swap" media="print" onload="this.media = 'all'">
+  <link rel="preload" href="core/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
   <div id="app" class="app">

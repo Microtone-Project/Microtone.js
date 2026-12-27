@@ -126,13 +126,16 @@ melody(a, 8, "G4:4v E4:4")
 `;
         const tune2 = `tml 2
 melody(a, 8, "G4:4v E4:4")
-for i, n in NOTES { hit(a, i * 2, n, 40) }
+for i, n in NOTES { hit(a, i * 2, n, 162) }
 let NOTES = notes("C4 E4 G4 C5")
 lane a { inst: P }
 instrument P { bank: 0, program: 0 }
 song { title: "Twice", bars: 2, bar_rows: 8, tuning: "12-TET" }
 `;
-        const lanesOf = () => JSON.stringify(Array.from(store.doc.songs[0].patterns, (p) => Array.from(p)));
+        // TML 1 writes note words and volumes of 0…63 (40 is 162 of 255); TML 2
+        // the same notes with their sixteenths, and volumes of 0…255.
+        const lanesOf = () => JSON.stringify(Array.from(store.doc.songs[0].patterns, (p) =>
+          Array.from(p, (c) => ({ ...c, note: Math.floor(c.note), noteFine: 0 }))));
         store.doc.dirty = false;
         view.setText(tune1, "draft");
         await view.runBuild();
@@ -247,7 +250,8 @@ song { title: "Twice", bars: 2, bar_rows: 8, tuning: "12-TET" }
         await waitFor(() => store.doc && view.job === null && view.origin === "doc" && store.doc.dirty, 600000);
         // …but for the version the app puts in what it saves, which the command line does not
         (await win.eval(`import("${new URL("../../src/doc/document.js", location.href)}")`)).setSavedBy(null, null);
-        const built = await store.doc.toSaveBytes(19);
+        const { ZSTD_LEVEL_SAVE } = await import("../../core/format/zstd.js");
+        const built = await store.doc.toSaveBytes(ZSTD_LEVEL_SAVE);
         const want = await fetchBytes("../../assets/demo_projects/Huygens_clock.taud");
         let same = built.length === want.length;
         for (let i = 0; same && i < built.length; i++) if (built[i] !== want[i]) same = false;

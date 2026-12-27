@@ -70,20 +70,20 @@ function recorder(ctx) {
 
   store.cursor.nib = 0;
   press("", "+");
-  check(cellNow().volumeEff === 3 && cellNow().volume === (0x20 | 0x0a),
-    "'+' makes it a fine slide UP, argument re-read as the magnitude $0A",
+  check(cellNow().volumeEff === 3 && cellNow().volume === (0x80 | 0x2a),
+    "'+' makes it a fine slide UP, argument kept as the magnitude $2A",
     `val=${cellNow().volume.toString(16)}`);
   store.cursor.nib = 0;
   press("", "-");
-  check(cellNow().volumeEff === 3 && cellNow().volume === 0x0a,
+  check(cellNow().volumeEff === 3 && cellNow().volume === 0x2a,
     "'-' flips it to a fine slide DOWN, same magnitude", `val=${cellNow().volume.toString(16)}`);
 
-  // the argument digits stay 00..1F while a fine slide is selected.
+  // the argument digits stay 00..7F while a fine slide is selected.
   // (A completed digit advances the row, so each press re-seats the caret.)
   const at = (sub, nib) => { store.cursor = { row: 0, ch: 0, sub, nib }; };
   at(SUB_VOL, 1);
   press("KeyF", "f");
-  check(cellNow().volume === 0x1a, "fine argument high digit clamps to 1 (00..1F)",
+  check(cellNow().volume === 0x7a, "fine argument high digit clamps to 7 (00..7F)",
     `val=${cellNow().volume.toString(16)}`);
   at(SUB_VOL, 2); press("Digit0", "0");
   at(SUB_VOL, 1); press("Digit0", "0");
@@ -95,7 +95,7 @@ function recorder(ctx) {
   // …and selecting a fine slide on the now-empty cell seeds a magnitude of 1
   at(SUB_VOL, 0);
   press("", "+");
-  check(cellNow().volume === 0x21 && cellNow().volumeEff === 3,
+  check(cellNow().volume === 0x81 && cellNow().volumeEff === 3,
     "fine slide over a blank argument starts at 1", `val=${cellNow().volume.toString(16)}`);
 
   // Delete on the symbol cell selects "set" (it does NOT blank the column)
@@ -111,13 +111,13 @@ function recorder(ctx) {
   at(SUB_PAN, 0); press("Period", "<");
   check(cellNow().panEff === 2, "'<' = pan slide left even though its code is Period");
   at(SUB_PAN, 0); press("", "+");
-  check(cellNow().panEff === 3 && (cellNow().pan & 0x20) !== 0, "'+' = fine step right");
+  check(cellNow().panEff === 3 && (cellNow().azimuth & 0x100) !== 0, "'+' = fine step right");
 
   // ── 3. item 86: Backspace erases like Delete ──────────────────────────────
   at(SUB_PAN, 1);
   press("Backspace", "Backspace");
   at(SUB_PAN, 0);
-  check(cellNow().panEff === 3 && cellNow().pan === 0, "Backspace on an argument digit blanks the column");
+  check(cellNow().panEff === 3 && cellNow().azimuth === 0, "Backspace on an argument digit blanks the column");
   at(SUB_NOTE, 0);
   press("Backspace", "Backspace");
   at(SUB_NOTE, 0);
@@ -134,7 +134,7 @@ function recorder(ctx) {
   const ops = await import("../../src/doc/ops.js");
   const tgt = timeline.cellAt(0, 0);
   store.undo.apply(ops.setCellOp(store.songIndex, tgt.pat, tgt.rowInCue,
-    { volume: 0x0a, volumeEff: 1, pan: 0x20 | 0x03, panEff: 3 })); // slide up $0A · fine right $03
+    { volume: 0x0a, volumeEff: 1, azimuth: 0x100 | 0x03, panEff: 3 })); // slide up $0A · fine right $03
   store.cursor = { row: 40, ch: 3, sub: SUB_NOTE, nib: 0 }; // caret away from row 0
   store.emit("edit");
   await frames(win, 2);
@@ -142,14 +142,14 @@ function recorder(ctx) {
   const rec = recorder(timeline.ctx);
   timeline.draw(-1);
   rec.restore();
-  const row0 = rec.calls.filter((c) => Math.round((c.y - 58 - 8) / 16) === 0 && c.x >= 76 && c.x < 76 + 176);
+  const row0 = rec.calls.filter((c) => Math.round((c.y - timeline.headerH() - timeline.rowH() / 2) / timeline.rowH()) === 0 && c.x >= 76 && c.x < 76 + 176);
   const texts = row0.map((c) => c.text);
   check(texts.includes("0A"), "the slide's argument paints as two digits", texts.join("|"));
   check(!texts.includes("v0A") && !texts.some((t) => t.startsWith("v")),
     "the old 'v' selector prefix is gone");
   check(texts.includes("+"), "a fine slide paints its '+' sign");
-  check(texts.includes("03"), "…next to the magnitude alone (not the $23 byte)");
-  check(!texts.includes("23"), "the engine's direction bit never shows in the digits");
+  check(texts.some((t) => /^0?03$/.test(t)), "…next to the magnitude alone (not the $103 it is stored as)");
+  check(!texts.includes("103"), "the engine's direction bit never shows in the digits");
   check(rec.strokeCount() > 0, "vector ticks are stroked");
 
   // ── 4b. the contextual palette follows the new operation model ────────────
@@ -165,7 +165,8 @@ function recorder(ctx) {
   store.cursor = { row: 0, ch: 0, sub: SUB_PAN, nib: 0 };
   store.emit("cursor");
   await sleep(80);
-  check(/slide ˂/.test(palHost.textContent) && /slide ˃/.test(palHost.textContent),
+  const { MOTIF } = await import("../../core/fonts/motifglyphs.js");
+  check(palHost.textContent.includes(MOTIF.PAN_LEFT) && palHost.textContent.includes(MOTIF.PAN_RIGHT),
     "the pan palette shows the sideways ticks", palHost.textContent.slice(0, 80));
 
   // ── 5. item 85: global Transpose, current song only ───────────────────────

@@ -111,7 +111,12 @@ export async function createProject({ request, env, user, url }) {
     await db.prepare(`DELETE FROM projects WHERE id = ?1`).bind(id).run();
     throw err;
   }
-  await db.prepare(`UPDATE projects SET state = 'ready', etag = ?2 WHERE id = ?1`).bind(id, obj.etag).run();
+  const ready = await db.prepare(`UPDATE projects SET state = 'ready', etag = ?2 WHERE id = ?1`).bind(id, obj.etag).run();
+  if (ready.meta.changes !== 1) {
+    // The account was deleted while this was on its way (account.js).
+    await env.ONLINE_BUCKET.delete(key);
+    return fail(401, "signed-out");
+  }
   return json({ project: publicProject({ id, filename: name, size: bytes.length, etag: obj.etag, updated_at: now }) }, 201);
 }
 
@@ -154,9 +159,15 @@ export async function overwriteProject({ request, env, user, params }) {
   const obj = await env.ONLINE_BUCKET.put(row.r2_key, bytes, { httpMetadata: OCTETS, onlyIf });
   if (obj === null) return fail(412, "conflict");
   const now = Date.now();
-  await env.ONLINE_DB.prepare(
+  const kept = await env.ONLINE_DB.prepare(
     `UPDATE projects SET size = ?2, etag = ?3, updated_at = ?4 WHERE id = ?1`,
   ).bind(row.id, bytes.length, obj.etag, now).run();
+  if (kept.meta.changes !== 1) {
+    // Deleted from somewhere else while these bytes were on their way: what
+    // was just written belongs to nothing, and nobody could ever delete it.
+    await env.ONLINE_BUCKET.delete(row.r2_key);
+    return fail(404, "not-found");
+  }
   return json({ project: publicProject({ id: row.id, filename: row.filename, size: bytes.length, etag: obj.etag, updated_at: now }) });
 }
 

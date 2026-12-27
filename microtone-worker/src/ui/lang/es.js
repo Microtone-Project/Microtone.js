@@ -163,6 +163,15 @@ export default {
   "about.patchNotes": "Notas de parche",
   "about.why": "¿Por qué Microtone?",
   "about.version": "Versión {version}",
+  "about.agreement": "Acuerdo de licencia",
+  "about.privacy": "Política de privacidad",
+
+  // ── the licence agreement, asked for as the app starts ──
+  "agreement.first": "Léelo antes de empezar (está en inglés). Se te pregunta una sola vez, y de nuevo solo si el texto cambia.",
+  "agreement.changed": "Este acuerdo ha cambiado desde que lo aceptaste. Lee el nuevo texto (en inglés) antes de continuar.",
+  "agreement.agree": "Acepto",
+  "agreement.quit": "Salir de Microtone",
+  "agreement.leave": "Salir",
 
   // ── files view ──
   "files.save": "Guardar",
@@ -251,6 +260,12 @@ export default {
   "files.online.head": "Proyectos en línea",
   "files.online.countSketches": "· {n} de {limit} maquetas de Touch",
   "files.online.loading": "· conectando…",
+  "files.online.deleteAccount": "Borrar la cuenta…",
+  "files.online.deleteAccountAsk": "¿Borrar tu cuenta en línea?",
+  "files.online.deleteAccountBody": "Todos los proyectos y maquetas que guardas en línea se borran del servidor para siempre, y se cierra tu sesión en todos los dispositivos. Esto no puede deshacerse: descarga antes lo que quieras conservar.",
+  "files.online.deleteAccountStays": "Lo que está en este dispositivo se queda. También tu SceneID, que es de scene.org; si vuelves a iniciar sesión con él, empiezas con una cuenta nueva y vacía.",
+  "files.online.deleteAccountOk": "Borrar la cuenta",
+  "files.online.accountDeleted": "Tu cuenta en línea se ha borrado.",
   "files.online.saveOnline": "Guardar en línea…",
   "files.online.saveOnlineTitle": "Guardar como proyecto en línea",
   "files.online.downloadTitle": "Descargar {name} en este dispositivo",

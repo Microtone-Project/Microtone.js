@@ -7,8 +7,9 @@
 // The documents are listed in src/ui/doclist.js (DOCS): the User Manual, the
 // Note Effects reference, the three Taud reference specifications (item 997 —
 // the canonical texts, mirrored into the TSVM tree), the Microtone Touch
-// sketch format (item 206), the Motif language and the Patch Notes (item 95).
-// Each is fetched from assets/ and rendered live. Below them the TOC links out
+// sketch format (item 206), the Motif language, the Patch Notes (item 95), the
+// privacy policy and the licence agreements (item 445).
+// Each is fetched and rendered live. Below them the TOC links out
 // to the design system's docs page.
 //
 // The same script runs a PRE-RENDERED page (item 281): the website's build
@@ -24,7 +25,7 @@
 // scrim or Escape puts it away. Switching documents leaves it open, so the new
 // document's headings are right there to pick from.
 
-import { renderMarkdown, extractToc } from "./markdown.js";
+import { renderMarkdown, extractToc } from "../../core/docs/markdown.js";
 import { DOCS, DEFAULT_DOC, docById, docTarget, docNavHtml, headingsHtml } from "./doclist.js";
 import { applyIcons } from "./icons.js";
 import { warmthInSeason } from "./warmth.js";

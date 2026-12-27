@@ -28,6 +28,7 @@
     function fakeOnline(win) {
       const projects = new Map();
       let seq = 0;
+      let account = true;
       const json = (body, status = 200) => new win.Response(JSON.stringify(body),
         { status, headers: { "content-type": "application/json" } });
       const realFetch = win.fetch.bind(win);
@@ -36,7 +37,12 @@
         if (!url.pathname.startsWith("/api/online")) return realFetch(input, init);
         const path = url.pathname.slice("/api/online".length);
         const method = (init.method ?? "GET").toUpperCase();
-        if (path === "/me") return json({ signedIn: true, signIn: "dev", user: { name: "tester" } });
+        if (path === "/me") return json(account ? { signedIn: true, signIn: "dev", user: { name: "tester" } } : { signedIn: false, signIn: "dev" });
+        if (path === "/account" && method === "DELETE") {
+          account = false;
+          projects.clear();
+          return new win.Response(null, { status: 204 });
+        }
         if (path === "/projects" && method === "GET") {
           return json({
             projects: [...projects.values()].map(({ bytes, ...p }) => p),
@@ -82,6 +88,7 @@
         const server = fakeOnline(win);
 
         const host = doc.getElementById("filesHost");
+        const rowNamesOnline = () => [...onlineHost.querySelectorAll("tbody .files-name")].map((b) => b.textContent.trim());
         const button = (label, within = host) =>
           [...within.querySelectorAll("button")].find((b) => b.textContent.trim() === label);
         const modal = () => [...doc.querySelectorAll("dialog[open]")].pop();
@@ -299,6 +306,25 @@
         await until(() => server.size === 1);
         check("delete the selected online projects", server.size === 1 && [...server.values()][0].name === "c.taud",
           [...server.values()].map((p) => p.name).join(","));
+
+        // ── Delete account…: asked once, with what goes by name ──
+        const goodbye = () => onlineHost.querySelector('[data-act="delete-account"]');
+        await until(() => rowNamesOnline().join() === "c.taud");
+        goodbye().click();
+        await until(() => modal());
+        const said = modal().querySelector("p").textContent;
+        check("Delete account names what goes, and waits on Cancel", /\nc\.taud\n/.test(said) &&
+          doc.activeElement === modal().querySelector(".act-cancel"), said);
+        modal().querySelector(".act-cancel").click();
+        await until(() => !modal());
+        check("Cancel deletes nothing", server.size === 1 && !!goodbye());
+        goodbye().click();
+        await proceed();
+        const done = await until(() => modal()?.textContent.includes(t("files.online.accountDeleted")));
+        modal()?.querySelector("button").click();
+        await until(() => !goodbye());
+        check("Delete account deletes, says so, and offers to sign in", done && server.size === 0 && !goodbye() &&
+          !!button(t("files.online.signInDev"), onlineHost));
       } catch (err) {
         failures++;
         log(`EXCEPTION: ${err.stack ?? err}`);

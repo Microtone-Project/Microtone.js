@@ -104,7 +104,7 @@ const hex2 = (v) => (v & 0xff).toString(16).toUpperCase().padStart(2, "0");
   rec.restore();
   // Channel 0 only: GUTTER_W(76) .. GUTTER_W + COL_W(176).
   const ch0 = rec.calls.filter((c) => c.x >= 76 && c.x < 76 + 176);
-  const rowOf = (c) => Math.round((c.y - 58 - 8) / 16); // HEADER_H, ROW_H
+  const rowOf = (c) => Math.round((c.y - timeline.headerH() - timeline.rowH() / 2) / timeline.rowH());
   const at = (row) => ch0.filter((c) => rowOf(c) === row);
   const inkOf = (cells, text) => cells.find((c) => c.text === text)?.ink;
 
@@ -178,7 +178,7 @@ const hex2 = (v) => (v & 0xff).toString(16).toUpperCase().padStart(2, "0");
   timeline.draw(-1);
   rec2.restore();
   const firstRowCalls = rec2.calls.filter((c) => c.x >= 76 && c.x < 76 + 176 &&
-    Math.round((c.y - 58 - 8) / 16) === 0);
+    Math.round((c.y - timeline.headerH() - timeline.rowH() / 2) / timeline.rowH()) === 0);
   check(firstRowCalls.some((c) => c.ink === DITTO),
     "the first row of cue 1 paints the carried ghost");
 

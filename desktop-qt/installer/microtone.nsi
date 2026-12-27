@@ -84,7 +84,9 @@ Var DeleteData
 !define MUI_WELCOMEFINISHPAGE_BITMAP "finish.bmp"
 !define MUI_ABORTWARNING
 
-; The GPL is not an agreement to accept before use: Next, not "I Agree".
+; The GPL is not an agreement to accept before use: Next, not "I Agree". The
+; agreement for the app itself (microtone-worker/assets/EULA_DESKTOP.md) is the
+; app's to ask for, when it first starts.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_LICENSEPAGE_BUTTON "$(^NextBtn)"
 !define MUI_LICENSEPAGE_TEXT_BOTTOM "$(licenseBottom)"
@@ -110,8 +112,8 @@ UninstPage custom un.DataPage un.DataPageLeave
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Korean"
 
-LangString licenseBottom ${LANG_ENGLISH} "Microtone is free software under the GNU General Public License, version 3 or later. Using it asks for no agreement: the licence sets the terms for copying and changing it."
-LangString licenseBottom ${LANG_KOREAN} "Microtone은 GNU 일반 공중 사용 허가서 3판 또는 그 이후 판에 따른 자유 소프트웨어입니다. 쓰는 데에는 동의가 필요 없으며, 이 허가서는 복제하고 고칠 때의 조건을 정합니다."
+LangString licenseBottom ${LANG_ENGLISH} "Microtone's code is free software: the GNU General Public License, version 3 or later, sets the terms for copying and changing it. The app shows its own agreement when it first starts."
+LangString licenseBottom ${LANG_KOREAN} "Microtone의 코드는 자유 소프트웨어이며, 복제하고 고칠 때의 조건은 GNU 일반 공중 사용 허가서 3판 또는 그 이후 판이 정합니다. 앱의 사용권 계약은 처음 실행할 때 보여 드립니다."
 LangString desktopShortcut ${LANG_ENGLISH} "Create a desktop shortcut"
 LangString desktopShortcut ${LANG_KOREAN} "바탕 화면에 바로 가기 만들기"
 LangString appRunning ${LANG_ENGLISH} "Microtone is running. Close it, then choose Retry."

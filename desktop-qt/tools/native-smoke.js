@@ -38,6 +38,7 @@ import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, createWr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeSfzLibrary } from "../../microtone-worker/test/fixtures/sfz.js";
+import { agreeInFolder } from "../../microtone-worker/tools/agreed.js";
 
 const REPO = new URL("../../", import.meta.url);
 const args = process.argv.slice(2);
@@ -70,6 +71,8 @@ mkdirSync(join(oldStore, "FileSystem", "keymaps"), { recursive: true });
 writeFileSync(join(oldStore, "origin"), "\x05tauri\x09localhost\x05tauri\x09localhost");
 writeFileSync(join(oldStore, "FileSystem", "projects", "Album", "Old song.taud"), "an earlier app's project");
 writeFileSync(join(oldStore, "FileSystem", "keymaps", "Old.taudkey"), "an earlier app's keymap");
+
+await agreeInFolder(join(work, "Microtone"));
 
 // ── the app ──
 const app = spawn(exe, ["--open", `index.html?load=assets/demo_projects/${song}&autoplay`], {

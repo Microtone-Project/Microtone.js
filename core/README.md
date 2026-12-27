@@ -12,9 +12,10 @@ nothing here knows which app is using it.
 | `audio/` | The live audio system (context, worklet or render Worker, snapshots), its SharedArrayBuffer ring (or, without shared memory, the audio port's block sizes), the resampler, and offline rendering (`loadIntoEngine`, the one upload sequence every host uses) |
 | `format/` | `.taud` / `.tsii` / `.tpif` parse and write, section codecs (saves compress with Zstandard in a worker, `zstd.js`; the desktop app's shell does it where there is one, `native-codec.js`, and `taud-read.js` reads through it), custom notations (`notation-section.js`), the name-escape convention |
 | `tuning/` | The pitch-table presets every notation is drawn from, and a tuning's own intervals (`intervals.js`), which both apps build their isomorphic keyboards from; moment-of-symmetry scales and their notations (`mos.js`), which both apps build their pianos from |
+| `docs/` | What both apps show to be read: the Markdown renderer (`markdown.js`), the check whether the licence agreement was accepted (`agreement.js`), and Microtone Touch's own agreement (`EULA_TOUCH.md`; the tracker's two, and the privacy policy, are in its `assets/`) |
 | `storage/` | The online-projects client (the server is `microtone-worker/server/`) |
 | `sketch/` | Microtone Touch's `.mtsk` sketch file (`mtsk.js`) and the instrument pack every sketch plays through (`pack.js`) — shared because the tracker opens sketches too |
-| `fonts/` | Motif, the typefaces both apps draw in (built by `design-system/fonts/`, never edited by hand), their licence, and `motifglyphs.js`, the names of their symbols' code points |
+| `fonts/` | The typefaces both apps draw in: Motif, and Geist for the name at the top (built by `design-system/fonts/`, never edited by hand), their licences, and `motifglyphs.js`, the names of their symbols' code points |
 | `vendor/` | fflate and fzstd, single-file ESM, and zstd's encoder as WebAssembly in an ES module (see `vendor/VENDOR-VERSIONS.md`) |
 
 ## How the apps reach it

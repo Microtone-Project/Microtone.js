@@ -1,5 +1,5 @@
-// Small, dependency-free Markdown → HTML renderer for the documentation viewer
-// (docs.html). Covers the constructs the Taud docs use: ATX headings (with slug
+// Small, dependency-free Markdown → HTML renderer, for the tracker's
+// documentation viewer (docs.html) and both apps' licence agreements. Covers the constructs the Taud docs use: ATX headings (with slug
 // ids for the TOC), fenced and indented code, GFM tables, block quotes,
 // ordered/unordered lists (one level of nesting), horizontal rules, paragraphs,
 // and inline bold/italic/code/links. Pure + Node-testable — no DOM, no fetch.
@@ -177,7 +177,9 @@ export function renderMarkdown(md, { link } = {}) {
 }
 
 /** Render a list starting at `start`; returns the index after it. Supports one
- *  level of nesting by leading-space indent. */
+ *  level of nesting by leading-space indent. A bullet list whose items all
+ *  bring a letter of their own, `- **(a)** …` as legal texts have them, gets
+ *  the class "lettered", for the stylesheet to leave the bullets out. */
 function renderList(lines, start, out, link) {
   const baseIndent = lines[start].match(/^(\s*)/)[1].length;
   const ordered = /^\s*\d+\.\s/.test(lines[start]);
@@ -205,7 +207,8 @@ function renderList(lines, start, out, link) {
     items.push(inline(m[3], link));
     i++;
   }
-  out.push(`<${tag}>${items.map((it) => `<li>${it}</li>`).join("")}</${tag}>`);
+  const lettered = !ordered && items.every((it) => /^<strong>\([a-z]\)<\/strong> /.test(it));
+  out.push(`<${tag}${lettered ? ' class="lettered"' : ""}>${items.map((it) => `<li>${it}</li>`).join("")}</${tag}>`);
   return i;
 }
 

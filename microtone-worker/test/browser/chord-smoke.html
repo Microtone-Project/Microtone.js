@@ -99,7 +99,7 @@
         // a3: the readouts the whole UI exists for — ratio, cents, glyph, and
         // how far the just third sits from 12-TET's own E
         const read1 = ch.read(1);
-        ok(/×1\.2500/.test(read1) && /\+386/.test(read1) && /−13|-13/.test(read1),
+        ok(/×1\.2500/.test(read1) && /\+386\.314/.test(read1) && /−14/.test(read1), // 13.686 flat of it
           `a3 just-third readout names ratio, cents and grid offset (got "${read1}")`);
         const glyph = dlg.querySelectorAll(".chord-voice")[1].querySelector(".cv-glyph .ng-note");
         ok(!!glyph && /^E/.test(glyph.textContent), `a4 the voice spells its note glyph (${glyph?.textContent})`);
@@ -111,7 +111,7 @@
         ch.setVoice(3, { on: true, mode: "ratio", ratio: 1.9632 });
         const u = [0, 1, 2, 3].map((i) => ch.units(i));
         ok(Math.abs(u[0] - 4096 * Math.log2(1.5)) < 1e-6, `a5 v1 just fifth (${u[0].toFixed(1)})`);
-        ok(u[1] === 0x555, `a5b v2 four degrees of 12-TET (${u[1]})`);
+        ok(u[1] === 0x5555 / 16, `a5b v2 four degrees of 12-TET (${u[1]})`);
         ok(u[2] === 0x100, "a5c v3 raw 4096-TET offset");
         ok(Math.abs(u[3] - 4096 * Math.log2(1.9632)) < 1e-6, "a5d v4 typed ratio");
 
@@ -131,21 +131,23 @@
 
         // a6: degrees follow the SONG's notation — switch it and v2 moves
         const prevPreset = store.pitchPreset;
-        store.pitchPreset = (await win.eval('import("/core/tuning/pitchtables.js")')).pitchTablePresets[240];
+        // …as an open project holds it, at 65536-TET
+        const { pitchTablePresets, finePreset } = await win.eval('import("/core/tuning/pitchtables.js")');
+        const tet17 = finePreset(pitchTablePresets[170]);
+        store.pitchPreset = finePreset(pitchTablePresets[240]);
         const pMaker24 = openChordMaker(store, { data, rate, name: "24-TET" });
         const dlg24 = await waitFor(() => {
           const l = [...win.document.querySelectorAll(".chord-modal")];
           return l.length === 2 ? l[1] : null;
         });
         dlg24.__chord.setVoice(0, { on: true, mode: "key", step: 4 });
-        ok(dlg24.__chord.units(0) === 0x2ab, `a6 4 degrees of 24-TET is a whole tone (${dlg24.__chord.units(0)})`);
+        ok(dlg24.__chord.units(0) === 0x2aab / 16, `a6 4 degrees of 24-TET is a whole tone (${dlg24.__chord.units(0)})`);
         dlg24.__chord.cancel();
         ok((await pMaker24) === null, "a6b cancel resolves null");
 
         // a6c (item 141): tetrachords appear in the tuning they belong to, and
         // picking one really does span that tuning's perfect fourth
-        const pitchTables = (await win.eval('import("/core/tuning/pitchtables.js")')).pitchTablePresets;
-        store.pitchPreset = pitchTables[170];
+        store.pitchPreset = tet17;
         const pMaker17 = openChordMaker(store, { data, rate, name: "17-TET" });
         const dlg17 = await waitFor(() => {
           const l = [...win.document.querySelectorAll(".chord-modal")];
@@ -165,7 +167,7 @@
         dlg17.__chord.setChordPreset("tetra170-3-3-1");
         await sleep(50);
         const tetraUnits = [0, 1, 2, 3].map((i) => dlg17.__chord.units(i));
-        ok(tetraUnits[0] === 0 && tetraUnits[3] === pitchTables[170].table[7],
+        ok(tetraUnits[0] === 0 && tetraUnits[3] === tet17.table[7],
           `a6c3 …and it spans 17-TET's own fourth (${tetraUnits.join(", ")})`);
         ok(dlg17.querySelector(".chord-inv").disabled,
           "a6c4 a tetrachord has no inversions");
@@ -175,21 +177,24 @@
         const xcs = famChords("extraclassical");
         ok(xcs.length === 13 && xcs.every((o) => o.value.startsWith("xc")),
           `a6d 17-TET is offered its 13 arto/tendo chords (${xcs.length})`);
-        // …and no family is ever longer than the longest one this tuning has
-        const longest = Math.max(...[...fam17.options].map((o) => famChords(o.value).length));
-        ok(longest === 15, `a6d1 no chord menu exceeds one family (longest ${longest})`);
-        dlg17.__chord.setChordPreset("xc170-3-cross");
+        // …and each family's menu holds that family's chords and no others
+        const menu17 = chordPresetsFor(tet17);
+        const mixed = [...fam17.options].map((o) => o.value).filter((g) =>
+          famChords(g).map((o) => o.value).join() !== menu17.filter((p) => p.group === g).map((p) => p.id).join());
+        ok(fam17.options.length > 1 && mixed.length === 0,
+          `a6d1 no chord menu exceeds one family (${mixed.join(", ") || `${fam17.options.length} families`})`);
+        dlg17.__chord.setChordPreset("xc17-3-cross");
         await sleep(50);
         const xcUnits = [0, 1, 2, 3].map((i) => dlg17.__chord.units(i));
-        ok(xcUnits[0] === 0 && xcUnits[1] === pitchTables[170].table[3] &&
-           xcUnits[2] === pitchTables[170].table[7] && xcUnits[3] === pitchTables[170].table[10],
+        ok(xcUnits[0] === 0 && xcUnits[1] === tet17.table[3] &&
+           xcUnits[2] === tet17.table[7] && xcUnits[3] === tet17.table[10],
           `a6d2 cross-tonal stands on 0/arto/tendo/fifth (${xcUnits.join(", ")})`);
         ok(!dlg17.querySelector(".chord-inv").disabled &&
            dlg17.querySelector(".chord-inv").options.length === 4,
           "a6d3 …and it has the three inversions a four-voice chord has");
         dlg17.__chord.setInversion(1);
         await sleep(50);
-        ok(dlg17.__chord.units(0) === pitchTables[170].table[3] &&
+        ok(dlg17.__chord.units(0) === tet17.table[3] &&
            dlg17.__chord.units(3) === 0x1000,
           "a6d4 the 1st inversion lifts the root over the top");
         dlg17.__chord.cancel();

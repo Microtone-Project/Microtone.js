@@ -37,8 +37,9 @@
         const doc = store.doc;
         const refsOf = (s) => {
           let n = 0;
-          for (const song of doc.songs) for (const p of song.patterns) if (p)
-            for (const c of p) if ((c.instrment & 0xff) === s) n++;
+          // the song on screen: a global operation stops at its edge
+          for (const p of store.song.patterns) if (p)
+            for (const c of p) if (c.instrment === s) n++;
           return n;
         };
 

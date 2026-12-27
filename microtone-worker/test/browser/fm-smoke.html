@@ -81,14 +81,15 @@
         [...iv.tabBar.querySelectorAll("button")][1].click();
         await waitFor(() => iv.panel.querySelector(".slider-row.check"));
         const flagBoxes = [...iv.panel.querySelectorAll(".slider-row.check button.sl-check")];
-        // The two record flags, then Easy Mode (item 247) in a group of its own.
-        log(`two flags and Easy Mode listed: ${ok(flagBoxes.length === 3)}`);
+        // The three record flags, then Easy Mode (item 247) in a group of its own.
+        log(`three flags and Easy Mode listed: ${ok(flagBoxes.length === 4)}`);
         log(`percussion is offered on a rack: ${ok(!flagBoxes[0].disabled)}`);
         log(`strict layering is greyed out on one: ${ok(flagBoxes[1].disabled)}`);
+        const byte0 = doc.instruments[slot].metaRaw[0];
         flagBoxes[0].click();
         await waitFor(() => (doc.instruments[slot].metaRaw[0] & 0x02) !== 0);
         log(`…and it sets bit 1 without disturbing the type: ` +
-          ok(doc.instruments[slot].metaRaw[0] === 0x42 && doc.instruments[slot].isFm));
+          ok(doc.instruments[slot].metaRaw[0] === (byte0 | 0x02) && doc.instruments[slot].isFm));
         log(`…leaving the algorithm alone: ` +
           ok(fmedit.fmFormula([...doc.instruments[slot].fmProgram], 4) === "0[1[2[3]]]"));
         store.undo.undo();

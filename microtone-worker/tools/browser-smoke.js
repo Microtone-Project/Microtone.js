@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findChrome, Cdp, sleep } from "./chromium.js";
+import { agreeInBrowser } from "./agreed.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const [page, secondsArg] = process.argv.slice(2);
@@ -36,9 +37,24 @@ const budgetMs = (secondsArg ? Number(secondsArg) : 60) * 1000;
 const PORT = Number(process.env.SMOKE_PORT) || 8932;
 const DEBUG_PORT = 9333 + PORT - 8932;
 
-/** How a smoke page says it has finished. The pages here use one of four
- *  conventions; any of them ends the poll and decides the exit code. */
-const DONE = /FAILURES:\s*\d+|RESULT:\s*(PASS|FAIL)|^DONE$|^ALL PASS$|^\d+ FAIL(ED)?$|^THREW: /m;
+/** How a smoke page says it has finished. The pages grew a handful of ways to
+ *  say it; any of these ends the poll and decides the exit code. */
+const FAILED = new RegExp([
+  /FAILURES:\s*[1-9]/, /^FAILURES\b(?!:)/, /^DONE with FAILURES$/, /^THREW: /,
+  /^\d+ (FAIL(ED)?|FAILURE\(S\))$/, /RESULT:\s*(FAIL|ERROR|\d+ FAILURE)/,
+].map((r) => r.source).join("|"), "m");
+const PASSED = new RegExp([
+  /FAILURES:\s*0\b/, /^ALL (PASS|OK)\b/, /^DONE all ok$/, /RESULT:\s*(ALL )?(PASS|OK)\b/,
+].map((r) => r.source).join("|"), "m");
+
+/** true (passed), false (failed), or null while the page has not said. */
+function verdictOf(text) {
+  if (FAILED.test(text)) return false;
+  if (PASSED.test(text)) return true;
+  // A page that only says DONE marks its own lines: any FAIL or EXCEPTION in
+  // the log is the failure.
+  return /^DONE$/m.test(text) ? !/\bFAIL\b|^EXCEPTION /m.test(text) : null;
+}
 
 async function cdpTarget() {
   for (let i = 0; i < 100; i++) {
@@ -76,6 +92,7 @@ try {
   const cdp = await Cdp.connect(await cdpTarget());
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
+  await agreeInBrowser(cdp, `http://localhost:${PORT}/`);
   await cdp.send("Page.navigate", { url: `http://localhost:${PORT}/${page}` });
 
   const deadline = Date.now() + budgetMs;
@@ -84,29 +101,15 @@ try {
     await sleep(500);
     text = (await cdp.evaluate(
       "document.getElementById('out') ? document.getElementById('out').textContent : ''")) ?? "";
-    if (DONE.test(text)) break;
+    if (verdictOf(text) !== null) break;
   }
   console.log(text.trim() || "!! the page printed nothing");
-  const fails = text.match(/FAILURES:\s*(\d+)/);
-  const verdict = text.match(/RESULT:\s*(PASS|FAIL)/);
-  const done = /^DONE$/m.test(text);
-  if (fails) {
-    exitCode = fails[1] === "0" ? 0 : 1;
-  } else if (verdict) {
-    exitCode = verdict[1] === "PASS" ? 0 : 1;
-  } else if (/^ALL PASS$|^\d+ FAIL(ED)?$|^THREW: /m.test(text)) {
-    exitCode = /^ALL PASS$/m.test(text) ? 0 : 1;
-  } else if (done) {
-    // A page that only says DONE marks its own lines: any FAIL or EXCEPTION in
-    // the log is the failure.
-    exitCode = /\bFAIL\b|^EXCEPTION /m.test(text) ? 1 : 0;
-  } else {
-    console.log(`\n!! no verdict after ${budgetMs / 1000}s — the page did not finish`);
-    exitCode = 1;
-  }
+  const passed = verdictOf(text);
+  if (passed === null) console.log(`\n!! no verdict after ${budgetMs / 1000}s — the page did not finish`);
+  exitCode = passed ? 0 : 1;
 } finally {
   browser.kill("SIGKILL");
   server.kill("SIGKILL");
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // Chromium may still be writing there
 }
 process.exit(exitCode);

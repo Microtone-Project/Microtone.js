@@ -28,7 +28,7 @@
 // Everything here is DOM — the canvas grids stay hidden while it is up.
 
 import * as opfs from "../../storage/opfs.js";
-import { renderMarkdown, firstSection, sectionHeadlines, topLevelBullets } from "../markdown.js";
+import { renderMarkdown, firstSection, sectionHeadlines, topLevelBullets } from "../../../core/docs/markdown.js";
 import { fillDemos } from "../demos.js";
 import { t, currentLang, onLangChange } from "../i18n.js";
 import { setIconLabel } from "../icons.js";

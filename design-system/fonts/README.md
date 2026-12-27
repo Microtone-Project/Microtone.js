@@ -216,6 +216,24 @@ python3 korean.py --chiron ChironHeiHKVF.otf        # refresh the hanja cut (a n
 every syllable has exactly one file, and that every ideograph in the app's
 sources is in `HANJA` — a new one fails it until it is added and cut.
 
+## Geist
+
+The wordmark in both apps, the product page's headings and the player's titles are
+Geist, at weights 400 to 900. `geist.py` cuts one file from the variable font,
+`core/fonts/geist.woff2` (43 KB): every character, because a song's title can be in
+any of its scripts, and the same layout features as Google's own files, without
+the stylistic sets. Until 2026-12-27 it came from Google Fonts, which now serves
+nothing to either app. The glyphs and widths are the ones Google served
+(compared at 400, 650 and 900 over all 604
+characters Google sends; only `¤` differs, by less than a unit).
+
+```sh
+python3 geist.py              # deterministic
+```
+
+`test/node/geist-font.test.js` checks the file, that both apps declare it, and
+that no page fetches a typeface from another company's server.
+
 ## Licence
 
 The fonts are under the [SIL Open Font License 1.1](OFL.txt), as their sources
@@ -233,10 +251,13 @@ Sources, as copied in on 2026-10-20:
 | `sources/ChironHeiHK-lu.otf` | cut from `ChironHeiHKVF.otf` 2.609 | (original: `6ae76cc51e033a8ba83d13b8261186706b6019a99ecdd8519500b5dda56ab53e`) |
 | `sources/OpenSans-VF.ttf` | `OpenSans[wdth,wght].ttf`, Open Sans 3.003 (google/fonts `ofl/opensans/` at `db398e70ce14`, copied 2026-11-05) | `36643644f318a812aab2d2ed3bb98f8cf0872527f835fe9398d95fe6b9adb878` |
 | `sources/OpenSans-Italic-VF.ttf` | `OpenSans-Italic[wdth,wght].ttf`, 3.003 | `fe269381e992f32e135801740998544d6235061e37c93ec067ad2be3edd5b17b` |
+| `sources/Geist-VF.ttf` | `Geist[wght].ttf`, Geist 1.800 (google/fonts `ofl/geist/` at `87a44ad3d453`, copied 2026-12-27) | `73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659` |
 | `sources/ChironHeiHK-hanja.otf` | cut from the same `ChironHeiHKVF.otf` 2.609 (2026-11-20) | — |
 | `sources/Pretendard-dynamic-subset.css` | `dist/web/variable/pretendardvariable-dynamic-subset.css` of npm `pretendard` 1.3.9 (tarball `0ffc240cee83be02520fb4ac1b2a0a51052b9d13506ade0ba90c591dbbb3bd53`), with the files `microtone-worker/fonts/korean/pretendard/` holds | — |
 
-Open Sans is © 2020 The Open Sans Project Authors under the OFL 1.1
+Geist is © 2024 The Geist Project Authors under the OFL 1.1
+(`sources/Geist-OFL.txt`, shipped as `core/fonts/Geist-OFL.txt`), with no Reserved
+Font Name. Open Sans is © 2020 The Open Sans Project Authors under the OFL 1.1
 (`sources/OpenSans-OFL.txt`, shipped as `microtone-worker/fonts/open-sans/OFL.txt`),
 with no Reserved Font Name. Pretendard is © 2021 Kil Hyung-jin under the OFL
 1.1 **with Reserved Font Name Pretendard** (`sources/Pretendard-OFL.txt`,

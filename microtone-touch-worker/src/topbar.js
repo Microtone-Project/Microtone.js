@@ -12,7 +12,7 @@
  *
  * Runs on a ResizeObserver over the bar and its controls — a turned phone,
  * a dragged splitter, "Section" becoming "Song" — and whenever a font
- * arrives (the mark is set in Geist, from Google Fonts), never per frame.
+ * arrives (the mark is set in Geist), never per frame.
  * Changing the mark resizes none of those, so it cannot feed back on itself.
  */
 export function fitBrand(bar, brand, spacer) {

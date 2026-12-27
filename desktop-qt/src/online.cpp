@@ -172,7 +172,8 @@ void Online::handle(const QHttpServerRequest &request, QHttpServerResponder &res
   // The answer is written when the site's arrives: the responder waits with
   // it (Qt keeps the connection for it, even should the page leave).
   auto held = std::make_shared<QHttpServerResponder>(std::move(responder));
-  connect(reply, &QNetworkReply::finished, this, [this, reply, held, token] {
+  const bool goodbye = verb == "DELETE" && path == u"/api/online/account";
+  connect(reply, &QNetworkReply::finished, this, [this, reply, held, token, goodbye] {
     reply->deleteLater();
     const QVariant code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
     if (!code.isValid()) {
@@ -185,6 +186,8 @@ void Online::handle(const QHttpServerRequest &request, QHttpServerResponder &res
     // Expired or ended elsewhere: a token the server no longer knows is no
     // token (unless a new one arrived meanwhile).
     if (status == 401 && !token.isEmpty() && token_ == token) keepToken({});
+    // The account is deleted, and the token was part of it.
+    if (goodbye && status == 204 && token_ == token) keepToken({});
     QHttpHeaders h = appHeaders();
     for (const char *name : kReturned) {
       if (reply->hasRawHeader(name)) h.append(QByteArrayView(name), reply->rawHeader(name));

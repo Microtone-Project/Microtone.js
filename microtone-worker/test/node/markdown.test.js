@@ -1,4 +1,4 @@
-// Item 30: the documentation viewer's Markdown renderer (src/ui/markdown.js).
+// Item 30: the documentation viewer's Markdown renderer (core/docs/markdown.js).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   renderMarkdown, extractToc, slug, firstSection, firstParagraph, sectionHeadlines,
   topLevelBullets,
-} from "../../src/ui/markdown.js";
+} from "../../core/docs/markdown.js";
 
 test("slug: stable, ascii-kebab, non-empty", () => {
   assert.equal(slug("0. Tracker terminologies"), "0-tracker-terminologies");
@@ -297,4 +297,10 @@ test("the docs' escaped pipes and indented diagrams render as written", () => {
     "TAUD_CONVERSION_NOTES.md", "TRACKER_QUIRKS.md", "MICROTONE_SKETCH_FORMAT.md", "TAUD_MOTIF_LANGUAGE.md", "PATCH_NOTES.md"]) {
     assert.doesNotMatch(renderMarkdown(assetText(file)), /<p> {4}/, file);
   }
+});
+
+test("a list whose items bring letters of their own is marked, for its bullets to go", () => {
+  assert.equal(renderMarkdown("- **(a)** one\n- **(b)** two"),
+    '<ul class="lettered"><li><strong>(a)</strong> one</li><li><strong>(b)</strong> two</li></ul>');
+  assert.equal(renderMarkdown("- **(a)** one\n- two"), "<ul><li><strong>(a)</strong> one</li><li>two</li></ul>");
 });

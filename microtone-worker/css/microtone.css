@@ -8,10 +8,9 @@
  * ══════════════════════════════════════════════════════════════════════ */
 
 /* Open Sans, the chrome's face, is served from fonts/ as static families, one
- * per width (the --ui-*font stacks below), not from Google Fonts: Google sends
- * the Linux desktop webview (its user agent reads as an old Safari) static
- * files at three named widths, so 86.67 and 96 never reached it. Geist (the
- * wordmark) still comes from Google Fonts: weights it serves to every agent. */
+ * per width (the --ui-*font stacks below). No typeface comes from another
+ * company's server: the app must look the same without a connection, and a
+ * visit is nobody else's business (the privacy policy says so). */
 @import url("../fonts/open-sans.css");
 /* Korean (fonts/korean.css, design-system/fonts/korean.py): Pretendard for
  * Hangul and the CJK punctuation, and "Microtone Hanja" for the few ideographs
@@ -19,7 +18,14 @@
  * own faces; their unicode-ranges keep them off every other character, and a
  * page fetches only the Pretendard files holding the syllables it shows. */
 @import url("../fonts/korean.css");
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400..900&display=swap');
+
+/* Geist, the wordmark and the product page's headings (core/fonts/, cut by
+ * design-system/fonts/geist.py; Microtone Touch declares it too). */
+@font-face {
+  font-family: "Geist";
+  src: url("../core/fonts/geist.woff2") format("woff2");
+  font-weight: 400 900; font-style: normal; font-display: swap;
+}
 
 /* ── MOTIF: Microtone's own faces (design-system/fonts, item 220) ────────
  * Chivo Mono rebuilt for four jobs, served from core/fonts/ (Microtone
@@ -3469,7 +3475,7 @@ button.nota-assign { font-size: 0.85rem; }
 .export-card-sub { font-size: 0.72rem; opacity: 0.8; text-align: center; }
 .export-opts { display: flex; gap: 1.2rem; align-items: baseline; flex-wrap: wrap; margin: 0.4rem 0 0.2rem; }
 .export-opts .modal-field { margin: 0.2rem 0; }
-.export-opts input[type="number"] { width: 5rem; }
+.export-opts .export-length { width: 5rem; }
 .export-hint { font-size: 0.8rem; margin: 0.15rem 0; }
 
 .smp-canvas { display: block; margin: 0.4rem 0; cursor: ew-resize; border: 1px solid var(--border); border-radius: var(--radius-sm); }
@@ -3775,6 +3781,26 @@ button.nota-assign { font-size: 0.85rem; }
 }
 .about-modal a { color: var(--accent); }
 .about-thanks { margin: 0.2rem 0 0; padding-left: 1.2rem; }
+
+/* ── the licence agreement (popups/agreement.js) ──
+   The text scrolls in a box of its own, so both buttons stay on screen. */
+.agreement-modal { width: min(46rem, calc(94vw / var(--ui-zoom, 1))); }
+.agreement-modal > p { margin: 0 0 0.7rem; }
+.agreement-text {
+  max-height: min(calc(62vh / var(--ui-zoom, 1)), 34rem);
+  overflow-y: auto;
+  padding: 0.3rem 1rem 0.6rem;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  line-height: 1.55;
+}
+.agreement-text h2 { margin: 1.1rem 0 0.4rem; font-size: 1.15rem; }
+.agreement-text h3 { margin: 1.2rem 0 0.3rem; font-size: 1rem; }
+.agreement-text :is(p, li) { margin: 0.45rem 0; }
+.agreement-text ul { margin: 0.4rem 0; padding-inline-start: 1.3rem; }
+.agreement-text ul.lettered { list-style: none; }
+.agreement-text a { color: var(--accent); }
 
 /* File tab: current project's song list */
 .files-songs-head { margin: 1.4rem 0 0.5rem; font-size: 1rem; color: var(--fg2); }

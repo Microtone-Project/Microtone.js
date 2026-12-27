@@ -82,13 +82,12 @@ test("every ideograph the app writes is in Microtone Hanja (or the note grids' M
     ...walk(new URL("translation/data/", WORKER), /\.json$/),
     ...walk(WORKER, /^[^/]+\.html$/),
     ...walk(new URL("design-system/docs/", REPO), /\.(html|js)$/),
+    ...walk(new URL("core/docs/", REPO), /\.md$/),
   ];
   assert.ok(files.length > 100, `scanned only ${files.length} files`);
   const have = new Set(HANJA);
   for (const { name, text } of files) {
-    // markdown.js's CJK test is a regex class (一-鿿), not text anyone reads.
-    const shown = name.endsWith("markdown.js") ? text.replace(/一-鿿/g, "") : text;
-    for (const [ch] of shown.matchAll(/[㐀-鿿豈-﫿]/g)) {
+    for (const [ch] of text.matchAll(/[㐀-鿿豈-﫿]/g)) {
       assert.ok(have.has(ch), `${name} writes ${ch}, which Microtone Hanja lacks: add it to HANJA in design-system/fonts/korean.py and rebuild`);
     }
   }

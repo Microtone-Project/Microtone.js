@@ -252,7 +252,8 @@ Every number field and dropdown in the panels is a value between two buttons:
 - **`–` / `+`** step the number, **`◄` / `►`** move through a list; hold either and it repeats, faster the longer you hold. An arrow greys out at the end of its list.
 - **The middle is a real field.** Click it and type, or use **↑ / ↓** on a number; click a dropdown and its full list opens. The value sits centred between the two buttons, and shuffles left only when it is too long for the box — so what gets cut off is the end of it, never the start.
 - **Hex is understood everywhere a number is.** Type `$FF` or `0xFF` into any spinner and it becomes 255 — handy when the annotation beside the field, the effect argument you are matching, or the pattern you are reading it off is written in hex. The box settles on the decimal it landed on, and `–` / `+` step from a hex value just as readily. A sign goes in front of either spelling (`-$10`). Anything that is not a number at all leaves the field as it was rather than quietly becoming zero.
-- **Pitch fields also take cents and ratios.** Wherever a field holds an interval or a detune — an instrument's detune, a layer's or an FM operator's, the notation maker's cents, the chord maker's raw offset — you can type it the way you think of it: `700c` for 700 cents, `3/2` (or `3:2`) for a just fifth, `-5/4` for a major third down, or `$100` / `0x100` in hex. A plain number still means whatever the box shows, cents in a cents box. These fields hold the 65536 steps per octave the note column does: hex counts those steps (`$095C0` is the fifth, `$100` a 256th of an octave), and cents and ratios go straight onto the nearest of them, so `5/4` lands within 0.002 cent of a just major third.
+- **Pitch fields also take cents, ratios and monzos.** Wherever a field holds an interval or a detune — an instrument's detune, a layer's or an FM operator's, the notation maker's cents, the chord maker's raw offset — you can type it the way you think of it: `700c` for 700 cents, `3/2` (or `3:2`) for a just fifth, `-5/4` for a major third down, `[-1 1>` for the fifth again as a monzo, or `$100` / `0x100` in hex. A plain number still means whatever the box shows, cents in a cents box. These fields hold the 65536 steps per octave the note column does: hex counts those steps (`$095C0` is the fifth, `$100` a 256th of an octave), and cents, ratios and monzos go straight onto the nearest of them, so `5/4` lands within 0.002 cent of a just major third.
+- **A monzo** writes a ratio as the powers of the primes 2, 3, 5, 7, 11 and so on, in that order, between `[` and `>`: `[-1 1>` is 2⁻¹ × 3 = 3/2, `[-2 0 1>` is 5/4, `[-2 0 0 1>` is 7/4 and `[0 0 -1 1>` is 7/5. Every number is a whole one, and zeros at the end change nothing: `[-1 1 0 0>` is still 3/2. Commas may stand between the numbers and `⟩` may close it, so one copied from the Xenharmonic Wiki can be pasted as it is, and a minus sign in front of the bracket goes down by that interval. It works wherever a ratio does, and saves the long division when a comma has hundreds of factors.
 - **Some fields read in one unit and step in another**, because the file stores something else. An envelope segment shows **seconds** and steps one storable length at a time; a metainstrument layer's mix shows **decibels** and steps one mix level, with the raw byte beside it; a layer's detune shows **cents** and steps a whole degree of the song's own notation; a layer's or a zone's volume range shows **note volumes** (0–255) but the file keeps it in steps of four, so the low end reads the first volume of its step, the high end the last, and ∓ moves a whole step. A **pitch** — a fixed pitch, a layer's or a zone's pitch range, the pitch-pan centre — reads as its count of 65536-TET steps in hex (`$50000` is C4, never with a point), takes the same count as a plain decimal (`327680`) or a note name (`C-4`), and steps a degree of the song's notation. The top of a range is the last step inside it: a note name or a step lands on the last of the sixteen steps its note word names (`C-4` as a top is `$5000F`), and a typed number is taken as it stands. An instrument's **detune** reads in **cents** and steps the same way; the **sample pointer** reads in hex; and in SoundFont filter mode the **cutoff** reads in **Hz** (and takes `1.2k`) and steps a semitone, while the **resonance** and an Advanced Edit zone's **attenuation** read in **dB**. Typing works in whatever the box shows, and the value settles on the nearest one the file can hold.
 
 ### Several views at once
@@ -490,6 +491,7 @@ three in turn, one a tick. Each box takes any of these:
 | `7` | Seven steps of the notation the note is written in (semitones in 12-TET) |
 | `386c` | Cents |
 | `5/4` | A ratio |
+| `[-2 0 1>` | A ratio as a monzo, the powers of 2, 3, 5 and so on: 5/4 again |
 | `$5550` | 65536-TET steps, in hexadecimal |
 | `0` | The note itself |
 
@@ -1373,7 +1375,7 @@ editing a shared pattern changes every place it plays.
 
 - **▶ Preview** plays just this pattern in a loop-free scratch cue.
 - **Duplicate** copies the pattern into a fresh slot.
-- **Transpose…** shifts every note, notation-aware: the fine unit is semitones or steps depending on the preset, the coarse unit octaves (or periods for non-octave tunings). Percussion instruments and sentinels are skipped. Its **Mode** is *Chromatic* (every note moves by exactly the interval) or *Harmonic*, described below. Tick **Raw 65536-TET steps** to ignore the tuning system: the two fields become one, the shift in 65536-TET steps (65536 is an octave; hex, `700c` and `3/2` work too), with the cents it makes shown beside it. A song with no tuning table starts with it ticked.
+- **Transpose…** shifts every note, notation-aware: the fine unit is semitones or steps depending on the preset, the coarse unit octaves (or periods for non-octave tunings). Percussion instruments and sentinels are skipped. Its **Mode** is *Chromatic* (every note moves by exactly the interval) or *Harmonic*, described below. Tick **Raw 65536-TET steps** to ignore the tuning system: the two fields become one, the shift in 65536-TET steps (65536 is an octave; hex, `700c`, `3/2` and `[-1 1>` work too), with the cents it makes shown beside it. A song with no tuning table starts with it ticked.
 
   **Harmonic transpose** is the arranger's harmoniser. Say how far the *first* note of the passage should move (up 4 semitones, say), and every other note moves the same number of steps *along the scale it is in*. In C major, C goes up to E, but D goes to F rather than F♯, and B goes to D. A third stays a third, major or minor as the key decides. The scale is never something you pick. It is read from the passage and from everything sounding with it in the other lanes, so the following happen without being asked for:
   - A melody on C D E G A, which fits C major and G major alike, is settled by the accompaniment. If F sounds, D goes to F; if F♯ sounds, D goes to F♯.
@@ -1921,8 +1923,8 @@ note 2 counts degrees of the song's tuning and note 3 is a number you typed:
 
 - **Just** — a named just interval, chosen from a list that shows each one's ratio and its size in cents (a perfect fifth is `3:2 · +702¢`). Always available, whatever the song is tuned to.
 - **Degrees** — a signed count of degrees of *the song's own pitch table*, so the choices multiply with the tuning: 4 degrees is a major third in 12-TET and a whole tone in 24-TET. Counts wrap into the next period, and negative counts go down. On a notation with an absolute table (ProTracker) the count clamps at the ends, because those ends are every note it can express.
-- **Ratio ×** — a playback ratio typed as a decimal: `2.0` is an octave up, `1.9632` is whatever `1.9632` is.
-- **65536-TET** — a raw offset in 65536-TET steps, the steps the note column counts in; `65536` (or `$10000`) is an octave, so `$1000` is a sixteenth of one. Cents (`700c`) and ratios (`3/2`) land on the nearest step.
+- **Ratio ×** — a playback ratio typed as a decimal: `2.0` is an octave up, `1.9632` is whatever `1.9632` is. `3/2`, `3:2` and the monzo `[-1 1>` are worked out for you.
+- **65536-TET** — a raw offset in 65536-TET steps, the steps the note column counts in; `65536` (or `$10000`) is an octave, so `$1000` is a sixteenth of one. Cents (`700c`), ratios (`3/2`) and monzos (`[-1 1>`) land on the nearest step.
 
 **oct** shifts that note by whole octaves on top of its mode, and **dB** sets
 its level in the mix.
@@ -3281,7 +3283,7 @@ current state of it.
 Under the browser's own list, **Online projects** keeps the few songs you are
 working on with your [SceneID](https://id.scene.org/) account, so you can pick
 one up again in another browser or on another computer. It is a desk, not an
-archive: there are **8 slots** of up to **10 MB** each — far more than a
+archive: there are **8 slots** of up to **20 MB** each — far more than a
 project needs — and finished songs belong on your own disk as well. Online
 projects are associated with your SceneID account and remain available while
 your account remains active.
@@ -3294,6 +3296,7 @@ your account remains active.
 - **Save As…** always makes a copy in this browser, and the project then belongs to the browser again.
 - If a save cannot reach the server, nothing is lost: the project stays open and unsaved, and **Save As…** keeps a copy in the browser meanwhile.
 - **Sign out** ends the session in this browser only.
+- **Delete account…**, under the list, deletes the account itself: every online project and every sketch from Touch, and the sign-ins on all your devices. It asks first and names what goes, but there is no way back, so download what you want to keep. What is in this browser stays, and so does your SceneID, which belongs to [scene.org](https://id.scene.org/privacy-policy/). If you sign in with it again, you start with an empty account.
 
 ### Import and export
 
@@ -3301,13 +3304,13 @@ your account remains active.
 - **Import MIDI…** — compile a MIDI file and save the result straight into OPFS, in the folder on show.
 - **Demo songs…** — open one of the bundled projects; see [Demo songs](#demo-songs).
 - **Export ⬇** — download the project as a `.taud` file.
-- **Export audio…** — render the current song offline through the same engine. Pick a target from the pictures, a sample rate and a maximum length (songs that never HALT stop at the cap). Every target is the same song re-rendered, not a downmix stage bolted on the end:
+- **Export audio…** — render the current song offline through the same engine. Pick a target from the pictures and a sample rate. A song that ends with a HALT is rendered to its end. For one that never does, the dialog also asks for the **Length**, in minutes and seconds, and starts it at the time in which everything has played once: the intro and one time round the loop. A WAV file holds 4 GB at most, so a surround file at a high sample rate may have to be shorter; the dialog says so. A song that neither loops nor has a HALT plays on in silence once it is over: the dialog warns you of it, and names the cue that wants a HALT. Every target is the same song re-rendered, not a downmix stage bolted on the end:
   - **Stereo** — the ordinary file, in one of two **Bit depths**. **Clean** (the default) is 16-bit with a light dither, so a quiet fade stays smooth instead of breaking into steps. **Gritty** is 8-bit through the Taud device's own noise-shaped dither — the sound the format's player makes, and at 48 kHz the very same bytes. For a surround song you also choose how it comes down to two channels: **Fold** (the safe choice for speakers) or **Binaural** (keeps height and front/back, for headphones).
   - **Quadraphonic / 5.1 / 7.1** — 24-bit speaker feeds at ITU angles, with the channel mask and ADM metadata a DAW needs to know which channel is which. The LFE is left silent; there is no bass management here, and a mastering engineer will want to do that themselves.
   - **Ambisonic 1st / 2nd / 3rd order** — 24-bit AmbiX B-format (ACN order, SN3D normalisation) with ADM HOA metadata, saved as `<name>.ambix.wav`. This is the only export that keeps the full sphere: the listener's own decoder places it on whatever they have, headphones included. Higher orders are sharper and larger — third order is sixteen channels.
   - Your [mastering chain](#mastering-f6) comes with every one of these. Stereo gets the master you hear; a multichannel target gets a *multichannel master* instead — identical filtering and gain on every channel, one compressor and one limiter linked across all of them, and the width as surround width on an ambisonic file (skipped for speaker layouts). The dialog says so when the song has a chain.
   - Height only survives into B-format. A speaker layout spreads an overhead source evenly around the ring (it has nowhere else to go), and stereo folds it toward the centre. A stereo song can still be exported to any of these; it is simply promoted to the planar model first, which sounds the same for ordinary panning.
-- **Export stems…** — render the song into one 24-bit 48 kHz mono WAV per track, delivered as a single ZIP. A filename prefix is required; tracks come out as `<prefix>_01_<name>.wav`. Choose how they are arranged:
+- **Export stems…** — render the song into one 24-bit 48 kHz mono WAV per track, delivered as a single ZIP. A filename prefix is required; tracks come out as `<prefix>_01_<name>.wav`. The dialog asks for a **Length** only where **Export audio…** does. Choose how they are arranged:
   - **Per instrument** (default) — one track per instrument as it appears in the pattern. A percussion instrument is split further, one track per kit piece, so kicks, snares and hats arrive separately; a drum layered from several sub-instruments stays on one track.
   - **Per lane** — one track per lane. Note-off ghosts and layered notes follow the lane that spawned them.
 - Stem tracks are **dry**: every volume is baked in (note and lane volume, envelopes, fadeout, instrument volume, song global/mixing/master volume) but panning is not, so a hard-panned part arrives at full level and you re-pan it in your DAW. Because panning is left out, the tracks do not sum back to the stereo mix, and the Amiga post-mix filter (a mix-stage effect) is not applied to them. Nothing is dithered — 24 bits sit well below the engine's own noise floor.
@@ -4318,7 +4321,15 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 ## About
 
 Microtone is free software, distributed under the terms of the GNU General Public License
-version 3. Source, issues and discussion:
+version 3. When it first starts it also shows an agreement about the rest: the price, updates,
+refunds, online projects and the name. There is one for the [browser](docs.html#eula-web), one
+for the [desktop app](docs.html#eula-desktop) and one for [Touch](docs.html#eula-touch), each in
+English and Korean. Accept it once,
+and you are asked again only when its text changes. The desktop app notes that in `config.toml`,
+the website in a cookie: clearing the site's data brings the question back, and some browsers,
+Safari among them, may forget it after a week without a visit. **About** links to the agreement
+at any time, and to the [privacy policy](docs.html#privacy), which says what the websites and apps
+learn about you, why, and how to delete it. Source, issues and discussion:
 [github.com/curioustorvald/Microtone.js](https://github.com/curioustorvald/Microtone.js)
 — you can support development via
 [Ko-fi](https://ko-fi.com/curioustorvald), [PayPal](https://paypal.me/curioustorvald) or

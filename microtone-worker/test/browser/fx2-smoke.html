@@ -192,6 +192,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
   store.record = false;
 
   // ── 6. the Patterns view: per column, and the panes get wider ───────────
+  runFx2Item(store, "fx2Hide", 2); // the lane's own setting, which no all-lanes switch takes back
   store.setAllFx2(false);
   await sleep(40);
   doc.querySelector('[data-view="pattern"]').click();

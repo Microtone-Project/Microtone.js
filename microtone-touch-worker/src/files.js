@@ -58,8 +58,9 @@ async function localEntries() {
   }));
 }
 
-/** → { st, entries, limit }; `entries` is null when there is no list to
- *  show (no online sketches here, or not signed in). Throws OnlineError
+/** → { st, entries, limit, others }; `entries` is null when there is no list
+ *  to show (no online sketches here, or not signed in), and `others` counts
+ *  the account's projects, which only Microtone lists. Throws OnlineError
  *  when the listing fails. */
 async function onlineEntries() {
   const st = await online.status();
@@ -68,7 +69,7 @@ async function onlineEntries() {
   const entries = projects.filter((p) => online.isSketchName(p.name)).map((p) => ({
     where: "online", id: p.id, name: shownName(p.name), modified: p.modified, size: p.size,
   })).sort((a, b) => new Date(b.modified) - new Date(a.modified));
-  return { st, entries, limit: sketchLimit };
+  return { st, entries, limit: sketchLimit, others: projects.length - entries.length };
 }
 
 /** What a row says of a sketch besides its name: how many sections it has
@@ -240,6 +241,36 @@ function deleteSheet(ctx, entry, changed) {
   };
 }
 
+/** Delete the online account: every project and sketch in it, Microtone's
+ *  too, and every sign-in. */
+function deleteAccountSheet(ctx, others, changed) {
+  const open = ctx.home()?.where === "online";
+  const body = showSheet(ctx, `
+    <h2>${tHtml("account.title")}</h2>
+    <p>${tHtml("account.body")}${others ? ` ${esc(plural("account.projects", others))}` : ""}</p>
+    <p>${tHtml("account.stays")}${open ? ` ${tHtml("delete.stillOpen")}` : ""}</p>
+    <div class="row actions">
+      <button class="tbtn cancel" value="close">${tHtml("sheet.cancel")}</button>
+      <button type="button" class="tbtn primary" data-act="delete-account">${tHtml("account.confirm")}</button>
+    </div>
+    <p class="err" data-err hidden></p>`);
+  body.querySelector('[data-act="delete-account"]').onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      await online.deleteAccount();
+      if (ctx.home()?.where === "online") ctx.homeGone();
+      ctx.sheet.close();
+      ctx.toast(t("account.done"));
+      changed();
+    } catch (err) {
+      const msg = body.querySelector("[data-err]");
+      msg.hidden = false;
+      msg.textContent = message(err.code ?? "offline");
+      e.target.disabled = false;
+    }
+  };
+}
+
 // ── the Load… sheet ──────────────────────────────────────────────────────────
 
 let loadGen = 0;
@@ -385,6 +416,7 @@ export class FilesPanel {
     if (gen !== this.gen.online) return;
     this.entries.online = r.entries ?? [];
     this.st = r.st;
+    this.others = r.others;
     if (!r.st.available) {
       return this.column("online", {
         body: `<p class="files-note">${tHtml("files.unavailable")}</p>`,
@@ -401,7 +433,8 @@ export class FilesPanel {
       aside: `<button type="button" class="tbtn" data-act="signout">${tHtml("files.signOut")}</button>`,
       body: `<p class="files-note files-who">${tHtml("files.signedInAs", { name: html(`<b>${esc(r.st.user?.name ?? t("files.you"))}</b>`) })}</p>${r.entries.length
         ? `<ul class="files-list">${rowsHtml(r.entries, this.ctx, { more: true })}</ul>`
-        : `<p class="files-note">${tHtml("files.noneOnline")}</p>`}`,
+        : `<p class="files-note">${tHtml("files.noneOnline")}</p>`}
+        <div class="files-note files-account"><button type="button" class="tbtn" data-act="delete-account">${tHtml("account.delete")}</button></div>`,
     });
   }
 
@@ -414,6 +447,7 @@ export class FilesPanel {
     const a = e.target.closest("[data-act]")?.dataset.act;
     if (a === "retry") this.refreshOnline();
     else if (a === "signin") offerSignIn(this.ctx, this.st, { then: () => { this.ctx.sheet.close(); this.refreshOnline(); } });
+    else if (a === "delete-account") deleteAccountSheet(this.ctx, this.others, changed);
     else if (a === "signout") online.signOut().catch(() => {}).finally(() => this.refreshOnline());
   }
 }

@@ -25,6 +25,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { launchChromium, startTestServer, sleep } from "./chromium.js";
+import { agreeInBrowser } from "./agreed.js";
 import tracker from "./shots/tracker.js";
 import touch from "./shots/touch.js";
 
@@ -81,6 +82,7 @@ function shown(file) {
 async function capture(shot) {
   const viewport = { ...app.viewport, ...shot.viewport };
   await cdp.send("Storage.clearDataForOrigin", { origin: server.origin, storageTypes: "all" });
+  await agreeInBrowser(cdp, server.origin, app.agreement);
   await cdp.send("Emulation.setDeviceMetricsOverride", viewport);
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: !!viewport.mobile, maxTouchPoints: 5 });
 

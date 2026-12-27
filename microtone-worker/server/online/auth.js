@@ -190,6 +190,11 @@ export async function replaceSession(request, env, userId) {
 /** POST /auth/logout — forget this session, here and in the browser. */
 export async function signOut(request, env) {
   await dropSession(request, env);
+  return signedOut();
+}
+
+/** The answer that ends this browser's part of a session: its cookie goes. */
+export function signedOut() {
   const res = new Response(null, { status: 204 });
   res.headers.append("set-cookie", `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
   return res;

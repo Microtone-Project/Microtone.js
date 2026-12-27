@@ -286,15 +286,14 @@ function fxLayout(effect, arg, pairedOp = 0) {
     case 35:
       // Z: $F multiplexes to funk repeat, whose argument is TWO fields — item
       // 163's walk selector and the ladder speed it drives. $D is the plumbing
-      // commands, whose next nibble picks the command too: $D000 and $D100 are
-      // all command, $D110 and $D111 end in a switch's off and on, $DFxx has a
-      // tick, any other is RESERVED and does nothing.
+      // commands: the next nibble, which picks one, is field 1, and what it
+      // takes is field 2 ($D1xx, $DFxx). $D0xx takes nothing, and any other is
+      // RESERVED and does nothing.
       // Every other selector is one 12-bit field: $E's the note's fadeout
       // (item 345), the rest the spatial slide's speed.
       if ((arg & 0xf000) === 0xd000) {
-        if (arg === 0xd000 || arg === 0xd100) return "oooo";
-        if ((arg & 0xfffe) === 0xd110) return "ooo1";
-        return (arg & 0xf00) === 0xf00 ? "oo11" : "o...";
+        const sel = (arg >> 8) & 0xf;
+        return sel === 0x0 ? "o1.." : sel === 0x1 || sel === 0xf ? "o122" : "o...";
       }
       return (arg & 0xf000) === 0xf000 ? "o122" : "o111";
     case 29: {

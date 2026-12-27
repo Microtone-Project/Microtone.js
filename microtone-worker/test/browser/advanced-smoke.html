@@ -95,6 +95,16 @@ const setLamp = (b, on) => { if (lampOn(b) !== !!on) b.click(); };
     !!iv.panel.querySelector(".adv-head");
   log(`undo restores + panel stays advanced: ${t5 ? "ok" : "FAIL"}`);
 
+  // A redraw leaves the panel where it was, at its very end too.
+  win.document.querySelector('#tabs button[data-view="instruments"]').click(); // laid out, to have a scroll
+  await new Promise((r) => setTimeout(r, 60));
+  iv.panel.querySelector(".adv-main").scrollTop = 1e6;
+  const endWas = iv.panel.querySelector(".adv-main").scrollTop;
+  iv.renderPanel();
+  await new Promise((r) => setTimeout(r, 60));
+  const endNow = iv.panel.querySelector(".adv-main").scrollTop;
+  log(`a redraw keeps the scroll at the end (${endWas}→${endNow}): ${endWas > 0 && endNow === endWas ? "ok" : "FAIL"}`);
+
   // Vel lo/hi read note volumes (0…255) over the record's 0…63: a typed 130
   // is in step 32 (128…131), so the record takes 32 and the field 128; the
   // list row reads the same units.
@@ -346,8 +356,7 @@ const setLamp = (b, on) => { if (lampOn(b) !== !!on) b.click(); };
   store.undo.undo(); store.undo.undo(); store.undo.undo();  // the drag + two appends
   store.undo.undo(); store.undo.undo(); store.undo.undo();  // node edits + the override
 
-  const pass = t1 && t2 && t3 && t4 && t5 && t6 && t7 && t8 && t9 && t10 && t11 &&
-    t12 && t13 && t14 && t15 && t16 && t17 && t18 && t19 && t20 && t21;
+  const pass = !/: FAIL$/m.test(document.getElementById("out").textContent);
   log(pass ? "RESULT: PASS" : "RESULT: FAIL");
  } catch (err) {
   log(`RESULT: ERROR ${err.message}\n${err.stack}`);

@@ -78,24 +78,26 @@ function recorder(ctx) {
   // Lane 0 only: GUTTER_W(76) .. GUTTER_W + COL_W(176) — the next column's
   // note cell starts right after, and would otherwise leak into the row sets.
   const ch0 = rec.calls.filter((c) => c.x >= 76 && c.x < 76 + 176);
-  const rowOf = (c) => Math.round((c.y - 58 - 8) / 16); // HEADER_H, ROW_H
+  const rowOf = (c) => Math.round((c.y - timeline.headerH() - timeline.rowH() / 2) / timeline.rowH());
   const at = (row) => ch0.filter((c) => rowOf(c) === row);
 
   const t1 = at(1), t2 = at(2), t3 = at(3);
   const inkOf = (cells, text) => cells.find((c) => c.text === text)?.ink;
+  // the opcode and its argument are drawn apart: what the row reads, left to right
+  const lineOf = (cells) => [...cells].sort((a, b) => a.x - b.x).map((c) => c.text).join("");
 
   check(inkOf(t1, "05") === DITTO, "row 1 instrument ghosted", `ink=${inkOf(t1, "05")}`);
   // vol/pan paint as [symbol][2 digits] since item 87; a plain SET draws no
   // symbol at all, so the ghosted text is the bare argument.
   check(inkOf(t1, V20) === DITTO, "row 1 volume ghosted", `ink=${inkOf(t1, V20)}`);
   check(inkOf(t1, P10) === DITTO, "row 1 pan ghosted", `ink=${inkOf(t1, P10)}`);
-  check(t1.some((c) => c.text === "70102"), "row 1 keeps its own visible 7$llrr command");
-  check(!t1.some((c) => c.text === "10123"), "the arming row's fx is NOT overpainted by a ghost");
+  check(lineOf(t1).includes("70102"), "row 1 keeps its own visible 7$llrr command");
+  check(!lineOf(t1).includes("10123"), "the arming row's fx is NOT overpainted by a ghost");
 
   check(inkOf(t2, "09") !== DITTO && !!inkOf(t2, "09"), "row 2's explicit instrument keeps its own ink",
     `ink=${inkOf(t2, "09")}`);
-  check(inkOf(t2, "10123") === DITTO, "row 2's blank fx column shows the ghosted effect",
-    `ink=${inkOf(t2, "10123")}`);
+  check(lineOf(t2.filter((c) => c.ink === DITTO)).includes("10123"), "row 2's blank fx column shows the ghosted effect",
+    lineOf(t2));
   check(inkOf(t2, V20) === DITTO, "row 2 volume ghosted");
 
   check(t3.every((c) => c.ink !== DITTO), "row 3 (outside the region) has no ghost ink");

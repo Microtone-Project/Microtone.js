@@ -123,8 +123,8 @@
         const landed = imp.samples[0].ptr;
         ok(landed + 4096 <= list[0].ptr || landed >= list[0].ptr + LEN,
           `b2 …and lands OUTSIDE the region (${landed} vs ${list[0].ptr}..${list[0].ptr + LEN})`);
-        ok(regions.largestFreeRun(store.doc.sampleList().flatMap(
-          (e) => [{ ptr: e.ptr, len: e.len }]), list) < 8388608 - LEN,
+        const spans = store.doc.sampleList().map((e) => ({ ptr: e.ptr, len: e.len }));
+        ok(regions.largestFreeRun(spans, list) <= regions.largestFreeRun(spans, []) - LEN,
           "b3 the free-run figure the import dialog quotes counts the region as used");
 
         // ── the list, and selecting the region ──

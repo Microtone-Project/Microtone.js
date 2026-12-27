@@ -190,9 +190,14 @@ function sample(curves, f) {
   return dense.map((t) => [t, f(t)]);
 }
 
+/** Errors nearer than this are one error. Points on a straight line miss by
+ *  nothing but rounding, and the last digit of Math.exp or Math.log10 is each
+ *  browser's own: left to choose, it gives every host other nodes. */
+const SAME_ERROR = 1e-9;
+
 /** At most `max` points of `pts`, dropping the one that matters least each
- *  time (by `err`) — never one that would leave a step longer than a node can
- *  last. */
+ *  time (by `err`; the first of equals) — never one that would leave a step
+ *  longer than a node can last. */
 function simplify(pts, max, err) {
   const p = [];
   for (let i = 0; i < pts.length; i++) {
@@ -211,7 +216,7 @@ function simplify(pts, max, err) {
       const [t0, v0] = p[i - 1], [t1, v1] = p[i], [t2, v2] = p[i + 1];
       if (t2 - t0 > 0.98 * MF_MAX) continue;
       const e = err(v1, t2 > t0 ? v0 + (v2 - v0) * (t1 - t0) / (t2 - t0) : v2);
-      if (e < be) { be = e; bi = i; }
+      if (e < be - SAME_ERROR) { be = e; bi = i; }
     }
     if (bi < 0) break;
     p.splice(bi, 1);

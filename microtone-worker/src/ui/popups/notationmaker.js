@@ -41,7 +41,7 @@ import { pickFile, download } from "../../storage/import-export.js";
 import { setSectionOp } from "../../doc/ops.js";
 import { noteGlyph } from "../components/noteglyph.js";
 import { showKeymapMaker } from "./keymapmaker.js";
-import { mapSpinner } from "../components/spinner.js";
+import { enhanceControls, mapSpinner } from "../components/spinner.js";
 import { fineCentsMap } from "../spinmaps.js";
 import { MOTIF, motifCells } from "../../../core/fonts/motifglyphs.js";
 import {
@@ -595,7 +595,10 @@ export function showNotationMaker(store, { jam = null } = {}) {
       ed.appendChild(add);
 
       // item 72.2 — put the user back where they were (scrollTop self-clamps if
-      // the table shrank, so a removed degree can't strand the view).
+      // the table shrank, so a removed degree can't strand the view). The
+      // spinner groups are built first: they make the rows taller, and a view
+      // put back before that is moved on by about a row.
+      enhanceControls(wrap);
       wrap.scrollTop = prevScroll;
       restoreFocus();
     }

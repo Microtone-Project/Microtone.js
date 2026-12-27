@@ -228,7 +228,6 @@ export function buildTokens(root = ROOT) {
         ...parseFontFaces(css, TRACKER_CSS),
         ...parseOpenSans(read(OPEN_SANS_CSS)),
         ...parseKorean(read(KOREAN_CSS)),
-        { family: "Geist", hosted: "Google Fonts", weight: "400 900" },
       ],
       families: {
         display: "\"Geist\", sans-serif",

@@ -124,7 +124,6 @@ test("no page picks a face through a font variation, or names Open Sans past its
     const code = /\.css$/.test(name) ? uncomment(text) : text;
     assert.doesNotMatch(code, /font-variation-settings\s*:|fontVariationSettings|font-optical-sizing\s*:/,
       `${name} uses a font variation — the chrome's fonts are static; use a --ui-*font token`);
-    assert.doesNotMatch(code, /fonts\.googleapis\.com\/[^"')]*Open\+Sans/, `${name} fetches Open Sans from Google Fonts`);
     for (const m of code.matchAll(/"Open Sans[^"]*"/g)) {
       const line = code.slice(code.lastIndexOf("\n", m.index) + 1, code.indexOf("\n", m.index));
       assert.match(line, /^\s*--ui(?:-\w+)?-font:/, `${name} names ${m[0]} outside its token: ${line.trim()}`);

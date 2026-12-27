@@ -47,6 +47,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { agreeInFolder } from "../../microtone-worker/tools/agreed.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const args = process.argv.slice(2);
@@ -125,6 +126,7 @@ function processesWith(name, value) {
 const USER = "mt-update-test";
 
 // ── the app and its page ──
+await agreeInFolder(join(work, "Microtone"));
 let app = null;
 async function launch(executable, env) {
   const full = { ...process.env, USER, USERNAME: USER, QTWEBENGINE_REMOTE_DEBUGGING: String(debugPort),

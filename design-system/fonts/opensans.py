@@ -134,12 +134,12 @@ def instance(src: Path, wdth: float, weight: int) -> TTFont:
     return font
 
 
-def subset_woff2(font: TTFont, unicodes: set[int]) -> bytes:
+def subset_woff2(font: TTFont, unicodes: set[int], features: tuple[str, ...] = ("*",)) -> bytes:
     buf = io.BytesIO()
     font.save(buf)
     f = TTFont(io.BytesIO(buf.getvalue()), recalcTimestamp=False)
     opts = subset.Options()
-    opts.layout_features = ["*"]          # tnum, kern, the lot
+    opts.layout_features = list(features)  # tnum, kern, the lot
     opts.name_IDs = ["*"]
     opts.name_languages = ["*"]
     opts.notdef_outline = True

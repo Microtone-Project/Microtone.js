@@ -79,7 +79,7 @@ window.addEventListener("error", (e) => log("ERROR: " + e.message));
   log(`defrag button=${hasDefrag} packedNoop=${packedNoop} holes ${holesBefore}→${holesAfter} step=${defragStep} undo=${poolBack}`);
   const ok = hasBtns && patStep && removedUnused && patUndone &&
     hasDefrag && packedNoop && holesBefore > 0 && holesAfter === 0 && defragStep && poolBack;
-  log(ok ? "PASS item 60 Project housekeeping (patterns) + item 178 defrag" : "FAIL");
- } catch (e) { log("THROW: " + (e && e.stack || e)); }
+  log(ok ? "RESULT: PASS item 60 Project housekeeping (patterns) + item 178 defrag" : "RESULT: FAIL");
+ } catch (e) { log("THREW: " + (e && e.stack || e)); }
 })();
 </script>

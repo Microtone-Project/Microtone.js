@@ -19,13 +19,14 @@
 // but that one page answers without the app's per-launch token (a forged
 // return is refused); projects go through the proxy (create, list, read back
 // byte for byte, save, a conflict, rename, delete); a new start is still
-// signed in; signing out forgets the token; and with no server the page says
-// "offline". Exit 0: all of that.
+// signed in; signing out forgets the token, and so does deleting the account; and
+// with no server the page says "offline". Exit 0: all of that.
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agreeInFolder } from "../../microtone-worker/tools/agreed.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const args = process.argv.slice(2);
@@ -89,6 +90,8 @@ chmodSync(browser, 0o755);
 const out = { work, checks: {} };
 const check = (name, ok, detail) => { out.checks[name] = ok ? "ok" : `FAIL ${JSON.stringify(detail)}`; };
 let app = null;
+
+await agreeInFolder(join(work, "Microtone"));
 
 /** A CDP page of the running app: evaluate(expression) → its value. */
 async function launch(site) {
@@ -206,6 +209,18 @@ try {
   await page.evaluate(`(async () => { ${ONLINE} await o.signOut(); })()`);
   const signedOut = await status(page);
   check("signing out forgets the token", !signedOut?.signedIn && tokenFile() === null, { signedOut, file: tokenFile() });
+
+  await page.evaluate(`fetch(window.__MICROTONE_NATIVE__.online.signIn, { method: "POST" })`);
+  for (let i = 0; i < 60 && !(await status(page))?.signedIn; i++) await sleep(500);
+  const hadToken = tokenFile() !== null;
+  const goodbye = await page.evaluate(`(async () => { ${ONLINE}
+    await o.create("goodbye.taud", new Uint8Array(await (await fetch("/assets/demo_projects/Eighth.taud")).arrayBuffer()));
+    await o.deleteAccount();
+    return "done";
+  })().catch((e) => String(e))`);
+  const deleted = await status(page);
+  check("deleting the account does too", hadToken && goodbye === "done" && !deleted?.signedIn && tokenFile() === null,
+    { hadToken, goodbye, deleted, file: tokenFile() });
   await quit(page);
 
   page = await launch("http://127.0.0.1:9");  // nothing listens there

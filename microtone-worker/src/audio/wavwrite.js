@@ -82,17 +82,34 @@ export function quantisePcm(f32, count, bits) {
   return out;
 }
 
+/** The most samples' bytes a WAV file holds: its sizes are 32-bit, and a MiB is
+ *  left for the header and the ADM chunks. */
+export const WAV_MAX_DATA = 2 ** 32 - 2 ** 20;
+
+/** How many bytes a WavWriter gathers before it packs them, unless told (`packBytes`). */
+const PACK_BYTES = 32 << 20;
+
 /**
  * Streaming WAV writer. `push` takes interleaved floats; `finish` returns the
  * file as an array of byte blocks (hand it straight to a Blob), so a long
  * export never needs one contiguous allocation.
+ *
+ * `quantise(f32, frames)` → bytes stands in for the plain rounding (the stereo
+ * file's dithers). `pack(blocks)`, where the host gives one, makes one part of
+ * many blocks as they come: a page packs them into Blobs, which the browser can
+ * keep on disk, so a file of gigabytes is not held in the page's memory.
  */
 export class WavWriter {
-  constructor({ channels, sampleRate, bits = 24, mask = null }) {
+  constructor({ channels, sampleRate, bits = 24, mask = null, quantise = null, pack = null, packBytes = PACK_BYTES }) {
     this.channels = channels;
     this.sampleRate = sampleRate;
     this.bits = bits;
     this.mask = mask;
+    this.quantise = quantise;
+    this.pack = pack;
+    this.packBytes = packBytes;
+    this.packed = [];
+    this.looseBytes = 0;
     this.blocks = [];
     this.dataBytes = 0;
     this.frames = 0;
@@ -100,17 +117,23 @@ export class WavWriter {
 
   /** @param f32 interleaved samples; @param frames how many of them to take. */
   push(f32, frames) {
-    const count = frames * this.channels;
-    const block = quantisePcm(f32, count, this.bits);
+    const block = this.quantise ? this.quantise(f32, frames)
+      : quantisePcm(f32, frames * this.channels, this.bits);
     this.blocks.push(block);
     this.dataBytes += block.length;
     this.frames += frames;
+    this.looseBytes += block.length;
+    if (this.pack && this.looseBytes >= this.packBytes) {
+      this.packed.push(this.pack(this.blocks));
+      this.blocks = [];
+      this.looseBytes = 0;
+    }
   }
 
   /**
    * @param before chunks to place between `fmt ` and `data` (ADM `chna`)
    * @param after  chunks to place after `data` (ADM `axml`)
-   * @returns Uint8Array[] — the complete file, in order.
+   * @returns Uint8Array[] (and what `pack` made) — the complete file, in order.
    */
   finish({ before = [], after = [] } = {}) {
     const fmt = riffChunk("fmt ", fmtPayload({
@@ -132,7 +155,8 @@ export class WavWriter {
     new DataView(head.buffer).setUint32(4, size, true);
     head.set(ascii("WAVE"), 8);
 
-    const out = [head, fmt, ...before, dataHeader, ...this.blocks];
+    const out = [head, fmt, ...before, dataHeader, ...this.packed];
+    for (const b of this.blocks) out.push(b);
     if (dataPad) out.push(new Uint8Array(1));
     out.push(...after);
     return out;

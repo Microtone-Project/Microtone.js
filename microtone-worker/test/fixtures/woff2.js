@@ -95,3 +95,16 @@ export function advancesOf(t) {
   for (let g = 0; g < numGlyphs; g++) adv.push(t.hmtx.readUInt16BE(Math.min(g, nh - 1) * 4));
   return adv;
 }
+
+/** A variable font's weight axis, [lightest, default, heaviest], or null. */
+export function weightAxis(t) {
+  const f = t.fvar;
+  const axesOff = f.readUInt16BE(4), count = f.readUInt16BE(8), size = f.readUInt16BE(10);
+  for (let i = 0; i < count; i++) {
+    const a = axesOff + i * size;
+    if (f.toString("latin1", a, a + 4) === "wght") {
+      return [f.readInt32BE(a + 4), f.readInt32BE(a + 8), f.readInt32BE(a + 12)].map((v) => v / 65536);
+    }
+  }
+  return null;
+}

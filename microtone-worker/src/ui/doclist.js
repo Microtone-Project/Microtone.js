@@ -9,7 +9,7 @@
 //     read them like this, with no build step.
 //   - PRE-RENDERED, by the website's build (tools/docs-pages.js, run by
 //     tools/stage-site.js --docs): each document becomes a page of its own at
-//     docs/<id>/, already in HTML, and docs.html becomes a page that sends a
+//     docs/<id>/ (the privacy policy: /privacy), already in HTML, and docs.html becomes a page that sends a
 //     `docs.html#<id>/<heading>` address on to it.
 //
 // Both draw the contents list from the functions below, so the two cannot
@@ -26,8 +26,11 @@ export const DESIGN_SYSTEM_URL = `${SITE}/design-system/`;
 
 /** Every document, in the order the contents list shows them. `id` is its
  *  hash in docs.html and its directory under docs/ (never change one: it is
- *  an address people have bookmarked); `description` is the search engines'
- *  summary of the pre-rendered page. */
+ *  an address people have bookmarked); `file` is its path from assets/;
+ *  `description` is the search engines' summary of the pre-rendered page.
+ *  `page`, where there is one, is the page's name at the top of the site
+ *  instead of a directory under docs/: the privacy policy is /privacy, an
+ *  address app stores check by machine and people type. */
 export const DOCS = [
   {
     id: "manual", title: "User Manual", file: "USER_MANUAL.md",
@@ -69,6 +72,24 @@ export const DOCS = [
     id: "patchnotes", title: "Patch Notes", file: "PATCH_NOTES.md",
     description: "What changed in each version of Microtone, the microtonal music tracker, newest first.",
   },
+  {
+    id: "privacy", title: "Privacy Policy", file: "PRIVACY_POLICY.md", page: "privacy",
+    description: "The privacy policy of Microtone, Microtone Touch and Microtone Desktop, in English and Korean: what stays on your device, what our servers see, cookies, online projects, and how to have it all deleted.",
+  },
+  // The licence agreements (core/docs/agreement.js): a change to one of these
+  // files asks everybody who uses that app to accept it again.
+  {
+    id: "eula-desktop", title: "Desktop Licence Agreement", file: "EULA_DESKTOP.md",
+    description: "The end user licence agreement of Microtone Desktop, in English and Korean: one payment, updates included, nothing locked from a distance, and the code under the GNU GPL.",
+  },
+  {
+    id: "eula-web", title: "Web Licence Agreement", file: "EULA_WEB.md",
+    description: "The end user licence agreement of Microtone in the browser at microtone.cc, in English and Korean: free of charge, what is stored where, and the code under the GNU GPL.",
+  },
+  {
+    id: "eula-touch", title: "Touch Licence Agreement", file: "../core/docs/EULA_TOUCH.md",
+    description: "The end user licence agreement of Microtone Touch, in the browser or from an app store, in English and Korean: what is yours, what is stored where, and the code under the GNU GPL.",
+  },
 ];
 
 export const DEFAULT_DOC = DOCS[0].id;
@@ -84,8 +105,8 @@ export function escapeText(s) {
  *
  *   docs.html, docs.html#<id>[/<slug>], docs.html#<slug>   (the viewer's own addresses)
  *   #<id>                                                (a document by its hash)
- *   <FILE>.md[#<slug>], assets/<FILE>.md[#<slug>]          (a document by its file —
- *                                                         how the specifications cite one
+ *   [<path>/]<FILE>.md[#<slug>]                           (a document by its file —
+ *                                                         how the documents cite one
  *                                                         another, and what works on GitHub)
  *
  * A bare `#<slug>` that names no document is a heading of the document it is
@@ -102,17 +123,23 @@ export function docTarget(url) {
   }
   m = url.match(/^#([^/]+)(?:\/(.*))?$/);
   if (m && docById(m[1])) return { id: m[1], slug: m[2] || null };
-  m = url.match(/^(?:\.\/)?(?:assets\/)?([A-Z0-9_]+\.md)(?:#(.*))?$/);
+  m = url.match(/^(?:[\w.-]+\/)*([A-Z0-9_]+\.md)(?:#(.*))?$/);
   if (m) {
-    const doc = DOCS.find((d) => d.file === m[1]);
+    const doc = DOCS.find((d) => d.file.split("/").pop() === m[1]);
     if (doc) return { id: doc.id, slug: m[2] || null };
   }
   return null;
 }
 
+/** The site's page for a document, from its root: its address, and the file it
+ *  is written to. Cloudflare serves <name>.html at /<name> itself, with no
+ *  redirect on the way. */
+export const docPath = (doc) => (doc.page ? doc.page : `docs/${doc.id}/`);
+export const docFile = (doc) => (doc.page ? `${doc.page}.html` : `docs/${doc.id}/index.html`);
+
 /** The contents list's first part: one entry per document (the current one
  *  marked), then the design system. `href(id)` is the address of a document
- *  — `#<id>` in the live viewer, `../<id>/` on a pre-rendered page. */
+ *  — `#<id>` in the live viewer, the document's page on a pre-rendered one. */
 export function docNavHtml(activeId, href) {
   const items = DOCS.map((d) => {
     const active = d.id === activeId;
@@ -124,7 +151,7 @@ export function docNavHtml(activeId, href) {
 }
 
 /** The contents list's second part: the document's own h2/h3 headings
- *  (markdown.js extractToc), each an in-page `#<slug>` link. */
+ *  (core/docs/markdown.js extractToc), each an in-page `#<slug>` link. */
 export function headingsHtml(toc) {
   const links = toc.map((e) =>
     `<a class="toc-h${e.level}" href="#${e.slug}" data-slug="${e.slug}">${escapeText(e.text)}</a>`).join("");

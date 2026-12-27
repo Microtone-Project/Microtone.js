@@ -83,6 +83,7 @@ missing.
 | `src/app.js` | The page: state, editing, transport, recording, sheets, where the sketch in hand is kept |
 | `src/topbar.js` | The transport bar's wordmark, fitted to the room left, and the hamburger menu |
 | `src/about.js` | About, opened by tapping the wordmark (or from the menu when the bar has no room for it); its version is read from `package.json`, which ships for that |
+| `src/agreement.js` | The licence agreement (`../core/docs/EULA_TOUCH.md`), asked for by the tap that starts Touch, once per text; Cancel leads back to the veil. The tracker's documentation publishes it at `/docs/eula-touch/` |
 | `src/theme.js` | Dark, dim and light (the tracker's three), or the phone's own; `index.html` applies the saved one before the first paint |
 | `src/i18n.js`, `src/lang/` | The languages: the phone's own or the one chosen, `t()` and its kin, and the English and Korean tables; `index.html` sets the page's language before the first paint |
 | `wrangler.toml` | The `microtone-touch` Worker: the tracker's server and storage, Touch's files |

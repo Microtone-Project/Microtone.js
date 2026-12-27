@@ -57,7 +57,7 @@
         last.click();
         const slot = await waitFor(() => doc.usedInstrumentSlots().find((s) => !before.has(s)));
         const inst = () => doc.instruments[slot];
-        const JIVA = "a.(.(.*.( | *.(.).(\nd͡ʒɪ.va.ɛ.ɾɪ.ɸʊ\n*.*.( | (.(.(.* | *.(";
+        const { JIVA_LYRICS: JIVA } = await import("../../src/doc/jiva.js");
         log(`$${slot.toString(16)} is a formant instrument with Jiva's three lines, 23 syllables, made in one undo step: ` +
           ok(inst().isFormant && doc.isLyricSlot(slot) && doc.lyricEntry(slot).editor.text === JIVA &&
              doc.lyricEntry(slot).syllables.length === 23 &&

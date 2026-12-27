@@ -54,18 +54,19 @@
             `name=${JSON.stringify(doc.meta.projectName)}`);
         if (song.numVoices !== 9) throw new Error(`expected 9 OPL voices, got ${song.numVoices}`);
 
-        // The instruments really are FM racks, not silence.
-        const racks = (doc.instruments ?? []).filter((i) => i && i.isMeta && i.metaType === 4);
-        log(`FM racks: ${racks.length}`);
-        if (racks.length < 2) throw new Error("no FM racks in the handed-over song");
+        // The instruments really are OPL ones, not silence.
+        const chips = (doc.instruments ?? []).filter((i) => i && i.isOpl);
+        log(`OPL instruments: ${chips.length}`);
+        if (chips.length < 2) throw new Error("no OPL instruments in the handed-over song");
 
         // The hash is spent — a reload must not import the song twice.
         const left = frame.contentWindow.location.hash;
         if (left) throw new Error(`hash survived: ${left}`);
 
-        log("HANDOFF OK");
+        log("ALL PASS");
       } catch (err) {
         log("FAIL " + (err && err.stack ? err.stack : err));
+        log("FAILURES: 1");
       }
     })();
   </script>

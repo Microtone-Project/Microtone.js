@@ -85,9 +85,9 @@
         dlg2.querySelector("select").value = "1";
         dlg2.querySelector(".modal-buttons .proceed").click();
         await p2;
-        const racks = store.doc.instruments.filter((i) => i && i.isMeta && i.metaType === 4).length;
+        const racks = store.doc.instruments.filter((i) => i && i.isOpl).length;
         const imsOk = store.fileName === "FIX.taud" && racks > 0;
-        log(`ims from the imac: ${store.fileName}, ${racks} FM racks → ${imsOk ? "ok" : "FAIL"}`);
+        log(`ims from the imac: ${store.fileName}, ${racks} OPL instruments → ${imsOk ? "ok" : "FAIL"}`);
 
         // ── Nothing importable: said so, and the open song stays ──
         const rolOnly = makeImac([{ files: { "ROL ": new Uint8Array(4) }, meta: { files: {} } }]);

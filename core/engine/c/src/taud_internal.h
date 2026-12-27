@@ -2098,6 +2098,13 @@ uint32_t te_xorshift32(uint32_t *state);
 /** The adapter's xorshift32 seed (AudioAdapter.kt). */
 #define TE_XORSHIFT_SEED 0x9e3779b9u
 
+/** Where a WAV's dither has got to, from one block of it to the next. */
+typedef struct { uint32_t xs; float err[4]; } TeWavDither;
+#define TE_WAV_DITHER_START { TE_XORSHIFT_SEED, { 0, 0, 0, 0 } }
+/** The stereo WAV's quantiser (player.c), for `frames` interleaved frames: a
+ *  file put through it in blocks of any size is the same file. */
+void te_wav_quantise(TeWavDither *d, const float *pcm, size_t frames, TaudWavQuality quality, uint8_t *out);
+
 /* Voice pool + background list. */
 TaudVoice *te_voice_alloc(TaudEngine *e);
 void te_voice_init(TaudVoice *v);

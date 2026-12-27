@@ -172,6 +172,12 @@
   src: url("../core/fonts/motif-grid.woff2") format("woff2");
   font-weight: 100 900; font-style: normal; font-display: swap;
 }
+/* The wordmark's face, from the shared fonts too. */
+@font-face {
+  font-family: "Geist";
+  src: url("../core/fonts/geist.woff2") format("woff2");
+  font-weight: 400 900; font-style: normal; font-display: swap;
+}
 
 :root {
   --note-font: "Motif Grid", ui-monospace, "SF Mono", "Noto Sans Mono", Menlo, monospace;
@@ -723,6 +729,28 @@ button, select, input { font: inherit; color: inherit; }
   padding-top: 8px;
   background: var(--panel);
 }
+/* The licence agreement (src/agreement.js): the text scrolls in a box of its
+ * own, so both buttons stay in reach. */
+.sheet.agreement { width: min(92vw, 620px); overflow: hidden; }
+.agreement[open] { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.agreement-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 12px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agreement-text h2 { margin: 18px 0 6px; font-size: 16px; }
+.agreement-text h3 { margin: 16px 0 4px; font-size: 14px; color: var(--fg); }
+.agreement-text :is(p, li) { margin: 7px 0; color: var(--fg); }
+.agreement-text ul { margin: 6px 0; padding-inline-start: 18px; }
+.agreement-text ul.lettered { list-style: none; }
+.agreement-text a { color: var(--accent); }
 .err { color: var(--err-fg); }
 .ok { color: var(--ok-fg); }
 

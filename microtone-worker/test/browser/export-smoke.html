@@ -45,7 +45,7 @@ function riffChunks(bytes) {
     doc.querySelector('[data-view="files"]').click();
     await sleep(120);
     const btns = [...doc.querySelectorAll(".files-bar button")];
-    const wav = btns.find((b) => /audio|wav/i.test(b.textContent));
+    const wav = btns.find((b) => /^Bounce/.test(b.textContent));
     wav.click();
     let dlg = null;
     for (let i = 0; i < 100 && !dlg; i++) { dlg = doc.querySelector("dialog.export-audio"); await sleep(30); }
@@ -64,6 +64,70 @@ function riffChunks(bytes) {
     "every card carries its channel-configuration diagram");
   check(api.state().format === "stereo", "a stereo song defaults to stereo", api.state().format);
   check(!api.state().monitorShown, "no downmix choice for a stereo song (nothing to fold)");
+  // How long the file is: asked only of a song that never halts.
+  const { songLength } = await import("../../src/convert/playorder.js");
+  const { clockText } = await import("../../src/ui/songlength.js");
+  const { exportLimit } = await import("../../src/audio/surround-export.js");
+  const hints = () => [...dlg.querySelectorAll(".export-hint")].filter((p) => !p.hidden).map((p) => p.textContent).join(" | ");
+  {
+    const song = songLength(store.doc, store.songIndex);
+    const field = () => dlg.querySelector(".export-length");
+    const reopen = async () => { dlg.__exportAudio.cancel(); await sleep(60); dlg = await openExport(); api = dlg.__exportAudio; };
+    check(song.halts === !api.state().lengthShown && song.halts === !field(), "the length is asked for only where the song never halts", `halts=${song.halts}`);
+    // Its last cue's halt taken away or put there: the other kind of song.
+    const cue = store.song.lastUsedCue();
+    const kept = store.song.cues[cue].slice();
+    const words = (halt) => { const w = kept.slice(); for (let b = 0; b < 16; b++) w[b] = (w[b] & 0x7fff) | (halt && 0x0100 & (1 << b) ? 0x8000 : 0); return w; };
+    store.song.cues[cue].set(words(true));
+    await reopen();
+    const ends = songLength(store.doc, store.songIndex);
+    check(ends.halts && !field() && !api.state().lengthShown, "a song that halts has no length field");
+    check(hints().includes(clockText(ends.seconds)), "…and says when it ends", hints());
+    check(Math.abs(api.state().seconds - ends.seconds) < 1e-9, "…and is rendered that far", String(api.state().seconds));
+    store.song.cues[cue].set(words(false));
+    await reopen();
+    const never = songLength(store.doc, store.songIndex);
+    check(!never.halts && !!field(), "a song that never halts has one");
+    check(field().value === clockText(never.seconds, true), "…with the time in which all of it has played", field().value);
+    check(api.state().seconds === never.seconds, "…to the fraction, while nobody types in it");
+    check(hints().includes("HALT") && hints().includes("$" + cue.toString(16).toUpperCase()), "…and, as it does not loop either, is told where to add a HALT", hints());
+    // Send to Music Hub… says the same of the song, and nothing of one that halts.
+    const meta = store.doc.meta, had = structuredClone({ projectName: meta.projectName, songMeta: meta.songMeta });
+    const hubWarning = async (author) => {
+      meta.projectName = "Smoke";
+      meta.songMeta = { ...had.songMeta, 0: { ...had.songMeta?.[0], composer: author } };
+      [...doc.querySelectorAll(".files-bar button")].find((b) => /Music Hub/.test(b.textContent)).click();
+      let hub = null;
+      for (let i = 0; i < 100 && !hub; i++) { hub = doc.querySelector("dialog.sendhub"); await sleep(30); }
+      const text = [...hub.querySelectorAll(".modal-warn")].map((p) => p.textContent).join();
+      check(!!hub.querySelector(".proceed") === (author !== ""), "the Music Hub takes the song only with an author", text || "no warning");
+      hub.querySelector(author === "" ? ".act-dismiss" : ".act-cancel").click();
+      Object.assign(meta, had);
+      await sleep(60);
+      return text;
+    };
+    for (const author of ["Someone", ""]) {
+      check((await hubWarning(author)).includes("HALT to cue $" + cue.toString(16).toUpperCase()), "…and warns of the missing HALT");
+    }
+    store.song.cues[cue].set(words(true));
+    check((await hubWarning("Someone")) === "", "…but not where there is one");
+    store.song.cues[cue].set(words(false));
+    const type = (text) => { field().value = text;field().dispatchEvent(new win.Event("change", { bubbles: true })); };
+    type("1:30");
+    check(api.state().seconds === 90 && field().value === "1:30", "a length can be typed as minutes and seconds", field().value);
+    type("nonsense");
+    check(api.state().seconds === 90 && field().value === "1:30", "…and text that is none is put back", field().value);
+    // What a WAV holds is less the more channels it has, and the field keeps to it.
+    api.pick("ambix3"); api.set({ outRate: 96000 });
+    const most = exportLimit("ambix3", 96000);
+    type("9:00:00");
+    check(api.state().seconds === most && field().value === clockText(most), "no length is past what the file holds", field().value);
+    api.set({ seconds: null });
+    check(api.state().seconds === Math.min(never.seconds, most), "…nor is the one it offers");
+    api.pick("stereo"); api.set({ outRate: 48000 });
+    store.song.cues[cue].set(kept);
+    await reopen();
+  }
   // Clean or gritty: the stereo file's depth, offered for the stereo target only.
   const stereoCard = dlg.querySelector('.export-card[data-format="stereo"]');
   check(api.state().qualityShown && api.state().quality === "clean", "stereo offers a bit depth, clean first");
@@ -172,7 +236,7 @@ function riffChunks(bytes) {
   await sleep(80);
 
   // ── 5. real renders, parsed back ─────────────────────────────────────────
-  const { renderMultichannelAsync } = await import("../../src/audio/surround-export.js");
+  const { renderExportAsync } = await import("../../src/audio/surround-export.js");
   const renderable = store.doc.toRenderable(store.songIndex);
   const flat = (blocks) => {
     const n = blocks.reduce((s, b) => s + b.length, 0);
@@ -182,7 +246,7 @@ function riffChunks(bytes) {
     return o;
   };
 
-  const r51 = await renderMultichannelAsync(renderable, store.songIndex, 1, {
+  const r51 = await renderExportAsync(renderable, store.songIndex, 1, {
     format: "5.1", outRate: 48000, title: "smoke",
   });
   let bytes = flat(r51.blocks);
@@ -197,7 +261,7 @@ function riffChunks(bytes) {
   check(chunks.get("data").size > 48000 * 18 * 0.9, "…about a second of audio",
     String(chunks.get("data").size));
 
-  const rAmb = await renderMultichannelAsync(renderable, store.songIndex, 1, {
+  const rAmb = await renderExportAsync(renderable, store.songIndex, 1, {
     format: "ambix1", outRate: 48000, title: "smoke",
   });
   bytes = flat(rAmb.blocks);
@@ -229,6 +293,24 @@ function riffChunks(bytes) {
     store.audio.stop(0);
   } else {
     log("SKIP worklet playback leg (no running audio context)");
+  }
+
+  // ── 5c. Render, as the app does it, up to the file it hands the browser ──
+  {
+    const words = store.song.cues[store.song.lastUsedCue()], kept = words.slice();
+    for (let b = 0; b < 16; b++) words[b] &= 0x7fff;                 // no halt: a length can be asked for
+    dlg = await openExport();
+    api = dlg.__exportAudio;
+    api.pick("stereo"); api.set({ outRate: 48000, seconds: 2 });
+    const files = [], made = win.URL.createObjectURL;
+    win.URL.createObjectURL = (b) => { files.push(b); return made.call(win.URL, b); };
+    api.ok();
+    for (let i = 0; i < 400 && files.length === 0; i++) await sleep(50);
+    win.URL.createObjectURL = made;
+    check(files[0]?.size === 44 + 2 * 48000 * 4, "Render writes a stereo WAV of the length asked for", String(files[0]?.size));
+    const riff = riffChunks(new Uint8Array(await files[0].arrayBuffer()));
+    check(riff?.get("data").size === 2 * 48000 * 4, "…and it is a whole RIFF file");
+    words.set(kept);
   }
 
   // ── 6. undo leaves the project as it was ─────────────────────────────────

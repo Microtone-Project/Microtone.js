@@ -179,12 +179,12 @@ test("the bend display shows a waiting instrument's pitch from its row on", () =
   assert.equal(on[7].note - C4, 0x1000 - 0x3c0);
 });
 
-test("the argument's digits: a command's own, a tick, or reserved", () => {
+test("the argument's digits: which command, what it takes, or reserved", () => {
   const map = (arg) => [...fxArgFields(OP.OP_Z, arg)].join(",");
-  assert.equal(map(0xd000), "0,0,0,0");
-  assert.equal(map(0xd100), "0,0,0,0");
-  assert.equal(map(0xd111), "0,0,0,1");
-  assert.equal(map(0xdf20), "0,0,1,1");
+  assert.equal(map(0xd000), "0,1,-1,-1");
+  assert.equal(map(0xd100), "0,1,2,2");
+  assert.equal(map(0xd111), "0,1,2,2");
+  assert.equal(map(0xdf20), "0,1,2,2");
   assert.equal(map(0xd200), "0,-1,-1,-1");
   assert.equal(map(0x0123), "0,1,1,1");
 });
