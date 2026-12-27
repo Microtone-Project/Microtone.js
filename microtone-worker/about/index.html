@@ -22,7 +22,8 @@
     // translation workbench do (`microtone-theme`, shared with the tracker).
     try {
       const t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("microtone-theme");
-      document.documentElement.dataset.theme = (t === "dark" || t === "dim" || t === "light") ? t : "dim";
+      const names = ["dark", "dim", "light", "airy"]; // THEME_CHOICES (src/ui/themenames.js)
+      document.documentElement.dataset.theme = names.includes(t) ? t : "dim";
     } catch { document.documentElement.dataset.theme = "dim"; }
   </script>
   <script type="module" src="about.js"></script>

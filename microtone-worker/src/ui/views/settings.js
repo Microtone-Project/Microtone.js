@@ -11,7 +11,8 @@
 // playing — so there is nothing to commit and no Apply button. A setting the
 // device refuses puts the previous one back, and the tab says why.
 //
-//   User interface  the theme; narrow arguments in the grids, with a preview;
+//   User interface  the theme, the fancy ones behind a fourth button (the
+//                   top bar's ◐ never comes to those); narrow arguments in the grids, with a preview;
 //                   what a project opens with (second effect, wavescopes, the
 //                   Cues view's picture or text); the Sample Lab in the Samples
 //                   view; a layered instrument's layers laid open (item 412)
@@ -40,6 +41,7 @@ import { cellGeom } from "../edit.js";
 import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs } from "../cellpaint.js";
 import { presetForNotation } from "../../../core/tuning/pitchtables.js";
 import { themeColors, onThemeChange } from "../theme.js";
+import { FANCY_THEMES } from "../themenames.js";
 import { canvasFont } from "../fonts.js";
 import { uiDpr } from "../zoom.js";
 
@@ -262,8 +264,16 @@ export class SettingsView {
   _renderInterface() {
     const look = el("div", "set-section");
     look.append(el("h3", "set-head", t("settings.look")));
+    // The fourth button stands for the fancy themes: the one in force, or the
+    // first. While one is, a row under it says which.
+    const theme = pref("interface.theme"), fancy = FANCY_THEMES.includes(theme);
     look.append(this._choiceRow(t("settings.theme"), "interface.theme",
-      [["dark", t("settings.theme.dark")], ["dim", t("settings.theme.dim")], ["light", t("settings.theme.light")]]));
+      [["dark", t("settings.theme.dark")], ["dim", t("settings.theme.dim")], ["light", t("settings.theme.light")],
+        [fancy ? theme : FANCY_THEMES[0], t("settings.theme.fancy")]]));
+    if (fancy) {
+      look.append(this._choiceRow(t("settings.fancyTheme"), "interface.theme",
+        FANCY_THEMES.map((name) => [name, t(`settings.theme.${name}`)])));
+    }
     look.append(el("p", "set-note set-indent", t("settings.themeNote")));
 
     const grid = el("div", "set-section");

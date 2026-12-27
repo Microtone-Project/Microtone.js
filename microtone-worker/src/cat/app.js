@@ -16,7 +16,7 @@
 
 import { applyIcons } from "../ui/icons.js";
 import { warmthInSeason } from "../ui/warmth.js";
-import { THEMES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES } from "../ui/themenames.js";
+import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES } from "../ui/themenames.js";
 import { followWindowFocus } from "../ui/windowfocus.js";
 import { showModal, showNotice } from "../ui/components/modal.js";
 import { actionRow } from "../ui/components/actions.js";
@@ -33,17 +33,17 @@ import { h, fill, showText } from "./dom.js";
 const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
-  if (!THEMES.includes(name)) return;
+  if (!THEME_CHOICES.includes(name)) return;
   try { localStorage.setItem("microtone-theme", name); } catch { /* private mode */ }
 }
 function initTheme() {
   const asked = new URLSearchParams(location.search).get("theme");
   if (HIDDEN_THEMES.includes(asked)) { applyTheme(asked); return; }
   if (warmthInSeason()) { applyTheme(WARMTH); return; }
-  if (THEMES.includes(asked)) { applyTheme(asked); return; }
+  if (THEME_CHOICES.includes(asked)) { applyTheme(asked); return; }
   let saved = null;
   try { saved = localStorage.getItem("microtone-theme"); } catch { /* private mode */ }
-  applyTheme(THEMES.includes(saved) ? saved : DEFAULT_THEME);
+  applyTheme(THEME_CHOICES.includes(saved) ? saved : DEFAULT_THEME);
 }
 function cycleTheme() {
   const list = roster();

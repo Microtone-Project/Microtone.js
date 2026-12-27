@@ -385,6 +385,11 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A cue of one to thirteen rows used to be a sliver a few pixels high, with no cue number, commands or pattern numbers, and was hard to click. It now shows all of them, and its rows are drawn taller to fill the space.
 - Longer cues look as they did, one pixel for each row.
 
+**A fancy theme, Airy**: the blue glass and glossy buttons of mid-2000s desktops, with the window you are working in lit gold along its edges.
+
+- Choose it in Settings → User interface → **Theme**, under the new fourth button, **Fancy**. The manual follows it, as it does the others.
+- The theme button in the top bar still goes through dark, dim and light only. Pressing it while Airy is on goes to dark.
+
 **The Cues view starts the way your settings say, whatever you did last**: switching between picture and text while you work no longer changes the setting.
 
 - Settings → User interface → **Cues view at the start** chooses the picture or the text for the next start and for every project you open or make. It used to change the sheet on screen as well.

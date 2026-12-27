@@ -6,14 +6,15 @@
 // The behaviour under test, in one sentence: the edition arrives on its own for
 // exactly one local day a year (or whenever PUBLISHED is flipped), joins the ◐
 // button's roster while it is here, and can never end up in the saved-theme
-// whitelist — so it never outlives its day.
+// whitelist — so it never outlives its day. (And `airy`, the fancy theme: a
+// saved choice Settings offers, on the button's roster never.)
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { isAprilFools, warmthInSeason, setWarmthClock } from "../../src/ui/warmth.js";
 import { THEMES, WARMTH, AIRY, isThemeName, themeRoster } from "../../src/ui/theme.js";
-import { HIDDEN_THEMES } from "../../src/ui/themenames.js";
+import { FANCY_THEMES, HIDDEN_THEMES, THEME_CHOICES } from "../../src/ui/themenames.js";
 import { readFileSync } from "node:fs";
 
 const day = (y, m, d, h = 12) => new Date(y, m - 1, d, h); // 1-based month
@@ -65,19 +66,20 @@ test("the roster is a copy — a caller cannot grow THEMES", () => {
 });
 
 test("warmth is a theme NAME but never a saved value", () => {
-  // isThemeName is the ?theme= whitelist and answers yes; THEMES is what
+  // isThemeName is the ?theme= whitelist and answers yes; THEME_CHOICES is what
   // applyTheme is allowed to write to localStorage, and must not contain it,
   // or the edition would survive the day that summoned it.
   assert.equal(isThemeName(WARMTH), true);
-  assert.equal(THEMES.includes(WARMTH), false);
-  assert.equal(isThemeName(AIRY), true);
-  assert.equal(THEMES.includes(AIRY), false);
+  assert.equal(THEME_CHOICES.includes(WARMTH), false);
   assert.equal(isThemeName("chartreuse"), false);
   assert.equal(isThemeName(null), false);
-  for (const name of THEMES) assert.equal(isThemeName(name), true);
+  for (const name of THEME_CHOICES) assert.equal(isThemeName(name), true);
 });
 
-test("airy joins the roster on no day at all", () => {
+test("airy is a choice like the three, and joins the roster on no day at all", () => {
+  assert.deepEqual(FANCY_THEMES, [AIRY]);
+  assert.deepEqual(THEME_CHOICES, [...THEMES, AIRY]);
+  assert.equal(isThemeName(AIRY), true);
   try {
     for (const d of [day(2027, 4, 1), day(2027, 4, 2)]) {
       setWarmthClock(() => d);
@@ -88,12 +90,14 @@ test("airy joins the roster on no day at all", () => {
   }
 });
 
-test("the pages that paint before their modules load know the hidden themes, on the desktop alone", () => {
-  // index.html and docs.html cannot import themenames.js, so they repeat it.
-  for (const page of ["index.html", "docs.html"]) {
+test("the pages that paint before their modules load know every choice, and the hidden theme on the desktop alone", () => {
+  // They cannot import themenames.js, so they repeat it.
+  const quoted = (names) => names.map((n) => `"${n}"`).join(", ");
+  for (const page of ["index.html", "docs.html", "translation/index.html", "player.html", "about/index.html"]) {
     const html = readFileSync(new URL(`../../${page}`, import.meta.url), "utf8");
-    const list = HIDDEN_THEMES.map((n) => `"${n}"`).join(", ");
-    assert.ok(html.includes(list), `${page} does not name ${list}`);
+    assert.ok(html.includes(`[${quoted(THEME_CHOICES)}]`), `${page} does not list ${quoted(THEME_CHOICES)}`);
+    if (page !== "index.html" && page !== "docs.html") continue;
+    assert.ok(html.includes(quoted(HIDDEN_THEMES)), `${page} does not name ${quoted(HIDDEN_THEMES)}`);
     assert.match(html, /if \(window\.__MICROTONE_NATIVE__\) names/, page);
   }
 });
@@ -152,11 +156,11 @@ test("followWindowFocus marks the page while its window is not the one in use", 
   }
 });
 
-test("the hidden themes stay out of what a user reads", () => {
+test("the hidden theme stays out of what a user reads", () => {
   // Hidden and undocumented: the manual, the patch notes, the Settings tab.
   for (const doc of ["USER_MANUAL.md", "PATCH_NOTES.md"]) {
     const text = readFileSync(new URL(`../../assets/${doc}`, import.meta.url), "utf8");
-    assert.doesNotMatch(text, /\bairy\b|analogue warmth|theme=warmth/i, doc);
+    assert.doesNotMatch(text, /analogue warmth|theme=warmth/i, doc);
   }
   const settings = readFileSync(new URL("../../src/ui/views/settings.js", import.meta.url), "utf8");
   for (const n of HIDDEN_THEMES) assert.ok(!settings.includes(`"${n}"`), `Settings offers ${n}`);

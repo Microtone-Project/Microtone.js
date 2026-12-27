@@ -107,9 +107,9 @@ const agreement = checkAgreement({
     : cookieRecord(document, location.protocol === "https:"),
 });
 {
-  // ?theme=dark|dim|light overrides for this load (and persists like the toggle).
-  // The hidden ones (themenames.js) are accepted too — on the web it is the
-  // only way to one, out of season — but applyTheme declines to persist them.
+  // ?theme=dark|dim|light|airy overrides for this load (and persists like the
+  // toggle). The hidden one (themenames.js) is accepted too — on the web it is
+  // the only way to it, out of season — but applyTheme declines to persist it.
   const t = new URLSearchParams(location.search).get("theme");
   if (isThemeName(t)) {
     const { applyTheme } = await import("./theme.js");
@@ -1637,7 +1637,7 @@ onThemeChange(() => {
 onPrefChange((id, value) => {
   switch (id) {
     case "interface.theme":
-      // (a hidden theme gives way to a choice made here, as it does to the ◐
+      // (the hidden theme gives way to a choice made here, as it does to the ◐
       // button — but not on the day the Warmth edition has the app)
       if (currentTheme() !== value && !(currentTheme() === WARMTH && warmthInSeason())) applyTheme(value);
       break;

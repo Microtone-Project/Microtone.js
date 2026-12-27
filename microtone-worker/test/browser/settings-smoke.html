@@ -73,6 +73,20 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     check(prefsIn.pref("interface.theme") === "dark", "the ◐ button chooses the setting too", prefsIn.pref("interface.theme"));
     check(seg("interface.theme", "dark")?.classList.contains("active"), "…and the tab shows it");
     check(ground() === "same", "…its preview repainted too", ground());
+    // the fourth button: the fancy themes, which the ◐ button never comes to
+    const themeRows = () => [...sv.detail.querySelectorAll('[data-pref="interface.theme"]')]
+      .map((s) => [...s.children].map((b) => b.dataset.value + (b.classList.contains("active") ? "*" : "")).join(" ")).join(" | ");
+    check(themeRows() === "dark* dim light airy", "a fourth button, and no fancy row yet", themeRows());
+    seg("interface.theme", "airy").click();
+    await sleep(80);
+    check(doc.documentElement.dataset.theme === "airy" && prefsIn.pref("interface.theme") === "airy", "Fancy applies Airy and chooses it", prefsIn.pref("interface.theme"));
+    check(win.localStorage.getItem("microtone-theme") === "airy", "…kept where the pages read it");
+    check(themeRows() === "dark dim light airy* | airy*", "…and a row under it says which fancy theme", themeRows());
+    check(ground() === "same", "…the preview repainted", ground());
+    const cycle = [];
+    for (let i = 0; i < 4; i++) { doc.getElementById("themeBtn").click(); await sleep(50); cycle.push(doc.documentElement.dataset.theme); }
+    check(cycle.join(" ") === "dark dim light dark", "the ◐ button leaves it and goes through the three", cycle.join(" "));
+    check(themeRows() === "dark* dim light airy", "…and the fancy row is gone", themeRows());
     seg("interface.theme", "dim").click();
     await sleep(50);
 

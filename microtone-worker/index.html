@@ -98,16 +98,17 @@
     // Early theme — the saved choice, else "dim" (the same rule as theme.js
     // initTheme, which re-applies the same value once the app boots), so
     // neither the splash nor the first app paint flashes the wrong palette.
-    // The hidden themes (src/ui/themenames.js) count here only in the desktop
-    // app, whose config.toml may name one: prefs.js mirrors it into this key.
-    var theme = null, names = ["dark", "dim", "light"], hidden = ["warmth", "airy"];
+    // The names are src/ui/themenames.js's THEME_CHOICES. The hidden theme
+    // counts here only in the desktop app, whose config.toml may name it:
+    // prefs.js mirrors it into this key.
+    var theme = null, names = ["dark", "dim", "light", "airy"], hidden = ["warmth"];
     try { theme = localStorage.getItem("microtone-theme"); } catch (e) { /* private mode */ }
     if (window.__MICROTONE_NATIVE__) names = names.concat(hidden);
-    if (names.indexOf(theme) < 0) theme = null; // THEMES
+    if (names.indexOf(theme) < 0) theme = null;
     // The Analogue Warmth Edition, for the same no-flash reason. This script
     // runs before any module, so it cannot import src/ui/warmth.js — it repeats
     // the two conditions it can compute for itself (the calendar, and the URL,
-    // which reaches the other hidden theme too), and warmth.js remains the
+    // which names any other theme too), and warmth.js remains the
     // authority the app actually boots from. If you flip PUBLISHED there, flip
     // WARMTH_PUBLISHED here too, or a published run shows one splash frame in
     // the old palette before the app catches up.
@@ -115,7 +116,7 @@
     var now = new Date();
     if (WARMTH_PUBLISHED || (now.getMonth() === 3 && now.getDate() === 1)) theme = "warmth";
     var asked = /[?&]theme=(\w+)(&|$)/.exec(location.search);
-    if (asked && hidden.indexOf(asked[1]) >= 0) theme = asked[1];
+    if (asked && names.concat(hidden).indexOf(asked[1]) >= 0) theme = asked[1];
     document.documentElement.dataset.theme = theme || "dim"; // DEFAULT_THEME
 
     var el = document.getElementById("splash");

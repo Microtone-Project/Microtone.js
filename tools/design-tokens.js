@@ -237,7 +237,7 @@ export function buildTokens(root = ROOT) {
     },
     radius: { tokens: list((n) => n.startsWith("radius-")) },
     weight: { tokens: list((n) => n.startsWith("weight-")) },
-    texture: { note: "The hidden themes' materials: warmth's plastic (abs-*) and airy's glass (air-*).", tokens: list((n) => /^(abs|air)-/.test(n)) },
+    texture: { note: "Materials two of the themes have: warmth's plastic (abs-*) and airy's glass (air-*).", tokens: list((n) => /^(abs|air)-/.test(n)) },
     touch: {
       note: `Microtone Touch's own set (${TOUCH_CSS}): the tracker's names and palettes wherever the two share a token, plus the keyboard, lane and grid inks of its own.`,
       themes: touch.themes.map((id) => ({ id, name: THEME_NAMES[id] ?? id })),

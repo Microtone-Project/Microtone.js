@@ -30,13 +30,14 @@
 // else: a person writes one there; the app never offers it and set() refuses it.
 
 import { POLYPHONY_CHOICES, POLYPHONY_DESKTOP } from "../../core/engine/constants.js";
-import { THEMES, DEFAULT_THEME, HIDDEN_THEMES } from "./themenames.js";
+import { THEME_CHOICES, DEFAULT_THEME, HIDDEN_THEMES } from "./themenames.js";
 
 export const PREFS = Object.freeze([
   // ── User interface ──
-  // (the ◐ button's choice, shared with the documentation pages and read
-  // before the first paint by index.html, docs.html and player.html)
-  { id: "interface.theme", def: DEFAULT_THEME, choices: THEMES, fileOnly: HIDDEN_THEMES,
+  // (the ◐ button's choice, or a fancy theme chosen in Settings; shared with
+  // the documentation pages and read before the first paint by index.html,
+  // docs.html and player.html)
+  { id: "interface.theme", def: DEFAULT_THEME, choices: THEME_CHOICES, fileOnly: HIDDEN_THEMES,
     local: { key: "microtone-theme", mirror: true } },
   { id: "interface.narrow_arguments", def: false },
   { id: "interface.second_effect", def: false },

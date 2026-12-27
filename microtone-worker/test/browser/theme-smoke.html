@@ -126,8 +126,8 @@
           win.localStorage.getItem("microtone-theme") === "dark";
         log(`◐ wraps warmth → dark, and THAT persists: ${wrapOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
 
-        // ── airy, the other hidden one ── never on the roster, on any day;
-        // no pitch of its own; never written down; and both ways out of it work.
+        // ── airy, the fancy one ── never on the roster, on any day; no pitch
+        // of its own; saved like the three; and both ways out of it work.
         const prefs = await win.eval('import("/src/ui/prefs.js")');
         const offAlways = [APRIL1, ORDINARY].every((day) => {
           warmth.setWarmthClock(day);
@@ -139,8 +139,8 @@
         await sleep(20);
         const airyOk = offAlways && root.dataset.theme === "airy" && !theme.isDarkTheme() &&
           theme.currentTheme() === "airy" && theme.themeColors().cvBg !== "" && !grounds.has(theme.themeColors().cvBg) &&
-          win.localStorage.getItem("microtone-theme") === "light" && !doc.querySelector("dialog[open]");
-        log(`airy paints a light-ground theme, off the roster and never saved: ${airyOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
+          win.localStorage.getItem("microtone-theme") === "airy" && !doc.querySelector("dialog[open]");
+        log(`airy paints a light-ground theme, off the roster and saved: ${airyOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
         // Its light: gold on the one sheet that is active, pale sky on the rest
         // and on everything while the person is in another window.
         const { showModal } = await win.eval('import("/src/ui/components/modal.js")');
@@ -166,6 +166,11 @@
         await focus(true);
         top.querySelector(".act-cancel").click(); await sleep(20); order.push(lights());
         doc.querySelector("dialog.modal[open] .act-cancel").click(); await sleep(20); order.push(lights());
+        // …and it is the theme the next start opens in
+        root.dataset.theme = "dim";
+        theme.initTheme();
+        const airyBootOk = root.dataset.theme === "airy";
+        log(`a saved airy boots: ${airyBootOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
         const lightOk = square && order.join(" | ") === "sun | shade sun | shade shade sun | shade shade shade | shade sun | sun";
         log(`airy's sun falls on the active window alone, and its corners are square: ${lightOk ? "ok" : "FAIL"} (${order.join(" | ")}; square ${square})`);
         doc.getElementById("themeBtn").click();
@@ -183,7 +188,7 @@
         theme.applyTheme("dark");
 
         const pass = urlOk && cycleOk && cacheOk && metaOk && defaultOk && fallbackOk &&
-          offBootOk && paintOk && keepsOk && pitchOk && closeOk && escapeOk && onBootOk && wrapOk && airyOk && lightOk && airyLeaveOk;
+          offBootOk && paintOk && keepsOk && pitchOk && closeOk && escapeOk && onBootOk && wrapOk && airyOk && airyBootOk && lightOk && airyLeaveOk;
         log(pass ? "RESULT: PASS" : "RESULT: FAIL");
       } catch (err) {
         log(`RESULT: ERROR ${err.message}\n${err.stack}`);

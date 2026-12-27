@@ -557,7 +557,7 @@
 }
 
 /* ── THEME: AIRY — glass, sky and gel, about 2001 to 2007 ───────────────
- * The other hidden theme (src/ui/themenames.js says how one gets to it):
+ * The fancy theme (Settings offers it; the ◐ button never comes to it):
  * a fond send-up of the years when every surface on a computer was wet.
  * Aqua's gel, Aero's glass, a wallpaper of folded light behind the lot.
  * The glass itself is the GLASS LAYER at the very bottom of this file.
@@ -5522,7 +5522,7 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
   --air-lift: inset 0 1px 4px rgba(10, 50, 110, 0.45);
 }
 [data-theme="airy"] button:where(:not(.ctx-cell, .drag-grip, .fold-toggle, .mt-step, .pane-btn, .flip-switch,
-    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .lab-chunk button)) {
+    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .lab-chunk button, .pl-where)) {
   background: var(--air-fill);
   border-color: var(--air-edge);
   box-shadow: var(--air-lift);

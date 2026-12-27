@@ -30,19 +30,19 @@ import { DOCS, DEFAULT_DOC, docById, docTarget, docNavHtml, headingsHtml } from 
 import { applyIcons } from "./icons.js";
 import { warmthInSeason } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
-import { THEMES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES, isThemeName } from "./themenames.js";
+import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES, isThemeName } from "./themenames.js";
 import { followWindowFocus } from "./windowfocus.js";
 
 // ── theme (mirror src/ui/theme.js, standalone) ──
 // The date rule for the Warmth edition is NOT mirrored — it is imported, so the
 // app and the docs cannot disagree about what day it is; so are the names. The
-// rest follows theme.js: THEMES is the saved-value whitelist, the roster is what
+// rest follows theme.js: THEME_CHOICES is the saved-value whitelist, the roster is what
 // the button cycles, and a hidden theme is never written down. The choice is
 // the app's setting (prefs.js "interface.theme", item 412), so the two keep one.
 const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
-  if (THEMES.includes(name)) setPref("interface.theme", name);
+  if (THEME_CHOICES.includes(name)) setPref("interface.theme", name);
 }
 function initTheme() {
   // ?theme= exists here for the same reason it does in the app: it is the only
@@ -51,7 +51,7 @@ function initTheme() {
   const asked = new URLSearchParams(location.search).get("theme");
   if (HIDDEN_THEMES.includes(asked)) { applyTheme(asked); return; }
   if (warmthInSeason()) { applyTheme(WARMTH); return; }
-  if (THEMES.includes(asked)) { applyTheme(asked); return; }
+  if (THEME_CHOICES.includes(asked)) { applyTheme(asked); return; }
   const saved = pref("interface.theme");
   applyTheme(isThemeName(saved) ? saved : DEFAULT_THEME);
 }

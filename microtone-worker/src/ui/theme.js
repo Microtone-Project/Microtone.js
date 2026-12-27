@@ -5,27 +5,28 @@
 // reads).
 //
 // The names are src/ui/themenames.js's. THEMES is the ordinary cycle order of
-// the ◐ button and also the whitelist for the SAVED value: nothing outside it
-// is ever written down. `dim` is the DEFAULT and a light-ink theme like
+// the ◐ button; THEME_CHOICES adds the fancy ones Settings offers (AIRY) and is
+// the whitelist for the SAVED value: nothing outside it is ever written down.
+// `dim` is the DEFAULT and a light-ink theme like
 // `dark`, which is what isDarkTheme() answers for anything that shades against
 // the ground.
 //
-// WARMTH and AIRY are hidden and do not live in that list: ?theme= reaches
-// them on any day, a line written by hand in the desktop's config.toml makes
-// one the theme the app starts in, and neither is ever persisted from here.
-// `warmth` also boots on its own and joins the roster while src/ui/warmth.js
-// says the edition is in season — so a reader who meets it on April 1st still
-// has their own choice waiting on April 2nd. themeRoster() is the ◐ button's
-// list; THEMES is the saved-value whitelist. Keep the two apart.
+// WARMTH is hidden and lives in neither list: ?theme= reaches it on any day, a
+// line written by hand in the desktop's config.toml makes it the theme the app
+// starts in, and it is never persisted from here. It also boots on its own and
+// joins the roster while src/ui/warmth.js says the edition is in season — so a
+// reader who meets it on April 1st still has their own choice waiting on April
+// 2nd. themeRoster() is the ◐ button's list; THEME_CHOICES is the saved-value
+// whitelist. Keep the two apart.
 
 import { warmthInSeason } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
-import { THEMES, DEFAULT_THEME, WARMTH, AIRY, isThemeName } from "./themenames.js";
+import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, AIRY, isThemeName } from "./themenames.js";
 
 export { THEMES, DEFAULT_THEME, WARMTH, AIRY, isThemeName };
 
 /** What the ◐ button cycles through TODAY (see the header). Always a fresh
- *  array: THEMES is the whitelist a caller must not be able to grow. */
+ *  array: THEMES is a list a caller must not be able to grow. */
 export function themeRoster() {
   return warmthInSeason() ? [...THEMES, WARMTH] : [...THEMES];
 }
@@ -131,7 +132,7 @@ export function isDarkTheme() {
 }
 
 /**
- * Switch the theme. Only a THEMES name is remembered: a hidden one paints and
+ * Switch the theme. Only a THEME_CHOICES name is remembered: a hidden one paints and
  * repaints like any other, but writing it would replace a choice its reader
  * never made (and `warmth` would outlive the day it is on).
  */
@@ -149,12 +150,12 @@ export function applyTheme(name) {
   // the setting (Settings → User interface, item 412): the ◐ button
   // chooses the theme the app starts in, as it always has. Last, so whoever
   // hears of it reads the new theme's colours, not the cache's old ones.
-  if (THEMES.includes(name)) setPref("interface.theme", name);
+  if (THEME_CHOICES.includes(name)) setPref("interface.theme", name);
 }
 
 /** Advance one step along today's roster (wraps). A theme that is not ON the
- *  roster — a hidden one, reached by ?theme= or from config.toml — steps to
- *  its head, so the button is always the way back out. */
+ *  roster — a fancy one, or a hidden one reached by ?theme= or from
+ *  config.toml — steps to its head, so the button is always the way back out. */
 export function toggleTheme() {
   const roster = themeRoster();
   applyTheme(roster[(roster.indexOf(currentTheme()) + 1) % roster.length]);

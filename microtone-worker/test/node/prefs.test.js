@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   PREFS, createPrefs, browserBackend, nativeBackend, parseToml, serialiseToml,
 } from "../../src/ui/prefs.js";
+import { HIDDEN_THEMES } from "../../src/ui/themenames.js";
 
 /** A localStorage stand-in. */
 function memoryStorage(init = {}) {
@@ -145,12 +146,26 @@ test("desktop: a file that cannot be read is never written over", () => {
   assert.equal(srv.puts.length, 0);
 });
 
-test("a hidden theme counts in the desktop's file, where a hand wrote it, and nowhere else", () => {
+test("airy, chosen in Settings, is saved like the ordinary themes", () => {
+  const ls = memoryStorage();
+  const web = createPrefs(browserBackend(ls));
+  assert.equal(web.set("interface.theme", "airy"), true);
+  assert.equal(web.get("interface.theme"), "airy");
+  assert.equal(ls.getItem("microtone-theme"), "airy");   // the pages paint from it
+  const srv = fileServer(null), mirror = memoryStorage();
+  const desk = createPrefs(nativeBackend(FILES, { ls: mirror, fetchFn: srv.fetchFn, XHR: srv.XHR }));
+  assert.equal(desk.set("interface.theme", "airy"), true);
+  desk.flush();
+  assert.equal(parseToml(srv.puts.at(-1)).interface.theme, "airy");
+  assert.equal(mirror.getItem("microtone-theme"), "airy");
+});
+
+test("the hidden theme counts in the desktop's file, where a hand wrote it, and nowhere else", () => {
   const start = (text, ls) => {
     const srv = fileServer(text);
     return { srv, prefs: createPrefs(nativeBackend(FILES, { ls, fetchFn: srv.fetchFn, XHR: srv.XHR })) };
   };
-  for (const name of ["warmth", "airy"]) {
+  for (const name of HIDDEN_THEMES) {
     const ls = memoryStorage({ "microtone-theme": "dim" });
     const { srv, prefs } = start(`[interface]\ntheme = "${name}"\n`, ls);
     assert.equal(prefs.get("interface.theme"), name);
