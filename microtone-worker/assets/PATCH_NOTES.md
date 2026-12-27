@@ -66,6 +66,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - From that day the desktop app is for sale only. Until then it is US$9.90 on [itch.io](https://curioustorvald.itch.io/microtone), before the price goes up, or free from GitHub.
 - A copy you already have keeps working. It also goes on getting updates if it is version 5.4.1 or later by that day, so start an older one before then and let it update.
+- The welcome screen says what the desktop app adds and where to buy it, and its **Get the desktop app** link now opens the About page.
 - The [About page](https://microtone.cc/about/#desktop) has the details.
 
 **Microtone now has a licence agreement and a privacy policy**; the browser edition, the desktop app and Microtone Touch each ask you to accept an agreement of their own when they start.
@@ -304,6 +305,19 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: a song on a single lane could loop to the start of a cue instead of the row its loop marker names.
 - This holds for MIDI files with loop markers. Import the file again to correct a project.
 
+**MIDI files play closer to what they say**: short notes are short, every drum sits where its kit puts it, and a bent drum is still the same drum.
+
+- Fixed: a note shorter than a row rang on to the start of the next one. It is now let go inside its row, by an `S $D0` command beside it.
+- Fixed: a MIDI file that sets a pan on a channel put every sound of the instrument in one spot. A drum kit keeps its spread now, and a piano its low notes on the left and its high ones on the right.
+- Fixed: a sound its soundfont puts hard right played in the middle, and a kit's main drum played wherever the note before it had been.
+- Fixed: a pan that moves while a note is held was ignored.
+- Fixed: a drum struck while the channel was bent by more than half a semitone could play the drum on the next key.
+- Fixed: a volume change that comes together with an off-beat note came a row late, so the note began at the old volume.
+- Fixed: where every effect column of a row was taken, a tempo change was left out. It now comes a row later.
+- Fixed: a looping song that comes back to a rest at its start came round too soon.
+- **Quantise timing** leaves a very short note the length it was played with, instead of making it as short as can be.
+- Import the MIDI file again to correct a project. The pan of an instrument's main sound is also put right in instruments brought in with **New…**; a soundfont of your own needs adding to the library again for that.
+
 **MIDI files keep notes that used to go missing**, most of all where several tracks share a channel.
 
 - Fixed: when a key was struck again just as its last note ended, the new note could be left out: the end of the old note was taken for its own. It now lasts as long as the file says.
@@ -370,6 +384,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - A cue of one to thirteen rows used to be a sliver a few pixels high, with no cue number, commands or pattern numbers, and was hard to click. It now shows all of them, and its rows are drawn taller to fill the space.
 - Longer cues look as they did, one pixel for each row.
+
+**The Cues view starts the way your settings say, whatever you did last**: switching between picture and text while you work no longer changes the setting.
+
+- Settings → User interface → **Cues view at the start** chooses the picture or the text for the next start and for every project you open or make. It used to change the sheet on screen as well.
+- The switch in the corner of the Cues view changes the sheet for the project in hand. The browser no longer remembers it.
+- If you had switched to text before, the setting says text now.
+- Fixed: **New…** did not show the second effect column with **Second effect at the start** on, because only opening a file looked at that setting.
+- Fixed: lanes muted in one project stayed muted in the project you made next with **New…**.
 
 **The interface zoom has two more steps, 120% and 133%.**
 

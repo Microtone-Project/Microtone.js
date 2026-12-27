@@ -112,6 +112,11 @@ export default {
   "welcome.news": "Qué hay de nuevo",
   "welcome.newsAll": "Leer todas las notas de parche →",
   "welcome.friends": "Sitios que nos gustan",
+  "welcome.desktopHead": "Consigue la app de escritorio y apoya el desarrollo.",
+  "welcome.desktopWhy": "Es el mismo tracker, con salida directa a tu interfaz de audio por ASIO, WASAPI, JACK o Core Audio. Funciona sin conexión y convierte SoundFonts muchas veces más rápido. Se paga una sola vez, con las actualizaciones incluidas.",
+  "welcome.desktopBuy": "Comprar en {store}",
+  "welcome.supportHead": "La versión para navegador es gratis, y lo seguirá siendo.",
+  "welcome.support": "Tiene todas las funciones, no muestra anuncios y no necesita cuenta. Microtone lo escribe una sola persona en su tiempo libre: si te resulta útil, considera apoyarlo.",
   "demos.by": "de {composer}",
 
   // ── demo projects (item 163) ──
@@ -157,6 +162,10 @@ export default {
 
   // ── about ──
   "about.license": "Microtone es software libre distribuido bajo los términos de la versión 3 de la Licencia Pública General de GNU",
+  "about.supportHead": "Para que siga siendo gratis",
+  "about.support": "La versión para navegador es gratis, con todas las funciones, mientras microtone.cc siga en marcha. No muestra anuncios, no crea un perfil tuyo y no necesita cuenta: iniciar sesión solo sirve para guardar proyectos en línea. Microtone lo escribe una sola persona en su tiempo libre: las ventas de la app de escritorio, las donaciones y los patrocinios cubren el alojamiento y pagan las horas que se le dedican.",
+  "about.supportHeadDesktop": "Para que siga adelante",
+  "about.supportDesktop": "La app de escritorio se paga una sola vez. Seguirá funcionando siempre, porque nunca la bloquearemos a distancia, y las actualizaciones están incluidas mientras sea técnicamente viable hacerlas. No muestra anuncios y no necesita cuenta. Si compraste tu copia, gracias. Microtone lo escribe una sola persona en su tiempo libre: las ventas, las donaciones y los patrocinios cubren el alojamiento y pagan las horas que se le dedican.",
   "about.thanks": "Agradecimientos especiales",
   "about.thanksEmpty": "Los donantes y patrocinadores serán listados aquí — ¡gracias por apoyar el proyecto!",
   "about.docs": "Documentación",

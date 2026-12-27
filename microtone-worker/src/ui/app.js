@@ -13,7 +13,7 @@ import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
 import { createProfileOverlay } from "./profileoverlay.js";
 import { applyPolyphony } from "./polyphony.js";
-import { pref, setPref, onPrefChange, prefNote, setPrefNote } from "./prefs.js";
+import { pref, onPrefChange, prefNote, setPrefNote } from "./prefs.js";
 import { setNarrowArguments } from "./edit.js";
 import { Store } from "./store.js";
 import { TimelineView } from "./views/timeline.js";
@@ -517,6 +517,7 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
   store.doc = doc;
   store.clearMutes(); // per-song UI state (taut finishLoadCommon)
   store.clearFx2();   // …and the second effect to how a project opens
+  if (!fromMotif) resetCueSheet(); // (a song built again keeps the sheet it is watched on)
   store.fileName = name;
   store.folder = folder;
   store.songIndex = 0;
@@ -759,6 +760,9 @@ async function newProject({ fromBank: givenBank = null, bankName = null } = {}) 
   store.doc.upgradeVolEnvelopes(); // a starting bank's envelopes, as on open
   store.doc.smetEdited = true; // bake the fresh sMet on first save
   store.doc.dirty = true;
+  store.clearMutes(); // the desk as a file opens with it (loadBytes)
+  store.clearFx2();
+  resetCueSheet();
   store.fileName = null;
   store.folder = "";
   store.songIndex = 0;
@@ -1653,8 +1657,8 @@ onPrefChange((id, value) => {
       if (store.laneScope !== value) setLaneScope(value);
       break;
     case "interface.cue_sheet":
-      store.cueSheetVisual = value === "visual";
-      eachView("cues", (v) => v.setVisual(store.cueSheetVisual));
+      // Nothing now: it is what the next session or the next file starts with
+      // (resetCueSheet), and the sheet on screen is the header switch's.
       break;
     case "interface.sample_lab":
       eachOpenView("samples", (v) => v.refresh());
@@ -1786,14 +1790,19 @@ $("tbCells").addEventListener("contextmenu", (e) => {
 refreshCellsBtn();
 // The visual cue sheet (item 397): the Cues view as blocks a pixel per row
 // rather than lines of pattern numbers, switched in the view's own header
-// corner (the toolbox is not there with the Cues view alone). Remembered —
-// it is Settings → User interface's "Cues view" (item 412) — never part of a
-// song, and one setting for every Cues copy.
-store.cueSheetVisual = pref("interface.cue_sheet") === "visual";
-eachView("cues", (v) => v.setVisual(store.cueSheetVisual)); // any built before this ran
+// corner (the toolbox is not there with the Cues view alone). One state for
+// every Cues copy, never part of a song and never remembered: Settings → User
+// interface's "Cues view at the start" (item 412) says what a session and each
+// file begin with, and neither changes the other after that (item 506).
 function setCueSheetVisual(on) {
-  setPref("interface.cue_sheet", on ? "visual" : "hex"); // → onPrefChange below
+  store.cueSheetVisual = on;
+  eachView("cues", (v) => v.setVisual(on));
 }
+/** Back to the sheet the person's setting starts with: a session, a file. */
+function resetCueSheet() {
+  setCueSheetVisual(pref("interface.cue_sheet") === "visual");
+}
+resetCueSheet(); // (any view built before this ran, too)
 // Second effect column (§5.5) — hidden by default, because most songs never
 // write one and it costs six characters of the widest column on screen. This
 // button is the ALL-lanes switch: on when anything is showing it, and one

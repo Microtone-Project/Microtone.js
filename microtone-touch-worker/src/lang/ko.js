@@ -310,7 +310,7 @@ export default {
   "about.privacy": "개인정보 처리방침",
   "about.why": "왜 Microtone일까요?",
   "about.supportHead": "무료로 지켜 가기",
-  "about.support": "Microtone에는 광고도, 추적기도, 유료 등급도 없으며 앞으로도 만들지 않습니다. 한 사람이 여유 시간에 만들고 있으며, 후원과 스폰서가 서버 비용과 여기에 들어가는 시간을 지탱합니다.",
+  "about.support": "Microtone Touch는 touch.microtone.cc가 운영되는 동안 모든 기능을 무료로 쓸 수 있습니다. 광고가 없고, 이용자의 프로필을 만들지 않으며, 계정도 필요 없습니다. 로그인은 스케치를 온라인에 보관할 때만 씁니다. 한 사람이 여유 시간에 만들고 있으며, Microtone 데스크톱 앱 판매와 후원, 스폰서가 서버 비용과 여기에 들어가는 시간을 지탱합니다.",
   "about.donate": "후원",
   "about.sponsor": "스폰서",
 

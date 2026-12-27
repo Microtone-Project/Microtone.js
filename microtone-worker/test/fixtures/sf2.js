@@ -28,6 +28,9 @@
 //   preset 5  "falling"  that second zone alone, over every key
 //   preset 6  "keyed"    it held 0.1 s and falling 100 dB in 1 s at key 60, both an
 //                        octave longer or shorter every octave (generators 39, 40)
+// or, with { kit: true }, a kit whose zones are told apart by ear, steady tones let go at once:
+//   preset 4  "kit"      keys 0–47 300 Hz at key 47, hard left; 48–59 500 Hz at key 48, in
+//                        the middle; 60–127 700 Hz at key 60, hard right
 // Deterministic: the noise is an LCG, not Math.random. `level` scales every
 // sample (20000: about −2 dBFS at its loudest; 30000 clips it at full scale).
 
@@ -48,7 +51,7 @@ function tone(n, freq, rate, envEnd, seed, level = 20000) {
 }
 
 /** The SoundFont's bytes. */
-export function makeStereoSf2({ vibrato = false, spacing = false, releases = false, level = 20000 } = {}) {
+export function makeStereoSf2({ vibrato = false, spacing = false, releases = false, kit = false, level = 20000 } = {}) {
   const samples = [ // name, data, rate, link, type (1 mono, 2 right, 4 left)
     ["A(L)", tone(100000, 440, 44100, 110000, 1, level), 44100, 1, 4],
     ["A(R)", tone(100000, 443, 44100, 90000, 2, level), 44100, 0, 2],
@@ -59,6 +62,7 @@ export function makeStereoSf2({ vibrato = false, spacing = false, releases = fal
     ["D", tone(12000, 600, 32000, 12000, 7, level), 32000, 0, 1],
   ];
   if (releases) samples.push(["E", tone(16016, 500, 32000, 1e12, 8, level), 32000, 0, 1]);
+  if (kit) [300, 500, 700].forEach((hz, i) => samples.push(["KIT" + i, tone(16016, hz, 32000, 1e12, 9 + i, level), 32000, 0, 1]));
   const smplParts = [];
   const shdr = [];
   let pos = 0;
@@ -103,6 +107,14 @@ export function makeStereoSf2({ vibrato = false, spacing = false, releases = fal
     insts.push(["letgo", [[keys(0, 59), [54, 1], [36, -2400], [37, 60], [38, 0], [53, 7]], [keys(60, 127), ...falls]]],
       ["falling", [[keys(0, 127), ...falls]]], ["keyed", [[keys(0, 127), ...keyed]]]);
     presets.push(["letgo", insts.length - 3, []], ["falling", insts.length - 2, []], ["keyed", insts.length - 1, []]);
+  }
+  if (kit) {
+    const s = samples.length - 3;
+    presets.push(["kit", insts.push(["kit", [
+      [keys(0, 47), [17, -500], [54, 1], [58, 47], [53, s]],
+      [keys(48, 59), [54, 1], [58, 48], [53, s + 1]],
+      [keys(60, 127), [17, 500], [54, 1], [58, 60], [53, s + 2]],
+    ]]) - 1, []]);
   }
   const inst = [], ibag = [], igen = [];
   let gi = 0, bi = 0;

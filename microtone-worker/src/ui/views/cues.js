@@ -99,7 +99,7 @@ function encodeInstWord(kind, arg) {
 
 export class CuesView {
   /** `opts.onVisual(on)`: the header switch was pressed — the app sets every
-   *  copy (and remembers it); without one this view switches alone. */
+   *  copy; without one this view switches alone. */
   constructor(store, canvas, opts = {}) {
     this.store = store;
     this.onVisual = opts.onVisual ?? null;

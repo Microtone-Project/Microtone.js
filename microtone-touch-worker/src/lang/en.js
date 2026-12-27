@@ -315,7 +315,7 @@ export default {
   "about.privacy": "Privacy policy",
   "about.why": "Why Microtone?",
   "about.supportHead": "Keeping it free",
-  "about.support": "Microtone has no ads, no tracking and no paid tier — and it is not going to grow any. It is written by one person in their spare time; donations and sponsorships cover the hosting and buy the hours that go into it.",
+  "about.support": "Microtone Touch is free, with every feature, for as long as touch.microtone.cc is running. It shows no ads, makes no profile of you and needs no account; signing in is only for keeping sketches online. One person writes Microtone in their spare time: sales of its desktop edition, donations and sponsorships cover the hosting and buy the hours that go into it.",
   "about.donate": "Donate",
   "about.sponsor": "Sponsor",
 

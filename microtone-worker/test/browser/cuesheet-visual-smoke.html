@@ -10,8 +10,8 @@
   <script type="module">
     // The Cues view's visual mode: a cue is a block a pixel per row it plays
     // (LEN shortens it), a click lands on the cue and lane under it, the
-    // toolbox's Cues button switches every copy and is remembered, and the
-    // playhead walks down the playing cue. Run with tools/browser-smoke.js.
+    // header's switch changes every copy and leaves the setting alone (item
+    // 506), and the playhead walks down the playing cue. Run with tools/browser-smoke.js.
     const out = [];
     let failures = 0;
     const log = (line) => {
@@ -73,7 +73,7 @@
         check("the visual half while visual does nothing", cuesView.visualMode === true && stored() === null);
         press(...TEXT_HALF);
         await frames(2);
-        check("the text half: text, remembered", cuesView.visualMode === false && stored() === "text");
+        check("the text half: text, and the setting is left alone", cuesView.visualMode === false && stored() === null);
         check("text mode is lines of ROW_H", cuesView.bandH(1) === 16);
         press(...VIS_HALF);
         await frames(3);

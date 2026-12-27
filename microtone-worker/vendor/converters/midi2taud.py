@@ -184,7 +184,7 @@ from taud_common import (
     MAX_VOICES, CUE_SIZE_64, NUM_CUES_64, XHDR_FLAG, EMPTY_CUE_64,
     CUE_EMPTY, EMPTY_CUE, finalize_cue_sheet, set_cue_instruction,
     NOTE_NOP, NOTE_KEYOFF, NOTE_FASTFADE, TAUD_C4,
-    TOP_B, TOP_C, TOP_G, TOP_M, TOP_S, TOP_T,
+    TOP_B, TOP_C, TOP_E, TOP_F, TOP_G, TOP_M, TOP_S, TOP_T,
     SEL_SET, SEL_FINE,
     CELL_BYTES, COL_EMPTY, INST_VOLENV8, vcol_set, pcol_set, note_pitch, put_cell, blank_pattern,
     CUE_INST_NOP, CUE_INST_HALT,
@@ -193,7 +193,7 @@ from taud_common import (
     compress_blob, build_project_data, cue_instruction_len,
     cue_instruction_halt_at, cue_instruction_jump,
     last_note_cue_index, nearest_minifloat,
-    IXMP_PAN_NO_OVERRIDE, IXMP_CHAN_DISCRETE, atten_cb_to_octet,
+    IXMP_PAN_NO_OVERRIDE, IXMP_CHAN_DISCRETE, atten_cb_to_octet, ixmp_rects,
     TAUD_BPM_MIN, TAUD_BPM_MAX, tempo_effect_arg,
     renumber_patterns_lane_major,
 )
@@ -213,8 +213,7 @@ SIGNATURE = b'midi2taud/TSVM'   # 14 bytes
 # died depending on which tick it started on, because the ft conversion rounds.
 # One fine tick is the shortest length the grid can hold, and it is enough:
 # a drum keeps its trigger and no key-off (so the sample rings out in full),
-# and a melodic note's key-off rounds up to the next row through the sub-row
-# path in emit_cells. A note-on and a note-off on one MIDI tick are held to it
+# and a melodic note is let go a tick on, inside its own row (_off_in_row). A note-on and a note-off on one MIDI tick are held to it
 # too: a synth sounds them (FluidSynth for 10 ms, its synth.min-note-length).
 MIN_NOTE_FT = 1
 
@@ -460,6 +459,22 @@ def _curve_at(fts: list, vals: list, ft: int, default):
     return vals[i] if i >= 0 else default
 
 
+def _curve_over(fts: list, vals: list, a: int, b: int, struck: bool, default):
+    """What a controller comes to over the fine ticks [a, b) of one row, which can say one
+    value: what it has as the row's note is struck, else in the row's middle, so that a
+    fade runs as much ahead of the source as behind it. Where it moves three times or
+    more in there (an LFO written out, a fast fade) it is the mean, or a swing quicker
+    than the rows would freeze wherever they happened to catch it."""
+    i, j = bisect.bisect_right(fts, a), bisect.bisect_left(fts, b)
+    if j - i < 3:
+        return _curve_at(fts, vals, a if struck else (a + b) // 2, default)
+    total, at, now = 0.0, a, vals[i - 1] if i else default
+    for k in range(i, j):
+        total += now * (fts[k] - at)
+        at, now = fts[k], vals[k]
+    return (total + now * (b - at)) / (b - a)
+
+
 def _curve_push(fts: list, vals: list, ft: int, val):
     if fts and fts[-1] == ft:
         vals[-1] = val
@@ -470,7 +485,12 @@ def _curve_push(fts: list, vals: list, ft: int, val):
 class Song:
     __slots__ = ('notes', 'channels', 'tempo_ft', 'tempo_bpm', 'title', 'end_ft',
                  'timesig_ft', 'timesig', 'loop_start_ft', 'loop_end_ft', 'eot_ft',
-                 'track_names')
+                 'track_names',
+                 # slot → what a note on it can strike (note_zones): a list of its layers,
+                 # each ([(pitch lo, pitch hi, volume lo, volume hi, sound) of a patch], the
+                 # base record's sound); a sound is (pan, sample, detune). Where a bend must
+                 # not carry a note over, and what the channel's pan is added to.
+                 'zones')
 
 
 # CC numbers used as loop start / end markers by various sequencers (see the
@@ -784,12 +804,9 @@ def quantise_notes(song: Song, rpb: int, speed: int, denom: int,
     which is half a job — a phrase quantised that way still has its key-offs
     scattered across the ticks between rows.
 
-    The floor is MIN_NOTE_FT, and it is what keeps the shortest notes short: a
-    note under half a grid step has both ends land on the SAME grid point, and
-    rather than lengthen it to a full step (which would turn a drum hit or a
-    grace note into a sixteenth) it stays at the shortest length the grid can
-    hold. So notes at or above half a step come out on the grid, and the ones
-    below it come out as short as they can be — which is what they were.
+    A note whose two ends land on the SAME grid point keeps the length it was
+    played with, from there: lengthening it to a full step would turn a drum hit
+    or a grace note into a sixteenth, and there is no shorter step to give it.
 
     `strength` is the answer to the warning this option prints: at 100 the grid
     wins outright, and at (say) 50 everything moves half way to it, which
@@ -817,7 +834,9 @@ def quantise_notes(song: Song, rpb: int, speed: int, denom: int,
     worst = 0
     for n in song.notes:
         start = max(0, snap(n.start_ft))          # never before the song starts
-        end = max(snap(n.end_ft), start + MIN_NOTE_FT)
+        end = snap(n.end_ft)
+        if end <= start:
+            end = start + max(MIN_NOTE_FT, n.end_ft - n.start_ft)
         for was, now in ((n.start_ft, start), (n.end_ft, end)):
             if was != now:
                 moved += 1
@@ -831,10 +850,10 @@ def quantise_notes(song: Song, rpb: int, speed: int, denom: int,
     # ── accidental overlaps ──────────────────────────────────────────────────
     # Quantising puts every boundary on the grid, so an overlap it leaves is a
     # whole number of steps — a real chord, a real pedal, a real held bass.
-    # The exception is the MIN_NOTE_FT floor: a note whose two ends collapsed
-    # onto ONE grid point is held open off-grid, and that is the only way an
+    # The exception is a note whose two ends collapsed onto ONE grid point: it
+    # keeps its length, less than a step, and that is the only way an
     # overlap SHORTER than a step can exist afterwards. (Measured on Temjin.mid
-    # and Cuba Baion.mid: every single sub-step overlap has a floored note as
+    # and Cuba Baion.mid: every single sub-step overlap has such a note as
     # its earlier half — 1139 of 1139 and 55 of 55.) So "shorter than one step"
     # is an exact test for "this pass caused it", and this pass cleans it up.
     #
@@ -861,7 +880,7 @@ def quantise_notes(song: Song, rpb: int, speed: int, denom: int,
                 continue
             # Shorten the EARLIER note to where the later one begins. When the
             # two begin together — which is nearly every case in practice, the
-            # floor having held a note open on the grid point its successor
+            # one having kept its length from the grid point its successor
             # also landed on — there is nothing left of it, and that is the
             # right answer too: one strike of a key is one strike, and `b` is
             # the half of the pair with a length to keep. The filter below
@@ -2833,7 +2852,8 @@ class Patch:
         if z.pan is None:
             self.pan8 = IXMP_PAN_NO_OVERRIDE
         else:
-            self.pan8 = max(0, min(255, round(127.5 + z.pan * 255.0 / 1000.0)))
+            # (a hard right of 255 would read as the "no pan of its own" sentinel)
+            self.pan8 = max(0, min(IXMP_PAN_NO_OVERRIDE - 1, round(127.5 + z.pan * 255.0 / 1000.0)))
         self.hits = 0
 
     def to_ixmp_dict(self, canonical, bpm0, fadeout_override):
@@ -2861,7 +2881,10 @@ class Patch:
             'sampling_rate':       rate,
             'sample_detune':       max(-0x8000, min(0x7FFF, self.detune + octaves)),
             'loop_mode':           lm_w,
-            'default_pan':         self.pan8,
+            # A patch without one takes the record's: in the middle it says so itself,
+            # unless that is where the record is.
+            'default_pan':         0x80 if self.pan8 == IXMP_PAN_NO_OVERRIDE
+                                   and canonical.pan8 not in (IXMP_PAN_NO_OVERRIDE, 0x80) else self.pan8,
             'default_note_volume': 0,            # no override → base DNV
             'vibrato_speed':       0,
             'vibrato_sweep':       0,
@@ -3391,6 +3414,7 @@ ENV_FULL = 255
 # Envelope LOOP-word bits (terranmon.txt base byte 15/17/19).
 ENV_PRESENT_BIT = 0x2000          # P — envelope present in source (LOOP-word bit 13)
 ENV_SUS_ENABLE  = 0x0020          # b — enable the SUSTAIN wrap (SUSTAIN-word bit 5)
+ENV_USE_PAN     = 0x0080          # p — pan LOOP-word bit 7: byte 177 is the default pan
 ENV_PF_FILTER   = 0x0080          # m — pitch/filter LOOP-word bit 7 (1 = filter)
 
 
@@ -3851,8 +3875,10 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
         # synthesized-loop sample instead uses a peak->0 decay envelope (no sustain) so
         # its otherwise-infinite loop fades to silence ~SF2_SYNTH_DECAY_SEC after firing.
         wenv(15, 189, 21, _effective_vol_env(c.zone, ms, bpm0, fadeout_override is None))
-        # Pan envelope: none (default unity nodes; P bit clear in LOOP word).
-        struct.pack_into('<H', inst_bin, base + 17, 0)
+        # Pan envelope: none (default unity nodes; P bit clear in LOOP word), and byte 177
+        # in use: without the `p` bit the canonical zone sounds wherever the note before
+        # it on the lane did (TAUD_ENGINE_SPEC.md §5.3.1).
+        struct.pack_into('<H', inst_bin, base + 17, ENV_USE_PAN)
         for k in range(25):
             inst_bin[base + 71 + k*2] = 0x80
         # Pitch/filter envelopes — SEPARATE, fixed slots (issue 2): slot #1 (bytes
@@ -3951,6 +3977,62 @@ def _cell(cells: dict, v: int, row: int) -> dict:
              'pan': COL_EMPTY, 'eff': None, 'eff2': None, 'prio': PRIO_FREE}
         cells[(v, row)] = c
     return c
+
+
+def _off_in_row(n: 'Note', speed: int) -> int:
+    """For a note let go inside the row it is struck in, how many ticks after it was
+    struck, a tick at least; 0 for one let go on a later row. It goes into the note's own
+    cell, `S $Dx0y`: the row holds no second note event for a key-off, and one on the
+    next row let a staccato note ring for up to a whole row too long."""
+    on = n.start_ft % speed
+    off = max(1, n.end_ft - n.start_ft)
+    return off if on + off < speed and on <= 15 and off <= 15 else 0
+
+
+FINE_SLIDE_MAX = 0xFFF        # E/F $Fxxx, in 4096-TET units: an octave less one
+
+
+SAME_TUNE = 60                # 4096-TET units, a sixth of a semitone
+
+
+def _sounds_at(layers: list, pitch: float, vol6: int) -> list:
+    """What `pitch` strikes, layer by layer: the sounds of its patches, or the base
+    record's where a plain instrument has none for it."""
+    return [[r[4] for r in rects if r[0] <= pitch < r[1] + 1 and r[2] <= vol6 <= r[3]]
+            or ([base] if len(layers) == 1 else []) for rects, base in layers]
+
+
+def _alike(a: list, b: list) -> bool:
+    """Whether two _sounds_at are one sound: a bank may cut one sample into a zone a key."""
+    return all(len(x) == len(y) and all(p[:2] == q[:2] and abs(p[2] - q[2]) <= SAME_TUNE for p, q in zip(x, y))
+               for x, y in zip(a, b))
+
+
+def _strike_in_zone(layers: list, key: float, bent: float, vol6: int) -> tuple:
+    """A note's zone is its KEY's, whatever the pitch wheel does (SF2.04 §9.4: the wheel
+    is a modulator of the sounding pitch), but Taud finds the patch by the pitch a cell
+    strikes. -> (the pitch to strike, a fine slide to add on it): the bent pitch and no
+    slide where it strikes the same sound, else the nearest pitch in the key's own."""
+    at = key_to_noteval(key)
+    home = _sounds_at(layers, at, vol6)
+    if bent == at or _alike(home, _sounds_at(layers, bent, vol6)):
+        return bent, 0
+    edges = sorted({e for rects, _base in layers for r in rects if r[2] <= vol6 <= r[3] for e in (r[0], r[1] + 1)})
+    if bent < at:
+        lo = next(e for e in reversed(edges) if e <= at and not _alike(home, _sounds_at(layers, e - 1, vol6)))
+        by = min(FINE_SLIDE_MAX, math.ceil(lo - bent))
+        return max(lo, bent + by), -by
+    hi = next(e for e in edges if e > at and not _alike(home, _sounds_at(layers, e, vol6)))
+    by = min(FINE_SLIDE_MAX, math.floor(bent - hi) + 1)
+    return min(hi - 1 / 16, bent - by), by
+
+
+def _zone_pan(layers: list, pitch: float, vol6: int) -> int:
+    """Where the zone a note strikes sits, 128 the centre: the channel's pan is added to
+    it (SF2.04 §8.1.2 generator 17, §8.4.4), and a pan column would set it aside. Of a
+    layered instrument the first layer's, from which the others keep their distances
+    (TAUD_ENGINE_SPEC.md §5.5)."""
+    return next((x[0][0] for x in _sounds_at(layers, pitch, vol6) if x), 128)
 
 
 def _note_end_row(n: 'Note', speed: int) -> int:
@@ -4143,6 +4225,38 @@ def allocate_voices(notes: list, speed: int, max_voices: int) -> tuple:
     return n_voices, voice_part, voice_slot
 
 
+def _yield_off(cells: dict, v: int, row: int) -> bool:
+    """Free the second column of a cell whose S $D00y only lets its note go inside the
+    row: the key-off goes on the next row, if that has no note event of its own. Whether
+    it did. (What the column is wanted for is worth more than a row's part of a note.)"""
+    c, after = cells[(v, row)], cells.get((v, row + 1))
+    op, arg = c.get('eff2') or (0, 0)
+    if op != TOP_S or arg >> 8 != 0xD0 or not arg & 0xF or (after is not None and after['note'] != NOTE_NOP):
+        return False
+    _cell(cells, v, row + 1)['note'] = NOTE_KEYOFF
+    c['eff2'] = None
+    return True
+
+
+def _move_volume(cells: dict, v: int, row: int) -> bool:
+    """Take the lane volume out of a cell's first column and keep it: in the second, or on
+    the next row where nothing sets another. Whether it found a place."""
+    c = cells[(v, row)]
+    if c.get('eff2') is None or _yield_off(cells, v, row):
+        c['eff2'] = c['eff']
+        return True
+    after = _cell(cells, v, row + 1)
+    if any(e and e[0] == TOP_M for e in (after['eff'], after['eff2'])):
+        return True
+    slot = next((k for k in ('eff', 'eff2') if after[k] is None), None)
+    if slot is None:
+        return False
+    after[slot] = c['eff']
+    if slot == 'eff':
+        after['prio'] = PRIO_M
+    return True
+
+
 def _place_tempo(cells: dict, n_voices: int, row: int, tb: int) -> tuple:
     """Write tempo `tb` (a Taud BPM) on `row`, on whichever lane has room.
     -> (whether it found a place, how many lesser effects it put out: 0 or 1)."""
@@ -4165,15 +4279,14 @@ def _place_tempo(cells: dict, n_voices: int, row: int, tb: int) -> tuple:
             placed = True
             break
         if c['prio'] < PRIO_DELAY:
-            victims.append(c)
+            victims.append((c['prio'] == PRIO_PORTA, c['eff2'] is not None, v))
     if not placed and victims:
-        victim = min(victims, key=lambda c: c['prio'])
+        v = min(victims)[2]                   # a volume before a bend, one with room first
+        victim = row_cells[v]
         if victim['prio'] == PRIO_PORTA:
             victim['note'] = NOTE_NOP         # orphan G note would retrigger
             warn('noSlot', f"  tempo: a bend gave way to it on row {row}", 'bend')
-        elif victim['prio'] == PRIO_M and victim.get('eff2') is None:
-            victim['eff2'] = victim['eff']    # an M keeps its row in the second column
-        elif victim['prio'] == PRIO_M:
+        elif victim['prio'] == PRIO_M and not _move_volume(cells, v, row):
             warn('noSlot', f"  tempo: a channel volume gave way to it on row {row}", 'level')
         victim['eff']  = (TOP_T, tempo_effect_arg(tb))
         victim['prio'] = PRIO_TEMPO
@@ -4208,7 +4321,8 @@ def _carry_over_loop(cells: dict, notes: list, n_voices: int, speed: int,
     for v, ns in lanes.items():
         ns.sort(key=lambda n: n.start_ft)
         n = ns[-1]
-        off = n.end_ft if n.end_ft // speed > n.start_ft // speed else (n.start_ft // speed + 1) * speed
+        off = n.end_ft if n.end_ft // speed > n.start_ft // speed or _off_in_row(n, speed) \
+            else (n.start_ft // speed + 1) * speed
         rest = off - jump
         if (n.drum and not drum_keyoff) or rest < 0 or rest >= jump - back or n.excl_cut_ft is not None:
             continue
@@ -4287,35 +4401,53 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
 
     cells = {}
 
-    # ── Pass 1: triggers ──
+    # ── Pass 1: triggers, and the key-off of a note no longer than its row ──
+    struck_at = {}       # a note a bend would have carried out of its zone → its pitch as struck
+    moves = {}           # (lane, row) → the pan a held note is moved to
     for n in notes:
         row, tick = n.start_ft // speed, n.start_ft % speed
         c = _cell(cells, n.voice, row)
         nv = key_to_noteval(n.key + n.bend0)
+        if n.bend0:
+            nv, slide = _strike_in_zone(song.zones.get(n.slot, ()), n.key, nv, n.vol8 >> 2)
+            if slide:
+                c['eff']  = (TOP_F if slide > 0 else TOP_E, 0xF000 | abs(slide))
+                c['prio'] = PRIO_DELAY
+                struck_at[id(n)] = nv + slide
         c['note'] = nv
         c['inst'] = n.slot
         c['vol']  = vcol_set(n.vol8)
         st = song.channels[n.ch]
         if st.cc10_ft:
-            pan = _curve_at(st.cc10_ft, st.cc10_val, n.start_ft + shift_ft, 64)
-            c['pan'] = pcol_set(max(0, min(255, round(pan * 2))))   # 64 → 128, the centre
-        if tick > 0:
-            c['eff2'] = (TOP_S, 0xD000 | (tick << 8))
+            side = _zone_pan(song.zones.get(n.slot, ()), nv, n.vol8 >> 2) - 128
+            def at(a, b, struck=False):
+                v = _curve_over(st.cc10_ft, st.cc10_val, a + shift_ft, b + shift_ft, struck, 64)
+                return max(0, min(255, (255 if v >= 127 else round(v * 2)) + side))
+            pan = at(n.start_ft, max(n.start_ft + 1, min((row + 1) * speed, n.end_ft)), True)
+            c['pan'] = pcol_set(pan)
+            # and where it moves under a held note
+            for r in range(row + 1, (n.end_ft - 1) // speed + 1) if len(st.cc10_ft) > 1 else ():
+                to = at(r * speed, min((r + 1) * speed, n.end_ft))
+                if to != pan:
+                    moves[n.voice, r] = pan = to
+        off = 0 if n.drum and not drum_keyoff else _off_in_row(n, speed)
+        if tick or off:
+            c['eff2'] = (TOP_S, 0xD000 | tick << 8 | off)
+    struck_rows = set(cells)
+    if struck_at:
+        vprint(f"  bend: {len(struck_at)} note(s) struck in their key's zone and slid to their pitch")
 
     # ── Pass 2: key-offs (both MIDI idioms arrive here as note.end_ft) ──
     skipped_offs = 0
     for n in notes:
-        if n.drum and not drum_keyoff:
+        if (n.drum and not drum_keyoff) or _off_in_row(n, speed):
             continue
         row, tick = n.end_ft // speed, n.end_ft % speed
         srow = n.start_ft // speed
         if row == srow:
-            # Sub-row note (shorter than one tracker row): its key-off would land on
-            # its OWN trigger row, where the trigger cell already sits — pass 2 would
-            # then skip it ("row taken") and the note would ring forever until the next
-            # trigger on this voice. Push the key-off to the next row (tick 0) so a
-            # staccato note rounds up to ~1 row instead of hanging. If the next row is
-            # itself a fresh trigger, that note cuts/NNAs this one anyway (skip is fine).
+            # Its own row could not say it: a row longer than the sixteen ticks S $Dx0y
+            # counts, or a note struck on the row's last tick. The next row's start is
+            # the nearest; if that is itself a fresh trigger, it lets this one go.
             row = srow + 1
             tick = 0
         c = cells.get((n.voice, row))
@@ -4370,7 +4502,7 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
                 continue
             start_row = n.start_ft // speed
             end_row   = n.end_ft   // speed
-            cur = key_to_noteval(n.key + n.bend0)
+            cur = struck_at.get(id(n), key_to_noteval(n.key + n.bend0))
             for r in range(start_row + 1, end_row):
                 ftr = min((r + 1) * speed, n.end_ft) + shift_ft
                 target = key_to_noteval(
@@ -4392,6 +4524,15 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
     if seg_count:
         vprint(f"  bend: {seg_count} portamento segment(s) emitted")
 
+    # ── Pass 3b: the pans held notes are moved to. After the bends, which take only rows
+    #    nothing is on yet; a pan column stands beside any of them. A row that strikes a
+    #    note has that note's own pan. ──
+    moves = {at: pan for at, pan in moves.items() if at not in struck_rows}
+    for (v, r), pan in moves.items():
+        _cell(cells, v, r)['pan'] = pcol_set(pan)
+    if moves:
+        vprint(f"  pan: {len(moves)} move(s) under held notes")
+
     # ── Pass 4: M lane volume (CC7 × CC11 through the SF2 default modulators), per
     #    lane chronologically ──
     by_voice = {}
@@ -4403,10 +4544,14 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         m_state = 0xFF                            # engine channel_vol default (format 3)
         for n in vnotes:
             st = song.channels[n.ch]
-            for r in range(n.start_ft // speed, n.end_ft // speed + 1):
-                ftr = r * speed + shift_ft
-                c7  = _curve_at(st.cc7_ft,  st.cc7_val,  ftr, 100)
-                c11 = _curve_at(st.cc11_ft, st.cc11_val, ftr, 127)
+            srow = n.start_ft // speed
+            for r in range(srow, n.end_ft // speed + 1):
+                # (a delayed note's cell waits with it: read at the row's start, it would
+                # be struck at the volume before its own)
+                a = n.start_ft if r == srow else r * speed
+                span = a + shift_ft, max(a + 1, min((r + 1) * speed, n.end_ft)) + shift_ft, r == srow
+                c7  = _curve_over(st.cc7_ft,  st.cc7_val,  *span, 100)
+                c11 = _curve_over(st.cc11_ft, st.cc11_val, *span, 127)
                 m = (_gain_to_v8(255 * _cc_gain(c7) * _cc_gain(c11))
                      if c7 > 0 and c11 > 0 else 0)
                 if m == m_state:
@@ -4415,7 +4560,7 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
                 if c['eff'] is None:
                     c['eff']  = (TOP_M, (m & 0xFF) << 8)
                     c['prio'] = PRIO_M
-                elif c.get('eff2') is None:
+                elif c.get('eff2') is None or _yield_off(cells, v, r):
                     c['eff2'] = (TOP_M, (m & 0xFF) << 8)   # format 3: the second effect
                 else:
                     continue                      # both slots busy — retry next row
@@ -4455,8 +4600,11 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         tb = taud_bpm(b)
         if tb == last:
             continue
-        placed, evicted = _place_tempo(cells, n_voices, row, tb)
-        t_evict += evicted
+        for late in range(min(4, total_rows - row)):          # a row late rather than never
+            placed, evicted = _place_tempo(cells, n_voices, row + late, tb)
+            t_evict += evicted
+            if placed:
+                break
         if placed:
             last = tb
             t_emitted += 1
@@ -4657,6 +4805,13 @@ def _inject_loop(pat_bin: bytes, cue_starts: list, cue_lens: list, n_voices: int
         vc, oc, fc = free_voice({vb})
         if vc is None and buf[ob + 10] == 0:     # no other lane has room: B's own cell
             vc, oc, fc = vb, ob, ob + 10
+        if vc is None:                           # a key-off's delay: worth less than the row
+            vc = next((v for v in range(n_voices) for o in [(ce * n_voices + v) * PATTERN_BYTES + re_off * CELL_BYTES]
+                       if buf[o + 10] == TOP_S and buf[o + 12] >> 4 == 0xD
+                       and struct.unpack_from('<H', buf, o)[0] == NOTE_KEYOFF), None)
+            if vc is not None:
+                oc = (ce * n_voices + vc) * PATTERN_BYTES + re_off * CELL_BYTES
+                fc = oc + 10
         if vc is None:
             warn('noSlot', "  warning: no free slot for the C row-jump — looping to the "
                  "loop-start cue's first row instead", 'loopRow')
@@ -4678,8 +4833,12 @@ def build_song_section(song: Song, speed: int, rpb: int, src_path: str,
 
     `slot_name` (slot → preset name) feeds the pattern-name (pNam) generator; when
     omitted, patterns fall back to preset-less names."""
-    # Leading-silence trim: shift the grid so the first trigger is row 0.
+    # Leading-silence trim: shift the grid so the first trigger is row 0. A loop that
+    # comes back to the silence keeps its own: without it every pass after the first
+    # would come round too soon.
     first_row = min(n.start_ft // speed for n in song.notes if n.slot > 0)
+    if song.loop_start_ft is not None:
+        first_row = min(first_row, max(0, song.loop_start_ft) // speed)
     shift_ft = first_row * speed
     if shift_ft:
         vprint(f"  info: trimming {first_row} leading silent row(s)")
@@ -5481,6 +5640,17 @@ def tag_notes(song: Song, note_slot: dict) -> bool:
     return bool(song.notes)
 
 
+def note_zones(layer_insts: list, meta_records: list) -> dict:
+    """Song.zones of an instrument set built from a SoundFont."""
+    def sound(p):
+        return (128 if p.pan8 == IXMP_PAN_NO_OVERRIDE else p.pan8), id(p.ms), p.detune
+    of = {ti.slot: [([(*p.rect, sound(p)) for p in ti.patches if ti.is_meta_layer or p is not ti.canonical],
+                     sound(ti.canonical))] for ti in layer_insts if ti.usable}
+    for slot, _name, layers in meta_records:
+        of[slot] = [x for layer, _bbox in layers for x in of.get(layer, ())]
+    return of
+
+
 def build_pool(layer_insts: list) -> list:
     """Pool = every sample referenced by a kept patch (canonical included), in
     deterministic first-reference order. Everything else is trimmed."""
@@ -5546,6 +5716,26 @@ class TsarSoundfont:
         if m is None:
             m = self._midi[idx] = self.arc.midi_map(idx) or ([self._default], [0] * 128, [])
         return m
+
+    def zones(self, idx) -> list:
+        """Song.zones of program `idx`."""
+        prog = self.arc.read_program(idx)
+        of = {}
+        for fcc, payload in prog['sections']:
+            if fcc == b'Ixmp':
+                of = ixmp_rects(payload)
+        records = prog['records']
+
+        def layer(slot):
+            r = records[slot]
+            pan = r[177] if r[17] & ENV_USE_PAN else 128
+            return ([(*x[:4], (pan if x[4][0] == IXMP_PAN_NO_OVERRIDE else x[4][0], *x[4][1:])) for x in of.get(slot, ())],
+                    (pan, *struct.unpack_from('<I', r, 0), *struct.unpack_from('<h', r, 184)))
+        rec = records.get(1)
+        if rec is None or rec[2:4] != b'\xff\xff':  # not a Metainstrument
+            return [layer(1)] if rec else []
+        entries = (rec[4 + 10 * k:14 + 10 * k] for k in range(rec[1]))
+        return [layer(s) for s in (e[0] | (e[8] >> 6) << 8 for e in entries) if s in records]
 
     def assign_note_volumes(self, song, perc_force) -> None:
         for n in song.notes:
@@ -5613,6 +5803,7 @@ def run_single_tsar(args) -> None:
     vprint(f"  {len(programs)} program(s) in use")
     if not tag_notes(song, note_slot):
         sys.exit("error: no notes survived preset resolution")
+    song.zones = {slot: src.zones(programs[slot - 1]) for slot in {n.slot for n in song.notes}}
     section = build_song_section(song, args.speed, args.rpb, args.input, args, slot_name)
     tpif = assemble_tpif([section], args)
     with open(args.output, 'wb') as f:
@@ -5648,6 +5839,7 @@ def run_single(args) -> None:
 
     if not tag_notes(song, note_slot):
         sys.exit("error: no notes survived preset resolution")
+    song.zones = note_zones(layer_insts, meta_records)
     pool = build_pool(layer_insts)
 
     taud = assemble_taud(sf, song, layer_insts, meta_records, slot_name, pool, args)
@@ -5703,6 +5895,7 @@ def run_directory(args) -> None:
         if not tag_notes(song, note_slot):
             vprint(f"  warning: '{stem}' lost all notes to preset resolution — skipped")
             continue
+        song.zones = note_zones(layer_insts, meta_records)
         section = build_song_section(song, speed, rpb, path, args, slot_name)
         tpif = assemble_tpif([section], args)
         out_path = os.path.join(out_dir, stem + '.tpif')

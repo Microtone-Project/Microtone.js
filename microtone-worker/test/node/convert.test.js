@@ -1960,8 +1960,9 @@ test("midi2taud --quantise puts every onset on a row (item 168; skips without th
     // through the row", so it is the exact residue of off-grid timing: a
     // conversion quantised onto the row grid cannot need one, and an
     // unquantised conversion of the same MIDI does.
-    // (In either effect column: midi2taud writes it in the second, item 361.)
-    const sd = (op, arg) => op === 0x1c && ((arg >>> 12) & 0xf) === 0xd;
+    // (In either effect column: midi2taud writes it in the second, item 361. A
+    // delay of no ticks is a key-off inside the note's own row: its onset is on it.)
+    const sd = (op, arg) => op === 0x1c && ((arg >>> 12) & 0xf) === 0xd && ((arg >>> 8) & 0xf) > 0;
     const subRowDelays = (bytes) => triggerCells(parseTaud(bytes))
       .filter((c) => sd(c.op, c.arg) || sd(c.op2, c.arg2)).length;
 

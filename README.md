@@ -16,11 +16,12 @@ and that is the entire install.
 ## Try it
 
 Simply visit **[microtone.cc](https://microtone.cc)**, accept a short agreement
-once, and start tracking. There is no account and no server side — projects live in your
-browser's private storage, and even MIDI and module conversion happens on your
-own machine. Three demo songs sit on the welcome screen if you would rather hear
-it before writing anything, the **?** button opens the keyboard reference, and
-the [full manual](https://microtone.cc/docs.html) is inside the app.
+once, and start tracking. There is nothing to install and no account to make.
+Projects live in your browser's private storage, unless you sign in to keep some
+of them online, and even MIDI and module conversion happens on your own machine.
+Demo songs sit on the welcome screen if you would rather hear it before writing
+anything, the **?** button opens the keyboard reference, and the
+[full manual](https://microtone.cc/docs.html) is inside the app.
 
 It is the whole tracker rather than a trial of it, and it stays free of charge for
 as long as the site is running.

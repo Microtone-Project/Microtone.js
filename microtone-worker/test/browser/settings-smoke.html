@@ -104,11 +104,38 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     await sleep(50);
     check(store.laneScope === true, "Wavescopes switches the lane scopes on");
 
-    // ── cues view ──
+    // ── cues view at the start (item 506): the next file's, not the open one's ──
+    const cues = M.cuesView;
+    const sheet = () => `${store.cueSheetVisual ? "visual" : "text"}/${cues.visualMode ? "visual" : "text"}`;
+    const cueKey = () => win.localStorage.getItem("microtone-cuesheet");
+    const bytes = new Uint8Array(await (await fetch("../corpus/flourish.taud")).arrayBuffer());
     seg("interface.cue_sheet", "hex").click();
     await sleep(50);
-    check(store.cueSheetVisual === false, "Cues view: text");
-    check(win.localStorage.getItem("microtone-cuesheet") === "text", "…kept in the key the Cues view always used");
+    check(seg("interface.cue_sheet", "hex").classList.contains("active") && cueKey() === "text", "Cues view at the start: text, kept in the key it always had");
+    check(sheet() === "visual/visual", "…and the open project's sheet stays the picture", sheet());
+    await M.loadBytes("again.taud", bytes.slice());
+    check(sheet() === "text/text", "…the next project opens as text", sheet());
+    cues.onVisual(true);
+    check(sheet() === "visual/visual" && cueKey() === "text", "the view's switch changes the sheet, not the setting", `${sheet()}, ${cueKey()}`);
+    win.document.getElementById("songSel").dispatchEvent(new win.Event("change"));
+    check(sheet() === "visual/visual", "…through a change of song in the same project", sheet());
+    await M.loadBytes("motif.taud", bytes.slice(), { fromMotif: true });
+    check(sheet() === "visual/visual", "…and a Motif program built again", sheet());
+    store.doc.dirty = false;
+    store.setAllFx2(false);
+    store.setVoiceMute(2, true);
+    doc.getElementById("newBtn").click();
+    let create = null;
+    for (let i = 0; i < 60 && !create; i++) { create = doc.querySelector("dialog[open] .modal-buttons .proceed"); await sleep(50); }
+    create?.click();
+    for (let i = 0; i < 100 && store.fileName !== null; i++) await sleep(50);
+    check(store.fileName === null && sheet() === "text/text", "a new project starts as the setting says", sheet());
+    check(store.fx2AllShown() === true, "…with the second effect, as its setting says");
+    check(!store.voiceMutes.some(Boolean), "…and with none of the last project's lanes muted");
+    store.doc.dirty = false;
+    await M.loadBytes("flourish.taud", bytes.slice());
+    doc.querySelector('#tabs [data-view="settings"]').click();
+    await sleep(80);
 
     // ── Sample Lab in the Samples view ──
     lamp("interface.sample_lab").click();

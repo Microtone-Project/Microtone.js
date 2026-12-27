@@ -12,9 +12,9 @@
 // device refuses puts the previous one back, and the tab says why.
 //
 //   User interface  the theme; narrow arguments in the grids, with a preview;
-//                   what a project opens with (second effect, wavescopes); the
-//                   Cues view's look; the Sample Lab in the Samples view; a
-//                   layered instrument's layers laid open (item 412)
+//                   what a project opens with (second effect, wavescopes, the
+//                   Cues view's picture or text); the Sample Lab in the Samples
+//                   view; a layered instrument's layers laid open (item 412)
 //   Audio        the audio system (API), the device, WASAPI's mode, the sample
 //                rate, the buffer (ASIO: the driver's own size, and its
 //                settings window; JACK: the server's rate and size, shown);
@@ -116,8 +116,7 @@ export class SettingsView {
     this.detail = el("div", "side-detail settings-detail");
     this.root.append(this.list, this.detail);
     host.appendChild(this.root);
-    // A setting changed elsewhere (the ◐ button, the Cues view's own switch,
-    // another window): show it as it is now.
+    // A setting changed elsewhere (the ◐ button): show it as it is now.
     onPrefChange(() => {
       if (this.visible && (this.category === "interface" || this.category === "soundfonts")) this.refresh();
     });
@@ -282,6 +281,7 @@ export class SettingsView {
     grid.append(...this._switchRow(t("settings.wavescopes"), "interface.wavescopes", t("settings.wavescopesNote")));
     grid.append(this._choiceRow(t("settings.cueSheet"), "interface.cue_sheet",
       [["visual", t("settings.cueSheet.visual")], ["hex", t("settings.cueSheet.hex")]]));
+    grid.append(el("p", "set-note set-indent", t("settings.cueSheetNote")));
 
     const edit = el("div", "set-section");
     edit.append(el("h3", "set-head", t("settings.editors")));

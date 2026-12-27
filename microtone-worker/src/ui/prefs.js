@@ -41,7 +41,8 @@ export const PREFS = Object.freeze([
   { id: "interface.narrow_arguments", def: false },
   { id: "interface.second_effect", def: false },
   { id: "interface.wavescopes", def: false },
-  // (the Cues view's own switch, item 397: only "text" was ever stored)
+  // (what the Cues view starts with; its own switch writes nothing, item 506.
+  // The key is from when it did, item 397: only "text" was ever stored)
   { id: "interface.cue_sheet", def: "visual", choices: ["visual", "hex"],
     local: { key: "microtone-cuesheet", read: (s) => (s === "text" ? "hex" : s === null ? null : "visual"),
              write: (v) => (v === "hex" ? "text" : null) } },

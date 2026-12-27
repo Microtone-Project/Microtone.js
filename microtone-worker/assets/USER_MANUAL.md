@@ -1,13 +1,16 @@
 # Microtone User Manual
 
-***Microtone™*** is a microtonal music tracker for the TSVM **Taud** format that
-runs entirely in your browser. There is no server component: your files never
-leave your machine, projects are stored in the browser's private storage, and
-even MIDI/module conversion happens locally. The audio engine is a faithful
-port of the TSVM Taud engine — a ScreamTracker 3-lineage tracker extended with
-16-bit effect arguments and a 65536 tone-equal temperament pitch grid. It renders
-**48 kHz** stereo, which is the rate browsers run their audio at, so what you
-hear and what you export leave the engine untouched by any resampling stage.
+***Microtone™*** is a microtonal music tracker for the TSVM **Taud** format. It
+runs in your browser, or as [an app of its own](#the-desktop-app) on Linux,
+Windows and macOS. Either way the work is done on your own machine, MIDI and
+module conversion included. Your projects are kept there too, in the browser's
+private storage or in the desktop app's Microtone folder, and leave it only when
+you put them [online](#online-projects) or send them somewhere yourself. The
+audio engine is a faithful port of the TSVM Taud engine — a ScreamTracker
+3-lineage tracker extended with 16-bit effect arguments and a 65536 tone-equal
+temperament pitch grid. It renders **48 kHz** stereo, which is the rate browsers
+run their audio at, so what you hear and what you export leave the engine
+untouched by any resampling stage.
 (Hardware that insists on another rate — 44.1 kHz laptops — and exports at any
 other rate go through a band-limited Kaiser-sinc resampler, the same kernel the
 Sample Lab uses, rather than losing the top octave to a cheaper conversion.)
@@ -175,7 +178,8 @@ which this does not touch.
 
 The **Settings** tab (**Ctrl+,**) holds your own choices: how Microtone looks
 and what it opens with. They belong to the computer, never to a song, and take
-effect the moment you make them. In a browser they are kept by that browser for
+effect the moment you make them, except the Cues view's, which waits for the
+next project. In a browser they are kept by that browser for
 the site; the desktop app keeps them in a file, `config.toml`, in your
 Microtone folder (`~/Microtone`, or `%USERPROFILE%\Microtone` on Windows),
 beside your projects, so they are backed up and copied with them. Edit that file
@@ -186,7 +190,7 @@ only while Microtone is closed.
   - **Narrow arguments** — the instrument, the volume and the panning — their slide and fine-step symbols included — and the digits of both effects are set closer together, the digits in Motif Transport, as Impulse Tracker narrowed its track views, so more lanes fit across the Timeline and more panes across Patterns. The command letters and the notes keep their width. The preview below it shows a lane as it will look, the second effect included when that is on, and how many characters a lane takes.
   - **Second effect at the start** — every lane and pattern pane shows the second effect column when a project opens. The **2nd FX** button still switches it for the project in hand.
   - **Wavescopes at the start** — the Timeline starts with a wavescope in every lane header. The **Scope** button still switches them.
-  - **Cues view** — whether the [Cues view](#cues-f2) starts as the picture of the song or as text (pattern numbers); the switch in its header's corner still changes it, and Settings follows.
+  - **Cues view at the start** — whether the [Cues view](#cues-f2) shows the picture of the song or text (pattern numbers) when Microtone starts and each time a project opens. It leaves the sheet on screen as it is. The switch in the view's header corner still changes it for the project in hand, and leaves this setting alone.
   - **Sample Lab in the Samples view** — the selected sample is shown in the whole [Sample Lab](#the-sample-lab) instead of a waveform, ready to edit, and **Edit…** goes.
   - **Lay layered instruments open** — a layered instrument's **Layers** tab shows every layer's own editor below the layer list, instead of an **Edit…** button on each row; an instrument's release instrument is laid open below its **Release** group the same way.
 - **Audio** — the desktop app chooses its output here (see below). In a browser, the browser plays through the system's default output: the tab shows the rate and latency it opened, and how the engine reaches it.
@@ -196,10 +200,10 @@ only while Microtone is closed.
 
 ### The desktop app
 
-Microtone also comes as an application for Linux, Windows and macOS, from the
-[releases page](https://github.com/Microtone-Project/Microtone.js/releases) —
-**Get the desktop app** on the welcome screen goes straight to the newest one. It
-is this same tracker in a window of its own, and it works without a connection.
+Microtone also comes as an application for Linux, Windows and macOS. The
+[About page](https://microtone.cc/about/#desktop) says where to get it, and
+**Get the desktop app** on the website's welcome screen opens that page. It is
+this same tracker in a window of its own, and it works without a connection.
 A few things differ from the browser:
 
 - **Its projects are its own.** The app keeps them apart from any browser's, so the File tab in each lists different projects. To move one across, **Export** it in one and open the `.taud` with **Open…** in the other — or save it to your online projects, which both can open.
@@ -1302,8 +1306,10 @@ has a hue and a lightness of its own — a higher register stands a little furth
 from the page, and two patterns that differ only in a note or two are near in
 colour but, nearly always, a visible step apart. While the song plays, a thin line walks down the playing cue row by
 row. Clicking, typing, selecting and the menus work as they do on the text
-sheet; **Page Up**/**Page Down** move by a screenful of blocks. The browser
-remembers which one you chose; the picture is where it starts.
+sheet; **Page Up**/**Page Down** move by a screenful of blocks. The switch
+lasts until you open another project: Settings → User interface → **Cues view at
+the start** says which one Microtone and every project start with, and it is the
+picture until you change it.
 
 **Ctrl+F** on the Cues view finds things on the cue sheet: a **pattern** number
 (one, a range, or every empty or filled slot) in the lanes, or a **command** (any,

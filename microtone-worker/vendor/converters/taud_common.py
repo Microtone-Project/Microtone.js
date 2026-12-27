@@ -3421,6 +3421,28 @@ def encode_ixmp_payload(patches_by_inst: dict) -> bytes:
     return bytes(out)
 
 
+def ixmp_rects(payload: bytes) -> dict:
+    """An Ixmp payload's {instrument id: [(pitch start, pitch end, volume start, volume
+    end, (default pan, sample pointer, detune)) of each patch]}: which notes each patch
+    answers, where it sits, and what it plays."""
+    env = 54                                     # a 'v'/'p'/'f'/'P' block (_encode_env_block)
+    out, pos = {}, 0
+    while pos + 4 <= len(payload):
+        iid = payload[pos] | (payload[pos + 3] & 0x03) << 8
+        rects = out.setdefault(iid, [])
+        count = payload[pos + 1] | payload[pos + 2] << 8
+        pos += 4
+        for _ in range(count):
+            ver, *rect = struct.unpack_from('<BHHBB', payload, pos)
+            rects.append((*rect, (payload[pos + 24], *struct.unpack_from('<I', payload, pos + 7),
+                                  *struct.unpack_from('<h', payload, pos + 21))))
+            pos += 31 + (15 if ver & IXMP_VER_X else 0) + env * sum(
+                bool(ver & f) for f in (IXMP_VER_V, IXMP_VER_P, IXMP_VER_F, IXMP_VER_PITCH))
+            if ver & IXMP_VER_S:
+                pos += 4 + 4 * (payload[pos] >> 4)
+    return out
+
+
 # ── ILup: sample loop lists (TAUD_FILE_FORMAT §9.23) ──────────────────────────
 # A record's or a patch's sample with a list of loops, each in a PHASE of the
 # note — Impulse Tracker's sustain loop and loop are [sustain, held only],

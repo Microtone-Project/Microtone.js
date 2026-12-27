@@ -20,7 +20,8 @@
 //                   the section carries several headlines, just those
 //                   headlines, since the four-item budget cannot also show
 //                   any one group's detail without misrepresenting the rest.
-//   Support         the banner that retired the topbar's Donate/Sponsor
+//   Support         the desktop edition, for sale (in a browser only), over
+//                   the banner that retired the topbar's Donate/Sponsor
 //                   buttons (item 104.3; the About popup keeps its own links).
 //   Sites we like   88x31 buttons for the scene sites we like (item 211) —
 //                   free adverts, not affiliates: plain links, no tracking.
@@ -43,6 +44,10 @@ const MRU_KEY = "microtone-recent";
 // from (src/ui/views/ → the deploy root).
 const NEWS_URL = new URL("../../../assets/PATCH_NOTES.md", import.meta.url);
 const BANNERS_URL = new URL("../../../assets/site_banners/", import.meta.url);
+// Where the desktop edition is sold: [shop, its page]. A button each.
+const SHOPS = [
+  ["itch.io", "https://curioustorvald.itch.io/microtone"],
+];
 // [button file, site, its name (the alt text)]. Ours go last.
 const FRIENDS = [
   ["scene.gif", "https://www.scene.org/", "scene.org"],
@@ -100,7 +105,7 @@ export class WelcomeView {
     const grid = document.createElement("div");
     grid.className = "wc-grid";
     grid.append(this.startPanel(), this.recentPanel(), this.demoPanel(),
-                this.newsPanel(), this.banner(), this.friends());
+                this.newsPanel(), this.support(), this.friends());
     const inner = document.createElement("div");
     inner.className = "wc-inner";
     inner.append(this.hero(), grid);
@@ -132,13 +137,14 @@ export class WelcomeView {
 
   /** The desktop app, offered to whoever is in a browser. The app is this
    *  same page in a shell, and the shell hides `.wc-desktop` itself
-   *  (desktop/glue/desktop.js) — so nothing here asks where it is running,
-   *  and the class name is the whole contract between the two. */
+   *  (desktop-qt/src/shell.cpp) — so nothing here asks where it is running,
+   *  and the class name is the whole contract between the two. The link is the
+   *  About page's account of every way to get it; desktopBanner() sells it. */
   desktopOffer() {
     const p = document.createElement("p");
     p.className = "wc-desktop";
     const a = document.createElement("a");
-    a.href = "https://github.com/Microtone-Project/Microtone.js/releases/latest";
+    a.href = `${ABOUT_PAGE}#desktop`;
     a.target = "_blank";
     a.rel = "noopener";
     setIconLabel(a, "download", t("welcome.desktop"));
@@ -348,8 +354,30 @@ export class WelcomeView {
     return this._newsMd;
   }
 
-  // ── Support banner ──
+  // ── Support ──
 
+  support() {
+    const el = document.createElement("div");
+    el.className = "wc-support";
+    el.append(this.desktopBanner(), this.banner());
+    return el;
+  }
+
+  /** The desktop edition, whose sales pay for the work. `.wc-desktop` keeps it
+   *  out of the desktop app itself, as in desktopOffer(). */
+  desktopBanner() {
+    const el = document.createElement("aside");
+    el.className = "wc-banner wc-desktop";
+    const head = document.createElement("b");
+    head.textContent = t("welcome.desktopHead");
+    const body = document.createElement("p");
+    body.append(head, document.createTextNode(` ${t("welcome.desktopWhy")}`));
+    el.append(body, ...SHOPS.map(([store, href]) =>
+      supportLink(href, "buy", "download", t("welcome.desktopBuy", { store }))));
+    return el;
+  }
+
+  /** Shown in the desktop app too, so its words have to be true in both. */
   banner() {
     const el = document.createElement("aside");
     el.className = "wc-banner";
@@ -420,7 +448,7 @@ function linkButton(label, onClick) {
   return b;
 }
 
-function supportLink(href, kind, iconName, label, title) {
+function supportLink(href, kind, iconName, label, title = "") {
   const a = document.createElement("a");
   a.className = `support-btn ${kind}`;
   a.href = href;

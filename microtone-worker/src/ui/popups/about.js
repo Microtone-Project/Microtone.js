@@ -1,6 +1,8 @@
 // About popup — opened by clicking the topbar brand. Carries the project
-// blurb, source/support links, the "keeping it free" ask and the special-thanks
-// section (donors and sponsors get listed here as they come in).
+// blurb, source/support links, what the app costs and who pays for it, and the
+// special-thanks section (donors and sponsors get listed here as they come in).
+// Where it runs and what it costs are worded for each edition: the browser's,
+// and the desktop's under a key ending in "Desktop".
 //
 // The blurb is three separate keys, not one: the text goes through esc(), so a
 // single string cannot carry paragraph markup.
@@ -37,6 +39,7 @@ export function appVersion() {
 }
 
 export function showAbout() {
+  const desktop = !!globalThis.__MICROTONE_NATIVE__;
   const dlg = document.createElement("dialog");
   dlg.className = "modal about-modal";
   const thanksList = THANKS.length
@@ -47,10 +50,10 @@ export function showAbout() {
     <h2 class="brand-container"><span class="brand brand-red">Micro</span><span class="brand brand-white">tone</span><span class="brand brand-tm"></span></h2>
     <p class="dim about-version" hidden></p>
     <p>${esc(t("about.blurb1"))}</p>
-    <p>${esc(t("about.blurb2"))}</p>
+    <p>${esc(t(desktop ? "about.blurb2Desktop" : "about.blurb2"))}</p>
     <p>${esc(t("about.blurb3"))}</p>
     <p class="dim">${esc(t("about.license"))}
-      <a href="docs.html#${AGREEMENTS[globalThis.__MICROTONE_NATIVE__ ? "desktop" : "web"].doc}" target="_blank" rel="noopener">${esc(t("about.agreement"))}</a> ·
+      <a href="docs.html#${AGREEMENTS[desktop ? "desktop" : "web"].doc}" target="_blank" rel="noopener">${esc(t("about.agreement"))}</a> ·
       <a href="docs.html#privacy" target="_blank" rel="noopener">${esc(t("about.privacy"))}</a></p>
     <p>
       <a href="docs.html" target="_blank" rel="noopener">${esc(t("about.docs"))}</a> ·
@@ -60,8 +63,8 @@ export function showAbout() {
       <a href="https://github.com/curioustorvald/Microtone.js" target="_blank" rel="noopener">GitHub</a> ·
       <a href="https://bsky.app/profile/did:plc:3enk4wk6acr23segkntcdzzc" target="_blank" rel="noopener">Bluesky</a>
     </p>
-    <h4>${esc(t("about.supportHead"))}</h4>
-    <p>${esc(t("about.support"))}</p>
+    <h4>${esc(t(desktop ? "about.supportHeadDesktop" : "about.supportHead"))}</h4>
+    <p>${esc(t(desktop ? "about.supportDesktop" : "about.support"))}</p>
     <p>
       <a href="https://ko-fi.com/curioustorvald" target="_blank" rel="noopener">${esc(t("topbar.donate"))}</a> ·
       <a href="https://github.com/sponsors/curioustorvald" target="_blank" rel="noopener">${esc(t("topbar.sponsor"))}</a>

@@ -127,14 +127,33 @@
 
         // ── the desktop app, offered under the tagline ──
         // Shown here, in a browser; the desktop shell hides .wc-desktop
-        // itself (desktop/glue/desktop.js), so the class is the contract.
+        // itself (desktop-qt/src/shell.cpp), so the class is the contract.
         const offer = host.querySelector(".wc-hero .wc-desktop");
         const offerLink = offer?.querySelector("a");
         const offerOk = !!offerLink && offer.offsetHeight > 0 &&
-          offerLink.href === "https://github.com/Microtone-Project/Microtone.js/releases/latest" &&
+          offerLink.href === "https://microtone.cc/about/#desktop" &&
           offerLink.target === "_blank" && offerLink.textContent.trim() === t("welcome.desktop") &&
           !!offerLink.querySelector(".btn-ico") && offer.textContent.includes(t("welcome.desktopOs"));
         log(`"${t("welcome.desktop")}" under the tagline: ${offerOk ? "ok" : "FAIL"}`);
+
+        // ── …and for sale over the support banner ──
+        const sale = host.querySelector(".wc-support > .wc-desktop");
+        const shops = [...(sale?.querySelectorAll("a.buy") ?? [])];
+        const saleOk = sale?.offsetHeight > 0 && sale.textContent.includes(t("welcome.desktopHead")) &&
+          sale.textContent.includes(t("welcome.desktopWhy")) &&
+          shops.some((a) => a.href === "https://curioustorvald.itch.io/microtone") &&
+          shops.every((a) => a.target === "_blank" && a.querySelector(".btn-ico"));
+        // What the shell does: both offers go, and the other banner stays,
+        // with no gap left where the first one was.
+        const shell = doc.createElement("style");
+        shell.textContent = ".wc-desktop { display: none !important; }";
+        doc.head.append(shell);
+        const support = host.querySelector(".wc-support");
+        const ownOk = offer.offsetHeight === 0 && sale?.offsetHeight === 0 &&
+          support.offsetHeight === support.querySelector(".wc-banner:not(.wc-desktop)").offsetHeight;
+        shell.remove();
+        log(`desktop edition for sale (${shops.length} shop(s)), not in the app itself: ` +
+            `${saleOk && ownOk ? "ok" : "FAIL"}`);
 
         // The About popup keeps its own links — retiring the topbar pair must
         // not have taken the ask away entirely.
@@ -145,6 +164,23 @@
           [...about.querySelectorAll("a")].some((a) => a.href.includes("github.com/sponsors"));
         about.querySelector(".modal-buttons .act-dismiss").click();
         log(`About popup still carries both links: ${aboutOk ? "ok" : "FAIL"}`);
+
+        // Each edition's own words on where it runs and what it costs; the shell's object is
+        // looked for as the popup opens.
+        const wordsIn = (native) => {
+          if (native) win.__MICROTONE_NATIVE__ = {};
+          doc.getElementById("brandBtn").click();
+          delete win.__MICROTONE_NATIVE__;
+          const dlg = doc.querySelector("dialog.about-modal");
+          const text = dlg.textContent;
+          dlg.querySelector(".modal-buttons .act-dismiss").click();
+          const has = (suffix) => ["about.blurb2", "about.supportHead", "about.support"]
+            .map((k) => text.includes(t(k + suffix)));
+          return `${has("")} ${has("Desktop")}`;
+        };
+        const editionOk = wordsIn(false) === "true,true,true false,false,false" &&
+          wordsIn(true) === "false,false,false true,true,true";
+        log(`About popup speaks for the edition it is in: ${editionOk ? "ok" : "FAIL"}`);
 
         // ── item 104.1: the File tab is no longer a one-way trip ──
         const tab = (v) => doc.querySelector(`#tabs button[data-view="${v}"]`);

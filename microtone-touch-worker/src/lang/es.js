@@ -153,6 +153,8 @@ export default {
   "about.agreement": "Acuerdo de licencia",
   "about.privacy": "Política de privacidad",
   "about.why": "¿Por qué Microtone?",
+  "about.supportHead": "Para que siga siendo gratis",
+  "about.support": "Microtone Touch es gratis, con todas las funciones, mientras touch.microtone.cc siga en marcha. No muestra anuncios, no crea un perfil tuyo y no necesita cuenta: iniciar sesión solo sirve para guardar maquetas en línea. Microtone lo escribe una sola persona en su tiempo libre: las ventas de su app de escritorio, las donaciones y los patrocinios cubren el alojamiento y pagan las horas que se le dedican.",
   "about.donate": "Donar",
   "about.sponsor": "Patrocinador",
 

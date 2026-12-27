@@ -1103,6 +1103,7 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
   background: var(--panel-2);
   white-space: nowrap;
 }
+.support-btn.buy { color: var(--accent); border-color: var(--accent); }
 .support-btn.donate { color: #e0507a; border-color: #e0507a55; }
 .support-btn.sponsor { color: #db61a2; border-color: #db61a255; }
 .support-btn:hover { border-color: var(--accent); }
@@ -1385,14 +1386,15 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
 }
 .wc-tagline { margin: 0.45rem 0 0; color: var(--dim); font-size: 0.95rem; }
 /* The desktop app and Microtone Touch, offered under the tagline. The desktop
-   shell hides the first (desktop/glue/desktop.js keys off .wc-desktop). */
+   shell hides whatever is .wc-desktop (desktop-qt/src/shell.cpp): the first of
+   these, and the banner that sells it. */
 .wc-offers {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   margin: 0.55rem 0 0;
 }
-.wc-desktop, .wc-touch {
+.wc-offers p {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -1402,13 +1404,13 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
   color: var(--dim);
   font-size: 0.85rem;
 }
-.wc-desktop a, .wc-touch a {
+.wc-offers a {
   display: inline-flex;
   align-items: center;
   color: var(--accent);
   text-decoration: none;
 }
-.wc-desktop a:hover, .wc-touch a:hover { text-decoration: underline; }
+.wc-offers a:hover { text-decoration: underline; }
 
 .wc-grid {
   display: grid;
@@ -1425,7 +1427,7 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
 .wc-recent { grid-area: recent; }
 .wc-demos { grid-area: demos; }
 .wc-news { grid-area: news; }
-.wc-banner { grid-area: banner; }
+.wc-support { grid-area: banner; display: flex; flex-direction: column; gap: 0.8rem; }
 .wc-friends { grid-area: friends; }
 
 .wc-panel {
@@ -1491,7 +1493,7 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
 .wc-links a:hover { color: var(--accent); }
 /* .btn-ico's own spacing rule keys off :only-child, and the svg IS the only
    ELEMENT beside a bare text node — so these two have to say it themselves. */
-.wc-links .btn-ico, .wc-banner .btn-ico, .wc-desktop .btn-ico, .wc-touch .btn-ico { margin-right: 0.4em; }
+.wc-links .btn-ico, .wc-banner .btn-ico, .wc-offers .btn-ico { margin-right: 0.4em; }
 .wc-sep { color: var(--border); }
 .wc-linkbtn {
   padding: 0;
@@ -1603,7 +1605,8 @@ a.wc-more:hover, button.wc-more:hover { color: var(--accent); }
   overflow: hidden;
 }
 
-/* Support banner — what the retired topbar Donate/Sponsor buttons became. */
+/* Support — the desktop edition, for sale, and under it what the retired topbar
+   Donate/Sponsor buttons became. */
 .wc-banner {
   display: flex;
   align-items: center;
