@@ -507,7 +507,7 @@ export class AdvancedZoneEditor {
     l.append(document.createTextNode(label));
     const inp = document.createElement("input");
     inp.type = "number"; inp.value = value; inp.min = min; inp.max = max;
-    // A pitch field ("units" | "cents") also takes 700c, 3/2 and $100.
+    // A pitch field ("units" | "cents") also takes 700c, 3/2, [-1 1> and $100.
     if (pitch) inp.dataset.mtPitch = pitch;
     // A mapped field (spinmaps.js, components/hzspinner.js) shows its own units
     // — $hex, cents, dB, Hz — and steps the stored ones.

@@ -1261,7 +1261,7 @@ export class InstrumentsView {
     const num = document.createElement("input");
     num.type = "number"; num.className = "sl-num";
     num.min = min; num.max = max; num.value = value;
-    if (opts.pitch) num.dataset.mtPitch = opts.pitch; // 700c, 3/2, $100 too
+    if (opts.pitch) num.dataset.mtPitch = opts.pitch; // 700c, 3/2, [-1 1>, $100 too
     // A mapped field (spinmaps.js, components/hzspinner.js) shows the value in
     // its own units — cents, dB, Hz, $hex — and steps the stored ones.
     if (opts.map) mapSpinner(num, opts.map, value);

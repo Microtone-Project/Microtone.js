@@ -182,14 +182,53 @@ export function parseNumberText(text) {
 //                `$095C0`, five digits — for a notation definition)
 //   700c 701.9¢  cents
 //   3/2  -5/4    a frequency ratio (3:2 too); a sign in front turns it downward
+//   [-1 1>       the same ratio as a MONZO: the exponents of the primes 2, 3, 5,
+//                7 … in order, so [-1 1> is 3/2 and [-2 0 1> is 5/4. Commas may
+//                part them, and `⟩` may close it, as the Xenharmonic Wiki does
 //
 // Cents and ratios round to the nearest step of that grid, which is all the
 // field can hold. The `−` minus sign the cents readouts print is read as a minus.
 
 const PITCH_UNITS_PER_OCTAVE = 4096;
 const CENTS_TEXT = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)\s*[c¢]$/i;
-const RATIO_TEXT = /^([+-]?)(\d+(?:\.\d+)?)\s*[/:]\s*(\d+(?:\.\d+)?)$/;
+const RATIO_TEXT = /^(\d+(?:\.\d+)?)\s*[/:]\s*(\d+(?:\.\d+)?)$/;
+const MONZO_TEXT = /^\[\s*([+-]?\d+(?:(?:\s*,\s*|\s+)[+-]?\d+)*)\s*[>⟩]$/;
 const DECIMAL_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** The first prime above `n`. */
+function primeAfter(n) {
+  for (let p = n + 1; ; p++) {
+    let d = 2;
+    while (d * d <= p && p % d !== 0) d++;
+    if (d * d > p) return p;
+  }
+}
+
+/** The ratio a monzo's exponents name. While both sides of the fraction are
+ *  exact integers it is their quotient, to the bit what typing the fraction
+ *  gives; past that (`[1054 -665>`, a real comma) it goes by logarithms. */
+function monzoRatio(exponents) {
+  let num = 1, den = 1, octaves = 0, p = 1;
+  for (const e of exponents) {
+    p = primeAfter(p);
+    if (e > 0) num *= p ** e;
+    else den *= p ** -e;
+    octaves += e * Math.log2(p);
+  }
+  const exact = num <= Number.MAX_SAFE_INTEGER && den <= Number.MAX_SAFE_INTEGER;
+  return exact ? num / den : 2 ** octaves;
+}
+
+/** A typed frequency ratio — `3/2`, `3:2` or the monzo `[-1 1>` — as the number
+ *  it is (1.5), or NaN for text that names none. */
+export function parseRatioText(text) {
+  const t = String(text ?? "").trim().replace(/−/g, "-");
+  const fraction = RATIO_TEXT.exec(t);
+  const monzo = fraction === null ? MONZO_TEXT.exec(t) : null;
+  const r = fraction !== null ? Number(fraction[1]) / Number(fraction[2])
+    : monzo !== null ? monzoRatio(monzo[1].split(/[\s,]+/).map(Number)) : NaN;
+  return r > 0 && Number.isFinite(r) ? r : NaN;
+}
 
 /**
  * A typed pitch as a number in the field's own unit — steps of `grid` (steps
@@ -216,14 +255,10 @@ export function parsePitchText(text, bare = "units", grid = PITCH_UNITS_PER_OCTA
     const c = Number(cents[2]) * (cents[1] === "-" ? -1 : 1);
     return toField((c * grid) / 1200);
   }
-  const ratio = RATIO_TEXT.exec(t);
-  if (ratio !== null) {
-    const n = Number(ratio[2]), d = Number(ratio[3]);
-    if (!(n > 0 && d > 0)) return NaN;
-    const u = grid * Math.log2(n / d);
-    return toField(ratio[1] === "-" ? -u : u);
-  }
-  return NaN;
+  const ratio = parseRatioText(t.replace(/^[+-]/, ""));
+  if (Number.isNaN(ratio)) return NaN;
+  const u = grid * Math.log2(ratio);
+  return toField(t.startsWith("-") ? -u : u);
 }
 
 /** How a field reads what is typed into it: a pitch field (data-mt-pitch =
@@ -279,7 +314,8 @@ const lastGood = new WeakMap();
  * Settle a hand-typed value, BEFORE the call site's own change listener reads
  * it: `$FF` and `0xFF` become the number they name, so everything downstream
  * sees exactly what a typed 255 would have given it. A pitch field
- * (`data-mt-pitch`) settles `700c` and `3/2` the same way, into its own unit.
+ * (`data-mt-pitch`) settles `700c`, `3/2` and `[-1 1>` the same way, into its
+ * own unit.
  * Text that is not a number at all puts the last good value back — a native
  * number field blanked itself here, and every call site read that blank as 0.
  *

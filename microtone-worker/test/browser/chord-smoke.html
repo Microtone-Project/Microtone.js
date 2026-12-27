@@ -115,6 +115,20 @@
         ok(u[2] === 0x100, "a5c v3 raw 4096-TET offset");
         ok(Math.abs(u[3] - 4096 * Math.log2(1.9632)) < 1e-6, "a5d v4 typed ratio");
 
+        // a5e: the Ratio and 65536-TET boxes read a monzo as its fraction
+        const typeIn = (i, cls, text) => {
+          const el = dlg.querySelectorAll(".chord-voice")[i].querySelector(cls);
+          el.value = text;
+          el.dispatchEvent(new win.Event("input", { bubbles: true }));
+          return ch.units(i);
+        };
+        for (const [i, cls] of [[3, ".cv-ratio"], [2, ".cv-units"]]) {
+          const [frac, monzo] = [typeIn(i, cls, "5/4"), typeIn(i, cls, "[-2 0 1>")];
+          ok(frac > 0 && frac === monzo, `a5e ${cls} reads [-2 0 1> as 5/4 (${monzo})`);
+        }
+        ch.setVoice(2, { on: true, mode: "units", units: 0x100 });
+        ch.setVoice(3, { on: true, mode: "ratio", ratio: 1.9632 });
+
         // a6: degrees follow the SONG's notation — switch it and v2 moves
         const prevPreset = store.pitchPreset;
         store.pitchPreset = (await win.eval('import("/core/tuning/pitchtables.js")')).pitchTablePresets[240];

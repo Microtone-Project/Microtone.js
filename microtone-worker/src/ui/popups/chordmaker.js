@@ -27,7 +27,7 @@ import { themeColors } from "../theme.js";
 import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { lampButton } from "../components/lampbutton.js";
-import { parsePitchText } from "../components/spinner.js";
+import { parsePitchText, parseRatioText } from "../components/spinner.js";
 import { CENTS_DIGITS } from "../spinmaps.js";
 import { setIconLabel } from "../icons.js";
 import { uiDpr, toLayout } from "../zoom.js";
@@ -165,7 +165,7 @@ export function openChordMaker(store, { data, dataR = null, rate, name = "" }) {
         <span class="cv-val">
           <select class="cv-ji">${jiOptions}</select>
           <input type="number" class="cv-step" step="1" title="${esc(t("chord.stepTitle"))}">
-          <input type="text" inputmode="decimal" class="cv-ratio" title="${esc(t("chord.ratioTitle"))}">
+          <input type="text" class="cv-ratio" title="${esc(t("chord.ratioTitle"))}">
           <input type="text" class="cv-units" title="${esc(t("chord.unitsTitle"))}">
         </span>
         <label class="cv-oct-l">${esc(t("chord.oct"))}
@@ -206,21 +206,16 @@ export function openChordMaker(store, { data, dataR = null, rate, name = "" }) {
       });
     }
 
-    /** "1.5", "3:2", "3/2" — a ratio, or the two notations that name one
-     *  without doing the division by hand (item 172). */
+    /** "1.5", or a notation that names a ratio without doing the division by
+     *  hand: "3:2", "3/2", the monzo "[-1 1>". Null for anything else. */
     function parseRatio(str) {
-      const s = String(str).trim();
-      const m = s.match(/^(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)$/);
-      if (m) {
-        const n = Number(m[1]), d = Number(m[2]);
-        return n > 0 && d > 0 ? n / d : null;
-      }
-      const n = Number(s);
-      return Number.isFinite(n) && n > 0 ? n : null;
+      const n = Number(str);
+      const r = Number.isFinite(n) ? n : parseRatioText(str);
+      return r > 0 ? r : null;
     }
     /** The raw field counts 65536-TET steps, as every pitch field does:
-     *  "4096", "$1000" / "0x1000" (a sixteenth of an octave), "700c" and "3/2"
-     *  land straight on a step. Answers the offset in the chord's own 4096-TET
+     *  "4096", "$1000" / "0x1000" (a sixteenth of an octave), "700c", "3/2" and
+     *  "[-1 1>" land straight on a step. Answers the offset in the chord's own 4096-TET
      *  units (carrying sixteenths), or null for text that names no pitch. */
     function parseUnits(str) {
       const n = parsePitchText(str, "units", 65536);

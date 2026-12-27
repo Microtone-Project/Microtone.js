@@ -191,12 +191,12 @@
           };
         };
         const typeUnits = await pitchField("units");
-        typeUnits("3/2"); typeUnits("700c"); typeUnits("$100"); typeUnits("-5/4"); typeUnits("wat");
+        typeUnits("3/2"); typeUnits("700c"); typeUnits("$100"); typeUnits("-5/4"); typeUnits("wat"); typeUnits("[-1 1>");
         const typeCents = await pitchField("cents");
-        typeCents("$1000"); typeCents("3/2"); typeCents("700");
+        typeCents("$1000"); typeCents("3/2"); typeCents("[-1 1>"); typeCents("700");
         const pitchOk = pitchSeen.join(",") ===
-          "2396,2389,256,-1319,-1319,1200,701.953125,700";
-        log(`pitch fields read cents, ratios and hex: ${pitchOk ? "ok" : `FAIL (${pitchSeen.join(",")})`}`);
+          "2396,2389,256,-1319,-1319,2396,1200,701.953125,701.953125,700";
+        log(`pitch fields read cents, ratios, monzos and hex: ${pitchOk ? "ok" : `FAIL (${pitchSeen.join(",")})`}`);
 
         // ── the value is centred, and anchors left only when it overflows ──
         const fitNum = doc.createElement("input");

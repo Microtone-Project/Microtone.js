@@ -128,8 +128,8 @@ const unitsOfFineCents = (c) => Math.round((c * STEPS_PER_OCTAVE) / 1200) / STEP
  * A detune in cents over signed 4096-TET units carrying sixteenths — a
  * 65536-TET value (file format §9.18) — kept within [min, max], each press a
  * degree of the song's own pitch table (measured from middle C, as the layer
- * table's detune is). A plain number is cents, as the box shows; `700c` and
- * `3/2` land straight on the nearest 65536-TET step, and hex counts those
+ * table's detune is). A plain number is cents, as the box shows; `700c`, `3/2`
+ * and `[-1 1>` land straight on the nearest 65536-TET step, and hex counts those
  * steps (`$100` is sixteen 4096ths). Text that names no pitch keeps the value
  * the field held.
  */
@@ -142,6 +142,7 @@ export function centsMap(preset, min = -0x8000, max = 0x7fff) {
       return Number.isFinite(c) ? clampU(unitsOfFineCents(c)) : NaN;
     },
     step: (u, dir) => clampU(stepNoteInTable(clampN(ANCHOR_NOTE + u, 0x20, 0xffff + 15 / 16), preset, dir) - ANCHOR_NOTE),
+    inputMode: "text", // a phone's number pad has no `/`, `$` or `[`
     fine: true,
   };
 }
@@ -149,8 +150,8 @@ export function centsMap(preset, min = -0x8000, max = 0x7fff) {
 /**
  * A raw pitch offset as a count of 65536-TET steps — the Transpose dialog's
  * Raw field. The stored value IS the step count: a plain number is taken as
- * it stands, hex counts steps (`$1000` is a sixteenth of an octave), and `700c`
- * and `3/2` land on the nearest step. One press is one step. Text that names
+ * it stands, hex counts steps (`$1000` is a sixteenth of an octave), and `700c`,
+ * `3/2` and `[-1 1>` land on the nearest step. One press is one step. Text that names
  * no pitch keeps the value the field held.
  */
 export function stepsMap(min = -STEPS_PER_OCTAVE * 16, max = STEPS_PER_OCTAVE * 16) {
@@ -176,7 +177,7 @@ export function stepsCentsText(steps) {
  * A notation definition's pitch (a degree, the period) as cents over its
  * 65536-TET value: raw is 4096-TET units in sixteenths (what the definition
  * holds, file format §9.7), one press is one 65536-TET step, and `$095C0`,
- * `701.955c` and `3/2` all land on the nearest 65536-TET step. Text that
+ * `701.955c`, `3/2` and `[-1 1>` all land on the nearest 65536-TET step. Text that
  * names no pitch keeps the value the field held.
  */
 export function fineCentsMap(min = 0, max = 0xffff) {
@@ -223,7 +224,7 @@ export function widePitchMap(preset, { high = false, min = -8 * 65536, max = 8 *
       const named = /^[+-]?(\$|0x)/i.test(s) ? null : parseNoteName(s);
       if (named !== null) return clampW(topOf(named));
       // Cents and ratios measure an interval, which an absolute pitch is not.
-      if (/[c¢/:]/i.test(s.replace(/^[+-]?0x/i, ""))) return NaN;
+      if (/[c¢/:[]/i.test(s.replace(/^[+-]?0x/i, ""))) return NaN;
       const n = parsePitchText(s, "units", STEPS_PER_OCTAVE);
       return Number.isFinite(n) ? clampW(Math.round(n) / STEPS_PER_UNIT) : NaN;
     },

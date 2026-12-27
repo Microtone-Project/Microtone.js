@@ -474,8 +474,8 @@ async function setBpmTool(ctx) {
   return bpm === null ? false : writeFx(ctx, slot, OP_T, ...tempoArg(bpm));
 }
 
-/** A typed interval: a whole number is steps of the tuning, and `386c`, `5/4`
- *  and `$155` (65536-TET steps) are what they are in every pitch field. Null for
+/** A typed interval: a whole number is steps of the tuning, and `386c`, `5/4`,
+ *  `[-2 0 1>` and `$155` (65536-TET steps) are what they are in every pitch field. Null for
  *  anything else — `1.5` is no number of steps. */
 export function typedInterval(text) {
   const s = String(text ?? "").trim();
