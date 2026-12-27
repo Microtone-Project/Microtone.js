@@ -1,6 +1,6 @@
 {
- "commit": "1cc4ddada7",
- "date": "2026-12-26",
+ "commit": "80fd41413b",
+ "date": "2026-12-27",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
   "it214sb": "Impulse Tracker 2.14p3 (plain Sound Blaster driver)",
