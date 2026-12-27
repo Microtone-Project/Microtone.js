@@ -4143,6 +4143,119 @@ def allocate_voices(notes: list, speed: int, max_voices: int) -> tuple:
     return n_voices, voice_part, voice_slot
 
 
+def _place_tempo(cells: dict, n_voices: int, row: int, tb: int) -> tuple:
+    """Write tempo `tb` (a Taud BPM) on `row`, on whichever lane has room.
+    -> (whether it found a place, how many lesser effects it put out: 0 or 1)."""
+    evicted = 0
+    # On a cell that begins with its row: S $Dx holds the whole cell back,
+    # its tempo too. Only where every lane's waits does it go on the one
+    # that waits least.
+    row_cells = [cells.get((v, row)) for v in range(n_voices)]
+    waits = [_cell_wait(c) for c in row_cells]
+    victims = []
+    placed = False
+    for v in sorted(range(n_voices), key=lambda v: waits[v]):
+        c = row_cells[v]
+        if waits[v] and victims:
+            break
+        if c is None or c['eff'] is None:
+            c = _cell(cells, v, row)
+            c['eff']  = (TOP_T, tempo_effect_arg(tb))
+            c['prio'] = PRIO_TEMPO
+            placed = True
+            break
+        if c['prio'] < PRIO_DELAY:
+            victims.append(c)
+    if not placed and victims:
+        victim = min(victims, key=lambda c: c['prio'])
+        if victim['prio'] == PRIO_PORTA:
+            victim['note'] = NOTE_NOP         # orphan G note would retrigger
+            warn('noSlot', f"  tempo: a bend gave way to it on row {row}", 'bend')
+        elif victim['prio'] == PRIO_M and victim.get('eff2') is None:
+            victim['eff2'] = victim['eff']    # an M keeps its row in the second column
+        elif victim['prio'] == PRIO_M:
+            warn('noSlot', f"  tempo: a channel volume gave way to it on row {row}", 'level')
+        victim['eff']  = (TOP_T, tempo_effect_arg(tb))
+        victim['prio'] = PRIO_TEMPO
+        placed = True
+        evicted = 1
+    return placed, evicted
+
+
+def _carry_over_loop(cells: dict, notes: list, n_voices: int, speed: int,
+                     rs: int, re: int, drum_keyoff: bool) -> None:
+    """What the rows rs…re−1 leave behind when the song jumps from the end of
+    them back to rs. The cells were written for the first time through, where row
+    rs follows row rs−1; after the jump it follows row re−1, whose notes, lane
+    volumes and tempo are other ones.
+
+    * A note still held at the jump goes on for as long as its own length says, and
+      is let go that far into the loop: a note that ends ON the jump, the ordinary
+      case, on row rs itself. Its key-off was written past the loop's end, where no
+      row is ever played, and the note sounded on until its lane's next one. Where the
+      first time through another note is sounding on the lane there, it is let go on
+      the loop's last tick instead.
+    * A lane whose volume the loop leaves other than it found it gets it back beside
+      its first note, and the song its tempo on row rs."""
+    jump, back = re * speed, rs * speed
+    lanes = {}
+    for n in notes:
+        if n.start_ft < jump:
+            lanes.setdefault(n.voice, []).append(n)
+    is_note = lambda c: c is not None and c['note'] >= 0x20 and not any(
+        e and e[0] == TOP_G for e in (c['eff'], c['eff2']))
+    let_go = 0
+    for v, ns in lanes.items():
+        ns.sort(key=lambda n: n.start_ft)
+        n = ns[-1]
+        off = n.end_ft if n.end_ft // speed > n.start_ft // speed else (n.start_ft // speed + 1) * speed
+        rest = off - jump
+        if (n.drum and not drum_keyoff) or rest < 0 or rest >= jump - back or n.excl_cut_ft is not None:
+            continue
+        row, tick = (back + rest) // speed, (back + rest) % speed
+        ahead = [cells.get((v, q)) for q in range(rs, row + 1)]
+        if any(c is not None and (is_note(c) or c['note'] == NOTE_KEYOFF) for c in ahead):
+            continue                          # the lane's next note, or a key-off there, lets it go
+        if any(q.start_ft < back < q.end_ft for q in ns):
+            row, tick = re - 1, speed - 1
+            c = cells.get((v, row))
+            if c is not None and (c['note'] != NOTE_NOP or c['eff2'] is not None):
+                vprint(f"  loop: lane {v + 1} holds a note over the jump until its next one")
+                continue
+        c = _cell(cells, v, row)
+        c['note'] = NOTE_KEYOFF
+        if tick and c['eff2'] is None:
+            c['eff2'] = (TOP_S, 0xD000 | (tick << 8))
+        let_go += 1
+
+    volumes = 0
+    rows = {}
+    for (v, q), c in cells.items():
+        for e in (c['eff'], c['eff2']):
+            if e and e[0] == TOP_M and q < re:
+                rows.setdefault(v, []).append((q, e[1]))
+    for v, ms in rows.items():
+        ms.sort()
+        before = [arg for q, arg in ms if q < rs]
+        found, left = before[-1] if before else 0xFF00, ms[-1][1]
+        first = next((q for q in range(rs, re) if is_note(cells.get((v, q)))), None)
+        if found == left or first is None or any(rs <= q <= first for q, _ in ms):
+            continue
+        for q in range(first, rs - 1, -1):
+            c = _cell(cells, v, q)
+            slot = next((k for k in ('eff', 'eff2') if c[k] is None), None)
+            if slot:
+                c[slot] = (TOP_M, found)
+                if slot == 'eff':
+                    c['prio'] = PRIO_M
+                volumes += 1
+                break
+        else:
+            warn('noSlot', f"  warning: lane {v + 1} comes back to the loop at another volume", 'level')
+    if let_go or volumes:
+        vprint(f"  loop: {let_go} note(s) let go past the jump, {volumes} lane volume(s) restated")
+
+
 def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
                eps_units: float, drum_keyoff: bool, shift_ft: int,
                max_voices: int) -> tuple:
@@ -4342,38 +4455,8 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         tb = taud_bpm(b)
         if tb == last:
             continue
-        # On a cell that begins with its row: S $Dx holds the whole cell back,
-        # its tempo too. Only where every lane's waits does it go on the one
-        # that waits least.
-        row_cells = [cells.get((v, row)) for v in range(n_voices)]
-        waits = [_cell_wait(c) for c in row_cells]
-        victims = []
-        placed = False
-        for v in sorted(range(n_voices), key=lambda v: waits[v]):
-            c = row_cells[v]
-            if waits[v] and victims:
-                break
-            if c is None or c['eff'] is None:
-                c = _cell(cells, v, row)
-                c['eff']  = (TOP_T, tempo_effarg(tb))
-                c['prio'] = PRIO_TEMPO
-                placed = True
-                break
-            if c['prio'] < PRIO_DELAY:
-                victims.append(c)
-        if not placed and victims:
-            victim = min(victims, key=lambda c: c['prio'])
-            if victim['prio'] == PRIO_PORTA:
-                victim['note'] = NOTE_NOP         # orphan G note would retrigger
-                warn('noSlot', f"  tempo: a bend gave way to it on row {row}", 'bend')
-            elif victim['prio'] == PRIO_M and victim.get('eff2') is None:
-                victim['eff2'] = victim['eff']    # an M keeps its row in the second column
-            elif victim['prio'] == PRIO_M:
-                warn('noSlot', f"  tempo: a channel volume gave way to it on row {row}", 'level')
-            victim['eff']  = (TOP_T, tempo_effarg(tb))
-            victim['prio'] = PRIO_TEMPO
-            placed = True
-            t_evict += 1
+        placed, evicted = _place_tempo(cells, n_voices, row, tb)
+        t_evict += evicted
         if placed:
             last = tb
             t_emitted += 1
@@ -4572,6 +4655,8 @@ def _inject_loop(pat_bin: bytes, cue_starts: list, cue_lens: list, n_voices: int
     struct.pack_into('<H', buf, fb + 1, cs & 0xFFFF)
     if rs_off > 0:
         vc, oc, fc = free_voice({vb})
+        if vc is None and buf[ob + 10] == 0:     # no other lane has room: B's own cell
+            vc, oc, fc = vb, ob, ob + 10
         if vc is None:
             warn('noSlot', "  warning: no free slot for the C row-jump — looping to the "
                  "loop-start cue's first row instead", 'loopRow')
@@ -4620,6 +4705,20 @@ def build_song_section(song: Song, speed: int, rpb: int, src_path: str,
         if aligned != total_rows:
             vprint(f"  loop: bar-aligning song end {total_rows} → {aligned} rows")
         total_rows = aligned
+
+    # What the loop comes back with, and its tempo (the rows as _inject_loop has them).
+    if song.loop_start_ft is not None or args.loop:
+        rs, re = 0, total_rows
+        if song.loop_start_ft is not None:
+            rs = max(0, min((song.loop_start_ft - shift_ft) // speed, total_rows - 1))
+            re = min((song.loop_end_ft - shift_ft) // speed, total_rows)
+        if re > rs:
+            _carry_over_loop(cells, [n for n in song.notes if n.slot > 0], n_voices, speed, rs, re, args.drum_keyoff)
+            at = lambda row: song.tempo_bpm[max(0, bisect.bisect_right(song.tempo_ft, row * speed + shift_ft + speed - 1) - 1)] if song.tempo_ft else 120.0
+            here, there = (max(_TAUD_BPM_LO, min(_TAUD_BPM_HI, round(at(q) * rpb * speed / 24.0))) for q in (rs, re - 1))
+            if here != there and not any(e and e[0] == TOP_T for v in range(n_voices) for c in [cells.get((v, rs))] if c for e in (c['eff'], c['eff2'])):
+                if not _place_tempo(cells, n_voices, rs, here)[0]:
+                    warn('noSlot', f"  warning: row {rs} had no free effect column for its tempo", 'tempo')
 
     # Cue layout: break at time-signature changes, pack into whole-bar cues.
     cue_starts, cue_lens, init_bar_rows = plan_cues(
