@@ -22,6 +22,12 @@
 //                        at one pitch
 //   preset 5  "narrowed" that instrument, 40 cents a key less (generator 56 at
 //                        the preset's level, which adds; never below 0)
+// or, with { releases: true }, sounds let go in both ways, on a steady looped tone:
+//   preset 4  "letgo"    keys 0–59 hold: 6 dB down in 0.015 s and there, a release of
+//                        1 s; 60–127 fall 100 dB in 4 s, a release of 2 s
+//   preset 5  "falling"  that second zone alone, over every key
+//   preset 6  "keyed"    it held 0.1 s and falling 100 dB in 1 s at key 60, both an
+//                        octave longer or shorter every octave (generators 39, 40)
 // Deterministic: the noise is an LCG, not Math.random. `level` scales every
 // sample (20000: about −2 dBFS at its loudest; 30000 clips it at full scale).
 
@@ -42,7 +48,7 @@ function tone(n, freq, rate, envEnd, seed, level = 20000) {
 }
 
 /** The SoundFont's bytes. */
-export function makeStereoSf2({ vibrato = false, spacing = false, level = 20000 } = {}) {
+export function makeStereoSf2({ vibrato = false, spacing = false, releases = false, level = 20000 } = {}) {
   const samples = [ // name, data, rate, link, type (1 mono, 2 right, 4 left)
     ["A(L)", tone(100000, 440, 44100, 110000, 1, level), 44100, 1, 4],
     ["A(R)", tone(100000, 443, 44100, 90000, 2, level), 44100, 0, 2],
@@ -52,6 +58,7 @@ export function makeStereoSf2({ vibrato = false, spacing = false, level = 20000 
     ["C(R)", tone(20000, 505, 32000, 12000, 6, level), 32000, 0, 1],
     ["D", tone(12000, 600, 32000, 12000, 7, level), 32000, 0, 1],
   ];
+  if (releases) samples.push(["E", tone(16016, 500, 32000, 1e12, 8, level), 32000, 0, 1]);
   const smplParts = [];
   const shdr = [];
   let pos = 0;
@@ -89,6 +96,13 @@ export function makeStereoSf2({ vibrato = false, spacing = false, level = 20000 
       [keys(61, 84), [51, -3], [56, 0], [58, 60], [53, 6]],
     ]]) - 1;
     presets.push(["spread", i, []], ["narrowed", i, [[56, -40]]]);
+  }
+  if (releases) {
+    const falls = [[54, 1], [36, 2400], [37, 1000], [38, 1200], [53, 7]];
+    const keyed = [[54, 1], [35, -3986], [36, 0], [39, 100], [40, 100], [37, 1000], [38, 0], [53, 7]];
+    insts.push(["letgo", [[keys(0, 59), [54, 1], [36, -2400], [37, 60], [38, 0], [53, 7]], [keys(60, 127), ...falls]]],
+      ["falling", [[keys(0, 127), ...falls]]], ["keyed", [[keys(0, 127), ...keyed]]]);
+    presets.push(["letgo", insts.length - 3, []], ["falling", insts.length - 2, []], ["keyed", insts.length - 1, []]);
   }
   const inst = [], ibag = [], igen = [];
   let gi = 0, bi = 0;

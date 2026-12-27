@@ -728,10 +728,19 @@ function fadeoutOf(inst) {
   return (inst.volumeFadeoutLow & 0xff) | ((inst.fadeoutHigh & 0x0f) << 8);
 }
 
+/** Does the volume envelope end the note once its sustain lets go: nodes after
+ *  the sustain region, down to a 0? A soundfont's release, midi2taud's way. */
+function envelopeReleases(inst) {
+  if (!envPresent(inst.volEnvLoop) || ((inst.volEnvLoop >> 5) & 1) || !((inst.volEnvSustainWord >> 5) & 1)) return false;
+  let k = inst.volEnvSustainWord & 31;
+  while (k < 24 && inst.volEnvelopes[k].offset !== 0) k++;
+  return k > (inst.volEnvSustainWord & 31) && inst.volEnvelopes[k].value === 0;
+}
+
 /** Does a key-off end this instrument's note? ProTracker has no key-off, so
  *  one that matters becomes a cut. */
 function releases(inst) {
-  return inst.isOpl || inst.isPsg || fadeoutOf(inst) > 0 || inst.sampleLoopSustain;
+  return inst.isOpl || inst.isPsg || fadeoutOf(inst) > 0 || inst.sampleLoopSustain || envelopeReleases(inst);
 }
 
 /** A volume envelope that is more than the unit one mod2taud writes. */

@@ -29,8 +29,9 @@ in the ISrc section, for what a later engine can do that today's cannot.
 Stereo pairs stay stereo: one two-channel sample, whose mono fold the reader
 computes (the mean of its channels).
 
-The fades are written for the reference tempo (REF_BPM) and carried as times
-in each program's IFdt section, and each program's IMid section holds what a
+A sound that holds has its release in its envelope, whose times are seconds.
+The fades of the rest are written for the reference tempo (REF_BPM) and carried
+as times in each program's IFdt section, and each program's IMid section holds what a
 MIDI conversion reads from the preset: its velocity → note-volume curves and
 its exclusive classes. A pitch LFO, which the build writes as auto-vibrato in
 ticks, is carried the same way as a fade: its rate and delay in the IVbt
@@ -74,7 +75,7 @@ import midi2taud  # noqa: E402
 from midi2taud import (  # noqa: E402
     parse_sf2, key_to_noteval, build_presets, allocate_slots, build_sample_inst_bin,
     build_inst_names, resolve_preset, _preset_vel_axes, _zone_filter_sf, _zone_vibrato,
-    _RELEASE_PERCEPTUAL_SCALE, GEN_INSTRUMENT, GEN_SAMPLEID,
+    _RELEASE_FADE_SCALE, _holds, GEN_INSTRUMENT, GEN_SAMPLEID,
 )
 from samplefit import capped_frames  # noqa: E402
 from taud_common import (build_project_data, unsigned8, atten_cb_to_octet, loops_guard,  # noqa: E402
@@ -184,8 +185,14 @@ def full_grid():
 
 
 def fade_seconds(z):
-    """midi2taud _zone_fadeout's time, before it becomes ticks."""
-    return tsar.f32(max(0.02, _RELEASE_PERCEPTUAL_SCALE * z.env_release))
+    """midi2taud _zone_fadeout's time, before it becomes ticks; None where the
+    zone's envelope has its release (midi2taud _holds), and it has no fade."""
+    return None if _holds(z) else tsar.f32(max(0.02, _RELEASE_FADE_SCALE * z.env_release))
+
+
+def fade_at_ref(sec):
+    """The fadeout a record or a patch is written with, `sec` as fade_seconds has it."""
+    return 0 if sec is None else tsar.fade_stored(sec, REF_BPM)
 
 
 def make_imid(zones):
@@ -718,9 +725,9 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8, progress=None
             d['pitch_start'], d['pitch_end'], d['volume_start'], d['volume_end'] = rect
         sec = fade_seconds(q.zone)
         if 'extra' in d:
-            d['extra']['fadeout'] = tsar.fade_stored(sec, REF_BPM)
+            d['extra']['fadeout'] = fade_at_ref(sec)
         elif sec != csec:
-            d['extra'] = _extra_of(q.zone, tsar.fade_stored(sec, REF_BPM))
+            d['extra'] = _extra_of(q.zone, fade_at_ref(sec))
         if raise_by and 'extra' in d:
             d['extra'] = dict(d['extra'], initial_attenuation=lowered(d['extra']['initial_attenuation'], -raise_by))
         return d, (sec if 'extra' in d else None), vib_times(q.zone, d)
@@ -749,10 +756,11 @@ def build_program(sf, spec, writer, max_layers=MAX_LAYERS, bits=8, progress=None
                  (struct.unpack_from('<I', rb, 0)[0], struct.unpack_from('<H', rb, 4)[0],
                   struct.unpack_from('<H', rb, 8)[0], struct.unpack_from('<H', rb, 10)[0],
                   struct.unpack_from('<H', rb, 12)[0], rb[14]))
-        fo = tsar.fade_stored(csec, REF_BPM)
+        fo = fade_at_ref(csec)
         image[base + 172] = fo & 0xFF
         image[base + 173] = (image[base + 173] & 0xF0) | ((fo >> 8) & 0x0F)
-        ifdt.append((ti.slot, tsar.FADE_RECORD, csec))
+        if csec is not None:
+            ifdt.append((ti.slot, tsar.FADE_RECORD, csec))
         vt = vib_times(canon.zone)
         if vt is not None:
             ivbt.append((ti.slot, tsar.FADE_RECORD) + vt)
@@ -922,7 +930,7 @@ class Normaliser:
 
     def apply(self, rec_fade):
         """Rewrite the records and patches; `rec_fade` {slot: (canonical
-        zone, fade seconds)}. -> the IFdt entries the patches given an 'x'
+        zone, fade seconds or None)}. -> the IFdt entries the patches given an 'x'
         block of their own need: (slot, patch, seconds)."""
         old, new = {}, {}
         for slot, r in list(self.records.items()):
@@ -946,7 +954,8 @@ class Normaliser:
                 nd, given = memo[id(d)]
                 patches[k] = nd
                 if given:
-                    fades.append((slot, k, rec_fade[slot][1]))
+                    if rec_fade[slot][1] is not None:
+                        fades.append((slot, k, rec_fade[slot][1]))
         return fades
 
     def _patch(self, d, rec_old, rec_new, fade):
@@ -969,7 +978,7 @@ class Normaliser:
         # a zone like its canonical)
         zone, sec = fade
         nd = dict(d)
-        nd['extra'] = dict(_extra_of(zone, tsar.fade_stored(sec, REF_BPM)), initial_attenuation=octet)
+        nd['extra'] = dict(_extra_of(zone, fade_at_ref(sec)), initial_attenuation=octet)
         return nd, True
 
 

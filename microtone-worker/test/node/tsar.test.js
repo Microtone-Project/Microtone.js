@@ -149,7 +149,8 @@ test("sf2tsar: the soundfont as an archive — provenance, a program per preset,
     if (RECIPE_K.has(p.name)) assert.ok(used < p.poolSize, `${p.name}: its loop is shorter than the cap the index counts (${used} of ${p.poolSize})`);
     else assert.equal(used, p.poolSize, `${p.name}: the pool size is what it takes`);
     const fourccs = prog.sections.map((s) => s.fourcc);
-    assert.ok(fourccs.includes("IFdt"), `${p.name}: its fades as times`);
+    const fades = prog.records.some((r) => (r.bytes[172] | ((r.bytes[173] & 0x0f) << 8)) > 0);
+    assert.equal(fourccs.includes("IFdt"), fades, `${p.name}: its fades as times, where it has any (sf2-release.test.js)`);
     assert.ok(fourccs.includes("IMid"), `${p.name}: its velocity curves`);
   }
 });

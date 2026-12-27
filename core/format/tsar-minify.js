@@ -316,7 +316,7 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
     }
     const fadeSec = [];
     for (const s of prog.sections) if (s.fourcc === "IFdt") fadeSec.push(...parseFadeTimes(s.payload));
-    const laid = layCurves(records, entries, recCurve, patchCurve, fadeSec);
+    const laid = layCurves(records, entries, recCurve, patchCurve, fadeSec, arc.refBpm);
     for (const m of laid.notes) log?.(`'${e.name}': ${m}`);
     // the gains the samples were raised by, taken back by their players
     const recGain = new Map(), patchGain = new Map();
@@ -334,6 +334,15 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
       if (old && !u.cut) loopsOut.push({ u, length: old.length, playStart: old.playStart, loops: old.loops });
     }
     const loopsPayload = buildLoopsSection(loopsOut.map(({ u, ...l }) => ({ inst: u.slot, patch: u.patch ? u.patch.k : ILUP_RECORD, guard: guardOf(u, records), ...l })));
+
+    // a patch that took a fadeout of its own from its record takes the time with it
+    // (§7.4), and a release that was in an envelope is a fade now (layCurves)
+    const fadeSection = (old) => {
+      const p = new Uint8Array(old.length + 8 * addFades.length), dv = new DataView(p.buffer, old.length);
+      p.set(old);
+      addFades.forEach((f, k) => { dv.setUint16(8 * k, f.slot, true); dv.setUint16(8 * k + 2, f.patch ?? RECORD_REF, true); dv.setFloat32(8 * k + 4, f.seconds, true); });
+      return { fourcc: "IFdt", payload: p };
+    };
 
     const sections = [];
     let ixDone = false, geoDone = false, loopsDone = false;
@@ -362,17 +371,13 @@ export async function minifyTsar(arc, { docs = [], software = "Microtone", onPro
         if (!geoDone) geoSection();
       } else if (s.fourcc === ILUP_FOURCC) {
         if (!loopsDone) loopsSection();
-      } else if (s.fourcc === "IFdt" && addFades.length) {
-        // a patch that took a fadeout of its own from its record takes the time with it (§7.4)
-        const add = new Uint8Array(8 * addFades.length), dv = new DataView(add.buffer);
-        addFades.forEach((f, k) => { dv.setUint16(8 * k, f.slot, true); dv.setUint16(8 * k + 2, f.patch, true); dv.setFloat32(8 * k + 4, f.seconds, true); });
-        const p = new Uint8Array(s.payload.length + add.length);
-        p.set(s.payload); p.set(add, s.payload.length);
-        sections.push({ fourcc: s.fourcc, payload: p });
+      } else if (s.fourcc === "IFdt") {
+        sections.push(fadeSection(s.payload));
       } else {
         sections.push({ fourcc: s.fourcc, payload: s.payload });
       }
     }
+    if (addFades.length && !prog.sections.some((q) => q.fourcc === "IFdt")) sections.push(fadeSection(new Uint8Array(0)));
     if (!geoDone) geoSection();
     if (!loopsDone) loopsSection();
     b.addProgram({

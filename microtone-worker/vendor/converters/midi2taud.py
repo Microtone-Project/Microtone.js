@@ -80,17 +80,18 @@ Behaviour (per midi2taud.md):
     song happens to use (--trim-unused-patches restores the old trim-to-triggered
     behaviour for the smallest file).
   * The SF2 volume-envelope ADSR is preserved on the (instrument-scope) Taud
-    volume envelope: delay/attack/hold/decay nodes and a sustain region held
-    while the key is on. There is NO release leg — the SF2 *release segment*
-    is the Volume Fadeout (with NNA Note Fade): on key-off the voice holds at
-    the sustain node and fades to silence over the SF2 releaseVolEnv time
-    (the full release, scaled to the PERCEIVED length of the spec's release
-    because the engine's fadeout is linear in amplitude, not dB — see
-    _zone_fadeout).
-    Per-layer Ixmp patches carry their own fadeout when their release differs.
+    volume envelope: delay/attack/hold/decay nodes and a sustain level. A sound
+    that HOLDS (its sustain within HOLD_DB of its peak) has the SF2 *release
+    segment* there too, as the nodes after its sustain node, falling evenly in
+    dB as the spec's does. One still falling when its key is let go cannot — a
+    release leg starts at the sustain node's level, not the note's — and has
+    the Volume Fadeout instead, which starts from anywhere but is linear in
+    amplitude: it lasts as long as the release takes to fall 20 dB
+    (_zone_fadeout).
+    Per-layer Ixmp patches carry their own envelope and fadeout where they differ.
     The canonical zone's ADSR represents the instrument.
   * Polyphony rides the engine's New Note Action (matching MIDI semantics):
-    every instrument (drum kits included) gets NNA = Note Fade, so a voice
+    every instrument (drum kits included) gets NNA = Release, so a voice
     column is reusable the moment its note releases — the release/fade tail
     moves to a background ghost on the next trigger and dies over its own
     release time. Voice budget defaults to 64 columns (--max-voices) — the
@@ -176,6 +177,7 @@ from taud_common import (
     set_verbose, vprint, warn, print_warnings, fit_rate,
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     TAUD_KIND_FULL, TAUD_KIND_SAMPLEINST, TAUD_KIND_PATTERN,
+    MINUFLOAT_LUT,
     SAMPLEBIN_SIZE, INSTBIN_SIZE, SAMPLEINST_SIZE, SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, pool_size_for,
     is_image_size,
     PATTERN_ROWS, PATTERN_BYTES, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
@@ -1502,6 +1504,8 @@ GEN_FINETUNE         = 52
 GEN_SAMPLEID         = 53
 GEN_SAMPLEMODES      = 54
 GEN_SCALETUNING      = 56
+GEN_KEY2VOLHOLD      = 39     # keynumToVolEnvHold (timecents a key, less above key 60)
+GEN_KEY2VOLDECAY     = 40     # keynumToVolEnvDecay
 GEN_ROOTKEY          = 58
 
 _SIGNED_GENS = frozenset({GEN_START_OFF, GEN_END_OFF, GEN_STARTLOOP_OFF,
@@ -1510,6 +1514,7 @@ _SIGNED_GENS = frozenset({GEN_START_OFF, GEN_END_OFF, GEN_STARTLOOP_OFF,
                           GEN_PAN, GEN_COARSETUNE, GEN_FINETUNE, GEN_SCALETUNING,
                           GEN_DELAY_VOLENV, GEN_ATTACK_VOLENV, GEN_HOLD_VOLENV,
                           GEN_DECAY_VOLENV, GEN_RELEASE_VOLENV,
+                          GEN_KEY2VOLHOLD, GEN_KEY2VOLDECAY,
                           GEN_MODENV2PITCH, GEN_MODENV2FILT,
                           GEN_DELAY_MODENV, GEN_ATTACK_MODENV, GEN_HOLD_MODENV,
                           GEN_DECAY_MODENV, GEN_RELEASE_MODENV,
@@ -1672,6 +1677,9 @@ class SFZone:
                  # the LFO that moves the pitch: depth in cents (0 = none), rate in Hz,
                  # delay in seconds (see _zone_vibrato)
                  'vib_cents', 'vib_hz', 'vib_delay',
+                 # how much shorter the envelope's hold and decay are a key up, in
+                 # timecents, right at key 60 (generators 39, 40; see _key_times)
+                 'key_hold', 'key_decay',
                  # the zone as the SoundFont has it, for a Taud Sound Archive's ISrc
                  # section (tsar.encode_isrc): instrument- and preset-level generators
                  # (global zone, then the zone's own), their modulators (a local one
@@ -2334,6 +2342,9 @@ def assemble_sf2(shdrs: list, inst_zones: list, rows: list, frames) -> SF2:
                 # added to the instrument's: the sum is held in its range
                 z.scale = max(0, min(1200, iz.get(GEN_SCALETUNING, 100)
                                            + pz.get(GEN_SCALETUNING, 0)))
+                z.key_hold, z.key_decay = (
+                    max(-1200, min(1200, iz.get(g, 0) + pz.get(g, 0)))
+                    for g in (GEN_KEY2VOLHOLD, GEN_KEY2VOLDECAY))
                 # Volume-envelope ADSR (timecents at inst level, preset adds).
                 z.env_delay  = _timecents_to_sec(iz.get(GEN_DELAY_VOLENV,  -12000)
                                                  + pz.get(GEN_DELAY_VOLENV,  0))
@@ -2879,8 +2890,9 @@ class Patch:
         z, c = self.zone, canonical.zone
         # Effective vol-env: a synthesized-loop sample uses a peak->0 decay (no sustain),
         # else the zone's SF2 ADSR. Emitted only when it differs from the canonical's.
-        vol_self  = _effective_vol_env(z, self.ms, bpm0)
-        vol_canon = _effective_vol_env(c, canonical.ms, bpm0)
+        leg = fadeout_override is None
+        vol_self  = _effective_vol_env(z, self.ms, bpm0, leg)
+        vol_canon = _effective_vol_env(c, canonical.ms, bpm0, leg)
         if vol_self != vol_canon:
             d['vol_env'] = vol_self
         # SF-mode filter: mode flag + 16-bit cutoff cents / Q centibels + filter env.
@@ -2895,8 +2907,8 @@ class Patch:
         # because the env's node ratios scale the patch's OWN peak cutoff (the 'x' cutoff).
         att_s = atten_cb_to_octet(z.atten_cb)
         att_c = atten_cb_to_octet(c.atten_cb)
-        # Volume Fadeout = this patch's own SF2 release segment; emit 'x' when it (or any
-        # filter / atten field) differs from the canonical zone so the per-layer release
+        # Volume Fadeout = this patch's own SF2 release segment (0 where its envelope has
+        # it); emit 'x' when it (or any filter / atten field) differs from the canonical zone so the per-layer release
         # time is faithful (an absent 'x' falls through to the base record's fadeout). A
         # synthesized-loop sample keeps its key-off fadeout too: the peak->0 decay vol-env
         # (no sustain wrap) only fades the HELD note to silence ~SF2_SYNTH_DECAY_SEC after
@@ -2904,8 +2916,8 @@ class Patch:
         # (SF2.04 §9.1.7). Forcing 0 here left key-off inert, so released notes rang for the
         # whole 10 s decay (audible on piano/pizz/mallet patches in Musyng Kite & Timbres
         # of Heaven 4.00 whose long unlooped samples take the synth-loop path).
-        fo_s = _zone_fadeout(z, bpm0, fadeout_override)
-        fo_c = _zone_fadeout(c, bpm0, fadeout_override)
+        fo_s = _zone_fadeout(z, bpm0, fadeout_override, self.ms)
+        fo_c = _zone_fadeout(c, bpm0, fadeout_override, canonical.ms)
         filt_differs = (filt_s != filt_c)
         if (sf_s != sf_c or cut_s != cut_c or res_s != res_c or att_s != att_c
                 or filt_differs or fo_s != fo_c):
@@ -2940,23 +2952,54 @@ class Patch:
         return d
 
 
-def _key_patches(rect, z: SFZone, ms: MonoSample) -> list:
-    """The patches of one disjoint piece of a zone: one, unless the zone's keys
-    are not a semitone apart (SF2 scaleTuning, SFZ pitch_keytrack, an EXS24's
-    key-to-pitch routing). A patch has one detune, so there each key has a patch
-    of its own — or each run of keys that one detune keeps within
-    KEY_TUNE_CENTS of their pitches."""
-    off = abs(100.0 - z.scale)               # what a key further away adds (cents)
-    if z.keylo == z.keyhi or off * (z.keyhi - z.keylo) / 2.0 <= KEY_TUNE_CENTS:
-        return [Patch(rect, z, ms)]
-    run = 1 + int(2.0 * KEY_TUNE_CENTS / off)
+# How far a key's envelope times may lie from its patch's: an eighth of an octave, 9 %,
+# a decibel by the time a decay has fallen ten.
+KEY_TIME_CENTS = 150
+
+
+def _key_times(z: SFZone) -> list:
+    """The zone as runs of keys with one set of envelope times: [(lo, hi, zone)…].
+    SF2's keynumToVolEnvHold and -Decay (SF2.04 §8.1.2 #39, #40) shorten them by so
+    many timecents a key, and lengthen them below key 60 — a string bass rings for
+    seconds, its top notes for a fraction of one — so each run gets the zone with the
+    times of its middle key. One run, `z` itself, where nothing depends on the key."""
+    tc = max(abs(getattr(z, 'key_decay', 0)) if z.env_decay > 0.001 else 0,
+             abs(getattr(z, 'key_hold', 0)) if z.env_hold > 0.001 else 0)
+    if not tc or z.env_sustain_cb <= 0:        # a level that never falls has no time to
+        return [(z.keylo, z.keyhi, z)]
+    run = 1 + 2 * KEY_TIME_CENTS // tc
     out = []
     for lo in range(z.keylo, z.keyhi + 1, run):
         hi = min(lo + run - 1, z.keyhi)
-        n0, n1 = _key_span(lo, hi)
-        n0, n1 = max(n0, rect[0]), min(n1, rect[1])
-        if n0 <= n1:
-            out.append(Patch((n0, n1, rect[2], rect[3]), z, ms, (lo + hi) / 2.0))
+        q = copy.copy(z)
+        keys = 60.0 - (lo + hi) / 2.0
+        q.env_hold = min(100.0, z.env_hold * 2.0 ** (z.key_hold * keys / 1200.0))
+        q.env_decay = min(100.0, z.env_decay * 2.0 ** (z.key_decay * keys / 1200.0))
+        out.append((lo, hi, q))
+    return out
+
+
+def _key_patches(rect, z: SFZone, ms: MonoSample) -> list:
+    """The patches of one disjoint piece of a zone: one, unless something else than
+    its pitch goes by the key. Envelope times do in runs of keys (_key_times), and so
+    does the pitch where the zone's keys are not a semitone apart (SF2 scaleTuning,
+    SFZ pitch_keytrack, an EXS24's key-to-pitch routing): a patch has one detune, so
+    there each key has a patch of its own — or each run of keys that one detune keeps
+    within KEY_TUNE_CENTS of their pitches."""
+    off = abs(100.0 - z.scale)               # what a key further away adds (cents)
+    times = _key_times(z)
+    if len(times) == 1 and (z.keylo == z.keyhi or off * (z.keyhi - z.keylo) / 2.0 <= KEY_TUNE_CENTS):
+        return [Patch(rect, times[0][2], ms)]
+    out = []
+    for first, last, q in times:
+        tuned = off * (last - first) / 2.0 > KEY_TUNE_CENTS
+        run = 1 + int(2.0 * KEY_TUNE_CENTS / off) if tuned else last - first + 1
+        for lo in range(first, last + 1, run):
+            hi = min(lo + run - 1, last)
+            n0, n1 = _key_span(lo, hi)
+            n0, n1 = max(n0, rect[0]), min(n1, rect[1])
+            if n0 <= n1:
+                out.append(Patch((n0, n1, rect[2], rect[3]), q, ms, (lo + hi) / 2.0))
     return out
 
 
@@ -3038,7 +3081,8 @@ def _build_layer_instrument(name: str, items: list, trig: dict, trim: bool = Fal
 
     Trigger hits are always counted — the most-hit item's patch becomes the canonical
     one (the base record's sample + ADSR); of an item with a patch a key
-    (_key_patches) the most-hit of them, or of several the nearest C4. With `trim` (--trim-unused-patches) the
+    (_key_patches) the most-hit of them, or of several the nearest C4. With `trim`
+    (--trim-unused-patches) the
     patches this song never triggers are dropped, and a layer nothing hits returns
     None (silent for the whole song → dropped). Trimming is OFF by default: the
     bank then carries the preset's full zone map, and the editor's Housekeeping
@@ -3223,29 +3267,61 @@ def _layer_bbox(ti: 'TaudInstrument'):
 
 # ── Sample pool + instrument bin ──────────────────────────────────────────────
 
-def _env_seg_count(t_sec: float) -> int:
-    """Number of linear segments to approximate an exponential (linear-dB) ramp of
-    `t_sec` seconds. Short ramps keep the old 2-segment shape; long ramps (the 5–20 s
-    SF2 decays/releases that a 2-point line collapses badly) get up to 8 segments so
-    the curve stays smooth (issue 4)."""
-    return max(3, min(8, 2 + round(t_sec / 2.0)))
+# A sustain this close to the peak is a sound that HOLDS: organs, strings, winds,
+# leads. Whatever its key does meanwhile, it is near its sustain level when it is
+# let go, so its release can be nodes of the envelope (_release_leg).
+HOLD_DB = 12.0
+
+# The engine passes an envelope node a tick at most, and a node is heard a tick after it
+# is read (TAUD_ENGINE_SPEC.md §7.2). A release leg is drawn for these, not for the
+# song's own tick, so that a program is the same at every tempo: no step shorter than a
+# tick at 125 BPM, each heard LEG_LAG_SEC (samplefit.py) later.
+LEG_STEP_SEC = 0.02
+DECAY_STEP_DB = 4.0
 
 
-def _adsr_to_env(z: SFZone, tick_sec: float = None):
+def _holds(z: SFZone) -> bool:
+    return z.env_sustain_cb <= HOLD_DB * 10.0
+
+
+def _release_leg(level: float, rel: float) -> list:
+    """The SF2 release from the sustain level (0..1) as envelope nodes: [(value,
+    seconds to the next)…], the sustain node first and a 0 last. "A constant dB
+    change for each time unit", 100 dB in `rel` seconds (SF2.04 §8.1.2 #38), drawn
+    as straight lines of 3 dB and up, each node standing where the release is
+    LEG_LAG_SEC later."""
+    fall = 100.0 / max(rel, 0.001)                       # dB a second
+    end = 20.0 * math.log10(level * ENV_FULL / 0.5)      # where it rounds to nothing
+    out, t, v = [], 0.0, level
+    for step in (3, 3, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12):
+        i = nearest_minifloat(max(LEG_STEP_SEC, step / fall))
+        out.append((max(1, round(v * ENV_FULL)), MINUFLOAT_LUT[i]))
+        t += MINUFLOAT_LUT[i]
+        if fall * (t + LEG_LAG_SEC) >= end:
+            break
+        v = level * 10.0 ** (-fall * (t + LEG_LAG_SEC) / 20.0)
+    out.append((0, 0.0))
+    return out
+
+
+def _adsr_to_env(z: SFZone, tick_sec: float = None, leg: bool = True):
     """SF2 volume-envelope ADSR → (env_points, sustain_idx, release_sec).
 
     env_points is up to 25 (value 0..63, minifloat_idx) pairs; each node's
     minifloat encodes the time to the NEXT node (engine interpolates values
     linearly across that span). The envelope carries the delay/attack/hold/decay
-    legs and ENDS at the sustain node — there is NO release leg. The engine wraps
-    on the sustain node while the key is held (SUSTAIN word); on key-off it holds
-    at that terminal node and the Volume Fadeout (emitted with NNA Note Fade) is
-    the SF2 *release segment* (see _zone_fadeout). SF2's decay is LINEAR in dB
+    legs and the sustain node, on which the engine wraps while the key is held
+    (SUSTAIN word). What follows is the release, for a sound that holds (_holds;
+    `leg` False leaves it out): the instrument's New Note Action is Release, so a
+    key-off puts the playhead on the sustain node and the release plays from there.
+    That node's level is where it starts, so a sound that is still falling when it
+    is let go cannot have one: its envelope ENDS at the sustain node, and on key-off
+    the Volume Fadeout is the SF2 *release segment* (see _zone_fadeout), from
+    whatever level the note has reached. SF2's decay is LINEAR in dB
     (exponential in amplitude); per the SF2 spec decayVolEnv is the full-100dB
     time, truncated by the sustain level. The decay leg is sampled at equal-time
-    (= equal-dB) points and emitted as a piecewise-linear-amplitude approximation
-    — segment count scales with its duration (issue 4) so multi-second decays
-    don't collapse to a 2-point line. release_sec (= SF2 releaseVolEnv) is returned
+    (= equal-dB) points, at most DECAY_STEP_DB apart, and emitted as straight lines
+    of amplitude between them. release_sec (= SF2 releaseVolEnv) is returned
     only to feed the fadeout calc.
 
     The engine walks a volume envelope once per TICK, first on the tick after
@@ -3274,29 +3350,35 @@ def _adsr_to_env(z: SFZone, tick_sec: float = None):
     if attack:
         pts.append((0, attack))
     hold = z.env_hold if z.env_hold >= EPS else 0.0
-    # Decay leg: peak (63) → sustain (s63), exponential amplitude over `edec` seconds.
-    # The peak node carries the hold time. The final decay node is the sustain node
-    # (appended below), so the in-between nodes are f = 1/n .. (n-1)/n.
+    # Decay leg: peak → sustain, exponential in amplitude, as straight lines of at most
+    # DECAY_STEP_DB (over 25 dB one stands 7 dB too high in its middle) and no shorter
+    # than the engine can pass. What 8 bits cannot tell from silence is not drawn: a
+    # sustain down there is reached a step after the last level that is.
+    # The hold is a node of its own: one that also began the decay would slope through it.
     if s63 < ENV_FULL:
-        edec = z.env_decay * sus_cb / 1000.0
-        if edec >= EPS:
-            n = _env_seg_count(edec)
-            seg = edec / n
-            pts.append((ENV_FULL, hold + seg))                 # peak, held then 1st seg
-            for i in range(1, n):                              # f = 1/n .. (n-1)/n
-                f = i / n
-                v = round(ENV_FULL * 10.0 ** (-(sus_cb * f) / 200.0))
+        depth = sus_cb / 10.0 if s63 else 48.0           # dB
+        fall = depth * z.env_decay / 100.0               # seconds
+        if fall >= EPS:
+            n = max(1, min(math.ceil(depth / DECAY_STEP_DB), int(fall / LEG_STEP_SEC)))
+            seg = fall / n
+            if hold:
+                pts.append((ENV_FULL, hold))
+            for i in range(n):
+                v = round(ENV_FULL * 10.0 ** (-(depth * i / n) / 20.0))
                 pts.append((max(s63, min(ENV_FULL, v)), seg))
+            if not s63:
+                pts.append((1, seg))
         else:
             pts.append((ENV_FULL, hold))
     sustain_idx = len(pts)            # the node appended next is the sustain node
     rel = z.env_release
-    # No release leg: the sustain node is the terminal node. While the key is held the
-    # engine wraps on it (SUSTAIN word); after key-off it holds there and the Volume
-    # Fadeout (NNA Note Fade) performs the SF2 release segment (see _zone_fadeout). A
-    # zero sustain leaves a terminal 0 node, so the engine retires the voice naturally
-    # at the end of decay.
-    pts.append((s63, 0.0))            # sustain node = terminator
+    # The sustain node: with the release after it, or as the terminal node. A zero
+    # sustain leaves a terminal 0 node, so the engine retires the voice naturally at
+    # the end of decay.
+    if leg and _holds(z):
+        pts += _release_leg(slevel, rel)
+    else:
+        pts.append((s63, 0.0))
     env = [(v, nearest_minifloat(d)) for v, d in pts[:25]]
     while len(env) < 25:
         env.append((env[-1][0], 0))
@@ -3317,16 +3399,19 @@ def _atten_gain(atten_cb: float) -> float:
     return 10.0 ** (-max(0.0, atten_cb) / 200.0)
 
 
-def _vol_env_block(z: SFZone, tick_sec: float = None):
+def _vol_env_block(z: SFZone, tick_sec: float = None, leg: bool = True):
     """Taud volume-envelope block dict from a zone's SF2 ADSR — the PURE ADSR shape
     at full 8-bit resolution (0..255, byte 14 bit 6). initialAttenuation is NO LONGER folded into the node
     peak (it would crush a heavily-attenuated env to peak ~3 and zero its tail, e.g.
     SGM 'Fantasia'); it is now carried as a separate per-voice gain — base record
     bytes 251-252 / Ixmp 'x' block initialAttenuation — applied in the mixer. Returns
     (block_dict, sustain_idx, release_sec)."""
-    env, sidx, rel = _adsr_to_env(z, tick_sec)
+    env, sidx, rel = _adsr_to_env(z, tick_sec, leg)
     nodes = [(max(0, min(ENV_FULL, v)), mf) for (v, mf) in env]
-    sustain = ENV_SUS_ENABLE | ((sidx & 0x1F) << 8) | (sidx & 0x1F)
+    # An envelope that ends at its sustain node stands there by itself; a SUSTAIN
+    # wrap on it would make a key-off jump there (NNA Release), past a decay it is
+    # still in the middle of.
+    sustain = (ENV_SUS_ENABLE | ((sidx & 0x1F) << 8) | (sidx & 0x1F)) if leg and _holds(z) else 0
     return {'loop': ENV_PRESENT_BIT, 'sustain': sustain, 'nodes': nodes}, sidx, rel
 
 
@@ -3398,22 +3483,22 @@ def _filter_env_block_sf(z: SFZone, base_fc: float, amt: float, peak: int) -> di
     return {'loop': loop, 'sustain': sustain, 'nodes': nodes}
 
 
-# The engine's Volume Fadeout is LINEAR IN AMPLITUDE (fadeoutVolume drops 1→0 by
-# fadeStep/1024 per tick — AudioAdapter.kt ~L3679), whereas the SF2 release ramps
-# attenuation LINEARLY IN dB — "a constant dB change for each time unit", 100 dB over
-# releaseVolEnv from full scale (SF2.04 §8.1.2 #38) — so amplitude decays exponentially.
-# Matching the two on "time to the absolute floor" makes the linear fade sound MUCH longer:
-# a linear-amplitude fade is still at −6 dB at 50 % of its length and −20 dB only at 90 %,
-# while the SF2 release is at −50 and −90 dB by then. The perceived release tail ends when
-# the SF2 release has dropped ≈22 dB; for the linear fade to land there at the same wall-
-# clock time it must complete in ≈0.25·releaseVolEnv (see the −18..−24 dB crossing band).
-# This scale brings the fadeout in line with the audible length of the SF2 release.
-_RELEASE_PERCEPTUAL_SCALE = 0.25
+# The engine's Volume Fadeout is LINEAR IN AMPLITUDE (it drops 1→0 by fadeStep/1024
+# a tick), whereas the SF2 release falls LINEARLY IN dB — "a constant dB change for each
+# time unit", 100 dB over releaseVolEnv from full scale (SF2.04 §8.1.2 #38) — so no fade
+# is the release's shape: one that ends where the release does is far too loud on the
+# way, one that starts down as fast is over while the release still sounds. The fade
+# taken lasts as long as the release takes to fall 20 dB, a fifth of releaseVolEnv.
+# Judged against FluidSynth (GeneralUser GS): over 36 MIDI files and 24 instruments
+# alone, 0.13 of it (the release's own energy) cuts a harp's or a vibraphone's tail
+# short, and 0.25 (until 2026-12-27) leaves every release too loud. A sound that holds
+# has the release itself instead, in its envelope (_release_leg).
+_RELEASE_FADE_SCALE = 0.2
 
 
-def _zone_fadeout(z: SFZone, bpm0: int, fadeout_override) -> int:
+def _zone_fadeout(z: SFZone, bpm0: int, fadeout_override, ms: 'MonoSample' = None) -> int:
     """Volume Fadeout step encoding the zone's SF2 release segment (gen 38,
-    releaseVolEnv). With NNA Note Fade the fadeout IS the release: on key-off the
+    releaseVolEnv), or 0 where the envelope has the release (_holds): on key-off the
     voice fades to silence over the release time.
 
     The SF2 release "linearly ramps toward zero from the current level, causing a
@@ -3425,34 +3510,25 @@ def _zone_fadeout(z: SFZone, bpm0: int, fadeout_override) -> int:
     (bells, organs, harpsichord, sitar, mute guitar) that Timbres of Heaven & friends
     encode with a silent sustain (sustainVolEnv≈1000 cB) and a multi-second decay: the
     decay IS the sound, and the key is lifted long before it reaches the silent sustain.
-    So the fadeout must reflect the FULL releaseVolEnv, NOT a sustain-scaled fraction.
+    So the fadeout must reflect the FULL releaseVolEnv, NOT a sustain-scaled fraction:
+    scaled by (1000−sus_cb)/1000 it collapsed to ~0 for them, an instant cut on key-off.
 
-    The earlier model scaled by (1000−sus_cb)/1000 (the release time FROM the sustain
-    level), which is only correct for a note held all the way to its sustain. For the
-    decay instruments above (sus_cb≈1000) it collapsed to ~0 → an instant cut on key-off
-    instead of the SF2's seconds-long release — released organ/bell/harpsichord notes
-    were chopped off. Dropping the factor leaves the common sustained instruments
-    (sus_cb≈0, factor was ≈1) unchanged and gives the decay instruments a real release.
+    `ms`, where given, is the sample it plays: one with a synthesized loop plays under
+    an envelope of its own (_effective_vol_env), which has no release, so its fade
+    stands for the one that envelope replaced (samplefit.release_fade_seconds).
 
-    The engine's fadeout is linear in AMPLITUDE while the SF2 release is linear in dB
-    (see [_RELEASE_PERCEPTUAL_SCALE]); matching the floor-reaching time would make the
-    audible tail ~4× too long, so fade_sec is scaled to the release's perceived length.
     fadeStep makes the fadeout complete in fade_sec at bpm0: the engine subtracts
     fadeStep/1024 of unit volume per song tick, and the tick rate is bpm0·2/5 Hz, giving
     fadeStep = 2560/(fade_sec·bpm0)."""
     if fadeout_override is not None:
         return min(0xFFF, max(0, fadeout_override))
-    fade_sec = max(0.02, _RELEASE_PERCEPTUAL_SCALE * z.env_release)
+    fade_sec = max(0.02, _RELEASE_FADE_SCALE * z.env_release)
+    if _holds(z):
+        if ms is None or ms.synth_decay is None:
+            return 0
+        own = _vol_env_block(z, 2.5 / bpm0)[0]
+        fade_sec = max(0.02, _release_fade_seconds(own['nodes'], own['sustain']) or fade_sec)
     return max(1, min(0xFFF, round(2560.0 / (fade_sec * bpm0))))
-
-
-def _extra_block(z: SFZone, bpm0: int, fadeout_override) -> dict:
-    """The 'x' block: release-segment fadeout + SF-mode static cutoff/resonance + filter mode."""
-    sf_mode, cut16, res16, _ = _zone_filter_sf(z)
-    return {'fadeout':            _zone_fadeout(z, bpm0, fadeout_override),
-            'filter_sf_mode':     sf_mode,
-            'default_cutoff':     cut16,
-            'default_resonance':  res16}
 
 
 def _pitch_env_block(z: SFZone) -> dict:
@@ -3518,17 +3594,19 @@ from samplefit import (  # noqa: E402
     SF2_RESAMPLE_FLOOR_HZ, LOOP_KEEP_MIN, SF2_SYNTH_DECAY_SEC, SF2_LOOP_HINT,
     SF2_LOOP_MIN_PERIOD, SF2_LOOP_MATCH_WIN, SF2_LOOP_MATCH_STEP, SF2_LOOP_COARSE_STEP,
     synth_sustain_loop as _synth_sustain_loop, synth_decay_vol_env as _synth_decay_vol_env,
+    release_fade_seconds as _release_fade_seconds, LEG_LAG_SEC,
     fit_samples,
 )
 
 
-def _effective_vol_env(z: SFZone, ms: 'MonoSample', bpm0: int = None) -> dict:
+def _effective_vol_env(z: SFZone, ms: 'MonoSample', bpm0: int = None, leg: bool = True) -> dict:
     """Volume-envelope block for a (zone, sample): a synthesized-loop sample fades
     from note-on via a peak->0 decay (no sustain), overriding the SF2 ADSR;
-    otherwise the zone's SF2 ADSR shape (_vol_env_block) at the song's tick."""
+    otherwise the zone's SF2 ADSR shape (_vol_env_block) at the song's tick, its
+    release in it unless `leg` is False (--fadeout: the fade given is the release)."""
     if ms is not None and ms.synth_decay is not None:
         return _synth_decay_vol_env(ms.synth_decay)
-    blk, _, _ = _vol_env_block(z, 2.5 / bpm0 if bpm0 else None)
+    blk, _, _ = _vol_env_block(z, 2.5 / bpm0 if bpm0 else None, leg)
     return blk
 
 
@@ -3763,16 +3841,16 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
                 inst_bin[base + nodes_off + k*2]     = v & 0xFF
                 inst_bin[base + nodes_off + k*2 + 1] = mf & 0xFF
 
-        # Volume envelope from the canonical zone's SF2 ADSR (delay/attack/hold/decay,
-        # single-node sustain held while key is on). There is NO release leg: on key-off
-        # the voice holds at the sustain node and the Volume Fadeout (NNA Note Fade) is
-        # the SF2 release segment (see _zone_fadeout). initialAttenuation is carried
+        # Volume envelope from the canonical zone's SF2 ADSR: delay/attack/hold/decay, and
+        # for a sound that holds a single-node sustain, held while the key is on, with the
+        # release after it; any other ends at its sustain level, and the Volume Fadeout
+        # is its release (see _adsr_to_env, _zone_fadeout). initialAttenuation is carried
         # separately (byte 251 / 'x' octet), not folded into the node peak. Non-canonical
         # zones with a different ADSR carry their own per-patch vol_env (see
         # Patch.to_ixmp_dict); the base record is the canonical / fall-through. A
         # synthesized-loop sample instead uses a peak->0 decay envelope (no sustain) so
         # its otherwise-infinite loop fades to silence ~SF2_SYNTH_DECAY_SEC after firing.
-        wenv(15, 189, 21, _effective_vol_env(c.zone, ms, bpm0))
+        wenv(15, 189, 21, _effective_vol_env(c.zone, ms, bpm0, fadeout_override is None))
         # Pan envelope: none (default unity nodes; P bit clear in LOOP word).
         struct.pack_into('<H', inst_bin, base + 17, 0)
         for k in range(25):
@@ -3793,14 +3871,14 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
         if pit_env is not None:
             wenv(197, 199, 201, pit_env)
 
-        # Volume Fadeout = the SF2 release segment (NNA Note Fade below). Derived from
-        # the canonical zone's full releaseVolEnv; see _zone_fadeout for the timecent→step
+        # Volume Fadeout = the SF2 release segment, 0 where the envelope has it. Derived
+        # from the canonical zone's full releaseVolEnv; see _zone_fadeout for the timecent→step
         # derivation and why it is NOT sustain-scaled. A synthesized-loop sample keeps
         # its key-off fadeout too: the peak->0 decay vol-env (no sustain wrap) only fades
         # the HELD note to silence over ~SF2_SYNTH_DECAY_SEC from note-on; on key-off the
         # voice must still release over the SF2 release time (SF2.04 §9.1.7), else the
         # released note rings for the whole decay span instead of stopping.
-        fo = _zone_fadeout(c.zone, bpm0, fadeout_override)
+        fo = _zone_fadeout(c.zone, bpm0, fadeout_override, ms)
         inst_bin[base + 171] = 0xFF                              # IGV (unit)
         inst_bin[base + 172] = fo & 0xFF
         # byte 173: bits 0-3 = fadeout high nibble, bit 4 = SF filter mode (cutoff/resonance
@@ -3814,13 +3892,13 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
         inst_bin[base + 183] = (res16 >> 8) & 0xFF               # resonance high
         inst_bin[base + 253] = res16 & 0xFF                      # resonance low (SF mode)
         struct.pack_into('<H', inst_bin, base + 184, max(-0x8000, min(0x7FFF, c.detune + octaves)) & 0xFFFF)
-        # NNA = Note Fade (0b11) for every instrument, drum kits included. On any
-        # key-off the voice holds at the sustain node and the Volume Fadeout performs
-        # the SF2 release segment; when a fresh note displaces this voice the engine
-        # ghosts it and starts the same fadeout, so released/displaced notes always
-        # die over their own release time. (Supersedes the old melodic Key-Lift /
-        # drum Continue split — the release now lives in the fadeout, not env nodes.)
-        inst_bin[base + 186] = 0b11                              # + auto-vibrato sine (bits 2-4 = 0)
+        # NNA = Release (4: bit 5 is the field's high bit) for every instrument, drum
+        # kits included: a key-off, or a fresh note displacing this voice, which the
+        # engine ghosts, lets the note go as a MIDI key does. The envelope jumps to its
+        # sustain node and plays the release after it, or goes on under the fadeout
+        # where it has no sustain to jump to (_vol_env_block); a loop held only by the
+        # key opens, and a one-shot plays through.
+        inst_bin[base + 186] = 0x20                              # + auto-vibrato sine (bits 2-4 = 0)
         vib = _zone_vibrato(c.zone, bpm0)
         if vib is not None:                                      # the zone's pitch LFO
             inst_bin[base + 175], inst_bin[base + 176], inst_bin[base + 187] = vib
@@ -5002,10 +5080,11 @@ def main():
                     help='Ticks per row, 1..15 (default: auto, see --rpb). '
                          'Passing a value pins this axis and auto-fits --rpb')
     ap.add_argument('--fadeout', type=int, default=None,
-                    help='Override the computed fadeout step (0..4095). By '
-                         'default each instrument/patch gets a Volume Fadeout '
-                         'reproducing its SF2 release segment (the full '
-                         'releaseVolEnv), played out via NNA Note Fade')
+                    help='Fade every instrument out by this step (0..4095) as '
+                         'its key is let go. By default a sound that holds has '
+                         'its SF2 release in its volume envelope, and any other '
+                         'a Volume Fadeout as long as its release takes to fall '
+                         '20 dB')
     ap.add_argument('--max-voices', type=int, default=64,
                     help='Voice-column budget, 1..64 (default 64). NNA '
                          'background ghosts carry release/ring tails, so '

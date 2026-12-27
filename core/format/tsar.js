@@ -26,7 +26,7 @@ import {
 } from "./taud-const.js";
 import { parseIxmpSection } from "./taud-parse.js";
 import { parseReleaseSection } from "./release-section.js";
-import { fitSamples, synthDecayVolEnv, scaleLoop, roundEven, SAMPLE_LEN_LIMIT } from "./samplefit.js";
+import { fitSamples, scaleLoop, roundEven, SAMPLE_LEN_LIMIT } from "./samplefit.js";
 import { ILUP_FOURCC, ILUP_RECORD, LOOP_FORWARD, PHASE_ALWAYS, loopsGuard, parseLoopsSection, buildLoopsSection } from "./loops-section.js";
 import { longLoop } from "./minify-loop.js";
 import { layCurves } from "./minify-envelopes.js";
@@ -473,7 +473,7 @@ export async function programBanks(arc, programs, { bpm = null, fold = false, bu
     trim?.(k, lp);
     loose.push(lp);
   }
-  const out = await fitPrograms(arc, loose, { budget, log, onShrunk, onProgress: (f) => onProgress?.(0.1 + 0.9 * f) });
+  const out = await fitPrograms(arc, loose, tempo, { budget, log, onShrunk, onProgress: (f) => onProgress?.(0.1 + 0.9 * f) });
   onProgress?.(1);
   return out;
 }
@@ -757,8 +757,6 @@ function namesWithout(payload, slots) {
 
 // ── version 2: a program read loose, fitted, laid out (§9.4) ─────────────────
 
-const VOL_ENV_BLOCK = 54;
-
 /** The fades and vibratos of a program's IFdt and IVbt at `tempo`: the
  *  first entry for each record or patch wins (§7.4, §7.7). */
 function archiveTimes(sections, tempo) {
@@ -969,58 +967,13 @@ export function floatSpan(pcm, at, len, r = null, pcmR = null) {
   return out;
 }
 
-/** A patch's bytes with its volume-envelope block set to `block` (54 bytes)
- *  or taken out (null). */
-function withPatchVolEnv(p, block) {
-  const at = 31 + ((p[0] & 0x80) ? 15 : 0);
-  const has = (p[0] & 0x02) !== 0;
-  const tail = p.subarray(at + (has ? VOL_ENV_BLOCK : 0));
-  const out = new Uint8Array(at + (block ? VOL_ENV_BLOCK : 0) + tail.length);
-  out.set(p.subarray(0, at), 0);
-  if (block) out.set(block, at);
-  out.set(tail, at + (block ? VOL_ENV_BLOCK : 0));
-  out[0] = block ? (out[0] | 0x02) : (out[0] & ~0x02);
-  return out;
-}
-
-function patchVolEnv(p) {
-  if (!(p[0] & 0x02)) return null;
-  const at = 31 + ((p[0] & 0x80) ? 15 : 0);
-  return p.slice(at, at + VOL_ENV_BLOCK);
-}
-
-/** A record's volume envelope as a patch's block: LOOP, SUSTAIN, the nodes. */
-function recordVolEnv(r) {
-  const b = new Uint8Array(VOL_ENV_BLOCK);
-  b[0] = r[15]; b[1] = r[16]; b[2] = r[189]; b[3] = r[190];
-  b.set(r.subarray(21, 71), 4);
-  return b;
-}
-
-function setRecordVolEnv(r, b) {
-  r[15] = b[0]; r[16] = b[1]; r[189] = b[2]; r[190] = b[3];
-  r.set(b.subarray(4, 54), 21);
-}
-
-let decayBlockCache = null;
-/** The synthesized loop's decay envelope (samplefit synthDecayVolEnv) as a block. */
-function decayBlock() {
-  if (decayBlockCache) return decayBlockCache;
-  const env = synthDecayVolEnv(10.0);
-  const b = new Uint8Array(VOL_ENV_BLOCK);
-  b[0] = env.loop & 0xff; b[1] = env.loop >> 8; b[2] = env.sustain & 0xff; b[3] = env.sustain >> 8;
-  env.nodes.forEach(([v, o], k) => { b[4 + 2 * k] = v; b[5 + 2 * k] = o; });
-  return (decayBlockCache = b);
-}
-
-const sameBytes = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
 const w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = (v >> 8) & 0xff; };
 const w32 = (b, o, v) => { w16(b, o, v & 0xffff); w16(b, o + 2, Math.floor(v / 0x10000) & 0xffff); };
 
 /** Loose programs → their banks: every sample they play fitted together
  *  (§9.4), then each program's laid out in a pool of its own and its
  *  records and patches pointed at it. */
-async function fitPrograms(arc, loose, { budget, log, onShrunk, onProgress }) {
+async function fitPrograms(arc, loose, tempo, { budget, log, onShrunk, onProgress }) {
   const pcmCache = new Map();
   const pcmOf = async (n) => {
     let p = pcmCache.get(n);
@@ -1088,7 +1041,7 @@ async function fitPrograms(arc, loose, { budget, log, onShrunk, onProgress }) {
   };
   const fitted = fitSamples([...windows.values()], (w) => w.loops.values(), { budget, forceSynthLoop: true, log, synthesize });
   if (fitted < 1) onShrunk?.(fitted);
-  return loose.map((lp, k) => layOut(lp, perProgram[k], windows, log));
+  return loose.map((lp, k) => layOut(lp, perProgram[k], windows, tempo, log));
 }
 
 /** A player that loops: forward or ping-pong, two frames or more. A one-shot's
@@ -1097,7 +1050,7 @@ const looping = (u) => (u.mode === 1 || u.mode === 2) && u.le - u.ls >= 2;
 
 /** One program's bank: its windows laid out from 0 in the order of their
  *  first place in the virtual pool, its records and patches rewritten. */
-function layOut(lp, own, windows, log) {
+function layOut(lp, own, windows, tempo, log) {
   // The smallest pool (8…256 MiB, item 427) that holds the program's windows.
   let need = 0;
   for (const key of own.keys()) {
@@ -1158,12 +1111,10 @@ function layOut(lp, own, windows, log) {
     }
   }
 
-  // Each slot's volume envelope before anything changes, and the records'
-  // own windows (a synthesized loop's decay replaces the envelope).
-  const origEnv = recordEnvelopes(lp.records);
-  const decayed = new Map();               // slot → the record's window decays
-  const patchDecay = new Map();            // patch object → its window decays
-  const recCurve = new Map(), patchCurve = new Map();   // a window given a long loop: its curves (minify-envelopes.js)
+  // a window given a loop of its own: the long loop's curves, or the
+  // ten-second decay that replaces the envelope (minify-envelopes.js)
+  const recCurve = new Map(), patchCurve = new Map();
+  const curveOf = (at) => (at.w.synthDecay !== null ? { decay: true } : at.synth ? at.w.synthCurve : null);
   for (const [key, us] of own) {
     const at = placed.get(key);
     for (const u of us) {
@@ -1194,24 +1145,21 @@ function layOut(lp, own, windows, log) {
           else { b = b.slice(0, so); b[0] &= ~0x20; }       // no room for its second channel
         }
         u.patch.bytes = b;
-        patchDecay.set(u.patch, at.w.synthDecay !== null);
-        if (at.synth && at.w.synthCurve) patchCurve.set(u.patch, at.w.synthCurve);
+        if (curveOf(at)) patchCurve.set(u.patch, curveOf(at));
       } else {
         const r = lp.records.get(u.slot);
         w32(r, 0, at.offset); w16(r, 4, len); w16(r, 6, rate); w16(r, 8, ps);
         w16(r, 10, Math.min(0xffff, ls)); w16(r, 12, Math.min(0xffff, le));
         if (octaves) retune(r, 184);
         if (mode !== null) r[14] = (r[14] & ~0x07) | mode;
-        decayed.set(u.slot, at.w.synthDecay !== null);
-        if (at.synth && at.w.synthCurve) recCurve.set(u.slot, at.w.synthCurve);
+        if (curveOf(at)) recCurve.set(u.slot, curveOf(at));
       }
     }
   }
-  decayEnvelopes(lp, origEnv, decayed, patchDecay);
   // a long loop's curves multiply the instrument's own envelope and darken under its own filter;
   // the fades are already in the records (looseProgram), so none are left to add
   if (recCurve.size || patchCurve.size) {
-    for (const m of layCurves(lp.records, lp.entries, recCurve, patchCurve, []).notes) log?.(`'${lp.name}': ${m}`);
+    for (const m of layCurves(lp.records, lp.entries, recCurve, patchCurve, [], tempo).notes) log?.(`'${lp.name}': ${m}`);
   }
 
   // the entries follow their windows — scaled with a resample, gone with a
@@ -1273,33 +1221,6 @@ function layOut(lp, own, windows, log) {
     if (at < 0) projSections.push(snam); else projSections[at] = snam;
   }
   return bankParsed(image, projSections);
-}
-
-/** The records' volume envelopes before anything is rewritten: slot → block. */
-export function recordEnvelopes(records) {
-  const out = new Map();
-  for (const [slot, r] of records) out.set(slot, recordVolEnv(r));
-  return out;
-}
-
-/** A synthesized loop fades under the decay envelope (samplefit): the
- *  records `decayed` (slot → true) names take it, and a patch carries an
- *  envelope of its own exactly where it differs from its record's, as a
- *  conversion writes it. `lp` { records: Map(slot → bytes), entries: [{slot,
- *  patches: [{bytes}]}] }, `patchDecay` Map(patch object → true); `origEnv`
- *  recordEnvelopes() of the records as they were. In place. */
-export function decayEnvelopes(lp, origEnv, decayed, patchDecay) {
-  for (const e of lp.entries) {
-    const recDecays = decayed.get(e.slot) === true;
-    if (!recDecays && !e.patches.some((p) => patchDecay.get(p))) continue;
-    const orig = origEnv.get(e.slot) ?? new Uint8Array(VOL_ENV_BLOCK);
-    const effRec = recDecays ? decayBlock() : orig;
-    for (const p of e.patches) {
-      const effPatch = patchDecay.get(p) ? decayBlock() : (patchVolEnv(p.bytes) ?? orig);
-      p.bytes = withPatchVolEnv(p.bytes, sameBytes(effPatch, effRec) ? null : effPatch);
-    }
-  }
-  for (const [slot, d] of decayed) if (d) setRecordVolEnv(lp.records.get(slot), decayBlock());
 }
 
 /** A sample+instrument image and its sections in the shape parseTaud gives a

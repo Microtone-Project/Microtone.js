@@ -53,7 +53,7 @@ The rules (TAUD_CONVERSION_NOTES.md §7.4, TAUD_SOUND_ARCHIVE.md §9.4):
 
 from taud_common import (
     SAMPLE_LEN_LIMIT, SAMPLE_POOL_MAX, resample_bandlimited, loop_resample_ratio,
-    scale_loop, nearest_minifloat,
+    scale_loop, nearest_minifloat, MINUFLOAT_LUT,
 )
 
 SF2_RESAMPLE_FLOOR_HZ = 32000        # TSVM native audio rate (= full-bandwidth floor)
@@ -150,6 +150,31 @@ def synth_decay_vol_env(decay_sec: float) -> dict:
     while len(nodes) < 25:
         nodes.append((0, 0))
     return {'loop': ENV_PRESENT_BIT, 'sustain': 0, 'nodes': nodes}
+
+
+# midi2taud draws a release (_release_leg) this much ahead of itself, since a node is
+# heard a tick after it is read: a tick at 250 BPM, the tempo most conversions run at.
+LEG_LAG_SEC = 0.01
+
+
+def release_fade_seconds(nodes, sustain: int):
+    """The fade that stands for a volume envelope's own release — the nodes after
+    the one its sustain holds, midi2taud's release leg — where a synthesized
+    loop's envelope takes that envelope's place: the time the release takes to
+    fall 20 dB, LEG_LAG_SEC given back, which is what midi2taud._zone_fadeout gives
+    a release that falls evenly in dB. None where it has no release of its own.
+    `nodes` 25 × (value, minifloat), `sustain` the SUSTAIN word."""
+    k = sustain & 0x1F
+    if not (sustain & 0x20) or (sustain >> 8 & 0x1F) != k or nodes[k][0] == 0 or nodes[k][1] == 0:
+        return None
+    goal, t = nodes[k][0] / 10.0, 0.0
+    while k < 24 and nodes[k][1]:
+        v0, v1, d = nodes[k][0], nodes[k + 1][0], MINUFLOAT_LUT[nodes[k][1]]
+        if v1 <= goal:
+            return LEG_LAG_SEC + t + d * (v0 - goal) / (v0 - v1)
+        t += d
+        k += 1
+    return None if nodes[k][0] else LEG_LAG_SEC + t
 
 
 def _rescale_right(ms, transform):

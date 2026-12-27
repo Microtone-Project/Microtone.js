@@ -14,9 +14,14 @@
 // so it is written out to node 24. An envelope this cannot follow — a LOOP
 // wrap, a sustain region of more than one node — is replaced by the curve
 // alone, as the ten-second decay replaced every envelope before.
+//
+// A curve runs by the clock and has no sustain, so an envelope laid under one
+// loses its release (the nodes after the sustain node: midi2taud's release
+// leg). The record or patch takes a volume fadeout in its place, as long as
+// that release takes to fall 20 dB (releaseFadeSeconds).
 
 import { MINIFLOAT_LUT } from "../engine/minifloat.js";
-import { nearestMinifloat, synthDecayVolEnv } from "./samplefit.js";
+import { nearestMinifloat, roundEven, synthDecayVolEnv } from "./samplefit.js";
 import { lowered } from "./sample-gain.js";
 
 const BLOCK = 54;                      // LOOP word, SUSTAIN word, 25 nodes
@@ -88,6 +93,58 @@ function volumePoints(b, unit) {
   }
   return pts;
 }
+
+const LEG_LAG_SEC = 0.01;              // samplefit.py's
+
+/** samplefit.py release_fade_seconds: the fade that stands for the release a
+ *  volume envelope has of its own, the nodes after the one its sustain holds —
+ *  the time it takes to fall 20 dB — or null where it has none. */
+export function releaseFadeSeconds(b) {
+  const sus = u16(b, 2), v = (n) => b[4 + 2 * n], d = (n) => MINIFLOAT_LUT[b[5 + 2 * n]];
+  let k = sus & 31;
+  if (!(u16(b, 0) & PRESENT) || !(sus & WRAP) || ((sus >> 8) & 31) !== k || v(k) === 0 || d(k) === 0) return null;
+  const goal = v(k) / 10;
+  let t = 0;
+  while (k < 24 && d(k) !== 0) {
+    if (v(k + 1) <= goal) return LEG_LAG_SEC + t + d(k) * (v(k) - goal) / (v(k) - v(k + 1));
+    t += d(k);
+    k++;
+  }
+  return v(k) ? null : LEG_LAG_SEC + t;
+}
+
+/** A record and its patches (inst.js parsePatchesBlob's) with every release
+ *  their envelopes have of their own made a volume fadeout, written for `bpm`:
+ *  for whoever is about to set the fadeouts. The envelopes then hold at their
+ *  sustain nodes. In place; a patch that inherited a fadeout it now differs
+ *  from gets an extra block. */
+export function releasesToFades(rec, zones, bpm) {
+  const recBlock = recordVol(rec), recStored = () => rec[172] | ((rec[173] & 0x0f) << 8);
+  const zoneBlock = (z) => {
+    const b = new Uint8Array(BLOCK);
+    w16(b, 0, z.volEnvLoop); w16(b, 2, z.volEnvSustain);
+    z.volEnv.forEach((n, k) => { b[4 + 2 * k] = n.value; b[5 + 2 * k] = n.offset; });
+    return b;
+  };
+  const stepOf = (b) => { const s = releaseFadeSeconds(b); return s === null ? null : fadeStored(Math.max(0.02, s), bpm); };
+  const recStep = stepOf(recBlock);
+  const steps = zones.map((z) => (z.volEnv ? stepOf(zoneBlock(z)) : recStep) ?? (z.hasExtra ? z.fadeoutStep : recStored()));
+  if (recStep !== null) {
+    rec[22 + 2 * (recBlock[2] & 31)] = 0;
+    rec[172] = recStep & 0xff; rec[173] = (rec[173] & 0xf0) | (recStep >> 8);
+  }
+  zones.forEach((z, k) => {
+    if (z.volEnv && stepOf(zoneBlock(z)) !== null) z.volEnv[z.volEnvSustain & 31].offset = 0;
+    if (z.hasExtra) z.fadeoutStep = steps[k];
+    else if (steps[k] !== recStored()) {
+      const f = recordFilter(rec);
+      Object.assign(z, { hasExtra: true, fadeoutStep: steps[k], filterSfMode: f.sf, extraCutoff: f.cutoff, extraResonance: f.res, extraInitialAttenOctet: rec[251] });
+    }
+  });
+}
+
+/** The fadeout that completes in `seconds` at `bpm` (tsar.js fadeStored). */
+const fadeStored = (seconds, bpm) => Math.min(4095, Math.max(1, roundEven(2560 / (seconds * bpm))));
 
 /** A pitch/filter envelope's value (0…1, node ÷ 255) as [[seconds, value]…]; null where it wraps. */
 function filterPoints(b) {
@@ -254,16 +311,25 @@ const sameFilter = (a, b) => a.sf === b.sf && a.cutoff === b.cutoff && a.res ===
  *        for a window cut the old way (the ten-second decay replaces the
  *        envelope)
  * @param fades the program's IFdt entries (parseFadeTimes)
+ * @param tempo the BPM the records' fadeouts are written for
  * @returns { fades: entries to add (a patch that takes a fadeout of its own
- *          from its record takes its time with it), notes: [string] }
+ *          from its record takes its time with it; one whose release was in
+ *          its envelope gets one), notes: [string] }
  */
-export function layCurves(records, entries, recCurve, patchCurve, fades) {
+export function layCurves(records, entries, recCurve, patchCurve, fades, tempo) {
   const notes = [], addFades = [];
   const recFadeSec = new Map(), patchHasFade = new Set();
   for (const f of fades) {
     if (f.patch === null) { if (!recFadeSec.has(f.slot)) recFadeSec.set(f.slot, f.seconds); }
     else patchHasFade.add(`${f.slot}:${f.patch}`);
   }
+  /** The fade of a voice laid under a curve: its own, or its lost release's. */
+  const fadeOf = (volBlock, own) => {
+    const s = volBlock ? releaseFadeSeconds(volBlock) : null;
+    if (s === null) return own;
+    const seconds = Math.fround(Math.max(0.02, s));     // as an archive keeps it (IFdt)
+    return { stored: fadeStored(seconds, tempo), seconds };
+  };
   const unitOf = (r) => (r && (r[14] & 0x40) ? 255 : 63);
   const vol = (b, unit, c) => {
     if (c.decay) return decayBlock();
@@ -282,17 +348,21 @@ export function layCurves(records, entries, recCurve, patchCurve, fades) {
   const before = new Map(), after = new Map();
   for (const [slot, r] of records) {
     if ((r[3] & 0x80) !== 0) continue;             // a metainstrument plays no sample of its own
-    const b = { vol: recordVol(r), filter: recordFilter(r) };
+    const b = { vol: recordVol(r), filter: recordFilter(r), fade: { stored: r[172] | ((r[173] & 0x0f) << 8), seconds: recFadeSec.get(slot) } };
     before.set(slot, b);
     const c = recCurve.get(slot);
     if (!c) { after.set(slot, b); continue; }
     const { f, lift } = filt(b.filter, c);
-    const a = { vol: vol(b.vol, unitOf(r), { ...c, lift }), filter: f };
+    const a = { vol: vol(b.vol, unitOf(r), { ...c, lift }), filter: f, fade: fadeOf(b.vol, b.fade) };
     setRecordVol(r, a.vol);
+    if (a.fade !== b.fade) {
+      r[172] = a.fade.stored & 0xff; r[173] = (r[173] & 0xf0) | (a.fade.stored >> 8);
+      addFades.push({ slot, patch: null, seconds: a.fade.seconds });
+    }
     if (f !== b.filter) setRecordFilter(r, f);
     after.set(slot, a);
   }
-  const none = { vol: null, filter: { sf: false, cutoff: 255, res: 255, env: null } };
+  const none = { vol: null, filter: { sf: false, cutoff: 255, res: 255, env: null }, fade: { stored: 0 } };
   for (const e of entries) {
     const r = records.get(e.slot);
     const rb = before.get(e.slot) ?? none, ra = after.get(e.slot) ?? none;
@@ -303,20 +373,24 @@ export function layCurves(records, entries, recCurve, patchCurve, fades) {
       const own = {
         vol: q.v ?? rb.vol,
         filter: q.x ? { sf: (q.x[0] & 1) !== 0, cutoff: u16(q.x, 10), res: u16(q.x, 12), env: q.f ?? rb.filter.env } : { ...rb.filter, env: q.f ?? rb.filter.env },
+        fade: q.x ? { stored: u16(q.x, 8) } : rb.fade,
       };
       let next = own;
       if (c) {
         const { f, lift } = filt(own.filter, c);
-        next = { vol: vol(own.vol, unitOf(r), { ...c, lift }), filter: f };
+        next = { vol: vol(own.vol, unitOf(r), { ...c, lift }), filter: f, fade: fadeOf(own.vol, own.fade) };
       }
       q.v = same(next.vol, ra.vol) ? null : next.vol;
-      if (!sameFilter(next.filter, ra.filter) || q.x) {
-        if (!q.x) {
+      if (!sameFilter(next.filter, ra.filter) || q.x || next.fade.stored !== ra.fade.stored) {
+        const fresh = !q.x;
+        if (fresh) {
           // a block of its own: the fadeout and attenuation it inherited go with it
           q.x = new Uint8Array(15);
-          if (r) { w16(q.x, 8, r[172] | ((r[173] & 0x0f) << 8)); q.x[14] = r[251]; }
-          const sec = recFadeSec.get(e.slot);
-          if (sec !== undefined && !patchHasFade.has(`${e.slot}:${p.k}`)) addFades.push({ slot: e.slot, patch: p.k, seconds: sec });
+          if (r) q.x[14] = r[251];
+        }
+        if (fresh || next.fade !== own.fade) {
+          w16(q.x, 8, next.fade.stored);
+          if (next.fade.seconds !== undefined && !patchHasFade.has(`${e.slot}:${p.k}`)) addFades.push({ slot: e.slot, patch: p.k, seconds: next.fade.seconds });
         }
         q.x[0] = (q.x[0] & ~1) | (next.filter.sf ? 1 : 0);
         w16(q.x, 10, next.filter.cutoff); w16(q.x, 12, next.filter.res);
