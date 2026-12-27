@@ -1,8 +1,9 @@
 // The tracker's nine promo shots — README.md's Screenshot1..9.png, in the
 // order its "A look around" walks through them (the ninth, the Mixing tab,
-// sits after the fifth there). Run by make-screenshots.js;
-// every function below runs IN THE PAGE (it is sent over CDP as source), so it
-// can reach nothing here but its own argument.
+// sits after the fifth there) — and the copies of them the About page shows,
+// about/shot-N.webp (screenshots.test.js holds the two together). Run by
+// make-screenshots.js; every function below runs IN THE PAGE (it is sent over
+// CDP as source), so it can reach nothing here but its own argument.
 //
 // The songs are corpus songs (test/corpus/, local-only) bar the ninth's demo
 // project. All nine are the
@@ -69,7 +70,7 @@ export default {
     // opening. (Each wait below stops a couple of rows short: the capture
     // itself takes that long.)
     {
-      out: [at("../../../Screenshot1.png"), at("../../screenshot.png")],
+      out: [at("../../../Screenshot1.png"), at("../../screenshot.png"), at("../../about/shot-1.webp")],
       url: song("4THSYM.taud"),
       async stage() {
         await __shot.play(0, 0x2b);
@@ -90,7 +91,7 @@ export default {
     },
     // 3 — the pattern editor, the song's first patterns side by side.
     {
-      out: [at("../../../Screenshot3.png")],
+      out: [at("../../../Screenshot3.png"), at("../../about/shot-3.webp")],
       url: song("town.taud"),
       async stage() {
         __shot.tab("pattern");
@@ -104,7 +105,7 @@ export default {
     // bytes the effect has flipped so far are tinted. The tint is everything
     // flipped since Play, so the song plays from the top: ~40 s.
     {
-      out: [at("../../../Screenshot4.png")],
+      out: [at("../../../Screenshot4.png"), at("../../about/shot-4.webp")],
       url: song("changing_waves.taud"),
       async stage() {
         __shot.tab("samples");
@@ -130,7 +131,7 @@ export default {
     // 6 — the Mastering tab metering the song as it plays: long enough in for
     // the integrated loudness and the loudness range to mean something.
     {
-      out: [at("../../../Screenshot6.png")],
+      out: [at("../../../Screenshot6.png"), at("../../about/shot-6.webp")],
       url: song("town.taud"),
       async stage() {
         __shot.tab("mastering");
@@ -152,7 +153,7 @@ export default {
     // 19-TET, so the song's display notation (Project tab) is switched to it
     // first — which moves no notes.
     {
-      out: [at("../../../Screenshot8.png")],
+      out: [at("../../../Screenshot8.png"), at("../../about/shot-8.webp")],
       url: song("WHEN.taud"),
       async stage() {
         const lib = __shot.m.keymapLib;
@@ -175,7 +176,7 @@ export default {
     // compressor open, the rest folded to their titlebars), the song playing
     // so the monitors move.
     {
-      out: [at("../../../Screenshot9.png")],
+      out: [at("../../../Screenshot9.png"), at("../../about/shot-9.webp")],
       url: "index.html?load=assets/demo_projects/Huygens_clock.taud&theme=dim",
       async stage() {
         __shot.tab("instruments");

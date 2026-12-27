@@ -239,6 +239,11 @@ function renderType(tokens) {
       const p = pitchTablePresets;
       const scale = (id, n) => p[id].table.slice(0, n).flatMap((o, i) => (i ? [" ", ANCHOR_NOTE + o] : [ANCHOR_NOTE + o]));
       spec.append(noteRun(scale(240, 5), p[240]), "  ", noteRun(scale(410, 4), p[410]), "  ", noteRun(scale(10123, 3), p[10123]));
+    } else if (key === "note-font") {
+      spec.style.fontFamily = stack;
+      const p = pitchTablePresets, gap = "\u00a0";
+      const run = (id, degrees) => noteRun(degrees.flatMap((d, i) => (i ? [" "] : []).concat(ANCHOR_NOTE + p[id].table[d])), p[id]);
+      spec.append(run(120, [0, 1, 4, 9]), gap, run(240, [1, 3, 14]), gap, run(531, [2, 3, 6]), gap, run(10123, [0, 5]));
     } else {
       spec.style.fontFamily = stack;
       spec.textContent = SPECIMENS[key] ?? "";
@@ -249,7 +254,7 @@ function renderType(tokens) {
       const w = el("div", "ds-weights");
       w.style.fontFamily = stack;
       for (const wt of key.startsWith("ui-") ? [400, 500, 600, 700, 800] : [100, 300, 500, 700, 900]) {
-        const s = el("span", "", `${wt} Ab0`);
+        const s = el("span", "", key === "note-font" ? `${wt} AG0` : `${wt} Ab0`);
         s.style.fontWeight = wt;
         w.append(s);
       }

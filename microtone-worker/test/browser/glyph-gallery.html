@@ -27,7 +27,7 @@
 </head>
 <body>
   <div class="ctl">
-    <span>Motif Grid (design-system/fonts) through src/ui/cellpaint.js —</span>
+    <span>Motif Grid, and Motif Notes in the notes' names (design-system/fonts), through src/ui/cellpaint.js —</span>
     <label>weight <input id="wght" type="range" min="100" max="900" step="10" value="400"></label>
     <span id="wVal">400</span>
     <span id="fontStat"></span>
@@ -190,8 +190,8 @@
     });
 
     const stat = document.getElementById("fontStat");
-    document.fonts.load(fontStr()).then((faces) => {
-      stat.textContent = faces.length ? "font loaded" : "Motif Grid not found — check css/microtone.css's @font-face";
+    Promise.all([document.fonts.load(fontStr()), document.fonts.load('20px "Motif Notes"')]).then((faces) => {
+      stat.textContent = faces.every((f) => f.length) ? "fonts loaded" : "Motif Grid or Motif Notes not found — check css/microtone.css's @font-face";
       repaint();
     });
     repaint();

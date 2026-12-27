@@ -8,9 +8,9 @@
 // with notenames.js's noteToStr, which is 12-EDO by construction — so a
 // metainstrument's layers read "C-4" in a song that has never heard of C.
 //
-// Every mark of a note cell is a character of Motif Grid (cellpaint.js
-// noteCellText), so a note here is a span of text in --cv-font: it sits on the
-// line's baseline, takes the line's size and the theme's colours, and is read
+// Every mark of a note cell is a character of Motif Grid, or of Motif Notes in
+// a note's name (cellpaint.js noteCellText), so a note here is a span of text
+// in --cv-font with its name in --note-font: it sits on the line's baseline, takes the line's size and the theme's colours, and is read
 // by a screen reader as what it is. Styling: .note-glyph in css/microtone.css.
 
 import { noteCellText } from "../cellpaint.js";
@@ -30,18 +30,25 @@ export function noteRun(items, preset, { wide = false } = {}) {
   for (const item of items) {
     const part = document.createElement("span");
     if (typeof item === "number") {
-      const { text, ink, faint, tick, octave, spelled } = noteCellText(item, preset, false, wide);
+      const { text, ink, faint, name, glyphs, tick, octave, spelled } = noteCellText(item, preset, false, wide);
       part.className = "ng-note" + (wide ? " ng-wide" : "") + (spelled ? " ng-spelled" : "") +
         (ink === "note" ? "" : ` ng-${ink}`) + (faint ? " ng-faint" : "");
+      let body = text;
+      if (name || glyphs) {
+        // Motif Notes, or a four-cell Kite note's marks: at --weight-note.
+        body = document.createElement("span");
+        body.className = name ? "ng-name" : "ng-mark";
+        body.textContent = text;
+      }
       // A spelled note is its name across the whole cell, prefix and all.
       if (spelled) part.textContent = text;
       else if (wide) {
         const pre = document.createElement("span");
         // A raw pitch's octave digit is in Motif Transport, as the grids paint it.
-        pre.className = "ng-prefix" + (octave !== undefined ? " ng-octave" : "");
+        pre.className = "ng-prefix" + (octave !== undefined ? " ng-octave" : tick ? " ng-mark" : "");
         pre.textContent = tick ?? octave ?? "";
-        part.append(pre, text);
-      } else part.textContent = text;
+        part.append(pre, body);
+      } else part.append(body);
     } else {
       part.className = "ng-sep";
       part.textContent = item;

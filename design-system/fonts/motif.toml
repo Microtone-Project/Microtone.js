@@ -15,6 +15,13 @@ margin = 12           # units: a widened glyph stops this far short of the cell 
 centred = "·-−+"      # set on the capitals' middle, with the Kite marks (the grid's natural is −)
 narrow-zero = 14
 
+[notes]               # "Motif Notes": a note's name in those views, on the same four cells
+widen = 20            # percent: every glyph this much wider than Motif Grid's, and the letter's and
+                      # the octave's cells; the accidental's slot is what they leave of the four cells
+margin = 7            # units: a widened letter stops this far short of its cell's edge
+natural = 300         # units: the natural's dash (the grid's minus is 576 long)
+natural_weight = 0.66 # …its thickness against the letters' bars
+
 [transport]           # "Motif Transport": the transport readouts
 narrow = 10           # percent: every glyph AND its cell this much narrower
 

@@ -139,41 +139,75 @@ def build_monospaced(cfg, sources, family, unicodes, scale, fit_margin, extra, c
     _add(font, extra(src, cell) + derived)
     return _finish(font, cfg, family, italic=False, fixed_pitch=True)
 
-def build_grid(cfg, sources, family, unicodes, scale, fit_margin, extra, centred="",
-                     natural2=False):
-    """Grid and Transport: every Chivo glyph rescaled by the same factor.
-    The characters in `centred` are moved up or down to sit on the middle of
-    the capitals, where the Kite marks and the tracker's digits sit."""
-    src = Source(sources / ROMAN, cfg)
+def grid_glyph(src, cfg, name, k, advance, fit_margin):
+    """Chivo's `name` (or Motif's own drawing of it) `k` times as wide on a
+    cell `advance` wide, as Motif Grid and Motif Notes have it."""
     comp = cfg["stems"]["compensate"]
+    if name == "zero":
+        k *= 1 - cfg["grid"]["narrow-zero"] / 100
+    if name in src.d_forms and k > 1:
+        # Chivo's D sits right of the cell's middle — its stem on the H's,
+        # its bowl almost at the edge — so fitting it whole stops at the
+        # bowl and leaves the D hardly wider than Chivo's while the H
+        # beside it grows by `widen`; and a round bowl already reads
+        # narrower than a square one. So the D is fitted by its stem
+        # alone, landing where the H's does, and the bowl is redrawn to
+        # end at the margin.
+        return src.round_d(fitted_rescale(src.glyph(name), k, advance, src.stems, comp, fit_margin,
+                                          right=False), cfg, advance - fit_margin)
+    vg = src.letter(name, cfg)
+    if k > 1:
+        return fitted_rescale(vg, k, advance, src.stems, comp, fit_margin)
+    return rescale(vg, lambda t: k, advance, src.stems, comp)
+
+
+def note_widths(cfg):
+    """Motif Notes' advances: a letter's or an octave digit's, and the
+    accidental's, which is what two of those leave of the four grid cells."""
+    cell = round(600 * (1 + cfg["notes"]["widen"] / 100))
+    return cell, 4 * 600 - 2 * cell
+
+
+def build_notes(cfg, sources, family, unicodes):
+    """Motif Notes: a note's name — letter, accidental, octave digit — on four
+    of Motif Grid's cells. Everything is `[notes] widen` wider than in Motif
+    Grid, the letter's and the digit's cells with it; the accidental's slot is
+    what they leave of the four. Its natural is a short thin dash."""
+    n = cfg["notes"]
+    src = Source(sources / ROMAN, cfg)
     font = TTFont(src.path)
     assemble.subset_font(font, unicodes, [])
     del font["HVAR"]  # rebuilt from gvar once every advance is final
-    cell = round(600 * scale) if scale < 1 else 600
-    zero = 1 - cfg["grid"]["narrow-zero"] / 100
+    widen = 1 + n["widen"] / 100
+    cell, slot = note_widths(cfg)
+    for name in font.getGlyphOrder():
+        assemble.put_glyph(font, grid_glyph(src, cfg, name, widen * (1 + cfg["grid"]["widen"] / 100),
+                                            cell, n["margin"]))
+    s = cfg["symbols"]
+    signs = symbols.build_symbols(symbols.NOTE_ACCIDENTALS, src.stems, s["weight"], s["beam"],
+                                  slot=slot, widen=widen)
+    comp = cfg["stems"]["compensate"]
+    names = [rescale(vg, lambda t: widen, 2 * cell, src.stems, comp) for vg in lu(src, cfg, 600)]
+    _add(font, signs + [symbols.short_natural(src.stems, slot, n["natural"], n["natural_weight"])] + names)
+    return _finish(font, cfg, family, italic=False, fixed_pitch=False)
+
+
+def build_grid(cfg, sources, family, unicodes, scale, fit_margin, extra, centred="",
+               natural2=False):
+    """Motif Grid: every Chivo glyph rescaled by the same factor in its own
+    cell. The characters in `centred` are moved up or down to sit on the
+    middle of the capitals, where the Kite marks and the tracker's digits
+    sit."""
+    src = Source(sources / ROMAN, cfg)
+    font = TTFont(src.path)
+    assemble.subset_font(font, unicodes, [])
+    del font["HVAR"]  # rebuilt from gvar once every advance is final
     cmap = font.getBestCmap()
     centred_names = {cmap[ord(ch)] for ch in centred if ord(ch) in cmap}
     derived = []
     minus = cmap.get(0x2212)
     for name in font.getGlyphOrder():
-        vg = src.letter(name, cfg)
-        k = scale * zero if name == "zero" else scale
-        # Widening keeps the cell; narrowing narrows it with the glyph.
-        advance = vg.advance if scale >= 1 else round(vg.advance * scale)
-        if name in src.d_forms and k > 1:
-            # Chivo's D sits right of the cell's middle — its stem on the H's,
-            # its bowl almost at the edge — so fitting it whole stops at the
-            # bowl and leaves the D hardly wider than Chivo's while the H
-            # beside it grows by `widen`; and a round bowl already reads
-            # narrower than a square one. So the D is fitted by its stem
-            # alone, landing where the H's does, and the bowl is redrawn to
-            # end at the margin.
-            vg = src.round_d(fitted_rescale(src.glyph(name), k, advance, src.stems, comp, fit_margin,
-                                            right=False), cfg, advance - fit_margin)
-        elif k > 1:
-            vg = fitted_rescale(vg, k, advance, src.stems, comp, fit_margin)
-        else:
-            vg = rescale(vg, lambda t: k, advance, src.stems, comp)
+        vg = grid_glyph(src, cfg, name, scale, src.glyph(name).advance, fit_margin)
         if name in centred_names:
             vg = vg.map(lambda t, ol: translate(ol, 0, symbols.MID - (bounds(ol)[1] + bounds(ol)[3]) / 2))
         assemble.put_glyph(font, vg)
@@ -183,8 +217,9 @@ def build_grid(cfg, sources, family, unicodes, scale, fit_margin, extra, centred
             derived.append(VarGlyph("uniF01B", 2 * vg.advance,
                                     {t: translate(ol, vg.advance / 2, 0) for t, ol in vg.masters.items()},
                                     0xF01B))
-    _add(font, extra(src, cell) + derived)
+    _add(font, extra(src, 600) + derived)
     return _finish(font, cfg, family, italic=False, fixed_pitch=True)
+
 
 def build_code(cfg, sources, italic, mono=False):
     """Motif Code: Chivo Mono with i I l narrow and M m W w wide, digits and

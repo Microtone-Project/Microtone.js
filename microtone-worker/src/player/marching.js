@@ -9,12 +9,12 @@
 // before, when the song came from one — and rows below are the cue to come:
 // the next in order, which is what a tracker shows too.
 //
-// Notes are spelled by the tracker's own painter (cellpaint.js, Motif Grid)
+// Notes are spelled by the tracker's own painter (cellpaint.js, Motif Notes)
 // in the lane's notation. How much of a cell is shown depends on the room:
 // note + instrument + volume, note + instrument, the note alone, and — when
 // even that does not fit — a mark where each note starts.
 
-import { paintNoteCell } from "../ui/cellpaint.js";
+import { paintNoteCell, beginArgs, endArgs } from "../ui/cellpaint.js";
 import { hex2 } from "../ui/notenames.js";
 import { canvasFont, canvasMonoFont } from "../ui/fonts.js";
 import { themeColors } from "../ui/theme.js";
@@ -201,6 +201,7 @@ export class RowMarch {
     ctx.fillRect(0, bandY, W, rowH);
     ctx.fillStyle = C.accent;
     ctx.fillRect(0, bandY, 4, rowH);
+    beginArgs(); // the notes' names, drawn in one font switch
     for (const { k, at, y } of rows) {
       ctx.globalAlpha = k < 0 ? 0.55 : 1;
       for (let i = 0; i < n; i++) {
@@ -229,6 +230,7 @@ export class RowMarch {
       }
       ctx.globalAlpha = 1;
     }
+    endArgs(ctx);
 
     // The strip above: lane number, level with peak hold, and pan.
     ctx.fillStyle = C.panel;

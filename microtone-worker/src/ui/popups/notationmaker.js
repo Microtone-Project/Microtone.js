@@ -57,8 +57,8 @@ const TICKS = [" ", ".", "u", "d", "U", "D"];
 const ACCS = ["-", "#", "b", "t", "p", "s", "f", "x", "B", "3", "T", "4"];
 // The pickers' options: the sign as Motif Grid draws it, then its name. A
 // phone's own picker ignores the page's font (and has no glyph at all for the
-// Kite ticks), so there the name is what reads. An accidental is its two-cell
-// glyph, as the grids draw it in a normal notation; the sign sits in a field
+// Kite ticks), so there the name is what reads. An accidental is Motif Grid's
+// two-cell glyph (a note's own is Motif Notes'); the sign sits in a field
 // three cells wide so the names line up — padded with no-break spaces, since
 // an option's own spaces collapse.
 const TICK_SIGNS = {

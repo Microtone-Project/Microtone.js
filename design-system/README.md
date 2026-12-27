@@ -114,6 +114,7 @@ Five themes, switched by `data-theme` on `<html>` and cycled by the theme button
 - **Every face is served by the app itself**, never by Google Fonts or another company: the app must look the same without a connection, and the privacy policy says that nobody else hears of a visit. `geist-font.test.js` holds every page to it.
 - **Motif** (`fonts/`) is every monospace, always through its token, never by name:
   - `--cv-font` **Motif Grid** — the grids, the chord and notation makers, the keymap, and every note written as a symbol (`noteGlyph()`).
+  - `--note-font` **Motif Notes** — a note's name in those cells (letter, accidental, octave), wider than Grid's characters. The painter and `noteGlyph()` switch to it by themselves: never name it.
   - `--mono-font` **Motif Mono** — what someone types or reads as a value: hex and number fields, indexes, readouts, key names, canvas labels.
   - `--transport-font` **Motif Transport** — the transport readouts, 10% narrower.
   - `--code-font` **Motif Code** — the Motif editor and the manual's code.

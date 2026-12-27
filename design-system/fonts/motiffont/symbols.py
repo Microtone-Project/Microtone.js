@@ -27,16 +27,28 @@ CAP = 686
 MID = CAP / 2
 ASC_LIMIT = 900
 DESC_LIMIT = -230
+SLOT_MARGIN = 20  # what an accidental's ink leaves of its slot, each side
 
 
 class Ctx:
-    def __init__(self, t, stem_v, stem_h, dot_w, weight, beam):
+    """`slot` and `widen` are the two-cell accidentals': how wide the place
+    they stand in is (two cells; Motif Notes gives them less) and how much
+    wider than in Motif Grid they are drawn there."""
+
+    def __init__(self, t, stem_v, stem_h, dot_w, weight, beam, slot=2 * CELL, widen=1.0):
         self.t = t
+        self.slot, self.widen, self.mid = slot, widen, slot / 2
         self.stem_v, self.stem_h = stem_v, stem_h
         self.nib = Nib(stem_v * weight / 2, stem_h * weight / 2)
         # A sharp's crossbars are beams: a little heavier than its stems.
         self.beam = Nib(stem_v * weight / 2, stem_h * weight * beam / 2)
         self.dot_w = dot_w  # Chivo's period, for the Kite big dot
+
+    def wide(self, ink):
+        """The factor a two-cell accidental whose ink is `ink` wide in Motif
+        Grid is drawn wider by: `widen`, or what leaves SLOT_MARGIN clear on
+        either side of the slot."""
+        return min(self.widen, (self.slot - 2 * SLOT_MARGIN) / ink)
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
@@ -83,13 +95,20 @@ def sesqui_sharp(c):       return _sharp(c, 300, (-150, 0, 150), 232, rise=78)
 # The two-cell accidentals are matched by eye to one width, DW_WIDTH: a
 # sharp's beams span it, the half sharp's nine tenths, the sesquisharp's a
 # little more; a flat, whose open bowl reads wider than its ink, is about
-# four fifths of it from stem to bowl; a double sharp about as wide.
+# four fifths of it from stem to bowl; a double sharp about as wide. Motif
+# Notes draws the same signs wider (Ctx.wide): the centre lines are, the nib
+# is not, and only the double sharps grow taller with it.
 DW_WIDTH = 600
 
 
-def dw_sharp(c):           return _sharp(c, 600, (-150, 150), DW_WIDTH * 0.50, rise=100, beam_gap=245)
-def dw_half_sharp(c):      return _sharp(c, 600, (0,), DW_WIDTH * 0.45, rise=92, beam_gap=245)
-def dw_sesqui_sharp(c):    return _sharp(c, 600, (-200, 0, 200), DW_WIDTH * 0.57, rise=112, beam_gap=245)
+def _dw_sharp(c, stems, half, rise):
+    k = c.wide(2 * half)
+    return _sharp(c, c.mid, [dx * k for dx in stems], half * k, rise=rise * k, beam_gap=245)
+
+
+def dw_sharp(c):           return _dw_sharp(c, (-150, 150), DW_WIDTH * 0.50, 100)
+def dw_half_sharp(c):      return _dw_sharp(c, (0,), DW_WIDTH * 0.45, 92)
+def dw_sesqui_sharp(c):    return _dw_sharp(c, (-200, 0, 200), DW_WIDTH * 0.57, 112)
 
 
 # ── flats ──────────────────────────────────────────────────────────────────
@@ -168,10 +187,16 @@ def flat(c):               return _flat(c, 300 - FLAT_BOWL / 2, FLAT_BOWL)
 def reversed_flat(c):      return _flat(c, 300 + FLAT_BOWL / 2, FLAT_BOWL, mirror=True)
 def double_flat(c):        return _flats(c, 300, 2, FLAT_BOWL, 560)
 def triple_flat(c):        return _flats(c, 300, 3, FLAT_BOWL, 580, c.nib.scaled(0.8))
-def dw_flat(c):            return _flat(c, 600 - FLAT_BOWL_2 / 2, FLAT_BOWL_2)
-def dw_reversed_flat(c):   return _flat(c, 600 + FLAT_BOWL_2 / 2, FLAT_BOWL_2, mirror=True)
-def dw_double_flat(c):     return _flats(c, 600, 2, 300, 1000)
-def dw_triple_flat(c):     return _flats(c, 600, 3, 300, 940)
+
+
+def dw_flat(c, mirror=False):
+    bw = FLAT_BOWL_2 * c.wide(FLAT_BOWL_2)
+    return _flat(c, c.mid + (bw if mirror else -bw) / 2, bw, mirror=mirror)
+
+
+def dw_reversed_flat(c):   return dw_flat(c, mirror=True)
+def dw_double_flat(c):     return _flats(c, c.mid, 2, 300 * c.widen, 1000 * c.wide(1000))
+def dw_triple_flat(c):     return _flats(c, c.mid, 3, 300 * c.widen, 940 * c.wide(940))
 
 
 def sesqui_flat(c):
@@ -180,7 +205,8 @@ def sesqui_flat(c):
 
 
 def dw_sesqui_flat(c):
-    return _flat(c, 600, 265) + _flat(c, 600, 265, mirror=True, stem=False)
+    bw = 265 * c.wide(2 * 265)
+    return _flat(c, c.mid, bw) + _flat(c, c.mid, bw, mirror=True, stem=False)
 
 
 # ── natural, double sharp ──────────────────────────────────────────────────
@@ -192,6 +218,17 @@ def natural(c):
     for yc in (MID - 110, MID + 110):
         out += stroke([(cx - dx, yc - rise / 2), (cx + dx, yc + rise / 2)], c.beam, "vcut", "vcut")
     return out
+
+
+def short_natural(stems, slot, length, weight):
+    """Motif Notes' natural: a dash `length` units long in the middle of its
+    slot, `weight` times as thick as the letters' bars, so that what is there
+    to be read is the letter and the octave."""
+    def dash(t):
+        half, thick = length / 2, stems.h(t) * weight / 2
+        return [polygon([(slot / 2 - half, MID - thick), (slot / 2 - half, MID + thick),
+                         (slot / 2 + half, MID + thick), (slot / 2 + half, MID - thick)])]
+    return VarGlyph("uniF01B", slot, {t: dash(t) for t in MASTERS}, 0xF01B)
 
 
 def _double_sharp(c, cx, r, blob=1.5):
@@ -207,19 +244,21 @@ def _double_sharp(c, cx, r, blob=1.5):
 
 
 def double_sharp(c):       return _double_sharp(c, 300, 170)
-def dw_double_sharp(c):    return _double_sharp(c, 600, 235, blob=1.6)
+def dw_double_sharp(c):    return _double_sharp(c, c.mid, 235 * c.wide(2 * 235), blob=1.6)
 
 
 def dw_triple_sharp(c):
     """♯𝄪 — Unicode has no triple sharp (its proposal spells it this way): a
     sharp, and a double sharp just clear of its beams' ends."""
-    return _sharp(c, 345, (-105, 105), 210, rise=80, beam_gap=245) + _double_sharp(c, 845, 160, blob=1.5)
+    k = c.wide(910)
+    return (_sharp(c, c.mid - 255 * k, (-105 * k, 105 * k), 210 * k, rise=80 * k, beam_gap=245)
+            + _double_sharp(c, c.mid + 245 * k, 160 * k, blob=1.5))
 
 
 def dw_quad_sharp(c):
     """𝄪𝄪 — two large double sharps overlapping on a shared pair of blobs."""
-    r = 200
-    return _double_sharp(c, 600 - r, r, blob=1.6) + _double_sharp(c, 600 + r, r, blob=1.6)
+    r = 200 * c.wide(870)
+    return _double_sharp(c, c.mid - r, r, blob=1.6) + _double_sharp(c, c.mid + r, r, blob=1.6)
 
 
 # ── Kite ticks and the slide marks ─────────────────────────────────────────
@@ -519,20 +558,30 @@ GRID_PUA = [
 ]
 
 
-def build_symbols(table, stems, weight, beam, cell=CELL, slant=0.0, y0=0.0):
+# The accidentals of a note's name, on one slot: Motif Notes'.
+NOTE_ACCIDENTALS = [row for row in GRID_PUA if 0xF010 <= row[0] <= 0xF01A]
+
+
+def build_symbols(table, stems, weight, beam, cell=CELL, slant=0.0, y0=0.0, slot=None, widen=1.0):
     """VarGlyphs for `table`, drawn at each master with that master's nib.
-    `stems` is a widths.Stems; `slant` shears them for an italic."""
+    `stems` is a widths.Stems; `slant` shears them for an italic. With `slot`,
+    `table` holds two-cell accidentals alone, and each is drawn `widen` times
+    as wide on an advance of `slot` units (see Ctx)."""
     out = []
     for cp, name, cells, design in table:
         masters = {}
         for t in MASTERS:
-            c = Ctx(t, stems.v(t), stems.h(t), stems.dot(t), weight, beam)
+            c = Ctx(t, stems.v(t), stems.h(t), stems.dot(t), weight, beam, slot or 2 * CELL, widen)
             outline = design(c)
             if cell != CELL:
                 k = cell / CELL
                 outline = [[(x * k, y, on) for x, y, on in ct] for ct in outline]
             if slant:
                 outline = [[(x + slant * (y - y0), y, on) for x, y, on in ct] for ct in outline]
+            if slot:
+                # Between a letter and a digit it is the ink that must stand
+                # in the middle (a triple sharp is two unlike halves).
+                outline = _centre_h(outline, slot / 2)
             masters[t] = outline
-        out.append(VarGlyph(name, round(cells * cell), masters, cp))
+        out.append(VarGlyph(name, slot or round(cells * cell), masters, cp))
     return out

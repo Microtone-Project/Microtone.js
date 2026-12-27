@@ -33,6 +33,29 @@ export function canvasFont(px) {
   return `${px}px ${familyOf("--cv-font")}`;
 }
 
+/** The weight of a note's symbol, --weight-note: the one dial for the canvases
+ *  and the DOM alike. */
+export function noteWeight() {
+  let w = _families.get("--weight-note");
+  if (w === undefined) {
+    w = getComputedStyle(document.documentElement).getPropertyValue("--weight-note").trim() || "400";
+    _families.set("--weight-note", w);
+  }
+  return w;
+}
+
+/** ctx.font string for a note's name at `px` (Motif Notes): what the note cell
+ *  writes in a notation (cellpaint.js), wider than the grid's own characters. */
+export function canvasNoteFont(px, weight = noteWeight()) {
+  return `${weight} ${px}px ${familyOf("--note-font")}`;
+}
+
+/** …and for the marks of a note's symbol that are Motif Grid's: Kite's ticks,
+ *  and a Kite note on four cells. */
+export function canvasNoteMarkFont(px, weight = noteWeight()) {
+  return `${weight} ${px}px ${familyOf("--cv-font")}`;
+}
+
 /** ctx.font string for a canvas's labels and numbers at `px` (Motif Mono). */
 export function canvasMonoFont(px) {
   return `${px}px ${familyOf("--mono-font")}`;
@@ -49,7 +72,7 @@ export function canvasCodeFont(px) {
   return `${px}px ${familyOf("--code-font")}`;
 }
 
-/** Drop the cached families — call when --cv-font or --mono-font may have
+/** Drop the cached families, and the notes' weight — call when they may have
  *  changed (theme switch, live experimentation from the console). */
 export function refreshCanvasFont() {
   _families.clear();
@@ -62,7 +85,7 @@ export function refreshCanvasFont() {
  */
 export async function loadCanvasFonts(sizes, onReady) {
   try {
-    await Promise.all(sizes.flatMap((px) => [canvasFont(px), canvasMonoFont(px), canvasCodeFont(px), canvasTransportFont(px)].map((f) => document.fonts.load(f))));
+    await Promise.all(sizes.flatMap((px) => [canvasFont(px), canvasNoteFont(px), canvasNoteMarkFont(px), canvasMonoFont(px), canvasCodeFont(px), canvasTransportFont(px)].map((f) => document.fonts.load(f))));
     await document.fonts.ready;
   } catch { /* no Font Loading API / blocked fetch — the fallback stack stands */ }
   onReady?.();

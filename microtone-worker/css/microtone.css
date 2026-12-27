@@ -28,14 +28,17 @@
 }
 
 /* ── MOTIF: Microtone's own faces (design-system/fonts, item 220) ────────
- * Chivo Mono rebuilt for four jobs, served from core/fonts/ (Microtone
+ * Chivo Mono rebuilt for five jobs, served from core/fonts/ (Microtone
  * Touch draws in them too; the stacks are the FONT STACKS block below).
  * Each is variable on weight, so font-weight works from 100 to 900.
  *   Motif Grid       the tracker grids, chord and notation makers (--cv-font):
- *                    letters 8% fuller in the same cell, a square O beside a
+ *                    letters 20% fuller in the same cell, a square O beside a
  *                    narrow 0, and the accidentals, Kite ticks, slide marks,
  *                    sentinels, vibrato waveforms and twelve lü the grids paint
  *                    (code points: core/fonts/motifglyphs.js)
+ *   Motif Notes      a note's name on those grids' four cells (--note-font):
+ *                    letter, accidental and octave, 20% wider than the grid's
+ *                    own, with a short thin natural; nothing else is in it
  *   Motif Transport  the transport readouts: everything 10% narrower
  *   Motif Code       the Motif editor and the manual's code: i I l narrow and
  *                    M m W w wide, digits and punctuation on the 600 cell
@@ -44,6 +47,11 @@
 @font-face {
   font-family: "Motif Grid";
   src: url("../core/fonts/motif-grid.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Motif Notes";
+  src: url("../core/fonts/motif-notes.woff2") format("woff2");
   font-weight: 100 900; font-style: normal; font-display: swap;
 }
 @font-face {
@@ -779,6 +787,9 @@
  *                     readouts, key names, the project message (an IT song
  *                     message is fixed-width text). Canvas labels take it
  *                     through fonts.js too.
+ *   --note-font       Motif Notes: a note's name inside a note cell, and
+ *                     nothing else — cellpaint.js (canvasNoteFont) and
+ *                     .ng-name switch to it. What it leaves out is Grid's.
  *   --transport-font  Motif Transport: the transport readouts.
  *   --code-font       Motif Code: the Motif editor and its panels, the
  *                     manual's code.
@@ -792,6 +803,7 @@
   --ui-full-font: "Open Sans W100", "Pretendard", "Microtone Hanja", sans-serif;
   --ui-condensed-font: "Open Sans W75", "Pretendard", "Microtone Hanja", sans-serif;
   --cv-font: "Motif Grid", "Motif Mono", "Pretendard", "Microtone Hanja", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --note-font: "Motif Notes", "Motif Grid", "Motif Mono", "Pretendard", "Microtone Hanja", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
   --mono-font: "Motif Mono", "Pretendard", "Microtone Hanja", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
   --transport-font: "Motif Transport", "Motif Mono", "Pretendard", "Microtone Hanja", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
   --code-font: "Motif Code", "Pretendard", "Microtone Hanja", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
@@ -807,6 +819,7 @@
   --radius-lg: 8px;       /* modals, menus, canvas frames, drop zones */
   --weight-button: 400;   /* every button label */
   --weight-proceed: 600;  /* the Proceed label: --weight-button + 200, never less */
+  --weight-note: 700;     /* a note's symbol in the grids and beside a field, 100 to 900; not the drum names */
   --hrule-thick: 8px;
 }
 
@@ -1862,6 +1875,13 @@ body.dragsorting { cursor: grabbing; user-select: none; }
   display: inline-flex; justify-content: center; width: 0.75ch; vertical-align: baseline;
 }
 .note-glyph .ng-prefix.ng-octave { font-family: var(--transport-font); }
+/* A note's name: letter, accidental and octave in Motif Notes, whose three
+   characters fill the same four cells. A box of its own, so that 4ch above
+   stays Motif Grid's. */
+.note-glyph .ng-name { font-family: var(--note-font); }
+/* …and its weight, with that of a Kite note's marks, which are Motif Grid's.
+   The canvases take it from the same token (fonts.js). */
+.note-glyph .ng-name, .note-glyph .ng-mark { font-weight: var(--weight-note); }
 /* A spelled note (a drum kit's "Kick1"): five characters of Motif Transport,
    0.9ch each, over the prefix and the four cells. */
 .note-glyph .ng-note.ng-spelled { font-family: var(--transport-font); white-space: pre; }
@@ -4493,6 +4513,10 @@ button.nota-assign { font-size: 0.85rem; }
   box-shadow: inset 0 2px 3px rgba(74, 58, 24, 0.34);
   transition-duration: 15ms;
 }
+/* A segmented row is ONE cap cut into keys: only its two ends are round. The
+ * ends' own rules (.mst-seg) weigh what the cap's does and come later, so they
+ * win; the flat middle's is lighter and loses, so it is said again here. */
+[data-theme="warmth"] .mst-seg button:not(:first-child, :last-child) { border-radius: 0; }
 /* A dead key still looks moulded — it just has no dome left in it. */
 [data-theme="warmth"] button:disabled {
   box-shadow: inset 0 -1px 0 rgba(92, 73, 33, 0.14);

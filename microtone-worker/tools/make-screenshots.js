@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Regenerate the promo screenshots: the tracker's eight (Screenshot1..8.png at
+// Regenerate the promo screenshots: the tracker's nine (Screenshot1..9.png at
 // the repository root, which README.md shows — the first is also
-// microtone-worker/screenshot.png, the og:image) and Microtone Touch's
+// microtone-worker/screenshot.png, the og:image — and the About page's
+// about/shot-N.webp, for the shots it uses) and Microtone Touch's
 // (microtone-touch-worker/screenshots/).
 //
-//   node tools/make-screenshots.js               # the tracker's eight
+//   node tools/make-screenshots.js               # the tracker's nine
 //   node tools/make-screenshots.js 1 6           # two of them
 //   node tools/make-screenshots.js touch [n …]   # Touch's
 //   … --out <dir>                                # somewhere else, to look first
@@ -15,6 +16,10 @@
 // The capture follows at once. Every shot starts from a clean slate (the
 // origin's storage is cleared and the page loaded afresh), so one scene's
 // preferences never leak into the next.
+//
+// A shot goes to every file its scene lists in `out`, one capture for them all;
+// a .webp among them is that same picture, encoded by the browser. With --out,
+// only the first (the PNG) is written.
 //
 // Shots with the song playing are taken in REAL time, so their meters,
 // playhead and sample tint are live: each run gives the same scene, not the
@@ -30,6 +35,7 @@ import tracker from "./shots/tracker.js";
 import touch from "./shots/touch.js";
 
 const APPS = { tracker, touch };
+const WEBP_QUALITY = 0.75; // cwebp's and ImageMagick's own default
 
 const args = process.argv.slice(2);
 const outAt = args.indexOf("--out");
@@ -102,11 +108,28 @@ async function capture(shot) {
 
   const { result } = await cdp.send("Page.captureScreenshot", { format: "png" });
   if (!result?.data) throw new Error("the capture came back empty");
-  const png = Buffer.from(result.data, "base64");
+  const webp = shot.out.some(isWebp)
+    ? await cdp.call(encodeWebp, { png: result.data, quality: WEBP_QUALITY }) : null;
   for (const file of shot.out) {
     await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, png);
+    await writeFile(file, Buffer.from(isWebp(file) ? webp : result.data, "base64"));
   }
+}
+
+function isWebp(file) { return file.endsWith(".webp"); }
+
+/** IN THE PAGE: a PNG as a WebP, both in base64. */
+async function encodeWebp({ png, quality }) {
+  const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0);
+  const blob = await canvas.convertToBlob({ type: "image/webp", quality });
+  // A browser that cannot write the type asked for writes a PNG, and says so.
+  if (blob.type !== "image/webp") throw new Error(`the browser wrote ${blob.type}, not WebP`);
+  let out = "";
+  for (const b of new Uint8Array(await blob.arrayBuffer())) out += String.fromCharCode(b);
+  return btoa(out);
 }
 
 async function navigate(url) {

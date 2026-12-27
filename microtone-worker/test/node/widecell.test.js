@@ -1280,6 +1280,7 @@ test("a wide cell gives Kite's tick the prefix and its accidental two cells (ite
     const n = noteCellText(note, kite, false, false);
     assert.ok(w.tick, `degree ${k}: the tick is apart`);
     assert.equal([...w.text].length, [...n.text].length - 1, `degree ${k}: no tick in the four cells`);
+    assert.ok(w.name && !n.name, `degree ${k}: Motif Notes where the name has the cells to itself`);
     assert.ok(n.text.startsWith(w.tick), `degree ${k}: the same tick glyph`);
     assert.ok(Object.values(MOTIF).includes([...w.text][1]), `degree ${k}: a two-cell accidental`);
     seen++;

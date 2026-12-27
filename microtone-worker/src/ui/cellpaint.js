@@ -2,15 +2,17 @@
 // Timeline, the Patterns view, the chord and notation makers and the keymap.
 // Every mark is a character of the Motif Grid font (--cv-font; built by
 // design-system/fonts): the letters and digits, and the accidentals, Kite
-// ticks, slide marks, sentinels and the twelve lü drawn to sit with them. The
-// caller sets ctx.font through fonts.js canvasFont() and textBaseline
+// ticks, slide marks, sentinels and the twelve lü drawn to sit with them. A
+// note's NAME is in Motif Notes (--note-font), the same signs drawn wider:
+// it is three characters on four cells, so it has the room. The caller sets
+// ctx.font to the grid's through fonts.js canvasFont() and textBaseline
 // "middle"; this module only chooses characters and the cells they go in.
 //
-// The 4-cell note cell:
+// The 4-cell note cell (a name's own widths: motifglyphs.js noteNameCells):
 //
-//   [letter][ accidental, 2 cells ][octave]   normal presets
+//   [ letter ][ accidental ][ octave ]        normal presets, Motif Notes
+//   [  lü, twice the octave's  ][ octave ]    Shi'er lü, Motif Notes
 //   [tick][letter][accidental][octave]        Kite notation (one-cell accidental)
-//   [ lü, 2 cells ][octave][ ]                Shi'er lü
 //   [ sentinel, all 4 cells    ]              key-off / cut / fade / fast fade
 //   [ IntH ] / [ hex4 ]                       interrupts / raw mode & no-preset
 //   [%][ period, 3 hex digits ]               Amiga periods (notation 2)
@@ -25,14 +27,14 @@
 // into the prefix so its accidental gets the two cells every other notation's
 // has:
 //
-//   (tick)[letter][ accidental, 2 cells ][octave]   Kite notation, wide cell
+//   (tick)[ letter ][ accidental ][ octave ]   Kite notation, wide cell
 
 import { resolveNoteSymbol, isPeriodPreset, amigaPeriodOf, onAmigaPeriod, SPELL_CHARS } from "../../core/tuning/pitchtables.js";
 import { hex2, hex4, fxArgFields, fxOpChar } from "./notenames.js";
 import { volPanOp, volPanArg, NOTE_PREFIX_CHARS } from "./edit.js";
-import { canvasTransportFont } from "./fonts.js";
+import { canvasNoteFont, canvasNoteMarkFont, canvasTransportFont, noteWeight } from "./fonts.js";
 import { wideNotePitch } from "../../core/engine/state.js";
-import { MOTIF, MUSIC, motifCells } from "../../core/fonts/motifglyphs.js";
+import { MOTIF, MUSIC, motifCells, noteNameCells } from "../../core/fonts/motifglyphs.js";
 
 export const NOTE_CELL_CHARS = 4;
 
@@ -88,8 +90,10 @@ export function monoPalette(colour) {
 }
 
 /**
- * The note cell as Motif Grid text — the one spelling both the canvas grids
- * and the DOM readouts use (components/noteglyph.js). `ink` names the palette entry it
+ * The note cell as text — the one spelling both the canvas grids and the DOM
+ * readouts use (components/noteglyph.js): in Motif Notes where `name` is set,
+ * a note's name of letter (or lü), accidental and octave; in Motif Transport
+ * where `spelled` is; else in Motif Grid. `ink` names the palette entry it
  * is drawn in: "note", "offGrid" (taut's yellow for a pitch off the
  * preset's grid), "sentinel" or "dim"; `faint` is the empty cell's 40%.
  * rawMode forces hex4 for playable notes (the taut rawNoteView toggle).
@@ -132,19 +136,20 @@ export function noteCellText(note, preset, rawMode = false, wide = false) {
   // whole note column, in Motif Transport — five of its cells fit the wide
   // column's prefix and four cells.
   if (symb.spelled !== undefined) return { text: symb.spelled.slice(0, SPELL_CHARS), ink, spelled: true };
-  if (symb.cjk) return { text: symb.cjk + symb.octave, ink, glyphs: true };
+  if (symb.cjk) return { text: symb.cjk + symb.octave, ink, name: true };
   // A wide cell has the prefix to spare: the tick goes there (item 341) and
   // the accidental takes two cells, as it does in every other notation.
   if (wide && symb.tick !== " ") {
     return {
       text: symb.letter + (ACC_WIDE[symb.acc] ?? MOTIF.NATURAL2) + symb.octave,
-      tick: TICK[symb.tick] ?? null, ink, glyphs: true,
+      tick: TICK[symb.tick] ?? null, ink, name: true,
     };
   }
-  const text = symb.tick !== " "
-    ? (TICK[symb.tick] ?? " ") + symb.letter + (ACC_ONE[symb.acc] ?? symb.acc) + symb.octave
-    : symb.letter + (ACC_WIDE[symb.acc] ?? MOTIF.NATURAL2) + symb.octave;
-  return { text, ink, glyphs: true };
+  // Four characters on the four cells: the grid's own.
+  if (symb.tick !== " ") {
+    return { text: (TICK[symb.tick] ?? " ") + symb.letter + (ACC_ONE[symb.acc] ?? symb.acc) + symb.octave, ink, glyphs: true };
+  }
+  return { text: symb.letter + (ACC_WIDE[symb.acc] ?? MOTIF.NATURAL2) + symb.octave, ink, name: true };
 }
 
 /**
@@ -154,7 +159,7 @@ export function noteCellText(note, preset, rawMode = false, wide = false) {
  */
 export function paintNoteCell(ctx, note, preset, x, y, charW, rowH, palette, rawMode = false, wide = false) {
   const midY = y + rowH / 2;
-  const { text, ink, faint, glyphs, octave, tick, spelled } = noteCellText(note, preset, rawMode, wide);
+  const { text, ink, faint, glyphs, name, octave, tick, spelled } = noteCellText(note, preset, rawMode, wide);
   ctx.fillStyle = palette[ink];
   if (spelled) {
     paintSpelled(ctx, text, x, midY, charW, wide ? NOTE_PREFIX_CHARS + NOTE_CELL_CHARS : NOTE_CELL_CHARS);
@@ -165,23 +170,56 @@ export function paintNoteCell(ctx, note, preset, x, y, charW, rowH, palette, raw
     // (a Motif Grid glyph, centred in the ¾ cell), else nothing at all — not
     // even the empty cell's dots, which belong to the four cells after it.
     if (octave !== undefined) paintPrefix(ctx, octave, x, midY, charW);
-    else if (tick) ctx.fillText(tick, x + (NOTE_PREFIX_CHARS * charW - cellOf(ctx)) / 2, midY);
+    else if (tick) paintSymbol(ctx, tick, x - ((1 - NOTE_PREFIX_CHARS) * charW) / 2, midY, charW, true);
     x += NOTE_PREFIX_CHARS * charW;
   }
+  if (name || glyphs) {
+    paintSymbol(ctx, text, x, midY, charW, !name);
+    return;
+  }
   if (faint) ctx.globalAlpha = 0.4;
-  if (glyphs || (ink === "sentinel" && text.length === 1)) {
-    // Glyph by glyph, each centred in its own cells, so a caller's cell a
-    // pixel wider than the font's keeps every glyph in its slot.
-    let cx = x;
-    for (const ch of text) {
-      const n = motifCells(ch);
-      put(ctx, ch, cx, midY, charW, n);
-      cx += n * charW;
-    }
+  if (ink === "sentinel" && text.length === 1) {
+    put(ctx, text, x, midY, charW, motifCells(text));
   } else {
     ctx.fillText(text, x, midY);
   }
   if (faint) ctx.globalAlpha = 1;
+}
+
+/** The font of a note's symbol at the size of a ctx.font: Motif Notes, or
+ *  Motif Grid for the `marks` that are its own; at --weight-note, unless the
+ *  ctx.font states a weight. */
+function symbolFontOf(font, marks) {
+  const [, style, px] = /^(.*?)([\d.]+)px/.exec(font) ?? ["", "", "13"];
+  const weight = style.trim() || noteWeight();
+  if (!marks) return canvasNoteFont(px, weight);
+  return style || weight === "400" ? font : canvasNoteMarkFont(px, weight);
+}
+
+/** A note's symbol from x, or the part of it that is in one face: its name, in
+ *  Motif Notes, or a Kite note's `marks`, in Motif Grid (the tick, or all four
+ *  characters of a legacy cell). Glyph by glyph, each centred in its own cells,
+ *  so a caller's cell a pixel wider than the font's keeps every glyph in its
+ *  slot. Inside beginArgs()…endArgs() it is queued, as the narrow digits are
+ *  and for their reason: one change of ctx.font a row, not one a note. */
+function paintSymbol(ctx, text, x, midY, charW, marks) {
+  const slack = (charW - cellOf(ctx)) / 2; // a caller's cell against the font's
+  const cells = marks ? motifCells : noteNameCells;
+  const font = argBatching ? "" : ctx.font;
+  if (!argBatching) ctx.font = symbolFontOf(font, marks);
+  let cx = x;
+  for (const ch of text) {
+    const n = cells(ch);
+    const at = cx + n * slack;
+    if (argBatching) {
+      nText[nn] = ch; nX[nn] = at; nY[nn] = midY; nInk[nn] = ctx.fillStyle; nAlpha[nn] = ctx.globalAlpha;
+      nMark[nn] = marks;
+      if (marks) marksQueued++;
+      nn++;
+    } else ctx.fillText(ch, at, midY);
+    cx += n * charW;
+  }
+  if (!argBatching) ctx.font = font;
 }
 
 /** A spelled note in Motif Transport from x, left-aligned in `cells` caller
@@ -215,22 +253,27 @@ function paintPrefix(ctx, s, x, midY, charW) {
 // draws them all in ONE switch to the transport face. The digits and the grid's
 // glyphs never share a pixel, so the order they reach the canvas in is
 // immaterial; a caller that does not bracket gets each call drawn on the spot,
-// as before.
+// as before. The notes' symbols (Motif Notes, and Motif Grid for Kite's marks)
+// are queued the same way.
 let argBatching = false;
 let qn = 0;
 const qText = [], qX = [], qSlot = [], qY = [], qInk = [], qAlpha = [];
+let nn = 0, marksQueued = 0;
+const nText = [], nX = [], nY = [], nInk = [], nAlpha = [], nMark = [];
 // Where the canvas has letterSpacing, a run of digits of one ink is ONE
 // fillText, spaced out to its slots (a digit's own advance + the gap).
 const hasLetterSpacing = typeof CanvasRenderingContext2D !== "undefined"
   && "letterSpacing" in CanvasRenderingContext2D.prototype;
 
-/** Start queueing narrow digits (drops anything left unflushed). */
-export function beginArgs() { argBatching = true; qn = 0; }
+/** Start queueing narrow digits and notes' symbols (drops anything left
+ *  unflushed). */
+export function beginArgs() { argBatching = true; qn = 0; nn = 0; marksQueued = 0; }
 
-/** Draw what paintArgs queued, in the transport face, and go back to painting
- *  at once. The context's font, fill and alpha are left as they were. */
+/** Draw what was queued, each face in one go, and go back to painting at once.
+ *  The context's font, fill and alpha are left as they were. */
 export function endArgs(ctx) {
   argBatching = false;
+  if (nn !== 0) flushSymbols(ctx);
   if (qn === 0) return;
   const font = ctx.font, fill = ctx.fillStyle, alpha = ctx.globalAlpha;
   ctx.font = canvasTransportFont(parseFloat(font) || 13);
@@ -256,6 +299,27 @@ export function endArgs(ctx) {
   ctx.fillStyle = fill;
   ctx.globalAlpha = alpha;
   qn = 0;
+}
+
+function flushSymbols(ctx) {
+  const font = ctx.font, fill = ctx.fillStyle, alpha = ctx.globalAlpha;
+  let now = font, ink = null, a = alpha;
+  for (const marks of [true, false]) {
+    if ((marks ? marksQueued : nn - marksQueued) === 0) continue;
+    const face = symbolFontOf(font, marks);
+    if (face !== now) { now = face; ctx.font = face; }
+    for (let i = 0; i < nn; i++) {
+      if (nMark[i] !== marks) continue;
+      if (nInk[i] !== ink) { ink = nInk[i]; ctx.fillStyle = ink; }
+      if (nAlpha[i] !== a) { a = nAlpha[i]; ctx.globalAlpha = a; }
+      ctx.fillText(nText[i], nX[i], nY[i]);
+    }
+  }
+  if (now !== font) ctx.font = font;
+  ctx.fillStyle = fill;
+  ctx.globalAlpha = alpha;
+  nn = 0;
+  marksQueued = 0;
 }
 
 /** Digits `s` from x, one to a slot `arg` characters wide: in the grid's own

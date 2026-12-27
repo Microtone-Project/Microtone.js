@@ -4,11 +4,14 @@
 // accidentals. A canvas or a DOM node that means to show one sets its font to
 // Motif Grid (the tracker's --cv-font, Touch's --note-font) and writes the
 // character. Both apps spell notes from here: the tracker's cellpaint.js and
-// Microtone Touch's notes.js.
+// Microtone Touch's notes.js. Motif Notes (the tracker's --note-font) has the
+// two-cell accidentals and the lü again, at the widths of a note's NAME.
 //
 // Widths are in cells — one cell is Motif Grid's advance, 0.6 em.
 
-/** Private-use symbols (Motif Grid only). */
+import { NOTE_LETTER_CELLS, NOTE_LU_CELLS, NOTE_SIGN_CELLS } from "./notewidths.js";
+
+/** Private-use symbols (Motif Grid; Motif Notes for the two-cell accidentals). */
 export const MOTIF = Object.freeze({
   // Kite notation ticks, one cell. Up: top on the capital height; down: bottom
   // on the baseline; a double pair spans the capitals; the dot is the
@@ -87,4 +90,15 @@ export function motifCells(ch) {
   if ((cp >= 0xf010 && cp <= 0xf01f) || (cp >= 0xf040 && cp <= 0xf04f)) return 2;
   if (cp >= 0x2e80 && cp <= 0x9fff) return 2;
   return 1;
+}
+
+/** The width, in Motif Grid's cells, of a character of a note's name in Motif
+ *  Notes: the font build writes them (notewidths.js, from motif.toml [notes]),
+ *  so they are always the font's. A letter, an accidental and an octave digit
+ *  make four cells together. */
+export function noteNameCells(ch) {
+  const cp = ch.codePointAt(0);
+  if (cp >= 0xf010 && cp <= 0xf01f) return NOTE_SIGN_CELLS;
+  if (cp >= 0x2e80 && cp <= 0x9fff) return NOTE_LU_CELLS;
+  return NOTE_LETTER_CELLS;
 }

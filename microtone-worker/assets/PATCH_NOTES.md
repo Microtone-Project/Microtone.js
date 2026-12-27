@@ -393,6 +393,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: **New…** did not show the second effect column with **Second effect at the start** on, because only opening a file looked at that setting.
 - Fixed: lanes muted in one project stayed muted in the project you made next with **New…**.
 
+**Note names are easier to read**: letters, accidentals and octave numbers are drawn 20% wider in the grids, and columns are as wide as they were.
+
+- The dash of a natural note, as in `C-4`, is shorter and thinner now, so the letter and the octave stand out.
+- The new letters are used wherever a note is named: Timeline, Patterns, the keymap, the Chord Maker and Notation Maker, the Instruments tab and the Microtone Player. Every notation has them, Shi'er lü included.
+- Key-offs, cuts, fades, raw pitches, Amiga periods and drum names look as they did.
+
 **The interface zoom has two more steps, 120% and 133%.**
 
 - The **− 100% +** control in the top bar now goes 110%, 120%, 125%, 133%, 150%.

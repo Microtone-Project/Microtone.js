@@ -1,6 +1,6 @@
 # Motif — Microtone's typefaces
 
-Motif is [Chivo Mono](https://github.com/Omnibus-Type/Chivo) rebuilt for four
+Motif is [Chivo Mono](https://github.com/Omnibus-Type/Chivo) rebuilt for five
 jobs in the tracker, plus the symbols a tracker grid needs and twelve Chinese
 pitch names. It is built here and shipped from `core/fonts/`, where the tracker
 and Microtone Touch both serve it.
@@ -8,6 +8,7 @@ and Microtone Touch both serve it.
 | Family | File | Used by | What changes |
 |---|---|---|---|
 | **Motif Grid** | `motif-grid.woff2` | Timeline, Cues, Patterns, chord and notation makers, keymap (`--cv-font`), every note shown as a symbol outside them, vibrato wave buttons; Microtone Touch's notes (grid, keys) | every glyph 20% wider in the same 600-unit cell; ASCII, `·`, `−`, the symbols below and the lü only |
+| **Motif Notes** | `motif-notes.woff2` | a note's name inside those note cells (`--note-font`): letter, accidental, octave digit | every glyph 20% wider than Motif Grid's, the letter's and the digit's cells with it, and the accidental on what they leave of the note's four cells; the natural a short thin dash; `A–Z`, `0–9`, `?`, the two-cell accidentals and the lü only |
 | **Motif Transport** | `motif-transport.woff2` | the transport readouts (Oct, Inst, Step, Cue, Row, BPM, Spd) | every glyph and its cell 10% narrower; ASCII only |
 | **Motif Code** | `motif-code.woff2`, `motif-code-italic.woff2` | the Motif editor, the manual's code | restricted proportional: `i I l` ×0.75, `M m W w` ×1.25 (stems as heavy as `n`'s and `H`'s at every weight), digits and punctuation stay on the cell; the hyphen lengthened so `-=` does not read as `.=`, and the en and em dashes after it (the em dash on a 750-unit cell); all of Chivo Mono's characters |
 | **Motif Mono** | `motif-mono.woff2` | every other monospace in the tracker (`--mono-font`): hex and number fields, indexes, readouts, key names, canvas labels; also what Grid and Transport fall back to | Motif Code with every letter left on the cell — Chivo Mono's own widths, strictly monospaced; all of Chivo Mono's characters |
@@ -38,15 +39,18 @@ python3 build.py --no-proof
 Needs Python 3.11+ and fontTools with brotli (WOFF2); the proofs need `hb-view`
 (HarfBuzz) and Pillow. The build is deterministic: the same sources and
 `motif.toml` make the same bytes (the date in `motif.toml` is stamped into the
-fonts). It writes the `.woff2` files and `OFL.txt` into
+fonts). It writes the `.woff2` files, `notewidths.js` and `OFL.txt` into
 `core/fonts/`, which are committed — the sites have no build step —
 and installable `.ttf` copies into `build/` (not committed).
 
-**To try other widths**, change the two numbers at the top of `motif.toml` —
-`[grid] widen` and `[transport] narrow` — rebuild, and reload the app. Every
+**To try other widths**, change the three numbers at the top of `motif.toml` —
+`[grid] widen`, `[notes] widen` and `[transport] narrow` — rebuild, and reload the app. Every
 other dial (the O's squareness, the D's roundness, the apertures of C G c e 5 6 9, the z's width, the code face's
 letters and factors, the symbols' stroke weight, the lü's weights and size) is
-in the same file with a comment. `test/node/motif-font.test.js` (run from
+in the same file with a comment. The WEIGHT a note is written at is not in this build, since every face is
+variable: it is `--weight-note` in `microtone-worker/css/microtone.css`, for the
+canvases and the pages both, and needs only a reload.
+`test/node/motif-font.test.js` (run from
 `microtone-worker/`) reads the shipped fonts and fails if they no longer match
 `motif.toml`, or lack a character the cell painter writes — so a config edit
 that was never rebuilt shows up there.
@@ -80,6 +84,23 @@ the release repository can build the code face from the same package.
   none and full. In the grid face a widened glyph also stops `margin` units
   short of the cell edge (`#`, `M`, `W`, `@` widen less or not at all), so
   neighbouring cells never touch.
+- **Motif Notes** (`faces.py build_notes`) is Motif Grid's own glyphs made by
+  `[notes] widen` more, on cells wider by as much. Three characters stand on a
+  note's four cells, so there is room: at 20% the letter and the octave digit
+  take 720 units each and the accidental the 960 left. The build writes those
+  widths to `core/fonts/notewidths.js` as well, where the painters get them
+  (`motifglyphs.js noteNameCells()`): a canvas lays the three characters out
+  itself, and with other widths than the font's the accidental stands off
+  centre. Each accidental's ink is centred on its slot. The accidentals are drawn again with
+  their centre lines spread and the same nib, no nearer than `SLOT_MARGIN` to
+  the slot's edge (`symbols.py Ctx.wide`), so the widest, the triple flat, hardly
+  grows; the double sharps grow in both directions. The lü are rescaled as the
+  letters are, their stems kept. The natural is `[notes] natural` units long and
+  `natural_weight` of a bar thick: it is in most notes and says the least. It
+  is a face of its own rather than more code points of Grid's so that a note
+  written in a page is still text, for a screen reader and the clipboard. A
+  Kite note on a legacy cell has its tick among the four, so there the name
+  stays in Motif Grid, as sentinels, raw pitches, periods and interrupts do.
 - **The code face's narrow and wide letters** (`widths.py matched_weights`)
   get their stems from wherever they match the `n`'s (lowercase) or the `H`'s
   (capitals) at that master, not from their own. Chivo squeezes `M m W w`
@@ -153,6 +174,8 @@ the release repository can build the code face from the same package.
 | U+F030–U+F033 | 4 | note sentinels: key-off, note cut (three wedges), fade (three waves), fast fade (sinc with a wedge) |
 | U+F040–U+F045 | 2 | vibrato and LFO waveforms: sine, ramp down, square, random, ramp up, triangle — one period edge to edge, so `` draws two that join |
 | 黃大太夾姑仲蕤林夷南無應 | 2 | the twelve lü (Grid and Code) |
+
+Motif Notes has U+F010–U+F01B again, 1.6 cells wide, and the lü, 2.4.
 
 The grid's natural (the `-` of `C-4`) is U+F01B, the minus sign centred on
 the two-cell accidental slot. In Motif Grid, `·`, `-`, `−` and `+` are moved to

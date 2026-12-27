@@ -24,6 +24,12 @@ SAMPLES = {
         LU[:6] + "4 " + LU[6:] + "5",
         "A-4 01 \uF00C20 \uF00E1F E0102 ····· \uF0304 0A",
     ],
+    "motif-notes": [
+        "C\uF01B4 D\uF0105 E\uF0113 F\uF0154 G\uF0170 A\uF0168 B\uF0189",
+        "H\uF0126 M\uF0134 W\uF0142 Q\uF0197 O\uF01A1 I\uF01B0 J\uF0103",
+        "?\uF01B0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        LU[:6] + "4 " + LU[6:] + "5",
+    ],
     "motif-transport": ["Oct 4  Inst 01  Step 1", "Cue 012 Row 3F BPM 125.0 Spd 06", "O0O0 0123456789ABCDEF"],
     "motif-code": ["fn arp(i, l) { let MmWw = [i, I, l] }", "illustrate Maximum WWW mmm iiii llll",
                    "O0O0 0123456789 ()[]{}<>=+-*/%", "C♯4 D♭3 " + LU[:4]],
