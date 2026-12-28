@@ -403,6 +403,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A minus sign in front goes down, as with a ratio. Commas between the numbers and a closing `⟩` are fine too, so one copied from the Xenharmonic Wiki can be pasted as it is.
 - Fixed: on a phone, the detune boxes and the Chord Maker's **Ratio ×** brought up a number pad with no `/` on it, so a ratio could not be typed.
 
+**14-TET joins the tunings**, in the tracker and in Microtone Touch: 7-TET with one more note halfway between each two.
+
+- The plain letters are 7-TET's seven notes, and a sharp is the step between two of them, `E#` and `B#` included.
+- The chord maker has arto and tendo chords for it, and two chords on its 29th harmonic.
+- The **Moment of Symmetry** keyboard, and **Piano** in Microtone Touch, give it seven white keys to the octave with a black key after each one.
+- Touch's hexagonal layouts all play it as a run of steps, as they do 24-TET: its fifth is 7-TET's, so the others would reach only every second note.
+
 **Very short cues can be read in the picture of the cue sheet**: in the Cues view's picture no cue is lower than a line of text any more.
 
 - A cue of one to thirteen rows used to be a sliver a few pixels high, with no cue number, commands or pattern numbers, and was hard to click. It now shows all of them, and its rows are drawn taller to fill the space.

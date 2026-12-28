@@ -133,15 +133,15 @@ test("lattice: every offered tuning gets a layout that works, whichever is asked
 
 test("lattice: a layout that cannot reach every degree falls back to the degree run", () => {
   // 24-TET's patent fifth is 12-TET's: those three only ever reach even degrees.
-  // 36-TET's is too, so they reach every third one.
-  for (const n of [24, 36]) {
+  // 36-TET's is too, so they reach every third one; 14-TET's is 7-TET's.
+  for (const n of [14, 24, 36]) {
     for (const id of ["wicki", "bosanquet", "harmonic"]) {
       assert.equal(reachesAll(layoutSteps(id, n), n), false, `${n}-TET / ${id}`);
       assert.equal(fitLayout(id, n), "step");
     }
   }
   for (const n of [12, 17, 19, 22, 31, 41, 43, 53]) assert.equal(fitLayout("wicki", n), "wicki", `${n}-TET`);
-  for (const n of [12, 24, 36, 53]) assert.ok(reachesAll(layoutSteps("step", n), n));
+  for (const n of [12, 14, 24, 36, 53]) assert.ok(reachesAll(layoutSteps("step", n), n));
   assert.deepEqual(LAYOUTS.map((l) => l.id), ["wicki", "bosanquet", "harmonic", "step"]);
 });
 
@@ -575,7 +575,7 @@ test("sketch: junk from storage is dropped, not trusted", () => {
   assert.ok(isBlank(normaliseSketch(null)));
   assert.ok(isBlank(normaliseSketch({ v: 999, sections: [{ cells: [[{ n: 0x5000 }]] }] })));
   const s = normaliseSketch({
-    v: 1, name: "x".repeat(200), bpm: 9999, tuning: "14", lanes: [{ preset: "theremin" }, { preset: "pad", mute: true }],
+    v: 1, name: "x".repeat(200), bpm: 9999, tuning: "20", lanes: [{ preset: "theremin" }, { preset: "pad", mute: true }],
     sections: [{ cells: [[{ n: 0x5000, fx: "warp" }, { n: 5 }, { n: NOTE_OFF, d: 3 }, { n: 0x5000, d: 99, fx: "roll", lv: 7 }]] }],
   });
   assert.equal(s.name.length, 64);
@@ -761,7 +761,7 @@ test("sketch: A-ak and Hyang-ak are Shi'er lü at their own reference pitch", ()
   }
   assert.equal(tuningById("nonsense").id, "12");
   assert.deepEqual(TUNINGS.map((t) => t.id), [
-    "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "15", "16", "17", "18", "19", "22", "23", "24", "26", "31", "36", "41",
+    "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "22", "23", "24", "26", "31", "36", "41",
     "43", "53", "bp", "aak", "hyangak",
   ]);
 });

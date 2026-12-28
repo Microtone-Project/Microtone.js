@@ -815,6 +815,9 @@ test("keymap: naturals of one size leave no large step; no such scale keeps the 
   assert.ok(played(five, P5, "A").every((v) => v === null));
   const P10 = pitchTablePresets[100];
   assert.deepEqual(played(fitKeymapToPreset(MOSP, P10), P10, "A").slice(0, 4), [-1, 1, 3, 5], "10-TET's lie between");
+  const P14 = pitchTablePresets[140], on14 = fitKeymapToPreset(MOSP, P14);
+  assert.deepEqual(played(on14, P14, "Z").slice(0, 8), [0, 2, 4, 6, 8, 10, 12, 14], "14-TET: 7-TET on the white keys");
+  assert.deepEqual(played(on14, P14, "A").slice(0, 8), [-1, 1, 3, 5, 7, 9, 11, 13], "…and a black one by each");
   // 16-TET's naturals step by 3, 2 and 1; 13-TET names only three; neither is
   // a scale of two sizes. ProTracker's table and a Raw song have no period.
   for (const p of [pitchTablePresets[160], pitchTablePresets[130], PT, RAW, undefined]) {

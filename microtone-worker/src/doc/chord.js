@@ -473,7 +473,7 @@ function buildExtraclassical() {
 //
 // WHICH TUNINGS: every equal division of the octave from 5 to 96 —
 // by SIZE, not by notation number, so a tuning the project has no built-in
-// notation for (14-, 21-, 27-TET …) still gets its chords the moment a
+// notation for (20-, 21-, 27-TET …) still gets its chords the moment a
 // Notation Maker table divides the octave equally (equalDivisions below).
 // Not the historical 12-note notations, which are not equal, nor
 // Bohlen-Pierce, whose period is the 3rd harmonic itself; and no harmonics

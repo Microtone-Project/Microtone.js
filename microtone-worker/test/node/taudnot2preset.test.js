@@ -51,6 +51,16 @@ test("the Carlos scales keep their 65536-TET periods: equal steps of a stretched
   }
 });
 
+test("14-TET is 7-TET with a sharp halfway to the next note", () => {
+  const p = pitchTablePresets[140], seven = pitchTablePresets[70];
+  assert.equal(p.name, "14-TET");
+  p.table.forEach((v, i) => assert.equal(v, Math.round((i * 0x1000) / 14), `degree ${i}`));
+  // 7-TET's notes keep their names and their pitches; E and B take a sharp too.
+  assert.deepEqual(p.table.filter((_, i) => i % 2 === 0), seven.table);
+  assert.deepEqual(p.sym.filter((_, i) => i % 2 === 0), seven.sym);
+  assert.deepEqual(p.sym.filter((_, i) => i % 2 === 1), seven.sym.map((s) => s.slice(0, 2) + "#"));
+});
+
 test("36-TET (Kite) is an equal division spelt Kite's way", () => {
   const p = pitchTablePresets[360];
   assert.equal(p.name, "36-TET (Kite)");

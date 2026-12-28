@@ -3951,9 +3951,9 @@ grid):
 | Amiga periods | — (raw Amiga periods, `%HHH`) | octave |
 | ProTracker Temperament | 12 | **none** — every note listed (see below) |
 | Octave only | 1 | octave |
-| 2- to 10-TET | 2–10 | octave |
+| 2- to 11-TET | 2–11 | octave |
 | 12-TET | 12 | octave |
-| 13-, 15-, 16-, 17-, 18-, 19-, 22-, 23-, 24-, 26-, 31-TET | as named | octave |
+| 13-, 14-, 15-, 16-, 17-, 18-, 19-, 22-, 23-, 24-, 26-, 31-TET | as named | octave |
 | 36-, 41-, 43-, 53-TET (Kite)  | 36 / 41 / 43 / 53, Kite up/down tick notation | octave |
 | 53-TET (Pythagorean) | 53, letters with stacked sharps/flats | octave |
 | 72-, 96-TET (Kite) | 72 / 96 | octave |
