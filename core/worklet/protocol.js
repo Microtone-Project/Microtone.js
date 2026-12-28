@@ -43,6 +43,7 @@ export const CMD = Object.freeze({
   SET_LOOPS: "setLoops",                           // {bytes} — the samples' ILup payload (§9.23), or null
   SET_RELEASES: "setReleases",                     // {bytes, names} — the IRel payload (§9.22) + the INam it is guarded by, or null
   SET_INST_MODS: "setInstMods",                    // {bytes, names} — the IMod payload (§9.25) + the INam it is guarded by, or null
+  SET_EFFECTORS: "setEffectors",                   // {bytes} — the project's effectors, the PEfc payload (§9.26), or null
   SET_LYRICS: "setLyrics",                         // {entries} — item 280, the lyric instruments' ILyr entries
   PLAY: "play",                                    // {ph}
   STOP: "stop",                                    // {ph}
@@ -52,6 +53,7 @@ export const CMD = Object.freeze({
   RESET_PARAMS: "resetParams",                     // {ph}
   RESET_SAMPLE_FX_STATE: "resetSampleFxState",     // {ph} — invert masks, funk windows, notefx 2/3
   JAM_NOTE: "jamNote",                             // {ph, voice, note, inst}
+  JAM_EFFECTOR: "jamEffector",                     // {ph, voice, note, inst, vol, letter, arg} — an audition through effector `letter` (0…25)
   JAM_SAMPLE: "jamSample",                         // {ph, voice, note, spec} — raw pooled-sample preview
   JAM_STOP: "jamStop",                             // {ph} — every voice (panic)
   JAM_STOP_VOICE: "jamStopVoice",                  // {ph, voice} — one audition voice; voice < 0 = the whole jam bank

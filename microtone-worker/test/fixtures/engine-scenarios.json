@@ -256,6 +256,14 @@
       "u8": "05e127fd3ea82cc04afcdb1859a4babaf2eed2c9261ed30f5caf730a31370cb2",
       "notes": "9aefb46ad1a5327ae661c9dbed49d171ede89c5598b4b273d33d7c2b8060cdf5",
       "peak": 0.472
+    },
+    "effectors: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
+      "file": "assets/demo_projects/Huygens_clock.taud",
+      "chunks": 1820,
+      "f32": "d0f21fe05baa03d0e8efdcbd5c849f424b2b56b37e38e5d9f3441c2860a4131f",
+      "u8": "b75ca4c1a46a33fbfa6076bd754dbd2178ad9d6e277bd4473153e3306b8cdd72",
+      "notes": "3f0d5a4fa0377f5187b1c377840575e2564062491bbb5acc499e72a569786400",
+      "peak": 0.977
     }
   }
 }

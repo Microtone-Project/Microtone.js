@@ -18,6 +18,18 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Interpolate** ramps each controller on its own, and leaves every `FF` an `FF`.
 - Fixed: a new project made from an instrument bank lost the bank's release sounds, fine tunings, loop lists and lyrics.
 
+**Make effect commands of your own**: an effector, on the new Effectors tab (**Shift+F5**), plays its note as a chord, an arpeggio, a rhythm or a run of echoes, and answers to a letter, `a` to `z`.
+
+- Type **Shift** and the letter in a note's effect column, and the note is played through it. Slides, vibrato, volume and key-offs on the lane work on everything it plays.
+- **One table of steps, and no choosing between knobs and typing**: the knobs write the table, and any cell you type stays as you typed it. Leave it all to the knobs for an arpeggiator, or type every step.
+- Chords come from the chord library, or are typed as ratios, cents or degrees, in any tuning. A degree or a single key can have a chord of its own.
+- **Polyrhythms**: type `3:2`, `5:4:3` or `3/8:4`. Each layer has its own notes, swing, lateness, volume and pan, and can drift against the others.
+- Steps can write volume and pan without striking a note, for gated and auto-panned chords.
+- **Dice** move pitch, timing, volume, pan and more by chance, and decide whether a step sounds at all. **Type it all in** keeps a throw you like. A song still plays the same every time.
+- **Echo** repeats every note, or only the steps you choose, as a delay throw.
+- The command's four digits can move up to four things at once, such as pitch, filter, speed or gate, along a curve and fading back.
+- Nine starting points, a library for your own, and import and export as `.taudfx` files.
+
 **The top bar is laid out like a music workstation's**: the transport in one row of buttons, and beside it a lit display with the position, the tempo and the speed.
 
 - The transport is |◀, ■, ▼, ▶ and ●. **▶** plays from the cursor, as **Enter** does, and is green while the song plays; **|◀** takes the cursor to the start of the song, and a playing song plays on from there; **▼** plays from the start of the cue; **●** is record mode, red while it is on.

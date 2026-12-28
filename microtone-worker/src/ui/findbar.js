@@ -42,7 +42,7 @@ import {
   CUE_FIND_FIELDS, CUE_PATTERN_OPS, CUE_COMMAND_KINDS, cueOpArgs, compileCueQuery, cueMatches,
   cueCursorCmp, parsePatternNumber,
 } from "../doc/cuefind.js";
-import { FX_INFO, fxName, fxArg } from "./palette.js";
+import { fxChoices } from "./palette.js";
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 
@@ -336,7 +336,7 @@ export class FindBar {
     if (field.kind === "fxop" || field.kind === "vpop") {
       const sel = el("select", "fb-val");
       const entries = field.kind === "fxop"
-        ? Object.entries(FX_INFO).map(([op, info]) => [op, `${info.l} — ${fxName(info)}`, fxArg(info)])
+        ? fxChoices(this.store.doc?.effectors(), Number(term[key])).map((o) => [String(o.op), o.label, o.hint])
         : ["set", "up", "down", "fineUp", "fineDown", "none"].map((op, i) =>
           [String(i), t(`find.${field.id === "panop" ? "vpan" : "vp"}.${op}`), ""]);
       const cur = Number(term[key]);

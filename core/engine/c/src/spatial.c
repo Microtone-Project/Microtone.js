@@ -474,8 +474,28 @@ bool te_is_parked(const TaudEngine *e, const TaudVoice *bg)
 
 static double display_weight(const TaudVoice *v)
 {
+    if (v->fxKey) return 0.0;       /* an effector's key: its notes sound for it */
     double env = v->hasVolEnv ? v->envVolMix : 1.0;
     return env * v->fadeoutMix * v->currentMixVolume * v->layerMixGain * ((255 - v->fader) / 255.0);
+}
+
+/* The voice that speaks for lane vi's loudness: its own, or, where that is an
+ * effector's silent key, the loudest of the notes it plays — NULL when none of
+ * them sounds (spatial.js displayVoice). */
+const TaudVoice *te_display_voice(const TaudEngine *e, int vi, const TaudVoice *v)
+{
+    const TaudVoice *loudest = NULL;
+    double most = 0.0;
+    int i;
+    if (!v->fxKey) return v;
+    for (i = 0; i < e->bgCount; i++) {
+        const TaudVoice *bg = e->bg[i];
+        double w;
+        if (!bg->active || !te_is_sounding_child(e, bg, vi)) continue;
+        w = display_weight(bg);
+        if (w > most) { most = w; loudest = bg; }
+    }
+    return loudest;
 }
 
 /* The stereo pan the meters show for lane `vi`: the mix-weighted mean of the
@@ -487,7 +507,7 @@ double te_display_pan_byte(TaudEngine *e, int vi, const TaudVoice *v)
     w = display_weight(v);
     sum += te_voice_pan_byte(v) * w;
     wsum += w;
-    if (v->metaForeground) {
+    if (v->metaForeground || v->fxKey) {
         for (i = 0; i < e->bgCount; i++) {
             const TaudVoice *bg = e->bg[i];
             if (bg->active && te_is_sounding_child(e, bg, vi)) {
@@ -511,7 +531,7 @@ void te_display_angles(TaudEngine *e, int vi, const TaudVoice *v, double out[2])
     te_direction_from_angles(te_voice_azimuth(v), te_voice_elevation(v), d);
     x += d[0] * w; y += d[1] * w; z += d[2] * w;
     wsum += w;
-    if (v->metaForeground) {
+    if (v->metaForeground || v->fxKey) {
         for (i = 0; i < e->bgCount; i++) {
             const TaudVoice *bg = e->bg[i];
             if (!bg->active || !te_is_sounding_child(e, bg, vi)) continue;

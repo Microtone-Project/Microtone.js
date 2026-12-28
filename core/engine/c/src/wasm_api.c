@@ -277,6 +277,11 @@ void tw_set_mods(TaudEngine *e, const uint8_t *section, uint32_t len, const uint
     te_set_mods(e, section, len, names != NULL ? names : (const uint8_t *)"", namesLen);
 }
 
+/** The whole `PEfc` section payload (len 0 = none, §9.26): the project's
+ *  effectors, the commands a … z. */
+TW_EXPORT(tw_set_effectors)
+void tw_set_effectors(TaudEngine *e, const uint8_t *section, uint32_t len) { te_set_effectors(e, section, len); }
+
 /** The whole `ILyr` section payload (len 0 = no lyrics). Returns the number of
  *  entries installed, or -1 out of memory (the old set stays). */
 TW_EXPORT(tw_set_lyrics)
@@ -402,6 +407,14 @@ void tw_jam_sample(TaudEngine *e, int vi, int note, const int32_t *spec)
 {
     te_jam_sample(e, vi, note, (uint32_t)spec[0], spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], spec[7],
                   (uint32_t)spec[8], spec[9]);
+}
+
+/** An audition through effector `letter` (0…25), with an argument; `vol` −1 the
+ *  instrument's own. */
+TW_EXPORT(tw_jam_effector)
+void tw_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg)
+{
+    te_jam_effector(e, vi, note, inst, vol, letter, arg);
 }
 
 TW_EXPORT(tw_jam_stop)

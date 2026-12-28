@@ -34,6 +34,7 @@ import {
   MOD_RESONANCE, MOD_GAIN, CTL_MODULATION, CTL_BREATH, CTL_AFTERTOUCH, CTL_FOOT, CTL_SUSTAIN, CURVE_CONCAVE, CURVE_CONVEX,
   CURVE_SWITCH, CURVE_REVERSED, CURVE_BIPOLAR,
 } from "../core/format/inst-mod-section.js";
+import { buildEffectorSection, makeEffector, makeLayer, makeArg, makeFxNote, TIE, ALL, ORDER, OWN } from "../core/format/effector-section.js";
 import {
   buildLoopsSection, loopsGuard, ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG,
   PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
@@ -775,6 +776,57 @@ export const SCENARIOS = {
   // aftertouch and pedals move sounding notes, the sustain pedal holds
   // key-offs and lets them go, and a layer is struck by the pedal itself; then
   // the section replaced and taken away under sounding notes.
+  "effectors: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
+    file: DEMO("Huygens_clock"),
+    script(r) {
+      const { eng, doc } = r;
+      const slots = r.usedInstruments();
+      const n = (num, den, o = {}) => makeFxNote({ on: true, num, den, value: Math.round(65536 * Math.log2(num / den)), ...o });
+      const chord = (...notes) => ({ on: true, list: [{ scope: "every", degree: 0, pitch: 0, notes }] });
+      const scale = { period: 65536, degrees: Array.from({ length: 31 }, (_, i) => Math.round((i * 65536) / 31)) };
+      const triad = chord(n(1, 1), n(5, 4), n(3, 2, { vol: 180 })), arg = (target, o) => makeArg({ target, ...o });
+      const set = (order) => buildEffectorSection([
+        makeEffector({ symbol: "a", scale, chord: triad, steps: { on: true, order, octaves: 2, gate: 70, even: { swing: 0.6 }, cells: { 2: { deg: 3, vol: 90 }, 4: { note: ALL } } } }),
+        makeEffector({ symbol: "b", scale, chord: { ...triad, strum: 1 }, echo: { on: true, level: 60, repeats: 3, num: 2, pingpong: true, pitch: 386 } }),
+        makeEffector({ symbol: "c", scale, chord: triad, steps: { on: true, gate: 60, bend: 30, poly: { on: true, num: 5,
+          layers: [makeLayer({ beats: 5, plays: ORDER, drift: 9 }), makeLayer({ beats: 3, plays: OWN, oct: -1, pan: 40 }), makeLayer({ beats: 8, hits: 3, plays: ALL, late: 11 })] } },
+          dice: { on: true, chance: 85, by: { deg: 2, vol: 60, pan: 50, late: 9 } } }),
+        makeEffector({ symbol: "d", scale, chord: triad, steps: { on: true, order: "held", volShape: "alt", panShape: "sweep", cells: { 5: { note: TIE, vol: 20 } } } }),
+        makeEffector({ symbol: "p", args: { alloc: "AABB", list: [arg(1, { to: -2400, hold: 3, over: 9, df: 2, dg: 2 }), arg(4, { start: 0.25, end: 0.75, to: -4800, f: 3 })] } }),
+      ]);
+      // The letters, where the song leaves its second effect empty beside a note.
+      doc.songs[0].patterns.forEach((pat, p) => {
+        const bytes = Uint8Array.from(pat);
+        for (let row = 0, k = p; row < 64; row++) {
+          const o = row * 16;
+          if (bytes[o + 1] === 0 || bytes[o + 10] !== 0 || bytes[o + 11] !== 0 || bytes[o + 12] !== 0) continue;
+          if (k++ % 3 !== 0) continue;
+          bytes[o + 10] = [0xe1, 0xe2, 0xe3, 0xe4, 0xf0][k % 5]; bytes[o + 11] = (k * 37) & 0xff; bytes[o + 12] = (k * 91) & 0xff;
+        }
+        eng.uploadPattern(p, bytes);
+      });
+      eng.setEffectors(set("up"));
+      playFromTop(r);
+      r.render(700);
+      eng.setEffectors(set("random"));
+      r.render(300);
+      eng.stop(0);
+      r.render(40);
+      eng.chaseTrackerRow(0, 2, 16);
+      eng.play(0);
+      r.render(250);
+      eng.stop(0);
+      slots.slice(0, 5).forEach((slot, i) => {
+        eng.jamEffector(0, eng.jamVoice(i), 0x5000 + 0x155 * i, slot, [0, 1, 2, 3, 15][i], 0x40ff, i === 2 ? 128 : -1);
+        r.render(40);
+      });
+      for (let i = 0; i < 5; i++) { eng.jamRelease(0, eng.jamVoice(i)); r.render(20); }
+      r.render(80);
+      eng.setEffectors(null);
+      playFromTop(r);
+      r.render(150);
+    },
+  },
   "lane controllers: routes, layers under a pedal, held key-offs, taken away": {
     file: DEMO("Huygens_clock"),
     script(r) {

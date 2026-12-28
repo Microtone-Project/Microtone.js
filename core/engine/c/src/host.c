@@ -159,6 +159,7 @@ void te_jam_stop(TaudEngine *e)
 {
     int i;
     te_release_disarm_range(e, 0, TOTAL_VOICES - 1);
+    te_fx_silence(e, 0, TOTAL_VOICES - 1);
     for (i = 0; i < TOTAL_VOICES; i++) e->voices[i].active = false;
     for (i = 0; i < e->bgCount; i++) e->bg[i]->active = false;
     e->jamActive = false;
@@ -171,6 +172,7 @@ static void jam_stop(TaudEngine *e, int lo, int hi, int nBg)
 {
     int v, i;
     te_release_disarm_range(e, lo, hi);
+    te_fx_silence(e, lo, hi);
     for (v = lo; v <= hi; v++) te_start_cut_ramp(e, &e->voices[v]);
     for (i = 0; i < nBg; i++) {
         TaudVoice *bg = e->bg[i];
@@ -208,6 +210,8 @@ static bool formant_ends_on_key_off(const TaudFormantState *st)
 void te_jam_release(TaudEngine *e, int vi)
 {
     TaudVoice *voice = &e->voices[iclamp(vi, 0, TOTAL_VOICES - 1)];
+    /* An effector's key: its notes end as their gates end them, its echoes ring on. */
+    if (voice->fxKey) { te_jam_key_off(e, vi); return; }
     if (voice->active && !voice->keyOff && voice->formant != NULL && formant_ends_on_key_off(voice->formant)) {
         te_jam_key_off(e, vi);
     } else {
@@ -273,6 +277,7 @@ static void reset_to_song_start(TaudEngine *e, int bpm, int tickRate, int global
     e->cuePos = 0;
     e->rowIndex = 0;
     te_reset_play_state(e);
+    te_fx_reset(e, false);
     e->toneMode = e->initialGlobalFlags & 3;
     e->interpolationMode = (e->initialGlobalFlags >> 2) & 7;
     e->ledFilterOn = false;
@@ -293,6 +298,7 @@ void te_reset_params(TaudEngine *e)
     e->position = 0;
     e->isPlaying = false;
     e->jamActive = false;
+    te_fx_reset(e, false);
     e->bpm = 125;
     e->tickRate = 6;
     e->globalVolume = 0x80;
@@ -457,6 +463,7 @@ static void chase_row(TaudEngine *e)
     do {
         int q;
         te_apply_tick_effects(e);
+        if (e->fx != NULL) te_fx_run(e, 1.0);     /* what falls between this tick and the next */
         te_apply_tracker_tick(e);
         /* The tick's other three PSG quarters, which the mixer would have run. */
         for (q = 1; q <= 3; q++) te_psg_quarter_pass(e);
@@ -583,5 +590,6 @@ bool te_chase_tracker_row(TaudEngine *e, int cue, int row)
     e->cuePos = cue;
     e->rowIndex = row;
     te_reset_play_state(e);
+    te_fx_reset(e, true);
     return reached;
 }

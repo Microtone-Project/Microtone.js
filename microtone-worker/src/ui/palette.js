@@ -3,6 +3,8 @@
 // vol/pan columns, an effect-opcode chooser on the fx-op column, and argument
 // documentation (no commands) on the fx-arg column.
 
+import { letterOfOp, opOfLetter } from "../doc/effectors.js";
+import { targetById } from "../../core/format/effector-section.js";
 import {
   SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
   SUB_FX2_OP, SUB_FX2_ARG,
@@ -74,6 +76,19 @@ export const FX_INFO = {
 export const fxName = (info) => t(`pal.fx.${info.l}.n`);
 export const fxArg = (info) => t(`pal.fx.${info.l}.a`);
 
+/** Every effect a list may offer, `{op, label, hint}` each: Taud's own, then the
+ *  project's letters (`effectors`, document.js) — `cur` among them although no
+ *  effector answers to it, so that a list never loses what a cell holds. */
+export function fxChoices(effectors, cur = 0) {
+  const letters = new Set(effectors?.keys() ?? []);
+  if (letterOfOp(cur)) letters.add(letterOfOp(cur));
+  return [
+    ...Object.entries(FX_INFO).map(([op, info]) => ({ op: Number(op), label: `${info.l} — ${fxName(info)}`, hint: fxArg(info) })),
+    ...[...letters].sort().map((l) => ({ op: opOfLetter(l), label: effectors?.has(l) ? `${l} — ${effectors.get(l).name}` : l,
+      hint: fxArgHint(opOfLetter(l), 0, 0, effectors) })),
+  ];
+}
+
 /**
  * The SUB_FX_ARG/SUB_FX2_ARG hint for opcode `cur`, given `other` — the
  * OTHER effect slot on the same row (item 162) — and `note`, the row's note
@@ -87,7 +102,15 @@ export const fxArg = (info) => t(`pal.fx.${info.l}.a`);
  * under the cell even when the same colon ALSO extends a J beside it. Pure
  * (no DOM) — testable directly.
  */
-export function fxArgHint(cur, other, note = 0) {
+export function fxArgHint(cur, other, note = 0, effectors = null) {
+  const letter = letterOfOp(cur);
+  if (letter) { // the project's own (item 512): what its digits move
+    const fx = effectors?.get(letter);
+    if (!fx) return t("pal.effectorNone", { letter });
+    const moves = [...new Set(fx.args.alloc)].map((a, i) => [a, targetById(fx.args.list[i].target)]).filter(([, x]) => x && x.id !== 0)
+      .map(([a, x]) => `${a} ${t(`fx.target.${x.key}`)}`).join(", ");
+    return t(moves ? "pal.effectorArg" : "pal.effectorArgNone", { letter, name: fx.name, alloc: fx.args.alloc, moves });
+  }
   const info = FX_INFO[cur];
   if (!info) return cur === 0 ? t("pal.noEffect") : t("pal.unknownOpcode");
   const onInterrupt = note >= 0x0010 && note <= 0x001f;
@@ -139,7 +162,7 @@ export class CommandPalette {
     // Item 187: the note column's hint names the keys of the ACTIVE layout, so
     // switching layout has to re-render this bar even though nothing about the
     // cell or the cursor has moved.
-    const key = `${ctx.sub}:${ctx.cell?.effect ?? -1}:${ctx.cell?.effect2 ?? -1}:${wide}:${intNote}:` +
+    const key = `${[...(ctx.effectors?.keys() ?? [])].join("")}:${ctx.sub}:${ctx.cell?.effect ?? -1}:${ctx.cell?.effect2 ?? -1}:${wide}:${intNote}:` +
       `${ctx.cell ? volPanOp(ctx.cell.volume, ctx.cell.volumeEff, false, wide) : ""}:` +
       `${ctx.cell ? volPanOp(panVal, ctx.cell.panEff, true, wide) : ""}:` +
       `${ctx.keymap?.name ?? ""}`;
@@ -252,6 +275,10 @@ export class CommandPalette {
           btn(info.l, `${fxName(info)} — ${fxArg(info)}`, () => ctx.apply(set(parseInt(op, 10))),
             cur === parseInt(op, 10));
         }
+        // …then the project's own effectors, by their letters (item 512).
+        for (const [letter, fx] of ctx.effectors ?? []) {
+          btn(letter, t("pal.effector", { letter, name: fx.name }), () => ctx.apply(set(opOfLetter(letter))), cur === opOfLetter(letter));
+        }
         btn("×", t("pal.clearFxTitle"), () => ctx.apply(
           second ? { effect2: 0, effectArg2: 0 } : { effect: 0, effectArg: 0 }));
         break;
@@ -262,7 +289,7 @@ export class CommandPalette {
         const cur = second ? ctx.cell.effect2 : ctx.cell.effect;
         const other = second ? ctx.cell.effect : ctx.cell.effect2;
         label(t("pal.argument"));
-        hint(fxArgHint(cur, other, ctx.cell?.note ?? 0));
+        hint(fxArgHint(cur, other, ctx.cell?.note ?? 0, ctx.effectors));
         break;
       }
     }

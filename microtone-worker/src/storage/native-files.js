@@ -1,6 +1,6 @@
 // The desktop app's store (desktop-qt/src/filestore.cpp): projects,
 // soundfonts, keymaps and instrument packs as ordinary files in a folder of
-// the person's own — ~/Microtone/{Projects,Soundfonts,Keymaps,Instruments},
+// the person's own — ~/Microtone/{Projects,Soundfonts,Keymaps,Instruments,Effectors},
 // %USERPROFILE%\Microtone on Windows — and the autosave copies in the app's
 // data. The same functions as
 // opfs-browser.js, over /api/files on the app's own server; opfs.js picks
@@ -125,6 +125,25 @@ export async function readKeymap(name) {
 
 export async function removeKeymap(name) {
   try { await removePath("keymaps", name); } catch { /* absent is fine */ }
+}
+
+// ── effectors ──
+
+export async function writeEffector(name, bytes) { await writeBytes("effectors", name, bytes); }
+
+export async function listEffectors() {
+  try {
+    const { files } = await listStore("effectors");
+    return files.map((f) => f.name).filter((n) => !n.includes("/")).sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+export async function readEffector(name) { return readBytes("effectors", name); }
+
+export async function removeEffector(name) {
+  try { await removePath("effectors", name); } catch { /* absent is fine */ }
 }
 
 // ── soundfonts ──

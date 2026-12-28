@@ -561,6 +561,31 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   await sleep(80);
   check(pCell(6).volumeEff === 3, "…which undoes");
 
+  // An effector's letter: its two bytes, a curve each (item 512).
+  const { effectorsWith } = await import("../../src/doc/effectors.js");
+  const { makeEffector } = await import("../../core/format/effector-section.js");
+  const { setSectionOp } = await import("../../src/doc/ops.js");
+  store.undo.apply(setSectionOp("PEfc", effectorsWith(store.doc.effectorsPayload(), "a", makeEffector({ name: "Two bytes", args: { alloc: "AABB" } }))));
+  const letters = [];
+  for (let r = 0; r <= 8; r++) letters.push(setCellOp(0, pane.patIdx, r, { effect: r % 8 ? 0 : 0xe1, effectArg: r === 0 ? 0x00ff : r === 8 ? 0x40bf : 0 }));
+  store.undo.apply(compositeOp(letters));
+  await sleep(80);
+  pane.sel = { aRow: 0, row: 8, aSub: E.SUB_FX_OP, sub: E.SUB_FX_ARG };
+  dlg = await pMenu(4, 0);
+  cell(dlg, "interpolate").click();
+  check(await runModal({ shape: "linear", dither: false }), "Interpolate runs between two of an effector's arguments");
+  check(pCell(4).effect === 0xe1 && pCell(4).effectArg === 0x20df, "…a curve for each control", pCell(4).effectArg.toString(16));
+  dlg = await pMenu(4, 0);
+  cell(dlg, "fxFill").click();
+  let fmodal = null;
+  for (let i = 0; i < 100 && !fmodal; i++) { fmodal = doc.querySelector("dialog.modal"); await sleep(30); }
+  const fop = fmodal.querySelector('[name="op"]');
+  check(fop.value === String(0xe1) && fop.selectedOptions[0].textContent === "a — Two bytes", "Fill opens on the letter the block begins with", fop.selectedOptions[0]?.textContent);
+  check(await runModal({ op: String(0xe1), arg: "1234" }), "…and fills with it");
+  check([0, 4, 8].every((r) => pCell(r).effect === 0xe1 && pCell(r).effectArg === 0x1234), "…every row");
+  for (let k = 0; k < 4; k++) store.undo.undo();
+  await sleep(80);
+
   // The note column's dialog carries the pitch-mode row, and picking glissando
   // greys the dither out (modal.js enabledWhen).
   const noteSeed = [];

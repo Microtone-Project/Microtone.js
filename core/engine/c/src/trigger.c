@@ -351,6 +351,7 @@ void te_trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double not
                              bool lyricReset, bool glide)
 {
     int noteInst = instId != 0 ? instId : voice->laneInst;
+    if (e->fx != NULL && !(glide && instId == 0)) te_fx_restruck(e, vi);
     if (glide && instId == 0) {
         trigger_meta_or_note(e, voice, vi, noteVal, instId, rowVolOverride, lyricReset, glide);
         te_release_follow_glide(e, vi, noteVal);
@@ -1277,6 +1278,9 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->ctlVibratoHz = src->ctlVibratoHz;
     v->ctlGain = src->ctlGain;
     v->ctlPan = src->ctlPan;
+    v->fxPan = src->fxPan;
+    v->fxCut = src->fxCut;
+    v->fxRes = src->fxRes;
     v->ctlCutoff = src->ctlCutoff;
     v->ctlResonance = src->ctlResonance;
     /* An OPL channel is the voice's whole sound and state: the ghost takes a
@@ -1343,7 +1347,7 @@ void te_maybe_spawn_background_for_nna(TaudEngine *e, TaudVoice *voice, int chan
 {
     int nna;
     TaudVoice *bg;
-    if (!voice->active) return;
+    if (!voice->active || voice->fxKey) return; /* a key is silent: its notes are displaced (te_fx_restruck) */
     if (incomingInst == 0) incomingInst = voice->laneInst;
     nna = voice->nnaOverride >= 0 ? voice->nnaOverride : inst_new_note_action(&e->instruments[voice->instrumentId]);
     if (nna == 1 && voice->opl != NULL && voice->fmRig == NULL &&
@@ -1526,4 +1530,185 @@ void te_resolve_active_envelopes(TaudVoice *v, const TaudInst *inst, const TaudP
 TaudVoice *te_ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
 {
     return ghost_voice(e, src, channel);
+}
+
+/* ── an effector's notes (effector.c) ── */
+
+/* What sounds a note's own voice: the instrument itself, or the first layer or
+ * operator of a table that takes it. */
+static const TaudInst *fx_principal(TaudEngine *e, int instId, double note, double *at)
+{
+    const TaudInst *inst = &e->instruments[instId & 0x3ff];
+    const TaudMetaLayer *layers[META_MAX_LAYERS];
+    *at = note;
+    if (!inst_is_meta(inst)) return inst;
+    if (inst_is_fm(inst)) return inst->meta->count > 0 ? &e->instruments[inst->meta->layers[0].instIdx & 0x3ff] : inst;
+    if (inst->meta->type != META_TYPE_LAYERED || te_inst_resolve_meta_layers(inst, note, 0x3f, layers) == 0) return inst;
+    *at = pitch_of(layers[0], note);
+    return &e->instruments[layers[0]->instIdx & 0x3ff];
+}
+
+/* Lane vi's voice becomes a KEY: silent, at `note`, with the volume and the pan
+ * its instrument gives a note (a number beside it) or the lane's own. */
+void te_trigger_fx_key(TaudEngine *e, int vi, double note, int instId, int vol, double *seedPan, double *seedElevation)
+{
+    TaudVoice *v = &e->voices[vi];
+    NotePanSeed seed;
+    const TaudInst *inst;
+    const TaudPatch *patch;
+    double at;
+    if (v->relArmed) te_release_fire(e, v);
+    if (instId != 0) v->laneInst = instId;
+    release_layer_children(e, vi);
+    te_drop_fm_operators(e, vi);
+    te_release_unfollow(e, vi);
+    v->active = v->ranOut = false;
+    v->noteSerial = ++e->noteSerial;
+    v->displayInst = v->laneInst;
+    v->panbrelloOffset = 0;
+    inst = fx_principal(e, v->laneInst, note, &at);
+    patch = inst_is_meta(inst) ? NULL : te_inst_resolve_patch(inst, at, 0x3f);
+    if (vol < 0 && instId != 0) vol = inst_is_meta(inst) ? e->volMax : te_row_volume_from_default(inst, patch, e->volMax);
+    if (vol < 0) vol = v->noteVolume;
+    v->instrumentId = 0;
+    trigger_note_seed(e, v, note, 0, vol, &seed, NULL);
+    v->activeFadeoutStep = 0;       /* it lasts while a note of its does */
+    v->hasVolEnv = v->hasPanEnv = v->hasPitchEnv = v->hasFilterEnv = false;
+    v->layerMixGain = 1.0;
+    v->layerRelDetune = v->layerRelPan = v->layerRelElevation = 0;
+    v->layerFixedNote = -1;
+    v->isLayerChild = false;
+    v->fxKey = true;
+    if (instId != 0 && !inst_is_meta(inst)) {
+        if (patch != NULL && patch->defaultPan != 0xff) {
+            te_apply_note_pan_set(e, v, patch->defaultPan);
+        } else if (((inst->panEnvLoop >> 7) & 1) != 0) {
+            if (e->ts_surroundModel == SURROUND_STEREO) {
+                te_apply_note_pan_set(e, v, inst->defaultPan);
+            } else {
+                te_apply_note_pan_set(e, v, inst_default_azimuth(inst));
+                te_apply_note_elevation(e, v, inst_default_elevation(inst));
+            }
+        }
+    }
+    *seedPan = v->notePan;
+    *seedElevation = v->noteElevation;
+}
+
+/* Voice r, just struck for an effector: a child of lane vi's key at its place
+ * against it, or for an echo a ghost where the lane stands now. */
+static void fx_tag(TaudEngine *e, int vi, TaudVoice *r, const TaudFxNote *t, const NotePanSeed *seed, double detune,
+                   bool fixed, int slot)
+{
+    const TaudVoice *key = &e->voices[vi];
+    r->fader = key->fader;
+    r->displayInst = slot;
+    r->fxSerial = t->serial;
+    r->fxLine = t->line;
+    r->fxVol = t->frac;
+    r->partOfNote = 0;
+    r->layerRelPan = (seed->present && !t->bare ? seed->pan - t->seedPan : 0) + t->pan;
+    r->layerRelElevation = seed->present && !t->bare ? seed->elevation - t->seedElevation : 0;
+    r->notePan = te_bound_note_pan(e, (t->echo && !key->fxKey ? t->seedPan : key->notePan) + r->layerRelPan);
+    r->noteElevation = key->noteElevation + r->layerRelElevation;
+    r->snapPan = true;
+    if (t->echo) return;
+    r->isLayerChild = true;
+    r->layerRelDetune = t->offset + detune;
+    r->layerFixedNote = fixed ? r->noteVal : -1;
+    r->layerPitchMod = key->pitchModDelta;
+}
+
+/* Strike `noteVal` with instrument instId for lane vi's effector: one voice, a
+ * voice a layer, or a rack, in the background pool. A plain instrument's lyrics
+ * go on by a syllable a strike. */
+void te_trigger_fx_note(TaudEngine *e, int vi, int instId, double noteVal, const TaudFxNote *t)
+{
+    TaudVoice *key = &e->voices[vi], *r;
+    const TaudInst *inst;
+    const TaudMetaLayer *layers[META_MAX_LAYERS];
+    NotePanSeed seed;
+    int vol = iclamp((int)js_round(key->noteVolume * t->frac), 0, e->volMax), nLayers, seedVol, k;
+    if (instId <= 0 || instId > 1023) return;
+    inst = &e->instruments[instId];
+    e->imixTrig[instId] = 1;
+    memset(&seed, 0, sizeof seed);
+    if (!inst_is_meta(inst)) {
+        r = te_voice_alloc(e);
+        if (r == NULL) return;
+        seed_child_lane_context(r, key, key->channelPan, key->rowPan, key->panbrelloOffset, key->panAzimuth, key->panElevation);
+        r->sourceChannel = vi;
+        te_bg_push(e, r);
+        trigger_note_seed(e, r, noteVal, instId, vol, &seed, lyric_trigger(key, inst, 0, false, false));
+        fx_tag(e, vi, r, t, &seed, 0.0, false, instId);
+        te_release_arm(e, r, instId, noteVal);
+        return;
+    }
+    seedVol = te_narrow_vol_axis(e, vol);
+    if (inst_is_fm(inst)) {
+        r = te_voice_alloc(e);
+        if (r == NULL) return;
+        seed_child_lane_context(r, key, key->channelPan, key->rowPan, key->panbrelloOffset, key->panAzimuth, key->panElevation);
+        r->sourceChannel = vi;
+        te_bg_push(e, r);
+        trigger_fm_rack(e, r, vi, noteVal, inst, vol, seedVol, false);
+        fx_tag(e, vi, r, t, &seed, inst->meta->layers[0].detune + inst->meta->layers[0].dDetune, false, instId);
+        r->metaForeground = false;
+        te_release_arm(e, r, instId, noteVal);
+        return;
+    }
+    if (inst->meta->type != META_TYPE_LAYERED) return;
+    nLayers = te_inst_resolve_meta_layers(inst, noteVal, seedVol, layers);
+    if (inst->meta->strict) {
+        int n = 0;
+        for (k = 0; k < nLayers; k++) {
+            if (te_inst_resolve_patch(&e->instruments[layers[k]->instIdx], pitch_of(layers[k], noteVal), seedVol) != NULL) layers[n++] = layers[k];
+        }
+        nLayers = n;
+    }
+    nLayers = layers_sounding(e, vi, layers, nLayers, noteVal, seedVol, -1);
+    for (k = 0; k < nLayers; k++) {
+        const TaudMetaLayer *l = layers[k];
+        r = te_voice_alloc(e);
+        if (r == NULL) return;
+        seed_child_lane_context(r, key, key->channelPan, key->rowPan, key->panbrelloOffset, key->panAzimuth, key->panElevation);
+        r->sourceChannel = vi;
+        te_bg_push(e, r);
+        trigger_note_seed(e, r, pitch_of(l, noteVal), l->instIdx, vol, &seed, NULL);
+        fx_tag(e, vi, r, t, &seed, te_layer_note(l, noteVal) - noteVal, l->fixedPitch, instId);
+        strike_layer(e, r, l->instIdx);
+        r->pitchExcess = excess_of(l, noteVal);
+        r->layerMixGain = META_MIX_GAIN[l->mixOctet & 0xff];
+        if (k == 0) te_release_arm(e, r, instId, noteVal);
+    }
+}
+
+/* What line `line` of lane vi's effector still sounds (-1: all its lines) gives
+ * way to its next note, by the instrument's New Note Action or the lane's. */
+void te_fx_displace(TaudEngine *e, int vi, int line)
+{
+    int override = e->voices[vi].nnaOverride, i, n = e->bgCount;
+    for (i = 0; i < n; i++) {
+        TaudVoice *b = e->bg[i];
+        if (b->fxSerial == 0 || !b->isLayerChild || b->fmOperator || b->sourceChannel != vi) continue;
+        if (line >= 0 && b->fxLine != line) continue;
+        b->isLayerChild = false;
+        b->layerPitchMod = 0;
+        if (b->active) release_ghost(e, b, override >= 0 ? override : inst_new_note_action(&e->instruments[b->instrumentId]));
+    }
+}
+
+/* A held step's volume and pan (below 0: left alone), of voice v's note. */
+void te_fx_voice_moved(TaudEngine *e, TaudVoice *v, double vol, double pan)
+{
+    const TaudVoice *key = &e->voices[v->sourceChannel];
+    if (vol >= 0.0) {
+        v->fxVol = vol / 255.0;
+        v->noteVolume = iclamp((int)js_round(key->noteVolume * v->fxVol), 0, e->volMax);
+        v->rowVolume = iclamp((int)js_round(key->rowVolume * v->fxVol), 0, e->volMax);
+    }
+    if (pan >= 0.0) {
+        v->layerRelPan = pan - 128.0;
+        v->notePan = te_bound_note_pan(e, key->notePan + v->layerRelPan);
+    }
 }

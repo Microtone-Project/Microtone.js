@@ -21,6 +21,8 @@ import { CuesView } from "./views/cues.js";
 import { PatternView, FX2_BASE_STEP } from "./views/pattern.js";
 import { FilesView } from "./views/files.js";
 import { KeymapView } from "./views/keymap.js";
+import { EffectorsView } from "./views/effectors.js";
+import { EffectorLibrary } from "./effectorlib.js";
 import { SamplesView } from "./views/samples.js";
 import { InstrumentsView } from "./views/instruments.js";
 import { MasteringView } from "./views/mastering.js";
@@ -1110,6 +1112,9 @@ const WELCOME_HOOKS = {
   openDemo: (entry) => loadDemo(entry),
 };
 
+/** The effectors a person keeps for every project (item 512). */
+const effectorLib = new EffectorLibrary();
+
 /**
  * How each view is built: the host element it draws into — `id` names the one
  * index.html already declares, which the FIRST copy reuses (those ids are what
@@ -1163,6 +1168,10 @@ const VIEW_SPEC = {
       // A stored pack imported from the File view's Instruments tab: show it.
       showInstruments: (slot) => adoptNewInstrument(slot),
     }),
+  },
+  effectors: {
+    host: { id: "effectorsHost" },
+    make: (el) => new EffectorsView(store, el, jam, effectorLib),
   },
   keymap: {
     host: { id: "keymapHost" },
@@ -1574,7 +1583,7 @@ onLangChange(() => {
   eachView("pattern", (v) => v.buildBar());
   palette.refresh();
   instLookup.render();
-  for (const name of ["samples", "instruments", "project", "files", "keymap", "settings"]) {
+  for (const name of ["samples", "instruments", "project", "files", "effectors", "keymap", "settings"]) {
     eachOpenView(name, (v) => v.refresh());
   }
   // The Mastering view's labels are all built at rebuild time (item 178).
@@ -2113,7 +2122,7 @@ function editContext() {
   const ctx = cursorCellTarget();
   // The note column's hint names actual keys, so the palette needs to know
   // which layout those keys are following (item 187).
-  return ctx ? { ...ctx, keymap: store.keymap } : null;
+  return ctx ? { ...ctx, keymap: store.keymap, effectors: store.doc.effectors() } : null;
 }
 const palette = new CommandPalette($("cmdPalette"), editContext);
 for (const topic of ["cursor", "edit", "view", "doc", "keymap"]) {
@@ -2480,6 +2489,7 @@ function onKeyDown(e) {
       e.preventDefault();
       // Shift+F7 is the Motif tab, beside Project: both are about the whole project
       if (e.code === "F7" && e.shiftKey) showTab("motif");
+      else if (e.code === "F5" && e.shiftKey) showTab("effectors"); // beside the Instruments
       else showTab(VIEWS[parseInt(e.code.slice(1), 10) - 1]);
       return;
     }
@@ -2518,8 +2528,8 @@ function onKeyDown(e) {
     return;
   }
 
-  if (store.view === "samples" || store.view === "instruments") {
-    // Instrument/sample DOM views audition through the piano keys.
+  if (store.view === "samples" || store.view === "instruments" || store.view === "effectors") {
+    // Instrument/sample/effector DOM views audition through the piano keys.
     if (jam.down(e.code, e.repeat)) { e.preventDefault(); return; }
     return;
   }
@@ -2752,6 +2762,7 @@ window.__microtone = {
   get projectView() { return viewNamed("project"); },
   get filesView() { return viewNamed("files"); },
   get keymapView() { return viewNamed("keymap"); },
+  get effectorsView() { return viewNamed("effectors"); },
   get motifView() { return viewNamed("motif"); },
   get settingsView() { return viewNamed("settings"); },
   get welcomeView() { return paneViews[split.focus].get("timeline")?.welcome ?? paneViews[0].get("timeline").welcome; },

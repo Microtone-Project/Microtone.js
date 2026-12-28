@@ -256,6 +256,7 @@ and a handful of effects. The welcome screen and **About** link to it.
 | **F7** | Project | Song properties, tuning, song list |
 | **F9** | File | Browser storage, import/export |
 | **Shift+F9** | Keymap | What the jam keys play — the isomorphic keyboard |
+| **Shift+F5** | Effectors | The project's own effect commands, `a` to `z`: chords, arpeggios, rhythms, echoes |
 | **Shift+F7** | Motif | A song written as a program, and the build that makes it |
 
 ### Value controls
@@ -1218,6 +1219,8 @@ symbols `! # $ % @ ^ :`; the caret then moves into the four-digit hex argument. 
 opcode with a tooltip, and while on the argument column it documents the
 argument format of the current opcode. **Delete** clears the effect.
 
+**Shift** and a letter writes a lower-case one, `a` to `z`: the project's own [effector](#effectors-shift-f5) of that letter. The palette lists the ones the project has after the built-in effects.
+
 The argument is coloured by what it *means*. Almost no command reads its four
 digits as one number — `H` is a speed and a depth, `D` is a slide nibble over a
 reserved byte — so each of a command's argument fields takes its own shade of
@@ -1518,6 +1521,7 @@ each field as an axis of its own:
 | `8 $xyzz` `9 $x0zz` | Clipping mode, bit depth and sample skip; clipping mode and overdrive amount — each on its own |
 | `S $80xx` | Lane pan position |
 | `S $Axxx` | Whatever the instrument sounding it reads there: a formant instrument's vowel — openness, frontness and roundness, each on its own; an FM rack operator's vibrato speed and depth, one curve per operator; a PSG instrument's auto-advance or level, as a whole byte, one curve per register (its mute writes stay out). The instrument is the last one a note named, above the block or inside it, and a row under an instrument that reads the command differently is left alone |
+| `a $xxxx` … `z $xxxx` | What the [effector's](#effectors-shift-f5) **Digits** say: `$AAAA` as one number, `$AABB` as two bytes, `$ABCD` as four digits, each control on its own. The rows between get the letter too, so a plain note there is played through the effector |
 | `X $eeaa` `4 $eeaa` | The direction, along the shortest arc between the two — the path a `Z $0xxx` slide takes; two exactly opposite directions turn clockwise |
 
 Everything else stays out. The nibble-packed slide pairs — `D`, `K`, `L`, `N`,
@@ -3412,6 +3416,89 @@ it over:
 
 The same steps are in a text file inside the ZIP. Autosave copies stay behind.
 
+## Effectors (Shift+F5)
+
+An **effector** is an effect command of your own. It has a letter, `a` to `z`, and it plays the note it stands beside: as a chord, an arpeggio, a phrase you wrote, two rhythms at once or a run of echoes. Or it bends the note, as far as its argument says.
+
+Put the letter in a note's effect column (**Shift** and the letter) and the note is played through it until the note ends. A note without the letter plays plain, so there is nothing to switch off. The lane's other effects still work: a slide moves the whole arpeggio, vibrato shakes all of it, a key-off lets it go.
+
+**New…** makes one from a starting point: an arpeggio, a strummed chord, a polyrhythm, a gated chord, a delay throw, a pitch drop and others. The piano keys play through the effector on show with the instrument you have selected, and **Hold the key** keeps one down while you turn knobs. An effector belongs to the project and is saved with it. **Keep** puts a copy in your library, for any project, and **Export…** makes a file of it.
+
+### The one rule
+
+An effector's steps are a table, and three hands write it:
+
+- **The knobs** write every cell. These are dim.
+- **The dice**, if they are on, move what the knobs wrote.
+- **You** type over any cell you like. These are bright, and nothing else moves them.
+
+With nothing typed, it is an arpeggiator. With everything typed, it is a small tracker inside the tracker. Anything between works too: let the knobs run an arpeggio, and type the two steps that should be different. **Delete** gives a cell back to the knobs, **Clear what is typed** gives them all back, and **Type it all in** fixes the table just as it stands.
+
+### Chord
+
+One key, several notes. Choose a chord from the library by family, chord and inversion, as in the [chord maker](#the-chord-maker), or type your own: up to six notes, each `3/2` (a ratio), `702c` (cents) or a plain number, which counts degrees of the tuning system. **Keep to the tuning** rounds every note to a degree.
+
+A chord is for **every key**, for **this degree, every octave**, or for **this key only**, and the most particular one is played. Give D, E and A a minor chord of their own over a major one for every key, and the white keys play the chords of C major. A bar under a key on the strip marks one that has its own.
+
+**Strum** starts each note a few ticks after the one below it.
+
+### Steps
+
+**Order** says which note of the chord comes next. The number in the table's **Note** column is a note *of the chord*, 1 being the lowest, so the same steps work under any chord. A number past the last is the same note an octave up: 4 on a triad is 1 an octave higher.
+
+| In the Note column | Is |
+|---|---|
+| **1**–**9** | that note of the chord |
+| **A** | all of them |
+| **−** | a rest |
+| **=** | hold: the note goes on, and nothing is struck |
+
+**Oct**, **Deg** and **Cents** move the step by octaves, degrees and cents, **Late** makes it late (or early, below 0) by a per cent of its length, and **Gate** is how much of its length it sounds. A step can write its **Volume** and **Pan** without striking anything: use a hold, or the order **Held**, which strikes the chord once and lets the steps shape it. That makes a gated or an auto-panned chord.
+
+The two pictures under the knobs are the same table. Draw in the first to place notes and in the second to write whichever column is chosen under it; right-click gives a cell back to the knobs.
+
+A step's length is a number or a fraction, `1/2` or `3`, of a row, a tick or a millisecond. In rows it keeps step with the pattern; in milliseconds it runs at its own speed. Steps need not fall on ticks. **Whole ticks** makes them, for the sound of an old tracker.
+
+### Polyrhythm
+
+The clock **Polyrhythm** divides one cycle several ways at once. Type a **ratio**: `3:2`, `5:4:3`. `3/8` is three hits spread evenly over eight beats, so `3/8:4` is a tresillo over four. Each layer has its own row of settings:
+
+- **Beats**, **Hits** and **Turn** set the rhythm. Click a beat on the lines below to strike or drop that one.
+- **Plays** is a note of the chord, all of them, or the order: **Next in order** shares one order among the layers, **Its own order** gives the layer one to itself.
+- **Swing** and **Late** are the layer's own, so one can swing while another stays straight.
+- **Drift** lets a layer fall a little further behind every time round, until it has gone all the way. Two copies of one pattern, one of them drifting, make phase music.
+
+### Echo
+
+A delay made of notes. **Throw every note** sends that much of each one on; at 0, only steps with a number in their **Throw** column are echoed, which is a delay throw: type 70 on the last step of a phrase, and only that note rings on. Each repeat can be quieter, higher and on the other side. Echoes go on after the key is let go.
+
+### Dice
+
+Each column has a **±**, how far a throw may move it, and **A step sounds** is the chance that a step is played at all. **Scatter** throws every step by itself; **Wander** has each go on from about where the last one was. **A new throw each time round** changes the phrase every time it comes by; without it, one throw is played over and over, and **Throw** makes another.
+
+When you hear one you like, let the key go and press **Type it all in**: the table still shows the last one you heard.
+
+The dice give the same result every time a song is played, so what you hear is what is exported.
+
+### Argument
+
+The command's four hex digits can move up to four things. **Digits** shares them out: `$AAAA` is one control with four digits, `$AABB` two with two each, `$ABCD` four with one each. For each control, choose what it moves, and from what to what: the pitch, the volume, the pan or the filter of the whole note, or a knob of the effector, such as its speed, gate or inversion. A knob the argument moves has the control's letter beside it.
+
+`a $0000` is every control at its *from*, and `a $FFFF` at its *to*. A cell with the letter and no note gives the sounding note a new argument, so a phrase can open up as it plays. Write the first and the last, and [Interpolate](#interpolate) fills in the rows between.
+
+Under **Curve and fade** are two graphs. Both show the argument you are trying, and both can be drawn on:
+
+- **Curve** is what the digits make of it, from `0` at the left to `F` at the right. Drag an end sideways to choose the digits it runs between, so that everything below `40` might do nothing, and drag the middle up or down to bend it.
+- **Fade** is how much of it is left as time goes by, with a line at each row of the pattern. Drag the first point to make it hold, and the last to say how long it then takes to wear off. Left at the right-hand edge, it never does.
+
+The starting point **Pitch drop** is made of a fade: the note begins up to four octaves high and falls to its own pitch.
+
+### In another tuning, or another program
+
+An effector remembers the tuning system it was written in, so that it plays the same in another project. Where the song's differs, **Use the song's** at the top takes the song's over.
+
+An export to MOD or IT leaves effectors out, since those formats have no such thing, and says so.
+
 ## Keymap (Shift+F9)
 
 The letter keys play notes. By default they are laid out as two pianos, one
@@ -3987,6 +4074,7 @@ sidebar (also at [Note Effects](#effects)).
 
 | Op | Name | Argument |
 |---|---|---|
+| a … z | Effector | the project's own command: play the note as the [effector](#effectors-shift-f5) says; the digits move what it names |
 | 1 | Global flags | `$ff00` — tone-slide mode and interpolation bits |
 | 2 | Sample mod (outside) | `$sexy` — as 3, but `se` is the region left alone |
 | 3 | Sample mod (region) | `$sexy` — region (of the loop), operation, step period in ticks |

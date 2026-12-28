@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>effectors tab smoke</title></head>
+<body>
+  <pre id="out">running…</pre>
+  <img src="/hang" hidden>
+  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1400px;height:1500px"></iframe>
+  <script type="module">
+    // Item 512: the Effectors tab in the real app — made, typed in, drawn on,
+    // undone, played by the piano, called from the grid, saved and read back.
+    const out = [];
+    const log = (l) => { out.push(l); document.getElementById("out").textContent = out.join("\n"); };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let failures = 0;
+    const ok = (cond, what) => { log(`${cond ? "PASS" : "FAIL"} ${what}`); if (!cond) failures++; };
+    try {
+      const frame = document.getElementById("app");
+      const win = await new Promise((resolve) => {
+        const poll = setInterval(() => { const w = frame.contentWindow; if (w && w.__microtone?.store.doc) { clearInterval(poll); resolve(w); } }, 100);
+      });
+      const M = win.__microtone, { store, jam } = M, doc = win.document, $ = (q) => doc.querySelector(q);
+      const key = (k, o = {}, to = win) => to.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, code: o.code ?? "", bubbles: true, cancelable: true, ...o }));
+      const up = (code) => win.dispatchEvent(new win.KeyboardEvent("keyup", { code, key: "a", bubbles: true }));
+
+      key("F5", { code: "F5", shiftKey: true });
+      await sleep(300);
+      ok(store.view === "effectors", "Shift+F5 opens the tab");
+      const v = M.effectorsView;
+      ok(!v.empty.hidden && v.main.hidden, "a project without effectors says so");
+
+      const make = async (kind) => {
+        [...doc.querySelectorAll(".fx-view button")].find((b) => b.offsetParent && b.textContent === "New…").click();
+        await sleep(100);
+        const dlg = $("dialog.modal");
+        const s = dlg.querySelector("select"); s.value = kind; s.dispatchEvent(new win.Event("change", { bubbles: true }));
+        dlg.querySelector(".proceed").click();
+        await sleep(150);
+      };
+      await make("arpeggio");
+      ok([...store.doc.effectors().keys()].join("") === "a", "New… makes effector a");
+      ok(v.rowEls.length === 6, `the arpeggio fits its chord (${v.rowEls.length} rows)`);
+      ok(v.roll.width > 200 && v.stripEl.width > 200, "the pictures painted");
+
+      // Typed, the cell is the document's, and the knobs pass it by.
+      const cell = (r, c) => v.rowEls[r].querySelector(`.c-${c}`);
+      cell(1, "note").dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true }));
+      v.table.focus();
+      key("-", {}, v.table); key("3", {}, v.table);
+      const steps = () => store.doc.effectors().get("a").steps;
+      ok(steps().cells[1].note === -1 && steps().cells[2].note === 2, "a rest and a note are typed");
+      ok(cell(1, "note").classList.contains("typed") && !cell(0, "note").classList.contains("typed"), "…and shown as typed");
+      [...doc.querySelectorAll(".fx-view .mst-seg button")].find((b) => b.textContent === "Down").click();
+      ok(steps().order === "down" && cell(2, "note").textContent === "3" && cell(0, "oct").textContent === "+1", "the order turns round what was not typed");
+      store.undo.undo(); store.undo.undo();
+      ok(steps().order === "up" && steps().cells[2] === undefined && steps().cells[1].note === -1, "undo takes them back one at a time");
+
+      // Drawn on: one stroke, one step of undo.
+      const r = v.stripEl.getBoundingClientRect();
+      for (const [type, x, b] of [["pointerdown", 0.2, 1], ["pointermove", 0.4, 1], ["pointermove", 0.6, 1], ["pointerup", 0.6, 0]]) {
+        v.stripEl.dispatchEvent(new win.PointerEvent(type, { clientX: r.x + r.width * x, clientY: r.y + r.height / 2, buttons: b, pointerId: 1, bubbles: true }));
+      }
+      const drawn = Object.values(steps().cells).filter((c) => c.vol !== undefined).length;
+      ok(drawn >= 2, `volumes are drawn (${drawn})`);
+      store.undo.undo();
+      ok(Object.values(steps().cells).every((c) => c.vol === undefined), "…and undone at one go");
+
+      // The piano plays through it; the rows light as they come.
+      await win.__microtoneEnsureAudio?.();
+      const calls = [], real = store.audio.jamEffector.bind(store.audio);
+      store.audio.jamEffector = (...a) => { calls.push(a); real(...a); };
+      key("z", { code: "KeyZ" });
+      ok(calls.length === 1 && calls[0][4] === 0, "a piano key plays effector a");
+      const lit = new Set();
+      for (let i = 0; i < 30; i++) { await sleep(30); lit.add([...v.rowEls].findIndex((x) => x.classList.contains("play"))); }
+      ok(lit.size > 3, `its rows light in turn (${[...lit].join(" ")})`);
+      up("KeyZ"); await sleep(120);
+      ok(v.playing === null, "and stop when it is lifted");
+
+      // Every starting point opens, in every panel.
+      for (const kind of ["chord", "stabs", "poly", "phasing", "gate", "delay", "thrown", "drop"]) await make(kind);
+      ok(store.doc.effectors().size === 9, "nine starting points, nine letters");
+      v.letter = "d"; v.refresh();
+      ok(doc.querySelectorAll(".fx-beat.hit").length === 5, "three against two is five beats");
+      const ratio = v.polyEl.querySelector(".fx-text");
+      ratio.value = "5:4:3"; ratio.dispatchEvent(new win.Event("change"));
+      ok(store.doc.effectors().get("d").steps.poly.layers.length === 3 && v.rowEls.length === 12, "a typed ratio makes its layers");
+
+      // The argument: never drawn as switched off; its graphs are drawn on.
+      const unit = v.argRows[0].box.closest(".mst-unit");
+      v.letter = "d"; v.refresh();
+      ok(!unit.classList.contains("mst-off"), "the Argument panel is not switched off with nothing in it");
+      v.letter = "i"; v.arg = 0x8080; v.refresh(); // the pitch drop, $AABB
+      for (const b of unit.querySelectorAll(".fold-toggle")) if (b.offsetParent && b.getAttribute("aria-expanded") === "false") b.click();
+      for (const b of unit.querySelectorAll(".fx-arg .fold-toggle")) if (b.offsetParent && b.getAttribute("aria-expanded") === "false") b.click();
+      await sleep(150);
+      const { curve, fade } = v.argRows[0], arg = () => store.doc.effectors().get("i").args.list[0];
+      ok(win.getComputedStyle(unit.querySelector(".mst-unit-body")).opacity === "1", "…nor faded");
+      ok(curve.at.length === 3 && fade.at.length === 3, "each graph has its three points");
+      const pull = (g, name, x, y) => { // a point, taken and put down elsewhere
+        const c = g.canvas, b = c.getBoundingClientRect(), q = g.at.find((e) => e.name === name);
+        const ev = (type, px, py, buttons) => c.dispatchEvent(new win.PointerEvent(type, { clientX: b.x + px, clientY: b.y + py, buttons, pointerId: 1, pointerType: "mouse", bubbles: true }));
+        ev("pointerdown", q.x, q.y, 1);
+        for (let i = 1; i <= 4; i++) ev("pointermove", q.x + ((x - q.x) * i) / 4, q.y + ((y - q.y) * i) / 4, 1);
+        ev("pointerup", x, y, 0);
+      };
+      const w = curve.canvas.getBoundingClientRect().width;
+      pull(curve, "start", 48 + (w - 58) / 4, 100);
+      ok(Math.abs(arg().start - 0.25) < 0.01 && Math.abs(arg().start * 255 - Math.round(arg().start * 255)) < 1e-2, `an end moves to a digit ($${Math.round(arg().start * 255).toString(16)})`);
+      pull(curve, "half", curve.at[2].x, 999);
+      ok(arg().f === 1 && arg().g > 3, "the middle bends a straight line, exponentially");
+      store.undo.undo();
+      ok(arg().f === 0 && arg().start > 0, "one drag is one step of undo");
+      const span = arg().over;
+      pull(fade, "hold", fade.at[0].x + 40, fade.at[0].y);
+      ok(arg().hold > 0 && arg().over === span && Number.isInteger(arg().hold), `it holds for whole ticks (${arg().hold})`);
+      pull(fade, "over", 9999, 60);
+      ok(arg().over === 0, "pulled to the edge, it never wears off");
+      const digits = [...v.argRows[0].box.querySelectorAll(".fx-graphside")][0].querySelectorAll(".fx-text");
+      digits[1].value = "C0"; digits[1].dispatchEvent(new win.Event("change"));
+      ok(Math.round(arg().end * 255) === 0xc0 && digits[1].value === "C0", "a typed digit stays as typed");
+      ok(!/[×+] ?[ab]\b/.test(unit.textContent), "no a and b beside A and B");
+
+      // Every string is there.
+      const bare = doc.querySelector(".fx-view").textContent.match(/\bfx\.[a-z]+[.\w]*/gi);
+      ok(!bare, `no key shows (${bare})`);
+
+      // Called from the grid: Shift and the letter.
+      key("F1", { code: "F1" }); await sleep(200);
+      M.setRecord?.(true); if (!store.record) key(" ", { code: "Space" });
+      const { SUB_FX_OP } = await import("../../src/ui/edit.js");
+      store.cursor.row = 0; store.cursor.ch = 0; store.cursor.sub = SUB_FX_OP; store.cursor.nib = 0; store.emit("cursor");
+      await sleep(50);
+      ok([...doc.querySelectorAll("#cmdPalette button")].some((b) => b.textContent === "d"), "the palette offers the letters");
+      key("D", { code: "KeyD", shiftKey: true });
+      const at = M.timeline.cursorCell();
+      ok(at.cell.effect === 0xe4, `Shift+D writes effector d ($${at.cell.effect.toString(16)})`);
+      store.cursor.sub = SUB_FX_OP; store.cursor.nib = 0;
+      key("d", { code: "KeyD" });
+      ok(M.timeline.cursorCell().cell.effect === 0x0d, "a plain D is still the volume slide");
+
+      log("DONE");
+    } catch (err) { log(`THREW: ${err.stack ?? err}`); failures++; }
+    log(`FAILURES: ${failures}`);
+  </script>
+</body>
+</html>

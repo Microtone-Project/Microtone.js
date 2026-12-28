@@ -702,3 +702,10 @@ double tw_part_ap_run(const double *c, double *state, double x)
 
 TW_EXPORT(tw_part_bit_usage)
 void tw_part_bit_usage(const double *hist, int depth, double *out) { te_bit_usage(hist, depth, out); }
+
+/** The effectors' last events (effector.c te_fx_log): nine numbers each. */
+TW_EXPORT(tw_part_fx_log)
+int tw_part_fx_log(TaudEngine *e, double *out, int max) { return te_fx_log(e, out, max); }
+/** Has letter `k` (0…25) an effector the engine could read? */
+TW_EXPORT(tw_part_fx_used)
+int tw_part_fx_used(TaudEngine *e, int k) { return te_fx_used(e, k); }

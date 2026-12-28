@@ -296,6 +296,7 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
     /* ── Controllers (! @ # $ % ^): before the note, which is struck, or
      * let go, under them ── */
     te_ctl_row(e, vi, row);
+    if (e->fx != NULL) te_fx_cell(e, vi, row, again);
 
     /* ── Note ── */
     toneG = row->effect == OP_G || row->effect == OP_L;
@@ -399,11 +400,14 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
             te_maybe_spawn_background_for_nna(e, voice, vi, row->instrment);
             /* toneG here = a G/L on a silent lane: it triggers, but as a
              * glide (a lyric instrument's syllable, trigger.c lyric_trigger). */
-            te_trigger_meta_or_note(e, voice, vi, note, row->instrment, trigVol, true, toneG);
+            if (e->fx == NULL || toneG || !te_fx_strike(e, vi, note, row->instrment, trigVol)) {
+                te_trigger_meta_or_note(e, voice, vi, note, row->instrment, trigVol, true, toneG);
+            }
             schedule_dxny_action(e, voice, sArg);
         }
     }
 
+    if (e->fx != NULL) te_fx_commands(e, vi);
     if (!again && row->instrment != 0 && note != 0x0000 && note < 0x0020) {
         number_beside_sentinel(e, voice, &e->instruments[row->instrment]);
     }

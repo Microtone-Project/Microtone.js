@@ -13,7 +13,7 @@ import { TaudEngine } from "../../core/engine/engine.js";
 import {
   SAMPLING_RATE, TRACKER_CHUNK, MONITOR_BINAURAL, MONITOR_FOLD,
 } from "../../core/engine/constants.js";
-import { displayPanByte } from "../../core/engine/spatial.js";
+import { displayPanByte, displayVoice } from "../../core/engine/spatial.js";
 import { loadIntoEngine, encodeWav } from "../../core/audio/offline-render.js";
 import { FaderBank, gainToFader, faderToGain } from "./faders.js";
 import { makeInterruptBank, setInterruptIn, dispatchInterruptsFromState } from "./interrupts.js";
@@ -125,10 +125,12 @@ export class TaudRenderer {
 
   /** How loud lane `v` was at the end of the last chunk, 0..1. */
   getVoiceVolume(v) {
-    const voice = this._ts().voices[v];
-    if (!voice || !voice.active) return 0;
+    const ts = this._ts(), lane = ts.voices[v];
+    if (!lane || !lane.active) return 0;
+    const faderGain = (255 - lane.fader) / 255.0;
+    const voice = displayVoice(ts, v, lane);
+    if (!voice) return 0;
     const effEnvVol = voice.volEnvOn ? voice.envVolMix : 1.0;
-    const faderGain = (255 - voice.fader) / 255.0;
     const ev = effEnvVol * voice.fadeoutMix * voice.currentMixVolume * faderGain;
     return ev < 0 ? 0 : ev > 1 ? 1 : ev;
   }

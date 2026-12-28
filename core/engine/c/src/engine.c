@@ -873,6 +873,7 @@ void te_play(TaudEngine *e)
         int i;
         for (i = 0; i < TOTAL_VOICES; i++) e->voices[i].active = false;
         for (i = 0; i < e->bgCount; i++) e->bg[i]->active = false;
+        te_fx_silence(e, 0, TOTAL_VOICES - 1);
         e->jamActive = false;
     }
     e->isPlaying = true;
@@ -886,6 +887,7 @@ void te_silence_song_voices(TaudEngine *e, bool ramp)
 {
     int i;
     te_release_disarm_range(e, 0, JAM_VOICE_BASE - 1);
+    te_fx_silence(e, 0, JAM_VOICE_BASE - 1);
     for (i = 0; i < JAM_VOICE_BASE; i++) {
         TaudVoice *v = &e->voices[i];
         if (!v->active) continue;
@@ -1102,6 +1104,7 @@ void te_engine_free(TaudEngine *e)
     te_pitch_ext_free(e);
     te_loops_free(e);
     te_mods_free(e);
+    te_effectors_free(e);
     te_lyrics_free(e->ownLyrics, e->ownLyricCount);
     free(e);
 }

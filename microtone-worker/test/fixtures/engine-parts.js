@@ -95,6 +95,24 @@ export function engineParts(eng = new TaudEngine()) {
       return p;
     },
 
+    // ── effector.c ──
+    /** What the effectors struck since the last call, oldest first (at most 256
+     *  events are kept): {t, vi, kind, line, row, loop, note, vol, pan}, `t` in
+     *  ticks since the start, vol 0…255. */
+    fxLog() {
+      const p = x.malloc(256 * 72 + 8) >>> 0, at = (p + 7) & ~7, n = x.tw_part_fx_log(e, at, 256);
+      const f = new Float64Array(x.memory.buffer, at, n * 9), out = [];
+      for (let i = 0; i < n; i++) {
+        const [t, vi, kind, line, row, loop, note, vol, pan] = f.subarray(i * 9, i * 9 + 9);
+        out.push({ t, vi, kind: ["row", "end", "note", "set", "echo"][kind], line, row, loop, note, vol, pan });
+      }
+      x.free(p);
+      return out;
+    },
+
+    /** The letters the engine has an effector for. */
+    fxUsed: () => [..."abcdefghijklmnopqrstuvwxyz"].filter((_, k) => x.tw_part_fx_used(e, k)),
+
     // ── envelope.c ──
     advanceAutoVibrato(v) { return x.tw_part_advance_auto_vibrato(e, addr(v)); },
     applyKeyLift(v, inst) { x.tw_part_apply_key_lift(addr(v), addr(inst)); },

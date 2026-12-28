@@ -280,10 +280,12 @@ double taud_get_voice_volume(const TaudPlayer *p, int v)
     if (v < 0 || v >= MAX_VOICES) return 0;
     voice = &p->engine->voices[v];
     if (!voice->active) return 0;
+    faderGain = (255 - voice->fader) / 255.0;
+    voice = te_display_voice(p->engine, v, voice);
+    if (voice == NULL) return 0;
     /* render.js's own reading, which (unlike the engine's internal probe)
      * does not consult the envelope's P bit. */
     effEnvVol = voice->envVolMix;
-    faderGain = (255 - voice->fader) / 255.0;
     ev = effEnvVol * voice->fadeoutMix * voice->currentMixVolume * faderGain;
     return ev < 0 ? 0 : ev > 1 ? 1 : ev;
 }

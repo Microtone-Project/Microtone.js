@@ -48,6 +48,7 @@ import {
 import {
   IREL_FOURCC, parseReleaseSection, buildReleaseSection, releaseGuard,
 } from "../../core/format/release-section.js";
+import { PEFC_FOURCC, parseEffectorSection } from "../../core/format/effector-section.js";
 import { IMOD_FOURCC, parseInstModSection, buildInstModSection, instModGuard } from "../../core/format/inst-mod-section.js";
 import { writeTaud, writeTaudWith } from "../../core/format/taud-write.js";
 import { stampFileVersion } from "../../core/format/version-section.js";
@@ -1059,6 +1060,20 @@ export class Document {
     return this.instModsWithSlots((id) => (this._usedSlots.has(id) && this.instModItems(id).length > 0 ? id : null));
   }
 
+  // ── the project's effectors: `PEfc` (item 512, file format §9.26) — what the
+  // commands a … z do. The song's side, not the bank's: its patterns name them.
+
+  /** The `PEfc` payload, or null. */
+  effectorsPayload() { return this.projSections.find((s) => s.fourcc === PEFC_FOURCC)?.payload ?? null; }
+
+  /** The section decoded: Map(letter → effector), cached by payload identity.
+   *  Read-only: an edit writes the section (doc/effectors.js effectorsWith). */
+  effectors() {
+    const payload = this.effectorsPayload();
+    if (this._pefcCache?.payload !== payload) this._pefcCache = { payload, map: parseEffectorSection(payload) };
+    return this._pefcCache.map;
+  }
+
   /** What the engine is handed (AudioSystem.setInstMods, loadIntoEngine): the
    *  `IMod` payload and the `INam` payload it checks the guards against, or
    *  null for none. */
@@ -1923,6 +1938,8 @@ export class Document {
       releases: this.releasesForEngine(),
       // …and what the instruments make of the lanes' controllers (§9.25).
       instMods: this.instModsForEngine(),
+      // …and the project's effectors (§9.26).
+      effectors: this.effectorsPayload(),
       songs: this.songs.map((song, i) => i === songIndex ? {
         bpm: s.bpm, tickRate: s.tickRate, globalFlags: s.globalFlags,
         globalVolume: s.globalVolume, mixingVolume: s.mixingVolume,

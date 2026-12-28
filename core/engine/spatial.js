@@ -454,6 +454,7 @@ export function voiceElevation(voice) {
 
 /** A voice's share of the lane's output, as the mixer weights it. */
 function displayWeight(v) {
+  if (v.fxKey) return 0.0; // an effector's key: its notes sound for it
   const env = v.hasVolEnv ? v.envVolMix : 1.0;
   return env * v.fadeoutMix * v.currentMixVolume * v.layerMixGain *
     ((255 - v.fader) / 255.0);
@@ -474,10 +475,24 @@ function isSoundingChild(ts, bg, vi) {
  *  children — visited with its display weight. */
 function forEachSoundingLayer(ts, vi, voice, fn) {
   fn(voice, displayWeight(voice));
-  if (!voice.metaForeground) return;
+  if (!voice.metaForeground && !voice.fxKey) return;
   for (const bg of ts.backgroundVoices) {
     if (bg.active && isSoundingChild(ts, bg, vi)) fn(bg, displayWeight(bg));
   }
+}
+
+/** The voice that speaks for lane `vi`'s loudness: its own, or, where that is an
+ *  effector's silent key, the loudest of the notes it plays — null when none of
+ *  them sounds. The engine's own is te_display_voice. */
+export function displayVoice(ts, vi, voice) {
+  if (!voice.fxKey) return voice;
+  let loudest = null, most = 0.0;
+  for (const bg of ts.backgroundVoices) {
+    if (!bg.active || !isSoundingChild(ts, bg, vi)) continue;
+    const w = displayWeight(bg);
+    if (w > most) { most = w; loudest = bg; }
+  }
+  return loudest;
 }
 
 /** The stereo pan the METERS show for lane `vi` (item 155.1). */

@@ -41,6 +41,7 @@ import {
   readVol, writeVol, writeVolSel, readPan, writePan, writePanSel,
   readElev, writeElev,
 } from "./patterntools.js";
+import { letterOfOp } from "./effectors.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { directionFromAngles, anglesFromDirection } from "../../core/engine/spatial.js";
 
@@ -262,6 +263,23 @@ export const FX_INTERP = {
   ] },
 };
 
+// The project's own commands `a`…`z` ($E1…$FA) mean what their
+// effector's Argument panel says: its allocation ("AABC") shares the digits out
+// among its controls, and each control is a field. They are not in the table
+// because the project decides them. `$0000` is a value of theirs like any other,
+// and a letter on a row without a note gives the sounding note its new argument,
+// so every row of a ramp is heard.
+const letterSpecs = new Map();
+function letterSpec(op, alloc) {
+  const key = `${op}:${alloc}`;
+  if (!letterSpecs.has(key)) {
+    let shift = 16;
+    const fields = alloc.match(/(.)\1*/g).map((run) => ({ shift: (shift -= 4 * run.length), bits: 4 * run.length }));
+    letterSpecs.set(key, { fields, code: op, key });
+  }
+  return letterSpecs.get(key);
+}
+
 // Every form gets a key of its own — the curve's group tag — and its opcode.
 for (const [op, entry] of Object.entries(FX_INTERP)) {
   const forms = entry.forms ?? [entry];
@@ -269,8 +287,10 @@ for (const [op, entry] of Object.entries(FX_INTERP)) {
 }
 
 /** The FX_INTERP form `arg` is a value of on an instrument of `kind`, or null
- *  when it is not one. */
-function fxSpec(op, arg, kind = null, other = 0) {
+ *  when it is not one. `allocOf(op)` is how a letter's digits are shared out;
+ *  without it they are one number. */
+function fxSpec(op, arg, kind = null, other = 0, allocOf = null) {
+  if (letterOfOp(op)) return letterSpec(op, allocOf?.(op) ?? "AAAA");
   const entry = FX_INTERP[op];
   if (!entry) return null;
   const spec = entry.forms ? entry.forms.find((f) => f.match(arg, kind, other)) : entry;
@@ -417,8 +437,9 @@ export function sphereSeries(points, shape) {
 // point) quantises track k after rounding, and `write` puts a whole row's
 // worth of already-quantised tracks back into the cell.
 
-/** The column accessor for `kind` ("note"/"vol"/"pan"/"fx"/"fx2"). */
-export function columnAccess(kind, wide) {
+/** The column accessor for `kind` ("note"/"vol"/"pan"/"fx"/"fx2"); `allocOf` as
+ *  fxSpec has it. */
+export function columnAccess(kind, wide, allocOf = null) {
   switch (kind) {
     case "note": return {
       classify(b) {
@@ -451,7 +472,7 @@ export function columnAccess(kind, wide) {
         classify(b, kind = null) {
           const code = b[op], arg = b[lo] | (b[hi] << 8);
           if (code === 0 && arg === 0) return { state: "empty" };
-          const spec = fxSpec(code, arg, kind, wide ? b[other] : 0);
+          const spec = fxSpec(code, arg, kind, wide ? b[other] : 0, allocOf);
           if (!spec) return { state: "blocked" };
           return { state: "point", vals: spec.fields.map((f) => fieldGet(arg, f)),
             tag: spec.sub ? `${spec.key}:${spec.sub(arg)}` : spec.key, raw: arg, spec };
@@ -653,6 +674,9 @@ function dedupeLanes(lanes) {
  * an instrument changes the kind; without `instKind` every row is null and
  * `S $Axxx` is read as three plain digits.
  *
+ * `allocOf(op)` gives the allocation ("AABC") of the effector behind a letter's
+ * opcode, null for a letter that has none: its digits are then one number.
+ *
  * Returns `{ writes, usable, stairs, points }`: `writes` is the
  * `[{pat, row, bytes}]` list setCellsBytesOp wants (one entry per cell, however
  * many columns wrote into it), `usable` the number of curves that had two
@@ -664,7 +688,7 @@ export function planInterpolate({
   lanes, readCell, kinds, wide = false,
   shape = "linear", dither = false, pitchMode = "continuous",
   snapNote = null, collapse = false, rng = Math.random,
-  instKind = null, leadKinds = null,
+  instKind = null, leadKinds = null, allocOf = null,
 }) {
   const cache = new Map();
   const dirty = new Map();
@@ -691,7 +715,7 @@ export function planInterpolate({
       }
     }
     for (const kind of kinds) {
-      const acc = columnAccess(kind, wide);
+      const acc = columnAccess(kind, wide, allocOf);
       if (!acc) continue;
       const n = lane.length;
       const recs = new Array(n);

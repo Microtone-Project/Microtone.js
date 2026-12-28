@@ -124,6 +124,41 @@ export async function removeKeymap(name) {
   } catch { /* absent is fine */ }
 }
 
+// ── effectors dir (.taudfx, the Effectors view's library) ──
+
+const EFFECTOR_DIR = "effectors";
+
+export async function writeEffector(name, bytes) {
+  const dir = await projectsDir(true, EFFECTOR_DIR);
+  const handle = await dir.getFileHandle(name, { create: true });
+  if (typeof handle.createWritable === "function") {
+    const w = await handle.createWritable();
+    await w.write(bytes);
+    await w.close();
+  } else {
+    await workerWrite(name, bytes, EFFECTOR_DIR);
+  }
+}
+
+export async function listEffectors() {
+  try {
+    const dir = await projectsDir(false, EFFECTOR_DIR), out = [];
+    for await (const [name, handle] of dir.entries()) if (handle.kind === "file") out.push(name);
+    return out.sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+export async function readEffector(name) {
+  const dir = await projectsDir(false, EFFECTOR_DIR);
+  return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer());
+}
+
+export async function removeEffector(name) {
+  try { await (await projectsDir(false, EFFECTOR_DIR)).removeEntry(name); } catch { /* absent is fine */ }
+}
+
 // ── soundfont dir (converted .taud.sf2.gz, the File view's Soundfonts tab) ──
 //
 // A soundfont is an instrument SOURCE, not a project, so like a keymap it has

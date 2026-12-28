@@ -287,6 +287,7 @@ any other (`src/filestore.cpp`):
     ~/Microtone/Projects     the File view's projects, folders and all
     ~/Microtone/Soundfonts   converted soundfonts (*.taud.sf2.gz), index.json (their notes)
     ~/Microtone/Keymaps      jam layouts (*.taudkey)
+    ~/Microtone/Effectors    effectors (*.taudfx)
     ~/Microtone/Instruments  exported instrument packs (*.tsii), index.json (their notes)
     ~/Microtone/config.toml  the person's settings (the Settings tab; `src/ui/prefs.js`)
 

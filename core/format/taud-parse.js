@@ -170,6 +170,7 @@ export function projectDataSections(file) {
  *   loops: Uint8Array | null,                            // the ILup payload (§9.23), verbatim
  *   releases: {bytes, names} | null,             // the IRel payload (§9.22) + the INam it is guarded by
  *   instMods: {bytes, names} | null,             // the IMod payload (§9.25), likewise
+ *   effectors: Uint8Array | null,                        // the PEfc payload (§9.26), verbatim
  *   lyrics: [entry],                             // …and of ILyr (§9.17, lyric-section.js)
  * }
  */
@@ -360,8 +361,11 @@ function assembleParsed(file, plan, unpacked) {
   const imod = findSec("IMod")?.payload ?? null;
   const instMods = imod ? { bytes: imod, names: findSec("INam")?.payload ?? null } : null;
 
+  // …and the project's effectors (§9.26), whole: the engine reads them itself.
+  const effectors = findSec("PEfc")?.payload ?? null;
+
   return {
     kind, fmtVer, is64Channel, signature, sampleInstImage, songs, projSections, ixmp, meta,
-    imix, imixProblems: imixParsed.problems, lyrics, pitchExt, loops, releases, instMods,
+    imix, imixProblems: imixParsed.problems, lyrics, pitchExt, loops, releases, instMods, effectors,
   };
 }

@@ -587,6 +587,10 @@ static bool follow_parent(TaudEngine *e, TaudVoice *bg)
     bg->channelPanSet = parent->channelPanSet;
     bg->noteVolume = parent->noteVolume;
     bg->rowVolume = parent->rowVolume;
+    if (bg->fxSerial != 0) {        /* an effector's note: its part of the key's volume */
+        bg->noteVolume = iclamp((int)js_round(parent->noteVolume * bg->fxVol), 0, e->volMax);
+        bg->rowVolume = iclamp((int)js_round(parent->rowVolume * bg->fxVol), 0, e->volMax);
+    }
     /* The lane's pan and elevation, the note's, plus the child's own offset
      * from the parent's layer. */
     bg->channelPan = parent->channelPan;
@@ -732,6 +736,7 @@ void te_apply_tick_effects(TaudEngine *e)
 {
     int vi, i;
 
+    te_fx_tick(e);
     invert_loop_tick(e);
     funk_repeat_tick(e);
 
@@ -846,6 +851,15 @@ void te_apply_tick_effects(TaudEngine *e)
         }
 
         if (!restarted) retrigger_tick(e, voice, vi);
+
+        if (e->fx != NULL) {        /* what an effector's controls make of the note */
+            double gain = te_fx_gain(e, vi);
+            pitchToMixer = dclamp(pitchToMixer + te_fx_pitch(e, vi), 0x20, 0xffff);
+            if (gain != 1.0) {
+                int base = voice->tremorOn != 0 || voice->tremoloActive ? voice->rowVolume : voice->noteVolume;
+                voice->rowVolume = iclamp((int)js_round(base * gain), 0, e->volMax);
+            }
+        }
 
         voice->pitchModDelta = pitchToMixer - voice->noteVal;
         compose_voice(e, voice, pitchToMixer);

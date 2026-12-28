@@ -21,6 +21,7 @@ export const {
   available,
   writeAutosave, listAutosaves, readAutosave, removeAutosave,
   writeKeymap, listKeymaps, readKeymap, removeKeymap,
+  writeEffector, listEffectors, readEffector, removeEffector,
   writeSoundfont, readSoundfontIndex, writeSoundfontIndex, listSoundfonts, soundfontFile, soundfontSource, removeSoundfont,
   soundfontStoreBase, adoptSoundfont,
   writeInstrumentPack, readInstrumentIndex, writeInstrumentIndex, listInstrumentPacks, instrumentPackFile,
@@ -39,7 +40,7 @@ export function validName(name) {
 
 /** Where a store's files are, as the person would write it, or null (a
  *  browser: nowhere a person can see). `store`: "projects", "soundfonts",
- *  "keymaps", "instruments". */
+ *  "keymaps", "instruments", "effectors". */
 export function location(storeName) {
   return native.enabled ? native.location(storeName) : null;
 }

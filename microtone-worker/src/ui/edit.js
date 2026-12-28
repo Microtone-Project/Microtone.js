@@ -938,6 +938,11 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
     if (key.length === 1 && ":!#$%@^/".includes(key)) {
       return { fields: { [opKey]: 0x80 + key.charCodeAt(0) }, advanceNib: true };
     }
+    // Shift and a letter: the project's own effector of that letter (item 512),
+    // written in lower case. A plain letter is the effect of that name.
+    if (ev.shiftKey && /^[a-z]$/i.test(key)) {
+      return { fields: { [opKey]: 0x80 + key.toLowerCase().charCodeAt(0) }, advanceNib: true };
+    }
     const d = base36Digit(key);
     if (d < 0) return null;
     return { fields: { [opKey]: d }, advanceNib: true }; // move into the arg nibbles

@@ -79,6 +79,8 @@ export function loadIntoEngine(eng, doc, songIndex = 0) {
   eng.setReleases(doc.releases?.bytes ?? null, doc.releases?.names ?? null);
   // …and what the instruments make of their lanes' controllers (§9.25), likewise.
   eng.setInstMods(doc.instMods?.bytes ?? null, doc.instMods?.names ?? null);
+  // …and the project's effectors (§9.26).
+  eng.setEffectors(doc.effectors ?? null);
 }
 
 /** Render up to `seconds`; returns U8 device output + f32 mix-bus tap. */

@@ -485,6 +485,8 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 te_apply_tick_effects(e);
             }
         }
+        /* An effector's steps fall where they fall, on a tick or between two. */
+        if (e->fx != NULL) te_fx_frame(e, spt);
         /* PSG quarter ticks (§5.5.4): the tick pass ran the first; each later
          * quarter runs at the first frame inside it, while a PSG pair sounds.
          * (The JS cuts its spans there; one frame at a time is the same.) */
@@ -516,7 +518,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 voice->faderCur = voice->fader; voice->faderAim = voice->fader; voice->faderLeft = 0;
             }
             /* Muted, and the fader's glide down has finished: frozen. */
-            if (!voice->active || (voice->fader == 255 && voice->faderCur == 255)) continue;
+            if (!voice->active || voice->fxKey || (voice->fader == 255 && voice->faderCur == 255)) continue;
             inst = &e->instruments[voice->instrumentId];
             te_advance_sample_mod_extended(e, voice, spt);
             readRate = voice->currentPlaybackRate;
@@ -766,7 +768,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
         bool sounding = false;
         for (vi = 0; vi < TOTAL_VOICES && !sounding; vi++) sounding = e->voices[vi].active;
         for (i = 0; i < e->bgCount && !sounding; i++) sounding = e->bg[i]->active;
-        if (!sounding) e->jamActive = false;
+        if (!sounding && !te_fx_waiting(e)) e->jamActive = false;
     }
     return true;
 }

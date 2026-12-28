@@ -527,6 +527,8 @@ export class AudioSystem {
     this.setReleases(doc.releases ?? null);
     // What the instruments make of their lanes' controllers (§9.25) — likewise.
     this.setInstMods(doc.instMods ?? null);
+    // The project's effectors (§9.26) — likewise.
+    this.setEffectors(doc.effectors ?? null);
 
     for (const entry of doc.ixmp) {
       const bytes = entry.blob.slice().buffer;
@@ -665,6 +667,11 @@ export class AudioSystem {
     const copy = (b) => (b && b.length > 0 ? Uint8Array.from(b).buffer : null);
     this._post({ t: CMD.SET_INST_MODS, bytes: copy(mods?.bytes), names: copy(mods?.names) });
   }
+  /** The project's effectors, the commands a … z (file format §9.26): the
+   *  `PEfc` payload, or null. A note one is playing goes on under the new one. */
+  setEffectors(bytes) {
+    this._post({ t: CMD.SET_EFFECTORS, bytes: bytes && bytes.length > 0 ? Uint8Array.from(bytes).buffer : null });
+  }
   /** Item 217: meter one instrument's bus for the Mixing tab (slot < 0 = off),
    *  in `seat` — one per split pane, so each pane's copy of the tab meters its
    *  own instrument. Costs nothing while off; the tab turns its seat off when
@@ -676,6 +683,9 @@ export class AudioSystem {
   resetParams(ph = 0) { this._post({ t: CMD.RESET_PARAMS, ph }); }
   resetSampleFxState(ph = 0) { this._post({ t: CMD.RESET_SAMPLE_FX_STATE, ph }); }
   jamNote(ph, voice, note, inst, audition = false) { this._post({ t: CMD.JAM_NOTE, ph, voice, note, inst, audition }); }
+  /** Audition a note through effector `letter` (0…25) with an argument, until its
+   *  key is lifted (jamRelease): the Effectors view's piano. */
+  jamEffector(ph, voice, note, inst, letter, arg = 0, vol = -1) { this._post({ t: CMD.JAM_EFFECTOR, ph, voice, note, inst, vol, letter, arg }); }
   /** Preview the exact pooled sample `spec` (ptr/len/rate/loop), no zone lookup (bug #65). */
   jamSample(ph, voice, note, spec) { this._post({ t: CMD.JAM_SAMPLE, ph, voice, note, spec }); }
   jamStop(ph = 0) { this._post({ t: CMD.JAM_STOP, ph }); }

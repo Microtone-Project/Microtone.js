@@ -464,6 +464,12 @@ TaudError te_parse_taud(const uint8_t *file, size_t len, TaudDoc *doc)
             doc->inamLen = sec->len;
         }
     }
+    /* …the project's effectors (§9.26)… */
+    sec = find_sec(secs, nSecs, "PEfc");
+    if (sec != NULL) {
+        doc->effectorsOff = sec->off;
+        doc->effectorsLen = sec->len;
+    }
     /* …and the release triggers (§9.22): which instrument a note sounds as
      * it is let go, guarded by the instruments' names. */
     sec = find_sec(secs, nSecs, "IRel");
@@ -546,4 +552,5 @@ void te_load_into_engine(TaudEngine *e, const TaudDoc *doc, int songIndex)
     /* …and what they make of the lanes' controllers, likewise (§9.25). */
     te_set_mods(e, doc->modsLen > 0 ? doc->projData + doc->modsOff : NULL, doc->modsLen,
                 doc->inamLen > 0 ? doc->projData + doc->inamOff : (const uint8_t *)"", doc->inamLen);
+    te_set_effectors(e, doc->effectorsLen > 0 ? doc->projData + doc->effectorsOff : NULL, doc->effectorsLen);
 }

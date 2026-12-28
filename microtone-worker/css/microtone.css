@@ -1165,6 +1165,9 @@ select, input[type="range"] {
 .topbar .transport-controls button:last-child { border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .transport-controls .btn-ico { display: block; margin: auto; }
 .transport-controls button.on { z-index: 1; }
+/* The keys share their edges, so the one on top shows its whole border: ▶ over
+   an armed ●, and over a neighbour under the pointer (.mst-seg's hover is 2). */
+.transport-controls .play.on { z-index: 3; }
 .play.on {
   color: var(--ok-fg);
   border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--ok-bg));
@@ -4620,6 +4623,170 @@ button.nota-assign { font-size: 0.85rem; }
 .adv-head button:not(:last-child),
 .nota-tools button:not(:last-child),
 .wave-shapes button:not(:last-child) { margin-right: 3px; }
+
+/* ── the Effectors view (item 512) ──
+   The rail is the Keymap view's; the panels are the Mixing tab's units. */
+.fx-view {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  overflow: hidden;
+}
+.fx-view [hidden] { display: none; }
+.fx-main {
+  overflow-y: auto;
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.fx-main > * { flex: 0 0 auto; min-width: 0; }
+.fx-empty { padding: 2rem; max-width: 34rem; }
+.fx-libhead { margin-top: 1rem; }
+.fx-letter { font-family: var(--cv-font); min-width: 0.8rem; color: var(--accent-2); }
+.keymap-item.active .fx-letter { color: inherit; }
+.fx-bar, .fx-line, .fx-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.6rem; }
+.fx-bar { font-size: 0.85rem; }
+.fx-cmd { font-family: var(--mono-font); margin-right: -0.4rem; }
+.fx-tune { display: inline-flex; align-items: center; gap: 0.4rem; }
+.fx-bar button.on { color: var(--ok-fg); background: var(--ok-bg); }
+.fx-unit .mst-unit-body { gap: 0.45rem; padding: 0.5rem; }
+.fx-about { font-size: 0.8rem; }
+.fx-line { font-size: 0.82rem; color: var(--dim); }
+.fx-lab { flex: 0 0 4.2rem; }
+.fx-moved { font-family: var(--mono-font); font-size: 0.75rem; color: var(--accent-2); border: 1px solid var(--accent-2); border-radius: var(--radius-sm); padding: 0 0.25rem; }
+.fx-unit .chord-bar { font-size: 0.82rem; color: var(--dim); margin: 0; }
+.fx-unit .chord-bar .chord-bar-field:first-child { flex: 0 1 auto; }
+.fx-num { display: inline-flex; align-items: center; gap: 0.35rem; }
+.fx-num .mt-spin { width: 6.6rem; }
+.fx-group { display: flex; flex-direction: column; gap: 0.35rem; }
+.fx-more { font-size: 0.82rem; color: var(--dim); }
+.fx-more-head { display: flex; align-items: center; gap: 0.3rem; }
+.fx-more > .fx-group { padding: 0.35rem 0 0.2rem 1.1rem; }
+.fx-text, .fx-pick {
+  box-sizing: border-box;
+  background: var(--panel-2);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.12rem 0.3rem;
+  font-family: var(--mono-font);
+  font-size: 0.82rem;
+  text-align: center;
+}
+.fx-pick { font-family: var(--ui-font); width: 100%; }
+.fx-text:focus, .fx-pick:focus { outline: none; border-color: var(--accent); }
+
+/* As many to a row as the scale asks for, or as fit. */
+.fx-keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(2.9rem, calc(100% / var(--n) - 2px)), 1fr)); gap: 2px; }
+.fx-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.25rem 0;
+  overflow: hidden;
+  font-size: 0.78rem;
+  border-radius: var(--radius-sm);
+  touch-action: none;
+}
+.fx-key.active { border-color: var(--accent); }
+.fx-mark { width: 70%; height: 3px; background: transparent; }
+.fx-mark.degree { background: var(--accent-2); }
+.fx-mark.note { background: var(--accent); }
+.fx-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(27rem, 100%), 1fr)); gap: 0.25rem 0.5rem; }
+.fx-note { display: flex; align-items: center; gap: 0.45rem; font-size: 0.82rem; color: var(--dim); }
+.fx-note.off > :not(:first-child) { opacity: 0.45; }
+.fx-note .cv-glyph { min-width: 3.2rem; }
+.fx-cents { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.fx-layer {
+  display: grid;
+  grid-template-columns: 3.2rem 2.6rem 2.6rem 2.6rem 8.2rem 2.6rem 2.2rem 2.2rem 7rem 2.6rem 2.6rem 1.8rem;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.12rem 0;
+}
+.fx-layer.head { color: var(--dim); font: 0.72rem var(--ui-small-font); text-align: center; }
+.fx-layer.off > :not(:first-child) { opacity: 0.45; }
+.fx-del { padding: 0 0.4rem; }
+.fx-group > button { align-self: flex-start; }
+.fx-beats {
+  position: relative;
+  margin: 0.1rem 5px 0.1rem 47px;
+  background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px calc(100% / var(--rows)));
+}
+.fx-beatline { position: relative; height: 1.5rem; border-bottom: 1px solid var(--border); }
+.fx-beatline.off { opacity: 0.25; }
+.fx-beat {
+  position: absolute;
+  top: 0.3rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  min-height: 0;
+  margin-left: -0.45rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--dim);
+  background: var(--panel);
+  box-shadow: none;
+}
+.fx-beat.hit { background: var(--fg); border-color: var(--fg); }
+.fx-beat.hit.out { background: var(--panel); border-style: dashed; }
+.fx-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); visibility: hidden; pointer-events: none; }
+.fx-now.on { visibility: visible; }
+
+.fx-roll, .fx-strip { display: block; width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: crosshair; touch-action: none; }
+.fx-roll { height: 11rem; }
+.fx-strip { height: 4.2rem; }
+.fx-table {
+  background: var(--cv-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--cv-font);
+  font-size: 0.85rem;
+  outline: none;
+  overflow-x: auto;
+}
+.fx-table:focus { border-color: var(--accent); }
+.fx-row {
+  display: grid;
+  grid-template-columns: 1.5rem 2.6rem 2.6rem 2.6rem 2.6rem 3rem 2.6rem 2.6rem 2.6rem 2.6rem 3rem 3rem minmax(8rem, 1fr);
+  column-gap: 0.5rem;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.4rem;
+}
+.fx-table.no-chance .c-chance, .fx-table.no-throw .c-throw { visibility: hidden; }
+.fx-row.head { color: var(--dim); font: 0.72rem var(--ui-small-font); border-bottom: 1px solid var(--border); }
+.fx-row.head span { text-align: center; white-space: nowrap; }
+.fx-row.head .fx-l { text-align: left; }
+.fx-row.beat { background: var(--cv-row-beat); }
+.fx-row.play { background: var(--cv-playhead); }
+.fx-idx, .fx-at { color: var(--dim); }
+.fx-at { text-align: right; opacity: 0.7; }
+.fx-cell { text-align: center; color: var(--dim); cursor: text; }
+.fx-cell.typed { color: var(--fg); font-weight: 700; }
+.fx-cell.cur { outline: 1px solid var(--dim); }
+.fx-table:focus .fx-cell.cur { outline: 2px solid var(--accent); }
+.fx-sounds { display: flex; gap: 0.25rem; overflow: hidden; white-space: nowrap; opacity: 0.75; }
+.fx-row.out .fx-cell, .fx-row.out .fx-sounds { opacity: 0.4; }
+.fx-foot { font-size: 0.82rem; color: var(--dim); }
+.fx-foot .fx-typed { flex: 1 1 12rem; }
+.fx-foot button:disabled { opacity: 0.4; }
+.fx-by { display: grid; grid-template-columns: repeat(auto-fill, 14.5rem); gap: 0.35rem 1rem; color: var(--dim); font-size: 0.82rem; }
+.fx-by .fx-num > span:first-child { flex: 1; text-align: right; }
+.fx-arg { border-top: 1px solid var(--border); padding-top: 0.35rem; }
+.fx-arg > .fx-line > .fx-lab { flex-basis: 1rem; font-family: var(--mono-font); color: var(--fg); }
+.fx-says { font-variant-numeric: tabular-nums; }
+.fx-graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: 0.6rem 1rem; padding: 0.35rem 0 0.4rem 1.1rem; }
+.fx-graphside { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.fx-graphname { color: var(--fg); font-weight: 600; }
+.fx-graph { display: block; width: 100%; height: 10rem; border: 1px solid var(--border); border-radius: var(--radius-sm); touch-action: none; }
+@media (max-width: 60rem) { .fx-view { grid-template-columns: 11rem minmax(0, 1fr); } .fx-notes { grid-template-columns: 1fr; } }
 
 /* ══════════════════════════════════════════════════════════════════════
  *  PLASTIC LAYER — "Microtone: Analogue Warmth Edition"

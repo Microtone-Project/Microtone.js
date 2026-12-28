@@ -33,8 +33,9 @@ import {
 import {
   transposePatternNotes, transposeUnitKeys, pitchTablePresets, gridDelta,
 } from "../../core/tuning/pitchtables.js";
-import { FX_INFO, fxName, fxArg } from "./palette.js";
+import { FX_INFO, fxChoices, fxName, fxArg } from "./palette.js";
 import { BPM_HI, BPM_SET_LO, tempoArg, tempoOfArg } from "../doc/songflow.js";
+import { letterOfOp } from "../doc/effectors.js";
 import { planInterpolate, INTERP_SHAPES, PITCH_MODES } from "../doc/interpolate.js";
 import { soundControlKind, agreedKind } from "../doc/instcontext.js";
 import { harmoniseSongNotes } from "../doc/harmonise.js";
@@ -310,6 +311,8 @@ async function interpolateTool(ctx) {
     lanes, readCell, kinds, wide,
     instKind: (slot) => soundControlKind(instruments, slot),
     leadKinds: lanes.map((_, k) => agreedKind(instruments, ctx.leadInsts?.[k] ?? [])),
+    // …and a letter's digits are what its effector shares out.
+    allocOf: (op) => store.doc.effectors().get(letterOfOp(op))?.args.alloc ?? null,
   };
   const probe = planInterpolate(base);
   if (probe.usable === 0) { showAlert(t("interp.needTwo")); return false; }
@@ -590,18 +593,18 @@ async function fxFillTool(ctx) {
   const slot = fxSlot(ctx);
   if (!slot) return false;
   const seed = anchorFx(ctx, slot);
-  const seedOp = FX_INFO[seed.op] ? seed.op : 0;
+  const ops = fxChoices(ctx.store.doc.effectors(), seed.op);
+  const seedOp = ops.some((o) => o.op === seed.op) ? seed.op : 0;
   const seedArg = seedOp ? seed.lo | (seed.hi << 8) : 0;
-  const ops = Object.keys(FX_INFO).map(Number);
   const result = await showModal({
     title: t("fxfill.title"),
     body: t("fxfill.body", { scope: ctx.scope }),
     fields: [
       { name: "op", label: t("fxfill.effect"), type: "select", value: String(seedOp),
         options: [{ value: "0", label: t("fxfill.none") },
-          ...ops.map((op) => ({ value: String(op), label: `${FX_INFO[op].l} — ${fxName(FX_INFO[op])}` }))],
+          ...ops.map((o) => ({ value: String(o.op), label: o.label }))],
         hints: Object.fromEntries([["0", t("fxfill.noneHint")],
-          ...ops.map((op) => [String(op), fxArg(FX_INFO[op])])]) },
+          ...ops.map((o) => [String(o.op), o.hint])]) },
       { name: "arg", label: t("fxfill.arg"),
         value: seedArg.toString(16).toUpperCase().padStart(4, "0"),
         enabledWhen: { field: "op", not: "0" } },

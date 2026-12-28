@@ -1332,7 +1332,7 @@ If your samples are already pre-tuned for your system, leave the project's tunin
 
 ### 9.8 Reading Project Data on a device that ignores it
 
-Nothing in Project Data is required to play a song correctly, with nine exceptions that a conforming *player* **MUST** honour:
+Nothing in Project Data is required to play a song correctly, with ten exceptions that a conforming *player* **MUST** honour:
 
 - `xHDR`, because it changes the cue stride.
 - `Ixmp`, because it changes which samples an instrument plays.
@@ -1343,6 +1343,7 @@ Nothing in Project Data is required to play a song correctly, with nine exceptio
 - `IRel`, because it is the sounds a note makes as it is let go ([§9.22](#9-22-irel-release-triggers)).
 - `ILup`, because it is the loops a sample plays ([§9.23](#9-23-ilup-sample-loops)): a reader without it plays the one loop the sixteen-bit fields keep, and a sample longer than 65535 frames cut short.
 - `IMod`, because it is which of an instrument's sounds play under the lane's controllers, and what those controllers move ([§9.25](#9-25-imod-lane-controllers)).
+- `PEfc`, because it is what the commands `a`…`z` play ([§9.26](#9-26-pefc-effectors)).
 
 Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
 
@@ -2101,6 +2102,213 @@ A curve is a SoundFont modulator's: bits 0…1 the type (0 linear, 1 concave, 2 
 
 An entry of a version a reader does not know, or with a reserved bit set in its header, has a meaning it cannot know: it **MUST** stop reading the section there, keeping the entries before it. An item of a kind it does not know, it **MUST** pass over; a condition on a source it does not know never holds, and a route from one does nothing. Two entries naming one instrument are **INVALID**, and the first stands.
 
+### 9.26 `PEfc` — effectors
+
+What the commands `a`…`z` do ([Note Effects](TAUD_NOTE_EFFECTS.md#a-xxxx-z-xxxx-play-the-note-through-effector-a-z)): the project's **effectors**, each a chord, a table of steps, echoes, and what the command's argument moves. How one is played is [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors); this is where it is kept. Project-scoped: the patterns name them, so a `.tpif` carries the section and a `.tsii` does not.
+
+Entries follow one another, each opening with its own whole size:
+
+| Type | Field |
+|---|---|
+| `U32` | **Size** of the whole entry, this field included |
+| `U8` | Version: 1 |
+| `U8` | The letter, in ASCII: `$61`…`$7A` |
+| `U8` | What it acts on: 0, the note its command stands beside. 1 (the lane), 2 (a mixing block), 3 (the song) and all others are **RESERVED** |
+| `U8` | **RESERVED** (0) |
+| blocks | To the end of the entry, each: `FourCC` name, `U32` payload size (the common bytes included), then the payload |
+
+Every payload begins with four **common bytes**:
+
+| Offset | Type | Field |
+|---|---|---|
+| +0 | `U8` | The block's version: 0 for every block defined here |
+| +1 | `U8` | Bit 0: the block **must be understood**; the rest **RESERVED** (0) |
+| +2 | `U16` | The block's flags; those not listed with it are **RESERVED** (0) |
+
+| Block | Holds |
+|---|---|
+| `name` | Its name |
+| `scal` | The scale its degrees are counted in |
+| `args` | What the argument's digits move |
+| `chrd` | The chord |
+| `step` | The steps, and the even clock |
+| `poly` | The polyrhythm |
+| `dice` | The dice |
+| `echo` | The echo |
+
+A block that is not there is one **switched off**: no chord, no steps, no dice, no echo, controls that move nothing, and a scale without degrees. The seed is then 1, for the shuffled order draws on it whether or not the dice are thrown. A writer **MUST** write every block that is switched on, and `dice` where the seed is another, and **MAY** leave out the rest. The order of the blocks does not matter; two of one name in an entry are **INVALID**.
+
+**What a reader does not know.** The bit *must be understood* says what an effector is without the block. A writer **MUST** set it where the effector would sound otherwise, and so on every block here but `name`.
+
+- A block of an unknown name or version whose bit is **clear** is passed over by its size. An editor **MUST** write it back as it came.
+- A block of an unknown name or version whose bit is **set** makes the whole entry one that cannot be read.
+- So do an unknown entry version, a set **RESERVED** bit or field, a number that a list below does not have (but for what a control moves), a size other than what the block's counts make, and an **INVALID** entry.
+
+A reader **MUST** pass over an entry it cannot read by its size, and play its letter as one without an effector; an editor **SHOULD** write such an entry back as it came. Quantities outside their range are clamped. Two entries for one letter are **INVALID**, and a reader takes the first it can read.
+
+Offsets below are within the payload, so +0…+3 are the common bytes.
+
+**`name`** (4 + *m* bytes): the name in UTF-8, from +4 to the block's end.
+
+**`scal`** (12 + 4 × *n* bytes)
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U32` | The scale's period, in 65536-TET steps |
+| +8 | `U16` | *n*, the scale's degrees |
+| +10 | `U16` | **RESERVED** (0) |
+| +12 | `U32 × n` | The degrees |
+
+The scale is the notation the effector was written in. A degree is its distance from the period's beginning in 65536-TET steps, ascending from 0, laid from C4 (`$50000`) both ways. It is the effector's own, so that one keeps its meaning in another song. With *n* 0 a degree is one 65536-TET step.
+
+**`args`** (8 + 40 × *n* bytes)
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | How the argument's digits are shared out: 0 `$AAAA`, 1 `$AAAB`, 2 `$AABB`, 3 `$AABC`, 4 `$ABCD` |
+| +5 | `U8` | *n*, the controls that follow, 0…4: A, B, C and D. One that is not there moves nothing |
+| +6 | `U16` | **RESERVED** (0) |
+| +8 | `Byte[40] × n` | The controls |
+
+A **control** is 40 bytes. Its numbers past the first eight bytes are fixed-point, sixteen bits of fraction; the formula is [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors)'s:
+
+| Type | Field |
+|---|---|
+| `U16` | What it moves (below); 0 for nothing |
+| `U16` | Which one, where there are several of what it moves; 0 for all that are defined here |
+| `U8` | Bit 0: it is turned round; the rest **RESERVED** (0) |
+| `U8` | The curve *f*: 0 straight, 1 exponential, 2 power, 3 an S |
+| `U8` | The curve it wears off along, *f′* |
+| `U8` | **RESERVED** (0) |
+| `U32` | *g* |
+| `S32`, `S32` | *Start* and *end*: the values of its digits, 0…1, it runs between |
+| `S32`, `S32` | *From* and *to*: its result at the one and at the other, counted as below |
+| `U32` | *g′* |
+| `U32`, `U32` | *Hold* and *over*: the ticks it stands before it wears off, and the ticks that takes; *over* 0 is never |
+
+| Number | It moves | Counted in |
+|---|---|---|
+| 1 | The note's pitch | cents |
+| 2 | The note's volume | per cent |
+| 3 | The note's pan | −128…128 |
+| 4 | The filter's cutoff | cents |
+| 5 | The filter's resonance | centibels |
+| 8, 9 | The key, before its chord: by degrees; by periods | degrees; periods |
+| 10, 11 | The chord's inversion; the strum | 0…6; ticks |
+| 16, 17 | The order; its octaves | as `step` +4 and +5 |
+| 18 | The speed | per cent |
+| 19, 20 | The gate; the swing | per cent |
+| 21, 22, 23 | The bend; how far the volume moves; the pan's width | as `step` +15, +17 and +19 |
+| 24, 25 | How far the dice are thrown; the chance that a step sounds | per cent |
+| 28, 29, 30, 31 | The throw; the repeats; their fall; their pitch | as `echo` +4, +5, +6 and +12 |
+
+Any other number, or any other *which one*, moves nothing, and an editor **MUST** keep both as they came.
+
+**`chrd`** (8 + the chords' bytes). Flags: bit 0, it plays a chord; bit 1, the chord keeps to the scale.
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | Strum: ticks from each note of a chord to the next |
+| +5 | `U8` | *c*, the chords |
+| +6 | `U16` | **RESERVED** (0) |
+| +8 | chord × *c* | The chords |
+
+A **chord** is an 8-byte header and up to six notes of 12 bytes:
+
+| Type | Field |
+|---|---|
+| `U8` | For whom: 0 every key, 1 one degree of the scale in every octave, 2 one key |
+| `U8` | Notes, 0…6 |
+| `U16` | The degree, where it is for one |
+| `U32` | The key's pitch, in 65536-TET steps, where it is for one key |
+
+| Type | Field |
+|---|---|
+| `U8` | Bit 0: the note is on; bit 1: its distance is counted in degrees of the scale; the rest **RESERVED** (0) |
+| `U8` | How it was typed, for an editor: 0 a just interval, 1 degrees, 2 a ratio, 3 cents or steps |
+| `S8` | Octaves added |
+| `U8` | Its volume, as a part of 255 |
+| `S32` | Its distance from the key, in 65536-TET steps or in degrees |
+| `U16`, `U16` | The ratio it was typed as, for an editor |
+
+**`step`** (24 + 16 × *t* bytes). Flags: bit 0, it plays steps; bit 1, the steps loop; bit 2, it strikes on whole ticks.
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | Order: 0 up, 1 down, 2 up and down, 3 as written, 4 shuffled, 5 all at once, 6 held |
+| +5 | `U8` | Octaves the order runs over, 1…4 |
+| +6 | `U8` | Length in steps, 1…64; 0 to fit the order |
+| +7 | `U8` | Gate, 1…100 per cent |
+| +8 | `U16` | Swing: where a pair's second step falls, in 1/65536 of the pair; `$8000` is straight |
+| +10 | `U16`, `U16` | An even step's length, as numerator and denominator, neither 0 |
+| +14 | `U8` | …and its unit of time: 0 rows, 1 ticks, 2 milliseconds |
+| +15 | `S8` | Bend, −100…100: below 0 the phrase speeds up as it goes |
+| +16 | `U8`, `U8` | Volume across the phrase: 0 level, 1 rising, 2 falling, 3 alternating; by 0…100 per cent |
+| +18 | `U8`, `U8` | Pan across the phrase: 0 still, 1 left and right, 2 left to right, 3 there and back; width 0…100 per cent |
+| +20 | `U16` | *t*, the typed rows |
+| +22 | `U16` | **RESERVED** (0) |
+| +24 | `Byte[16] × t` | The typed rows |
+
+**`poly`** (12 + 20 × *l* + 16 × *t* bytes). Flags: bit 0, the steps are the polyrhythm's and not even; it says nothing unless `step` plays steps.
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | The cycle's unit of time, as `step` +14 |
+| +5 | `U8` | *l*, the layers, 0…6 |
+| +6 | `U16`, `U16` | The cycle, as numerator and denominator, neither 0 |
+| +10 | `U16` | *t*, the typed rows |
+| +12 | `Byte[20] × l` | The layers |
+| +12 + 20*l* | `Byte[16] × t` | The typed rows |
+
+A **layer** is 20 bytes:
+
+| Type | Field |
+|---|---|
+| `U8` | Bit 0: it is on; the rest **RESERVED** (0) |
+| `U8` | Beats in the cycle, 1…32 |
+| `U8` | How many are struck |
+| `U8` | The turn |
+| `U8` | What it plays: a note code (below), or `$FC` the next of the order, `$FB` an order of its own |
+| `S8` | Octaves |
+| `U8`, `U8` | Volume; pan, `$80` the note's own |
+| `U16` | Swing, as `step` +8 |
+| `S8`, `S8` | Late, in per cent of a beat; drift, in per cent of a beat a cycle |
+| `U32`, `U32` | Bit *i*: beat *i* is marked; and whether it is then struck |
+
+A **typed row**, of either block, is 16 bytes. Only the columns whose bit is set are typed; the others are the knobs' to write, and their fields mean nothing:
+
+| Type | Field |
+|---|---|
+| `U8`, `U8` | Its place: a layer, 0…5, and a beat, 0…31; in `step`, 0 and a step, 0…63 |
+| `U16` | The columns typed, bits 0…9: note, octave, degrees, cents, volume, pan, gate, late, chance, throw; the rest **RESERVED** (0) |
+| `U8` | Note: `$00`…`$EF` a note of the chord, 0 the lowest; `$FD` a rest, `$FE` a hold, `$FF` all of them |
+| `S8`, `S8` | Octave; degrees |
+| `U8`, `U8` | Volume; pan |
+| `U8`, `S8`, `U8` | Gate, 1…100; late, −90…95; chance, 0…100 |
+| `S16` | Cents |
+| `U8` | Throw, 0…100 |
+| `U8` | **RESERVED** (0) |
+
+**`dice`** (28 bytes). Flags: bit 0, the dice are thrown; bit 1, they wander from step to step; bit 2, a new throw each time round.
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | The chance that a step sounds, 0…100 |
+| +5 | `Byte[3]` | **RESERVED** (0) |
+| +8 | `U32` | The seed, of the shuffled order too |
+| +12 | `U16[8]` | How far each way they move the note, the octave, the degree, the cents, the volume, the pan, the gate and the lateness |
+
+**`echo`** (16 bytes). Flags: bit 0, it echoes; bit 1, echoes go left and right in turn.
+
+| Offset | Type | Field |
+|---|---|---|
+| +4 | `U8` | How much of every note is thrown, 0…100 |
+| +5 | `U8`, `U8` | Repeats, 0…32; each one's volume as a part of the last, 0…100 per cent |
+| +7 | `U8` | The delay's unit of time, as `step` +14 |
+| +8 | `U16`, `U16` | The delay, as numerator and denominator, neither 0 |
+| +12 | `S16` | How much higher each repeat is, in cents |
+| +14 | `U16` | **RESERVED** (0) |
+
 ## 10. Validity checklist
 
 A writer producing a file that any conforming reader will accept must satisfy all of the following.
@@ -2130,6 +2338,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - Every `IRel` entry names a distinct instrument and has no reserved bit set, and no release instrument has a release instrument of its own ([§9.22](#9-22-irel-release-triggers)).
 - Every `ILup` entry names a distinct record or patch, has no reserved bit set, version 0 or a later one, at most 8 loops each ending after its start and within the sample, and carries the guard of the fields it replaces ([§9.23](#9-23-ilup-sample-loops)).
 - Every `IMod` entry names a distinct instrument, has no reserved bit set and is version 0 or a later one; every item's lowest value, pitch and volume is at or below its highest, and no value is above 127 nor a volume above 63 ([§9.25](#9-25-imod-lane-controllers)).
+- Every `PEfc` entry has the size of what it holds, version 1 or a later one, no reserved bit set, a letter of its own, `a`…`z`, and no two blocks of one name, each of the size its counts make; its scale's degrees ascend from 0 and stay below its period, which is not 0; no denominator is 0; and every typed row has a place of its own ([§9.26](#9-26-pefc-effectors)).
 - No `nota` definition with an interval system sets the spelled bit ([§9.7](#9-7-nota-custom-notation-definitions)).
 
 ## 11. Version history
@@ -2188,3 +2397,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-17 | `IMix` LFO waveform 6, **smooth random** ([§9.15](#9-15-imix-instrument-mixing-chains), [Engine Spec §12.4](TAUD_ENGINE_SPEC.md#12-4-instrument-mixing-chains)). A reader that predates it finds the waveform undefined and drops the block as invalid, so the instruments play dry there |
 | 2026-12-22 | `xVer` — the application that last saved the file, and its version ([§9.24](#9-24-xver-saving-application)), so that a reader that fails on a file can say it comes from a later version. Nothing a player reads changed |
 | 2026-12-23 | `IMod` — lane controllers ([§9.25](#9-25-imod-lane-controllers), [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers)): the values of a lane's controllers at which a layer or a release sounds, and what the controllers move; the ninth Project-Data section a player must honour. Six effect commands set the controllers, `!`, `#`, `$`, `%`, `@` and `^`, in opcode bytes that were unassigned (`$A1`, `$A3`, `$A4`, `$A5`, `$C0`, `$DE`). A file without the section or the commands is unchanged |
+| 2026-12-28 | `PEfc` — effectors ([§9.26](#9-26-pefc-effectors), [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors)): what the commands `a`…`z` do, a chord, a table of steps, echoes and what an argument moves; the tenth Project-Data section a player must honour. Its commands take the opcode bytes `$E1`…`$FA`, which were unassigned. A file without the section or the commands is unchanged |

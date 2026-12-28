@@ -34,6 +34,18 @@ export class JamKeyboard {
     /** Round-robin cursor into the bank, so a re-struck key takes a fresh
      *  voice instead of the one still ramping out under it. */
     this._nextSlot = 0;
+    /** While the Effectors view is shown: () → {letter, arg} the keys play
+     *  through, or null; and who is told of a key struck and lifted. */
+    this.effector = null;
+    this.onStrike = this.onLift = null;
+  }
+
+  /** A key's note on the bank: plain, or through the effector being worked on. */
+  _sound(id, voice, note, audition) {
+    const fx = this.effector?.();
+    if (fx) this.store.audio?.jamEffector(0, voice, note, this.currentInst, fx.letter, fx.arg);
+    else this.store.audio?.jamNote(0, voice, note, this.currentInst, audition);
+    this.onStrike?.(id, note);
   }
 
   /**
@@ -45,7 +57,7 @@ export class JamKeyboard {
    */
   get chording() {
     const view = this.store.view;
-    if (view === "samples" || view === "instruments") return true;
+    if (view === "samples" || view === "instruments" || view === "effectors") return true;
     return !this.store.record;
   }
 
@@ -88,14 +100,13 @@ export class JamKeyboard {
     if (repeat || this.held.has(code)) return true;
     const voice = this._takeVoice();
     this.held.set(code, voice);
-    const audio = this.store.audio;
-    if (audio) {
+    if (this.store.audio) {
       const note = keymapNote(this.keymap, code, this.octave, this.preset(), null, this.transpose);
       // Pure audition on the DOM views (Instruments/Samples) may snap a strict
       // metainstrument to a note it can actually sound (item 51); note-entry
       // views keep the exact pitch.
       const audition = this.store.view === "instruments" || this.store.view === "samples";
-      audio.jamNote(0, voice, note, this.currentInst, audition);
+      this._sound(code, voice, note, audition);
     }
     return true;
   }
@@ -155,7 +166,7 @@ export class JamKeyboard {
       this.held.set(id, voice);
     }
     const audition = this.store.view === "instruments" || this.store.view === "samples";
-    this.store.audio?.jamNote(0, voice, note, this.currentInst, audition);
+    this._sound(id, voice, note, audition);
   }
 
   /** …and its release: at once, since MIDI has no phantom repeats to wait out. */
@@ -169,9 +180,10 @@ export class JamKeyboard {
   allUp() {
     for (const code of this.releasing.keys()) clearTimeout(this.releasing.get(code));
     this.releasing.clear();
-    const sounding = this.held.size > 0;
+    const sounding = this.held.size > 0, held = [...this.held.keys()];
     this.held.clear();
     if (sounding) this.store.audio?.jamStopVoice(0, -1);
+    if (this.onLift) for (const id of held) this.onLift(id);
   }
 
   _release(code) {
@@ -183,6 +195,7 @@ export class JamKeyboard {
     if (voice !== undefined && !this._sounding(voice)) {
       this.store.audio?.jamRelease(0, voice);
     }
+    this.onLift?.(code);
   }
 
   _cancelRelease(code) {

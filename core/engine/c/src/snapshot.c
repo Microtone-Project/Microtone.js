@@ -28,7 +28,12 @@ static float voice_eff_volume_at(const TaudVoice *v, int fader)
     return (float)(ev < 0 ? 0 : ev > 1 ? 1 : ev);
 }
 
-static float voice_eff_volume(const TaudVoice *v) { return voice_eff_volume_at(v, v->fader); }
+/* Lane vi's: that of the voice that speaks for it, through the lane's fader. */
+static float lane_eff_volume(const TaudEngine *e, int vi, const TaudVoice *v)
+{
+    const TaudVoice *s = te_display_voice(e, vi, v);
+    return s != NULL ? voice_eff_volume_at(s, v->fader) : 0.0f;
+}
 
 /* The fader the mixer hears a voice through: its own, or — a background voice
  * (a layer, an NNA ghost) — its lane's when that is lower (mixer.c's bgFader),
@@ -115,7 +120,7 @@ void te_fill_snapshot(TaudEngine *e, float *f)
         float *o = f + SNAP_HEADER_SIZE + vi * SNAP_VOICE_STRIDE;
         o[SNAP_V_ACTIVE] = v->active ? 1.0f : 0.0f;
         if (v->active) {
-            o[SNAP_V_EFF_VOL] = voice_eff_volume(v);
+            o[SNAP_V_EFF_VOL] = lane_eff_volume(e, vi, v);
             /* Where the lane SOUNDS: the sum the mixer pans by, and for a
              * metainstrument the mix-weighted mean of its layers. */
             o[SNAP_V_EFF_PAN] = (float)te_display_pan_byte(e, vi, v);

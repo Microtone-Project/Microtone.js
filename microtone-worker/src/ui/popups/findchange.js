@@ -36,7 +36,7 @@ import { setCellsBytesOp } from "../../doc/ops.js";
 import { cellToBytes } from "../../doc/clipboard.js";
 import { hex4 } from "../notenames.js";
 import { noteGlyph } from "../components/noteglyph.js";
-import { FX_INFO, fxName, fxArg } from "../palette.js";
+import { fxChoices } from "../palette.js";
 import { t } from "../i18n.js";
 import { actionRow } from "../components/actions.js";
 import { icon } from "../icons.js";
@@ -202,9 +202,9 @@ function openQueryDialog(store, {
         `${esc(t(`${prefix}.${o.id}`))}</option>`).join("");
     // Effect opcodes as the grid spells them: the base-36 letter, its name and
     // its argument format, so picking one needs no second window.
-    const fxOptions = (selected) => Object.entries(FX_INFO)
-      .map(([op, info]) => `<option value="${op}"${Number(op) === Number(selected) ? " selected" : ""} ` +
-        `title="${esc(fxArg(info))}">${esc(info.l)} — ${esc(fxName(info))}</option>`).join("");
+    const fxOptions = (selected) => fxChoices(store.doc.effectors(), Number(selected))
+      .map((o) => `<option value="${o.op}"${o.op === Number(selected) ? " selected" : ""} ` +
+        `title="${esc(o.hint)}">${esc(o.label)}</option>`).join("");
     // The five column operations are the same five in both columns, but a
     // panning slide goes left and right rather than up and down — the command
     // palette names them that way and so does this.

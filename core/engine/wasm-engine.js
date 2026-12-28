@@ -649,6 +649,14 @@ export class WasmTaudEngine {
     if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
   }
 
+  /** The project's effectors, the commands a … z: the whole `PEfc` payload (file
+   *  format §9.26), or null / empty for none. */
+  setEffectors(bytes) {
+    const n = bytes ? bytes.length : 0;
+    this._x.tw_set_effectors(this._e, n > 0 ? this._put(bytes) : 0, n);
+    if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
+  }
+
   /** The project's lyrics: decoded `ILyr` entries, replacing what was there.
    *  The first entry for an instrument wins; one without syllables is none. */
   setLyrics(entries) {
@@ -822,6 +830,12 @@ export class WasmTaudEngine {
 
   jamNote(ph, vi, note, inst, audition = false) {
     this._x.tw_jam_note(this._e, vi, note, inst, audition ? 1 : 0);
+  }
+
+  /** An audition through effector `letter` (0…25), with an argument; `vol` −1 is
+   *  the instrument's own volume. A letter that is none plays the note plain. */
+  jamEffector(ph, vi, note, inst, letter, arg = 0, vol = -1) {
+    this._x.tw_jam_effector(this._e, vi, note, inst, vol, letter, arg);
   }
 
   /** Preview the EXACT pooled sample `spec` names on voice `vi`:

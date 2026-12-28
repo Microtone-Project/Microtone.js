@@ -139,7 +139,9 @@ enum {
     OP_BANG = 0xa1, OP_HASH = 0xa3, OP_DOLLAR = 0xa4, OP_PERCENT = 0xa5,
     OP_SLASH = 0xaf, /* …the envelope position… */
     OP_COLON = 0xba, /* …and the argument extension */
-    OP_AT = 0xc0, OP_CARET = 0xde
+    OP_AT = 0xc0, OP_CARET = 0xde,
+    /* …and the project's own effectors, a … z (effector.c) */
+    OP_FX_A = 0xe1, OP_FX_Z = 0xfa
 };
 
 /* A lane's controllers, in the order `IMod` numbers its sources (file format
@@ -950,6 +952,14 @@ struct TaudVoice {
     double layerRelPan, layerRelElevation;
     double layerMixGain;
     double layerPitchMod;
+    /* An effector's (effector.c): the lane's voice as the silent key it plays
+     * (never mixed); a note struck against the key, by its number (0: none) and
+     * line, its volume as a part of the key's; what the effector's controls add
+     * to the pan and the filter. */
+    bool fxKey;
+    int fxLine, fxCut, fxRes;
+    uint32_t fxSerial;
+    double fxVol, fxPan;
     int nnaOverride;
     bool volEnvOn, panEnvOn, pitchEnvOn, filterEnvOn;
     bool metaForeground;
@@ -2028,6 +2038,9 @@ typedef struct TaudEngine {
     /* A release starts inside the voice loops (te_release_fire): the
      * polyphony cap it would run is put off to the next tick. */
     bool releaseCapHold, releaseCapDue;
+    /* The effectors (§9.26) and the lanes they play on: NULL while the project
+     * has none, and every hook is that one test (effector.c). */
+    struct TaudFx *fx;
 } TaudEngine;
 
 /* engine.c */
@@ -2202,6 +2215,38 @@ int te_ctl_volume(const TaudEngine *e, int vel);
 bool te_mod_sounds(const TaudEngine *e, int vi, int instId, double note, int vol, int relVel);
 void te_mod_update(TaudEngine *e, TaudVoice *v);
 void te_mod_filter(const TaudVoice *v, int *cut, int *res);
+/* Effectors and `PEfc` (effector.c; file format §9.26, engine spec §5.12). */
+typedef struct TaudFx TaudFx;
+typedef struct {
+    int line;
+    uint32_t serial;
+    double offset, frac, pan;           /* against the key's pitch; of its volume; −128…127 */
+    double seedPan, seedElevation;
+    bool bare, echo;
+} TaudFxNote;
+void te_set_effectors(TaudEngine *e, const uint8_t *section, size_t len);
+void te_effectors_free(TaudEngine *e);
+void te_fx_tick(TaudEngine *e);
+void te_fx_frame(TaudEngine *e, double spt);
+void te_fx_run(TaudEngine *e, double part);
+void te_fx_cell(TaudEngine *e, int vi, const TaudCell *row, bool again);
+bool te_fx_strike(TaudEngine *e, int vi, double note, int inst, int vol);
+void te_fx_commands(TaudEngine *e, int vi);
+void te_fx_restruck(TaudEngine *e, int vi);
+void te_fx_let_go(TaudEngine *e, int vi, int line);
+void te_fx_silence(TaudEngine *e, int lo, int hi);
+void te_fx_reset(TaudEngine *e, bool keep);
+bool te_fx_waiting(const TaudEngine *e);
+double te_fx_pitch(const TaudEngine *e, int vi);
+double te_fx_gain(const TaudEngine *e, int vi);
+bool te_fx_voice(const TaudEngine *e, TaudVoice *v);
+int te_fx_log(TaudEngine *e, double *out, int max);
+bool te_fx_used(const TaudEngine *e, int k);
+void te_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg);
+void te_trigger_fx_key(TaudEngine *e, int vi, double note, int instId, int vol, double *seedPan, double *seedElevation);
+void te_trigger_fx_note(TaudEngine *e, int vi, int instId, double noteVal, const TaudFxNote *t);
+void te_fx_displace(TaudEngine *e, int vi, int line);
+void te_fx_voice_moved(TaudEngine *e, TaudVoice *v, double vol, double pan);
 void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst);
 /* Sample loop lists (loops.c; file format §9.23, engine spec §8.2). */
 void te_set_loops(TaudEngine *e, const uint8_t *section, size_t len);
@@ -2475,6 +2520,7 @@ const double *te_spatial_voice_gains(TaudEngine *e, TaudVoice *v);
 void te_spatial_bus_add_source(TaudSpatialBus *bus, int n, double value, const double *gains, int off, double ramp);
 void te_spatial_bus_stereo_at(TaudSpatialBus *bus, int n, double out[2]);
 bool te_is_sounding_child(const TaudEngine *e, const TaudVoice *bg, int vi);
+const TaudVoice *te_display_voice(const TaudEngine *e, int vi, const TaudVoice *v);
 bool te_is_note_part(const TaudEngine *e, const TaudVoice *bg, int vi);
 bool te_is_parked(const TaudEngine *e, const TaudVoice *bg);
 
@@ -2602,6 +2648,7 @@ typedef struct {
      * against, inside projData; a length 0 = none. */
     size_t releaseOff, releaseLen, inamOff, inamLen;
     size_t modsOff, modsLen;
+    size_t effectorsOff, effectorsLen;
     /* The `ILup` payload (§9.23), inside projData; loopsLen 0 = none. */
     size_t loopsOff, loopsLen;
     TaudLyricEntry *lyrics;     /* the ILyr section's valid entries, owned */

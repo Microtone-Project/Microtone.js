@@ -362,9 +362,10 @@ void te_mod_update(TaudEngine *e, TaudVoice *v)
     const TaudInstMod *m = &e->instMod[v->instrumentId & 0x3ff];
     double pitch = 0, vib = 0, hz = 0, cB = 0, lin = 0, pan = 0, cut = 0, res = 0;
     int vi, k;
-    if (!m->routes || !is_sampler(v)) { if (v->ctlOn) clear_routes(v); return; }
+    bool fx = te_fx_voice(e, v), routes = m->routes && is_sampler(v);   /* an effector's own part, for any voice */
+    if (!routes && !fx) { if (v->ctlOn) clear_routes(v); return; }
     vi = lane_of(e, v);
-    for (k = 0; k < m->count; k++) {
+    for (k = 0; routes && k < m->count; k++) {
         const TaudModItem *it = &m->items[k];
         int x;
         double d;
@@ -389,9 +390,9 @@ void te_mod_update(TaudEngine *e, TaudVoice *v)
     v->ctlVibrato = vib * 4096.0 / 1200.0;
     v->ctlVibratoHz = hz;
     v->ctlGain = (cB == 0.0 ? 1.0 : js_pow(10.0, cB / 200.0)) * dmax(0.0, 1.0 + lin / 1000.0);
-    v->ctlPan = pan * 255.0 / 1000.0;
-    v->ctlCutoff = js_round(cut);
-    v->ctlResonance = js_round(res);
+    v->ctlPan = pan * 255.0 / 1000.0 + v->fxPan;
+    v->ctlCutoff = js_round(cut) + v->fxCut;
+    v->ctlResonance = js_round(res) + v->fxRes;
 }
 
 /* The filter's cutoff and resonance with the routes on them, in the voice's

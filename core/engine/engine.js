@@ -20,7 +20,7 @@ import {
 } from "./wasm-reflect.js";
 import { SAMPLE_POOL_MIN, SAMPLE_BIN_TOTAL, imagePoolSize, MAX_VOICES, TRACKER_CHUNK } from "./constants.js";
 import {
-  SURROUND_STEREO, SURROUND_SPATIAL, foldAzimuthToPan, voiceAzimuth, voiceElevation,
+  SURROUND_STEREO, SURROUND_SPATIAL, foldAzimuthToPan, voiceAzimuth, voiceElevation, displayVoice
 } from "./spatial.js";
 import { imixBlockMap } from "./imix.js";
 import {
@@ -478,10 +478,12 @@ export class TaudEngine extends WasmTaudEngine {
   }
 
   getVoiceEffectiveVolume(ph, vi) {
-    const v = this._voice(ph, vi);
-    if (!v.active) return 0.0;
+    const lane = this._voice(ph, vi);
+    if (!lane.active) return 0.0;
+    const faderGain = (255 - lane.fader) / 255.0;
+    const v = displayVoice(this.playheads[0].trackerState, vi, lane);
+    if (v === null) return 0.0;
     const effEnvVol = v.hasVolEnv ? v.envVolMix : 1.0;
-    const faderGain = (255 - v.fader) / 255.0;
     return Math.min(Math.max(effEnvVol * v.fadeoutMix * v.currentMixVolume * faderGain, 0.0), 1.0);
   }
 
