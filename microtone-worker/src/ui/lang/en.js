@@ -674,6 +674,7 @@ export default {
   "settings.editors": "Editors",
   "settings.sampleLab": "Sample Lab in the Samples view",
   "settings.sampleLabNote": "The selected sample is shown in the whole Sample Lab instead of a waveform, ready to edit, and Edit\u2026 goes. Replace writes an edit back, Revert puts the sample back as it is.",
+  "settings.sampleLabWarn": "While this is on, the waveform does not show the live play cursors, or what the invert loop, funk repeat and the other sample modification effects are doing to the sample.",
   "settings.flatLayers": "Lay layered instruments open",
   "settings.flatLayersNote": "Below a layered instrument\u2019s layer list, every layer\u2019s own editor, one after another, instead of an Edit\u2026 button on each, and below an instrument\u2019s Release group its release instrument\u2019s: everything at hand at once, at the cost of a long page.",
   "settings.library": "Library",

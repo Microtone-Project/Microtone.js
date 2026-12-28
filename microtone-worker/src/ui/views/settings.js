@@ -341,6 +341,7 @@ export class SettingsView {
     const edit = el("div", "set-section");
     edit.append(el("h3", "set-head", t("settings.editors")));
     edit.append(...this._switchRow(t("settings.sampleLab"), "interface.sample_lab", t("settings.sampleLabNote")));
+    edit.append(el("p", "set-note set-indent set-warn", t("settings.sampleLabWarn")));
     edit.append(...this._switchRow(t("settings.flatLayers"), "interface.flat_layers", t("settings.flatLayersNote")));
 
     this.detail.append(look, grid, edit, this._whereNote());

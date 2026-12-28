@@ -657,6 +657,7 @@ export default {
   "settings.editors": "편집기",
   "settings.sampleLab": "샘플 보기에 샘플 랩 표시",
   "settings.sampleLabNote": "선택한 샘플을 파형 대신 샘플 랩 전체로 보여 주어 바로 편집할 수 있게 하고, 편집\u2026 버튼은 없앱니다. 바꾸기로 편집을 되돌려 쓰고, 되돌리기로 샘플을 지금 그대로 되돌립니다.",
+  "settings.sampleLabWarn": "켜 두면 실시간 재생 커서와, 인버트 루프·펑크 리피트 같은 샘플 변형 이펙트가 샘플을 바꾸는 모습이 파형에 표시되지 않습니다.",
   "settings.flatLayers": "레이어 악기 펼쳐 보기",
   "settings.flatLayersNote": "레이어 악기의 레이어 목록 아래에, 레이어마다 편집\u2026 버튼을 두는 대신 각 레이어의 편집기를 차례로 늘어놓습니다. 릴리스 그룹 아래에도 릴리스 악기의 편집기를 펼쳐 둡니다. 모든 것을 한 번에 다룰 수 있지만 페이지가 길어집니다.",
   "settings.library": "보관함",
