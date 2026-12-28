@@ -15,6 +15,8 @@ import { lex, MotifError, SourceMap } from "./lexer.js";
 
 /** The language versions this parser reads. */
 export const TML_VERSIONS = [1, 2];
+/** The declarations that bind a name. */
+export const NAMED_DECLS = new Set(["instrument", "lane", "chain", "effector"]);
 
 const MAX_DEPTH = 200;
 
@@ -227,14 +229,14 @@ export class Parser {
     }
   }
 
-  /** song {…} · master {…} · chain NAME {…} · instrument NAME {…} · lane NAME {…} · section "name" bars */
+  /** song {…} · master {…} · chain NAME {…} · effector NAME {…} · instrument NAME {…} · lane NAME {…} · section "name" bars */
   declaration(t) {
     const name = t.v;
     if ((name === "song" || name === "master") && this.isOp("{", 1)) {
       this.next();
       return { k: "decl", kind: name, name: null, value: this.expression(), pos: t.pos };
     }
-    if ((name === "instrument" || name === "lane" || name === "chain") && this.peek(1).t === "ident" && this.isOp("{", 2)) {
+    if (NAMED_DECLS.has(name) && this.peek(1).t === "ident" && this.isOp("{", 2)) {
       this.next();
       const id = this.next();
       return { k: "decl", kind: name, name: id.v, namePos: id.pos, value: this.expression(), pos: t.pos };

@@ -5,6 +5,9 @@
 // way the Patterns view previews a pattern. The project is not touched: the
 // patterns are the engine's alone, and are cleared again when the preview ends.
 //
+// The program's own effectors are the exception: they come with the capture and
+// stand in for the project's while it plays, so one can be written by ear.
+//
 // It plays through the OPEN project's instruments, so it needs to know which
 // slot each instrument of the program sits in there: the slots a build in
 // this session reported, or — for a song of soundfont presets alone — the
@@ -79,6 +82,7 @@ export async function playCapture(store, cap, slotOf) {
 
   store.sync?.flushPatterns();
   audio.stop(0);
+  if (cap.effectors) audio.setEffectors(cap.effectors);
   audio.setBPM(0, cap.song.tempo);
   audio.setTickRate(0, cap.song.speed);
   const firstCue = PREVIEW_LAST_CUE - pages + 1;
@@ -94,10 +98,12 @@ export async function playCapture(store, cap, slotOf) {
     done = true;
     clearInterval(poll);
     for (const s of slots) audio.clearPattern(s);
+    if (cap.effectors) audio.setEffectors(store.doc?.effectorsPayload() ?? null);
   };
   // the engine stops itself at the HALT; tidy up once it has
   const poll = setInterval(() => {
-    if (audio.isPlaying()) started = true;
+    // (the song itself, played meanwhile, is not the preview any more)
+    if (audio.isPlaying() && audio.getCuePosition() >= firstCue) started = true;
     else if (started) cleanup();
   }, 200);
   return {

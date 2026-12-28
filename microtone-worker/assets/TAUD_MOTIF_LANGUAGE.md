@@ -49,7 +49,7 @@ Line by line: every program starts with `tml` and the language version. The `son
 
 ## 2. How a program is read
 
-A program is made of **definitions** — the song and its parts (`song`, `instrument`, `lane`, `section`, `master`), values (`let`) and functions (`fn`) — and **music**. A value can be a number, a list, a record, a function — or a **phrase**: music, the notes and effects a part of the song plays (§8.2). Every line on its own (a call, usually) is a piece of music, and the song is every piece of music the program's lines make, put together.
+A program is made of **definitions** — the song and its parts (`song`, `instrument`, `lane`, `section`, `master`, `chain`, `effector`), values (`let`) and functions (`fn`) — and **music**. A value can be a number, a list, a record, a function — or a **phrase**: music, the notes and effects a part of the song plays (§8.2). Every line on its own (a call, usually) is a piece of music, and the song is every piece of music the program's lines make, put together.
 
 Three rules make a program declarative:
 
@@ -116,7 +116,7 @@ A name is ASCII letters, digits and `_`, not starting with a digit; case matters
 
 `tml` `let` `fn` `for` `in` `while` `if` `then` `else` `return` `break` `continue` `and` `or` `not` `true` `false` `none`
 
-`song`, `instrument`, `lane`, `chain`, `master` and `section` are declarations only at the start of a statement, and `by` only after a range, so all seven may still be used as names (`fn dr(lane, bar)` is fine).
+`song`, `instrument`, `lane`, `chain`, `effector`, `master` and `section` are declarations only at the start of a statement, and `by` only after a range, so all eight may still be used as names (`fn dr(lane, bar)` is fine).
 
 ## 4. Values
 
@@ -135,6 +135,7 @@ A name is ASCII letters, digits and `_`, not starting with a digit; case matters
 | drum | `'Kick1'`, `drum(36)` | a General MIDI drum: §7.2 |
 | lane | declared by `lane` | fields `name`, `label`, `index`, `inst`, `trim` |
 | instrument | declared by `instrument` | field `name` |
+| effector | declared by `effector` | fields `name` and `label`, its name in the project |
 
 A record's fields are separated by commas or line breaks, and `{ name }` is short for `{ name: name }`. A field name may also be a string: `{ "pad 1": 3 }`.
 
@@ -142,7 +143,7 @@ No value ever changes. `xs + [v]` is a new list with `v` on the end, `with(xs, i
 
 **Truth.** `false`, `none`, `0` and `""` are false; every other value is true.
 
-**Equality.** `==` compares numbers, strings and bools by value; lists, records and ranges by their contents; phrases by the cells they place for certain (and the very same fitted parts); pitches of other notations by their notation and step, and never equal to a number; and functions, lanes and instruments by identity.
+**Equality.** `==` compares numbers, strings and bools by value; lists, records and ranges by their contents; phrases by the cells they place for certain (and the very same fitted parts); pitches of other notations by their notation and step, and never equal to a number; and functions, lanes, instruments and effectors by identity.
 
 ### 4.1 Builtins and their arguments
 
@@ -170,10 +171,11 @@ The types the entries name:
 | end row | A whole number naming the row a span of rows stops *before* (it is not included). It may lie past the song's end: the span stops there |
 | rows | A whole number of rows: a length, or a distance to move |
 | volume | A number, 0–255 (0–63 in a legacy-format song). It need not be whole: the lane's trim is applied and the result rounded when the song is compiled (§11, step 3) |
-| effect | A one-character string: a digit or a letter (`"S"` and `"s"` are the same effect) or a symbol (`":"`), as the Note Effects reference spells them |
+| effect | A one-character string: a digit or a letter (`"S"` and `"s"` are the same effect) or a symbol (`":"`), as the Note Effects reference spells them; or an effector, by the name its `effector` declaration gives it. A small letter in quotes never means the effector of that letter, and is an error where the song has one |
 | effect argument | A whole number, $0000–$FFFF, as the grid writes it |
 | lane | A lane: the name its `lane` declaration gives it, or an item of `lanes()` |
 | instrument | An instrument: the name its `instrument` declaration gives it |
+| effector | An effector: the name its `effector` declaration gives it |
 | music | A phrase; or `none`, which is no music; or a list of these (lists inside lists too), put together as §8.2 says |
 | chord | A record: `root`, a whole number, the chord's root as a degree (§8.8: only its pitch class counts, so 31 is 0 in 31-TET); `ivs`, a list of at least one whole number, the chord's notes as intervals above the root in steps; and, optionally, `name`, any value, which errors call the chord by |
 | direction | A record with the whole-number fields `az` and `el`, as `dir()` makes it (§8.8) |
@@ -255,7 +257,7 @@ The body of a function, a branch of an `if`, the body of a `for` and a bare `{ }
 
 ## 7. Declarations
 
-Declarations stand at the top of the program, never inside a block or a function: each says what the song is. They may come in any order. The song is read first, then the master, the mixing chains, the instruments, the lanes and the sections; lanes are numbered, and instruments take their slots, in the order they are written.
+Declarations stand at the top of the program, never inside a block or a function: each says what the song is. They may come in any order. The song is read first, then the master, the mixing chains, the effectors, the instruments, the lanes and the sections; lanes are numbered, and instruments take their slots and effectors their letters, in the order they are written.
 
 ### 7.1 `song`
 
@@ -551,7 +553,7 @@ A lane is one of the song's monophonic parts; declaring one binds its name. Lane
 | Option | Default | |
 |---|---|---|
 | `inst` | — | **Required.** The instrument the lane plays |
-| `pan` | — | The lane's starting pan, written as `S $8xxx` on the song's first row: 0 left, 128 ($80) centre, 256 ($100) right, and round the circle past that in a surround song |
+| `pan` | — | The lane's starting pan, written as `S $8xxx` on the song's first row, in the second effect column where the first is taken: 0 left, 128 ($80) centre, 256 ($100) right, and round the circle past that in a surround song |
 | `label` | the lane's name | What the lane's patterns are named after |
 | `trim` | 1 | Every volume the lane sets is multiplied by this (`db(-3)` is a trim of −3 dB) |
 | `jitter` | 0 | Every volume the lane sets moves by up to this much either way, by a fixed noise (§11), in the song's volume units |
@@ -621,6 +623,127 @@ Every piece takes `on` (default `true`; `false` keeps it in the chain, bypassed)
 | `mix_tool` | `gain`, `width`, `swap`, `invert_left`, `invert_right`, `remove_dc` |
 
 A chain no instrument names is not saved. The build numbers the chains in the order the instruments that use them are written, after any chain an instrument from a pack brought along, which an instrument's own `chain` replaces. An instrument heard only as a layer of a metainstrument goes through the metainstrument's chain, not its own.
+
+### 7.8 `effector`
+
+```
+effector ARP   { chord: "min7", steps: { order: "up_and_down", octaves: 2, rows: 1/2, gate: 60 } }
+effector STRUM { letter: "s", chord: { notes: "maj7", strum: 2, degrees: { D: "min7", E: "min7" } } }
+effector DROP  { argument: { a: { moves: "pitch", to: 4800, fade: { over: 12, curve: "exponential", halfway: 10 } } } }
+
+hit(lead, at(1), 'C4', 200, fx: ARP)
+through(STRUM, melody(pad, at(2), "D4:8 G4:8", vol: 160))
+```
+
+An **effector**: an effect command of the song's own, which plays the note it stands beside as a chord, an arpeggio, a phrase, a polyrhythm or a run of echoes, or bends it as its argument says. The User Manual's [Effectors](USER_MANUAL.md#effectors-shift-f5) chapter says what each part does; this section says how it is written. The parts, and their options, have the names the Effectors tab gives them, and what is left out is as the tab starts it.
+
+Declaring one binds its name, which is used as an effect is: `hit(…, fx: ARP, arg: $4000)`, `fx(lane, row, ARP, $FF00)` on a row of its own to give the sounding note a new argument, and `through(ARP, music)` (§8.5) to play every note of a phrase through it. The project calls it by a **letter**, `a` to `z`, which is what the pattern grid shows: `ARP` above is `a`, so the first note's cell reads `a $0000`. A song has at most 26, and every one declared is saved, used or not.
+
+| Option | Default | |
+|---|---|---|
+| `name` | the declared name | Its name in the project |
+| `letter` | the first that no other effector has, in the order they are written | Its letter, `"a"` to `"z"` |
+| `notation` | the song's | The notation its degrees, note names and `keep_to_tuning` are counted in (§7.2). It cannot be General MIDI drums |
+| `chord` | none | One key, several notes (below) |
+| `steps` | none | Which note, when, how loud and where (below) |
+| `dice` | none | What chance moves (below). It moves the steps, so there must be some |
+| `echo` | none | A delay made of notes (below). With neither a chord nor steps, it is the note itself that is struck and echoed |
+| `argument` | nothing | What the four digits of the command move (below) |
+
+A part that is written is switched on; `on: false` in one keeps it in the project, switched off. An effector with none of `chord`, `steps`, `echo` and `argument` does nothing, and is an error.
+
+**A time** is given as a number of `rows`, `ticks` or `ms`, whichever name it is written under: `rows: 1/2` is half a row, and keeps step with the pattern whatever its speed. It is kept as a fraction of whole numbers up to 65535, so `rows: 1/3` is exactly a third.
+
+**`chord`** is a chord, or a record:
+
+| Field | Default | |
+|---|---|---|
+| `notes` | the key alone | The chord every key plays: the name of one of the library's, or a list of 1–6 notes. The names are `"major"`, `"minor"`, `"sus2"`, `"sus4"`, `"dim"`, `"aug"`, `"maj7"`, `"dom7"`, `"min7"`, `"minmaj7"`, `"halfdim"`, `"dim7"`, `"sus7"`, `"maj6"`, `"min6"`, `"add9"`, `"madd9"`, `"add11"`, `"six9"`, `"maj9"`, `"dom9"`, `"min9"`, `"dom11"`, `"dom13"`, `"power"`, `"quartal"`, `"octaves"` and `"detune"` |
+| `inversion` | 0 | (A library chord.) How many of its lowest notes are lifted an octave |
+| `keep_to_tuning` | `true` | Round every note to a degree of the notation |
+| `strum` | 0 | Ticks from each note to the one above it, 0–255 |
+| `degrees` | none | Chords for degrees of the notation, in every octave: a record from the degree's name to its chord, `{ D: "minor", "F#": "dim" }`, or a list of `[degree, chord]` pairs, the degree a name or a number from 0 |
+| `keys` | none | Chords for single keys: the same, from a note's name or a pitch, `{ "C4": "maj7" }` |
+
+A note in a list is how far it is from the key: a whole number of degrees (`7`), a ratio in quotes (`"3/2"`), cents (`"702c"`), or a record `{ interval, octave, vol }`, `vol` being its share of the volume, 0–255. A chord of `degrees` or `keys` is written as `notes` is, or as a record `{ notes, inversion }`. The most particular chord is played: the key's, else its degree's, else `notes`.
+
+**`steps`** is a table of steps, written by these knobs:
+
+| Field | Default | |
+|---|---|---|
+| `order` | `"up"` | Which note of the chord comes next: `"up"`, `"down"`, `"up_and_down"`, `"as_written"`, `"shuffled"`, `"all_at_once"`, or `"held"`, which strikes the chord once and lets the steps shape its volume and pan |
+| `octaves` | 1 | Octaves the order runs over, 1–4 |
+| `rows`, `ticks` or `ms` | `rows: 1/2` | How long a step lasts |
+| `swing` | 0.5 | Where the second step of a pair falls, 0–0.99 of the pair: 0.5 is straight, 2/3 a triplet's swing |
+| `length` | the table's; without one, what the order needs | How many steps the phrase has, 1–64; 0 is what the order needs |
+| `gate` | 80 | How much of its step a note sounds for, 1–100 per cent |
+| `bend` | 0 | −100…100: below 0 the phrase speeds up as it goes, above 0 it slows down |
+| `volume_shape`, `volume_depth` | `"level"`, 60 | The volume across the phrase: `"level"`, `"rise"`, `"fall"` or `"alternate"`, by 0–100 per cent |
+| `pan_shape`, `pan_width` | `"still"`, 80 | The pan across it: `"still"`, `"left_right"`, `"across"` or `"there_and_back"`, 0–100 per cent wide |
+| `loop` | `true` | Play the phrase over and over while the key is held |
+| `whole_ticks` | `false` | Strike on the song's ticks alone, as an old tracker must |
+| `table` | none | Steps typed over what the knobs write (below) |
+| `polyrhythm` | none | Several rhythms at once, in place of even steps (below): no step length, `swing`, `length` or `table` then |
+
+**A table** is a list with an item for each step: `none` where the knobs are to write it, a **note**, or a record of columns. A note is a number, 1 the chord's lowest (one past the last is the same notes an octave up), or `"all"`, `"rest"` or `"hold"`. The columns are `note`, `octave` (−8…8), `degrees` (−128…127), `cents` (−1200…1200), `vol` (0–255), `pan` (0–255, 128 the note's own place), `gate` (1–100), `late` (−90…95 per cent of the step), `chance` (0–100) and `throw` (0–100, what of it goes to the echo). A column that is written is exact: no knob and no dice move it, and those left out are the knobs'. A table of notes alone can be written as the tab's Note column, in a string: a number, `A` for all, `-` a rest, `=` a hold and `.` for the knobs.
+
+```
+effector RIFF  { chord: "min7", steps: { rows: 1, table: "1 = 3 A - 5 . 2" } }
+effector STABS { chord: "min7", steps: { gate: 60, length: 8,
+  table: [{ note: 1, octave: -1, gate: 100 }, none, none, "all", "rest", none, { note: "all", vol: $A0 }] } }
+```
+
+**A polyrhythm** is a ratio in a string, `"3:2"`, where `3/8` is three hits spread evenly over eight beats (`"3/8:4"`); or a list of layers; or a record of the cycle's length (`rows`, `ticks` or `ms`; 8 rows) and its `layers`, given either way. There are at most six, and the first plays the chord's lowest note, the second the next, unless they say otherwise. A layer is a record:
+
+| Field | Default | |
+|---|---|---|
+| `beats` | — | **Required.** The equal beats it divides the cycle into, 1–32 |
+| `hits` | every beat | How many beats are struck, spread evenly; or a list of the very beats, from 1: `hits: [1, 4, 7]` |
+| `turn` | 0 | (A number of hits.) Which beat the spread begins on, 0–31 |
+| `plays` | its place among the layers | A note of the chord, `"all"`, `"next_in_order"` (one order shared by every layer that says so) or `"own_order"` |
+| `octave`, `vol`, `pan` | 0, 255, 128 | Its octave, −8…8, its volume and its pan, 0–255 |
+| `swing`, `late` | 0.5, 0 | As a step's, but this layer's alone |
+| `drift` | 0 | How far it falls behind every time round, in per cent of a beat (−100…100) |
+| `table` | none | Beats typed over what the layer writes, as above |
+| `on` | `true` | |
+
+**`dice`** move what the knobs wrote, never what the table says. Each column has how far a throw may move it either way: `note` (0–24), `octave` (0–4), `degrees` (0–127), `cents` (0–1200), `vol` (0–255), `pan` (0–128), `gate` (0–100) and `late` (0–95), all 0 unless given. `chance` (100) is how often a step sounds at all, in per cent. `wander` (`false`) has each step go on from about where the last one was; `new_each_time` (`true`) throws anew each time round. `seed` (1) is which throw it is, 0–4294967295: the effector's own and not the song's (§10), and the shuffled order draws on it too.
+
+**`echo`** repeats what is struck: `rows`, `ticks` or `ms` between the repeats (3 rows), `repeats` (3; 0–32), `fall` (60: each is so many per cent as loud as the last), `pitch` (0: each so many cents higher, −1200…1200) and `ping_pong` (`false`: left and right in turn). `throw` is how much of every note is sent on, 0–100: 100 unless the table throws steps of its own, and then 0, so that only those are echoed.
+
+**`argument`** says what the command's digits move: up to four controls, `a`, `b`, `c` and `d`. `digits` shares the four digits out among them, `"$AAAA"`, `"$AAAB"`, `"$AABB"`, `"$AABC"` or `"$ABCD"`; without it, one control has all four, two have two each, three are `"$AABC"` and four have one each. A control is a record:
+
+| Field | Default | |
+|---|---|---|
+| `moves` | — | **Required.** What it moves (below) |
+| `to` | — | **Required.** Where that stands with the digits at their most, `F` |
+| `from` | 0; for `pan` −128, `bend` −100, `swing` 0.5, `octaves`, `speed` and `gate` 1 | Where it stands with them at 0 |
+| `turned_round` | `false` | 0 is the most and `F` the least |
+| `between` | all of them | The values of its digits it runs between, `[$20, $C0]`: it stands at `from` up to the first and at `to` from the second on |
+| `curve` | `"straight"` | `"straight"`, `"exponential"`, `"power"` or `"s"` |
+| `halfway` | 50 for a straight one and an `"s"`, else 25 | How far along it is at the middle, 1–99 per cent. A straight one that is not at 50 is an exponential |
+| `fade` | none | A record `{ over, hold, curve, halfway }`: after `hold` ticks (0) it wears off over `over` more (**required**), back to what it was without the command. Here `halfway` is how much is left at the middle, 75 for an exponential and a power |
+
+| `moves` | From and to |
+|---|---|
+| `"pitch"`, `"cutoff"` | The whole note's pitch, −9600…9600 cents; its filter's cutoff, −13500…13500 cents |
+| `"volume"`, `"pan"`, `"resonance"` | Its volume, 0–400 per cent; its pan, −128…128; its filter's resonance, −960…960 centibels |
+| `"degrees"`, `"octave"` | The key, before the chord is made on it: −999…999 degrees; −8…8 octaves |
+| `"inversion"`, `"strum"` | 0–6; 0–255 ticks |
+| `"order"`, `"octaves"`, `"gate"`, `"swing"`, `"bend"`, `"volume_depth"`, `"pan_width"` | As the steps have them |
+| `"speed"` | 1–1600 per cent |
+| `"dice"`, `"chance"` | How far the dice are thrown, 0–400 per cent of what they say; as the dice have it |
+| `"throw"`, `"repeats"`, `"fall"`, `"echo_pitch"` | As the echo has them |
+
+The first five act on the whole note, chord or no chord; the rest replace a knob, and are an error in an effector that does not have it to move.
+
+```
+// how long the notes are on the first two digits, how wide they are thrown on the last two
+effector LOOSE { chord: "min9", steps: { order: "as_written", ticks: 4 }, dice: { octave: 1, pan: 90, late: 15 },
+  argument: { a: { moves: "gate", from: 5, to: 100 }, b: { moves: "dice", to: 100 } } }
+hit(lead, at(1), 'A3', 180, LOOSE, $1000)
+for r in 1..15 { fx(lead, at(1, r), LOOSE, ($10 + r * 15) << 8 | r * 17) }   // opening up over the bar
+```
 
 ## 8. Music
 
@@ -895,6 +1018,16 @@ The music played on another lane: every lane's cells move to `lane`. A note that
 | `lane` | lane | required | Where it goes |
 | `music` | music | required | What moves |
 
+#### `through(effector, music, arg)`
+
+Every note the music strikes, played through an effector (§7.8): its command goes into the note's effect column or, where another effect has that, the second one. A note with no column free is an error. A glide strikes nothing and is left as it is, and so are key-offs and rows without a note. **Returns** music with the same span.
+
+| Argument | Type | Default | |
+|---|---|---|---|
+| `effector` | effector | required | What to play them through |
+| `music` | music | required | The notes |
+| `arg` | effect argument; or function: cell → effect argument or none | `0` | The command's argument. A function is called with each note's cell, as the record `cells()` gives (§8.7), and a note it returns none for is left plain |
+
 #### `transpose(x, steps)`
 
 Every note moved by `steps` of the notation it was written in — glides too; their speeds stay. Drums stay as they are. (`transpose` of a list of pitches: §8.8.) **Returns** music.
@@ -965,7 +1098,7 @@ The music `factor` times as slow (augmentation; a factor below 1 is diminution),
 
 Reversing twice gives the music back, with three exceptions where what a reversed note did is not written in the music: a note that is never let go (a ring, a tie at the very end) after a leading rest; a note struck without a volume of its own whose volume changes inside it; and a volume that a slide drives against its limit, 0 or the maximum.
 
-**Slower and faster.** `stretch(music, 2)` makes every row of the music two rows long, from its first row; `stretch(music, 0.5)` halves them. What happens at a moment — a note, a glide, an ending, a volume or pan set, a lone effect, a fine volume step — moves with its row, and must land on a whole row (`stretch(…, 0.5)` of a note on an odd row is an error, naming it). A glide takes as much longer: its speed is divided by the factor, rounded, and never falls below 1. What goes on through rows is drawn out over its new length: a run of one effect on rows in a row (a vibrato is stated once and recalled; a roll of retriggers goes on retriggering), the change a volume slide makes (spread over the new rows), and fitted vibratos and ramps (fitted again over their new rows). Stretching by a factor and then by its inverse gives the music back (glide speeds to within their rounding), and `reverse` and `stretch` can be applied in either order to the same notes.
+**Slower and faster.** `stretch(music, 2)` makes every row of the music two rows long, from its first row; `stretch(music, 0.5)` halves them. What happens at a moment — a note, a glide, an ending, a volume or pan set, a lone effect, a fine volume step — moves with its row, and must land on a whole row (`stretch(…, 0.5)` of a note on an odd row is an error, naming it). A glide takes as much longer: its speed is divided by the factor, rounded, and never falls below 1. What goes on through rows is drawn out over its new length: a run of one effect on rows in a row (a vibrato is stated once and recalled; a roll of retriggers, or an effector given a new argument on every row, goes on being stated), the change a volume slide makes (spread over the new rows), and fitted vibratos and ramps (fitted again over their new rows). Stretching by a factor and then by its inverse gives the music back (glide speeds to within their rounding), and `reverse` and `stretch` can be applied in either order to the same notes.
 
 ```
 let motif = melody(lead, 0, "D5:2 F5:2 A5:4 ~G5:4v", vol: 44)
@@ -1023,7 +1156,7 @@ A cell reads as a record holding only the fields the cell has:
 | `inst` | instrument | The cell names an instrument (every note does) |
 | `vol` | number | The volume column sets a volume |
 | `vol_cmd` | `true` | The volume column holds a command (a slide or fine slide) instead |
-| `fx`, `arg` | effect, whole number | The effect column is used: its effect, as a capital letter or a symbol, and argument |
+| `fx`, `arg` | effect, whole number | The effect column is used: its effect, as a capital letter or a symbol, or the effector it is, and argument |
 | `fx2`, `arg2` | effect, whole number | The second effect column is used |
 | `pos` | direction | The panning column places the note. A legacy-format song's pan is not shown |
 
@@ -1729,21 +1862,21 @@ A build turns the song's music into a project in these steps:
 1. **Place.** Every cell the program places for certain, then each fitted part against them (§8.6). Each lane's cells are then read in row order — the order the following steps see them in.
 2. **Compile.** Each lane's cells in each cue become one pattern of 64 rows (rows past the cue's length stay empty). Patterns with identical bytes are shared, and a lane with nothing in a cue leaves that cue empty. A lyric instrument's number is written only where a lane comes to it, not on the notes that sing its lyrics on (§7.3). Patterns are named `"<label> <section>"`, numbered when names repeat. Every cue shorter than 64 rows carries its length, and the last cue stops the song.
 3. **Volumes.** Each volume a lane sets becomes `clamp(round(v × trim + round(noise(lane index, row in its pattern) × jitter)), 1, max)` — `max` being 255 (63 in a legacy-format song) — except that a volume of 0 stays 0. The jitter depends on the row's place in its pattern, not in the song, so a repeated phrase still shares one pattern.
-4. **Pans.** Each lane with a `pan` gets `S $8xxx` on the song's first row, in a pattern of its own when its first pattern is used anywhere else.
+4. **Pans.** Each lane with a `pan` gets `S $8xxx` on the song's first row, in the first effect column or, where that is taken, the second, and in a pattern of its own when its first pattern is used anywhere else.
 5. **Bank.** The soundfont presets are built into a bank by Microtone's soundfont converter, at the song's tempo (a soundfont's release times become fadeouts per tick); from a sound archive — the bundled GeneralUser GS is one — they are the archive's programs, which that converter already built, with their fadeouts fitted to the tempo, and the bank is the same. Instruments from packs are imported as the Instruments view imports a bank — only those the program names, with whatever their layers need — waveforms become new samples, OPL and PSG instruments new records of their own, formant instruments records of their own over a new cycle of their waveform (identical cycles shared) or naming their chip — a lyric instrument's lyrics written beside it as the Lyrics tab writes them — and metainstruments new records over the instruments they are made of. This is where each instrument gets its slot (§7.3).
 6. **Instruments.** `keep_layers`, `nna` and `fadeout` are applied.
-7. **Cleanup.** Every zone of every instrument that no note in the song can reach is removed with its samples, as Housekeeping does — and, when `keep_layers` left some layers behind, every instrument nothing plays.
+7. **Cleanup.** Every zone of every instrument that no note in the song, nor any an effector strikes for one, can reach is removed with its samples, as Housekeeping does — and, when `keep_layers` left some layers behind, every instrument nothing plays.
 8. **Adjustments.** `min_fadeout`, then `layer_gain`, then the mixing chains (§7.7), each a block of the project's that its instruments name.
-9. **Re-tuning** (when the song asks for it). Soundfont samples are tuned for twelve-tone music, a few cents either way — nothing in a piano, a fifth of a step in 31-TET. For each combination of zones the song's notes trigger, a held note is rendered at the pitch the song plays it, its pitch measured, and those zones' detune moved by the error, to the nearest 65536th of an octave; three passes, so the last measures the result. Layers a note sounds together move together, so a deliberately detuned pair keeps its spread.
+9. **Re-tuning** (when the song asks for it). Soundfont samples are tuned for twelve-tone music, a few cents either way — nothing in a piano, a fifth of a step in 31-TET. For each combination of zones the song's notes trigger, or the effectors that play them, a held note is rendered at the pitch the song plays it, its pitch measured, and those zones' detune moved by the error, to the nearest 65536th of an octave; three passes, so the last measures the result. Layers a note sounds together move together, so a deliberately detuned pair keeps its spread.
 10. **Source.** The program itself is saved in the project, in a `PMtf` section (TAUD_FILE_FORMAT.md §9.14), so that the Motif view can show it, and build it again.
 
 The project is new and unsaved when the build finishes; save it like any other.
 
 ### In Microtone
 
-The **Motif** tab (Shift+F7) holds a program and builds it. When the open project was built by Motif, the tab shows its program; otherwise it holds a draft of your own, kept in the browser. **Build** (Ctrl+Enter) runs the program away from the page, so a long one never freezes the app, and **Cancel** stops it. An error stops the build and is shown with its line and column — click the position to go there — and, inside a function, the calls that led to it. Opening a `.tml` file anywhere a project can be opened puts it in the tab and builds it. The editor colours the program as it is typed — keywords, declarations, numbers, strings, pitches, comments, calls, fields, and each name by what it refers to: a parameter, a lane, an instrument or a chain, or a local variable (underlined) — in the Syntello scheme on the light themes and Dimtello (a grey page) on the dark ones, and lights the line the caret is on. A song that plays a soundfont other than the bundled one, or instruments from a pack, asks for that file the first time a build needs it.
+The **Motif** tab (Shift+F7) holds a program and builds it. When the open project was built by Motif, the tab shows its program; otherwise it holds a draft of your own, kept in the browser. **Build** (Ctrl+Enter) runs the program away from the page, so a long one never freezes the app, and **Cancel** stops it. An error stops the build and is shown with its line and column — click the position to go there — and, inside a function, the calls that led to it. Opening a `.tml` file anywhere a project can be opened puts it in the tab and builds it. The editor colours the program as it is typed — keywords, declarations, numbers, strings, pitches, comments, calls, fields, and each name by what it refers to: a parameter, a lane, an instrument, a chain or an effector, or a local variable (underlined) — in the Syntello scheme on the light themes and Dimtello (a grey page) on the dark ones, and lights the line the caret is on. A song that plays a soundfont other than the bundled one, or instruments from a pack, asks for that file the first time a build needs it.
 
-The editor reads the program as it is typed, by the scope rules of §6: the caret in a name marks the other places it is used, and right-clicking a name offers **Rename**, which changes the name wherever it refers to the same definition — named arguments and `{ name }` shorthands included — and refuses a new name that would make any name in the program refer to something else. A side panel outlines the program (**Structure**) and shows what calls a function and what it calls (**Call hierarchy**). **Preview**, on a call, runs the program and plays only what that call makes — each time it is made, as the song plays it — through the open project's instruments.
+The editor reads the program as it is typed, by the scope rules of §6: the caret in a name marks the other places it is used, and right-clicking a name offers **Rename**, which changes the name wherever it refers to the same definition — named arguments and `{ name }` shorthands included — and refuses a new name that would make any name in the program refer to something else. A side panel outlines the program (**Structure**) and shows what calls a function and what it calls (**Call hierarchy**). **Preview**, on a call, runs the program and plays only what that call makes — each time it is made, as the song plays it — through the open project's instruments and the program's own effectors, as they are written at that moment.
 
 ### On the command line
 
@@ -1765,7 +1898,7 @@ node tools/motif.js song.tml [out.taud] [-v] [--check] [--no-source] [--signatur
 | Lists and strings | 1 000 000 items or characters |
 | Fitted music | 16 deep (music a `follow` makes may itself have fitted parts) |
 | Source | 2 MiB |
-| Lanes, instruments, mixing chains | 64, 255, 255 |
+| Lanes, instruments, mixing chains, effectors | 64, 255, 255, 26 |
 
 Every error names its line and column, and a mistake inside a function also lists the calls that led to it, innermost first. Errors are written to be acted on: a misspelt option suggests the one that was probably meant; a clash names the lane, the bar, the row and both values, at the line that brought the second; a bar line that falls mid-bar says how many rows in it falls; a statement the language does not have says what to write instead.
 
@@ -1787,6 +1920,7 @@ Additions that leave every program building as it did:
 | 2026-11-05 | Lyric instruments, `lyrics` (§7.3) |
 | 2026-11-20 | Drawn syllables in `lyrics` (`*`, `(`, `)`) and the lyrics' `seed` (§7.3) |
 | 2026-12-23 | General MIDI drums by name in any tuning, `'Kick1'` and `drum()`; a notation of a lane's or an instrument's own, `notation`, and pitches of it, the `notation` argument of `note`, `notes`, `degree`, `period` and `midi` (§7.2; TML 2) |
+| 2026-12-28 | Effectors, `effector` (§7.8), and `through`, which plays a phrase through one (§8.5; TML 2). A lane's `pan` no longer clashes with an effect on the song's first row, but takes the second effect column (not in a legacy-format song) |
 
 Changes to what a TML 2 program builds (a TML 1 program builds as it did):
 

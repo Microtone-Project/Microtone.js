@@ -12,6 +12,7 @@
 // the order the statements are written in changes nothing.
 
 import { MotifError } from "./lexer.js";
+import { NAMED_DECLS } from "./parser.js";
 import {
   DEFAULT_STEPS, DEFAULT_DEPTH, Rec, Range, Closure, Builtin, Handle, Phrase, Thunk, typeName, truthy, equal, show,
   fail, asNumber, asInt, asString, asRecord, toList, checkSize, entriesOf, Pitch, movePitch, oneNotation,
@@ -191,18 +192,18 @@ export class Interp {
   }
 
   /** The top's declarations: lanes and instruments are numbered in the order
-   *  written, whatever order their names are first needed in. (A chain is
-   *  numbered by the instruments, so it needs no index of its own.) */
+   *  written, whatever order their names are first needed in, and effectors
+   *  take their letters so. (A chain is numbered by the instruments, so it
+   *  needs no index of its own.) */
   declareAll(body, scope) {
-    const rank = { song: 0, master: 1, chain: 2, instrument: 3, lane: 4 };
-    const decls = [];
-    let instruments = 0, lanes = 0;
+    const rank = { song: 0, master: 1, chain: 2, effector: 3, instrument: 4, lane: 5 };
+    const decls = [], count = { instrument: 0, lane: 0, effector: 0, chain: 0 };
     for (const st of body) {
-      if (st.k === "section") { decls.push([st, null, 5]); continue; }
+      if (st.k === "section") { decls.push([st, null, 6]); continue; }
       if (st.k !== "decl") continue;
       let t = null;
-      if (st.kind === "instrument" || st.kind === "lane" || st.kind === "chain") {
-        const index = st.kind === "instrument" ? instruments++ : st.kind === "lane" ? lanes++ : 0;
+      if (NAMED_DECLS.has(st.kind)) {
+        const index = count[st.kind]++;
         t = new Thunk(() => this.hooks.declare(st, scope, this, index));
         t.name = st.name;
         t.pos = st.pos;

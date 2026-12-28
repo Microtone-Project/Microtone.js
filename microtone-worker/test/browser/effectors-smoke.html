@@ -138,6 +138,38 @@
       key("d", { code: "KeyD" });
       ok(M.timeline.cursorCell().cell.effect === 0x0d, "a plain D is still the volume slide");
 
+      // Written as a Motif program (item 515): built into the project, shown in
+      // this tab, and previewed as they are written, whatever the build had.
+      const until = async (f, ms = 20000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(50)) if (f()) return true; return false; };
+      const tml = 'tml 2\nsong { title: "Fx", bars: 2, tuning: "31-TET" }\ninstrument S { wave: "saw" }\nlane a { inst: S, pan: $60 }\n' +
+        'effector ARP { name: "Rolling", chord: "min7", steps: { octaves: 2 } }\nthrough(ARP, melody(a, 0, "D4:8 A4:8"), $1234)\n';
+      M.split.reveal("motif"); await sleep(200);
+      const motif = M.motifView;
+      store.doc.dirty = false;
+      motif.setText(tml, "draft");
+      await motif.runBuild();
+      ok(await until(() => store.fileName === "Fx.taud" && motif.job === null && motif.origin === "doc"), `the program builds (${motif.msgs.textContent.slice(0, 80)})`);
+      const made = store.doc.effectors().get("a"), song = store.doc.songs[0], first = song.patterns[song.cues[0][0] & 0x7fff][0];
+      ok(made?.name === "Rolling" && made.steps.octaves === 2, "its effector is the project's a");
+      ok(first.effect === 0xe1 && first.effectArg === 0x1234 && first.effectArg2 === 0x8060, "the first note plays through it, the lane's pan beside it");
+      const heads = [...doc.querySelectorAll(".motif-structure .motif-st-group h4")].map((h) => h.textContent);
+      ok(heads.includes("Effectors"), `Structure lists it (${heads.join(", ")})`);
+      const tmlEdited = tml.replace("octaves: 2", "octaves: 3, gate: 40"), { parseEffectorSection } = await import("../../core/format/effector-section.js");
+      const audio = store.audio, given = audio.setEffectors, sent = [];
+      audio.setEffectors = function (b) { sent.push(b && [...parseEffectorSection(b).values()].map((f) => `${f.symbol}${f.steps.octaves}`).join()); return given.call(this, b); };
+      motif.setText(tmlEdited, "draft"); motif.analyseNow();
+      await motif.previewCall(motif.current().callAt(tmlEdited.indexOf("through(") + 2));
+      const plays = await until(() => audio.isPlaying(), 10000);
+      await sleep(600);
+      const row = doc.querySelectorAll(".motif-preview-table tr")[1]?.children[4].textContent.trim();
+      ok(plays && audio.isPlaying() && sent.join("|") === "a3" && row === "a $1234", `Preview plays the effector as it is now (${sent.join("|")}; ${row})`);
+      motif.stopPreview();
+      audio.setEffectors = given;
+      ok(sent.join("|") === "a3|a2", `and gives the project its own back (${sent.join("|")})`);
+      M.split.reveal("effectors"); await sleep(300);
+      ok(doc.querySelector(".fx-view").textContent.includes("Rolling") && v.letter === "a" && v.tuneEl.children.length === 0, "the tab shows it, in the song's own tuning");
+      ok(v.rowEls.length === 8, `its table is laid out (${v.rowEls.length} rows)`);
+
       log("DONE");
     } catch (err) { log(`THREW: ${err.stack ?? err}`); failures++; }
     log(`FAILURES: ${failures}`);

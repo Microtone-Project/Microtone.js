@@ -16,7 +16,8 @@
 // The cells are the score's own (music.js): note (a 4096-TET word or an
 // ending), of (the Pitch a note of another notation than the song's was
 // written as, which goes wherever the note does), inst (an instrument), vol, volRaw/volSel (a volume-column command),
-// panRaw, az/el (a position), fx/arg, fx2/arg2 — plus `cap`, the fields a
+// panRaw, az/el (a position), fx/arg, fx2/arg2 (an opcode byte, or one of the
+// program's effectors) — plus `cap`, the fields a
 // preview captured ({field: true}), present only while one is being taken.
 // When a note from elsewhere wins over an ending the previewed call made,
 // `cap.$note` keeps that ending: it is still how the call's last note ends.
@@ -443,7 +444,8 @@ export function cellRecord(score, c, lane = null, row = null) {
 }
 
 const B36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const opLetter = (b) => (b < 36 ? B36[b] : String.fromCharCode(b - 0x80));
+/** An effect as a program reads it: its letter, or the effector it is. */
+const opLetter = (b) => (typeof b !== "number" ? b.handle : b < 36 ? B36[b] : String.fromCharCode(b - 0x80));
 
 /** Every cell of `p` (of one lane, given `lane`), in lane order then row order. */
 export function cellList(score, p, lane = null) {

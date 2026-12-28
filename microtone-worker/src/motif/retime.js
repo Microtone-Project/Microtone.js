@@ -260,6 +260,9 @@ function reverseLane(score, lane, cells, from, to, T, ramps) {
   return out;
 }
 
+/** Is an argument of 0 the one before over again? An effector's is 0. */
+const recalls = (it) => typeof it.op === "number";
+
 /** Effects as runs: rows in a row with one effect, stated on the first and
  *  recalled (argument 0) on the rest. A lone effect is a run of one. */
 function effectRuns(items) {
@@ -267,7 +270,7 @@ function effectRuns(items) {
   for (const it of items) {
     const run = runs[runs.length - 1];
     const last = run?.[run.length - 1];
-    if (last && it.r === last.r + 1 && it.op === last.op && it.arg === 0) run.push(it);
+    if (last && it.r === last.r + 1 && it.op === last.op && it.arg === 0 && recalls(it)) run.push(it);
     else runs.push([it]);
   }
   return runs;
@@ -387,12 +390,12 @@ function stretchLane(score, lane, cells, origin, k) {
     for (const run of runs) {
       const cell = (it, arg) => Object.assign({ [col]: it.op, [argKey]: arg }, it.cap ? { cap: { [col]: true, [argKey]: true } } : {});
       if (run.length === 1) { put(at(run[0].r), cell(run[0], run[0].arg)); continue; }
-      const recalls = run.slice(1).every((it) => it.arg === 0);
+      const stated = run.slice(1).every((it) => it.arg === 0 && recalls(it));
       const a = near(exact(run[0].r)), b = Math.max(a + 1, near(exact(run[run.length - 1].r + 1)));
       let seen = -1;
       for (let t = a; t < b; t++) {
         const i = Math.min(run.length - 1, Math.max(0, Math.floor(back(t) + 1e-9) - run[0].r));
-        put(t, cell(run[i], i !== seen || !recalls ? run[i].arg : 0));
+        put(t, cell(run[i], i !== seen || !stated ? run[i].arg : 0));
         seen = i;
       }
     }

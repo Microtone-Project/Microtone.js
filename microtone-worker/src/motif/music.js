@@ -28,14 +28,16 @@ import { minifloatFromDouble } from "../../core/engine/minifloat.js";
 import { encodeOplPatch, OPL_KIND_OPERATORS } from "../../core/engine/opl.js";
 import { encodePsgPatch } from "../../core/engine/psg.js";
 import { fmValidate } from "../doc/fmedit.js";
-import { Phrase, truthy } from "./values.js";
+import { Phrase, Closure, truthy } from "./values.js";
 import {
-  Music, union, emptyPhrase, shiftPhrase, mapCells, slicePhrase, onLane, underPhrase, COLUMNS, cellRecord,
+  FX_G, Music, union, emptyPhrase, shiftPhrase, mapCells, slicePhrase, onLane, underPhrase, COLUMNS, cellRecord,
   cellList, stepOf, mergeCells, fittedPart, vibratoRows, volRampRows,
 } from "./phrase.js";
 import { reversePhrase, stretchPhrase } from "./retime.js";
 import { str, bool, int, num, oneOf, any, suggest, readOptions } from "./options.js";
 import { chainOf } from "./chain.js";
+import { effectorOf } from "./effector.js";
+import { LETTERS, opOfLetter } from "../doc/effectors.js";
 import { readIpaSyllable, xsampaToIpa, consonantId, vowelOf } from "./syllable.js";
 import { FormantPatch, SEMIVOWELS, CONSONANTS, FORMANT_DEFAULT_REF } from "../../core/engine/formant.js";
 import { readLyrics, timingByteOf } from "../doc/lyrics.js";
@@ -64,6 +66,9 @@ export function opByte(op) {
 export function opName(b) {
   return b < 36 ? B36[b] : String.fromCharCode(b - 0x80);
 }
+/** The opcode byte of a cell's effect: an effector of the program's is kept as
+ *  itself until every one has its letter (Score.letterEffectors). */
+export const opOfCell = (x) => (typeof x === "number" ? x : x.op);
 
 // ── option schemas ──
 
@@ -209,6 +214,7 @@ export class Score {
     this.tuning = null;
     this.instruments = [];
     this.lanes = [];
+    this.effectors = [];
     this.sections = [];
     this.master = null;
     /** General MIDI's drums, whose names are pitches in any tuning. */
@@ -785,6 +791,46 @@ export class Score {
     throw fail(`${what} is a chain (declared with chain NAME { … }) or a record of the pieces it holds, not ${typeName(v)}`);
   }
 
+  /** `effector NAME { … }`: an effect command of the program's own (TML 2).
+   *  Notes name it as they name an effect; its letter is the grid's. */
+  declareEffector(name, value, index) {
+    const what = `effector ${name}`;
+    this.needSong("an effector");
+    if (this.version < 2) throw fail(`${what}: effectors are for tml 2`);
+    if (index >= LETTERS.length) throw fail(`a project has at most ${LETTERS.length} effectors, a to z`);
+    const e = { id: name, index, op: null, ...effectorOf(value, what, this, name) };
+    const rival = e.letter !== null && this.effectors.find((x) => x?.letter === e.letter);
+    if (rival) throw fail(`${what}: the letter "${e.letter}" is effector ${rival.id}'s`);
+    e.handle = new Handle("effector", { name, label: e.fx.name });
+    e.handle.effector = e;
+    this.effectors[index] = e;
+    return e.handle;
+  }
+
+  /** Give every effector its letter: the one it asks for, else the first that
+   *  is free, in the order they are written. */
+  letterEffectors() {
+    const all = this.effectors.filter(Boolean), by = new Map(all.filter((e) => e.letter !== null).map((e) => [e.letter, e]));
+    for (const e of all) if (e.letter === null) by.set(LETTERS.find((l) => !by.has(l)), e);
+    for (const [letter, e] of by) {
+      e.op = opOfLetter(letter);
+      e.fx.symbol = letter;
+    }
+    return by;
+  }
+
+  /** An effect as a program names one → what a cell keeps: an opcode byte, or an
+   *  effector. A small letter is the note effect's, as it always was — so one
+   *  that an effector has here is asked about, not guessed at. */
+  effect(op) {
+    if (op instanceof Handle && op.kind === "effector") return op.effector;
+    if (typeof op === "string" && /^[a-z]$/.test(op) && this.effectors.length > 0) {
+      const e = this.letterEffectors().get(op);
+      if (e) throw fail(`"${op}" could be the note effect "${op.toUpperCase()}" or effector ${e.id}, whose letter it is: write "${op.toUpperCase()}" for the one, ${e.id} (no quotes) for the other`);
+    }
+    return opByte(op);
+  }
+
   /** [[seconds, volume], …] → envelope nodes (each node's offset is the
    *  time to the next; the last holds), plus the sustain word. The volumes are
    *  the song's: 0…63 in a format-2 song, 0…255 in a format-3 one, whose
@@ -920,7 +966,7 @@ export class Score {
         if (x === NOTE_FADE) return "note fade";
         return this.tuning.nameOfWord(x) ?? `$${x.toString(16).toUpperCase()}`;
       }
-      if (k === "fx" || k === "fx2") return opName(x);
+      if (k === "fx" || k === "fx2") return typeof x === "number" ? opName(x) : x.id;
       if (k === "arg" || k === "arg2") return `$${x.toString(16).toUpperCase().padStart(4, "0")}`;
       return String(x);
     };
@@ -1369,7 +1415,7 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
           where = { az: asInt(pr.m.get("az"), "pos.az"), el: asInt(pr.m.get("el"), "pos.el") };
         }
         const w = begin(ip);
-        w.hit(lane, at, pitch(p), vol(v), fx === null ? null : opByte(fx), fx === null ? 0 : arg16(arg), instObj, where);
+        w.hit(lane, at, pitch(p), vol(v), fx === null ? null : score.effect(fx), fx === null ? 0 : arg16(arg), instObj, where);
         const d = asInt(delay, "delay");
         if (d < 0 || d > 15) throw fail("delay is 0…15 ticks");
         if (d > 0) w.put(lane, at, { fx: opByte("S"), arg: 0xd000 | (d << 8) });
@@ -1382,14 +1428,14 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
     new Builtin("fx", "lane, row, op, arg=0", (ip, l, r, op, arg) => {
       const w = begin(ip);
       const lane = laneOf(l), at = row(r);
-      w.put(lane, at, { fx: opByte(op), arg: arg16(arg) });
+      w.put(lane, at, { fx: score.effect(op), arg: arg16(arg) });
       return end(w, at, at + 1);
     }),
     new Builtin("fx2", "lane, row, op, arg=0", (ip, l, r, op, arg) => {
       wideOnly("fx2");
       const w = begin(ip);
       const lane = laneOf(l), at = row(r);
-      w.put(lane, at, { fx2: opByte(op), arg2: arg16(arg) });
+      w.put(lane, at, { fx2: score.effect(op), arg2: arg16(arg) });
       return end(w, at, at + 1);
     }),
     new Builtin("set_vol", "lane, row, vol", (ip, l, r, v) => {
@@ -1568,6 +1614,22 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
       asFunction(f, "map_vols()'s function");
       return mapCells(score, p, (c) => (c.vol === undefined ? c
         : { ...c, vol: vol(ip.call(f, [c.vol], null, null), "what map_vols()'s function returns") }), null, true);
+    }),
+    // every note played through an effector: its command in the effect column
+    // that is free (a glide strikes nothing, and keeps its G)
+    new Builtin("through", "effector, music, arg=0", (ip, e, x, a) => {
+      if (!(e instanceof Handle && e.kind === "effector")) throw fail(`through()'s effector is one declared with effector NAME { … }, not ${typeName(e)}`);
+      const p = music(x, "through()'s music"), fx = e.effector;
+      const asked = a instanceof Closure || a instanceof Builtin, every = asked ? 0 : arg16(a, "through()'s arg");
+      return mapCells(score, p, (c, lane, r) => {
+        if (!(c.note >= 0x20) || c.fx === FX_G) return c;
+        const got = asked ? ip.call(a, [cellRecord(score, c, lane, r)], null, null) : every;
+        if (got === null) return c;
+        const arg = arg16(got, "what through()'s arg returns");
+        if (c.fx === undefined) return { ...c, fx, arg };
+        if (score.wide && c.fx2 === undefined) return { ...c, fx2: fx, arg2: arg };
+        throw fail(`through(): lane ${lane.id} has no effect column free for ${fx.id} on row ${r}`);
+      }, null, true);
     }),
     new Builtin("filter", "xs, f", (ip, x, f) => {
       if (!(x instanceof Phrase)) return sFilter.fn(ip, x, f);
@@ -1761,6 +1823,7 @@ export function musicHooks(score) {
           if (index === null) interp.declare(scope, st.name, h, st.namePos);
           return h;
         }
+        case "effector": return score.declareEffector(st.name, value, index);
         default: throw new MotifError(`internal error: declaration ${st.kind}`, st.pos);
       }
     },

@@ -29,6 +29,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Echo** repeats every note, or only the steps you choose, as a delay throw.
 - The command's four digits can move up to four things at once, such as pitch, filter, speed or gate, along a curve and fading back.
 - Nine starting points, a library for your own, and import and export as `.taudfx` files.
+- **Motif programs can write them**: `effector ARP { chord: "min7", steps: { octaves: 2 } }` declares one with every setting the tab has, a note takes it as `fx: ARP`, and `through(ARP, melody(…))` plays a whole line through it. **Preview** plays them as they are written, before any build.
 
 **The top bar is laid out like a music workstation's**: the transport in one row of buttons, and beside it a lit display with the position, the tempo and the speed.
 

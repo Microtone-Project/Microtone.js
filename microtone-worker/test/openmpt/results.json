@@ -1,6 +1,6 @@
 {
- "commit": "80fd41413b",
- "date": "2026-12-27",
+ "commit": "3d9174979d",
+ "date": "2026-12-28",
  "libopenmpt": "0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg",
  "metric": 7,
  "gains": {
@@ -262,11 +262,11 @@
    "verdict": "approximate",
    "random": true,
    "level": [
-    4.64,
+    5.37,
     0.16
    ],
    "spectral": [
-    0.876,
+    0.867,
     0.992
    ],
    "lagMs": 0,
@@ -744,12 +744,12 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    14.79,
-    15.94
+    10.95,
+    17.13
    ],
    "spectral": [
-    0.795,
-    0.723
+    0.921,
+    0.743
    ],
    "lagMs": 0,
    "since": "8bb6c97159"
@@ -758,14 +758,14 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.29,
-    7.04
+    6.57,
+    7.73
    ],
    "spectral": [
-    0.994,
+    0.995,
     0.993
    ],
-   "lagMs": -10,
+   "lagMs": 30,
    "since": "dbad6f09b4"
   },
   "it/ResetEnvNoteOffOldFx.it": {
@@ -1226,8 +1226,8 @@
   "it/gxsmp.it": {
    "verdict": "pass",
    "level": [
-    0.22,
-    0.06
+    0.11,
+    0.28
    ],
    "spectral": [
     0.996,
@@ -1239,7 +1239,7 @@
   "it/gxsmp2.it": {
    "verdict": "pass",
    "level": [
-    0.58,
+    0.62,
     0.21
    ],
    "spectral": [
@@ -1487,8 +1487,8 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.83,
-    0.83
+    0.06,
+    0.06
    ],
    "spectral": [
     1,
@@ -1514,42 +1514,42 @@
    "verdict": "fail",
    "random": true,
    "level": [
-    6.67,
-    6.67
+    6.68,
+    6.68
    ],
    "spectral": [
-    0.987,
-    0.987
+    0.955,
+    0.955
    ],
-   "lagMs": 0,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/swing4.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.1,
-    6.1
+    6.29,
+    6.29
    ],
    "spectral": [
-    0.956,
-    0.956
+    0.944,
+    0.944
    ],
-   "lagMs": 90,
+   "lagMs": -90,
    "since": "c42f863016"
   },
   "it/swing5.it": {
    "verdict": "fail",
    "random": true,
    "level": [
-    6.58,
-    6.58
+    7.01,
+    7.01
    ],
    "spectral": [
-    0.956,
-    0.956
+    0.955,
+    0.955
    ],
-   "lagMs": 90,
+   "lagMs": -90,
    "since": "8bb6c97159"
   },
   "it/tickdelay.it": {
@@ -1566,10 +1566,10 @@
    "since": "17be99d76c"
   },
   "it/tremolo.it": {
-   "verdict": "pass",
+   "verdict": "approximate",
    "random": true,
    "level": [
-    2.4,
+    2.54,
     0.38
    ],
    "spectral": [
@@ -1577,7 +1577,7 @@
     0.99
    ],
    "lagMs": 0,
-   "since": "80fd41413b"
+   "since": "3d9174979d"
   },
   "it/vibrato-oldfx.it": {
    "verdict": "pass",
@@ -1597,7 +1597,7 @@
    "verdict": "pass",
    "random": true,
    "level": [
-    0.26,
+    0.27,
     0.29
    ],
    "spectral": [

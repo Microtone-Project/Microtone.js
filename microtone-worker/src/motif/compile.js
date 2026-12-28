@@ -6,7 +6,7 @@
 // off the notes that sing its lyrics on.
 
 import { noise2 } from "./stdlib.js";
-import { opByte } from "./music.js";
+import { opByte, opOfCell } from "./music.js";
 import { wideNoteWord, wideNoteFine } from "../../core/engine/state.js";
 
 const EMPTY = 0x7fff;
@@ -23,7 +23,7 @@ function cell8(c, trim, jit) {
   else if (c.vol !== undefined) b[3] = setVolume(c.vol, trim, jit, 63); // selector 0 = SET
   if (c.panRaw !== undefined) b[4] = c.panRaw;
   if (c.fx !== undefined) {
-    b[5] = c.fx;
+    b[5] = opOfCell(c.fx);
     b[6] = (c.arg ?? 0) & 0xff; b[7] = ((c.arg ?? 0) >>> 8) & 0xff;
   }
   return b;
@@ -50,8 +50,8 @@ function cell16(c, trim, jit) {
   b[4] = az & 0xff;
   b[8] = (((az >>> 8) & 1) << 7) | ((volSel & 7) << 4) | (panSel & 0xf);
   b[9] = el & 0xff;
-  if (c.fx !== undefined) { b[5] = c.fx; b[6] = (c.arg ?? 0) & 0xff; b[7] = ((c.arg ?? 0) >>> 8) & 0xff; }
-  if (c.fx2 !== undefined) { b[10] = c.fx2; b[11] = (c.arg2 ?? 0) & 0xff; b[12] = ((c.arg2 ?? 0) >>> 8) & 0xff; }
+  if (c.fx !== undefined) { b[5] = opOfCell(c.fx); b[6] = (c.arg ?? 0) & 0xff; b[7] = ((c.arg ?? 0) >>> 8) & 0xff; }
+  if (c.fx2 !== undefined) { b[10] = opOfCell(c.fx2); b[11] = (c.arg2 ?? 0) & 0xff; b[12] = ((c.arg2 ?? 0) >>> 8) & 0xff; }
   return b;
 }
 
@@ -173,6 +173,8 @@ export function compileScore(score) {
  * A lane's `pan` is an S $80xx on the song's first row. A lane that plays
  * nothing in cue 0 gets a pattern holding only that; one whose cue-0 pattern
  * is used anywhere else gets its own copy, so the pan is set exactly once.
+ * Where that row has an effect, it goes into the second effect column, if the
+ * format has one and it is free.
  */
 function placePans(score, { patterns, cues, names, wide }) {
   const S = opByte("S");
@@ -192,11 +194,10 @@ function placePans(score, { patterns, cues, names, wide }) {
       cue0[li] = (cue0[li] & 0x8000) | p;
     }
     const bytes = patterns[p];
-    if (bytes[5] !== 0) {
-      throw score.clash(lane, 0, "fx", bytes[5], S);
-    }
+    const col = bytes[5] === 0 ? 5 : 10;
+    if (col === 10 && (!wide || bytes[10] !== 0)) throw score.clash(lane, 0, "fx", bytes[5], S);
     const arg = 0x8000 | lane.pan;
-    bytes[5] = S;
-    bytes[6] = arg & 0xff; bytes[7] = arg >>> 8;
+    bytes[col] = S;
+    bytes[col + 1] = arg & 0xff; bytes[col + 2] = arg >>> 8;
   });
 }

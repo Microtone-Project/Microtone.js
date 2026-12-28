@@ -26,6 +26,11 @@ import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { withJunkRecords } from "../fixtures/junk-records.js";
+import { rng, anyEffector } from "../fixtures/any-effector.js";
+import { buildEffectorSection, makeEffector } from "../../core/format/effector-section.js";
+import { buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
+import { TRACKER_CHUNK } from "../../core/engine/constants.js";
+import { SAMPLEINST_SIZE } from "../../core/format/taud-const.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
 const loadWhen = () => new Document(parseTaud(readFileSync(corpusDir + "WHEN.taud")));
@@ -962,4 +967,93 @@ test("planBankCleanup on the real corpus prunes no patch — everything there is
     const plan = planBankCleanup(doc);
     assert.equal(plan.removedPatches, 0, `${f} keeps every patch`);
   }
+});
+
+// ── what an effector strikes (item 515) ──
+
+const ZONE = 0x200, ZONES = 0x10000 / ZONE; // a zone each semitone and a half, for soft and for loud
+/** A song of `lanes` ([[row, {note, inst, vol, fx, fx2}], …] each) over two instruments of many zones and a
+ *  layered one of both, their samples' places telling the zones apart. */
+function zonedSong(effectors, lanes) {
+  const image = new Uint8Array(SAMPLEINST_SIZE), records = SAMPLEINST_SIZE - 1024 * 256;
+  image.fill(0xa0, 0, ZONES * 4 * 32);
+  const ixmp = [1, 2].map((slot) => {
+    const rec = image.subarray(records + slot * 256, records + (slot + 1) * 256), w16 = (o, v) => { rec[o] = v & 0xff; rec[o + 1] = v >> 8; };
+    w16(4, 32); w16(6, 32000); w16(12, 32); rec[14] = 1; rec[21] = 0x3f; rec[171] = 255; rec[172] = 0x40; rec[196] = 255;
+    const patches = Array.from({ length: ZONES * 2 }, (_, i) => mkPatch((i >> 1) * ZONE, (i >> 1) * ZONE + ZONE - 1, i & 1 ? 32 : 0, i & 1 ? 63 : 31,
+      { samplePtr: ((slot - 1) * ZONES * 2 + i) * 32, sampleLength: 32, loopEnd: 32, loopMode: 1 }));
+    return { instId: slot, count: patches.length, blob: writePatchesBlob(patches) };
+  });
+  image.set(buildMetaRecord([makeMetaLayer(1, 159, 0, 0, 0x5fff, 0, 63), makeMetaLayer(2, 159, 700, 0x4800, 0xffff, 0, 63)]), records + 3 * 256);
+  const patterns = lanes.map((rows) => {
+    const b = new Uint8Array(1024);
+    for (let r = 0; r < 64; r++) b[r * 16 + 8] = 0x33;
+    for (const [row, c] of rows) {
+      const o = row * 16, w16 = (q, v) => { b[q] = v & 0xff; b[q + 1] = v >> 8; };
+      w16(o, c.note ?? 0); b[o + 2] = c.inst ?? 0;
+      if (c.vol !== undefined) { b[o + 8] = 0x03; b[o + 3] = c.vol; }
+      if (c.fx) { b[o + 5] = c.fx[0]; w16(o + 6, c.fx[1]); }
+      if (c.fx2) { b[o + 10] = c.fx2[0]; w16(o + 11, c.fx2[1]); }
+    }
+    return b;
+  });
+  const cue = new Uint16Array(64).fill(0x7fff);
+  lanes.forEach((_, i) => { cue[i] = i; });
+  return new Document({
+    kind: "taud", fmtVer: 3, is64Channel: false, signature: "test          ", sampleInstImage: image, ixmp,
+    songs: [{ numVoices: lanes.length, bpm: 125, tickRate: 6, tuningBaseNote: 0, tuningFreq: 0, globalFlags: 0, globalVolume: 255, mixingVolume: 128, surroundModel: 0, patterns, cues: [cue] }],
+    projSections: [{ fourcc: "Ixmp", payload: buildIxmpSection(ixmp) }, { fourcc: "PEfc", payload: buildEffectorSection(effectors) }],
+    meta: { projectName: "", songMeta: {} },
+  });
+}
+/** The zones the engine sounds, as [slot, note's zone × 2 + loud]. */
+function zonesHeard(doc) {
+  const eng = new TaudEngine(), heard = new Set(), buf = new Uint8Array(TRACKER_CHUNK * 2);
+  loadIntoEngine(eng, parseTaud(doc.toBytes()), 0);
+  eng.setCuePosition(0, 0);
+  eng.play(0);
+  const ts = eng.playheads[0].trackerState, chunks = Math.ceil((32 * 6 * 0.02 * 32000) / TRACKER_CHUNK);
+  for (let i = 0; i < chunks; i++) {
+    eng.renderChunk(0, buf);
+    for (const v of [...ts.voices.slice(0, 2), ...ts.backgroundVoices]) if (v.active && !v.fxKey && v.instrumentId > 0) heard.add(v.activeSamplePtr / 32);
+  }
+  return heard;
+}
+const zonesKept = (doc) => new Set([...reachablePatchSets(doc).values()].flatMap((set) => [...set].map((p) => p.samplePtr / 32)));
+
+test("every zone a song's effectors strike is kept, whatever the lane does to the note", () => {
+  setSamplingRate(32000);
+  const r = rng(9), n = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1)), yes = (p) => r() < p, one = (a) => a[n(0, a.length - 1)];
+  let heard = 0, kept = 0, some = 0;
+  for (let i = 0; i < 50; i++) {
+    const effectors = ["a", "b", "c"].map((l) => anyEffector(r, l, { fades: yes(0.5) }));
+    // Only now and then a lane that slides, for one that does keeps more than it needs.
+    const slides = yes(0.3), lane = () => Array.from({ length: 32 }, (_, row) => row).filter((row) => row === 0 || yes(0.25)).map((row) => {
+      const letter = () => [0xe1 + n(0, 2), n(0, 0xffff)], plain = () => (slides ? one([[0x0e, 0x60], [0x0f, 0x90], [0x10, 0x100], [0x1c, 0x2300], [0x1c, 0x7300]]) : [0x1c, 0x7300]);
+      const c = { fx: yes(0.6) ? letter() : yes(0.3) ? plain() : undefined, fx2: yes(0.2) ? letter() : yes(0.1) ? plain() : undefined };
+      if (row === 0 || yes(0.6)) Object.assign(c, { note: n(0x3800, 0x6800), inst: row === 0 || yes(0.9) ? n(1, 3) : 0, ...(yes(0.6) ? { vol: n(20, 255) } : {}) });
+      else if (yes(0.15)) c.note = one([1, 2, 3]);
+      return [row, c];
+    });
+    const doc = zonedSong(effectors, [lane(), lane()]), got = zonesHeard(doc), have = zonesKept(doc);
+    const lost = [...got].filter((z) => !have.has(z));
+    assert.deepEqual(lost, [], `song ${i}: zones ${lost.map((z) => `${1 + Math.floor(z / (ZONES * 2))}:${(((z >> 1) % ZONES) * ZONE).toString(16)}`)} are heard and would be taken out`);
+    heard += got.size; kept += have.size; if (have.size < ZONES * 4) some++;
+  }
+  assert(heard > 800 && some > 5, `${heard} heard, ${kept} kept, ${some} songs lost some`);
+});
+
+test("an effector's zones are the ones round its notes, and a letter without one keeps nothing", () => {
+  const arp = makeEffector({ symbol: "a", chord: { on: true, keep: false, list: [{ scope: "every", degree: 0, pitch: 0, notes: [0, 0x4000, 0x8000].map((value) => ({ on: true, mode: "units", value, oct: 0, vol: 255, num: 1, den: 1 })) }] }, steps: { on: true } });
+  const pitches = (rows, effectors = [arp]) => [...new Set([...zonesKept(zonedSong(effectors, [rows]))].map((z) => (z >> 1) % ZONES))].sort((a, b) => a - b);
+  const note = (more = {}) => ({ note: 0x5000, inst: 1, ...more }), a = [0xe1, 0];
+  assert.deepEqual(pitches([[0, note()]]), [0x28]);
+  assert.deepEqual(pitches([[0, note({ fx: a })]]), [0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c]); // (the lowest by a hair: a pitch is no whole number)
+  assert.deepEqual(pitches([[0, note({ fx: [0xe2, 0] })]]), [0x28], "no effector b");
+  assert.deepEqual(pitches([[0, note({ fx: a })]], [{ ...arp, steps: { ...arp.steps, on: false }, chord: { ...arp.chord, on: false } }]), [0x28], "one that only bends");
+  // On a row of its own it takes over the note before it, but not one it plays already.
+  assert.equal(pitches([[0, note()], [4, { fx: a }]]).length, 6);
+  assert.equal(pitches([[0, note({ fx: a })], [4, { fx: a }]]).length, 6);
+  assert.equal(pitches([[0, note({ fx: a })], [2, { fx: [0x0f, 0x90] }], [4, { fx: a }]]).length, 6, "the engine strikes from the note as it is written");
+  assert.equal(pitches([[0, note()], [2, { fx: [0x0f, 0x90] }], [4, { fx: a }]]).length, ZONES, "a note slid, then taken over: anywhere");
 });

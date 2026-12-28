@@ -10,6 +10,7 @@ import {
   splitEffectors, joined, buildEffector, parseEffector, makeEffector, makeFxNote, makeLayer, makeArg, targetByKey, MAX_NOTES,
   ALL, TIE, REST, ORDER, OWN,
 } from "../../core/format/effector-section.js";
+import { degreeNote } from "../../core/engine/effector.js";
 import { isAbsolute, isPeriodPreset, pitchTablePresets, finePreset } from "../../core/tuning/pitchtables.js";
 import { applyChordPreset, chordPresetsFor, jiById, maxInversion } from "./chord.js";
 
@@ -134,6 +135,63 @@ export const halfOf = (f, g) => (f === 0 ? 0.5 : f === 1 ? (g > 0 ? 1 / (Math.sq
 export function bendTo(f, half) {
   const h = Math.min(Math.max(half, 0.01), 0.99);
   return f <= 1 ? { f: 1, g: (1 / h - 1) ** 2 } : { f, g: Math.log(h) / Math.log(0.5) };
+}
+
+/* ── how far it strikes ── */
+
+/**
+ * How far below and above its key an effector may strike a note, in note-word
+ * units: every argument, every fade and every throw of the dice taken in. A
+ * bound and no list, so that the zones an instrument needs for it can be told
+ * (cleanup.js); the engine strikes from the key as it was written, whatever
+ * slides have done to it since. {lo, hi}.
+ */
+export function strikeReach(fx) {
+  const { chord, steps, dice, echo, args } = fx, { degrees: scale, period: whole } = fx.scale, period = whole / 16;
+  const controls = args.list.slice(0, new Set(args.alloc).size);
+  const hull = (xs) => [Math.min(...xs), Math.max(...xs)];
+  /** A knob, wherever the argument may stand; it wears off to what it was. */
+  const knob = (key, base) => hull([base, ...controls.filter((m) => m.target === targetByKey(key).id).flatMap((m) => [m.from, m.to])]);
+  /** `n` degrees, from whichever degree they are counted. */
+  const spanOf = (n) => (scale.length === 0 ? [n / 16, n / 16] : hull(scale.map((_, i) => degreeNote(fx.scale, i + n) - degreeNote(fx.scale, i))));
+  const span = ([a, b]) => [spanOf(Math.floor(a))[0], spanOf(Math.ceil(b))[1]];
+  let lo = 0, hi = 0;
+  const add = ([a, b], by = 1) => { lo += a * by; hi += b * by; };
+
+  add(span(knob("degrees", 0)));
+  add(knob("octave", 0), period);
+
+  // The chord, whichever a key has; its notes may each be put on a degree.
+  const slack = chord.keep && scale.length > 0 ? spanOf(1)[1] : 0;
+  const chords = chord.on ? chord.list.map((c) => c.notes.filter((n) => n.on)) : [];
+  const alone = !chord.on || !chord.list.some((c) => c.scope === "every") || chords.some((c) => c.length === 0);
+  const fewest = Math.min(...chords.map((c) => Math.max(c.length, 1)), alone ? 1 : Infinity);
+  add(hull([...(alone ? [0] : []), ...chords.flat().flatMap((n) => {
+    const [a, b] = n.mode === "key" ? spanOf(n.value) : [n.value / 16, n.value / 16];
+    return [a + n.oct * 4096 - slack, b + n.oct * 4096 + slack];
+  })]));
+  hi += Math.ceil(Math.min(Math.max(knob("inversion", 0)[1], 0), 6) / fewest) * 4096; // the lowest note goes up an octave a time
+
+  if (steps.on) {
+    const amount = dice.on ? Math.max(0, knob("dice", 100)[1]) / 100 : 0;
+    const thrown = (c) => (dice.by[c] * amount > 0 ? dice.by[c] * amount + 1 : 0);
+    const layers = steps.poly.on ? steps.poly.layers.filter((l) => l.on) : [{ plays: ORDER, oct: 0 }];
+    const typed = Object.values(steps.poly.on ? steps.poly.cells : steps.cells).filter(Boolean);
+    const col = (k) => typed.map((c) => c[k]).filter((v) => v !== undefined);
+    // A note past the chord's last is the same notes a period on.
+    const past = (k) => Math.floor(Math.max(k, 0) / fewest), off = Math.ceil(thrown("note") / fewest), oct = thrown("oct");
+    const order = Math.min(Math.max(knob("octaves", steps.octaves)[1], 1), 4) - 1;
+    const knobs = hull([0, ...layers.flatMap((l) => (l.plays === ORDER || l.plays === OWN ? [l.oct, l.oct + order] : [l.oct]))]);
+    add(hull([knobs[0] - off - oct, knobs[1] + off + oct, ...col("oct")]), period);
+    add([0, Math.max(0, ...layers.map((l) => past(l.plays)), ...col("note").map(past))], period);
+    add(span(hull([-thrown("deg"), thrown("deg"), ...col("deg")])));
+    add(hull([-thrown("cents"), thrown("cents"), ...col("cents")]), 4096 / 1200);
+  }
+  if (echo.on) {
+    const most = Math.min(Math.max(knob("repeats", echo.repeats)[1], 0), 32);
+    add(hull([0, ...knob("echoPitch", echo.pitch).map((c) => c * most)]), 4096 / 1200);
+  }
+  return { lo, hi };
 }
 
 /* ── starting points ── */

@@ -18,7 +18,7 @@ import { rowVolumeFromDefault, narrowVolAxis } from "./columns.js";
 import { INST_GOBACK, INST_SKIP, INST_JUMP } from "../../core/engine/state.js";
 import { sampleSpans, BANK_SECTIONS, cueInfo } from "./document.js";
 import { buildPitchExtSection, pitchPatchesOf, pitchTableOf } from "../../core/format/pitch-ext-section.js";
-import { patchLow, patchHigh } from "./pitchedit.js";
+import { patchLow, patchHigh, layerLow, layerHigh } from "./pitchedit.js";
 import { buildIxmpSection } from "./bankmerge.js";
 import { regionSpans } from "./sampleregions.js";
 import { formantRecordSpans, remapFormantSource } from "./formantedit.js";
@@ -27,6 +27,7 @@ import { emptyPatternBytes } from "./patterntools.js";
 import { cellToBytes, emptyCellBytes } from "./clipboard.js";
 import { bankLoopsPayload } from "./loops.js";
 import { MOD_CONDITION } from "../../core/format/inst-mod-section.js";
+import { opOfLetter, strikeReach } from "./effectors.js";
 
 const PAT_MASK = 0x7fff;
 
@@ -945,20 +946,33 @@ const pairNote = (k) => Math.trunc(k / 65) / 16;
 const pairVol = (k) => (k % 65) - 1;
 const clampNote = (n) => Math.min(Math.max(n, 0x20), 0xffff);
 
+/** `ranges`: spans of pitch, any of it and at any volume, as "low high" → [low, high]
+ *  (what an effector may strike round a note). */
 function newDemand() {
-  return { pairs: new Set(), wildVolNotes: new Set(), wildNoteVols: new Set(), wildBoth: false, anyRelease: false };
+  return { pairs: new Set(), wildVolNotes: new Set(), wildNoteVols: new Set(), wildBoth: false, ranges: new Map(), anyRelease: false };
 }
 
 /** A demand with sets of its own (expandMetaDemands adds to what it is given). */
 export function copyDemand(d) {
   return { pairs: new Set(d.pairs), wildVolNotes: new Set(d.wildVolNotes),
-           wildNoteVols: new Set(d.wildNoteVols), wildBoth: d.wildBoth, anyRelease: d.anyRelease };
+           wildNoteVols: new Set(d.wildNoteVols), wildBoth: d.wildBoth, ranges: new Map(d.ranges), anyRelease: d.anyRelease };
+}
+
+const demandOf = (demands, slot) => {
+  let d = demands.get(slot);
+  if (d === undefined) { d = newDemand(); demands.set(slot, d); }
+  return d;
+};
+
+/** Record that `slot` can be triggered anywhere from `lo` to `hi`, at any volume. */
+function addRange(demands, slot, lo, hi) {
+  lo = clampNote(lo); hi = clampNote(hi);
+  demandOf(demands, slot).ranges.set(`${lo} ${hi}`, [lo, hi]);
 }
 
 /** Record that `slot` can be triggered at (note, vol); either may be WILD. */
 function addDemand(demands, slot, note, vol) {
-  let d = demands.get(slot);
-  if (d === undefined) { d = newDemand(); demands.set(slot, d); }
+  const d = demandOf(demands, slot);
   if (note === WILD && vol === WILD) d.wildBoth = true;
   else if (note === WILD) d.wildNoteVols.add(vol);
   else if (vol === WILD) d.wildVolNotes.add(note);
@@ -1040,8 +1054,55 @@ export function collectCellDemands(doc) {
       }
     }
   }
+  addEffectorDemands(doc, demands, latchable);
   if (anyRelease) for (const d of demands.values()) d.anyRelease = true;
   return demands;
+}
+
+/**
+ * What the project's effectors strike (§9.26, engine spec §5.12): a note an
+ * effector plays is a key, and the notes sound round it, as far as the effector
+ * reaches. A command on a row of its own takes over the note that sounds, if
+ * the effector is not playing it already: whichever the lane has.
+ */
+function addEffectorDemands(doc, demands, latchable) {
+  const reach = new Map();
+  for (const [letter, fx] of doc.effectors()) if (fx.chord.on || fx.steps.on) reach.set(opOfLetter(letter), strikeReach(fx));
+  if (reach.size === 0) return;
+  const glides = (c) => c.effect === EffectOp.OP_G || c.effect === EffectOp.OP_L;
+  /** Can this row leave the lane at a pitch no cell says? */
+  const moves = (c) => [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].some(([op, arg]) => op === EffectOp.OP_E || op === EffectOp.OP_F
+    || op === EffectOp.OP_G || op === EffectOp.OP_L || (op === EffectOp.OP_S && arg >> 12 === 2) || (op === EffectOp.OP_Z && arg >> 12 === 0xd));
+  for (const song of doc.songs) {
+    // The patterns lane by lane, and each that no cue plays by itself.
+    const lanes = new Map(song.patterns.map((_, p) => [`p${p}`, new Set([p])]));
+    for (const words of song.cues) words.forEach((w, ch) => {
+      const p = w & PAT_MASK;
+      if (p === PAT_MASK) return;
+      if (!lanes.has(ch)) lanes.set(ch, new Set());
+      lanes.get(ch).add(p);
+      lanes.delete(`p${p}`);
+    });
+    for (const patterns of lanes.values()) {
+      const cells = [...patterns].flatMap((p) => song.patterns[p] ?? []);
+      const ops = new Set(cells.flatMap((c) => [c.effect, c.effect2]).filter((op) => reach.has(op)));
+      if (ops.size === 0) continue;
+      const own = [...new Set(cells.map((c) => c.instrment & 0xff))].filter(Boolean);
+      const slots = (c) => ((c.instrment & 0xff) !== 0 ? [c.instrment & 0xff] : own.length > 0 ? own : [...latchable]);
+      const strike = (c, r) => { for (const s of slots(c)) addRange(demands, s, c.note + r.lo - SIXTEENTH / 4, c.note + r.hi + SIXTEENTH / 4); };
+      const notes = cells.filter((c) => c.note >= 0x20), slid = cells.some(moves), ditto = cells.some((c) => c.effect === EffectOp.OP_7);
+      for (const op of ops) {
+        const has = (c) => c.effect === op || c.effect2 === op, plays = (c) => has(c) && !glides(c);
+        for (const c of notes) if (plays(c)) strike(c, reach.get(op));
+        const others = notes.filter((c) => !plays(c));
+        if (others.length === 0 || !(ditto || cells.some((c) => has(c) && (c.note === 0 || glides(c))))) continue;
+        for (const c of others) {
+          if (slid) for (const s of slots(c)) addDemand(demands, s, WILD, WILD);
+          else strike(c, reach.get(op));
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -1066,6 +1127,7 @@ function expandMetaDemands(doc, demands) {
     for (const note of d.wildVolNotes) addDemand(demands, rel, note, WILD);
     for (const v of d.wildNoteVols) addDemand(demands, rel, WILD, v);
     if (d.wildBoth) addDemand(demands, rel, WILD, WILD);
+    for (const [lo, hi] of d.ranges.values()) addRange(demands, rel, lo, hi);
     if (!d.anyRelease) continue;
     for (const k of d.pairs) addDemand(demands, rel, pairNote(k), WILD);
     if (d.wildNoteVols.size > 0) addDemand(demands, rel, WILD, WILD);
@@ -1088,6 +1150,12 @@ function expandMetaDemands(doc, demands) {
     };
     for (const k of d.pairs) emit(pairNote(k), pairVol(k));
     for (const note of d.wildVolNotes) for (const v of VOL_SWEEP) emit(note, v);
+    for (const [lo, hi] of d.ranges.values()) {
+      for (const l of inst.metaLayers) {
+        const a = Math.max(lo, layerLow(l)), b = Math.min(hi, layerHigh(l) + SIXTEENTH);
+        if (a <= b) addRange(demands, l.instIdx & 0x3ff, layerNote(l, a), layerNote(l, b));
+      }
+    }
     // A layer a controller strikes (IMod, §9.25) sounds at the trigger's own
     // pitch — or the lane's, any — and as loud as the controller's value.
     for (const l of inst.metaLayers) {
@@ -1112,7 +1180,7 @@ export function slotDemand(doc, slot) {
   const demands = collectCellDemands(doc);
   expandMetaDemands(doc, demands);
   const d = demands.get(slot & 0x3ff);
-  if (!d || (d.pairs.size === 0 && d.wildVolNotes.size === 0 && d.wildNoteVols.size === 0 && !d.wildBoth)) return null;
+  if (!d || (d.pairs.size === 0 && d.wildVolNotes.size === 0 && d.wildNoteVols.size === 0 && d.ranges.size === 0 && !d.wildBoth)) return null;
   return copyDemand(d);
 }
 
@@ -1144,6 +1212,14 @@ function resolveDemand(doc, slot, demand) {
   for (const k of demand.pairs) hit(pairNote(k), pairVol(k));
   if (demand.wildVolNotes.size > 0) {
     for (const note of demand.wildVolNotes) for (const v of VOL_SWEEP) hit(note, v);
+  }
+  if (demand.ranges.size > 0) {
+    const spans = [...demand.ranges.values()].sort((a, b) => a[0] - b[0]);
+    const within = (n) => spans.some(([lo, hi]) => n >= lo && n <= hi);
+    // Where each stretch of them begins, and every band the patches cut in it.
+    let end = -1;
+    const starts = spans.filter(([lo, hi]) => { const first = lo > end; end = Math.max(end, hi); return first; }).map(([lo]) => lo);
+    for (const note of [...starts, ...noteProbes(patches).filter(within)]) for (const v of VOL_SWEEP) hit(note, v);
   }
   if (demand.wildNoteVols.size > 0 || demand.wildBoth) {
     const probes = noteProbes(patches);
