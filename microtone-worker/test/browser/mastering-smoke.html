@@ -110,7 +110,7 @@ function painted(cv) {
 
   // ── 5. live instruments paint while the song plays ───────────────────────
   await win.__microtoneEnsureAudio?.();
-  doc.getElementById("playSong")?.click();
+  doc.getElementById("firstBtn")?.click(); doc.getElementById("playBtn")?.click();
   await sleep(2500);
   const canvases = [...doc.querySelectorAll(".mastering-view .mst-canvas")]
     .filter((c) => !c.classList.contains("mst-plot"));
@@ -147,8 +147,10 @@ function painted(cv) {
   const specFloor = view.specCols && [...view.specCols].some((v) => v > -96 + 6);
   check(!!specFloor, "the live spectrometer read the signal",
     view.specCols ? Math.max(...view.specCols).toFixed(1) + " dB" : "no columns");
-  check(view.readout.specWrite > 0, "…from the tap's own ring",
-    String(view.readout.specWrite));
+  // (a place in a ring, so one reading in four is 0: it has to move)
+  const ringAt = new Set();
+  for (let i = 0; i < 40 && ringAt.size < 2; i++) { ringAt.add(view.readout.specWrite); await sleep(25); }
+  check(ringAt.size > 1, "…from the tap's own ring", [...ringAt].join(" → "));
   const readout = view.readout;
   check(readout.frames > 0, "the tap delivered frames", String(readout.frames));
   // The all-pass cascade runs LIVE now, so the Crest cell can print the
@@ -296,7 +298,7 @@ function painted(cv) {
   view.resetIntegration();
   await sleep(100);
   check(!view.clipLatched.some(Boolean), "the latch starts clear");
-  doc.getElementById("playSong")?.click();
+  doc.getElementById("firstBtn")?.click(); doc.getElementById("playBtn")?.click();
   await sleep(2500);
   check(view.clipLatched[1 /* TAP_POST */ * 2] || view.clipLatched[3],
     "a clipping take latches the over-scale tip",
@@ -331,7 +333,7 @@ function painted(cv) {
   check(view.clipLatched[litIdx], "…and a click away from the band leaves it alone");
   view.clipLatched.fill(false);
   // A fresh take is what clears it.
-  doc.getElementById("playSong")?.click();
+  doc.getElementById("firstBtn")?.click(); doc.getElementById("playBtn")?.click();
   await sleep(300);
   check(!view.clipLatched[0] || view.readout.clip[0] > 0,
     "a new take starts the latch again");

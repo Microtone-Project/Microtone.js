@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Top bar smoke: one line or two, the transport's keys, the lamps, the badges</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <!-- REAL time: the transport needs the audio thread playing. Run with
+         node tools/browser-smoke.js test/browser/topbar-smoke.html 60 -->
+  <img src="/hang" hidden>
+  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1600px;height:700px"></iframe>
+  <script type="module">
+    const out = [];
+    let failures = 0;
+    const log = (line) => { out.push(line); document.getElementById("out").textContent = out.join("\n"); };
+    const check = (cond, label) => { if (!cond) failures++; log(`${cond ? "ok" : "FAIL"}  ${label}`); };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (fn, ms = 6000) => {
+      for (const end = performance.now() + ms; performance.now() < end; await sleep(25)) if (fn()) return true;
+      return false;
+    };
+    try {
+      const app = document.getElementById("app");
+      await until(() => app.contentWindow?.__microtone?.store.doc && !app.contentDocument.getElementById("splash"), 20000);
+      const win = app.contentWindow, doc = app.contentDocument;
+      const { store, timeline, jam } = win.__microtone;
+      const $ = (id) => doc.getElementById(id);
+      const bar = $("topbar");
+      const at = (el) => el.getBoundingClientRect();
+      const inOrder = (els) => els.every((el, i) => i === 0 || at(els[i - 1]).right <= at(el).left + 0.5);
+      const line = (...els) => { // their middles are on one line
+        const mid = els.map((el) => (at(el).top + at(el).bottom) / 2);
+        return Math.max(...mid) - Math.min(...mid) < 2;
+      };
+      const group = (sel) => bar.querySelector(sel);
+      const width = async (px) => { app.style.width = `${px}px`; await sleep(120); };
+      const fits = () => bar.scrollWidth <= bar.clientWidth;
+      const face = (id) => win.getComputedStyle($(id)).fontFamily.split(",")[0].replaceAll('"', "");
+
+      // ── with nothing open every key is harmless ──
+      const bare = document.createElement("iframe");
+      bare.src = "../../index.html";
+      bare.style.cssText = "width:1400px;height:300px";
+      document.body.append(bare);
+      await until(() => bare.contentWindow?.__microtone && !bare.contentDocument.getElementById("splash"), 20000);
+      const thrown = [];
+      bare.contentWindow.addEventListener("error", (e) => thrown.push(e.message));
+      bare.contentWindow.addEventListener("unhandledrejection", (e) => thrown.push(String(e.reason)));
+      for (const id of ["firstBtn", "stopBtn", "cueBtn", "playBtn", "recBtn", "recBtn", "selModeLamp", "selModeLamp", "scrubLamp", "scrubLamp", "posWhere", "undoBtn", "redoBtn"]) {
+        bare.contentDocument.getElementById(id).click();
+      }
+      await sleep(100);
+      check(thrown.length === 0, `nothing open: the keys do nothing${thrown.length ? `, but ${thrown.join("; ")}` : ""}`);
+      bare.remove();
+
+      // ── one line, its groups two rows tall ──
+      const deck = () => [$("follow"), group(".tb-keys"), group(".transport-controls"), group(".tb-lcd")];
+      const oneLine = () => [$("brandBtn"), ...deck(), group(".tb-undo"), group(".tb-file"), group(".tb-badges")];
+      check(bar.dataset.rows === "1" && fits(), `1600 px: one line (${bar.offsetHeight} px)`);
+      check(inOrder(oneLine()) && line(...oneLine()), "wordmark, follow, keyboard, transport, display, undo, file, badges");
+      const keys = ["firstBtn", "stopBtn", "cueBtn", "playBtn", "recBtn"].map($);
+      check(keys.every((k, i) => i === 0 || Math.abs(at(keys[i - 1]).right - at(k).left - 1) < 0.6), "the transport's keys touch, sharing an edge");
+      check(inOrder([$("posWhere"), group(".pos-bpm"), $("spdCtl"), group(".tb-lamps")]) && group(".tb-lcd").contains($("posWhere")), "the display: position, tempo, speed, lamps");
+      const [oct, step, inst] = ["octCtl", "stepCtl", "instCtl"].map((id) => at($(id)));
+      check(oct.bottom <= step.top + 0.5 && Math.abs(oct.left - step.left) < 0.5 && Math.abs(oct.right - step.right) < 0.5, "Oct over Step, one column");
+      check(inst.left >= oct.right - 0.5 && Math.abs(inst.top - oct.top) < 0.5 && Math.abs(inst.bottom - step.bottom) < 0.5, "Inst beside them, as tall as both");
+      check(at($("instDisp")).bottom <= at($("instName")).top + 0.5, "…its number over its name");
+      const gap = at(group(".tb-badges")).left - at(group(".tb-file")).right;
+      check(gap > 10 && gap < 50 && at($("follow")).left - at($("brandBtn")).right > gap, `the file buttons stay by the badges: ${gap.toFixed(0)} px`);
+      check(at($("posText")).bottom <= at($("posMode")).top + 0.5 && $("posMode").textContent === "Cue/Row", "the position over its caption");
+      check(at($("selModeLamp")).bottom <= at($("scrubLamp")).top + 0.5, "select over scrub");
+      check(face("posText") === "Motif Mono", `its small figures in the wider face: ${face("posText")}`);
+      check($("instName").textContent !== "" && at($("instName")).width > 0, `the instrument in hand by name: "${$("instName").textContent}"`);
+      const wasInst = $("instName").textContent;
+      jam.currentInst = store.doc.selectableInstrumentSlots().find((s) => s !== jam.currentInst && store.doc.instrumentName(s) !== "");
+      store.emit("instsel");
+      check($("instName").textContent !== wasInst, `…which follows it: "${$("instName").textContent}"`);
+
+      // ── two lines of groups one row tall ──
+      await width(1000);
+      check(bar.dataset.rows === "2" && fits(), `1000 px: two lines (${bar.offsetHeight} px)`);
+      const top = [$("brandBtn"), group(".tb-undo"), group(".tb-file"), group(".tb-badges")];
+      check(inOrder(top) && line(...top), "wordmark, undo, file and badges on the first");
+      check(inOrder(deck()) && line(...deck()) && at(deck()[0]).top >= Math.max(...top.map((el) => at(el).bottom)) - 0.5, "follow, keyboard, transport and display on the second");
+      const middle = (at(deck()[0]).left + at(deck()[3]).right) / 2;
+      check(Math.abs(middle - 500) < 3, `…in the middle: ${middle.toFixed(1)}`);
+      check(at($("posMode")).width === 0 && at($("instName")).width === 0 && inOrder([$("octCtl"), $("instCtl"), $("stepCtl")]), "no caption under the position, no name, Oct Inst Step in a row");
+      check(face("posText") === "Motif Transport", `its figures in ${face("posText")}`);
+      check(line($("audioRate"), $("audioBadge")) && bar.offsetHeight < 90, "the badges are one row tall");
+
+      // ── nothing is cut off at any width, and it comes back ──
+      const bad = [];
+      for (let px = 760; px <= 1700; px += 47) { await width(px); if (!fits() || bar.offsetHeight > 90) bad.push(px); }
+      check(bad.length === 0, `every width from 760 to 1700 fits${bad.length ? `, but ${bad}` : ""}`);
+      await width(1600);
+      check(bar.dataset.rows === "1", "back to one line");
+      await width(1366);
+      check(bar.dataset.rows === "1", "a 1366 px laptop has room for one line");
+      await width(1600);
+      const prefs = await win.eval('import("/src/ui/prefs.js")');
+      prefs.setPref("interface.scale", 1.5);
+      await sleep(120);
+      check(bar.dataset.rows === "2" && fits(), "a larger UI scale takes the room away: two lines");
+      prefs.setPref("interface.scale", 1);
+      await sleep(120);
+      check(bar.dataset.rows === "1", "…and gives it back");
+
+      // ── the transport ──
+      check(group(".transport-controls").textContent.trim() === "" && keys.every((k) => k.title !== "" && k.querySelector("svg")), "its keys are icons alone, named by their titles");
+      const ground = (id) => win.getComputedStyle($(id)).backgroundColor;
+      const greenish = (css) => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return g > r && g > b; };
+      const idle = ground("playBtn");
+      check(!greenish(idle) && ground("recBtn") !== idle, `▶ is a plain key, ● (armed) a red one: ${idle}, ${ground("recBtn")}`);
+      store.record = true;
+      timeline.moveCursor(5, 0);
+      const row = store.cursor.row;
+      check(row === 5, `the cursor is on row ${row}`);
+      $("playBtn").click();
+      check(await until(() => $("playBtn").classList.contains("on")) && greenish(ground("playBtn")), `▶ plays, and is green: ${ground("playBtn")}`);
+      check($("audioBadge").classList.contains("on") && /kHz$/.test($("audioRate").textContent) && $("audioHow").textContent === "Web audio",
+        `the audio badge: ${$("audioRate").textContent} / ${$("audioHow").textContent}`);
+      const heard = store.audio.getTrackerRow();
+      check(heard >= 5 && heard < 20 && store.audio.getCuePosition() === 0, `…from the cursor: row ${heard}`);
+      check(/^\$[0-9A-F]{4}:[0-9A-F]{2}$/.test($("posText").textContent) && /^\d\d$/.test($("posSpd").textContent),
+        `the position counts: ${$("posText").textContent} ${$("posSpd").textContent}`);
+      check($("posBpm").textContent === String(store.audio.getBPM()) && store.audio.getBPM() > 0, `…at its tempo: ${$("posBpm").textContent} BPM`);
+      await sleep(900);
+      $("firstBtn").click();
+      check(await until(() => store.audio.getTrackerRow() < 4) && store.cursor.row === 0, `|◀ goes to the start: the cursor on ${store.cursor.row}`);
+      check(await until(() => store.audio.getTrackerRow() > 1) && store.audio.isPlaying(), "…and the song plays on from there");
+      $("stopBtn").click();
+      check(await until(() => !$("playBtn").classList.contains("on")) && ground("playBtn") === idle, "■ stops, and ▶ is a plain key again");
+      const second = timeline.getMap().entries[1];
+      timeline.moveCursor(second.startRow + 3, 0);
+      $("cueBtn").click();
+      check(await until(() => store.audio.isPlaying() && store.audio.getCuePosition() === 1) && store.audio.getTrackerRow() < 3,
+        `▼ plays from the start of the cue: cue ${store.audio.getCuePosition()} row ${store.audio.getTrackerRow()}`);
+      $("stopBtn").click();
+      await until(() => !store.audio.isPlaying());
+      $("firstBtn").click();
+      await sleep(100);
+      check(store.cursor.row === 0 && !store.audio.isPlaying(), "|◀ on a stopped song only moves the cursor");
+      const rec = store.record;
+      $("recBtn").click();
+      check(store.record === !rec && $("recBtn").classList.contains("on") === !rec, "● arms and disarms");
+      $("recBtn").click();
+
+      // ── the lamps ──
+      const lit = (id) => $(id).classList.contains("lit");
+      $("selModeLamp").click();
+      check(store.selMode && lit("selModeLamp"), "a press on select enters selection mode");
+      $("selModeLamp").click();
+      check(!store.selMode && !lit("selModeLamp"), "…and leaves it");
+      $("selModeLamp").click(); $("scrubLamp").click();
+      await width(1000);
+      const seen = (id) => win.getComputedStyle($(id)).visibility === "visible";
+      check(seen("selModeLamp") && !seen("scrubLamp"), "one row tall there is room for one: select first");
+      const place = at(group(".tb-lcd")).right;
+      $("selModeLamp").click();
+      check(!seen("selModeLamp") && seen("scrubLamp"), "…then scrub");
+      $("scrubLamp").click();
+      check(!seen("selModeLamp") && !seen("scrubLamp") && at(group(".tb-lcd")).right === place, "…then neither, and nothing moves");
+
+      // ── undo's count ──
+      await width(1600);
+      check(win.getComputedStyle($("undoStat")).visibility === "hidden", "no count with nothing to undo");
+      win.__microtone.projectView.op("bpm", store.song.bpm + 1);
+      check($("undoCount").textContent === "1" && $("redoCount").textContent === "0" && win.getComputedStyle($("undoStat")).visibility === "visible", "one edit: 1 to undo");
+      $("undoBtn").click();
+      check($("undoCount").textContent === "0" && $("redoCount").textContent === "1", "undone: 1 to redo");
+      store.doc.dirty = false;
+    } catch (err) {
+      failures++;
+      log(`EXCEPTION ${err.message}\n${err.stack}`);
+    }
+    log(failures ? `FAILURES: ${failures}` : "ALL PASS");
+  </script>
+</body>
+</html>

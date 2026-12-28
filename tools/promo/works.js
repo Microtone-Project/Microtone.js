@@ -210,7 +210,7 @@ export default {
   async actIntro(d, act) {
     d.card({ kicker: act.kicker, title: act.title, sub: act.by });
     await d.wait(2200);
-    await d.click("#playSong", { ms: 800, after: 0 });
+    await d.click("#playBtn", { ms: 800, after: 0 });
     await d.wait(500);
     d.hideCard();
   },

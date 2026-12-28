@@ -283,6 +283,10 @@ export const BTN_ICON = {
   play: solid('<path d="M7.5 4.8 19 12 7.5 19.2z"/>'),
   /** Stop (■). */
   stop: solid('<rect x="6" y="6" width="12" height="12" rx="1.4"/>'),
+  /** To the start of the song (|◀) — the transport's first key. */
+  first: solid('<path d="M19 4.8 8.6 12 19 19.2z"/><rect x="5" y="4.8" width="2.6" height="14.4" rx="0.8"/>'),
+  /** Play from the start of the cue: a cue mark, the triangle hanging from its line. */
+  cue: solid('<rect x="4.6" y="4.6" width="14.8" height="2.6" rx="0.8"/><path d="M4.8 9.4h14.4L12 19.6z"/>'),
   /** Record / arm (⏺ ●). */
   record: solid('<circle cx="12" cy="12" r="6"/>'),
   /** Undo (↶) — the arrow turns back on itself, anticlockwise. */
@@ -294,6 +298,10 @@ export const BTN_ICON = {
   /** Cycle the theme (◐) — a disc lit on one side. */
   theme: line('<circle cx="12" cy="12" r="8"/>' +
     '<path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/>'),
+  /** A MIDI port: the DIN socket face on, its five pins and its key. */
+  midi: line('<circle cx="12" cy="12" r="9.2"/><path d="M9.8 20.4v-2.2h4.4v2.2"/>' +
+    '<g fill="currentColor" stroke="none"><circle cx="6.4" cy="12.6" r="1.35"/><circle cx="8.1" cy="8.6" r="1.35"/>' +
+    '<circle cx="12" cy="6.9" r="1.35"/><circle cx="15.9" cy="8.6" r="1.35"/><circle cx="17.6" cy="12.6" r="1.35"/></g>'),
   /** Export / download (⬇). */
   download: line('<path d="M12 4v10"/><path d="M7.5 9.5 12 14l4.5-4.5"/><path d="M4.5 19.5h15"/>'),
   /** Save the project — a floppy disk: its shutter at the top, its label below. */

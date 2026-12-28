@@ -81,7 +81,7 @@ const CUE = 1, ROW = 8;
   await until(() => !store.audio.isPlaying(), 4000, "the song to stop");
   store.audio.setBPM(0, song.bpm + 37); // what a T effect would have left
   await sleep(60);
-  win.document.getElementById("playSong").click();
+  win.document.getElementById("firstBtn").click(); win.document.getElementById("playBtn").click();
   await until(() => store.audio.isPlaying(), 4000, "the song to start again");
   await sleep(60);
   check(store.audio.getBPM() === song.bpm, "Play song starts at the song's own tempo",

@@ -58,8 +58,8 @@
         doc.getElementById("posWhere").click();
         await sleep(100);
         check(store.transportBeats === true, "the readout click switches the song to bars and beats");
-        check(doc.getElementById("posCueLabel").textContent === "Bar", `label: ${doc.getElementById("posCueLabel").textContent}`);
-        check(/^\d+\.\d+$/.test(doc.getElementById("posRow").textContent), `beat reads ${doc.getElementById("posRow").textContent}`);
+        check(doc.getElementById("posMode").textContent === "Bars", `label: ${doc.getElementById("posMode").textContent}`);
+        check(/^\d{3}\.\d\d\.\d\d$/.test(doc.getElementById("posText").textContent), `the position reads ${doc.getElementById("posText").textContent}`);
 
         // the song keeps all of it through a save and a reload
         const bytes = await store.doc.toBytes();
@@ -71,7 +71,8 @@
         check(store.beatsAt(1).sec === 12, "and cue 1 keeps its highlights");
         doc.getElementById("posWhere").click();
         await sleep(100);
-        check(doc.getElementById("posCueLabel").textContent === "Cue", "a second click: cues and rows");
+        check(doc.getElementById("posMode").textContent === "Cue/Row" && /^\$[0-9A-F]{4}:[0-9A-F]{2}$/.test(doc.getElementById("posText").textContent),
+          `a second click: cues and rows, ${doc.getElementById("posText").textContent}`);
 
         // ── Find on the Cues view (item 386) ──
         win.__microtone.split; // (focus stays on the one pane)
@@ -136,15 +137,17 @@
         store.audio?.stop(0);
         store.cursor.row = 0;
         key("Backquote", { ctrl: true, key: "`" });
-        check(store.scrub && !doc.getElementById("scrubBadge").hidden, "Ctrl+` switches scrub mode on, and the chip shows");
+        const scrubLamp = doc.getElementById("scrubLamp");
+        check(store.scrub && scrubLamp.classList.contains("lit") && scrubLamp.getAttribute("aria-pressed") === "true",
+          "Ctrl+` switches scrub mode on, and its lamp lights");
         key("ArrowDown");
         let heard = false;
         for (let i = 0; i < 20 && !heard; i++) { await sleep(20); heard = store.audio.isPlaying(); }
         check(heard, "a step down plays");
         await sleep(1500);
         check(!store.audio.isPlaying(), "and it stops when the cursor does");
-        doc.getElementById("scrubBadge").click();
-        check(!store.scrub, "a click on the chip ends it");
+        scrubLamp.click();
+        check(!store.scrub && !scrubLamp.classList.contains("lit"), "a click on the lamp ends it");
         key("ArrowDown");
         await sleep(150);
         check(!store.audio.isPlaying(), "out of scrub mode a step plays nothing");

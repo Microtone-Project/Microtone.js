@@ -29,12 +29,11 @@
       // Written as version-2 cells; every project is format 3, so they widen
       // as an opened file does.
       const { widenPattern } = await import("../../src/doc/upgrade.js");
-      // The theme button is the only public switch (applyTheme also drops a
-      // colour cache the harness realm cannot reach), so cycle it to the one
-      // asked for.
+      // Through the app's own theme.js: applyTheme also drops a colour cache
+      // this harness's copy of the module does not share.
       const wanted = q.get("theme");
-      for (let i = 0; wanted && i < 6 && win.document.documentElement.dataset.theme !== wanted; i++) {
-        win.document.getElementById("themeBtn").click();
+      if (wanted) {
+        (await win.eval('import("/src/ui/theme.js")')).applyTheme(wanted);
         await sleep(60);
       }
 

@@ -64,7 +64,7 @@
         masterStrip.scopeSel[i].dispatchEvent(new win.Event("change"));
       }
       // Needs --autoplay-policy=no-user-gesture-required to actually sound.
-      win.document.getElementById("playSong").click();
+      win.document.getElementById("firstBtn").click(); win.document.getElementById("playBtn").click();
       await sleep(2500);
     })();
   </script>

@@ -13,7 +13,7 @@ export const CORPORA = [
     name: "Microtone",
     urls: ["../src/ui/lang/"],
     repo: "microtone-worker/src/ui/lang/",
-    register: "microtone-worker/src/ui/i18n.js (LANGS)",
+    register: "microtone-worker/src/ui/langs.js (LANGS)",
   },
   {
     id: "touch",

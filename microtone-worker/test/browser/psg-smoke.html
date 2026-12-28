@@ -163,7 +163,7 @@
           .find((f) => f.firstChild.textContent === "Mute B").querySelector("button.lamp-btn");
         const pressed = (b) => b.getAttribute("aria-pressed") === "true";
         const recordLevel = +levelIn().value;
-        wdoc.getElementById("playSong").click();
+        wdoc.getElementById("firstBtn").click(); wdoc.getElementById("playBtn").click();
         await waitFor(() => levelIn().classList.contains("psg-live") && +levelIn().value === 0x10, 10000)
           .catch(() => null);
         log(`S $A110 shows A's level as 16, in the accent colour: ` +

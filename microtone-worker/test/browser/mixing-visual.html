@@ -49,7 +49,7 @@
       iv.tab = "mixing";
       iv.refresh();
       await win.__microtoneEnsureAudio?.();
-      doc.getElementById("playSong")?.click();
+      doc.getElementById("firstBtn")?.click(); doc.getElementById("playBtn")?.click();
       const sc = +(q.get("scroll") ?? 0);
       if (sc) setTimeout(() => { doc.querySelector(".side-detail").scrollTop = sc; }, 300);
       document.title = "READY";

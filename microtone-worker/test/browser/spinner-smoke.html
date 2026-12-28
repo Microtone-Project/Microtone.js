@@ -29,9 +29,9 @@
         const settle = async () => { await sleep(60); };
 
         // ── the static chrome was upgraded at boot ──
-        const songSel = doc.getElementById("songSel");
-        const songGroup = songSel?.closest(".mt-pick");
-        log(`boot-time dropdown upgraded: ${songGroup ? "ok" : "FAIL"}`);
+        // (the master strip's: the top bar has no dropdown)
+        const bootGroup = doc.querySelector("#masterStrip select")?.closest(".mt-pick");
+        log(`boot-time dropdown upgraded: ${bootGroup ? "ok" : "FAIL"}`);
 
         // ── a control built LATER is upgraded too ──
         const host = doc.createElement("div");

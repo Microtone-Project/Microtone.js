@@ -34,9 +34,11 @@ const rootStyle = {
 globalThis.document = { documentElement: { style: rootStyle } };
 
 const {
-  initZoom, setUiZoom, uiZoom, uiDpr, zoomStep, resetZoom, zoomLabel,
-  canZoomIn, canZoomOut, localPoint, clientPoint, toLayout, onZoomChange, holdBrowserZoom,
+  initZoom, setUiZoom, uiZoom, uiDpr, zoomLabel, zoomChoices, ZOOM_MIN, ZOOM_MAX,
+  localPoint, clientPoint, toLayout, onZoomChange, holdBrowserZoom,
 } = await import("../../src/ui/zoom.js");
+
+const resetZoom = () => setUiZoom(1);
 
 /** A stand-in for an element 400 layout pixels wide at the current zoom. */
 const elementAt = (left, top, layoutW = 400) => ({
@@ -86,51 +88,34 @@ test("a remembered factor is restored, and a nonsense one is not", () => {
   assert.ok(uiZoom() > 1 && uiZoom() <= 2.5);
 });
 
-test("the ladder steps both ways and stops at its ends", () => {
+test("the ladder Settings offers: a browser's steps, 100% among them", () => {
   store.clear();
   initZoom();
-  const up = ["110%", "120%", "125%", "133%", "150%"];
-  for (const label of up) { zoomStep(1); assert.equal(zoomLabel(), label); }
-  for (const label of ["133%", "125%", "120%", "110%", "100%"]) { zoomStep(-1); assert.equal(zoomLabel(), label); }
-
-  for (let i = 0; i < 40; i++) zoomStep(-1);
-  assert.equal(canZoomOut(), false);
-  const floor = uiZoom();
-  zoomStep(-1);
-  assert.equal(uiZoom(), floor, "the end of the ladder is a no-op, not an error");
-
-  for (let i = 0; i < 40; i++) zoomStep(1);
-  assert.equal(canZoomIn(), false);
+  const labels = zoomChoices().map((z) => zoomLabel(z));
+  assert.deepEqual(labels.slice(4, 11), ["90%", "100%", "110%", "120%", "125%", "133%", "150%"]);
+  assert.deepEqual([zoomChoices()[0], zoomChoices().at(-1)], [ZOOM_MIN, ZOOM_MAX]);
+  for (const z of zoomChoices()) {
+    setUiZoom(z);
+    assert.equal(uiZoom(), z);
+    assert.equal(zoomChoices().length, labels.length, "a rung adds none");
+  }
+  resetZoom();
 });
 
-test("a factor off the ladder still steps to the next rung either way", () => {
-  setUiZoom(1.18); // e.g. restored from a build whose ladder differed
-  zoomStep(1);
-  assert.equal(zoomLabel(), "120%");
-  setUiZoom(1.18);
-  zoomStep(-1);
-  assert.equal(zoomLabel(), "110%");
+test("a factor off the ladder is offered in its place, so the control can show it", () => {
+  setUiZoom(1.18); // e.g. written by hand, or restored from a build whose ladder differed
+  assert.deepEqual(zoomChoices().map((z) => zoomLabel(z)).slice(5, 9), ["100%", "110%", "118%", "120%"]);
+  resetZoom();
 });
 
 test("133% is four thirds, and is still exactly that after a reload", () => {
-  store.clear();
+  const third = zoomChoices().find((z) => zoomLabel(z) === "133%");
+  assert.equal(third, 4 / 3);
+  store.set("microtone-zoom", String(third)); // as the setting keeps it
   initZoom();
-  while (zoomLabel() !== "133%") zoomStep(1);
   assert.equal(uiZoom(), 4 / 3);
-  initZoom();
-  assert.equal(uiZoom(), 4 / 3);
-  zoomStep(-1);
-  assert.equal(zoomLabel(), "125%", "a restored rung is a rung, not a place just beside one");
+  assert.equal(zoomChoices().includes(uiZoom()), true, "a restored rung is a rung, not a place just beside one");
   resetZoom();
-});
-
-test("100% is forgotten rather than stored, so the default can still change", () => {
-  store.clear();
-  initZoom();
-  setUiZoom(1.5);
-  assert.equal(store.get("microtone-zoom"), "1.5");
-  resetZoom();
-  assert.equal(store.has("microtone-zoom"), false);
 });
 
 test("listeners fire on a real change and not on a repeat of the same factor", () => {

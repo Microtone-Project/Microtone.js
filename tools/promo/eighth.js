@@ -59,7 +59,7 @@ export default {
       kicker: "a tracker workstation for any sound, in any tuning",
     }, { instant: true });
     await d.at(0.9);
-    await d.click("#playSong", { ms: 950, after: 0 });
+    await d.click("#playBtn", { ms: 950, after: 0 });
   },
 
   events: [

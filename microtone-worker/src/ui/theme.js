@@ -4,8 +4,8 @@
 // the canvas views use every frame (getComputedStyle is too slow for per-frame
 // reads).
 //
-// The names are src/ui/themenames.js's. THEMES is the ordinary cycle order of
-// the ◐ button; THEME_CHOICES adds the fancy ones Settings offers (AIRY) and is
+// The names are src/ui/themenames.js's. THEMES are the ordinary three;
+// THEME_CHOICES adds the fancy ones (AIRY), is what Settings offers, and is
 // the whitelist for the SAVED value: nothing outside it is ever written down.
 // `dim` is the DEFAULT and a light-ink theme like
 // `dark`, which is what isDarkTheme() answers for anything that shades against
@@ -13,23 +13,15 @@
 //
 // WARMTH is hidden and lives in neither list: ?theme= reaches it on any day, a
 // line written by hand in the desktop's config.toml makes it the theme the app
-// starts in, and it is never persisted from here. It also boots on its own and
-// joins the roster while src/ui/warmth.js says the edition is in season — so a
-// reader who meets it on April 1st still has their own choice waiting on April
-// 2nd. themeRoster() is the ◐ button's list; THEME_CHOICES is the saved-value
-// whitelist. Keep the two apart.
+// starts in, and it is never persisted from here. It also boots on its own
+// while src/ui/warmth.js says the edition is in season — so a reader who meets
+// it on April 1st still has their own choice waiting on April 2nd.
 
 import { warmthInSeason } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
 import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, AIRY, isThemeName } from "./themenames.js";
 
 export { THEMES, DEFAULT_THEME, WARMTH, AIRY, isThemeName };
-
-/** What the ◐ button cycles through TODAY (see the header). Always a fresh
- *  array: THEMES is a list a caller must not be able to grow. */
-export function themeRoster() {
-  return warmthInSeason() ? [...THEMES, WARMTH] : [...THEMES];
-}
 
 const VAR_KEYS = {
   // DOM palette (also used by canvas for text/accents)
@@ -147,18 +139,9 @@ export function applyTheme(name) {
     meta.content = _cache.bg;
   }
   for (const fn of _listeners) fn(name);
-  // the setting (Settings → User interface, item 412): the ◐ button
-  // chooses the theme the app starts in, as it always has. Last, so whoever
+  // The setting (Settings → User interface, item 412). Last, so whoever
   // hears of it reads the new theme's colours, not the cache's old ones.
   if (THEME_CHOICES.includes(name)) setPref("interface.theme", name);
-}
-
-/** Advance one step along today's roster (wraps). A theme that is not ON the
- *  roster — a fancy one, or a hidden one reached by ?theme= or from
- *  config.toml — steps to its head, so the button is always the way back out. */
-export function toggleTheme() {
-  const roster = themeRoster();
-  applyTheme(roster[(roster.indexOf(currentTheme()) + 1) % roster.length]);
 }
 
 /**

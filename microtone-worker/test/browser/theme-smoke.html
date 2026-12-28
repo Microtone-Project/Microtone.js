@@ -43,17 +43,23 @@
           win.localStorage.getItem("microtone-theme") === "dim";
         log(`?theme=dim applied + persisted: ${urlOk ? "ok" : `FAIL (${root.dataset.theme})`}`);
 
-        // the button cycles dim → light → dark → dim, one step per click
+        // Settings' buttons go through the three (the bar has none of its own)
         const seen = [];
         const grounds = new Set([theme.themeColors().cvBg]);
-        for (let i = 0; i < 3; i++) {
-          doc.getElementById("themeBtn").click();
+        doc.querySelector('#tabs [data-view="settings"]').click();
+        await sleep(50);
+        win.__microtone.settingsView._choose("interface");
+        const press = async (name) => {
+          win.__microtone.settingsView.detail.querySelector(`[data-pref="interface.theme"] [data-value="${name}"]`).click();
           await sleep(20);
+        };
+        for (const name of ["light", "dark", "dim"]) {
+          await press(name);
           seen.push(root.dataset.theme);
           grounds.add(theme.themeColors().cvBg);
         }
-        const cycleOk = seen.join(",") === "light,dark,dim";
-        log(`button cycles three themes: ${cycleOk ? "ok" : "FAIL"} (${seen.join(" → ")})`);
+        const cycleOk = seen.join(",") === "light,dark,dim" && !doc.getElementById("themeBtn");
+        log(`Settings goes through the three themes: ${cycleOk ? "ok" : "FAIL"} (${seen.join(" → ")})`);
 
         // every theme has its own canvas ground, and the cache followed
         const cacheOk = grounds.size === 3;
@@ -83,8 +89,8 @@
         // is what applyTheme does under it) still reaches it.
         win.localStorage.setItem("microtone-theme", "light");
         theme.initTheme();
-        const offBootOk = theme.themeRoster().length === 3 && root.dataset.theme === "light";
-        log(`out of season: off the roster, boots the saved theme: ${offBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, roster ${theme.themeRoster().join("/")})`);
+        const offBootOk = warmth.themeRoster().length === 3 && root.dataset.theme === "light";
+        log(`out of season: off the roster, boots the saved theme: ${offBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, roster ${warmth.themeRoster().join("/")})`);
 
         theme.applyTheme("warmth");
         await sleep(50);
@@ -103,11 +109,11 @@
         const closeOk = !doc.querySelector("dialog.warmth-splash");
         log(`the pitch closes: ${closeOk ? "ok" : "FAIL"}`);
 
-        // Off the roster, the button is still the way out of it.
-        doc.getElementById("themeBtn").click();
-        await sleep(20);
-        const escapeOk = root.dataset.theme === "dark";
-        log(`◐ leaves an out-of-season warmth: ${escapeOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
+        // The theme it was opened over is still the saved one: pressing that in
+        // Settings is no change of the setting, and must leave it all the same.
+        await press("light");
+        const escapeOk = root.dataset.theme === "light";
+        log(`Settings leaves an out-of-season warmth, by the saved theme too: ${escapeOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
 
         // In season: boots over the saved choice without touching it, and the
         // roster grows by exactly one.
@@ -117,21 +123,20 @@
         await sleep(20);
         const onBootOk = root.dataset.theme === "warmth" &&
           win.localStorage.getItem("microtone-theme") === "light" &&
-          theme.themeRoster().join(",") === "dark,dim,light,warmth";
-        log(`April 1st boots it over an untouched config: ${onBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")}, roster ${theme.themeRoster().join("/")})`);
+          warmth.themeRoster().join(",") === "dark,dim,light,warmth";
+        log(`April 1st boots it over an untouched config: ${onBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")}, roster ${warmth.themeRoster().join("/")})`);
 
-        doc.getElementById("themeBtn").click();
-        await sleep(20);
+        await press("dark");
         const wrapOk = root.dataset.theme === "dark" &&
           win.localStorage.getItem("microtone-theme") === "dark";
-        log(`◐ wraps warmth → dark, and THAT persists: ${wrapOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
+        log(`…Settings leaves it on the day itself, and THAT persists: ${wrapOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
 
         // ── airy, the fancy one ── never on the roster, on any day; no pitch
         // of its own; saved like the three; and both ways out of it work.
         const prefs = await win.eval('import("/src/ui/prefs.js")');
         const offAlways = [APRIL1, ORDINARY].every((day) => {
           warmth.setWarmthClock(day);
-          return !theme.themeRoster().includes("airy");
+          return !warmth.themeRoster().includes("airy");
         });
         doc.querySelector("dialog.warmth-splash")?.remove();
         theme.applyTheme("light");
@@ -173,14 +178,13 @@
         log(`a saved airy boots: ${airyBootOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
         const lightOk = square && order.join(" | ") === "sun | shade sun | shade shade sun | shade shade shade | shade sun | sun";
         log(`airy's sun falls on the active window alone, and its corners are square: ${lightOk ? "ok" : "FAIL"} (${order.join(" | ")}; square ${square})`);
-        doc.getElementById("themeBtn").click();
-        await sleep(20);
+        await press("dark");
         const airyOut = root.dataset.theme;
         theme.applyTheme("airy");
-        prefs.setPref("interface.theme", "dim"); // what a click in Settings does
+        prefs.setPref("interface.theme", "dim"); // the setting, changed by another page's button
         await sleep(20);
         const airyLeaveOk = airyOut === "dark" && root.dataset.theme === "dim";
-        log(`◐ and Settings both leave airy: ${airyLeaveOk ? "ok" : "FAIL"} (${airyOut}, ${root.dataset.theme})`);
+        log(`a press and the setting both leave airy: ${airyLeaveOk ? "ok" : "FAIL"} (${airyOut}, ${root.dataset.theme})`);
 
         // leave the tree as we found it
         warmth.setWarmthClock();

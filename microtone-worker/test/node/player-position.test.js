@@ -53,5 +53,13 @@ test("the song says how it is counted, as the tracker saved it", () => {
 });
 
 test("the surface and the player count with one function", () => {
-  for (const name of ["barsBeats", "beatText", "barsBefore"]) assert.equal(surface[name], shared[name]);
+  for (const name of ["barsBeats", "barsBefore"]) assert.equal(surface[name], shared[name]);
+});
+
+test("the player's beat pads the subdivision to its largest's digits", () => {
+  assert.equal(shared.beatText({ beat: 1, sub: 1 }, 4), "1.1");
+  assert.equal(shared.beatText({ beat: 1, sub: 1 }, 12), "1.01");
+  assert.equal(shared.beatText({ beat: 3, sub: 9 }, 10), "3.09");
+  assert.equal(shared.beatText({ beat: 3, sub: 10 }, 10), "3.10");
+  assert.equal(shared.beatText({ beat: 2, sub: 7 }, 128), "2.007");
 });

@@ -137,7 +137,7 @@
         M.timeline.moveCursor(0, 0);
         const noteAt0 = M.timeline.cursorCell()?.cell.note;
         key("Backquote", { key: "`" });
-        ok(store.selMode === true && !win.document.getElementById("selModeBadge").hidden,
+        ok(store.selMode === true && win.document.getElementById("selModeLamp").classList.contains("lit"),
           "` turns selection mode on, and the top bar says so");
         ok(M.timeline.cursorCell()?.cell.note === noteAt0, "…without writing anything into the cell");
         key("ArrowDown", { ctrlKey: true, shiftKey: true, altKey: true });

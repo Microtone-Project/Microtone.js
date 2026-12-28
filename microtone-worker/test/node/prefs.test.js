@@ -199,3 +199,34 @@ test("the hidden theme counts in the desktop's file, where a hand wrote it, and 
   const odd = memoryStorage({ "microtone-theme": "dark" });
   assert.equal(start("[interface]\ntheme = \"chartreuse\"\n", odd).prefs.get("interface.theme"), "dark");
 });
+
+test("the language and the scale: settings with keys of their own, which start-up reads", () => {
+  const ls = memoryStorage({ "microtone-lang": "ko", "microtone-zoom": "1.25" });
+  const web = createPrefs(browserBackend(ls));
+  assert.equal(web.get("interface.language"), "ko", "what the top bar's buttons had chosen stands");
+  assert.equal(web.get("interface.scale"), 1.25);
+  assert.equal(web.set("interface.language", "tlh"), false);
+  for (const bad of [0, 0.4, 3, NaN, "1.1"]) assert.equal(web.set("interface.scale", bad), false, String(bad));
+  assert.equal(web.set("interface.scale", 1.18), true, "a factor between two rungs is one");
+  assert.equal(ls.getItem("microtone-zoom"), "1.18");
+  web.set("interface.scale", 1);
+  assert.equal(ls.getItem("microtone-zoom"), null, "100% is forgotten rather than stored, so the default can still change");
+  ls.setItem("microtone-zoom", "banana");
+  assert.equal(web.get("interface.scale"), 1);
+});
+
+test("desktop: the language and the scale are the file's, copied to where start-up looks", () => {
+  const srv = fileServer("[interface]\nlanguage = \"es\"\nscale = 1.5\n");
+  const ls = memoryStorage({ "microtone-lang": "en", "microtone-zoom": "2" });
+  const prefs = createPrefs(nativeBackend(FILES, { ls, fetchFn: srv.fetchFn, XHR: srv.XHR }));
+  assert.equal(prefs.get("interface.language"), "es");
+  assert.equal(prefs.get("interface.scale"), 1.5);
+  assert.deepEqual([ls.getItem("microtone-lang"), ls.getItem("microtone-zoom")], ["es", "1.5"]);
+  prefs.set("interface.scale", 4 / 3);
+  prefs.flush();
+  assert.equal(parseToml(srv.text).interface.scale, 4 / 3, "to the last bit");
+  assert.equal(ls.getItem("microtone-zoom"), String(4 / 3));
+  // an earlier version's choice, before the file has one
+  const fresh = createPrefs(nativeBackend(FILES, { ls: memoryStorage({ "microtone-lang": "ko" }), ...fileServer(null) }));
+  assert.equal(fresh.get("interface.language"), "ko");
+});

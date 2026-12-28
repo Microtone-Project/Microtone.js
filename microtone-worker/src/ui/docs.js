@@ -2,7 +2,7 @@
 // the app's design language: a left TOC (document switcher + the current
 // document's headings) and centred content (max-width 960px). The theme
 // matches the main app — shared `microtone-theme` localStorage + data-theme,
-// the same three-way cycle and the same default.
+// and the same default — and its ◐ button cycles the three ordinary ones.
 //
 // The documents are listed in src/ui/doclist.js (DOCS): the User Manual, the
 // Note Effects reference, the three Taud reference specifications (item 997 —
@@ -28,18 +28,18 @@
 import { renderMarkdown, extractToc } from "../../core/docs/markdown.js";
 import { DOCS, DEFAULT_DOC, docById, docTarget, docNavHtml, headingsHtml } from "./doclist.js";
 import { applyIcons } from "./icons.js";
-import { warmthInSeason } from "./warmth.js";
+import { warmthInSeason, themeRoster } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
-import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES, isThemeName } from "./themenames.js";
+import { THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES, isThemeName } from "./themenames.js";
 import { followWindowFocus } from "./windowfocus.js";
 
 // ── theme (mirror src/ui/theme.js, standalone) ──
 // The date rule for the Warmth edition is NOT mirrored — it is imported, so the
 // app and the docs cannot disagree about what day it is; so are the names. The
-// rest follows theme.js: THEME_CHOICES is the saved-value whitelist, the roster is what
-// the button cycles, and a hidden theme is never written down. The choice is
-// the app's setting (prefs.js "interface.theme", item 412), so the two keep one.
-const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
+// rest follows theme.js: THEME_CHOICES is the saved-value whitelist, and a
+// hidden theme is never written down. The roster is what this page's button
+// cycles. The choice is the app's setting (prefs.js "interface.theme", item
+// 412), so the two keep one.
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
   if (THEME_CHOICES.includes(name)) setPref("interface.theme", name);
@@ -56,7 +56,7 @@ function initTheme() {
   applyTheme(isThemeName(saved) ? saved : DEFAULT_THEME);
 }
 function cycleTheme() {
-  const list = roster();
+  const list = themeRoster();
   const i = list.indexOf(document.documentElement.dataset.theme);
   applyTheme(list[(i + 1) % list.length]);
 }

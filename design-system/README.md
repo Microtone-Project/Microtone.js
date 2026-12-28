@@ -88,6 +88,17 @@ A checkbox is too small a target for something pressed while listening, on a tou
 
 Both keep their state with the caller: `setOn()` shows a state without reporting it (a view's refresh after an undo), a press flips it and reports the new one through `onChange`, and neither writes the DOM unless the state moved. Dialog forms keep their native checkboxes (`showModal`'s checkbox field, an import list): a form is filled in once and committed, not played.
 
+### The top bar has two forms, and measures which one fits
+
+One line of groups **two rows tall**, or in a narrow window two lines of groups **one row tall**, from one markup (`data-rows` on the bar; `src/ui/topbar.js`). It is measured, never a breakpoint: how long the words are is the language's, and how much room there is depends on the UI scale, which a media query does not see. Whatever is added to the bar needs both forms:
+
+- two rows tall: small figures in `--mono-font`, the wider face, with a caption (`.tb-cap`) under or beside each;
+- one row tall: figures in `--transport-font` at the bar's own size, and only the captions a figure cannot do without.
+
+The **transport** is a joined row of pushbuttons (`.mst-seg`), icons alone, named by their titles. A key that is on wears its own colour rather than the accent: play is tinted green while the song plays (`.play.on`, the `ok-*` pair), record lights red while it is armed (`.rec.on`).
+
+The position, the tempo, the speed and the lamps of the two modes that change what the cursor keys do stand in a **display** (`.tb-lcd`): a vacuum-fluorescent one on the dark grounds, a liquid crystal on the light ones, with colours of its own (`lcd-*`). Its captions are smaller than the bar's others, in `--ui-full-font`, so that the figures can be larger. A lamp that is lit is a tile, the ink and the ground changed over. Nothing else in the app borrows the display.
+
 ### Write the DOM only on change
 
 The frame loop visits every open view 60 times a second. Compare before writing `textContent`, never read layout after a write in the same frame, and repaint a canvas when what it shows changes, not on a schedule.
@@ -96,13 +107,14 @@ The frame loop visits every open view 60 times a second. Compare before writing 
 
 ### Themes
 
-Five themes, switched by `data-theme` on `<html>` and cycled by the theme button in order of ground lightness: **dark → dim → light**. `dim` is the one the app boots into; `dark` is what `:root` declares. `airy` (square-cut blue glass, the active window lit gold along its edges and the others pale sky) is a fancy theme: Settings offers it behind its fourth button and it is saved like the three, but it is never in the cycle. `warmth` (the Analogue Warmth Edition) joins the cycle only while it is in season, and is never offered in Settings or saved. `dark` and `dim` put light ink on dark grounds; `light`, `warmth` and `airy` reverse the ramp, so their accents are darker re-mixes.
+Five themes, switched by `data-theme` on `<html>`, in order of ground lightness: **dark → dim → light**. The app's Settings tab chooses one; the documentation pages have a theme button that cycles the three. `dim` is the one the app boots into; `dark` is what `:root` declares. `airy` (square-cut blue glass, the active window lit gold along its edges and the others pale sky) is a fancy theme: Settings offers it behind its fourth button and it is saved like the three, but it is never in the button's cycle. `warmth` (the Analogue Warmth Edition) joins the cycle only while it is in season, and is never offered in Settings or saved. `dark` and `dim` put light ink on dark grounds; `light`, `warmth` and `airy` reverse the ramp, so their accents are darker re-mixes.
 
 ### Colour
 
 - **Grounds:** `bg` under the views, `panel` for every bar, menu and modal, `panel-2` for a raised control on a panel. Rule them apart with `border` hairlines, never with shadows.
 - **Ink:** `fg` for primary text, `dim` for secondary text and empty cells, `fg2` for key-offs.
 - **Status pairs:** `ok-fg` on `ok-bg`, `err-fg` on `err-bg`, `rec-fg` on `rec-bg` with `rec-border`.
+- **The display:** `lcd-ink` on `lcd-bg`, changed over for a lamp that is lit; `lcd-dim` for one that is not. The top bar's alone.
 - **Canvas inks** (`cv-*`) belong to the pattern grids, waveforms, envelopes and memory views. The register ramp (`cv-oct-red` → `cv-oct-blue`) is ordered by hue alone and only ever paints a 2 px stripe.
 - **Contrast:** `fg` clears 7:1 on every ground in every theme. `dim` misses 4.5:1 on `panel-2`, so keep dim text to `bg` and `panel`; `border` is a hairline under 3:1, so carry every state with `accent`, not with `border`. `tokens.json` → `contrast` has the ratios for every theme.
 
@@ -116,7 +128,7 @@ Five themes, switched by `data-theme` on `<html>` and cycled by the theme button
   - `--cv-font` **Motif Grid** — the grids, the chord and notation makers, the keymap, and every note written as a symbol (`noteGlyph()`).
   - `--note-font` **Motif Notes** — a note's name in those cells (letter, accidental, octave), wider than Grid's characters. The painter and `noteGlyph()` switch to it by themselves: never name it.
   - `--mono-font` **Motif Mono** — what someone types or reads as a value: hex and number fields, indexes, readouts, key names, canvas labels.
-  - `--transport-font` **Motif Transport** — the transport readouts, 10% narrower.
+  - `--transport-font` **Motif Transport** — the transport readouts, 10% narrower, where the top bar's groups are one row tall.
   - `--code-font` **Motif Code** — the Motif editor and the manual's code.
 - Sizes are rem-based and small: buttons 0.95rem, compact strips 0.85rem, hints 0.82rem, tabs and labels 0.8rem, menu captions 0.72rem.
 
@@ -167,7 +179,7 @@ The library is `microtone-worker/src/ui/components/`, linked here as `components
 | FlipSwitch | `flipswitch.js` | a piece of equipment, or a band of it, in circuit or bypassed |
 | NoteGlyph | `noteglyph.js` | a note spelled as the grids spell it, as text |
 
-Pure-CSS components — Button, Badge, Tabs, Toolbar, Pushbuttons, Wordmark — are classes in `microtone.css`; `components.json` names them and `docs/` shows them.
+Pure-CSS components — Button, Badge, Display, Transport, Tabs, Toolbar, Pushbuttons, Wordmark — are classes in `microtone.css`; `components.json` names them and `docs/` shows them.
 
 A new reusable piece goes into `components/` as its own module, gets an entry in `components.json` (exports, classes, tokens, rules) and a live demo in `docs/`; the test fails until the manifest lists it.
 

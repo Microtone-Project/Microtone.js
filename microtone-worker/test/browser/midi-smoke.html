@@ -55,7 +55,8 @@
         const keys = (name) => [...access.inputs.values()].find((p) => p.name === name);
         const send = (name, bytes) => keys(name).onmidimessage({ data: Uint8Array.from(bytes) });
         const badge = doc.getElementById("midiBadge");
-        check(!badge.hidden && badge.textContent === "MIDI off", `the badge reads "${badge.textContent}"`);
+        check(!badge.hidden && badge.textContent === "–" && !badge.classList.contains("on") && !!badge.querySelector("svg"),
+          `the badge is a port with nothing in it: "${badge.textContent}"`);
 
         // The dialog: one option per input, live.
         badge.click();
@@ -69,7 +70,7 @@
         boxes.find((b) => b.dataset.key === "kb:Keys A").click();
         await sleep(50);
         check(midiLink.ports.keyboardNames.join() === "Keys A", `open keyboards: ${midiLink.ports.keyboardNames.join()}`);
-        check(badge.textContent === "MIDI" && badge.classList.contains("on"), `the badge lights: "${badge.textContent}"`);
+        check(badge.textContent === "Kbd" && badge.classList.contains("on") && !!badge.querySelector("svg"), `the badge lights: "${badge.textContent}"`);
         check(badge.title.includes("Keys A"), "the keyboard's name is in the tooltip");
         check(JSON.parse(win.localStorage.getItem("microtone-midi-keyboards")).inputs.join() === "Keys A", "the choice is remembered");
         // While a dialog is open a key only auditions (the grid is under it).

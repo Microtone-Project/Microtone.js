@@ -33,14 +33,13 @@
         log("app loaded");
 
         // ── i18n boot: static chrome translated via data-i18n ──
-        const langBtn = win.document.getElementById("langBtn");
-        // The transport symbols are SVG since item 107, so textContent is the
-        // bare word and the icon is an element beside it.
-        const playBtn = win.document.getElementById("playSong");
-        const i18nOk = !!langBtn && langBtn.textContent === "EN" &&
-          playBtn.textContent === "Song" &&
+        // The transport's keys are icons alone; their names are their titles.
+        const playBtn = win.document.getElementById("playBtn");
+        const newLabel = win.document.getElementById("newBtn").textContent;
+        const i18nOk = newLabel === "New…" && playBtn.textContent === "" &&
+          playBtn.title.startsWith("Play from the cursor") &&
           playBtn.firstElementChild?.classList.contains("btn-ico") === true;
-        log(`i18n applied (langBtn "${langBtn?.textContent}"): ${i18nOk ? "ok" : "FAIL"}`);
+        log(`i18n applied ("${newLabel}", ▶ "${playBtn.title}"): ${i18nOk ? "ok" : "FAIL"}`);
 
         // ── About popup on brand click ──
         win.document.getElementById("brandBtn").click();
@@ -220,7 +219,8 @@
         const rowBtns = [...projHost.querySelectorAll("table")].at(-1)
           ?.querySelectorAll("tbody tr:first-child button") ?? [];
         // Decoded in the table, escaped in the file — the same split the name has.
-        const songListOk = gone && smOk && !!songHead && rowBtns.length === 2 &&
+        // (Edit… and Delete, and Open where there is another song to go to)
+        const songListOk = gone && smOk && !!songHead && rowBtns.length === (store.doc.songs.length > 1 ? 3 : 2) &&
           projHost.textContent.includes("Renamed Song") &&
           projHost.textContent.includes("Frédéric") && !projHost.textContent.includes("\\u00E9");
         log(`Project-tab song list shows name/composer/copyright (topbar ✎ gone): ${songListOk ? "ok" : "FAIL"}`);
@@ -876,13 +876,13 @@
             if (w && w.__microtone) { clearInterval(poll); resolve(w); }
           }, 100);
         });
-        const koPlay = win3.document.getElementById("playSong").textContent;
+        const koPlay = win3.document.getElementById("playBtn").title;
         const koTab = win3.document.querySelector('#tabs button[data-view="files"]').textContent;
-        const koBtn = win3.document.getElementById("langBtn").textContent;
+        const koBtn = win3.document.getElementById("newBtn").textContent;
         localStorage.removeItem("microtone-lang");
-        const koIcon = win3.document.getElementById("playSong")
+        const koIcon = win3.document.getElementById("playBtn")
           .firstElementChild?.classList.contains("btn-ico") === true;
-        const koOk = koPlay === "곡" && koTab === "파일" && koBtn === "KO" && koIcon;
+        const koOk = koPlay.startsWith("커서부터 재생") && koTab === "파일" && koBtn === "새로 만들기…" && koIcon;
         log(`ko boot ("${koPlay}" / "${koTab}" / ${koBtn}, icon ${koIcon}): ${koOk ? "ok" : "FAIL"}`);
 
         log(out.some((l) => l.includes("FAIL")) ? "FAILURES" : "ALL PASS");

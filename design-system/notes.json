@@ -77,6 +77,11 @@
     "proceed-bg": "The Proceed button's fill: the one action a dialog is for (components/actions.js). The theme's accent, so 'the one that will happen' wears the hue that already means 'this one'.",
     "proceed-fg": "The Proceed button's label, on proceed-bg; set at weight-proceed.",
     "proceed-hover": "The Proceed button's fill under the pointer: a step further from proceed-fg than proceed-bg.",
+    "lcd-bg": "The display in the top bar (the position, the tempo, the speed and the two mode lamps): its glass. A vacuum-fluorescent display on the dark grounds, a liquid crystal on the light ones.",
+    "lcd-border": "The display: its frame, and the rule between the figures and the lamps.",
+    "lcd-ink": "The display: its figures, and the tile behind a lamp that is lit (select, scrub), whose word is then lcd-bg. Its captions are four fifths of it.",
+    "lcd-dim": "The display: a lamp that is not lit. Its name can be read, and does not call.",
+    "lcd-glow": "The display: the halo round a figure, the phosphor's bloom or the crystal's shadow. Never a fill.",
     "code-bg": "Motif editor: the page under the code (the Dimtello grey in the dark themes, the Syntello white in the light ones).",
     "code-fg": "Motif editor: plain code text and the caret.",
     "code-caret-row": "Motif editor: the band behind the caret's line.",
@@ -224,6 +229,18 @@
       [
         "panel",
         "panel-2"
+      ]
+    ],
+    [
+      "lcd-ink",
+      [
+        "lcd-bg"
+      ]
+    ],
+    [
+      "lcd-dim",
+      [
+        "lcd-bg"
       ]
     ],
     [

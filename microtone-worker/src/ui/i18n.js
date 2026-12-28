@@ -1,8 +1,10 @@
 // Tiny i18n runtime. Each language is a flat key→string module in
 // src/ui/lang/ (en.js is the reference list — copy it to <code>.js and
-// translate the values to add a language, then register it in LANGS below).
-// The chosen language persists in localStorage and applies on reload; en is
-// statically imported as the always-available fallback.
+// translate the values to add a language, then register it in LANGS, langs.js).
+// The chosen language is the setting "interface.language" (prefs.js), which
+// localStorage always has a copy of: this module, and index.html before any
+// module, read it there. en is statically imported as the always-available
+// fallback.
 //
 // Usage: t("files.save")            → looked up in the active language
 //        t("files.deleteAsk", {n})  → "{n}" placeholders substituted
@@ -10,19 +12,16 @@
 // textContent, data-i18n-title sets the title attribute.
 //
 // Language debug mode — `?lang=debug` on the address: every string shows as
-// its key in full, then the start of its English ("[topbar.playSong] Song",
+// its key in full, then the start of its English ("[topbar.new] New…",
 // "[files.saveTitle] Save the proj…"), so a translator can see which key is
 // which on screen. Not a language: never saved, offered by the picker only
 // while it is on (so it can be left and re-entered without a reload).
 
 import en from "./lang/en.js";
 import { applyIcons } from "./icons.js";
+import { LANGS } from "./langs.js";
 
-export const LANGS = {
-  en: "English",
-  es: "Español",
-  ko: "한국어",
-};
+export { LANGS };
 
 let active = en;
 let activeCode = "en";
@@ -95,12 +94,6 @@ export function applyLangChrome() {
   }
 }
 
-/** Persist a language choice. The caller reloads the page to apply it. */
-export function setLang(code) {
-  if (!LANGS[code]) return;
-  try { localStorage.setItem("microtone-lang", code); } catch { /* private mode */ }
-}
-
 const langListeners = new Set();
 
 /** Register a callback fired after a runtime language change (views re-render).
@@ -112,6 +105,7 @@ export function onLangChange(fn) {
 
 /** Swap the active language at runtime — no page reload (item 29). Re-applies
  *  the static DOM (data-i18n) and notifies listeners so dynamic views re-render.
+ *  Remembering it is the setting's part (prefs.js "interface.language").
  *  Resolves true on a real change. */
 export async function changeLang(code) {
   if (code === activeCode) return false;
@@ -135,7 +129,6 @@ export async function changeLang(code) {
       return false;
     }
   }
-  try { localStorage.setItem("microtone-lang", code); } catch { /* private mode */ }
   applyLangChrome();
   if (typeof document !== "undefined") applyDom();
   for (const fn of langListeners) fn(code);

@@ -24,8 +24,8 @@ import {
 } from "../midi/mackie.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { SURROUND_STEREO, SURROUND_SPATIAL } from "../../core/engine/spatial.js";
-import { barsBeats, beatText, barsBefore } from "./barsbeats.js";
-export { barsBeats, beatText, barsBefore };
+import { barsBeats, barsBefore } from "./barsbeats.js";
+export { barsBeats, barsBefore };
 
 /** Held arrows repeat as a held key does. */
 const REPEAT_DELAY_MS = 400;

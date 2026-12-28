@@ -13,11 +13,24 @@ export function barsBeats(pos) {
   return { bar, beat: Math.floor(inBar / pos.pri) + 1, sub: (inBar % pos.pri) + 1 };
 }
 
-/** The top bar's beat reading, `beat.sub`: the subdivision zero-padded to as
+/** The player's beat reading, `beat.sub`: the subdivision zero-padded to as
  *  many digits as its largest (`pri`) has, so 1.01 … 1.09 1.10 sort and read
  *  as the decimals they look like. */
 export function beatText({ beat, sub }, pri) {
   return `${beat}.${String(sub).padStart(String(pri).length, "0")}`;
+}
+
+/** The top bar's position in bars, `000.00.00`: bar, beat, row of the beat, each
+ *  counted from 1 and padded, so nothing beside it moves while it counts. */
+export function barsText({ bar, beat, sub }) {
+  return `${String(bar).padStart(3, "0")}.${String(beat).padStart(2, "0")}.${String(sub).padStart(2, "0")}`;
+}
+
+/** …and in cues and rows, `$0000:00`: hexadecimal, as the grids' gutters and the
+ *  arguments of B and C write them. */
+export function cueRowText(cue, row) {
+  const hex = (v, n) => Math.max(0, v).toString(16).toUpperCase().padStart(n, "0");
+  return `$${hex(cue, 4)}:${hex(row, 2)}`;
 }
 
 /** Whole bars in the cues before `cue`: each cue's rows over its own bar

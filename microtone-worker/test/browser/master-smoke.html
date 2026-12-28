@@ -102,7 +102,7 @@ function painted(cv) {
   // ── 3. the tap reaches the engine, and the strip draws live ──────────────
   masterStrip.scopeSel[1].value = "top";
   masterStrip.scopeSel[1].dispatchEvent(new win.Event("change"));
-  doc.getElementById("playSong").click();
+  doc.getElementById("firstBtn").click(); doc.getElementById("playBtn").click();
   await sleep(2500);
   const audio = store.audio;
   check(!!audio && audio.isPlaying(), "song is playing");
@@ -154,7 +154,7 @@ function painted(cv) {
   const litAfterStop = beamCell.beam.totalEnergy();
   check(litAfterStop < litWhilePlaying * 0.1, "…and the phosphor fades once the music stops",
     `${litWhilePlaying.toFixed(1)} → ${litAfterStop.toFixed(1)}`);
-  doc.getElementById("playSong").click();
+  doc.getElementById("firstBtn").click(); doc.getElementById("playBtn").click();
   await sleep(600);
   check(masterStrip.crt[1].cell.beam.totalEnergy() > 0, "…and lights again when it starts");
 
@@ -176,7 +176,7 @@ function painted(cv) {
   // ── 3b. the radiation panel is one field seen through many cameras ───────
   // Item 129: the analysis is per STRIP, not per panel — put two radiation
   // views up and there must still be exactly one soundfield behind them.
-  doc.getElementById("playSong").click();
+  doc.getElementById("firstBtn").click(); doc.getElementById("playBtn").click();
   await sleep(400);
   for (const [i, kind] of [[0, "rad"], [1, "radfront"]]) {
     masterStrip.scopeSel[i].value = kind;
@@ -377,7 +377,7 @@ function painted(cv) {
   check(masterStrip.meters[0].clipping(), "a clipped sample lights the lamp");
   await sleep(600); // many frames of silence, stopped
   check(masterStrip.meters[0].clipping(), "…and it stays lit while stopped");
-  doc.getElementById("playSong").click();
+  doc.getElementById("firstBtn").click(); doc.getElementById("playBtn").click();
   await sleep(400);
   check(!masterStrip.meters[0].clipping(), "starting playback again clears it");
   doc.getElementById("stopBtn").click();

@@ -15,8 +15,8 @@
 // tool for people who read the English they translate.
 
 import { applyIcons } from "../ui/icons.js";
-import { warmthInSeason } from "../ui/warmth.js";
-import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES } from "../ui/themenames.js";
+import { warmthInSeason, themeRoster } from "../ui/warmth.js";
+import { THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES } from "../ui/themenames.js";
 import { followWindowFocus } from "../ui/windowfocus.js";
 import { showModal, showNotice } from "../ui/components/modal.js";
 import { actionRow } from "../ui/components/actions.js";
@@ -30,7 +30,6 @@ import { showGuide, isFresh, guided, markGuided } from "./guide.js";
 import { h, fill, showText } from "./dom.js";
 
 // ── theme (mirror src/ui/theme.js, standalone — as docs.js) ──
-const roster = () => (warmthInSeason() ? [...THEMES, WARMTH] : THEMES);
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
   if (!THEME_CHOICES.includes(name)) return;
@@ -46,7 +45,7 @@ function initTheme() {
   applyTheme(THEME_CHOICES.includes(saved) ? saved : DEFAULT_THEME);
 }
 function cycleTheme() {
-  const list = roster();
+  const list = themeRoster();
   const i = list.indexOf(document.documentElement.dataset.theme);
   applyTheme(list[(i + 1) % list.length]);
 }

@@ -68,7 +68,7 @@ function painted(cv) {
   check(store.audio.imixMeterSlots[seats[0]] === want[0] && store.audio.imixMeterSlots[seats[1]] === want[1],
     "each seat is on its own pane's instrument", store.audio.imixMeterSlots.join());
 
-  win.document.getElementById("playSong")?.click();
+  win.document.getElementById("firstBtn")?.click(); win.document.getElementById("playBtn")?.click();
   const heard = [false, false];
   for (let i = 0; i < 80 && !(heard[0] && heard[1]); i++) {
     for (let p = 0; p < 2; p++) {

@@ -76,15 +76,17 @@
         await i18n.changeLang("ko");
         await new Promise((r) => setTimeout(r, 30));
         const tabKo = tabBtn.textContent === "타임라인";       // data-i18n re-applied
-        const langBtnKo = doc.getElementById("langBtn").textContent === "KO";
+        const topKo = doc.getElementById("newBtn").textContent === "새로 만들기…" &&
+          doc.getElementById("posMode").textContent === "큐/행" &&
+          doc.getElementById("audioBadge").innerText.includes("오디오");
         const barKo = [...win.__microtone.patternView.bar.querySelectorAll("button")]
           .some((b) => b.textContent.includes("복제"));       // imperative bar rebuilt
                                                               // (item 55 renamed it 패턴 복제)
         const sameDoc = win.__microtone.store.doc !== null;   // no reload → doc preserved
         await i18n.changeLang("en");
         const backEn = tabBtn.textContent === enTab;
-        log(`live language switch (no reload): tab=${tabKo} langBtn=${langBtnKo} bar=${barKo} docKept=${sameDoc} back=${backEn}`);
-        const langLiveOk = tabKo && langBtnKo && barKo && sameDoc && backEn;
+        log(`live language switch (no reload): tab=${tabKo} top bar=${topKo} bar=${barKo} docKept=${sameDoc} back=${backEn}`);
+        const langLiveOk = tabKo && topKo && barKo && sameDoc && backEn;
 
         const pass = helpOk && helpBtnOk && aboutOk && retuneOk && gotoOk && langLiveOk;
         log(pass ? "RESULT: PASS" : "RESULT: FAIL");

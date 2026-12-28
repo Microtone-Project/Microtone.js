@@ -4,17 +4,14 @@
 
 export default {
   // ── topbar ──
-  "topbar.playSong": "Canción",
-  "topbar.recTitle": "Modo de grabación (Insert)",
+  "topbar.recTitle": "Modo de grabación (Space, mientras no suena nada)",
   "topbar.undoTitle": "Deshacer (Ctrl+Z)",
   "topbar.redoTitle": "Rehacer (Ctrl+Y)",
-  "topbar.song": "Canción ",
   "topbar.new": "Nuevo…",
   "topbar.open": "Abrir…",
-  "topbar.importMidi": "Importar MIDI…",
+  "topbar.importMidi": "MIDI…",
   "topbar.donate": "Donar",
   "topbar.sponsor": "Patrocinador",
-  "topbar.langTitle": "Idioma",
   "topbar.reloadTitle": "Recargar la app (refrescar la página)",
   "topbar.helpTitle": "Atajos de teclado (?)",
   "topbar.aboutTitle": "Acerca de Microtone",
@@ -154,11 +151,6 @@ export default {
   "dialog.scl": "Importar una escala de Scala (.scl)",
   "dialog.taudnot": "Importar una notación (.taudnot)",
   "dialog.keymap": "Importar un mapa de teclado",
-
-  // ── language picker ──
-  "lang.title": "Idioma",
-  "lang.body": "La interfaz se recarga en el idioma escogido.",
-  "lang.field": "Idioma",
 
   // ── about ──
   "about.license": "Microtone es software libre distribuido bajo los términos de la versión 3 de la Licencia Pública General de GNU",

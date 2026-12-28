@@ -37,7 +37,7 @@
       await sleep(60);
       if (params.get("play")) {
         // Needs --autoplay-policy=no-user-gesture-required to actually sound.
-        win.document.getElementById("playSong").click();
+        win.document.getElementById("firstBtn").click(); win.document.getElementById("playBtn").click();
         await sleep(1500);
       }
       if (params.get("radar")) {

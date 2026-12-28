@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Follow smoke: Cues and Patterns centre the playhead; the song picker; unavailable kinds say why</title>
+  <title>Follow smoke: Cues and Patterns centre the playhead; the Project tab's songs; unavailable kinds say why</title>
 </head>
 <body>
   <pre id="out">running…</pre>
@@ -75,17 +75,29 @@
         check(`Master reads plainly ("${master.textContent}") and is lit while the strip shows`,
           master.textContent === "Master" && wasLit && !nowLit && master.classList.contains("active"));
 
-        // ── the song picker shows only when there is a choice ──
-        const songCtl = wdoc.getElementById("songCtl");
-        check("one song: the transport has no song picker", doc.songs.length === 1 && songCtl.hidden &&
-          songCtl.getBoundingClientRect().width === 0);
-        win.__microtone.projectView.addSong();
+        // ── the Project tab's list chooses the song, where there is a choice ──
+        win.__microtone.split.reveal("project");
         await sleep(100);
-        check("a second song: the picker appears with both", !songCtl.hidden &&
-          wdoc.getElementById("songSel").options.length === 2 && songCtl.getBoundingClientRect().width > 0);
-        await win.__microtone.projectView.removeSong(1);
+        const project = win.__microtone.projectView;
+        const opens = () => [...project.root.querySelectorAll("button[data-song]")];
+        const status = () => wdoc.getElementById("stFile").textContent;
+        check("one song: nothing to choose", doc.songs.length === 1 && opens().length === 0 && /· 1 song ·/.test(status()));
+        project.addSong();
         await sleep(100);
-        check("back to one: the picker goes", doc.songs.length === 1 && songCtl.hidden);
+        check("a second song: an Open each, the current one's off", opens().length === 2 && store.songIndex === 1 &&
+          opens()[1].disabled && !opens()[0].disabled);
+        opens()[0].click();
+        await sleep(100);
+        check(`Open goes to it, and the status bar says which: "${status()}"`, store.songIndex === 0 &&
+          opens()[0].disabled && /2 songs, on 0/.test(status()));
+        project.root.querySelector("tr.song-pick td").click();
+        await sleep(100);
+        check("…and so does a press on a song's row", store.songIndex === 1);
+        await project.removeSong(1);
+        await sleep(100);
+        check("back to one: nothing to choose again", doc.songs.length === 1 && store.songIndex === 0 && opens().length === 0);
+        win.__microtone.split.reveal("timeline");
+        await sleep(100);
 
         // ── follow: Cues and the Patterns columns centre the playhead ──
         await win.__microtoneEnsureAudio();

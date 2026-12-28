@@ -663,7 +663,7 @@ const DEMOS = {
   },
 
   Badge(box) {
-    box.innerHTML = `<div class="ds-row"><span class="badge">Audio off</span><span class="badge on">Audio on</span><span class="sel-mode">SEL</span></div>`;
+    box.innerHTML = `<div class="ds-row"><span class="badge">Audio off</span><span class="badge on">Audio on</span></div>`;
   },
 
   Tabs(box) {
@@ -674,16 +674,28 @@ const DEMOS = {
       <div style="padding:0.6rem 1rem"><div class="subtabs"><button class="active">Envelope</button><button>Vibrato</button><button>Zones</button></div></div>`;
   },
 
+  Display(box) {
+    box.innerHTML = `
+      <div class="ds-row topbar" data-rows="1">${displayDemo("select")}</div>
+      <div class="ds-row topbar" data-rows="2">${displayDemo("scrub")}</div>`;
+    for (const b of box.querySelectorAll(".tb-lamp")) b.addEventListener("click", () => b.classList.toggle("lit"));
+  },
+
+  Transport(box) {
+    box.innerHTML = `
+      <div class="ds-row topbar" data-rows="1">${transportDemo(true)}</div>
+      <div class="ds-row topbar" data-rows="2">${transportDemo(false)}</div>`;
+    for (const b of box.querySelectorAll(".play, .rec")) b.addEventListener("click", () => b.classList.toggle("on"));
+  },
+
   Toolbar(box) {
     box.style.padding = "0";
     box.style.overflow = "hidden";
     box.innerHTML = `
-      <div class="topbar" style="width:100%"><span class="brand-container"><span class="brand brand-red">Micro</span><span class="brand brand-white">tone</span><span class="brand brand-tm"></span></span>
-        <span class="transport-controls"><button class="icon-btn" aria-label="Play">${icon("play")}</button><button class="icon-btn" aria-label="Stop">${icon("stop")}</button><button class="rec">${icon("record")}Rec</button></span>
-        <span class="tb-sep"></span><span class="pos"><span>Oct <b>4</b></span><span>Inst <b>01</b></span></span></div>
+${["1", "2"].map(topbarDemo).join("")}
       <div class="toolbox" style="width:100%"><button class="active">Draw</button><button>Select</button><button>Find &amp; Change…</button></div>
       <div class="cmd-palette" style="width:100%"><span class="pal-label">Effect</span><button class="active">J</button><button>O</button><button>S</button><span class="pal-hint">J Arpeggio: three offsets in degrees</span></div>
-      <div class="statusbar" style="width:100%"><span class="badge on">Audio on</span><span class="pos"><span>Row <b>12</b></span><span>Step <b>1</b></span></span></div>`;
+      <div class="statusbar" style="width:100%"><span class="badge on">Audio on</span><span class="dim">Song.taud · 1 song</span></div>`;
   },
 
   Wordmark(box) {
@@ -692,6 +704,28 @@ const DEMOS = {
       <span class="brand-container" style="margin:0"><span class="brand brand-red">Micro</span><span class="brand brand-white">tone</span><span class="brand brand-tm"></span></span>`;
   },
 };
+
+/** The top bar's display, with the lamp `lamp` lit. */
+function displayDemo(lamp) {
+  return `<span class="tb-lcd"><span class="pos"><span class="pos-where"><b>$001A:3F</b><span class="tb-cap">Cue/Row</span></span><span class="pos-bpm"><b>125</b><span class="tb-cap">BPM</span></span><span class="pos-spd"><b>06</b><span class="tb-cap">Spd</span></span></span>` +
+    `<span class="tb-lamps">${["select", "scrub"].map((l) => `<button class="tb-lamp${l === lamp ? " lit" : ""}">${l}</button>`).join("")}</span></span>`;
+}
+
+/** The transport's five keys; `on`: playing, with record armed. */
+function transportDemo(on) {
+  const key = (name, label, cls = "") => `<button title="${label}"${cls ? ` class="${cls}${on ? " on" : ""}"` : ""}>${icon(name)}</button>`;
+  return `<span class="transport-controls mst-seg">${key("first", "To the start")}${key("stop", "Stop")}${key("cue", "Play the cue")}${key("play", "Play", "play")}${key("record", "Record", "rec")}</span>`;
+}
+
+/** The top bar in one of its two forms (`rows`), without the ids the app finds
+ *  its parts by. */
+function topbarDemo(rows) {
+  const wordmark = `<span class="brand-container"><span class="brand brand-red">Micro</span><span class="brand brand-white">tone</span><span class="brand brand-tm"></span></span>`;
+  return `<div class="topbar" data-rows="${rows}" style="width:100%;box-sizing:border-box">${wordmark}<span class="tb-spring"></span>
+        <span class="tb-deck">${transportDemo(true)}${displayDemo(null)}</span>
+        <span class="tb-file"><button>New…</button></span><span class="tb-spring"></span>
+        <span class="tb-badges"><span class="badge on tb-audio"><span>48 kHz</span><span>256 Smp</span></span><span class="badge tb-midi">${icon("midi")}<span>–</span></span></span></div>`;
+}
 
 function renderComponents(manifest) {
   const host = $("#componentList");

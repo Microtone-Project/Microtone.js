@@ -127,8 +127,8 @@ export class Director {
     ok(true, `Song: ${this.songTitle()}`);
     ok(!this.$("dialog[open], .modal-backdrop:not([hidden]), .modal:not([hidden])"),
       "No dialog open in the app (an autosave-recovery prompt would be one: serve from a fresh port)");
-    const zoom = this.$("#zoomDisp")?.textContent?.trim();
-    ok(zoom === "100%", `App zoom ${zoom ?? "?"} (100% is what the scene was laid out at)`);
+    const zoom = Math.round(100 * (Number(this.doc.documentElement.style.zoom) || 1));
+    ok(zoom === 100, `UI scale ${zoom}% (100% is what the scene was laid out at)`);
     ok(this.win.crossOriginIsolated, "Cross-origin isolated (the render-worker audio path)");
     out.push(...(this.songChecks ?? []));
     return out;

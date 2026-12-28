@@ -68,12 +68,12 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
       return [0, 1, 2].every((i) => Math.abs(px[i] - want[i]) <= 1) ? "same" : `${[...px].slice(0, 3)} vs ${[...want].slice(0, 3)}`;
     };
     check(ground() === "same", "…and the preview is repainted in it at once", ground());
-    doc.getElementById("themeBtn").click();
+    seg("interface.theme", "dark").click();
     await sleep(80);
-    check(prefsIn.pref("interface.theme") === "dark", "the ◐ button chooses the setting too", prefsIn.pref("interface.theme"));
+    check(prefsIn.pref("interface.theme") === "dark", "Dark is chosen as the setting", prefsIn.pref("interface.theme"));
     check(seg("interface.theme", "dark")?.classList.contains("active"), "…and the tab shows it");
     check(ground() === "same", "…its preview repainted too", ground());
-    // the fourth button: the fancy themes, which the ◐ button never comes to
+    // the fourth button: the fancy themes
     const themeRows = () => [...sv.detail.querySelectorAll('[data-pref="interface.theme"]')]
       .map((s) => [...s.children].map((b) => b.dataset.value + (b.classList.contains("active") ? "*" : "")).join(" ")).join(" | ");
     check(themeRows() === "dark* dim light airy", "a fourth button, and no fancy row yet", themeRows());
@@ -83,12 +83,39 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     check(win.localStorage.getItem("microtone-theme") === "airy", "…kept where the pages read it");
     check(themeRows() === "dark dim light airy* | airy*", "…and a row under it says which fancy theme", themeRows());
     check(ground() === "same", "…the preview repainted", ground());
-    const cycle = [];
-    for (let i = 0; i < 4; i++) { doc.getElementById("themeBtn").click(); await sleep(50); cycle.push(doc.documentElement.dataset.theme); }
-    check(cycle.join(" ") === "dark dim light dark", "the ◐ button leaves it and goes through the three", cycle.join(" "));
-    check(themeRows() === "dark* dim light airy", "…and the fancy row is gone", themeRows());
+    seg("interface.theme", "dark").click();
+    await sleep(50);
+    check(doc.documentElement.dataset.theme === "dark" && themeRows() === "dark* dim light airy", "Dark leaves it, and the fancy row is gone", themeRows());
     seg("interface.theme", "dim").click();
     await sleep(50);
+
+    // ── language and UI scale (item 510): once the top bar's ──
+    const langs = () => [...sv.detail.querySelectorAll('[data-pref="interface.language"] button')]
+      .map((b) => b.dataset.value + (b.classList.contains("active") ? "*" : "")).join(" ");
+    check(langs() === "en* es ko", "the languages, English marked", langs());
+    seg("interface.language", "ko").click();
+    for (let i = 0; i < 60 && langs() !== "en es ko*"; i++) await sleep(50);
+    check(langs() === "en es ko*" && doc.documentElement.lang === "ko", "Korean is on screen at once, and marked", `${langs()}, ${doc.documentElement.lang}`);
+    check(doc.querySelector('#tabs [data-view="settings"]').textContent === "설정" && /언어/.test(sv.detail.textContent), "…the bar, the tabs and this tab alike");
+    check(win.localStorage.getItem("microtone-lang") === "ko" && prefsIn.pref("interface.language") === "ko", "…kept where the next start reads it");
+    seg("interface.language", "en").click();
+    for (let i = 0; i < 60 && langs() !== "en* es ko"; i++) await sleep(50);
+    check(langs() === "en* es ko", "and back", langs());
+    const scale = sv.detail.querySelector('select[data-pref="interface.scale"]');
+    const previewW = () => sv.detail.querySelector(".set-preview").width;
+    const w100 = previewW();
+    check(scale.value === "1" && scale.selectedOptions[0].textContent === "100%", "the UI scale reads 100%", scale.value);
+    let larger = null;
+    for (let i = 0; i < 40 && !larger; i++) { larger = scale.closest(".mt-pick")?.querySelector(".mt-inc"); await sleep(25); }
+    check(!!larger, "…in the house's step control");
+    for (const ev of ["pointerdown", "pointerup"]) larger.dispatchEvent(new win.PointerEvent(ev, { button: 0, bubbles: true }));
+    await sleep(120);
+    check(doc.documentElement.style.zoom === "1.1" && win.localStorage.getItem("microtone-zoom") === "1.1", "one step up is 110%, kept", doc.documentElement.style.zoom);
+    check(sv.detail.querySelector('select[data-pref="interface.scale"]') === scale && scale.value === "1.1", "…the control stays under the pointer, and shows it", scale.value);
+    check(Math.abs(previewW() - w100 * 1.1) <= 2, "…and the preview is painted at the new resolution", `${w100} → ${previewW()}`);
+    prefsIn.setPref("interface.scale", 1);
+    await sleep(80);
+    check(doc.documentElement.style.zoom === "" && win.localStorage.getItem("microtone-zoom") === null && scale.value === "1", "100% stores nothing", scale.value);
 
     // ── narrow arguments ──
     const wideW = timeline.colWFor(0);
@@ -131,7 +158,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     check(sheet() === "text/text", "…the next project opens as text", sheet());
     cues.onVisual(true);
     check(sheet() === "visual/visual" && cueKey() === "text", "the view's switch changes the sheet, not the setting", `${sheet()}, ${cueKey()}`);
-    win.document.getElementById("songSel").dispatchEvent(new win.Event("change"));
+    M.selectSong(store.songIndex);
     check(sheet() === "visual/visual", "…through a change of song in the same project", sheet());
     await M.loadBytes("motif.taud", bytes.slice(), { fromMotif: true });
     check(sheet() === "visual/visual", "…and a Motif program built again", sheet());

@@ -2,8 +2,9 @@
 // dependency-free: theme.js, prefs.js, the documentation viewer, the
 // translation workbench and the Node tests all read it.
 //
-// THEMES are the ordinary ones: the cycle order of the ◐ button, ordered by
-// ground lightness (dark → dim → light → dark).
+// THEMES are the ordinary ones, ordered by ground lightness: the cycle of the ◐
+// button of the documentation pages and the translation workbench (dark → dim →
+// light → dark). The app itself has none: its Settings tab offers them.
 //
 // FANCY_THEMES are offered in Settings alone, behind its fourth button; the ◐
 // button never comes to one.
@@ -20,7 +21,7 @@
 //   theme = "<name>" in config.toml     the desktop app, at every start: the
 //                                       person writes it there by hand
 //                                       (prefs.js `fileOnly`)
-// The ◐ button is always the way back out.
+// A theme pressed in Settings is the way back out, and so is the ◐ button.
 
 export const THEMES = Object.freeze(["dark", "dim", "light"]);
 export const DEFAULT_THEME = "dim";

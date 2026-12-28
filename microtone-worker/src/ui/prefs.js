@@ -15,7 +15,8 @@
 // newer copy of the app can share one file.
 //
 // PREFS is the list: each entry's `id` is "section.key" (the TOML table and
-// key), its `def` the default, and `choices` (for a string) what it may be.
+// key), its `def` the default, and `choices` what it may be, or `fits(value)`
+// where that is a range.
 // A value that is not one of them, or not of the default's type, reads as
 // the default. `local` names a choice the page remembered in a key of its
 // own before there was a Settings tab: in a browser that key stays where it
@@ -31,14 +32,23 @@
 
 import { POLYPHONY_CHOICES, POLYPHONY_DESKTOP } from "../../core/engine/constants.js";
 import { THEME_CHOICES, DEFAULT_THEME, HIDDEN_THEMES } from "./themenames.js";
+import { LANGS, DEFAULT_LANG } from "./langs.js";
+import { ZOOM_MIN, ZOOM_MAX } from "./zoom.js";
 
 export const PREFS = Object.freeze([
   // ── User interface ──
-  // (the ◐ button's choice, or a fancy theme chosen in Settings; shared with
-  // the documentation pages and read before the first paint by index.html,
-  // docs.html and player.html)
+  // (shared with the documentation pages, whose ◐ button chooses it too, and
+  // read before the first paint by index.html, docs.html and player.html)
   { id: "interface.theme", def: DEFAULT_THEME, choices: THEME_CHOICES, fileOnly: HIDDEN_THEMES,
     local: { key: "microtone-theme", mirror: true } },
+  // (both read from their own keys before anything is drawn: the language by
+  // i18n.js and by index.html's splash, the scale by zoom.js; 1 is 100%, and
+  // stores nothing)
+  { id: "interface.language", def: DEFAULT_LANG, choices: Object.keys(LANGS),
+    local: { key: "microtone-lang", mirror: true } },
+  { id: "interface.scale", def: 1, fits: (v) => v >= ZOOM_MIN && v <= ZOOM_MAX,
+    local: { key: "microtone-zoom", mirror: true, read: (s) => (s === null ? null : Number(s)),
+             write: (v) => (v === 1 ? null : String(v)) } },
   { id: "interface.narrow_arguments", def: false },
   { id: "interface.second_effect", def: false },
   { id: "interface.wavescopes", def: false },
@@ -175,6 +185,7 @@ export function serialiseToml(data) {
 /** Does `value` fit the entry? */
 function valid(p, value) {
   if (typeof value !== typeof p.def) return false;
+  if (p.fits) return p.fits(value);
   return p.choices ? p.choices.includes(value) : true;
 }
 

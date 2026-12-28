@@ -51,7 +51,7 @@ export class ProjectView {
   constructor(store, host, cb = {}) {
     this.store = store;
     this.host = host;
-    this.cb = cb; // { editSong(index) } — the app's per-song metadata modal; { jam }
+    this.cb = cb; // { editSong(index) — the app's per-song metadata modal, selectSong(index), jam }
     this.visible = false;
     // Undo-coalescing key for a burst of typing in a project-string field
     // (item 157): held while the field has focus, so "everything I typed in
@@ -379,7 +379,8 @@ export class ProjectView {
     doc.songs.forEach((s, i) => {
       const m = doc.meta.songMeta[i];
       const tr = document.createElement("tr");
-      if (i === this.store.songIndex) tr.className = "files-current";
+      const current = i === this.store.songIndex;
+      if (current) tr.className = "files-current";
       // Name, composer and copyright are this SONG's (sMet); the project's own
       // three strings live in the fields at the top of the tab. Patterns = the
       // ones its cues play, not the highest number: a renumbered song leaves
@@ -390,6 +391,20 @@ export class ProjectView {
         `<td class="dim">${esc(unescapeName(m?.copyright || ""))}</td><td>${s.numVoices}</td>` +
         `<td>${referencedPatterns(s).length}</td><td>${s.bpm}</td><td>${s.tickRate}</td>`;
       const td = document.createElement("td");
+      td.className = "song-ops";
+      // Which song the editor is on is chosen here (item 510), when there is
+      // more than one: this button, or anywhere on the song's row.
+      if (doc.songs.length > 1) {
+        const go = mkBtn(t("song.select"), () => this.cb.selectSong?.(i));
+        go.title = t("song.selectTitle");
+        go.disabled = current;
+        go.dataset.song = String(i);
+        td.appendChild(go);
+        if (!current) {
+          tr.classList.add("song-pick");
+          tr.addEventListener("click", (e) => { if (!e.target.closest("button")) this.cb.selectSong?.(i); });
+        }
+      }
       const rn = mkBtn(t("common.edit"), async () => {
         await this.cb.editSong?.(i);
         this.refresh();

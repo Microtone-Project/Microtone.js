@@ -56,7 +56,7 @@
       view.analysisCap = Number(q.get("cap") ?? 25);
       await view.runAnalysis();
       await win.__microtoneEnsureAudio?.();
-      doc.getElementById("playSong")?.click();
+      doc.getElementById("firstBtn")?.click(); doc.getElementById("playBtn")?.click();
       await sleep(2500);
       if (q.get("plot")) {
         view.plotSeries = q.get("plot");

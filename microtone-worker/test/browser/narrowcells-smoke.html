@@ -151,7 +151,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     M.split.reveal("cues");
     await frames(win, 3);
     const cues = M.cuesView;
-    win.document.getElementById("playSong").click();
+    win.document.getElementById("firstBtn").click(); win.document.getElementById("playBtn").click();
     let lit = false;
     for (let i = 0; i < 80 && !lit; i++) {
       await sleep(50);

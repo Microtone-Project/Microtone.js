@@ -9,7 +9,7 @@ import { t, changeLang, currentLang, pickerLangs, debugLabel, DEBUG_LANG, DEBUG_
 import en from "../../src/ui/lang/en.js";
 
 test("a debug label: the key whole, the English cut with an ellipsis", () => {
-  assert.equal(debugLabel("topbar.playSong", "Song"), "[topbar.playSong] Song");
+  assert.equal(debugLabel("topbar.follow", "follow"), "[topbar.follow] follow");
   const fits = "가".repeat(DEBUG_ENGLISH_CHARS);
   assert.equal(debugLabel("x.y", fits), `[x.y] ${fits}`, "as long as the limit is whole");
   assert.equal(debugLabel("x.y", fits + "나"), `[x.y] ${"가".repeat(DEBUG_ENGLISH_CHARS - 1)}…`,
@@ -23,7 +23,7 @@ test("the mode is offered only while on, and switching to it without the address
   assert.deepEqual(pickerLangs(), LANGS);
   assert.equal(await changeLang(DEBUG_LANG), false);
   assert.equal(currentLang(), "en");
-  assert.equal(t("topbar.playSong"), en["topbar.playSong"]);
+  assert.equal(t("topbar.follow"), en["topbar.follow"]);
 });
 
 test("?lang=debug: t() labels every string, placeholders filled, and the picker can leave and return", async () => {
@@ -33,14 +33,14 @@ test("?lang=debug: t() labels every string, placeholders filled, and the picker 
     await initI18n();
     assert.equal(currentLang(), DEBUG_LANG);
     assert.ok(DEBUG_LANG in pickerLangs());
-    assert.equal(t("topbar.playSong"), "[topbar.playSong] Song");
+    assert.equal(t("topbar.follow"), "[topbar.follow] follow");
     assert.equal(t("imix.unisDetune", { c: 5 }), "[imix.unisDetune] Detune (±5 ¢)", "the English with its placeholders filled");
     assert.equal(t("ctx.muteTitle", { ch: 7 }), "[ctx.muteTitle] Silence lane 7 (click the header)");
     assert.equal(t("no.such.key"), "[no.such.key] (no English)");
     assert.equal(await changeLang("en"), true);
-    assert.equal(t("topbar.playSong"), "Song");
+    assert.equal(t("topbar.follow"), "follow");
     assert.equal(await changeLang(DEBUG_LANG), true, "back in without a reload");
-    assert.equal(t("topbar.playSong"), "[topbar.playSong] Song");
+    assert.equal(t("topbar.follow"), "[topbar.follow] follow");
   } finally {
     delete globalThis.location;
   }

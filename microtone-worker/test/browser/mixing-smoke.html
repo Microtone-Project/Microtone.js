@@ -454,7 +454,7 @@ function painted(cv) {
   await sleep(200);
   check(store.audio.imixMeterSlots[0] === slot, "the meter tap is on the instrument the tab shows",
     String(store.audio.imixMeterSlots[0]));
-  doc.getElementById("playSong")?.click();
+  doc.getElementById("firstBtn")?.click(); doc.getElementById("playBtn")?.click();
   await sleep(4000);
   const r = store.audio.readImixMeter(makeImixMeterReadout());
   check(r.slot === slot, "the snapshot meters that instrument", String(r.slot));

@@ -12,8 +12,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { isAprilFools, warmthInSeason, setWarmthClock } from "../../src/ui/warmth.js";
-import { THEMES, WARMTH, AIRY, isThemeName, themeRoster } from "../../src/ui/theme.js";
+import { isAprilFools, warmthInSeason, setWarmthClock, themeRoster } from "../../src/ui/warmth.js";
+import { THEMES, WARMTH, AIRY, isThemeName } from "../../src/ui/theme.js";
 import { FANCY_THEMES, HIDDEN_THEMES, THEME_CHOICES } from "../../src/ui/themenames.js";
 import { readFileSync } from "node:fs";
 

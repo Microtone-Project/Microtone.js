@@ -77,13 +77,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Microtone">
   <link rel="stylesheet" href="css/microtone.css" />
-  <!-- The wordmark's, the grid's (two) and the transport's faces, asked for at once
-       rather than when the stylesheet is first applied: the veil shows the
-       first, and the first frame of the grids and the readouts is drawn in
-       the others. -->
+  <!-- The wordmark's, the grid's (two) and the top bar's faces (one for each of
+       its forms), asked for at once rather than when the stylesheet is first
+       applied: the veil shows the first, and the first frame of the grids and
+       the readouts is drawn in the others. -->
   <link rel="preload" href="core/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="core/fonts/motif-grid.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="core/fonts/motif-notes.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="core/fonts/motif-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="core/fonts/motif-transport.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body class="app-page">
@@ -202,53 +203,62 @@
     setTimeout(done, 45000); // failsafe: a broken boot must never hide the page forever
   })();
   </script>
-  <header class="topbar">
+  <!-- The top bar (item 510). One line of groups two rows tall, or on a narrow
+       window two lines of groups one row tall: src/ui/topbar.js picks the form
+       (data-rows), the stylesheet draws both from this one markup. The second
+       line is the deck. -->
+  <header class="topbar" id="topbar" data-rows="1">
     <div class="brand-container" id="brandBtn" data-i18n-title="topbar.aboutTitle">
       <span class="brand brand-red">Micro</span><span class="brand brand-white">tone</span><span class="brand brand-tm"></span>
     </div>
-    <div class="transport-controls">
-      <button id="playSong" data-icon="play" data-i18n="topbar.playSong" data-i18n-title="topbar.playSongTitle">Song</button>
-      <button id="playCue" data-icon="play" data-i18n="topbar.playCue" data-i18n-title="topbar.playCueTitle">Cue</button>
-      <button id="stopBtn" data-icon="stop" data-i18n-title="topbar.stopTitle"></button>
+    <div class="tb-spring"></div>
+    <div class="tb-deck">
       <span id="follow"></span>
-      <button id="recBtn" class="rec on" data-icon="record" data-i18n="topbar.rec" data-i18n-title="topbar.recTitle">rec</button>
-      <span class="tb-sep"></span>
+      <div class="tb-keys">
+        <span id="octCtl" class="wheelable" data-i18n-title="topbar.octTitle"><span class="tb-cap">Oct</span> <b id="octDisp">4</b></span>
+        <span id="instCtl" class="wheelable" data-i18n-title="topbar.instTitle"><span class="tb-cap">Inst</span> <b id="instDisp">01</b><span id="instName" class="tb-inst-name"></span></span>
+        <span id="stepCtl" class="wheelable" data-i18n-title="topbar.stepTitle"><span class="tb-cap">Step</span> <b id="stepDisp">1</b></span>
+      </div>
+      <div class="transport-controls mst-seg">
+        <button id="firstBtn" data-icon="first" data-i18n-title="topbar.firstTitle"></button>
+        <button id="stopBtn" data-icon="stop" data-i18n-title="topbar.stopTitle"></button>
+        <button id="cueBtn" data-icon="cue" data-i18n-title="topbar.cueTitle"></button>
+        <button id="playBtn" class="play" data-icon="play" data-i18n-title="topbar.playTitle"></button>
+        <button id="recBtn" class="rec on" data-icon="record" data-i18n-title="topbar.recTitle"></button>
+      </div>
+      <div class="tb-lcd">
+        <div class="pos">
+          <span id="posWhere" class="pos-where" role="button" tabindex="-1" data-i18n-title="topbar.posTitle"><b id="posText">$0000:00</b><span id="posMode" class="tb-cap" data-i18n="topbar.posCueRow">Cue/Row</span></span>
+          <span class="pos-bpm"><b id="posBpm">–––</b><span class="tb-cap">BPM</span></span>
+          <span id="spdCtl" class="pos-spd wheelable" data-i18n-title="topbar.spdTitle"><b id="posSpd">––</b><span class="tb-cap">Spd</span></span>
+        </div>
+        <div class="tb-lamps">
+          <button id="selModeLamp" class="tb-lamp" aria-pressed="false" data-i18n="topbar.selMode" data-i18n-title="topbar.selModeTitle">select</button>
+          <button id="scrubLamp" class="tb-lamp" aria-pressed="false" data-i18n="topbar.scrub" data-i18n-title="topbar.scrubTitle">scrub</button>
+        </div>
+      </div>
+    </div>
+    <div class="tb-undo">
       <button id="undoBtn" class="icon-btn" data-icon="undo" data-i18n-title="topbar.undoTitle" disabled></button>
       <button id="redoBtn" class="icon-btn" data-icon="redo" data-i18n-title="topbar.redoTitle" disabled></button>
-      <span id="undoStat" class="dim undo-stat"></span>
-      <span class="tb-sep"></span>
-      <span id="octCtl" class="dim wheelable" data-i18n-title="topbar.octTitle">Oct <b id="octDisp">4</b></span>
-      <span id="instCtl" class="dim wheelable" data-i18n-title="topbar.instTitle">Inst <b id="instDisp">01</b></span>
-      <span id="stepCtl" class="dim wheelable" data-i18n-title="topbar.stepTitle">Step <b id="stepDisp">1</b></span>
-      <span id="selModeBadge" class="sel-mode" hidden data-i18n="topbar.selMode" data-i18n-title="topbar.selModeTitle">select</span>
-      <span id="scrubBadge" class="sel-mode scrub-mode" hidden role="button" data-i18n="topbar.scrub" data-i18n-title="topbar.scrubTitle">scrub</span>
+      <span id="undoStat" class="undo-stat none"><span id="undoCount">0</span><span id="redoCount">0</span></span>
     </div>
-    <div class="pos">
-      <span id="posWhere" class="pos-where" role="button" tabindex="-1" data-i18n-title="topbar.posTitle"><span class="wheelable-dummy"><span id="posCueLabel">Cue</span> <b id="posCue">–</b></span>
-      <span class="wheelable-dummy"><span id="posRowLabel">Row</span> <b id="posRow">–</b></span></span>
-      <span class="wheelable-dummy">BPM <b id="posBpm">–</b></span>
-      <span id="spdCtl" class="wheelable" data-i18n-title="topbar.spdTitle">Spd <b id="posSpd">–</b></span>
-    </div>
-    <div id="songCtl" hidden>
-      <label><span data-i18n="topbar.song">Song </span><select id="songSel"></select></label>
-    </div>
-    <div>
+    <div class="tb-spring tb-one-line"></div>
+    <div class="tb-file">
       <button id="newBtn" data-i18n="topbar.new">New…</button>
       <button id="openBtn" data-i18n="topbar.open">Open…</button>
-      <button id="importMidiBtn" data-i18n="topbar.importMidi" data-i18n-title="topbar.importMidiTitle">Import MIDI…</button>
+      <button id="importMidiBtn" data-i18n="topbar.importMidi" data-i18n-title="topbar.importMidiTitle">MIDI…</button>
       <input id="fileInput" type="file" accept=".taud,.tsii,.tpif,.mtsk" hidden />
     </div>
-    <div class="grow"></div>
-    <div>
-      <span id="midiBadge" class="badge" role="button" tabindex="0" hidden></span>
-      <span id="audioBadge" class="badge" role="button" tabindex="0" aria-pressed="false" data-i18n="topbar.audioOff" data-i18n-title="topbar.audioTitle">audio off</span>
+    <div class="tb-spring tb-short"></div>
+    <div class="tb-badges">
+      <span id="audioBadge" class="badge tb-audio" role="button" tabindex="0" aria-pressed="false" data-i18n-title="topbar.audioTitle"><span id="audioRate">no audio</span><span id="audioHow"></span></span>
+      <span id="midiBadge" class="badge tb-midi" role="button" tabindex="0" data-icon="midi" hidden><span id="midiKinds">–</span></span>
       <!-- Donate/Sponsor used to sit here; item 104.3 retired them in favour of
-           the welcome screen's support banner. The About popup keeps its own. -->
+           the welcome screen's support banner. The About popup keeps its own.
+           The theme, the language and the scale are the Settings tab's. -->
       <button id="reloadBtn" class="icon-btn" data-icon="reload" data-i18n-title="topbar.reloadTitle"></button>
       <button id="helpBtn" class="icon-btn" data-i18n-title="topbar.helpTitle">?</button>
-      <span id="zoomCtl" class="zoom-ctl wheelable" data-i18n-title="topbar.zoomTitle"><button id="zoomOutBtn" class="icon-btn" data-i18n-title="topbar.zoomOutTitle">−</button><b id="zoomDisp">100%</b><button id="zoomInBtn" class="icon-btn" data-i18n-title="topbar.zoomInTitle">+</button></span>
-      <button id="langBtn" data-i18n-title="topbar.langTitle">EN</button>
-      <button id="themeBtn" class="icon-btn" data-icon="theme" data-i18n-title="topbar.themeTitle"></button>
     </div>
   </header>
 

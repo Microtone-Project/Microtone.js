@@ -30,13 +30,16 @@
 //      nothing, since the factor cancels.
 //
 // The steps are the ones browsers offer (Chromium's and Firefox's ladders put
-// together around 125%), so the buttons feel like the keyboard shortcut they
-// stand in for. The choice is a per-browser preference like the theme:
-// remembered, never part of a document.
+// together around 125%), so the control feels like the keyboard shortcut it
+// stands in for. The choice is the setting "interface.scale" (prefs.js): the
+// Settings tab makes it, app.js applies it here, and the key below holds a copy
+// wherever the setting is kept, which is what initZoom reads.
 
 const STEPS = Object.freeze([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 4 / 3, 1.5, 1.75, 2, 2.5]);
 const STORAGE_KEY = "microtone-zoom";
 const DEFAULT_ZOOM = 1;
+/** The factors a setting may hold: the ladder's ends, and anything between. */
+export const ZOOM_MIN = STEPS[0], ZOOM_MAX = STEPS[STEPS.length - 1];
 
 let _zoom = DEFAULT_ZOOM;
 const _listeners = new Set();
@@ -69,35 +72,24 @@ export function clientPoint(el, x, y) {
  *  rather than a point (`offsetX`, a viewport width used as a layout bound). */
 export function toLayout(px) { return px / _zoom; }
 
-/** "125%", for the readout between the two buttons. */
-export function zoomLabel() { return `${Math.round(_zoom * 100)}%`; }
+/** "125%": a factor as Settings shows it. */
+export function zoomLabel(z = _zoom) { return `${Math.round(z * 100)}%`; }
 
-export function canZoomIn() { return _zoom < STEPS[STEPS.length - 1]; }
-export function canZoomOut() { return _zoom > STEPS[0]; }
-
-/** One notch along STEPS; `dir` is +1 in, -1 out. Ends are a no-op.
- *  "The next step past where we are" rather than an index walk, so a factor
- *  restored from a build with a different ladder still steps sensibly. */
-export function zoomStep(dir) {
-  const next = dir > 0
-    ? STEPS.find((s) => s > _zoom + 1e-6)
-    : STEPS.filter((s) => s < _zoom - 1e-6).pop();
-  if (next !== undefined) setUiZoom(next);
+/** The factors Settings offers: the ladder, with the one in force put in its
+ *  place where that is not a rung (written by hand, or by a build whose ladder
+ *  differed). */
+export function zoomChoices() {
+  if (STEPS.some((s) => Math.abs(s - _zoom) < 1e-6)) return [...STEPS];
+  return [...STEPS, _zoom].sort((a, b) => a - b);
 }
 
-export function resetZoom() { setUiZoom(DEFAULT_ZOOM); }
-
-/** Apply and remember a factor. Out-of-range values are clamped, not refused —
- *  the stored value is user data and a stale one must never wedge the app. */
+/** Apply a factor. Out-of-range values are clamped, not refused — it is user
+ *  data, and a stale one must never wedge the app. */
 export function setUiZoom(z) {
-  const next = Math.min(Math.max(Number(z) || DEFAULT_ZOOM, STEPS[0]), STEPS[STEPS.length - 1]);
+  const next = Math.min(Math.max(Number(z) || DEFAULT_ZOOM, ZOOM_MIN), ZOOM_MAX);
   if (Math.abs(next - _zoom) < 1e-6) return;
   _zoom = next;
   applyZoom();
-  try {
-    if (next === DEFAULT_ZOOM) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, String(next));
-  } catch { /* private mode — the zoom still applies, it just is not remembered */ }
   for (const fn of _listeners) fn(_zoom);
 }
 
@@ -158,7 +150,7 @@ export function initZoom() {
   try { saved = localStorage.getItem(STORAGE_KEY); } catch { /* private mode */ }
   const z = Number(saved);
   _zoom = Number.isFinite(z) && z > 0
-    ? Math.min(Math.max(z, STEPS[0]), STEPS[STEPS.length - 1])
+    ? Math.min(Math.max(z, ZOOM_MIN), ZOOM_MAX)
     : DEFAULT_ZOOM;
   applyZoom();
 }

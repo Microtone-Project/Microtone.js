@@ -81,7 +81,7 @@ and the editor snaps entry, display and stepping to that table's degrees. See
 ### Opening and creating projects
 
 - **Drop a file anywhere** on the window, or use **Open…** in the top bar. `.taud` (full project) is the native format of the Microtone. Tracker modules (`.mod`, `.s3m`, `.xm`, `.it`, `.mon`) and AdLib songs (`.ims`, `.sop`, and `.imac` from The IMS Archive) are compiled into Taud as they open.
-- **Import MIDI…** compiles a `.mid` file through a SoundFont — see [Importing music](#importing-music).
+- **MIDI…** in the top bar compiles a `.mid` file through a SoundFont — see [Importing music](#importing-music). The welcome screen and the File tab call it **Import MIDI…**.
 - **A Motif program** (`.tml`) opens in the Motif view, which builds it into a project — see [Motif](#motif-shift-f7).
 - **New…** opens the New Project wizard, which collects every song setting before the blank project is built:
   - **Tempo** — BPM (25–1048) and speed (ticks per row, 1–127), with a live *blinkenlights* strip previewing the feel of that tempo.
@@ -125,16 +125,21 @@ The app warns before discarding unsaved changes, and autosaves your work — see
 |---|---|
 | **Enter** | Play from the cursor row / stop |
 | **Shift+Enter** | Play from the start |
-| **▶ Song** button | Play from the start |
-| **▶ Cue** button | Play from the cue under the cursor |
+| **Ctrl+Enter** | Play from the cue under the cursor / stop |
+| **◀** button, against a bar | Take the cursor to the start of the song; while the song plays, it plays on from there |
+| **■** button | Stop |
+| **▼** button, under a bar | Play from the start of the cue under the cursor |
+| **▶** button | Play from the cursor row; green while the song plays |
+| **●** button | [Record mode](#record-mode); red while it is on |
 | **follow** button | Keep the playhead in the middle of the view (its lamp is lit while it does; each pane of a split screen has its own, and the lamp shows the focused pane's): the Timeline row by row, the Cues view each time a new cue starts, and every Patterns column showing a pattern the playing cue uses |
 
 Playing from the middle picks the song up as it stands there. Before the first row sounds, Microtone runs silently through everything that comes before it — in the song's own order, jumps and loops included — so every lane starts with the volume, panning, bitcrusher and overdrive settings, instrument and effect memory it would have had if you had played from the start, and the tempo, speed and global volume are the song's at that point too. Notes still ringing from earlier rows are not restarted: each lane is silent until its next note. A row the song never reaches when played from the start — after a halt, past a pattern break, or beyond a loop that never ends — is picked up by going through the cues in order instead.
 
 Audio starts in a suspended state (browsers require a user gesture before
 sound); the first click or key press activates it — the badge in the top bar
-shows `audio @ … Hz` once running. Jamming on the piano keys works immediately,
-without pressing Play.
+turns from a red *no audio* to a green one with the sample rate. Under the rate
+it says *Web audio* in a browser, and the size of the audio buffer in the
+desktop app. Jamming on the piano keys works immediately, without pressing Play.
 
 #### The audio profiler
 
@@ -155,19 +160,25 @@ to the output's sample rate (set the system's output to 48 kHz).
 
 From top to bottom:
 
-- **Top bar** — transport, record toggle, undo/redo, octave / instrument / speed displays (hover and use the mouse wheel to change them), song selector (only in a project with more than one song), file buttons, the zoom control, language / theme / help buttons. Click the **Microtone** logo for the About box.
+- **Top bar** — from left to right:
+  - The **Microtone** logo: click it for the About box.
+  - The **follow** lamp, then the keyboard: octave, input step, and the current instrument with its name. Hover over one and roll the mouse wheel to change it.
+  - The transport: [to the start, stop, play the cue, play, record](#playing).
+  - The display: [where the song is](#where-the-song-is-cues-and-rows-or-bars-and-beats), its tempo and its speed (the mouse wheel changes the speed), and the **select** and **scrub** lamps, lit in [selection mode](#block-selection-and-clipboard) and [scrub mode](#scrub-mode). Click a lamp to switch its mode.
+  - Undo and redo, with how many steps there are of each, then **New…**, **Open…** and **MIDI…**.
+  - Two badges, audio and MIDI, red while there is none. The MIDI one says **Kbd** for a keyboard, **Ctr** for a control surface and **Kbd/Ctr** for both. After them, reload and help.
+  - In a narrow window the bar becomes two lines, the transport and the display on the second.
 - **Tabs** — the eight views, on **F1**–**F7** and **F9**. The strip belongs to the pane below it, so a split screen has one per pane, each ending in the button that splits the view (**⊞**) or closes that pane (**✕**).
 - **Toolbox** (Timeline and Patterns only), in four groups: the quick **Instruments** lookup panel; what the grid shows — the **2nd FX** column, the Timeline's **Cells** width, the **Keys** strip, the **Pitch** plot, the **Raw** hex-note toggle, the **Ghosts** and the Timeline's lane **Scope**s; the tools that open a dialog — **Panner…**, **To sample…** and **Retune…**; and the **Master** strip.
 - **The main view.**
 - **Command palette** — a context strip above the status bar showing the actions and documentation for the column under the cursor while recording.
-- **Status bar** — file name, project name, dirty marker, cue/row/BPM/speed position, and links to these docs.
+- **Status bar** — file name, project name, which song is open if the project has several, dirty marker, a hint for the view you are in, and a link to these docs.
 
 ### Zooming the interface
 
-The **− 100% +** control in the top bar, beside the language button, scales the
-whole interface: the grids, the panels and the dialogs together. Click the
-figure to go straight back to 100%, or hover it and roll the wheel. The choice
-is remembered by this browser and is nothing to do with any song.
+**UI scale**, in [Settings](#settings) under **User interface**, scales the
+whole interface, from 50% to 250%: the grids, the panels and the dialogs
+together. It belongs to the computer and is nothing to do with any song.
 
 The grids are **redrawn** at the new size rather than magnified, so a cell is as
 crisp at 175% as at 100% — and clicking still lands on the cell you aimed at.
@@ -186,7 +197,9 @@ beside your projects, so they are backed up and copied with them. Edit that file
 only while Microtone is closed.
 
 - **User interface**
-  - **Theme** — dark, dim, light or fancy: the theme Microtone starts in. **Fancy** opens a second row with the fancy themes; so far there is one, **Airy**, the blue glass of the mid-2000s. The theme button in the top bar sets the theme too, but only goes through dark, dim and light. The manual follows the choice.
+  - **Language** — the language of the interface, changed at once. The manual is in English.
+  - **UI scale** — the size of everything on screen (see [above](#zooming-the-interface)).
+  - **Theme** — dark, dim, light or fancy: the theme Microtone starts in. **Fancy** opens a second row with the fancy themes; so far there is one, **Airy**, the blue glass of the mid-2000s. The manual follows the choice.
   - **Narrow arguments** — the instrument, the volume and the panning — their slide and fine-step symbols included — and the digits of both effects are set closer together, the digits in Motif Transport, as Impulse Tracker narrowed its track views, so more lanes fit across the Timeline and more panes across Patterns. The command letters and the notes keep their width. The preview below it shows a lane as it will look, the second effect included when that is on, and how many characters a lane takes.
   - **Second effect at the start** — every lane and pattern pane shows the second effect column when a project opens. The **2nd FX** button still switches it for the project in hand.
   - **Wavescopes at the start** — the Timeline starts with a wavescope in every lane header. The **Scope** button still switches them.
@@ -679,17 +692,18 @@ surface's **Marker** and **Nudge** do the same. The marker is saved with the son
 
 ### Where the song is: cues and rows, or bars and beats
 
-The top bar's **Cue** and **Row** readout shows where playback stands. Click it
-and it counts in **Bar** and **Beat** instead, the beat written as *beat.row* —
-`Bar 12 Beat 3.2` is the second row of the third beat of bar 12. Bars and beats
+The display in the top bar shows where playback stands, as cue and row in
+hexadecimal: `$001A:3F` is row `3F` of cue `1A`. Click it and it counts in bars
+instead, written *bar.beat.row*: `012.03.02` is the second row of the third beat
+of bar 12. Beside it are the tempo and the speed the song is playing at. Bars and beats
 are counted from the row highlights, each cue by its own, and start afresh at
 every cue as the grids' banding does. The choice is the song's, saved with it,
 and a control surface's display and its **BPM/Time** (Timecode/Beats) button follow it.
 
 ### Scrub mode
 
-**Ctrl+`** switches **scrub mode**, and a *scrub* chip in the top bar says it is
-on (click it to switch it off). While it is on, every row the **↑** and **↓**
+**Ctrl+`** switches **scrub mode**, and the **scrub** lamp in the top bar's
+display is lit while it is on (click the lamp to switch it too). While it is on, every row the **↑** and **↓**
 keys move the Timeline's cursor onto is played: hold the key and the song plays
 past under the cursor, a row at a time, and stops when the cursor stops. On a
 control surface, **Scrub** switches the mode and the **jog wheel** scrubs. A song
@@ -1262,7 +1276,7 @@ Timeline and Patterns support rectangular selections:
 
 - **Drag** with the mouse to select rows × lanes. A drag also records which *columns* (note / instrument / volume / pan / effect) it covers, so a narrow drag lets you copy just volumes, or just notes. Any drag counts, including one that stays inside a single row or a single column — "just the panning of this row" is a selection you can copy.
 - **Shift+arrows** (and **Shift+PageUp/Down/Home/End**) extend a whole-cell selection from the cursor.
-- **Backtick** (the key left of 1) turns on **selection mode**, and **select** lights up in the top bar. While it is on, every cursor movement extends the block instead of moving: the plain arrows, **PageUp/Down**, **Home/End**, and the [Shift+Ctrl jumps](#moving-around) — so **Backtick**, then **Shift+Ctrl+Alt+↓** twice and **Shift+Ctrl+→** three times, selects two cues across four lanes in six keystrokes. Press **Backtick** again to leave it with the block still selected, ready to copy or nudge; **Esc** leaves it and clears the block. In Patterns a block stays inside its own pattern, so there the cue-sized jump grows it to the pattern's first or last row.
+- **Backtick** (the key left of 1) turns on **selection mode**, and the **select** lamp in the top bar's display is lit. While it is on, every cursor movement extends the block instead of moving: the plain arrows, **PageUp/Down**, **Home/End**, and the [Shift+Ctrl jumps](#moving-around) — so **Backtick**, then **Shift+Ctrl+Alt+↓** twice and **Shift+Ctrl+→** three times, selects two cues across four lanes in six keystrokes. Press **Backtick** again to leave it with the block still selected, ready to copy or nudge; **Esc** leaves it and clears the block. In Patterns a block stays inside its own pattern, so there the cue-sized jump grows it to the pattern's first or last row.
 - **Ctrl+A** selects a whole column — on the Timeline and in Cues the cursor's single lane, top to bottom (in Cues, with the cursor on **Cmd1** or **Cmd2**, that command word all the way down instead); in Patterns the pattern you are looking at. In Cues, **Ctrl+←** and **Ctrl+→** then widen that selection a whole lane at a time (on a command column there is only the other command word to reach). The lane you started on stays put and the far edge walks, so a **Ctrl+←** after a **Ctrl+→** takes the last column off again. With nothing selected they start from the cursor's column, so **Ctrl+→** on its own selects this lane and the next. On the Timeline and in Patterns, **Ctrl+arrows** [nudge](#nudging-with-ctrl-arrows) the selection instead.
 - **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste. A paste lands on the **start of the selection** when there is one — the corner you began the drag from, not the cursor, which sits wherever the drag ended — and on the cursor when there is not. Pasting across views clips to what fits; a column-limited block overwrites only its columns.
 - **Shift+Ctrl+V** is **porous paste**: the same paste, except that whatever the copied block left **empty** is a hole, and the destination shows through it instead of being blanked. It goes column by column, so a copied note with no instrument, volume or effect lands its note and keeps the destination's instrument, volume and effect; a row that is empty all the way across changes nothing. Only a truly empty column counts — a key-off, a note cut or a volume *set* to 0 is a command and is pasted like any other. Use it to lay a line of effects over existing notes, or to merge two half-written parts into one lane.
@@ -4317,7 +4331,7 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 ## Tips
 
 - **No sound?** Click anywhere or press a key — browsers keep audio suspended until a user gesture. The top-bar badge shows the running sample rate.
-- **Interface language and theme** — the globe and theme buttons in the top bar; both persist. The theme button cycles dark → dim → light — dim is the default — and `?theme=dark` / `?theme=dim` / `?theme=light` / `?theme=airy` in the URL forces one. Airy is not in the button's cycle: choose it in [Settings](#settings) → User interface, and press the button to leave it.
+- **Interface language and theme** — in [Settings](#settings) → User interface; both persist. Dim is the theme Microtone starts with, and `?theme=dark` / `?theme=dim` / `?theme=light` / `?theme=airy` in the URL forces one.
 - **Deep links** — `index.html?load=<url>` opens a `.taud` from a URL, and `player.html?load=<url>` plays one in the stand-alone player.
 - **The player** — `player.html` shows the song's title, author, tuning system, tempo and message, and its rows marching past the playhead, a column per lane with each lane's level and pan above it. Drop several songs on it and it becomes a radio, going on from song to song at random. A song that comes round to its start plays round again, as written, until it has played 2 minutes 50 seconds; the first time it comes round after that, it plays four more bars while fading out, and on the bar line that ends them the next song begins at full volume. A song that fades out — by global volume, lane volume or the volume column — is over where it fades, and the next one starts there. A song that stops by itself is followed by the next one. Every song plays at its own tempo. The Radio switch turns all of this off, and a looping song then plays as written. Click **Cue** and **Row** under the transport to count in bars and beats instead, as in the tracker's top bar: a song first counts the way it was saved, and once you have chosen, your choice holds for every song.
 - **On a phone** — the tracker wants a keyboard and a wide screen, so a phone opens the stand-alone player instead, carrying the query string across. The player's **Open the tracker** link overrides that and the choice is remembered, and `index.html?tracker=1` does the same from a link; tablets are never redirected.

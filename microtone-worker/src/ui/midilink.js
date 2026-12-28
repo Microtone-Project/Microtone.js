@@ -19,6 +19,7 @@ import { parseKbm } from "../midi/kbm.js";
 import { showNotice } from "./components/modal.js";
 import { actionRow } from "./components/actions.js";
 import { buildMidiPanel } from "./midipanel.js";
+import { midiBadge, writeText } from "./topbar.js";
 import { t, onLangChange } from "./i18n.js";
 
 const SURFACE_KEY = "microtone-surface";
@@ -75,10 +76,12 @@ function saveKeyboardPref(p) {
  * MIDI ports behind `badge`. Returns the link the panel works through, and
  * {frame()} for the app's animation frame. Where the page cannot reach MIDI
  * at all the badge stays hidden and the link says it is unavailable.
+ * `onBadge()` is called when what the badge says has changed its width.
  */
-export function startMidiLink({ surface, keyboard, badge }) {
+export function startMidiLink({ surface, keyboard, badge, onBadge = () => {} }) {
   if (!midiAvailable()) return { available: false, frame() {} };
   badge.hidden = false;
+  const kinds = badge.querySelector("span"); // beside the port's icon
   let ports = null;
   let attachedTo = null;   // the output the surface was last attached to
   let openKeyboards = [];  // the keyboards open when the ports last changed
@@ -95,13 +98,16 @@ export function startMidiLink({ surface, keyboard, badge }) {
   function refresh() {
     const kb = ports?.keyboardNames ?? [];
     const sIn = ports?.inputName ?? null;
-    const wished = surfacePref !== null || keyPref.inputs.length > 0;
-    const on = kb.length > 0 || sIn !== null;
-    const text = on ? t("topbar.midiOn") : wished ? t("topbar.midiWaiting") : t("topbar.midiOff");
-    if (badge.textContent !== text) badge.textContent = text;
+    const { on, text } = midiBadge({ keyboards: kb.length > 0, surface: sIn !== null }, t);
+    if (kinds.textContent !== text) {
+      writeText(kinds, text);
+      onBadge();
+    }
     badge.classList.toggle("on", on);
     // The names live in the tooltip: on the bar they made the badge too long.
     const lines = [t("topbar.midiTitle")];
+    // Chosen, and not plugged in: opened the moment it is.
+    if (!on && (surfacePref !== null || keyPref.inputs.length > 0)) lines.push(t("topbar.midiWaiting"));
     if (kb.length) lines.push(t("topbar.midiTitleKeyboards", { names: kb.join(", ") }));
     if (sIn) lines.push(t("topbar.midiTitleSurface", { name: sIn }));
     const title = lines.join("\n");

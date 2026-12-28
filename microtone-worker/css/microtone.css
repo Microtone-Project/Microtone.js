@@ -103,6 +103,12 @@
    * further from it */
   --proceed-bg: #ffc043;  --proceed-fg: #16181d;  --proceed-hover: #ffd47a;
 
+  /* the display in the top bar, the position's: a vacuum-fluorescent one on
+   * the dark grounds, a liquid crystal on the light ones. A lamp that is lit is
+   * lcd-bg on lcd-ink, as those show it; lcd-dim is one that is not */
+  --lcd-bg: #07110f;  --lcd-border: #33423f;  --lcd-ink: #7df3d6;  --lcd-dim: #3f8273;
+  --lcd-glow: rgba(125, 243, 214, 0.45);
+
   /* canvas: pattern grids (Timeline / Cues / Patterns) */
   --cv-bg: #1f232b;         /* waveform / envelope canvas ground */
   --cv-row-beat: #20242d;   /* primary beat row band */
@@ -261,6 +267,9 @@
   --rec-fg: #ff5c5c;  --rec-border: #8a4141;  --rec-bg: #55353c;
   --proceed-bg: #ffc043;  --proceed-fg: #16181d;  --proceed-hover: #ffd47a;
 
+  --lcd-bg: #0e1816;  --lcd-border: #5d6866;  --lcd-ink: #7df3d6;  --lcd-dim: #478a7b;
+  --lcd-glow: rgba(125, 243, 214, 0.40);
+
   /* canvas: pattern grids (Timeline / Cues / Patterns) */
   --cv-bg: #34363b;
   --cv-row-beat: #36393f;   /* less L* steps off the ground as the dark theme */
@@ -355,6 +364,9 @@
   --err-bg: #f4d9d9;  --err-fg: #a03434;
   --rec-fg: #c22f2f;  --rec-border: #d99d9d;  --rec-bg: #fbe3e3;
   --proceed-bg: #a44500;  --proceed-fg: #ffffff;  --proceed-hover: #873900;
+
+  --lcd-bg: #cbd5bd;  --lcd-border: #98a48a;  --lcd-ink: #1c2a1d;  --lcd-dim: #67745f;
+  --lcd-glow: rgba(28, 42, 29, 0.22);
 
   /* canvas: pattern grids */
   --cv-bg: #eceef2;
@@ -464,6 +476,9 @@
   --err-bg: #e7c0a4;  --err-fg: #8a260c;
   --rec-fg: #9c2317;  --rec-border: #b2855f;  --rec-bg: #e3bda9;
   --proceed-bg: #93330a;  --proceed-fg: #fbf3dc;  --proceed-hover: #7a2a08;
+
+  --lcd-bg: #aeb583;  --lcd-border: #877f55;  --lcd-ink: #1f250f;  --lcd-dim: #596039;
+  --lcd-glow: rgba(31, 37, 15, 0.25);
 
   /* canvas: pattern grids — the LCD window */
   --cv-bg: #cbc79c;
@@ -593,6 +608,9 @@
   --err-bg: #fbd6d0;  --err-fg: #97231b;
   --rec-fg: #b81d1d;  --rec-border: #de9a94;  --rec-bg: #fcdcd7;
   --proceed-bg: #0f5fc4;  --proceed-fg: #ffffff;  --proceed-hover: #0a4fa8;
+
+  --lcd-bg: #0b4fb0;  --lcd-border: #2f78cc;  --lcd-ink: #eef8ff;  --lcd-dim: #86b4ea;
+  --lcd-glow: rgba(190, 228, 255, 0.60);
 
   /* canvas: pattern grids */
   --cv-bg: #e6f1fc;
@@ -790,7 +808,9 @@
  *   --note-font       Motif Notes: a note's name inside a note cell, and
  *                     nothing else — cellpaint.js (canvasNoteFont) and
  *                     .ng-name switch to it. What it leaves out is Grid's.
- *   --transport-font  Motif Transport: the transport readouts.
+ *   --transport-font  Motif Transport: the transport readouts, in the top
+ *                     bar's one-row form (its two-row one, which is small,
+ *                     takes the wider Motif Mono).
  *   --code-font       Motif Code: the Motif editor and its panels, the
  *                     manual's code.
  * Motif Mono carries every character Chivo Mono has, so it stands behind
@@ -1004,21 +1024,6 @@ select, input[type="range"] {
 }
 .badge.on { background: var(--ok-bg); color: var(--ok-fg); }
 
-/* Selection mode (the backtick): the arrows are extending a block, not moving
-   the cursor, and nothing else on screen says so — hence a chip in the
-   selection's own blue, beside the Step read-out it sits next to. */
-.sel-mode {
-  color: var(--accent-2);
-  border: 1px solid var(--accent-2);
-  border-radius: var(--radius-sm);
-  padding: 0 0.4rem;
-  font-size: 0.85rem;
-}
-
-/* Scrub mode (Ctrl+`, a surface's Scrub; item 389): the cursor's moves are
-   heard. The same chip in the accent, and a click on it ends the mode. */
-.scrub-mode { color: var(--accent); border-color: var(--accent); cursor: pointer; }
-
 /* index.html's phone redirect, explaining itself — shown by player.js only
    when it actually fired, so it reads as an account of what happened rather
    than as advice nobody asked for. */
@@ -1084,11 +1089,186 @@ select, input[type="range"] {
 .brand-tm { margin-left: 0.14rem; color: var(--dim); font-weight: 700; font-style: normal; font-size: 0.25em; position: relative; top: -2em }
 .brand-tm::after { content: "TM" }
 
-.transport-controls { display: flex; gap: 0.3rem; align-items: center; }
-/* Every key on the top bar stands as tall as a worded one: an icon button's
-   line box is shorter, and a lamp pushbutton's own minimum is taller. The
-   spinner's step buttons are segments of the Song picker, not keys. */
-.topbar button:not(.mt-step) { min-height: 1.8rem; }
+/* ── the top bar (item 510) ─────────────────────────────────────────────
+   Two forms of one markup, by `data-rows` (src/ui/topbar.js measures which
+   fits): "1" is one line of groups two rows tall, small figures in the wider
+   Motif Mono with a caption by each; "2" is two lines of groups one row tall,
+   the deck (keyboard, transport, display) on the second, its figures in Motif
+   Transport at the bar's own size. */
+.topbar { flex-wrap: nowrap; gap: 0.6rem; --tb-key: 1.8rem; }
+.topbar[data-rows="1"] { padding-block: 0.3rem; gap: 0.5rem; --tb-key: 2.4rem; }
+.topbar[data-rows="1"] > .tb-deck { gap: 0.5rem; }
+.topbar[data-rows="2"] { flex-wrap: wrap; row-gap: 0.35rem; }
+.topbar > * { flex: none; }
+.topbar > .tb-spring { flex: 1 1 0; }
+/* The file buttons stay by the badges, however wide the window. */
+.topbar[data-rows="1"] > .tb-short { max-width: 1.5rem; }
+.tb-deck, .tb-undo, .tb-file, .tb-badges { display: flex; align-items: center; gap: 0.3rem; }
+.tb-deck { gap: 0.6rem; }
+.topbar[data-rows="2"] > .tb-deck { order: 1; flex: 1 0 100%; justify-content: center; flex-wrap: wrap; }
+.topbar[data-rows="2"] > .tb-one-line { display: none; }
+
+/* Every key on the bar stands as tall as a worded one: an icon button's
+   line box is shorter, and a lamp pushbutton's own minimum is taller. */
+.topbar button { min-height: 1.8rem; white-space: nowrap; }
+.topbar[data-rows="1"] :is(.tb-undo, .tb-badges) > button { height: var(--tb-key); min-width: 1.85rem; padding-inline: 0.3rem; }
+.topbar[data-rows="1"] .lamp-btn {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.3rem;
+  height: var(--tb-key);
+  padding: 0 0.4rem;
+  font-family: var(--ui-small-font);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+/* A caption and its figure. The figures keep their places while they count. */
+.tb-cap { color: var(--dim); white-space: nowrap; }
+.topbar b { color: var(--fg); font-family: var(--transport-font); display: inline-block; }
+.topbar[data-rows="1"] b { font-family: var(--mono-font); font-size: 0.85rem; }
+.topbar[data-rows="1"] .tb-cap { font-family: var(--ui-small-font); font-size: 0.72rem; }
+
+/* The keyboard: octave over step, and beside the two the instrument in hand
+   over its name. Each is one target for the wheel, the instrument's as tall as
+   the other two together. */
+.tb-keys { display: flex; align-items: center; }
+.tb-keys > span { white-space: nowrap; }
+.topbar[data-rows="1"] .tb-keys {
+  display: grid;
+  grid-template: "oct inst" 1.2rem "step inst" 1.2rem / auto auto;
+}
+.topbar[data-rows="1"] .tb-keys > span { padding: 0 0.3rem; line-height: 1.2rem; display: flex; align-items: baseline; }
+.topbar[data-rows="1"] .tb-keys .tb-cap { width: 1.85rem; }
+.topbar[data-rows="1"] #octCtl { grid-area: oct; }
+.topbar[data-rows="1"] #instCtl { grid-area: inst; flex-wrap: wrap; column-gap: 0.4rem; width: 5.9rem; }
+.topbar[data-rows="1"] #instCtl .tb-cap { width: auto; }
+.topbar[data-rows="1"] #stepCtl { grid-area: step; }
+.topbar[data-rows="1"] :is(#octDisp, #stepDisp) { width: 4ch; }
+.tb-inst-name { display: none; }
+.topbar[data-rows="1"] .tb-inst-name {
+  display: block;
+  flex: 0 0 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--ui-small-font);
+  font-size: 0.75rem;
+}
+
+/* The transport: pushbuttons in one joined row (.mst-seg), icons alone. ▶ is
+   tinted green while the song plays, and record lights red while it is armed
+   (.rec.on). */
+.topbar .transport-controls button { width: 2.3rem; height: var(--tb-key); padding: 0; font-size: 1.15rem; line-height: 1; }
+.topbar[data-rows="1"] .transport-controls button { font-size: 1.3rem; }
+.topbar .transport-controls button:first-child { border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.topbar .transport-controls button:last-child { border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.transport-controls .btn-ico { display: block; margin: auto; }
+.transport-controls button.on { z-index: 1; }
+.play.on {
+  color: var(--ok-fg);
+  border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--ok-bg));
+  background: var(--ok-bg);
+}
+.play.on:hover { border-color: var(--ok-fg); }
+
+/* The display: where playback stands, in cues and rows or in bars (item 388) —
+   a click switches the reading, the song's own, which a control surface
+   follows — the tempo and the speed it plays at, and a lamp each for the two modes that
+   change what the cursor keys do. A lamp that is on is a lit tile, the ink
+   and the ground changed over. */
+.tb-lcd {
+  display: flex;
+  align-items: stretch;
+  height: var(--tb-key);
+  box-sizing: border-box;
+  padding: 2px;
+  background: var(--lcd-bg);
+  border: 1px solid var(--lcd-border);
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 0 3px var(--lcd-glow);
+}
+.topbar .tb-lcd b { color: var(--lcd-ink); }
+/* Its captions are smaller than the bar's others, and in the widest cut so
+   that they still read; the height that saves is the figures'. */
+.topbar .tb-lcd .tb-cap {
+  color: color-mix(in srgb, var(--lcd-ink) 80%, var(--lcd-bg));
+  font-family: var(--ui-full-font);
+  letter-spacing: 0.03em;
+}
+.pos { display: flex; align-items: stretch; gap: 1px; }
+.pos > span {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+  padding: 0 0.4rem;
+}
+.pos-where { cursor: pointer; }
+.pos > :is(.pos-where, .pos-spd):hover { background: color-mix(in srgb, var(--lcd-ink) 18%, transparent); }
+.pos-bpm b { min-width: 3ch; text-align: center; }
+.topbar[data-rows="1"] .pos > span { flex-direction: column; justify-content: center; padding-inline: 0.25rem; }
+.topbar[data-rows="1"] .pos b { font-size: 1.1rem; line-height: 1.22rem; }
+.topbar[data-rows="1"] .tb-lcd .tb-cap { font-size: 0.6rem; line-height: 0.72rem; }
+.topbar[data-rows="2"] .pos-where .tb-cap { display: none; }
+.topbar[data-rows="2"] :is(.pos-bpm, .pos-spd) { flex-direction: row-reverse; align-items: baseline; gap: 0.3rem; }
+.topbar[data-rows="2"] .pos b { font-size: 1.15rem; line-height: calc(var(--tb-key) - 6px); }
+.topbar[data-rows="2"] .tb-lcd .tb-cap { font-size: 0.72rem; }
+.tb-lamps { margin-left: 2px; padding-left: 3px; border-left: 1px solid var(--lcd-border); }
+.tb-lcd button.tb-lamp {
+  min-height: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  box-shadow: none;
+  padding: 0 0.4rem;
+  color: var(--lcd-dim);
+  font-size: 0.8rem;
+  line-height: 1;
+  text-shadow: none;
+}
+.tb-lcd button.tb-lamp:hover { background: color-mix(in srgb, var(--lcd-ink) 18%, transparent); }
+.tb-lcd button.tb-lamp.lit { background: var(--lcd-ink); color: var(--lcd-bg); }
+.topbar[data-rows="1"] .tb-lamps { display: flex; flex-direction: column; gap: 1px; }
+.topbar[data-rows="1"] .tb-lcd button.tb-lamp { flex: 1; font-family: var(--ui-small-font); font-size: 0.7rem; }
+/* One row tall there is room for one of them: the select mode's before the
+   scrub's, for it ends first. */
+.topbar[data-rows="2"] .tb-lamps { display: grid; }
+.topbar[data-rows="2"] .tb-lamp { grid-area: 1 / 1; }
+.topbar[data-rows="2"] :is(.tb-lamp:not(.lit), .tb-lamp.lit + .tb-lamp) { visibility: hidden; }
+
+.undo-stat { color: var(--dim); font-size: 0.75rem; min-width: 3ch; font-variant-numeric: tabular-nums; }
+.undo-stat.none { visibility: hidden; }
+.topbar[data-rows="1"] .undo-stat { display: flex; flex-direction: column; font-family: var(--ui-small-font); line-height: 1.1rem; }
+.topbar[data-rows="2"] #redoCount::before { content: "/"; }
+
+/* The two badges: the rate over how the sound leaves, and the MIDI port over
+   what is plugged into it. */
+.tb-badges > .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  height: var(--tb-key);
+  box-sizing: border-box;
+  padding-block: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tb-badges > .tb-audio { min-width: 8.8rem; }
+.tb-badges > .badge .btn-ico { margin: 0; }
+.topbar[data-rows="1"] .tb-badges > .badge {
+  flex-direction: column;
+  gap: 0;
+  font-family: var(--ui-small-font);
+  font-size: 0.75rem;
+  line-height: 1.05rem;
+}
+.topbar[data-rows="1"] .tb-badges > .tb-audio { min-width: 4.7rem; padding-inline: 0.35rem; }
+.topbar[data-rows="1"] .tb-badges > .tb-midi { min-width: 3.6rem; padding-inline: 0.35rem; }
+.topbar[data-rows="1"] > .brand-container { margin-right: 0; }
+.topbar[data-rows="1"] .tb-badges > .badge .btn-ico { width: 1.15rem; height: 1.15rem; }
+.tb-audio > :empty { display: none; }
 
 /* Vector button labels (item 107) — ▶ ■ ⏺ ↶ ↷ ↻ ◐ ⬇ ↗ ♥ ⇤ ⇥ as SVG, since
    several of those code points are missing from the stock fonts on some phones
@@ -1104,7 +1284,6 @@ select, input[type="range"] {
 .icon-btn { padding: 0.25rem 0.5rem; font-size: 1.05rem; line-height: 1; }
 button.icon-btn:disabled { opacity: 0.35; cursor: default; }
 button.icon-btn:disabled:hover { border-color: var(--border); }
-.undo-stat { font-size: 0.75rem; min-width: 3.5ch; font-variant-numeric: tabular-nums; }
 
 .support-btn {
   font-size: 0.82rem;
@@ -1122,14 +1301,6 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
 .support-btn:hover { border-color: var(--accent); }
 .gh-link { color: var(--dim); text-decoration: none; font-size: 0.82rem; white-space: nowrap; }
 .gh-link:hover { color: var(--accent); }
-
-.pos { display: flex; gap: 0.7rem; }
-.pos span { color: var(--dim); }
-.pos b { color: var(--fg); font-variant-numeric: tabular-nums; min-width: 2ch; display: inline-block; }
-/* Where playback stands, cue and row or bar and beat (item 388): a click
-   switches the reading, the song's own, which a control surface follows. */
-.pos .pos-where { display: flex; gap: 0.7rem; cursor: pointer; border-radius: var(--radius-sm); }
-.pos .pos-where:hover { background: var(--panel-2); }
 
 .grow { flex: 1; }
 
@@ -1677,9 +1848,9 @@ a.wc-more:hover, button.wc-more:hover { color: var(--accent); }
   .save-progress.save-writing { animation: none; }
 }
 
-/* Record arm. It is a TOGGLE you are meant to find, so idle it is an ordinary
-   button — the dimmed version read as a disabled control. Armed, the dot, the
-   label and the button all take the record colour. */
+/* Record arm. It is a TOGGLE you are meant to find, so idle it looks like the
+   keys beside it — the dimmed version read as a disabled control. Armed, the
+   dot, the label and the button all take the record colour. */
 .rec.on {
   color: var(--rec-fg);
   border-color: var(--rec-border);
@@ -1687,40 +1858,13 @@ a.wc-more:hover, button.wc-more:hover { color: var(--accent); }
 }
 .rec.on:hover { border-color: var(--rec-fg); }
 
-.wheelable-dummy, .wheelable {
-  padding: 0.15rem 0.35rem;
-}
-
 .wheelable {
+  padding: 0.15rem 0.35rem;
   cursor: ns-resize;
   border-radius: var(--radius-sm);
   transition: background 80ms;
 }
 .wheelable:hover { background: var(--panel-2); color: var(--fg); }
-
-#octDisp, #instDisp, #stepDisp, #posCue, #posRow, #posBpm, #posSpd {
-  font-family: var(--transport-font);
-}
-
-/* UI zoom (item 198.4) — a [−] 100% [+] group beside the language button.
- * Wheelable like Oct/Inst, so the percentage itself is a control; clicking it
- * goes back to 100%. The two buttons keep the topbar's own chrome, hence
- * .icon-btn, and only the readout gets the wheelable affordance. */
-.zoom-ctl {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  padding: 0;
-}
-.zoom-ctl > b {
-  min-width: 3.2em;
-  text-align: center;
-  font-weight: normal;
-  color: var(--dim);
-  cursor: pointer;
-}
-.zoom-ctl:hover > b { color: var(--fg); }
-.zoom-ctl > button { padding-left: 0.4rem; padding-right: 0.4rem; }
 
 .toolbox, .toolbox-transparent {
   display: flex;
@@ -2527,6 +2671,12 @@ button.nota-assign { font-size: 0.85rem; }
 .files-table th { color: var(--dim); font-weight: normal; }
 .files-table td button { margin-right: 0.3rem; padding: 0.15rem 0.5rem; }
 .files-current { color: var(--accent); }
+/* The Project tab's other songs: a press on the row goes to one. */
+.song-pick { cursor: pointer; }
+.song-pick:hover { background: var(--panel-2); }
+.song-ops { white-space: nowrap; }
+.song-ops button:disabled { opacity: 0.45; cursor: default; }
+.song-ops button:disabled:hover { border-color: var(--border); }
 
 /* The project name opens it (item 198.1). A button, for the keyboard and the
  * screen reader, stripped back to plain text so the column still reads as a
@@ -4491,9 +4641,9 @@ button.nota-assign { font-size: 0.85rem; }
  * Every ordinary button becomes a moulded cap. The exclusions are the
  * buttons that are deliberately NOT objects: context-menu cells and drag
  * grips (chromeless by design, and they say so with `background: none`),
- * the step buttons of a spinner group (segments of one well — see below)
- * and the pane's own close/split affordance. */
-[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch) {
+ * the step buttons of a spinner group (segments of one well — see below),
+ * the pane's own close/split affordance and the display's lamps. */
+[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp) {
   background: var(--abs-cap);
   border-color: #9d8c62;
   border-radius: 5px;
@@ -4504,10 +4654,10 @@ button.nota-assign { font-size: 0.85rem; }
               box-shadow 150ms cubic-bezier(0.22, 0.9, 0.28, 1),
               background 150ms ease-out;
 }
-[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch):hover {
+[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp):hover {
   background: linear-gradient(180deg, #f1e8ce 0%, #e5dbba 52%, #d3c69b 100%);
 }
-[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch):active:not(:disabled) {
+[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp):active:not(:disabled) {
   transform: translateY(1px);
   background: var(--abs-cap-down);
   box-shadow: inset 0 2px 3px rgba(74, 58, 24, 0.34);
@@ -4526,6 +4676,9 @@ button.nota-assign { font-size: 0.85rem; }
  * the alarm beige). */
 [data-theme="warmth"] .rec.on {
   background: linear-gradient(180deg, #eecab8 0%, #e3bda9 52%, #d5aa93 100%);
+}
+[data-theme="warmth"] .play.on {
+  background: linear-gradient(180deg, #d3e3ae 0%, #c3d69c 52%, #b0c587 100%);
 }
 /* …and so does Proceed: a burnt-orange cap, the one coloured key on the
  * dialog, moulded like the rest. */
@@ -5521,7 +5674,7 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
   --air-edge: #2b6cb0;
   --air-lift: inset 0 1px 4px rgba(10, 50, 110, 0.45);
 }
-[data-theme="airy"] button:where(:not(.ctx-cell, .drag-grip, .fold-toggle, .mt-step, .pane-btn, .flip-switch,
+[data-theme="airy"] button:where(:not(.ctx-cell, .drag-grip, .fold-toggle, .mt-step, .pane-btn, .flip-switch, .tb-lamp,
     .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .lab-chunk button, .pl-where)) {
   background: var(--air-fill);
   border-color: var(--air-edge);
@@ -5549,6 +5702,11 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 [data-theme="airy"] .rec.on {
   background: linear-gradient(180deg, #fff3f0 0%, #fcdcd7 49%, #f6bfb7 51%, #ffe0da 100%);
   border-color: var(--rec-border);
+}
+/* …and Play, while the song plays, is green. */
+[data-theme="airy"] .play.on {
+  background: linear-gradient(180deg, #f2fde9 0%, var(--ok-bg) 49%, #aee092 51%, #dcf8c9 100%);
+  border-color: #84bb68;
 }
 /* Proceed breathes, as the default button of the day did, until the pointer
  * comes to it. The label stands where the gel is deepest. */

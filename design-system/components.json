@@ -240,10 +240,27 @@
     {
       "name": "Badge",
       "kind": "css",
-      "summary": "A small status chip: err-fg on err-bg, or ok-fg on ok-bg with .on; .sel-mode is the outlined accent-2 chip of block-selection mode. The text says the state; colour never carries it alone.",
-      "api": "<span class=badge>Audio off</span> · <span class=\"badge on\">Audio on</span> · <span class=sel-mode>SEL</span>",
-      "classes": ["badge", "sel-mode"],
-      "tokens": ["err-fg", "err-bg", "ok-fg", "ok-bg", "accent-2", "radius-sm"]
+      "summary": "A small status chip: err-fg on err-bg, or ok-fg on ok-bg with .on. The text says the state; colour never carries it alone. The top bar's two hold two short lines (.tb-audio), or an icon over a word (.tb-midi).",
+      "api": "<span class=badge>Audio off</span> · <span class=\"badge on\">Audio on</span>",
+      "classes": ["badge", "tb-audio", "tb-midi"],
+      "tokens": ["err-fg", "err-bg", "ok-fg", "ok-bg", "radius-sm"]
+    },
+    {
+      "name": "Display",
+      "kind": "css",
+      "summary": "The display in the top bar: where playback stands, and the tempo and speed it plays at, behind one glass, and a lamp for each mode that changes what the cursor keys do. A vacuum-fluorescent display on the dark grounds, a liquid crystal on the light ones. A lamp that is on is a lit tile, lcd-bg on lcd-ink (.lit). The app has one: any other on/off is a lamp pushbutton or a flip switch.",
+      "api": "<div class=tb-lcd><div class=pos><span class=pos-where><b>$001A:3F</b><span class=tb-cap>Cue/Row</span></span><span class=pos-bpm><b>125</b><span class=tb-cap>BPM</span></span><span class=pos-spd><b>06</b><span class=tb-cap>Spd</span></span></div><div class=tb-lamps><button class='tb-lamp lit'>select</button>…</div></div>, inside .topbar[data-rows].",
+      "classes": ["tb-lcd", "pos", "pos-where", "pos-bpm", "pos-spd", "tb-cap", "tb-lamps", "tb-lamp"],
+      "tokens": ["lcd-bg", "lcd-border", "lcd-ink", "lcd-dim", "lcd-glow", "mono-font", "transport-font", "radius-md", "radius-sm"]
+    },
+    {
+      "name": "Transport",
+      "kind": "css",
+      "summary": "The transport's five keys: a joined row of pushbuttons, icons alone, each named by its title. A key that is on wears its own colour, not the accent: play is tinted green while the song plays (.play.on), record lights red while it is armed (.rec.on).",
+      "api": "<div class='transport-controls mst-seg'><button title=…>…</button><button class='play on'>…</button><button class='rec on'>…</button></div>, inside .topbar[data-rows].",
+      "classes": ["transport-controls", "mst-seg", "play", "rec"],
+      "tokens": ["ok-fg", "ok-bg", "rec-fg", "rec-bg", "rec-border", "radius-md"],
+      "rules": ["pushbuttons"]
     },
     {
       "name": "Tabs",
@@ -257,8 +274,8 @@
       "name": "Toolbar",
       "kind": "css",
       "summary": "The app's bars — top bar, toolbox, command palette, status bar — one strip on panel ruled from the view by a border hairline.",
-      "api": ".topbar (wordmark, transport, globals; .tb-sep rules, .grow pushes right) · .toolbox (the view's tools, .active) · .cmd-palette (.pal-label, buttons, .pal-hint) · .statusbar (.pos pairs: a dim caption and an fg value).",
-      "classes": ["topbar", "toolbox", "cmd-palette", "pal-label", "pal-hint", "statusbar", "pos", "tb-sep"],
+      "api": ".topbar[data-rows] (the wordmark, .tb-deck, .tb-undo, .tb-file, .tb-badges, with .tb-spring between; a figure is a <b> beside its .tb-cap) · .toolbox (the view's tools, .active, .tb-sep rules) · .cmd-palette (.pal-label, buttons, .pal-hint) · .statusbar (.grow pushes right). data-rows=1 is one line of groups two rows tall, data-rows=2 two lines of groups one row tall; src/ui/topbar.js measures which fits.",
+      "classes": ["topbar", "tb-deck", "tb-file", "tb-badges", "tb-spring", "tb-cap", "pos", "toolbox", "tb-sep", "cmd-palette", "pal-label", "pal-hint", "statusbar"],
       "tokens": ["panel", "border", "accent", "dim", "fg"]
     },
     {

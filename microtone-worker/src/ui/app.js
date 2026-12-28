@@ -44,7 +44,6 @@ import { showAbout } from "./popups/about.js";
 import { showAgreement } from "./popups/agreement.js";
 import { AGREEMENTS, checkAgreement, cookieRecord, fileRecord } from "../../core/docs/agreement.js";
 import { showWarmthSplash } from "./popups/warmth.js";
-import { warmthInSeason } from "./warmth.js";
 import { showNewProject } from "./popups/newproject.js";
 import { showModal, showNotice, showConfirm, showAlert } from "./components/modal.js";
 import * as opfs from "../storage/opfs.js";
@@ -69,11 +68,10 @@ import { keymapClaimsZRow } from "./keymap.js";
 import { KeymapLibrary } from "./keymaplib.js";
 import { KeymapBar } from "./keymapbar.js";
 import { followWindowFocus } from "./windowfocus.js";
-import { initTheme, toggleTheme, applyTheme, onThemeChange, currentTheme, isThemeName, WARMTH } from "./theme.js";
-import {
-  initZoom, onZoomChange, zoomStep, resetZoom, zoomLabel, canZoomIn, canZoomOut, holdBrowserZoom,
-} from "./zoom.js";
-import { initI18n, applyDom, t, pickerLangs, changeLang, onLangChange, currentLang } from "./i18n.js";
+import { initTheme, applyTheme, onThemeChange, currentTheme, isThemeName, WARMTH } from "./theme.js";
+import { initZoom, onZoomChange, setUiZoom, holdBrowserZoom } from "./zoom.js";
+import { initI18n, applyDom, t, changeLang, onLangChange } from "./i18n.js";
+import { startTopbar, writeText, audioBadge } from "./topbar.js";
 import { escapeNonAscii, unescapeName } from "../../core/format/names.js";
 import { ZSTD_LEVEL_SAVE, ZSTD_LEVEL_AUTOSAVE } from "../../core/format/zstd.js";
 import { appSignature } from "../../core/format/taud-const.js";
@@ -83,7 +81,8 @@ import { withSaveProgress, saveInProgress } from "./saveprogress.js";
 import { loadCanvasFonts, refreshCanvasFont } from "./fonts.js";
 import { startControlEnhancer } from "./components/spinner.js";
 import { lampButton } from "./components/lampbutton.js";
-import { ControlSurface, nextPanels, barsBefore, barsBeats, beatText } from "./surface.js";
+import { ControlSurface, nextPanels } from "./surface.js";
+import { barsBefore, barsBeats, barsText, cueRowText } from "./barsbeats.js";
 import { startMidiLink } from "./midilink.js";
 import { MasterKeyboard, velocityVolume } from "./masterkeyboard.js";
 import { LaneChase } from "./lanechase.js";
@@ -91,9 +90,10 @@ import { LaneChase } from "./lanechase.js";
 initTheme(); // before any canvas paints (saved choice ?? OS preference)
 followWindowFocus();
 initZoom();  // …and before anything measures itself: the factor scales the layout
-holdBrowserZoom(); // the browser's own touch zoom stays off: the zoom control above is the zoom
+holdBrowserZoom(); // the browser's own touch zoom stays off: the UI scale in Settings is the zoom
 await initI18n(); // strings before any UI is built
 applyDom(); // translate the static index.html chrome
+const refitTopbar = startTopbar(document.getElementById("topbar")); // one line or two
 // The licence agreement (core/docs/agreement.js): read and checked while the app is
 // built, so that whoever accepted it waits for nothing; asked for at the end.
 const DESKTOP = !!globalThis.__MICROTONE_NATIVE__;
@@ -165,28 +165,22 @@ async function ensureAudio({ resume = true } = {}) {
   refreshAudioBadge();
 }
 
-/** The top bar's audio badge: the rate the sound leaves at, and, from the
- *  desktop app's native host, its audio API (the Settings tab can change both). */
+/** The top bar's audio badge: the rate the sound leaves at, and the desktop
+ *  app's buffer (the Settings tab can change both). Every pointerdown comes
+ *  through here, so it writes only what changed. */
 function refreshAudioBadge() {
-  if (!store.audio?.running) return;
+  const { on, lines, title } = audioBadge(store.audio, t);
   const badge = $("audioBadge");
-  const api = store.audio.outputApi;
-  setBadgeText(badge, `audio @ ${store.audio.outputRate} Hz${api ? ` · ${api}` : ""}`);
-  badge.classList.add("on");
+  const same = badge.classList.contains("on") === on &&
+    $("audioRate").textContent === lines[0] && $("audioHow").textContent === lines[1];
+  writeText($("audioRate"), lines[0]);
+  writeText($("audioHow"), lines[1]);
+  if (badge.title !== title) badge.title = title;
+  if (same) return;
+  badge.classList.toggle("on", on);
+  refitTopbar();
 }
-
-/** Every pointerdown comes through ensureAudio, between the press and the
- *  release of a click on the badge itself. WebKit (the Linux and macOS desktop
- *  webviews, Safari) drops a click whose pressed node left the document, and
- *  `textContent =` replaces the text node under the pointer — so the badge
- *  would never open the profiler there. Write only a change, and into the text
- *  node already there. */
-function setBadgeText(badge, text) {
-  if (badge.textContent === text) return;
-  const node = badge.firstChild;
-  if (node?.nodeType === Node.TEXT_NODE && !node.nextSibling) node.data = text;
-  else badge.textContent = text;
-}
+refreshAudioBadge();
 for (const ev of ["pointerdown", "keydown"]) {
   window.addEventListener(ev, () => ensureAudio(), { capture: true });
 }
@@ -541,7 +535,6 @@ async function loadBytes(name, bytes, { sf2 = null, bank = null, saveToOpfs = fa
     store.sync.loadAll();
   }
 
-  rebuildSongList();
   // the welcome screen's Recent list sorts on this (every copy of it)
   eachView("timeline", (_obj, entry) => entry.welcome.noteOpened(store.localPath));
 
@@ -602,16 +595,32 @@ function updateStatus() {
   // An online project says so: its Save goes to the server, not this browser.
   const where = store.onlineProject ? ` (${t("status.onlineTag")})` : "";
   $("stFile").textContent = doc
-    ? `${store.fileName ?? "untitled"}${where} — ${unescapeName(doc.meta.projectName ?? "untitled")} · ${doc.songs.length} ${doc.songs.length === 1 ? "song" : "songs"} · ${doc.channelCount}ch`
+    ? `${store.fileName ?? "untitled"}${where} — ${unescapeName(doc.meta.projectName ?? "untitled")} · ${songStatus(doc)} · ${doc.channelCount}ch`
     : t("status.noFile");
   $("stDirty").hidden = !doc?.dirty || saveInProgress(); // a save's bar stands in for it
   // A transposed keyboard reads as the octave with its offset, "4+3".
   $("octDisp").textContent = jam.transpose === 0 ? String(jam.octave)
     : `${jam.octave}${jam.transpose > 0 ? "+" : "\u2212"}${Math.abs(jam.transpose)}`;
   $("instDisp").textContent = hex2(jam.currentInst);
+  refreshInstName();
   $("stepDisp").textContent = String(store.editStep);
   updateUndoUI();
   updateHint();
+}
+
+/** "1 song", or of several, which one the editor is on (the Project tab
+ *  chooses it, by the numbers this says). */
+function songStatus(doc) {
+  if (doc.songs.length === 1) return "1 song";
+  const name = unescapeName(doc.meta.songMeta[store.songIndex]?.name ?? "");
+  return t("status.songOf", { n: doc.songs.length, song: name ? `${store.songIndex}: ${name}` : store.songIndex });
+}
+
+/** The top bar's name for the instrument in hand. */
+function refreshInstName() {
+  const name = store.doc ? unescapeName(store.doc.instrumentName(jam.currentInst)) : "";
+  const el = $("instName");
+  if (el.textContent !== name) el.textContent = name;
 }
 
 /** Contextual status-bar hint (item 78): text follows the active view — and,
@@ -654,11 +663,15 @@ function updateUndoUI() {
   $("redoBtn").disabled = !canR;
   const nU = u?.undoStack.length ?? 0;
   const nR = u?.redoStack.length ?? 0;
-  $("undoStat").textContent = nU || nR ? `${nU}/${nR}` : "";
-  $("undoStat").title = `${nU} undo · ${nR} redo`;
+  $("undoCount").textContent = String(nU);
+  $("redoCount").textContent = String(nR);
+  $("undoStat").classList.toggle("none", !nU && !nR);
+  $("undoStat").title = t("topbar.undoCount", { undo: nU, redo: nR });
 }
 store.on("saved", updateStatus);
 store.on("edit", updateUndoUI);
+store.on("edit", refreshInstName); // a rename
+store.on("instsel", updateStatus); // an instrument chosen in a view
 store.on("status", updateStatus); // e.g. project rename
 store.on("view", updateHint);     // per-view contextual hint (item 78)
 updateHint();                     // initial no-doc prompt
@@ -785,7 +798,6 @@ async function newProject({ fromBank: givenBank = null, bankName = null } = {}) 
     store.sync = new DocSync(store.audio, store.doc, 0);
     store.sync.loadAll();
   }
-  rebuildSongList();
   store.emit("doc"); // invalidate view caches before the first draw (item 49a)
   showView("timeline"); // hides the welcome screen: a document is loaded now
   updateStatus();
@@ -981,22 +993,6 @@ window.addEventListener("beforeunload", (e) => {
   if (store.doc?.dirty && !leaveConfirmed) e.preventDefault();
 });
 
-function rebuildSongList() {
-  const sel = $("songSel");
-  sel.innerHTML = "";
-  store.doc.songs.forEach((song, i) => {
-    const opt = document.createElement("option");
-    const sm = store.doc.meta.songMeta[i];
-    opt.value = i;
-    opt.textContent = sm?.name ? `${i}: ${unescapeName(sm.name)}` : `song ${i}`;
-    sel.appendChild(opt);
-  });
-  sel.value = store.songIndex;
-  // A project of one song has nothing to choose between (item 323): the
-  // picker appears once a second song is added, and goes with it.
-  $("songCtl").hidden = store.doc.songs.length < 2;
-}
-
 /** An op moved a song's notation (a Retune, its undo or its redo, item 393):
  *  the page's preset and the keyboard's layout follow the current song's. */
 function followSongNotation(dirty) {
@@ -1009,7 +1005,6 @@ function followSongNotation(dirty) {
 
 function selectSong(index) {
   store.songIndex = Math.min(Math.max(index, 0), store.doc.songs.length - 1);
-  $("songSel").value = store.songIndex;
   store.clearMutes(); // per-song state (taut finishLoadCommon)
   store.clearFx2();
   store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
@@ -1024,8 +1019,6 @@ function selectSong(index) {
   store.emit("doc");
   updateStatus();
 }
-
-$("songSel").addEventListener("change", (e) => selectSong(parseInt(e.target.value, 10)));
 
 // Edit song `index`'s own metadata — offered per-row on the Project tab's song
 // list. All three sMet strings, since a project of several songs is exactly
@@ -1048,15 +1041,11 @@ async function editSongInteractive(index) {
   viewNamed("project").changeSongMeta({
     name: result.name, composer: result.composer, copyright: result.copyright,
   }, index);
-  rebuildSongList();
   updateStatus();
 }
 
-// Project view add/remove-song: rebuild the picker + switch to the target song.
-store.on("songs", (payload) => {
-  rebuildSongList();
-  selectSong(payload?.select ?? store.songIndex);
-});
+// Project view add/remove-song: switch to the target song.
+store.on("songs", (payload) => selectSong(payload?.select ?? store.songIndex));
 store.on("doc", updateStatus); // keep the dirty dot in sync on doc-level edits
 // The Radar and Binaural buttons appear with the song's surround model — which
 // arrives on a load ("doc") and can be switched in the Project view ("edit").
@@ -1158,6 +1147,7 @@ const VIEW_SPEC = {
     host: { id: "projectHost" },
     make: (el) => new ProjectView(store, el, {
       editSong: (i) => editSongInteractive(i),
+      selectSong,
       jam, // the Notation Maker's MOS workshop auditions on it
     }),
   },
@@ -1500,8 +1490,11 @@ function playCursor() {
   return { cue: loc ? loc.entry.cue : 0, row: loc ? loc.rowInCue : 0 };
 }
 
-$("playSong").addEventListener("click", () => playFrom(0, 0));
-$("playCue").addEventListener("click", () => playFrom(playCursor().cue, 0));
+// The transport's keys. ▶ starts where Enter does and |◀ goes to the first row
+// — both also while the song plays, as a control surface's do.
+$("firstBtn").addEventListener("click", () => surfaceGoTo(0));
+$("cueBtn").addEventListener("click", () => playFrom(playCursor().cue, 0));
+$("playBtn").addEventListener("click", () => { const p = playCursor(); playFrom(p.cue, p.row); });
 $("stopBtn").addEventListener("click", () => store.audio?.stop(0));
 // Follow: a lamp pushbutton in the transport, lit while the grids scroll
 // with the playhead. Its label is static text, relabelled by applyDom. Each
@@ -1554,48 +1547,24 @@ $("reloadBtn").addEventListener("click", async () => {
 // ── on-screen help (mirrors the '?' key; works regardless of view/doc) ──
 $("helpBtn").addEventListener("click", () => showHelp());
 
-// ── UI zoom (item 198.4) ──
+// ── UI scale (items 198.4, 510: chosen in Settings) ──
 // The browser's own Ctrl+± cannot be driven from a page, so this is the app
 // scaling itself: one `zoom` on the root, which takes the grids, the chrome
 // and the popups with it. Every canvas re-measures on the way through (their
-// backing stores carry the factor, see zoom.js), and the choice is remembered
-// per browser like the theme.
-function refreshZoomBtns() {
-  $("zoomDisp").textContent = zoomLabel();
-  $("zoomOutBtn").disabled = !canZoomOut();
-  $("zoomInBtn").disabled = !canZoomIn();
-}
-$("zoomOutBtn").addEventListener("click", () => zoomStep(-1));
-$("zoomInBtn").addEventListener("click", () => zoomStep(1));
-$("zoomDisp").addEventListener("click", () => resetZoom()); // the readout is the way back to 100%
+// backing stores carry the factor, see zoom.js).
 onZoomChange(() => {
-  refreshZoomBtns();
+  refitTopbar();
   // The root's layout width really does change, so most canvases are woken by
   // their own ResizeObserver — but one whose host did not move (a fixed-size
   // popup canvas) would keep a stale backing store, so re-measure everything.
   for (const name of VIEWS) eachView(name, (v) => v.resize?.());
   invalidateGrids();
 });
-refreshZoomBtns();
 
-// ── language picker (applied live — no reload; item 29) ──
-$("langBtn").textContent = currentLang().toUpperCase();
-$("langBtn").addEventListener("click", async () => {
-  const result = await showModal({
-    title: t("lang.title"),
-    body: t("lang.body"),
-    fields: [{
-      name: "lang", label: t("lang.field"), type: "select", value: currentLang(),
-      options: Object.entries(pickerLangs()).map(([value, label]) => ({ value, label })),
-    }],
-    okLabel: t("common.ok"),
-  });
-  if (!result || result.lang === currentLang()) return;
-  await changeLang(result.lang); // swaps strings + applyDom + fires onLangChange
-});
+// ── the language (chosen in Settings, applied live — no reload; item 29) ──
 // Re-apply the imperatively-set (non data-i18n) labels + re-render dynamic views.
 onLangChange(() => {
-  $("langBtn").textContent = currentLang().toUpperCase();
+  refreshAudioBadge();
   $("tbRaw").textContent = t(store.rawNoteView ? "toolbox.rawOn" : "toolbox.rawOff");
   refreshGhostsBtn();
   refreshPitchPlotBtn();
@@ -1605,18 +1574,17 @@ onLangChange(() => {
   eachView("pattern", (v) => v.buildBar());
   palette.refresh();
   instLookup.render();
-  if (store.doc) rebuildSongList();
-  for (const name of ["samples", "instruments", "project", "files", "keymap"]) {
+  for (const name of ["samples", "instruments", "project", "files", "keymap", "settings"]) {
     eachOpenView(name, (v) => v.refresh());
   }
   // The Mastering view's labels are all built at rebuild time (item 178).
   eachOpenView("mastering", (v) => v.rebuild());
   eachView("motif", (v) => v.applyLabels());
   updateStatus();
+  refitTopbar();
 });
 
-// ── theme toggle ──
-$("themeBtn").addEventListener("click", () => toggleTheme());
+// ── the theme (chosen in Settings) ──
 // The Warmth edition announces itself every time it is switched on, the way
 // the plugins it parodies do. A boot INTO warmth happens before this listener
 // exists, so the bottom of the file catches that one.
@@ -1637,9 +1605,13 @@ onThemeChange(() => {
 onPrefChange((id, value) => {
   switch (id) {
     case "interface.theme":
-      // (the hidden theme gives way to a choice made here, as it does to the ◐
-      // button — but not on the day the Warmth edition has the app)
-      if (currentTheme() !== value && !(currentTheme() === WARMTH && warmthInSeason())) applyTheme(value);
+      if (currentTheme() !== value) applyTheme(value);
+      break;
+    case "interface.language":
+      changeLang(value); // swaps the strings, applyDom, and fires onLangChange
+      break;
+    case "interface.scale":
+      setUiZoom(value);
       break;
     case "interface.narrow_arguments":
       setNarrowArguments(value);
@@ -1930,7 +1902,6 @@ function stepEditStep(dir) {
   updateStatus();
 }
 onWheelCtl("octCtl", (dir) => { jam.octaveDelta(dir); store.emit("octave"); updateStatus(); });
-onWheelCtl("zoomCtl", (dir) => zoomStep(dir));
 onWheelCtl("instCtl", (dir) => stepCurrentInst(dir));
 onWheelCtl("stepCtl", (dir) => stepEditStep(dir));
 
@@ -1943,8 +1914,14 @@ onWheelCtl("stepCtl", (dir) => stepEditStep(dir));
 store.selMode = false;
 function setSelMode(on) {
   store.selMode = !!on;
-  $("selModeBadge").hidden = !store.selMode;
+  lightLamp("selModeLamp", store.selMode);
 }
+/** One of the display's two lamps (select, scrub). */
+function lightLamp(id, on) {
+  $(id).classList.toggle("lit", on);
+  $(id).setAttribute("aria-pressed", String(on));
+}
+$("selModeLamp").addEventListener("click", () => { if (store.selMode || selView()) setSelMode(!store.selMode); });
 store.on("view", () => { if (store.selMode && !selView()) setSelMode(false); });
 
 // Scrub mode (item 389): the Timeline's cursor moves are LISTENED to — every
@@ -1960,7 +1937,7 @@ let scrubbing = false;  // the playing is the scrub's own
 let scrubUntil = 0;     // …and it stops at this time (performance.now)
 function setScrub(on) {
   store.scrub = !!on;
-  $("scrubBadge").hidden = !store.scrub;
+  lightLamp("scrubLamp", store.scrub);
   if (!store.scrub) endScrub();
 }
 function endScrub() {
@@ -1996,7 +1973,7 @@ function scrubFrame() {
   if (!scrubbing) return;
   if (performance.now() > scrubUntil) endScrub();
 }
-$("scrubBadge").addEventListener("click", () => setScrub(false));
+$("scrubLamp").addEventListener("click", () => setScrub(!store.scrub));
 const NAV_CODES = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "PageUp", "PageDown", "Home", "End"]);
 
@@ -2760,7 +2737,7 @@ keymapLib.init(store.pitchPreset).then(() => {
 });
 
 window.__microtone = {
-  store, jam, instLookup, masterStrip, split, loadBytes, playCursor, paneViews, findBar,
+  store, jam, instLookup, masterStrip, split, loadBytes, selectSong, playCursor, paneViews, findBar,
   keymapLib, keymapBar,
   __VIEWS: VIEWS,
   get timeline() { return viewNamed("timeline"); },
@@ -3130,13 +3107,15 @@ const keyboardHost = {
   },
 };
 const masterKeyboard = new MasterKeyboard(keyboardHost);
-const midiLink = startMidiLink({ surface, keyboard: masterKeyboard, badge: $("midiBadge") });
+const midiLink = startMidiLink({ surface, keyboard: masterKeyboard, badge: $("midiBadge"), onBadge: refitTopbar });
+refitTopbar(); // the badge shows only where there is MIDI
 store.midiLink = midiLink; // the Settings tab's MIDI category
 
-function showText(id, text) {
-  const el = $(id);
-  if (el.textContent !== text) el.textContent = text;
-}
+let playLit = false; // ▶ is green, as the engine plays
+
+/** The position counts under the pointer while the song plays, and a click on
+ *  it switches its reading: writeText keeps the node that was pressed. */
+function showText(id, text) { writeText($(id), text); }
 
 function frame() {
   const audio = store.audio;
@@ -3146,20 +3125,20 @@ function frame() {
     if (map) {
       // Bars, beats and rows (item 388), counted as the grid bands them.
       const { pri, sec } = store.beatsAt(cue);
-      const bb = barsBeats({ row, pri, sec, barsBefore: barsBeforeCue(map, cue) });
-      showText("posCueLabel", t("topbar.posBar"));
-      showText("posRowLabel", t("topbar.posBeat"));
-      showText("posCue", String(bb.bar));
-      showText("posRow", beatText(bb, pri));
+      showText("posMode", t("topbar.posBars"));
+      showText("posText", barsText(barsBeats({ row, pri, sec, barsBefore: barsBeforeCue(map, cue) })));
     } else {
-      // Cue/row shown in hex (matches the grid gutters + note-fx B/C hex args).
-      showText("posCueLabel", t("topbar.posCue"));
-      showText("posRowLabel", t("topbar.posRow"));
-      showText("posCue", "$" + cue.toString(16).toUpperCase());
-      showText("posRow", "$" + row.toString(16).toUpperCase().padStart(2, "0"));
+      showText("posMode", t("topbar.posCueRow"));
+      showText("posText", cueRowText(cue, row));
     }
-    showText("posBpm", String(audio.getBPM() || "–"));
-    showText("posSpd", String(audio.getTickRate() || "–"));
+    showText("posBpm", String(audio.getBPM() || "–––"));
+    showText("posSpd", String(audio.getTickRate() || "––").padStart(2, "0"));
+    const playing = audio.isPlaying();
+    if (playing !== playLit) {
+      playLit = playing;
+      $("playBtn").classList.toggle("on", playing);
+      $("playBtn").setAttribute("aria-pressed", String(playing));
+    }
   }
   linkCues();
   activeTimeline(); // keeps "the Timeline focused last" current for Goto

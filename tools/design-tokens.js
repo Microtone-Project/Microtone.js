@@ -41,6 +41,7 @@ const GROUPS = [
   [/^(ok|err|rec)-/, "Status"],
   [/^brand2?$/, "Brand"],
   [/^scrim$/, "Overlay"],
+  [/^lcd-/, "Display"],
   [/^cv-fx-/, "Canvas: effect column"],
   [/^cv-(oct|pitch)-/, "Canvas: pitch plot"],
   [/^cv-pool-/, "Canvas: sample memory"],

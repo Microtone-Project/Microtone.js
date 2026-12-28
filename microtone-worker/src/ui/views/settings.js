@@ -11,8 +11,8 @@
 // playing — so there is nothing to commit and no Apply button. A setting the
 // device refuses puts the previous one back, and the tab says why.
 //
-//   User interface  the theme, the fancy ones behind a fourth button (the
-//                   top bar's ◐ never comes to those); narrow arguments in the grids, with a preview;
+//   User interface  the language; the UI scale; the theme, the fancy ones
+//                   behind a fourth button; narrow arguments in the grids, with a preview;
 //                   what a project opens with (second effect, wavescopes, the
 //                   Cues view's picture or text); the Sample Lab in the Samples
 //                   view; a layered instrument's layers laid open (item 412)
@@ -29,7 +29,7 @@
 //
 // A category is an entry in CATEGORIES with a builder.
 
-import { t } from "../i18n.js";
+import { t, currentLang, pickerLangs, changeLang, DEBUG_LANG } from "../i18n.js";
 import { profileVerdict } from "../profileoverlay.js";
 import { nativeApiName } from "../../../core/audio/native-engine.js";
 import { POLYPHONY_CHOICES } from "../../../core/engine/constants.js";
@@ -40,10 +40,10 @@ import { lampButton } from "../components/lampbutton.js";
 import { cellGeom } from "../edit.js";
 import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs } from "../cellpaint.js";
 import { presetForNotation } from "../../../core/tuning/pitchtables.js";
-import { themeColors, onThemeChange } from "../theme.js";
+import { themeColors, onThemeChange, applyTheme } from "../theme.js";
 import { FANCY_THEMES } from "../themenames.js";
 import { canvasFont } from "../fonts.js";
-import { uiDpr } from "../zoom.js";
+import { uiDpr, uiZoom, zoomChoices, zoomLabel } from "../zoom.js";
 
 const CATEGORY_KEY = "microtone-settings-category";
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
@@ -112,19 +112,31 @@ export class SettingsView {
     this._midiPanel = null;  // the MIDI category's panel, while it is shown
 
     this._preview = null;    // the narrow arguments' preview canvas, while shown
+    this._scale = null;      // the UI scale's dropdown, while shown
 
     this.root = el("div", "split-view settings-view");
     this.list = el("div", "side-list settings-list");
     this.detail = el("div", "side-detail settings-detail");
     this.root.append(this.list, this.detail);
     host.appendChild(this.root);
-    // A setting changed elsewhere (the ◐ button): show it as it is now.
-    onPrefChange(() => {
+    // A setting changed here or in another pane's copy: show it as it is now.
+    // (Not for the scale: the control that chose it is still being pressed,
+    // and resize() below follows.)
+    onPrefChange((id) => {
+      if (id === "interface.scale") return;
       if (this.visible && (this.category === "interface" || this.category === "soundfonts")) this.refresh();
     });
     // The preview is a canvas, painted from the theme's colours: a new theme
-    // (from here, the ◐ button or anywhere) repaints it the moment it lands.
+    // repaints it the moment it lands.
     onThemeChange(() => { if (this.visible) this._drawPreview(); });
+  }
+
+  /** The UI scale changed: the control shows it, and the preview's canvas is
+   *  painted again at the new resolution. */
+  resize() {
+    if (!this.visible) return;
+    if (this._scale) this._scale.value = String(uiZoom());
+    this._drawPreview();
   }
 
   /** The native host's link, once audio has started (the first click). */
@@ -198,6 +210,7 @@ export class SettingsView {
     this._perf = null;
     this._dropMidi();
     this._preview = null;
+    this._scale = null;
     this.detail.replaceChildren();
     this._setProfiling(this.category === "performance" && !!this.store.audio);
     // The person's own choices: no audio needed.
@@ -239,16 +252,16 @@ export class SettingsView {
     return out;
   }
 
-  /** One of a few choices: a segmented row. */
-  _choiceRow(label, id, choices) {
+  /** One of a few choices: a segmented row. `now` is the one in force and
+   *  `pick(value)` what a press does, where the setting alone does not say. */
+  _choiceRow(label, id, choices, { now = pref(id), pick = (value) => setPref(id, value) } = {}) {
     const seg = el("div", "mst-seg");
     seg.dataset.pref = id;
-    const now = pref(id);
     for (const [value, text] of choices) {
       const b = el("button", value === now ? "active" : "", text);
       b.type = "button";
       b.dataset.value = String(value);
-      b.addEventListener("click", () => setPref(id, value));
+      b.addEventListener("click", () => pick(value));
       seg.append(b);
     }
     return this._row(label, seg);
@@ -261,18 +274,50 @@ export class SettingsView {
       ? t("settings.whereFile", { path: w.path }) : t("settings.whereBrowser"));
   }
 
+  /** The language: the one on screen is marked, which is not the setting's
+   *  while ?lang=debug is on (i18n.js). */
+  _languageRow() {
+    return this._choiceRow(t("settings.language"), "interface.language", Object.entries(pickerLangs()), {
+      now: currentLang(),
+      pick(code) {
+        // the setting's change swaps the language (app.js); where there is no
+        // change to hear of, it is swapped here
+        if (code === DEBUG_LANG || code === pref("interface.language")) changeLang(code);
+        else setPref("interface.language", code);
+      },
+    });
+  }
+
+  _scaleRow() {
+    const sel = el("select");
+    sel.dataset.pref = "interface.scale";
+    for (const z of zoomChoices()) {
+      const o = el("option", "", zoomLabel(z));
+      o.value = String(z);
+      sel.append(o);
+    }
+    sel.value = String(uiZoom());
+    sel.addEventListener("change", () => setPref("interface.scale", Number(sel.value)));
+    this._scale = sel;
+    return this._row(t("settings.scale"), sel);
+  }
+
   _renderInterface() {
     const look = el("div", "set-section");
     look.append(el("h3", "set-head", t("settings.look")));
+    look.append(this._languageRow(), this._scaleRow(), el("p", "set-note set-indent", t("settings.scaleNote")));
+    // The theme is applied, and the applying saves it: a press on the saved one
+    // too, which is the way out of a hidden one (themenames.js).
+    const pick = (name) => applyTheme(name);
     // The fourth button stands for the fancy themes: the one in force, or the
     // first. While one is, a row under it says which.
     const theme = pref("interface.theme"), fancy = FANCY_THEMES.includes(theme);
     look.append(this._choiceRow(t("settings.theme"), "interface.theme",
       [["dark", t("settings.theme.dark")], ["dim", t("settings.theme.dim")], ["light", t("settings.theme.light")],
-        [fancy ? theme : FANCY_THEMES[0], t("settings.theme.fancy")]]));
+        [fancy ? theme : FANCY_THEMES[0], t("settings.theme.fancy")]], { pick }));
     if (fancy) {
       look.append(this._choiceRow(t("settings.fancyTheme"), "interface.theme",
-        FANCY_THEMES.map((name) => [name, t(`settings.theme.${name}`)])));
+        FANCY_THEMES.map((name) => [name, t(`settings.theme.${name}`)]), { pick }));
     }
     look.append(el("p", "set-note set-indent", t("settings.themeNote")));
 

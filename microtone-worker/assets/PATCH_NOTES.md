@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 5.5.0 (2026-12-28)
+## Version 6.0.0 (2026-12-28)
 
 **A sampled piano can now be played with its pedal**: six new effect commands set a lane's modulation wheel, breath, aftertouch, foot pedal and sustain pedal, and soundfont instruments answer them.
 
@@ -17,6 +17,16 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A MIDI keyboard's sustain pedal now records `# $FF7F` and `# $FF00` instead of `S $7200` and `S $7100`. It joins a command the cell already has where it can: `! $30FF` becomes `# $307F`.
 - **Interpolate** ramps each controller on its own, and leaves every `FF` an `FF`.
 - Fixed: a new project made from an instrument bank lost the bank's release sounds, fine tunings, loop lists and lyrics.
+
+**The top bar is laid out like a music workstation's**: the transport in one row of buttons, and beside it a lit display with the position, the tempo and the speed.
+
+- The transport is |◀, ■, ▼, ▶ and ●. **▶** plays from the cursor, as **Enter** does, and is green while the song plays; **|◀** takes the cursor to the start of the song, and a playing song plays on from there; **▼** plays from the start of the cue; **●** is record mode, red while it is on.
+- The display shows the position as `$001A:3F` (cue and row) or, after a click on it, `012.03.02` (bar, beat and row). It has a lamp each for selection mode and scrub mode, and a click on a lamp switches the mode.
+- The name of the current instrument is shown with its number.
+- In a narrow window the bar becomes two lines instead of wrapping wherever it runs out of room.
+- The audio badge shows the sample rate and, in the desktop app, the buffer size. The MIDI badge shows whether a keyboard (**Kbd**), a control surface (**Ctr**) or both are connected.
+- **Language** and **UI scale** have moved from the top bar to Settings → User interface, where the theme already was, and the theme button is gone. The desktop app now keeps both in `config.toml` with your other settings.
+- A project with several songs is switched between them on the Project tab: press **Open** on a song, or click its row. The status bar says which one is open.
 
 **A note can jump to any point of its envelopes**: the new effect `/ $vvpp` moves the sounding note to node `vv` of its volume envelope and node `pp` of its panning envelope.
 
@@ -388,7 +398,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **A fancy theme, Airy**: the blue glass and glossy buttons of mid-2000s desktops, with the window you are working in lit gold along its edges.
 
 - Choose it in Settings → User interface → **Theme**, under the new fourth button, **Fancy**. The manual follows it, as it does the others.
-- The theme button in the top bar still goes through dark, dim and light only. Pressing it while Airy is on goes to dark.
+- The manual's own theme button still goes through dark, dim and light only. Pressing it while Airy is on goes to dark.
 
 **The Cues view starts the way your settings say, whatever you did last**: switching between picture and text while you work no longer changes the setting.
 
@@ -406,7 +416,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 **The interface zoom has two more steps, 120% and 133%.**
 
-- The **− 100% +** control in the top bar now goes 110%, 120%, 125%, 133%, 150%.
+- **UI scale** in Settings now goes 110%, 120%, 125%, 133%, 150%.
 - Fixed: at a large zoom or in a short window, the text of the About box, which opens from the Microtone name in the top bar, was cut off by a blank band beside **Close**.
 
 **A new button in the Welcome page's Sites we like row: Calcophony.**
