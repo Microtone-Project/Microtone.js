@@ -400,8 +400,8 @@ export function mirrorPanByte(az) {
 
 /**
  * Effective azimuth of a voice: its own angle plus the note-pan offset, the pan
- * envelope's offset, the instrument's random pan swing and pitch-pan offset
- * and the panbrello LFO —
+ * envelope's offset, the instrument's random pan swing and pitch-pan offset,
+ * the panbrello LFO and what the lane's controllers and effectors make of it —
  * the surround twin of the stereo path's pan sum, wrapping where that one
  * clamps. So a Y that sweeps a stereo song across the front arc sweeps a
  * surround song along the same arc, and keeps turning past its ends.
@@ -411,16 +411,16 @@ export function voiceAzimuth(voice) {
     let envPanRaw = Math.round(voice.envPan * 255.0);
     envPanRaw = envPanRaw < 0 ? 0 : envPanRaw > 255 ? 255 : envPanRaw;
     return wrapAzimuth(voice.panAzimuth + voice.notePan + envPanRaw - 128 + voice.randomPanBias +
-      voice.pitchPanBias + voice.panbrelloOffset);
+      voice.pitchPanBias + voice.panbrelloOffset + voice.ctlPan);
   }
   return wrapAzimuth(voice.panAzimuth + voice.notePan + voice.randomPanBias + voice.pitchPanBias +
-    voice.panbrelloOffset);
+    voice.panbrelloOffset + voice.ctlPan);
 }
 
 /**
  * Effective STEREO pan of a voice: the lane and note axes, the pan
- * envelope's offset, the instrument's random pan swing and pitch-pan offset
- * and the panbrello LFO,
+ * envelope's offset, the instrument's random pan swing and pitch-pan offset,
+ * the panbrello LFO and what the lane's controllers and effectors make of it,
  * clamped to the byte the equal-energy law takes. The twin of voiceAzimuth
  * above, and the ONE place that sum is written — the meters used to keep their
  * own copy of it and quietly lost the pan swing (item 155).
@@ -431,10 +431,10 @@ export function voicePanByte(voice) {
     let envPanRaw = Math.round(voice.envPan * 255.0);
     envPanRaw = envPanRaw < 0 ? 0 : envPanRaw > 255 ? 255 : envPanRaw;
     pan = voice.channelPan + voice.notePan + envPanRaw - 128 + voice.randomPanBias +
-      voice.pitchPanBias + voice.panbrelloOffset;
+      voice.pitchPanBias + voice.panbrelloOffset + voice.ctlPan;
   } else {
     pan = voice.channelPan + voice.notePan + voice.randomPanBias + voice.pitchPanBias +
-      voice.panbrelloOffset;
+      voice.panbrelloOffset + voice.ctlPan;
   }
   return pan < 0 ? 0 : pan > 255 ? 255 : pan;
 }

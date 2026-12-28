@@ -11,15 +11,35 @@
 // Music Hub's catalogue walk off its own engine — the same function, so the
 // two agree on which songs fade out (src/player/radio.js).
 
+// Beside it `laneLevel`, how loud one lane sounds: the one reading behind
+// `getVoiceVolume`, live and rendered, and the Player's pictures of a song.
+
+import { displayVoice } from "../../core/engine/spatial.js";
+
+/** How loud lane `vi` sounds now, 0…1, its fader included: `ts` an engine's
+ *  tracker state. An envelope S $77 has stopped holds its level, and a lane an
+ *  effector plays is as loud as the loudest of its notes (taudplay-c player.c,
+ *  taud_get_voice_volume). */
+export function laneLevel(ts, vi) {
+  const lane = ts.voices[vi];
+  const v = lane.active ? displayVoice(ts, vi, lane) : null;
+  if (v === null) return 0;
+  const level = v.envVolMix * v.fadeoutMix * v.currentMixVolume * ((255 - lane.fader) / 255.0);
+  return level < 0 ? 0 : level > 1 ? 1 : level;
+}
+
 /** `engine`: a TaudEngine (core/engine/engine.js — the one with views). */
 export function writtenLevel(engine) {
   const ph = engine.playheads[0];
-  const voices = ph.trackerState.voices;
+  const ts = ph.trackerState, voices = ts.voices;
   const lanes = engine.channelCount();
   let loudest = -1;
   for (let vi = 0; vi < lanes; vi++) {
     const v = voices[vi];
-    if (v.active && v.currentMixVolume > loudest) loudest = v.currentMixVolume;
+    if (!v.active) continue;
+    // An effector's silent key is never mixed: what the lane writes for it.
+    const level = v.fxKey ? (v.rowVolume * v.channelVolume) / (ts.volMax * ts.volMax) : v.currentMixVolume;
+    if (level > loudest) loudest = level;
   }
   if (loudest < 0) return -1;
   return (ph.globalVolume / 255) * Math.min(1, loudest);

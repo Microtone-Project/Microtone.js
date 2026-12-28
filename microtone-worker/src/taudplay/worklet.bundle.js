@@ -986,8 +986,8 @@ function mirrorPanByte(az) {
 
 /**
  * Effective azimuth of a voice: its own angle plus the note-pan offset, the pan
- * envelope's offset, the instrument's random pan swing and pitch-pan offset
- * and the panbrello LFO —
+ * envelope's offset, the instrument's random pan swing and pitch-pan offset,
+ * the panbrello LFO and what the lane's controllers and effectors make of it —
  * the surround twin of the stereo path's pan sum, wrapping where that one
  * clamps. So a Y that sweeps a stereo song across the front arc sweeps a
  * surround song along the same arc, and keeps turning past its ends.
@@ -997,16 +997,16 @@ function voiceAzimuth(voice) {
     let envPanRaw = Math.round(voice.envPan * 255.0);
     envPanRaw = envPanRaw < 0 ? 0 : envPanRaw > 255 ? 255 : envPanRaw;
     return wrapAzimuth(voice.panAzimuth + voice.notePan + envPanRaw - 128 + voice.randomPanBias +
-      voice.pitchPanBias + voice.panbrelloOffset);
+      voice.pitchPanBias + voice.panbrelloOffset + voice.ctlPan);
   }
   return wrapAzimuth(voice.panAzimuth + voice.notePan + voice.randomPanBias + voice.pitchPanBias +
-    voice.panbrelloOffset);
+    voice.panbrelloOffset + voice.ctlPan);
 }
 
 /**
  * Effective STEREO pan of a voice: the lane and note axes, the pan
- * envelope's offset, the instrument's random pan swing and pitch-pan offset
- * and the panbrello LFO,
+ * envelope's offset, the instrument's random pan swing and pitch-pan offset,
+ * the panbrello LFO and what the lane's controllers and effectors make of it,
  * clamped to the byte the equal-energy law takes. The twin of voiceAzimuth
  * above, and the ONE place that sum is written — the meters used to keep their
  * own copy of it and quietly lost the pan swing (item 155).
@@ -1017,10 +1017,10 @@ function voicePanByte(voice) {
     let envPanRaw = Math.round(voice.envPan * 255.0);
     envPanRaw = envPanRaw < 0 ? 0 : envPanRaw > 255 ? 255 : envPanRaw;
     pan = voice.channelPan + voice.notePan + envPanRaw - 128 + voice.randomPanBias +
-      voice.pitchPanBias + voice.panbrelloOffset;
+      voice.pitchPanBias + voice.panbrelloOffset + voice.ctlPan;
   } else {
     pan = voice.channelPan + voice.notePan + voice.randomPanBias + voice.pitchPanBias +
-      voice.panbrelloOffset;
+      voice.panbrelloOffset + voice.ctlPan;
   }
   return pan < 0 ? 0 : pan > 255 ? 255 : pan;
 }
@@ -10462,15 +10462,34 @@ function faderToGain(fader) {
 // Music Hub's catalogue walk off its own engine — the same function, so the
 // two agree on which songs fade out (src/player/radio.js).
 
+// Beside it `laneLevel`, how loud one lane sounds: the one reading behind
+// `getVoiceVolume`, live and rendered, and the Player's pictures of a song.
+
+
+/** How loud lane `vi` sounds now, 0…1, its fader included: `ts` an engine's
+ *  tracker state. An envelope S $77 has stopped holds its level, and a lane an
+ *  effector plays is as loud as the loudest of its notes (taudplay-c player.c,
+ *  taud_get_voice_volume). */
+function laneLevel(ts, vi) {
+  const lane = ts.voices[vi];
+  const v = lane.active ? displayVoice(ts, vi, lane) : null;
+  if (v === null) return 0;
+  const level = v.envVolMix * v.fadeoutMix * v.currentMixVolume * ((255 - lane.fader) / 255.0);
+  return level < 0 ? 0 : level > 1 ? 1 : level;
+}
+
 /** `engine`: a TaudEngine (core/engine/engine.js — the one with views). */
 function writtenLevel(engine) {
   const ph = engine.playheads[0];
-  const voices = ph.trackerState.voices;
+  const ts = ph.trackerState, voices = ts.voices;
   const lanes = engine.channelCount();
   let loudest = -1;
   for (let vi = 0; vi < lanes; vi++) {
     const v = voices[vi];
-    if (v.active && v.currentMixVolume > loudest) loudest = v.currentMixVolume;
+    if (!v.active) continue;
+    // An effector's silent key is never mixed: what the lane writes for it.
+    const level = v.fxKey ? (v.rowVolume * v.channelVolume) / (ts.volMax * ts.volMax) : v.currentMixVolume;
+    if (level > loudest) loudest = level;
   }
   if (loudest < 0) return -1;
   return (ph.globalVolume / 255) * Math.min(1, loudest);
@@ -10773,10 +10792,7 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
       f[o + SNAP_V_ACTIVE] = 1;
       // The gain the mixer actually applies, fader included — which is the
       // point: a game fading a lane out watches its own fade on this probe.
-      const effEnvVol = v.volEnvOn ? v.envVolMix : 1.0;
-      const faderGain = (255 - v.fader) / 255.0;
-      const ev = effEnvVol * v.fadeoutMix * v.currentMixVolume * faderGain;
-      f[o + SNAP_V_VOLUME] = ev < 0 ? 0 : ev > 1 ? 1 : ev;
+      f[o + SNAP_V_VOLUME] = laneLevel(ts, vi);
       // Where it SOUNDS in the stereo image: a surround lane reports where the
       // monitor downmix puts it, and a metainstrument the mix-weighted mean of
       // its layers rather than layer 0's position.

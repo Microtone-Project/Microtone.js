@@ -11,6 +11,7 @@
 
 import { SAMPLING_RATE, TRACKER_CHUNK, MONITOR_BINAURAL } from "../../core/engine/constants.js";
 import { displayPanByte } from "../../core/engine/spatial.js";
+import { laneLevel } from "../taudplay/level.js";
 import { writeTaud } from "../../core/format/taud-write.js";
 import { walkChunks, WALK_LIMIT_SEC } from "./walk.js";
 import { Timeline, packView } from "./timeline.js";
@@ -31,13 +32,6 @@ export function scoreOf(parsed) {
     sampleInstImage: null,
     projSections: parsed.projSections.filter((s) => SCORE_SECTIONS.has(s.fourcc)),
   });
-}
-
-/** How loud lane `v` is, 0…1: the number taudplay's `getVoiceVolume` gives. */
-function laneLevel(v) {
-  if (!v.active) return 0;
-  const e = (v.volEnvOn ? v.envVolMix : 1) * v.fadeoutMix * v.currentMixVolume;
-  return e < 0 ? 0 : e > 1 ? 1 : e;
 }
 
 /**
@@ -77,7 +71,7 @@ export function* renderForRadio(parsed, songIndex = 0, { limitSec = WALK_LIMIT_S
       const last = n % LEVEL_STEP === LEVEL_STEP - 1;
       for (let i = 0; i < lanes; i++) {
         const v = ts.voices[i];
-        const l = laneLevel(v);
+        const l = laneLevel(ts, i);
         if (l > peak[i]) peak[i] = l;
         if (last) {
           levels[i].push(Math.round(peak[i] * 255));

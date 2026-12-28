@@ -22,7 +22,7 @@ import { SAMPLING_RATE, TRACKER_CHUNK } from "../../core/engine/constants.js";
 import { displayPanByte } from "../../core/engine/spatial.js";
 import { loadIntoEngine } from "../../core/audio/offline-render.js";
 import { FaderBank } from "./faders.js";
-import { writtenLevel } from "./level.js";
+import { laneLevel, writtenLevel } from "./level.js";
 import { kaiserKernel } from "../../core/audio/resampler.js";
 import {
   CMD, MSG,
@@ -301,10 +301,7 @@ class TaudPlayProcessor extends AudioWorkletProcessor {
       f[o + SNAP_V_ACTIVE] = 1;
       // The gain the mixer actually applies, fader included — which is the
       // point: a game fading a lane out watches its own fade on this probe.
-      const effEnvVol = v.volEnvOn ? v.envVolMix : 1.0;
-      const faderGain = (255 - v.fader) / 255.0;
-      const ev = effEnvVol * v.fadeoutMix * v.currentMixVolume * faderGain;
-      f[o + SNAP_V_VOLUME] = ev < 0 ? 0 : ev > 1 ? 1 : ev;
+      f[o + SNAP_V_VOLUME] = laneLevel(ts, vi);
       // Where it SOUNDS in the stereo image: a surround lane reports where the
       // monitor downmix puts it, and a metainstrument the mix-weighted mean of
       // its layers rather than layer 0's position.
