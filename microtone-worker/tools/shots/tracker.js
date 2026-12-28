@@ -6,8 +6,9 @@
 // CDP as source), so it can reach nothing here but its own argument.
 //
 // The songs are corpus songs (test/corpus/, local-only) bar the ninth's demo
-// project. All nine are the
-// dim theme at 1280×800, the size the README was written around.
+// project. All nine are the dim theme at 1440×900: a window the top bar fits
+// on one line (it needs about 1366). The pages that show them state the size;
+// screenshots.test.js holds them to it.
 
 import { fileURLToPath } from "node:url";
 
@@ -62,7 +63,7 @@ async function ready({ timeout }) {
 export default {
   name: "tracker",
   root: at("../../"),
-  viewport: { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false },
+  viewport: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
   ready,
   shots: [
     // 1 — the Timeline, playing, with the master strip's scopes and meters

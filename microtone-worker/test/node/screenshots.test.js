@@ -23,3 +23,19 @@ test("the About page shows the shots make-screenshots.js writes for it, and no o
 test("a shot's first file is the PNG: the one --out writes", () => {
   for (const s of tracker.shots) assert.match(s.out[0], /Screenshot\d+\.png$/);
 });
+
+test("the size every page states for a shot is the shot's", () => {
+  const { width, height } = tracker.viewport;
+  const png = readFileSync(new URL("../../screenshot.png", import.meta.url));
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height], "screenshot.png: re-run make-screenshots.js");
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  for (const [tag] of read("about/index.html").matchAll(/<img src="shot-[^>]+>/g)) {
+    assert.ok(tag.includes(`width="${width}" height="${height}"`), tag);
+  }
+  const head = read("index.html");
+  for (const kind of ["og", "twitter"]) {
+    assert.ok(head.includes(`"${kind}:image:width" content="${width}"`) && head.includes(`"${kind}:image:height" content="${height}"`), kind);
+  }
+  const shot = JSON.parse(read("manifest.webmanifest")).screenshots.find((x) => x.src === "screenshot.png");
+  assert.equal(shot.sizes, `${width}x${height}`);
+});

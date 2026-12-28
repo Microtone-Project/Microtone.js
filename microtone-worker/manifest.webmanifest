@@ -20,7 +20,7 @@
   "screenshots": [
     {
       "src": "screenshot.png",
-      "sizes": "1200x600",
+      "sizes": "1440x900",
       "type": "image/png",
       "form_factor": "wide",
       "label": "The Timeline view: microtonal note columns across several lanes."
