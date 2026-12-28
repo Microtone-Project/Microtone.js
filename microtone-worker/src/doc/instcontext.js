@@ -73,6 +73,17 @@ export function noteBefore(song, ch, cue, row) {
 }
 
 /**
+ * What lane `ch` has sounding on row `row` of cue `cue`, as its cells say it:
+ * {note, inst}, note 0 where a key-off or a cut came last, or nothing did.
+ * (How long the instrument rings is not asked.)
+ */
+export function soundingAt(song, ch, cue, row) {
+  // An interrupt marker ($10…$1F) is no word about the note.
+  const note = lastAbove(song, ch, cue, row + 1, (cell) => (cell?.note > 0 && (cell.note < 0x10 || cell.note >= 0x20) ? cell.note : 0));
+  return note >= 0x20 ? { note, inst: instrumentBefore(song, ch, cue, row + 1) } : { note: 0, inst: 0 };
+}
+
+/**
  * The instruments that can be in force just before row `row` of pattern `pat`,
  * as a pattern on its own sees it: the one the rows above it in the pattern
  * struck, and failing that, the one in force at each place in the song the

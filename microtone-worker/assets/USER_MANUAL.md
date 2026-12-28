@@ -257,6 +257,7 @@ and a handful of effects. The welcome screen and **About** link to it.
 | **F9** | File | Browser storage, import/export |
 | **Shift+F9** | Keymap | What the jam keys play — the isomorphic keyboard |
 | **Shift+F5** | Effectors | The project's own effect commands, `a` to `z`: chords, arpeggios, rhythms, echoes |
+| **Shift+F6** | Calculator | Numbers, intervals, chains, chords and vals, worked out beside the song |
 | **Shift+F7** | Motif | A song written as a program, and the build that makes it |
 
 ### Value controls
@@ -3503,6 +3504,61 @@ An export to MOD or IT leaves effectors out, since those formats have no such th
 
 A [Motif](#motif-shift-f7) program can write effectors too: `effector ARP { chord: "min7", steps: { octaves: 2, rows: 1/2 } }`. The options have this tab's names, everything here can be written, and what a build makes opens in this tab like any other. A change made here to a project Motif built lasts only until the next build.
 
+## Calculator (Shift+F6)
+
+A calculator for numbers, intervals and tuning systems, open beside the song. It needs no project, changes nothing in one, and keeps what you type in it for your next visit.
+
+The tab shows as many **panels** side by side as there is room for, up to six. The buttons at the top of a panel turn it into any of four tools: **Calculate**, **Chain**, **Chords** and **Vals**. Two panels can be the same tool, each with work of its own. A panel that no longer fits when the window gets narrower comes back as it was when there is room again.
+
+At the top, **Listen with** chooses what the **Listen** buttons sound: a plain tone at the exact frequencies, which is the better one for hearing beats, or the project's current instrument. **1/1 is** sets the note that everything is counted from.
+
+### Calculate
+
+Type a sum, or press it on the keypad; the answer is worked out as you type. **Enter** or **=** puts it on the tape above, and the next sign carries on from it (**Ans**). Click a line of the tape to bring it back, or its answer to use the answer.
+
+- **Fractions stay fractions**: `3/2 × 5/4` is `15/8`. A sum with a decimal point in it answers in decimals. **Fraction**, **Decimal** and **Factors** under the answer write it the other way: `81/80` in factors is 3⁴ ÷ (2⁴ × 5).
+- `/` is a fraction's bar and binds tighter than `×` and `÷`: `15/8 ÷ 5/4` is `3/2`. A ratio with a colon binds tighter still: `3:2^12` is (3/2)^12, where `3/2^12` is 3/(2^12).
+- **An interval is its ratio**, so intervals are stacked with `×` and taken away with `÷`. Write one as a ratio, in cents (`702¢` or `702c`), as steps of an equal tuning (`7\12`, or `1\13<3>` of the tritave), or as a monzo (`[-1 1>`). Tempered intervals are exact too: `(5^(1/4))^4` is 5, and `7\12 × 5\12` is 2.
+- The answer is shown in decimal, in hexadecimal, in cents, as a ratio, as a monzo, in the pitch steps that the tracker's own fields take, and as the nearest note of the song's tuning system. Click any of them to copy it. `≈` marks a ratio that only stands for the number, to within half a thousandth of a cent; **Near** lists simpler ones.
+- The keypad's left half has three pages: **Science** (angles in degrees or radians, logarithms, roots), **Tuning** and **Hex**. `$1F.8` is a hexadecimal number.
+- Functions can be typed as well: `cents(3/2)`, `reduce(3^5)` (into the octave), `invert(5/4)` (what is left of it), `gcd`, `lcm`, `mod`, `round`, `floor`, `dec`, `frac` and `factor`.
+- **Chain it** and **To vals** take the answer to those tools.
+
+### Chain
+
+One interval stacked on itself and brought back into the octave each time: the tuning system that a single interval makes. Type the interval and how many **Notes** the chain has, or pick a known chain at **Start from**. **Period** is what the notes are brought back into, `2` being the octave and `3` the tritave, and **Below 1/1** puts some of the notes before the first.
+
+- The first line says how nearly the circle closes, and by what: twelve fifths of 3/2 run over by 23.460 ¢, 531441/524288, the Pythagorean comma.
+- The second is **the equal tuning that closes it**, and what that does to your interval: 12-EDO, 1.955 ¢ flat.
+- The third is **the equal tuning that keeps your interval exact**, which is seldom a whole number: 11.96658-EDO, whose twelve steps make an octave of 1203.351 ¢.
+- The circle shows the notes, 1/1 at the top, with the gap in the accent colour. The marks outside are the tuning system chosen at **Held against**.
+- The table lists the lengths worth stopping at, those with only two sizes of step (the moments of symmetry, 5L 2s among them). `★` marks one that comes nearer to closing than any shorter chain. Press one to take it.
+- **Held against** compares the chain with the song's tuning system or any other, your own notations among them: how many steps the interval is there, how far off, and whether its chain reaches every note or falls into separate rings. In 14-TET the fifths make two rings of seven.
+- **As a notation…** opens the Notation Maker with the chain's notes in it, to write songs in.
+
+### Chords
+
+Put in some notes and the tool says what chord they are; or pick a chord and hear it.
+
+- **Notes** takes steps of the song's tuning system (`0 4 7`), ratios (`1/1 5/4 3/2`), cents (`0c 386c 702c`) or harmonics (`4:5:6`), mixed as you like. The keys below it are the tuning system's notes: press them to add and take away. A dashed key is the nearest to a note that lies between two.
+- **Hold a chord on the piano keys or a MIDI keyboard** while this panel is the one you last clicked, and it is named.
+- **From the cursor** takes the notes that sound in the song at the cursor's row, leaving drums out.
+- The names come from the same library as the chord maker's, for the song's tuning system. Each says which note is its root, whether it is inverted, and how far the notes are from it. A chord short of one note is recognised as well: `0 4 10` is a dominant seventh without its fifth.
+- **Together** and **One by one** play the notes as they are, and the button beside them plays the same on the nearest notes of the song's tuning system. **Move to it** puts them there.
+- **From the library** at the bottom puts in any chord, in any inversion, and plays it.
+
+### Vals
+
+What an equal tuning makes of just intervals. A **val** says how many steps each prime is counted as: 12 equal steps take the octave as 12, 3/1 as 19 and 5/1 as 28, written `⟨12 19 28]`. A **monzo** is an interval as powers of the same primes. Multiply the two number by number and add, and you have the interval's steps; where that is 0, the tuning **tempers it out**.
+
+- **Primes** is the list to work in: `2.3.5.7`, a limit such as `7`, or a selection such as `2.3.7` or `2.3.13/5`.
+- **Val** takes a number of steps (`12`, every prime at its nearest: the patent val), one with a prime moved (`17c`; the letters are the primes in order, a letter twice moves it further), `17[^5]`, a number between two (`16.9`), or a val written out (`<12 19 28]`). `−` and `+` walk through the vals in order, and the menu lists all those of this many steps with their errors.
+- **Monzo** takes any interval the calculator does. Its menu has the commas that have names.
+- Every number in the table can be typed over.
+- Below it stand the steps, the interval's size before and after, how good the val is over these primes and the octave that would suit it best, and the odd limit to which the tuning is consistent.
+- The two lists at the bottom are the commas this val tempers out, and the equal tunings that temper out this interval. Press one to take it.
+- **Just** and **Tempered** play the interval both ways.
+
 ## Keymap (Shift+F9)
 
 The letter keys play notes. By default they are laid out as two pianos, one
@@ -4373,7 +4429,7 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 |---|---|
 | Enter | Play from cursor / stop |
 | Shift+Enter | Play from start |
-| F1…F7 · F9 · Shift+F7 · Shift+F9 | Switch views (Shift+F7 is the Motif tab, Shift+F9 the Keymap tab) |
+| F1…F7 · F9 · Shift+F5 · Shift+F6 · Shift+F7 · Shift+F9 | Switch views (Shift+F5 is the Effectors tab, Shift+F6 the Calculator, Shift+F7 the Motif tab, Shift+F9 the Keymap tab) |
 | F8 · Shift+F8 · Ctrl+Shift+F8 | Split the view in two / close the pane · the next pane · split this pane's half across |
 | Space | Record mode on/off |
 | [ ] | Input step down / up (0–16 rows) |

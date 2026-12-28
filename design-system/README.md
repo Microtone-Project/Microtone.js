@@ -54,6 +54,8 @@ Microtone Touch follows the same order in its sheets by hand: `<div class="row a
 
 The Proceed button (`button.proceed`; Touch's `.tbtn.primary`) is filled with the theme's accent — `proceed-bg` behind `proceed-fg` — because the accent already means "this one", and its label is set at `weight-proceed`, **at least 200 heavier** than `weight-button`, the weight of every other button. Nothing else is filled with the accent or bold for emphasis; the armed Record toggle wears its own red, and a flip switch's track fills with the accent while it is ON, because those are states, not actions.
 
+One link wears Proceed's colours and weight outside a dialog: the **Buy** button of the desktop edition on the welcome screen (`.wc-buy`), whose sales pay for the work. It is meant to be seen, so it stays the only one.
+
 ### Every colour is a token
 
 Every colour, DOM and canvas alike, is a custom property on `:root` in `microtone.css`, declared once per theme. Canvas views read them through `src/ui/theme.js`. Never hard-code a colour in a view, a popup or an inline style: reuse a token, or add one — in all four themes, with a note in `notes.json` (or a trailing comment beside it in the CSS) — and run `node tools/design-tokens.js`.

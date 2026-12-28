@@ -330,8 +330,13 @@ export const BTN_ICON = {
   arrowRight: line('<path d="M4 12h15"/><path d="M13.5 6.5 19 12l-5.5 5.5"/>'),
   /** A plain filled disc — the status bar's "unsaved changes" marker (●). */
   dot: solid('<circle cx="12" cy="12" r="5"/>'),
+  /** A tick, at the head of a line that says what is included. */
+  check: line('<path d="M5 12.5 10 17.5 19.5 7"/>'),
   /** Delete this file (✕). */
   close: line('<path d="M6 6l12 12M18 6 6 18"/>'),
+  /** Take the last character out (⌫) — a key cap pointing back, crossed. */
+  backspace: line('<path d="M8.5 5.5H19A1.5 1.5 0 0 1 20.5 7v10a1.5 1.5 0 0 1-1.5 1.5H8.5L3 12z"/>' +
+    '<path d="M11.5 9.5l5 5M16.5 9.5l-5 5"/>'),
   /** Split the view area in two (item 148) — one frame with a seam down it. */
   split: line('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M12 4.5v15"/>'),
   /** …and across it, for panes one above the other (item 335). */

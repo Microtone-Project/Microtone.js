@@ -17,6 +17,7 @@ export function showHelp() {
     ["F9", t("help.filesTab")],
     ["Shift+F7", t("help.motifTab")],
     ["Shift+F5", t("help.effectorsTab")],
+    ["Shift+F6", t("help.calculatorTab")],
     ["Shift+A…Z", t("help.typeEffector")],
     ["[ ]", t("help.editStep")],
     ["Alt+← →", t("help.kbInst")],

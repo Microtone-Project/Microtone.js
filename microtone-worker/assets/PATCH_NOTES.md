@@ -4,7 +4,7 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
-## Version 6.0.0 (2026-12-28)
+## Version 6.0.0 (2026-12-29)
 
 **A sampled piano can now be played with its pedal**: six new effect commands set a lane's modulation wheel, breath, aftertouch, foot pedal and sustain pedal, and soundfont instruments answer them.
 
@@ -30,6 +30,14 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - The command's four digits can move up to four things at once, such as pitch, filter, speed or gate, along a curve and fading back.
 - Nine starting points, a library for your own, and import and export as `.taudfx` files.
 - **Motif programs can write them**: `effector ARP { chord: "min7", steps: { octaves: 2 } }` declares one with every setting the tab has, a note takes it as `fx: ARP`, and `through(ARP, melody(…))` plays a whole line through it. **Preview** plays them as they are written, before any build.
+
+**A calculator for tuning systems**, on the new Calculator tab (**Shift+F6**), with as many panels side by side as your window has room for.
+
+- **Calculate** is a scientific calculator with keys large enough for a finger. Fractions stay fractions and decimals stay decimals, and every answer is also shown in hexadecimal, in cents, as a ratio, as a monzo and as the nearest note of your song. It takes `702¢`, `7\12` and `[-1 1>` as readily as `3/2`.
+- **Chain** stacks an interval of your choice: how nearly its circle closes and by which comma, the equal tuning that closes it, the exact one that is no whole number, and the scales on the way. Compare it with any tuning system, or turn it into a notation of your own.
+- **Chords** names the chord you type, press, hold on a keyboard or have under the cursor in the song, and plays any chord of the library, just or in your song's tuning system.
+- **Vals** multiplies a val with a monzo, and lists the commas an equal tuning tempers out and the other tunings that temper out the same one. The patent val and every other val of a number of steps are worked out for the primes you choose.
+- It works with no project open, and keeps what you typed for your next visit.
 
 **The top bar is laid out like a music workstation's**: the transport in one row of buttons, and beside it a lit display with the position, the tempo and the speed.
 
@@ -89,7 +97,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - From that day the desktop app is for sale only. Until then it is US$9.90 on [itch.io](https://curioustorvald.itch.io/microtone), before the price goes up, or free from GitHub.
 - A copy you already have keeps working. It also goes on getting updates if it is version 5.4.1 or later by that day, so start an older one before then and let it update.
-- The welcome screen says what the desktop app adds and where to buy it, and its **Get the desktop app** link now opens the About page.
+- The welcome screen says what the desktop app adds and where to buy it, right under your recent projects, and its **Get the desktop app** link now opens the About page.
 - The [About page](https://microtone.cc/about/#desktop) has the details.
 
 **Microtone now has a licence agreement and a privacy policy**; the browser edition, the desktop app and Microtone Touch each ask you to accept an agreement of their own when they start.

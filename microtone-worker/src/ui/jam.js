@@ -38,6 +38,9 @@ export class JamKeyboard {
      *  through, or null; and who is told of a key struck and lifted. */
     this.effector = null;
     this.onStrike = this.onLift = null;
+    /** Whoever else follows the keys, {strike(id, note), lift(id)} each: the
+     *  Calculator's Chords tool names what is held (item 513). */
+    this.ears = new Set();
   }
 
   /** A key's note on the bank: plain, or through the effector being worked on. */
@@ -46,6 +49,7 @@ export class JamKeyboard {
     if (fx) this.store.audio?.jamEffector(0, voice, note, this.currentInst, fx.letter, fx.arg);
     else this.store.audio?.jamNote(0, voice, note, this.currentInst, audition);
     this.onStrike?.(id, note);
+    for (const ear of this.ears) ear.strike(id, note);
   }
 
   /**
@@ -57,7 +61,7 @@ export class JamKeyboard {
    */
   get chording() {
     const view = this.store.view;
-    if (view === "samples" || view === "instruments" || view === "effectors") return true;
+    if (view === "samples" || view === "instruments" || view === "effectors" || view === "calculator") return true;
     return !this.store.record;
   }
 
@@ -183,7 +187,7 @@ export class JamKeyboard {
     const sounding = this.held.size > 0, held = [...this.held.keys()];
     this.held.clear();
     if (sounding) this.store.audio?.jamStopVoice(0, -1);
-    if (this.onLift) for (const id of held) this.onLift(id);
+    for (const id of held) this._lifted(id);
   }
 
   _release(code) {
@@ -195,7 +199,12 @@ export class JamKeyboard {
     if (voice !== undefined && !this._sounding(voice)) {
       this.store.audio?.jamRelease(0, voice);
     }
-    this.onLift?.(code);
+    this._lifted(code);
+  }
+
+  _lifted(id) {
+    this.onLift?.(id);
+    for (const ear of this.ears) ear.lift(id);
   }
 
   _cancelRelease(code) {

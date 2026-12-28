@@ -141,8 +141,12 @@ function seedDef(slot) {
   return def;
 }
 
-/** @param opts.jam  the jam keyboard, for the MOS workshop's auditions */
-export function showNotationMaker(store, { jam = null } = {}) {
+/** @param opts.jam  the jam keyboard, for the MOS workshop's auditions
+ *  @param opts.add  a notation to start with, {name, interval, table}: it is
+ *                   put in the first free slot, its degrees named by the
+ *                   nearest note names, to be edited and saved like any other
+ *                   (the calculator's chains, item 513) */
+export function showNotationMaker(store, { jam = null, add = null } = {}) {
   return new Promise((resolve) => {
     const doc = store.doc;
     // Local working copy — nothing touches the document until Save.
@@ -667,6 +671,16 @@ export function showNotationMaker(store, { jam = null } = {}) {
       sel = defs.length - 1;
       renderAll();
     });
+
+    if (add) {
+      const slot = firstFreeSlot();
+      if (slot >= 0) {
+        const def = { slot, flags: 0, interval: add.interval, base: 0, name: add.name, table: add.table.slice(), syms: [] };
+        def.syms = autoAssignSyms(def, "nearest");
+        defs.push(def);
+        sel = defs.length - 1;
+      } else showAlert(t("nota.noFreeSlot"));
+    }
 
     // ── save / close ──
     const finish = () => { dlg.close(); dlg.remove(); resolve(); };

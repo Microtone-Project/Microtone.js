@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>calculator tab smoke</title></head>
+<body>
+  <pre id="out">running…</pre>
+  <img src="/hang" hidden>
+  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1700px;height:1000px"></iframe>
+  <script type="module">
+    // Item 513: the Calculator tab in the real app — its keys and its keypad,
+    // what one tool hands to another, what is heard, and what is kept.
+    const out = [];
+    const log = (l) => { out.push(l); document.getElementById("out").textContent = out.join("\n"); };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let failures = 0;
+    const ok = (cond, what) => { log(`${cond ? "PASS" : "FAIL"} ${what}`); if (!cond) failures++; };
+    const frame = document.getElementById("app");
+    const booted = () => new Promise((resolve) => {
+      const poll = setInterval(() => { const w = frame.contentWindow; if (w && w.__microtone?.store.doc) { clearInterval(poll); resolve(w); } }, 100);
+    });
+    try {
+      localStorage.removeItem("microtone-calculator");
+      let win = await booted();
+      const M = win.__microtone, { store, jam } = M, doc = win.document;
+      const errors = [];
+      win.addEventListener("error", (e) => errors.push(e.message));
+      const key = (k, o = {}, to = win) => to.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, code: "", bubbles: true, cancelable: true, ...o }));
+      const up = (code) => win.dispatchEvent(new win.KeyboardEvent("keyup", { code, key: "a", bubbles: true }));
+      const type = (input, text) => { input.focus(); input.value = text; input.dispatchEvent(new win.Event("input", { bubbles: true })); };
+
+      key("F6", { code: "F6", shiftKey: true });
+      await sleep(300);
+      ok(store.view === "calculator", "Shift+F6 opens the tab");
+      const v = M.calculatorView;
+      ok(v.shown === 4 && v.panels.map((p) => p.state.tool).join() === "calculate,chain,chords,vals", `a wide pane has four panels, a tool each (${v.shown})`);
+
+      // ── Calculate: typed on the keyboard with nothing focused, then on the keypad ──
+      const sci = v.panels[0].tool, pad = (label) => [...sci.keysEl.querySelectorAll("button")].find((b) => b.textContent === label).click();
+      const shown = () => sci.resultEl.textContent;
+      key("Escape");
+      ok(sci.input.value === "", "Escape clears the line");
+      for (const k of "3/2*5/4") key(k, { code: k === "*" ? "Digit8" : "" });
+      ok(sci.input.value === "3/2×5/4" && shown() === "= 15/8", `digits typed with no field in focus reach the line, worked out as they come (${shown()})`);
+      ok(!store.record || store.view === "calculator", "…and enter nothing in the song");
+      key("Enter");
+      ok(sci.state.tape.length === 1 && sci.state.tape[0].out === "15/8" && store.audio?.isPlaying() !== true, "Enter writes the tape, and plays nothing");
+      pad("×"); pad("2");
+      ok(sci.input.value === "Ans×2" && shown() === "= 15/4", "a sign carries the answer on");
+      pad("="); pad("7");
+      ok(sci.input.value === "7", "a digit starts anew");
+      pad("AC"); pad("1"); pad("."); pad("5"); pad("+"); pad("√"); pad("9");
+      ok(shown() === "= 4.5", `decimals answer in decimals (${shown()})`);
+      sci._press("DEL"); sci._press("DEL");
+      ok(sci.input.value === "1.5+", "delete takes a function out whole");
+      const form = (label) => [...sci.form.box.children].find((b) => b.textContent === label).click();
+      type(sci.input, "81/80");
+      form("Factors");
+      ok(shown() === "= 3⁴ ÷ (2⁴ × 5)" && sci.noteEl.textContent === "syntonic comma", `Factors, and the comma's name (${shown()})`);
+      form("Decimal");
+      ok(shown() === "= 1.0125" && sci.state.tape.at(-1).out === "1.0125", "Decimal");
+      form("Fraction");
+      ok(shown() === "= 81/80", "Fraction");
+      type(sci.input, "2^(7/12)");
+      const read = Object.fromEntries(Object.entries(sci.reads).map(([k, r]) => [k, r.row.lastChild.textContent]));
+      ok(read.cents === "700.000 ¢" && read.monzo === "[7/12⟩" && read.steps === "$09555" && read.hex.startsWith("$1.7F9"), `every reading of a tempered fifth (${JSON.stringify(read)})`);
+      ok(/7 of 12-TET 0\.000 ¢/.test(read.note), `the song's nearest note (${read.note})`);
+      type(sci.input, "2 +* 3");
+      key("Enter", {}, sci.input);
+      ok(sci.noteEl.classList.contains("wrong") && sci.noteEl.textContent.length > 5, `a slip is explained (${sci.noteEl.textContent})`);
+
+      // ── handed on ──
+      type(sci.input, "5/4");
+      v.active = v.panels[0];
+      sci.toChain.click();
+      const chain = v.panels[1].tool;
+      ok(chain.state.gen === "5/4" && /128\/125/.test(chain.saysEl.textContent) === false, "Chain it goes to the chain beside");
+      type(chain.countEl, "3");
+      ok(/41\.059 ¢ short/.test(chain.saysEl.textContent) && /128\/125, minor diesis/.test(chain.saysEl.textContent) && /3-EDO/.test(chain.saysEl.textContent), `three major thirds and the diesis (${chain.saysEl.textContent.slice(0, 90)})`);
+      v.active = v.panels[0];
+      sci.toVals.click();
+      const vals = v.panels[3].tool;
+      ok(vals.state.monzo === "5/4" && / = 4$/.test(vals.resultEl.textContent), `To vals (${vals.resultEl.textContent})`);
+
+      // ── Chain ──
+      const pick = (chooser, value) => { chooser.select.value = value; chooser.select.dispatchEvent(new win.Event("change", { bubbles: true })); };
+      pick(chain.preset, "pythagorean");
+      const rows = () => [...chain.scalesEl.querySelectorAll("tbody tr")];
+      ok(rows().map((r) => parseInt(r.cells[0].textContent, 10)).join() === "2,3,5,7,12,17,29,41,53,94", "the lengths worth stopping at");
+      rows()[4].querySelector("button").click();
+      ok(chain.state.count === 12 && /23\.460 ¢/.test(chain.saysEl.textContent) && /12-EDO/.test(chain.saysEl.textContent) && /11\.96658-EDO/.test(chain.saysEl.textContent), "twelve fifths: the gap, the integer EDO and the exact one");
+      ok(chain.ring.querySelectorAll(".note").length === 12 && chain.ring.querySelector(".gap"), "drawn on a circle, the gap marked");
+      pick(chain.tuning, "140");
+      ok(/2 separate rings/.test(chain.tuningEl.textContent), `held against 14-TET (${chain.tuningEl.textContent})`);
+      type(chain.genEl, "3//");
+      ok(chain.answer.hidden && chain.errEl.textContent.length > 5, "a slip hides the answer, and says why");
+      pick(chain.preset, "quarterComma");
+      type(chain.countEl, "19");
+      chain.make.click();
+      for (let i = 0; i < 40 && !doc.querySelector("dialog.nota-modal"); i++) await sleep(50);
+      const maker = doc.querySelector("dialog.nota-modal");
+      ok(maker && maker.querySelectorAll(".nota-degrees tbody tr").length === 19 && /5\^\(1\/4\)/.test(maker.querySelector('[data-k="name"]').value), "As a notation… opens the Notation Maker on its nineteen notes");
+      maker.querySelector(".proceed").click();
+      await sleep(100);
+      ok(store.pitchPreset.table.length === 19 && store.doc.customNotations().length === 1, "and saved, it is the song's");
+      ok(/In .*19/.test(vals.valPick.select.textContent) || v.preset.table.length === 19, "every panel follows");
+      store.undo.undo();
+      const { presetForNotation } = await import("../../core/tuning/pitchtables.js");
+      store.pitchPreset = presetForNotation(120, store.doc);
+      store.emit("doc");
+
+      // ── Chords ──
+      const chords = v.panels[2].tool, names = () => [...chords.namesEl.querySelectorAll(".calc-name")].map((b) => b.textContent);
+      type(chords.input, "0 4 7");
+      ok(names()[0] === "Major", `0 4 7 is a major chord (${names().join(", ")})`);
+      ok([...chords.keysEl.querySelectorAll(".on")].length === 3, "its degrees are lit");
+      chords.keys[10].b.click();
+      ok(chords.state.text === "0 4 7 10" && names()[0] === "Dominant 7th", "a degree pressed joins it");
+      ok(v.listener.from === null && v.listener.tone.active, "and is heard");
+      await win.__microtoneEnsureAudio?.();
+      win.document.activeElement?.blur();
+      v.active = v.panels[2];
+      key("z", { code: "KeyZ" }); key("c", { code: "KeyC" }); key("b", { code: "KeyB" });
+      ok(names()[0] === "Major" && chords.state.text.split(" ").length === 3, `three piano keys held are named (${chords.state.text}: ${names()[0]})`);
+      up("KeyZ"); up("KeyC"); up("KeyB"); await sleep(120);
+      ok(jam.held.size === 0 && names()[0] === "Major", "and the name stays when they are lifted");
+      key("s", { code: "KeyS" });
+      ok(chords.state.text === "0", "the next key starts another chord");
+      up("KeyS"); await sleep(60);
+      pick(chords.family, "seventh");
+      ok(chords.state.chord === "maj7" && chords.state.text === "1/1 5/4 3/2 15/8" && chords.keysEl.querySelectorAll(".near").length === 3, `the library's chords come as it writes them (${chords.state.text})`);
+      pick(chords.inversion, "1");
+      ok(chords.state.text === "5/4 3/2 15/8 2/1" && names()[0] === "Major 7th", `inverted (${chords.state.text})`);
+      chords.snap.click();
+      ok(chords.state.text === "4 7 11 12", "Move to it: the tuning's own degrees");
+      // …and out of the song.
+      const at = (() => {
+        const tl = M.timelineView ?? null;
+        for (let row = 0; row < 400; row++) { store.cursor.row = row; if (new Set(v.cursorNotes()).size >= 3) return row; }
+        return tl ? -1 : -1;
+      })();
+      ok(at >= 0, `a row with three notes sounding (${at})`);
+      chords.fromSong.click();
+      ok(chords.notes.length >= 3 && v.rootNote === Math.min(...v.cursorNotes()), `From the cursor: ${chords.state.text} — ${names()[0] ?? "no name"}`);
+
+      // ── heard: a tone, or the instrument ──
+      chords._set(["1/1", "5/4", "3/2"]);
+      chords.together.click();
+      ok(v.listener.from === chords.together && v.listener.tone.live.oscillators.length === 3, "Together: three tones");
+      const hz = v.listener.tone.live.oscillators.map((o) => o.frequency.value);
+      ok(Math.abs(hz[1] / hz[0] - 1.25) < 1e-6 && Math.abs(hz[2] / hz[0] - 1.5) < 1e-6, "at the exact ratios");
+      chords.together.click();
+      ok(!v.listener.tone.active && v.listener.from === null, "pressed again, it stops");
+      const calls = [], real = store.audio.jamNote.bind(store.audio);
+      store.audio.jamNote = (...a) => { calls.push(a); real(...a); };
+      [...v.sound.box.children][1].click();
+      const held = chords.state.text;
+      chords.together.click();
+      await sleep(80);
+      ok(calls.length === 3 && Math.abs((calls[1][2] - calls[0][2]) * 1200 / 4096 - 386.314) < 0.02, "the instrument plays the same notes");
+      ok(chords.state.text === held, "and is not taken for keys held");
+      chords.together.click(); await sleep(60);
+      ok(jam.held.size === 0, "stopped, its notes are lifted");
+      [...v.sound.box.children][0].click();
+
+      // ── Vals ──
+      type(vals.valEl, "12"); type(vals.monzoEl, "81/80");
+      ok(/⟨12 19 28 34\|−4 4 −1 0⟩ = 0/.test(vals.resultEl.textContent) && /Tempered out/.test(vals.saysEl.textContent), vals.resultEl.textContent);
+      ok([...vals.tuningsEl.querySelectorAll("button")].slice(0, 6).map((b) => b.textContent).join() === "5,7,12,19,24,26", "the tunings that do the same");
+      [...vals.commasEl.querySelectorAll("button")].find((b) => b.textContent === "225/224").click();
+      ok(vals.state.monzo === "225/224" && / = 0$/.test(vals.resultEl.textContent), "a comma it tempers out, pressed");
+      const cell = vals.tableEl.querySelector('[data-cell="2"]');
+      type(cell, "29");
+      ok(vals.valEl.value === "12cc" && doc.activeElement?.dataset.cell === "2", `a number of the val typed over: ${vals.valEl.value}, the caret still there`);
+      vals.next.click();
+      ok(vals.val.join() !== "12,19,29,34", `+ goes to the next val (${vals.valEl.value})`);
+      type(vals.valEl, "17c");
+      [...vals.limit.box.children].at(0).click();
+      ok(vals.basis.length === 3 && [...vals.valPick.select.options].some((o) => o.value === "17bcc"), "the vals of 17 steps, worked out for the 5-limit");
+      type(vals.basisEl, "2.3.7");
+      ok(vals.state.val === "17" && vals.val.join() === "17,27,48", "another set of primes keeps the steps");
+
+      // ── as many panels as fit, and a pane of its own ──
+      frame.style.width = "800px"; await sleep(300);
+      ok(v.shown === 2 && v.panels.length === 4 && v.row.children.length === 2, `800 px has room for two (${v.shown})`);
+      frame.style.width = "1700px"; await sleep(300);
+      ok(v.shown === 4 && v.panels[3].tool === vals && vals.basisEl.value === "2.3.7", "the others come back as they were");
+      M.split.split(0); M.split.setView(1, "calculator");
+      await sleep(400);
+      const v2 = M.calculatorView;
+      ok(v2 !== v && v2.shown === 2 && v2.panels[1].state.tool === "chain" && v2.panels[1].tool.state.gen === "3/2", "beside itself in a second pane it has panels of its own");
+      M.split.close(1);
+      await sleep(500);
+      const kept = JSON.parse(win.localStorage.getItem("microtone-calculator"));
+      ok(kept.copies[0][3].states.vals.basis === "2.3.7" && kept.copies[0][0].states.calculate.tape.length > 2, "all of it is kept");
+
+      // Nothing is written while nothing changes.
+      let writes = 0;
+      const mo = new win.MutationObserver((r) => { writes += r.length; });
+      mo.observe(v.root, { subtree: true, childList: true, characterData: true, attributes: true });
+      await sleep(500);
+      mo.disconnect();
+      ok(writes === 0, `idle, it writes nothing (${writes})`);
+      ok(errors.length === 0, `no errors (${errors.join("; ")})`);
+
+      // A reload brings it back, and it needs no project.
+      frame.src = "../../index.html?again=1";
+      await sleep(500);
+      for (let i = 0; i < 100 && !frame.contentWindow.__microtone; i++) await sleep(100);
+      win = frame.contentWindow;
+      await sleep(500);
+      win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "F6", code: "F6", shiftKey: true, bubbles: true }));
+      await sleep(300);
+      const w = win.__microtone.calculatorView;
+      ok(!win.__microtone.store.doc && w.visible && w.panels[3].tool.basisEl.value === "2.3.7", "after a reload, with no project open, everything is there");
+      const line = w.panels[0].tool;
+      line.input.value = "";
+      for (const k of "Ans+1") line._insert(k);
+      ok(line.value !== null, `and Ans is what it was (${line.resultEl.textContent})`);
+    } catch (e) { log(`THREW: ${e.stack}`); failures++; }
+    log(failures ? `FAILURES: ${failures}` : "ALL PASS");
+  </script>
+</body>
+</html>

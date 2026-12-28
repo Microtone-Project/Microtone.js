@@ -19,6 +19,7 @@
       "id": "proceed-style",
       "title": "Proceed is the one coloured, heavier button",
       "text": "The Proceed button (class `proceed`) is filled with proceed-bg (the accent) and inked proceed-fg; its label is set at weight-proceed, at least 200 heavier than weight-button. No other button is filled with the accent or heavier (the armed Record toggle wears its own red, and a flip switch's track fills with the accent while ON: states, not actions). Microtone Touch's `.tbtn.primary` is the same thing under its own name.",
+      "exceptions": ["The Buy button of the desktop edition on the welcome screen (`.wc-buy`) wears the same colours and weight outside a dialog. It is the only one."],
       "tokens": ["proceed-bg", "proceed-fg", "proceed-hover", "weight-button", "weight-proceed"]
     },
     {

@@ -1,13 +1,16 @@
 // Welcome screen (item 104) — what the Timeline tab shows before a project is
 // loaded, in place of the one-line "drop a file here" empty state.
 //
-// Five panels:
+// Its parts, from the top:
 //   Start           new project / open / import MIDI, plus the drop hint and
 //                   the documentation links.
 //   Recent projects the OPFS listing, most recently touched first. "Touched"
 //                   is max(file mtime, last opened) — opening a project does
 //                   not rewrite it, so the mtime alone would keep a file you
 //                   worked on all afternoon below one you saved last week.
+//   Desktop edition what it adds and where it is sold, in a browser only. It
+//                   stands here because this is the last place that is in sight
+//                   on an ordinary screen before anybody scrolls.
 //   Demo songs      the bundled projects (item 163), listed from
 //                   assets/demo_projects/demos.json. The one panel here that
 //                   has something to show on a first run, which is why it sits
@@ -20,8 +23,7 @@
 //                   the section carries several headlines, just those
 //                   headlines, since the four-item budget cannot also show
 //                   any one group's detail without misrepresenting the rest.
-//   Support         the desktop edition, for sale (in a browser only), over
-//                   the banner that retired the topbar's Donate/Sponsor
+//   Support         the banner that retired the topbar's Donate/Sponsor
 //                   buttons (item 104.3; the About popup keeps its own links).
 //   Sites we like   88x31 buttons for the scene sites we like (item 211) —
 //                   free adverts, not affiliates: plain links, no tracking.
@@ -35,6 +37,7 @@ import { t, currentLang, onLangChange } from "../i18n.js";
 import { setIconLabel } from "../icons.js";
 import { linkTouch } from "../touchlink.js";
 import { ABOUT_PAGE } from "../popups/about.js";
+import { desktopWindow } from "../desktopwindow.js";
 
 const RECENT_MAX = 6;     // rows in the Recent panel
 const NEWS_BULLETS = 4;   // headline items in the What's new panel
@@ -48,6 +51,8 @@ const BANNERS_URL = new URL("../../../assets/site_banners/", import.meta.url);
 const SHOPS = [
   ["itch.io", "https://curioustorvald.itch.io/microtone"],
 ];
+// What the desktop edition adds, a line each.
+const DESKTOP_ADDS = ["welcome.desktopAudio", "welcome.desktopOffline", "welcome.desktopFast", "welcome.desktopOnce"];
 // [button file, site, its name (the alt text)]. Ours go last.
 const FRIENDS = [
   ["scene.gif", "https://www.scene.org/", "scene.org"],
@@ -104,8 +109,8 @@ export class WelcomeView {
     const token = ++this._token;
     const grid = document.createElement("div");
     grid.className = "wc-grid";
-    grid.append(this.startPanel(), this.recentPanel(), this.demoPanel(),
-                this.newsPanel(), this.support(), this.friends());
+    grid.append(this.startPanel(), this.recentPanel(), this.desktopSale(),
+                this.demoPanel(), this.newsPanel(), this.banner(), this.friends());
     const inner = document.createElement("div");
     inner.className = "wc-inner";
     inner.append(this.hero(), grid);
@@ -139,7 +144,7 @@ export class WelcomeView {
    *  same page in a shell, and the shell hides `.wc-desktop` itself
    *  (desktop-qt/src/shell.cpp) — so nothing here asks where it is running,
    *  and the class name is the whole contract between the two. The link is the
-   *  About page's account of every way to get it; desktopBanner() sells it. */
+   *  About page's account of every way to get it; desktopSale() sells it. */
   desktopOffer() {
     const p = document.createElement("p");
     p.className = "wc-desktop";
@@ -203,6 +208,42 @@ export class WelcomeView {
     links.append(docs, dot(), keys, dot(), why, dot(), gh);
     p.appendChild(links);
     return p;
+  }
+
+  // ── The desktop edition ──
+
+  /** For sale: its sales pay for the work. `.wc-desktop` keeps it out of the
+   *  desktop app itself, as in desktopOffer(). */
+  desktopSale() {
+    const el = document.createElement("aside");
+    el.className = "wc-sale wc-desktop";
+    const copy = document.createElement("div");
+    copy.className = "wc-sale-copy";
+    const head = document.createElement("h2");
+    head.textContent = t("welcome.desktopHead");
+    const adds = document.createElement("ul");
+    for (const key of DESKTOP_ADDS) {
+      const li = document.createElement("li");
+      setIconLabel(li, "check", t(key));
+      adds.append(li);
+    }
+    const buy = document.createElement("p");
+    buy.className = "wc-sale-buy";
+    for (const [store, href] of SHOPS) {
+      const a = document.createElement("a");
+      a.className = "wc-buy";
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener";
+      setIconLabel(a, "download", t("welcome.desktopBuy", { store }));
+      buy.append(a);
+    }
+    const os = document.createElement("span");
+    os.textContent = t("welcome.desktopOs");
+    buy.append(os);
+    copy.append(head, adds, buy);
+    el.append(copy, desktopWindow());
+    return el;
   }
 
   // ── Recent projects ──
@@ -355,27 +396,6 @@ export class WelcomeView {
   }
 
   // ── Support ──
-
-  support() {
-    const el = document.createElement("div");
-    el.className = "wc-support";
-    el.append(this.desktopBanner(), this.banner());
-    return el;
-  }
-
-  /** The desktop edition, whose sales pay for the work. `.wc-desktop` keeps it
-   *  out of the desktop app itself, as in desktopOffer(). */
-  desktopBanner() {
-    const el = document.createElement("aside");
-    el.className = "wc-banner wc-desktop";
-    const head = document.createElement("b");
-    head.textContent = t("welcome.desktopHead");
-    const body = document.createElement("p");
-    body.append(head, document.createTextNode(` ${t("welcome.desktopWhy")}`));
-    el.append(body, ...SHOPS.map(([store, href]) =>
-      supportLink(href, "buy", "download", t("welcome.desktopBuy", { store }))));
-    return el;
-  }
 
   /** Shown in the desktop app too, so its words have to be true in both. */
   banner() {

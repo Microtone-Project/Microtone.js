@@ -136,21 +136,31 @@
           !!offerLink.querySelector(".btn-ico") && offer.textContent.includes(t("welcome.desktopOs"));
         log(`"${t("welcome.desktop")}" under the tagline: ${offerOk ? "ok" : "FAIL"}`);
 
-        // ── …and for sale over the support banner ──
-        const sale = host.querySelector(".wc-support > .wc-desktop");
-        const shops = [...(sale?.querySelectorAll("a.buy") ?? [])];
+        // ── …and for sale right under Start and Recent, in sight unscrolled ──
+        const sale = host.querySelector(".wc-sale.wc-desktop");
+        const shops = [...(sale?.querySelectorAll("a.wc-buy") ?? [])];
+        const adds = [...(sale?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
+        const top = (el) => el.getBoundingClientRect().top;
+        const start = host.querySelector(".wc-start"), demos = host.querySelector(".wc-demos");
+        const buyBox = shops[0]?.getBoundingClientRect();
         const saleOk = sale?.offsetHeight > 0 && sale.textContent.includes(t("welcome.desktopHead")) &&
-          sale.textContent.includes(t("welcome.desktopWhy")) &&
+          ["Audio", "Offline", "Fast", "Once"].every((k, i) => adds[i] === t(`welcome.desktop${k}`)) &&
           shops.some((a) => a.href === "https://curioustorvald.itch.io/microtone") &&
-          shops.every((a) => a.target === "_blank" && a.querySelector(".btn-ico"));
-        // What the shell does: both offers go, and the other banner stays,
-        // with no gap left where the first one was.
+          shops.every((a) => a.target === "_blank" && a.querySelector(".btn-ico")) &&
+          top(start) < top(sale) && top(sale) < top(demos) &&
+          buyBox.bottom <= host.getBoundingClientRect().bottom;
+        // The drawn window: a picture, passed over by a screen reader and by Tab.
+        const drawn = sale?.querySelector(".wc-win");
+        const drawnOk = drawn?.getAttribute("aria-hidden") === "true" &&
+          drawn.querySelectorAll(".note-glyph").length === 10 &&
+          !drawn.querySelector("a, button, [tabindex]");
+        // What the shell does: both offers go, with no gap left where this stood.
+        const gap = top(sale) - start.getBoundingClientRect().bottom;
         const shell = doc.createElement("style");
         shell.textContent = ".wc-desktop { display: none !important; }";
         doc.head.append(shell);
-        const support = host.querySelector(".wc-support");
-        const ownOk = offer.offsetHeight === 0 && sale?.offsetHeight === 0 &&
-          support.offsetHeight === support.querySelector(".wc-banner:not(.wc-desktop)").offsetHeight;
+        const ownOk = drawnOk && offer.offsetHeight === 0 && sale?.offsetHeight === 0 && gap > 0 &&
+          Math.abs(top(demos) - start.getBoundingClientRect().bottom - gap) < 0.6;
         shell.remove();
         log(`desktop edition for sale (${shops.length} shop(s)), not in the app itself: ` +
             `${saleOk && ownOk ? "ok" : "FAIL"}`);

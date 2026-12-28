@@ -23,6 +23,8 @@ import { FilesView } from "./views/files.js";
 import { KeymapView } from "./views/keymap.js";
 import { EffectorsView } from "./views/effectors.js";
 import { EffectorLibrary } from "./effectorlib.js";
+import { CalculatorView } from "./views/calculator.js";
+import { soundingAt } from "../doc/instcontext.js";
 import { SamplesView } from "./views/samples.js";
 import { InstrumentsView } from "./views/instruments.js";
 import { MasteringView } from "./views/mastering.js";
@@ -1112,6 +1114,26 @@ const WELCOME_HOOKS = {
   openDemo: (entry) => loadDemo(entry),
 };
 
+/** The notes the song has sounding on the Timeline cursor's row, for the
+ *  Calculator (item 513): each lane's, drums left out. */
+function cursorNotes() {
+  const loc = store.doc && viewNamed("timeline")?.locate(store.cursor.row);
+  if (!loc) return [];
+  const out = [];
+  for (let ch = 0; ch < store.doc.channelCount; ch++) {
+    const { note, inst } = soundingAt(store.song, ch, loc.entry.cue, loc.rowInCue);
+    if (note !== 0 && !store.doc.isDrumKit(inst)) out.push(note);
+  }
+  return out;
+}
+
+/** The Notation Maker with a new notation in it, which a calculator's chain
+ *  made. */
+async function makeNotation(add) {
+  const { showNotationMaker } = await import("./popups/notationmaker.js");
+  await showNotationMaker(store, { jam, add });
+}
+
 /** The effectors a person keeps for every project (item 512). */
 const effectorLib = new EffectorLibrary();
 
@@ -1173,6 +1195,10 @@ const VIEW_SPEC = {
     host: { id: "effectorsHost" },
     make: (el) => new EffectorsView(store, el, jam, effectorLib),
   },
+  calculator: {
+    host: { id: "calculatorHost" },
+    make: (el, copy) => new CalculatorView(store, el, jam, { copy, cursorNotes, makeNotation }),
+  },
   keymap: {
     host: { id: "keymapHost" },
     make: (el) => new KeymapView(store, el, keymapLib, jam),
@@ -1230,10 +1256,10 @@ function refreshToolbox() {
 // The views that mean something with nothing loaded: the Timeline (which is
 // where the welcome screen lives), the File tab (browse OPFS, import
 // something) and the Keymap tab, which edits a preference rather than a song
-// and previews against 12-TET until one is open. Item 104.1 — before this,
+// and previews against 12-TET until one is open (as the Calculator does). Item 104.1 — before this,
 // going to the File tab with no document was a one-way trip, because the
 // Timeline tab was as inert as the rest.
-const NO_DOC_VIEWS = ["timeline", "files", "keymap", "motif", "settings"];
+const NO_DOC_VIEWS = ["timeline", "files", "keymap", "calculator", "motif", "settings"];
 
 /** The Settings tab: the desktop's since item 336 (its audio host, item 379's
  *  MIDI), the website's as well since item 412 — the same categories in both,
@@ -1583,7 +1609,7 @@ onLangChange(() => {
   eachView("pattern", (v) => v.buildBar());
   palette.refresh();
   instLookup.render();
-  for (const name of ["samples", "instruments", "project", "files", "effectors", "keymap", "settings"]) {
+  for (const name of ["samples", "instruments", "project", "files", "effectors", "calculator", "keymap", "settings"]) {
     eachOpenView(name, (v) => v.refresh());
   }
   // The Mastering view's labels are all built at rebuild time (item 178).
@@ -2268,12 +2294,12 @@ function onKeyDown(e) {
   if (!store.doc) {
     // The welcome screen (F1) and the File tab (F9) stay reachable before
     // anything is loaded — and so does the way back (item 104.1). So does the
-    // Motif tab (Shift+F7): a program is how a song can begin.
-    if ((e.code === "F1" || e.code === "F9" || (e.code === "F7" && e.shiftKey)) && !e.ctrlKey && !e.metaKey && !e.altKey &&
-        !isTypingTarget(e.target) && !inDialog(e)) {
-      e.preventDefault();
-      showTab(e.code === "F1" ? "timeline" : e.code === "F7" ? "motif" : "files");
-    }
+    // Motif tab (Shift+F7): a program is how a song can begin. The Calculator
+    // (Shift+F6) needs no song at all.
+    if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target) || inDialog(e)) return;
+    const tab = { F1: "timeline", F9: "files" }[e.code] ?? (e.shiftKey ? { F6: "calculator", F7: "motif" }[e.code] : undefined);
+    if (tab) { e.preventDefault(); showTab(tab); }
+    else if (store.view === "calculator" && viewNamed("calculator").processKey(e)) e.preventDefault();
     return;
   }
   if (isTypingTarget(e.target) || inDialog(e)) return;
@@ -2448,6 +2474,10 @@ function onKeyDown(e) {
     return;
   }
 
+  // The Calculator takes digits, signs, Enter and Backspace while no field has
+  // the focus: they go to its line.
+  if (store.view === "calculator" && viewNamed("calculator").processKey(e)) { e.preventDefault(); return; }
+
   switch (e.code) {
     // Enter — play from the cursor ROW / stop (item 47.1: the keyboard shortcut
     // deliberately plays from the cursor, not the cue; Ctrl+Enter plays the cue).
@@ -2490,6 +2520,7 @@ function onKeyDown(e) {
       // Shift+F7 is the Motif tab, beside Project: both are about the whole project
       if (e.code === "F7" && e.shiftKey) showTab("motif");
       else if (e.code === "F5" && e.shiftKey) showTab("effectors"); // beside the Instruments
+      else if (e.code === "F6" && e.shiftKey) showTab("calculator");
       else showTab(VIEWS[parseInt(e.code.slice(1), 10) - 1]);
       return;
     }
@@ -2525,6 +2556,11 @@ function onKeyDown(e) {
     if (!store.record || pat.cursor.sub === SUB_NOTE) {
       if (jam.down(e.code, e.repeat)) { e.preventDefault(); return; }
     }
+    return;
+  }
+
+  if (store.view === "calculator") { // its Chords tool names the keys held
+    if (viewNamed("calculator").playsKeys && jam.down(e.code, e.repeat)) e.preventDefault();
     return;
   }
 
@@ -2763,6 +2799,7 @@ window.__microtone = {
   get filesView() { return viewNamed("files"); },
   get keymapView() { return viewNamed("keymap"); },
   get effectorsView() { return viewNamed("effectors"); },
+  get calculatorView() { return viewNamed("calculator"); },
   get motifView() { return viewNamed("motif"); },
   get settingsView() { return viewNamed("settings"); },
   get welcomeView() { return paneViews[split.focus].get("timeline")?.welcome ?? paneViews[0].get("timeline").welcome; },
