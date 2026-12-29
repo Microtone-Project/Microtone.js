@@ -15,7 +15,8 @@ const t = (key, params = {}) => {
 
 /** A bar whose one-line form needs `need` pixels of the `room` it has. */
 function fakeBar(size) {
-  const bar = { dataset: {}, measured: 0 };
+  const bar = { dataset: {}, measured: 0, lamp: { dataset: {}, textContent: "select" } };
+  bar.querySelectorAll = (sel) => (assert.equal(sel, ".tb-lamp"), [bar.lamp]);
   bar.querySelector = (sel) => {
     assert.equal(sel, ".tb-spring");
     return { get offsetWidth() {
@@ -40,8 +41,11 @@ test("one line where it fits, two where it does not, and back", () => {
     assert.equal(bar.dataset.rows, "2");
     size.room = 1400; on.resize();
     assert.equal(bar.dataset.rows, "1");
+    assert.equal(bar.lamp.dataset.text, "select");
+    bar.lamp.textContent = "선택";
     size.need = 1390; refit(); // longer words: ten pixels left are not three springs
     assert.equal(bar.dataset.rows, "2");
+    assert.equal(bar.lamp.dataset.text, "선택", "the lamp keeps room for the word it says now");
   } finally {
     delete globalThis.window;
     delete globalThis.document;
@@ -97,7 +101,7 @@ test("the bar's keys, in the order they stand", () => {
   const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
   const bar = html.slice(html.indexOf('<header class="topbar"'), html.indexOf("</header>"));
   const ids = [...bar.matchAll(/\bid="(\w+)"/g)].map((m) => m[1]);
-  const order = ["brandBtn", "follow", "octCtl", "firstBtn", "stopBtn", "cueBtn", "playBtn", "recBtn", "posWhere", "posBpm", "spdCtl",
+  const order = ["brandBtn", "follow", "octCtl", "firstBtn", "stopBtn", "cueBtn", "playBtn", "recBtn", "posWhere", "bpmCtl", "posBpm", "spdCtl",
     "selModeLamp", "scrubLamp", "undoBtn", "redoBtn", "newBtn", "openBtn", "importMidiBtn", "audioBadge", "midiBadge", "reloadBtn", "helpBtn"];
   assert.deepEqual(ids.filter((id) => order.includes(id)), order);
   for (const id of ["songSel", "langBtn", "themeBtn", "zoomCtl"]) assert.equal(ids.includes(id), false, id);

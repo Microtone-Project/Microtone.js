@@ -22,6 +22,7 @@ export default {
   "topbar.scrub": "스크럽",
   "topbar.scrubTitle": "스크럽 모드: 위아래 키나 컨트롤 서피스의 조그 휠로 커서가 지나가는 행을 들려줍니다 — Ctrl+` 또는 클릭으로 켜고 끄기",
   "topbar.stepTitle": "휠: 입력 간격 — 입력할 때마다 커서가 내려가는 행 수, 0 이면 제자리 ([ ])",
+  "topbar.bpmTitle": "휠: 실시간 재생 템포",
   "topbar.spdTitle": "휠: 실시간 재생 속도",
   "topbar.posCueRow": "큐/행",
   "topbar.posBars": "마디",

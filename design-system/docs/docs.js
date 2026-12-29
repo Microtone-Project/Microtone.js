@@ -708,7 +708,7 @@ ${["1", "2"].map(topbarDemo).join("")}
 /** The top bar's display, with the lamp `lamp` lit. */
 function displayDemo(lamp) {
   return `<span class="tb-lcd"><span class="pos"><span class="pos-where"><b>$001A:3F</b><span class="tb-cap">Cue/Row</span></span><span class="pos-bpm"><b>125</b><span class="tb-cap">BPM</span></span><span class="pos-spd"><b>06</b><span class="tb-cap">Spd</span></span></span>` +
-    `<span class="tb-lamps">${["select", "scrub"].map((l) => `<button class="tb-lamp${l === lamp ? " lit" : ""}">${l}</button>`).join("")}</span></span>`;
+    `<span class="tb-lamps">${["select", "scrub"].map((l) => `<button class="tb-lamp${l === lamp ? " lit" : ""}" data-text="${l}">${l}</button>`).join("")}</span></span>`;
 }
 
 /** The transport's five keys; `on`: playing, with record armed. */

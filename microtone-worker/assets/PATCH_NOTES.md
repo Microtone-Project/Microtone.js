@@ -43,6 +43,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 - The transport is |◀, ■, ▼, ▶ and ●. **▶** plays from the cursor, as **Enter** does, and is green while the song plays; **|◀** takes the cursor to the start of the song, and a playing song plays on from there; **▼** plays from the start of the cue; **●** is record mode, red while it is on.
 - The display shows the position as `$001A:3F` (cue and row) or, after a click on it, `012.03.02` (bar, beat and row). It has a lamp each for selection mode and scrub mode, and a click on a lamp switches the mode.
+- The mouse wheel over **BPM** changes the tempo while you listen, as it does the speed over **Spd**. The song itself keeps its own, and the next Play starts from that.
 - The name of the current instrument is shown with its number.
 - In a narrow window the bar becomes two lines instead of wrapping wherever it runs out of room.
 - The audio badge shows the sample rate and, in the desktop app, the buffer size. The MIDI badge shows whether a keyboard (**Kbd**), a control surface (**Ctr**) or both are connected.
@@ -111,10 +112,6 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 **You can delete your online account yourself**: **Delete account…**, at the end of the File tab's **Online projects** and of Touch's online files, removes it with every project and sketch in it, and signs you out on every device.
 
 - It happens at once and cannot be undone. The question before it names what goes. Files on your device stay, and so does your SceneID, which belongs to scene.org.
-
-**Microtone looks the same without a connection**: the last typeface that came from Google, the one of the name at the top, now comes with the website, the desktop app and Touch.
-
-- Neither the website, the desktop app nor Touch asks Google for anything as it opens. The films on the [About page](https://microtone.cc/about/) still come from YouTube, once you press Play.
 
 **Bounce… and Export stems… know how long your song is**: a song that ends by itself is rendered to its end, and you are no longer asked for a maximum length.
 

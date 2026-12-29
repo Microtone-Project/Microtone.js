@@ -38,6 +38,10 @@ export function writeText(el, text) {
 export function startTopbar(bar) {
   const spring = bar.querySelector(".tb-spring");
   const refit = () => {
+    // What a lamp's label takes up lit, for the stylesheet to keep free.
+    for (const lamp of bar.querySelectorAll(".tb-lamp")) {
+      if (lamp.dataset.text !== lamp.textContent) lamp.dataset.text = lamp.textContent;
+    }
     bar.dataset.rows = "1";
     if (spring.offsetWidth < SPRING_MIN) bar.dataset.rows = "2";
   };

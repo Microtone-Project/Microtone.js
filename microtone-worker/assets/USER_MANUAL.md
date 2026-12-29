@@ -164,7 +164,7 @@ From top to bottom:
   - The **Microtone** logo: click it for the About box.
   - The **follow** lamp, then the keyboard: octave, input step, and the current instrument with its name. Hover over one and roll the mouse wheel to change it.
   - The transport: [to the start, stop, play the cue, play, record](#playing).
-  - The display: [where the song is](#where-the-song-is-cues-and-rows-or-bars-and-beats), its tempo and its speed (the mouse wheel changes the speed), and the **select** and **scrub** lamps, lit in [selection mode](#block-selection-and-clipboard) and [scrub mode](#scrub-mode). Click a lamp to switch its mode.
+  - The display: [where the song is](#where-the-song-is-cues-and-rows-or-bars-and-beats), its tempo and its speed (the mouse wheel changes either), and the **select** and **scrub** lamps, lit in [selection mode](#block-selection-and-clipboard) and [scrub mode](#scrub-mode). Click a lamp to switch its mode.
   - Undo and redo, with how many steps there are of each, then **New…**, **Open…** and **MIDI…**.
   - Two badges, audio and MIDI, red while there is none. The MIDI one says **Kbd** for a keyboard, **Ctr** for a control surface and **Kbd/Ctr** for both. After them, reload and help.
   - In a narrow window the bar becomes two lines, the transport and the display on the second.
@@ -1238,10 +1238,10 @@ In record mode, the wheel over any cell steps the hovered column in place:
 notes by one degree of the pitch table, everything else by one. On a fine
 slide the wheel walks the signed delta (…−2, −1, +1, +2…) and stops either
 side of zero, since the direction is the symbol cell's business. Hovering the
-top-bar **Oct** / **Inst** / **Step** / **Spd** displays and wheeling changes the jam
-octave, steps through the used instrument slots, changes the input step, or
-nudges the live playback speed (until the next time you press Play, which
-starts at the song's own speed).
+top-bar **Oct** / **Inst** / **Step** / **BPM** / **Spd** displays and wheeling
+changes the jam octave, steps through the used instrument slots, changes the
+input step, or nudges the live playback tempo or speed (until the next time you
+press Play, which starts at the song's own).
 
 ### Nudging with Ctrl+arrows
 

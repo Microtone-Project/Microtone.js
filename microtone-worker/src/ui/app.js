@@ -11,6 +11,7 @@ import { SAMPLEINST_SIZE, POOL_MAX } from "../../core/format/taud-const.js";
 import { DocSync } from "../doc/sync.js";
 import { UndoStack } from "../doc/undo.js";
 import { AudioSystem } from "../../core/audio/audio-system.js";
+import { BPM_MIN, BPM_MAX } from "../../core/engine/constants.js";
 import { createProfileOverlay } from "./profileoverlay.js";
 import { applyPolyphony } from "./polyphony.js";
 import { pref, onPrefChange, prefNote, setPrefNote } from "./prefs.js";
@@ -2097,8 +2098,15 @@ function arrowChord(e) {
   }
   return false;
 }
+// Live tempo and speed tweaks (device only — a T or an A effect can still
+// override them, and the next play sets out from the song's own).
+onWheelCtl("bpmCtl", (dir) => {
+  const audio = store.audio;
+  if (!audio) return;
+  const cur = audio.getBPM() || store.song?.bpm || 125;
+  audio.setBPM(0, Math.min(Math.max(cur + dir, BPM_MIN), BPM_MAX));
+});
 onWheelCtl("spdCtl", (dir) => {
-  // live playback speed tweak (device only — the A effect can still override)
   const audio = store.audio;
   if (!audio) return;
   const cur = audio.getTickRate() || store.song?.tickRate || 6;

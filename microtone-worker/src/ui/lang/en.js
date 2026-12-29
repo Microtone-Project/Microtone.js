@@ -26,6 +26,7 @@ export default {
   "topbar.scrub": "scrub",
   "topbar.scrubTitle": "Scrub mode: the rows the up and down keys or a control surface's jog wheel move the cursor onto are played — Ctrl+` or a click switches it",
   "topbar.stepTitle": "wheel: input step — rows the cursor moves after each entry, 0 to stay put ([ ])",
+  "topbar.bpmTitle": "wheel: live playback tempo",
   "topbar.spdTitle": "wheel: live playback speed",
   "topbar.posCueRow": "Cue/Row",
   "topbar.posBars": "Bars",

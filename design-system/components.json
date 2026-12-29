@@ -250,7 +250,7 @@
       "name": "Display",
       "kind": "css",
       "summary": "The display in the top bar: where playback stands, and the tempo and speed it plays at, behind one glass, and a lamp for each mode that changes what the cursor keys do. A vacuum-fluorescent display on the dark grounds, a liquid crystal on the light ones. A lamp that is on is a lit tile, lcd-bg on lcd-ink (.lit). The app has one: any other on/off is a lamp pushbutton or a flip switch.",
-      "api": "<div class=tb-lcd><div class=pos><span class=pos-where><b>$001A:3F</b><span class=tb-cap>Cue/Row</span></span><span class=pos-bpm><b>125</b><span class=tb-cap>BPM</span></span><span class=pos-spd><b>06</b><span class=tb-cap>Spd</span></span></div><div class=tb-lamps><button class='tb-lamp lit'>select</button>…</div></div>, inside .topbar[data-rows].",
+      "api": "<div class=tb-lcd><div class=pos><span class=pos-where><b>$001A:3F</b><span class=tb-cap>Cue/Row</span></span><span class=pos-bpm><b>125</b><span class=tb-cap>BPM</span></span><span class=pos-spd><b>06</b><span class=tb-cap>Spd</span></span></div><div class=tb-lamps><button class='tb-lamp lit' data-text=select>select</button>…</div></div>, inside .topbar[data-rows].",
       "classes": ["tb-lcd", "pos", "pos-where", "pos-bpm", "pos-spd", "tb-cap", "tb-lamps", "tb-lamp"],
       "tokens": ["lcd-bg", "lcd-border", "lcd-ink", "lcd-dim", "lcd-glow", "mono-font", "transport-font", "radius-md", "radius-sm"]
     },

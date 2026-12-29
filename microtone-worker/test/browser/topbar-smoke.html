@@ -34,7 +34,13 @@
         return Math.max(...mid) - Math.min(...mid) < 2;
       };
       const group = (sel) => bar.querySelector(sel);
-      const width = async (px) => { app.style.width = `${px}px`; await sleep(120); };
+      const frame = () => new Promise((r) => win.requestAnimationFrame(r));
+      const width = async (px) => { // …and until the bar has heard of it: a busy machine takes its time
+        app.style.width = `${px}px`;
+        await until(() => win.innerWidth === px);
+        await frame(); await frame();
+        await sleep(120);
+      };
       const fits = () => bar.scrollWidth <= bar.clientWidth;
       const face = (id) => win.getComputedStyle($(id)).fontFamily.split(",")[0].replaceAll('"', "");
 
@@ -143,6 +149,44 @@
       $("firstBtn").click();
       await sleep(100);
       check(store.cursor.row === 0 && !store.audio.isPlaying(), "|◀ on a stopped song only moves the cursor");
+
+      // ── the wheel over the tempo and the speed ──
+      const roll = (id, up) => $(id).dispatchEvent(new win.WheelEvent("wheel", { deltaY: up ? -120 : 120, bubbles: true, cancelable: true }));
+      for (const [ctl, shown, get, set, own, lo, hi] of [
+        ["bpmCtl", "posBpm", "getBPM", "setBPM", store.song.bpm, 25, 1048],
+        ["spdCtl", "posSpd", "getTickRate", "setTickRate", store.song.tickRate, 1, 127],
+      ]) {
+        const is = (n) => until(() => store.audio[get]() === n && Number($(shown).textContent) === n, 2000);
+        const was = store.audio[get]();
+        roll(ctl, true);
+        check(await is(was + 1), `${ctl}: a notch up from ${was} is ${store.audio[get]()}`);
+        roll(ctl, false);
+        check(await is(was), `…and one down is ${store.audio[get]()} again`);
+        store.audio[set](0, hi); await is(hi); roll(ctl, true); await sleep(100);
+        check(await is(hi), `…never above ${hi}`);
+        store.audio[set](0, lo); await is(lo); roll(ctl, false); await sleep(100);
+        check(await is(lo), `…nor below ${lo}`);
+        check(store.song[ctl === "bpmCtl" ? "bpm" : "tickRate"] === own && $("undoCount").textContent === "0", "…and the song keeps its own");
+      }
+      // A tempo of four digits in the narrowest window that has one line.
+      let two = 1000, one = 1600;
+      while (one - two > 1) {
+        const mid = (one + two) >> 1;
+        await width(mid);
+        if (bar.dataset.rows === "1") one = mid; else two = mid;
+      }
+      await width(one);
+      store.audio.setBPM(0, 1048);
+      await until(() => $("posBpm").textContent === "1048");
+      check(bar.dataset.rows === "1" && fits(), `1048 BPM fits one line at its narrowest, ${one} px`);
+      await width(1600);
+      $("playBtn").click();
+      check(await until(() => store.audio.isPlaying() && store.audio.getBPM() === store.song.bpm && store.audio.getTickRate() === store.song.tickRate),
+        `the next play starts at the song's own: ${store.audio.getBPM()} BPM, speed ${store.audio.getTickRate()}`);
+      roll("bpmCtl", true);
+      check(await until(() => store.audio.getBPM() === store.song.bpm + 1), `the wheel works while it plays: ${store.audio.getBPM()} BPM`);
+      $("stopBtn").click();
+      await until(() => !store.audio.isPlaying());
       const rec = store.record;
       $("recBtn").click();
       check(store.record === !rec && $("recBtn").classList.contains("on") === !rec, "● arms and disarms");
@@ -163,6 +207,22 @@
       check(!seen("selModeLamp") && seen("scrubLamp"), "…then scrub");
       $("scrubLamp").click();
       check(!seen("selModeLamp") && !seen("scrubLamp") && at(group(".tb-lcd")).right === place, "…then neither, and nothing moves");
+      const { changeLang } = await win.eval('import("/src/ui/i18n.js")');
+      for (const lang of ["en", "ko"]) {
+        await changeLang(lang);
+        for (const px of [1000, 1600]) {
+          await width(px);
+          const sizes = [];
+          for (const lamps of [[], ["selModeLamp"], ["scrubLamp"], ["selModeLamp", "scrubLamp"]]) {
+            for (const id of ["selModeLamp", "scrubLamp"]) $(id).classList.toggle("lit", lamps.includes(id));
+            sizes.push(at(group(".tb-lcd")).width);
+          }
+          check(new Set(sizes).size === 1, `${lang}, ${px} px: the display is as wide whichever lamp is lit: ${[...new Set(sizes)].join(", ")}`);
+          check(win.getComputedStyle($("selModeLamp")).fontWeight === "600", "…though a lit label is bolder");
+          for (const id of ["selModeLamp", "scrubLamp"]) $(id).classList.remove("lit");
+        }
+      }
+      await changeLang("en");
 
       // ── undo's count ──
       await width(1600);

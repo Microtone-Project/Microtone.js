@@ -1209,7 +1209,7 @@ select, input[type="range"] {
   padding: 0 0.4rem;
 }
 .pos-where { cursor: pointer; }
-.pos > :is(.pos-where, .pos-spd):hover { background: color-mix(in srgb, var(--lcd-ink) 18%, transparent); }
+.pos > :is(.pos-where, .pos-bpm, .pos-spd):hover { background: color-mix(in srgb, var(--lcd-ink) 18%, transparent); }
 .pos-bpm b { min-width: 3ch; text-align: center; }
 .topbar[data-rows="1"] .pos > span { flex-direction: column; justify-content: center; padding-inline: 0.25rem; }
 .topbar[data-rows="1"] .pos b { font-size: 1.1rem; line-height: 1.22rem; }
@@ -1233,6 +1233,9 @@ select, input[type="range"] {
 }
 .tb-lcd button.tb-lamp:hover { background: color-mix(in srgb, var(--lcd-ink) 18%, transparent); }
 .tb-lcd button.tb-lamp.lit { background: var(--lcd-ink); color: var(--lcd-bg); font-weight: 600; }
+/* A lit label is bolder, so wider: each lamp keeps that width from the start,
+   under an unseen bold copy of its label (data-text, topbar.js). */
+.tb-lamp::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .topbar[data-rows="1"] .tb-lamps { display: flex; flex-direction: column; gap: 1px; }
 .topbar[data-rows="1"] .tb-lcd button.tb-lamp { flex: 1; font-family: var(--ui-small-font); font-size: 0.7rem; }
 /* One row tall there is room for one of them: the select mode's before the
