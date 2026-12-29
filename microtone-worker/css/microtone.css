@@ -1164,10 +1164,10 @@ select, input[type="range"] {
 .topbar .transport-controls button:first-child { border-radius: var(--radius-md) 0 0 var(--radius-md); }
 .topbar .transport-controls button:last-child { border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .transport-controls .btn-ico { display: block; margin: auto; }
-.transport-controls button.on { z-index: 1; }
-/* The keys share their edges, so the one on top shows its whole border: ▶ over
-   an armed ●, and over a neighbour under the pointer (.mst-seg's hover is 2). */
-.transport-controls .play.on { z-index: 3; }
+/* The keys share their edges, so the one on top shows its whole border: ▶ while
+   it plays goes over an armed ●, and the key under the pointer over both
+   (.mst-seg's hover is 2). */
+.transport-controls .play.on { z-index: 1; }
 .play.on {
   color: var(--ok-fg);
   border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--ok-bg));

@@ -126,6 +126,9 @@
       check(await until(() => $("playBtn").classList.contains("on")) && greenish(ground("playBtn")), `▶ plays, and is green: ${ground("playBtn")}`);
       const shared = (el, to) => doc.elementFromPoint((at(to).left + at(el).right) / 2, (at(el).top + at(el).bottom) / 2);
       check($("recBtn").classList.contains("on") && $("playBtn").contains(shared($("playBtn"), $("recBtn"))), "…all round: the edge it shares with an armed ● is its own");
+      const hover = [...doc.styleSheets].flatMap((sheet) => [...sheet.cssRules]).find((r) => r.selectorText === ".mst-seg button:hover");
+      const layer = (id) => Number(win.getComputedStyle($(id)).zIndex) || 0;
+      check(["playBtn", "recBtn"].every((id) => layer(id) < Number(hover.style.zIndex)), "…but the key under the pointer goes over the ones that are on");
       check($("audioBadge").classList.contains("on") && /kHz$/.test($("audioRate").textContent) && $("audioHow").textContent === "Web audio",
         `the audio badge: ${$("audioRate").textContent} / ${$("audioHow").textContent}`);
       const heard = store.audio.getTrackerRow();
