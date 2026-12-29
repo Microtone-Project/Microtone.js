@@ -125,7 +125,7 @@ test("our voices are played at the reference's pan law, two hard-panned twins as
 test("an XM's pan law goes by the tracker that wrote it, as libopenmpt's does", () => {
   const xm = (tracker, stored = null) => Buffer.concat([Buffer.from("Extended Module: ".padEnd(38)), Buffer.from(tracker.padEnd(20)),
     Buffer.alloc(300), stored === null ? Buffer.alloc(0) : Buffer.from([...Buffer.from(".MMP"), 4, 0, stored, 0, 0, 0])]);
-  for (const [tracker, law] of [["FastTracker v2.00", "power"], ["Fasttracker II clone", "power"], ["OpenMPT 1.20.00.39", "linear"],
+  for (const [tracker, law] of [["FastTracker v2.00", "power"], ["MilkyTracker 1.02.00", "power"], ["OpenMPT 1.20.00.39", "linear"],
     ["OpenMPT 1.22.07.11", "linear"], ["OpenMPT 1.22.07.19", "power"], ["OpenMPT 1.23.01.00", "power"]]) {
     assert.equal(panLawOf("xm", xm(tracker)), law, tracker);
   }

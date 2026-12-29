@@ -46,8 +46,8 @@
  ],
  "tests": {
   "mod/AmigaLimitsFinetune.mod": {
-   "status": "fixed",
-   "why": "Our two notes are a true octave apart throughout, as the wiki asks; libopenmpt holds the upper one at period 113, 42 cents flat. MODs are converted at the PAL Amiga's clock now, as libopenmpt plays them."
+   "status": "approximate",
+   "why": "Our two notes are a true octave apart throughout, as the wiki asks. On an Amiga the first of the upper ones is 54 cents flat: its period is 110, and the chip cannot fetch a sample faster than one of 113.5. The compiler writes the note the module has."
   },
   "mod/ArpWraparound.mod": {
    "status": "approximate",
@@ -111,7 +111,7 @@
   },
   "mod/PTSwapEmpty.mod": {
    "status": "fixed",
-   "why": "The swaps are ProTracker's, out of an empty slot at once. (pt2-clone waits 16 seconds there; the recording is made with that put right after ProTracker 2.3D's own code.)"
+   "why": "The swaps are ProTracker's, out of an empty slot at once."
   },
   "mod/PTSwapNoLoop.mod": {
    "status": "fixed",

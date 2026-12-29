@@ -1,6 +1,6 @@
 // OpenMPT's player tests against the ORIGINAL trackers (TODO 415): what
 // tools/originals.py recorded of Impulse Tracker, FastTracker 2 and Scream
-// Tracker 3 in DOSBox, and of pt2-clone for ProTracker, compared with our
+// Tracker 3 in DOSBox and of ProTracker 2.3D in FS-UAE, compared with our
 // render by openmpt-suite.js's own measure.
 //
 //   python3 -B tools/originals.py                          record what is not recorded yet
@@ -45,7 +45,7 @@ const RATE = 48000;
 // 0.1 (a block of sound, and the keyboard's timing). FT2 loads the samples first,
 // and its first 40 ms are lost while the card starts (`skip`).
 const PROGRAMS = {
-  mod: { pt2: { level: -6.03, law: "linear", start: 0 } },
+  mod: { pt23d: { level: -6.05, law: "linear", start: 0.49 } },
   s3m: { st3gus: { level: -9.40, law: "power", start: 0.52, wholeHertz: true }, st3sb: { level: -9.00, law: "power", start: 0.6, mono: true } },
   xm: { ft2: { level: -20.16, law: "power", start: 0.535, perMB: 0.23, skip: 0.05 } },
   it: { it214: { level: -3.07, law: "linear", start: 0.52, filters: true }, it214sb: { level: -3.07, law: "linear", start: 0.53 } },

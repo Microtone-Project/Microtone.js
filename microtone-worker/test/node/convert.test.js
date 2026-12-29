@@ -639,7 +639,7 @@ test("mod2taud: where a swap cannot wait by itself, the new sample is struck", (
   assert.ok(ptCells(modToTaud(makePtMod([{ "0:0": [428, 1, 0, 0], "1:0": [0, 1, 0, 0] }], [LOOPED]))).every((c) => !c.fx.length));
 });
 
-test("mod2taud: EDx past the row, E9x and 9xx as pt2_replayer.c has them", () => {
+test("mod2taud: EDx past the row, E9x and 9xx as ProTracker has them", () => {
   const long = { length: 16384 };
   const cells = ptCells(modToTaud(makePtMod([{
     "0:0": [428, 1, 0xf, 3], "1:0": [339, 1, 0xe, 0xd5], "3:0": [0, 0, 0, 0],

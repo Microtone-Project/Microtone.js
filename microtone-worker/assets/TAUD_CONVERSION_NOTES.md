@@ -79,7 +79,7 @@ Per-sample tuning offsets — XM's `relative note` and `finetune`, IT's C5 speed
 | ScreamTracker 3 | 14317056 ÷ 1712 | 8371.78 Hz |
 | ProTracker, PAL Amiga | 3546895 ÷ 428 | 8296.07 Hz |
 
-Do not write C9 @ 8363 Hz, the format's default. The rate a sample's own pitch is written against is not the frequency C9 sounds at, and declaring it so counts the difference twice: every conversion before 5.5.0 did, and played 1.87 cents flat of its tracker (measured on a held note recorded in ProTracker's clone, Impulse Tracker and FastTracker 2). MIDI, AdLib and MONOTONE songs name their pitches in hertz and declare A4 @ 440 Hz.
+Do not write C9 @ 8363 Hz, the format's default. The rate a sample's own pitch is written against is not the frequency C9 sounds at, and declaring it so counts the difference twice: every conversion before 5.5.0 did, and played 1.87 cents flat of its tracker (measured on a held note recorded in Impulse Tracker and FastTracker 2). MIDI, AdLib and MONOTONE songs name their pitches in hertz and declare A4 @ 440 Hz.
 
 Slide arguments count in note-word units, sixteen steps each — one semitone is ≈ 341.33 of them and one cent ≈ 3.41 — so they generally need scaling; each format's section gives its factor.
 
@@ -209,7 +209,7 @@ The compiler sets two global behaviour flags: **Amiga period tone mode** and **A
 
 `E00` / `E01` (filter on/off) map to `S $00` / `S $01`, which the engine honours only in the Amiga interpolation modes.
 
-**Two kinds of module.** A file ProTracker itself could have made — four channels, one of its own signatures (`M.K.`, `M!K!`, `M&K!`, `FLT4`, `N.T.`) and every note one of its 36 — is played by ProTracker's replayer, period limits and habits included, after pt2-clone. Any other came from a later tracker, which kept the format and not the habits: its notes are read as named, its slides have no limits, its `$00` recalls are plain memories and a delayed note past its row moves to the next. What follows is about the first kind unless it says otherwise.
+**Two kinds of module.** A file ProTracker itself could have made — four channels, one of its own signatures (`M.K.`, `M!K!`, `M&K!`, `FLT4`, `N.T.`) and every note one of its 36 — is played by ProTracker's replayer, period limits and habits included. Any other came from a later tracker, which kept the format and not the habits: its notes are read as named, its slides have no limits, its `$00` recalls are plain memories and a delayed note past its row moves to the next. What follows is about the first kind unless it says otherwise.
 
 **The clock is the PAL Amiga's.** A sample at period 428 is read at `3546895 ÷ 428` = 8287.1 Hz, so the song is tuned to C9 @ 8296.07 Hz ([§1.3](#1-3-pitch)); the samples' rates stay written against the usual 8363. (Until 5.5.0 a conversion declared C9 @ 8363 Hz, 14 cents higher.) OpenMPT and most players of today play modules so.
 
@@ -219,7 +219,7 @@ The compiler sets two global behaviour flags: **Amiga period tone mode** and **A
 
 Periods convert against ProTracker's period 428 for C4. Because the song runs in Amiga period mode, coarse `1xx` and `2xx` slide arguments are periods in Taud too and pass through **unscaled**; so do the fine slides (`E1x`, `E2x`).
 
-**ProTracker's periods stop at 113 and 856.** Taud's go on. A slide that runs into a limit goes there at its speed and stops, so on a row without a note it is written as a glide, `G` to the limit's pitch, that arrives on ProTracker's tick (`1FF` from period 160 on the first). Beside a struck note `G` would strike nothing. There, and where the limit comes only at the end of the row, it is the slide that ends on the limit with the row, in whole periods a tick, and what those leave over is a fine slide in the second slot. One that starts at a limit is not written at all.
+**ProTracker's periods stop at 113 and 856.** (Notes of a raised finetune go down to 108. An Amiga plays nothing under 113.5, [Tracker Quirks §5.2](TRACKER_QUIRKS.md#5-2-where-a-slide-ends); the compiler writes the note the table has.) Taud's go on. A slide that runs into a limit goes there at its speed and stops, so on a row without a note it is written as a glide, `G` to the limit's pitch, that arrives on ProTracker's tick (`1FF` from period 160 on the first). Beside a struck note `G` would strike nothing. There, and where the limit comes only at the end of the row, it is the slide that ends on the limit with the row, in whole periods a tick, and what those leave over is a fine slide in the second slot. One that starts at a limit is not written at all.
 
 **Export .MOD…** makes `1xx` and `2xx` of both again: a glide that reaches a limit within its row, and a slide with a fine one beside it. The digits are the least that arrive on the same tick, not always those the module had. (A step larger than the period gets past ProTracker's own check, [Tracker Quirks §5.2](TRACKER_QUIRKS.md#5-2-where-a-slide-ends); the compiler stops at 113.)
 

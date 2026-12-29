@@ -11,7 +11,7 @@ What plays what, and how it is driven, all without a display:
     ft2      FT2.EXE 2.09, Sound Blaster 16                     plays the file it is started with
     st3gus   ST3.EXE 3.21, Gravis Ultrasound                    menu keys, the name, F5
     st3sb    ST3.EXE 3.21, Sound Blaster                        the same
-    pt2      pt2-clone (of ProTracker 2.3D: no Amiga here)      plays the file it is started with
+    pt23d    PT2.3D, an Amiga 1200                              Disk Op., Load Module, the file, right Alt
 
 The DOS programs run in DOSBox Staging; its AUTOTYPE presses the keys and SDL's disk driver writes
 the sound to a file (32-bit float, 48 kHz). They play in real time, `--jobs` at once. An original
@@ -21,9 +21,15 @@ does not change, so a recording is made once: <suite>/originals/<format>/<test>.
 BLOCK matters: SDL's disk driver sleeps a block's time plus some 60 microseconds, so with blocks of
 10 ms a recording runs 0.6 % fast in pitch and time and clicks. With 100 ms both are within 0.01 %
 (measured on a song of known pitch and spacing, 2026-12-24).
+
+ProTracker runs in FS-UAE, whose own Kickstart (AROS) starts it. It has no key for loading, so an X server of
+its own (Xvfb) moves a mouse. ProTracker's variables, read in the emulated memory, say when the module is there
+and when it plays. The sound is taken as Paula's emulation hands it to OpenAL (TAP): what comes out of OpenAL has
+been played up to 10 cents fast or slow, by turns, to keep a buffer filled. An Amiga plays two channels hard left and two
+hard right: the recording has them where mod2taud puts them, an eighth of the way across (WIDTH).
 """
 import struct
-import argparse, array, concurrent.futures as cf, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, array, concurrent.futures as cf, contextlib, ctypes, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser('~')
 REF = os.path.join(HOME, 'Documents/tsvm/reference_materials')
@@ -33,7 +39,11 @@ WORK = os.environ.get('OPENMPT_WORK') or (WAREHOUSE if os.path.isdir(os.path.dir
 OUT = os.path.join(SUITE, 'originals')
 RATE, BLOCK, LEAD, TAIL = 48000, 4800, 0.5, 1.5
 
-IT, FT2, ST3 = (os.path.join(REF, d) for d in ('sop/DOSBOXDIR/IT', 'fasttracker_2.09', 'screamtracker_3.21'))
+IT, FT2, ST3, PT = (os.path.join(REF, d) for d in ('sop/DOSBOXDIR/IT', 'fasttracker_2.09', 'screamtracker_3.21', 'protracker_1/2.3d'))
+WIDTH = 1 / 8                   # of a hard side's signal, the other side's share
+# Samples of FS-UAE's to an Amiga's second. It makes 48000 for 50 pictures, and ProTracker's screen, of 312 lines and not
+# 312.5, has 50.08 in a second: pitch and rows both came 2.758 cents fast (a held note and clicks, 2026-12-30).
+UAE_RATE = 47924
 SB = '[sblaster]\nsbtype=sb16\nsb_filter=off\nopl_filter=off\n[gus]\ngus=false\n'
 GUS = '[sblaster]\nsbtype=none\noplmode=opl2\nopl_filter=off\n[gus]\ngus=true\ngus_filter=off\n'
 ST3_KEYS = 'AUTOTYPE -w 3 -p 0.3 esc , enter , enter , , t period s 3 m , enter , , enter , , , f5'
@@ -59,7 +69,7 @@ PROGRAMS = {
                    files=[f'{ST3}/ST3.EXE'], as_='T.S3M', start=13.05, run=[ST3_KEYS, 'ST3.EXE']),
     'st3sb': dict(format='s3m', name='Scream Tracker 3.21 (Sound Blaster)', exe=f'{ST3}/ST3.EXE', conf=SB, cpu='auto', cycles=20000,
                   files=[f'{ST3}/ST3.EXE'], as_='T.S3M', start=13.05, run=[ST3_KEYS, 'ST3.EXE']),
-    'pt2': dict(format='mod', name='pt2-clone', exe=f'{REF}/pt2-clone/src/pt2_replayer.c', start=0.1),
+    'pt23d': dict(format='mod', name='ProTracker 2.3D', exe=f'{PT}/PT2.3D', files=[f'{PT}/PT2.3D', f'{PT}/PT.CONFIG-00']),
 }
 
 
@@ -88,24 +98,171 @@ def screen_says(pid, what):
         return None
 
 
-def build_pt2():
-    """pt2-clone, compiled out of its tree, with one line put right. An empty sample slot has no data pointer in
-    ProTracker, and its trigger then plays one word, round and round (PT2.3D, file offset $13E80: MOVE.L n_start(A6),(A5);
-    BNE; CLR.L n_loopstart(A6); length and replen 1): the next sample is taken up at once (PTSwapEmpty.mod). The clone has
-    the branch and never a NULL pointer, so it plays a length of 0, which Paula counts as 65536 words of silence."""
-    exe = os.path.join(WORK, 'pt2-clone-bin2')
-    src = f'{REF}/pt2-clone/src'
-    was, now = 'ch->n_start = &song->sampleData[s->offset];', 'ch->n_start = s->length ? &song->sampleData[s->offset] : NULL;'
-    if not os.path.exists(exe):
-        flags = subprocess.run(['sdl2-config', '--cflags', '--libs'], capture_output=True, text=True, check=True).stdout.split()
-        c = [os.path.join(d, f) for d in (src, f'{src}/gfx', f'{src}/modloaders', f'{src}/smploaders') for f in sorted(os.listdir(d)) if f.endswith('.c')]
-        text = open(f'{src}/pt2_replayer.c').read()
-        assert text.count(was) == 1, 'pt2_replayer.c is another version'
-        mended = os.path.join(WORK, 'pt2_replayer_mended.c')
-        open(mended, 'w').write(text.replace(was, now))
-        c = [mended if f == f'{src}/pt2_replayer.c' else f for f in c]
-        subprocess.run(['gcc', '-DNDEBUG', '-O2', '-w', f'-I{src}', *c, *flags, '-lm', '-o', exe], check=True)
-    return exe
+class Hands:
+    """Keys and a mouse for the one window of the X display `name`."""
+
+    def __init__(self, name):
+        self.x, self.t = ctypes.CDLL('libX11.so.6'), ctypes.CDLL('libXtst.so.6')
+        self.x.XOpenDisplay.restype = ctypes.c_void_p
+        self.d = ctypes.c_void_p(self.x.XOpenDisplay(name.encode()))
+        self.x.XStringToKeysym.restype = self.x.XDefaultRootWindow.restype = ctypes.c_ulong
+
+    def _do(self, event, *args, wait):
+        getattr(self.t, event)(self.d, *args, ctypes.c_ulong(0))
+        self.x.XFlush(self.d)
+        time.sleep(wait)
+
+    def focus(self):
+        """There is no window manager to give a window the keys. (One that is not shown yet would be an X error, and the end.)"""
+        self.x.XSetErrorHandler(QUIET)
+        one, two, all_, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        self.x.XQueryTree(self.d, ctypes.c_ulong(self.x.XDefaultRootWindow(self.d)), ctypes.byref(one), ctypes.byref(two), ctypes.byref(all_), ctypes.byref(n))
+        for i in range(n.value):
+            self.x.XSetInputFocus(self.d, ctypes.c_ulong(all_[i]), 1, ctypes.c_ulong(0))
+        self.x.XSync(self.d, 0)
+
+    def key(self, name):
+        code = self.x.XKeysymToKeycode(self.d, ctypes.c_ulong(self.x.XStringToKeysym(name.encode())))
+        for down in (1, 0):
+            self._do('XTestFakeKeyEvent', code, down, wait=0.08)
+
+    def click(self, x, y):
+        """At a place of the Amiga's screen, from its corner: one count of the mouse is one of its pixels."""
+        for dx, dy in ((-8, -8),) * 60 + ((8, 0),) * (x // 8) + ((x % 8, 0),) + ((0, 8),) * (y // 8) + ((0, y % 8),):
+            self._do('XTestFakeRelativeMotionEvent', dx, dy, wait=0.012)
+        time.sleep(0.1)
+        for down in (1, 0):
+            self._do('XTestFakeButtonEvent', 1, down, wait=0.12)
+
+
+QUIET = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda *_: 0)
+
+
+class ProTracker:
+    """PT2.3D's variables in the memory of FS-UAE, process `pid`, a child of ours. The offsets are in the program's
+    second hunk (flowfuzz.py PT, amiga_hunks); CODE is a run of it that holds no address, and where it stands."""
+    CODE, AT = bytes.fromhex('2aae0004660e42ae000a70013b4000043d40000e302e00103b400006'), 0x13D2E
+    SONG, SAMPLES, MODE = 0x15844, 0x15848, 0x15726
+    NAMED = 0x540             # an instruction's operand: the address of SONG, as the Amiga has it
+
+    def __init__(self, pid):
+        self.mem, self.at = os.open(f'/proc/{pid}/mem', os.O_RDONLY), None
+        for line in open(f'/proc/{pid}/maps'):
+            a, b = (int(x, 16) for x in line.split()[0].split('-'))
+            if 'rw' in line.split()[1] and 1 << 19 <= b - a <= 1 << 28:
+                with contextlib.suppress(OSError):
+                    k = os.pread(self.mem, b - a, a).find(self.CODE)
+                    if k >= 0:
+                        self.at = a + k - self.AT
+                        self.zero = self.at + self.SONG - int.from_bytes(self.read(self.NAMED, 4), 'big')     # the Amiga's address 0
+                        return
+
+    def read(self, offset, n):
+        return os.pread(self.mem, n, self.at + offset)
+
+    def at_pointer(self, offset, n):
+        return os.pread(self.mem, n, self.zero + int.from_bytes(self.read(offset, 4), 'big'))
+
+    def holds(self, module):
+        """Whether the module is loaded: its patterns, and the end of its last sample."""
+        n = 1084 + 1024 * (1 + max(module[952:1080]))
+        sizes = [2 * int.from_bytes(module[42 + 30 * i:44 + 30 * i], 'big') for i in range(31)]
+        last = max((i for i in range(31) if sizes[i] > 2), default=None)
+        if self.at_pointer(self.SONG, n)[1084:] != module[1084:n]:
+            return False
+        end = n + sum(sizes)
+        return last is None or end > len(module) or self.at_pointer(self.SAMPLES + 4 * last, sizes[last])[2:] == module[end - sum(sizes[last:]):][2:sizes[last]]
+
+    def plays(self):
+        return self.read(self.MODE, 4) == b'patp'
+
+
+TAP = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+/* FS-UAE's sound, 16-bit stereo, on its way into OpenAL. (Its other stream, of 44100 Hz, is the CD's.) */
+void alBufferData(unsigned buffer, int format, const void *data, int size, int rate)
+{
+    static void (*next)(unsigned, int, const void *, int, int);
+    static FILE *to;
+    if (!next) next = dlsym(RTLD_NEXT, "alBufferData"), to = fopen(getenv("TAP"), "wb");
+    if (format == 0x1103 && rate == 48000) fwrite(data, 1, size, to), fflush(to);
+    next(buffer, format, data, size, rate);
+}
+"""
+
+
+def build_tap():
+    so = os.path.join(WORK, 'fs-uae-tap.so')
+    if not os.path.exists(so):
+        subprocess.run(['gcc', '-shared', '-fPIC', '-O2', '-x', 'c', '-', '-o', so], input=TAP.encode(), check=True)
+    return so
+
+
+def until(what, seconds, every=0.05):
+    """`what()` as soon as it is true, or what it is after `seconds`."""
+    t0 = time.time()
+    while not (is_ := what()) and time.time() - t0 < seconds:
+        time.sleep(every)
+    return is_
+
+
+def record_amiga(song, p, seconds, work):
+    """As `record`, by ProTracker in FS-UAE."""
+    module, raw = open(song, 'rb').read(), f'{work}/out.raw'
+    for d in ('home', 'pt/S', 'mods'):
+        os.makedirs(f'{work}/{d}')
+    for f in p['files']:
+        shutil.copy(f, f'{work}/pt/')
+    open(f'{work}/pt/S/Startup-Sequence', 'w').write('PT2.3D\n')
+    open(f'{work}/mods/mod.t', 'wb').write(module)
+    # MAZ2: is the modules' path in PT.CONFIG-00, as it came
+    open(f'{work}/a.fs-uae', 'w').write(
+        f'[config]\nbase_dir={work}/home\namiga_model=A1200\nkickstart_file=internal\nhard_drive_0={work}/pt\nhard_drive_0_label=PT\n'
+        f'hard_drive_0_priority=1\nhard_drive_1={work}/mods\nhard_drive_1_label=MAZ2\nhard_drive_1_priority=-128\nfloppy_drive_volume=0\n'
+        f'fullscreen=0\nwindow_width=752\nwindow_height=572\nvideo_sync=0\naudio_frequency={RATE}\nstereo_separation=100\n'
+        'joystick_port_0=mouse\njoystick_port_1=none\ninitial_input_grab=1\n')
+    said, tell, uae = False, os.pipe(), None
+    x = subprocess.Popen(['Xvfb', '-displayfd', str(tell[1]), '-screen', '0', '760x580x24'], pass_fds=[tell[1]], stderr=subprocess.DEVNULL)
+    try:
+        os.close(tell[1])
+        display = ':' + os.read(tell[0], 16).decode().strip()
+        env = dict(quiet_env(f'{work}/home', ''), DISPLAY=display, SDL_VIDEODRIVER='x11', ALSOFT_DRIVERS='null', LP_NUM_THREADS='2', LD_PRELOAD=build_tap(), TAP=raw)
+        with open(f'{work}/log.txt', 'w') as log:
+            uae = subprocess.Popen(['fs-uae', f'{work}/a.fs-uae'], env=env, stdout=log, stderr=subprocess.STDOUT, cwd=work)
+        pt = until(lambda: (lambda s: s if s.at else os.close(s.mem))(ProTracker(uae.pid)), 30, 0.3)
+        time.sleep(2.5)                                     # it draws its screen
+        hands = Hands(display)
+        hands.focus()
+        for _ in range(4):                                  # a click can come before it listens
+            hands.key('Escape')                             # back to the main screen
+            for place, wait in (((212, 39), 0.8), ((198, 6), 1.5), ((60, 48), 0)):       # Disk Op., Load Module, the file
+                hands.click(*place)
+                time.sleep(wait)
+            if until(lambda: pt.holds(module), 5):
+                break
+        else:
+            raise RuntimeError('ProTracker did not load it')
+        time.sleep(1)
+        hands.key('Alt_R')
+        said = until(pt.plays, 3, 0.001)
+        begun = os.path.getsize(raw)
+        until(lambda: os.path.getsize(raw) >= begun + (seconds + TAIL) * RATE * 4 or uae.poll() is not None, seconds + TAIL + 20)
+    finally:
+        for child in (uae, x):
+            if child:
+                child.kill(), child.wait()
+        os.close(tell[0])
+    with open(raw, 'rb') as f:
+        f.seek(max(0, begun // 4 - int(LEAD * RATE)) * 4)
+        pcm = f.read(int((LEAD + seconds + TAIL) * RATE) * 4)
+    near, far = 1 - WIDTH, WIDTH
+    out = subprocess.run(['ffmpeg', '-v', 'error', '-f', 's16le', '-ar', str(UAE_RATE), '-ac', '2', '-i', '-', '-af',
+                          f'pan=stereo|c0={near}*c0+{far}*c1|c1={far}*c0+{near}*c1', '-ar', str(RATE), '-f', 'f32le', '-'],
+                         input=pcm, capture_output=True, check=True).stdout
+    return array.array('f', out), said
 
 
 def record(song, key, seconds):
@@ -114,31 +271,24 @@ def record(song, key, seconds):
     work = tempfile.mkdtemp(prefix=f'orig-{key}-', dir=WORK)
     home, raw = f'{work}/home', f'{work}/out.raw'
     try:
+        if p['format'] == 'mod':
+            return record_amiga(song, p, seconds, work)
         os.makedirs(home)
-        if key == 'pt2':
-            # Amiga 1200 output, and the stereo mod2taud writes: a hard side at 1/8 of the way across
-            # Samples past 64 kB play whole, as on an Amiga, whose lengths are words (AUDxLEN); the clone cuts them by default
-            ini = open(f'{REF}/pt2-clone/release/other/protracker.ini').read()
-            open(f'{work}/protracker.ini', 'w').write(ini.replace('STEREOSEPARATION=20', 'STEREOSEPARATION=75')
-                                                           .replace('64K_LIMIT=TRUE', '64K_LIMIT=FALSE'))
-            shutil.copy(song, f'{work}/t.mod')
-            cmd = [build_pt2(), 't.mod']
-        else:
-            os.makedirs(f'{work}/c')
-            for f in p['files']:
-                shutil.copy(f, f'{work}/c/')
-            for f, change in p.get('set', {}).items():
-                path = f'{work}/c/{f}'
-                was = open(path, 'rb').read()
-                open(path, 'wb').write(change(was))
-            shutil.copy(song, f"{work}/c/{p['as_']}")
-            with open(f'{work}/d.conf', 'w') as f:
-                f.write('[sdl]\noutput=texture\nfullscreen=false\n[dosbox]\nmemsize=16\nstartup_verbosity=quiet\n'
-                        f"[cpu]\ncputype={p['cpu']}\ncpu_cycles={p['cycles']}\ncpu_cycles_protected={p['cycles']}\n"
-                        f'[mixer]\nrate={RATE}\nblocksize={BLOCK}\nprebuffer=100\ncompressor=off\ncrossfeed=off\nreverb=off\n'
-                        f"chorus=off\ndenoiser=off\n{p['conf']}[autoexec]\nmount c {work}/c\nc:\n" + '\n'.join(p['run']) + '\n')
-            cmd = ['dosbox', '--noprimaryconf', '--nolocalconf', '--conf', f'{work}/d.conf']
-        said, until = None, p['start'] + seconds + TAIL
+        os.makedirs(f'{work}/c')
+        for f in p['files']:
+            shutil.copy(f, f'{work}/c/')
+        for f, change in p.get('set', {}).items():
+            path = f'{work}/c/{f}'
+            was = open(path, 'rb').read()
+            open(path, 'wb').write(change(was))
+        shutil.copy(song, f"{work}/c/{p['as_']}")
+        with open(f'{work}/d.conf', 'w') as f:
+            f.write('[sdl]\noutput=texture\nfullscreen=false\n[dosbox]\nmemsize=16\nstartup_verbosity=quiet\n'
+                    f"[cpu]\ncputype={p['cpu']}\ncpu_cycles={p['cycles']}\ncpu_cycles_protected={p['cycles']}\n"
+                    f'[mixer]\nrate={RATE}\nblocksize={BLOCK}\nprebuffer=100\ncompressor=off\ncrossfeed=off\nreverb=off\n'
+                    f"chorus=off\ndenoiser=off\n{p['conf']}[autoexec]\nmount c {work}/c\nc:\n" + '\n'.join(p['run']) + '\n')
+        cmd = ['dosbox', '--noprimaryconf', '--nolocalconf', '--conf', f'{work}/d.conf']
+        said, end = None, p['start'] + seconds + TAIL
         with open(f'{work}/log.txt', 'w') as log:
             dos = subprocess.Popen(cmd, env=quiet_env(home, raw), stdout=log, stderr=subprocess.STDOUT, cwd=work)
         t0 = time.time()
@@ -146,18 +296,18 @@ def record(song, key, seconds):
             if p.get('playing'):
                 time.sleep(p['start'] + 0.7)
                 said = screen_says(dos.pid, p['playing'])
-            while time.time() - t0 < until + 20 and dos.poll() is None:
+            while time.time() - t0 < end + 20 and dos.poll() is None:
                 have = os.path.getsize(raw) if os.path.exists(raw) else 0
-                if have >= until * RATE * (4 if key == 'pt2' else 8):
+                if have >= end * RATE * 8:
                     break
                 time.sleep(0.05)
         finally:
             dos.kill(), dos.wait()
-        a = array.array('h' if key == 'pt2' else 'f')
+        a = array.array('f')
         with open(raw, 'rb') as f:
             f.seek(int(max(0.0, p['start'] - LEAD) * RATE) * 2 * a.itemsize)
-            a.frombytes(f.read(int((until - max(0.0, p['start'] - LEAD)) * RATE) * 2 * a.itemsize))
-        return array.array('f', (x / 32768 for x in a)) if key == 'pt2' else a, said
+            a.frombytes(f.read(int((end - max(0.0, p['start'] - LEAD)) * RATE) * 2 * a.itemsize))
+        return a, said
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -195,8 +345,9 @@ def main():
                 continue
             if a.force or f'{f}/{name}.{key}' not in index:
                 jobs.append((f, name, key))
-    if any(k == 'pt2' for *_, k in jobs):
-        build_pt2()
+
+    if any(f == 'mod' for f, *_ in jobs):
+        build_tap()                     # once, not in every thread
 
     def one(job):
         f, name, key = job
@@ -207,7 +358,7 @@ def main():
         exe = hashlib.sha256(open(PROGRAMS[key]['exe'], 'rb').read()).hexdigest()[:16]
         peak = max(max(samples), -min(samples)) if samples else 0.0
         return dict(program=PROGRAMS[key]['name'], sha256=exe, song=hashlib.sha256(open(song, 'rb').read()).hexdigest()[:16],
-                    lead=LEAD if PROGRAMS[key]['start'] > LEAD else PROGRAMS[key]['start'], seconds=round(len(samples) / 2 / RATE, 2),
+                    lead=LEAD, seconds=round(len(samples) / 2 / RATE, 2),
                     playing=said, peak=round(peak, 4))
 
     t0, done = time.time(), 0

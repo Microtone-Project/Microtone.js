@@ -1,10 +1,10 @@
 {
- "commit": "3d9174979d",
- "date": "2026-12-28",
+ "commit": "d042b9e459-dirty",
+ "date": "2026-12-29",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
   "it214sb": "Impulse Tracker 2.14p3 (plain Sound Blaster driver)",
-  "pt2": "pt2-clone",
+  "pt23d": "ProTracker 2.3D",
   "st3gus": "Scream Tracker 3.21 (Gravis)",
   "st3sb": "Scream Tracker 3.21 (Sound Blaster)",
   "ft2": "FastTracker 2.09"
@@ -1579,179 +1579,95 @@
    "since": "9385b1fe4f"
   },
   "mod/AmigaLimitsFinetune.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.1,
-    0.1
-   ],
-   "spectral": [
-    0.95,
-    0.999
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/ArpWraparound.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "approximate",
    "level": [
-    1.4,
-    0.86
+    0.17,
+    0.15
    ],
    "spectral": [
-    0.979,
-    0.927
+    0.938,
+    0.996
+   ],
+   "lagMs": 0,
+   "since": "d042b9e459-dirty"
+  },
+  "mod/ArpWraparound.mod": {
+   "program": "pt23d",
+   "verdict": "approximate",
+   "level": [
+    1.07,
+    0.76
+   ],
+   "spectral": [
+    0.975,
+    0.921
    ],
    "lagMs": 0,
    "since": "1cc4ddada7"
   },
   "mod/DelayBreak.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.77,
-    0.51
+    0.64,
+    0.44
    ],
    "spectral": [
-    0.987,
-    0.996
+    0.986,
+    0.995
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
   },
   "mod/InstrDelay.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    1.2,
-    0.52
+    1.62,
+    1.01
    ],
    "spectral": [
-    0.997,
-    0.999
+    0.993,
+    0.995
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "mod/InstrSwapRetrigger.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.32,
-    0.3
+    0.55,
+    0.95
    ],
    "spectral": [
-    1,
-    1
+    0.998,
+    0.996
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
   "mod/NoteDelay-NextRow.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "approximate",
    "level": [
-    1.42,
-    0.71
+    1.48,
+    0.65
    ],
    "spectral": [
-    0.856,
-    0.989
+    0.847,
+    0.99
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
   },
   "mod/PTInstrSwap.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.22,
-    0.22
-   ],
-   "spectral": [
-    1,
-    1
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PTInstrVolume.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0,
-    0
-   ],
-   "spectral": [
-    1,
-    1
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PTOffsetRetrigger.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.54,
-    0.49
-   ],
-   "spectral": [
-    0.994,
-    0.993
-   ],
-   "lagMs": 0,
-   "since": "a8a8c8c763"
-  },
-  "mod/PTRetrigger.mod": {
-   "program": "pt2",
-   "verdict": "approximate",
-   "level": [
-    3.87,
-    1.41
-   ],
-   "spectral": [
-    0.968,
-    0.992
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PTStoppedSwap.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.66,
-    0.44
-   ],
-   "spectral": [
-    0.994,
-    0.999
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PTSwapEmpty.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.39,
-    0.49
-   ],
-   "spectral": [
-    0.993,
-    0.994
-   ],
-   "lagMs": 0,
-   "since": "a8a8c8c763"
-  },
-  "mod/PTSwapNoLoop.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.29,
-    0.26
+    0.16,
+    0.15
    ],
    "spectral": [
     0.999,
@@ -1760,11 +1676,81 @@
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
-  "mod/PatLoop-Break.mod": {
-   "program": "pt2",
+  "mod/PTInstrVolume.mod": {
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.34,
+    0.02,
+    0
+   ],
+   "spectral": [
+    0.993,
+    1
+   ],
+   "lagMs": -10,
+   "since": "9385b1fe4f"
+  },
+  "mod/PTOffsetRetrigger.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.92,
+    0.85
+   ],
+   "spectral": [
+    0.993,
+    0.992
+   ],
+   "lagMs": 0,
+   "since": "a8a8c8c763"
+  },
+  "mod/PTRetrigger.mod": {
+   "program": "pt23d",
+   "verdict": "approximate",
+   "level": [
+    4.34,
+    2.03
+   ],
+   "spectral": [
+    0.957,
+    0.984
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/PTStoppedSwap.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.76,
+    0.43
+   ],
+   "spectral": [
+    0.989,
+    0.997
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/PTSwapEmpty.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.92,
+    0.67
+   ],
+   "spectral": [
+    0.987,
+    0.991
+   ],
+   "lagMs": 0,
+   "since": "a8a8c8c763"
+  },
+  "mod/PTSwapNoLoop.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.26,
     0.26
    ],
    "spectral": [
@@ -1774,68 +1760,12 @@
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
-  "mod/PatternDelaysRetrig.mod": {
-   "program": "pt2",
+  "mod/PatLoop-Break.mod": {
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.95,
-    0.92
-   ],
-   "spectral": [
-    0.995,
-    0.996
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PatternJump.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.4,
-    0.36
-   ],
-   "spectral": [
-    0.993,
-    0.993
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PortaSmpChange.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.79,
-    0.57
-   ],
-   "spectral": [
-    0.998,
-    0.999
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PortaSwapPT.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.65,
-    0.69
-   ],
-   "spectral": [
-    0.995,
-    0.996
-   ],
-   "lagMs": 0,
-   "since": "9385b1fe4f"
-  },
-  "mod/PortaTarget.mod": {
-   "program": "pt2",
-   "verdict": "pass",
-   "level": [
-    0.14,
-    0.14
+    0.55,
+    0.29
    ],
    "spectral": [
     0.997,
@@ -1844,54 +1774,124 @@
    "lagMs": 0,
    "since": "9385b1fe4f"
   },
-  "mod/TempoChange.mod": {
-   "program": "pt2",
+  "mod/PatternDelaysRetrig.mod": {
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.4,
-    0.41
+    1.03,
+    1.01
    ],
    "spectral": [
-    0.999,
-    1
+    0.994,
+    0.994
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/PatternJump.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.38,
+    0.34
+   ],
+   "spectral": [
+    0.995,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/PortaSmpChange.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    1.09,
+    0.69
+   ],
+   "spectral": [
+    0.992,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/PortaSwapPT.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.55,
+    0.56
+   ],
+   "spectral": [
+    0.994,
+    0.995
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/PortaTarget.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.07,
+    0.07
+   ],
+   "spectral": [
+    0.998,
+    0.998
+   ],
+   "lagMs": 0,
+   "since": "9385b1fe4f"
+  },
+  "mod/TempoChange.mod": {
+   "program": "pt23d",
+   "verdict": "pass",
+   "level": [
+    0.93,
+    0.32
+   ],
+   "spectral": [
+    0.993,
+    0.999
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
   },
   "mod/VibratoReset.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    1.49,
-    1.12
+    1.52,
+    1.14
    ],
    "spectral": [
     0.962,
-    0.991
+    0.99
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
   },
   "mod/finetune.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
-    0.96,
-    1.02
+    0.98,
+    1.04
    ],
    "spectral": [
-    0.995,
-    0.986
+    0.992,
+    0.982
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
   },
   "mod/ptoffset.mod": {
-   "program": "pt2",
+   "program": "pt23d",
    "verdict": "pass",
    "level": [
     0.27,
-    0.22
+    0.14
    ],
    "spectral": [
     0.998,

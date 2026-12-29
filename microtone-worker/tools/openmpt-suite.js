@@ -68,9 +68,7 @@ export const DOC = join(REPO, "OPENMPT_TEST_SUITE.md");
 export const ORIGINALS_AT = join(WORKER, "test/openmpt/originals.json");
 export const FORMATS = ["mod", "s3m", "xm", "it"];
 // Who decides a format's verdicts, for the gate and the page: the ORIGINAL
-// tracker's recordings (openmpt-originals.js) or libopenmpt. One format at a
-// time (the user, 2026-12-24): Scream Tracker 3's cannot judge the tests that
-// cancel two lanes yet, nor pt2-clone's the lags of 10 to 60 ms.
+// tracker's recordings (openmpt-originals.js) or libopenmpt.
 export const JUDGE = { mod: "original", s3m: "original", xm: "original", it: "original" };
 /** A test's record by the judge of its format ("original" wants a recording).
  *  notes.json `beyond` names the tests that turn on something the program we
@@ -287,8 +285,8 @@ export async function renderTaud(taud, seconds, { tempoScale = 1, gains = null }
   setRandomSource(makeSeededRandom(414));
   const eng = new TaudEngine();
   loadIntoEngine(eng, doc, 0);
-  // A MOD is converted for an Amiga 500, whose output is dull. Neither what we
-  // recorded nor libopenmpt has that filter, and which Amiga is a listener's
+  // A MOD is converted for an Amiga 500, whose output is dull. Neither the
+  // recordings nor libopenmpt have that filter, and which Amiga is a listener's
   // setting, as its stereo width is.
   const ts = eng.playheads[0].trackerState;
   if (ts.interpolationMode === INTERP_A500) ts.interpolationMode = INTERP_A1200;
@@ -634,7 +632,7 @@ export function renderDoc(results, notes, originals = null) {
   L.push("The thresholds judge sound, not bits: the Taud engine resamples, ramps and dithers in its own way, and the suite itself asks for correct playback, not identical output.", "");
   if (originals) {
     L.push("### Against the original trackers", "");
-    L.push(`libopenmpt is not always right, so each test is also compared with the program it is about, recorded without a display: ${Object.values(originals.programs).filter((x, i, a) => a.indexOf(x) === i).sort().join("; ")}. The DOS programs run in DOSBox; there is no Amiga here, so ProTracker is 8bitbubsy's clone of it. The recordings are not published. Where a program was recorded in two set-ups the nearer counts; both sides are looped, since the originals never stop, and high-passed at 30 Hz.`, "");
+    L.push(`libopenmpt is not always right, so each test is also compared with the program it is about, recorded without a display: ${Object.values(originals.programs).filter((x, i, a) => a.indexOf(x) === i).sort().join("; ")}. The DOS programs run in DOSBox, ProTracker on an Amiga 1200 of FS-UAE's. The recordings are not published. Where a program was recorded in two set-ups the nearer counts; both sides are looped, since the originals never stop, and high-passed at 30 Hz.`, "");
     L.push("The programs mix as they did in their day (ramps that swallow a 3 ms click, a Sound Blaster that knows only left and right, no interpolation), so a miss may be the mixer's and not the song's; the notes say where that is known.", "");
     const by = (j) => FORMATS.filter((f) => JUDGE[f] === j).map((f) => f.toUpperCase());
     const listed = (f) => f.join(", ").replace(/, ([^,]*)$/, " and $1");

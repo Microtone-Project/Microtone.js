@@ -14,7 +14,7 @@ Limits:
 How it converts:
     A module ProTracker itself could have made (plays_as_protracker) is PLAYED,
     row by row in the order ProTracker plays it, one model of its replayer's
-    channel a lane (PTChannel, after pt2-clone), and every Taud cell says what
+    channel a lane (PTChannel), and every Taud cell says what
     the lane needs to be where the channel is: period limits, the sample
     pointer 9xx moves, swaps by a lone sample number, retriggers and glides
     included (TAUD_CONVERSION_NOTES.md §2 has the rules and their reasons).
@@ -287,7 +287,7 @@ def period_to_taud_note(period: int) -> float:
 
 def pt_vibrato_s_arg(x: int) -> int:
     """The S $3 argument for ProTracker's vibrato waveform E4x. Its vibrato
-    bends the pitch DOWN first (pt2-clone vibrato2, PT 1.1b mt_Vibrato2: the
+    bends the pitch DOWN first (mt_Vibrato2, ProTracker_v1.1b.s:574: the
     offset is added to the PERIOD in the first half-cycle), so every shape is
     Taud's half a cycle on: sine down first, the ramp down from the middle
     line, the square from the trough. $3 is a square too — ProTracker has no
@@ -327,7 +327,7 @@ def encode_effect(cmd: int, arg: int) -> tuple:
             return (TOP_S, 0xB000 | (x << 8), None, None)
         if sub == 0x7:
             # Tremolo waveform → S $4x. ProTracker's tremolo goes up first, as
-            # Taud's; its $3 is a square, as its $2 (pt2-clone tremolo).
+            # Taud's; its $3 is a square, as its $2 (mt_Tremolo2).
             return (TOP_S, lfo_s_arg(4, LFO_SQUARE if (x & 3) == 3 else x & 3, (x & 4) != 0), None, None)
         if sub == 0x8:
             # Coarse pan (4-bit): nibble 0..15 across the whole 0..255.
@@ -470,8 +470,8 @@ def resolve_pt_recalls(patterns: list, order_list: list, n_channels: int) -> Non
 # hangs on what the channel was left doing: the period it stands at, a tone
 # portamento's target, the sample the last number chose, the offset 9xx left in
 # its start address, and the loop Paula reads next. So the converter plays the
-# song through a model of that channel (after pt2-clone's pt2_replayer.c, whose
-# routines the comments name) and writes the Taud cell that gives the same
+# song through a model of that channel (the comments name ProTracker's routines
+# and variables, as ProTracker_v1.1b.s has them) and writes the Taud cell that gives the same
 # result, with TaudLane keeping what Taud's own lane then stands at.
 
 PAULA_PAL = 3546895         # Hz: bytes a second = this / period
@@ -571,7 +571,7 @@ def plays_as_protracker(mod: dict) -> bool:
 
 
 def pt_period(note: int, finetune: int) -> int:
-    """setPeriod: the note's place in the table, read in the finetune's row."""
+    """mt_SetPeriod: the note's place in the table, read in the finetune's row."""
     for i, p in enumerate(PT_PERIODS[0]):
         if note >= p:
             return PT_PERIODS[finetune][i]
@@ -694,7 +694,7 @@ class PTChannel:
 
     # ── the sample ──
     def _load(self, inst: int) -> None:
-        """playVoice: a sample number, with or without a note."""
+        """mt_PlayVoice: a sample number, with or without a note."""
         self.smp = inst
         s = self.samples[inst - 1] if inst <= len(self.samples) else None
         self.start, self.ft = 0, s.finetune if s else 0
@@ -702,7 +702,7 @@ class PTChannel:
         self.len = (s.src_loop[1] if s.src_loop[0] else s.src_len) if s else 0
 
     def _offset(self) -> None:
-        """sampleOffset: moves n_start on, or leaves one word."""
+        """mt_SampleOffset: moves n_start on, or leaves one word."""
         if self.off < self.len:
             self.len -= self.off
             self.start += self.off
@@ -710,7 +710,7 @@ class PTChannel:
             self.len = 2
 
     def _set_loop(self) -> None:
-        """setDMA: what Paula reads once the present run is over."""
+        """mt_SetDMA: what Paula reads once the present run is over."""
         s = self.samples[self.smp - 1] if 0 < self.smp <= len(self.samples) else None
         if s is None or s.src_len == 0:
             self.loop = (self.smp, 0, 0)
@@ -755,7 +755,7 @@ class PTChannel:
         self.tick = tick
         old_vol = self.vol
 
-        # ── playVoice, tick 0 ──
+        # ── mt_PlayVoice, tick 0 ──
         if row.inst:
             self._load(row.inst)
         if sub == 0x5:
@@ -785,7 +785,7 @@ class PTChannel:
         if strike:
             self._strike()
             if cmd == 0x9 and strict:
-                self._offset()          # setPeriod runs the command a second time
+                self._offset()          # mt_SetPeriod runs the command a second time
         if not strict and cmd == 0x9:
             self.start, self.len = 0, 0
         if row.vol_set >= 0:
@@ -991,7 +991,7 @@ class PTChannel:
         return max(1, min(0xFFFF, half_up(self.porta * 4096 / math.log(2) / max(1, self.per))))
 
     def _bend(self, by: int) -> None:
-        """portaUp, portaDown."""
+        """mt_PortaUp, mt_PortaDown."""
         self.per += by
         if self.strict:
             self.per = (max if by < 0 else min)(self.per, PERIOD_MIN if by < 0 else PERIOD_MAX)
@@ -1055,7 +1055,7 @@ class PTChannel:
         return True
 
     def _retrigger(self, cell, hits: list, strike: bool, speed: int) -> None:
-        """E9x (retrigNote): from n_start, on every tick the parameter divides
+        """E9x (mt_RetrigNote): from n_start, on every tick the parameter divides
         — the row's first among them, unless a note is struck on it. Q counts
         on from row to row instead, so the first strike of a row is written as
         a note, which starts the count again, and Q gives the rest."""
@@ -1154,7 +1154,7 @@ class PTChannel:
             if cmd == 0x4:
                 self.vib = [arg >> 4 or self.vib[0], arg & 0xF or self.vib[1]]
             sp = lfo_speed_byte(self.vib[0], still, ticks)
-            # vibrato2: 255 × depth ÷ 128 periods to each side.
+            # mt_Vibrato2: 255 × depth ÷ 128 periods to each side.
             dp = period_depth(255 * self.vib[1] / 128, period)
             if (cmd == 0x6 and self._slides_as_nibble(arg, reps)
                     and (lane.hu == (sp, dp) or not (sp and dp))):
@@ -1242,10 +1242,10 @@ def _ft2_reading(held: list, grids: list, cue: int, row: int, n_channels: int) -
 
 
 def settle_row_delays(grids: list, n_channels: int, strict: bool = True) -> None:
-    """In-place: one EEx a row, the last (patternDelay: a later channel's
+    """In-place: one EEx a row, the last (mt_PatternDelay: a later channel's
     replaces it, EE0 included), where Taud takes the first; and, ProTracker's
     alone, beside a pattern break the row after its target, the target itself
-    being skipped (tickReplayer steps the row once more when the delay is over)."""
+    being skipped (mt_music steps the row once more when the delay is over)."""
     for grid in grids:
         for r in range(PATTERN_ROWS):
             cells = [col[r] for col in grid[:n_channels]]

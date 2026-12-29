@@ -404,8 +404,8 @@ def resolve_row_jumps(grid, rows: int, jump: int, brk: int,
     the last one winning — and differently:
 
     - ProTracker and FastTracker 2 (`break_resets`): Bxx sets the order AND
-      resets the break row to 0; Dxx sets the break row (pt2_replayer.c
-      positionJump/patternBreak, ft2_replayer.c the same). The row is the
+      resets the break row to 0; Dxx sets the break row (mt_PositionJump and
+      mt_PatternBreak; FT2.EXE 2.09 cs:08AB, 08D8). The row is the
       LAST of the B/D commands; the order the last B.
     - Scream Tracker 3 and Impulse Tracker: Bxx sets the order, Cxx the row,
       independently (Schism effects.c FX_POSITIONJUMP / FX_PATTERNBREAK).
@@ -684,9 +684,9 @@ def rows_impulsetracker(cmds, orders: list, lengths: dict, first: int = 0):
 
 
 def rows_fasttracker(cmds, order: list, lengths: dict, restart=None):
-    """FastTracker 2 (FT2.EXE 2.09 cs:08AB, 08D8, 0A17, 0A9B, 1342;
-    ft2_replayer.c positionJump, patternBreak, patternLoop, patternDelay,
-    getNextPos). `order` lists the orders that play, `lengths` their rows,
+    """FastTracker 2 (FT2.EXE 2.09 cs:08AB, 08D8, 0A17, 0A9B, 1342:
+    positionJump, patternBreak, patternLoop, patternDelay, getNextPos in its
+    listing). `order` lists the orders that play, `lengths` their rows,
     `restart` the one the song goes back to (the first).
 
     The row a pattern loop goes back to and the row a break names are ONE
@@ -1757,7 +1757,7 @@ class TremoloRamp:
     ProTracker's ramp climbs from the volume for half its cycle and falls from
     the volume for the other; and it reads the VIBRATO's position where it means
     its own (mt_tre_rampdown, ProTracker_v1.1b_CIA.s:837; FastTracker 2 took it
-    over, ft2_replayer.c:2012, heard in 2.09: TremoloVibrato.xm), so both halves
+    over, FT2.EXE cs:0D61, heard in 2.09: TremoloVibrato.xm), so both halves
     run backwards while the vibrato stands past half its cycle, where the last
     4xy may have left it. Each half is one of Taud's two ramps, up from the
     middle line or down from the crest: a row says the one that comes nearer to

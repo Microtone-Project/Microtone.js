@@ -531,8 +531,8 @@ def decode_volcol_xm(vc: int, amiga_mode: bool = False, speed: int = 6, reps: in
     if 0xB0 <= vc <= 0xBF:
         return COL_EMPTY, None, None        # vibrato: build_pattern_xm, from cell.vib
     if 0xC0 <= vc <= 0xCF:
-        # Set panning: FT2 sets the pan to nybble << 4 (ft2-clone
-        # handleVolColumnEffects), so CF is $F0, not hard right.
+        # Set panning: FT2 sets the pan to nybble << 4 (v_SetPan,
+        # cs:0890), so CF is $F0, not hard right.
         return COL_EMPTY, nybble << 4, None
     if 0xD0 <= vc <= 0xDF:
         return COL_EMPTY, None, None  # pan slide left: consumed via pan_override below
@@ -548,7 +548,7 @@ def decode_volcol_xm(vc: int, amiga_mode: bool = False, speed: int = 6, reps: in
 def _xm_volcol_pan_override(vc: int, speed: int = 6, reps: int = 0, lost: int = 0):
     """Returns (pan_sel, pan_value) for vol-col D/E pan slides, or None."""
     if vc == 0xD0:
-        # FT2 bug (ft2-clone v_PanSlideLeft): a slide left of 0 sets the pan
+        # FT2 bug (v_PanSlideLeft, cs:0E93): a slide left of 0 sets the pan
         # to 0 on every tick but the first. A slide left by the column's
         # largest step does the same: nothing on tick 0, hard left from tick
         # 1. (OpenMPT test suite: PanSlideZero.xm.)
@@ -562,7 +562,7 @@ def _xm_volcol_pan_override(vc: int, speed: int = 6, reps: int = 0, lost: int = 
 
 def ft2_vibrato_s_arg(x: int) -> int:
     """The S $3 argument for FT2's vibrato waveform E4x. FT2's vibrato, as
-    ProTracker's, bends the pitch DOWN first (ft2-clone doVibrato: the offset
+    ProTracker's, bends the pitch DOWN first (doVibrato, cs:0C92: the offset
     goes onto the PERIOD in the first half-cycle), so every shape is Taud's
     half a cycle on: sine down first, the ramp down from the middle line, the
     square from the trough. $3 is a square too (no random). Bit 2 keeps the
@@ -571,9 +571,9 @@ def ft2_vibrato_s_arg(x: int) -> int:
     return lfo_s_arg(3, shape | LFO_HALF, (x & 4) != 0)
 
 
-# FT2's auto-vibrato types as Taud's LFO_WAVE codes (ft2-clone
-# updateVolPanAutoVib, by PITCH; its replayer comments name the ramps by
-# period, its editor by pitch): 0 sine, up first; 1 square, up first, both
+# FT2's auto-vibrato types as Taud's LFO_WAVE codes (cs:118C,
+# which adds the wave to the PERIOD; these are by PITCH, as FT2's editor names
+# the ramps): 0 sine, up first; 1 square, up first, both
 # sides; 2 ramp down from the middle line; 3 ramp up from the middle line.
 XM_AUTOVIB_WAVES = (LFO_SINE, LFO_SQUARE, LFO_RAMP_DOWN | LFO_HALF, LFO_RAMP_UP | LFO_HALF)
 
@@ -705,7 +705,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
         # Fine porta up E1x / down E2x:
         if sub == 0x1:
             # Fine porta up: TOP_F's fine form. FT2 moves the period by x × 4
-            # once (ft2-clone finePitchSlideUp) — the step a tick of 1xx takes,
+            # once (finePitchSlideUp, cs:0934) — the step a tick of 1xx takes,
             # so it scales as 1xx does: × 64/3 in linear songs (1/16 semitone
             # a unit), and x whole ProTracker periods in Amiga songs (FT2's
             # Amiga periods are four times ProTracker's).
@@ -732,7 +732,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
             return (TOP_S, ft2_vibrato_s_arg(val), None, None)
         if sub == 0x7:
             # Tremolo waveform (E7x → S $4x); bit 2 (no restart on a new
-            # note) is Taud's too. $3 is a square, as $2 (ft2-clone tremolo);
+            # note) is Taud's too. $3 is a square, as $2 (tremolo, cs:0CF2);
             # its ramp changes shape from row to row (mark_tremolo_ramps_xm).
             w = val & 3
             return (TOP_S, lfo_s_arg(4, LFO_SQUARE if w == 3 else w, (val & 4) != 0), None, None)
@@ -802,7 +802,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
 
     if cmd == 0x19:
         # Pan slide → a pan-column slide, in azimuth units as FT2's. FT2
-        # reads Pxy its own way (ft2-clone panningSlide): the right nibble
+        # reads Pxy its own way (panningSlide, cs:0DEC): the right nibble
         # wins whenever it is set, every tick after the first, and $F is a
         # speed, never a fine slide — not ST3's D rule.
         by = half_up((arg >> 4 or arg & 0xF) * theirs / ours) if ours else 0
@@ -846,7 +846,7 @@ def encode_effect_xm(cmd: int, arg: int, ch: int = 0, row: int = 0,
 
 # ── Pattern splitting (XM-specific; mirrors it2taud's $02xx policy) ──────────
 
-# FastTracker 2's effect memories (ft2-clone ft2_replayer.c), resolved at
+# FastTracker 2's effect memories (FT2.EXE's lane record), resolved at
 # conversion time: Taud's cohorts differ (D, K and L private where FT2's A, 5
 # and 6 share one; E and F shared where FT2's 1xx and 2xx are private), and
 # some XM recalls have no Taud counterpart at all (A00 converts to nothing).
@@ -895,8 +895,8 @@ def resolve_ft2_recalls(patterns: list, n_channels: int) -> int:
     order. Also resolves the two memories with rules of their own:
 
     * 9xx (sample offset) updates its memory only when a note TRIGGERS beside
-      it — not a key-off, not under a tone portamento (ft2-clone
-      triggerNote); anywhere else FT2 ignores it, so it is dropped. A 900
+      it — not a key-off, not under a tone portamento (triggerNote,
+      cs:0361); anywhere else FT2 ignores it, so it is dropped. A 900
       with nothing remembered is no offset at all, and dropped too.
     * Rxy (multi retrig) remembers each nibble on its own
       (doMultiNoteRetrig: x the volume change, y the speed).
@@ -978,7 +978,7 @@ def resolve_ft2_recalls(patterns: list, n_channels: int) -> int:
 
 def mark_ft2_resets(patterns: list, n_channels: int, instruments: list) -> int:
     """FT2 resets a channel's volume and pan whenever a row carries an
-    instrument number (ft2-clone resetVolumes), to `oldVol` / `oldPan`: the
+    instrument number (resetVolumes, cs:037B), to `oldVol` / `oldPan`: the
     volume and panning of the sample the LAST TRIGGERED note played
     (triggerNote), not of the instrument the row names. Where the row
     triggers a note, that note's sample is the one, and Taud's default pan /
@@ -1107,7 +1107,7 @@ def keep_samples_xm(patterns: list, n_channels: int, instruments: list, ratios: 
 
 def rewrite_delayed_keyoffs(patterns: list, n_channels: int, instruments: list) -> int:
     """A key-off with a note delay (=== beside EDx) is not a key-off in FT2.
-    At the delay tick ft2-clone's noteDelay runs triggerNote(NOTE_OFF) — the
+    At the delay tick FT2's noteDelay (cs:0F07) runs triggerNote(NOTE_OFF) — the
     key-off, which zeroes the volume of an instrument without a volume
     envelope — then resetVolumes if the row names an instrument, then
     triggerInstrument, which CLEARS the key-off, rewinds the envelopes and
@@ -1213,8 +1213,8 @@ def after_ticks(vol: int, steps: tuple) -> int:
 
 class FT2Voice:
     """One channel's mixer voice as FastTracker 2 drives it: whether a sample
-    sounds, and how much of a one-shot is left (ft2_replayer.c triggerNote,
-    preparePortamento, portamento; ft2_audio.c voiceTrigger)."""
+    sounds, and how much of a one-shot is left (triggerNote, cs:026E;
+    preparePortamento, cs:0725; portamento, cs:0C2E; updateVoice, cs:1799)."""
     __slots__ = ('ins', 'smp', 'left', 'period', 'target', 'speed', 'linear',
                  'vol', 'pan', 'old_vol', 'old_pan', 'note', 'off', 'tick', 'fade', 'fade_by',
                  'pan_tick', 'pan_held', 'pan_stop', 'fine', 'drift', 'pos', 'way', 'aimed', 'turn', 'by')
@@ -1754,8 +1754,8 @@ def follow_ft2_voices(patterns: list, n_channels: int, instruments: list, linear
 
 def ft2_pan(p: int) -> int:
     """An FT2 pan position (0…255) as the Taud pan that sounds the same.
-    FT2's law is sqrt((256 − p)/256) left, sqrt(p/256) right (ft2-clone
-    calcPanningTable); Taud's is cos / sin(π · pan / 512). Both keep the
+    FT2's law is sqrt((256 − p)/256) left, sqrt(p/256) right (cs:18FC,
+    its table cs:19A0); Taud's is cos / sin(π · pan / 512). Both keep the
     power constant, so the pan whose angle has the same tangent gives FT2's
     two gains exactly: 128 stays 128, 255 (which FT2 leaves at −24 dB on the
     left) becomes 246. Only SET positions go through it — a slide still
@@ -1949,8 +1949,8 @@ def resolve_ft2_vibrato(patterns: list, n_channels: int, amiga_mode: bool) -> No
     channel: 4xy sets each nibble by itself, the volume column's Ax the speed
     and nothing else — it starts no vibrato — and Bx the depth. With a vibrato
     in both columns the oscillator steps twice a tick (v_Vibrato, then vibrato:
-    both run doVibrato), and what sounds is the second. Read in ft2-clone and
-    measured in FT2 2.09 itself. After mark_clock_xm."""
+    both run doVibrato), and what sounds is the second. Read in FT2 2.09
+    (cs:0E89, 0C7A, 0C92) and measured there. After mark_clock_xm."""
     for ch in range(n_channels):
         speed = depth = 0
         held = None                         # what Taud's H/U memory holds
@@ -2323,7 +2323,7 @@ def compute_keyoff_zero_marks_xm(taud_cue_list: list, chunks: list,
                                  num_xm_channels: int, instruments: list,
                                  active_channels: list) -> dict:
     """Identify key-off cells whose bound XM instrument has the volume envelope
-    DISABLED. FT2's keyOff() (ft2_replayer.c:411-435) zeroes realVol/outVol on
+    DISABLED. FT2's keyOff (cs:0211) zeroes realVol/outVol on
     such key-offs; IT/Schism does not, and the Taud engine follows IT semantics.
     To preserve XM gating without diverging engine behaviour, the converter pairs
     each flagged key-off with `SEL_SET vol=0` in the same row's volume column —
@@ -2404,7 +2404,7 @@ def _xm_envelope_to_taud(env_pts: list, num_pts: int, env_type: int,
 
     XM single-point sustain becomes the SUSTAIN word with start == end, and
     the envelope loop the LOOP word, by FastTracker 2's own rules (FT2.EXE
-    2.09, traced; ft2-clone updateVolPanAutoVib):
+    2.09, traced; updateVolPanAutoVib, cs:0F53):
 
     - The end node and the start node of a loop are one tick to it: a lap is
       end − start ticks, where Taud's and Impulse Tracker's give each a tick
@@ -2750,7 +2750,7 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
             pan_env_sus  = 0
             pan_env      = None
         # p (bit 7): every FT2 note takes its sample's panning at the trigger
-        # (ft2_replayer.c: oldPan = s->panning; outPan = oldPan), envelope or
+        # (cs:0302 oldPan, cs:0387 outPan), envelope or
         # not — and the engine seeds byte 177 only under this bit.
         pan_env_loop |= 0x0080
 
@@ -2787,8 +2787,8 @@ def build_sample_inst_bin_xm(proxies: list) -> tuple:
             inst_bin[base + 121 + k * 2 + 1] = 0x00
 
         # XM has no continuous instrumentwise volume scaler — `s.volume` (0..64)
-        # is purely the per-trigger initial value (FT2 ft2_replayer.c handles
-        # this exactly the same as IT does with sample.vol). So byte 171 (IGV)
+        # is purely the per-trigger initial value (FT2 takes it at
+        # the note, cs:02F7, exactly as IT does sample.vol). So byte 171 (IGV)
         # stays at full unity and byte 196 (DNV) carries the per-instrument
         # default. Pre-2026-05-09 layout folded s.volume into IGV — see
         # terranmon §2350.
@@ -3497,7 +3497,7 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
         sys.exit("error: no active channels found")
 
     # FastTracker 2 has no channel panning: every channel starts centred
-    # (ft2_replayer.c: outPan = 128) and a note takes its SAMPLE's panning
+    # (initVoices, cs:1DA9: pan $80) and a note takes its SAMPLE's panning
     # (the instrument's default pan, byte 177) — 8xx and the volume column's
     # Px move it from there. So the lanes stay at the engine's centre and no
     # row-0 pan SET is written: one would REPLACE the seed of a note struck

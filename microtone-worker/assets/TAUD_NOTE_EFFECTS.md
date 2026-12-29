@@ -1865,7 +1865,7 @@ The mask is indexed against the loop the instrument **declares**, and `Z $Ffxx`
 
 The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical in 1.0C and 1.1B. Because the accumulator is **reset to zero** on overflow rather than reduced by `$80`, the remainder is discarded and the period is exactly `ceil($80 ÷ table_value)` ticks with no jitter — the table was chosen to make that a clean ladder. A tick here is an engine tick, so the step rate does **not** scale with the song's speed: a slower song simply spends more ticks per row and steps more often within it. The ticks to count are the ones the two commands run on: five of the six in a row at speed 6.
 
-**Which ticks.** ProTracker answers this in two ways. The tracker itself, 1.1B as well as the later 2.3D, runs the invert loop on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine it published for games and demos runs it on every tick, a fifth faster at speed 6. Taud follows the tracker, since that is what the author of a module heard; OpenMPT and pt2-clone do too.
+**Which ticks.** ProTracker answers this in two ways. The tracker itself, 1.1B as well as the later 2.3D, runs the invert loop on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine it published for games and demos runs it on every tick, a fifth faster at speed 6. Taud follows the tracker, since that is what the author of a module heard; OpenMPT does too.
 
 | PT `E $Fx` | Taud `$xx` | Steps every … ticks |
 | ---: | ---: | ---: |
