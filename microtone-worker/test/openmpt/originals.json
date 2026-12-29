@@ -1,5 +1,5 @@
 {
- "commit": "d042b9e459-dirty",
+ "commit": "28e8d0e2ca",
  "date": "2026-12-29",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
@@ -1590,7 +1590,7 @@
     0.996
    ],
    "lagMs": 0,
-   "since": "d042b9e459-dirty"
+   "since": "28e8d0e2ca"
   },
   "mod/ArpWraparound.mod": {
    "program": "pt23d",

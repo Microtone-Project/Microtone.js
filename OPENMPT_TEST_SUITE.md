@@ -2,7 +2,7 @@
 
 A developer's record, not a feature list: how Microtone's compilers and its Taud engine play [OpenMPT's player test suite](https://wiki.openmpt.org/Development:_Test_Cases) — the small modules OpenMPT's developers wrote, each exposing one playback rule of ProTracker, Scream Tracker 3, FastTracker 2 or Impulse Tracker. Each test is converted by Microtone's compiler for its format, played by the Taud engine, and compared with the original tracker playing it, or with libopenmpt's rendering, which passes nearly all of them. Both of the latter's renders stop where the song ends (libopenmpt's 100 ms fade-out past the end is switched off).
 
-Results as of commit `3d9174979d` (2026-12-28), libopenmpt 0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg. Regenerate with `node tools/openmpt-suite.js run --write` and `node tools/openmpt-suite.js doc` (from `microtone-worker/`; the modules are fetched with `node tools/openmpt-suite.js fetch`).
+Results as of commit `28e8d0e2ca` (2026-12-29), libopenmpt 0.8.10 / 0.8.10+r25841.pkg / 1.32.12.00 https://source.openmpt.org/svn/openmpt/tags/libopenmpt-0.8.10@25841 (2026-10-31T18:27:32.287400Z) clean-pkg. Regenerate with `node tools/openmpt-suite.js run --write` and `node tools/openmpt-suite.js doc` (from `microtone-worker/`; the modules are fetched with `node tools/openmpt-suite.js fetch`).
 
 ## How a test is judged
 
@@ -36,7 +36,7 @@ Some tests turn on something the recorded program does not have, so its recordin
 - `Oxx` beside a lone instrument number after a note-off, which patch 3 plays and the released source does not (`it/OffsetWithInstr.it`)
 - The delay by ticks, `S6x` or `X6x`, which ModPlug Tracker added to the two formats and neither program knows (`s3m/PatternDelays.s3m`, `xm/PatternDelays.xm`)
 
-Recorded 2026-12-29: the two judges agree on 194 of 236 tests.
+Recorded 2026-12-29: the two judges agree on 195 of 236 tests.
 
 ## Rules for fixing what fails
 
@@ -146,7 +146,7 @@ Descriptions: [OpenMPT wiki, MOD test cases](https://wiki.openmpt.org/Developmen
 
 | Test | Result | Against libopenmpt | Since | Level error L / R (dB) | Spectral L / R | Notes |
 |---|---|---|---|---|---|---|
-| [AmigaLimitsFinetune.mod](https://resources.openmpt.org/player_tests/mod/AmigaLimitsFinetune.mod) | Approximate | Passes | `d042b9e459-dirty` | 0.2 / 0.1 | 0.94 / 1.00 | Accepted: Our two notes are a true octave apart throughout, as the wiki asks. On an Amiga the first of the upper ones is 54 cents flat: its period is 110, and the chip cannot fetch a sample faster than one of 113.5. The compiler writes the note the module has. |
+| [AmigaLimitsFinetune.mod](https://resources.openmpt.org/player_tests/mod/AmigaLimitsFinetune.mod) | Approximate | Passes | `28e8d0e2ca` | 0.2 / 0.1 | 0.94 / 1.00 | Accepted: Our two notes are a true octave apart throughout, as the wiki asks. On an Amiga the first of the upper ones is 54 cents flat: its period is 110, and the chip cannot fetch a sample faster than one of 113.5. The compiler writes the note the module has. |
 | [ArpWraparound.mod](https://resources.openmpt.org/player_tests/mod/ArpWraparound.mod) | Approximate | Passes | `1cc4ddada7` | 1.1 / 0.8 | 0.97 / 0.92 | Accepted: ProTracker's arpeggio is a walk through its period table, and past the top of it comes round to low notes. The compiler walks the same table, and every note is the original's. What is left is the test's other channel, a recording of the right answer: it is longer than a Taud sample can be, so it is resampled, and it plays 8 cents beside ProTracker's hand-made table. |
 | [DelayBreak.mod](https://resources.openmpt.org/player_tests/mod/DelayBreak.mod) | Passes | Passes | `a8a8c8c763` | 0.6 / 0.4 | 0.99 / 0.99 | Fixed: The rows are played in ProTracker's order (a row delay beside a break skips one more row), and a new tempo comes a tick after the row that sets it, as there. |
 | [finetune.mod](https://resources.openmpt.org/player_tests/mod/finetune.mod) | Passes | Passes | `a8a8c8c763` | 1.0 / 1.0 | 0.99 / 0.98 | Fixed: `E5x` replaces the sample's finetune instead of being added to it, its nibble is read as signed, and it counts without a note and beside a tone portamento. |
@@ -400,13 +400,13 @@ Descriptions: [OpenMPT wiki, IT test cases](https://wiki.openmpt.org/Development
 | [SusAfterLoop.it](https://resources.openmpt.org/player_tests/it/SusAfterLoop.it) | Passes | Passes | `9385b1fe4f` | 0.9 / 0.8 | 1.00 / 0.99 |  |
 | [SwapNNA.it](https://resources.openmpt.org/player_tests/it/SwapNNA.it) | Passes | Passes | `dbad6f09b4` | 0.0 / 0.0 | 1.00 / 1.00 | Fixed: The key C-0 played 9 cents sharp, being a sentinel in Taud's cell; its zone now takes that back. |
 | [swaptest.it](https://resources.openmpt.org/player_tests/it/swaptest.it) | Approximate | Fails | `9385b1fe4f` | 4.3 / 4.3 | 0.90 / 0.90 | Accepted: The samples swap where Impulse Tracker swaps them. The test is meant to be silent: Impulse Tracker's recording here is at about -49 dB and ours 6 dB above it. |
-| [swing1.it](https://resources.openmpt.org/player_tests/it/swing1.it) | Passes | Passes | `f5473af812` | 2.0 / 1.9 | 0.99 / 0.99 | Random: libopenmpt's own renders differ from run to run, so this one is not gated. Accepted: The swing goes no louder than the instrument's full volume, as Impulse Tracker's (IT_MUSIC.ASM ApplyRandomValues). The one note of the test is at another level in every playing, the original's too. |
+| [swing1.it](https://resources.openmpt.org/player_tests/it/swing1.it) | Passes | Passes | `f5473af812` | 2.0 / 1.9 | 0.99 / 0.99 | Accepted: The swing goes no louder than the instrument's full volume, as Impulse Tracker's (IT_MUSIC.ASM ApplyRandomValues). The one note of the test is at another level in every playing, the original's too. |
 | [swing2.it](https://resources.openmpt.org/player_tests/it/swing2.it) | Passes | Passes | `9385b1fe4f` | 0.0 / 0.0 | 1.00 / 1.00 |  |
 | [swing3.it](https://resources.openmpt.org/player_tests/it/swing3.it) | Fails by randomness | Fails | `9385b1fe4f` | 6.3 / 6.3 | 0.99 / 0.99 | Random: libopenmpt's own renders differ from run to run, so this one is not gated. Accepted: Every rendering differs, the original's from one playing to the next too. |
 | [swing4.it](https://resources.openmpt.org/player_tests/it/swing4.it) | Approximate | Fails | `dbad6f09b4` | 5.4 / 5.4 | 0.97 / 0.97 | Random: libopenmpt's own renders differ from run to run, so this one is not gated. Accepted: Every rendering differs, the original's from one playing to the next too. |
 | [swing5.it](https://resources.openmpt.org/player_tests/it/swing5.it) | Fails by randomness | Fails | `9385b1fe4f` | 6.4 / 6.4 | 0.97 / 0.97 | Random: libopenmpt's own renders differ from run to run, so this one is not gated. Accepted: Every rendering differs, the original's from one playing to the next too. |
 | [tickdelay.it](https://resources.openmpt.org/player_tests/it/tickdelay.it) | Passes | Passes | `dbad6f09b4` | 1.1 / 1.2 | 0.99 / 0.98 | Fixed: The notes, their ticks and their pans are Impulse Tracker's. |
-| [tremolo.it](https://resources.openmpt.org/player_tests/it/tremolo.it) | Passes | Approximate | `17be99d76c` | 1.9 / 0.4 | 0.99 / 0.99 | Random: libopenmpt's own renders differ from run to run, so this one is not gated. Fixed: The tremolo is as deep as Impulse Tracker's, and no note starts it over (S $4400). The fourth pattern's waveform is random. |
+| [tremolo.it](https://resources.openmpt.org/player_tests/it/tremolo.it) | Passes | Passes | `17be99d76c` | 1.9 / 0.4 | 0.99 / 0.99 | Random: libopenmpt's own renders differ from run to run, so this one is not gated. Fixed: The tremolo is as deep as Impulse Tracker's, and no note starts it over (S $4400). The fourth pattern's waveform is random. |
 | [vibrato-oldfx.it](https://resources.openmpt.org/player_tests/it/vibrato-oldfx.it) | Passes | Passes | `9385b1fe4f` | 0.4 / 0.4 | 0.96 / 0.99 | Random: libopenmpt's own renders differ from run to run, so this one is not gated.  |
 | [vibrato.it](https://resources.openmpt.org/player_tests/it/vibrato.it) | Passes | Passes | `9385b1fe4f` | 0.3 / 0.3 | 0.98 / 0.98 | Random: libopenmpt's own renders differ from run to run, so this one is not gated.  |
 | [VibratoDouble.it](https://resources.openmpt.org/player_tests/it/VibratoDouble.it) | Passes | Passes | `9385b1fe4f` | 0.2 / 0.2 | 1.00 / 1.00 | Fixed: Vibrato in both columns is applied twice a tick; the compiler writes one, twice as fast and as deep as the two together. |
