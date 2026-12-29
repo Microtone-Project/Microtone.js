@@ -718,21 +718,18 @@ jobs:
         run: |
           node desktop-qt/tools/cdn-publish.js release dist "$VERSION" | tee cdn.txt
           { echo "### On the CDN"; echo '```'; cat cdn.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      # What an installed copy will ask for, asked before the version is marked
-      # released: the manifest is this version's, and every file it names is there.
+      # Asked before the version is marked released: the manifest is this
+      # version's, and every file it names is there. The bucket decides, through
+      # its own API; the public address is tried too, but Cloudflare may answer a
+      # runner 403 there, which is a warning (cdn-publish.js says why).
       - name: The CDN answers with it
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          curl -fsS --retry 5 --retry-all-errors -o live.json https://cdn.microtone.cc/desktop/stable.json
-          node -e '
-            const m = JSON.parse(require("fs").readFileSync("live.json", "utf8"));
-            if (m.version !== process.env.VERSION) throw new Error(`the CDN offers ${m.version}, not ${process.env.VERSION}`);
-            console.log([...new Set(Object.values(m.platforms).map((p) => p.url))].join("\n"));' > urls.txt
-          while read -r url; do
-            curl -fsSI --retry 5 --retry-all-errors -o /dev/null "$url"
-            echo "there: $url"
-          done < urls.txt
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node desktop-qt/tools/cdn-publish.js check dist "$VERSION"
       - name: The bridge for the Tauri build's copies
         if: needs.version.outputs.version == env.GITHUB_BRIDGE
         env:

@@ -7,6 +7,7 @@
 //
 //   node desktop-qt/tools/cdn-publish.js release <dist> <version> [--notes T] [--to S] [--partial]
 //   node desktop-qt/tools/cdn-publish.js preview <dist> <version> [--notes T] [--to S] [--partial]
+//   node desktop-qt/tools/cdn-publish.js check   <dist> <version> [--to S] [--from URL]
 //   node desktop-qt/tools/cdn-publish.js mirror  <dir> [--from URL] [--archive DIR]
 //
 // THE LAYOUT, the same on the CDN and on its mirror (only the host differs):
@@ -29,6 +30,15 @@
 // R2_BUCKET, R2_ENDPOINT (https://<account>.r2.cloudflarestorage.com) and
 // the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY of an R2 API token;
 // `dir:<path>` is a folder (the mirror's, a test's).
+//
+// `check` asks, before a version is marked released, whether it is all there:
+// the STORE decides (stable.json is this version's, and every file it names
+// is there, whole), and the public address is asked as well. A 403 from that
+// one is a warning, not a failure: Cloudflare turns GitHub's runners away there
+// (6.0.0, 2026-12-29: 403 to both, 200 elsewhere at the same time; by all
+// signs its bot check, which covers the whole zone), and that says nothing
+// about the release. Any other wrong answer, a 404 or an older manifest,
+// still fails.
 //
 // `mirror` copies what the CDN keeps into <dir> over plain HTTPS (no keys),
 // each file checked against its release's SHA256SUMS, then removes from <dir>
@@ -151,6 +161,12 @@ export function s3Store({ bucket = process.env.R2_BUCKET, endpoint = process.env
       return [...(j.CommonPrefixes ?? []).map((p) => p.Prefix.slice(prefix.length + 1, -1)),
         ...(j.Contents ?? []).map((c) => c.Key.slice(prefix.length + 1))];
     },
+    /** The files directly under `prefix/`, each with its size in bytes. */
+    sizes(prefix) {
+      const out = must(["s3api", "list-objects-v2", "--bucket", bucket, "--prefix", `${prefix}/`, "--delimiter", "/", "--output", "json"]);
+      return new Map(((out.trim() ? JSON.parse(out) : {}).Contents ?? []).map((c) => [c.Key.slice(prefix.length + 1), c.Size]));
+    },
+    text(key) { return must(["s3", "cp", `s3://${bucket}/${key}`, "-", "--only-show-errors"]); },
     removeFolder(prefix) { must(["s3", "rm", `s3://${bucket}/${prefix}/`, "--recursive", "--only-show-errors"]); },
     remove(key) { must(["s3", "rm", `s3://${bucket}/${key}`, "--only-show-errors"]); },
   };
@@ -168,6 +184,8 @@ export function dirStore(root) {
       renameSync(part, to);
     },
     list(prefix) { try { return readdirSync(join(root, prefix)); } catch { return []; } },
+    sizes(prefix) { return new Map(this.list(prefix).map((n) => [n, statSync(join(root, prefix, n)).size])); },
+    text(key) { return readFileSync(join(root, key), "utf8"); },
     removeFolder(prefix) { rmSync(join(root, prefix), { recursive: true, force: true }); },
     remove(key) { rmSync(join(root, key), { force: true }); },
   };
@@ -258,6 +276,62 @@ export function publish(store, dist, version, { channel = "stable", notes, parti
   const removed = versions.slice(KEEP).filter((v) => v !== version);
   for (const v of removed) { store.removeFolder(`${PREFIX}/${v}`); log(`removed ${PREFIX}/${v}`); }
   return { manifest, kept, removed };
+}
+
+// ── the check ──
+
+/** A public address, asked until it answers well: {res} or, where Cloudflare
+ *  refuses this machine (asking again does not help), {refused}. */
+async function askPublic(url, { method = "GET", ask, tries, wait }) {
+  let wrong = "";
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((r) => setTimeout(r, wait * 2 ** (i - 1)));
+    try {
+      const res = await ask(url, { method, cache: "no-store", headers: { "user-agent": "microtone-release-check" }, signal: AbortSignal.timeout(20000) });
+      if (res.ok) return { res };
+      if (res.status === 403) {
+        const said = ["cf-mitigated", "cf-ray"].filter((h) => res.headers.get(h)).map((h) => `${h}: ${res.headers.get(h)}`);
+        return { refused: `${url} answered 403${said.length ? ` (${said.join(", ")})` : ""}` };
+      }
+      wrong = String(res.status);
+    } catch (err) { wrong = String(err?.cause?.message ?? err?.message ?? err); }
+  }
+  throw new Error(`${url}: ${wrong}`);
+}
+
+/**
+ * Is `version` released whole? Throws where it is not; returns {files, refused},
+ * `refused` saying how the public address turned this machine away, or null.
+ */
+export async function check(store, dist, version, { cdn = CDN, log = console.log, ask = fetch, tries = 5, wait = 1000 } = {}) {
+  const folder = `${PREFIX}/${version}`;
+  const manifest = JSON.parse(store.text(`${PREFIX}/stable.json`));
+  if (manifest.version !== version) throw new Error(`${store.name} offers ${manifest.version}, not ${version}`);
+  const there = store.sizes(folder);
+  const files = present(dist, version, { partial: false }).flatMap((e) => (e.sig ? [e.file, `${e.file}.sig`] : [e.file]));
+  for (const file of files) {
+    const want = statSync(join(dist, file)).size;
+    if (!there.has(file)) throw new Error(`${folder}/${file} is not in ${store.name}`);
+    if (there.get(file) !== want) throw new Error(`${folder}/${file} is ${there.get(file)} bytes in ${store.name}, not ${want}`);
+  }
+  const urls = [...new Set(Object.values(manifest.platforms).map((p) => p.url))];
+  for (const url of urls) {
+    const name = url.startsWith(`${CDN}/${folder}/`) ? url.slice(`${CDN}/${folder}/`.length) : null;
+    if (!name || !files.includes(name)) throw new Error(`stable.json names ${url}, which is not a file of ${version}`);
+  }
+  log(`${store.name}: stable.json is ${version}'s, and its ${files.length} files are there, whole`);
+
+  const opts = { ask, tries, wait };
+  const first = await askPublic(`${cdn}/${PREFIX}/stable.json`, opts);
+  if (first.refused) return { files, refused: first.refused };
+  const live = await first.res.json();
+  if (live.version !== version) throw new Error(`${cdn} offers ${live.version}, not ${version}`);
+  for (const url of urls) {
+    const { refused } = await askPublic(url.replace(CDN, cdn), { ...opts, method: "HEAD" });
+    if (refused) return { files, refused };
+    log(`there: ${url}`);
+  }
+  return { files, refused: null };
 }
 
 // ── the mirror ──
@@ -367,12 +441,20 @@ async function main() {
     console.log(`${command} ${b} → ${store.name}`);
     const { kept, removed } = publish(store, a, b, { channel: command === "preview" ? "preview" : "stable", notes: opt("notes") ?? undefined, partial: flag("partial") });
     if (kept) console.log(`kept: ${kept.join(", ")}${removed.length ? `; removed: ${removed.join(", ")}` : ""}`);
+  } else if (command === "check") {
+    if (!a || !b) throw new Error("usage: cdn-publish.js check <dist> <version> [--to s3|dir:<path>] [--from URL]");
+    const { refused } = await check(storeOf(opt("to", "s3")), a, b, { cdn: opt("from", CDN) });
+    if (refused) {
+      const text = `The release is on the CDN, but its public address could not be tried from here: ${refused}. ` +
+        "Cloudflare's Security Events say which rule it was; a copy on a network it distrusts would be refused too.";
+      console.log(process.env.GITHUB_ACTIONS ? `::warning title=The CDN refused the runner::${text}` : `warning: ${text}`);
+    }
   } else if (command === "mirror") {
     if (!a) throw new Error("usage: cdn-publish.js mirror <dir> [--from URL] [--archive DIR]");
     const { fetched, removed, kept } = await mirror(a, { from: opt("from", CDN), archive: opt("archive") });
     console.log(`mirror: ${kept.join(", ")} kept; ${fetched.length} files fetched; ${removed.length ? `removed ${removed.join(", ")}` : "nothing removed"}`);
   } else {
-    console.error("usage: cdn-publish.js release|preview <dist> <version> … | mirror <dir> …");
+    console.error("usage: cdn-publish.js release|preview|check <dist> <version> … | mirror <dir> …");
     process.exit(2);
   }
 }

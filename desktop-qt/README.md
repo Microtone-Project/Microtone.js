@@ -564,8 +564,10 @@ person says **Download**, and nothing is installed until the app quits:
 - **The CDN** is Cloudflare R2 behind `https://cdn.microtone.cc`, written
   through the AWS CLI (secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
   `R2_ENDPOINT`; and `R2_BUCKET`, a repository *variable*: saved as a secret
-  it reads as empty). The workflow asks the CDN for the new manifest and its
-  files before it tags the version. Under `desktop/`: `stable.json`,
+  it reads as empty). Before it tags the version the workflow checks that the
+  bucket has the new manifest and its files, whole (`tools/cdn-publish.js
+  check`), and asks the public address too, where a 403 is only a warning:
+  Cloudflare refuses GitHub's runners. Under `desktop/`: `stable.json`,
   `preview.json`, `versions.json` (what is kept), `<version>/` (the files,
   their `.sig`, `desktop.json`, `SHA256SUMS`, `index.html`) and `preview/`.
   A release's files go first, its manifest next, `stable.json` after them,

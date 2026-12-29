@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CDN, KEEP, MIRROR, byNewest, contentType, dirStore, mirror, newer, publish, s3Store,
+  CDN, KEEP, MIRROR, byNewest, check, contentType, dirStore, mirror, newer, publish, s3Store,
 } from "../../../desktop-qt/tools/cdn-publish.js";
 import { releaseFiles } from "../../../desktop-qt/tools/release-manifest.js";
 
@@ -149,6 +149,78 @@ test("R2 through the AWS CLI: content types, caching, the endpoint, listing", ()
   assert.ok(!calls.some((c) => c.args[1] === "rm"));
   assert.equal(contentType("x.AppImage"), "application/vnd.appimage");
   assert.throws(() => s3Store({ bucket: "", endpoint: "" }), /R2_BUCKET/);
+});
+
+test("the check: the bucket decides; a 403 from the public address is a warning, anything else wrong is not", async () => {
+  const root = scratch(), d = dist("6.0.0");
+  const store = dirStore(root);
+  publish(store, d, "6.0.0", { log: quiet });
+  const asked = [];
+  const answers = (over = () => null) => async (url, { method }) => {
+    asked.push(`${method} ${url}`);
+    const path = join(root, new URL(url).pathname);
+    return over(url) ?? (existsSync(path) ? new Response(method === "HEAD" ? null : readFileSync(path)) : new Response(null, { status: 404 }));
+  };
+  const run = (ask, version = "6.0.0", from = d) => check(store, from, version, { log: quiet, ask, tries: 3, wait: 1 });
+
+  // All well: the manifest and each of its files asked for, once.
+  assert.equal((await run(answers())).refused, null);
+  assert.equal(asked[0], `GET ${CDN}/desktop/stable.json`);
+  assert.equal(asked.length, 6);  // five updates; the .dmg is no update
+  assert.ok(asked.slice(1).every((a) => a.startsWith(`HEAD ${CDN}/desktop/6.0.0/Microtone-6.0.0-`)));
+
+  // Cloudflare refuses the machine: said, not failed, and not asked again.
+  asked.length = 0;
+  const challenge = () => new Response("Just a moment...", { status: 403, headers: { "cf-mitigated": "challenge", "cf-ray": "abc-SEA" } });
+  assert.match((await run(answers(challenge))).refused, /stable\.json answered 403 \(cf-mitigated: challenge, cf-ray: abc-SEA\)/);
+  assert.equal(asked.length, 1);
+  assert.match((await run(answers((u) => (u.endsWith(".deb") ? challenge() : null)))).refused, /\.deb answered 403/);
+
+  // A file the public address does not have, an old manifest, a server down.
+  asked.length = 0;
+  await assert.rejects(run(answers((u) => (u.endsWith(".exe") ? new Response(null, { status: 404 }) : null))), /setup\.exe: 404/);
+  assert.equal(asked.filter((a) => a.endsWith(".exe")).length, 3);
+  await assert.rejects(run(answers((u) => (u.endsWith("stable.json") ? Response.json({ version: "5.4.2" }) : null))), /offers 5\.4\.2, not 6\.0\.0/);
+  await assert.rejects(run(async () => { throw new Error("no route"); }), /no route/);
+  let n = 0;
+  assert.equal((await run(answers(() => (n++ ? null : new Response(null, { status: 502 }))))).refused, null);
+
+  // The bucket itself wrong: a failure, whatever the public address says.
+  await assert.rejects(run(answers(challenge), "6.0.1", dist("6.0.1")), /offers 6\.0\.0, not 6\.0\.1/);
+  const deb = join(root, "desktop/6.0.0/Microtone-6.0.0-linux-amd64.deb");
+  const whole = readFileSync(deb);
+  writeFileSync(deb, "half");
+  await assert.rejects(run(answers(challenge)), /amd64\.deb is 4 bytes in .*, not \d+/);
+  spawnSync("mv", [deb, `${deb}.away`]);
+  await assert.rejects(run(answers(challenge)), /amd64\.deb is not in/);
+  writeFileSync(deb, whole);
+  assert.ok((await run(answers(challenge))).refused);
+});
+
+test("the check reads R2 through the AWS CLI, and the workflow runs it with the bucket's keys", async () => {
+  const root = scratch(), d = dist("6.0.0");
+  const local = dirStore(root);
+  publish(local, d, "6.0.0", { log: quiet });
+  const calls = [];
+  const run = (cmd, args) => {
+    calls.push(args);
+    if (args[1] === "list-objects-v2") {
+      const prefix = args[args.indexOf("--prefix") + 1];
+      return { status: 0, stdout: JSON.stringify({ Contents: [...local.sizes(prefix.slice(0, -1))].map(([n, Size]) => ({ Key: prefix + n, Size })) }) };
+    }
+    return { status: 0, stdout: local.text(args[2].replace("s3://microtone/", "")) };
+  };
+  const store = s3Store({ bucket: "microtone", endpoint: "https://acc.r2.cloudflarestorage.com", run });
+  const { files, refused } = await check(store, d, "6.0.0", { log: quiet, ask: async () => new Response(null, { status: 403 }) });
+  assert.equal(files.length, 11);
+  assert.match(refused, /answered 403$/);
+  assert.deepEqual(calls[0].slice(0, 4), ["s3", "cp", "s3://microtone/desktop/stable.json", "-"]);
+  assert.ok(calls.every((c) => c.at(-1) === "https://acc.r2.cloudflarestorage.com"));
+
+  const workflow = readFileSync(new URL("../../../.github/workflows/desktop-qt.yml", import.meta.url), "utf8");
+  const step = workflow.slice(workflow.indexOf("- name: The CDN answers with it"), workflow.indexOf("- name: The bridge for the Tauri"));
+  assert.match(step, /cdn-publish\.js check dist "\$VERSION"/);
+  for (const key of ["R2_BUCKET", "R2_ENDPOINT", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]) assert.match(step, new RegExp(`${key}: \\$\\{\\{`));
 });
 
 test("the mirror: what the CDN keeps, checked; an archive of everything; nothing removed on a bad answer", async () => {
