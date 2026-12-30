@@ -31,7 +31,7 @@ test("buildFreshInstRecord: sane defaults + non-zero vol-env terminator", () => 
   assert.equal(rec[4] | (rec[5] << 8), 100);
   assert.equal(rec[6] | (rec[7] << 8), 32000);
   assert.equal(rec[14], 0, "loop off, no percussion");
-  // the M8 gotcha: a value-0 env terminator triggers the Schism cut rule
+  // the M8 gotcha: a value-0 env terminator triggers Impulse Tracker's cut rule
   assert.equal(rec[21], 0x3f, "vol-env terminator value 0x3F");
   assert.equal(rec[171], 0xff, "inst global volume");
   assert.equal(rec[177], 0x80, "default pan centre");

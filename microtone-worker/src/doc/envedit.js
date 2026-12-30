@@ -159,7 +159,7 @@ export function envAddNode(env, sel, max) {
  * is already zero, and merging zero into the node before it leaves that node's
  * offset non-zero — so the count stayed exactly where it was and the button
  * appeared to do nothing (it silently zeroed the tail VALUE instead, which on
- * a volume envelope is the Schism cut rule: an instant note cut). The node
+ * a volume envelope is Impulse Tracker's cut rule: an instant note cut). The node
  * before the deleted one has to BECOME the terminator.
  */
 export function envRemoveNode(env, sel) {

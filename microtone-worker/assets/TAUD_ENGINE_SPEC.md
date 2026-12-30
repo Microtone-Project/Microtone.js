@@ -275,7 +275,7 @@ Such a trigger is a whole one ([§5.3](#5-3-trigger-sequence)): the sample, the 
 Two cases of note word `$0000` are **not** silent, and both matter:
 
 - **Instrument byte plus a pitch effect** (`E`, `F` or `G`) on a lane that already has a pitch: this **triggers** the note at the voice's current pitch, so the slide has something to move. Latching the instrument and staying silent — the obvious reading — loses the note.
-- **Instrument byte alone**: latch the instrument, re-resolve its patch by the pitch the note was struck at ([§5.4](#5-4-patch-resolution)) and re-seed the note volume from its default note volume, clear key-off and note-fading and reset the fadeout — **without** retriggering the sample. ProTracker, FT2, IT and Schism all behave this way. A type-0 or type-4 metainstrument cannot be put under a sounding note: its byte changes nothing of that note, here and on a `G` or `L` row, and names the lane's instrument all the same.
+- **Instrument byte alone**: latch the instrument, re-resolve its patch by the pitch the note was struck at ([§5.4](#5-4-patch-resolution)) and re-seed the note volume from its default note volume, clear key-off and note-fading and reset the fadeout — **without** retriggering the sample. ProTracker and FastTracker 2 behave this way, and Impulse Tracker where the number is the one the channel already holds. A type-0 or type-4 metainstrument cannot be put under a sounding note: its byte changes nothing of that note, here and on a `G` or `L` row, and names the lane's instrument all the same.
 
 A pitch on a row carrying `G` (or `L`, which also takes a target) sets the portamento target instead of retriggering. If such a row also carries an instrument byte, the instrument is latched with the same no-retrigger path **and the note is re-attacked**: the four envelope playheads go back to node 0 exactly as they would on a fresh trigger ([§5.3](#5-3-trigger-sequence)) — envelope carry included, so an envelope carrying its `c` bit keeps its playhead here too ([§5.3.2](#5-3-2-envelope-carry)) — and the smoothed volume-envelope value is snapped so the attack lands there immediately. Only the sample position stays where it is.
 
@@ -553,7 +553,7 @@ Past-note actions (`S $70`…`$72`) do not reach a metainstrument's lane at all
 
 A **type-8** Metainstrument is an **OPL instrument** ([File Format §7.8](TAUD_FILE_FORMAT.md)): an ordinary instrument whose sample is one channel of a Yamaha YM3812 / YMF262. It is the first of the kinds of types 8…13, and so a source every kind of types 0…7 takes: a layer, an FM operator ([§5.5.1](#an-opl-operator)), and a formant instrument's glottal source ([§5.5.3](#sung-from-an-opl-instrument)). Everything the engine does to an ordinary instrument it does to this one — the trigger, the envelopes, the fadeout, the New Note Action, the Duplicate Check, the auto-vibrato, the filter and the voice effects, the whole gain chain — with four differences, each stated below: where the sample would be read, the chip is run; the note volume reaches the chip's operators instead of the finished signal; a retrigger can hand the channel over instead of ghosting it; and there is no attack ramp. An OPL instrument resolves no Ixmp patch.
 
-The chip model is the IMS Archive's clean-room OPL core (iyagimusic-js `src/opl/`, written from Yamaha's *YM3812 Application Manual* and the published die description), number for number. Two readings — the key-scale-rate split and the key-scale level's rounding — follow the silicon where the application manual says otherwise; the IMS Archive core took the same two readings on 2026-10-14, so the two agree to the bit. Everything is integer arithmetic or IEEE doubles, the two ROM tables are stated rather than computed, and the only transcendental is `2 ^ rational`, so independent implementations agree bit for bit.
+The chip model is the IMS Archive's clean-room OPL core (iyagimusic-js `src/opl/`, written from Yamaha's *YM3812 Application Manual* and the published die description), number for number. Two readings — the key-scale-rate split and the key-scale level's rounding — are not the application manual's, as is said below; the IMS Archive core took the same two readings on 2026-10-14, so the two agree to the bit. Everything is integer arithmetic or IEEE doubles, the two ROM tables are stated rather than computed, and the only transcendental is `2 ^ rational`, so independent implementations agree bit for bit.
 
 **The chip clock.** Each playhead keeps one counter, `F`, of the output frames it has mixed — playing or jamming — reset to 0 by a full reset, by a play-from-row reset and by a chase ([§15](#15-transport-reset)). Output frame `F` falls on chip sample
 
@@ -590,7 +590,7 @@ ksv           = (block << 1) | ((fnum >> (NTS ? 8 : 9)) & 1)
 ksr_off[op]   = ksr ? ksv : ksv >> 2
 ```
 
-The `ksv` and `ksl_att` lines are the two places the silicon and the manual part ways. The application manual's figure for NOTE SEL has NTS = 0 splitting on the F-number's second bit; the silicon splits on its most significant bit, which is what every hardware-verified emulator does and what this engine does — only an operator with KSR set can hear the difference. And the chip computes the key-scale level in 0.1875 dB envelope units before halving or quartering it for settings 1 and 2, so the fraction a shift in 0.75 dB units would drop — up to 0.56 dB — is kept.
+The `ksv` and `ksl_att` lines are the two places where this engine is not the application manual's chip, by its own choice. The manual's figure for NOTE SEL has NTS = 0 splitting on the F-number's second bit; this engine splits on its most significant bit, and only an operator with KSR set can hear the difference. And the key-scale level is computed in 0.1875 dB envelope units before settings 1 and 2 halve or quarter it, so the fraction a shift in 0.75 dB units would drop — up to 0.56 dB — is kept.
 
 These values are recomputed whenever the playback rate or the patch changes. A drum's two accumulators (below) are derived the same way.
 
@@ -688,7 +688,7 @@ An OPL voice runs **no attack ramp** ([§8.7](#8-7-the-attack-ramp)): its attack
 
 **The end of the note.** After each frame the voice deactivates if no output operator can sound again: each is OFF, or holds `env = 511` in a phase that cannot lower it (anything but ATTACK, or ATTACK with AR 0). A held note on a sustaining patch therefore rings until it is keyed off, and a non-sustaining one ends by itself, as on the chip. The instrument's fadeout and volume envelope end it too, as they end any voice.
 
-**Not the chip.** The channel's stereo switches are not modelled — an OPL voice is panned like any voice — and nor are the chip's timers, CSM mode and composite sine mode, which no instrument can reach. The tremolo and vibrato are the documented depths and rates as smooth triangles rather than the chip's stepped tables, and the rhythm voices sit at twice a melodic channel's level as every hardware-verified emulator reports, both as in the reference core.
+**Not the chip.** The channel's stereo switches are not modelled — an OPL voice is panned like any voice — and nor are the chip's timers, CSM mode and composite sine mode, which no instrument can reach. The tremolo and vibrato are the documented depths and rates as smooth triangles rather than the chip's stepped tables, and the rhythm voices sit at twice a melodic channel's level, both as in the reference core.
 
 #### 5.5.3 Type 1 — formant instruments
 
@@ -1948,7 +1948,7 @@ The recurrence, with the history taps clipped to ±2.0 (OpenMPT's `ClipFilter`, 
 y[n] = a0·x[n] + b0·clamp(y[n−1], ±2) + b1·clamp(y[n−2], ±2)
 ```
 
-The coefficients hold from one refresh to the next, so a sweep — the filter envelope, a cutoff slide — moves in one step a tick. That is the lineage, not an omission: Schism Tracker and OpenMPT both set the filter once a tick and mix the whole tick with it.
+The coefficients hold from one refresh to the next, so a sweep — the filter envelope, a cutoff slide — moves in one step a tick. That is the lineage, not an omission: Impulse Tracker works a cutoff out once a tick (`IT_MUSIC.ASM` `UpdateInstruments`) and mixes the whole tick with it.
 
 ### 9.2 The SoundFont filter
 

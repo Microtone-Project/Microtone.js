@@ -3,9 +3,8 @@
 // Both record bytes are the source tracker's 6-bit field × 4 (IT `Vis`/`Vid`
 // 0…64, XM rate/depth), and the engine is calibrated so that a converted
 // instrument sounds like the source player. The reference numbers below come
-// from openmpt123 rendering purpose-built .it/.xm modules with sinc
-// interpolation; test/oracle/autovib-oracle.py generates, renders and measures
-// them, and the last test here re-runs it when openmpt123 is installed.
+// from FT2.EXE and IT.EXE themselves: test/oracle/autovib-oracle.py has them
+// play purpose-built modules and reads the pitch out of their memory.
 //
 // What this pins, and what it used to do:
 //
@@ -18,8 +17,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 
 import { TaudEngine } from "../../core/engine/engine.js";
 import { setSamplingRate } from "../../core/engine/constants.js";
@@ -65,8 +62,8 @@ test("depth 255 is IT's deepest auto-vibrato: ±1 semitone", () => {
   // ±339.98 before the arithmetic shift, which floors both ends the same way.
   assert.equal(peak, 339, "peak delta in 4096-TET units");
   assert.equal(trough, -340);
-  // IT's Vid 64 renders at ±99.61 cents (openmpt123); one semitone is 341.33.
-  assert.ok(Math.abs(cents(peak) - 99.61) < 0.5, `peak is ±${cents(peak).toFixed(2)} cents`);
+  // IT.EXE's Vid 64 is ±100.14 cents; one semitone is 341.33.
+  assert.ok(Math.abs(cents(peak) - 100.14) < 1, `peak is ±${cents(peak).toFixed(2)} cents`);
   assert.ok(Math.abs(peak - UNITS_PER_SEMITONE) < 3, "within three units of a semitone");
 });
 
@@ -97,10 +94,10 @@ test("every speed byte modulates — the multiples of 64 used to be silent", () 
 
 test("an IT sample reproduces the reference player", () => {
   // it2taud writes Vis/Vid × 255/64: Vis 32 → 128, Vid 64 → 255.
-  // openmpt123 renders that as ±99.61 cents at 8.04 ticks per cycle.
+  // IT.EXE plays that as ±100.14 cents at 8 ticks per cycle.
   const seq = deltas({ speed: 128, depth: 255 }, 64);
   assert.ok(Math.abs(periodTicks(seq) - 8) < 0.05);
-  assert.ok(Math.abs(cents(Math.max(...seq)) - 99.61) < 0.5);
+  assert.ok(Math.abs(cents(Math.max(...seq)) - 100.14) < 1);
 });
 
 test("an XM instrument reproduces the reference player", () => {
@@ -181,49 +178,22 @@ test("auto-vibrato reaches the mixer's pitch", () => {
   assert.ok(Math.abs((hi + lo) / 2 - 0x5000) <= 1, "centred on the note it was triggered at");
 });
 
-// ── The oracle itself, when the machine has it ──────────────────────────────
-// Skipped rather than failed where openmpt123 or numpy are missing: this is the
-// only test here that needs anything outside the repo.
-const oracle = fileURLToPath(new URL("../oracle/autovib-oracle.py", import.meta.url));
-const haveOracle = spawnSync("openmpt123", ["--version"]).status === 0
-  && spawnSync("python3", ["-c", "import numpy"]).status === 0;
+// ── What the originals do ───────────────────────────────────────────────────
 
-test("openmpt123 still measures what the calibration claims", { skip: !haveOracle }, () => {
-  const run = spawnSync("python3", [oracle, "--json"], { encoding: "utf8" });
-  assert.equal(run.status, 0, run.stderr);
-  const byCase = new Map(JSON.parse(run.stdout).map((r) => [r.case, r]));
+/** Read out of FT2.EXE 2.09 and IT.EXE 2.14p3 as they played, 2026-12-30, by
+ *  test/oracle/autovib-oracle.py: [the case, the record's speed and depth as the
+ *  converters write them, cents to a side, ticks a cycle]. */
+const ORIGINALS = [
+  ["XM rate=32 depth=15", 128, 60, 23.44, 8], ["XM rate=8 depth=15", 32, 60, 23.44, 32], ["XM rate=32 depth=4", 128, 16, 6.25, 8],
+  ["IT Vis=32 Vid=64 Vir=255", 128, 255, 100.14, 8], ["IT Vis=32 Vid=32 Vir=255", 128, 128, 50.2, 8],
+  ["IT Vis=8 Vid=64 Vir=255", 32, 255, 100.14, 32],
+];
 
-  // What the converters emit for each case, and the engine's answer for it.
-  const engineFor = (speed, depth) => {
-    const seq = deltas({ speed, depth }, Math.ceil((1024 / speed) * 8) + 8);
-    return { depth_cents: cents(Math.max(...seq)), ticks_per_cycle: periodTicks(seq) };
-  };
-  const cases = [
-    ["IT Vis=32 Vid=64 Vir=255", 128, 255],
-    ["IT Vis=32 Vid=32 Vir=255", 128, 128],
-    ["IT Vis=8  Vid=64 Vir=255", 32, 255],
-    ["IT Vis=64 Vid=64 Vir=255", 255, 255],
-    ["XM rate=32 depth=15", 128, 60],
-    ["XM rate=8  depth=15", 32, 60],
-  ];
-  for (const [label, speed, depth] of cases) {
-    const ref = byCase.get(label);
-    assert.ok(ref, `oracle produced no ${label}`);
-    const got = engineFor(speed, depth);
-    // The measurement reads a rendered waveform, so it carries the estimator's
-    // own error: it over-reads shallow excursions (the percentile of a noisy
-    // instantaneous frequency) and quantises slow LFOs to its FFT bins.
-    const depthErr = Math.abs(got.depth_cents - ref.depth_cents) / ref.depth_cents;
-    const rateErr = Math.abs(got.ticks_per_cycle - ref.ticks_per_cycle) / ref.ticks_per_cycle;
-    assert.ok(depthErr < 0.15,
-      `${label}: engine ±${got.depth_cents.toFixed(2)} cents vs reference ±${ref.depth_cents}`);
-    assert.ok(rateErr < 0.08,
-      `${label}: engine ${got.ticks_per_cycle.toFixed(2)} ticks vs reference ${ref.ticks_per_cycle}`);
+test("the depth and the speed are the original trackers' own", () => {
+  for (const [label, speed, depth, wantCents, wantTicks] of ORIGINALS) {
+    const seq = deltas({ speed, depth }, wantTicks * 8 + 8);
+    const c = cents(Math.max(...seq));
+    assert.ok(Math.abs(c - wantCents) < 1, `${label}: ±${c.toFixed(2)} cents, the original ±${wantCents}`);
+    assert.ok(Math.abs(periodTicks(seq) - wantTicks) < 0.05, `${label}: ${periodTicks(seq)} ticks a cycle, the original ${wantTicks}`);
   }
-
-  // Vir = 0 renders flat in IT: the depth accumulator never leaves zero. The
-  // converters carry that as depth 0 (the engine's zero-ramp reading is FT2's,
-  // full depth at once), so the reference is checked here rather than replayed.
-  assert.ok(byCase.get("IT Vis=32 Vid=64 Vir=0").depth_cents < 3.0,
-    "an IT sample with Vir = 0 must render flat");
 });

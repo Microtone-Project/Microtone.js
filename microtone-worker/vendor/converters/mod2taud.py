@@ -82,7 +82,7 @@ GLOBAL_FLAGS_A500_INTP = 0b1000
 
 SIGNATURE        = b"mod2taud/TSVM "    # 14 bytes
 
-# PT period 428 (PT "C-2") corresponds to OpenMPT/IT C-4 which s3m2taud
+# PT period 428 (PT "C-2") corresponds to the C-4 which s3m2taud
 # anchors to Taud C4 (0x5000). We use the same anchor so MOD/S3M imports
 # share a pitch reference.
 PT_REFERENCE_PERIOD = 428.0
@@ -477,7 +477,7 @@ def resolve_pt_recalls(patterns: list, order_list: list, n_channels: int) -> Non
 PAULA_PAL = 3546895         # Hz: bytes a second = this / period
 PERIOD_MIN, PERIOD_MAX = 113, 856
 # A C4 (period 428) is read at 8287.1 Hz on a PAL Amiga: the pitch a MOD is
-# imported at, OpenMPT's too. A sample's rate is written against 8363, as
+# imported at. A sample's rate is written against 8363, as
 # everywhere in Taud, and the song's tuning takes the 16 cents (TUNING_PT_PAL).
 
 # ProTracker's own period table, one row of three octaves for each finetune

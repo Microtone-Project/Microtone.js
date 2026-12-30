@@ -10,19 +10,15 @@
 // src/opl/, written from Yamaha's YM3812 Application Manual and the published
 // die description — see its docs/OPL2_NOTES.en.md), carried over number for
 // number so a song converted from an .ims or a .sop sounds the way the IMS
-// Archive's own player plays it, bit for bit. Two readings follow the silicon
-// where the reference's source, the manual, says otherwise — and where the
-// reference itself did until 2026-10-14, when it took the same two:
+// Archive's own player plays it, bit for bit. Two readings are not the
+// manual's, by choice — the reference took the same two on 2026-10-14:
 //
 //  - the key-scale-RATE split (register 0x08's NOTE SEL). The manual's figure
-//    says NTS 0 splits on the F-number's SECOND bit; the chip splits on its
-//    MSB, which is what every hardware-verified emulator does (Nuked OPL3's
-//    `ksv`, MAME's "opposite to what is stated in the Manuals (verified on
-//    real YM3812)"). Only an operator with KSR set can tell the two apart.
-//  - the key-scale LEVEL of settings 1 and 2. The chip computes the level in
-//    0.1875 dB envelope units and then halves or quarters it (Nuked OPL3's
-//    `eg_ksl >> kslshift`, OpenMPT's Opal alike); halving it in 0.75 dB units
-//    first, as the reference once did, drops up to 0.56 dB.
+//    says NTS 0 splits on the F-number's SECOND bit; this splits on its MSB.
+//    Only an operator with KSR set can tell the two apart.
+//  - the key-scale LEVEL of settings 1 and 2, computed in 0.1875 dB envelope
+//    units and then halved or quartered; halving it in 0.75 dB units first, as
+//    the reference once did, drops up to 0.56 dB.
 //
 // The chip itself — the operators, envelopes, the rhythm section and the
 // shared chip clock — is the engine's (core/engine/c/src/opl.c), pinned bit
@@ -42,8 +38,7 @@ export const OPL_RATE = OPL_CLOCK_HZ / OPL_CLOCKS_PER_SAMPLE;
  * The OPL instrument's "sampling rate" is the C2SPD of an S3M AdLib instrument and
  * the C5Speed of an OpenMPT OPL sample: the rate at which the note sounds
  * middle C. 8363 is the tracker convention, and at it an OPL instrument at note
- * $5000 sounds concert C4, 261.63 Hz — OpenMPT's own mapping (Sndmix.cpp:
- * "a sample rate of 8363 Hz is mapped to middle-C"). A record whose field is 0
+ * $5000 sounds concert C4, 261.63 Hz. A record whose field is 0
  * plays at 8363.
  */
 export const OPL_C4_RATE = 8363;

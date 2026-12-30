@@ -12,13 +12,13 @@ Limits:
       so pitch is preserved.
     - AdLib melody instruments become Taud OPL instruments (Metainstrument type
       8): the instrument's twelve register bytes, played by the engine's own
-      OPL channel at the instrument's C2SPD, on OpenMPT's reading of how ST3
-      drives the chip (see "AdLib instruments" below).  The AdLib DRUM types
-      3…7 are silent, as they are in ST3 and OpenMPT.
+      OPL channel as ST3 drives the chip (see "AdLib instruments" below).  The
+      AdLib DRUM types 3…7 are left silent, though ST3 plays all but the bass
+      drum (3).
 
 How it converts:
     The song is PLAYED, row by row in the order Scream Tracker plays it, one
-    model of ST3's channel a lane (ST3Channel, after st3play's port of ST3.21),
+    model of ST3's channel a lane (ST3Channel, checked against ST3.EXE 3.21),
     and every Taud cell says what the lane needs to be where the channel is
     (TAUD_CONVERSION_NOTES.md §3 has the rules and their reasons). So a
     parameter of $00 needs no memory of Taud's, slides are exact in periods,
@@ -28,24 +28,24 @@ How it converts:
     Jumps, breaks and pattern loops that Taud would follow otherwise are laid
     out in the order they are played (flow_screamtracker).
 
-AdLib instruments, as OpenMPT plays them (soundlib/OPL.cpp, Sndmix.cpp,
-S3MTools.cpp — openmpt123 is the oracle every number here was checked against):
+AdLib instruments, as ST3.EXE 3.21 plays them (read at cs:4BEB…4F60 and
+recorded, 2026-12-30). A file of OpenMPT's or another later tracker's goes by
+OpenMPT's own rules where the two differ (`S3MRules.st3`):
     - The instrument record's bytes 0x10…0x1B are the patch: D00…D0B, the
       modulator then the carrier for registers 0x20, 0x40, 0x60, 0x80 and 0xE0,
-      then 0xC0.  The wave selects keep all three bits (OpenMPT runs the chip
-      in OPL3 mode).  C2SPD 0 reads as 8363, below 1024 as 1024, and an ST3
-      file's AdLib C2SPD keeps only its low 16 bits.
-    - Volume reaches the chip as total level: `63 − (63 − TL)·(v′+1)/64` on the
-      carrier, v′ being the 0…64 volume scaled to 0…63 — so volume 32 is 23 dB
-      down, not 6, and volume 0 is 47 dB down, not silence.  A volume SET and
-      the default volume are converted on that curve (`opl_volume`); a volume
-      SLIDE stays a linear slide, which is where the conversion is approximate.
-    - `^^^` keys the channel off — "OPL voices are not cut but enter the
-      release portion of their envelope" — where a sample is cut.
-    - An AdLib channel (types 16…29) starts centred, whatever the panning
-      table says, as OpenMPT reads an ST3 file.
-    - Loudness against the samples is OpenMPT's own calibration, "as loud as in
-      DOSBox and a real SoundBlaster 16": `OPL_LEVEL_OCTET`.
+      then 0xC0 (cs:4BEB).  Only the low 16 bits of C2SPD count, and 999 or less
+      reads as 8363 (cs:4C88).  OpenMPT: 0 as 8363, below 1024 as 1024.
+    - The chip is played flat: `ST3_OPL_PITCH`.
+    - Volume reaches the chip as total level: `63 − (63 − TL)·(v+1)/64` on the
+      carrier (cs:4F22) — so volume 32 is 23 dB down, not 6, and volume 0 is
+      47 dB down, not silence.  A volume SET and the default volume are
+      converted on that curve (`opl_volume`); a volume SLIDE stays a linear
+      slide, which is where the conversion is approximate.
+    - `^^^` keys the channel off (cs:4EB7), where a sample is cut.
+    - An AdLib channel (types 16…29) is centred, whatever the panning table
+      says: the chip has one output.
+    - Loudness against the samples is this compiler's own setting,
+      `OPL_LEVEL_OCTET`: in ST3 it is the sound card's mixer that decides it.
 """
 
 import argparse
@@ -101,23 +101,27 @@ SIGNATURE        = b"s3m2taud/TSVM "    # 14 bytes
 
 # ── AdLib instruments ───────────────────────────────────────────────────────
 
-#: How far an OPL voice sits under a sample in OpenMPT, as the record's initial
-#: attenuation octet (TAUD_FILE_FORMAT §7.10).  Measured with openmpt123
-#: (2026-10-14): a full-volume AdLib sine is 5.40 dB under a full-scale square
-#: sample there (5.49 in a mono file), both centred, and 2.98 dB under it once
-#: both are converted and rendered here — so the OPL voices give up another
-#: 2.4 dB.  OpenMPT's own figure is its `m_nVSTiVolume = 36` for an S3M, "as
-#: loud as in DOSBox and a real SoundBlaster 16".
+#: How far an OPL voice sits under a sample, as the record's initial attenuation
+#: octet (TAUD_FILE_FORMAT §7.10): a full-volume AdLib sine comes out 5.4 dB
+#: under a full-scale square sample, both centred.  A setting of ours, not
+#: ST3's: there the card mixes its two outputs as its own mixer is set.
 OPL_LEVEL_OCTET = 140      # −2.375 dB
 
+#: How far below its samples ST3 plays the chip.  cs:4E5F…4EA5 makes the F-number
+#: `hz × 2 ÷ 2^block × 1024 ÷ 3125`, cut down, which on a chip of 49716 Hz is
+#: 11.7 cents flat, and up to 3 more for what is cut.  Recorded: C-4 at C2SPD
+#: 8363 is 259.44 Hz, and 9 to 14.5 cents flat over four octaves.
+ST3_OPL_PITCH = (2 * 1024 / 3125 * 49716 / 2 ** 20) / (440 * 2 ** (-9 / 12) / 8363)
 
-#: S3M volume 0…64 on an AdLib channel → the linear gain the chip makes of it.
-opl_gain = tracker_opl_gain
+
+def opl_gain(inst, vol: int) -> float:
+    """Volume 0…64 on an AdLib channel → the linear gain the chip makes of it."""
+    return tracker_opl_gain(vol, opl_carrier_tl(inst), inst.st3)
 
 
-def opl_volume(vol: int, total_level: int) -> int:
+def opl_volume(inst, vol: int) -> int:
     """`opl_gain` on the wide cell's linear volume axis, 0…255."""
-    return vol_from_unit(opl_gain(vol, total_level))
+    return vol_from_unit(opl_gain(inst, vol))
 
 
 def opl_carrier_tl(inst) -> int:
@@ -131,8 +135,8 @@ def opl_record(inst) -> bytes:
     ops = [(d[0], d[2], d[4], d[6], d[8]), (d[1], d[3], d[5], d[7], d[9])]
     block = opl_block(OPL_KIND_2OP, ops, feedback=(d[10] >> 1) & 7, cnt_a=d[10] & 1)
     rec = bytearray(build_opl_record(
-        block, rate=min(inst.c2spd, 0xFFFF), nna=1,
-        note_volume=round(255 * opl_gain(inst.volume, opl_carrier_tl(inst)))))
+        block, rate=min(half_up(inst.c2spd * (ST3_OPL_PITCH if inst.st3 else 1)), 0xFFFF), nna=1,
+        note_volume=round(255 * opl_gain(inst, inst.volume))))
     rec[251] = OPL_LEVEL_OCTET if OPL_LEVEL_OCTET != 159 else 0
     return bytes(rec)
 
@@ -203,10 +207,10 @@ class S3MInstrument:
     __slots__ = ('itype','filename','memseg','length','loop_begin','loop_end',
                  'volume','flags','c2spd','name','sample_data','signed','opl',
                  'rate','frames','loop',     # the sample as the module has it
-                 'gus')
+                 'gus','st3')
 
 def parse_instruments(data: bytes, h: S3MHeader) -> list:
-    insts = []
+    insts, st3 = [], S3MRules(h).st3
     for ptr in h.inst_ptrs:
         if ptr + 0x50 > len(data):
             warn('silent', f"  warning: instrument pointer {ptr:#x} out of range, skipping", f'#{len(insts) + 1}')
@@ -234,15 +238,17 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
         inst.signed   = (h.sample_type == 1)
         inst.sample_data = b''
         inst.opl = None
+        inst.st3 = st3
 
         if inst.itype == S3M_TYPE_ADMEL:
-            # The patch lives where a sample's length and loop would (OpenMPT
-            # S3MTools.cpp).  ST3 reads only the low 16 bits of an AdLib C2SPD.
+            # The patch lives where a sample's length and loop would (TECH.DOC).
+            # ST3 reads only the low 16 bits of a C2SPD, and takes 999 or less
+            # for none (cs:4C85); OpenMPT, in its own files, does otherwise.
             inst.opl = bytes(data[ptr + 0x10:ptr + 0x1C])
             c2 = struct.unpack_from('<I', data, ptr + 0x20)[0]
             if (h.cwt_v & 0xF000) == 0x1000:
                 c2 &= 0xFFFF
-            inst.c2spd = 8363 if c2 == 0 else max(1024, c2)
+            inst.c2spd = 8363 if c2 <= (999 if inst.st3 else 0) else c2 if inst.st3 else max(1024, c2)
 
         if inst.itype == S3M_TYPE_PCM:
             sample_off = inst.memseg * 16
@@ -336,15 +342,14 @@ def encode_note(s3m_note: int) -> int:
     return note_pitch(TAUD_C4 + semitones * 4096 / 12)
 
 
-# Scream Tracker 3's vibrato shapes as Taud's LFO_WAVE codes (st3play
-# s_vibrato, a port of ST3.21's: vibsin, vibramp, vibsqu, added to the
-# PERIOD). Its sine bends DOWN first — Taud's half a cycle on; its ramp falls
+# Scream Tracker 3's vibrato shapes as Taud's LFO_WAVE codes (ST3.EXE 3.21,
+# cs:404B: the tables at ds:0A5A, 0ADA and 0B5A, added to the PERIOD). Its sine bends DOWN first — Taud's half a cycle on; its ramp falls
 # from the crest, as Taud's ramp down (but for a first step on the middle
 # line); its square is down for half a cycle and on the note for the other;
 # its random is the sine read at a counter that jumps (approximate).
 ST3_VIBRATO_WAVES = (LFO_SINE | LFO_HALF, LFO_RAMP_DOWN, LFO_SQUARE_DOWN, LFO_RANDOM)
 
-# Its tremolo reads the same tables but ADDS them to the volume (s_tremolo), so
+# Its tremolo reads the same tables but ADDS them to the volume, so
 # nothing is turned over: the sine rises first, the ramp climbs from the trough
 # (after its first step on the middle line), the square is up for half a cycle.
 ST3_TREMOLO_WAVES = (LFO_SINE, LFO_RAMP_UP, LFO_SQUARE_UP, LFO_RANDOM)
@@ -356,8 +361,8 @@ FUNK_TABLE = (0, 5, 6, 7, 8, 0xA, 0xB, 0xD, 0x10, 0x13, 0x16, 0x1A, 0x20, 0x2B, 
 def st3_lfo_s_arg(sub: int, x: int) -> int:
     """The S $3/$4 argument for ST3's S3x/S4x: x & 3 the shape. x & 4 is NOT
     Taud's keep-phase: ST3 restarts the counter at every note regardless
-    (digamg.c), and S34…S37 only drop the restart a row with another effect
-    marks (docmd1), which Taud has no counterpart for — so both are Taud's
+    (cs:4A2E), and S34…S37 only drop the restart a row with another effect
+    marks (cs:3CCD), which Taud has no counterpart for — so both are Taud's
     restarting forms."""
     waves = ST3_VIBRATO_WAVES if sub == 3 else ST3_TREMOLO_WAVES
     return lfo_s_arg(sub, waves[x & 3], False)
@@ -404,13 +409,13 @@ def encode_effect(cmd: int, arg: int, rules) -> tuple:
     if cmd == EFF_T:
         if arg >= 0x20:
             return (TOP_T, (arg - 0x19) << 8)
-        # OpenMPT's slides; ST3 has none.
+        # OpenMPT's slides, in its own files; ST3 has none.
         return (TOP_T, arg) if arg and not rules.st3 else (TOP_NONE, 0)
     if cmd == EFF_V:
-        # Out of range does nothing (s_setgvol).
+        # Out of range does nothing (cs:4394).
         return (TOP_V, vol_from64(arg) << 8) if arg <= 64 else (TOP_NONE, 0)
     if cmd == EFF_W:
-        # No ST3 file has one (soncejmp: s_ret). A later tracker's moves a
+        # No ST3 file has one (cs:3BAF: no routine). A later tracker's moves a
         # volume of 64 as IT's does its 128, so by four of Taud's.
         up, down = arg >> 4, arg & 0xF
         if rules.st3 or (up and down and 0xF not in (up, down)):
@@ -425,21 +430,23 @@ def encode_effect(cmd: int, arg: int, rules) -> tuple:
 
 # ── How Scream Tracker 3 plays a channel ─────────────────────────────────────
 #
-# After 8bitbubsy's st3play, a port of ST3.21's own replayer (digcmd.c,
-# digamg.c, digadl.c, dig.c), with a GUS for its output; where OpenMPT knows a
-# version's habits by the file's `cwt`, those are gated on it (S3MRules).
+# As ST3.EXE 3.21 does, with a GUS for its output: read in its code (the cs:
+# addresses here, its data at ds:) and compared with its own channel records over
+# random channels, tick by tick (tsvm reference_materials: screamtracker_3.21,
+# first-tick/st3_effects.asm). It plays every file by these rules, whatever
+# version the file is stamped with.
 
-#: ST3's period for C-4 at 8363 Hz: four to one of ProTracker's (stnote2herz).
+#: ST3's period for C-4 at 8363 Hz: four to one of ProTracker's (cs:5AA3).
 ST3_C4 = 1712
-#: The top octave's periods, C to B (notespd), halved for each octave up.
+#: The top octave's periods, C to B (ds:0A2C), halved for each octave up.
 ST3_PERIODS = (27392, 25856, 24384, 23040, 21696, 20480, 19328, 18240, 17216, 16256, 15360, 14512)
-ST3_CLOCK = 14317056        # period → Hz (setspd)
+ST3_CLOCK = 14317056        # period → Hz (cs:5A22, $DA7600)
 
-#: S2x's rates (xfinetune_amiga): 8363 is index 0, where Taud counts from 8.
+#: S2x's rates (ds:0A0C): 8363 is index 0, where Taud counts from 8.
 ST3_FINETUNES = (8363, 8413, 8463, 8529, 8581, 8651, 8723, 8757,
                  7895, 7941, 7985, 8046, 8107, 8169, 8232, 8280)
 
-#: Qxy's volume changes (retrigvoladd): added, or a multiple in sixteenths.
+#: Qxy's volume changes (ds:0964, 0974): added, or a multiple in sixteenths.
 ST3_RETRIG_ADD = (0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0)
 ST3_RETRIG_MUL = {0x6: 10, 0x7: 8, 0xE: 24, 0xF: 32}
 
@@ -466,12 +473,16 @@ class S3MRules:
         # with the header flag "ST3.00 volume slides".
         self.fast_slides = bool(h.flags & 0x40) or cwt == 0x1300
         self.old_vibrato = bool(h.flags & 0x01)     # "ST2 vibrato": twice as deep
-        # setspd's limits, on what is heard; the longest period is ST3's alone.
+        # The limits on what is heard (cs:59AC); the longest period is ST3's alone.
         self.longest = 32767 if self.st3 else 65535
         self.limits = (453, 3424) if h.flags & 0x10 else (64, self.longest)
-        self.finetune_waits = cwt == 0x1320 and self.st3         # s_setfinetune: heard from the next note
-        # A note beside G on an AdLib channel is heard a row late (doadlib).
-        self.adlib_glide_waits = 0x1301 < cwt <= 0x1320 or 0x5131 <= cwt <= 0x5FFF
+        # S2x is heard from the next note without an instrument number (cs:439C;
+        # recorded with files of every version). A later tracker's at once.
+        self.finetune_waits = self.st3
+        # A note beside G on an AdLib channel does not glide: the new pitch comes
+        # with the next row that has no command, or a D (cs:4CD7, 4CE4; recorded).
+        # OpenMPT took that over for its own files with 1.31.
+        self.adlib_glide_waits = self.st3 or 0x5131 <= cwt <= 0x5FFF
 
 
 def slide_nibble(by: int) -> int:
@@ -491,7 +502,7 @@ class ST3Channel:
         self.pan_slide = 0      # P's memory
         self.pan_past = False   # P left Taud's note axis past the edge
         self.smp = 0            # the instrument loaded, and its…
-        self.rate = 8363        # ac2spd
+        self.rate = 8363        # [si+22]
         self.loaded = False     # m_end: ^^^ empties it, an instrument number fills it
         self.stopped = False    # m_speed 0 after SCx, until the next note
         self.note = 0           # lastnote
@@ -502,12 +513,12 @@ class ST3Channel:
         self.goal_note = 0.0    # …as the pitch Taud calls it
         self.bias = 0.0         # how far a note's pitch is from its whole period's
         self.vol = 0            # avol
-        self.info = 0           # alastnfo, every effect's memory
-        self.vib = 0            # alasteff, H's and U's
-        self.porta = 0          # alasteff1, G's
-        self.start = self.start00 = 0   # astartoffset, and O00's memory
+        self.info = 0           # [si+39], every effect's memory
+        self.vib = 0            # [si+2B], H's and U's
+        self.porta = 0          # [si+2C], G's
+        self.start = self.start00 = 0   # where a note starts, and O00's memory
         self.wave = 0           # S3x
-        self.count = 0          # atrigcnt, Q's
+        self.count = 0          # [si+2E], Q's
         self.primed = None      # the last note's (cell, ticks), while no Q has followed it
         self.at = 0.0           # where in the sample it is
 
@@ -520,14 +531,14 @@ class ST3Channel:
         return ins is not None and ins.itype == S3M_TYPE_ADMEL
 
     def _period(self, note: int) -> int:
-        """scalec2spd(stnote2herz(note)): the period holds the sample's rate."""
+        """The period holds the sample's rate (cs:5AA3, 597C)."""
         return min(self.rules.longest, self._period_asked(note))
 
     def _period_asked(self, note: int) -> int:
         return (ST3_PERIODS[note & 0xF] >> (note >> 4)) * 8363 // max(1, self.rate)
 
     def _heard(self, period: int) -> int:
-        """setspd's limits, on what goes out."""
+        """The limits on what goes out (cs:5994)."""
         low, high = self.rules.limits
         return 0 if period <= 0 else max(low, min(high, period))
 
@@ -549,7 +560,7 @@ class ST3Channel:
         rate = ins.rate if ins else 8363
         return note_pitch(encode_note(note) + (4096 * math.log2(self.rate / rate) if self.rate != rate else 0))
 
-    # ── a new note (donewnote) ──
+    # ── a new note ──
     def _new_note(self, cell, row, cmd: int, delay: int) -> bool:
         """The row's note, instrument and volume; True where a note is
         struck."""
@@ -563,7 +574,7 @@ class ST3Channel:
                 self.smp, self.rate, self.loaded = row.inst, ins.rate, True
                 self.vol, told = min(64, ins.volume), True
             elif ins is not None and ins.itype > S3M_TYPE_ADMEL:
-                self.smp = 0            # the drums ST3 never played
+                self.smp = 0            # an AdLib drum: silent on a melody channel (cs:4C74)
         if not self.smp:
             return False
         adlib = self._is_adlib(self.smp)
@@ -583,8 +594,8 @@ class ST3Channel:
             self.left = 0 if adlib else self.per or self.left
             self.per, self.goal = 0, 65535
             if adlib:
-                # OpenMPT: "OPL voices are not cut but enter the release
-                # portion of their envelope" — ST3 can still change their volume.
+                # The key goes up and the envelope is released (cs:4EB7); the
+                # volume can still be changed.
                 cell.note, self.org = NOTE_KEYOFF, 0
             else:
                 cell.note, self.vol, self.loaded = NOTE_CUT, 0, False
@@ -647,7 +658,7 @@ class ST3Channel:
     def _level(self) -> tuple:
         """The channel's volume as a volume-column SET."""
         if self._is_adlib(self.smp):
-            return vcol_set(opl_volume(self.vol, opl_carrier_tl(self._inst(self.smp))))
+            return vcol_set(opl_volume(self._inst(self.smp), self.vol))
         return vcol_set(vol_from64(self.vol))
 
     # ── one row ──
@@ -657,13 +668,13 @@ class ST3Channel:
         order (or None)."""
         cell, lane, rules = LaneCell(), self.lane, self.rules
         cmd, raw = row.effect, row.effect_arg
-        # Any parameter is remembered, one without a command too (docmd1).
+        # Any parameter is remembered, one without a command too (cs:3C9B).
         self.info = raw or self.info
         arg = (raw or self.info) if cmd in ST3_SHARED_EFFECTS else raw
         if rules.st3 and cmd in (EFF_K, EFF_L) and 0xF in (arg >> 4, arg & 0xF) and arg not in (0xF0, 0x0F):
             # Both nibbles set, one of them F: the routine returns before the
-            # vibrato or the glide it came for (ST3.EXE 3.21, s_volslide), and
-            # nothing slides either. OpenMPT and st3play go on with the motion.
+            # vibrato or the glide it came for (cs:3F98, 3FA6), and nothing
+            # slides either.
             cmd = EFF_HELD
         sub, x = (arg >> 4, arg & 0xF) if cmd == EFF_S else (-1, 0)
         delay = x if cmd == EFF_S and raw >> 4 == 0xD else -1
@@ -682,9 +693,8 @@ class ST3Channel:
         if cmd in (EFF_H, EFF_U):
             if speed > 1 or reps:
                 # A speed of 0 is the last one again, and a depth of 0 is none
-                # (ST3.EXE 3.21, cs:4057: `test al,0F0h` alone). OpenMPT and
-                # Schism recall the depth as well, and a file of theirs was
-                # written to that.
+                # (cs:4057: `test al,0F0h` alone). A file of OpenMPT's or
+                # Schism's was written to their rule, which recalls it too.
                 depth = arg & 0x0F or (0 if raw and rules.st3 else self.vib & 0x0F)
                 self.vib = arg = (arg & 0xF0 or self.vib & 0xF0) | depth
         elif cmd == EFF_G:
@@ -693,7 +703,7 @@ class ST3Channel:
         # ── where the channel is as the row begins ──
         slides, struck_at = self._volume_slide(cmd, arg), self.vol
         if cmd in (0, EFF_D):
-            self.per = self.org     # docmd1: only these two put the pitch back
+            self.per = self.org     # cs:3CEF, 3D0B: only these two put the pitch back
         elif cmd == EFF_J:
             self.per = self._period(self.note)
         moves = cmd in (EFF_H, EFF_U, EFF_K) or (cmd in (EFF_G, EFF_L) and self.org != self.goal)
@@ -714,7 +724,8 @@ class ST3Channel:
                     self.org = self.per
                     if self.per == 0 and silent is None:
                         silent = now
-                elif cmd in (EFF_G, EFF_L) and t and self.org and self.goal not in (0, 65535, self.org):
+                elif (cmd in (EFF_G, EFF_L) and t and self.org and self.goal not in (0, self.org)
+                      and (self.goal != 65535 or rules.st3)):
                     by = self.porta << 2
                     if self.org < self.goal:
                         self.org = min(self.goal, self.org + by)
@@ -766,7 +777,7 @@ class ST3Channel:
             self._retrigger(cell, arg, hits, strike, speed * (reps + 1), adlib, after)
         elif cmd == EFF_R:
             sp = lfo_speed_byte(arg >> 4, n, speed * (reps + 1))
-            # s_tremolo: 255 × depth ÷ 128 of the 64 to each side, half
+            # cs:417C: 255 × depth ÷ 128 of the 64 to each side, half
             # ProTracker's; R's peak is 127/512 for each of depth.
             dp = min(255, half_up(255 * (arg & 0xF) / 128 * 512 / 127))
             if sp and dp:
@@ -785,7 +796,7 @@ class ST3Channel:
             self.count = 0
         elif sub in (0xC, 0xD) and rules.st3:
             # The cut and the delay count down in the very byte Q counts up in
-            # (cs:434B, 4362, 42BD: [si+2E]; st3play gives each its own).
+            # (cs:434B, 4362, 42BD: [si+2E]).
             self.count = max(0, x - (speed - 1))
         if strike and delay < 0 and cmd != EFF_Q:
             self.primed = (cell, speed * (reps + 1))
@@ -822,7 +833,9 @@ class ST3Channel:
 
     def _finetune(self, cell, x: int, strike: bool) -> None:
         """S2x replaces the sample's rate, until the next instrument number.
-        ST3.21 forgets to retune the note that is sounding (s_setfinetune)."""
+        ST3 works the sounding note's period out with the OLD rate, so it stays
+        (cs:43AA). (A vibrato's bend of that moment stays with it, in ST3 alone:
+        not carried.)"""
         if self._is_adlib(self.smp) or not self.smp:
             return
         self.rate = ST3_FINETUNES[x]
@@ -842,7 +855,7 @@ class ST3Channel:
 
     # ── volume ──
     def _volume_slide(self, cmd: int, arg: int) -> tuple:
-        """What D, K and L (s_volslide) add on a row's first tick and on each
+        """What D, K and L (cs:3F1A) add on a row's first tick and on each
         of the others. Down wins where both nibbles are set."""
         if cmd not in (EFF_D, EFF_K, EFF_L):
             return (0, 0)
@@ -927,6 +940,17 @@ class ST3Channel:
         """G and L. Unlike ProTracker's, the target stays: the last note named,
         to which a G after other slides goes back."""
         lane, was = self.lane, self.lane.g
+        if goal0 == 65535 and self.org != org0 and lane.active and n:
+            # After ^^^ the target is no note but the longest period there is
+            # (ds:[si+20] = FFFF), and a G goes down towards it, for good, once a
+            # number alone has brought the sample back (recorded on both cards).
+            want = self._pitch(self.org) + self.bias
+            cell.add(*lane.slide(want, n))
+            if cmd == EFF_L:
+                self._slide_beside(cell, cmd, arg)
+            elif len(cell.fx) < 2:
+                cell.add(*lane.slide_rest(want))
+            return
         noted = row.note < S3M_NOTE_OFF and not strike
         note = speed = 0
         if lane.active and not strike and org0 and goal0 not in (0, 65535) and n:
@@ -966,7 +990,7 @@ class ST3Channel:
         self._slide_beside(cell, cmd, arg)
 
     def _vibrato(self, cell, cmd: int, arg: int, speed: int, reps: int, n: int) -> None:
-        """H, U and K. The depth is a number of periods (s_vibrato), so it is
+        """H, U and K. The depth is a number of periods (cs:4050), so it is
         more of a pitch the higher the note; K is H, whatever U did."""
         lane = self.lane
         sp = lfo_speed_byte(self.vib >> 4, n, speed * (reps + 1))
@@ -1003,7 +1027,7 @@ class ST3Channel:
             return
 
         def heard(by: int) -> float:
-            """setspd stops an arpeggio's notes at its limits like any other."""
+            """An arpeggio's notes stop at the limits like any other (cs:5994)."""
             note, base = self._up(by), self._up(0)
             if self._heard(note) == note and self._heard(base) == base:
                 return by
@@ -1038,7 +1062,7 @@ class ST3Channel:
         if not self.loaded or self.stopped or not self.org:
             return
         if adlib and self.rules.st3:
-            return                      # ST3 only moves the sample: no new key-on
+            return                      # cs:42C2 only moves the sample: no new key-on
         want = {t for t, _ in hits}
         if 0 in want and strike:
             want.discard(0)
@@ -1139,7 +1163,7 @@ def st3_order(h, channels: list) -> list:
 
 def settle_rows(grids: list, order: list) -> None:
     """In-place: one speed, tempo, jump, break and row delay a row. ST3's last
-    channel wins the first four and its FIRST the delay (s_patterdelay; SE0 is
+    channel wins the first four and its FIRST the delay (cs:4340; SE0 is
     none at all), counted in its own order, where Taud's lanes go by number."""
     for grid in grids:
         for r in range(PATTERN_ROWS):
@@ -1400,8 +1424,8 @@ def build_sample_inst_bin(instruments: list) -> tuple:
 def channel_pan(h, ch: int) -> int:
     """A channel's azimuth (0 left … 255 right): the panning table's nibble
     where it names one, else ST3's own places for its left and right channels,
-    3 and 12 of 15. A mono song has none, and an AdLib channel starts centred,
-    as OpenMPT reads an ST3 file."""
+    3 and 12 of 15 (TECH.DOC). A mono song has none, and nor has an AdLib
+    channel: the chip has one output."""
     kind = h.channel_settings[ch] & 0x7F
     if kind >= 16 or not h.master_vol & 0x80:
         return 128
@@ -1412,10 +1436,10 @@ def channel_pan(h, ch: int) -> int:
 
 def mixing_volume(h, instruments: list) -> int:
     """The song's mixing volume from the header's master volume, $30 being
-    this converter's 180. Mono is 8/11 of stereo (dig.c checkheader), and a
-    GUS mixes at its own level whatever the header says: ST3 leaves the
-    samples' GUS addresses in a file saved with one (load.c), and OpenMPT
-    plays such a song at $30."""
+    this converter's 180. Mono is 8/11 of stereo (TECH.DOC: "in stereo, the
+    mastermul is internally multiplied by 11/8"). On a GUS the header's volume
+    does nothing ("only affects the SoundBlaster"; recorded), so a song saved
+    with one, which its samples' GUS addresses tell, is mixed at $30 here."""
     addresses = 0
     for inst in instruments:
         if inst is not None and inst.itype == S3M_TYPE_PCM:
@@ -1568,8 +1592,9 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     pat_comp = compress_blob(bytes(pat_bin), f"[{song_label}] pattern bin")
     cue_comp = compress_blob(cue_bytes,      f"[{song_label}] cue sheet")
 
-    # ST3's volume 0…64 for the whole song. Some ST3.00 and 3.01 songs were
-    # saved with none, and meant all of it (OpenMPT's Load_s3m.cpp).
+    # ST3's volume 0…64 for the whole song. At 0 ST3.21 plays any file in
+    # silence (recorded, with files stamped 3.01, 3.03 and 3.20). An old file's
+    # is taken for full here, so that something is heard: our choice.
     global_vol = min(64, h.global_vol) if h.global_vol or h.cwt_v >= 0x1320 else 64
 
     entry_kwargs = dict(

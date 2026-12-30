@@ -908,7 +908,7 @@ export class AdvancedZoneEditor {
         q[kind.susKey] = sus & 0xffff;
       } else {
         // base has none: a single-node hold envelope (value-0x3F terminator for
-        // vol — the Schism cut rule ramps a value-0 terminator out instantly)
+        // vol — Impulse Tracker's cut rule ramps a value-0 terminator out instantly)
         q[kind.key] = Array.from({ length: 25 }, () => ({ value: kind.defVal, offset: 0 }));
         q[kind.loopKey] = 0x2000;
         q[kind.susKey] = 0;

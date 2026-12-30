@@ -956,7 +956,7 @@ export function packDupCheck(type, action) {
 /**
  * 256-byte instrument record (terranmon.txt:2001+). See AudioAdapter.kt:5322-5376
  * for the full byte layout. Envelopes have LOOP (always-active wrap) and SUSTAIN
- * (key-on-only wrap) words; playback priority matches schismtracker sndmix.c.
+ * (key-on-only wrap) words; playback priority is Impulse Tracker's (IT_MUSIC.ASM UpdateEnvelope).
  */
 export class TaudInst {
   constructor(index) {

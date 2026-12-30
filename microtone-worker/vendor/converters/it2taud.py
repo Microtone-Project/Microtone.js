@@ -261,9 +261,9 @@ def parse_it_header(data: bytes) -> ITHeader:
 # Impulse Tracker drives its resonant filter through MIDI macros: Z00-Z7F send
 # the channel's parametric macro (chosen by SFx), Z80-ZFF one of 128 fixed
 # ones, and the internal messages `F0 F0 00 vv` / `F0 F0 01 vv` set the
-# channel's cutoff / resonance (Schism player/effects.c csf_midi_send). A song
+# channel's cutoff / resonance (IT_MUSIC.ASM SetFilterCutoff, SetFilterResonance). A song
 # may embed its own configuration (special bit 3); otherwise the defaults are
-# SF0 = "F0F000z" and Z80-Z8F = "F0F001" + 8·n (Schism schism/midi-core.c).
+# SF0 = "F0F000z" and Z80-Z8F = "F0F001" + 8·n (the ITMIDI.CFG it came with).
 # The converter evaluates the macros and writes Taud's filter commands
 # `5 $xx00` / `6 $xx00` (IT's 0..127 doubled, as the instrument's IFC/IFR
 # are). Taud's are INSTRUMENT-wide where IT's are per channel (accepted;
@@ -284,13 +284,11 @@ def default_it_midi_config() -> dict:
 
 
 def read_it_midi_config(data: bytes, h, off: int) -> dict:
-    """The song's MIDI configuration (Schism fmt/it.c it_read_midi_config):
+    """The song's MIDI configuration (IT_D_RM.INC D_LoadTimeDataNone):
     after the parapointers and the edit history, 4896 bytes — nine global
     macros, then SF0-SFF, then Z80-ZFF, 32 bytes each."""
     if not (h.special & IT_SPECIAL_MIDI):
         return default_it_midi_config()
-    if h.cmwt < 0x0214 and h.cwt < 0x0214:
-        return {'sfx': [''] * 16, 'zxx': [''] * 128}   # Schism: too old, ignored
     para = [p for p in list(h.ins_ptrs) + list(h.smp_ptrs) + list(h.pat_ptrs) if p]
     para_min = min(para) if para else len(data)
     if h.special & IT_SPECIAL_HISTORY and off + 2 <= len(data):
@@ -311,7 +309,7 @@ MACRO_STATIC = set('0123456789ABCDEFczhno')
 
 
 def eval_it_macro(macro: str, param: int, host: int, note: int, offset: int):
-    """Translate a macro string to bytes (Schism csf_process_midi_macro), or
+    """Translate a macro string to bytes (IT_MUSIC.ASM MIDITranslate), or
     None when it reads playback state the converter does not know."""
     out = []
     nib = None
@@ -323,7 +321,7 @@ def eval_it_macro(macro: str, param: int, host: int, note: int, offset: int):
                 return None
             continue
         if ch in '0123456789ABCDEF' or ch == 'c':
-            v = 15 if ch == 'c' else int(ch, 16)   # no MIDI channel: 15, as Schism
+            v = 15 if ch == 'c' else int(ch, 16)   # no MIDI channel: 0 less 1
             if nib is None:
                 nib = v
             else:
@@ -402,7 +400,8 @@ def _it214_decompress_block(payload: bytes, num_samples: int,
                              is_16bit: bool, is_it215: bool) -> list:
     """Decode one compressed block payload. Returns list of signed int output samples.
 
-    Algorithm from libxmp / schism source:
+    As Impulse Tracker does it (IT_DISK.ASM D_Decompress8BitData :2747,
+    D_Decompress16BitData :2634):
       8-bit:  init_width=9,  short escape reads 3 bits, mid border=(1<<w)-8
       16-bit: init_width=17, short escape reads 4 bits, mid border=(1<<w)-16
     """
@@ -457,8 +456,8 @@ def _it214_decompress_block(payload: bytes, num_samples: int,
             # Mode B (mid): `range_count` escape codes occupy values (border, border+range_count].
             # The encoder simply does NOT emit data values that would collide with this slot —
             # it widens first. So values *above* the escape range are sign-extended verbatim,
-            # not collapsed. Reference: schismtracker fmt/compression.c:103-127 and
-            # MilkyTracker XModule.cpp:629-640.
+            # not collapsed (D_Decompress8BitA…C: 7 bits 78h…86h of the doubled
+            # value, 8 bits 7Ch…83h).
             # border = (mask >> (init_width-width)) - border_sub, where border_sub
             # = range_count / 2.
             # 8-bit:  width=7 → border=63-4=59, width=8 → border=127-4=123
@@ -594,8 +593,8 @@ def parse_samples(data: bytes, h: ITHeader, decompress: bool,
     spans joined by an Ixmp 's' patch. With it off they are downmixed to mono
     the way every pre-2026-07 conversion did."""
     samples = []
-    # IT2.15 compression is signaled PER-SAMPLE via cvt bit 2 (0x04), not globally
-    # via the file's cwt. Reference: OpenMPT ITTools.cpp, libxmp it_load.c.
+    # IT2.15 compression (delta values once more) is signaled PER-SAMPLE via cvt
+    # bit 2 (0x04), not globally via the file's cwt (ITTECH.TXT, Convert).
     for i, ptr in enumerate(h.smp_ptrs):
         if ptr == 0 or ptr + 0x50 > len(data):
             warn('silent', f"  warning: sample {i+1} pointer {ptr:#x} out of range, skipping", f'#{i + 1}')
@@ -735,7 +734,7 @@ class ITInstrument:
     # kb_notes: list[int], 120 entries — the note key it_note PLAYS (the table's
     # note column; = it_note for an ordinary instrument). Carried verbatim from
     # the IT file so the Ixmp emitter can build patches that cover non-canonical
-    # samples and transposed keys. terranmon.txt "Ixmp" + Schism iti.c:116.
+    # samples and transposed keys. terranmon.txt "Ixmp" + ITTECH.TXT.
     # vol_envelope / pan_envelope / pf_envelope: list of 25 (value, minifloat_idx) tuples, or None
     # *_env_sustain: int (16-bit, 0b 0ut sssss pcb eeeee), 0 = no envelope
     # pf_is_filter: bool — pf envelope mode (False = pitch, True = filter)
@@ -759,7 +758,7 @@ def parse_instruments(data: bytes, h: ITHeader, tempo: int = None) -> list:
         inst.name = data[ptr+0x20:ptr+0x3A].rstrip(b'\x00').decode('latin-1', errors='replace')
         # NNA at IMPI+0x11 (new format). 0=cut, 1=continue, 2=note off, 3=note fade.
         inst.nna  = data[ptr + 0x11] & 0x03
-        # DCT (Duplicate Check Type) and DCA (Duplicate Check Action), per Schism iti.c:80-94.
+        # DCT (Duplicate Check Type) and DCA (Duplicate Check Action), per ITTECH.TXT.
         # DCT: 0=off, 1=note, 2=sample, 3=instrument.
         # DCA: 0=note cut, 1=note off, 2=note fade.
         inst.dct  = data[ptr + 0x12] & 0x03
@@ -770,15 +769,14 @@ def parse_instruments(data: bytes, h: ITHeader, tempo: int = None) -> list:
         inst.ppc  = data[ptr + 0x17]
         inst.gv   = data[ptr+0x18]
         dfp_raw   = data[ptr+0x19]
-        # DfP bit 7 SET = "don't use" (ITTECH; Schism iti.c sets ENV_SETPANNING
-        # when it is clear) — the opposite of a sample's DfP, whose bit 7 means "use".
+        # DfP bit 7 SET = "don't use" (ITTECH; IT_MUSIC.ASM InitPlayInstrument)
+        # — the opposite of a sample's DfP, whose bit 7 means "use".
         inst.dfp  = None if (dfp_raw & 0x80) else min(dfp_raw, 64)  # None = don't use
         inst.rv   = data[ptr + 0x1A]   # 0..100
         inst.rp   = data[ptr + 0x1B]   # 0..64
 
-        # Keyboard table: 240 bytes at ptr+0x40 (ITTECH; Schism iti.c reads it
-        # straight after mbank), 120 pairs of (note, sample_1based). A note
-        # outside 0..119 maps the key to itself, as Schism loads it.
+        # Keyboard table: 240 bytes at ptr+0x40 (ITTECH), 120 pairs of (note,
+        # sample_1based). A note outside 0..119 is no pitch: the key plays itself.
         keyboard = []
         kb_notes = []
         for n in range(120):
@@ -801,7 +799,7 @@ def parse_instruments(data: bytes, h: ITHeader, tempo: int = None) -> list:
         inst.canonical_volume  = min(inst.gv, 64)
 
         # Initial filter cutoff/resonance (high bit = enabled, low 7 bits = value).
-        # Per Schism iti.c struct it_instrument: name[26] occupies 0x20..0x39,
+        # Per ITTECH.TXT the name's 26 bytes occupy 0x20..0x39,
         # ifc is at 0x3A, ifr at 0x3B. Off-by-one would silently disable filters
         # on every IT instrument because name's last byte is always NUL.
         ifc_raw = data[ptr + 0x3A]
@@ -1064,7 +1062,7 @@ def encode_note_it(it_note: int) -> int:
         return NOTE_KEYOFF
     if it_note == IT_NOTE_FADE:
         # IT "~~~" Note Fade: CHN_NOTEFADE — begins the instrument's volume fadeout
-        # without releasing the sustain loop (Schism effects.c:1505-1509). Distinct from
+        # without releasing the sustain loop (IT_M_EFF.INC InitNoCommandNoteFade :343). Distinct from
         # key-off (0x0001), which lifts sustain. Engine handles it via voice.noteFading.
         return NOTE_NOTEFADE
     if it_note == IT_NOTE_CUT:
@@ -1087,10 +1085,9 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
     and an IT effect (letter, arg) the column carries, or None.
 
     IT vol-col x=0 means "recall last value" for the relevant memory cohort
-    (Schism player/effects.c:2097-2137 — Ax/Bx/Cx/Dx share `mem_vc_volslide`,
-    a per-channel slot separate from the main column's D memory; Ex/Fx share
-    `mem_pitchslide` with the main effect column; Gx shares `mem_portanote`
-    with main G). For pitch and porta we emit Taud E/F/G with arg=0 so Taud's
+    (IT_M_EFF.INC InitVolumeEffect :61 — Ax/Bx/Cx/Dx share [DI+0Bh], a
+    per-channel slot separate from the main column's D memory; Ex/Fx share
+    [DI+11h] with the main effect column; Gx shares main G's slot). For pitch and porta we emit Taud E/F/G with arg=0 so Taud's
     own private (E/F-cohort, G) memory recalls naturally; Hx has gone into an
     effect before this (resolve_it_vibrato). For volume slides Taud has no
     recall in the volume column, so the converter passes `recall_volslide`
@@ -1102,7 +1099,7 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
     if vc <= VC_VOL_HI:
         return vcol_set(vol_from64(vc)), None, None
     if VC_FVUP_LO <= vc <= VC_FVUP_HI:
-        mag = vc - VC_FVUP_LO            # 0..9 — Schism fmt/it.c:234
+        mag = vc - VC_FVUP_LO            # 0..9
         if mag == 0:
             mag = recall_volslide
         return vcol_fine64(mag), None, None                  # fine up
@@ -1126,8 +1123,8 @@ def decode_volcol(vc: int, recall_volslide: int = 0):
             return COL_EMPTY, None, None
         return (SEL_DOWN, vol_step64(mag)), None, None
     if VC_PDN_LO <= vc <= VC_PDN_HI:
-        # IT vol-col Ex slides pitch down by 4×e raw IT period units (Schism
-        # player/effects.c:294-298). e=0 recalls mem_pitchslide; emit
+        # IT vol-col Ex slides pitch down by 4×e raw IT period units (IT_M_EFF.INC
+        # InitSlideMemory). e=0 recalls the pitch-slide memory; emit
         # E $0000 so Taud's E/F-cohort memory supplies the value.
         e = vc - VC_PDN_LO
         units = e * 4
@@ -1206,9 +1203,9 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
     has not written Taud's own (EFF_TAUD_E, EFF_TAUD_F, cell.glide).
 
     IT's fine slide (EFx/FFx) moves by the COARSE unit once, its extra-fine
-    (EEx/FEx) by a quarter of it (Schism effects.c fx_fine_portamento_* pass
-    ``param * 4``, fx_extra_fine_* ``param``, to the same slide function the
-    coarse ``param * 4`` goes to).
+    (EEx/FEx) by a quarter of it (IT_M_EFF.INC InitCommandE, InitCommandF:
+    four times the parameter for the coarse and the fine one, once for the
+    extra-fine).
     """
     if cmd == 0:
         return (TOP_NONE, 0, None, None)
@@ -1251,8 +1248,8 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
     if cmd == EFF_I:
         # Tremor Ixy → I $0x0y, whole ticks per byte (Taud adds 1 to each).
         # IT plays x+1 / y+1 ticks under Old Effects, else x / y with a zero
-        # nibble still one tick (Schism fx_tremor takes 1 off each non-zero
-        # nibble). On 1 / off 1 is I $0000 — Taud's recall — which plays
+        # nibble still one tick (IT_M_EFF.INC InitCommandI, CommandI: it counts
+        # down and then looks). On 1 / off 1 is I $0000 — Taud's recall — which plays
         # one tick each only while the memory is empty.
         hi = (arg >> 4) & 0xF
         lo = arg & 0xF
@@ -1306,10 +1303,10 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
         sub = (arg >> 4) & 0xF
         val = arg & 0xF
         if sub == 0xC:
-            # IT's SCx CUTS the note (Schism fx_note_cut: fadeout volume 0, no
-            # increment), where Taud's S $Cx is ST3's mute that a later volume
+            # IT's SCx CUTS the note (IT_M_EFF.INC CommandS5: the channel goes
+            # off), where Taud's S $Cx is ST3's mute that a later volume
             # brings back (scx.it). S $D01x is the cut, x ticks after a
-            # trigger that does not wait; SC0 cuts on tick 1 (`param ? : 1`).
+            # trigger that does not wait; SC0 cuts on tick 1 (CommandS3).
             return (TOP_S, 0xD010 | max(1, val), None, None)
         if sub in (0x3, 0x4, 0x5):
             # Vibrato, tremolo or panbrello waveform. IT takes 0…3 only and IGNORES the rest
@@ -1356,8 +1353,7 @@ def encode_effect_it(cmd: int, arg: int, ch: int = 0, row: int = 0,
 
     if cmd == EFF_V:
         # IT global vol is 0-128; Taud uses 0-255 → ×2. V81…VFF are out of
-        # range and change nothing (Schism fx_global_volume: `param <= 128`;
-        # globalvol-invalid.it).
+        # range and change nothing (IT_M_EFF.INC InitCommandV; globalvol-invalid.it).
         if arg > 0x80:
             vprint(f"    dropped V{arg:02X} (global volume over 128) at ch{ch} row{row}")
             return (TOP_NONE, 0, None, None)
@@ -1589,8 +1585,7 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
                     surround[ch] = False        # OpenMPT's S90, surround off
                 elif cell.effect == EFF_Y and surround[ch]:
                     # A surround channel ignores its pan, panbrello included
-                    # (surround-pan.it; Schism rn_update_sample mixes a
-                    # CHN_SURROUND voice without final_panning).
+                    # (IT_M_EFF.INC CommandY returns at a pan of 100; surround-pan.it).
                     cell.effect, cell.effect_arg = 0, 0
                     dropped_y += 1
                 elif cell.effect == EFF_P:
@@ -1677,7 +1672,7 @@ def resolve_it_panning(cue_patterns: list, num_channels: int, chnl_pan: list,
 
 def _it_pps(pps: int) -> int:
     """An IT instrument's pitch-pan separation as the record carries it: IT's
-    own, ±32 (Schism iti.c clamps it so)."""
+    own, ±32 (the range ITTECH.TXT gives)."""
     return max(-32, min(32, pps))
 
 
@@ -1718,9 +1713,8 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                              compat_gxx: bool = False) -> dict:
     """What Impulse Tracker makes of a cell's note and instrument before it
     plays them, written out so the Taud cell says it plainly. Walks play
-    order (the channel memories persist across patterns); libopenmpt's and
-    Schism's readings of IT (player/effects.c csf_process_effects,
-    csf_instrument_change, csf_note_change), the suite's reference:
+    order (the channel memories persist across patterns). From its source, and
+    from IT.EXE's playing of the modules named:
 
     - Instrument mode, a cell with a note or an instrument number that comes
       to no sample is skipped WHOLE: note, instrument, volume column and
@@ -1739,7 +1733,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
       another instrument (sample, in sample mode) than the channel holds, or
       the channel's note was cut (^^^, SCx; scx.it) or has stopped by itself — a
       sample without a loop played to its end, a volume envelope that ends
-      at 0 run out (Schism's trigger_after_sample_end; EnvReset.it). The
+      at 0 run out (IT_MUSIC.ASM UpdateVolumeEnvelope1; EnvReset.it). The
       time is the rows' ticks (A, T, SEx, S6x; slides and jumps aside).
       Taud's instrument byte alone
       never strikes (engine spec §5.2), so the note is written in
@@ -1850,7 +1844,7 @@ def resolve_instrument_cells(cue_patterns: list, num_channels: int,
                 if (is_note and cell.effect == EFF_S and (cell.effect_arg >> 4) == 0xC
                         and VC_TPORTA_LO <= cell.volcol <= VC_TPORTA_HI):
                     # SCx beside a note and a volume-column tone portamento
-                    # cuts nothing (Schism fx_note_cut; SCx-Reset.it).
+                    # cuts nothing (IT.EXE playing SCx-Reset.it).
                     cell.effect, cell.effect_arg = 0, 0
                     n['nocut'] = n.get('nocut', 0) + 1
                 number[ch] = cell.inst if cell.inst > 0 else number[ch]
@@ -2011,7 +2005,7 @@ def _fold_volcol_motion(cell: 'ITRow') -> None:
     empty moves into the effect column, as the G build_pattern_it would make of
     it anyway, so that its zero (g0: carry on at the speed in memory) is
     resolved with the rest. It shares its memory with the effect-column G
-    (Schism player/effects.c: VOLFX_TONEPORTAMENTO reads mem_portanote); left
+    (IT_M_EFF.INC InitVolumeProcess, VolumeCommandG); left
     as G $0000 it played the same, but a re-import of its export resolved it."""
     vc = cell.volcol
     if VC_TPORTA_LO <= vc <= VC_TPORTA_HI:
@@ -2023,7 +2017,7 @@ def _fold_volcol_motion(cell: 'ITRow') -> None:
 
 def split_fine_kl(cue_patterns: list, num_channels: int) -> int:
     """IT's K and L slide the volume as D does, fine slides included
-    (Schism fx_volume_slide serves all three); Taud's K and L have no fine
+    (IT_M_EFF.INC InitCommandK and InitCommandL call InitCommandD7); Taud's K and L have no fine
     slide, so a fine one (DxF, DFx) is written as the motion's continuation
     (H $0000 / G $0000: the same memories K and L read) with the slide as a
     D in the second slot (LxxWith0Portamento-*.it). Runs after the recalls
@@ -2089,8 +2083,7 @@ def resolve_it_vibrato(cue_patterns: list, num_channels: int, old_effects: bool)
     H and h, y for U: IT_M_EFF.INC InitCommandH, InitCommandU,
     InitVolumeEffectH), so U00 after an H goes on at the H's depth and K at
     either's, where Taud's H, U and K each read the byte in their own scale.
-    Old Effects double the depth of H and U and NOT the column's; OpenMPT and
-    Schism double all three.
+    Old Effects double the depth of H and U and NOT the column's.
 
     A vibrato in both columns runs CommandH twice a tick: the oscillator steps
     twice, both bends are heard, and the depth is the column's unless that is 0
@@ -2199,8 +2192,8 @@ def resolve_it_recalls(cue_patterns: list,
       - D / K / L: shared vol-slide cohort
       - E / F / G: one shared pitch-slide cohort, the volume column's e, f and
         g with them; under Compatible Gxx (header bit 5, `compat_gxx`) G and g
-        have a slot of their own (IT_M_EFF.INC InitCommandG :809, and OpenMPT
-        and Schism alike; ITTECH.TXT has it the wrong way round)
+        have a slot of their own (IT_M_EFF.INC InitCommandG :809; ITTECH.TXT
+        has it the wrong way round)
       - All others: private slots
 
     Old Effects changes none of this: IT reads that flag for H, I, O, R and U
@@ -2213,7 +2206,7 @@ def resolve_it_recalls(cue_patterns: list,
 
     A Q whose y is 0, or that has nothing to recall, strikes on every tick: the
     countdown it loads is 0, and CommandQ takes one off before it looks
-    (IT_M_EFF.INC :2505; OpenMPT and Schism alike). That is a y of 1; Taud's Q
+    (IT_M_EFF.INC :2505). That is a y of 1; Taud's Q
     $x000 does nothing (ScreamTracker 3's rule).
 
     V, W, X, H and U are excluded from IT_MEM_EFFECTS and are not resolved here:
@@ -2402,7 +2395,7 @@ def resolve_it_macros(cue_patterns: list, num_channels: int, midi: dict,
     instrument's own, where it has them (InitPlayInstrument). Cutoff 127 with no
     resonance is no filter, but only a new note takes one off: on a note that
     sounds it changes nothing (MMXMSAM.INC; recorded in IT 2.14 with "MMX,
-    Filtered" mixing, and OpenMPT alike: FilterPortaSmpChange.it). Taud keeps
+    Filtered" mixing: FilterPortaSmpChange.it). Taud keeps
     them for the INSTRUMENT, so a struck note says them too where they are not
     what its instrument has (as far as it has a free slot).
     Returns (converted, dropped)."""
@@ -2559,7 +2552,7 @@ def it_slide_tick(freq: int, units: int, sign: int, tables: bool) -> int:
     PitchSlideUpLinear, PitchSlideDownLinear, the USEFPUCODE = 0 side), so every
     tick loses up to a hertz: IT.EXE's E01 over 200 ticks from C-5 goes 1279
     cents down, its F01 1235 up. The released source, which stamps its files
-    2.17, rounds, and so does OpenMPT (Snd_fx.cpp DoFreqSlide): 1250."""
+    2.17, rounds: 1250. So do the later trackers, for their own files."""
     if not tables:
         return max(1, min(0x7FFFFFFF, half_up(freq * 2 ** (sign * units / 768))))
     n, per = (units, 768) if units <= 15 else (units >> 2, 192)
@@ -2915,21 +2908,13 @@ def drop_porta_retriggers(cue_patterns: list, num_channels: int, compat_gxx: boo
     THE IMPULSE TRACKER BUG THIS WORKS AROUND. In IT, a row carrying a note, an
     instrument number AND a tone portamento does not reset the instrument's
     envelopes — the envelopes carry on from wherever the previous note left
-    them, whether or not the instrument's Carry flag is set. Schism's
-    csf_instrument_change says so outright (player/effects.c):
-
-        reset_env = (!chan->length)
-                 || (inst_column && porta && (csf->flags & SONG_COMPATGXX))
-                 || (inst_column && !porta && (NOTEFADE|KEYOFF) && ITOLDEFFECTS);
-
-    — with Compatible Gxx off, which is the ordinary case, an instrument next
-    to a porta simply never reaches env_reset. The comment above it in Schism
-    ("Conditions experimentally determined... Seems like it's just a total mess
-    though") is the state of the art on WHY. OpenMPT carries the same quirk as
-    kITPortamentoInstrument / kITEnvelopeReset and was still fixing corners of
-    it in 1.32.11 ("Envelope Carry may not resume the envelope from the correct
-    position when there is both an instrument number and tone portamento next
-    to a note").
+    them, whether or not the instrument's Carry flag is set. Its source shows
+    why (IT_M_EFF.INC InitcommandG11 :826): with Compatible Gxx off, which is
+    the ordinary case, a number that names the instrument and the sample the
+    channel holds goes straight to InitCommandG13, past InitCommandG18, the
+    only place in a G that calls InitPlayInstrument and with it zeroes the
+    envelopes' positions. Under Compatible Gxx (InitGXXCompat1) every number
+    goes to G18.
 
     The Taud engine deliberately does NOT reproduce it: an instrument byte on a
     porta row re-attacks the four envelope playheads (TAUD_ENGINE_SPEC §5.4,
@@ -2941,9 +2926,8 @@ def drop_porta_retriggers(cue_patterns: list, num_channels: int, compat_gxx: boo
     instrument the channel already holds loses the instrument byte, which is
     what an IT author's ear expects and what the same passage would be written
     as by hand. The byte is dropped ONLY when it names the SAME instrument —
-    that is the case where IT reloads nothing at all (Schism returns early at
-    `psmp == chan->ptr_sample`, clearing KEYOFF only when the instrument
-    changed), so nothing else is lost with it. A porta row naming a DIFFERENT
+    that is the case where IT reloads nothing but the volume (InitCommandG2),
+    so nothing else is lost with it. A porta row naming a DIFFERENT
     instrument keeps its byte: there IT does swap the sample and clear the
     key-off, and Taud's re-attack is much the closer of the two readings.
 
@@ -3217,8 +3201,7 @@ def _build_it_ixmp_patches(inst, samples, extras_offsets, extras_offsets_r=None)
 
     Default pan: a sample's own wins over its instrument's (UPDATE.TXT, 2.14:
     "Default sample pan will override instrument pan"; IT_MUSIC.ASM
-    InitPlayInstrument; Schism and OpenMPT have it the other way round), and
-    rides its patch. The base record has the canonical sample's, else the
+    InitPlayInstrument), and rides its patch. The base record has the canonical sample's, else the
     instrument's: where it has the former, a sample without a pan names the
     instrument's in its patch. (Where there is none to name a patch cannot say
     "no default pan"; resolve_it_panning writes the channel's in.)"""
@@ -3613,10 +3596,9 @@ def build_sample_inst_bin_it(samples_or_proxy: list,
         else:
             smp_vol_default = min(getattr(s, 'vol', 64), 64)
             default_note_vol = dnv_from_volume64(smp_vol_default)
-        # IT fadeout (file-stored 0..1024 per ITTECH; some loaders accept up to 2048) maps
-        # verbatim to Taud's 12-bit fadeStep. Schism's per-tick decrement is stored / 1024 of
-        # unit volume (sndmix.c:331-339, effects.c:1261: accumulator 65536, decrement
-        # = (stored<<5)<<1 = stored*64) — identical to Taud's engine divisor of 1024. Clamp
+        # IT fadeout (file-stored 0..1024 per ITTECH) maps
+        # verbatim to Taud's 12-bit fadeStep: IT takes the stored number off a count of
+        # 1024 every tick (IT_MUSIC.ASM UpdateInstruments13) — Taud's own divisor. Clamp
         # defensively to 4095. See terranmon.txt byte 172/173 and TAUD_NOTE_EFFECTS.md §1
         # "Volume Fadeout".
         fadeout = min(0xFFF, idata.get('fadeout', 0) & 0xFFFF)
@@ -3791,8 +3773,8 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
     out = blank_pattern()
     rows = chunk_grid[ch_idx] if ch_idx < len(chunk_grid) else [ITRow()] * PATTERN_ROWS
     last_note_it = -1
-    # IT shares one mem_vc_volslide across A/B/C/D vol-col commands (Schism
-    # player/effects.c:2099-2131). Track it locally so x=0 resolves to the
+    # IT shares one memory across A/B/C/D vol-col commands (IT_M_EFF.INC
+    # InitNormalMemory). Track it locally so x=0 resolves to the
     # last explicit value within the chunk.
     mem_vc_volslide = 0
 
@@ -4015,7 +3997,7 @@ def find_initial_bpm_speed(cue_patterns: list,
             cell = ch_rows[0]
             if cell.effect == EFF_A and cell.effect_arg > 0:
                 speed = cell.effect_arg
-            # T $00..$1F slide the tempo (Schism fx_tempo); only $20 and up set it.
+            # T $00..$1F slide the tempo (IT_M_EFF.INC InitCommandT); only $20 and up set it.
             if cell.effect == EFF_T and cell.effect_arg >= 0x20:
                 tempo = cell.effect_arg
         break
@@ -4464,12 +4446,11 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
             # IT splits per-sample volume into TWO concepts that Taud now
             # carries in two separate bytes:
             #   * inst.gv (0..128) * sample.gv (0..64) — continuous multiplier
-            #     on every output sample (matches Schism's
-            #     `chan->instrument_volume = (psmp->global_volume * penv->global_volume) >> 7`,
-            #     csndfile.c:1317). Goes to byte 171 (IGV).
+            #     on every output sample (IT_M_EFF.INC InitCommandGXXCompat3: their
+            #     product >> 7). Goes to byte 171 (IGV).
             #   * sample.vol (Sv, 0..64) — per-trigger seed for chan->volume,
-            #     replaceable by an explicit V column on the same row (Schism
-            #     effects.c:1302, :1432, :1819). Goes to byte 196 (DNV).
+            #     replaceable by an explicit V column on the same row (InitCommandG2,
+            #     G4). Goes to byte 196 (DNV).
             # Folding sample.vol into IGV (the pre-2026-05-09 layout) caused
             # any V-column override on a sample with default vol < 64 to be
             # attenuated a second time — see terranmon §2350.
@@ -4509,8 +4490,8 @@ def assemble_taud(h: ITHeader, samples: list, instruments: list,
             # Taud byte 176 (Vibrato Sweep) is FT2-only — leave 0 for IT.
             #
             # Vir 0 means the depth accumulator never leaves zero, so IT plays
-            # NO auto-vibrato however deep Vid is (openmpt123 renders such a
-            # sample dead flat). Taud reads a zero ramp field as "full depth at
+            # NO auto-vibrato however deep Vid is (IT_MUSIC.ASM UpdateVibrato: the
+            # rate is all that is ever added to it). Taud reads a zero ramp field as "full depth at
             # once" — the FT2 sweep convention, and the one the instrument
             # editor needs — so the silence has to be carried as depth 0.
             vib_speed_taud = min(255, round(src_smp.av_speed * 255 / 64))

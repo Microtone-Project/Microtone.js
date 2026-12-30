@@ -36,7 +36,7 @@ const NUM_PATTERNS_EMPTY = [0xff, 0x7f]; // PATTERN_EMPTY sentinel, LE
 
 /** A loud, indefinitely-sustaining looping tone in instrument slot 1 (same
  *  shape as engine-scenarios.test.js's makeTestEngine — byte 21 = 0x3F keeps
- *  the vol-env terminator non-zero, else the Schism cut rule ramps it out). */
+ *  the vol-env terminator non-zero, else Impulse Tracker's cut rule ramps it out). */
 function uploadLoudInstrument(eng) {
   // Through the upload every host uses (a whole sample+instrument image), so
   // the processor is tested with whichever engine it runs — the WebAssembly

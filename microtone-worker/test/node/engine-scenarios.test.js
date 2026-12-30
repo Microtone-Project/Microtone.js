@@ -45,7 +45,7 @@ function makeTestEngine() {
   w16(12, 1000);      // loopEnd
   rec[14] = 1;        // forward loop
   rec[21] = 0x3f;     // vol env node 0 = full — a zeroed env is a value-0
-                      // terminator and the Schism cut rule ramps the voice out
+                      // terminator and Impulse Tracker's cut rule ramps the voice out
                       // instantly (real converter records always fill this)
   rec[171] = 255;     // instGlobalVolume
   rec[196] = 255;     // defaultNoteVolume
@@ -128,7 +128,7 @@ test("S$Dxny schedules the $n action at tick $x+$y (note cut 2 ticks after a del
 });
 
 // item 232: an event a row schedules for tick x fires x ticks into the row —
-// ProTracker's EDx / ECx as openmpt123 renders them — and a delay of speed − 1
+// ProTracker's EDx / ECx (mt_NoteDelay, mt_NoteCut) — and a delay of speed − 1
 // stays in its own row. Both used to land a tick late (the tick pass that ENDS
 // tick x fired them), which put S $D5 at speed 6 on the next row's first tick.
 test("S$Dx triggers and S$Cx cuts exactly x ticks into the row (item 232)", () => {

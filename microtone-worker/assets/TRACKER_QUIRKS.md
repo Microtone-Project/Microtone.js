@@ -15,7 +15,7 @@ A tracker's command is written here with that tracker's own letter and a two-dig
 | FastTracker 2 | `FT2.EXE` 2.09 | The same |
 | Impulse Tracker | `IT.EXE` 2.14 patch 3, and the source its author has released, which is patch 4 and later | Read; run under DOSBox and recorded, or its channels read out of memory |
 
-What stands here without a remark was found in one of these. **Second-hand** marks what only a later program says: st3play, which is a port of the original; MilkyTracker, Schism Tracker and OpenMPT, which are programs of their own.
+What stands here was found in one of these, or in what their makers wrote. **What only a later program says is left out.** MilkyTracker, Schism Tracker and OpenMPT are programs of their own; where they are named, it is for what they do themselves.
 
 **No source is right by itself**, and that includes the originals' own papers: FastTracker 2's manual is wrong about its retrigger, Impulse Tracker's about its header, and [§11](#11-where-the-books-are-wrong) lists more. Two traps are worth knowing before anything else:
 
@@ -264,8 +264,8 @@ So nothing is slower than 47.5 BPM on a Gravis, and 128 plays as 127.5. OpenMPT'
 
 ### 5.2 Where a slide ends
 
-- **ProTracker stops at periods 113 and 856**, at full speed and then dead. It checks after it has subtracted: `AND $0FFF`, then a comparison with 113. A step larger than the period wraps below zero and passes the check, so a `1 $82` at period 113 leaves 65519 in the channel, and the slides go on from there.
-- **The Amiga goes no higher than period 113.5**, whatever ProTracker writes. A channel gets one word of its sample, two bytes, in the time of a screen line, and a line is 227 of the clocks a period counts. The top of the period table lies past that: B-3 is 113, and 108 at finetune +7. Played in 2.3D, periods 113, 110 and 108 all sound at 113.5, so B-3 of a sample tuned up is as much as 86 cents flat. (The limit is second-hand: FS-UAE's.)
+- **ProTracker stops at periods 113 and 856**, at full speed and then dead. It checks after it has subtracted: `AND $0FFF`, then a comparison with 113. A step larger than the period wraps below zero and passes the check, so a `1 $82` at period 113 leaves 65519 in the channel, and the slides go on from there. At finetune +7, where B-3 is 108, a `1 $6D` is enough.
+- **The Amiga goes no higher than period 113.5**, whatever ProTracker writes. Commodore's *Hardware Reference Manual* gives an audio channel "one DMA slot per horizontal scan line", which is two bytes of its sample, and a line is 227 of the clocks a period counts. The top of the period table lies past that: B-3 is 113, and 108 at finetune +7, so B-3 of a sample tuned up is as much as 86 cents flat.
 - **What is heard in Scream Tracker 3 stops at 64** (of its own quarter periods), and at the far end at 32767. With header flag `$10` the limits are the Amiga's, 453 and 3424. The period behind it slides on, and **at 0 the note is over**: the channel is silent until the next one.
 - **FastTracker 2's period is a 16-bit number that wraps round.** A long slide falls out of hearing and comes back from the top. A `2 $xx` past 32767 is not held at the limit of 31999, the comparison being a signed one.
 - **FastTracker 2 plays no note off its scale.** One whose pitch, with the sample's relative note, leaves C-0 to B-9 strikes nothing, and what sounds goes on. One that comes to the step just below C-0 is struck at the pitch of the note before it.
@@ -281,6 +281,8 @@ So nothing is slower than 47.5 BPM on a Gravis, and 128 plays as 127.5. OpenMPT'
 - **A portamento strikes nothing in FastTracker 2**, not even on a channel that has never played. In Impulse Tracker one onto a note that was cut, or whose sample has run out, strikes it.
 - **An instrument number beside it** is a chapter by itself: [§7.2](#7-2-an-instrument-number-without-a-note).
 - **On an AdLib channel** Scream Tracker 3 (after 3.01) makes a glide heard a row late.
+- **After `^^^` Scream Tracker 3 glides without a note to arrive at.** The cut leaves 65535 as the target, the longest period there is. Once an instrument number alone has brought the sample back, a `G` goes down towards it and does not stop (cs:3FD9; recorded on both cards: eight rows of `G $08` go down ten semitones).
+- **On a Scream Tracker 3 AdLib channel a `G` beside a note does not glide.** The new note becomes the channel's pitch and its target at once (cs:4CE4), and the chip is not told. It is heard with the next row that has no command, or a `D`. An `L` strikes the note.
 
 ### 5.4 Arpeggio
 
@@ -288,7 +290,7 @@ So nothing is slower than 47.5 BPM on a Gravis, and 128 plays as 127.5. OpenMPT'
 - **Its table has sixteen entries.** Above speed 16 it reads the vibrato table that lies behind it in memory (ds:3CC2), where any value over 1 means `y`: at speed 31 the note, `y` fourteen times, the note twice, then `y`, `x` and the note.
 - **It counts from the nearest note**, not from where a slide has left the channel, and no higher than the 96th note. On a sample with a high relative note an arpeggio can so come out *below* the note it stands on.
 - **ProTracker's is a walk through its period table** (`mt_Arpeggio`). It adds no semitones: it looks in the finetune's row for the first period no longer than the channel's, and plays the one `x` or `y` places on. So a channel that a slide has left between two notes gets an arpeggio of table notes over the pitch it stands at, and even a digit of 0 moves it, up to the nearest note.
-- **Past the top of the table it comes round to low notes.** A row of the tracker's table is 37 words, 36 notes and a 0. One place past B-3 is that 0. Paula reads it as 65536 and takes 18.5 ms over every byte of the sample, so the sound all but stops; and as a new period counts only from the next byte on, most of the next tick is lost as well (what Paula does is second-hand: an emulator's, FS-UAE). From two places on it is the next finetune's row, from its C-1: `0 $2F` on B-3 goes B-3, C-1, C#2. Finetune +7 runs on into −8, and −1 into the editor's own data: 774, 1800, 2314, 3087 and up to 24625. Run in 1.0C, 1.1A, 1.1B and 2.3D (`protracker_1/probes/arpeggio.py`); 1.0C alone has 233 for 224 in finetune +2's row. The published playroutines have rows of 36 words and no 0, and are at each of the low notes one place sooner.
+- **Past the top of the table it comes round to low notes.** A row of the tracker's table is 37 words, 36 notes and a 0. One place past B-3 is that 0. Paula's counter runs down to one before it is loaded again, so from 0 it goes through all 65536 steps, 18.5 ms over every byte of the sample, and the sound all but stops; and as it is loaded only when a byte ends, most of the next tick is lost as well (*Hardware Reference Manual*, "The Audio State Machine"). From two places on it is the next finetune's row, from its C-1: `0 $2F` on B-3 goes B-3, C-1, C#2. Finetune +7 runs on into −8, and −1 into the editor's own data: 774, 1800, 2314, 3087 and up to 24625. Run in 1.0C, 1.1A, 1.1B and 2.3D (`protracker_1/probes/arpeggio.py`); 1.0C alone has 233 for 224 in finetune +2's row. The published playroutines have rows of 36 words and no 0, and are at each of the low notes one place sooner.
 - **ProTracker 1.0C and 1.1A stay on the arpeggio's last note** through the first tick of the next row, and through all of a row without a command. From 1.1B on every row begins at the note.
 - **Scream Tracker 3's starts from the last note named**, not from where slides have taken the channel, **and stays where its last tick had it.** Only a row with no effect, or with `D`, puts the pitch back; any other command goes on from the arpeggio's last note. The limits of [§5.2](#5-2-where-a-slide-ends) stop its notes like any other: with header flag `$10` an arpeggio on B-5 goes nowhere (run: the `E $01` after it sets out from 453, and without the flag from 226).
 
@@ -327,7 +329,7 @@ Impulse Tracker's rule is not OpenMPT's or Schism Tracker's, which start over at
 - **ProTracker's `E $5x` replaces the sample's finetune**, and is not added to it. Its digit is signed: 8 to 15 are −8 to −1. It lasts until the next sample number.
 - **FastTracker 2 uses a finetune in sixteenths of a semitone, rounded down**: `finetune >> 3`. The −28 that every sample recorded at 44100 Hz gets is played as −32, three cents flat.
 - **FastTracker 2's `E $5x`** counts only beside a note that is struck, and lasts for the glides after it until the next one.
-- **Scream Tracker 3.20 and 3.21 hear an `S $2x` from the next note on**; files of other versions play it at once (second-hand).
+- **Scream Tracker 3.21 hears an `S $2x` from the next note without an instrument number on**, whatever version the file is marked with. It works the period of the sounding note out with the old rate (cs:43AA), so that note stays where it is; and if a vibrato has it bent at that moment, it stays bent.
 
 ## 6. Volume
 
@@ -364,12 +366,12 @@ What `x` does to the volume, at each strike:
 ### 6.2 When a retrigger strikes
 
 - **ProTracker's `E $9x`** strikes on every tick it divides, the row's first included unless a note is struck there, and starts its count over in every row.
-- **Scream Tracker 3's `Q`** counts on over notes, stands still on a row with another command and starts again on a row with none, or with `D`. **It shares its counter** (`[si+2E]`) with `S $Cx` and `S $Dx`, which count down in the same byte, so a cut or a delay leaves the count at 0, or at what the row was too short for. st3play, OpenMPT and Schism Tracker keep three counters. After `^^^` or `S $Cx` there is nothing to strike until an instrument number or a note comes.
+- **Scream Tracker 3's `Q`** counts on over notes, stands still on a row with another command and starts again on a row with none, or with `D`. **It shares its counter** (`[si+2E]`) with `S $Cx` and `S $Dx`, which count down in the same byte, so a cut or a delay leaves the count at 0, or at what the row was too short for. OpenMPT and Schism Tracker keep three counters. After `^^^` or `S $Cx` there is nothing to strike until an instrument number or a note comes.
 - **FastTracker 2's `R $xy`** counts up from the last instrument number, and counts the tick the note itself is struck on: `R $82` beside a note strikes on ticks 1, 3 and 5, where Impulse Tracker's `Q $02` strikes on 2 and 4. A note delay and a strike of `E $9x` put the count back to 0 as well.
 - **A row's first tick counts in FastTracker 2 only where the volume column leaves 0 behind.** It asks for the value its handler has left over and not for the byte, so an empty column, a volume of 0 and a pan of 0 are all one to it.
 - **FastTracker 2's `R $xy` starts the sample alone again; `E $9x` the whole instrument**, its envelopes and its fade.
 - **Impulse Tracker counts down.** A note loads the count, and that tick is not counted.
-- **A sample that has run out** is started again by ProTracker and FastTracker 2. Impulse Tracker turns the channel off when its sample ends, and strikes nothing. Scream Tracker 3 is said to do as Impulse Tracker on a Sound Blaster and as the others on a Gravis (second-hand, OpenMPT).
+- **A sample that has run out** is started again by ProTracker and FastTracker 2. Impulse Tracker turns the channel off when its sample ends, and strikes nothing. Scream Tracker 3 does as Impulse Tracker on a Sound Blaster and as the others on a Gravis (recorded on both).
 
 ### 6.3 Volume slides
 
@@ -422,6 +424,8 @@ No player of today does this. Songs hold `S $0` seldom, precisely because it do
 - **FastTracker 2's `G $xx` reaches the channels to its left late.** Each channel does its row and then its volume before the next one starts, and the mixer is told only of channels marked as changed. A channel to the right hears the new volume at once. One to the left hears it a tick late if it has a volume envelope, and otherwise **not until something else changes its volume**: a channel at 191 stayed there through the next row and went to 93 with the first `A $01`. OpenMPT's wiki has the first case only.
 - **Scream Tracker 3's `V`** acts on the later ticks alone, so at a speed of 1 it does nothing. OpenMPT plays it on the first.
 - **Impulse Tracker's `V $81` to `V $FF`** are out of range, and change nothing.
+- **Scream Tracker 3 takes a global volume of 0 in the header at its word**: the song is silent, whatever version wrote the file (3.21, with files marked 3.01, 3.03 and 3.20). Its AdLib channels know no global volume at all.
+- **On a Gravis, Scream Tracker 3 does not use the header's master volume.** `TECH.DOC` says so, and songs at `$10`, `$30` and `$60` are recorded equally loud.
 
 ## 7. Samples, instruments and envelopes
 
@@ -475,7 +479,7 @@ It strikes in all of them: the sample plays from its start at the new pitch, and
 
 ### 7.4 Loops
 
-- **What stands behind a loop's end is heard** by any interpolation that reads ahead. A file may have silence at another level there, and then every time round is a click. Scream Tracker 3 copies 512 bytes of the loop's beginning in behind its end as it loads a song (second-hand, st3play's `load.c`; recordings of the original have no click). Of the loops in local modules with other data behind them, 11 of 28 in S3Ms and 11 of 17 in XMs were wrong by more than a tenth of their level without that.
+- **What stands behind a loop's end is heard** by any interpolation that reads ahead. A file may have silence at another level there, and then every time round is a click. Scream Tracker 3 copies 512 bytes of the loop's beginning in behind its end as it loads a song (`TECH.DOC`; seen in its memory with a song loaded). Of the loops in local modules with other data behind them, 11 of 28 in S3Ms and 11 of 17 in XMs were wrong by more than a tenth of their level without that.
 - **Impulse Tracker's ping-pong loops last `2L − 1` frames**, and not `2L`, in its software mixer. A loop of 16 frames sounds 55 cents sharp; from 1024 frames on the difference is under a cent. Its Gravis driver does not do it.
 - **Impulse Tracker's sample can have two loops.** The sustain loop plays while the key is held, and the other from the key-off on, even when the playhead is past it already: it is wrapped in by the loop's length, as often as it takes.
 
@@ -531,6 +535,17 @@ The two share the handler, the speed digit, the accumulator and the speed table,
 - The cursor goes back to the loop's start at a sample number, with a note or without, and not at a note.
 - Funk Repeat needs room: a loop at the end of its sample, or as long as the sample, has nowhere to hop to.
 
+### 7.9 Scream Tracker 3's AdLib channels
+
+Read in 3.21 at cs:4AF9 to cs:5016, and recorded.
+
+- **It plays the chip flat.** The F-number is `hz × 1024 ÷ 3125`, cut down (cs:4E9A), 11.7 cents under the samples and up to 3 more for what is cut: C-4 is 259.4 Hz.
+- **A C2SPD of 999 or less is 8363** (cs:4C88). Only its low 16 bits count.
+- **A volume is a total level**, `63 − (63 − TL) × (v + 1) ÷ 64` on the carrier, and on the modulator too where both are heard (cs:4EEA). So volume 32 is 23 dB down and not 6, and volume 0 is 47 dB down, not silence.
+- **`^^^` lets the key go**, and the envelope's release is heard. **`Q` does not strike again**: it moves a sample's place and changes the volume, and the chip gets the volume alone.
+- **There is no pan**, the chip having one output, and no global volume.
+- **The drums play, all but one.** Instruments of type 4 to 7 (snare, tom, cymbal, hi-hat) sound on the channels of type 26 to 29. The bass drum, type 3 on channel 25, does not, and no drum sounds on a melody channel.
+
 ## 8. Panning
 
 - **Impulse Tracker pans linearly**: left and right add up to the same at every pan (measured, both of its Sound Blaster drivers alike). **FastTracker 2 pans by a square root**: `√((256 − p) ÷ 256)` left, `√(p ÷ 256)` right, which keeps the power the same. OpenMPT pans an XM by either, and goes by the version of OpenMPT that wrote the file.
@@ -554,9 +569,7 @@ The two share the handler, the speed digit, the accumulator and the speed table,
 |---|---|
 | Scream Tracker 3.00 files, and any with header flag `$40` | `D` slides on a row's first tick too. `WHATSNEW.321` says `K` and `L` do as well; the program does not |
 | Scream Tracker files | `K` and `L` have no fine slides; no period is longer than 32767; retriggers do not key an AdLib channel on again; no volume-column panning, `S $6x`, `S $Fx` or tempo slides |
-| Files marked 3.20 | `S $2x` is heard from the next note on. Scream Tracker 3.21 marks its files 3.20 as well (second-hand, OpenMPT) |
-| Scream Tracker files after 3.01, and OpenMPT's from 1.31 | A glide on an AdLib channel is heard a row late |
-| Files older than 3.20 | A global volume of 0 in the header is full, and silence from then on |
+| Scream Tracker files, and OpenMPT's from 1.31 | A `G` beside a note on an AdLib channel does not glide ([§5.3](#5-3-tone-portamento)) |
 | Any with header flag `$01` | Vibrato twice as deep |
 | Any with header flag `$10` | Periods from 453 to 3424, the Amiga's |
 
@@ -609,10 +622,8 @@ Documents and players that are right nearly everywhere, and the places found so 
 | OpenMPT and Schism Tracker, IT | every note starts the vibrato over | only one with `H` or `U` beside it |
 | The same | Old Effects doubles the volume column's vibrato too | only `H` and `U` |
 | The same | read the tremolo, then step it | step it first |
-| OpenMPT and st3play, S3M | `K` and `L` with an `F` keep up the vibrato or glide | the row does nothing |
+| OpenMPT, S3M | `K` and `L` with an `F` keep up the vibrato or glide | the row does nothing |
 | Schism Tracker, IT | a pan slide with two digits goes right | goes nowhere |
-| st3play | a break past row 63 breaks | is none |
-| st3play | keeps three counters for `Q`, `S $Cx` and `S $Dx` | has one |
 
 OpenMPT knows about several of its own, and says so in its source and its wiki.
 
@@ -620,7 +631,6 @@ OpenMPT knows about several of its own, and says so in its source and its wiki.
 
 Facts of the same kind about the other formats Microtone reads. How each is compiled is in [§7 to §9 of the Conversion Notes](TAUD_CONVERSION_NOTES.md#7-midi-and-soundfont-2-mid-sf2).
 
-- **A drum of the YM3812 is twice as loud** as the same operator on a melodic channel. In rhythm mode the chip sums its channels 6, 7 and 8 into its output twice over, 6 dB up. This is second-hand: every emulator that does it reports it as checked on a real chip, and the application manual says nothing about it.
 - **An Iyagi Music Sound file says its rows a beat, if one knows where to look.** Header byte 50 has the number outright in 59 of 1128 songs, and agrees in all of them with the greatest common divisor of the song's delta times. The other 1069 leave it 0.
 - **Note 1.0, the OPL3 sequencer behind `.sop`, has a clock of its own.** Its timer runs at 4 × BPM interrupts a second with the divisor rounded down, so 120 is 120.04; and it leaves a rate of under 19 Hz at the timer's own 18.2, so that tempos 2 to 4 all play at about 4.55. `4OPDANCE.SOP` asks for them.
 - **The credits of a SOP are instruments.** An instrument record of type 12 is an empty slot of the editor's 128-slot box, and musicians typed their scrolling credits into those, 19 characters a line. An instrument's index counts them too.

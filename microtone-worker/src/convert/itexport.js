@@ -157,7 +157,7 @@ function semitonesOf(b, rounded) {
 /**
  * Taud's tremor I $xxyy (on $xx + 1 ticks, off $yy + 1) as IT's Ixy. The
  * export does not set Old Effects, so IT plays x ticks on and y off
- * (Schism fx_tremor takes one off each non-zero nibble): x = $xx + 1, at
+ * (IT_M_EFF.INC InitCommandI, CommandI): x = $xx + 1, at
  * most 15. I $0000 is the recall, IT's I00.
  */
 function tremorOf(a, rounded) {
@@ -1926,7 +1926,7 @@ export function itFileName(base, songIndex, songCount) {
 // ── the file ────────────────────────────────────────────────────────────────
 
 /**
- * One pattern, packed as IT packs it (Schism Tracker's save_it_pattern): per
+ * One pattern, packed as IT packs it (ITTECH.TXT): per
  * channel, a mask that names the fields present, and the last value of each
  * field recalled instead of repeated.
  */

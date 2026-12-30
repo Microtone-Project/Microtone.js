@@ -533,7 +533,7 @@ export function planImport(destDoc, srcDoc, selectedSlots, { at = null } = {}) {
 
 /** Fresh single-sample instrument record: TaudInst constructor defaults
  *  (vol-env terminator at 0x3F — a zeroed record's value-0 terminator would
- *  hit the Schism cut rule and ramp the voice out instantly) with the sample
+ *  hit Impulse Tracker's cut rule and ramp the voice out instantly) with the sample
  *  binding filled in. Loop fields default to no-loop; pass them to inherit an
  *  existing pooled sample's loop (item 40). */
 export function buildFreshInstRecord({ samplePtr, sampleLength, samplingRate,

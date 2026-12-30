@@ -529,7 +529,7 @@ on every tick:
     elif selector == 2: voice_pitch = base_pitch + (off2 << 8)
 ```
 
-The `tick_within_row mod 3` counter resets every row start (so every row begins at `base_pitch`). The arpeggio moves only what sounds: a row without J is back at `base_pitch`, and an E/F slide there starts from it. ST3 leaves the channel at the last arpeggiated note until a row with no effect or with `D`, so a slide right after an arpeggio starts from that note (OpenMPT's `kST3PortaAfterArpeggio`); a compiler **SHOULD** move the note there first.
+The `tick_within_row mod 3` counter resets every row start (so every row begins at `base_pitch`). The arpeggio moves only what sounds: a row without J is back at `base_pitch`, and an E/F slide there starts from it. ST3 leaves the channel at the last arpeggiated note until a row with no effect or with `D`, so a slide right after an arpeggio starts from that note (`ST3.EXE` cs:3CEF); a compiler **SHOULD** move the note there first.
 
 
 **Extended (paired with `:`).** `J $xxxx : $yyyy` replaces the two <<8-scaled BYTE offsets above with two full 16-bit offsets in note-word units: `off1` is J's own argument, `off2` the paired `:`'s, order-independent as every pairing is. Both are **signed**: `$0001`…`$7FFF` go up from the note and `$8000`…`$FFFF` down (`$FFFF` is one unit below it, `$F000` an octave, `$8000` eight octaves), so `J $FC00` with `: $F955` is a minor third and a fifth below. The base form's bytes are not: they only go up. A pitch below `$0020` is held at `$0020`. Where the base form reaches 256 discrete intervals at $0100 ($0100 ≈ 0.75 semitone) per step, the extended form reaches the full sixteen-bit resolution E and F already have, one note-word unit (sixteen steps) — arpeggios can be as microtonal as any other pitch effect. Memory is private and separate from the base form's (the two are different units, so a row using one form **MUST NOT** recall the other's last value): `off1` recalls when J's own argument is `$0000`, `off2` when the paired `:`'s argument is `$0000`, independently.
@@ -737,7 +737,7 @@ The volume modifier table, **computed with arithmetic (no LUT)**, is below; each
 
 Multiplicative cases **MUST** use integer arithmetic: `vol × 2 / 3` is `(vol × 2) / 3` (truncated); `vol × 3 / 2` is `(vol × 3) / 2`; `vol × 1 / 2` is `vol >> 1`; `vol × 2` is `vol << 1`. All results **MUST** clip to `$00..VOL_MAX` after.
 
-A note previously silenced by a cut (`^^^` or `SCx` earlier in the row), by its fadeout or by its envelope **MUST NOT** be retriggered; for the cut that is ST3's `kST3RetrigAfterNoteCut` rule.
+A note previously silenced by a cut (`^^^` or `SCx` earlier in the row), by its fadeout or by its envelope **MUST NOT** be retriggered; for the cut that is ST3's rule (`ST3.EXE` cs:435A puts the voice's speed to 0).
 
 **Metainstruments.** A metainstrument is ONE note, so it retriggers whole: every layer-child voice on the lane **MUST** restart with the foreground voice — sample position, all four envelope playheads, fadeout and filter history — on the same tick. The volume modifier `$x` belongs to the lane and is applied **once**, on the foreground voice; the per-tick parent sync then carries the new `note_vol` to the children. Restarting layer 0 alone leaves it stuttering over a remainder that sustains, which is not a retrigger of anything a listener can hear as one sound.
 
@@ -841,7 +841,7 @@ A tempo slide's memory slot is separate from the set-tempo path and is private t
 
 **Compatibility.** ST3's global volume is 0..$40; compilers **MUST** convert with `taud_v = round(st3_v × 255 ÷ 64)`, and drop a `V` above $40, which ST3 ignores. On export, `st3_v = round(taud_v × 64 ÷ 255)`. IT's global volume is 0..$80; compilers **MUST** convert with `taud_v = it_v × 2`, clamped at $FF. On IT, the very first `V 00` command **MUST** be resolved as the song's initial global volume.
 
-**Implementation.** The engine **MUST** write the high byte to `global_volume` on the row the command appears. The low byte is reserved. ST3's `kST3NoMutedChannels` rule applies: V on a muted lane is ignored by ST3; for strict-compatible playback Taud **MUST** follow suit, but new Taud compositions **SHOULD NOT** mute lanes that carry global effects.
+**Implementation.** The engine **MUST** write the high byte to `global_volume` on the row the command appears. The low byte is reserved. V on a muted lane is ignored by ST3, which runs nothing on a channel that is switched off (cs:3C24); for strict-compatible playback Taud **MUST** follow suit, but new Taud compositions **SHOULD NOT** mute lanes that carry global effects.
 
 ## W $xy00 — Global volume slide
 
@@ -1447,7 +1447,7 @@ S is a multiplexing opcode; the **high nibble of the high byte** selects the sub
 
 **Compatibility.** ST3/IT `S00`/`S01` and PT `E00`/`E01` map directly. To actually hear the effect, the interpolation mode **MUST** be set to one of the two Amiga modes.
 
-**Implementation.** Per-playhead boolean `ledFilterOn` (default off). Writes from row are gated on `interpolationMode ∈ {Amiga 500, Amiga 1200}`; in linear / no-interp / default modes the filter chain is bypassed entirely so the toggle is a silent no-op. The post-mix LPF chain runs on the stereo bus (left/right state per playhead) before dithering: in Amiga 500 mode a 1-pole RC LPF (R = 360 Ω, C = 0.1 µF, fc ≈ 4421 Hz) is always applied; in Amiga 1200 mode that LPF is bypassed (cutoff ~34 kHz, above Nyquist at any rate the engine runs at — matches `pt2_paula.c`). When the LED toggle is on, an additional 2-pole Sallen-Key LPF (R1=R2=10 kΩ, C1=6800 pF, C2=3900 pF, fc ≈ 3091 Hz, Q ≈ 0.660) is run after the mode LPF. Coefficients precomputed once at the running SAMPLING_RATE (recomputed if it moves, so both corners stay at their analogue frequencies); recurrence follows musicdsp.org #38 with `pt2_rcfilters.c` parameter mapping.
+**Implementation.** Per-playhead boolean `ledFilterOn` (default off). Writes from row are gated on `interpolationMode ∈ {Amiga 500, Amiga 1200}`; in linear / no-interp / default modes the filter chain is bypassed entirely so the toggle is a silent no-op. The post-mix LPF chain runs on the stereo bus (left/right state per playhead) before dithering: in Amiga 500 mode a 1-pole RC LPF (R = 360 Ω, C = 0.1 µF, fc ≈ 4421 Hz) is always applied; in Amiga 1200 mode that LPF is bypassed (cutoff ~34 kHz, above Nyquist at any rate the engine runs at). When the LED toggle is on, an additional 2-pole Sallen-Key LPF (R1=R2=10 kΩ, C1=6800 pF, C2=3900 pF, fc ≈ 3091 Hz, Q ≈ 0.660) is run after the mode LPF. Coefficients precomputed once at the running SAMPLING_RATE (recomputed if it moves, so both corners stay at their analogue frequencies); recurrence follows musicdsp.org #38, with the corner and Q given here.
 
 ## S $1x00 — PT/ST3/IT Glissando control
 
@@ -1865,7 +1865,7 @@ The mask is indexed against the loop the instrument **declares**, and `Z $Ffxx`
 
 The ladder both commands read is ProTracker's own `mt_FunkTable`, byte-identical in 1.0C and 1.1B. Because the accumulator is **reset to zero** on overflow rather than reduced by `$80`, the remainder is discarded and the period is exactly `ceil($80 ÷ table_value)` ticks with no jitter — the table was chosen to make that a clean ladder. A tick here is an engine tick, so the step rate does **not** scale with the song's speed: a slower song simply spends more ticks per row and steps more often within it. The ticks to count are the ones the two commands run on: five of the six in a row at speed 6.
 
-**Which ticks.** ProTracker answers this in two ways. The tracker itself, 1.1B as well as the later 2.3D, runs the invert loop on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine it published for games and demos runs it on every tick, a fifth faster at speed 6. Taud follows the tracker, since that is what the author of a module heard; OpenMPT does too.
+**Which ticks.** ProTracker answers this in two ways. The tracker itself, 1.1B as well as the later 2.3D, runs the invert loop on a row's later ticks, and on the first only where the row holds the `E $Fx`. The playroutine it published for games and demos runs it on every tick, a fifth faster at speed 6. Taud follows the tracker, since that is what the author of a module heard.
 
 | PT `E $Fx` | Taud `$xx` | Steps every … ticks |
 | ---: | ---: | ---: |
@@ -2249,11 +2249,11 @@ There is no separate "use fadeout" flag — both extremes share the same field, 
 
 **Unit conversion.** Source trackers each expose fadeout in their own unit; compilers **MUST** scale the source value into Taud's 0..4095 field.
 
-- **IT** (`it2taud.py`): IT files store fadeout as a 16-bit field at instrument-record offset `$14`, range 0..1024 per ITTECH (some loaders accept up to 2048). Schism's per-tick decrement is `stored / 1024` — identical to Taud's unit. **Pass-through with clamp:**
+- **IT** (`it2taud.py`): IT files store fadeout as a 16-bit field at instrument-record offset `$14`, range 0..1024 per ITTECH. IT takes the stored number off a count of 1024 every tick (`IT_MUSIC.ASM` `UpdateInstruments13`) — Taud's own unit. **Pass-through with clamp:**
   ```python
   taud_fadeout = min(it_fadeout & 0xFFFF, 0x0FFF)
   ```
-- **FT2 / XM** (`xm2taud.py`): XM files store fadeout as a 16-bit field. Spec range 0..$FFF; MilkyTracker writes up to 32767 to encode the "cut" UI slider position (`SectionInstruments.cpp:499-500`). FT2's per-tick decrement is `stored / 32768` — to match Taud's `stored / 1024` rate, **divide source by 32 (round-to-nearest):**
+- **FT2 / XM** (`xm2taud.py`): XM files store fadeout as a 16-bit field. Spec range 0..$FFF; MilkyTracker writes up to 32767 to encode the "cut" UI slider position (`SectionInstruments.cpp:499-500`). FT2 takes the stored number off 32768 every tick (read out of `FT2.EXE` as it played) — to match Taud's `stored / 1024` rate, **divide source by 32 (round-to-nearest):**
   ```python
   taud_fadeout = min((xm_fadeout + 16) // 32, 0x0FFF)
   ```

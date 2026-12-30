@@ -4,8 +4,8 @@
 // (fluid_iir_filter_set_q). A cutoff move of more than a cent glides in cents
 // over 64 × clip(Q, 1, 5) of FluidSynth's samples, a smaller one lands at once,
 // a Q move glides over 64; the coefficients are recomputed after every sample;
-// a note's first refresh lands at once. The IT mode is NOT glided (Schism and
-// OpenMPT set their coefficients once a tick) and these tests pin that too.
+// a note's first refresh lands at once. The IT mode is NOT glided (Impulse
+// Tracker works its cutoff out once a tick) and these tests pin that too.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

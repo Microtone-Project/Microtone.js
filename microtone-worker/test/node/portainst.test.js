@@ -5,11 +5,10 @@
 // unless playback STARTED on row $21, where there was no sounding voice for the
 // porta to attach to and the row fell through to an ordinary trigger.
 //
-// Ground truth is FastTracker's retrigEnvelopeVibrato, which the porta path
+// Ground truth is FastTracker 2's triggerInstrument (FT2.EXE 2.09 cs:038F), which the porta path
 // runs whenever the row carries an instrument number: envelope playheads back
 // to node 0, sustain re-armed, fadeout reset — everything a fresh trigger does
-// EXCEPT the sample position. Checked against libopenmpt (openmpt123) on the
-// source .xm, both for the real song and for a hand-built probe module:
+// EXCEPT the sample position. Read out of FT2.EXE's channel records as it plays:
 // porta+instrument returns to full, porta WITHOUT an instrument stays decayed.
 
 import { test } from "node:test";

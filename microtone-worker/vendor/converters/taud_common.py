@@ -408,7 +408,7 @@ def resolve_row_jumps(grid, rows: int, jump: int, brk: int,
       mt_PatternBreak; FT2.EXE 2.09 cs:08AB, 08D8). The row is the
       LAST of the B/D commands; the order the last B.
     - Scream Tracker 3 and Impulse Tracker: Bxx sets the order, Cxx the row,
-      independently (Schism effects.c FX_POSITIONJUMP / FX_PATTERNBREAK).
+      independently (ST3.EXE cs:3DC9, 3DEA; IT_M_EFF.INC InitCommandB, InitCommandC).
 
     `grid[ch][row]` cells carry `.effect` / `.effect_arg`; the commands that
     no longer matter are blanked, so what is left reads the same under
@@ -573,8 +573,7 @@ def rows_protracker(cmds, cues: int, rows: int = PATTERN_ROWS):
 
 
 def rows_screamtracker(cmds, cues: int, rows: int = PATTERN_ROWS, last=()):
-    """Scream Tracker 3.21 (its ticker cs:4457…4532; st3play digread.c dorow,
-    digcmd.c s_patloop). ONE pattern loop for the whole song, its start forgotten
+    """Scream Tracker 3.21 (its ticker cs:4457…4532, SBx cs:43EA). ONE pattern loop for the whole song, its start forgotten
     at every new pattern but not its count; a loop that is over starts the next on
     the row after it; a jump or break waits while a loop runs. A repeat of a
     delayed row takes a step back and runs its commands once more, a jump or
@@ -2228,7 +2227,8 @@ def guard_loop(data: bytes, begin: int, end: int, pingpong: bool = False) -> byt
     first. The engine reads what LIES behind a loop's end, not what comes next,
     and a tracker's sample may hold anything there: silence at another level is
     a click each time round (bb.s3m). ScreamTracker 3 does the same as it loads
-    a song, 512 bytes of it (st3play load.c :51-:73, "sample continuing").
+    a song, 512 bytes of it (TECH.DOC "extra 512 bytes of loop", and read out of
+    ST3.EXE's memory with a song loaded).
 
     Only for a loop that is never left, whose tail nothing plays. A sample that
     ends with its loop grows by the two, up to the 65535 frames one may have.
@@ -3122,20 +3122,21 @@ OPL_FLAG_LOW_FNUM = 0x40        # Note's F-number range (343…685 a block)
 OPL_BLOCK_START = 197
 OPL_BLOCK_LEN = 54
 OPL_RECORD_HEADER = bytes([0x80, 0x00, 0xFF, 0xFF])
-#: The rate at which an OPL instrument sounds concert middle C at note $5000 — the
-#: tracker C2SPD convention, and OpenMPT's own AdLib mapping.
+#: The rate at which an OPL instrument sounds concert middle C at note $5000: the
+#: trackers' C2SPD convention. (Scream Tracker 3 is flat of it: s3m2taud ST3_OPL_PITCH.)
 OPL_C4_RATE = 8363
 
 
-def tracker_opl_gain(vol: int, total_level: int) -> float:
+def tracker_opl_gain(vol: int, total_level: int, st3: bool = False) -> float:
     """A tracker volume 0…64 on an OPL voice → the linear gain the chip makes
-    of it, the way OpenMPT drives an S3M AdLib instrument or an IT/MPTM OPL
-    sample (soundlib/OPL.cpp `CalcVolume` over Sndmix.cpp's 0…63 scaling):
-    the carrier's level `63 − TL` scaled by `(v′ + 1) / 64` in whole 0.75 dB
-    total-level steps, v′ being the volume on 0…63.  It is no linear gain —
-    measured against openmpt123 (2026-10-14): 64 → 0 dB, 48 → −12, 32 → −23.3,
-    16 → −35.5, 0 → −47.5, not silence."""
-    v63 = min(63, (max(0, min(64, vol)) * 63 * 2 + 64) // 128)
+    of it: the carrier's level `63 − TL` scaled by `(v + 1) / 64` in whole
+    0.75 dB total-level steps, and by 0 for a volume of 0. It is no linear gain.
+    `st3`: as Scream Tracker 3 does it (ST3.EXE 3.21 cs:4F22…4F50), v being the
+    volume itself, stopped at 63. Recorded: 48 → −11.3 dB, 32 → −23.3,
+    16 → −35.4, 0 → −47.4, not silence. Else as OpenMPT does it for the OPL
+    samples of its own files (OPL.cpp `CalcVolume`), which brings 0…64 to 0…63
+    first: 48 → −12."""
+    v63 = max(0, min(63, vol)) if st3 else min(63, (max(0, min(64, vol)) * 63 * 2 + 64) // 128)
     if v63 >= 63:
         return 1.0
     t = v63 + 1 if v63 > 0 else 0
@@ -3636,7 +3637,8 @@ def normalise_sample_channels(raw: bytes, signed: bool, is_16bit: bool,
     source keeps its two channels, which the Taud side stores as two pool spans
     tied together by an Ixmp 's' patch (terranmon.txt "Patch definition flag
     's'"). The on-disk layout is split (non-interleaved): the whole left channel
-    block followed by the whole right one, matching IT/S3M/XM (Schism's SF_SS).
+    block followed by the whole right one, as TECH.DOC lays out an S3M's and the
+    later trackers their own stereo ITs and XMs.
     """
     bps      = 2 if is_16bit else 1
     chans    = 2 if is_stereo else 1
@@ -3657,7 +3659,7 @@ def normalise_sample(raw: bytes, signed: bool, is_16bit: bool,
 
     Stereo samples are stored as a split (non-interleaved) layout — the full
     left channel block followed by the full right channel block — matching the
-    on-disk format used by IT, S3M, and XM (Schism's SF_SS).
+    on-disk format of an S3M (TECH.DOC) and of later trackers' ITs and XMs.
     """
     bps     = 2 if is_16bit else 1
     chans   = 2 if is_stereo else 1

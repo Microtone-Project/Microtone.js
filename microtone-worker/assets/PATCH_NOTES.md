@@ -4,6 +4,16 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 6.0.1 (2026-12-30)
+
+**Scream Tracker 3 modules sound closer to the original**: the import of `.s3m` files was checked again against Scream Tracker 3.21 itself, and six differences are gone.
+
+- Fixed: `S $2x` (finetune) in files from before Scream Tracker 3.20 changed the pitch of the note it stands beside. It counts from the next note without an instrument number, as in the original.
+- Fixed: after a `^^^` and an instrument number alone, a `G $xx` did nothing. It slides down, as Scream Tracker 3 has it.
+- Fixed: AdLib instruments with a C2SPD between 1 and 999 played three octaves too low.
+- AdLib instruments play 12 cents lower than the samples, as Scream Tracker 3 tunes the chip, and their volumes are its own to the step.
+- Fixed: a `G $xx` beside a new note on an AdLib channel glided in files from before 3.03. The new note comes in with the next row that has no command.
+
 ## Version 6.0.0 (2026-12-29)
 
 **A sampled piano can now be played with its pedal**: six new effect commands set a lane's modulation wheel, breath, aftertouch, foot pedal and sustain pedal, and soundfont instruments answer them.

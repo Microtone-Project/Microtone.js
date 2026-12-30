@@ -5,7 +5,7 @@
 //   terminator, so merging its (zero) segment into the node before it left
 //   that node's offset non-zero and the count where it was. What the click did
 //   change was the tail's VALUE, to 0 — which on a volume envelope is
-//   Schism's "envelope end at value 0" cut rule, i.e. an instant note cut.
+//   Impulse Tracker's cut rule (it ends at 0), i.e. an instant note cut.
 // - a sustain point holding on the last node stayed put when a node was
 //   appended after it, so the note started releasing through the new segment
 //   while the key was still down.

@@ -303,7 +303,7 @@ function makeMod(periods, effects = {}) {
 }
 
 test("mod2taud turns EC0 into a volume of 0, since S $C0 is ScreamTracker's no-op", () => {
-  // OpenMPT renders ProTracker's EC0 silent from the first sample, and a note
+  // ProTracker's EC0 is silent from the first tick (mt_NoteCut), and a note
   // that follows without a sample number stays silent: the lane's volume is 0.
   // ECx for x > 0 stays the note cut it always was.
   const out = runConverter(py, {
@@ -701,8 +701,8 @@ test("mod2taud keeps ProTracker's limits out of other trackers' modules", () => 
 });
 
 /** A one-lane, 32-row XM with one looping 32-byte instrument, its cells given
- *  as { row: [note, inst, vol, effect, param] }: the shape of the .xm that the
- *  OpenMPT probes of EC0 used. */
+ *  as { row: [note, inst, vol, effect, param] }: the shape of the .xm that
+ *  the probes of EC0 used. */
 const makeXm = (cells) => makeXmSong([Object.fromEntries(Object.entries(cells).map(([r, c]) => [`${r}:0`, c]))],
   { lanes: 1, rows: 32 });
 
@@ -733,7 +733,7 @@ function makeXmSong(patterns, { lanes = 2, rows = 64, orders = patterns.map((_, 
 }
 
 test("xm2taud turns EC0 into a volume of 0, and it beats the volume column", () => {
-  // OpenMPT renders FastTracker 2's EC0 as silent as ProTracker's: from the
+  // FastTracker 2's EC0 is as silent as ProTracker's (cs:0EEB): from the
   // first sample of the row, and the lane stays at volume 0 until an instrument
   // number sets it again. The effect runs after the volume column, so a volume
   // typed beside it is the one that loses.
@@ -2784,8 +2784,9 @@ test("ims2taud: a drum sounds at its channel's pitch", () => {
 
 // ── OPL instruments in S3M and IT (item 209) ─────────────────────────────────
 //
-// openmpt123 is the oracle for how these play: every figure below was measured
-// against it on the very bytes these fixtures write (2026-10-14).
+// An S3M's is Scream Tracker 3's own (ST3.EXE 3.21, read and recorded
+// 2026-12-30); an IT's OPL samples are OpenMPT's own invention, and openmpt123
+// is what they are measured against (2026-10-14).
 
 /** Mid-note RMS of a converted song, both channels averaged. */
 function midRms(doc) {
@@ -2830,7 +2831,7 @@ test("s3m2taud and it2taud resolve a shared pattern's recalls in each place it i
 
 // The .IT round trip's import faults: the keyboard table's place and its
 // note column, the fine slides' units, the default pan's `p` bit and the
-// envelopes' clock (ITTECH.TXT; Schism fmt/iti.c, player/effects.c).
+// envelopes' clock (ITTECH.TXT; IT_MUSIC.ASM UpdateEnvelope).
 const IT_SMP = { data: SQUARE, loop: true, vol: 64, gv: 64, c5: 8363 };
 
 test("it2taud reads the keyboard at IMPI+0x40, and its note column rides a patch's detune", () => {
@@ -3187,7 +3188,7 @@ test("a glide in a pattern loop, by periods: MOD, S3M, IT and XM alike, on every
   // A period is more of a pitch the higher the note, so a loop's passes want
   // another speed of G each. Every number here is the original tracker's own
   // (ProTracker's replayer, ST3.EXE, IT.EXE, FT2.EXE, recorded 2026-12-25; the
-  // four and openmpt123 agree to 2 cents): 3xx moves xx periods on two ticks a row.
+  // four agree to 2 cents): 3xx moves xx periods on two ticks a row.
   const PER = { D3: 190, E3: 170, C2: 428, B2: 226, A2: 254, E2: 339 }, OVER = { D3: 14, E3: 16, C2: 0, B2: 11, A2: 9, E2: 4 };
   const TONE = Array.from({ length: 64 }, (_, i) => Math.round(100 * Math.sin(Math.PI * i / 16)));
   /** cells: { row: [note, glide or null, instrument number beside it] }, loop [from, to, times]. */
@@ -3257,7 +3258,7 @@ test("it2taud: a glide that a loop's end carries on stops after the loop", () =>
 test("it2taud: a glide onto another sample takes it at the rate the old one ran at, as Impulse Tracker's does", () => {
   // Keys under 60 play a sine of 32 frames at 8363 Hz, the rest one of 64 at
   // 22050 Hz. The pitches at each row's end are IT.EXE 2.14's own, recorded
-  // 2026-12-25 (semitones from 261.63 Hz); openmpt123 has the same.
+  // 2026-12-25 (semitones from 261.63 Hz).
   const sine = (n) => Array.from({ length: 512 }, (_, i) => 128 + Math.round(100 * Math.sin(2 * Math.PI * i / n)));
   const G = 7, samples = [{ data: sine(32), loop: true, c5: 8363 }, { data: sine(64), loop: true, c5: 22050 }];
   const patterns = [[{ row: 0, ch: 0, note: 52, smp: 1 }, { row: 4, ch: 0, note: 62, smp: 1, cmd: G, info: 0x20 }, { row: 5, ch: 0, cmd: G, info: 0x20 },
@@ -3359,7 +3360,7 @@ test("it2taud: with Old Effects any number beside a note-off starts the note ove
 });
 
 test("it2taud: a filter opens at a note, not on one that sounds", () => {
-  // Recorded in IT.EXE 2.14 with "MMX, Filtered" mixing, and OpenMPT's too.
+  // Recorded in IT.EXE 2.14 with "MMX, Filtered" mixing.
   const Z = 26, cut = (cells) => laneCells(parseTaud(convert("z.it", { bytes: makeIt({ channels: 1, samples: [IT_SMP],
     patterns: [cells.map(([row, note, info]) => ({ row, ch: 0, ...(note ? { note: 60, smp: 1 } : {}), ...(info === undefined ? {} : { cmd: Z, info }) }))] }) })), 0);
   const c = cut([[0, 1, 0x20], [1, 0, 0x7f], [2, 1], [3, 1, 0x40], [4, 1, 0x7f], [5, 0, 0x7e], [6, 1]]);
@@ -3541,7 +3542,7 @@ test("it2taud times envelopes at the song's starting BPM, row 0's T over the hea
   assert.notDeepEqual(env(125, null).instruments[1].volEnvelopes, a.instruments[1].volEnvelopes);
 });
 
-// The .IT round trip's second set (Schism player/effects.c, fmt/s3m.c): the
+// The .IT round trip's second set (IT_M_EFF.INC InitVolumeEffect; TECH.DOC): the
 // volume column's g0/h0 recalls, sample headers sharing one data block, the
 // channels a subsong leaves empty, and ST3's fine slides and header flags.
 
@@ -3596,10 +3597,10 @@ test("it2taud keeps an empty channel before the last used one, and a volume-only
 });
 
 test("s3m2taud: ST3's vibrato and tremolo shapes, and its restart at every note", () => {
-  // st3play (ST3.21): the vibrato is added to the PERIOD, so its sine bends
+  // ST3.EXE 3.21 (cs:4050, 417C): the vibrato is added to the PERIOD, so its sine bends
   // down first (Taud's half a cycle on) and its square is down only; the
   // tremolo is added to the VOLUME, so its ramp climbs and its square is up
-  // only. A note restarts the counter even under S34…S37 (digamg.c), so no
+  // only. A note restarts the counter even under S34…S37 (cs:4A2E), so no
   // shape keeps Taud's phase. Every vibrato row carries the lane's shape.
   const H = 8, S = 19, TS = 28;
   const rows = [[H, 0x44], [S, 0x34], [H, 0x44], [S, 0x32], [H, 0], [S, 0x41], [S, 0x42], [S, 0x40], [S, 0x31], [H, 0]];
@@ -4579,19 +4580,20 @@ test("s3m2taud: an AdLib instrument becomes an OPL instrument at its C2SPD", () 
   const inst = d.instruments[1];
   assert.ok(inst.isOpl, "a type-8 OPL instrument");
   assert.equal(inst.opl.kind, OPL_KIND_2OP);
-  assert.equal(inst.samplingRate, 16726, "the C2SPD is the voice's rate");
+  // cs:4E5F: the F-number is hz × 1024 ÷ 3125, 11.7 cents flat of the samples.
+  assert.equal(inst.samplingRate, Math.round(16726 * 0.99325), "the C2SPD is the voice's rate, as flat as ST3 plays the chip");
   assert.equal(inst.opl.feedback, 5);
   assert.equal(inst.opl.ops[0].ws, 2, "D08: the modulator's wave");
   assert.equal(inst.opl.ops[1].mult, 2, "D01: the carrier's multiplier");
   assert.equal(inst.opl.ops[1].tl, 4, "D03: the carrier's level");
-  // Volume 48 scales the carrier's own 63 − 4 = 59 by 48/64 to 44: fifteen
+  // Volume 48 scales the carrier's own 63 − 4 = 59 by 49/64 to 45: fourteen
   // 0.75 dB steps down on the chip's curve, not 2.5 dB as a linear gain.
-  assert.equal(inst.defaultNoteVolume, Math.round(255 * 10 ** (-0.75 * 15 / 20)));
+  assert.equal(inst.defaultNoteVolume, Math.round(255 * 10 ** (-0.75 * 14 / 20)));
 });
 
 test("s3m2taud: ^^^ keys an AdLib channel off, and still cuts a sample", () => {
-  // OpenMPT: "OPL voices are not cut but enter the release portion of their
-  // envelope". A sample's ^^^ is the cut it always was.
+  // ST3.EXE lets the key go (cs:4EB7), and the envelope's release is heard. A
+  // sample's ^^^ is the cut it always was.
   const song = makeS3m({
     channels: [0, 16],
     instruments: [{ type: 1, data: SQUARE, loop: true }, { type: 2, patch: SINE_PATCH }],
@@ -4603,6 +4605,62 @@ test("s3m2taud: ^^^ keys an AdLib channel off, and still cuts a sample", () => {
   const doc = parseTaud(convert("offs.s3m", { bytes: song }));
   assert.equal(laneCells(doc, 0)[4].note, 0x0002, "the sample is cut");
   assert.equal(laneCells(doc, 1)[4].note, 0x0001, "the AdLib channel is keyed off");
+});
+
+// ST3.EXE 3.21's own playing of these modules, recorded 2026-12-30 (tsvm
+// reference_materials/screamtracker_3.21/README.md).
+const adlibOf = (over, cwtv) => new Document(parseTaud(convert("a.s3m", { bytes: makeS3m({ channels: [16], cwtv,
+  instruments: [{ type: 2, patch: SINE_PATCH, ...over }], patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1 }]] }) }))).instruments[1];
+
+test("s3m2taud: an AdLib C2SPD of 999 or less is 8363, and only 16 bits of it count", () => {
+  const flat = (hz) => Math.round(hz * 0.99325);
+  for (const [c2spd, hz] of [[0, 8363], [500, 8363], [999, 8363], [1000, 1000], [8363 + 65536, 8363]]) {
+    assert.equal(adlibOf({ c2spd }).samplingRate, flat(hz), `ST3, C2SPD ${c2spd}`);
+  }
+  assert.equal(adlibOf({ c2spd: 500 }, 0x5132).samplingRate, 1024, "OpenMPT's own file: its own rule, and in tune");
+});
+
+test("s3m2taud: an AdLib volume is taken as it is, not brought to 0…63 first", () => {
+  const db = (cwtv) => Math.round(-20 * Math.log10(adlibOf({ volume: 48 }, cwtv).defaultNoteVolume / 255) / 0.75);
+  assert.equal(db(), 15, "ST3: 63 × 49 ÷ 64 = 48, fifteen steps down (11.3 dB, recorded)");
+  assert.equal(db(0x5132), 16, "OpenMPT: 47 of 63 first");
+});
+
+test("s3m2taud: a G beside a note on an AdLib channel is heard with the next row that has no command", () => {
+  const cells = (cwtv) => laneCells(parseTaud(convert("g.s3m", { bytes: makeS3m({ channels: [16], cwtv,
+    instruments: [{ type: 2, patch: SINE_PATCH }],
+    patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1 }, { row: 4, ch: 0, note: 0x50, cmd: 7, info: 8 }, { row: 5, ch: 0, cmd: 7, info: 0 }]] }) })), 0);
+  for (const cwtv of [0x1300, 0x1301, 0x1320]) {
+    const c = cells(cwtv);
+    assert.ok([4, 5].every((r) => c[r].op !== 0x10 && c[r].op2 !== 0x10), `${cwtv.toString(16)}: no glide`);
+    assert.ok(c[6].op || c[6].note, "the new pitch, on the row after");
+  }
+});
+
+test("s3m2taud: S2x is heard from the next note without a number, whatever version wrote the file", () => {
+  const notes = (cwtv) => laneCells(parseTaud(convert("s2.s3m", { bytes: makeS3m({ channels: [0], cwtv,
+    instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }],
+    patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1, cmd: 19, info: 0x27 }, { row: 4, ch: 0, note: 0x40 }, { row: 8, ch: 0, note: 0x40, inst: 1 }]] }) })), 0);
+  for (const cwtv of [0x1300, 0x1301, 0x1303, 0x1320]) {
+    const c = notes(cwtv), cents = (r) => (c[r].note - 0x5000) * 1200 / 4096;
+    assert.equal(c[0].op, 0, "beside the note: nothing");
+    assert.ok(Math.abs(cents(4) - 1200 * Math.log2(8757 / 8363)) < 1, `the bare note: ${cents(4)} cents`);
+    assert.equal(c[8].note, 0x5000, "a number brings the sample's own rate back");
+  }
+});
+
+test("s3m2taud: after ^^^ and a lone number a G slides down, and never arrives", () => {
+  // On a Gravis, eight rows of G08 at speed 6: 261 Hz to 148.
+  const rows = [{ row: 0, ch: 0, note: 0x40, inst: 1 }, { row: 2, ch: 0, note: 254 }, { row: 4, ch: 0, inst: 1 },
+    ...[5, 6, 7, 8, 9, 10, 11, 12].map((row) => ({ row, ch: 0, cmd: 7, info: 8 }))];
+  const run = (cwtv) => {
+    const doc = parseTaud(convert("cut.s3m", { bytes: makeS3m({ channels: [0], cwtv,
+      instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }], patterns: [rows] }) }));
+    return rowEnds(doc, 15)[14][1] * 100;          // cents from C-4
+  };
+  const st3 = run(0x1320);
+  assert.ok(Math.abs(st3 - 1200 * Math.log2(148 / 261.3)) < 25, `${st3.toFixed(0)} cents`);
+  assert.ok(Math.abs(run(0x5132)) < 1, "OpenMPT's own file: the target is gone, and nothing glides");
 });
 
 test("every converter writes format 3, its instruments' volume envelopes 8-bit", () => {
@@ -4650,7 +4708,7 @@ test("xm2taud and it2taud carry a volume-column effect beside the main one as ef
 });
 
 test("s3m2taud: an AdLib volume goes through the chip's total-level curve", () => {
-  // openmpt123: volume 32 on a full-level carrier is 23.3 dB down.
+  // Recorded in ST3.EXE: volume 32 on a full-level carrier is 23.3 dB down.
   const song = makeS3m({
     channels: [16],
     instruments: [{ type: 2, patch: SINE_PATCH }],
@@ -4660,10 +4718,9 @@ test("s3m2taud: an AdLib volume goes through the chip's total-level curve", () =
   assert.equal(cell.vol, Math.round(255 * 10 ** (-23.25 / 20)), "SET, on the curve (0…255)");
 });
 
-test("s3m2taud: an AdLib voice sits against a sample where OpenMPT puts it", () => {
+test("s3m2taud: an AdLib voice sits against a sample where this compiler puts it", () => {
   // Both centred (an AdLib channel type is centred whatever the pan table
-  // says): openmpt123 puts a full-volume AdLib sine 5.40 dB under a full-scale
-  // square sample.
+  // says). The 5.40 dB are a setting: in ST3 the sound card's mixer decides it.
   const insts = [{ type: 1, data: SQUARE, loop: true }, { type: 2, patch: SINE_PATCH }];
   const one = (ch) => parseTaud(convert("bal.s3m", { bytes: makeS3m({
     channels: [17, 16], instruments: insts,

@@ -36,8 +36,8 @@ Effect support:
     (Dxx) are remapped to Taud cue indices.
 
 Reference:
-    XM format spec — reference_materials/MilkyTracker/resources/reference/xm-form.txt
-    Parser  — reference_materials/MilkyTracker/src/milkyplay/LoaderXM.cpp
+    XM format spec — xm-form.txt, M. Hämäläinen's (tsvm reference_materials/MilkyTracker/resources/reference/)
+    The player — FT2.EXE 2.09, its replayer disassembled (tsvm reference_materials/fasttracker_2.09/); the cs: addresses here
 """
 
 import argparse
@@ -2324,7 +2324,8 @@ def compute_keyoff_zero_marks_xm(taud_cue_list: list, chunks: list,
                                  active_channels: list) -> dict:
     """Identify key-off cells whose bound XM instrument has the volume envelope
     DISABLED. FT2's keyOff (cs:0211) zeroes realVol/outVol on
-    such key-offs; IT/Schism does not, and the Taud engine follows IT semantics.
+    such key-offs; Impulse Tracker does not (IT_M_EFF.INC InitNoCommand5), and
+    the Taud engine follows its semantics.
     To preserve XM gating without diverging engine behaviour, the converter pairs
     each flagged key-off with `SEL_SET vol=0` in the same row's volume column —
     a later vol-col SET on the channel restores audibility, exactly mirroring
@@ -2508,16 +2509,17 @@ def _xm_sample_to_proxy(inst: XMInstrument, samp: XMSample,
     loop_type     = samp.flags & XM_SMP_LOOP_MASK
     p.flags       = 1 if loop_type != 0 else 0   # 1=loop on, 0=off
     # Fadeout: XM file value (16-bit, spec range 0..0xFFF; MilkyTracker writes up to 32767
-    # to encode the "cut" UI slider position — SectionInstruments.cpp:499-500). FT2's per-tick
-    # decrement is stored / 32768 of unit volume; Taud's engine uses stored / 1024. Divide
+    # to encode the "cut" UI slider position — SectionInstruments.cpp:499-500). FT2 takes the stored
+    # number off 32768 every tick (read out of FT2.EXE as it played); Taud's engine uses stored / 1024. Divide
     # source by 32 (round-to-nearest) to match the per-tick rate. XM stored 1..15 round to
     # Taud 0 — those originals were >11 min at 50 Hz, effectively no-fade. Stored 32 → Taud 1
     # (~20 s). Stored 32767 (Milky cut sentinel) → Taud 1024 (1-tick cut). See terranmon.txt
     # byte 172/173 and TAUD_NOTE_EFFECTS.md §1 "Volume Fadeout".
     p.fadeout     = min(0xFFF, (int(inst.fadeout & 0xFFFF) + 16) // 32)
     # Auto-vibrato. XM's rate (0..63) is the LFO speed and its depth (0..15)
-    # measures the same as IT's Vid unit for unit — openmpt123 renders XM
-    # depth 15 and IT Vid 15 at the same ±25 cents — so both fields take the
+    # is IT's Vid unit for unit, 1/64 of a semitone to each side: FT2.EXE
+    # swings its period by ±15 of 64 at depth 15, and IT_MUSIC.ASM UpdateVibrato
+    # slides by ±Vid of the same — so both fields take the
     # same ×4 into Taud's 0..255 bytes that it2taud gives Vis / Vid. XM has no
     # IT-style ramp acceleration: byte 188 stays 0 and the ramp-in comes from
     # the FT2 sweep (byte 176) alone.
@@ -3445,7 +3447,7 @@ def assemble_taud(h: XMHeader, patterns: list, instruments: list,
                   with_project_data: bool = True) -> bytes:
     # XM envelope frames advance once per row tick. Tick rate is derived
     # from BPM the same way ProTracker derives it: ticks_per_sec = BPM × 2/5
-    # (matches MilkyTracker's tick clock and it2taud's ticks_per_sec).
+    # (as it2taud's ticks_per_sec).
     tempo_for_envs = max(25, min(280, h.default_bpm if h.default_bpm > 0 else 125))
     ticks_per_sec  = max(1.0, tempo_for_envs * 2.0 / 5.0)
 

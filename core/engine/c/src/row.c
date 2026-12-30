@@ -306,9 +306,9 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
     if (!again && row->instrment != 0) voice->laneInst = row->instrment;
 
     /* A pattern delay's repetition re-runs the row's tick-0 events but
-     * strikes nothing (spec §2.1 step 1; Schism's start_note is the
-     * first tick of a NEW row only, FT2 reads notes only when its delay
-     * counter is 0): no note, sentinel, interrupt or instrument byte acts
+     * strikes nothing (spec §2.1 step 1; Impulse Tracker runs a repeat's
+     * effects alone, IT_MUSIC.ASM UpdateEffectData, and FT2 reads notes only
+     * when its delay counter is 0): no note, sentinel, interrupt or instrument byte acts
      * again. A row under a note delay is the exception — S $Dx plays its cell
      * on every repetition — and so is the row's S $D0ny action, a tick event. */
     if (again) {
