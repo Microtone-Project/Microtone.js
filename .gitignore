@@ -29,6 +29,7 @@ microtone-worker/index_kaputt.html
 .env*
 .wrangler/
 /build/
+/social/
 /OoT_musical_experiments/
 *.icls
 /design-system/fonts/build/

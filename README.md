@@ -329,11 +329,16 @@ cd microtone-worker
 node tools/make-screenshots.js            # the tracker's nine (needs test/corpus/)
 node tools/make-screenshots.js 4          # just one of them
 node tools/make-screenshots.js touch      # Touch's six
+node tools/make-screenshots.js social     # GitHub's social preview, Ko-fi's and itch.io's covers
 node tools/make-screenshots.js --out /tmp/shots   # look before replacing
 ```
 
 Shots with a song playing are taken in real time, so each run is the same scene
 but not the same pixels: look before committing.
+
+The `social` pictures, `social/github.png` (2:1), `social/kofi.png` (3:1) and
+`social/itch.png` (630×500, doubled), are uploaded to those sites by hand and are
+not committed.
 
 ## Online projects (server)
 

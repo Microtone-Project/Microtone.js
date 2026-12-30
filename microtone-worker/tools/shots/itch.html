@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!-- The itch.io cover (tools/shots/social.js captures it at 2x). Not a
+     screenshot: itch.io lists covers at 315x250, where the app's rows are only
+     texture. So it is one pattern cell, very large: C, C half-sharp, C sharp,
+     and the playhead on the one a piano has not got. The cells are the app's
+     own, by its painters, faces and inks; the amber is the accent's "this one
+     is active", not the grid's "out of tune". Judge a change at 315x250. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Microtone: the itch.io cover</title>
+<link rel="stylesheet" href="../../css/microtone.css">
+<style>
+  html, body { margin: 0; height: auto; background: var(--bg); }
+  #cover { position: relative; width: 630px; height: 500px; overflow: hidden; }
+  #cells { display: block; width: 630px; height: 348px; }
+  #band {
+    position: absolute; inset: 348px 0 0 0; box-sizing: border-box;
+    background: var(--panel); border-top: 2px solid var(--border);
+  }
+  #word { margin-left: 32px; font: oblique 900 106px/1 "Geist", sans-serif; letter-spacing: -0.02em; white-space: nowrap; }
+  #word .brand-tm { font-size: 0.14em; top: -4.1em; letter-spacing: 0; }
+  #line { margin-top: -1px; text-align: center; font: 600 27px/1 var(--ui-full-font); color: var(--fg); }
+</style>
+</head>
+<body>
+<div id="cover">
+  <canvas id="cells" width="1260" height="696"></canvas>
+  <div id="band">
+    <div id="word"><span class="brand brand-red">Micro</span><span class="brand brand-white">tone</span><span class="brand brand-tm"></span></div>
+    <div id="line">A tracker for any sound, in any tuning</div>
+  </div>
+</div>
+<script type="module">
+  import { themeColors } from "../../src/ui/theme.js";
+  import { canvasFont, canvasNoteFont } from "../../src/ui/fonts.js";
+  import { paintNoteCell, paintVolPanCell } from "../../src/ui/cellpaint.js";
+  import { octaveColour } from "../../src/ui/pitchplot.js";
+  import { pitchTablePresets, ANCHOR_NOTE } from "../../core/tuning/pitchtables.js";
+
+  const W = 630, H = 348, SCALE = 2;
+  const PX = 101, CHAR = PX * 0.6, ROW = 96, X = 32; // 0.6 em: Motif Grid's advance
+  const REST = 0.5; // the rows not playing
+  const preset = pitchTablePresets[240]; // 24-TET
+
+  await Promise.all([canvasFont(PX), canvasNoteFont(PX)].map((f) => document.fonts.load(f)));
+  const C = themeColors();
+  const ctx = document.getElementById("cells").getContext("2d");
+  ctx.scale(SCALE, SCALE);
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = C.cvBg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Quarter-tones up from C4, the playing one in the middle of the canvas.
+  const PLAYING = 1;
+  for (let n = PLAYING - 2; n <= PLAYING + 2; n++) {
+    const now = n === PLAYING;
+    const y = (H - ROW) / 2 + (n - PLAYING) * ROW;
+    const note = ANCHOR_NOTE + (n < 0 ? preset.table[24 + n] - preset.interval : preset.table[n]) - preset.table[0];
+    if (now) { ctx.fillStyle = C.playhead; ctx.fillRect(0, y, W, ROW); }
+    ctx.globalAlpha = now ? 1 : REST;
+    ctx.fillStyle = octaveColour(4, C);
+    ctx.fillRect(0, y, 10, ROW);
+    ctx.font = canvasFont(PX);
+    paintNoteCell(ctx, note, preset, X, y, CHAR, ROW, { note: now ? C.accent : C.fg, dim: C.dim, sentinel: C.fg2, offGrid: C.accent });
+    ctx.fillStyle = C.accent2;
+    ctx.fillText("01", X + 4.6 * CHAR, y + ROW / 2);
+    paintVolPanCell(ctx, now ? 0xff : 0xc0, 0, false, X + 6.25 * CHAR, y, CHAR, ROW, { ink: C.meter, dim: C.dim, wide: true });
+  }
+  document.documentElement.dataset.ready = "1";
+</script>
+</body>
+</html>

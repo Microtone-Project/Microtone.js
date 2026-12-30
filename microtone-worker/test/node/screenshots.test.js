@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import tracker from "../../tools/shots/tracker.js";
+import social from "../../tools/shots/social.js";
 
 const ABOUT = new URL("../../about/", import.meta.url);
 
@@ -38,4 +39,14 @@ test("the size every page states for a shot is the shot's", () => {
   }
   const shot = JSON.parse(read("manifest.webmanifest")).screenshots.find((x) => x.src === "screenshot.png");
   assert.equal(shot.sizes, `${width}x${height}`);
+});
+
+test("the social pictures have the shapes their sites ask for, and stay out of git", () => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const shapes = Object.fromEntries(social.shots.map(({ out, viewport: { width, height } }) => {
+    assert.equal(out.length, 1);
+    return [out[0].slice(root.length), width / height];
+  }));
+  assert.deepEqual(shapes, { "social/github.png": 2, "social/kofi.png": 3, "social/itch.png": 630 / 500 });
+  assert.ok(readFileSync(`${root}.gitignore`, "utf8").split("\n").includes("/social/"));
 });

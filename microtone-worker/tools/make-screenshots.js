@@ -2,15 +2,17 @@
 // Regenerate the promo screenshots: the tracker's nine (Screenshot1..9.png at
 // the repository root, which README.md shows — the first is also
 // microtone-worker/screenshot.png, the og:image — and the About page's
-// about/shot-N.webp, for the shots it uses) and Microtone Touch's
-// (microtone-touch-worker/screenshots/).
+// about/shot-N.webp, for the shots it uses), Microtone Touch's
+// (microtone-touch-worker/screenshots/), and those a link is shown with on
+// GitHub, Ko-fi and itch.io (social/ at the repository root, which git ignores).
 //
 //   node tools/make-screenshots.js               # the tracker's nine
 //   node tools/make-screenshots.js 1 6           # two of them
 //   node tools/make-screenshots.js touch [n …]   # Touch's
+//   node tools/make-screenshots.js social [n …]  # GitHub's 2:1, Ko-fi's 3:1, itch.io's cover
 //   … --out <dir>                                # somewhere else, to look first
 //
-// Each shot is a SCENE (tools/shots/<app>.js): a page to load, and a function
+// Each shot is a SCENE (tools/shots/<set>.js): a page to load, and a function
 // run IN the page that puts the app where the shot wants it — a tab, a
 // selection, the song playing from a given row — resolving once it is there.
 // The capture follows at once. Every shot starts from a clean slate (the
@@ -33,8 +35,9 @@ import { launchChromium, startTestServer, sleep } from "./chromium.js";
 import { agreeInBrowser } from "./agreed.js";
 import tracker from "./shots/tracker.js";
 import touch from "./shots/touch.js";
+import social from "./shots/social.js";
 
-const APPS = { tracker, touch };
+const APPS = { tracker, touch, social };
 const WEBP_QUALITY = 0.75; // cwebp's and ImageMagick's own default
 
 const args = process.argv.slice(2);
@@ -101,7 +104,7 @@ async function capture(shot) {
     }, shot.storage);
   }
   await navigate(`${server.origin}/${shot.url}`);
-  await cdp.call(app.ready, { timeout: 30000 });
+  await cdp.call(shot.ready ?? app.ready, { timeout: 30000 });
   await cdp.call(shot.stage, shot.arg);
   await cdp.call(() => document.fonts.ready.then(() => true));
   await sleep(shot.settle ?? 300);
