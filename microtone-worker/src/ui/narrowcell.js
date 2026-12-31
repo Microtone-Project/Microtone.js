@@ -77,7 +77,7 @@ function panChars(wide) {
 /**
  * Which columns of a row have anything to show. `ghost` says what a ghost
  * fills there (the grids paint ghosts in the same places as writing, so they
- * count as shown): `{note, fx, vol, pan}` booleans, any of them absent.
+ * count as shown): `{note, fx, fx2, vol, pan}` booleans, any of them absent.
  * `fx2` is whether the lane shows its second effect at all — a hidden one is
  * no more in the narrow cell than in the full one. The instrument does not
  * count: it is shown on every row, beside whatever the field shows.
@@ -86,7 +86,7 @@ export function cellPresence(cell, ghost = null, fx2 = false) {
   return {
     note: cell.note !== 0 || !!ghost?.note,
     fx: !subIsEmpty(SUB_FX_OP, cell) || !!ghost?.fx,
-    fx2: fx2 && !subIsEmpty(SUB_FX2_OP, cell),
+    fx2: fx2 && (!subIsEmpty(SUB_FX2_OP, cell) || !!ghost?.fx2),
     vol: !subIsEmpty(SUB_VOL, cell) || !!ghost?.vol,
     pan: !subIsEmpty(SUB_PAN, cell) || !!ghost?.pan,
   };

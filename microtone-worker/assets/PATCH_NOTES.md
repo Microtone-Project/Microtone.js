@@ -18,6 +18,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - A cue can have a sub-beat of its own, in **Cue highlights**.
 - It starts at 0, none, so your songs look as they did until you set it.
 
+**Every effect works in the second effect column**: three that did not, or not wholly, now do.
+
+- Fixed: `7 $llrr` (pattern ditto) did nothing in the second effect column. The first column of its row is then free for another effect.
+- Fixed: a note beside a `G $xxxx` or an `L $xx00` in the second effect column was struck again. It glides, as it does from the first.
+- Fixed: a ditto left out what a repeated row had in its second effect column, unless the first held an effect too. Each column now repeats by itself, and the grids show both in grey.
+
 ## Version 6.0.1 (2026-12-30)
 
 **Scream Tracker 3 modules sound closer to the original**: the import of `.s3m` files was checked again against Scream Tracker 3.21 itself, and six differences are gone.

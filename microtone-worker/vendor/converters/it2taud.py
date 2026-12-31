@@ -3821,9 +3821,9 @@ def build_pattern_it(chunk_grid: list, ch_idx: int, default_pan: int,
             cell.effect, cell.effect_arg, ch_idx, r, amiga_mode=amiga_mode,
             old_effects=old_effects, clock=cell.clock)
         # The vol-col aux beside a main effect: the second effect. A tone
-        # portamento takes slot 1 — only there does a G keep the row from
-        # retriggering — and the main effect moves after it, which is IT's
-        # order too (the volume column first).
+        # portamento takes slot 1 — older engines take a G for a glide only
+        # there — and the main effect moves after it, which is IT's order
+        # too (the volume column first).
         op2, arg2 = TOP_NONE, 0
         if op == TOP_G and cell.glide:
             arg16 = cell.glide

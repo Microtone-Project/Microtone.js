@@ -3024,7 +3024,7 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
 
         # The vol-col aux takes the main slot if it is free, and the second
         # effect if it is not (format 3). A tone portamento always takes slot 1
-        # — only there does a G keep the row from retriggering — and the main
+        # — older engines take a G for a glide only there — and the main
         # effect moves after it, which is FT2's order too (volume column first).
         op2, arg2 = TOP_NONE, 0
         if aux_eff is not None:

@@ -27,6 +27,7 @@ import { EffectOp } from "../../core/engine/tables.js";
 import { TaudPlayData, INST_GOBACK, INST_SKIP, INST_JUMP } from "../../core/engine/state.js";
 import { CUE_EMPTY, MAX_VOICES, NUM_CUES } from "../../core/format/taud-const.js";
 import { cueInfo } from "../doc/document.js";
+import { dittoArg, dittoCell, dittoRegion, dittoSource } from "../doc/ditto.js";
 import { tempoOfArg } from "../doc/songflow.js";
 import { encLen } from "../doc/songrows.js";
 
@@ -163,7 +164,7 @@ function* rowsTaud(doc, songIndex, paced = false) {
   const patternOf = (p) => {
     if (!patterns.has(p)) {
       const rows = song.patterns[p] ?? null;
-      const cells = rows && rows.map(read), ditto = rows !== null && rows.some((c) => c.effect === OP.OP_7 && c.effectArg !== 0);
+      const cells = rows && rows.map(read), ditto = rows !== null && rows.some((c) => dittoArg(c, wide) !== 0);
       timed ||= cells !== null && cells.some((list) => list.some(([kind, , at]) => at > 0 && !"AXTU".includes(kind)));
       dittos ||= ditto;
       patterns.set(p, rows && { rows, cells, ditto });
@@ -176,7 +177,7 @@ function* rowsTaud(doc, songIndex, paced = false) {
     return p === CUE_EMPTY ? null : patternOf(p);
   }));
   const start = {}, count = {};
-  const ditto = {};                   // lane → [first row of the source, its rows, the last row of the copies]
+  const ditto = {};                   // lane → its ditto (dittoRegion)
   let pos = 0, row = 0, speed = song.tickRate > 0 ? song.tickRate : 6, tempo = song.bpm;
   // The clock: `bpm` is the tempo with its slides, and `slides` theirs, lane →
   // [a tick's, the tick its cell is read at]. A row takes a lane's slide away,
@@ -191,19 +192,18 @@ function* rowsTaud(doc, songIndex, paced = false) {
       if (p === null) return;
       let list = p.cells[row];
       if (p.ditto) {
-        const raw = p.rows[row], len = raw.effectArg >>> 8, times = raw.effectArg & 0xff;
-        if (raw.effect === OP.OP_7 && raw.effectArg !== 0 && len > 0 && times > 0 && len <= row) {
-          ditto[ch] = [row - len, len, Math.min(row + len * times - 1, rowLimit - 1)];
-        }
-        const [from, n, end] = ditto[ch] ?? [0, 0, -1];
-        if (n > 0 && row >= from + n && row <= end) {
-          (src ??= new Array(lanes).fill(-1))[ch] = from + ((row - from) % n);
-          list = read(dittoCell(raw, p.rows[src[ch]], wide));
+        const raw = p.rows[row];
+        const armed = dittoRegion(dittoArg(raw, wide), row, rowLimit);
+        if (armed !== null) ditto[ch] = armed;
+        const from = dittoSource(ditto[ch] ?? null, row);
+        if (from >= 0) {
+          (src ??= new Array(lanes).fill(-1))[ch] = from;
+          list = read(dittoCell(raw, p.rows[from], wide));
         }
       }
       for (const [kind, val, at] of list) cells.push([ch, kind, val, at]);
     });
-    const state = `${pos}.${row}/${held(start)}/${held(count)}${timed || paced ? `/${speed}` : ""}${paced ? `/${tempo}` : ""}${dittos ? `/${held(ditto)}` : ""}`;
+    const state = `${pos}.${row}/${held(start)}/${held(count)}${timed || paced ? `/${speed}` : ""}${paced ? `/${tempo}` : ""}${dittos ? `/${JSON.stringify(ditto)}` : ""}`;
     cells.sort((a, b) => a[3] - b[3]);
     let b = null, c = null, local = false, times = null;
     const pace = [null, null], after = { seconds: 0, halts: false };
@@ -247,25 +247,6 @@ function* rowsTaud(doc, songIndex, paced = false) {
     row = c ?? 0;
     for (const of of [start, count, ditto]) for (const ch in of) delete of[ch];
   }
-}
-
-/** A cell a Pattern Ditto covers, as the engine plays it (row.c
- *  te_apply_tracker_row): what it leaves empty is the source row's. */
-function dittoCell(raw, src, wide) {
-  const c = new TaudPlayData();
-  const noted = raw.note !== 0 ? raw : src;
-  c.noteFine = noted.noteFine; c.note = noted.note;
-  c.instrment = raw.instrment || src.instrment;
-  const vol = raw.volumeEff === 3 && raw.volume === 0 ? src : raw;
-  c.volume = vol.volume; c.volumeEff = vol.volumeEff;
-  const pan = raw.panEff === 3 && (wide ? raw.azimuth === 0 && raw.elevation === 0 : raw.pan === 0) ? src : raw;
-  c.pan = pan.pan; c.panEff = pan.panEff; c.azimuth = pan.azimuth; c.elevation = pan.elevation;
-  const own = raw.effect !== 0 && !(raw.effect === OP.OP_7 && raw.effectArg !== 0);
-  const from = own ? raw : src.effect !== OP.OP_7 && src.effect !== 0 ? src : null;
-  if (from !== null) { c.effect = from.effect; c.effectArg = from.effectArg; }
-  const beside = from === src ? src : raw;
-  c.effect2 = beside.effect2; c.effectArg2 = beside.effectArg2;
-  return c;
 }
 
 // ── walks ───────────────────────────────────────────────────────────────────

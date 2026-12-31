@@ -144,26 +144,37 @@ function waitingSongCommand(w) {
  *  since a module's glide rests where its command ends; `Z $D100` beside a glide,
  *  which takes its instrument number's sample by itself; `Z $D110` and `Z $D111`,
  *  a MOD's instrument numbers waiting always and an IT's never (`waits`); and any
- *  that is not defined. The other effect is then the cell's one. */
+ *  that is not defined. Nor for a `7`: modexport.js playedRows writes the rows it
+ *  repeats out. The other effect is then the cell's one. */
 function liftPlumbing(w) {
   const slots = [[w.effect, w.effectArg], [w.effect2, w.effectArg2]];
   const glides = slots.some(([op]) => op === EffectOp.OP_G || op === EffectOp.OP_L);
-  const kept = slots.filter(([op, a]) => op !== EffectOp.OP_Z || a >>> 12 !== 0xd || a >>> 8 === 0xdf || (a === 0xd100 && !glides));
+  const kept = slots.filter(([op, a]) => op !== EffectOp.OP_7 && (op !== EffectOp.OP_Z || a >>> 12 !== 0xd || a >>> 8 === 0xdf || (a === 0xd100 && !glides)));
   if (kept.length === 2) return w;
-  const [[op, a] = [0, 0], [op2, a2] = [0, 0]] = kept;
+  return withSlots(w, ...kept);
+}
+
+/** `w` with these [op, arg]s in its effect slots. */
+function withSlots(w, [op, a] = [0, 0], [op2, a2] = [0, 0]) {
   return Object.create(w, { effect: { value: op }, effectArg: { value: a }, effect2: { value: op2 }, effectArg2: { value: a2 } });
 }
 
-/** One wide cell → its version-2 reading; `lost` counts what did not fit. */
+/** One wide cell → its version-2 reading; `lost` counts what did not fit.
+ *  `written` is the wide cell itself. */
 export function narrowCell(w, lost) {
   const c = new TaudPlayData();
+  c.written = w;
   // (A glide that rests here: what an exporter makes of the note after it.)
   const says = (arg) => [[w.effect, w.effectArg], [w.effect2, w.effectArg2]].some(([op, a]) => op === EffectOp.OP_Z && a === arg);
   c.paused = says(0xd000);
   c.waits = says(0xd111);     // …and what an .it has no word for
   w = liftPlumbing(w);
+  // A note a glide heads for, from either slot: the glide is the cell's effect,
+  // and what stands before it goes along.
+  const glides = (op) => op === EffectOp.OP_G || op === EffectOp.OP_L;
+  if (w.note >= 0x20 && glides(w.effect2) && !glides(w.effect)) w = withSlots(w, [w.effect2, w.effectArg2], [w.effect, w.effectArg]);
   const waits = waitingSongCommand(w);
-  if (waits) w = Object.create(w, { effect: { value: waits[0] }, effectArg: { value: waits[1] }, effect2: { value: 0 }, effectArg2: { value: 0 } });
+  if (waits) w = withSlots(w, waits);
   c.note = w.note;
   c.instrment = w.instrment;
 

@@ -4242,6 +4242,10 @@ blank, and anything you type wins immediately and returns to its own colour.
 The row carrying the `7 $llrr` command keeps showing that command, even though
 the engine plays the repeated row's effect there instead.
 
+The command works in either effect column. The two columns repeat separately, so
+an effect you type in one leaves the other's ghost playing. Only a pair with a
+`:` in it, such as a long arpeggio, repeats whole or not at all.
+
 To say "**nothing** happens here" and stop a ghosted effect reaching a row, put
 effect `0` on it with any non-zero argument. Effect 0 does nothing whatever its
 argument, but the cell is no longer blank, so the ditto has nothing to fill —

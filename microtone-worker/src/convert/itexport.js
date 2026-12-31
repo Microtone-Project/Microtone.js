@@ -1291,7 +1291,7 @@ function writeSong(doc, songIndex, opts) {
     grid.push({ rows: rowLimit, chans });
   }
 
-  const effect2 = narrowed.lost.effect2 + lfoLost - [...seconds.kept].filter((cell) => !seconds.lost.has(cell)).length;
+  const effect2 = narrowed.lost.effect2 + lfoLost - [...seconds.kept].filter((cell) => cell !== null && !seconds.lost.has(cell)).length;
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
   counts.glide = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
   if (counts.glide > 0) warnings.add("glide", { n: counts.glide });

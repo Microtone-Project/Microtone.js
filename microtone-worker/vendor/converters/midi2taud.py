@@ -225,8 +225,8 @@ UNITS_PER_SEMI = 4096.0 / 12.0  # 4096-TET units per 12-TET semitone
 
 # Note delays (S $Dx) always sit in the SECOND effect column, so they never
 # compete for the first: the engine reads an S $Dx in either (row.c
-# s_delay_arg), and a tone portamento must be in the first (it reads slot 1
-# only). A delay holds its whole cell back, the first effect with the note, so
+# s_delay_arg), and a tone portamento goes in the first (engines before
+# 2026-12-31 read it in no other). A delay holds its whole cell back, the first effect with the note, so
 # a tempo goes where nothing waits (_cell_wait). A cell's 'prio' describes its
 # FIRST effect alone. Higher wins when a later pass needs that slot: T tempo is
 # global and may evict G/M; M only takes free slots (the first, else the

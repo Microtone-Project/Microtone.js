@@ -284,7 +284,7 @@ Two rules for a row that also moves the lane:
 
 #### Effect 2
 
-A second effect, with the same opcode and 16-bit argument encoding as the first, applied **after** it on every pass — the row pass and each tick pass alike. Where two effects would write the same lane state, the second therefore lands last. It exists so that a compiler is not forced to discard one of two simultaneous source commands.
+A second effect, with the same opcode and 16-bit argument encoding as the first, applied **after** it on every pass — the row pass and each tick pass alike. Where two effects would write the same lane state, the second therefore lands last. A command does the same in either slot, with one exception: an `E`, `F` or `G` beside an instrument number and no note strikes the note again from the first slot, and only bends it from the second ([Engine Spec §5.2](TAUD_ENGINE_SPEC.md#5-2-note-events)). It exists so that a compiler is not forced to discard one of two simultaneous source commands.
 
 An editor **MAY** leave it out of its display — it is the only cell field that carries no meaning unless a song actually writes one, and it costs a sixth column in the widest row on screen. An editor that hides it **MUST** still preserve it through every copy, paste and block operation the hidden column is not part of; silently dropping a command the file declares is **NOT** conforming. Microtone.js hides it by default and exposes it per lane.
 

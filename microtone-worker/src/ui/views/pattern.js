@@ -1215,15 +1215,13 @@ class PatternPane {
       // flag is per SLOT, so an interrupt row can redden the losing `:` and
       // leave the winning one painting normally.
       const warn = wide ? fxColonWarns(cell.effect, cell.effect2, ghost?.note ?? cell.note) : 0;
-      const fx = ghost?.fx ?? [cell.effect, cell.effectArg];
+      const fx = ghost?.fx ?? [cell.effect, cell.effectArg], second = ghost?.fx2 ?? [cell.effect2, cell.effectArg2];
       paintFxCell(ctx, fx[0], fx[1], x0 + g.fx * CHAR_W, y, CHAR_W, ROW_H,
-        ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, cell.effect2, false, g.arg);
-      // …and the second effect in the same inks (§5.5). Ditto never reaches it:
-      // effect 7 repeats the SOURCE row's first effect, so the ghost map has no
-      // second slot to fill.
+        ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, second[0], false, g.arg);
+      // …and the second effect in the same inks (§5.5).
       if (fx2) {
-        paintFxCell(ctx, cell.effect2, cell.effectArg2,
-          x0 + g.fx2At * CHAR_W, y, CHAR_W, ROW_H, fxPal, (warn & 2) !== 0, cell.effect, false, g.arg);
+        paintFxCell(ctx, second[0], second[1], x0 + g.fx2At * CHAR_W, y, CHAR_W, ROW_H,
+          ghost?.fx2 ? dittoPal : fxPal, (warn & 2) !== 0, fx[0], false, g.arg);
       }
       endArgs(ctx);
     }

@@ -15,6 +15,7 @@ import { CUE_EMPTY, PATTERN_SIZE, TAUD_VERSION, instBinOffset, trimImage } from 
 import { TaudInst, writePatchesBlob, buildMetaRecord, layerNote } from "../../core/engine/inst.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { rowVolumeFromDefault, narrowVolAxis } from "./columns.js";
+import { dittoArg } from "./ditto.js";
 import { INST_GOBACK, INST_SKIP, INST_JUMP } from "../../core/engine/state.js";
 import { sampleSpans, BANK_SECTIONS, cueInfo } from "./document.js";
 import { buildPitchExtSection, pitchPatchesOf, pitchTableOf } from "../../core/format/pitch-ext-section.js";
@@ -128,11 +129,13 @@ function lingeringRow(cell) {
     cell.panEff === 1 || cell.panEff === 2;
 }
 
+/** Whether the row's note is where a glide goes: a `G` or `L` in either slot. */
+const glides = (c) => [c.effect, c.effect2].some((op) => op === EffectOp.OP_G || op === EffectOp.OP_L);
+
 /** A pattern with a ditto (`7`) in it can replay an effect onto a row whose own
  *  cell says nothing, so none of its rows can be trusted to end quietly. */
 function hasDitto(pattern) {
-  for (const cell of pattern) if (cell.effect === EffectOp.OP_7 && cell.effectArg !== 0) return true;
-  return false;
+  return pattern.some((cell) => dittoArg(cell, true) !== 0);
 }
 
 /**
@@ -1012,7 +1015,7 @@ export function collectCellDemands(doc) {
       // it can produce are not the ones written in any single cell. They are
       // still built from THIS pattern's notes and instruments, so pair those up
       // with an unknown volume and let the sweep cover the rest.
-      if (rows.some((c) => c.effect === EffectOp.OP_7)) {
+      if (hasDitto(rows)) {
         const notes = [...new Set(rows.map((c) => c.note).filter((n) => n >= 0x20))];
         const slots = [...new Set(rows.map((c) => c.instrment).filter((i) => i !== 0))];
         for (const s of slots) for (const n of notes) addDemand(demands, s, n, WILD);
@@ -1044,7 +1047,7 @@ export function collectCellDemands(doc) {
         // applyDuplicateCheck runs on every fresh trigger and resolves its own
         // patch at full velocity to compare sample pointers.
         addDemand(demands, slot, note, 0x3f);
-        if (cell.effect === EffectOp.OP_G || cell.effect === EffectOp.OP_L) {
+        if (glides(cell)) {
           // Tone porta: on an ALREADY SOUNDING voice the row re-resolves the
           // lane's note and volume under the new instrument instead of
           // triggering (row.c); on a silent one it falls through to the plain
@@ -1069,7 +1072,6 @@ function addEffectorDemands(doc, demands, latchable) {
   const reach = new Map();
   for (const [letter, fx] of doc.effectors()) if (fx.chord.on || fx.steps.on) reach.set(opOfLetter(letter), strikeReach(fx));
   if (reach.size === 0) return;
-  const glides = (c) => c.effect === EffectOp.OP_G || c.effect === EffectOp.OP_L;
   /** Can this row leave the lane at a pitch no cell says? */
   const moves = (c) => [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].some(([op, arg]) => op === EffectOp.OP_E || op === EffectOp.OP_F
     || op === EffectOp.OP_G || op === EffectOp.OP_L || (op === EffectOp.OP_S && arg >> 12 === 2) || (op === EffectOp.OP_Z && arg >> 12 === 0xd));
@@ -1090,7 +1092,7 @@ function addEffectorDemands(doc, demands, latchable) {
       const own = [...new Set(cells.map((c) => c.instrment & 0xff))].filter(Boolean);
       const slots = (c) => ((c.instrment & 0xff) !== 0 ? [c.instrment & 0xff] : own.length > 0 ? own : [...latchable]);
       const strike = (c, r) => { for (const s of slots(c)) addRange(demands, s, c.note + r.lo - SIXTEENTH / 4, c.note + r.hi + SIXTEENTH / 4); };
-      const notes = cells.filter((c) => c.note >= 0x20), slid = cells.some(moves), ditto = cells.some((c) => c.effect === EffectOp.OP_7);
+      const notes = cells.filter((c) => c.note >= 0x20), slid = cells.some(moves), ditto = hasDitto(cells);
       for (const op of ops) {
         const has = (c) => c.effect === op || c.effect2 === op, plays = (c) => has(c) && !glides(c);
         for (const c of notes) if (plays(c)) strike(c, reach.get(op));

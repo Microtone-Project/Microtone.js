@@ -2375,17 +2375,16 @@ export class TimelineView {
         // flag is per SLOT, so an interrupt row can redden the losing `:` and
         // leave the winning one painting normally.
         const warn = wide ? fxColonWarns(cell.effect, cell.effect2, ghost?.note ?? cell.note) : 0;
+        const fx = ghost?.fx ?? [cell.effect, cell.effectArg], second = ghost?.fx2 ?? [cell.effect2, cell.effectArg2];
         if (at.fx !== null) {
-          const fx = ghost?.fx ?? [cell.effect, cell.effectArg];
           paintFxCell(ctx, fx[0], fx[1], x + 2 + at.fx * CHAR_W, y, CHAR_W, RH,
-            ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, cell.effect2, narrow, argW);
+            ghost?.fx ? dittoPal : fxPal, (warn & 1) !== 0, second[0], narrow, argW);
         }
         // …and the second effect in the same inks, since it is the same column
-        // twice (§5.5). Ditto never reaches it: effect 7 repeats the SOURCE
-        // row's first effect, and the ghost map has no second slot to fill.
+        // twice (§5.5).
         if (fx2 && at.fx2 !== null) {
-          paintFxCell(ctx, cell.effect2, cell.effectArg2,
-            x + 2 + at.fx2 * CHAR_W, y, CHAR_W, RH, fxPal, (warn & 2) !== 0, cell.effect, narrow, argW);
+          paintFxCell(ctx, second[0], second[1], x + 2 + at.fx2 * CHAR_W, y, CHAR_W, RH,
+            ghost?.fx2 ? dittoPal : fxPal, (warn & 2) !== 0, fx[0], narrow, argW);
         }
       }
       endArgs(ctx);
@@ -2490,7 +2489,7 @@ export class TimelineView {
       const has = cellPresence(cell, null, wide);
       mark(has.vol ? C.meter : ghost?.vol || bend?.vol != null ? C.ditto : null);
       mark(has.pan ? C.colPan : ghost?.pan || bend?.pan != null ? C.ditto : null);
-      mark(has.fx || has.fx2 ? C.fxOp : ghost?.fx ? C.ditto : null);
+      mark(has.fx || has.fx2 ? C.fxOp : ghost?.fx || ghost?.fx2 ? C.ditto : null);
     }
   }
 
@@ -2532,6 +2531,7 @@ function ghostShows(ghost, bend) {
   return {
     note: ghost?.note != null || bend?.note != null,
     fx: !!ghost?.fx,
+    fx2: !!ghost?.fx2,
     vol: ghost?.vol != null || bend?.vol != null,
     pan: ghost?.pan != null || bend?.pan != null,
   };

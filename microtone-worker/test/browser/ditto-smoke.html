@@ -127,6 +127,39 @@ function recorder(ctx) {
   check(p1.find((c) => c.text === V20)?.ink === DITTO, "Patterns: row 1 volume ghosted");
   check(p3.every((c) => c.ink !== DITTO), "Patterns: row 3 has no ghost ink");
 
+  // ── the second effect column: the command there, and what it repeats there ─
+  const two = widenPattern(bytes);
+  const fx2At = (row, op, arg) => { const o = row * 16 + 10; two[o] = op; two[o + 1] = arg & 0xff; two[o + 2] = arg >> 8; };
+  two[16 + 5] = two[16 + 6] = two[16 + 7] = 0;      // row 1's first column is free…
+  fx2At(1, 0x07, 0x0102);                           // …and its second has the 7
+  fx2At(0, 0x0d, 0x0400);
+  store.undo.apply(ops.setPatternBytesOp(0, PAT, two));
+  store.toggleFx2Pane(patternView.active.fx2Slot());
+  store.emit("edit");
+  await frames(win, 3);
+  const pair = recorder(patternView.active.ctx);
+  patternView.active.draw();
+  pair.restore();
+  const grey = (calls, of, row) => lineOf(calls.filter((c) => of(c) === row && c.ink === DITTO));
+  const whole = (calls, of, row) => lineOf(calls.filter((c) => of(c) === row));
+  check(whole(pair.calls, prowOf, 1).includes("70102") && !grey(pair.calls, prowOf, 1).includes("70102"), "Patterns: the 7 in the second column keeps its ink", whole(pair.calls, prowOf, 1));
+  check(grey(pair.calls, prowOf, 1).includes("10123"), "Patterns: the first column beside it is ghosted", grey(pair.calls, prowOf, 1));
+  check(grey(pair.calls, prowOf, 2).includes("10123D0400"), "Patterns: row 2 ghosts both columns", grey(pair.calls, prowOf, 2));
+  // (Row 3's grey volume is where the repeated slide has taken it: a bend ghost.)
+  check(!/10123|D0400/.test(grey(pair.calls, prowOf, 3)), "Patterns: row 3 ghosts no effect", grey(pair.calls, prowOf, 3));
+
+  store.toggleFx2Chan(0);
+  timeline.scrollRow = 0; timeline.scrollCh = 0;
+  const wideRec = recorder(timeline.ctx);
+  timeline.draw(-1);
+  wideRec.restore();
+  const lane = wideRec.calls.filter((c) => c.x >= 76 && c.x < 76 + timeline.colWFor(0));
+  check(whole(lane, rowOf, 1).includes("70102") && !grey(lane, rowOf, 1).includes("70102"), "Timeline: the 7 in the second column keeps its ink", whole(lane, rowOf, 1));
+  check(grey(lane, rowOf, 2).includes("10123D0400"), "Timeline: row 2 ghosts both columns", grey(lane, rowOf, 2));
+  store.toggleFx2Chan(0);
+  store.toggleFx2Pane(patternView.active.fx2Slot());
+  store.undo.undo(store.doc);
+
   // ── undo restores the pre-ditto painting ────────────────────────────────
   store.undo.undo(store.doc);
   store.emit("edit");

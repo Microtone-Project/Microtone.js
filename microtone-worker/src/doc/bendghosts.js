@@ -64,6 +64,7 @@ import {
   wrapAzimuth, mirrorPanByte, voiceElevation,
 } from "../../core/engine/spatial.js";
 import { VOLUME_MAX, VOLUME_MAX_WIDE, VOLUME_STEP_WIDE } from "../../core/engine/constants.js";
+import { dittoCell } from "./ditto.js";
 
 /** Scratch [azimuth, elevation], the twin of effects.c's own `spatialArg`. */
 const spatialArg = new Float64Array(2);
@@ -542,8 +543,8 @@ function applyBendRow(ts, st, v, row, instruments) {
   const note = row.note;
   // The lane's instrument (row.c laneInst): what a note without a number plays.
   if (row.instrment !== 0) v.inst = instOf(row.instrment);
-  // row.c reads toneG off the FIRST slot only, and so does this.
-  const toneG = row.effect === EffectOp.OP_G || row.effect === EffectOp.OP_L;
+  const glides = (op) => op === EffectOp.OP_G || op === EffectOp.OP_L;
+  const toneG = glides(row.effect) || (ts.wideCells && glides(row.effect2));
   const says = (arg) => (row.effect === EffectOp.OP_Z && row.effectArg === arg) || (row.effect2 === EffectOp.OP_Z && row.effectArg2 === arg);
   const take = v.active && row.instrment !== 0 && says(0xd100);
   if (says(0xd111)) v.takesAtLoop = true;
@@ -553,6 +554,7 @@ function applyBendRow(ts, st, v, row, instruments) {
   const volOverride = row.volumeEff === 0 ? row.volume : -1;
 
   if (note === 0x0000) {
+    // (The first slot's alone, as in row.c.)
     const pitchFx = row.effect === EffectOp.OP_E || row.effect === EffectOp.OP_F ||
       row.effect === EffectOp.OP_G;
     if (row.instrment !== 0 && pitchFx && v.noteVal >= 0x20 && !take && !waits) {
@@ -633,47 +635,15 @@ function applyBendRow(ts, st, v, row, instruments) {
 }
 
 /**
- * The row the ENGINE plays on a pattern-ditto-covered row — row.c's own
- * expansion, not ditto.js's display map. The two agree on every column but
- * one: on the ARMING row the engine suppresses the `7` and plays the source's
- * effect, where the display keeps showing the command the user typed. A trail
- * has to follow what SOUNDS, so it reads the engine's rule; blankness still
- * falls out the same way, because every OTHER column inherits exactly where
- * the display says it does.
+ * The row the ENGINE plays on a pattern-ditto-covered row (ditto.js dittoCell),
+ * not the display map: on the ARMING row the engine suppresses the `7` and plays
+ * the source's effect, where the display keeps showing the command the user
+ * typed. A trail has to follow what SOUNDS.
  *
  * `ghost` is the dittoGhosts entry, used only for the source row it names.
  */
-function effectiveRow(ts, pattern, r, ghost) {
-  const raw = pattern[r];
-  if (!ghost) return raw;
-  const src = pattern[ghost.srcRow];
-  const isArmer = raw.effect === EffectOp.OP_7 && raw.effectArg !== 0;
-  const volIsSet = !(raw.volumeEff === 3 && raw.volume === 0);
-  const panIsSet = ts.wideCells
-    ? !(raw.panEff === 3 && raw.azimuth === 0 && raw.elevation === 0)
-    : !(raw.panEff === 3 && raw.pan === 0);
-  const destOp = isArmer ? 0 : raw.effect;
-  const destArg = isArmer ? 0 : raw.effectArg;
-  let effOp, effArg;
-  if (destOp !== 0) { effOp = destOp; effArg = destArg; }
-  else if (src.effect !== EffectOp.OP_7) { effOp = src.effect; effArg = src.effectArg; }
-  else { effOp = 0; effArg = 0; }
-  const usedSrc = destOp === 0 && effOp !== 0;
-  return {
-    note: raw.note !== 0x0000 ? raw.note : src.note,
-    instrment: raw.instrment !== 0 ? raw.instrment : src.instrment,
-    volume: volIsSet ? raw.volume : src.volume,
-    volumeEff: volIsSet ? raw.volumeEff : src.volumeEff,
-    pan: panIsSet ? raw.pan : src.pan,
-    panEff: panIsSet ? raw.panEff : src.panEff,
-    azimuth: panIsSet ? raw.azimuth : src.azimuth,
-    elevation: panIsSet ? raw.elevation : src.elevation,
-    effect: effOp,
-    effectArg: effArg,
-    effect2: usedSrc ? src.effect2 : raw.effect2,
-    effectArg2: usedSrc ? src.effectArg2 : raw.effectArg2,
-  };
-}
+const effectiveRow = (ts, pattern, r, ghost) =>
+  (ghost ? dittoCell(pattern[r], pattern[ghost.srcRow], ts.wideCells) : pattern[r]);
 
 /**
  * Bend-ghost map for one pattern.

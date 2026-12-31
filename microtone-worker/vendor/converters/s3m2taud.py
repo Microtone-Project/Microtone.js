@@ -976,7 +976,7 @@ class ST3Channel:
                 cell.glide.units = self.porta
         if note:
             cell.note = note_pitch(note)
-        # (Taud reads a tone portamento in the first slot only.)
+        # (A tone portamento goes in the first slot: Taud before 2026-12-31 read it in no other.)
         if cmd == EFF_G:
             if speed:
                 cell.add(TOP_G, speed, front=True)

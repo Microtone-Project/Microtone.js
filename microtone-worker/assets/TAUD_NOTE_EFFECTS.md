@@ -349,7 +349,7 @@ Glissando control (S $1x) snaps the output pitch to the nearest semitone after e
 
 ## G $xxxx — Tone portamento with speed $xxxx
 
-**Plain.** Slides the lane's current pitch toward the note specified in the same row, at $xxxx units per tick (after tick 0), stopping when the target is reached. A row with G and a note does **not** re-trigger the sample — the note's pitch becomes the portamento target and the already-sounding sample continues at its current pitch.
+**Plain.** Slides the lane's current pitch toward the note specified in the same row, at $xxxx units per tick (after tick 0), stopping when the target is reached. A row with G and a note does **not** re-trigger the sample — the note's pitch becomes the portamento target and the already-sounding sample continues at its current pitch. The G may stand in either effect slot, and so may an L.
 
 **A bend or a new note.** The steps of a glide are heard as one smooth bend. A speed high enough to go two thirds of the way or more in the first step, with at most one more step to finish, is heard as a change of note without a new strike: each step is there at once. From `$5000` to `$6000`, `G $0800` is a quick swoop over two ticks, and `G $0C00` or more a new note.
 
@@ -1111,15 +1111,17 @@ The override is **runtime state**: it persists across rows and pattern boundarie
 
 ## 7 $xxyy — Pattern Ditto
 
-**Plain.** A per-lane "fill the rest from above" marker: the engine copies the **$xx rows immediately preceding this cell on the same lane** and pastes them $yy times starting on this row. The destination block therefore covers `$xx × $yy` rows beginning at the ditto row inclusive. Any field (note, instrument, vol-column, pan-column, effect) that the composer has explicitly written into a destination row stays put and patches the corresponding field of the copied source cell — empty fields fall through to the source. The ditto opcode itself is consumed by the marker on its arming row; the rest of that row's columns are patched from the source as usual, so an empty arming row plays back identically to the first row of the source block.
+**Plain.** A per-lane "fill the rest from above" marker: the engine copies the **$xx rows immediately preceding this cell on the same lane** and pastes them $yy times starting on this row. The destination block therefore covers `$xx × $yy` rows beginning at the ditto row inclusive. Any field (note, instrument, vol-column, pan-column, either effect) that the composer has explicitly written into a destination row stays put and patches the corresponding field of the copied source cell — empty fields fall through to the source. The ditto opcode itself is consumed by the marker on its arming row; the rest of that row's columns are patched from the source as usual, so an empty arming row plays back identically to the first row of the source block.
 
-For example, with `7 $1003` on row 16, rows 16..63 replay the contents of rows 0..15 three times. A `D $0400` punched onto row 22 simply overrides the effect column on that destination row; its note/vol/pan still come from the source row 6 (since (22 − 16) mod 16 = 6, and 0 + 6 = source row 6).
+**Effect slots.** `7` works the same in either effect slot, and the cell's other slot stays free for a command of the arming row's own. Where both slots hold one, the first slot's counts. The two slots are a field each: a row's own effect takes the place of the source's in the same slot, and the other slot's is repeated. The one exception is a source cell with a [`:`](#xxxx-interrupt-argument-and-argument-extension) in it, whose argument belongs to the command beside it: its two slots are repeated together, and only on a row with no effect of its own.
+
+For example, with `7 $1003` on row 16, rows 16..63 replay the contents of rows 0..15 three times. A `D $0400` punched onto row 22 simply overrides that effect slot on that destination row; its note/vol/pan still come from the source row 6 (since (22 − 16) mod 16 = 6, and 0 + 6 = source row 6).
 
 Boundary rules:
 
 - The block stops at the end of the pattern: a ditto whose nominal span would overflow the pattern's row count clips silently at the final row.
 - `$xx = $00`, `$yy = $00`, and any `$xx` greater than the row index on which the ditto sits are all treated as no-ops — there is nothing valid to copy from.
-- A `7` cell appearing inside a source block is **not** recursively expanded: when that source row is pasted into a destination, its effect column is treated as empty. This keeps expansion single-pass and prevents unbounded nesting.
+- A `7` cell appearing inside a source block is **not** recursively expanded: when that source row is pasted into a destination, the slot that holds it is treated as empty. This keeps expansion single-pass and prevents unbounded nesting.
 - Flow-control effects (B, C, `S $Bx`, `S $Ex`) that fall inside a source block still fire when their copy lands on a destination row, since the engine sees them as ordinary effect cells after expansion. Composers and compilers **SHOULD NOT** place `S $Bx` loop bounds wholly inside a ditto'd range — the loop counter is per-voice and the same destination row would be revisited twice with the same state.
 
 **Compatibility.** Unique to Taud — no ST3/IT/PT equivalent. The effect has no memory.
@@ -1135,11 +1137,13 @@ At the very top of `applyTrackerRow`, before the per-voice reset of row-scope st
 
 ```
 raw = patternRows[V.pattern][N]                            # stored cell on row N for voice V
-isArmer = (raw.effect == $7 and raw.effectArg != 0)
+arms(op, arg) = (op == $7 and arg != 0)
+arm = raw.effectArg  if arms(raw.effect,  raw.effectArg)
+      raw.effectArg2 if arms(raw.effect2, raw.effectArg2)    # else 0
 
-if isArmer:
-    length  = (raw.effectArg >> 8) & $FF
-    repeats =  raw.effectArg       & $FF
+if arm != 0:
+    length  = (arm >> 8) & $FF
+    repeats =  arm & $FF
     if length > 0 and repeats > 0 and length <= N:
         V.dittoSourceStart = N - length
         V.dittoLength      = length
@@ -1165,16 +1169,16 @@ if V.dittoActive and armRow <= N <= V.dittoEndRow:
                             ? (raw.pan, raw.panEff)
                             : (src.pan, src.panEff)
 
-    # On the armer row, the 7-opcode is consumed by the marker, so for effect-column
-    # patching purposes the destination is treated as empty. Source 7-opcodes never
-    # propagate (no recursive expansion).
-    destOp, destArg = isArmer ? (0, 0) : (raw.effect, raw.effectArg)
-    if destOp != 0:
-        cell.effect, cell.effectArg = destOp, destArg
-    elif src.effect != $7:
-        cell.effect, cell.effectArg = src.effect, src.effectArg
-    else:
-        cell.effect, cell.effectArg = 0, 0
+    # Each effect slot by itself. A 7 that arms is consumed by the marker, so its
+    # slot counts as empty, and source 7-opcodes never propagate (no recursive
+    # expansion). A source cell with a `:` lends both its slots or neither.
+    own1 = raw.effect  != 0 and not arms(raw.effect,  raw.effectArg)
+    own2 = raw.effect2 != 0 and not arms(raw.effect2, raw.effectArg2)
+    lends = not ((src.effect == ':' or src.effect2 == ':') and (own1 or own2))
+    cell.effect,  cell.effectArg  = own1 ? (raw.effect,  raw.effectArg)
+                                  : lends and src.effect  != $7 ? (src.effect,  src.effectArg)  : (0, 0)
+    cell.effect2, cell.effectArg2 = own2 ? (raw.effect2, raw.effectArg2)
+                                  : lends and src.effect2 != $7 ? (src.effect2, src.effectArg2) : (0, 0)
 
 else:
     cell = raw

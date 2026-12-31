@@ -34,7 +34,8 @@ import { CUE_EMPTY } from "../../core/format/taud-const.js";
 import { PT_PERIODS, isPeriodPreset, pitchTablePresets } from "../../core/tuning/pitchtables.js";
 import { unescapeName } from "../../core/format/names.js";
 import { cueInfo } from "../doc/document.js";
-import { narrowedForExport } from "../doc/upgrade.js";
+import { narrowedForExport, narrowCell } from "../doc/upgrade.js";
+import { dittoArg, dittoCell, dittoRegion, dittoSource } from "../doc/ditto.js";
 import { resample } from "../doc/wavelab.js";
 import { laneGlides, glideSpeed, GlideDebt } from "./glides.js";
 import { arpeggioDigit, tablePeriod } from "./ptarpeggio.js";
@@ -112,7 +113,7 @@ export function playedCues(song) {
 
 /**
  * One lane's rows as the engine plays them in one cue: Pattern Ditto (effect
- * 7) expanded exactly as the engine's row pass (core/engine/c/src/row.c) does it, rows past the cue's
+ * 7) expanded as the engine's row pass has it (src/doc/ditto.js), rows past the cue's
  * length left out. Null when the lane has no pattern there.
  */
 /** A volume SET as a tracker's 0…64: from the wide cell's 0…255 when there is
@@ -129,48 +130,21 @@ export function playedRows(doc, songIndex, word, rowLimit) {
   const pat = doc.patternAt(songIndex, p);
   if (!pat) return null;
   const out = [];
-  let active = false, srcStart = 0, len = 0, endRow = 0;
+  let region = null;
   for (let n = 0; n < rowLimit; n++) {
-    const raw = pat[n];
-    const isArmer = raw.effect === OP.OP_7 && raw.effectArg !== 0;
-    if (isArmer) {
-      const l = (raw.effectArg >>> 8) & 0xff;
-      const repeats = raw.effectArg & 0xff;
-      if (l > 0 && repeats > 0 && l <= n) {
-        srcStart = n - l;
-        len = l;
-        endRow = Math.min(n + l * repeats - 1, rowLimit - 1);
-        active = true;
-      }
-    }
-    let cell = {
-      note: raw.note, inst: raw.instrment, vol: raw.volume, volEff: raw.volumeEff,
-      vol8: raw.volume8 ?? null,
-      pan: raw.pan, panEff: raw.panEff, panStep: raw.panStep, fx: raw.effect, arg: raw.effectArg,
-      lane8: raw.lane8 ?? null, lfo2: raw.lfo2, arp: raw.arp, second: raw.second, paused: raw.paused === true, waits: raw.waits === true, from: raw,
+    const raw = pat[n], wide = raw.written !== undefined;
+    region = dittoRegion(dittoArg(raw.written ?? raw, wide), n, rowLimit) ?? region;
+    const at = dittoSource(region, n), src = at < 0 ? null : pat[at];
+    // (Of a narrowed song the wide cells are put together, and that is narrowed.)
+    const c = src === null ? raw : wide ? narrowCell(dittoCell(raw.written, src.written, true), { effect2: 0, position: 0 })
+      : dittoCell(raw, src);
+    // `from`: the cell its second effect was counted at (narrowCell's `lost`), if any.
+    const cell = {
+      note: c.note, inst: c.instrment, vol: c.volume, volEff: c.volumeEff, vol8: c.volume8 ?? null,
+      pan: c.pan, panEff: c.panEff, panStep: c.panStep, fx: c.effect, arg: c.effectArg,
+      lane8: c.lane8 ?? null, lfo2: c.lfo2, arp: c.arp, second: c.second, paused: c.paused === true, waits: c.waits === true,
+      from: src === null || raw.second ? raw : src.second ? src : null,
     };
-    if (active && n >= srcStart + len && n <= endRow) {
-      const src = pat[srcStart + ((n - srcStart) % len)];
-      const volSet = !(raw.volumeEff === SEL_FINE && raw.volume === 0);
-      const panSet = !(raw.panEff === SEL_FINE && raw.pan === 0);
-      const destOp = isArmer ? 0 : raw.effect;
-      const destArg = isArmer ? 0 : raw.effectArg;
-      let fx = 0, arg = 0;
-      let lane8 = null, from = raw;
-      if (destOp !== 0) { fx = destOp; arg = destArg; lane8 = raw.lane8 ?? null; }
-      else if (src.effect !== OP.OP_7) { fx = src.effect; arg = src.effectArg; lane8 = src.lane8 ?? null; from = src; }
-      cell = {
-        note: raw.note !== 0 ? raw.note : src.note,
-        inst: raw.instrment !== 0 ? raw.instrment : src.instrment,
-        vol: volSet ? raw.volume : src.volume,
-        volEff: volSet ? raw.volumeEff : src.volumeEff,
-        vol8: (volSet ? raw.volume8 : src.volume8) ?? null,
-        pan: panSet ? raw.pan : src.pan,
-        panEff: panSet ? raw.panEff : src.panEff,
-        panStep: panSet ? raw.panStep : src.panStep,
-        fx, arg, lane8, lfo2: from.lfo2, arp: from.arp, second: from.second, paused: from.paused === true, waits: from.waits === true, from,
-      };
-    }
     // A ditto command plays nothing of its own once it has been expanded.
     if (cell.fx === OP.OP_7) { cell.fx = 0; cell.arg = 0; }
     out.push(cell);
@@ -1405,6 +1379,7 @@ function writeSong(doc, songIndex, opts) {
     for (const q of list) if (q.from && q.second && !displaced.includes(q)) elsewhere.add(q.from);
     if (displaced.includes(start)) { forced = true; droppedCount++; }
   }
+  elsewhere.delete(null);
   const effect2 = narrowed.lost.effect2 + lfoLost - roundAgain.size - elsewhere.size;
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
   const glideCount = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
