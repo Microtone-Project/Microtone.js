@@ -166,9 +166,17 @@
       ok(Math.abs(hz[1] / hz[0] - 1.25) < 1e-6 && Math.abs(hz[2] / hz[0] - 1.5) < 1e-6, "at the exact ratios");
       chords.together.click();
       ok(!v.listener.tone.active && v.listener.from === null, "pressed again, it stops");
+      const sounds = [...v.sound.box.children], waves = () => v.listener.tone.live.oscillators.map((o) => o.type).join();
+      ok(sounds.map((b) => b.textContent).join() === "Rich tone,Sine,Triangle,The instrument", "three tones to listen with, and the instrument");
+      for (const [i, type] of [[1, "sine,sine,sine"], [2, "triangle,triangle,triangle"], [0, "custom,custom,custom"]]) {
+        sounds[i].click();
+        chords.together.click();
+        ok(waves() === type && sounds.every((b, j) => b.classList.contains("active") === (j === i)), `${sounds[i].textContent}: ${waves()}`);
+        chords.together.click();
+      }
       const calls = [], real = store.audio.jamNote.bind(store.audio);
       store.audio.jamNote = (...a) => { calls.push(a); real(...a); };
-      [...v.sound.box.children][1].click();
+      sounds[3].click();
       const held = chords.state.text;
       chords.together.click();
       await sleep(80);
@@ -176,7 +184,7 @@
       ok(chords.state.text === held, "and is not taken for keys held");
       chords.together.click(); await sleep(60);
       ok(jam.held.size === 0, "stopped, its notes are lifted");
-      [...v.sound.box.children][0].click();
+      sounds[2].click();
 
       // ── Vals ──
       type(vals.valEl, "12"); type(vals.monzoEl, "81/80");
@@ -300,6 +308,7 @@
       await sleep(300);
       const w = win.__microtone.calculatorView;
       ok(!win.__microtone.store.doc && w.visible && w.panels[3].tool.basisEl.value === "2.3.7", "after a reload, with no project open, everything is there");
+      ok([...w.sound.box.children][2].classList.contains("active"), "and it still listens with the triangle");
       const line = w.panels[0].tool;
       line.input.value = "";
       for (const k of "Ans+1") line._insert(k);

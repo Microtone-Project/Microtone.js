@@ -3,14 +3,19 @@
 // thousandth of a cent away, needs no project, and must not disturb a song that
 // is playing.
 //
-// The tone is a harmonic one, twelve partials falling off: pure sines hardly
-// beat, and beats are how a mistuned chord is told from a tuned one.
+// The tone is a harmonic one, twelve partials falling off, unless a wave is
+// asked for: pure sines hardly beat, and beats are how a mistuned chord is told
+// from a tuned one. A triangle has the odd harmonics alone. All three peak
+// alike, which keeps them within some 4 dB of each other to the ear (A-weighted,
+// from C4 up).
 //
 // As samplepreview.js does, it borrows the AudioSystem's context where there is
 // one and makes its own on the first play otherwise, which is always inside a
 // click.
 
 const PARTIALS = 12;
+/** What a note can be played with. */
+export const TONES = ["tone", "sine", "triangle"];
 const ATTACK = 0.012, RELEASE = 0.15;
 
 export class TonePreview {
@@ -45,8 +50,9 @@ export class TonePreview {
     return this.waves.get(ctx);
   }
 
-  /** Sound notes `[{hz, at, length}]`, seconds from now. False without audio. */
-  play(notes) {
+  /** Sound notes `[{hz, at, length}]`, seconds from now, with one of TONES.
+   *  False without audio. */
+  play(notes, tone = "tone") {
     this.stop();
     const ctx = this.context();
     if (!ctx || notes.length === 0) return false;
@@ -60,7 +66,7 @@ export class TonePreview {
     for (const { hz, at, length } of notes) {
       if (!(hz > 8) || hz > ctx.sampleRate / 2) continue;
       const osc = ctx.createOscillator(), env = ctx.createGain();
-      osc.setPeriodicWave(this._wave(ctx));
+      if (tone === "tone") osc.setPeriodicWave(this._wave(ctx)); else osc.type = tone;
       osc.frequency.value = hz;
       env.gain.setValueAtTime(0, t0 + at);
       env.gain.linearRampToValueAtTime(1, t0 + at + ATTACK);

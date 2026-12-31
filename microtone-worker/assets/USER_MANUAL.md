@@ -3520,7 +3520,14 @@ A calculator for numbers, intervals and tuning systems, open beside the song. It
 
 The tab shows as many **panels** side by side as there is room for, up to six. The buttons at the top of a panel turn it into any of six tools: **Calculate**, **Chain**, **Chords**, **Vals**, **Temper** and **Compare**. Two panels can be the same tool, each with work of its own. A panel that no longer fits when the window gets narrower comes back as it was when there is room again.
 
-At the top, **Listen with** chooses what the **Listen** buttons sound: a plain tone at the exact frequencies, which is the better one for hearing beats, or the project's current instrument. **1/1 is** sets the note that everything is counted from.
+At the top, **Listen with** chooses what the **Listen** buttons sound. The first three are plain tones at the exact frequencies:
+
+- **Rich tone** is full of harmonics, and the best one for hearing beats: a mistuned interval wavers, a pure one stands still.
+- **Sine** has no harmonics at all. It beats only against a note very close to it.
+- **Triangle** is a soft tone with only the odd harmonics. Ratios of odd numbers, such as 5/3 and 9/7, beat when they are out of tune; 3/2 and 5/4 hardly do.
+- **The instrument** is the project's current instrument.
+
+**1/1 is** sets the note that everything is counted from.
 
 ### Calculate
 

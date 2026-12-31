@@ -23,6 +23,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Compare finds the equal tunings that suit all your intervals at once, each better than any with fewer steps.
 - **Temper it out** in Vals takes its interval to Temper.
 
+**The calculator can play a sine or a triangle**: they stand under **Listen with**, beside the tone it had, which is now called **Rich tone**.
+
+- **Sine** has no harmonics, so you hear an interval's size and next to none of its beating.
+- **Triangle** has only the odd harmonics: soft, and good for tunings built on odd ratios such as 5/3 and 9/7.
+- **Rich tone** is still the one to hear beats with. Your choice is kept for the next visit.
+
 **Swung songs can have their off-beats marked in the grids**: a third row highlight, fainter than the beat's and the bar's, bands the rows inside a beat.
 
 - Set **Rows per sub-beat** in **Row highlights** (right-click the row numbers) or on the Project tab. It is counted from the start of each beat: with 12 rows to a beat, 8 marks a swung off-beat, 4 the triplets and 6 the straight half.

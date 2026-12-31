@@ -13,13 +13,13 @@
 // longer fits comes back as it was when there is room, and all of it is kept
 // for the next visit. The arithmetic is src/calc/, which knows no DOM.
 //
-// Nothing here is the document's. What it hears a chord with is either a plain
-// tone (tonepreview.js) or the instrument the keys play.
+// Nothing here is the document's. What it hears a chord with is either one of
+// the plain tones (tonepreview.js) or the instrument the keys play.
 
 import { t } from "../i18n.js";
 import { noteGlyph } from "../components/noteglyph.js";
 import { setIconLabel } from "../icons.js";
-import { TonePreview } from "../tonepreview.js";
+import { TonePreview, TONES } from "../tonepreview.js";
 import { ANCHOR_NOTE, finePreset, presetForNotation, quantiseNote, stepNoteInTable } from "../../../core/tuning/pitchtables.js";
 import { noteHz } from "../../../core/tuning/consonance.js";
 import { el, button, segmented } from "./calcparts.js";
@@ -36,6 +36,7 @@ const NAMES = Object.keys(TOOLS);
 const PANEL_REM = 23, MOST_PANELS = 6;
 const STORE = "microtone-calculator";
 const LOW = 0x1000, HIGH = 0xb000; // where 1/1 may stand
+const SOUNDS = [...TONES, "instrument"];
 /** What `Listen` is heard with, and where 1/1 stands: every panel's alike. */
 const shared = { sound: "tone", root: ANCHOR_NOTE };
 
@@ -48,7 +49,7 @@ function load() {
     const v = JSON.parse(globalThis.localStorage?.getItem(STORE) ?? "null");
     if (v && Array.isArray(v.copies)) kept = v;
   } catch { /* private mode, or junk: start empty */ }
-  if (kept.sound === "instrument") shared.sound = "instrument";
+  if (SOUNDS.includes(kept.sound)) shared.sound = kept.sound;
   return kept;
 }
 
@@ -72,7 +73,7 @@ class Listener {
     if (!apart || chord) for (const c of cents) notes.push({ c, at: apart ? cents.length * step + 0.1 : 0, length: 2.2 });
     const store = this.view.store;
     if (shared.sound === "instrument" && store.audio && store.doc) this._instrument(notes);
-    else this.tone.play(notes.map(({ c, at, length }) => ({ hz: noteHz(shared.root) * 2 ** (c / 1200), at, length })));
+    else this.tone.play(notes.map(({ c, at, length }) => ({ hz: noteHz(shared.root) * 2 ** (c / 1200), at, length })), TONES.includes(shared.sound) ? shared.sound : undefined);
     this._show(from);
   }
 
@@ -212,6 +213,8 @@ export class CalculatorView {
     const at = this.panels.indexOf(this.active);
     this.sound = segmented([
       ["tone", t("calc.sound.tone"), t("calc.sound.toneTitle")],
+      ["sine", t("wave.sine"), t("calc.sound.sineTitle")],
+      ["triangle", t("wave.triangle"), t("calc.sound.triangleTitle")],
       ["instrument", t("calc.sound.instrument"), t("calc.sound.instrumentTitle")],
     ], (v) => { shared.sound = v; load().sound = v; this._bar(); this.save(); }, t("calc.sound"));
     this.rootEl = el("span", "calc-root");
