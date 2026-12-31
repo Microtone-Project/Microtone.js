@@ -317,19 +317,16 @@
    "why": "The speeds are FT2's (Mx beside 3xx doubles Mx's speed and ignores 3xx's; the shared memory is followed), and libopenmpt's render agrees. Taud glides a pitch move across its tick instead of stepping (Engine Spec 8.8), on purpose, which the spectrum shows and the ear does not."
   },
   "xm/Tremor.xm": {
-   "status": "deviation",
-   "topic": "Tick-zero behaviour",
-   "why": "FT2 does not run the tremor on a row's first tick, which keeps the gate of the tick before it: of six ticks its cycle covers five. Taud's covers all six, as Impulse Tracker's does. The on and off times are FT2's."
+   "status": "fixed",
+   "why": "The gate opens and shuts on FastTracker 2's ticks, which hold it on a row's first tick: each row gets the lengths for I that do so. Only one tick on and one off has none."
   },
   "xm/TremorInstr.xm": {
-   "status": "deviation",
-   "topic": "Tick-zero behaviour",
-   "why": "As Tremor.xm; an instrument number also starts FT2's tremor over, and Taud's runs on."
+   "status": "fixed",
+   "why": "As Tremor.xm; an instrument number starts FastTracker 2's tremor over, and the lengths follow that too."
   },
   "xm/TremorRecover.xm": {
-   "status": "deviation",
-   "topic": "Tick-zero behaviour",
-   "why": "As Tremor.xm: the gate of a row's first tick, which FT2 keeps from the tick before."
+   "status": "fixed",
+   "why": "A tremor that ends shut leaves the note silent till something sets the volume, as in FastTracker 2 (outVol). libopenmpt does not play that half of the test, as its own wiki says."
   },
   "xm/VibratoWaveforms.xm": {
    "status": "fixed",

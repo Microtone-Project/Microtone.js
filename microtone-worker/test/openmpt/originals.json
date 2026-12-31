@@ -1,6 +1,6 @@
 {
- "commit": "28e8d0e2ca",
- "date": "2026-12-29",
+ "commit": "0818a53de4",
+ "date": "2026-12-31",
  "programs": {
   "it214": "Impulse Tracker 2.14p3 (MMX driver, filtered mixing)",
   "it214sb": "Impulse Tracker 2.14p3 (plain Sound Blaster driver)",
@@ -1904,12 +1904,12 @@
    "program": "st3gus",
    "verdict": "pass",
    "level": [
-    1.32,
-    1.31
+    0.98,
+    0.97
    ],
    "spectral": [
-    0.996,
-    0.996
+    0.998,
+    0.998
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -1950,8 +1950,8 @@
     0.11
    ],
    "spectral": [
-    0.948,
-    0.948
+    0.997,
+    0.997
    ],
    "lagMs": 0,
    "since": "9385b1fe4f"
@@ -2143,28 +2143,28 @@
    "verdict": "pass",
    "level": [
     1.86,
-    0.8
+    0.85
    ],
    "spectral": [
-    0.973,
-    0.984
+    0.976,
+    0.985
    ],
    "lagMs": 0,
    "since": "a8a8c8c763"
   },
   "s3m/TonePortamentoWithAdlibNote.s3m": {
    "program": "st3sb",
-   "verdict": "fail",
+   "verdict": "approximate",
    "level": [
-    2.96,
-    2.96
+    2.98,
+    2.98
    ],
    "spectral": [
-    0.776,
-    0.776
+    0.812,
+    0.812
    ],
    "lagMs": -10,
-   "since": "9385b1fe4f"
+   "since": "0818a53de4"
   },
   "s3m/VibratoTypeChange.s3m": {
    "program": "st3sb",
@@ -3036,41 +3036,41 @@
   },
   "xm/Tremor.xm": {
    "program": "ft2",
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    15.15,
+    2.32,
     0.32
    ],
    "spectral": [
-    0.783,
+    0.987,
     0.997
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "0818a53de4"
   },
   "xm/TremorInstr.xm": {
    "program": "ft2",
-   "verdict": "fail",
+   "verdict": "pass",
    "level": [
-    27.32,
+    1.78,
     0.9
    ],
    "spectral": [
-    0.534,
+    0.997,
     0.999
    ],
    "lagMs": 0,
-   "since": "9385b1fe4f"
+   "since": "0818a53de4"
   },
   "xm/TremorRecover.xm": {
    "program": "ft2",
    "verdict": "pass",
    "level": [
-    2.41,
+    0.48,
     0.4
    ],
    "spectral": [
-    0.985,
+    0.999,
     1
    ],
    "lagMs": 0,
