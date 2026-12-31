@@ -187,6 +187,7 @@ export class Project {
     return this._memo("issues", () => runChecks(
       this.segments.map((s) => ({ ...s, target: this.target(s), keep: this.keep(s), seg: s })),
       this.acceptedTerms,
+      this.lang,
     ).map((i) => ({ ...i, segment: i.segment.seg, dismissed: this.isDismissed(i.id) })));
   }
   issues() { return this.allIssues().filter((i) => !i.dismissed); }

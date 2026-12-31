@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import en from "../../src/lang/en.js";
 import es from "../../src/lang/es.js";
 import ko from "../../src/lang/ko.js";
-import { LANGS, phoneLang, t, tHtml, html, plural } from "../../src/i18n.js";
+import { LANGS, phoneLang, setLang, t, tHtml, html, plural } from "../../src/i18n.js";
 import { PRESETS, DRUMS } from "../../core/sketch/pack.js";
 import { BOARDS } from "../../src/piano.js";
 import { TUNINGS, FX, FX_IDS } from "../../src/sketch.js";
@@ -42,6 +42,18 @@ test("i18n: every language says everything en.js says, and nothing else", () => 
       assert.deepEqual(placeholders(v), placeholders(en[k]), `${code} ${k}: the same placeholders as en`);
     }
   }
+});
+
+test("i18n: a set of forms keeps the one that fits, markup or not", async () => {
+  setLang("ko");
+  try {
+    assert.equal(t("delete.title", { name: "드럼" }), "“드럼”을 삭제할까요?");
+    assert.equal(t("delete.title", { name: "베이스" }), "“베이스”를 삭제할까요?");
+    assert.equal(tHtml("delete.title", { name: "A&B" }), "“A&amp;B”를 삭제할까요?");
+    assert.equal(tHtml("files.signedInAs", { name: html("<b>지훈</b>") }), "<b>지훈</b>으로 로그인됨");
+    assert.equal(tHtml("files.signedInAs", { name: html("<b>서연</b>") }), "<b>서연</b>으로 로그인됨");
+    assert.equal(tHtml("files.signedInAs", { name: html("<b>하늘</b>") }), "<b>하늘</b>로 로그인됨");
+  } finally { setLang("en"); }
 });
 
 test("i18n: a translation is a translation — only notation stays as it is", () => {

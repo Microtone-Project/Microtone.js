@@ -3,7 +3,9 @@
 // ../i18n.js (LANGS, TABLES) and in index.html's early script. Every key here
 // must be in every language (test/node/touch.test.js checks), even where the
 // value stays the same. "{name}" placeholders are substituted at run time; a
-// key ending in .one / .other is a count's form (i18n.js plural()).
+// key ending in .one / .other is a count's form (i18n.js plural()); and where a
+// word changes with what is filled in beside it, its forms go in braces,
+// "{name}{을/를}", and the one that fits is shown (core/lang/forms.js).
 //
 // A lane is a LANE, as in the tracker — never a channel, never a voice.
 

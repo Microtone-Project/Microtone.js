@@ -5,6 +5,9 @@
 /** `{name}` placeholders, filled in at run time — a translation must keep every one. */
 export const PLACEHOLDER = /\{[A-Za-z_][\w.]*\}/g;
 
+/** `{을/를}`: forms to choose from (core/lang/forms.js), which are no words of the text either. */
+const FORMS = /\{[^{}]*\/[^{}]*\}/g;
+
 export const placeholders = (s) => (s.match(PLACEHOLDER) ?? []).sort();
 
 // Things that are the same in every language and must survive translation:
@@ -30,7 +33,7 @@ export const numbers = (s) => (s.replace(PLACEHOLDER, " ").replace(CODE, " ").ma
 const WORD = /[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}]|['’\-](?=[\p{L}\p{N}]))*/gu;
 
 export function words(s) {
-  return s.replace(PLACEHOLDER, " ").match(WORD) ?? [];
+  return s.replace(PLACEHOLDER, " ").replace(FORMS, " ").match(WORD) ?? [];
 }
 
 // Function words: a term never starts or ends with one, and the memory does

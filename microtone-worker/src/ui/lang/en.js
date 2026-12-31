@@ -1,7 +1,10 @@
 // English — the reference string list. To add a language: copy this file to
 // <code>.js (e.g. ko.js), translate the VALUES (never the keys), and register
 // the code in LANGS in ../langs.js. Keys missing from a translation fall back
-// to these strings. "{name}" placeholders are substituted at runtime.
+// to these strings. "{name}" placeholders are substituted at runtime. Where a
+// translation's word changes with what is filled in beside it, write its forms
+// in braces, "{name}{을/를}", "{name}{ssa/ssä}": the app shows the one that fits
+// (core/lang/forms.js, which has the rule of each language that needs one).
 
 export default {
   // Per-language UI font (item 52): raw CSS injected by i18n.applyLangChrome,

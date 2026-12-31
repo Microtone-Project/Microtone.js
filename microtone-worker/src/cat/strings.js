@@ -8,6 +8,8 @@ import { wordDiff } from "./text.js";
 import { findTerms, targetHasTerm } from "./glossary.js";
 import { concordance } from "./tm.js";
 import { CHECKS } from "./checks.js";
+import { placeholders } from "./text.js";
+import { chooseForms, formSets, ruleFor } from "../../core/lang/forms.js";
 import { actionButton } from "../ui/components/actions.js";
 import { showModal, showNotice } from "../ui/components/modal.js";
 
@@ -236,6 +238,7 @@ export function createStrings(ctx) {
     const issuesBox = h("div", { className: "cat-issues-box" });
     const matchesBox = h("div", { className: "cat-matches" });
     const termsBox = h("div", { className: "cat-terms" });
+    const formsBox = h("div", { className: "cat-forms" });
 
     const concInput = h("input", { type: "search", placeholder: "Find a word in every string…", spellcheck: "false" });
     const concList = h("div", { className: "cat-conc-list" });
@@ -259,6 +262,7 @@ export function createStrings(ctx) {
       textarea,
       h("div", { className: "cat-actions" }, copyBtn, revertBtn, keepLabel, h("span", { className: "grow" }), confirmBtn),
       issuesBox,
+      formsBox,
       h("div", { className: "cat-label" }, "Glossary"),
       termsBox,
       h("div", { className: "cat-label" }, "Translation memory"),
@@ -267,7 +271,7 @@ export function createStrings(ctx) {
       h("div", { className: "cat-conc" }, concInput, concList));
 
     autosize();
-    editorEl._derived = { issuesBox, matchesBox, termsBox, keepLabel, revertBtn, replaceWith, insertAtCaret };
+    editorEl._derived = { issuesBox, matchesBox, termsBox, formsBox, keepLabel, revertBtn, replaceWith, insertAtCaret };
     drawDerived(seg, editorEl._derived);
   }
 
@@ -288,6 +292,8 @@ export function createStrings(ctx) {
           i.related ? relatedLinks(i.related) : null),
         h("button", { type: "button", title: i.dismissed ? "Check this again" : "It is right as it is — stop flagging it", onclick: () => { p.setDismissed(i, !i.dismissed); ctx.changed(); } }, i.dismissed ? "Restore" : "Dismiss"))),
     ] : null);
+
+    drawForms(seg, target, parts);
 
     // Terms
     const terms = new Map(p.acceptedTerms.map((e) => [e.key, e]));
@@ -313,6 +319,26 @@ export function createStrings(ctx) {
         h("div", { className: "cat-m-key" }, `${corpus?.def.name ?? m.unit.corpus} · ${m.unit.key}`));
     }) : h("span", { className: "cat-none" }, "Nothing similar has been translated."));
     parts.matches = found;
+  }
+
+  // Where a word's form depends on what is filled in: the sets to insert, and
+  // how the translation reads with a word of each kind in it.
+  function drawForms(seg, target, parts) {
+    const rule = ruleFor(P().lang);
+    if (!rule || seg.technical || !placeholders(seg.source).length) { fill(parts.formsBox); return; }
+    const reads = formSets(target).length ? rule.samples.map((word) => {
+      const params = Object.fromEntries(placeholders(target).map((p) => [p.slice(1, -1), word]));
+      const s = chooseForms(target, params, P().lang);
+      return h("div", { lang: P().lang }, placeholders(target).reduce((out, p) => out.replace(p, word), s));
+    }) : [];
+    fill(parts.formsBox,
+      h("div", { className: "cat-label" }, "Forms"),
+      h("div", { className: "cat-terms" }, rule.common.map((set) => h("button", {
+        type: "button", className: "cat-chip", lang: P().lang,
+        title: "Click to insert: the form that fits the word beside it is shown",
+        onclick: () => parts.insertAtCaret(`{${set}}`),
+      }, `{${set}}`))),
+      reads.length ? h("div", { className: "cat-reads", title: "How it reads with different words filled in" }, reads) : null);
   }
 
   function relatedLinks(related) {

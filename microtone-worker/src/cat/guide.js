@@ -4,6 +4,7 @@
 
 import { actionRow } from "../ui/components/actions.js";
 import { h, fill } from "./dom.js";
+import { ruleFor } from "../../core/lang/forms.js";
 
 const SEEN_KEY = "microtone-cat:guided";
 
@@ -26,7 +27,8 @@ const step = (title, ...body) => h("li", {}, h("b", {}, title), " ", ...body);
 const kbd = (k) => h("kbd", {}, k);
 
 /** Show the guide; resolves true when the translator chose to start with the glossary. */
-export function showGuide({ langName }) {
+export function showGuide({ lang, langName }) {
+  const rule = ruleFor(lang);
   return new Promise((resolve) => {
     const dlg = h("dialog", { className: "modal modal-text cat-dialog-wide cat-guide" });
     const { row, cancel, proceed } = actionRow({
@@ -47,6 +49,10 @@ export function showGuide({ langName }) {
           "Leaving a word out, or adding one, is right when it says better what the app does. The key and its comment tell you where a string sits; ",
           h("a", { href: "../?lang=debug", target: "_blank", rel: "noopener" }, "Microtone with ?lang=debug"),
           " shows each key on screen. Keep {placeholders} and the marked codes exactly as they are."),
+        rule ? step("Let the app choose a form that depends on a name.",
+          "Where a word changes with what is filled in beside it, write its forms in braces, in any order: ",
+          h("span", { lang }, `{name}{${rule.common[0]}}`),
+          ". The app shows the one that fits. The buttons under the translation insert them, with a preview of how each reads.") : null,
         step("Work through To do.",
           "Short, common strings first (buttons, menus): they become the memory that suggests the rest. ", kbd("Ctrl+Enter"),
           " confirms and moves on, ", kbd("Ctrl+1…9"), " uses a match, and Fill from memory translates repeats in one go."),

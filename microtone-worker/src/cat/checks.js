@@ -3,6 +3,8 @@
 // untranslated or stale segment is a status (project.js), not an issue.
 //
 //   placeholder   a {name} missing, added or misspelt               error
+//   forms         {a/b} the language's rule cannot choose between    error
+//   byhand        a form written out that depends on a value         warning
 //   code          a key chord, F-key, (Key), $hex lost or changed    warning
 //   number        a number in the source not in the translation      info
 //   ellipsis      … on one side only (it promises a dialog)          warning
@@ -18,9 +20,12 @@
 
 import { placeholders, codes, numbers, words, lemma, PLACEHOLDER } from "./text.js";
 import { findTerms, targetHasTerm } from "./glossary.js";
+import { formSets, ruleFor } from "../../core/lang/forms.js";
 
 export const CHECKS = {
   placeholder: { severity: "error", title: "Placeholders" },
+  forms: { severity: "error", title: "Forms to choose from" },
+  byhand: { severity: "warning", title: "Form depends on what is filled in" },
   code: { severity: "warning", title: "Keys and codes" },
   ellipsis: { severity: "warning", title: "Ellipsis" },
   space: { severity: "warning", title: "Spacing and line breaks" },
@@ -59,9 +64,11 @@ const looseSource = (s) => words(s).map(lemma).join(" ");
  * @param segments  [{id, corpus, key, source, target, keep, technical}]
  *   target "" or null = untranslated (skipped)
  * @param glossary  accepted entries [{key, source, targets, dnt}] (keys from termKey)
+ * @param lang      the language translated into: its rule for {a/b} (core/lang/forms.js)
  * @returns issues [{id, check, severity, segment, message, related?}]
  */
-export function runChecks(segments, glossary = []) {
+export function runChecks(segments, glossary = [], lang = "") {
+  const rule = ruleFor(lang);
   const issues = [];
   const add = (check, seg, message, extra = {}) => issues.push({
     id: `${check}:${seg.corpus}:${seg.key}:${hash(seg.target)}`,
@@ -79,6 +86,14 @@ export function runChecks(segments, glossary = []) {
         ph.extra.length ? `not in the English: ${ph.extra.join(" ")}` : "",
       ].filter(Boolean).join("; "));
     }
+    const wrong = formSets(target).filter((f) => !rule?.knows(f)).map((f) => `{${f.join("/")}}`);
+    if (wrong.length) {
+      add("forms", seg, rule
+        ? `no rule chooses between the forms of ${wrong.join(" ")}. Those it knows: ${rule.common.map((c) => `{${c}}`).join(" ")}`
+        : `this language has no rule yet to choose with, so ${wrong.join(" ")} would show as it is (core/lang/forms.js)`);
+    }
+    const hand = rule?.byHand?.(target) ?? [];
+    if (hand.length) add("byhand", seg, hand.map((x) => `write ${x.write} for ${quote(x.found.trim())}, and the right form is shown`).join("; "));
     const cd = multisetDiff(codes(source), codes(target));
     if (cd.missing.length) add("code", seg, `missing ${cd.missing.join(" ")}${cd.extra.length ? `; has ${cd.extra.join(" ")} instead` : ""}`);
     const nd = multisetDiff(numbers(source), numbers(target));

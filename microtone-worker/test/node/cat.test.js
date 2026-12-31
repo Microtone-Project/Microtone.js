@@ -223,6 +223,19 @@ test("checks: each one fires on its mistake and nothing fires on a clean transla
     "a different mistake on the same string is a different issue");
 });
 
+test("checks: forms the language cannot choose between, and forms written out by hand", () => {
+  const seg = (key, target) => ({ id: key, corpus: "t", key, source: "Delete {name}?", target });
+  const checks = (lang, ...targets) => targets.map((s) => runChecks([seg("k", s)], [], lang).map((i) => i.check));
+  assert.deepEqual(checks("ko", "“{name}”{을/를} 삭제할까요?", "{name}{를/을} 삭제할까요?"), [[], []]);
+  assert.deepEqual(checks("ko", "{name}{을/은} 삭제할까요?", "{name}{을/를/은} 삭제할까요?"), [["forms"], ["forms"]]);
+  assert.deepEqual(checks("ko", "{name}을(를) 삭제할까요?", "“{name}”을 삭제할까요?", "{name} 를 삭제할까요?", "{name}(으)로 삭제할까요?"), Array(4).fill(["byhand"]));
+  assert.deepEqual(checks("ko", "악기 ({name})를 삭제할까요?", "{name}에서 삭제할까요?", "{name}가지 삭제할까요?"), [[], [], []], "a form that depends on no value");
+  assert.deepEqual(checks("fi", "Poistetaanko {name}{ssa/ssä}?", "Poistetaanko {name}{ssa/sta}?"), [[], ["forms"]]);
+  assert.deepEqual(checks("ja", "{name}{を/を}削除しますか？"), [["forms"]], "a language with no rule");
+  assert.match(runChecks([seg("k", "{name}(이)라는 곡을 삭제할까요?")], [], "ko")[0].message, /\{이라는\/라는\}/);
+  assert.ok(!targetCandidates("{name}{을/를} 삭제").has("을"), "a set of forms is no word of the translation");
+});
+
 function memoryStorage() {
   let saved = null;
   return { load: () => saved && JSON.parse(saved), save: (l) => { saved = JSON.stringify(l); }, peek: () => saved && JSON.parse(saved) };

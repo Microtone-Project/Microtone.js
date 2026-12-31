@@ -147,14 +147,14 @@ function desktopPage({ kind, name = "", back = "" }, status, cookies = []) {
   const body = {
     "hand-off": `
 <p lang="en">Signed in as <b>${who}</b>. Microtone on this computer takes it from here — your browser may ask whether to open it.</p>
-<p lang="ko"><b>${who}</b>(으)로 로그인했습니다. 이제 이 컴퓨터의 Microtone이 이어받습니다 — 브라우저가 Microtone을 열지 물을 수 있습니다.</p>
+<p lang="ko"><b>${who}</b> 계정으로 로그인했습니다. 이제 이 컴퓨터의 Microtone이 이어받습니다 — 브라우저가 Microtone을 열지 물을 수 있습니다.</p>
 <p><a id="back" href="${esc(back)}">Open Microtone · Microtone 열기</a></p>
 <p lang="en">You can close this tab afterwards.</p>
 <p lang="ko">그런 다음 이 탭을 닫아도 됩니다.</p>
 <script>location.href = document.getElementById("back").href;</script>`,
     "hand-back": `
 <p lang="en">Signed in as <b>${who}</b>. Taking you back to Microtone on this computer…</p>
-<p lang="ko"><b>${who}</b>(으)로 로그인했습니다. 이 컴퓨터의 Microtone으로 돌아갑니다…</p>
+<p lang="ko"><b>${who}</b> 계정으로 로그인했습니다. 이 컴퓨터의 Microtone으로 돌아갑니다…</p>
 <p><a id="back" href="${esc(back)}">Back to Microtone · Microtone으로 돌아가기</a></p>
 <script>location.href = document.getElementById("back").href;</script>`,
     dev: `

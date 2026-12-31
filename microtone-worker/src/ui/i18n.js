@@ -8,6 +8,8 @@
 //
 // Usage: t("files.save")            → looked up in the active language
 //        t("files.deleteAsk", {n})  → "{n}" placeholders substituted
+// A set of forms, "{name}{을/를}", keeps the one that fits the word beside it
+// (core/lang/forms.js).
 // Static DOM (index.html) is translated by applyDom(): data-i18n sets
 // textContent, data-i18n-title sets the title attribute.
 //
@@ -20,6 +22,7 @@
 import en from "./lang/en.js";
 import { applyIcons } from "./icons.js";
 import { LANGS } from "./langs.js";
+import { chooseForms } from "../../core/lang/forms.js";
 
 export { LANGS };
 
@@ -135,9 +138,9 @@ export async function changeLang(code) {
   return true;
 }
 
-/** Translate a key; "{name}" placeholders are substituted from params. */
+/** Translate a key; "{name}" placeholders are substituted from params, and a set of forms by the one that fits. */
 export function t(key, params = null) {
-  let s = active[key] ?? en[key] ?? key;
+  let s = chooseForms(active[key] ?? en[key] ?? key, params, activeCode);
   if (params) {
     for (const [k, v] of Object.entries(params)) s = s.replaceAll(`{${k}}`, String(v));
   }

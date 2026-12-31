@@ -170,6 +170,8 @@ textarea.cat-target {
   border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.1rem 0.5rem; background: var(--panel);
 }
 button.cat-chip:hover { border-color: var(--accent); }
+/* How a translation reads with a word of each kind filled in (strings.js drawForms). */
+.cat-reads { margin-top: 0.4rem; font-size: 0.88rem; line-height: 1.45; color: var(--dim); overflow-wrap: anywhere; }
 .cat-chip .cat-chip-en { color: var(--dim); }
 .cat-chip.missing { border-color: var(--accent); }
 

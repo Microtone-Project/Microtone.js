@@ -320,7 +320,7 @@ void Online::signedIn(const QHttpServerRequest &request, QHttpServerResponder &r
     qInfo("online: signed in");
     finish(state, true,
            QStringLiteral("Signed in as <b>%1</b>. You can close this tab and go back to Microtone.").arg(name),
-           QStringLiteral("<b>%1</b>(으)로 로그인했습니다. 이 탭을 닫고 Microtone으로 돌아가면 됩니다.").arg(name));
+           QStringLiteral("<b>%1</b> 계정으로 로그인했습니다. 이 탭을 닫고 Microtone으로 돌아가면 됩니다.").arg(name));
     emit authChanged(QStringLiteral("signed-in"));
   });
 }

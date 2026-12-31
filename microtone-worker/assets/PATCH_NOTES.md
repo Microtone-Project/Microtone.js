@@ -36,6 +36,13 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: a ditto left out what a repeated row had in its second effect column, unless the first held an effect too. Each column now repeats by itself, and the grids show both in grey.
 - Fixed: `0 $xxxx` on a row a ditto covers did not keep the repeated effect out, though the grids showed it so. That effect column now does nothing on the row, and the rest of the row is repeated as before.
 
+**Korean messages use the right particle**: a name, a number or a file now gets 을 or 를 by how it is read, instead of `을(를)`.
+
+- `Kick을 삭제할까요?`, `Snare를 삭제할까요?`, `81/80은`, `속도 2로`: Hangul, numbers, fractions, units, abbreviations and loanwords are each read their own way. Only what has no reading, such as a name in 漢字, still shows both.
+- Fixed: some Korean messages had one particle whatever came before it, as in "속도 2으로".
+- In Find and change, "이(가)" and "이(가) 아님" are now **같음** and **다름**.
+- **For translators**: write the forms in braces, `{name}{을/를}`, in any order, and the app shows the one that fits. The [translation workbench](https://microtone.cc/translation/) has buttons for them, shows how the string reads with different words, and points at forms written out by hand. Finnish has a rule too (`{ssa/ssä}`), ready for a translation.
+
 ## Version 6.0.1 (2026-12-30)
 
 **Scream Tracker 3 modules sound closer to the original**: the import of `.s3m` files was checked again against Scream Tracker 3.21 itself, and six differences are gone.

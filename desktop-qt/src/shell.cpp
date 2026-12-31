@@ -43,7 +43,7 @@ struct Words {
 };
 const Words kEnglish = {"Quit and discard unsaved changes?", "Discard", "Cancel", "%1 could not be saved: %2",
                         "Open", "Save", "Accepted types (%1)", "%1 file (%2)"};
-const Words kKorean = {"저장하지 않은 변경 사항을 버리고 끝낼까요?", "버리기", "취소", "%1을(를) 저장하지 못했습니다: %2",
+const Words kKorean = {"저장하지 않은 변경 사항을 버리고 끝낼까요?", "버리기", "취소", "%1 파일을 저장하지 못했습니다: %2",
                        "열기", "저장", "허용되는 형식 (%1)", "%1 파일 (%2)"};
 Words wordsFor(const QString &lang) { return lang.startsWith(u"ko") ? kKorean : kEnglish; }
 

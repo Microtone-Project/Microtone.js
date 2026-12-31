@@ -1,6 +1,7 @@
 // Touch's languages, after the tracker's (microtone-worker/src/ui/i18n.js):
 // each one is a flat key → string module in lang/, en.js is the reference
-// list, and "{name}" placeholders are filled in at run time. To add a
+// list, and "{name}" placeholders are filled in at run time, a set of forms
+// ("{name}{을/를}") by the one that fits (core/lang/forms.js). To add a
 // language, copy en.js to <code>.js, translate the VALUES (never the keys),
 // and register it in LANGS and TABLES below and in index.html's early script.
 //
@@ -18,6 +19,7 @@
 import en from "./lang/en.js";
 import es from "./lang/es.js";
 import ko from "./lang/ko.js";
+import { chooseForms } from "../core/lang/forms.js";
 
 /** Every language Touch speaks, each by its own name. */
 export const LANGS = Object.freeze({ en: "English", es: "Español", ko: "한국어" });
@@ -94,13 +96,13 @@ function relabel() {
   changed();
 }
 
-function template(key) {
-  return table[key] ?? en[key] ?? key;
+function template(key, params, plain) {
+  return chooseForms(table[key] ?? en[key] ?? key, params, code, plain);
 }
 
 /** `key` in the language showing, "{name}" filled in from `params`. */
 export function t(key, params = null) {
-  let s = template(key);
+  let s = template(key, params);
   if (params) for (const [k, v] of Object.entries(params)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
 }
@@ -116,15 +118,18 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 /** Mark a parameter of tHtml() as markup, to go in as it is. */
 export const html = (markup) => ({ html: markup });
+const isHtml = (v) => v !== null && typeof v === "object" && "html" in v;
+/** A parameter of tHtml() as it is read: without its tags. */
+const asRead = (v) => (isHtml(v) ? v.html.replace(/<[^>]*>/g, "").replace(/&\w+;/g, " ") : String(v));
 
 /** As t(), for innerHTML: the string and every parameter are escaped, but
  *  for a parameter given as html(…). */
 export function tHtml(key, params = {}) {
-  return template(key).split(/(\{\w+\})/).map((part) => {
+  return template(key, params, asRead).split(/(\{\w+\})/).map((part) => {
     const m = /^\{(\w+)\}$/.exec(part);
     if (!m || !Object.hasOwn(params, m[1])) return esc(part);
     const v = params[m[1]];
-    return v && typeof v === "object" && "html" in v ? v.html : esc(v);
+    return isHtml(v) ? v.html : esc(v);
   }).join("");
 }
 

@@ -20,7 +20,7 @@
 // The translator then accepts, edits or rejects each proposal; accepted
 // entries are what the checks hold every segment to.
 
-import { words, lemma, STOPWORDS, PLACEHOLDER, isDenseScript } from "./text.js";
+import { words, lemma, STOPWORDS, isDenseScript } from "./text.js";
 
 const KEYS = new Set("ctrl shift alt cmd meta option super enter esc escape tab space backspace delete insert home end pgup pgdn".split(" "));
 
@@ -108,8 +108,8 @@ function displaySurface(key, surfaces) {
 /** Every substring of a target that could be a term's translation (see the header). */
 export function targetCandidates(text, { maxChars = 14, maxWords = 3 } = {}) {
   const out = new Set();
-  // A placeholder's name is not a word of the translation.
-  const chars = [...text.replace(PLACEHOLDER, "|")];
+  // A placeholder's name is not a word of the translation, nor is a set of forms.
+  const chars = [...text.replace(/\{[^{}]*\}/g, "|")];
   const isWordChar = (ch) => ch !== undefined && /[\p{L}\p{N}\p{M}'’\-]/u.test(ch);
   for (let s = 0; s < chars.length; s++) {
     const ch = chars[s];

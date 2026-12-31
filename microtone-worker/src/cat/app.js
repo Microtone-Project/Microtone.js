@@ -254,7 +254,7 @@ async function open(lang) {
 // ── the getting-started guide ──
 async function guide() {
   if (!ctx.project) return;
-  if (!(await showGuide({ langName: ctx.project.langName }))) return;
+  if (!(await showGuide({ lang: ctx.project.lang, langName: ctx.project.langName }))) return;
   ui.glossFilter = "proposed";
   showView("glossary");
 }
