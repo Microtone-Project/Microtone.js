@@ -2,7 +2,7 @@
 // item 423), against a stand-in of Gumroad's API v2 as its source has it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API, gumroad, ours, storeFiles } from "../../../desktop-qt/tools/storefront-gumroad.js";
@@ -54,16 +54,25 @@ test("the installers and packages go up, and replace the last release's; the pro
   assert.ok(g.calls.every((c) => c.url.startsWith("https://s3.invalid/") || c.auth === "Bearer tok"));
   const presigned = g.calls.filter((c) => c.url.endsWith("/files/presign")).map((c) => c.body.filename);
   assert.deepEqual(presigned, ["Microtone-5.5.0-windows-x64-setup.exe", "Microtone-5.5.0-macos.dmg",
-    "Microtone-5.5.0-linux-x86_64.AppImage", "Microtone-5.5.0-linux-amd64.deb", "Microtone-5.5.0-linux-x86_64.rpm"]);
+    "Microtone-5.5.0-linux-x86_64.AppImage", "Microtone-5.5.0-linux-amd64.deb", "Microtone-5.5.0-linux-x86_64.rpm",
+    "Microtone-5.5.0-linux-aarch64.AppImage", "Microtone-5.5.0-linux-arm64.deb", "Microtone-5.5.0-linux-aarch64.rpm"]);
   const complete = g.calls.find((c) => c.url.endsWith("/files/complete")).body;
   assert.deepEqual(complete.parts, [{ part_number: 1, etag: '"etag-1"' }]);
   assert.equal(String(g.uploaded.get("https://s3.invalid/1/1")), "Microtone-5.5.0-windows-x64-setup.exe\n");
   const put = g.calls.find((c) => c.method === "PUT" && c.url.endsWith("/products/prod1")).body;
   assert.deepEqual(put.files[0], { id: "b" });
-  assert.equal(put.files.length, 6);
+  assert.equal(put.files.length, 9);
   assert.deepEqual(put.files[1], { url: "https://files.invalid/attachments/seller/1/original/Microtone-5.5.0-windows-x64-setup.exe",
     display_name: "Microtone 5.5.0 — Windows 10 and later, installer" });
   assert.ok(put.files.slice(1).every((f) => ours(f.display_name)));
+});
+
+test("a release without its ARM64 packages goes up without them", async () => {
+  const g = standIn([]), d = dist("6.1.0");
+  for (const { file, optional } of Object.values(releaseFiles("6.1.0"))) if (optional) unlinkSync(join(d, file));
+  const { files } = await gumroad({ token: "tok", fetchImpl: g.fetchImpl, log: () => {} }).release("prod1", d, "6.1.0");
+  assert.equal(files.length, 5);
+  assert.ok(files.every(({ display }) => !display.includes("ARM64")));
 });
 
 test("a missing file stops it before anything goes up; a failed part aborts its upload", async () => {

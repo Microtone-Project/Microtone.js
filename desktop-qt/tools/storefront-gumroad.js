@@ -15,7 +15,7 @@
 // Advanced → Applications).
 //
 // Node only, no dependencies (the repository's rule).
-import { openSync, readSync, closeSync, statSync } from "node:fs";
+import { openSync, readSync, closeSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseFiles } from "./release-manifest.js";
@@ -23,10 +23,13 @@ import { releaseFiles } from "./release-manifest.js";
 export const API = "https://api.gumroad.com/v2";
 export const PART = 100 * 1024 * 1024;  // the server's PART_SIZE (100.megabytes)
 
-/** What a buyer downloads: the installers and packages, not the updates' own forms. */
-export function storeFiles(version) {
+/** What a buyer downloads: the installers and packages, not the updates' own
+ *  forms — and of the optional ones, those `has(file)` says this release has. */
+export function storeFiles(version, has = () => true) {
   const f = releaseFiles(version);
-  return ["windows", "dmg", "appimage", "deb", "rpm"].map((what) => ({ file: f[what].file, display: `Microtone ${version} — ${f[what].label}` }));
+  return ["windows", "dmg", "appimage", "deb", "rpm", "appimageArm", "debArm", "rpmArm"].map((what) => f[what])
+    .filter(({ file, optional }) => !optional || has(file))
+    .map(({ file, label }) => ({ file, display: `Microtone ${version} — ${label}` }));
 }
 /** A file a release of ours put on the product. */
 export const ours = (name) => /^Microtone \d+\.\d+\.\d+/.test(name ?? "");
@@ -82,7 +85,7 @@ export function gumroad({ token, fetchImpl = fetch, log = console.log } = {}) {
     const { product } = await call("GET", `/products/${encodeURIComponent(productId)}`);
     const kept = (product?.files ?? []).filter((f) => !ours(f.name)).map((f) => ({ id: f.id }));
     const dropped = (product?.files ?? []).filter((f) => ours(f.name)).map((f) => f.name);
-    const files = storeFiles(version);
+    const files = storeFiles(version, (file) => existsSync(join(dist, file)));
     for (const { file } of files) statSync(join(dist, file));  // all there before anything goes up
     if (dryRun) return { kept, dropped, files };
     const added = [];

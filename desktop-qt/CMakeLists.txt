@@ -189,6 +189,13 @@ if(NOT MSVC)
   target_link_libraries(microtone-flac PRIVATE m)
 endif()
 
+# The resampler gives core/audio/resampler.js's samples, so it is built with the
+# engine's rule: no contracted multiply-adds, which an ARM64 compiler makes of
+# its own accord (GCC across statements) and an x86-64 build never has.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  set_source_files_properties(src/resampler.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
+
 qt_add_executable(microtone
   src/main.cpp
   src/appserver.cpp src/appserver.h

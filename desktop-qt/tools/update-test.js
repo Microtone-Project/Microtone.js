@@ -50,6 +50,8 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { agreeInFolder } from "../../microtone-worker/tools/agreed.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The Linux build's name in a manifest (updater.cpp kLinux). */
+const LINUX = process.arch === "arm64" ? "linux-aarch64" : "linux-x86_64";
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
 const exe = args.find((a, i) => !a.startsWith("--") && (i === 0 || !args[i - 1].startsWith("--")));
@@ -193,7 +195,7 @@ try {
     const script = process.platform === "win32"
       ? Buffer.from(`@echo %* > "${marker}"\r\n`)
       : Buffer.from(`#!/bin/sh\necho "$@" > "${marker}"\n`);
-    release(key, process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : "linux-x86_64",
+    release(key, process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : LINUX,
       script, "update", key, { mirrored: true });
     let page = await launch(exe, { MICROTONE_UPDATE_TEST: "run", MICROTONE_UPDATE_KEY: key.pub,
       MICROTONE_UPDATE_URL: `${await deadAddress()} ${base}/desktop.json` });
@@ -209,7 +211,7 @@ try {
 
     // Signed by someone else: refused, and nothing runs.
     const forgedMarker = join(work, "forged.txt");
-    release(key, process.platform === "darwin" ? "darwin-universal" : "linux-x86_64",
+    release(key, process.platform === "darwin" ? "darwin-universal" : LINUX,
       Buffer.from(`#!/bin/sh\necho ran > "${forgedMarker}"\n`), "update", stranger);
     page = await launch(exe, { MICROTONE_UPDATE_TEST: "run", MICROTONE_UPDATE_KEY: key.pub });
     await waitFor(page, (t) => /is out/.test(t));
@@ -257,7 +259,7 @@ try {
     cpSync(exe, installed);
     chmodSync(installed, 0o755);
     const marker = Buffer.from("\nupdate-test-marker: the new version\n");
-    release(key, "linux-x86_64-appimage", Buffer.concat([readFileSync(exe), marker]), "Microtone.AppImage");
+    release(key, `${LINUX}-appimage`, Buffer.concat([readFileSync(exe), marker]), "Microtone.AppImage");
     // Unpacked and run where there is no FUSE (CI); the runtime still says
     // which file it is (APPIMAGE), which is what the updater replaces.
     const page = await launch(installed, { MICROTONE_UPDATE_KEY: key.pub });
@@ -291,7 +293,7 @@ try {
     writeFileSync(join(tree, "opt/microtone/share/microtone/update-test-marker"), "the new version\n");
     const update = join(work, "microtone-99.0.0.deb");
     run("dpkg-deb", ["--root-owner-group", "-b", tree, update]);
-    release(key, "linux-x86_64-deb", readFileSync(update), "Microtone-99.0.0.deb");
+    release(key, `${LINUX}-deb`, readFileSync(update), "Microtone-99.0.0.deb");
     const page = await launch(exe, { MICROTONE_UPDATE_KEY: key.pub, MICROTONE_UPDATE_TEST: "sudo" });
     if (await cycle(page)) {
       let installed = "", relaunched = false;
@@ -320,7 +322,7 @@ try {
     chmodSync(join(bin, "xdg-open"), 0o755);
     const noDesktop = Object.fromEntries(["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION",
       "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "BROWSER", "DEFAULT_BROWSER"].map((k) => [k, undefined]));
-    const platform = process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : "linux-x86_64-appimage";
+    const platform = process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : `${LINUX}-appimage`;
     release(key, platform, Buffer.from("not to be downloaded"), "update");
     const linux = process.platform === "linux";
     const page = await launch(exe, { MICROTONE_UPDATE_KEY: key.pub,

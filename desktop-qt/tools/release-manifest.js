@@ -19,31 +19,36 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** The files of a release, by what they are. `sig`: an update, signed. */
+/** The files of a release, by what they are. `sig`: an update, signed.
+ *  `optional`: a release goes out without it (the ARM64 build must not hold
+ *  the others up); a copy it would have been for hears of nothing new. */
 export const releaseFiles = (version) => ({
   windows: { file: `Microtone-${version}-windows-x64-setup.exe`, sig: true, label: "Windows 10 and later, installer" },
   mac: { file: `Microtone-${version}-macos.app.tar.gz`, sig: true, label: "macOS update (the app updates itself with this)" },
   dmg: { file: `Microtone-${version}-macos.dmg`, sig: false, label: "macOS 13 and later, disk image" },
-  appimage: { file: `Microtone-${version}-linux-x86_64.AppImage`, sig: true, label: "Linux, AppImage" },
-  deb: { file: `Microtone-${version}-linux-amd64.deb`, sig: true, label: "Linux, .deb (Debian, Ubuntu)" },
-  rpm: { file: `Microtone-${version}-linux-x86_64.rpm`, sig: true, label: "Linux, .rpm (Fedora, openSUSE)" },
+  appimage: { file: `Microtone-${version}-linux-x86_64.AppImage`, sig: true, label: "Linux (x86-64), AppImage" },
+  deb: { file: `Microtone-${version}-linux-amd64.deb`, sig: true, label: "Linux (x86-64), .deb (Debian, Ubuntu)" },
+  rpm: { file: `Microtone-${version}-linux-x86_64.rpm`, sig: true, label: "Linux (x86-64), .rpm (Fedora, openSUSE)" },
+  appimageArm: { file: `Microtone-${version}-linux-aarch64.AppImage`, sig: true, optional: true, label: "Linux (ARM64), AppImage" },
+  debArm: { file: `Microtone-${version}-linux-arm64.deb`, sig: true, optional: true, label: "Linux (ARM64), .deb (Debian, Ubuntu)" },
+  rpmArm: { file: `Microtone-${version}-linux-aarch64.rpm`, sig: true, optional: true, label: "Linux (ARM64), .rpm (Fedora, openSUSE)" },
 });
 
 /**
  * The manifest. `url(file)` → where the file is; `mirrors(file)` → more
  * places with it (may be empty). A platform whose file is not in <dist> is
- * left out when `partial` (a backup build that could make only some), else an
- * error.
+ * left out when it is optional or the release `partial` (a backup build that
+ * could make only some), else an error.
  */
 export function releaseManifest(dist, version, { notes = `Microtone ${version}.`, page, url, mirrors = () => [], partial = false, read = readFileSync } = {}) {
   const files = releaseFiles(version);
   const entry = (what) => {
-    const { file } = files[what];
+    const { file, optional } = files[what];
     let signature;
     try {
       signature = read(join(dist, `${file}.sig`), "utf8").trim();
     } catch (err) {
-      if (partial && err.code === "ENOENT") return null;
+      if ((partial || optional) && err.code === "ENOENT") return null;
       throw err;
     }
     const more = mirrors(file);
@@ -57,6 +62,9 @@ export function releaseManifest(dist, version, { notes = `Microtone ${version}.`
   put(["linux-x86_64", "linux-x86_64-appimage"], appimage);
   put(["linux-x86_64-deb"], deb);
   put(["linux-x86_64-rpm"], rpm);
+  put(["linux-aarch64", "linux-aarch64-appimage"], entry("appimageArm"));
+  put(["linux-aarch64-deb"], entry("debArm"));
+  put(["linux-aarch64-rpm"], entry("rpmArm"));
   if (Object.keys(platforms).length === 0) throw new Error(`no signed update of ${version} in ${dist}`);
   return { version, notes, pub_date: new Date().toISOString(), page, platforms };
 }

@@ -43,6 +43,14 @@ QString defaultPage(const QString &channel) {
 }
 
 #if defined(Q_OS_LINUX)
+/** This build's name in a manifest: a copy takes only its own processor's
+ *  files (tools/release-manifest.js). */
+#if defined(Q_PROCESSOR_ARM_64)
+const QString kLinux = QStringLiteral("linux-aarch64");
+#else
+const QString kLinux = QStringLiteral("linux-x86_64");
+#endif
+
 /** The running AppImage's file, when this is one: the runtime says so in
  *  APPIMAGE, and this binary is inside its mount (APPDIR) — not a program
  *  started from inside one. */
@@ -78,7 +86,7 @@ QString platformName() {
 #elif defined(Q_OS_MACOS)
   return QStringLiteral("darwin-universal");
 #else
-  return QStringLiteral("linux-x86_64");
+  return kLinux;
 #endif
 }
 
@@ -210,12 +218,13 @@ QStringList Updater::platformKeys() const {
   return {QStringLiteral("darwin-universal"), arm ? QStringLiteral("darwin-aarch64") : QStringLiteral("darwin-x86_64")};
 #else
   // A package installs only its own kind; a copy that is only told hears of
-  // any Linux build.
-  if (kind_ == u"deb" || kind_ == u"rpm") return {QStringLiteral("linux-x86_64-") + kind_};
-  if (kind_ == u"appimage" || kind_ == u"installer")
-    return {QStringLiteral("linux-x86_64-appimage"), QStringLiteral("linux-x86_64")};
-  return {QStringLiteral("linux-x86_64-appimage"), QStringLiteral("linux-x86_64"), QStringLiteral("linux-x86_64-deb"),
-          QStringLiteral("linux-x86_64-rpm")};
+  // any Linux build for its processor.
+  const QString appimage = kLinux + QStringLiteral("-appimage"), deb = kLinux + QStringLiteral("-deb"),
+                rpm = kLinux + QStringLiteral("-rpm");
+  if (kind_ == u"deb") return {deb};
+  if (kind_ == u"rpm") return {rpm};
+  if (kind_ == u"appimage" || kind_ == u"installer") return {appimage, kLinux};
+  return {appimage, kLinux, deb, rpm};
 #endif
 }
 

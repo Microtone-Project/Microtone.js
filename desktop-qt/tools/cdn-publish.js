@@ -202,10 +202,10 @@ export function storeOf(spec) {
 /** What of a release is in <dist>: [{what, file, label, bytes, sum, sig}]. */
 function present(dist, version, { partial }) {
   const out = [];
-  for (const [what, { file, sig, label }] of Object.entries(releaseFiles(version))) {
+  for (const [what, { file, sig, label, optional }] of Object.entries(releaseFiles(version))) {
     const path = join(dist, file);
     if (!existsSync(path)) {
-      if (partial) continue;
+      if (partial || optional) continue;
       throw new Error(`${file} is not in ${dist}`);
     }
     if (sig && !existsSync(`${path}.sig`)) throw new Error(`${file} has no signature beside it`);

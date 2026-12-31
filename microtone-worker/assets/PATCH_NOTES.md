@@ -6,6 +6,12 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 ## Version 6.0.2 (2026-12-31)
 
+**The desktop app runs on ARM64 Linux**: Macs with Apple silicon and Asahi Linux, and other 64-bit ARM computers.
+
+- It comes as an AppImage, a `.deb` and an `.rpm`, as the app for x86-64 does, and updates itself the same way.
+- It needs a recent system: Ubuntu 24.04, Debian 13, Fedora 39, or anything newer.
+- Your songs play exactly as they do on any other computer.
+
 **The calculator's clear key works as a real calculator's does**: it says **C** or **AC**, whichever it would do now.
 
 - **C** clears the line. Once the line is empty the key turns to **AC**, which clears the last answer (**Ans**) too.

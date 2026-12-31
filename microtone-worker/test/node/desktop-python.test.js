@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const workflow = readFileSync(new URL("../../../.github/workflows/desktop-qt.yml", import.meta.url), "utf8");
 
 test("every target is pinned: one Python, one numpy, each by its checksum", () => {
-  assert.deepEqual(Object.keys(TARGETS), ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]);
+  assert.deepEqual(Object.keys(TARGETS), ["linux-x64", "linux-arm64", "windows-x64", "macos-arm64", "macos-x64"]);
   const minor = VERSIONS.python.split(".").slice(0, 2).join("");
   for (const [name, t] of Object.entries(TARGETS)) {
     assert.match(t.sha256, /^[0-9a-f]{64}$/, name);
@@ -29,7 +29,12 @@ test("every target is pinned: one Python, one numpy, each by its checksum", () =
   }
   assert.ok(/macosx_1[0-3]_/.test(TARGETS["macos-arm64"].wheel) && /macosx_1[0-3]_/.test(TARGETS["macos-x64"].wheel),
     "the app runs on macOS 13, so numpy must");
-  assert.equal(new Set(Object.values(TARGETS).flatMap((t) => [t.sha256, t.wheelSha256])).size, 8);
+  assert.equal(new Set(Object.values(TARGETS).flatMap((t) => [t.sha256, t.wheelSha256])).size, 10);
+  // Each target's two downloads are its own processor's.
+  for (const [name, t] of Object.entries(TARGETS)) {
+    const cpu = name.endsWith("arm64") ? /aarch64|arm64/ : /x86_64|amd64/;
+    assert.ok(cpu.test(t.triple) && cpu.test(t.wheel), name);
+  }
 });
 
 test("no converter imports what is left out of it", () => {

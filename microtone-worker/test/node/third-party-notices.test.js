@@ -184,6 +184,18 @@ test("Linux: each carried library is credited to its package, Qt's own and ICU a
   });
 });
 
+test("Linux on ARM64: its library folders are Debian's too, one deeper included", () => {
+  scratch((dir) => {
+    const s = fakeSystem(dir, { tree: ["libfoo.so.1", "libdeep.so"], docs: { libfoo1: "License: MIT\n", libdeep0: "License: MIT\n" } }, {
+      "libfoo.so.1": [["libfoo1:arm64", "/usr/lib/aarch64-linux-gnu/libfoo.so.1"]],
+      "libdeep.so": [["libdeep0:arm64", "/usr/lib/aarch64-linux-gnu/pulseaudio/libdeep.so"]],
+    });
+    const section = linuxLibraries({ tree: s.tree, qtLibs: s.qtLibs, outDir: dir, run: s.run, docRoot: s.docRoot, os: {} });
+    assert.match(section, /^libdeep\.so\n/m);
+    assert.match(section, /^libfoo\.so\.1\n/m);
+  });
+});
+
 test("Linux: a library no package owns stops the build", () => {
   scratch((dir) => {
     const s = fakeSystem(dir, { tree: ["libmystery.so.1"] }, {});
@@ -211,6 +223,6 @@ test("the three packages lay the notices in, and the Linux ones after the last r
   const script = read("tools/linux-package.sh");
   const at = script.indexOf('node "$here/tools/collect-notices.js"');
   assert.ok(at > script.indexOf("libwayland-server.so*"), "after the libraries the package leaves to the system are removed");
-  assert.ok(at < script.indexOf("appimagetool-x86_64.AppImage --no-appstream"), "before the AppImage is made");
+  assert.ok(at < script.indexOf('"appimagetool-$arch.AppImage" --no-appstream'), "before the AppImage is made");
   assert.match(script, /--platform linux --out "\$appdir\/usr\/share\/doc\/microtone"/);
 });

@@ -8,7 +8,7 @@
 //
 //   node desktop-qt/tools/stage-python.js [<out>] [--target <t>] [--cache <dir>] [--flac <library>]
 //
-// <t>: linux-x64, windows-x64, macos-arm64 or macos-x64 (default: this
+// <t>: linux-x64, linux-arm64, windows-x64, macos-arm64 or macos-x64 (default: this
 // machine's). <out> (default desktop-qt/build/python, where a build run from
 // its build tree looks) is replaced, if it is an earlier one of these or
 // empty. The downloads are kept in --cache (default ~/.cache/microtone-python).
@@ -47,6 +47,12 @@ export const TARGETS = Object.freeze({
     // glibc 2.28 and later: older than the oldest system the app runs on
     wheel: `${PYPI}/a4/1f/fcdce1061fba2bfb2e9bfda01fbd8132d5f7522a4f7c8e2b2f629d54ee38/numpy-2.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl`,
     wheelSha256: "c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe",
+  },
+  "linux-arm64": {
+    triple: "aarch64-unknown-linux-gnu", program: "bin/python3.14", lib: "lib/python3.14",
+    sha256: "0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758",
+    wheel: `${PYPI}/26/5b/5cd4b88a64bb57ca6d3bd6a9e057db445544a2179a2ebf985660e0454648/numpy-2.5.5-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl`,
+    wheelSha256: "cc6eb7502facce90349b4097a26821af224aaa0ab36e78304711cdb544352882",
   },
   "windows-x64": {
     triple: "x86_64-pc-windows-msvc", program: "python.exe", lib: "Lib",

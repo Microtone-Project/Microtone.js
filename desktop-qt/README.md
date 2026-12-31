@@ -502,7 +502,9 @@ person says **Download**, and nothing is installed until the app quits:
 - **The manifest is the Tauri updater's `latest.json` shape** (version, notes,
   pub_date, platforms → url + signature; `windows-x86_64`,
   `darwin-universal`/`-aarch64`/`-x86_64`, `linux-x86_64-appimage`/`-deb`/
-  `-rpm`, the keys Tauri's updater looks for too). Ours alone: `page`, where a
+  `-rpm` and the same of `linux-aarch64`, the keys Tauri's updater looks for
+  too). A Linux copy asks for its own processor's alone (`updater.cpp`
+  `kLinux`), and hears of nothing new when a release has none for it. Ours alone: `page`, where a
   person downloads the release (on the CDN, the release's `index.html`), and
   an entry's `mirrors`, more places with the same file — tried in order when
   `url` fails or its file does not pass the signature check. Downloads are
@@ -543,8 +545,8 @@ person says **Download**, and nothing is installed until the app quits:
   - Linux: an AppImage whose file and folder it may write (`APPIMAGE`, with
     this binary inside the runtime's `APPDIR`), or a .deb/.rpm install (the
     package writes its kind to `share/microtone/package`) on a system with
-    `pkexec`. A package installs only an update of its own kind
-    (`linux-x86_64-deb`, `-rpm`).
+    `pkexec`. A package installs only an update of its own kind and
+    processor (`linux-x86_64-deb`, `linux-aarch64-rpm` …).
 - **Every other copy is told.** A Windows portable folder, a Mac app run from
   its disk image, an AppImage in a folder it may not write, a build: the
   banner says the new version is out and that this copy does not update
@@ -1129,7 +1131,8 @@ language):
 one tree: the app with Qt, QtWebEngine and the libraries a desktop may lack
 beside it, deployed by linuxdeploy and its Qt plugin (pinned releases,
 checksums in the script). Built on 22.04 (glibc 2.35), they run on systems as
-new or newer.
+new or newer. The script packages for the processor it runs on, x86-64 or
+ARM64 (next section).
 
 **Qt 6.11, on every system** (it began on Linux; Windows and macOS followed,
 so one Qt is tested — and Windows gets the in-page dropdown list too). Under 6.8.3 on a
@@ -1284,6 +1287,43 @@ whichever is there.
   CI repeats these: 22.04 (smoke into a PulseAudio null sink, the updater
   legs), 24.04 (the AppImage and the .deb, smoke-tested; the AppImage on a
   headless Weston, `--expect-platform wayland`), Fedora (the .rpm).
+
+### ARM64
+
+The same three packages, `Microtone-<v>-linux-aarch64.AppImage`,
+`-linux-arm64.deb` and `-linux-aarch64.rpm`, from the same script on an ARM64
+machine (CI: `ubuntu-24.04-arm`, the second leg of the `linux` and
+`linux-newer` jobs). What differs:
+
+- **The oldest system.** Qt's x86-64 binaries are built on RHEL 9 and its ARM64
+  ones on Ubuntu 24.04, and those need glibc 2.38 (`libQt6Gui`,
+  `libQt6WebEngineCore`). So the packages are built on 24.04, and Ubuntu 22.04
+  and Debian 12 are too old for them.
+- **More libraries are carried.** Qt's ARM64 WebEngine links the system's Opus,
+  WebP, Snappy, minizip and Little CMS, which its x86-64 one has inside.
+  The build machine must have them (the workflow's `packages`), or linuxdeploy
+  stops.
+- **Pages of 16 KB** (Asahi Linux; a Raspberry Pi 5's default kernel). A library
+  whose segments are aligned to 4 KB does not load there, and nothing on a
+  4 KB machine shows it, CI's included. The script therefore checks every program
+  and library of the ARM64 tree and stops on one aligned to less than 16 KB.
+- **The samples are the same.** An ARM64 compiler makes one fused operation of a
+  multiply and an add unless told not to, which rounds differently. The engine
+  always forbade it (`-ffp-contract=off`), and now `src/resampler.cpp` does too:
+  without it, one song in 19 differed at a 96 kHz device. Compared on 2026-12-31
+  over 19 songs, x86-64 against ARM64 in an emulator, at 48, 44.1 and 96 kHz.
+- **It holds no release up.** The jobs' ARM64 legs may fail
+  (`continue-on-error`), and the release tools take its files as optional.
+- **Tried** (2026-12-31) on a MacBook with Asahi Linux, where it works, and before
+  that in an emulator: the packages
+  built in ARM64 Ubuntu 24.04; the smoke test on the packaged tree, native audio
+  bit for bit; the AppImage updating itself; the .rpm installed by dnf in Fedora
+  42 and started. The emulator is too slow for the page's three seconds to reach
+  the native audio host (`native-engine.js` `connect`), so the smoke test ran on
+  a copy with more.
+- **In the releases** since 6.0.2. The workflow's `ARM64_RELEASED` set to
+  `"false"` keeps the packages to the previews. On itch.io they are the channels
+  `linux-arm64-appimage`, `-deb` and `-rpm`.
 
 ## Third-party notices
 

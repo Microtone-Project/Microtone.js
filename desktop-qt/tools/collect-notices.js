@@ -125,7 +125,7 @@ export function qtComponents(sbomDir, qtVersion) {
 // ── the libraries a Linux tree carries ──
 
 /** Where a Debian/Ubuntu library sits (a lib directory, at most one folder down). */
-const LIB_PATH = /^\/(usr\/)?lib(\/x86_64-linux-gnu)?(\/[^/]+)?\/[^/]+$/;
+const LIB_PATH = /^\/(usr\/)?lib(\/(x86_64|aarch64)-linux-gnu)?(\/[^/]+)?\/[^/]+$/;
 
 function osRelease(root = "/etc/os-release") {
   try {

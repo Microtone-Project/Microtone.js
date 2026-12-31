@@ -17,7 +17,11 @@
 #            (desktop-qt/tools/linux-package.sh), smoke-tested into a
 #            PulseAudio null sink; then run on Ubuntu 24.04 (the AppImage, and
 #            the .deb installed by apt; the AppImage again natively on
-#            Wayland) and installed in Fedora (the .rpm).
+#            Wayland) and installed in Fedora (the .rpm). The same for ARM64,
+#            built on Ubuntu 24.04: Qt's ARM64 libraries need glibc 2.38. An
+#            ARM64 failure holds nothing else up (continue-on-error; its files
+#            are optional in desktop-qt/tools/release-manifest.js), and
+#            ARM64_RELEASED, below, can keep its packages to the previews.
 # All three run the updater end to end (desktop-qt/tools/update-test.js:
 # Windows reinstalling through the NSIS installer, macOS putting a new bundle
 # in place, an AppImage replacing its file, a .deb installed over itself) and
@@ -98,6 +102,10 @@ env:
   UPDATE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'stable' }}
   # The last version released on GitHub as well as on the CDN (above).
   GITHUB_BRIDGE: "5.4.1"
+  # Whether a release carries the Linux ARM64 packages ("true" since they were
+  # tried on a Mac with Asahi Linux, 2026-12-31). Previews always do: "false"
+  # takes them out of the releases and leaves them there.
+  ARM64_RELEASED: "true"
 
 jobs:
   # Whether this run releases (a push to master with no v<version> release
@@ -429,7 +437,29 @@ jobs:
 
   linux:
     needs: version
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            debarch: amd64
+            runner: ubuntu-22.04
+            qt-host: linux
+            qt-arch: linux_gcc_64
+          # Qt's ARM64 WebEngine uses the system's codecs and image libraries,
+          # which the x86-64 one has inside; linuxdeploy carries them.
+          - arch: aarch64
+            debarch: arm64
+            runner: ubuntu-24.04-arm
+            qt-host: linux_arm64
+            qt-arch: linux_gcc_arm64
+            packages: libsnappy1v5 libopus0 libwebp7 libwebpdemux2 libwebpmux3 libminizip1t64 liblcms2-2
+    runs-on: ${{ matrix.runner }}
+    # A failed ARM64 build is a release without it, not no release.
+    continue-on-error: ${{ matrix.arch == 'aarch64' }}
+    env:
+      LINUX_ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.debarch }}
     steps:
       - uses: actions/checkout@v5
 
@@ -448,14 +478,15 @@ jobs:
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
             libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libxcb-xkb1 libxcb-xinput0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1 \
-            libxshmfence1 libxi6 libdbus-1-3 libcups2 libwayland-client0 libwayland-cursor0 libwayland-egl1 rpm xvfb pulseaudio
+            libxshmfence1 libxi6 libdbus-1-3 libcups2 libwayland-client0 libwayland-cursor0 libwayland-egl1 rpm xvfb pulseaudio \
+            ${{ matrix.packages }}
 
       - uses: jurplel/install-qt-action@v4
         with:
           version: "6.11.3"
-          host: linux
+          host: ${{ matrix.qt-host }}
           target: desktop
-          arch: linux_gcc_64
+          arch: ${{ matrix.qt-arch }}
           # qtserialport: as on Windows (linuxdeploy carries every position
           # plugin, and fails on one whose library is missing).
           modules: qtwebengine qtwebchannel qtpositioning qthttpserver qtwebsockets qtserialport
@@ -494,9 +525,9 @@ jobs:
           pactl load-module module-null-sink sink_name=smoke
           pactl set-default-sink smoke
           xvfb-run -a -s "-screen 0 1600x1000x24" \
-            node desktop-qt/tools/native-smoke.js "build/linux/Microtone-$version-linux-x86_64.AppImage" --seconds 10 | tee smoke.json
+            node desktop-qt/tools/native-smoke.js "build/linux/Microtone-$version-linux-$LINUX_ARCH.AppImage" --seconds 10 | tee smoke.json
           status=${PIPESTATUS[0]}
-          { echo "### Linux smoke test, the AppImage (exit $status)"; echo '```json'; cat smoke.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $LINUX_ARCH: Linux smoke test, the AppImage (exit $status)"; echo '```json'; cat smoke.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
       - name: Updater (AppImage)
@@ -506,9 +537,9 @@ jobs:
         run: |
           set +e
           xvfb-run -a -s "-screen 0 1600x1000x24" \
-            node desktop-qt/tools/update-test.js "build/linux/Microtone-$version-linux-x86_64.AppImage" --mode appimage | tee update.json
+            node desktop-qt/tools/update-test.js "build/linux/Microtone-$version-linux-$LINUX_ARCH.AppImage" --mode appimage | tee update.json
           status=${PIPESTATUS[0]}
-          { echo "### Linux updater, the AppImage (exit $status)"; echo '```json'; cat update.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $LINUX_ARCH: Linux updater, the AppImage (exit $status)"; echo '```json'; cat update.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
       # The bare tree (no package's mark, not an AppImage) is a copy that
@@ -520,7 +551,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" \
             node desktop-qt/tools/update-test.js build/linux/AppDir/usr/bin/microtone --mode notice | tee notice.json
           status=${PIPESTATUS[0]}
-          { echo "### Linux bare tree told of an update (exit $status)"; echo '```json'; cat notice.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $LINUX_ARCH: Linux bare tree told of an update (exit $status)"; echo '```json'; cat notice.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
       # Installed by apt, then updated over itself at quit (sudo -n standing
@@ -529,19 +560,19 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          sudo apt-get install -y "./build/linux/Microtone-$version-linux-amd64.deb"
+          sudo apt-get install -y "./build/linux/Microtone-$version-linux-$DEB_ARCH.deb"
           xvfb-run -a -s "-screen 0 1600x1000x24" \
             node desktop-qt/tools/update-test.js /opt/microtone/bin/microtone --mode deb \
-              --package "build/linux/Microtone-$version-linux-amd64.deb" | tee deb.json
+              --package "build/linux/Microtone-$version-linux-$DEB_ARCH.deb" | tee deb.json
           status=${PIPESTATUS[0]}
-          { echo "### Linux updater, the .deb (exit $status)"; echo '```json'; cat deb.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $LINUX_ARCH: Linux updater, the .deb (exit $status)"; echo '```json'; cat deb.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
       - name: What the packages ask of the system
         run: |
           {
-            echo "### .deb"; echo '```'; dpkg-deb -f "build/linux/Microtone-$version-linux-amd64.deb" Depends Installed-Size; echo '```'
-            echo "### .rpm"; echo '```'; rpm -qpR "build/linux/Microtone-$version-linux-x86_64.rpm"; echo '```'
+            echo "### $LINUX_ARCH: .deb"; echo '```'; dpkg-deb -f "build/linux/Microtone-$version-linux-$DEB_ARCH.deb" Depends Installed-Size; echo '```'
+            echo "### $LINUX_ARCH: .rpm"; echo '```'; rpm -qpR "build/linux/Microtone-$version-linux-$LINUX_ARCH.rpm"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sign the update
@@ -550,14 +581,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          for f in "Microtone-$version-linux-x86_64.AppImage" "Microtone-$version-linux-amd64.deb" "Microtone-$version-linux-x86_64.rpm"; do
+          for f in "Microtone-$version-linux-$LINUX_ARCH.AppImage" "Microtone-$version-linux-$DEB_ARCH.deb" "Microtone-$version-linux-$LINUX_ARCH.rpm"; do
             npx --yes -p @tauri-apps/cli@2.12.1 tauri signer sign --app-version "$version" "build/linux/$f"
             build/minisign-check - "build/linux/$f" "build/linux/$f.sig"
           done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Microtone-${{ env.version }}-linux
+          name: Microtone-${{ env.version }}-linux-${{ matrix.arch }}
           path: |
             build/linux/Microtone-${{ env.version }}-linux-*
           if-no-files-found: error
@@ -567,7 +598,21 @@ jobs:
   # 24.04 (AppArmor's user namespace rule, the t64 libraries) and Fedora.
   linux-newer:
     needs: linux
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            debarch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            debarch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'aarch64' }}
+    env:
+      LINUX_ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.debarch }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
@@ -575,7 +620,7 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          pattern: Microtone-*-linux
+          pattern: Microtone-*-linux-${{ matrix.arch }}
           path: dist
           merge-multiple: true
       - name: Ubuntu 24.04
@@ -586,21 +631,21 @@ jobs:
           set +e
           version=$(node -p "require('./microtone-worker/package.json').version")
           sudo apt-get update
-          sudo apt-get install -y xvfb pulseaudio "./dist/Microtone-$version-linux-amd64.deb"
+          sudo apt-get install -y xvfb pulseaudio "./dist/Microtone-$version-linux-$DEB_ARCH.deb"
           echo "apparmor_restrict_unprivileged_userns: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null)"
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=smoke
           pactl set-default-sink smoke
-          chmod +x "dist/Microtone-$version-linux-x86_64.AppImage"
+          chmod +x "dist/Microtone-$version-linux-$LINUX_ARCH.AppImage"
           xvfb-run -a -s "-screen 0 1600x1000x24" \
-            node desktop-qt/tools/native-smoke.js "dist/Microtone-$version-linux-x86_64.AppImage" --seconds 5 > appimage.json
+            node desktop-qt/tools/native-smoke.js "dist/Microtone-$version-linux-$LINUX_ARCH.AppImage" --seconds 5 > appimage.json
           a=$?
           xvfb-run -a -s "-screen 0 1600x1000x24" \
             node desktop-qt/tools/native-smoke.js /opt/microtone/bin/microtone --seconds 5 --port 9340 > deb.json
           d=$?
           {
-            echo "### Ubuntu 24.04: the AppImage (exit $a)"; echo '```json'; cat appimage.json; echo '```'
-            echo "### Ubuntu 24.04: the .deb, installed by apt (exit $d)"; echo '```json'; cat deb.json; echo '```'
+            echo "### $LINUX_ARCH: Ubuntu 24.04: the AppImage (exit $a)"; echo '```json'; cat appimage.json; echo '```'
+            echo "### $LINUX_ARCH: Ubuntu 24.04: the .deb, installed by apt (exit $d)"; echo '```json'; cat deb.json; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           [ $a -eq 0 ] && [ $d -eq 0 ]
       # Natively on Wayland: a headless Weston and no X server at all, so the
@@ -620,10 +665,10 @@ jobs:
           weston --backend=headless-backend.so --socket=wayland-ci --idle-time=0 --width=1600 --height=1000 > weston.log 2>&1 &
           sleep 2
           env -u DISPLAY WAYLAND_DISPLAY=wayland-ci XDG_SESSION_TYPE=wayland \
-            node desktop-qt/tools/native-smoke.js "dist/Microtone-$version-linux-x86_64.AppImage" --seconds 5 --port 9342 \
+            node desktop-qt/tools/native-smoke.js "dist/Microtone-$version-linux-$LINUX_ARCH.AppImage" --seconds 5 --port 9342 \
               --expect-platform wayland > wayland.json
           status=$?
-          { echo "### Ubuntu 24.04: the AppImage on Wayland (Weston, no X server; exit $status)"; echo '```json'; cat wayland.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $LINUX_ARCH: Ubuntu 24.04: the AppImage on Wayland (Weston, no X server; exit $status)"; echo '```json'; cat wayland.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
       - name: Fedora
         continue-on-error: true
@@ -634,13 +679,13 @@ jobs:
           # every program and library in the tree finds what it needs; it
           # starts (offscreen: there is no display).
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:42 sh -c \
-            "dnf install -y /dist/Microtone-$version-linux-x86_64.rpm > /tmp/dnf.txt 2>&1 || { tail -20 /tmp/dnf.txt; exit 1; }; \
+            "dnf install -y /dist/Microtone-$version-linux-$LINUX_ARCH.rpm > /tmp/dnf.txt 2>&1 || { tail -20 /tmp/dnf.txt; exit 1; }; \
              missing=\$(find /opt/microtone -type f \( -name '*.so*' -o -path '*/bin/microtone' -o -name QtWebEngineProcess \) \
                -exec ldd {} \; 2> /dev/null | grep 'not found' | sort -u); \
              echo \"unresolved: \${missing:-none}\"; [ -z \"\$missing\" ] || exit 1; \
              QT_QPA_PLATFORM=offscreen /usr/bin/microtone --version" > fedora.txt 2>&1
           status=$?
-          { echo "### Fedora 42: the .rpm installed by dnf, then run (exit $status)"; echo '```'; cat fedora.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $LINUX_ARCH: Fedora 42: the .rpm installed by dnf, then run (exit $status)"; echo '```'; cat fedora.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
   # The preview channel: only by hand, only with publish-preview ticked.
@@ -708,6 +753,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: No ARM64 packages (ARM64_RELEASED)
+        if: env.ARM64_RELEASED != 'true'
+        run: rm -f dist/*-linux-aarch64.* dist/*-linux-arm64.*
       - name: Publish on the CDN
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -791,6 +839,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: No ARM64 packages (ARM64_RELEASED)
+        if: env.ARM64_RELEASED != 'true'
+        run: rm -f dist/*-linux-aarch64.* dist/*-linux-arm64.*
       # One channel per download (itch.io tells the platform from the
       # channel's name); butler sends only what changed.
       - name: itch.io
@@ -817,6 +868,10 @@ jobs:
           push linux-appimage "Microtone-$v-linux-x86_64.AppImage"
           push linux-deb "Microtone-$v-linux-amd64.deb"
           push linux-rpm "Microtone-$v-linux-x86_64.rpm"
+          for each in "appimage aarch64.AppImage" "deb arm64.deb" "rpm aarch64.rpm"; do
+            read -r kind name <<< "$each"
+            if [ -f "dist/Microtone-$v-linux-$name" ]; then push "linux-arm64-$kind" "Microtone-$v-linux-$name"; fi
+          done
           echo "### itch.io: $v pushed to $ITCH_TARGET" >> "$GITHUB_STEP_SUMMARY"
       - name: Gumroad
         env:
