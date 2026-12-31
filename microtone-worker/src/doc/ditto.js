@@ -45,13 +45,14 @@ export function dittoSource(region, r) {
 }
 
 /** The two effect slots of a row under a ditto, [[op, arg], [op, arg]] (row.c
- *  ditto_cell): each its own where it is written, else the source's. A `7` is as
+ *  ditto_cell): each its own where it is written, a `0 $xxxx` that does nothing
+ *  included, else the source's. A `7` is as
  *  good as none, in either. The source's `:` belongs to the command beside it,
  *  so those two come together, and only to a row without an effect of its own. */
 function dittoSlots(raw, src, wide) {
   const cells = [[raw.effect, raw.effectArg, src.effect, src.effectArg],
     wide ? [raw.effect2, raw.effectArg2, src.effect2, src.effectArg2] : [0, 0, 0, 0]];
-  const own = cells.map(([op, arg]) => op !== 0 && !(op === OP_DITTO && arg !== 0));
+  const own = cells.map(([op, arg]) => (op !== 0 || arg !== 0) && !(op === OP_DITTO && arg !== 0));
   const paired = wide && (src.effect === EffectOp.OP_COLON || src.effect2 === EffectOp.OP_COLON);
   const lends = !(paired && (own[0] || own[1]));
   return cells.map(([op, arg, srcOp, srcArg], k) => (own[k] ? [op, arg] : lends && srcOp !== OP_DITTO ? [srcOp, srcArg] : [0, 0]));

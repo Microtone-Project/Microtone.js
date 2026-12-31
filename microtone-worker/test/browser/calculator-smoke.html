@@ -195,6 +195,78 @@
       type(vals.basisEl, "2.3.7");
       ok(vals.state.val === "17" && vals.val.join() === "17,27,48", "another set of primes keeps the steps");
 
+      // ── Temper: from the commas or from the vals, the other written from it ──
+      type(vals.basisEl, "2.3.5"); type(vals.monzoEl, "81/80");
+      v.active = v.panels[3];
+      vals.temper.click();
+      const temper = v.panels[0].tool, words = (e) => e.textContent.replaceAll("\u2009", "");
+      ok(v.panels[0].state.tool === "temper" && temper.commasEl.value === "81/80" && temper.basisEl.value === "2.3.5" && temper.valsEl.value === "7 & 12", `Temper it out: a comma's temperament, and vals for it (${temper.valsEl.value})`);
+      ok(/^~3\/2 = 696\.651 ¢$/.test(temper.resultEl.textContent), `its generator (${temper.resultEl.textContent})`);
+      ok([...temper.tableEl.rows].slice(1, 3).map((r) => [...r.cells].map((c) => c.textContent).join(" ")).join() === "~2 1 1 0,~3/2 0 1 4", "how each prime is made of it");
+      type(temper.valsEl, "12");
+      ok(temper.commasEl.value === "81/80, 128/125" && words(temper.resultEl) === "12×100.000 ¢" && temper.chainRow.hidden, `a val typed writes the commas (${temper.commasEl.value})`);
+      ok(doc.activeElement === temper.valsEl && temper.valsEl.value === "12", "and leaves the box being typed in alone");
+      type(temper.commasEl, "81/80, 126/125");
+      ok(/Left out/.test(temper.saysEl.textContent) && temper.valsEl.value === "7 & 12", "a comma of other primes waits");
+      [...temper.limit.box.children][1].click();
+      ok(!/Left out/.test(temper.saysEl.textContent) && temper.valsEl.value === "12 & 19" && temper.commasEl.value === "81/80, 126/125", `for the primes it needs (${temper.valsEl.value})`);
+      // Its picture: named cells to press, one note lit wherever it stands.
+      const pic = temper.picture, box = (x, y) => pic.marks[pic.plane.cells.findIndex((c) => c.x === x && c.y === y)][0], lit = () => pic.plane.cells.filter((_, i) => pic.marks[i][0].classList.contains("on")).map((c) => `${c.x},${c.y}`).join(" ");
+      const built = pic.svg.firstChild, press = (x, y) => box(x, y).dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      ok(pic.plane.x === 4 && pic.svg.querySelectorAll(".comma").length === 1 && pic.svg.querySelectorAll("text.own").length === 21, "a strip of 21 notes, and the comma across it");
+      press(-3, 0);
+      ok(temper.intervalEl.value === "32/27" && lit() === "-3,0 1,-1" && box(-3, 0).classList.contains("here") && !box(1, -1).classList.contains("here"), `a cell pressed is the interval, lit wherever its note stands (${temper.intervalEl.value}: ${lit()})`);
+      ok(v.listener.from === temper.tempered, "and is heard");
+      v.listener.stop();
+      pic.svg.focus();
+      const cursor = store.cursor.row;
+      key("ArrowUp", { code: "ArrowUp" }, pic.svg);
+      ok(temper.intervalEl.value === "40/27" && store.cursor.row === cursor, `the arrow keys go on from it (${temper.intervalEl.value})`);
+      v.listener.stop();
+      ok(pic.svg.firstChild === built, "and nothing is drawn again for it");
+      [...temper.ups.box.children][1].click();
+      ok(temper.state.up === "7" && pic.svg.firstChild !== built && /59049\/57344/.test(temper.pictureSays.textContent) && !pic.svg.querySelector(".comma"), "7 upward: another plane, whose comma lies past the edge");
+      [...temper.ups.box.children][0].click();
+      type(temper.intervalEl, "7/4");
+      ok(lit() === "2,2", `7/4, in no cell of this plane, lights the note it is (${lit()})`);
+      ok(/10 × ~3\/2 − 5 × ~2/.test(temper.intervalSays.textContent), temper.intervalSays.textContent);
+      [...temper.namedChips.querySelectorAll("button")].find((b) => b.textContent === "225/224").click();
+      ok(/Tempered out/.test(temper.intervalSays.textContent) && /made of the commas/.test(temper.intervalSays.textContent), temper.intervalSays.textContent);
+      pick(temper.add, "36/35");
+      ok(temper.commasEl.value === "81/80, 126/125, 36/35" && temper.temperament.rank === 1, `Add a comma (${temper.valsEl.value})`);
+      type(temper.commasEl, "81/80, 25/24, 16/15, 7/5");
+      ok(temper.answer.hidden && temper.commasEl.classList.contains("wrong") && temper.errEl.textContent.length > 5, `too many leave nothing (${temper.errEl.textContent})`);
+      type(temper.commasEl, "50/49, 64/63");
+      ok(!temper.answer.hidden && !temper.commasEl.classList.contains("wrong"), "put right, it is there again");
+      temper.tempered.click();
+      ok(v.listener.from === temper.tempered && v.listener.tone.live.oscillators.length === 2, "Tempered is heard");
+      temper.tempered.click();
+      v.active = v.panels[0];
+      temper.toChain.click();
+      ok(chain.state.period === "2^(1/2)" && Math.abs(parseFloat(chain.state.gen) - temper.temperament.generators[1].cents) < 1e-5 && !chain.answer.hidden, `Chain it: ${chain.state.gen} in ${chain.state.period}`);
+      v.active = v.panels[0];
+      [...temper.tuningChips.querySelectorAll("button")].find((b) => b.textContent === "22").click();
+      ok(vals.state.val === "22" && vals.basis.length === 4 && [...vals.commasEl.children].some((b) => b.textContent === "50/49"), "a tuning of it opens in Vals, over the same primes");
+
+      // ── Compare ──
+      v.panels[0].show("compare", { text: "5/4, 81/64, 6/5, 3/2", at: 0 });
+      const compare = v.panels[0].tool, cellsOf = (table) => [...table.tBodies[0].rows].map((r) => [...r.cells].map((c) => c.textContent));
+      ok(cellsOf(compare.eachEl)[1].join() === "81/64,407.820,3,10,12.34,8.73", cellsOf(compare.eachEl)[1].join(" · "));
+      ok(cellsOf(compare.fromEl)[0].slice(0, 4).join() === "81/64,81/80,+21.506 ¢,12.66" && /syntonic comma/.test(compare.saysEl.textContent), "near in pitch, and far as ratios");
+      compare.eachEl.querySelectorAll("button")[3].click();
+      ok(/3\/2/.test(compare.fromHead.textContent) && cellsOf(compare.fromEl)[0][1] === "5/6", "the rest held against another");
+      const nearest = compare.nearEl.querySelector("button").textContent;
+      compare.nearEl.querySelector("button").click();
+      ok(compare.input.value === `5/4, 81/64, 6/5, 3/2, ${nearest}` && compare.items.length === 5, `a ratio close by joins them (${nearest})`);
+      ok(cellsOf(compare.tuningsEl).some((r) => r[0] === "53" && r[3] === "✓"), "53 equal steps suit them");
+      type(compare.input, "3/2 7\\12");
+      ok(cellsOf(compare.eachEl)[1].slice(2).join() === "—,—,—,—" && compare.saysEl.hidden, "a tempered interval has a size and no ratio");
+      type(compare.input, "3/2, 5/");
+      ok(compare.answer.hidden && compare.errEl.textContent.length > 5, compare.errEl.textContent);
+      type(compare.input, "3/2, 5/4");
+      type(vals.basisEl, "2.3.7"); type(vals.valEl, "17");
+      v.panels[0].show("calculate");
+
       // ── as many panels as fit, and a pane of its own ──
       frame.style.width = "800px"; await sleep(300);
       ok(v.shown === 2 && v.panels.length === 4 && v.row.children.length === 2, `800 px has room for two (${v.shown})`);

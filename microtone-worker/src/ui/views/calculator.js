@@ -1,11 +1,13 @@
 // The Calculator view (item 513): numbers and tunings worked out beside the
 // song. As many panels stand side by side as the pane is wide enough for, as
-// the Patterns view's columns do, and each is any one of four tools:
+// the Patterns view's columns do, and each is any one of six tools:
 //
 //   Calculate  a scientific calculator whose answers are also intervals
 //   Chain      one interval stacked: where its circle closes, and how nearly
 //   Chords     naming a chord, and hearing the library's
 //   Vals       vals against monzos: what an equal tuning tempers out
+//   Temper     a temperament, from its commas or from its tunings (item 530)
+//   Compare    intervals held against each other, and the tunings they suit
 //
 // Every panel is its own: what is typed in it stays with it, a panel that no
 // longer fits comes back as it was when there is room, and all of it is kept
@@ -25,8 +27,10 @@ import { CalculateTool } from "./calcsci.js";
 import { ChainTool } from "./calcchain.js";
 import { ChordsTool } from "./calcchords.js";
 import { ValsTool } from "./calcvals.js";
+import { TemperTool } from "./calctemper.js";
+import { CompareTool } from "./calccompare.js";
 
-const TOOLS = { calculate: CalculateTool, chain: ChainTool, chords: ChordsTool, vals: ValsTool };
+const TOOLS = { calculate: CalculateTool, chain: ChainTool, chords: ChordsTool, vals: ValsTool, temper: TemperTool, compare: CompareTool };
 const NAMES = Object.keys(TOOLS);
 /** The narrowest a panel is useful, and how many are ever shown. */
 const PANEL_REM = 23, MOST_PANELS = 6;

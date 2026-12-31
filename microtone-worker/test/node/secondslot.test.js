@@ -46,6 +46,19 @@ test("a ditto repeats from either slot, and beside another effect", () => {
   assert.deepEqual(levels[0].slice(SPEED), [200, 184, 168, 152, 136, 120, 200, 200, 200, 200, 200, 200]);
 });
 
+test("`0 $xxxx` puts nothing in the place of the one effect a ditto would copy there", () => {
+  const F = [OP.OP_F, 0x0010], D = [OP.OP_D, 0x0400], nop = [0, 1], vol = [SET, 200];
+  const cells = (fx) => ({ 0: { note: C4, vol, fx: [F, D] }, 1: { fx: [[OP.OP_7, 0x0103]] }, 2: { fx } });
+  const at = (fx) => perTick(play(cells(fx)), 4 * SPEED, (v) => [v.noteVal - C4, v.rowVolume]);
+  const step = (p, d) => Array.from({ length: SPEED }, (_, t) => [p * t, 200 - d * t]);
+  const whole = step(16, 16);
+  for (const [fx, row] of [[[], whole], [[nop], step(0, 16)], [[NONE, nop], step(16, 0)], [[nop, nop], step(0, 0)]]) {
+    assert.deepEqual(at(fx), [...whole, ...whole, ...row, ...whole], `${JSON.stringify(fx)}: the note, the volume and the rows after it are repeated all the same`);
+    const g = dittoGhosts(decoded(cells(fx)), 64, true)[2];
+    assert.deepEqual([g.fx, g.fx2], [fx[0]?.[1] ? null : F, fx[1]?.[1] ? null : D], "and the grids show it so");
+  }
+});
+
 test("a play from inside a ditto in the second slot has it", () => {
   const cells = { 0: { note: C4 }, 1: { fx: [NONE, [OP.OP_7, 0x0104]] } };
   const eng = play(cells);
@@ -105,7 +118,7 @@ function lane(seed) {
   let x = seed * 2654435761 >>> 0;
   const rnd = (n) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
   const effect = (r) => [NONE, NONE, [OP.OP_7, (1 + rnd(Math.max(r, 1))) << 8 | rnd(4)], [OP.OP_G, 0x10 * rnd(9)], [OP.OP_L, 0x0100], [OP.OP_D, 0x0100 << rnd(2) * 4],
-    [OP.OP_E, 0x10], [OP.OP_F, 0x18], [OP.OP_COLON, 0x0100], [OP.OP_J, 0x0407], [OP.OP_7, 0]][rnd(11)];
+    [OP.OP_E, 0x10], [OP.OP_F, 0x18], [OP.OP_COLON, 0x0100], [OP.OP_J, 0x0407], [OP.OP_7, 0], [0, 1 + rnd(99)]][rnd(12)];
   const cells = {};
   for (let r = 0; r < 24; r++) {
     const c = cells[r] = {};
@@ -151,6 +164,11 @@ test("an exporter writes a ditto's rows out from either slot, and a glide stays 
     const { lost, out } = from(fx);
     assert.deepEqual(out.slice(0, 4).map((c) => [c.note, c.fx, c.arg]), [[C4, ...D], [C4, ...D], [C4, ...D], [0, 0, 0]]);
     assert.equal(lost.effect2, 0, "a ditto is no effect to lose");
+  }
+  // A written nothing is no effect to lose either, nor one to stand beside.
+  for (const [fx, one] of [[[D, [0, 0x3f]], D], [[[0, 1], D], D]]) {
+    const { lost, out } = rows({ 0: { note: C4, fx } });
+    assert.deepEqual([out[0].fx, out[0].arg, out[0].second, lost.effect2], [...one, undefined, 0]);
   }
   const { out } = rows({ 0: { note: C4 }, 1: { note: C4 + 0x100, inst: 0, fx: [D, G] } });
   assert.deepEqual([out[1].fx, out[1].arg, out[1].second], [...G, D]);

@@ -218,7 +218,7 @@ export function narrowCell(w, lost) {
   // nothing, and an LFO's waveform goes the way below in either case.
   const sub2 = (w.effectArg2 >>> 12) & 0xf;
   const wave2 = w.effect2 === EffectOp.OP_S && (sub2 === 3 || sub2 === 4 || sub2 === 5);
-  const alone2 = w.effect === 0 && w.effectArg === 0 && w.effect2 !== 0 && w.effect2 !== EffectOp.OP_COLON && !wave2;
+  const alone2 = w.effect === 0 && w.effect2 !== 0 && w.effect2 !== EffectOp.OP_COLON && !wave2;
   const op = alone2 ? w.effect2 : w.effect, arg = alone2 ? w.effectArg2 : w.effectArg;
   c.effect = op;
   c.effectArg = arg;
@@ -233,7 +233,7 @@ export function narrowCell(w, lost) {
   // J with its `:` is one arpeggio of two sixteen-bit offsets (an importer's
   // way to say whole semitones exactly), so the pair goes across together.
   else if (w.effect === EffectOp.OP_J && w.effect2 === EffectOp.OP_COLON) c.arp = [w.effectArg, w.effectArg2];
-  else if (!alone2 && (w.effect2 !== 0 || w.effectArg2 !== 0)) {
+  else if (!alone2 && w.effect2 !== 0) {
     lost.effect2++;
     // …unless the exporter finds it another place (Impulse Tracker's volume
     // column glides), so it goes along to be asked about.

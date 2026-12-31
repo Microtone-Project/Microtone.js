@@ -257,7 +257,7 @@ and a handful of effects. The welcome screen and **About** link to it.
 | **F9** | File | Browser storage, import/export |
 | **Shift+F9** | Keymap | What the jam keys play — the isomorphic keyboard |
 | **Shift+F5** | Effectors | The project's own effect commands, `a` to `z`: chords, arpeggios, rhythms, echoes |
-| **Shift+F6** | Calculator | Numbers, intervals, chains, chords and vals, worked out beside the song |
+| **Shift+F6** | Calculator | Numbers, intervals, chains, chords, vals and temperaments, worked out beside the song |
 | **Shift+F7** | Motif | A song written as a program, and the build that makes it |
 
 ### Value controls
@@ -3518,7 +3518,7 @@ A [Motif](#motif-shift-f7) program can write effectors too: `effector ARP { chor
 
 A calculator for numbers, intervals and tuning systems, open beside the song. It needs no project, changes nothing in one, and keeps what you type in it for your next visit.
 
-The tab shows as many **panels** side by side as there is room for, up to six. The buttons at the top of a panel turn it into any of four tools: **Calculate**, **Chain**, **Chords** and **Vals**. Two panels can be the same tool, each with work of its own. A panel that no longer fits when the window gets narrower comes back as it was when there is room again.
+The tab shows as many **panels** side by side as there is room for, up to six. The buttons at the top of a panel turn it into any of six tools: **Calculate**, **Chain**, **Chords**, **Vals**, **Temper** and **Compare**. Two panels can be the same tool, each with work of its own. A panel that no longer fits when the window gets narrower comes back as it was when there is room again.
 
 At the top, **Listen with** chooses what the **Listen** buttons sound: a plain tone at the exact frequencies, which is the better one for hearing beats, or the project's current instrument. **1/1 is** sets the note that everything is counted from.
 
@@ -3569,7 +3569,36 @@ What an equal tuning makes of just intervals. A **val** says how many steps each
 - Every number in the table can be typed over.
 - Below it stand the steps, the interval's size before and after, how good the val is over these primes and the octave that would suit it best, and the odd limit to which the tuning is consistent.
 - The two lists at the bottom are the commas this val tempers out, and the equal tunings that temper out this interval. Press one to take it.
-- **Just** and **Tempered** play the interval both ways.
+- **Just** and **Tempered** play the interval both ways. **Temper it out** takes the interval to the Temper tool, as a comma.
+
+### Temper
+
+A **temperament**: what becomes of just intonation when some small intervals, its **commas**, are made unisons. Say it either way round. Type the commas, and **Vals** fills with equal tunings that share the temperament; type the vals, and **Commas** fills with what they all temper out. With **Primes** at `2.3.5`, `81/80` gives `7 & 12`, and `12 & 19` gives `81/80`: they are one temperament, meantone.
+
+- **Commas** takes as many as you like, with commas or spaces between them, and **Add a comma** has those with names. One that needs other primes than the list at **Primes** is left out until they are there. **Vals** takes whatever the Vals tool does, joined with `&`.
+- The large figure is the **generator**, the interval that everything is stacked from, at its best size: 696.651 ¢ for meantone's fifth. A `~` marks a tempered ratio.
+- The table says how each prime is made: in meantone 5/1 is four fifths and no octaves. Under it are the primes' sizes and how far off they are, with the octave kept pure.
+- The **picture** sets the ratios of two primes out on a plane: 3 goes across, and the one chosen at **Upward** goes up. Octaves are left out. Each cell has the name of its note, the simplest ratio that is the same note: a cell is solid where it is that ratio itself, and pale where the note comes again. An arrow is a comma, from 1/1 to where 1/1 comes again. One comma leaves a strip of solid cells, and two close it to a tile: `81/80` and `128/125` leave the twelve notes of 12-TET.
+- **Press a cell** to hear it and to put it in **Interval**; the arrow keys go on from there. The interval's note is lit wherever it stands, even if the interval has other primes in it: with `81/80, 126/125`, 7/4 lights 225/128, for there they are one note.
+- The **rank** is how many intervals it is built from. Rank 1 is an equal tuning, rank 2 has a period (the octave, or an equal part of it) and one generator, and just intonation has one for every prime.
+- For rank 2 it says how many notes a chain needs before every prime is in it, and **Chain it** opens that chain in the Chain tool. There you find its scales, and **As a notation…** makes a tuning system of one.
+- **Interval** shows what becomes of any interval: how many generators it is and how far from just, or, where it is tempered out, which commas make it.
+- The lists at the bottom are the simplest commas that all the others are made of, others with names, and the equal tunings that are tunings of the temperament. Press a comma to look at it, or a tuning to open it in Vals.
+- You are told when a comma adds nothing to the others: `648/625` beside `81/80` and `128/125` is only the two of them stacked.
+
+Two lists of commas that make the same temperament end in the same simplest commas and the same vals. That is how you find out whether they do.
+
+### Compare
+
+Intervals held against each other. Type two or more, and press one in the first table to hold the others against it.
+
+- **Limit** is the interval's largest prime, and **Factors** how many primes are multiplied in it. **Height** says how complex it is, a large prime counting for more than a small one: 2.58 for 3/2, 12.66 for 81/80. **Length** is the same in a straight line.
+- The second table has two distances, and they seldom agree. 5/4 and 81/64 are 21.506 ¢ apart **in pitch**, almost the same note, but as ratios they are a whole syntonic comma apart, a height of 12.66. The two lines under it name the pair that is nearest by each.
+- **Cosine** says whether two intervals lie the same way from 1/1 among the primes: 1 is the same way, 0 is no prime in common, −1 is opposite ways. 3/2 and 4/3 come to −0.943, for a fourth is a fifth downward and an octave up.
+- An interval that is no ratio, such as `702c` or `7\12`, has a size but none of the rest.
+- Below are other ratios within 35 ¢ of the chosen interval, the simplest first. Press one to add it.
+- The last table is the **equal tunings that suit all the intervals together**, each better than any with fewer steps. `✓` means that the steps add up as the intervals do. Press a number to open that tuning in Vals.
+- **Listen** plays the intervals one after another, all above the same 1/1.
 
 ## Keymap (Shift+F9)
 

@@ -12,6 +12,17 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - **Esc** does the same as the key. Held down, it only clears the line.
 - The tape stays through both: **Clear the tape** under it is still the way to empty it.
 
+**The calculator works out temperaments, and compares intervals**: two new tools stand beside Vals.
+
+- **Temper** takes several commas and shows the temperament they make: its generator at the best size, how each prime is made of it, and the equal tunings that share it. `81/80, 126/125` gives a fifth of 696.656 ¢, and 12, 19, 31, 43 and 50 among its tunings.
+- It works the other way too. Type equal tunings, `12 & 19`, and it finds the commas they all temper out, the simplest first.
+- Type any interval to see what becomes of it there. If it is tempered out, you see which commas make it.
+- A **picture** shows the ratios on a plane, fifths across and thirds up, with the commas as arrows. You see which ratios have become one note, and how `81/80` and `128/125` leave just twelve. Press a cell to hear it.
+- **Chain it** takes the generator to the Chain tool, for its scales and from there a tuning system to write songs in.
+- **Compare** holds a list of intervals against each other, in pitch and as ratios: 5/4 and 81/64 are 21.506 ¢ apart, but far from each other as ratios. It also lists simple ratios close by.
+- Compare finds the equal tunings that suit all your intervals at once, each better than any with fewer steps.
+- **Temper it out** in Vals takes its interval to Temper.
+
 **Swung songs can have their off-beats marked in the grids**: a third row highlight, fainter than the beat's and the bar's, bands the rows inside a beat.
 
 - Set **Rows per sub-beat** in **Row highlights** (right-click the row numbers) or on the Project tab. It is counted from the start of each beat: with 12 rows to a beat, 8 marks a swung off-beat, 4 the triplets and 6 the straight half.
@@ -23,6 +34,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: `7 $llrr` (pattern ditto) did nothing in the second effect column. The first column of its row is then free for another effect.
 - Fixed: a note beside a `G $xxxx` or an `L $xx00` in the second effect column was struck again. It glides, as it does from the first.
 - Fixed: a ditto left out what a repeated row had in its second effect column, unless the first held an effect too. Each column now repeats by itself, and the grids show both in grey.
+- Fixed: `0 $xxxx` on a row a ditto covers did not keep the repeated effect out, though the grids showed it so. That effect column now does nothing on the row, and the rest of the row is repeated as before.
 
 ## Version 6.0.1 (2026-12-30)
 

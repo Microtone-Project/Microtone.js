@@ -4912,7 +4912,7 @@ button.nota-assign { font-size: 0.85rem; }
 .calc-panel + .calc-panel { border-left: 1px solid var(--border); }
 .calc-head { padding: 0.4rem 0.6rem; }
 .calc-head .mst-seg { display: flex; }
-.calc-head .mst-seg button { flex: 1 1 0; padding-block: 0.3rem; }
+.calc-head .mst-seg button { flex: 1 1 0; padding: 0.3rem 0.35rem; }
 .calc-body { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 0 0.6rem 0.6rem; }
 .calc-line-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.5rem; font-size: 0.85rem; }
 .calc-line-row > button { font-size: 0.82rem; }
@@ -4934,6 +4934,8 @@ button.nota-assign { font-size: 0.85rem; }
   font-size: 0.88rem;
 }
 .calc-text.wide { width: 11rem; }
+.calc-field:has(> .calc-text.list) { flex: 1 1 14rem; }
+.calc-text.list { flex: 1 1 0; } /* a list takes what room there is */
 .calc-text:focus { outline: none; border-color: var(--accent); }
 .calc-text.wrong { border-color: var(--err-fg); }
 .calc-text::placeholder { color: var(--dim); }
@@ -5021,7 +5023,7 @@ button.nota-assign { font-size: 0.85rem; }
 .calc-key.calc-equals { color: var(--accent); border-color: var(--accent); }
 @media (max-height: 760px) and (pointer: fine) { .calc-key { min-height: 2.1rem; } }
 
-.calc-chain, .calc-chords, .calc-vals, .calc-answer { display: flex; flex-direction: column; gap: 0.5rem; }
+.calc-chain, .calc-chords, .calc-vals, .calc-temper, .calc-compare, .calc-answer { display: flex; flex-direction: column; gap: 0.5rem; }
 .calc-says p, .calc-harmonics, .calc-answer > p { margin: 0 0 0.3rem; font-size: 0.88rem; line-height: 1.45; }
 .calc-says p:last-child { margin-bottom: 0; }
 .calc-beside { display: flex; flex-wrap: wrap; gap: 0.6rem; }
@@ -5034,6 +5036,40 @@ button.nota-assign { font-size: 0.85rem; }
 .calc-ring .note.first { fill: var(--fg); }
 .calc-ring .mid { fill: var(--fg); font: 1.3rem var(--mono-font); text-anchor: middle; }
 .calc-ring .sub { fill: var(--dim); font: 0.68rem var(--mono-font); text-anchor: middle; }
+.calc-temper .calc-field .mst-seg { flex-wrap: wrap; } /* the 47-limit has thirteen ways up */
+/* The lattice (calclattice.js): --n columns, as wide as the panel while a cell
+   keeps room for its name. */
+.calc-lattice {
+  display: block;
+  width: 100%;
+  min-width: calc(var(--n) * 2.35rem);
+  max-width: calc(var(--n) * 3.6rem);
+  margin: 0 auto;
+  outline: none;
+}
+.calc-lattice:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.calc-lattice rect { fill: transparent; stroke: transparent; rx: var(--radius-sm); cursor: pointer; }
+.calc-lattice rect.own { fill: var(--panel-2); stroke: var(--border); }
+.calc-lattice rect.first { stroke: var(--fg); }
+.calc-lattice rect:hover { stroke: var(--dim); }
+.calc-lattice rect.on { stroke: var(--accent); }
+.calc-lattice rect.here { stroke-width: 2.5; }
+.calc-lattice text {
+  fill: var(--dim);
+  font: 12px var(--mono-font);
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+  paint-order: stroke; /* a rim of the ground, where an arrow runs under a name */
+  stroke: var(--bg);
+  stroke-width: 3px;
+}
+.calc-lattice text.own { fill: var(--fg); stroke: var(--panel-2); }
+.calc-lattice text.long { font-size: 9.5px; }
+.calc-lattice text.on { fill: var(--accent); }
+.calc-lattice .comma { pointer-events: none; }
+.calc-lattice .shaft { fill: none; stroke: var(--accent-2); stroke-width: 2; }
+.calc-lattice .head { fill: var(--accent-2); }
 .calc-scroll { flex: 1 1 18rem; min-width: 0; max-height: 14.5rem; overflow-y: auto; }
 .calc-scroll-x { overflow-x: auto; }
 .calc-table { font-size: 0.82rem; }

@@ -14,7 +14,7 @@ import { degreeAt, degreeUnits, equalSteps, unitsOfCents } from "../../calc/chor
 import { equalDivisions } from "../../doc/chord.js";
 import { notationOptions } from "../notationpick.js";
 import { finePreset, presetForNotation, quantiseNote } from "../../../core/tuning/pitchtables.js";
-import { el, button, segmented, field, errorText, cents, signedCents, chooser, labelled, listenButton, put } from "./calcparts.js";
+import { el, button, segmented, field, errorText, cents, signedCents, chooser, labelled, listenButton, put, svg } from "./calcparts.js";
 
 /** Chains worth starting from: [name, generator, period]. */
 const PRESETS = [
@@ -29,13 +29,6 @@ const PRESETS = [
   ["bohlenPierce", "9/7", "3"],
 ];
 const MOST_LINKS = 128, MOST_LENGTHS = 200;
-
-const SVG = "http://www.w3.org/2000/svg";
-function svg(tag, attrs) {
-  const e = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  return e;
-}
 
 export class ChainTool {
   constructor(view, state) {

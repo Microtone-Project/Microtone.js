@@ -1,4 +1,4 @@
-// The pieces the calculator's four tools are built from (item 513).
+// The pieces the calculator's tools are built from (item 513).
 
 import { t } from "../i18n.js";
 import { setIconLabel } from "../icons.js";
@@ -8,6 +8,14 @@ export function el(tag, cls = "", ...content) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   e.append(...content.filter((c) => c !== null && c !== undefined));
+  return e;
+}
+
+/** An SVG element, with the text of its tooltip where it has one. */
+export function svg(tag, attrs = {}, tip = "") {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (tip) { const title = svg("title"); title.textContent = tip; e.append(title); }
   return e;
 }
 
@@ -80,6 +88,9 @@ export const signedCents = (c, digits = 3) => {
   const x = Math.abs(c).toFixed(digits);
   return `${Number(x) === 0 ? "" : c < 0 ? "−" : "+"}${x} ¢`;
 };
+
+/** A number with a minus sign that is one. */
+export const minus = (n) => String(n).replace("-", "−");
 
 /** Put `text` on the clipboard. */
 export async function copyText(text) {

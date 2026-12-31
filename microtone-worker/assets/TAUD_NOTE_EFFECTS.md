@@ -1115,6 +1115,8 @@ The override is **runtime state**: it persists across rows and pattern boundarie
 
 **Effect slots.** `7` works the same in either effect slot, and the cell's other slot stays free for a command of the arming row's own. Where both slots hold one, the first slot's counts. The two slots are a field each: a row's own effect takes the place of the source's in the same slot, and the other slot's is repeated. The one exception is a source cell with a [`:`](#xxxx-interrupt-argument-and-argument-extension) in it, whose argument belongs to the command beside it: its two slots are repeated together, and only on a row with no effect of its own.
 
+**A written nothing.** Effect `0` does nothing whatever its argument, and a slot that holds `0 $xxxx` with any argument but `$0000` is written, not empty. So it takes the place of the one effect the ditto would have put in that slot. The rest of the row is repeated, and the ditto goes on.
+
 For example, with `7 $1003` on row 16, rows 16..63 replay the contents of rows 0..15 three times. A `D $0400` punched onto row 22 simply overrides that effect slot on that destination row; its note/vol/pan still come from the source row 6 (since (22 − 16) mod 16 = 6, and 0 + 6 = source row 6).
 
 Boundary rules:
@@ -1172,8 +1174,8 @@ if V.dittoActive and armRow <= N <= V.dittoEndRow:
     # Each effect slot by itself. A 7 that arms is consumed by the marker, so its
     # slot counts as empty, and source 7-opcodes never propagate (no recursive
     # expansion). A source cell with a `:` lends both its slots or neither.
-    own1 = raw.effect  != 0 and not arms(raw.effect,  raw.effectArg)
-    own2 = raw.effect2 != 0 and not arms(raw.effect2, raw.effectArg2)
+    own1 = (raw.effect  != 0 or raw.effectArg  != 0) and not arms(raw.effect,  raw.effectArg)
+    own2 = (raw.effect2 != 0 or raw.effectArg2 != 0) and not arms(raw.effect2, raw.effectArg2)
     lends = not ((src.effect == ':' or src.effect2 == ':') and (own1 or own2))
     cell.effect,  cell.effectArg  = own1 ? (raw.effect,  raw.effectArg)
                                   : lends and src.effect  != $7 ? (src.effect,  src.effectArg)  : (0, 0)

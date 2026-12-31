@@ -498,9 +498,10 @@ static void ditto_cell(const TaudEngine *e, TaudCell *out, const TaudCell *raw, 
     bool volIsSet = !(raw->volumeEff == 3 && raw->volume == 0);
     bool panIsSet = wide ? !(raw->panEff == 3 && raw->azimuth == 0 && raw->elevation == 0)
                          : !(raw->panEff == 3 && raw->pan == 0);
-    /* (A `7` that arms nothing, $0000, stays: it does nothing, but it is written.) */
-    bool own1 = raw->effect != 0 && !(raw->effect == OP_7 && raw->effectArg != 0);
-    bool own2 = wide && raw->effect2 != 0 && !(raw->effect2 == OP_7 && raw->effectArg2 != 0);
+    /* A slot is written where any of it is: `0 $xxxx` is a command that does
+     * nothing, and says so in the place of the source's. */
+    bool own1 = (raw->effect != 0 || raw->effectArg != 0) && !(raw->effect == OP_7 && raw->effectArg != 0);
+    bool own2 = wide && (raw->effect2 != 0 || raw->effectArg2 != 0) && !(raw->effect2 == OP_7 && raw->effectArg2 != 0);
     bool paired = wide && (src->effect == OP_COLON || src->effect2 == OP_COLON);
     bool lends = !(paired && (own1 || own2));
     /* The note travels whole: its word and its sixteenths. */

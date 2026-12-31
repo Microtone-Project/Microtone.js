@@ -8,22 +8,21 @@
 // are worked out for the primes in use, not kept — or set number by number.
 
 import { t } from "../i18n.js";
-import { evaluate } from "../../calc/expr.js";
-import { CalcError, centsOf, frac, fractionText, sign } from "../../calc/number.js";
-import { basisText, inBasis, LIMITS, monzoValue, parseBasis, parseExponents } from "../../calc/monzo.js";
+import { CalcError, centsOf, frac, fractionText } from "../../calc/number.js";
+import { basisText, inBasis, LIMITS, parseBasis } from "../../calc/monzo.js";
+import { readInterval } from "../../calc/temper.js";
 import { COMMAS, commaOf } from "../../calc/commas.js";
 import {
   consistency, nextVal, parseVal, patentRange, patentVal, patentVals, stepCents, steps, temperedCommas, temperingTunings, valErrors,
   valName, valQuality, valText,
 } from "../../calc/vals.js";
 import { equalDivisions } from "../../doc/chord.js";
-import { el, button, segmented, field, errorText, cents, signedCents, chips, chooser, labelled, listenButton, put } from "./calcparts.js";
+import { el, button, segmented, field, errorText, cents, signedCents, chips, chooser, labelled, listenButton, minus, put } from "./calcparts.js";
 
 /** Equal tunings worth a look, beside the song's. */
 const TUNINGS = [5, 7, 10, 12, 15, 17, 19, 22, 24, 26, 27, 29, 31, 34, 36, 41, 43, 46, 50, 53, 58, 72, 80, 94, 99, 118, 130, 152, 171, 224, 270, 311];
-const LIMIT_BUTTONS = [5, 7, 11, 13];
+export const LIMIT_BUTTONS = [5, 7, 11, 13];
 const MOST_TUNINGS = 311;
-const minus = (n) => String(n).replace("-", "−");
 
 export class ValsTool {
   constructor(view, state) {
@@ -54,13 +53,14 @@ export class ValsTool {
     this.saysEl = el("div", "calc-says");
     this.just = listenButton(this.view.listener, t("calc.vals.just"), () => [0, centsOf(this.interval)], {}, t("calc.vals.justTitle"));
     this.tempered = listenButton(this.view.listener, t("calc.vals.tempered"), () => [0, this.sounding], {}, t("calc.vals.temperedTitle"));
+    this.temper = button(t("calc.vals.toTemper"), () => this.view.open("temper", { basis: this.state.basis, commas: this.state.monzo, from: "commas" }), { title: t("calc.vals.toTemperTitle") });
     this.commasEl = el("div", "calc-chips");
     this.tuningsEl = el("div", "calc-chips");
     this.commasHead = el("p", "dim");
     this.tuningsHead = el("p", "dim");
     this.answer = el("div", "calc-answer",
       el("div", "calc-scroll-x", this.tableEl), this.resultEl, this.saysEl,
-      el("div", "calc-line-row", this.just, this.tempered),
+      el("div", "calc-line-row", this.just, this.tempered, this.temper),
       this.commasHead, this.commasEl, this.tuningsHead, this.tuningsEl);
     this.el.append(
       el("div", "calc-line-row", labelled(t("calc.vals.primes"), this.basisEl), this.limit.box),
@@ -113,14 +113,9 @@ export class ValsTool {
         return v;
       });
       this.monzo = read(this.monzoEl, () => {
-        // Bare exponents are over these very numbers, whatever they are.
-        const m = /^\s*\[?([^[\]<⟨>⟩|]*)[>⟩]\s*$/.exec(state.monzo);
-        const v = m ? monzoValue(parseExponents(m[1]), this.basis.map((b) => b.value)) : evaluate(state.monzo);
-        if (sign(v) <= 0) throw new CalcError("notPositive");
-        const list = inBasis(v, this.basis);
-        if (!list) throw new CalcError("notInBasis", { what: fractionText(v, 40) || state.monzo, basis: basisText(this.basis) });
-        this.interval = v;
-        return list;
+        const { value, monzo } = readInterval(state.monzo, this.basis);
+        this.interval = value;
+        return monzo;
       });
     }
     put(this.errEl, wrong ? errorText(wrong) : "");
@@ -203,6 +198,7 @@ export class ValsTool {
     ].filter(Boolean).join(" "));
     this.saysEl.replaceChildren(...says.map((s) => el("p", "", s)));
     for (const b of [this.just, this.tempered]) b.disabled = Math.abs(size) > 6000;
+    this.temper.disabled = size === 0 || monzo.some(([, d]) => d !== 1n);
   }
 
   _related() {
