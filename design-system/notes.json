@@ -28,6 +28,7 @@
     "rec-border": "Record armed: the button's resting border.",
     "rec-bg": "Record armed: the button's fill.",
     "cv-bg": "Canvas ground for waveforms, envelopes and the splash grid.",
+    "cv-row-sub": "Pattern grid: the sub-beat row band, 60 % of the way from bg, the grid's ground, to cv-row-beat. The faintest of the three.",
     "cv-row-beat": "Pattern grid: the primary beat row band.",
     "cv-row-bar": "Pattern grid: the secondary beat (bar) row band.",
     "cv-playhead": "Pattern grid: the row that is playing.",

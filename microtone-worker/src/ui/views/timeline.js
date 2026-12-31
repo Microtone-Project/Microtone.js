@@ -54,6 +54,7 @@ import { t } from "../i18n.js";
 import { lyricContinues } from "../../doc/lyrics.js";
 import { laneNotationItems, pickLaneNotation } from "../notationpick.js";
 import { cellNotation, entryNotation } from "../notationat.js";
+import { beatRank } from "../barsbeats.js";
 import { uiDpr, localPoint, clientPoint } from "../zoom.js";
 
 /** Below this a source is silent (a muted lane's): no mark (master strip, Panner: 0.002). */
@@ -2165,12 +2166,12 @@ export class TimelineView {
     const dittoPal = monoPalette(C.ditto); // ghost cells (pattern ditto)
     const sb = this.selBounds(); // block selection bounds (or null)
     const rowBand = this.isRowBand(); // …and whether it spans every lane
-    // primary/secondary divisions: the cue's own (sEdt, item 388), else sMet's
+    // the row highlights: the cue's own (sEdt, item 388), else the song's
     const songBeats = store.beats();
     const ownBeats = store.doc.cueBeatsMap(store.songIndex);
     const beatsOf = (cue) => {
       const o = ownBeats.get(cue);
-      return o ? { pri: o.pri || songBeats.pri, sec: o.sec || songBeats.sec } : songBeats;
+      return o ? { pri: o.pri || songBeats.pri, sec: o.sec || songBeats.sec, sub: o.sub || songBeats.sub } : songBeats;
     };
     const miniCues = []; // Mini Mode's cue labels, painted once the rows are down
     // Which visible rows exist at all, for the register-tab pass at the foot
@@ -2184,17 +2185,14 @@ export class TimelineView {
       if (!loc) continue;
       shownRows?.push(r);
       const { entry, rowInCue } = loc;
-      const beats = beatsOf(entry.cue);
+      const rank = beatRank(rowInCue, beatsOf(entry.cue));
 
       // row background banding from the cue's beat divisions
       if (absRow === playRow) {
         ctx.fillStyle = C.playhead;
         ctx.fillRect(0, y, W, RH);
-      } else if (rowInCue % beats.sec === 0) {
-        ctx.fillStyle = C.rowBar;
-        ctx.fillRect(GUTTER_W, y, W - GUTTER_W, RH);
-      } else if (rowInCue % beats.pri === 0) {
-        ctx.fillStyle = C.rowBeat;
+      } else if (rank) {
+        ctx.fillStyle = rank === 3 ? C.rowBar : rank === 2 ? C.rowBeat : C.rowSub;
         ctx.fillRect(GUTTER_W, y, W - GUTTER_W, RH);
       }
 
@@ -2237,7 +2235,7 @@ export class TimelineView {
         ctx.textAlign = "left";
         ctx.fillStyle = absRow === cursor.row ? C.fg
           : rowInCue === 0 ? C.accent
-          : rowInCue % beats.pri === 0 ? C.fg : C.dim;
+          : rank >= 2 ? C.fg : rank ? C.fg2 : C.dim;
         ctx.fillText(
           `${entry.cue.toString(16).toUpperCase().padStart(4, "0")}:${rowInCue.toString(16).toUpperCase().padStart(2, "0")}`,
           6, y + RH / 2);

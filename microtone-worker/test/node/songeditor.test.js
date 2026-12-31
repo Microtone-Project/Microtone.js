@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   SONG_EDITOR_FOURCC, parseSongEditorSection, buildSongEditorSection, emptySongEditor,
-  editorMarker, setEditorMarker, remapEditorCues, EDITOR_FLAG_BEATS,
+  editorMarker, setEditorMarker, editorSubBeat, setEditorSubBeat, remapEditorCues, EDITOR_FLAG_BEATS,
 } from "../../core/format/song-editor-section.js";
 import { remapPatternsOp } from "../../src/doc/ops.js";
 import { planInsertCue, planLengthenSong, planShortenSong, editorForPlan } from "../../src/doc/songrows.js";
@@ -22,6 +22,7 @@ import { parseTaud } from "../../core/format/taud-parse.js";
 import { Document } from "../../src/doc/document.js";
 import { encodeNameTable } from "../../src/doc/cleanup.js";
 import { Store } from "../../src/ui/store.js";
+import { beatRank } from "../../src/ui/barsbeats.js";
 
 const demo = fileURLToPath(new URL("../../assets/demo_projects/Daisy_bell.taud", import.meta.url));
 const load = () => new Document(parseTaud(readFileSync(demo)));
@@ -53,7 +54,8 @@ test("a newer writer's longer fixed block and cue records are kept", () => {
   const e = parseSongEditorSection(payload).get(1);
   assert.equal(editorMarker(e), 7);
   assert.equal(e.cueSize, 6);
-  assert.deepEqual([...e.cues.get(4).rest], [0xcc, 0xdd]);
+  assert.equal(e.cues.get(4).sub, 0xcc);
+  assert.deepEqual([...e.cues.get(4).rest], [0xdd]);
   assert.deepEqual([...buildSongEditorSection(new Map([[1, e]]))], [...payload], "rewritten byte for byte");
   // an entry that runs past the payload ends the walk, keeping what came before
   const cut = Uint8Array.from([...payload, 0, 99, 0, 0, 0, 1]);
@@ -79,7 +81,7 @@ test("the document keeps it through a save, a cue insert and its undo, and a rem
   assert.equal(doc.setSongMarker(0, 17), false, "nothing changed");
   doc.setTransportBeats(0, true);
   doc.setCueBeats(0, [1, 2], 3, 12);
-  assert.deepEqual(doc.cueBeats(0, 2), { pri: 3, sec: 12 });
+  assert.deepEqual(doc.cueBeats(0, 2), { pri: 3, sec: 12, sub: 0 });
   assert.equal(doc.cueBeats(0, 0), null);
 
   const again = new Document(parseTaud(await doc.toBytes()));
@@ -115,7 +117,7 @@ test("the store: a cue's own highlights over the song's, each division on its ow
   store.songIndex = 0;
   const song = store.beats();
   store.setCueBeats([1], 3, 0);
-  assert.deepEqual(store.beatsAt(1), { pri: 3, sec: song.sec });
+  assert.deepEqual(store.beatsAt(1), { pri: 3, sec: song.sec, sub: 0 });
   assert.deepEqual(store.beatsAt(0), song);
   assert.deepEqual(store.beatsAt(-1), song);
   let heard = 0;
@@ -156,6 +158,72 @@ test("Lengthen and Shorten song scale the row highlights and move the marker wit
   undo.undo();
   undo.undo();
   assert.deepEqual(beats(), { pri: 4, sec: 16 });
-  assert.deepEqual(doc.cueBeats(0, 1), { pri: 3, sec: 12 });
+  assert.deepEqual(doc.cueBeats(0, 1), { pri: 3, sec: 12, sub: 0 });
   assert.equal(doc.songMarker(0), at);
+});
+
+test("the sub-beat: the song's in the fixed block, a cue's in a fifth byte that only it asks for", async () => {
+  const e = emptySongEditor();
+  e.cues.set(2, { pri: 3, sec: 12, sub: 0, rest: new Uint8Array(0) });
+  const sizeOf = (entry) => { const p = buildSongEditorSection(new Map([[0, entry]])); return p[7 + p[5] + 2]; };
+  assert.equal(sizeOf(e), 4, "no sub-beat: the records stay as they were");
+  setEditorSubBeat(e, 8);
+  assert.equal(sizeOf(e), 4);
+  e.cues.set(3, { pri: 0, sec: 0, sub: 4, rest: new Uint8Array(0) });
+  assert.equal(sizeOf(e), 5);
+  const back = parseSongEditorSection(buildSongEditorSection(new Map([[0, e]]))).get(0);
+  assert.equal(editorSubBeat(back), 8);
+  assert.deepEqual([...back.cues].map(([k, r]) => [k, r.pri, r.sec, r.sub]), [[2, 3, 12, 0], [3, 0, 0, 4]]);
+
+  const store = new Store();
+  store.doc = load();
+  store.songIndex = 0;
+  assert.equal(store.beats().sub, 0, "none unless asked for");
+  assert.equal(store.setBeats(12, 48, 8), true);
+  assert.equal(store.setBeats(12, 48, 8), false, "nothing changed");
+  assert.equal(store.setBeats(12, 48), false, "two numbers leave the third");
+  assert.deepEqual(store.beatsAt(1), { pri: 12, sec: 48, sub: 8 });
+  store.doc.dirty = false;
+  assert.equal(store.setBeats(12, 48, 7), true, "the sub-beat alone");
+  assert.equal(store.doc.dirty, true);
+  store.setCueBeats([1], 0, 0, 4);
+  assert.deepEqual(store.beatsAt(1), { pri: 12, sec: 48, sub: 4 });
+  const again = new Document(parseTaud(await store.doc.toBytes()));
+  assert.equal(again.songSubBeat(0), 7);
+  assert.deepEqual(again.cueBeats(0, 1), { pri: 0, sec: 0, sub: 4 });
+  store.setCueBeats([1], 0, 0, 0);
+  assert.deepEqual(store.beatsAt(1), store.beats());
+});
+
+test("a sub-beat counts from its beat: triplets, a swung off-beat, and nothing when it is no shorter", () => {
+  const marks = (sub, pri = 12, sec = 48, rows = 48) =>
+    Array.from({ length: rows }, (_, r) => r).filter((r) => beatRank(r, { pri, sec, sub }) === 1);
+  assert.deepEqual(marks(8), [8, 20, 32, 44], "the off-beat of every beat, not rows 8, 16, 24");
+  assert.deepEqual(marks(4), [4, 8, 16, 20, 28, 32, 40, 44]);
+  assert.deepEqual(marks(6), [6, 18, 30, 42]);
+  assert.deepEqual(marks(0), []);
+  assert.deepEqual(marks(12), []);
+  assert.deepEqual(marks(255), []);
+  assert.deepEqual([0, 12, 47, 48].map((r) => beatRank(r, { pri: 12, sec: 48, sub: 8 })), [3, 2, 0, 3]);
+});
+
+test("Lengthen and Shorten scale the sub-beats, and the undo puts them back", () => {
+  const doc = load();
+  const store = new Store();
+  store.doc = doc;
+  store.songIndex = 0;
+  store.setBeats(6, 24, 4);
+  store.setCueBeats([1], 6, 24, 255); // none, where the song has one
+  const undo = new UndoStack(doc, () => {});
+  const plan = planLengthenSong(doc.songs[0], 2, { wide: doc.wideCells });
+  undo.apply(remapPatternsOp(0, plan.patterns, plan.cues, encodeNameTable(plan.pNam), null,
+    plan.tickRate, editorForPlan(doc, 0, plan, store.beats()), plan.bpm, plan.numVoices));
+  assert.deepEqual(store.beats(), { pri: 12, sec: 48, sub: 8 });
+  assert.ok([...doc.cueBeatsMap(0).values()].every((b) => b.sub >= b.pri), "none stays none");
+  undo.undo();
+  assert.deepEqual(store.beats(), { pri: 6, sec: 24, sub: 4 });
+  // …and a song without one gets none
+  store.setBeats(6, 24, 0);
+  undo.redo();
+  assert.equal(store.beats().pri, 12);
 });

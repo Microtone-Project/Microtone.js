@@ -11,7 +11,7 @@ import unicodedata
 
 from fontTools.ttLib import TTFont
 
-from . import assemble, cjk, symbols
+from . import assemble, cells, cjk, signs, symbols
 from .apertures import open_aperture
 from .varglyph import VarGlyph, master_glyphsets, source_glyph, bounds, translate
 from .widths import Stems, rescale, fitted_rescale, hp_capital_o, matched_weights, round_capital_d
@@ -221,10 +221,16 @@ def build_grid(cfg, sources, family, unicodes, scale, fit_margin, extra, centred
     return _finish(font, cfg, family, italic=False, fixed_pitch=True)
 
 
-def build_code(cfg, sources, italic, mono=False):
+def build_code(cfg, sources, italic, mono=False, terminal=False):
     """Motif Code: Chivo Mono with i I l narrow and M m W w wide, digits and
     punctuation on the cell. With `mono`, Motif Mono: the same face with every
-    letter left on the cell — Chivo Mono's own widths, Motif's O and zero."""
+    letter left on the cell — Chivo Mono's own widths, Motif's O and zero.
+
+    `terminal` is Motif Mono as it is released: with all a terminal draws
+    (cells.py, signs.py), and without the lü. Those are two cells wide, and
+    one such glyph is enough for Qt, and so for Konsole, to call the font
+    proportional and leave it out of the list. Microtone serves the face
+    without the terminal's thousand glyphs."""
     src = Source(sources / (ITALIC if italic else ROMAN), cfg)
     c, comp = cfg["code"], cfg["stems"]["compensate"]
     font = TTFont(src.path)
@@ -278,8 +284,20 @@ def build_code(cfg, sources, italic, mono=False):
         g = font.getBestCmap().get(cp)
         if g and font["glyf"][g].numberOfContours == 0:
             font["hmtx"][g] = (0, 0)
-    extra = drawn(cfg, src, symbols.SINGLE_CELL_MUSIC) + lu(src, cfg, 600)
-    _add(font, extra)
+    extra = drawn(cfg, src, symbols.SINGLE_CELL_MUSIC)
+    if terminal:
+        hhea, have = font["hhea"], font.getBestCmap()
+        cell, dots = cells.build_cells(src.stems, cfg["terminal"], hhea.ascent, hhea.descent)
+        # What Chivo has stays Chivo's.
+        extra += [vg for vg in cell + signs.build_signs(src, cfg) if vg.unicode not in have]
+        _add(font, extra)
+        _add_composites(font, dots)
+        _on_the_cell(font, src)
+        # One cell height in every program: Windows' own console measures a
+        # line by the win metrics, which Chivo sets to its tallest accents.
+        font["OS/2"].usWinAscent, font["OS/2"].usWinDescent = hhea.ascent, -hhea.descent
+    else:
+        _add(font, extra + lu(src, cfg, 600))
     family = "Motif Mono" if mono else "Motif Code"
     return _finish(font, cfg, family, italic=italic, fixed_pitch=mono, features=features)
 
@@ -365,6 +383,40 @@ def _add(font, glyphs):
     cmap = dict(font.getBestCmap())
     cmap.update({vg.unicode: vg.name for vg in glyphs if vg.unicode is not None})
     assemble.set_cmap(font, cmap)
+
+
+def _on_the_cell(font, src):
+    """Every glyph 600 units wide or, a combining mark, none, at every weight.
+    Chivo has a few others without a character of their own: parts of accented
+    letters, whose advance nobody reads, and the acute that Polish text puts
+    for ´, which does move what follows it."""
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    for variations in font["gvar"].variations.values():
+        for v in variations:  # the last four points are the glyph's edges: its advance
+            v.coordinates[-4:] = [(0, 0)] * 4
+    parts = {c.glyphName for g in font.getGlyphOrder() if glyf[g].isComposite() for c in glyf[g].components}
+    for name in font.getGlyphOrder():
+        advance, lsb = hmtx[name]
+        if advance in (0, cells.W):
+            continue
+        if name in parts:
+            hmtx[name] = (cells.W, lsb)
+        else:
+            vg = src.glyph(name)
+            assemble.put_glyph(font, VarGlyph(name, cells.W, {
+                t: translate(ol, (cells.W - advance) / 2, 0) for t, ol in vg.masters.items()}))
+
+
+def _add_composites(font, table):
+    """{code point: (name of a glyph, [(dx, dy), …])}: that glyph repeated."""
+    order = font.getGlyphOrder()
+    names = {cp: cells.glyph_name(cp) for cp in table}
+    order += names.values()
+    font.setGlyphOrder(order)
+    font["glyf"].glyphOrder = order
+    for cp, (part, at) in table.items():
+        assemble.put_composite(font, names[cp], part, at)
+    assemble.set_cmap(font, {**font.getBestCmap(), **names})
 
 
 def _finish(font, cfg, family, italic, fixed_pitch, features=()):

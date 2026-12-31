@@ -34,7 +34,7 @@ const VAR_KEYS = {
   // lamps and its latched over-scale tip (item 178).
   errFg: "--err-fg", errBg: "--err-bg",
   // canvas: grids
-  cvBg: "--cv-bg", rowBeat: "--cv-row-beat", rowBar: "--cv-row-bar",
+  cvBg: "--cv-bg", rowSub: "--cv-row-sub", rowBeat: "--cv-row-beat", rowBar: "--cv-row-bar",
   playhead: "--cv-playhead", cursor: "--cv-cursor", caret: "--cv-caret",
   caretNav: "--cv-caret-nav", cueLine: "--cv-cue-line", colPan: "--cv-col-pan",
   sel: "--cv-sel", ditto: "--cv-ditto",

@@ -16,7 +16,7 @@ from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import newTable
 from fontTools.ttLib.tables import ttProgram
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
-from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent, GlyphCoordinates
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib.hvar import add_HVAR
 
@@ -82,6 +82,27 @@ def put_glyph(font, vg):
             tv.optimize(GlyphCoordinates(coords + phantoms), ends)
             variations.append(tv)
     gvar.variations[vg.name] = variations
+
+
+def put_composite(font, name, part, at):
+    """Write a glyph that is `part` repeated at each (dx, dy) of `at`, on the
+    same advance. It varies as the part does; with no places it is blank."""
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    g = Glyph()
+    if at:
+        g.numberOfContours = -1
+        g.components = []
+        for dx, dy in at:
+            c = GlyphComponent()
+            c.glyphName, c.x, c.y = part, dx, dy
+            c.flags = 0x0004 | 0x0002  # ROUND_XY_TO_GRID, ARGS_ARE_XY_VALUES
+            g.components.append(c)
+    else:
+        g.numberOfContours = 0
+    glyf.glyphs[name] = g
+    g.recalcBounds(glyf)
+    hmtx.metrics[name] = (hmtx[part][0], g.xMin if at else 0)
+    font["gvar"].variations[name] = []
 
 
 def set_cmap(font, mapping):

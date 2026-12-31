@@ -152,7 +152,7 @@ export const ICON = {
   /** …and shorten it: two rows far apart, the arrows closing in. */
   songShorten: SVG(rowBar(2) + rowBar(18) +
     '<path d="M12 7.5v3M9.5 8 12 10.5 14.5 8M12 16.5v-3M9.5 16 12 13.5l2.5 2.5"/>'),
-  /** Row highlights: the beat and bar banding the trough is read against. */
+  /** Row highlights: the banding the trough is read against. */
   beats: SVG(
     '<rect x="2.5" y="2.5" width="19" height="4" rx="1.2" fill="currentColor" stroke="none"/>' +
     '<path d="M4 9.5h16M4 13h16"/>' +

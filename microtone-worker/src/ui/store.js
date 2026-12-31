@@ -378,25 +378,27 @@ export class Store {
     const song = this.beats();
     const own = cue === null || cue === undefined || !this.doc ? null : this.doc.cueBeats(this.songIndex, cue);
     if (!own) return song;
-    return { pri: own.pri || song.pri, sec: own.sec || song.sec };
+    return { pri: own.pri || song.pri, sec: own.sec || song.sec, sub: own.sub || song.sub };
   }
 
   /** Give cues `cues` row highlights of their own (0: the song's). Saved with
    *  the song, no undo step, as the song's own are. True when it changed. */
-  setCueBeats(cues, pri, sec) {
+  setCueBeats(cues, pri, sec, sub = 0) {
     if (!this.doc) return false;
-    if (!this.doc.setCueBeats(this.songIndex, cues, pri, sec)) return false;
+    if (!this.doc.setCueBeats(this.songIndex, cues, pri, sec, sub)) return false;
     this.emit("edit");
     this.emit("status");
     return true;
   }
 
-  /** Row-highlight divisions from the song's sMet (defaults 4/16). */
+  /** The song's row highlights: `pri` rows to a beat and `sec` to a bar (sMet,
+   *  4/16 by default), `sub` to a sub-beat (sEdt, none by default). */
   beats() {
     const sm = this.doc?.meta.songMeta[this.songIndex];
     return {
       pri: sm?.beatPri > 0 ? sm.beatPri : 4,
       sec: sm?.beatSec > 0 ? sm.beatSec : 16,
+      sub: this.doc?.songSubBeat(this.songIndex) ?? 0,
     };
   }
 
@@ -404,22 +406,25 @@ export class Store {
    * Change them (item 136.1). They are sMet fields, so this is document
    * metadata — but like the notation selector and the song names it is written
    * straight rather than through the undo stack: sMet is regenerated wholesale
-   * at save time (Document._rebuildSMet) and has no op of its own.
+   * at save time (Document._rebuildSMet) and has no op of its own. The sub-beat
+   * is sEdt's, written the same way; `sub` undefined leaves it.
    *
    * Returns true when something changed, so a caller can skip the repaint.
    */
-  setBeats(pri, sec) {
+  setBeats(pri, sec, sub) {
     const doc = this.doc;
     if (!doc) return false;
     const sm = doc.meta.songMeta[this.songIndex] ??
       (doc.meta.songMeta[this.songIndex] =
         { notation: 120, beatPri: 4, beatSec: 16, name: "", composer: "", copyright: "" });
     const p = clampByte(pri), s = clampByte(sec);
-    if (sm.beatPri === p && sm.beatSec === s) return false;
-    sm.beatPri = p;
-    sm.beatSec = s;
-    doc.smetEdited = true;
-    doc.dirty = true;
+    const subMoved = sub !== undefined && doc.setSongSubBeat(this.songIndex, sub);
+    if (sm.beatPri !== p || sm.beatSec !== s) {
+      sm.beatPri = p;
+      sm.beatSec = s;
+      doc.smetEdited = true;
+      doc.dirty = true;
+    } else if (!subMoved) return false;
     this.emit("edit");   // the two grids band their rows on these
     this.emit("status"); // …and the file is now unsaved
     return true;

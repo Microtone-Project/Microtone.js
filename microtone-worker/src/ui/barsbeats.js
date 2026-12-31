@@ -13,6 +13,18 @@ export function barsBeats(pos) {
   return { bar, beat: Math.floor(inBar / pos.pri) + 1, sub: (inBar % pos.pri) + 1 };
 }
 
+/** What row `row` of a cue is under its highlights {pri, sec, sub}: 3 a bar's
+ *  first row, 2 a beat's, 1 a sub-beat's, 0 none of them (the Timeline's and the
+ *  Patterns view's banding). A sub-beat is counted from the first row of its BEAT,
+ *  so one that does not divide the beat marks a swung off-beat (8 rows of 12)
+ *  instead of drifting; one as long as the beat marks nothing. */
+export function beatRank(row, { pri, sec, sub }) {
+  if (row % sec === 0) return 3;
+  const inBeat = row % pri;
+  if (inBeat === 0) return 2;
+  return sub > 0 && inBeat % sub === 0 ? 1 : 0;
+}
+
 /** The player's beat reading, `beat.sub`: the subdivision zero-padded to as
  *  many digits as its largest (`pri`) has, so 1.01 … 1.09 1.10 sort and read
  *  as the decimals they look like. */

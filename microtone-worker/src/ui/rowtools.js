@@ -23,6 +23,7 @@ import {
 import { compositeOp, remapPatternsOp, setLaneModeOp } from "../doc/ops.js";
 import { encodeNameTable } from "../doc/cleanup.js";
 import { NUM_CUES, NUM_CUES_64 } from "../../core/format/taud-const.js";
+import { NO_SUB_BEAT } from "../../core/format/song-editor-section.js";
 
 /**
  * The trough menu's first row: what can be done to the rows themselves.
@@ -76,8 +77,8 @@ export function canSplitAt(song, row) {
   return !!song && splitPointAt(song, row) !== null;
 }
 
-/** …and its third: the beat/bar divisions (item 136.1) — the Project tab has
- *  the same two numbers; this is the one that is where you are looking when you
+/** …and its third: the beat, bar and sub-beat (item 136.1) — the Project tab has
+ *  the same numbers; this is the one that is where you are looking when you
  *  notice the banding is wrong — beside songItems() below. */
 export function beatItems() {
   return [
@@ -296,7 +297,7 @@ export function cuesOfRows(store, row0, row1) {
  * A cue's own row highlights (item 388): a part in another metre — a bar of
  * 3/4 in a song in 4/4, a cue written in triplets — banded as it is written.
  * Kept with the song (sEdt), applied to every cue given; unticked, the cues
- * follow the song's two numbers again. Display only, as the song's are.
+ * follow the song's numbers again. Display only, as the song's are.
  */
 export async function cueBeatsDialog(store, cues) {
   if (!store.doc || cues.length === 0) return false;
@@ -313,20 +314,25 @@ export async function cueBeatsDialog(store, cues) {
         enabledWhen: { field: "own", is: true } },
       { name: "sec", label: t("rows.beatSec"), type: "number", value: cur.sec, min: 1, max: 255,
         enabledWhen: { field: "own", is: true } },
+      // one no shorter than the beat marks nothing: it reads as none
+      { name: "sub", label: t("rows.beatSub"), type: "number", value: cur.sub < cur.pri ? cur.sub : 0, min: 0, max: 255,
+        hint: t("rows.beatSubTitle"), enabledWhen: { field: "own", is: true } },
     ],
     okLabel: t("common.apply"),
   });
   if (!result) return false;
   if (!result.own) return store.setCueBeats(cues, 0, 0);
-  const clamp = (v) => Math.min(255, Math.max(1, parseInt(v || "0", 10) || 1));
-  return store.setCueBeats(cues, clamp(result.pri), clamp(result.sec));
+  const clamp = (v, min) => Math.min(255, Math.max(min, parseInt(v || "0", 10) || min));
+  // a cue's 0 is the song's: none has to be said where the song has one
+  const sub = clamp(result.sub, 0) || (store.beats().sub ? NO_SUB_BEAT : 0);
+  return store.setCueBeats(cues, clamp(result.pri, 1), clamp(result.sec, 1), sub);
 }
 
 /**
- * The row-highlight divisions (item 136.1): how many rows to a beat, and how
- * many to a bar. They are the song's own sMet fields — 4 and 16 when the file
- * says nothing — and they only change how the grids are BANDED; nothing about
- * playback reads them.
+ * The row-highlight divisions (item 136.1): how many rows to a beat, to a bar
+ * and to a sub-beat (none unless asked for). They are the song's own — 4 and 16
+ * when the file says nothing — and they only change how the grids are BANDED;
+ * nothing about playback reads them.
  */
 export async function beatsDialog(store) {
   const cur = store.beats();
@@ -336,9 +342,12 @@ export async function beatsDialog(store) {
     fields: [
       { name: "pri", label: t("rows.beatPri"), type: "number", value: cur.pri, min: 1, max: 255 },
       { name: "sec", label: t("rows.beatSec"), type: "number", value: cur.sec, min: 1, max: 255 },
+      { name: "sub", label: t("rows.beatSub"), type: "number", value: cur.sub, min: 0, max: 255,
+        hint: t("rows.beatSubTitle") },
     ],
     okLabel: t("common.apply"),
   });
   if (!result) return false;
-  return store.setBeats(parseInt(result.pri || "0", 10), parseInt(result.sec || "0", 10));
+  const n = (v) => parseInt(v || "0", 10);
+  return store.setBeats(n(result.pri), n(result.sec), n(result.sub));
 }

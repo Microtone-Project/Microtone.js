@@ -602,8 +602,8 @@ lane (**Shift+click** extends one); right-click it for the row commands:
 | **Patterns above** / **Patterns below** | Insert an empty pattern on every lane — a blank cue as long as the one you clicked — without moving anything |
 | **Split here** | Cut the cue in two at the clicked row, without moving a note of the song |
 | **Cut here** | The same cut, with the whole song below it re-barred to follow |
-| **Row highlights** | How many rows to a beat and to a bar |
-| **Cue highlights** | The same two numbers for the cues the band covers alone |
+| **Row highlights** | How many rows to a beat, to a bar and to a sub-beat |
+| **Cue highlights** | The same three numbers for the cues the band covers alone |
 
 Insert and delete act on the **whole song**, every lane at once, in one
 **Ctrl+Z**.
@@ -674,15 +674,25 @@ when you only want one section to end early.
 
 **Row highlights** are the song's own **rows per beat** and **rows per bar**,
 4 and 16 unless the file says otherwise. They only decide how the Timeline and
-Patterns grids are banded; nothing about playback reads them. The same two
+Patterns grids are banded; nothing about playback reads them. The same
 numbers are on the [Project](#project-f7) tab.
+
+**Rows per sub-beat** adds a third, fainter band inside the beat. It is counted
+from the first row of **each beat**, so it can mark a swung off-beat as well as
+an even division. In a song with 12 rows to a beat:
+
+- **8** marks the off-beat of a triplet swing, and **7** that of a lighter one.
+- **6** marks the straight half of the beat.
+- **4** marks the triplets, and **3** the four quarters of the beat.
+- **0**, which every song starts with, marks nothing.
 
 A cue in another metre — a bar of 3/4 in a song in 4/4, a passage in triplets —
 can have highlights of its own: **Cue highlights** on the row menu, or on the
 command columns' right-click menu in the [Cues](#cues-f2) view, sets them for
 every cue the band or block covers, and unticking **Highlights of its own**
-gives them the song's again. Leave one of the two numbers as the song's and only
-the other changes. The Patterns view bands a pattern by the first cue that
+gives them the song's again. Leave a number as the song's and only the others
+change; a sub-beat of **0** there is none for those cues, whatever the song's is.
+The Patterns view bands a pattern by the first cue that
 places it. They are saved with the song.
 
 ### The marker
@@ -1264,7 +1274,7 @@ turning round.
 **Shift+Ctrl+arrows** jump rather than step:
 
 - **Shift+Ctrl+←** / **Shift+Ctrl+→** — to the previous / next lane (in Patterns, the next column). Add **Alt** for four at a time.
-- **Shift+Ctrl+↑** / **Shift+Ctrl+↓** — to the previous / next **beat**, the rows the grid highlights. From between two beats, up lands on the start of the beat you are in, so the cursor always comes back onto the grid.
+- **Shift+Ctrl+↑** / **Shift+Ctrl+↓** — to the previous / next **beat**, by the song's **Rows per beat** (or the cue's own). From between two beats, up lands on the start of the beat you are in, so the cursor always comes back onto the grid.
 - **Shift+Ctrl+Alt+↑** / **Shift+Ctrl+Alt+↓** — to the start of the previous / next cue on the Timeline, or row 0 of the previous / next pattern in Patterns. Going up from the middle of one lands on its own start first.
 
 ### Undo and redo
@@ -3022,7 +3032,7 @@ every song, and the tab says which of the two is in the way.
 Then the per-song properties, applied live to playback:
 
 - **BPM** (25–1048) and **Speed** (ticks per row, 1–127).
-- **Rows per beat** and **Rows per bar** — the row highlighting the grids are banded with (display only). Also on the Timeline trough's right-click menu, see [The row trough](#the-row-trough).
+- **Rows per beat**, **Rows per bar** and **Rows per sub-beat** — the row highlighting the grids are banded with (display only). Also on the Timeline trough's right-click menu, see [The row trough](#the-row-trough).
 - **Global volume** and **Mixing volume** (0–255).
 - **Tone-slide mode** — Linear pitch (slides in note words), Amiga period, or Linear frequency.
 - **Interpolation** — Hermite (smooth, a little bright, the default), None (ZOH), Amiga 500, Amiga 1200, SNES gaussian, NES DPCM.
@@ -3515,6 +3525,8 @@ At the top, **Listen with** chooses what the **Listen** buttons sound: a plain t
 ### Calculate
 
 Type a sum, or press it on the keypad; the answer is worked out as you type. **Enter** or **=** puts it on the tape above, and the next sign carries on from it (**Ans**). Click a line of the tape to bring it back, or its answer to use the answer.
+
+**C** (or **Esc**) clears the line. Once the line is empty the key turns to **AC**, which clears the last answer (**Ans**) too. The tape stays until you press **Clear the tape** under it.
 
 - **Fractions stay fractions**: `3/2 × 5/4` is `15/8`. A sum with a decimal point in it answers in decimals. **Fraction**, **Decimal** and **Factors** under the answer write it the other way: `81/80` in factors is 3⁴ ÷ (2⁴ × 5).
 - `/` is a fraction's bar and binds tighter than `×` and `÷`: `15/8 ÷ 5/4` is `3/2`. A ratio with a colon binds tighter still: `3:2^12` is (3/2)^12, where `3/2^12` is 3/(2^12).

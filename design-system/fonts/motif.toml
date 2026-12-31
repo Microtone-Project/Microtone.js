@@ -4,8 +4,8 @@
 # The fonts land in core/fonts/ (what both sites serve) and a proof
 # sheet of every variant in build/proof/.
 
-version = "1.006"
-date = "2026-10-28"   # stamped into the fonts, so a rebuild is byte-for-byte repeatable
+version = "1.007"
+date = "2026-12-31"   # stamped into the fonts, so a rebuild is byte-for-byte repeatable
 
 # ── the two numbers ─────────────────────────────────────────────────────────
 
@@ -36,6 +36,16 @@ hyphen = 400          # units: the hyphen's length (Chivo's is 253; + and = are 
 endash = 512          # …the en dash's (Chivo's 400), so the three dashes stay apart
 emdash = 640          # …the em dash's (Chivo's 600, edge to edge)
 emdash_advance = 750  # …on a cell this wide, like M and W
+
+[terminal]            # "Motif Mono" as it is released: what a terminal draws besides text
+line = 0.80           # a light box line against the letters' horizontal bars
+heavy = 2.0           # …and a heavy one against a light one
+double = 190          # units between the middles of a double's two lines, the same at every weight,
+                      # so that a bold corner meets a regular side
+overlap = 25          # units that lines and blocks reach past the cell, so that no seam shows (at 10 one does)
+overlap_down = 80     # …and that upright lines reach above and below it: xterm sets its rows a pixel or two apart
+braille = [110, 170, 240]   # a braille dot's width at Motif's Thin, Medium and Black masters
+weight = 0.90         # the strokes of arrows and signs against the letters' stems (Chivo's + is ~1)
 
 [stems]
 compensate = 1.0      # 1: a widened or narrowed glyph keeps its stems' thickness; 0: plain stretch

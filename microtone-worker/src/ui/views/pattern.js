@@ -49,6 +49,7 @@ import {
 import { t } from "../i18n.js";
 import { lyricContinues } from "../../doc/lyrics.js";
 import { cellNotation, entryNotation, patternLane, patternCue, transposeNotations } from "../notationat.js";
+import { beatRank } from "../barsbeats.js";
 import { setIconLabel } from "../icons.js";
 import { uiDpr, localPoint } from "../zoom.js";
 
@@ -1119,22 +1120,20 @@ class PatternPane {
     }), store.pitchPreset)) : null;
     const fxPal = { op: C.fxOp, a1: C.fxA1, a2: C.fxA2, a3: C.fxA3, dim: C.dim, ext: C.fxExt };
     const sb = this.selRowBounds(); // row-range selection (or null)
-    // primary/secondary divisions: those of the cue that first places this
-    // pattern (its own, item 388), else the song's sMet
+    // the row highlights: those of the cue that first places this pattern (its
+    // own, item 388), else the song's
     const beats = store.beatsAt(patternCue(store, this.patIdx));
     const paneLane = patternLane(store, this.patIdx); // whose notation (item 374)
     for (let r = 0; r < vis; r++) {
       const row = this.scrollRow + r;
       if (row > 63) break;
       const y = r * ROW_H;
+      const rank = beatRank(row, beats);
       if (row === playRow) {
         ctx.fillStyle = C.playhead;
         ctx.fillRect(0, y, W, ROW_H);
-      } else if (row % beats.sec === 0) {
-        ctx.fillStyle = C.rowBar;
-        ctx.fillRect(0, y, W, ROW_H);
-      } else if (row % beats.pri === 0) {
-        ctx.fillStyle = C.rowBeat;
+      } else if (rank) {
+        ctx.fillStyle = rank === 3 ? C.rowBar : rank === 2 ? C.rowBeat : C.rowSub;
         ctx.fillRect(0, y, W, ROW_H);
       }
       // Layers: cursor-row bar, then the block selection, then the caret — a
@@ -1160,8 +1159,7 @@ class PatternPane {
         ctx.fillStyle = (store.record && active) ? C.caret : C.cursor;
         ctx.fillRect(x0 + cpos * CHAR_W - 1, y, cw * CHAR_W + 2, ROW_H);
       }
-      ctx.fillStyle = row % beats.sec === 0 ? C.accent
-        : row % beats.pri === 0 ? C.fg : C.dim;
+      ctx.fillStyle = [C.dim, C.fg2, C.fg, C.accent][rank];
       ctx.fillText(row.toString(16).toUpperCase().padStart(2, "0"), 8, y + ROW_H / 2);
 
       // Absolute-pitch plot (item 198.5), behind the note and instrument

@@ -40,7 +40,7 @@ import {
 } from "../../core/format/lane-section.js";
 import {
   SONG_EDITOR_FOURCC, parseSongEditorSection, buildSongEditorSection, songEditorCopy,
-  editorMarker, setEditorMarker, remapEditorCues, EDITOR_FLAG_BEATS,
+  editorMarker, setEditorMarker, editorSubBeat, setEditorSubBeat, remapEditorCues, EDITOR_FLAG_BEATS,
 } from "../../core/format/song-editor-section.js";
 import {
   INTN_FOURCC, INTN_FOLLOW, parseInstNotationSection, buildInstNotationSection, instNotationGuard,
@@ -268,6 +268,9 @@ export function scaleBeat(v, { mul = 0, div = 0 } = {}) {
   if (div) return Math.max(1, Math.round(v / div));
   return v;
 }
+
+/** A row highlight as its byte: 0 (unset, none) to 255. */
+const beatByte = (v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
 
 /** Who saves: {app, version}, which toSaveBytes writes into every file (§9.24)
  *  — null, and files say nothing, until the app has told it (app.js; the
@@ -1157,28 +1160,37 @@ export class Document {
     });
   }
 
-  /** Cue `cue`'s own row highlights {pri, sec} (0 = the song's), or null. */
+  /** Song `song`'s sub-beat row highlight: rows to a sub-beat, counted from
+   *  each beat's first row (0: none). Its beat and bar are sMet's, which has no
+   *  room for a third. */
+  songSubBeat(song) {
+    return editorSubBeat(this._editorMap().get(song));
+  }
+  setSongSubBeat(song, rows) {
+    return this._editSongEditor(song, (e) => setEditorSubBeat(e, beatByte(rows)));
+  }
+
+  /** Cue `cue`'s own row highlights {pri, sec, sub} (0 = the song's), or null. */
   cueBeats(song, cue) {
     const r = this._editorMap().get(song)?.cues.get(cue);
-    return r && (r.pri || r.sec) ? { pri: r.pri, sec: r.sec } : null;
+    return r && (r.pri || r.sec || r.sub) ? { pri: r.pri, sec: r.sec, sub: r.sub } : null;
   }
-  /** Every cue of song `song` with highlights of its own: Map<cue, {pri, sec}>. */
+  /** Every cue of song `song` with highlights of its own: Map<cue, {pri, sec, sub}>. */
   cueBeatsMap(song) {
     const out = new Map();
     for (const [cue, r] of this._editorMap().get(song)?.cues ?? []) {
-      if (r.pri || r.sec) out.set(cue, { pri: r.pri, sec: r.sec });
+      if (r.pri || r.sec || r.sub) out.set(cue, { pri: r.pri, sec: r.sec, sub: r.sub });
     }
     return out;
   }
   /** Give cues `cues` highlights of their own (0 or null: the song's). */
-  setCueBeats(song, cues, pri, sec) {
-    const p = Math.max(0, Math.min(255, Math.round(pri || 0)));
-    const q = Math.max(0, Math.min(255, Math.round(sec || 0)));
+  setCueBeats(song, cues, pri, sec, sub = 0) {
+    const p = beatByte(pri), q = beatByte(sec), u = beatByte(sub);
     return this._editSongEditor(song, (e) => {
       for (const cue of cues) {
         const r = e.cues.get(cue);
-        if (p === 0 && q === 0 && !r?.rest?.some((b) => b !== 0)) e.cues.delete(cue);
-        else e.cues.set(cue, { pri: p, sec: q, rest: r?.rest ?? new Uint8Array(0) });
+        if (p === 0 && q === 0 && u === 0 && !r?.rest?.some((b) => b !== 0)) e.cues.delete(cue);
+        else e.cues.set(cue, { pri: p, sec: q, sub: u, rest: r?.rest ?? new Uint8Array(0) });
       }
     });
   }
@@ -1201,12 +1213,15 @@ export class Document {
     this.setSection(SONG_EDITOR_FOURCC, buildSongEditorSection(next));
   }
 
-  /** Lengthen/Shorten song (item 423): every cue's own row highlights scaled
-   *  ({mul} or {div}, scaleBeat) and the marker moved to `marker` (an
-   *  absolute row; undefined leaves it, null clears it). */
+  /** Lengthen/Shorten song (item 423): every cue's own row highlights, and the
+   *  song's sub-beat, scaled ({mul} or {div}, scaleBeat) and the marker moved
+   *  to `marker` (an absolute row; undefined leaves it, null clears it). */
   reshapeSongEditor(song, scale, marker) {
     return this._editSongEditor(song, (e) => {
-      if (scale) for (const r of e.cues.values()) { if (r.pri) r.pri = scaleBeat(r.pri, scale); if (r.sec) r.sec = scaleBeat(r.sec, scale); }
+      if (scale) {
+        for (const r of e.cues.values()) for (const k of ["pri", "sec", "sub"]) if (r[k]) r[k] = scaleBeat(r[k], scale);
+        if (editorSubBeat(e)) setEditorSubBeat(e, scaleBeat(editorSubBeat(e), scale));
+      }
       if (marker !== undefined && editorMarker(e) !== null) setEditorMarker(e, marker);
     });
   }

@@ -320,6 +320,8 @@ export class ProjectView {
     lanesRow.title = t("proj.lanesTitle");
 
     const beats = this.store.beats();
+    const subRow = num(t("rows.beatSub"), beats.sub, 0, 255, (v) => this.setBeats(beats.pri, beats.sec, v));
+    subRow.title = t("rows.beatSubTitle");
     const grid = document.createElement("div");
     grid.className = "inst-grid";
     grid.append(
@@ -329,11 +331,12 @@ export class ProjectView {
       lanesRow,
       num(t("proj.bpm"), song.bpm, BPM_MIN, BPM_MAX, (v) => this.op("bpm", v)),
       num(t("proj.speedTicks"), song.tickRate, 1, 127, (v) => this.op("tickRate", v)),
-      // Row highlighting (item 136.1) — the grids' beat/bar banding. Display
-      // only: nothing about playback reads these, which is why they are plain
-      // sMet writes rather than song scalars with an op behind them.
+      // Row highlighting (item 136.1) — the grids' beat, bar and sub-beat
+      // banding. Display only: nothing about playback reads these, which is why
+      // they are plain writes rather than song scalars with an op behind them.
       num(t("rows.beatPri"), beats.pri, 1, 255, (v) => this.setBeats(v, beats.sec)),
       num(t("rows.beatSec"), beats.sec, 1, 255, (v) => this.setBeats(beats.pri, v)),
+      subRow,
       num(t("proj.globalVolume"), song.globalVolume, 0, 255, (v) => this.op("globalVolume", v)),
       num(t("proj.mixingVolume"), song.mixingVolume, 0, 255, (v) => this.op("mixingVolume", v)),
       sel(t("proj.toneSlideMode"), song.globalFlags & 3, [
@@ -750,11 +753,11 @@ export class ProjectView {
     this.changeSongMeta({ name: raw }, index);
   }
 
-  /** Row highlighting (item 136.1): rows per beat / per bar. Same two numbers
+  /** Row highlighting (item 136.1): rows per beat, bar, sub-beat. The numbers
    *  the Timeline trough's own menu edits — the store owns the write so the two
    *  routes cannot drift. */
-  setBeats(pri, sec) {
-    if (this.store.setBeats(pri, sec)) this.refresh();
+  setBeats(pri, sec, sub) {
+    if (this.store.setBeats(pri, sec, sub)) this.refresh();
   }
 
   /** Change the song's display notation only — does NOT move any notes. */

@@ -1257,7 +1257,7 @@ Per-song display metadata. Repetition of:
 | `Byte[*]` | Composer, NUL-terminated, UTF-8 |
 | `Byte[*]` | Copyright, NUL-terminated, UTF-8 |
 
-The beat divisions drive a tracker's row banding and are purely cosmetic. The **notation index** selects how note words are *displayed* — it never changes pitch. Registered values:
+The beat divisions drive a tracker's row banding and are purely cosmetic; a third one, inside the beat, is in [§9.21](#9-21-sedt-song-editor-state). The **notation index** selects how note words are *displayed* — it never changes pitch. Registered values:
 
 | Index | Notation |
 |---|---|
@@ -1953,7 +1953,7 @@ An entry with a reserved bit set has a meaning a reader cannot know: it **MUST**
 
 ### 9.21 `sEdt` — song editor state
 
-Per-song state of the editor: where its marker is, what its transport readout counts in, and the row highlights of cues that band their rows their own way. Like `sLan` ([§9.19](#9-19-slan-lane-settings)) it never changes how the song plays, and a player **MUST** ignore it. Repetition of:
+Per-song state of the editor: where its marker is, what its transport readout counts in, its sub-beat row highlight, and the row highlights of cues that band their rows their own way. Like `sLan` ([§9.19](#9-19-slan-lane-settings)) it never changes how the song plays, and a player **MUST** ignore it. Repetition of:
 
 | Type | Field |
 |---|---|
@@ -1970,7 +1970,7 @@ The fixed block:
 | Offset | Type | Field |
 |---|---|---|
 | 0 | `U8` | Flags: bit 0 = a **marker** is set, at offset 4; bit 1 = the transport counts **bars and beats** (else cues and rows); bits 2…7 **RESERVED** |
-| 1 | `U8` | **RESERVED** |
+| 1 | `U8` | Sub-beat row highlight of the song — rows to a sub-beat; 0 = none |
 | 2 | `U16` | **RESERVED** |
 | 4 | `U32` | The marker: an absolute row of the song, counted from the first row of cue 0 down the cues in order; read only while flags bit 0 is set |
 
@@ -1981,11 +1981,14 @@ A cue record:
 | 0 | `U16` | Cue index |
 | 2 | `U8` | Primary row highlight of this cue — rows to a beat; 0 = the song's ([§9.6](#9-6-smet-song-metadata-table)) |
 | 3 | `U8` | Secondary row highlight of this cue — rows to a bar; 0 = the song's |
-| 4 | `Byte[s − 4]` | **RESERVED** |
+| 4 | `U8` | Sub-beat row highlight of this cue; 0 = the song's. Present where *s* is 5 or more |
+| 5 | `Byte[s − 5]` | **RESERVED** |
 
 A cue's highlights band its rows in place of the song's, each division on its own, and a count of bars and beats counts that cue's rows by them. They are display only, as the song's are.
 
-The fixed block's size and the record size are the room to grow. A reader **MUST** read a field beyond *f* or *s* as zero, **MUST** skip an entry whose parts do not fit in its size, and **MUST** take the first of two records naming one cue. An editor that rewrites an entry **SHOULD** keep the bytes it does not know, and one that inserts, removes or moves cues **SHOULD** move their records with them. A writer **SHOULD** write *f* = 8 and *s* = 4, **SHOULD** leave out a record whose fields are all zero, and **SHOULD** omit an entry that says nothing, and the section when every entry does.
+The **sub-beat** is counted from the first row of each beat, not from the first row of the cue: with 12 rows to a beat, 4 marks rows 4 and 8 of every beat, its triplets, and 8 marks row 8 of every beat, a swung off-beat. Rows that start a beat or a bar are banded as such. A sub-beat no shorter than the beat marks nothing, so 255 in a cue record gives that cue none in a song that has one.
+
+The fixed block's size and the record size are the room to grow. A reader **MUST** read a field beyond *f* or *s* as zero, **MUST** skip an entry whose parts do not fit in its size, and **MUST** take the first of two records naming one cue. An editor that rewrites an entry **SHOULD** keep the bytes it does not know, and one that inserts, removes or moves cues **SHOULD** move their records with them. A writer **SHOULD** write *f* = 8 and *s* = 4, or 5 when a cue has a sub-beat of its own, **SHOULD** leave out a record whose fields are all zero, and **SHOULD** omit an entry that says nothing, and the section when every entry does.
 
 ### 9.22 `IRel` — release triggers
 
@@ -2398,3 +2401,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-22 | `xVer` — the application that last saved the file, and its version ([§9.24](#9-24-xver-saving-application)), so that a reader that fails on a file can say it comes from a later version. Nothing a player reads changed |
 | 2026-12-23 | `IMod` — lane controllers ([§9.25](#9-25-imod-lane-controllers), [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers)): the values of a lane's controllers at which a layer or a release sounds, and what the controllers move; the ninth Project-Data section a player must honour. Six effect commands set the controllers, `!`, `#`, `$`, `%`, `@` and `^`, in opcode bytes that were unassigned (`$A1`, `$A3`, `$A4`, `$A5`, `$C0`, `$DE`). A file without the section or the commands is unchanged |
 | 2026-12-28 | `PEfc` — effectors ([§9.26](#9-26-pefc-effectors), [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors)): what the commands `a`…`z` do, a chord, a table of steps, echoes and what an argument moves; the tenth Project-Data section a player must honour. Its commands take the opcode bytes `$E1`…`$FA`, which were unassigned. A file without the section or the commands is unchanged |
+| 2026-12-31 | `sEdt`: a **sub-beat** row highlight ([§9.21](#9-21-sedt-song-editor-state)), the song's in the fixed block's byte 1 and a cue's in a fifth byte of its record, both reserved before. Players are unaffected |

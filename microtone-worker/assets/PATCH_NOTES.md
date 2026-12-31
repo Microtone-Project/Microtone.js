@@ -4,6 +4,20 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 6.0.2 (2026-12-31)
+
+**The calculator's clear key works as a real calculator's does**: it says **C** or **AC**, whichever it would do now.
+
+- **C** clears the line. Once the line is empty the key turns to **AC**, which clears the last answer (**Ans**) too.
+- **Esc** does the same as the key. Held down, it only clears the line.
+- The tape stays through both: **Clear the tape** under it is still the way to empty it.
+
+**Swung songs can have their off-beats marked in the grids**: a third row highlight, fainter than the beat's and the bar's, bands the rows inside a beat.
+
+- Set **Rows per sub-beat** in **Row highlights** (right-click the row numbers) or on the Project tab. It is counted from the start of each beat: with 12 rows to a beat, 8 marks a swung off-beat, 4 the triplets and 6 the straight half.
+- A cue can have a sub-beat of its own, in **Cue highlights**.
+- It starts at 0, none, so your songs look as they did until you set it.
+
 ## Version 6.0.1 (2026-12-30)
 
 **Scream Tracker 3 modules sound closer to the original**: the import of `.s3m` files was checked again against Scream Tracker 3.21 itself, and six differences are gone.

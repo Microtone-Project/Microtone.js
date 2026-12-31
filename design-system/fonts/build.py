@@ -49,6 +49,18 @@ def save(font, file_stem, label):
     return ttf
 
 
+def save_terminal(cfg, italic):
+    """Motif Mono as ../motif-code releases it, for looking at: the apps do
+    not serve it, so it goes into build/ alone."""
+    font = faces.build_code(cfg, SOURCES, italic, mono=True, terminal=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
+    ttf = BUILD / f"motif-mono-terminal{'-italic' if italic else ''}.ttf"
+    font.save(ttf)
+    print(f"  Motif Mono for terminals{', italic' if italic else ''}: {len(font.getGlyphOrder())} glyphs → "
+          f"{ttf.relative_to(HERE)}")
+    return ttf
+
+
 def write_note_widths(cfg):
     """Motif Notes' widths for the painters, in Motif Grid's cells, so that
     `[notes] widen` is one number to change and not two."""
@@ -90,6 +102,7 @@ def main():
     built.append(save(faces.build_code(cfg, SOURCES, italic=False), "motif-code", "Motif Code"))
     built.append(save(faces.build_code(cfg, SOURCES, italic=True), "motif-code-italic", "Motif Code Italic"))
     built.append(save(faces.build_code(cfg, SOURCES, italic=False, mono=True), "motif-mono", "Motif Mono"))
+    built += [save_terminal(cfg, italic) for italic in (False, True)]
     (OUT / "OFL.txt").write_text((HERE / "OFL.txt").read_text())
     if not args.no_proof:
         from motiffont import proof

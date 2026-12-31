@@ -11,7 +11,7 @@ and Microtone Touch both serve it.
 | **Motif Notes** | `motif-notes.woff2` | a note's name inside those note cells (`--note-font`): letter, accidental, octave digit | every glyph 20% wider than Motif Grid's, the letter's and the digit's cells with it, and the accidental on what they leave of the note's four cells; the natural a short thin dash; `A–Z`, `0–9`, `?`, the two-cell accidentals and the lü only |
 | **Motif Transport** | `motif-transport.woff2` | the transport readouts (Oct, Inst, Step, Cue, Row, BPM, Spd) | every glyph and its cell 10% narrower; ASCII only |
 | **Motif Code** | `motif-code.woff2`, `motif-code-italic.woff2` | the Motif editor, the manual's code | restricted proportional: `i I l` ×0.75, `M m W w` ×1.25 (stems as heavy as `n`'s and `H`'s at every weight), digits and punctuation stay on the cell; the hyphen lengthened so `-=` does not read as `.=`, and the en and em dashes after it (the em dash on a 750-unit cell); all of Chivo Mono's characters |
-| **Motif Mono** | `motif-mono.woff2` | every other monospace in the tracker (`--mono-font`): hex and number fields, indexes, readouts, key names, canvas labels; also what Grid and Transport fall back to | Motif Code with every letter left on the cell — Chivo Mono's own widths, strictly monospaced; all of Chivo Mono's characters |
+| **Motif Mono** | `motif-mono.woff2` | every other monospace in the tracker (`--mono-font`): hex and number fields, indexes, readouts, key names, canvas labels; also what Grid and Transport fall back to | Motif Code with every letter left on the cell — Chivo Mono's own widths, strictly monospaced; all of Chivo Mono's characters. The released font has an italic and all a terminal draws besides (below) |
 
 In all of them the capital **O is square and wide** and the **zero narrow and
 oval**, the way HP's terminals told them apart — no slashed or dotted zero.
@@ -55,17 +55,25 @@ canvases and the pages both, and needs only a reload.
 `motif.toml`, or lack a character the cell painter writes — so a config edit
 that was never rebuilt shows up there.
 
-## The Motif Code release
+## The Motif Code and Motif Mono release
 
-Motif Code is also released as a font of its own, from the sibling repository
-`../motif-code/` (beside this checkout): the variable fonts, a static font for
-every named weight, WOFF2s and specimen pictures, built by its
-`build_dist_package.py`. It carries a copy of `motiffont/`, `sources/`,
-`motif.toml`, `OFL.txt` and the Syntello scheme; after a change to the code
-face, run `python3 build_dist_package.py --sync` there (it copies them from
-here, then builds), bump `version` in `motif.toml` if the shapes changed, and
-add a line to that README's *Versions*. Its WOFF2s are byte for byte the
-`motif-code*.woff2` this build writes.
+Motif Code and Motif Mono are also released as fonts of their own, from the
+sibling repository `../motif-code/` (beside this checkout): the variable fonts,
+a static font for every named weight, WOFF2s and specimen pictures, an archive
+for each family, built by its `build_dist_package.py`. It carries a copy of
+`motiffont/`, four of `sources/`, `motif.toml`, `OFL.txt` and the Syntello
+scheme; after a change to either face, run `python3 build_dist_package.py
+--sync` there (it copies them from here, then builds), bump `version` in
+`motif.toml` if the shapes changed, and add a line to that README's *Versions*.
+Its Motif Code WOFF2s are byte for byte the `motif-code*.woff2` this build
+writes.
+
+**Motif Mono is released for terminals** (`build_code(…, mono=True,
+terminal=True)`): with an italic, a thousand more characters, and without the
+lü. The apps' `motif-mono.woff2` has none of that, and is a third smaller for
+it; `build.py` leaves the terminal's version in `build/`
+(`motif-mono-terminal*.ttf`) with its proof sheets, for looking at. That repository's build
+checks what a terminal needs of it, and stops where something is missing.
 
 ## How it is made
 
@@ -147,6 +155,27 @@ the release repository can build the code face from the same package.
   and runs in one long curve into the foot, which it shares with the stem in
   a single flat cut; double and triple flats are full-size flats, each bowl
   leaning on the next stem, as engraved music writes them.
+- **What fills a terminal's cell** (`cells.py`): box drawing, blocks, shades,
+  the legacy-computing mosaics, braille, Powerline, bracket pieces, on a cell of
+  600 units by the line's whole height. The characters with a descriptive
+  Unicode name are drawn from the name, so there is no table of 300 shapes to
+  mistype. Shapes made of rectangles are put together on a grid of *named*
+  coordinates and traced once, so a junction is one contour and the masters
+  agree by construction. A double's lines keep their places at every weight, and
+  nothing here slants, so that bold, italic and regular boxes join. `[terminal]
+  overlap` is what covers the seams where a renderer rounds the cell up;
+  upright lines reach further (`overlap_down`), as Fira Code's and JuliaMono's
+  do, because xterm sets its rows a pixel or two apart. Blocks do not: their
+  colour would show in the next row.
+- **What programs print** (`signs.py`): arrows, shapes, dingbats, keyboard and
+  mathematical signs, control pictures, code page 437's Greek. They are stroked
+  as the musical symbols are, with a most to the nib's width, because a Black
+  arrow of Black stems is a blot. Arrows and shapes stand on the box lines'
+  height (`──▶`), mathematics on Chivo's `+`.
+- **No glyph of the terminal's Motif Mono may be wider than the cell**, the lü
+  included: fontconfig then calls the font "dual" and Qt, and so Konsole, does
+  not list it as monospaced. Chivo has one such glyph that text can reach, the
+  acute that Polish puts for `´` (`faces.py _on_the_cell`).
 - **The lü** (`cjk.py`) come from Chiron Hei HK, a CFF2 variable font: each is
   read at the Chiron weights `[cjk] weights` maps onto Motif's masters,
   converted to quadratics with cu2qu across all three at once (so they stay

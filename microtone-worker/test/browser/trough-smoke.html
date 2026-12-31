@@ -270,11 +270,47 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
   const was = store.beats();
   dlg = await menuAt(TROUGH_X, rowY(2));
   cell(dlg, "beats").click();
-  check(await modal({ pri: 3, sec: 12 }), "the highlights cell opens the beat dialog");
-  check(store.beats().pri === 3 && store.beats().sec === 12,
+  check(await modal({ pri: 3, sec: 12, sub: 2 }), "the highlights cell opens the beat dialog");
+  check(store.beats().pri === 3 && store.beats().sec === 12 && store.beats().sub === 2,
     "the song's row highlighting follows", JSON.stringify(store.beats()));
   check(store.doc.smetEdited === true, "…and it is marked for the sMet rewrite at save");
-  store.setBeats(was.pri, was.sec);
+
+  // ── a sub-beat (item 528): a cue's own, none where the song has one, and what is painted ──
+  store.setBeats(12, 48, 8);
+  dlg = await menuAt(TROUGH_X, rowY(2));
+  cell(dlg, "cueBeats").click();
+  await sleep(120);
+  const own = [...doc.querySelectorAll("dialog.modal")].find((d) => d.open);
+  const box = own.querySelector('input[type="checkbox"]');
+  const subBox = own.querySelector('[name="sub"]');
+  check(subBox?.value === "8" && subBox.disabled, "the cue's dialog shows the song's sub-beat, to be unlocked", subBox?.value);
+  box.click();
+  check(!subBox.disabled, "…by giving the cue highlights of its own");
+  subBox.value = "0";
+  subBox.dispatchEvent(new win.Event("input", { bubbles: true }));
+  own.querySelector(".modal-buttons .proceed").click();
+  await sleep(120);
+  const at0 = store.beatsAt(0);
+  check(at0.pri === 12 && at0.sub >= at0.pri, "0 there is none, not the song's", JSON.stringify(at0));
+  store.setCueBeats([0], 0, 0);
+  check(store.beatsAt(0).sub === 8, "…and unset it is the song's again");
+  store.cursor.row = 1;
+  timeline.scrollRow = 0;
+  timeline.sel = null;
+  timeline.invalidate();
+  await sleep(120);
+  // what each row's band is painted in, just right of the trough
+  const style = win.getComputedStyle(doc.documentElement);
+  const token = (n) => style.getPropertyValue(n).trim().toLowerCase();
+  const painted = (r) => {
+    const k = cv.width / cv.clientWidth;
+    const d = cv.getContext("2d").getImageData(Math.round(77 * k), Math.round((rowY(r) - 5) * k), 1, 1).data;
+    return "#" + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join("");
+  };
+  for (const [r, name] of [[4, "--bg"], [8, "--cv-row-sub"], [12, "--cv-row-beat"], [0, "--cv-row-bar"]]) {
+    check(painted(r) === token(name), `row ${r} is painted in ${name}`, `${painted(r)} / ${token(name)}`);
+  }
+  store.setBeats(was.pri, was.sec, was.sub);
 
   // The Project tab (F7 since Mastering took sixth place) edits the same two
   // numbers, and its Global Operations offer the song Lengthen / Shorten too.
@@ -293,6 +329,16 @@ window.addEventListener("error", (e) => log("ERROR " + e.message));
     await sleep(120);
     check(store.beats().pri === 7, "…which writes the same setting", String(store.beats().pri));
     store.setBeats(was.pri, was.sec);
+  }
+  const subField = [...doc.querySelectorAll(".project-view .inst-field")].find((f) => f.textContent.trim().startsWith("Rows per sub-beat"));
+  check(!!subField, "…and a rows-per-sub-beat field");
+  if (subField) {
+    const input = subField.querySelector("input");
+    input.value = "3";
+    input.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await sleep(120);
+    check(store.beats().sub === 3, "…which writes the sub-beat", String(store.beats().sub));
+    store.setBeats(was.pri, was.sec, was.sub);
   }
 
   log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILED`);

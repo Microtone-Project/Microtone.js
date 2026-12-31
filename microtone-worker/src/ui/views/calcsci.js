@@ -43,6 +43,8 @@ const PAGES = {
     ["round", "round("], ["floor", "floor("], ["|x|", "abs("],
   ],
 };
+/** The right-hand four. The clearing key is "AC" here whatever it shows: "C" is
+ *  a hex digit. */
 const PAD = ["AC", "(", ")", "DEL", "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "0", ".", "=", "+"];
 const MOST_TAPE = 40;
 /** Typed first after an answer, these carry it on; anything else starts anew. */
@@ -80,7 +82,7 @@ export class CalculateTool {
     });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); this._equals(); }
-      if (e.key === "Escape") { e.preventDefault(); this._clear(); }
+      if (e.key === "Escape") { e.preventDefault(); if (!e.repeat) this._clear(); }
     });
     this.resultEl = el("output", "calc-result");
     this.noteEl = el("div", "calc-said");
@@ -128,12 +130,22 @@ export class CalculateTool {
         out.push(this._key(label === "space" ? "␣" : label, text, title ? t(`calc.key.${title}`) : label === "space" ? t("calc.key.space") : "", "calc-fn"));
       }
       for (const k of PAD.slice(row * 4, row * 4 + 4)) {
-        const b = this._key(k === "DEL" ? "" : k, k, k === "AC" ? t("calc.key.clear") : k === "DEL" ? t("calc.key.delete") : "", /\d|\./.test(k) ? "calc-digit" : k === "=" ? "calc-equals" : "calc-op");
+        const b = this._key(k === "DEL" ? "" : k, k, k === "DEL" ? t("calc.key.delete") : "", /\d|\./.test(k) ? "calc-digit" : k === "=" ? "calc-equals" : k === "AC" ? "calc-op calc-clear" : "calc-op");
         if (k === "DEL") setIconLabel(b, "backspace");
+        if (k === "AC") this.clearKey = b;
         out.push(b);
       }
     }
+    this._clearKey();
     this.keysEl.replaceChildren(...out);
+  }
+
+  /** The clearing key says what it would do now: C while there is a line to
+   *  clear, AC once there is none. */
+  _clearKey() {
+    const line = this.input.value !== "", title = t(line ? "calc.key.clear" : "calc.key.allClear");
+    put(this.clearKey, line ? "C" : "AC");
+    if (this.clearKey.title !== title) this.clearKey.title = title;
   }
 
   _press(text) {
@@ -164,7 +176,14 @@ export class CalculateTool {
     this._typed();
   }
 
-  _clear() { this.input.value = ""; this.done = false; this._typed(); }
+  /** C, and with the line empty already AC: the last answer goes too. The tape
+   *  is a record, with a button of its own. */
+  _clear() {
+    if (this.input.value === "") this.ans = this.state.ans = null;
+    this.input.value = "";
+    this.done = false;
+    this._typed();
+  }
 
   _work() { return evaluate(this.input.value, { ans: this.ans, degrees: !this.state.radians }); }
 
@@ -233,6 +252,7 @@ export class CalculateTool {
 
   _show(v, said = null) {
     this.value = v;
+    this._clearKey();
     this.form.set(v?.form ?? null);
     const up = v !== null && sign(v) > 0;
     put(this.resultEl, v === null ? "" : `${v.approx ? "≈ " : "= "}${valueText(v)}`);
@@ -283,7 +303,7 @@ export class CalculateTool {
   key(e) {
     if (e.key === "Enter" || e.key === "=") { this._equals(); return true; }
     if (e.key === "Backspace") { this._delete(); return true; }
-    if (e.key === "Escape") { this._clear(); return true; }
+    if (e.key === "Escape") { if (!e.repeat) this._clear(); return true; } // held, C must not run on into AC
     if (e.key.length !== 1 || e.key === " " || e.key === "?") return false;
     this.focus();
     this.input.setSelectionRange(this.input.value.length, this.input.value.length);

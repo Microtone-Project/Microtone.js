@@ -13,6 +13,16 @@ WAVES = "".join(chr(c) * 2 + " " for c in range(0xF040, 0xF04C))
 MUSIC = "\u266F\u266E\u266D\U0001D12A\U0001D12B\U0001D260\U0001D1EB\U0001D1EC\U0001D1ED\U0001D1EE"
 LU = "黃大太夾姑仲蕤林夷南無應"
 
+# Motif Mono as it is released: a box in every style, then the signs.
+TERMINAL = [
+    "┌─┬─┐┏━┳━┓╔═╦═╗╭─┬─╮┍━┯━┑╓─╥─╖╒═╤═╕", "├─┼─┤┣━╋━┫╠═╬═╣│ ╳ │┝━┿━┥╟─╫─╢╞═╪═╡", "└─┴─┘┗━┻━┛╚═╩═╝╰─┴─╯┕━┷━┙╙─╨─╜╘═╧═╛",
+    "░▒▓█▉▊▋▌▍▎▏▁▂▃▄▅▆▇█▀▐▖▗▘▙▚▛▜▝▞▟ ⣀⣤⣶⣿⠛⠉", "┄┅┈┉╌╍╴╸╶╺╼╾ ⎛⎝⎡⎣⎧⎨⎩⌠⌡⎺⎻⎼⎽⎿ \uE0A0\uE0A2\uE0B0\uE0B1\uE0B2\uE0B3\uE0B4\uE0B6",
+    "←↑→↓↔↕↖↗↘↙↞↠↤↦↩↪↰↱↲↳↴↵↶↷↺↻⇄⇅⇐⇑⇒⇓⇔⇕⇠⇢⇤⇥⇧⇪➜➤➦",
+    "■□▣▤▧▩▪▫▬▮▰▲△▴▶▷▸►▼◀◆◇◈◉○◌◎●◐◒◔◕◖◘◙◠◢◦◧◩◫◯◰◴◸⬡⬢", "☺☻☼♀♂♠♡♢♣♥♦♪♫⌂☐☑☒✓✔✕✖✗✘❮❯❱⚠⚙⎈⚑☰ℹ★☆✦✢✳✶✻✽",
+    "⌃⌄⌘⌥⌫⎇⎋⏎⏏⏻⏸⏹⏺⏭␣␀␉␊␛␤\uFFFD∀∃∈∉∅∇∓∘∝∠∥∧∨∩∪∴∼≃≅≡≢≪≫⊂⊆⊕⊗⊢⊥⋮⋯⋱",
+    "ΓΔΘΣΦΩαδεθλμπστφ ‖‼⁇‾⁺⁻⁼⁽⁾₊₋₌₍₎",
+]
+
 SAMPLES = {
     "motif-grid": [
         "0123456789ABCDEF O0O0 OQDC 0O0",
@@ -35,6 +45,7 @@ SAMPLES = {
                    "O0O0 0123456789 ()[]{}<>=+-*/%", "C♯4 D♭3 " + LU[:4]],
     "motif-mono": ["$5000 $1EAB 0x7F Int3 01 ·· C#4", "illustrate Maximum WWW mmm iiii llll",
                    "O0O0 0123456789 ()[]{}<>=+-*/%", "C♯4 D♭3 " + LU[:4]],
+    "motif-mono-terminal": TERMINAL, "motif-mono-terminal-italic": TERMINAL,
     "motif-code-italic": ["fn arp(i, l) { let MmWw = [i, I, l] }", "illustrate Maximum WWW mmm iiii llll",
                           "O0O0 0123456789 ()[]{}<>=+-*/%"],
 }

@@ -111,6 +111,7 @@
 
   /* canvas: pattern grids (Timeline / Cues / Patterns) */
   --cv-bg: #1f232b;         /* waveform / envelope canvas ground */
+  --cv-row-sub: #1c1f27;    /* sub-beat row band: 60 % of the way from --bg to the beat's */
   --cv-row-beat: #20242d;   /* primary beat row band */
   --cv-row-bar: #262c38;    /* secondary beat row band */
   --cv-playhead: #3a3320;   /* playing row */
@@ -272,6 +273,7 @@
 
   /* canvas: pattern grids (Timeline / Cues / Patterns) */
   --cv-bg: #34363b;
+  --cv-row-sub: #33363b;
   --cv-row-beat: #36393f;   /* less L* steps off the ground as the dark theme */
   --cv-row-bar: #3f434b;    /* (−0.5 and +3.4): a mid grey shows a step MORE */
   --cv-playhead: #4d4329;
@@ -370,6 +372,7 @@
 
   /* canvas: pattern grids */
   --cv-bg: #eceef2;
+  --cv-row-sub: #f3f4f8;
   --cv-row-beat: #eef0f4;
   --cv-row-bar: #e5e7ee;
   --cv-playhead: #f4e3b8;
@@ -482,6 +485,7 @@
 
   /* canvas: pattern grids — the LCD window */
   --cv-bg: #cbc79c;
+  --cv-row-sub: #cbc399;
   --cv-row-beat: #cfcba1;
   --cv-row-bar: #c0bb8e;
   --cv-playhead: #ddd08a;
@@ -614,6 +618,7 @@
 
   /* canvas: pattern grids */
   --cv-bg: #e6f1fc;
+  --cv-row-sub: #edf5fe;
   --cv-row-beat: #e8f2fd;
   --cv-row-bar: #d5e6f8;
   --cv-playhead: #ffeb9c;   /* the light along the edge, on the row that sounds */
@@ -4870,7 +4875,7 @@ button.nota-assign { font-size: 0.85rem; }
 .fx-cell.typed { color: var(--fg); font-weight: 700; }
 .fx-cell.cur { outline: 1px solid var(--dim); }
 .fx-table:focus .fx-cell.cur { outline: 2px solid var(--accent); }
-.fx-sounds { display: flex; gap: 0.25rem; overflow: hidden; white-space: nowrap; opacity: 0.75; }
+.fx-sounds { display: flex; gap: 1em; overflow: hidden; white-space: nowrap; opacity: 0.75; }
 .fx-row.out .fx-cell, .fx-row.out .fx-sounds { opacity: 0.4; }
 .fx-foot { font-size: 0.82rem; color: var(--dim); }
 .fx-foot .fx-typed { flex: 1 1 12rem; }
@@ -5012,6 +5017,7 @@ button.nota-assign { font-size: 0.85rem; }
 .calc-key.calc-fn { font-size: 0.85rem; color: var(--dim); }
 .calc-key.calc-digit { font-size: 1.15rem; }
 .calc-key.calc-op { background: var(--panel); }
+.calc-key.calc-clear { color: var(--err-fg); } /* its C is not the hex digit's */
 .calc-key.calc-equals { color: var(--accent); border-color: var(--accent); }
 @media (max-height: 760px) and (pointer: fine) { .calc-key { min-height: 2.1rem; } }
 
