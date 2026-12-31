@@ -49,7 +49,7 @@ test("a release: its files, a manifest on the CDN with the mirror, sums and a pa
   assert.deepEqual(json(root, "desktop/stable.json"), manifest);
   assert.deepEqual(json(root, "desktop/5.4.1/desktop.json"), manifest);
   // The keys the updater (and Tauri's) look for, as the GitHub manifest has them.
-  assert.deepEqual(Object.keys(manifest.platforms), ["windows-x86_64", "windows-x86_64-nsis", "darwin-universal",
+  assert.deepEqual(Object.keys(manifest.platforms), ["windows-x86_64", "windows-x86_64-nsis", "windows-aarch64", "windows-aarch64-nsis", "darwin-universal",
     "darwin-aarch64", "darwin-x86_64", "linux-x86_64", "linux-x86_64-appimage", "linux-x86_64-deb", "linux-x86_64-rpm",
     "linux-aarch64", "linux-aarch64-appimage", "linux-aarch64-deb", "linux-aarch64-rpm"]);
   const win = manifest.platforms["windows-x86_64"];
@@ -60,7 +60,7 @@ test("a release: its files, a manifest on the CDN with the mirror, sums and a pa
   const sums = readFileSync(join(folder, "SHA256SUMS"), "utf8");
   const exe = readFileSync(join(folder, "Microtone-5.4.1-windows-x64-setup.exe"));
   assert.match(sums, new RegExp(`^${createHash("sha256").update(exe).digest("hex")}  Microtone-5\\.4\\.1-windows-x64-setup\\.exe$`, "m"));
-  assert.equal(sums.trim().split("\n").length, 9);  // the nine files, not their signatures
+  assert.equal(sums.trim().split("\n").length, 10);  // the ten files, not their signatures
   const page = readFileSync(join(folder, "index.html"), "utf8");
   assert.match(page, /<a href="Microtone-5\.4\.1-macos\.dmg">/);
   assert.match(page, /docs\.html#patchnotes/);
@@ -110,10 +110,10 @@ test("a missing file stops a release; --partial publishes what there is (a backu
 });
 
 test("a release goes out without the ARM64 packages, and says nothing of them; never without the others", async () => {
-  const root = scratch(), arm = ["appimageArm", "debArm", "rpmArm"];
+  const root = scratch(), arm = ["windowsArm", "appimageArm", "debArm", "rpmArm"];
   const d = dist("6.1.0", { without: arm });
   const { manifest } = publish(dirStore(root), d, "6.1.0", { log: quiet });
-  assert.ok(!Object.keys(manifest.platforms).some((k) => k.startsWith("linux-aarch64")), "an ARM64 copy is offered nothing, not another processor's file");
+  assert.ok(!Object.keys(manifest.platforms).some((k) => /^(linux|windows)-aarch64/.test(k)), "an ARM64 copy is offered nothing, not another processor's file");
   assert.equal(Object.keys(manifest.platforms).length, 9);
   assert.ok(!readFileSync(join(root, "desktop/6.1.0/index.html"), "utf8").includes("ARM64"));
   const { files } = await check(dirStore(root), d, "6.1.0", { log: quiet, ask: async () => new Response(null, { status: 403 }) });
@@ -134,9 +134,15 @@ test("each processor's copies ask for that processor's files, under the names th
   const arm = /#if defined\(Q_PROCESSOR_ARM_64\)\nconst QString kLinux = QStringLiteral\("([^"]+)"\);\n#else\nconst QString kLinux = QStringLiteral\("([^"]+)"\);/.exec(updater);
   assert.deepEqual(arm?.slice(1), ["linux-aarch64", "linux-x86_64"]);
   assert.equal(updater.split('"linux-').length, 3, "no Linux key is written out anywhere else");
+  const win = /#if defined\(Q_PROCESSOR_ARM_64\)\nconst QString kWindows = QStringLiteral\("([^"]+)"\);\n#else\nconst QString kWindows = QStringLiteral\("([^"]+)"\);/.exec(updater);
+  assert.deepEqual(win?.slice(1), ["windows-aarch64", "windows-x86_64"]);
+  assert.equal(updater.split('"windows-').length, 3, "no Windows key is written out anywhere else");
   const { platforms } = publish(dirStore(scratch()), dist("6.1.0"), "6.1.0", { log: quiet }).manifest;
   for (const [cpu, names] of [["linux-aarch64", /-linux-(aarch64|arm64)\./], ["linux-x86_64", /-linux-(x86_64|amd64)\./]]) {
     for (const kind of ["", "-appimage", "-deb", "-rpm"]) assert.match(platforms[cpu + kind].url, names, cpu + kind);
+  }
+  for (const [cpu, name] of [["windows-aarch64", /-windows-arm64-setup\.exe$/], ["windows-x86_64", /-windows-x64-setup\.exe$/]]) {
+    for (const kind of ["", "-nsis"]) assert.match(platforms[cpu + kind].url, name, cpu + kind);
   }
 });
 
@@ -144,13 +150,28 @@ test("the workflow: ARM64 holds no release up, and stays out of them until it is
   const workflow = readFileSync(new URL("../../../.github/workflows/desktop-qt.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n[\\s\\S]*?(?=^  \\S|$(?![\\s\\S]))`, "m").exec(workflow)[0];
   assert.match(workflow, /^ {2}ARM64_RELEASED: "(true|false)"$/m);
+  assert.match(workflow, /^ {2}WINDOWS_ARM64_RELEASED: "(true|false)"$/m);
+  assert.match(job("windows"), /continue-on-error: \$\{\{ matrix\.arch == 'arm64' \}\}/);
   for (const name of ["linux", "linux-newer"]) assert.match(job(name), /continue-on-error: \$\{\{ matrix\.arch == 'aarch64' \}\}/, name);
   for (const name of ["release", "storefronts"]) {
     const steps = job(name);
     const gate = steps.indexOf("if: env.ARM64_RELEASED != 'true'\n        run: rm -f dist/*-linux-aarch64.* dist/*-linux-arm64.*");
-    assert.ok(gate > steps.indexOf("actions/download-artifact") && gate < steps.indexOf(name === "release" ? "Publish on the CDN" : "name: itch.io"), name);
+    const windows = steps.indexOf("if: env.WINDOWS_ARM64_RELEASED != 'true'\n        run: rm -f dist/*-windows-arm64-setup.exe*");
+    for (const at of [gate, windows]) {
+      assert.ok(at > steps.indexOf("actions/download-artifact") && at < steps.indexOf(name === "release" ? "Publish on the CDN" : "name: itch.io"), name);
+    }
   }
   assert.ok(!job("publish-preview").includes("ARM64"), "a preview always has them");
+});
+
+test("the workflow: the ARM64 Windows app is built, named and packaged as itself", () => {
+  const workflow = readFileSync(new URL("../../../.github/workflows/desktop-qt.yml", import.meta.url), "utf8");
+  const windows = /^ {2}windows:\n[\s\S]*?(?=^ {2}\S)/m.exec(workflow)[0];
+  // Left out, the compiler is the x64 one on an ARM64 machine too.
+  assert.match(windows, /ilammy\/msvc-dev-cmd@v1\n {8}with:\n {10}arch: \$\{\{ matrix\.arch \}\}/);
+  assert.match(windows, /- arch: arm64\n {12}runner: windows-11-arm\n {12}qt-host: windows_arm64\n {12}qt-arch: win64_msvc2022_arm64\n {12}nsis: \/DARM64\n/);
+  assert.doesNotMatch(windows, /windows-x64|\\x64/, "a name of one processor's outside the matrix");
+  assert.match(readFileSync(join(tools, "../installer/microtone.nsi"), "utf8"), /!ifdef ARM64\n {2}\$\{IfNot\} \$\{IsNativeARM64\}/);
 });
 
 test("the preview: its own folder and channel, replaced whole, never touching the releases", () => {
@@ -211,7 +232,7 @@ test("the check: the bucket decides; a 403 from the public address is a warning,
   // All well: the manifest and each of its files asked for, once.
   assert.equal((await run(answers())).refused, null);
   assert.equal(asked[0], `GET ${CDN}/desktop/stable.json`);
-  assert.equal(asked.length, 9);  // eight updates; the .dmg is no update
+  assert.equal(asked.length, 10);  // nine updates; the .dmg is no update
   assert.ok(asked.slice(1).every((a) => a.startsWith(`HEAD ${CDN}/desktop/6.0.0/Microtone-6.0.0-`)));
 
   // Cloudflare refuses the machine: said, not failed, and not asked again.
@@ -257,7 +278,7 @@ test("the check reads R2 through the AWS CLI, and the workflow runs it with the 
   };
   const store = s3Store({ bucket: "microtone", endpoint: "https://acc.r2.cloudflarestorage.com", run });
   const { files, refused } = await check(store, d, "6.0.0", { log: quiet, ask: async () => new Response(null, { status: 403 }) });
-  assert.equal(files.length, 17);
+  assert.equal(files.length, 19);
   assert.match(refused, /answered 403$/);
   assert.deepEqual(calls[0].slice(0, 4), ["s3", "cp", "s3://microtone/desktop/stable.json", "-"]);
   assert.ok(calls.every((c) => c.at(-1) === "https://acc.r2.cloudflarestorage.com"));
@@ -331,7 +352,7 @@ test("the GitHub manifest (the bridge) is what it was", () => {
     url: "https://github.com/Microtone-Project/Microtone.js/releases/download/v5.4.1/Microtone-5.4.1-linux-x86_64.rpm",
     signature: "sig of Microtone-5.4.1-linux-x86_64.rpm",
   });
-  assert.equal(Object.keys(m.platforms).length, 13);
+  assert.equal(Object.keys(m.platforms).length, 15);
 });
 
 test("the command line publishes into a folder", () => {

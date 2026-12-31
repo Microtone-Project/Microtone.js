@@ -8,8 +8,8 @@
 //
 //   node desktop-qt/tools/stage-python.js [<out>] [--target <t>] [--cache <dir>] [--flac <library>]
 //
-// <t>: linux-x64, linux-arm64, windows-x64, macos-arm64 or macos-x64 (default: this
-// machine's). <out> (default desktop-qt/build/python, where a build run from
+// <t>: linux-x64, linux-arm64, windows-x64, windows-arm64, macos-arm64 or
+// macos-x64 (default: this machine's). <out> (default desktop-qt/build/python, where a build run from
 // its build tree looks) is replaced, if it is an earlier one of these or
 // empty. The downloads are kept in --cache (default ~/.cache/microtone-python).
 // --flac: the build's microtone-flac library (src/flacread.c), laid beside the
@@ -59,6 +59,12 @@ export const TARGETS = Object.freeze({
     sha256: "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d",
     wheel: `${PYPI}/74/e2/494516771374b43060c1b778b371cba53d576abd3aee1275eecd73896e3b/numpy-2.5.5-cp314-cp314-win_amd64.whl`,
     wheelSha256: "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710",
+  },
+  "windows-arm64": {
+    triple: "aarch64-pc-windows-msvc", program: "python.exe", lib: "Lib",
+    sha256: "4293429d2be4d04c44dfa43310d4e58a96a4c15e57209285837b92fdf5bc04a6",
+    wheel: `${PYPI}/1b/e7/abe56b23f4dddf8277429d0efa442abac4c1940ec776c1b707c1e58435e8/numpy-2.5.5-cp314-cp314-win_arm64.whl`,
+    wheelSha256: "2abd39cfbb3d2af11e9bc8cc92b08cd089b0975fe9b1a30c8b7c740c67d397ce",
   },
   // The app runs on macOS 13: numpy's smaller wheels, on Apple's Accelerate,
   // want 14.

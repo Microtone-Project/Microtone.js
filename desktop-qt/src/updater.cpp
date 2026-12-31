@@ -42,9 +42,17 @@ QString defaultPage(const QString &channel) {
   return channel == u"preview" ? releases + QStringLiteral("/tag/desktop-preview") : releases + QStringLiteral("/latest");
 }
 
+// This build's name in a manifest: a copy takes only its own processor's
+// files (tools/release-manifest.js).
+#if defined(Q_OS_WIN)
+#if defined(Q_PROCESSOR_ARM_64)
+const QString kWindows = QStringLiteral("windows-aarch64");
+#else
+const QString kWindows = QStringLiteral("windows-x86_64");  // on an ARM64 Windows too, emulated
+#endif
+#endif
+
 #if defined(Q_OS_LINUX)
-/** This build's name in a manifest: a copy takes only its own processor's
- *  files (tools/release-manifest.js). */
 #if defined(Q_PROCESSOR_ARM_64)
 const QString kLinux = QStringLiteral("linux-aarch64");
 #else
@@ -82,7 +90,7 @@ QString runningBundle() {
 
 QString platformName() {
 #if defined(Q_OS_WIN)
-  return QStringLiteral("windows-x86_64");
+  return kWindows;
 #elif defined(Q_OS_MACOS)
   return QStringLiteral("darwin-universal");
 #else
@@ -212,7 +220,7 @@ bool Updater::newer(const QString &a, const QString &b) {
 
 QStringList Updater::platformKeys() const {
 #if defined(Q_OS_WIN)
-  return {QStringLiteral("windows-x86_64-nsis"), QStringLiteral("windows-x86_64")};
+  return {kWindows + QStringLiteral("-nsis"), kWindows};
 #elif defined(Q_OS_MACOS)
   const bool arm = QSysInfo::currentCpuArchitecture().startsWith(QStringLiteral("arm"));
   return {QStringLiteral("darwin-universal"), arm ? QStringLiteral("darwin-aarch64") : QStringLiteral("darwin-x86_64")};

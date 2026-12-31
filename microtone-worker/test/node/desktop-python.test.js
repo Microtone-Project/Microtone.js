@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const workflow = readFileSync(new URL("../../../.github/workflows/desktop-qt.yml", import.meta.url), "utf8");
 
 test("every target is pinned: one Python, one numpy, each by its checksum", () => {
-  assert.deepEqual(Object.keys(TARGETS), ["linux-x64", "linux-arm64", "windows-x64", "macos-arm64", "macos-x64"]);
+  assert.deepEqual(Object.keys(TARGETS), ["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-arm64", "macos-x64"]);
   const minor = VERSIONS.python.split(".").slice(0, 2).join("");
   for (const [name, t] of Object.entries(TARGETS)) {
     assert.match(t.sha256, /^[0-9a-f]{64}$/, name);
@@ -29,7 +29,7 @@ test("every target is pinned: one Python, one numpy, each by its checksum", () =
   }
   assert.ok(/macosx_1[0-3]_/.test(TARGETS["macos-arm64"].wheel) && /macosx_1[0-3]_/.test(TARGETS["macos-x64"].wheel),
     "the app runs on macOS 13, so numpy must");
-  assert.equal(new Set(Object.values(TARGETS).flatMap((t) => [t.sha256, t.wheelSha256])).size, 10);
+  assert.equal(new Set(Object.values(TARGETS).flatMap((t) => [t.sha256, t.wheelSha256])).size, 12);
   // Each target's two downloads are its own processor's.
   for (const [name, t] of Object.entries(TARGETS)) {
     const cpu = name.endsWith("arm64") ? /aarch64|arm64/ : /x86_64|amd64/;
@@ -57,7 +57,7 @@ test("no converter imports what is left out of it", () => {
 });
 
 test("each package gets a Python with libFLAC, before what seals it", () => {
-  assert.match(workflow, /stage-python\.js "\$out\/python" --target windows-x64 --flac build\/microtone-flac\.dll/);
+  assert.match(workflow, /stage-python\.js "\$out\/python" --target "windows-\$env:WIN_ARCH" --flac build\/microtone-flac\.dll/);
   const mac = workflow.indexOf('stage-python.js "$app/Contents/Resources/python-$arch"');
   assert.ok(mac > workflow.indexOf('macdeployqt "$app"') && mac < workflow.indexOf('codesign --force --deep --sign - "$app"'));
   const script = read("tools/linux-package.sh");

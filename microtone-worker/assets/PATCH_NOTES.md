@@ -50,7 +50,7 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 
 **Korean messages use the right particle**: a name, a number or a file now gets 을 or 를 by how it is read, instead of `을(를)`.
 
-- `Kick을 삭제할까요?`, `Snare를 삭제할까요?`, `81/80은`, `속도 2로`: Hangul, numbers, fractions, units, abbreviations and loanwords are each read their own way. Only what has no reading, such as a name in 漢字, still shows both.
+- `Kick을 삭제할까요?`, `Snare를 삭제할까요?`, `81/80은`, `속도 2로`: Hangul, numbers, fractions, units, abbreviations and loanwords are each read their own way. Only what has no reading, such as a name in Chinese characters, still shows both.
 - Fixed: some Korean messages had one particle whatever came before it, as in "속도 2으로".
 - In Find and change, "이(가)" and "이(가) 아님" are now **같음** and **다름**.
 - **For translators**: write the forms in braces, `{name}{을/를}`, in any order, and the app shows the one that fits. The [translation workbench](https://microtone.cc/translation/) has buttons for them, shows how the string reads with different words, and points at forms written out by hand. Finnish has a rule too (`{ssa/ssä}`), ready for a translation.

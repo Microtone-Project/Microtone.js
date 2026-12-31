@@ -6,7 +6,12 @@
 #   windows  the shell, the C engine, the WASAPI backend and ASIO (RtAudio)
 #            built with MSVC, packaged with windeployqt, the C runtime and the
 #            staged web app, then made into an installer
-#            (desktop-qt/installer/microtone.nsi);
+#            (desktop-qt/installer/microtone.nsi). The same for ARM64, on an
+#            ARM64 runner: neither has a sound device, so the engine is held
+#            against the WebAssembly one without (desktop-qt/tools/
+#            engine-check.js). An ARM64 failure holds nothing else up, and
+#            WINDOWS_ARM64_RELEASED, below, keeps its installer to the
+#            previews until someone has heard it on a real machine;
 #   macos    a universal Microtone.app (Apple silicon and Intel, Core Audio),
 #            macdeployqt'd, signed ad hoc, in a .dmg — and, since nobody here
 #            has a Mac, smoke-tested on the runner (desktop-qt/tools/
@@ -106,6 +111,9 @@ env:
   # tried on a Mac with Asahi Linux, 2026-12-31). Previews always do: "false"
   # takes them out of the releases and leaves them there.
   ARM64_RELEASED: "true"
+  # The same for the Windows ARM64 installer. "false" until it has been tried
+  # on a real machine: nobody here has one, and CI's has no sound device.
+  WINDOWS_ARM64_RELEASED: "false"
 
 jobs:
   # Whether this run releases (a push to master with no v<version> release
@@ -146,7 +154,26 @@ jobs:
 
   windows:
     needs: version
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            qt-host: windows
+            qt-arch: win64_msvc2022_64
+          - arch: arm64
+            runner: windows-11-arm
+            qt-host: windows_arm64
+            qt-arch: win64_msvc2022_arm64
+            nsis: /DARM64
+    runs-on: ${{ matrix.runner }}
+    # A failed ARM64 build is a release without it, not no release.
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    env:
+      # What the files are called by; and the compiler's name for it, and
+      # stage-python.js's, are the same two words.
+      WIN_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v5
 
@@ -160,9 +187,9 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: "6.11.3"
-          host: windows
+          host: ${{ matrix.qt-host }}
           target: desktop
-          arch: win64_msvc2022_64
+          arch: ${{ matrix.qt-arch }}
           # qtserialport: the NMEA position plugin (QtWebEngine's Positioning)
           # links it.
           modules: qtwebengine qtwebchannel qtpositioning qthttpserver qtwebsockets qtserialport
@@ -174,7 +201,10 @@ jobs:
           aqtsource: "git+https://github.com/miurahr/aqtinstall.git@5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7"
           cache: true
 
+      # Without a word it sets up the x64 compiler, on an ARM64 machine too.
       - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
 
       - name: Configure
         run: cmake -S desktop-qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMICROTONE_UPDATE_CHANNEL=${{ env.UPDATE_CHANNEL }}
@@ -193,14 +223,26 @@ jobs:
           node desktop-qt/tools/oldapp-test.js build/oldapp-dump.exe --browser $edge | Tee-Object -FilePath oldapp.txt
           $status = $LASTEXITCODE
           $fence = '```'
-          "### Earlier app's projects (exit $status)", $fence, (Get-Content oldapp.txt -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "### ${env:WIN_ARCH}: Earlier app's projects (exit $status)", $fence, (Get-Content oldapp.txt -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          exit $status
+
+      # The samples: this compiler's engine against the WebAssembly one, bit
+      # for bit. The smoke test's own comparison needs a sound device.
+      - name: The engine's samples
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          node desktop-qt/tools/engine-check.js build/engine-check.exe | Tee-Object -FilePath engine.txt
+          $status = $LASTEXITCODE
+          $fence = '```'
+          "### ${env:WIN_ARCH}: Windows engine against the WebAssembly one (exit $status)", $fence, (Get-Content engine.txt -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           exit $status
 
       - name: Package
         shell: pwsh
         run: |
           $version = node -p "require('./microtone-worker/package.json').version"
-          $out = "build/Microtone-$version-windows-x64"
+          $out = "build/Microtone-$version-windows-$env:WIN_ARCH"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           Copy-Item build/microtone.exe, build/wasapi-probe.exe, build/asio-probe.exe $out
           # The debug information beside the exe, so a crash report names its
@@ -208,16 +250,16 @@ jobs:
           # the installer puts in the Start menu.
           Copy-Item build/microtone.pdb, desktop-qt/installer/diagnostics.cmd $out
           # The Qt runtime, WebEngine's process and resources among it — but
-          # not vc_redist.x64.exe, which needs an administrator to run: the C
+          # not vc_redist.*.exe, which needs an administrator to run: the C
           # runtime's own DLLs go beside the app instead (Microsoft's "local
           # deployment"), so a per-user install needs nothing else.
           windeployqt --release --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw "$out/microtone.exe"
-          $crt = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
+          $crt = Get-ChildItem "$env:VCToolsRedistDir\$env:WIN_ARCH" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
           if (-not $crt) { throw "no C runtime under '$env:VCToolsRedistDir'" }
           Copy-Item "$($crt.FullName)\*.dll" $out
           # The Python the converters run with (src/converter.h), and libFLAC
           # for it: after windeployqt, which looks at what lies there.
-          node desktop-qt/tools/stage-python.js "$out/python" --target windows-x64 --flac build/microtone-flac.dll
+          node desktop-qt/tools/stage-python.js "$out/python" --target "windows-$env:WIN_ARCH" --flac build/microtone-flac.dll
           if ($LASTEXITCODE -ne 0) { throw "the app's Python could not be laid in" }
           Copy-Item COPYING "$out/LICENSE.txt"
           # The third-party notices (Qt, Chromium, RtAudio, the ASIO SDK,
@@ -234,10 +276,10 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          node desktop-qt/tools/native-smoke.js "build/Microtone-$env:version-windows-x64/microtone.exe" --seconds 5 | Tee-Object -FilePath smoke.json
+          node desktop-qt/tools/native-smoke.js "build/Microtone-$env:version-windows-$env:WIN_ARCH/microtone.exe" --seconds 5 | Tee-Object -FilePath smoke.json
           $status = $LASTEXITCODE
           $fence = '```'
-          "### Windows smoke test (exit $status; 3 = no sound device on the runner)", "${fence}json", (Get-Content smoke.json -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "### ${env:WIN_ARCH}: Windows smoke test (exit $status; 3 = no sound device on the runner)", "${fence}json", (Get-Content smoke.json -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           if ($status -ne 0 -and $status -ne 3) { exit $status }
           exit 0
 
@@ -251,12 +293,13 @@ jobs:
             if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress }
           }
           $root = (Get-Location).Path
-          $stage = "$root\build\Microtone-$env:version-windows-x64"
+          $stage = "$root\build\Microtone-$env:version-windows-$env:WIN_ARCH"
           node desktop-qt/tools/installer-files.js $stage build/installer-lists
           $numeric = [regex]::Match($env:version, '^\d+\.\d+\.\d+').Value
-          & $makensis /V3 /INPUTCHARSET UTF8 "/DVERSION=$env:version" "/DFILEVERSION=$numeric.0" `
+          $extra = @("${{ matrix.nsis }}" | Where-Object { $_ })  # the ARM64 one refuses other processors
+          & $makensis /V3 /INPUTCHARSET UTF8 @extra "/DVERSION=$env:version" "/DFILEVERSION=$numeric.0" `
             "/DSTAGE=$stage" "/DLISTS=$root\build\installer-lists" `
-            "/DOUTFILE=$root\build\Microtone-$env:version-windows-x64-setup.exe" desktop-qt/installer/microtone.nsi
+            "/DOUTFILE=$root\build\Microtone-$env:version-windows-$env:WIN_ARCH-setup.exe" desktop-qt/installer/microtone.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
 
       # The updater, for real: the app installed by its installer, offered a
@@ -267,13 +310,13 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $setup = "build\Microtone-$env:version-windows-x64-setup.exe"
+          $setup = "build\Microtone-$env:version-windows-$env:WIN_ARCH-setup.exe"
           Start-Process -Wait -FilePath $setup -ArgumentList "/S"
           $exe = "$env:LOCALAPPDATA\Programs\Microtone\microtone.exe"
           node desktop-qt/tools/update-test.js $exe --mode windows --installer $setup | Tee-Object -FilePath update.json
           $status = $LASTEXITCODE
           $fence = '```'
-          "### Windows updater (exit $status)", "${fence}json", (Get-Content update.json -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "### ${env:WIN_ARCH}: Windows updater (exit $status)", "${fence}json", (Get-Content update.json -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           exit $status
 
       # The portable folder does not update itself: it is told, with the
@@ -282,10 +325,10 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          node desktop-qt/tools/update-test.js "build/Microtone-$env:version-windows-x64/microtone.exe" --mode notice | Tee-Object -FilePath notice.json
+          node desktop-qt/tools/update-test.js "build/Microtone-$env:version-windows-$env:WIN_ARCH/microtone.exe" --mode notice | Tee-Object -FilePath notice.json
           $status = $LASTEXITCODE
           $fence = '```'
-          "### Windows portable copy told of an update (exit $status)", "${fence}json", (Get-Content notice.json -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "### ${env:WIN_ARCH}: Windows portable copy told of an update (exit $status)", "${fence}json", (Get-Content notice.json -Raw), $fence | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           exit $status
 
       # Signed (a release, or a preview), and checked against the key the app
@@ -297,7 +340,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          $setup = "build/Microtone-$env:version-windows-x64-setup.exe"
+          $setup = "build/Microtone-$env:version-windows-$env:WIN_ARCH-setup.exe"
           npx --yes -p @tauri-apps/cli@2.12.1 tauri signer sign --app-version $env:version $setup
           if ($LASTEXITCODE -ne 0) { throw "signing failed" }
           build/minisign-check.exe - $setup "$setup.sig"
@@ -305,16 +348,19 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Microtone-${{ env.version }}-windows-x64
-          path: build/Microtone-${{ env.version }}-windows-x64
+          name: Microtone-${{ env.version }}-windows-${{ matrix.arch }}
+          # A pattern, so the artifact holds the folder and not its bare files:
+          # the publishing jobs unpack every artifact into one place, and the
+          # two processors' files have the same names.
+          path: build/Microtone-*-windows-${{ matrix.arch }}
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Microtone-${{ env.version }}-windows-x64-setup
+          name: Microtone-${{ env.version }}-windows-${{ matrix.arch }}-setup
           path: |
-            build/Microtone-${{ env.version }}-windows-x64-setup.exe
-            build/Microtone-${{ env.version }}-windows-x64-setup.exe.sig
+            build/Microtone-${{ env.version }}-windows-${{ matrix.arch }}-setup.exe
+            build/Microtone-${{ env.version }}-windows-${{ matrix.arch }}-setup.exe.sig
           if-no-files-found: error
           compression-level: 0  # LZMA already
 
@@ -756,6 +802,9 @@ jobs:
       - name: No ARM64 packages (ARM64_RELEASED)
         if: env.ARM64_RELEASED != 'true'
         run: rm -f dist/*-linux-aarch64.* dist/*-linux-arm64.*
+      - name: No Windows ARM64 installer (WINDOWS_ARM64_RELEASED)
+        if: env.WINDOWS_ARM64_RELEASED != 'true'
+        run: rm -f dist/*-windows-arm64-setup.exe*
       - name: Publish on the CDN
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -842,6 +891,9 @@ jobs:
       - name: No ARM64 packages (ARM64_RELEASED)
         if: env.ARM64_RELEASED != 'true'
         run: rm -f dist/*-linux-aarch64.* dist/*-linux-arm64.*
+      - name: No Windows ARM64 installer (WINDOWS_ARM64_RELEASED)
+        if: env.WINDOWS_ARM64_RELEASED != 'true'
+        run: rm -f dist/*-windows-arm64-setup.exe*
       # One channel per download (itch.io tells the platform from the
       # channel's name); butler sends only what changed.
       - name: itch.io
@@ -864,6 +916,7 @@ jobs:
             butler/butler push "itch/$1" "$ITCH_TARGET:$1" --userversion "$v"
           }
           push windows "Microtone-$v-windows-x64-setup.exe"
+          if [ -f "dist/Microtone-$v-windows-arm64-setup.exe" ]; then push windows-arm64 "Microtone-$v-windows-arm64-setup.exe"; fi
           push mac "Microtone-$v-macos.dmg"
           push linux-appimage "Microtone-$v-linux-x86_64.AppImage"
           push linux-deb "Microtone-$v-linux-amd64.deb"

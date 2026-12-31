@@ -84,9 +84,14 @@ makensis /INPUTCHARSET UTF8 /DVERSION=5.0.5 /DFILEVERSION=5.0.5.0 /DSTAGE=<app f
 (`makensis.exe` from NSIS's Windows zip also runs under Wine, which is how it
 was tested on Linux.)
 
-`.github/workflows/desktop-qt.yml` does all of this on `windows-latest`, on a
-push to `qt-native` or by hand, and keeps two artifacts:
-`Microtone-<version>-windows-x64` (the app, its Qt and C runtimes, the staged
+For ARM64 it is the same on an ARM64 Windows 11: Qt for `msvc2022_arm64`, an
+"ARM64 Native Tools" prompt, the redistributables' `arm64` folder,
+`--target windows-arm64` for `stage-python.js`, and `/DARM64` for `makensis`
+("ARM64" under "The Windows installer").
+
+`.github/workflows/desktop-qt.yml` does all of this, on `windows-latest` and on
+`windows-11-arm`, and keeps two artifacts for each:
+`Microtone-<version>-windows-x64` (a folder: the app, its Qt and C runtimes, the staged
 web app in `www\`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt` with `licences\`,
 `wasapi-probe.exe`, `asio-probe.exe`,
 `microtone.pdb` and `diagnostics.cmd`)
@@ -500,11 +505,12 @@ person says **Download**, and nothing is installed until the app quits:
   offers what the CDN has. The site answers them until 2027-02-01
   (`GITHUB_ENDS`); then they hear "nothing new" (Qt: 404, Tauri: 204).
 - **The manifest is the Tauri updater's `latest.json` shape** (version, notes,
-  pub_date, platforms → url + signature; `windows-x86_64`,
+  pub_date, platforms → url + signature; `windows-x86_64`, `windows-aarch64`,
   `darwin-universal`/`-aarch64`/`-x86_64`, `linux-x86_64-appimage`/`-deb`/
   `-rpm` and the same of `linux-aarch64`, the keys Tauri's updater looks for
-  too). A Linux copy asks for its own processor's alone (`updater.cpp`
-  `kLinux`), and hears of nothing new when a release has none for it. Ours alone: `page`, where a
+  too). A Linux or a Windows copy asks for its own processor's alone
+  (`updater.cpp` `kLinux`, `kWindows`), and hears of nothing new when a release
+  has none for it. Ours alone: `page`, where a
   person downloads the release (on the CDN, the release's `index.html`), and
   an entry's `mirrors`, more places with the same file — tried in order when
   `url` fails or its file does not pass the signature check. Downloads are
@@ -662,7 +668,8 @@ the app keeps its own account (`src/diagnostics.cpp`, `src/crashlog.c`), in
 - `crash-*.txt` is written if a run dies of a fault, an `abort()` or an
   uncaught C++ exception. It names the exception and the faulting module and
   offset, and gives the faulting thread's stack (on Windows unwound from the
-  fault's own context). Where a `.pdb` is beside the module, the frames are
+  fault's own context, on x64 and ARM64 each in its own way). A call through a
+  null pointer, which is how a driver has crashed the app, names its caller. Where a `.pdb` is beside the module, the frames are
   named with file and line; the Windows build ships `microtone.pdb` for that.
   On Windows a minidump (`crash-*.dmp`) goes beside it.
 - **The crash guard.** An output is marked as being opened, in the settings,
@@ -678,7 +685,8 @@ the app keeps its own account (`src/diagnostics.cpp`, `src/crashlog.c`), in
   "Microtone report" folder on the Desktop, ready to send.
 
 Tested here: the reporter under Wine (MinGW: a fault's frames named down to
-the line, through Wine's dbghelp, which reads DWARF 4 but not 5) and on Linux
+the line, through Wine's dbghelp, which reads DWARF 4 but not 5; ARM64's
+frames under an ARM64 Wine in an emulator) and on Linux
 (signals, with backtraces); the guard on Linux, by killing the app inside the
 window (defaults, then Web Audio, then native again); the diagnostics script
 under Wine's cmd.
@@ -1078,6 +1086,39 @@ language):
 - On real Windows (2026-11-18): install and uninstall work as intended.
 - Not code-signed, so Windows SmartScreen warns about an unknown publisher.
 
+### ARM64
+
+`Microtone-<v>-windows-arm64-setup.exe`, for Windows 11 on ARM64 (a Snapdragon
+laptop), from the second leg of the workflow's `windows` job. It is ARM64
+throughout, not ARM64EC, which Qt has no build for. What differs:
+
+- **ASIO: ARM64 drivers only.** A driver is a DLL in the app's own process, and
+  an ARM64 process loads no x64 one. Windows lists both kinds alike, so an
+  x64-only driver is tried (`asiocheck.cpp`), does not load, and is left out;
+  the log says "unopened". The x64 app runs on the same computer, emulated, and
+  its process can load such a DLL (a driver's kernel half, if it has one, must be
+  ARM64 for either). So the x64 installer stays the one to
+  offer whoever needs one, and an x64 copy goes on updating to x64.
+- **The installer refuses other processors.** NSIS's own program is 32-bit x86
+  and starts anywhere, so with `/DARM64` it looks at the processor first, and
+  stops with exit code 3 and nothing installed. Both apps install into the same
+  place: one replaces the other, and the settings and projects stay.
+- **`vcruntime140_1.dll` says it is x64.** Microsoft ships it as ARM64EC for
+  the x64 code of a mixed program. Nothing of ours loads it.
+- **The samples are the same**, as far as could be tried here: MSVC makes no
+  fused multiply-adds under `/fp:precise` since Visual Studio 2022. CI's
+  Windows machines have no sound device, so the smoke test's comparison is left
+  out there; `tools/engine-check.js` compares without one, on both processors:
+  the demo songs through the page's own loader and the host's C side, against
+  the WebAssembly engine.
+- **It holds no release up** (`continue-on-error`; its file is optional in
+  `tools/release-manifest.js`), and `WINDOWS_ARM64_RELEASED` in the workflow
+  keeps it to the previews until someone has heard it on a real computer. On
+  itch.io it is the channel `windows-arm64`.
+- **Tried** (2026-12-31), in an emulator, compiled by clang and not by MSVC: the
+  engine (one demo song, five seconds, x64's samples to the bit) and the crash
+  report. The app itself has not been built yet.
+
 ## The macOS app
 
 - **`Microtone.app`** has the bundle id `cc.microtone.desktop`, the Tauri
@@ -1372,6 +1413,9 @@ matter:
   natively on Wayland, Fedora), Windows and macOS on Qt 6.11.3, the
   Windows portable copy's notice, and MSVC's build of the ASIO check and
   RtAudio's two patches.~~
+- Windows on ARM64, all of it: CI's first run of the ARM64 leg (its tests
+  report in the run's summary and fail nothing), then a real computer with a
+  sound device (WASAPI's three modes, an ARM64 ASIO driver).
 - Windows with ASIO drivers (the friend's): the out-of-process checks (the
   log's "tried in a process of its own" lines, the Settings tab's notes) and
   patch 2.

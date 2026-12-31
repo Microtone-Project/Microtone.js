@@ -2,7 +2,12 @@
 ;
 ;   makensis /INPUTCHARSET UTF8 /DVERSION=<x.y.z> /DFILEVERSION=<x.y.z.0>
 ;            /DSTAGE=<app folder> /DLISTS=<lists dir> /DOUTFILE=<setup.exe>
-;            desktop-qt\installer\microtone.nsi
+;            [/DARM64] desktop-qt\installer\microtone.nsi
+;
+; /DARM64: the app in <app folder> is the ARM64 one, which no other processor
+; runs. The installer itself is a 32-bit x86 program and starts anywhere, so it
+; is the one to say so. (The x64 app needs no such check: an ARM64 Windows 11
+; runs it.)
 ;
 ; <app folder> is the packaged app (.github/workflows/desktop-qt.yml: the
 ; binary, the probes, windeployqt's Qt, the C runtime, www/, LICENSE.txt);
@@ -59,6 +64,9 @@ RequestExecutionLevel user
 !include "FileFunc.nsh"
 !include "nsDialogs.nsh"
 !include "Win\COM.nsh"
+!ifdef ARM64
+  !include "x64.nsh"
+!endif
 
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
@@ -120,6 +128,10 @@ LangString appRunning ${LANG_ENGLISH} "Microtone is running. Close it, then choo
 LangString appRunning ${LANG_KOREAN} "Microtone이 실행 중입니다. 종료한 뒤 [다시 시도]를 누르세요."
 LangString appStillRunning ${LANG_ENGLISH} "Microtone is still running, so nothing was changed."
 LangString appStillRunning ${LANG_KOREAN} "Microtone이 아직 실행 중이라 아무것도 바꾸지 않았습니다."
+!ifdef ARM64
+LangString needsArm64 ${LANG_ENGLISH} "This is Microtone for ARM64 processors, and this computer has another kind. Download the installer without $\"arm64$\" in its name."
+LangString needsArm64 ${LANG_KOREAN} "이 설치 파일은 ARM64 프로세서용 Microtone이며, 이 컴퓨터의 프로세서는 다른 종류입니다. 이름에 $\"arm64$\"가 없는 설치 파일을 내려받으세요."
+!endif
 LangString dataTitle ${LANG_ENGLISH} "Your projects stay"
 LangString dataTitle ${LANG_KOREAN} "프로젝트는 남습니다"
 LangString dataSubtitle ${LANG_ENGLISH} "What else to remove."
@@ -185,6 +197,13 @@ FunctionEnd
 ; ── the installer ──
 
 Function .onInit
+!ifdef ARM64
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONSTOP "$(needsArm64)" /SD IDOK
+    SetErrorLevel 3
+    Quit
+  ${EndIf}
+!endif
   SetShellVarContext current
   ${GetParameters} $R0
   ClearErrors

@@ -63,9 +63,11 @@ QString installDiagnostics(const QString &dataDir) {
     std::abort();
   });
 
-  // The windowing Qt chose (Linux: wayland or xcb) belongs in a report.
-  qInfo("Microtone %s; Qt %s (%s); %s (%s, %s); started as: %s", MICROTONE_VERSION, qVersion(),
-        qUtf8Printable(QGuiApplication::platformName()), qUtf8Printable(QSysInfo::prettyProductName()),
+  // The windowing Qt chose (Linux: wayland or xcb) belongs in a report, and so
+  // does the processor this build is for: an ARM64 Windows runs either build.
+  qInfo("Microtone %s; Qt %s (%s); built for %s; %s (%s, %s); started as: %s", MICROTONE_VERSION, qVersion(),
+        qUtf8Printable(QGuiApplication::platformName()), qUtf8Printable(QSysInfo::buildCpuArchitecture()),
+        qUtf8Printable(QSysInfo::prettyProductName()),
         qUtf8Printable(QSysInfo::kernelVersion()), qUtf8Printable(QSysInfo::currentCpuArchitecture()),
         qUtf8Printable(QCoreApplication::arguments().join(u' ')));
   return g_dir;

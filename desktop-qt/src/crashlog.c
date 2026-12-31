@@ -42,7 +42,8 @@ static void where(const void *addr, char *out, size_t cap)
     HMODULE m = NULL;
     wchar_t path[MAX_PATH];
     char name[MAX_PATH];
-    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    if (addr != NULL &&  // no address is in no module, but Windows answers with the program's own
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)addr, &m) &&
         GetModuleFileNameW(m, path, MAX_PATH) > 0) {
         const wchar_t *base = wcsrchr(path, L'\\');
@@ -68,6 +69,49 @@ static const char *code_name(DWORD code)
     default: return "exception";
     }
 }
+
+/* One frame out of the context a fault left: `pc_of` is where a frame stands,
+ * `step_out` moves the context to its caller and says whether there is one to
+ * be had. */
+#if defined(_M_X64) || defined(__x86_64__)
+#define MT_UNWINDS 1
+static DWORD64 pc_of(const CONTEXT *c) { return c->Rip; }
+static int step_out(CONTEXT *c)
+{
+    DWORD64 image = 0, frame = 0;
+    PVOID data = NULL;
+    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c->Rip, &image, NULL);
+    if (fn == NULL) {  // a leaf: the return address is at the stack pointer
+        if (c->Rsp == 0 || IsBadReadPtr((const void *)(uintptr_t)c->Rsp, 8)) return 0;
+        c->Rip = *(DWORD64 *)(uintptr_t)c->Rsp;
+        c->Rsp += 8;
+    } else {
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c->Rip, fn, c, &data, &frame, NULL);
+    }
+    return c->Rip != 0;
+}
+#elif defined(_M_ARM64) || defined(__aarch64__)
+#define MT_UNWINDS 1
+static DWORD64 pc_of(const CONTEXT *c) { return c->Pc; }
+static int step_out(CONTEXT *c)
+{
+    DWORD64 image = 0, frame = 0;
+    PVOID data = NULL;
+    /* Past the first frame the address is a return address, which may already
+     * be the next function's (a call that never returns, last in its own), so
+     * the call itself is what is looked up. */
+    const DWORD64 at = c->Pc - ((c->ContextFlags & CONTEXT_UNWOUND_TO_CALL) != 0 ? 4 : 0);
+    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(at, &image, NULL);
+    if (fn == NULL) {  // a leaf, or a call to nowhere: the return address is in the link register
+        if (c->Lr == c->Pc) return 0;
+        c->Pc = c->Lr;
+        c->ContextFlags |= CONTEXT_UNWOUND_TO_CALL;
+    } else {
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, at, fn, c, &data, &frame, NULL);
+    }
+    return c->Pc != 0;
+}
+#endif
 
 static void report(EXCEPTION_POINTERS *ep, const char *why)
 {
@@ -98,27 +142,20 @@ static void report(EXCEPTION_POINTERS *ep, const char *why)
         }
     }
     put(f, "stack:\r\n");
-#if defined(_M_X64) || defined(__x86_64__)
+#ifdef MT_UNWINDS
     if (ep != NULL && ep->ContextRecord != NULL) {
         /* The faulting thread's own frames, unwound from the context the
-         * fault left (the handler's frames are not in it). */
+         * fault left (the handler's frames are not in it). A call through a
+         * null pointer stands at address 0 itself, and its caller is the one
+         * worth knowing. */
         CONTEXT c = *ep->ContextRecord;
-        for (i = 0; i < 64 && c.Rip != 0; i++) {
-            DWORD64 image = 0, frame = 0;
-            PVOID data = NULL;
-            PRUNTIME_FUNCTION fn;
-            where((const void *)(uintptr_t)c.Rip, at, sizeof at);
+        for (i = 0; i < 64; i++) {
+            const void *pc = (const void *)(uintptr_t)pc_of(&c);
+            where(pc, at, sizeof at);
             snprintf(line, sizeof line, "  #%02d %s\r\n", i, at);
             put(f, line);
-            g_frames[g_nframes++] = (void *)(uintptr_t)c.Rip;
-            fn = RtlLookupFunctionEntry(c.Rip, &image, NULL);
-            if (fn == NULL) {  // a leaf: the return address is at the stack pointer
-                if (c.Rsp == 0 || IsBadReadPtr((const void *)(uintptr_t)c.Rsp, 8)) break;
-                c.Rip = *(DWORD64 *)(uintptr_t)c.Rsp;
-                c.Rsp += 8;
-            } else {
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, fn, &c, &data, &frame, NULL);
-            }
+            g_frames[g_nframes++] = (void *)pc;
+            if (!step_out(&c)) break;
         }
     } else
 #endif

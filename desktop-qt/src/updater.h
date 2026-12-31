@@ -7,7 +7,7 @@
 // latest.json shape —
 //
 //   { "version", "notes", "pub_date", "page",
-//     "platforms": { "windows-x86_64": { "url", "signature", "mirrors"? },
+//     "platforms": { "windows-x86_64" | "windows-aarch64": { "url", "signature", "mirrors"? },
 //                    "darwin-universal" | "darwin-aarch64" | "darwin-x86_64": …,
 //                    "linux-x86_64-appimage" | "linux-x86_64-deb" |
 //                    "linux-x86_64-rpm" | "linux-x86_64": …,

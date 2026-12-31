@@ -229,6 +229,12 @@ add_executable(minisign-check tools/minisign-check.cpp src/minisign.cpp src/mini
 target_link_libraries(minisign-check PRIVATE Qt6::Core monocypher)
 set_target_properties(minisign-check PROPERTIES AUTOMOC OFF)
 
+# The engine with no device and no window, for comparing this build's samples
+# with the WebAssembly engine's (tools/engine-check.js). Not shipped.
+add_executable(engine-check tools/engine-check.c)
+target_link_libraries(engine-check PRIVATE taudengine)
+set_target_properties(engine-check PROPERTIES AUTOMOC OFF)
+
 # WASAPI: the real backend on Windows; elsewhere, only for trying the host's
 # WASAPI glue and the Settings tab's modes, a stand-in (never shipped).
 option(MICROTONE_FAKE_WASAPI "Build a stand-in WASAPI backend (testing only)" OFF)

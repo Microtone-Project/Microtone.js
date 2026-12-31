@@ -27,7 +27,7 @@ export const PART = 100 * 1024 * 1024;  // the server's PART_SIZE (100.megabytes
  *  forms — and of the optional ones, those `has(file)` says this release has. */
 export function storeFiles(version, has = () => true) {
   const f = releaseFiles(version);
-  return ["windows", "dmg", "appimage", "deb", "rpm", "appimageArm", "debArm", "rpmArm"].map((what) => f[what])
+  return ["windows", "windowsArm", "dmg", "appimage", "deb", "rpm", "appimageArm", "debArm", "rpmArm"].map((what) => f[what])
     .filter(({ file, optional }) => !optional || has(file))
     .map(({ file, label }) => ({ file, display: `Microtone ${version} — ${label}` }));
 }

@@ -52,6 +52,9 @@ import { agreeInFolder } from "../../microtone-worker/tools/agreed.js";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The Linux build's name in a manifest (updater.cpp kLinux). */
 const LINUX = process.arch === "arm64" ? "linux-aarch64" : "linux-x86_64";
+/** …and the Windows one's (kWindows). An x64 Node on an ARM64 Windows, or the
+ *  other way round, would offer the app another processor's update. */
+const WINDOWS = process.arch === "arm64" ? "windows-aarch64" : "windows-x86_64";
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
 const exe = args.find((a, i) => !a.startsWith("--") && (i === 0 || !args[i - 1].startsWith("--")));
@@ -195,7 +198,7 @@ try {
     const script = process.platform === "win32"
       ? Buffer.from(`@echo %* > "${marker}"\r\n`)
       : Buffer.from(`#!/bin/sh\necho "$@" > "${marker}"\n`);
-    release(key, process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : LINUX,
+    release(key, process.platform === "win32" ? WINDOWS : process.platform === "darwin" ? "darwin-universal" : LINUX,
       script, "update", key, { mirrored: true });
     let page = await launch(exe, { MICROTONE_UPDATE_TEST: "run", MICROTONE_UPDATE_KEY: key.pub,
       MICROTONE_UPDATE_URL: `${await deadAddress()} ${base}/desktop.json` });
@@ -322,7 +325,7 @@ try {
     chmodSync(join(bin, "xdg-open"), 0o755);
     const noDesktop = Object.fromEntries(["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION",
       "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "QT_QPA_PLATFORMTHEME", "BROWSER", "DEFAULT_BROWSER"].map((k) => [k, undefined]));
-    const platform = process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-universal" : `${LINUX}-appimage`;
+    const platform = process.platform === "win32" ? WINDOWS : process.platform === "darwin" ? "darwin-universal" : `${LINUX}-appimage`;
     release(key, platform, Buffer.from("not to be downloaded"), "update");
     const linux = process.platform === "linux";
     const page = await launch(exe, { MICROTONE_UPDATE_KEY: key.pub,
@@ -346,7 +349,7 @@ try {
   } else if (mode === "windows") {
     const installer = opt("installer", null);
     if (!installer) throw new Error("--installer <setup.exe> is needed in windows mode");
-    release(key, "windows-x86_64", readFileSync(installer), basename(installer));
+    release(key, WINDOWS, readFileSync(installer), basename(installer));
     const page = await launch(exe, { MICROTONE_UPDATE_KEY: key.pub });
     if (await cycle(page)) {
       // The installer waits for the app to be gone, installs, and starts it.

@@ -20,10 +20,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** The files of a release, by what they are. `sig`: an update, signed.
- *  `optional`: a release goes out without it (the ARM64 build must not hold
+ *  `optional`: a release goes out without it (an ARM64 build must not hold
  *  the others up); a copy it would have been for hears of nothing new. */
 export const releaseFiles = (version) => ({
   windows: { file: `Microtone-${version}-windows-x64-setup.exe`, sig: true, label: "Windows 10 and later, installer" },
+  windowsArm: { file: `Microtone-${version}-windows-arm64-setup.exe`, sig: true, optional: true, label: "Windows 11 on ARM64, installer" },
   mac: { file: `Microtone-${version}-macos.app.tar.gz`, sig: true, label: "macOS update (the app updates itself with this)" },
   dmg: { file: `Microtone-${version}-macos.dmg`, sig: false, label: "macOS 13 and later, disk image" },
   appimage: { file: `Microtone-${version}-linux-x86_64.AppImage`, sig: true, label: "Linux (x86-64), AppImage" },
@@ -58,6 +59,7 @@ export function releaseManifest(dist, version, { notes = `Microtone ${version}.`
   const platforms = {};
   const put = (keys, e) => { if (e) for (const k of keys) platforms[k] = e; };
   put(["windows-x86_64", "windows-x86_64-nsis"], win);
+  put(["windows-aarch64", "windows-aarch64-nsis"], entry("windowsArm"));
   put(["darwin-universal", "darwin-aarch64", "darwin-x86_64"], mac);
   put(["linux-x86_64", "linux-x86_64-appimage"], appimage);
   put(["linux-x86_64-deb"], deb);

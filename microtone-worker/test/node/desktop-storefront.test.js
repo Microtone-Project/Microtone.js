@@ -53,7 +53,7 @@ test("the installers and packages go up, and replace the last release's; the pro
   assert.deepEqual(r.dropped, ["Microtone 5.4.1 — Windows 10 and later, installer", "Microtone 5.4.1 — Linux, AppImage"]);
   assert.ok(g.calls.every((c) => c.url.startsWith("https://s3.invalid/") || c.auth === "Bearer tok"));
   const presigned = g.calls.filter((c) => c.url.endsWith("/files/presign")).map((c) => c.body.filename);
-  assert.deepEqual(presigned, ["Microtone-5.5.0-windows-x64-setup.exe", "Microtone-5.5.0-macos.dmg",
+  assert.deepEqual(presigned, ["Microtone-5.5.0-windows-x64-setup.exe", "Microtone-5.5.0-windows-arm64-setup.exe", "Microtone-5.5.0-macos.dmg",
     "Microtone-5.5.0-linux-x86_64.AppImage", "Microtone-5.5.0-linux-amd64.deb", "Microtone-5.5.0-linux-x86_64.rpm",
     "Microtone-5.5.0-linux-aarch64.AppImage", "Microtone-5.5.0-linux-arm64.deb", "Microtone-5.5.0-linux-aarch64.rpm"]);
   const complete = g.calls.find((c) => c.url.endsWith("/files/complete")).body;
@@ -61,7 +61,7 @@ test("the installers and packages go up, and replace the last release's; the pro
   assert.equal(String(g.uploaded.get("https://s3.invalid/1/1")), "Microtone-5.5.0-windows-x64-setup.exe\n");
   const put = g.calls.find((c) => c.method === "PUT" && c.url.endsWith("/products/prod1")).body;
   assert.deepEqual(put.files[0], { id: "b" });
-  assert.equal(put.files.length, 9);
+  assert.equal(put.files.length, 10);
   assert.deepEqual(put.files[1], { url: "https://files.invalid/attachments/seller/1/original/Microtone-5.5.0-windows-x64-setup.exe",
     display_name: "Microtone 5.5.0 — Windows 10 and later, installer" });
   assert.ok(put.files.slice(1).every((f) => ours(f.display_name)));
