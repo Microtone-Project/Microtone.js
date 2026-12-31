@@ -43,6 +43,7 @@ import { IMS_BANK, IMS_SONG, IMS_SONG_12RPB, IMS_EVENTS, JOHAB_TITLE, makeIms, m
 import { SOP_SONG, SOP_SONG_RHYTHM, SOP_SONG_4OP, SOP_SONG_16RPB, SOP_SONG_VIB,
          SOP_SONG_V02, SOP_BLIP, sopStray, makeSop, sopPair } from "../fixtures/sop.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
+import { Fft, hannWindow } from "../../src/audio/fft.js";
 import { makeS3m, adlibPatch, SINE_PATCH, SQUARE } from "../fixtures/s3m.js";
 import { makeIt } from "../fixtures/it.js";
 import { exportItSong } from "../../src/convert/itexport.js";
@@ -3603,17 +3604,19 @@ test("s3m2taud: ST3's vibrato and tremolo shapes, and its restart at every note"
   // only. A note restarts the counter even under S34…S37 (cs:4A2E), so no
   // shape keeps Taud's phase. Every vibrato row carries the lane's shape.
   const H = 8, S = 19, TS = 28;
-  const rows = [[H, 0x44], [S, 0x34], [H, 0x44], [S, 0x32], [H, 0], [S, 0x41], [S, 0x42], [S, 0x40], [S, 0x31], [H, 0]];
+  const rows = [[H, 0x44], [S, 0x34], [0, 0], [H, 0x44], [S, 0x32], [0, 0], [H, 0], [S, 0x41], [S, 0x42], [S, 0x40], [S, 0x31], [0, 0], [H, 0]];
   const cells = laneCells(parseTaud(convert("lfo.s3m", { bytes: makeS3m({
     channels: [0],
     instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }],
     patterns: [rows.map(([cmd, info], i) => ({ row: i, ch: 0, cmd, info, ...(i === 0 ? { note: 0x40, inst: 1 } : {}) }))],
   }) })), 0).slice(0, rows.length);
-  const s = (c) => (c.op === TS ? c.arg : null);
+  // (An S row holds the pitch the vibrato ended on, so its S may stand in the second slot;
+  // a blank row puts the pitch back and leaves the next H its own.)
+  const s = (c, i) => (rows[i][0] !== S ? null : c.op === TS ? c.arg : c.arg2);
   const beside = (c) => (c.op2 === TS ? c.arg2 : null);
-  assert.deepEqual(cells.map(s), [null, 0x3080, null, 0x3a00, null, 0x4800, 0x4900, 0x4000, 0x3100, null],
+  assert.deepEqual(cells.map(s), [null, 0x3080, null, null, 0x3a00, null, null, 0x4800, 0x4900, 0x4000, 0x3100, null, null],
     "S34 sine down first, restarting; S32 square down only; S41 ramp up; S42 square up only; S40 sine; S31 ramp down");
-  assert.deepEqual([0, 2, 4, 9].map((i) => beside(cells[i])), [0x3080, 0x3080, 0x3a00, 0x3100],
+  assert.deepEqual([0, 3, 6, 12].map((i) => beside(cells[i])), [0x3080, 0x3080, 0x3a00, 0x3100],
     "each vibrato row names the shape in force, ST3's default sine included");
 });
 
@@ -3694,9 +3697,10 @@ test("s3m2taud: a volume slide's first tick is ST3.00's, and K and L have none",
     assert.equal(first(c), null, `${cmd}: no fine slide in an ST3 file`);
     assert.ok(c.fx.every(([op]) => op !== 0x0d));
   }
-  // …and ST3.21 leaves the motion out as well; a later tracker's file has both.
+  // …and ST3.21 leaves the motion out as well, the pitch staying where the H ended (a
+  // G to it); a later tracker's file has both.
   const after = (head) => ptCells(s3mDoc({ 0: { ...NOTE, cmd: "H", info: 0x44 }, 1: { cmd: "K", info: 0x2f } }, head))[1].fx;
-  assert.deepEqual(after(), []);
+  assert.deepEqual(after(), [[0x10, 0xffff]]);
   assert.ok(after({ cwtv: 0x5130 }).length > 0);
 });
 
@@ -3725,11 +3729,11 @@ test("s3m2taud: the header's volume, panning table, mono switch and master volum
 test("s3m2taud: a 16-bit sample keeps all its frames, a volume over 64 does nothing", () => {
   const data = Array.from({ length: 600 }, (_, i) => (i % 32 < 16 ? 0xf000 : 0x1000));
   const doc = s3mDoc({ 0: NOTE, 1: { cmd: "V", info: 0x41 }, 2: { cmd: "V", info: 0x20 }, 3: { cmd: "T", info: 0x1f },
-    4: { cmd: "C", info: 0x65 } }, { instruments: [{ ...SQ, data, bits16: true, loop: false }] });
+    4: { cmd: "C", info: 0x65 }, 5: { vol: 40 } }, { instruments: [{ ...SQ, data, bits16: true, loop: false }] });
   assert.equal(new Document(doc).instruments[1].sampleLength, 600);
   const cells = ptCells(doc);
   assert.deepEqual(cells[1].fx, []);
-  assert.deepEqual(cells[2].fx, [[0x1f, from64(32) << 8]]);
+  assert.deepEqual([cells[2].fx, cells[5].fx], [[], [[0x16, from64(32) << 8]]], "V $20, at the lane's next volume");
   assert.deepEqual(cells[3].fx, [], "a tempo below 32 is none");
   assert.deepEqual(cells[4].fx, [], "a break past row 63 is none (ST3.EXE cs:3DFC)");
 });
@@ -4663,6 +4667,277 @@ test("s3m2taud: after ^^^ and a lone number a G slides down, and never arrives",
   assert.ok(Math.abs(run(0x5132)) < 1, "OpenMPT's own file: the target is gone, and nothing glides");
 });
 
+// The AdLib drums, global volume and lingering bends: ST3.EXE 3.21's registers,
+// channel records and sound, 2027-01-01 (tsvm screamtracker_3.21/README.md).
+const DRUM = (rr) => adlibPatch({ eg: 1, dr: 3, sl: 1, rr }, { eg: 1, dr: 3, sl: 1, rr });
+const drumSong = (rows, { channels = [16, 25, 26, 27, 28, 29], types = [2, 4, 5, 6, 7], rr = 5, c2spd = 8363, ...more } = {}) =>
+  parseTaud(convert("drums.s3m", { bytes: makeS3m({ channels, patterns: [rows],
+    instruments: types.map((type) => ({ type, patch: DRUM(rr), volume: 32, c2spd })), ...more }) }));
+const WAKE = { row: 0, ch: 0, note: 254 };      // a cell on a melody channel: the chip is driven from it on
+
+test("s3m2taud: an AdLib drum is one tick of the drum, and rings on as what is a carrier without the rhythm mode", () => {
+  const rows = [WAKE, ...[1, 2, 3, 4, 5].map((ch) => ({ row: 2 * ch, ch, note: 0x40, inst: ch }))];
+  const parsed = drumSong(rows), doc = new Document(parsed);
+  const struck = [1, 2, 3, 4, 5].map((ch) => laneCells(parsed, ch)[2 * ch]);
+  const S = 0x1c, kinds = (slot) => {
+    const inst = doc.instruments[slot];
+    return inst.isMeta && !inst.isOpl ? inst.metaLayers.map((l) => doc.instruments[l.instIdx].opl.kind) : [inst.opl.kind];
+  };
+  // Kind 0 is the melody channel that rings, first: the lane's own voice, or the next strike would not
+  // find it. 3 snare, 4 tom, 5 cymbal, 6 hi-hat; the bass drum, twice as loud, is its two operators twice.
+  assert.deepEqual(struck.map((c) => kinds(c.inst)), [[0, 0], [0, 3], [4], [0, 5], [6]]);
+  assert.deepEqual(struck.map((c) => [c.op, c.arg]), [[S, 0xd001], [S, 0xd001], [S, 0xd011], [S, 0xd001], [S, 0xd011]],
+    "a key-off a tick after the strike, or a cut where nothing rings");
+  assert.ok(struck.every((c) => c.vol === undefined || c.vol === null || c.volSel === 3 || c.vol === 0), "no volume of the instrument's");
+});
+
+test("s3m2taud: the levels of a drum, tick by tick, are the recorded ones", () => {
+  const render = (doc) => { const eng = new TaudEngine(); loadIntoEngine(eng, doc, 0); return renderSong(eng, 2).f32; };
+  const db = (f, from, to) => {
+    let sum = 0, mean = 0;
+    const a = Math.round(from * 48), b = Math.round(to * 48);
+    for (let i = a; i < b; i++) mean += f[2 * i] / (b - a);
+    for (let i = a; i < b; i++) sum += (f[2 * i] - mean) ** 2;
+    return 10 * Math.log10(sum / (b - a) + 1e-12);
+  };
+  const held = render(parseTaud(convert("held.s3m", { bytes: makeS3m({ channels: [16], instruments: [{ type: 2, patch: SINE_PATCH }],
+    patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 1 }]] }) })));
+  const full = db(held, 200, 800), at = 240;          // row 2 at speed 6, 125 BPM
+  const heard = (ch, rr) => { const f = render(drumSong([WAKE, { row: 2, ch, note: 0x40, inst: ch }], { rr })); return (a, b) => db(f, at + a, at + b) - full; };
+  // Release rate 2, against a held AdLib sine: the one tick, then 60…120 ms, 500…600 and 800…900.
+  for (const [ch, name, want] of [[1, "bass drum", [5.2, -0.7, -3.5, -5.3]], [2, "snare", [4.4, -0.5, -3.2, -4.9]], [4, "cymbal", [4.4, -0.7, -3.3, -5.1]]]) {
+    const lv = heard(ch, 2), got = [lv(1, 18), lv(60, 120), lv(500, 600), lv(800, 900)];
+    // (On the first tick the tone waits behind the noise, up to 2.4 dB on top of it.)
+    want.forEach((w, i) => assert.ok(Math.abs(got[i] - w) < (i ? 0.6 : 2.6), `${name}, window ${i}: ${got[i].toFixed(1)} dB, recorded ${w}`));
+  }
+  for (const [ch, name] of [[3, "tom"], [5, "hi-hat"]]) {
+    const lv = heard(ch, 2);
+    assert.ok(lv(1, 18) > 0, `${name} sounds`);
+    assert.ok(lv(30, 120) < -60, `${name}: gone after its tick, whatever its release`);
+  }
+});
+
+test("s3m2taud: what a drum channel plays, and what does nothing to it", () => {
+  const notes = (rows, more) => laneCells(drumSong(rows, more), 1).map((c, r) => (c.note > 0x20 ? r : -1)).filter((r) => r >= 0);
+  const snare = { channels: [16, 26], types: [4, 2] };
+  const S = 19, G = 7, L = 12;
+  assert.deepEqual(notes([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }, { row: 2, ch: 1, note: 0x42 }, { row: 4, ch: 1, note: 0x42, cmd: G, info: 4 },
+    { row: 6, ch: 1, note: 0x42, cmd: L, info: 1 }, { row: 8, ch: 1, inst: 1 }, { row: 10, ch: 1, cmd: 17, info: 2 }, { row: 12, ch: 1, note: 254 },
+    { row: 14, ch: 1, note: 0x40, cmd: S, info: 0xd2 }, { row: 16, ch: 1, note: 0x40, inst: 2 }, { row: 18, ch: 1, note: 0x40 }], snare), [0, 2, 6, 14],
+  "an L strikes and a G does not; a melody instrument is not for a drum channel, nor the notes after it");
+  assert.deepEqual(notes([{ row: 0, ch: 1, note: 0x40, inst: 1 }, { row: 4, ch: 0, cmd: 1, info: 6 }, { row: 4, ch: 1, note: 0x40 }], snare), [4],
+    "nothing before the first cell on a melody channel (cs:4C3E)");
+  assert.deepEqual(notes([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }], { channels: [16, 25], types: [3] }), [], "type 3 has no channel that takes it");
+  assert.deepEqual(notes([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }], { channels: [16, 25], types: [2] }), [0], "channel 25 takes a melody instrument");
+  const late = laneCells(drumSong([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1, cmd: S, info: 0xd2 }, { row: 1, ch: 1, note: 0x40, vol: 10, cmd: 4, info: 0x0f }], snare), 1);
+  assert.equal(late[0].arg, 0xd201, "a delayed strike lets go a tick after itself");
+  assert.deepEqual([late[1].op, late[1].arg, late[1].op2], [0x1c, 0xd001, 0], "no volume column and no slide");
+  const quick = laneCells(drumSong([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }, { row: 3, ch: 1, note: 0x40 }, { row: 4, ch: 1, note: 0x40 }], { ...snare, speed: 1 }), 1);
+  assert.deepEqual([quick[0].op, quick[1].note, quick[3].op, quick[4].note > 0x20, quick[5].note], [0, 1, 0, true, 1], "at speed 1 the next row lets go, or strikes");
+  const slow = new Document(drumSong([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }], { channels: [16, 27], types: [5], c2spd: 500 }));
+  assert.equal(slow.instruments[1].samplingRate, Math.round(500 * 0.99325), "a drum's C2SPD is taken as it is (cs:4D6F)");
+  assert.ok(notes([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }], { ...snare, cwtv: 0x5132 }).length === 0, "another tracker's file: no drums");
+});
+
+test("s3m2taud: a hi-hat and a cymbal are built on where the other's channel was left", () => {
+  const doc = drumSong([WAKE, { row: 0, ch: 1, note: 0x40, inst: 1 }, { row: 2, ch: 2, note: 0x50, inst: 2 },
+    { row: 4, ch: 1, note: 0x40 }, { row: 6, ch: 1, note: 0x40 }, { row: 8, ch: 2, note: 0x50 }], { channels: [16, 28, 29], types: [6, 7] });
+  const d = new Document(doc), cym = laneCells(doc, 1), hat = laneCells(doc, 2);
+  const drum = (slot) => d.instruments[d.instruments[slot].metaLayers[1].instIdx].opl;
+  assert.equal(drum(cym[4].inst).partnerDetune, 4096, "the hi-hat an octave up");
+  assert.equal(drum(cym[4].inst).partnerMult, 1);
+  assert.notEqual(cym[0].inst, cym[4].inst, "before it there was none");
+  assert.equal(cym[6].inst, 0, "and the same again needs no other");
+  assert.equal(d.instruments[hat[2].inst].opl.partnerDetune, -4096);
+  assert.equal(doc.instrumentNames?.[cym[4].inst] ?? d.instrumentName?.(cym[4].inst) ?? "ADLIB", "ADLIB");
+});
+
+// Channels 6 to 8 of the chip are the drums' and the melody channels' 22 to 24 (tsvm screamtracker_3.21/probes/st3opl.py
+// --random: the registers of random modules, row by row).
+const centsUp = (from, to) => Math.round((to - from) * 1200 / 4096);
+
+test("s3m2taud: a hi-hat retunes the snare that rings and becomes its modulator, whichever came first", () => {
+  const rows = [WAKE, { row: 2, ch: 1, note: 0x40, inst: 1 }, { row: 6, ch: 2, note: 0x50, inst: 2 }, { row: 10, ch: 1, note: 0x40 }, { row: 10, ch: 2, note: 0x47 },
+    { row: 14, ch: 1, note: 0x40 }, { row: 18, ch: 1, note: 0x40 }];
+  const doc = drumSong(rows, { channels: [16, 26, 29], types: [4, 7], rr: 2 });
+  const snare = laneCells(doc, 1), hat = laneCells(doc, 2), d = new Document(doc);
+  const rings = (r) => d.instruments[d.instruments[slotAt(snare, r)].metaLayers[0].instIdx].opl.ops.slice(0, 2);
+  assert.equal(centsUp(snare[2].note, snare[6].note), 1200, "struck again at the hi-hat's pitch: B7=12");
+  assert.deepEqual([snare[6].op, snare[6].arg, snare[6].volSel], [0x1c, 0xd001, 0], "for a tick, at the volume it had fallen to");
+  assert.ok(snare[6].vol > 160 && snare[6].vol < 230, `four rows of release rate 2: ${snare[6].vol}`);
+  assert.deepEqual(rings(6).map((o) => [o.ar, o.dr, o.sl, o.rr]), [[15, 3, 16, 2], [15, 2, 496, 2]], "the hi-hat's operator, and one that falls as the snare did");
+  assert.equal(centsUp(hat[10].note, snare[10].note), 0, "struck together: A7 is written by both, the hi-hat last");
+  assert.deepEqual([rings(2)[0].ar, rings(10)[0].ar], [0, 15]);
+  const after = rings(14)[0];
+  assert.ok(after.ar === 15 && after.rr === 2 && after.tl > 0, "a hi-hat that rings from before is there too, as far down as it is");
+  // Release rate 7: too far gone after eight rows to be a drum again. It is only given the pitch.
+  const gone = laneCells(drumSong([WAKE, { row: 2, ch: 1, note: 0x40, inst: 1 }, { row: 5, ch: 2, note: 0x50, inst: 2 }], { channels: [16, 26, 29], types: [4, 7], rr: 7 }), 1)[5];
+  assert.deepEqual([gone.note, gone.op, gone.op2, gone.arg2], [0, 0x0f, 0x13, 0], "a fine slide, at once beside J $0000");
+});
+/** The instrument a lane has at row `r`. */
+const slotAt = (cells, r) => cells.slice(0, r + 1).reduce((was, c) => c.inst || was, 0);
+
+test("s3m2taud: a snare under hi-hats is as loud and as bright as the recording", () => {
+  const ring = adlibPatch({ eg: 1, dr: 1, sl: 1, rr: 2 }, { eg: 1, dr: 1, sl: 1, rr: 2 }), tick = adlibPatch({ mult: 3, tl: 16, eg: 1, dr: 4, sl: 2, rr: 3 }, { mult: 3, tl: 16, eg: 1, dr: 4, sl: 2, rr: 3 });
+  const hats = [[6, 0x44], [12, 0x40], [24, 0x37], [27, 0x37], [32, 0x44]].map(([row, note]) => ({ row, ch: 2, note, inst: 2 }));
+  const doc = parseTaud(convert("hats.s3m", { bytes: makeS3m({ channels: [16, 26, 29], instruments: [{ type: 4, patch: ring, volume: 63 }, { type: 7, patch: tick, volume: 63 }],
+    patterns: [[WAKE, { row: 2, ch: 1, note: 0x40, inst: 1 }, { row: 20, ch: 1, note: 0x37, inst: 1 }, ...hats]] }) }));
+  const eng = new TaudEngine();
+  loadIntoEngine(eng, doc, 0);
+  const pcm = renderSong(eng, 4).f32, n = 2048, look = (row) => {
+    const at = Math.round((row + 0.4) * 5760), re = new Float64Array(n), im = new Float64Array(n), { win } = hannWindow(n);
+    for (let i = 0; i < n; i++) re[i] = pcm[2 * (at + i)] * win[i];
+    new Fft(n).run(re, im);
+    let all = 0, high = 0;
+    for (let k = 1; k < n / 2; k++) { const p = re[k] ** 2 + im[k] ** 2; all += p; if (k * 48000 / n > 1000) high += p; }
+    return [10 * Math.log10(all), 100 * high / all];
+  };
+  const [first] = look(4);
+  // ST3.EXE, a Gravis: decibels from row 4's, and how much of it lies over 1 kHz (0 % on row 4).
+  for (const [row, db, share] of [[8, -2.7, 84], [10, -4.1, 81], [14, -6.9, 84], [18, -9.6, 65], [25, -2.4, 74], [29, -5.1, 69]]) {
+    const [level, over] = look(row);
+    assert.ok(Math.abs(level - first - db) < 0.8, `row ${row}: ${(level - first).toFixed(1)} dB, recorded ${db}`);
+    assert.ok(Math.abs(over - share) < 8, `row ${row}: ${over.toFixed(0)} % over 1 kHz, recorded ${share}`);
+  }
+});
+
+test("s3m2taud: a drum that rings is that drum again with every strike", () => {
+  const cym = (rr) => laneCells(drumSong([WAKE, { row: 2, ch: 1, note: 0x40, inst: 1 }, { row: 5, ch: 2, note: 0x20, inst: 2 }, { row: 8, ch: 2, note: 0x20 }],
+    { channels: [16, 28, 25], types: [6, 2], rr }), 1);
+  const long = cym(2), short = cym(9);
+  assert.deepEqual([5, 8].map((r) => [centsUp(long[2].note, long[r].note), long[r].op, long[r].arg]), [[0, 0x1c, 0xd001], [0, 0x1c, 0xd001]], "the rhythm mode is on for the bass drum's tick: k3's cymbal under a tom");
+  assert.ok(long[5].vol > long[8].vol, "quieter each time");
+  assert.deepEqual([short[5].note, short[8].note], [0, 0], "and not where nothing rings");
+});
+
+test("s3m2taud: a drum takes the melody on its channel, or lets it go, and leaves it other registers", () => {
+  const LEAD = adlibPatch({ tl: 20, ar: 15, dr: 2, sl: 2, rr: 4 }, { tl: 0, ar: 15, dr: 2, sl: 2, rr: 3 });
+  const lanes = (type, on, rows) => {
+    const doc = parseTaud(convert("share.s3m", { bytes: makeS3m({ channels: [23, on], patterns: [rows],
+      instruments: [{ type: 2, patch: LEAD }, { type, patch: DRUM(2) }, { type: 2, patch: LEAD }] }) }));
+    return [laneCells(doc, 0), laneCells(doc, 1), new Document(doc)];
+  };
+  const rows = [{ row: 0, ch: 0, note: 0x40, inst: 1 }, { row: 4, ch: 1, note: 0x37, inst: 2 }, { row: 8, ch: 0, note: 0x47 }, { row: 12, ch: 0, note: 0x47, inst: 3 }];
+  const [lead, snare, doc] = lanes(4, 26, rows);
+  assert.equal(lead[4].note, 0x0002, "the snare is the carrier: the note is cut");
+  assert.equal(snare[8].note, 0x0002, "and the melody takes it back");
+  assert.ok(lead[8].inst > 3 && lead[12].inst === 3, "with the drum's registers till the instrument number changes");
+  const mixed = doc.instruments[lead[8].inst].opl.ops, own = doc.instruments[1].opl.ops;
+  assert.deepEqual([mixed[0], mixed[1].rr, mixed[1].tl], [own[0], 2, own[1].tl], "the carrier's but for its level");
+  const [held, hat, withHat] = lanes(7, 29, [...rows, { row: 9, ch: 1, note: 0x37 }, { row: 11, ch: 0, cmd: 6, info: 2 }]);
+  assert.equal(held[4].note, hat[4].note, "a hi-hat only lets it go, and it rings on at the hi-hat's pitch…");
+  assert.deepEqual([held[4].op, held[4].arg], [0x1c, 0xd001]);
+  const pair = withHat.instruments[held[4].inst].opl.ops;
+  assert.deepEqual([pair[0].rr, pair[1].ar, pair[1].rr], [2, 0, 3], "…with the hi-hat for its modulator; an attack rate of 0 leaves its own envelope where it stands");
+  assert.deepEqual([held[9].op, held[9].arg], [0x1c, 0xd001]);
+  assert.ok(held[11].note > 0x20, "and an F, which writes the pitch, sets the key again (cs:4E86)");
+  const both = lanes(4, 26, [{ row: 0, ch: 0, note: 0x40, inst: 1, cmd: 8, info: 0x44 }, { row: 4, ch: 0, cmd: 8, info: 0x44 }, { row: 4, ch: 1, note: 0x37, inst: 2 }])[0];
+  assert.deepEqual([both[4].note > 0x20, both[4].op, both[4].arg], [true, 0x1c, 0xd100], "under a vibrato it is back a tick later");
+});
+
+test("s3m2taud: a tremolo and a tremor leave ST3's volume where they end", () => {
+  const FROM = (v) => Math.round(v * 255 / 64);
+  const said = (rows, cwtv) => { const c = ptCells(s3mDoc({ 0: { ...NOTE, vol: 32 }, ...rows }, { cwtv })); return (r) => (c[r].volSel === 0 ? c[r].vol : null); };
+  // R38 at speed 6: the sine at 3, 6, 9, 12 of 64 after the first tick, 8 × 224 >> 7 … 46 on the last (read in [si+1A]).
+  const trem = said({ 1: { cmd: "R", info: 0x38 }, 4: { cmd: "R", info: 0x38 }, 6: { cmd: "D", info: 0x01 } });
+  assert.deepEqual([1, 2, 3, 4].map(trem), [null, FROM(46), null, FROM(32)], "46 behind it, and the next one swings about 32 again");
+  // Beside no other command before it, I21 is heard for three ticks and shut for two; after one it starts shut.
+  const shut = said({ 1: { cmd: "A", info: 6 }, 2: { cmd: "I", info: 0x21 }, 5: { cmd: "D", info: 0x10 } });
+  assert.deepEqual([2, 3].map(shut), [null, 0], "shut on the row's last tick: silence, till something sets the volume");
+  assert.equal(said({ 2: { cmd: "I", info: 0x21 } })(3), null, "open on it: nothing to say");
+  assert.deepEqual([2, 3].map(said({ 1: { cmd: "A", info: 6 }, 2: { cmd: "I", info: 0x21 } }, 0x5132)), [null, null], "OpenMPT gives it back");
+});
+
+// FT2.EXE 2.09's outVol for these cells (tsvm fasttracker_2.09/probes/xmprobe.py; random channels: rolls.py --shake), 2027-01-01.
+test("xm2taud: a tremolo and a tremor leave FT2's volume where they end, till something sets it", () => {
+  const FROM = (v) => Math.round(v * 255 / 64);
+  const c = xmCells({ 0: [49, 1, 0x30, 0, 0], 1: [0, 0, 0, 7, 0x38], 3: [49, 0, 0, 0, 0], 5: [0, 0, 0, 0xa, 0x01], 7: [0, 0, 0, 7, 0x38], 8: [0, 0, 0, 7, 0], 9: [0, 0, 0x90, 0, 0] });
+  const said = (r) => (c[r].volSel === 0 ? c[r].vol : null);
+  assert.deepEqual([1, 2, 3, 4].map(said), [null, FROM(61), null, null], "32 with 7 $38 is 61 on the last tick, and past a note without a number");
+  assert.equal(said(5), FROM(32), "a slide goes on from the volume, not from there: 31 30 29 28 27");
+  assert.deepEqual([6, 7, 8].map(said), [null, null, null], "27, and the tremolo about it again");
+  assert.equal(said(9), null, "a fine slide by nothing copies the volume, where the lane is");
+  // The tremor rests on a row's first tick, holding the gate; an instrument number starts it over.
+  const doc = parseTaud(runConverter(py, { script: "xm2taud.py", argv: ["/in.xm", "/out.taud"], output: "/out.taud", onLog: () => {},
+    inputs: [{ path: "/in.xm", bytes: makeXm({ 0: [49, 1, 0x38, 0, 0], 1: [0, 0, 0, 0x1d, 0x21], 2: [0, 0, 0, 0x1d, 0], 3: [0, 0, 0, 0x1d, 0], 4: [0, 0, 0, 0x1d, 0] }) }] }));
+  const open = tickByTick(doc, 36, (v) => (v.rowVolume > 0 ? 1 : 0)).join("");
+  assert.equal(open, "111111" + "111100" + "011100" + "011100" + "011100" + "000000", "shut on the last tick: silence behind it");
+});
+
+test("xm2taud: a roll beside a slide in the volume column: the slide first, then the strike", () => {
+  const c = xmCells({ 0: [49, 1, 0x40, 0xe, 0x95], 1: [0, 0, 0x65, 0x1b, 0x72] });
+  assert.deepEqual([c[2].volSel, c[2].vol], [0, 0], "FT2 is at 0 after the row, and Q, which strikes later, at 4 of 64");
+});
+
+test("xm2taud: what an Rxy counts after a cut, and after a slide that lands on silence", () => {
+  // FT2 counts on after an ECx, and Taud's Q stands still till the next note: none is written, and the volume said.
+  const cut = xmCells({ 0: [49, 1, 0x40, 0, 0], 1: [0, 0, 0, 0xe, 0xc2], 2: [0, 0, 0x40, 0, 0], 3: [0, 0, 0, 0x1b, 0x13] });
+  assert.deepEqual([cut[3].fx, cut[4].volSel, cut[4].vol], [[], 0, Math.round(46 * 255 / 64)], "48 47 46");
+  // cs:0989 tests what the volume column's handler left over: 0 where the fine slide came to 0, so the first tick counts.
+  const silent = xmCells({ 0: [49, 1, 0x12, 0, 0], 1: [0, 0, 0x8b, 0x1b, 0x92] });
+  assert.ok(Math.abs((silent[2].volSel === 0 ? silent[2].vol : 0) - 12) <= 1, `three strikes, 3 of 64: ${silent[2].vol}`);
+});
+
+test("s3m2taud: a note beside an L with an F in it is not struck, but is the next glide's", () => {
+  const c = ptCells(s3mDoc({ 0: NOTE, 2: { note: 0x44, cmd: "L", info: 0x2f }, 4: { cmd: "G", info: 0x10 } }));
+  assert.deepEqual([c[2].note, c[4].note > 0x20], [0, true], "cs:49E6, 3F98");
+});
+
+test("s3m2taud: ST3's global volume is each channel's own, taken in where its volume is worked out", () => {
+  // Recorded on both cards: a held note does not hear of a V before its own volume
+  // is set or slid, and an AdLib channel never does.
+  const M = 0x16, V = 0x1f, insts = [{ type: 1, data: SQUARE, loop: true, volume: 64 }, { type: 2, patch: SINE_PATCH }];
+  const rows = [{ row: 0, ch: 0, note: 0x40, inst: 1 }, { row: 0, ch: 1, note: 0x40, inst: 2 }, { row: 4, ch: 1, cmd: 22, info: 16 },
+    { row: 8, ch: 0, cmd: 4, info: 1 }, { row: 12, ch: 1, note: 0x40, inst: 2 }, { row: 16, ch: 0, cmd: 22, info: 64 }, { row: 17, ch: 0, note: 0x40 }, { row: 18, ch: 0, vol: 32 }];
+  const song = (more, chans = [0, 16]) => parseTaud(convert("v.s3m", { bytes: makeS3m({ channels: chans, instruments: insts, patterns: [rows], ...more }) }));
+  const said = (doc, lane) => laneCells(doc, lane).flatMap((c, r) => [[c.op, c.arg], [c.op2, c.arg2]].filter(([op]) => op === M || op === V).map(([op, arg]) => [r, op, arg >> 8]));
+  const st3 = song();
+  assert.deepEqual(said(st3, 0), [[8, M, 64], [18, M, 255]], "at the slide after the V, and at the column after the next (a bare note works out nothing)");
+  assert.deepEqual(said(st3, 1), [], "nothing on AdLib");
+  assert.equal(st3.songs[0].globalVolume, 255);
+  const header = song({ gvol: 32 });
+  assert.deepEqual([header.songs[0].globalVolume, said(header, 0)[0], said(header, 1)], [255, [0, M, 128], []], "the header's is the samples' alone");
+  assert.deepEqual(said(song({ cwtv: 0x5132 }), 1), [[4, V, 64]], "another tracker's file: one volume for all");
+  const plain = parseTaud(convert("p.s3m", { bytes: makeS3m({ channels: [0], gvol: 32, instruments: insts, patterns: [[rows[0]]] }) }));
+  assert.deepEqual([plain.songs[0].globalVolume, said(plain, 0)], [128, []], "samples alone and no V: the song's own");
+});
+
+test("s3m2taud: the bend a vibrato ends on stays till a row without a command, and an S2x keeps it", () => {
+  // H4F at speed 6 after five ticks: ST3's sine at 40/64 of its cycle … its period 1712 + (255·sin)·15 ÷ 32.
+  const rows = (cmd, info) => [{ row: 0, ch: 0, note: 0x40, inst: 1, cmd: 8, info: 0x3f }, { row: 1, ch: 0, cmd, info }];
+  const run = (cwtv, cmd, info) => rowEnds(parseTaud(convert("bend.s3m", { bytes: makeS3m({ channels: [0], cwtv,
+    instruments: [{ type: 1, data: SQUARE, loop: true, volume: 64, c2spd: 8363 }], patterns: [rows(cmd, info)] }) })), 5).map(([, semis]) => semis * 100);
+  const bent = 1200 * Math.log2(1712 / (1712 + ((235 * 15) >> 5)));      // the fifth step of three: entry 12
+  const s2x = run(0x1320, 19, 0x20), tempo = run(0x1320, 1, 6);
+  for (const r of [1, 2, 3, 4]) assert.ok(Math.abs(s2x[r] - bent) < 6, `S20, row ${r}: ${s2x[r].toFixed(0)} cents, want ${bent.toFixed(0)}`);
+  assert.ok(Math.abs(tempo[1] - bent) < 6 && Math.abs(tempo[3]) < 6, `another command: ${tempo[1].toFixed(0)} for its row, then ${tempo[3].toFixed(0)}`);
+  assert.ok(run(0x5132, 19, 0x20).every((c) => Math.abs(c) < 1), "OpenMPT's own file puts the pitch back");
+});
+
+test("s3m2taud: on AdLib SCx cuts nothing, S2x tunes, and a tremolo needs a volume in the column", () => {
+  const lane = (rows, cwtv) => laneCells(parseTaud(convert("a.s3m", { bytes: makeS3m({ channels: [16], cwtv,
+    instruments: [{ type: 2, patch: SINE_PATCH }], patterns: [rows.map((c) => ({ ch: 0, ...c }))] }) })), 0);
+  const cut = [{ row: 0, note: 0x40, inst: 1 }, { row: 2, cmd: 19, info: 0xc2 }];
+  assert.equal(lane(cut)[2].op, 0, "ST3 stops a sample there (cs:435A), and the chip has none");
+  assert.equal(lane(cut, 0x5132)[2].op, 0x1c, "OpenMPT cuts");
+  const tuned = lane([{ row: 0, note: 0x40, inst: 1 }, { row: 2, cmd: 19, info: 0x27 }, { row: 4, note: 0x40 }]);
+  assert.ok(Math.abs((tuned[4].note - tuned[0].note) * 1200 / 4096 - 1200 * Math.log2(8757 / 8363)) < 1);
+  const R = 0x1b, trem = (vol) => lane([{ row: 0, note: 0x40, inst: 1, ...(vol ? { vol } : {}) }, { row: 1, cmd: 18, info: 0x88 }])[1];
+  assert.deepEqual([trem(0).op, trem(20).op], [0, R], "it swings about the column's last volume (cs:419A, 4D09)");
+  const late = lane([{ row: 0, note: 0x40, inst: 1, cmd: 7, info: 4 }, { row: 1, cmd: 1, info: 6 }]);
+  assert.deepEqual([late[0].note, late[1].note, late[2].note > 0x20], [0, 0, true], "a first note beside a G waits for a row without a command too");
+});
+
+test("s3m2taud: an instrument plays on the channels of its kind alone", () => {
+  const song = (cwtv) => parseTaud(convert("kind.s3m", { bytes: makeS3m({ channels: [0, 16], cwtv,
+    instruments: [{ type: 1, data: SQUARE, loop: true }, { type: 2, patch: SINE_PATCH }],
+    patterns: [[{ row: 0, ch: 0, note: 0x40, inst: 2 }, { row: 1, ch: 0, note: 0x40 }, { row: 2, ch: 0, note: 0x40, inst: 1 },
+      { row: 0, ch: 1, note: 0x40, inst: 1 }, { row: 2, ch: 1, note: 0x40, inst: 2 }]] }) }));
+  const struck = (doc, lane) => laneCells(doc, lane).flatMap((c, r) => (c.note > 0x20 ? [r] : []));
+  assert.deepEqual([struck(song(), 0), struck(song(), 1)], [[2], [2]], "cs:48FF, 4C74, recorded");
+  assert.deepEqual(struck(song(0x5132), 0), [0, 1, 2], "OpenMPT plays any on any");
+});
+
 test("every converter writes format 3, its instruments' volume envelopes 8-bit", () => {
   // TAUD_FILE_FORMAT §5.1 and §7.2: the wide cell, and byte 14 bit 6 on every
   // instrument with an envelope — what the editor would otherwise have to
@@ -4719,11 +4994,10 @@ test("s3m2taud: an AdLib volume goes through the chip's total-level curve", () =
 });
 
 test("s3m2taud: an AdLib voice sits against a sample where this compiler puts it", () => {
-  // Both centred (an AdLib channel type is centred whatever the pan table
-  // says). The 5.40 dB are a setting: in ST3 the sound card's mixer decides it.
+  // Both centred (a mono song, and an AdLib channel is centred in any). The 5.40 dB are a setting: in ST3 the sound card's mixer decides it.
   const insts = [{ type: 1, data: SQUARE, loop: true }, { type: 2, patch: SINE_PATCH }];
   const one = (ch) => parseTaud(convert("bal.s3m", { bytes: makeS3m({
-    channels: [17, 16], instruments: insts,
+    channels: [0, 16], master: 0x30, instruments: insts,
     patterns: [[{ row: 0, ch, note: 0x40, inst: ch + 1 }]] }) }));
   const db = 20 * Math.log10(midRms(one(1)) / midRms(one(0)));
   assert.ok(Math.abs(db + 5.40) < 0.3, `OPL ${db.toFixed(2)} dB against the sample, want −5.40`);

@@ -30,6 +30,7 @@ import { importBankOp } from "../../src/doc/ops.js";
 import { planCreateOpl } from "../../src/doc/bankmerge.js";
 import { defaultOplRecord } from "../../src/doc/opledit.js";
 import { exportItSong, exportItSongs, itFileName, itEnvelopeNodes } from "../../src/convert/itexport.js";
+import { planShapes } from "../../src/convert/itshapes.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -450,6 +451,165 @@ test("no two envelope nodes share a tick: a sub-tick segment keeps its last node
   // The rule alone: strictly rising ticks, every kept index pinned or last of its tick.
   assert.deepEqual(itEnvelopeNodes([0, 0, 0, 4, 4, 9], [1]), { keep: [1, 2, 4, 5], at: [0, 1, 4, 9] });
   assert.deepEqual(itEnvelopeNodes([0, 3, 6], []), { keep: [0, 1, 2], at: [0, 3, 6] }, "whole ticks unchanged");
+});
+
+// ── release (New Note Action 4) ─────────────────────────────────────────────
+
+const RELEASE = { 186: 0x20 };
+/** A long decay to the sustain node, then `tail` ([value, seconds] nodes). */
+const decaying = (tail) => ({ ...inst1, bytes: RELEASE,
+  vol: envelope({ nodes: [[63, 2], [32, 2], ...tail], sus: [2, 2] }) });
+const oneLane = (cells, inst, more = {}) =>
+  readIt(exportItSong(project({ patterns: { 0: cells }, cues: [[0]], instruments: [inst], ...more }), 0).bytes);
+
+test("a note let go before its release fades out as long as the release lasts, and not the rest of the decay", () => {
+  // Nothing after the sustain node: in Taud the note is over at its key-off.
+  // IT's envelope would go on for the four seconds that are left of it.
+  const it = oneLane({ 0: { note: C4, inst: 1 }, 4: { note: 1 }, 8: { note: note(3), inst: 1 }, 12: { note: note(5), inst: 1 } },
+    decaying([[0, 0]]));
+  assert.equal(it.instruments.length, 1);
+  const [ins] = it.instruments;
+  assert.equal(ins.fadeout, 1024, "gone in a tick");
+  assert.deepEqual([ins.env[0].flags, ins.env[0].lpb, ins.env[0].lpe], [7, 2, 2], "from the key-off: a loop on the last node");
+  assert.equal(it.patterns[0][4][0].note, 255);
+
+  // A release of 0.4 s, 20 ticks at 125 BPM: a fade-out of about as many.
+  const slow = oneLane({ 0: { note: C4, inst: 1 }, 30: { note: 1 } }, decaying([[32, 0.4], [0, 0]]));
+  const fade = slow.instruments[0].fadeout;
+  assert.ok(1024 / fade > 10 && 1024 / fade < 24, `a fade-out of ${1024 / fade} ticks`);
+});
+
+test("held to its sustain node a note keeps the envelope: an instrument let go both ways becomes two", () => {
+  const inst = { ...inst1, bytes: RELEASE,
+    vol: envelope({ nodes: [[63, 0.5], [40, 0.4], [15, 0.4], [0, 0]], sus: [1, 1] }) };
+  const late = { 0: { note: C4, inst: 1 }, 16: { note: 1 } };
+  const alone = oneLane(late, inst);
+  assert.equal(alone.instruments.length, 1);
+  assert.equal(alone.instruments[0].fadeout, 0);
+  assert.equal(alone.instruments[0].env[0].flags, 5, "the envelope says it all");
+
+  const both = oneLane({ ...late, 20: { note: C4, inst: 1 }, 21: { note: 1 }, 24: { note: C4, inst: 1 }, 25: { note: note(2), inst: 1 }, 26: { note: 1 } }, inst);
+  // (The one with the most notes keeps the number, and the name.)
+  assert.deepEqual(both.instruments.map((i) => i.name), ["", " long"]);
+  assert.deepEqual(both.instruments.map((i) => i.env[0].flags), [7, 5]);
+  assert.ok(both.instruments[0].fadeout > 0);
+  assert.equal(both.instruments[1].fadeout, 0);
+  assert.deepEqual([0, 20, 24, 25].map((r) => both.patterns[0][r][0].inst), [2, 1, 1, 1]);
+  assert.equal(both.samples.length, 1, "of one sample");
+  assert.equal(sampleAt(both, 2, 60), sampleAt(both, 1, 60));
+});
+
+test("a row left out by a break is not counted: the note over it was short", () => {
+  const inst = { ...inst1, bytes: RELEASE, vol: envelope({ nodes: [[63, 1], [32, 0]], sus: [1, 1] }) };
+  const vol = envelope({ nodes: [[63, 1], [0, 0]], sus: [1, 1] });
+  const doc = project({ patterns: { 0: { 0: { note: C4, inst: 1 }, 3: { fx: OP.OP_C, arg: 0 } }, 1: { 0: { note: 1 } } },
+    cues: [[0], [1]], instruments: [{ ...inst, vol }] });
+  assert.equal(readIt(exportItSong(doc, 0).bytes).instruments[0].fadeout, 1024);
+});
+
+test("what is not let go by a release is left as it was", () => {
+  const cells = { 0: { note: C4, inst: 1 }, 4: { note: 1 }, 8: { note: C4, inst: 1 } };
+  const flags = (inst, c = cells) => { const [i] = oneLane(c, inst).instruments; return [i.fadeout, i.env[0].flags]; };
+  const inst = decaying([[0, 0]]);
+  assert.deepEqual(flags({ ...inst, bytes: { 186: 0 } }), [0, 5], "a plain note-off goes on with the envelope in Taud too");
+  assert.deepEqual(flags({ ...inst, loop: null, bytes: { ...RELEASE, 14: 3 } }), [0, 5], "a one-shot plays through its key-off");
+  assert.deepEqual(flags(inst, { 0: { note: C4, inst: 1 }, 4: { note: 2 }, 8: { note: C4, inst: 1 } }), [0, 5], "a note cut is one in IT");
+  assert.deepEqual(flags(inst, { 0: { note: C4, inst: 1, fx: OP.OP_S, arg: 0x7400 }, 4: { note: C4, inst: 1 } }), [0, 5],
+    "nor one S $74 lets ring on");
+});
+
+test("a key-off within a row is a cut on its tick, where the note is as good as over", () => {
+  const S = OP.OP_S;
+  const cells = { 0: { note: C4, inst: 1, fx: S, arg: 0xd003 }, 2: { note: C4, inst: 1, fx: S, arg: 0xd042 }, 5: { note: C4, inst: 1 } };
+  const cell = (it, r) => { const { note: n, fx, arg } = it.patterns[0][r][0]; return [n, fx, arg]; };
+  const quick = oneLane(cells, decaying([[0, 0]]));
+  assert.deepEqual([0, 1, 2, 3].map((r) => cell(quick, r)), [[60, L("S"), 0xc3], [-1, 0, 0], [60, L("S"), 0xc2], [-1, 0, 0]]);
+  // With a release to hear, a note-off, which waits for the next row.
+  const slow = oneLane(cells, decaying([[32, 1], [20, 1], [0, 0]]));
+  assert.deepEqual([0, 1, 2, 3].map((r) => cell(slow, r)), [[60, 0, 0], [255, 0, 0], [60, 0, 0], [255, 0, 0]]);
+});
+
+test("a delayed key-off is a delayed note-off, unless the row ends first", () => {
+  const at = (arg) => {
+    const { note: n, fx, arg: a } = oneLane({ 0: { note: C4, inst: 1 }, 4: { note: 1, fx: OP.OP_CARET, arg } }, decaying([[0, 0]])).patterns[0][4][0];
+    return [n, fx, a];
+  };
+  assert.deepEqual(at(0x0300), [255, L("S"), 0xd3]);
+  assert.deepEqual(at(0x0000), [255, 0, 0]);
+  assert.deepEqual(at(0xff20), [255, 0, 0], "a velocity alone");
+  assert.deepEqual(at(0x0600), [-1, 0, 0], "a row of six ticks has no seventh");
+});
+
+test("a default pan no note is heard at does not crowd out a note's end", () => {
+  // Every note says its own pan, which IT has to be told each time as long as the
+  // instrument has one, in the slot the cut needs.
+  const inst = { ...decaying([[0, 0]]), bytes: { ...RELEASE, 17: 0x80, 176: 0x80 } };
+  const end = { fx: OP.OP_S, arg: 0xd003 };
+  const cells = Object.fromEntries([0, 1, 2, 3].map((r) => [r, { note: C4, inst: 1, vol: [0, 40], pan: [0, 50], ...end }]));
+  const it = oneLane(cells, inst);
+  assert.ok(it.instruments[0].dfp & 0x80, "left out");
+  assert.deepEqual([1, 2, 3].map((r) => [it.patterns[0][r][0].fx, it.patterns[0][r][0].arg]), Array(3).fill([L("S"), 0xc3]));
+  // One note that does take it, and it stays.
+  const heard = oneLane({ ...cells, 8: { note: C4, inst: 1 } }, inst);
+  assert.equal(heard.instruments[0].dfp & 0x80, 0);
+});
+
+test("zones with envelopes of their own: the one the notes play speaks, and another instrument where both are heard", () => {
+  // Low keys die away while they are held, high ones stand.
+  const dies = envelope({ nodes: [[63, 0.4], [0, 0]] }), stands = envelope({ nodes: [[63, 0.4], [50, 0.1], [0, 0]], sus: [1, 1] });
+  const nodes = (e) => Array.from({ length: 25 }, (_, i) => ({ value: (e.pts[i] ?? e.pts.at(-1))[0], offset: e.pts[i]?.[1] ?? 0 }));
+  const zone = (e, lo, hi) => ({ data: SINE, samplingRate: 8363, loopStart: 0, loopEnd: 64, loopMode: 1, pitchStart: lo, pitchEnd: hi,
+    volumeStart: 0, volumeEnd: 63, volEnv: nodes(e), volEnvLoop: e.lw, volEnvSustain: e.sw });
+  const module = (cells) => {
+    const r = exportItSong(project({ patterns: { 0: cells }, cues: [[0]], instruments: [{ ...inst1, bytes: RELEASE }],
+      ixmp: { 1: [zone(dies, 0x20, C4 - 1), zone(stands, C4, 0xffff)] } }), 0);
+    return { ...readIt(r.bytes), codes: codes(r.warnings) };
+  };
+  // Three keys of the high zone, once each and briefly; one of the low zone, for most of the song.
+  const low = { note: note(-12), inst: 1 };
+  const mostly = module({ 0: low, 16: low, 32: low, 48: low });
+  assert.equal(mostly.instruments.length, 1);
+  assert.deepEqual(mostly.instruments[0].env[0].nodes, [[64, 0], [0, 20]]);
+  const both = module({ 0: low, 16: low, 32: low, 40: { note: note(2), inst: 1 }, 56: { note: note(4), inst: 1 } });
+  assert.deepEqual(both.instruments.map((i) => i.name), ["", " e2"]);
+  assert.deepEqual(both.instruments.map((i) => i.env[0].nodes.at(-1)), [[0, 20], [0, 25]]);
+  assert.deepEqual([0, 32, 40, 56].map((r) => both.patterns[0][r][0].inst), [1, 1, 2, 2]);
+  assert.deepEqual(both.codes, ["shapes"]);
+});
+
+test("the shapes for a set of notes: as few as will do, each note its nearest", () => {
+  // [value, tick] nodes, held at node `sus`.
+  const block = (nodes, sus) => {
+    const b = new Uint8Array(82);
+    b.set(sus === null ? [1, nodes.length, 0, 0, 0, 0] : [5, nodes.length, 0, 0, sus, sus]);
+    nodes.forEach(([v, t], i) => b.set([v, t & 255, t >> 8], 6 + 3 * i));
+    return b;
+  };
+  const env = block([[64, 0], [32, 100], [8, 110], [0, 130]], 1);
+  const base = { env, fade: 0, waits: false };
+  const held = (hold, more = {}) => ({ ...base, hold, lifts: true, over: false, fades: false, ...more });
+  const plan = (...notes) => planShapes(base, notes, 99);
+  assert.equal(plan(held(100), held(150), held(400)), null, "all of them held");
+  assert.equal(plan(held(99.9), held(150)), null, "so near that nobody hears it");
+  assert.equal(plan(held(10, { over: true }), held(20, { lifts: false })), null, "cut, or let go with no release to jump to");
+  const early = plan(held(10), held(20), held(30));
+  assert.equal(early.length, 1);
+  const [{ out }] = early[0].shapes;
+  assert.ok(out >= 1024 / 30 && out <= 1024 / 8, String(out));
+  const mixed = plan(held(10), held(20), held(150), held(200));
+  assert.equal(mixed.length, 2);
+  assert.deepEqual(mixed[1].of.map((i) => mixed[1].shapes[i].out === null), [false, false, true, true]);
+  assert.ok(mixed[1].gain > 0);
+  // A note fade is the instrument's own fade-out: no other may stand in for it.
+  assert.equal(plan(held(10), held(20, { fades: true, over: true })), null);
+  // Another zone's envelope: a shape of its own, but not for what cannot be told apart.
+  const dies = block([[64, 0], [0, 40]], null), nearly = block([[64, 0], [32, 101], [8, 111], [0, 131]], 1);
+  const zones = plan(held(200), held(200), held(200, { env: dies, lifts: false }));
+  assert.deepEqual(zones.at(-1).of.map((i) => zones.at(-1).shapes[i].env === dies), [false, false, true]);
+  assert.equal(plan(held(200), held(200, { env: nearly })), null);
+  // With a regular loop there is no length to go by.
+  const round = Uint8Array.from(env); round[0] |= 2;
+  assert.equal(plan(held(10), held(10, { env: round })), null);
 });
 
 test("a SoundFont filter becomes IT's by the frequency it means", () => {

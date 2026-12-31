@@ -1080,6 +1080,8 @@ export default {
   "itexport.f.silent": "곡이 연주하는 어떤 노트로도 소리가 나지 않아 무음으로 렌더링됨: {names}. 이 샘플들은 비어 있습니다.",
   "itexport.f.c5Speed": "악기 {slots}의 음고가 샘플이 낼 수 있는 범위를 넘어 잘립니다.",
   "itexport.f.zoneUnified": "악기 {slots}에는 구역마다 엔벨로프, 페이드아웃, 필터가 따로 있습니다. Impulse Tracker는 악기마다 한 벌만 두므로 가장 많이 연주된 구역의 것을 씁니다.",
+  "itexport.f.shapes": "악기 {slots}{은/는} 노트마다 필요한 음량 엔벨로프나 페이드아웃이 달라 여러 악기로 나뉩니다. Impulse Tracker는 악기마다 한 벌만 두기 때문입니다.",
+  "itexport.f.release": "악기 {slots}의 새 노트 동작은 릴리스인데 Impulse Tracker에는 이 동작이 없습니다. 그래서 일찍 뗀 음은 릴리스와 비슷한 시간에 걸쳐 페이드아웃합니다.",
   "itexport.f.pitchAndFilter": "악기 {slots}에는 음고 엔벨로프와 필터 엔벨로프가 둘 다 있습니다. Impulse Tracker에는 둘 중 하나만 있으므로 필터 엔벨로프를 남깁니다.",
   "itexport.f.soundfont": "악기 {slots}의 SoundFont 필터 설정을 같은 주파수가 되도록 Impulse Tracker 값으로 바꿨습니다.",
   "itexport.f.imix": "악기 {slots}의 믹싱 체인은 빠집니다.",

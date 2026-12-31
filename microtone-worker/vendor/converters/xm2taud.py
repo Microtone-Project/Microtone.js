@@ -133,7 +133,7 @@ class XMInstrument:
 
 class XMRow:
     __slots__ = ('note', 'inst', 'volcol', 'effect', 'effect_arg',
-                 'pan_reset', 'vol_reset', 'smp', 'by', 'begins', 'unnamed', 'ratio', 'porta_speed', 'vib_wave', 'trem_wave',
+                 'pan_reset', 'vol_reset', 'smp', 'by', 'begins', 'unnamed', 'ratio', 'porta_speed', 'vib_wave', 'trem_wave', 'gate',
                  'speed', 'reps', 'every', 'pan_edge', 'note_pan', 'note_vol', 'level',
                  'vib', 'vib_held', 'mute_porta', 'kept', 'envelope', 'wait', 'hold_pan',
                  'tune', 'arp', 'slide', 'glide', 'strike_at', 'period', 'slides_on')
@@ -175,6 +175,8 @@ class XMRow:
         self.vib_wave = None
         # S $4x beside a 7xy that plays E71's ramp, else None (mark_tremolo_ramps_xm).
         self.trem_wave = None
+        # I's argument on a Txy row (follow_roll_volumes_xm).
+        self.gate = None
         # The sample a note picked up again goes on with, and the number of its
         # instrument, whatever its pitch and the row's number say
         # (follow_ft2_voices).
@@ -2002,12 +2004,14 @@ def _starts_over_xm(cell) -> bool:
             or cell.effect == 0x0E and 0 < x < cell.speed and sub in (0x9, 0xD))
 
 
-def _roll_ticks(cell, count: int) -> tuple:
+def _roll_ticks(cell, count: int, silent: bool = False) -> tuple:
     """The ticks of a row its Rxy strikes on (doMultiNoteRetrig), and where the
-    channel's count stands after it, from where it stood before."""
+    channel's count stands after it, from where it stood before. `silent`: the
+    volume is 0 after the first tick, which counts with a fine slide that came to
+    that: FT2 tests what the volume column's handler has left over (cs:0989)."""
     want, every = [], cell.effect_arg & 0xF
     for t in range(cell.speed * (cell.reps + 1)):
-        if t == 0 and cell.volcol not in (0x00, 0x10, 0xA0, 0xC0):
+        if t == 0 and cell.volcol not in (0x00, 0x10, 0xA0, 0xC0) and not (silent and 0x80 <= cell.volcol <= 0x9F):
             continue
         count += 1
         if count >= every:
@@ -2026,26 +2030,33 @@ def place_retrigs_xm(patterns: list, n_channels: int) -> None:
       number, a note delay or an E9x's strike, and counts a row's first tick only
       where the volume column leaves 0 behind (multiNoteRetrig): empty, a volume
       of 0, a pan of 0. (A fine slide that ends at 0 does too; the volume is not
-      followed here.)"""
+      followed here.)
+
+    From a cut (ECx) to the next note Taud's Q does nothing, and its countdown
+    stands still: no such row gets one."""
     for ch in range(n_channels):
-        rows, count = [], 0
+        rows, count, cut = [], 0, False
         for grid, length in patterns:
             if ch >= len(grid):
                 continue
             for cell in grid[ch][:length]:
                 strikes = _strikes_xm(cell)
                 ticks = cell.speed * (cell.reps + 1)
+                sub, x = cell.effect_arg >> 4, cell.effect_arg & 0xF
+                cell.every = 0
+                late = cell.effect == 0x0E and sub == 0xD and 0 < x < cell.speed and 1 <= cell.note <= 96
+                cut = cut and not strikes and not late
                 row = {'cell': cell, 'ticks': ticks, 'load': 0 if strikes else None,
                        'free': cell.effect == 0 and cell.effect_arg == 0 and cell.volcol >> 4 not in (0xA, 0xB, 0xF)}
                 if _starts_over_xm(cell):
                     count = 0
-                x = cell.effect_arg & 0xF
-                if cell.effect == 0x0E and cell.effect_arg >> 4 == 0x9 and x:
+                if cell.effect == 0x0E and sub == 0x9 and x:
                     row['want'] = [t for t in range(1, ticks) if t % cell.speed % x == 0]
                 elif cell.effect == 0x1B:
                     row['want'], count = _roll_ticks(cell, count)
-                if strikes or 'want' in row:
+                if strikes or 'want' in row and not cut:
                     rows.append(row)
+                cut = cut or cell.effect == 0x0E and sub == 0xC and 0 < x < cell.speed
         settle_retrigs(rows)
         for row in rows:
             row['cell'].every = row.get('every', 0)
@@ -2078,10 +2089,11 @@ def _slides_after_cut(cell) -> bool:
 
 def _parts_from_ft2(cell) -> bool:
     """After the row Taud's lane may be at another volume than FT2's channel:
-    a roll, a slide up beside a cut, or two fine slides that pull apart, of
-    which Taud takes the sum and FT2 stops at 0 or 64 between them."""
+    a tremolo or a tremor (OutVolume), a roll, a slide up beside a cut, or two
+    fine slides that pull apart, of which Taud takes the sum and FT2 stops at 0
+    or 64 between them."""
     fines = volume_commands_xm(cell)[1]
-    return rolls_the_volume(cell) or _slides_after_cut(cell) or len(fines) == 2 and fines[0] * fines[1] < 0
+    return cell.effect in (0x07, 0x1D) or rolls_the_volume(cell) or _slides_after_cut(cell) or len(fines) == 2 and fines[0] * fines[1] < 0
 
 
 def _has_room_xm(cell) -> bool:
@@ -2099,13 +2111,69 @@ def _has_room_xm(cell) -> bool:
     return cell.effect != 0x04 and (cell.effect != 0x00 or not cell.effect_arg) and cell.volcol >> 4 != 0xB
 
 
+#: FT2's sine (ds:3CD2), half a cycle.
+FT2_SINE = [int(255 * math.sin(math.pi * i / 32)) for i in range(32)]
+
+
+class OutVolume:
+    """What a tremolo or a tremor makes of the channel's volume, tick by tick.
+    FT2 keeps two (cs:0D50, 0E55): realVol, which every volume command works on
+    and then copies, and outVol, the one that is heard. 7xy and Txy move only
+    outVol, and it stays where their last tick had it until something sets the
+    volume; a note without an instrument number does not."""
+
+    def __init__(self):
+        self.trem = self.vib = 0        # tremPos, vibPos
+        self.speed = self.depth = self.vib_speed = 0
+        self.ctrl = [0, 0]              # E4x, E7x
+        self.tremor = 0                 # tremorMem
+        self.is_open, self.left = False, 0      # tremorPos: bit 7, and the ticks to come
+
+    def begin(self, cell, starts_over: bool) -> None:
+        if starts_over:                 # (cs:0393, an instrument number; bit 2 of E4x and E7x keeps the place)
+            self.vib = self.vib if self.ctrl[0] & 4 else 0
+            self.trem = self.trem if self.ctrl[1] & 4 else 0
+            self.is_open, self.left = False, 0
+        fx, arg = cell.effect, cell.effect_arg
+        if fx == 0x0E and arg >> 4 in (0x4, 0x7):
+            self.ctrl[arg >> 4 == 0x7] = arg & 0xF
+        elif fx == 0x07:
+            self.speed, self.depth = arg >> 4 or self.speed, arg & 0xF or self.depth
+        elif fx == 0x04:
+            self.vib_speed = arg >> 4 or self.vib_speed
+        elif fx == 0x1D:
+            self.tremor = arg or self.tremor
+        if cell.volcol >> 4 == 0xA:
+            self.vib_speed = cell.volcol & 0xF
+
+    def tick(self, cell, real: int, out: int) -> int:
+        """One of a row's later ticks."""
+        shakes = cell.effect in (0x04, 0x06) or cell.volcol >> 4 == 0xB
+        if cell.effect == 0x07:                                         # cs:0CF2
+            at, wave = self.trem >> 2 & 0x1F, self.ctrl[1] & 3
+            swing = FT2_SINE[at] if wave == 0 else 255 if wave != 1 else at << 3 ^ (0xFF if self.vib >= 128 else 0)
+            swing = swing * self.depth >> 6
+            out = max(0, real - swing) if self.trem >= 128 else min(64, real + swing)
+            self.trem = self.trem + 4 * self.speed & 0xFF
+        elif cell.effect == 0x1D:                                       # cs:0E1A
+            self.left -= 1
+            if self.left < 0:
+                self.is_open = not self.is_open
+                self.left = self.tremor >> 4 if self.is_open else self.tremor & 0xF
+            out = real if self.is_open else 0
+        if shakes:
+            self.vib = self.vib + 4 * self.vib_speed & 0xFF
+        return out
+
+
 def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -> int:
     """In place: the volume FT2's channel is at after an Rxy, or another row that
     parts the two (_parts_from_ft2), said on a later row (`cell.level`) where
     Taud's lane stands at another. Beside a note FT2 strikes
     once more than Q does, so R72 leaves 6 of 48 and Q $7200 twelve; and its two
     thirds are 11/16, each part rounded down. The channel's volume (realVol) is
-    followed tick by tick through everything that moves it; an instrument number
+    followed tick by tick through everything that moves it, and the one that is
+    heard beside it (OutVolume); an instrument number
     a bare note has waiting keeps it too (`cell.kept`). A slide in the volume
     column makes room for it (settle_volumes_xm), where the effect column is free.
 
@@ -2119,6 +2187,7 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
         if not any(_parts_from_ft2(cell) for cell in cells.values()):
             continue
         lane, vol, count, bound, cut = TaudLane(), 0, 0, 0, False
+        out, swing = 0, OutVolume()
         rows, kept = [], {}
         for key in seq:
             cell = cells.get(key)
@@ -2130,6 +2199,7 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
             delay = x if fx == 0x0E and sub == 0xD else 0
             bound = cell.inst or bound
             env = 0 < bound <= len(instruments) and instruments[bound - 1].vol_env_type & XM_ENV_ON
+            swing.begin(cell, _starts_over_xm(cell))
             if _starts_over_xm(cell):
                 count = 0
             cut = cut and not strikes and not delay
@@ -2137,8 +2207,13 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
             said, column = False, vc - 0x10 if 0x10 <= vc <= 0x50 else None
             level, fines, slides = volume_commands_xm(cell)
             reset = cell.vol_reset if cell.vol_reset is not None else cell.note_vol
+            swings = fx in (0x07, 0x1D)
+            # A slide by nothing copies the volume too.
+            at_first = 0x80 <= vc <= 0x9F or fx == 0x0E and sub in (0xA, 0xB)
+            at_later = 0x60 <= vc <= 0x7F or fx in (0x05, 0x06, 0x0A)
+            stays = not (swings or fx == 0x1B or at_first or at_later or level is not None)     # outVol is heard on
             if cell.kept is not None:
-                kept.setdefault(key, set()).add(vol)
+                kept.setdefault(key, set()).add(out if stays else vol)
                 said, reset = True, vol
             if delay:
                 fines = []
@@ -2150,17 +2225,22 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
                 if level is not None:
                     vol, said = level, True
                 vol = after_ticks(vol, fines)
-            start, waits = vol, delay and (reset is not None or column is not None)
+            if not delay and at_first or said and (cell.kept is None or level is not None):
+                out = vol
+            start, waits = out if stays else vol, delay and (reset is not None or column is not None)
             # ── the others, and the strikes of both ──
             want, hits, ends = (), (), False
             if fx == 0x1B:
-                want, count = _roll_ticks(cell, count)
+                want, count = _roll_ticks(cell, count, silent=vol == 0)
             if cell.every:
                 hits, lane.retrig = lane.run_retrig(cell.every, ticks, 0 if strikes else None)
-            rolls = rolls_the_volume(cell)
+            rolls, gates = rolls_the_volume(cell), [bool(out)]
             for t in range(ticks):
+                was = vol
                 if t:
                     vol = after_ticks(vol, slides)
+                    out = swing.tick(cell, vol, out)
+                    gates.append(swing.is_open)
                     if delay and t % cell.speed == delay:
                         if reset is not None:
                             vol, ends = reset, True
@@ -2174,6 +2254,10 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
                         vol, ends, cut = 0, True, True
                 if rolls and t in want:
                     vol = ft2_roll(sub, vol)
+                if not swings and (vol != was or at_later and t or t in want or ends):
+                    out = vol
+            if fx == 0x1D:
+                cell.gate = lane.fit_tremor(gates if vol else [swing.is_open] * ticks, swing.tremor >> 4, swing.tremor & 0xF)
             slide, end = 4 * sum(slides), vol_from64(vol)
             if _slides_after_cut(cell):
                 end = min(VOL_MAX, slide * (cell.speed - x))
@@ -2182,11 +2266,11 @@ def follow_roll_volumes_xm(patterns: list, n_channels: int, instruments: list) -
             def play(level, ticks=ticks, slide=slide, hits=hits, x=sub, end=end if ends else None):
                 if end is not None:
                     return end
-                for t in range(ticks):
-                    if t in hits:
-                        level = taud_roll(x, level)
+                for t in range(ticks):              # (Taud slides and then strikes, as FT2 does)
                     if t:
                         level = max(0, min(VOL_MAX, level + slide))
+                    if t in hits:
+                        level = taud_roll(x, level)
                 return level
 
             rows.append({'key': key, 'start': vol_from64(start), 'fine': 4 * sum(fines), 'said': said, 'play': play,
@@ -3178,6 +3262,10 @@ def build_pattern_xm(chunk_grid: list, ch_idx: int, default_pan: int,
             elif op2 == TOP_H:
                 arg2 |= byte
 
+        if cell.gate is not None and op == TOP_I:
+            arg16 = cell.gate
+        elif cell.gate is not None and op2 == TOP_I:
+            arg2 = cell.gate
         if cell.trem_wave is not None and op == TOP_R:
             if op2 == TOP_NONE:
                 op2, arg2 = TOP_S, cell.trem_wave
@@ -3332,7 +3420,7 @@ def _build_song_payload_xm(h: XMHeader, patterns_template: list,
     place_retrigs_xm(per_pos, h.channels)
     n_left = follow_roll_volumes_xm(per_pos, h.channels, instruments)
     if n_left:
-        vprint(f"  [{song_label}] {n_left} row(s) say the volume an Rxy left")
+        vprint(f"  [{song_label}] {n_left} row(s) say the volume an Rxy, 7xy or Txy left")
     mark_pan_edges_xm(per_pos, h.channels)
     put_back(per_pos, aside)
     chunks, chunk_map, chunk_lens = split_patterns_xm(per_pos)

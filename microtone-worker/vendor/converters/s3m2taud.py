@@ -12,9 +12,9 @@ Limits:
       so pitch is preserved.
     - AdLib melody instruments become Taud OPL instruments (Metainstrument type
       8): the instrument's twelve register bytes, played by the engine's own
-      OPL channel as ST3 drives the chip (see "AdLib instruments" below).  The
-      AdLib DRUM types 3…7 are left silent, though ST3 plays all but the bass
-      drum (3).
+      OPL channel as ST3 drives the chip (see "AdLib instruments" below).  So
+      do the drums, in a file of ST3's own (`drum_records`, ST3Drum); type 3, the
+      bass drum, is silent there too.
 
 How it converts:
     The song is PLAYED, row by row in the order Scream Tracker plays it, one
@@ -41,7 +41,9 @@ OpenMPT's own rules where the two differ (`S3MRules.st3`):
       47 dB down, not silence.  A volume SET and the default volume are
       converted on that curve (`opl_volume`); a volume SLIDE stays a linear
       slide, which is where the conversion is approximate.
-    - `^^^` keys the channel off (cs:4EB7), where a sample is cut.
+    - `^^^` keys the channel off (cs:4EB7), where a sample is cut. SCx is
+      nothing: it stops a sample (cs:435A).
+    - No global volume reaches it, header's or V's (ST3Channel._take_volume).
     - An AdLib channel (types 16…29) is centred, whatever the panning table
       says: the chip has one output.
     - Loudness against the samples is this compiler's own setting,
@@ -62,11 +64,11 @@ from taud_common import (
     TAUD_MAGIC, TAUD_VERSION, TAUD_HEADER_SIZE, TAUD_SONG_ENTRY,
     INSTBIN_SIZE, SAMPLE_POOL_MAX, pool_size_for, is_image_size,
     PATTERN_ROWS, NUM_PATTERNS_MAX, NUM_CUES, CUE_SIZE, NUM_VOICES,
-    NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, TAUD_C4,
+    NOTE_NOP, NOTE_KEYOFF, NOTE_CUT, NOTE_FASTFADE, TAUD_C4,
     TOP_NONE, TOP_A, TOP_B, TOP_C, TOP_D, TOP_G, TOP_H, TOP_I,
     TOP_J, TOP_K, TOP_L, TOP_M, TOP_N, TOP_O, TOP_Q, TOP_R, TOP_S, TOP_T, TOP_U, TOP_V, TOP_W, TOP_Y,
     SEL_UP, SEL_DOWN, SEL_SET, SEL_FINE,
-    COL_EMPTY, INST_VOLENV8, VOL_MAX, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
+    TOP_CARET, COL_EMPTY, INST_VOLENV8, VOL_MAX, vcol_set, vcol_slide, vcol_fine64, vol_from64, vol_from_unit,
     pcol_set, pcol_fine, note_pitch, half_up,
     LaneCell, pack_lane, TaudLane, looped_rows, settle_glides, settle_roll_volumes, taud_roll, lfo_speed_byte, period_depth, wave_beside, add_arpeggio, it_panbrello_arg,
     global_slide_args,
@@ -82,7 +84,8 @@ from taud_common import (
     finalize_cue_sheet, set_cue_instruction, CUE_INST_HALT,
     normalise_sample, encode_song_entry, compress_blob,
     build_project_data, detect_subsongs, order_edges,
-    OPL_KIND_2OP, opl_block, build_opl_record, tracker_opl_gain,
+    OPL_KIND_2OP, OPL_KIND_BD, OPL_KIND_SD, OPL_KIND_TOM, OPL_KIND_TC, OPL_KIND_HH,
+    opl_block, build_opl_record, tracker_opl_gain,
     renumber_patterns_lane_major,
 )
 
@@ -91,7 +94,8 @@ from taud_common import (
 
 S3M_MAGIC        = b"SCRM"
 S3M_TYPE_PCM     = 1
-S3M_TYPE_ADMEL   = 2     # an AdLib melody instrument (3…7 are the drums ST3 never played)
+S3M_TYPE_ADMEL   = 2     # an AdLib melody instrument
+S3M_TYPE_DRUMS   = range(4, 8)      # snare, tom, cymbal, hi-hat (3, the bass drum, no channel of ST3's takes)
 S3M_NOTE_EMPTY   = 0xFF
 S3M_NOTE_OFF     = 0xFE
 S3M_ORDER_SKIP   = 0xFE
@@ -129,16 +133,540 @@ def opl_carrier_tl(inst) -> int:
     return inst.opl[3] & 63
 
 
-def opl_record(inst) -> bytes:
-    """An AdLib instrument as a Taud OPL instrument (TAUD_FILE_FORMAT §7.8)."""
-    d = inst.opl
-    ops = [(d[0], d[2], d[4], d[6], d[8]), (d[1], d[3], d[5], d[7], d[9])]
-    block = opl_block(OPL_KIND_2OP, ops, feedback=(d[10] >> 1) & 7, cnt_a=d[10] & 1)
+def _opl_record(inst, block: bytes, gain: float, drum: bool = False) -> bytearray:
     rec = bytearray(build_opl_record(
         block, rate=min(half_up(inst.c2spd * (ST3_OPL_PITCH if inst.st3 else 1)), 0xFFFF), nna=1,
-        note_volume=round(255 * opl_gain(inst, inst.volume))))
+        percussion=drum, note_volume=round(255 * gain)))
     rec[251] = OPL_LEVEL_OCTET if OPL_LEVEL_OCTET != 159 else 0
+    return rec
+
+
+def opl_operators(inst) -> tuple:
+    """The modulator's five registers and the carrier's (D00…D09)."""
+    d = inst.opl
+    return (d[0], d[2], d[4], d[6], d[8]), (d[1], d[3], d[5], d[7], d[9])
+
+
+def opl_record(inst, ops: tuple = None, wiring: int = None) -> bytes:
+    """An AdLib instrument as a Taud OPL instrument (TAUD_FILE_FORMAT §7.8), or
+    with other registers than its own (ST3Chip)."""
+    wiring = inst.opl[10] if wiring is None else wiring
+    block = opl_block(OPL_KIND_2OP, ops or opl_operators(inst), feedback=(wiring >> 1) & 7, cnt_a=wiring & 1)
+    return bytes(_opl_record(inst, block, 1 if inst.itype in S3M_TYPE_DRUMS else opl_gain(inst, inst.volume)))
+
+
+# ── AdLib drums ─────────────────────────────────────────────────────────────
+
+#: ST3's drum channels by type: Taud's kind of OPL instrument, the type of
+#: instrument the channel takes (cs:4852 sends 25 the way of the melody channels,
+#: cs:4D5C and ds:0A54 the others), the channel of the chip it is on (ds:20D8).
+ST3_DRUMS = {25: (OPL_KIND_BD, S3M_TYPE_ADMEL, 6), 26: (OPL_KIND_SD, 4, 7), 27: (OPL_KIND_TOM, 5, 8),
+             28: (OPL_KIND_TC, 6, 8), 29: (OPL_KIND_HH, 7, 7)}
+ST3_DRUM_OF_TYPE = {takes: kind for kind, takes, _ in ST3_DRUMS.values() if takes in S3M_TYPE_DRUMS}
+#: What stays audible when the rhythm mode goes off: the operators that are a
+#: melody channel's carrier. The tom and the hi-hat are modulators there.
+ST3_DRUMS_THAT_RING = (OPL_KIND_BD, OPL_KIND_SD, OPL_KIND_TC)
+#: An operator nothing has been loaded into (cs:0892), or that is not struck.
+OPL_SILENT = (0, 63, 0, 0, 0)
+#: How loud the tone behind a snare's or a cymbal's noise is let in on the first
+#: tick, of 255: no envelope can start it at once on the second, and this much
+#: under the noise is nearest to the recordings through the change.
+ST3_RING_WAITS_AT = 150
+
+
+def _switched_envelope(rec: bytearray, first: int, after: int) -> bytes:
+    """A volume envelope at `first` for the note's first tick and at `after` from
+    the second on: a node nearer than any tick is long is passed on the next one,
+    whatever the tempo (engine spec §7.1)."""
+    rec[21:25] = bytes((first, 1, after, 0))
+    struct.pack_into('<H', rec, 15, 0x2000)         # present, no loop
     return bytes(rec)
+
+
+def _quick_off(op: tuple) -> tuple:
+    """An operator that sounds as it does for the length of a tick and is gone
+    within 3 ms of its key going up: release rate 15. An operator that does not
+    sustain falls at its release rate under a held key as well, so one that would
+    get there within the tick is given the one decay rate that ends nearest."""
+    am, level, attack, hold, wave = op
+    decay, sustain, release = attack & 15, hold >> 4, hold & 15
+    falls = lambda rate: 96 / 39281 * 2 ** (rate - 1) if rate else 0    # dB a ms (Yamaha's table, by the rate alone)
+    if not am & 0x20 and falls(decay) * 20 > 3 * sustain:
+        there = 3 * sustain / falls(decay)
+        drop = 3 * sustain + (20 - there) * falls(release)              # (a tick at 125 BPM)
+        decay, sustain = min(range(16), key=lambda r: abs(falls(r) * 20 - drop)), 15
+    return am | 0x20, level, attack & 0xF0 | decay, sustain << 4 | 15, wave
+
+
+def drum_records(inst, kind: int, ops: tuple, wiring: int, partner_mult: int, partner_detune: float) -> list:
+    """What a drum channel of ST3's sounds with the registers `ops` and `wiring`
+    ($C0), as Taud records.
+
+    ST3 clears the chip's rhythm register on every tick (cs:4E14) and strikes
+    after that (cs:500A), so a drum's key is down for ONE tick, and from the next
+    tick on the operators are a melody channel's again: at half the level, let go,
+    and without the noise. A snare and a cymbal are the carrier there and ring on as
+    a plain tone, a bass drum as its two operators; a tom and a hi-hat are the
+    modulator and are gone. (Read in the chip's registers and recorded.)
+
+    So a drum that rings is two instruments, let go a tick after the strike
+    (ST3Drum): the melody channel, and what makes a drum of it for that tick. The
+    bass drum is twice as loud, so that is the same two operators once more. In
+    that order: the first layer is the lane's own voice, which the next strike has
+    to find. A snare's or a cymbal's `ops` are its own operator and its modulator
+    once it rings: the hi-hat's or the tom's, if that was struck with it."""
+    pair = dict(feedback=(wiring >> 1) & 7, cnt_a=wiring & 1)
+
+    def record(kind, ops, **more):
+        return _opl_record(inst, opl_block(kind, ops, **more), 1, True)
+    if len(ops) == 1:
+        return [bytes(record(kind, ops, partner_mult=partner_mult, partner_detune=partner_detune))]
+    if kind == OPL_KIND_BD:
+        heard = [ops[0] if not wiring & 1 else _quick_off(ops[0]), _quick_off(ops[1])]
+        return [bytes(record(OPL_KIND_2OP, ops, **pair)), bytes(record(OPL_KIND_2OP, heard, **pair))]
+    rings = (ops[1], ops[0]) if kind in ST3_DRUMS_THAT_RING else ops        # a hi-hat and a tom ARE the modulator
+    return [_switched_envelope(record(OPL_KIND_2OP, rings, **pair), ST3_RING_WAITS_AT, 255),
+            bytes(record(kind, [_quick_off(ops[0])], partner_mult=partner_mult, partner_detune=partner_detune))]
+
+
+def layered_record(slots: list) -> bytes:
+    """A layered drum of whole instruments at unity (TAUD_FILE_FORMAT §7.5)."""
+    rec = bytes((0x02, len(slots), 0xFF, 0xFF)) + b''.join(
+        struct.pack('<BBhHHBB', slot & 0xFF, 159, 0, 0, 0xFFFF, slot >> 8 << 6, 63) for slot in slots)
+    return rec.ljust(256, b'\0')
+
+
+class ST3Song:
+    """What the channels of a song have in common."""
+
+    def __init__(self, instruments: list):
+        self.instruments = instruments
+        self.slots = {}         # (S3M slot, kind, operators, wiring, partner's multiplier, its detune) → Taud slot
+        self.begin(64)
+
+    def begin(self, volume: int, lanes: bool = False) -> None:
+        """The song from its top, at the header's `volume`; `lanes`: each lane
+        says its own share of it (ST3Channel.loudness)."""
+        self.volume = self.volume_next = volume         # before the row's V and after it
+        self.lanes = lanes
+        self.adlib = False      # [8A3]: the chip is not driven before a cell on channels 16…25 (cs:4C3E)
+        self.keeps = True       # the row's cells are the ones that are kept
+
+    def slot(self, smp: int, kind: int, ops: tuple, wiring: int, mult: int = 0, detune: int = 0, near: bool = False) -> int:
+        """The Taud instrument that sounds S3M's `smp` with these registers: the
+        same slot where they are its own, else one behind the last. `near`: another
+        partner will do, which only the drum's one tick is heard with. (So it is for
+        all of them once there are many.)"""
+        inst, key = self.instruments[smp - 1], (smp, kind, ops, wiring, mult, detune)
+        if inst.itype == S3M_TYPE_ADMEL and kind == OPL_KIND_2OP and (ops, wiring) == (opl_operators(inst), inst.opl[10] & 15):
+            return smp
+        same = [k for k in self.slots if k[:4] == key[:4]] if (near or len(self.slots) > 96) and key not in self.slots else ()
+        if same:
+            return self.slots[min(same, key=lambda k: (k[4] != mult, abs(k[5] - detune)))]
+        if key not in self.slots and self.keeps:
+            alike = [k for k in self.slots if k[:2] == key[:2]]
+            slot = smp if inst.itype in S3M_TYPE_DRUMS and kind != OPL_KIND_2OP and not alike else \
+                max([len(self.instruments), *self.slots.values()]) + 1
+            if slot > 255:          # no more a cell can name: the nearest there is
+                if not alike:
+                    return smp if inst.itype == S3M_TYPE_ADMEL and kind == OPL_KIND_2OP else 0
+                slot = self.slots[min(alike, key=lambda k: (k[2:5] != key[2:5], abs(k[5] - detune)))]
+            self.slots[key] = slot
+        return self.slots.get(key, 0)
+
+    def write_slots(self, image: bytearray) -> dict:
+        """Their records into the sample and instrument image, those a cell cannot
+        name in the auxiliary bin. Returns {slot: S3M slot}, for their names."""
+        self.keeps, base, aux, named = True, len(image) - INSTBIN_SIZE, 256, {}
+        for smp, inst in enumerate(self.instruments, 1):    # drums the song never strikes too
+            if inst is not None and inst.st3 and inst.itype in S3M_TYPE_DRUMS and not any(k[0] == smp for k in self.slots):
+                kind = ST3_DRUM_OF_TYPE[inst.itype]
+                self.slot(smp, kind, opl_operators(inst)[:1] + (OPL_SILENT,) * (kind in ST3_DRUMS_THAT_RING), 0, 1)
+
+        def put(slot, record):
+            image[base + 256 * slot:base + 256 * (slot + 1)] = record
+        for (smp, kind, ops, wiring, mult, detune), slot in self.slots.items():
+            if slot in named:
+                continue
+            inst, named[slot] = self.instruments[smp - 1], smp
+            if kind == OPL_KIND_2OP:
+                records = [opl_record(inst, ops, wiring)]
+            else:
+                records = drum_records(inst, kind, ops, wiring, mult, detune)
+            if len(records) > 1:
+                parts = [aux + i for i in range(len(records))]
+                for part, record in zip(parts, records):
+                    put(part, record)
+                    named[part] = smp
+                aux += len(parts)
+                records = [layered_record(parts)]
+            put(slot, records[0])
+        return named
+
+
+def end_note(cell, at: int, how: int) -> None:
+    """The note a cell strikes, or the one it finds, cut or let go (`how`) on tick `at`."""
+    cut = how == NOTE_CUT
+    if cell.note > NOTE_FASTFADE:
+        held = [i for i, (op, arg) in enumerate(cell.fx) if op == TOP_S and arg >> 12 == 0xD]
+        struck = cell.fx[held[0]][1] >> 8 & 0xF if held else 0
+        if cut and at <= struck:
+            cell.note, cell.inst = how, 0       # it never sounds
+            return
+        then = (0x10 if cut else 0) | min(15, max(1, at - struck))
+        if not held:
+            cell.add(TOP_S, 0xD000 | then)
+        elif not cell.fx[held[0]][1] & 0xFF:
+            cell.fx[held[0]] = (TOP_S, cell.fx[held[0]][1] | then)
+    elif at == 0:
+        cell.note, cell.inst = how, 0
+    elif cut:
+        cell.add(TOP_S, 0xC000 | min(15, at) << 8)
+    elif cell.add(TOP_CARET, at << 8):
+        cell.note = how
+
+
+class ChipOperator:
+    """Where an operator of the chip stands: its registers and its envelope, in the
+    chip's 512 steps of 0.1875 dB, moved on by whole ticks. (Its rates as the
+    engine has them, opl.c te_opl_advance_envelope, but as a slope and not in steps.)"""
+    OFF, ATTACK, DECAY, SUSTAIN, RELEASE = range(5)
+
+    def __init__(self):
+        self.regs, self.state, self.env = OPL_SILENT, self.OFF, 511.0
+
+    def key(self, down: bool) -> None:
+        self.state = self.ATTACK if down else self.state and self.RELEASE
+
+    def run(self, samples: float, scale: int) -> None:
+        """`scale`: the block and the F-number's top bit, for the key scaling."""
+        mode, _, attack, hold, _ = self.regs
+        fixed = scale if mode & 0x10 else scale >> 2
+
+        def speed(rate):                # steps a sample
+            rate = min(60, rate * 4 + fixed) if rate else 0
+            return (4 + (rate & 3)) / 8 * 2.0 ** ((rate >> 2) - 12) if rate else 0
+        while samples > 0 and self.state:
+            if self.state == self.ATTACK:           # an eighth of the way, and one, at each step
+                by = speed(attack >> 4)
+                need = 8 * math.log((self.env + 8) / 8) / by if by else math.inf
+                if need > samples:
+                    self.env = (self.env + 8) * math.exp(-samples * by / 8) - 8
+                    return
+                samples, self.env, self.state = samples - need, 0.0, self.DECAY
+                continue
+            goal, rate, then = 511, hold & 15, self.OFF
+            if self.state == self.DECAY:
+                goal, rate, then = (hold >> 4 if hold < 0xF0 else 31) * 16, attack & 15, self.SUSTAIN
+            elif self.state == self.SUSTAIN and mode & 0x20:
+                return
+            by = speed(rate)
+            need = max(0.0, goal - self.env) / by if by else math.inf
+            if need > samples:
+                self.env += samples * by
+                return
+            samples, self.env, self.state = samples - need, max(self.env, goal), then
+
+    def down(self) -> float:
+        """How far under full level it sounds, in decibels."""
+        return ((self.regs[1] & 63) + self.env / 4) * 0.75 if self.state else math.inf
+
+    def falling(self, by: float = 0) -> tuple:
+        """An operator that starts at its loudest, or `by` of these steps under that,
+        and falls from there as this one does as it rings on."""
+        mode, level, _, hold, wave = self.regs
+        fall = 0xF0 | hold & 15
+        return mode & 0xDF, level & 0xC0 | min(63, max(0, (level & 63) + half_up(by / 16) * 4)), fall, fall, wave
+
+    def left(self) -> tuple:
+        """…from where this one stands now (by 3 dB, so that there are not too many of
+        them). OPL_SILENT where that is nothing to hear, or to modulate by."""
+        return self.falling(self.env) if self.down() < 42 else OPL_SILENT
+
+
+class ST3Chip:
+    """Channels 6, 7 and 8 of the AdLib chip, on which ST3's melody channels 22, 23 and
+    24 and its drums sit together: the bass drum on 6, the snare (the carrier) and
+    the hi-hat (the modulator) on 7, the cymbal and the tom on 8. What one of them
+    writes is there for the others (read in the registers and recorded):
+
+    - a drum writes its pitch without the melody's key bit (cs:4FD1), and so lets
+      the note there go, and a strike on its carrier takes that from it; the drum's
+      registers stay until the melody channel's instrument NUMBER changes;
+    - the pitch is the channel's: a hi-hat retunes a snare that rings, and of two
+      struck on one tick both have the later one's (the hi-hat's, the cymbal's);
+    - whatever writes the melody's pitch again sets its key again (cs:4E86), and it
+      is struck anew (`ST3Channel.late`);
+    - out of the rhythm mode the hi-hat IS the snare's modulator, and the tom the
+      cymbal's, so each colours what rings on, whichever came first;
+    - every strike turns the rhythm mode on for its tick, so a drum that still rings
+      is that drum once more for as long, at the level it has fallen to."""
+
+    def __init__(self, song: ST3Song, lanes: list):
+        self.song, self.lanes, self.cells = song, lanes, []
+        self.melody = {lane.on: lane for lane in lanes if lane.on and not isinstance(lane, ST3Drum)}
+        self.drums = [lane for lane in lanes if lane.on and isinstance(lane, ST3Drum)]
+        self.ops = {c: (ChipOperator(), ChipOperator()) for c in (6, 7, 8)}     # modulator and carrier
+        self.wiring = {6: 0, 7: 0, 8: 0}
+        self.tuned = {6: None, 7: None, 8: None}    # the channel's pitch, as a note of an 8363 Hz instrument
+        self.key = {6: False, 7: False, 8: False}   # the melody's
+        self.rings = {6: None, 7: None, 8: None}    # the lane whose note the channel sounds
+        self.struck = []        # the operators a drum has keyed, for one tick
+        self.modulates = {7: None, 8: None}         # the hi-hat's or the tom's lane, while the modulator is its
+
+    def _load(self, lane, smp: int) -> None:
+        ins = self.song.instruments[smp - 1]
+        if isinstance(lane, ST3Drum) and lane.drum != OPL_KIND_BD:
+            self.ops[lane.on][lane.op].regs = opl_operators(ins)[0]     # the even bytes alone (cs:4C05)
+        else:
+            for op, regs in zip(self.ops[lane.on], opl_operators(ins)):
+                op.regs = regs
+            self.wiring[lane.on] = ins.opl[10] & 15
+        lane.given = None
+
+    def _level(self, lane, at: int) -> None:
+        """A melody channel's volume, which ST3 writes on every tick (cs:4EC5)."""
+        ins = lane._inst(lane.smp)
+        if ins is None or not lane.levels:
+            return
+        v = min(63, lane.levels[min(at, len(lane.levels) - 1)])
+        for i, own in enumerate(opl_operators(ins)):
+            if i or ins.opl[10] & 1:
+                full = 63 - (own[1] & 63)
+                now = self.ops[lane.on][i].regs
+                self.ops[lane.on][i].regs = (now[0], own[1] & 0xC0 | 63 - (full if v == 63 else full * (v + 1 if v else 0) >> 6), *now[2:])
+
+    def _note(self, lane, smp: int = 0) -> float:
+        """The note at which the instrument `lane` was struck with sounds its channel's pitch."""
+        return note_pitch(self.tuned[lane.on] - 4096 * math.log2(lane._inst(smp or lane.lane.inst).rate / 8363))
+
+    def _run(self, ticks: int, samples: float) -> None:
+        """The envelopes over so many ticks, a drum's key coming up after its first."""
+        while ticks > 0:
+            n = 1 if self.struck else ticks
+            for c, ops in self.ops.items():
+                if self.tuned[c] is not None:
+                    hz, block = 2 * 8363 * 2 ** ((self.tuned[c] - TAUD_C4) / 4096), 0      # as ST3 makes the F-number (cs:4E5F)
+                    while hz >= 3125:
+                        hz, block = hz / 2, block + 1
+                    for op in ops:
+                        op.run(n * samples, block << 1 | (hz >= 1562.5))
+            for op in self.struck:
+                op.key(False)
+            self.struck, ticks = [], ticks - n
+
+    def row(self, cells: list, speed: int, ticks: int, samples: float) -> None:
+        """Put right in the row's cells what the lanes do to one another. `ticks`: with
+        the row delay's; `samples`: the chip's in one of them."""
+        if not self.drums:
+            return
+        self.cells, by_now = cells, 0
+        for at in sorted({w[0] for lane in (*self.melody.values(), *self.drums) for w in lane.writes}):
+            def now(lane, *whats):
+                return [(what, value) for tick, what, value in lane.writes if tick == at and what in whats]
+            self._run(at - by_now, samples)
+            by_now = at
+            for lane in self.lanes:                 # as the pattern is read
+                if lane.on:
+                    for _, smp in now(lane, 'load'):
+                        self._load(lane, smp)
+            for lane in self.melody.values():       # then the chip, channel after channel
+                self._level(lane, at)
+                for what, tuned in now(lane, 'strike', 'write', 'off'):
+                    self._melody(lane, at, what, tuned, speed)
+            hits = [(lane, *hit) for lane in sorted(self.drums, key=lambda lane: lane.drum) for hit in now(lane, 'strike', 'off')]
+            held = dict(self.key)
+            for lane, _, tuned in hits:
+                self.tuned[lane.on], self.key[lane.on] = self.tuned[lane.on] if tuned is None else tuned, False
+            for c in sorted({lane.on for lane, *_ in hits}):
+                there = [lane for lane, what, _ in hits if lane.on == c and what == 'strike']
+                if held[c]:
+                    for op in self.ops[c]:
+                        op.key(False)
+                self._taken(c, at, held[c], any(lane.op for lane in there), len(there) == 1 and not there[0].op, speed)
+                waits = [op.left() for op in self.ops[c]]       # …what a strike beside them finds
+                for lane in there:
+                    for op in self.ops[c] if lane.drum == OPL_KIND_BD else (self.ops[c][lane.op],):
+                        op.key(True)
+                        self.struck.append(op)
+                for lane in there:
+                    self._drum(lane, len(there) == 2, waits)
+            strikes = [lane for lane, what, _ in hits if what == 'strike']
+            for lane in self.drums if strikes else ():
+                if lane not in strikes and (self.rings[lane.on] is lane or self.modulates.get(lane.on) is lane):
+                    struck = any(other.on == lane.on for other in strikes)
+                    if not self._sounds_again(lane, at, struck and lane.op, speed) and struck and lane.op:
+                        self._retune(lane)
+        self._run(ticks - by_now, samples)
+        for lane in self.melody.values():
+            self._level(lane, len(lane.levels) - 1)
+            cell = cells[lane.column]
+            if cell.inst and cell.note <= NOTE_FASTFADE:    # a number alone: what the lane has already
+                cell.inst = lane.given = lane.given or cell.inst
+
+    def _melody(self, lane, at: int, what: str, tuned: float, speed: int) -> None:
+        """A melody channel's strike, new pitch or note-off."""
+        c, cell, other = lane.on, self.cells[lane.column], self.rings[lane.on]
+        other = None if other is lane else other
+        if tuned is not None:
+            self.tuned[c] = tuned
+        if what == 'off':
+            if self.key[c]:
+                for op in self.ops[c]:
+                    op.key(False)
+            self.key[c] = False
+            self._retune(other)
+            return
+        if what == 'write':
+            if self.key[c] or not lane.lane.inst:
+                return
+            if not lane.strike_again(cell, at, self._note(lane), speed):
+                self.key[c], lane.owed = True, True     # (a cell strikes once: the next row does it)
+                for op in self.ops[c]:
+                    op.key(True)
+                return
+        self.key[c], self.rings[c], lane.late, lane.owed = True, lane, False, False
+        for op in self.ops[c]:
+            op.key(True)
+        self.modulates[c] = None
+        if other is not None:
+            other.stop(self.cells[other.column], at)
+        smp = lane.lane.inst
+        ins = lane._inst(smp)
+        slot = self.song.slot(smp, OPL_KIND_2OP, self._pair(lane), self.wiring[c]) or lane.given or smp
+        if cell.inst or slot != lane.given:
+            if not cell.inst and cell.vol == COL_EMPTY:
+                cell.vol = lane._level()            # Taud would load the instrument's own
+            cell.inst = lane.given = slot
+
+    def _pair(self, lane) -> tuple:
+        """The channel's operators, as an instrument of `lane`'s has them: its own
+        levels are the volume column's business, and not the chip's of the moment."""
+        ins, ops = lane._inst(lane.lane.inst), [op.regs for op in self.ops[lane.on]]
+        if isinstance(lane, ST3Drum):
+            return tuple(ops)
+        return tuple((now[0], own[1] if i or ins.opl[10] & 1 else now[1], *now[2:])
+                     for i, (now, own) in enumerate(zip(ops, opl_operators(ins))))
+
+    def _sounds_again(self, lane, at: int, coloured: bool, speed: int) -> bool:
+        """`lane`'s drum still rings, and another is struck: it is a drum again for
+        that tick, and rings on, `coloured` by the other's operator where that is its
+        modulator. Struck again, that is, with an operator that falls as the ringing
+        one does, and the volume column saying how far it had come. (On an OPL
+        instrument a volume is attenuation: engine spec §5.5.2.)"""
+        c, kind, cell = lane.on, lane.drum, self.cells[lane.column]
+        modulator, carrier = self.ops[c]
+        op = carrier if lane.op else modulator
+        others = [fx for fx in cell.fx if fx[0] != TOP_S or fx[1] >> 12 not in (0xC, 0xD)]
+        if op.down() > (45 if coloured else 30) or cell.note > NOTE_FASTFADE or at + 1 >= min(16, speed) or len(others) > 1:
+            return False
+        wiring, level = self.wiring[c], op.env
+        if not lane.op:
+            ops, wiring = (op.falling(),), 0
+        else:
+            beside = modulator.regs if coloured else modulator.left()
+            if wiring & 1 and beside != OPL_SILENT:     # the volume is both operators' there
+                ops, level = (op.left(), beside), 0
+            else:
+                ops, wiring = (op.falling(), beside), wiring if beside != OPL_SILENT else 0
+            if kind == OPL_KIND_BD:
+                ops = ops[::-1]
+        slot = self.song.slot(lane.lane.inst, kind, ops, wiring, *self._partner(c, kind), near=True)
+        if self.song.keeps and not slot:
+            return False
+        cell.note, cell.inst = self._note(lane), slot if slot != lane.given else 0
+        cell.vol = vcol_set(max(1, vol_from_unit(10 ** (-level * 0.1875 / 20))))
+        cell.fx = [(TOP_S, 0xD000 | at << 8 | (0x01 if len(ops) > 1 else 0x11))] + others
+        lane.given, lane.quiet, lane.ends = slot or lane.given, True, 0
+        lane.lane.strike(cell.note)
+        return True
+
+    def _partner(self, c: int, kind: int) -> tuple:
+        """What a drum's phase is built of besides its own (TAUD_FILE_FORMAT §7.8):
+        the partner's multiplier, and its channel's pitch against `c`'s."""
+        mult = detune = 0
+        if kind in (OPL_KIND_SD, OPL_KIND_TC):
+            mult = self.ops[7][0].regs[0] & 15
+        elif kind == OPL_KIND_HH:
+            mult = self.ops[8][1].regs[0] & 15
+        if kind in (OPL_KIND_TC, OPL_KIND_HH):
+            partner = self.tuned[15 - c]            # (one never tuned stands still: as low as the field goes)
+            detune = -32768 if partner is None else max(-32768, min(32767, half_up(partner - self.tuned[c])))
+        return mult, detune
+
+    def _coloured(self, lane, at: int, speed: int) -> bool:
+        """A melody's note rings on channel 7 or 8 and the hi-hat or the tom strikes its
+        modulator: the note is struck again with that, on a carrier of attack rate
+        0, which leaves its envelope where it stands (engine spec §5.5.2), and let go
+        a tick later. False where it is not worth it, or the cell cannot say it."""
+        cell, carrier = self.cells[lane.column], self.ops[lane.on][1]
+        others = [fx for fx in cell.fx if fx[0] != TOP_S or fx[1] >> 12 not in (0xC, 0xD)]
+        if carrier.down() > 60 or cell.note > NOTE_FASTFADE or at + 1 >= min(16, speed) or len(others) > 1:
+            return False
+        modulator, now = self._pair(lane)
+        slot = self.song.slot(lane.lane.inst, OPL_KIND_2OP, (modulator, (*now[:2], now[2] & 15, *now[3:])), self.wiring[lane.on])
+        if self.song.keeps and not slot:
+            return False
+        cell.note, cell.inst = self._note(lane), slot
+        lane.given = slot or lane.given
+        if cell.vol == COL_EMPTY:
+            cell.vol = lane._level()
+        cell.fx = [(TOP_S, 0xD001 | at << 8)] + others
+        lane.lane.strike(cell.note)
+        return True
+
+    def _taken(self, c: int, at: int, held: bool, carrier: bool, modulator: bool, speed: int) -> None:
+        """A drum has written channel `c`: the melody's key is up, and what rings
+        there has the drum's pitch and maybe its operator, or is gone with its carrier."""
+        rings, lane = self.rings[c], self.melody.get(c)
+        coloured = modulator and rings is not None and rings is lane and not any(
+            tick > at and what == 'write' for tick, what, _ in lane.writes) and self._coloured(rings, at, speed)
+        if rings is not None and rings is lane and not coloured:
+            again = any(tick > at and what == 'write' for tick, what, _ in lane.writes)     # (it is struck again at once)
+            if not again and (carrier or held):
+                end_note(self.cells[lane.column], at, NOTE_CUT if carrier else NOTE_KEYOFF)
+        if rings is not None and not carrier and not coloured and (rings is lane or not modulator):
+            self._retune(rings)
+        if lane is not None:
+            lane.late, lane.owed, lane.lane.active = bool(lane.org), False, False
+
+    def _retune(self, lane) -> None:
+        """The pitch of a note that rings on. (Beside an arpeggio of nothing a fine
+        slide is heard at once and not over its row: engine spec §8.8.)"""
+        if lane is None or self.cells[lane.column].note > NOTE_FASTFADE:
+            return
+        cell = self.cells[lane.column]
+        op, step = lane.lane.slide(self._note(lane), 1, 0xFFF)
+        if step and cell.add(op, 0xF000 | step) and isinstance(lane, ST3Drum):
+            cell.add(TOP_J, 0)
+
+    def _drum(self, lane, together: bool, waits: list) -> None:
+        """A drum's strike; `together`: the channel's other one is struck as well;
+        `waits`: how its operators ring on, where they are not."""
+        c, kind, cell = lane.on, lane.drum, self.cells[lane.column]
+        cell.note = self._note(lane, lane.smp)
+        lane.lane.strike(cell.note, lane.smp)
+        ops, wiring, rings = tuple(op.regs for op in self.ops[c]), self.wiring[c], self.rings[c]
+        if kind in (OPL_KIND_SD, OPL_KIND_TC):
+            beside = ops[0] if together else waits[0]
+            ops, wiring = (ops[1], beside), wiring if beside != OPL_SILENT else 0
+        elif kind != OPL_KIND_BD:
+            # (A modulator is heard by itself where a melody has left the two added.)
+            alone = wiring & 1 and not together and (rings is None or rings is lane or not self.ops[c][1].state)
+            ops, wiring = (ops[0], OPL_SILENT) if alone else ops[:1], wiring if alone else 0
+            if alone:
+                cell.fx = [(op, arg & 0xFF0F) if op == TOP_S and arg >> 12 == 0xD else (op, arg) for op, arg in cell.fx]
+                lane.ends = lane.ends and NOTE_KEYOFF
+        slot = self.song.slot(lane.smp, kind, ops, wiring, *self._partner(c, kind))
+        cell.inst = slot if lane.numbered or lane.quiet or slot != lane.given else 0
+        lane.quiet = False
+        lane.given = slot or lane.given
+        if c in self.modulates and not lane.op:
+            self.modulates[c] = lane
+        if lane.op or len(ops) == 2:
+            if rings is not None and rings is not lane and isinstance(rings, ST3Drum):
+                rings.stop(self.cells[rings.column], lane.struck_at)
+            self.rings[c] = lane
 
 
 # The effects that recall the channel's one memory with a parameter of 0.
@@ -240,7 +768,7 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
         inst.opl = None
         inst.st3 = st3
 
-        if inst.itype == S3M_TYPE_ADMEL:
+        if inst.itype == S3M_TYPE_ADMEL or inst.itype in S3M_TYPE_DRUMS:
             # The patch lives where a sample's length and loop would (TECH.DOC).
             # ST3 reads only the low 16 bits of a C2SPD, and takes 999 or less
             # for none (cs:4C85); OpenMPT, in its own files, does otherwise.
@@ -248,7 +776,10 @@ def parse_instruments(data: bytes, h: S3MHeader) -> list:
             c2 = struct.unpack_from('<I', data, ptr + 0x20)[0]
             if (h.cwt_v & 0xF000) == 0x1000:
                 c2 &= 0xFFFF
-            inst.c2spd = 8363 if c2 <= (999 if inst.st3 else 0) else c2 if inst.st3 else max(1024, c2)
+            if inst.itype in S3M_TYPE_DRUMS:
+                inst.c2spd = max(1, c2)     # a drum's is taken as it is (cs:4D6F)
+            else:
+                inst.c2spd = 8363 if c2 <= (999 if inst.st3 else 0) else c2 if inst.st3 else max(1024, c2)
 
         if inst.itype == S3M_TYPE_PCM:
             sample_off = inst.memseg * 16
@@ -446,6 +977,11 @@ ST3_CLOCK = 14317056        # period → Hz (cs:5A22, $DA7600)
 ST3_FINETUNES = (8363, 8413, 8463, 8529, 8581, 8651, 8723, 8757,
                  7895, 7941, 7985, 8046, 8107, 8169, 8232, 8280)
 
+#: The oscillator's tables (ds:0A5A, 0B5A, 0ADA; S3x and S4x choose by x & 3, and
+#: 3 is random: the sine, read where a counter of the whole program sends it).
+ST3_WAVES = ([int(255 * math.sin(math.pi * i / 32)) for i in range(64)],
+             [0] + [8 * i - 248 for i in range(63)], [255] * 32 + [0] * 32)
+
 #: Qxy's volume changes (ds:0964, 0974): added, or a multiple in sixteenths.
 ST3_RETRIG_ADD = (0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0)
 ST3_RETRIG_MUL = {0x6: 10, 0x7: 8, 0xE: 24, 0xF: 32}
@@ -495,8 +1031,18 @@ def slide_nibble(by: int) -> int:
 class ST3Channel:
     """One channel of the replayer and the Taud lane that stands in for it."""
 
-    def __init__(self, instruments: list, rules: S3MRules, pan: int):
-        self.instruments, self.rules = instruments, rules
+    def __init__(self, instruments: list, rules: S3MRules, pan: int, song: ST3Song, kind: int):
+        self.instruments, self.rules, self.song = instruments, rules, song
+        # The one type of instrument the channel plays: samples on types 0…15,
+        # AdLib melodies on 16…24 (cs:48FF, 4C74). OpenMPT plays any on any.
+        self.takes = (S3M_TYPE_PCM if kind < 16 else S3M_TYPE_ADMEL) if rules.st3 else 0
+        # The channel of the chip it shares with drums (ST3Chip), and what it writes there.
+        self.on = kind - 16 if rules.st3 and 22 <= kind <= 24 else 0
+        self.writes, self.levels = [], []       # the row's (tick, what, value), and its volume tick by tick
+        self.sent = None        # [si+1C], the last pitch it wrote
+        self.patch = 0          # [si+3A], the number whose registers were loaded last
+        self.given = None       # the slot Taud's lane has, where it need not be the instrument's own
+        self.column = 0
         self.lane = TaudLane()
         self.pan = pan          # as an azimuth, 0…255
         self.pan_slide = 0      # P's memory
@@ -513,11 +1059,21 @@ class ST3Channel:
         self.goal_note = 0.0    # …as the pitch Taud calls it
         self.bias = 0.0         # how far a note's pitch is from its whole period's
         self.vol = 0            # avol
+        self.vol_set = 0        # [si+2A], what a tremolo swings about: the last volume that was SET
+        self.late = False       # an AdLib note whose key is still up (a G stood beside it, or a drum let it go)
+        self.owed = False       # …one ST3 has struck again already, and Taud not yet
+        self.stands = None      # the volume Taud's AdLib lane is at
         self.info = 0           # [si+39], every effect's memory
         self.vib = 0            # [si+2B], H's and U's
         self.porta = 0          # [si+2C], G's
         self.start = self.start00 = 0   # where a note starts, and O00's memory
         self.wave = 0           # S3x
+        self.wave_r = 0         # S4x
+        self.phase = 0          # [si+26], the one counter of H, U, K and R (None: a random shape has moved it)
+        self.phase_over = False # …its bit 7: a row with another command starts it over
+        self.gate, self.gate_left = False, 0    # [si+2D] and [si+2F], the tremor's
+        self.loudness = 64      # [si+41] over avol: the global volume as the channel last took it
+        self.lane_volume = 64   # …and as Taud's lane was told it (M)
         self.count = 0          # [si+2E], Q's
         self.primed = None      # the last note's (cell, ticks), while no Q has followed it
         self.at = 0.0           # where in the sample it is
@@ -541,6 +1097,11 @@ class ST3Channel:
         """The limits on what goes out (cs:5994)."""
         low, high = self.rules.limits
         return 0 if period <= 0 else max(low, min(high, period))
+
+    def _sends(self, at: int, what: str = 'write') -> None:
+        """The chip is given the pitch on tick `at`, as a note of an instrument at 8363 Hz."""
+        self.sent = TAUD_C4 + 4096 * math.log2(ST3_C4 / max(1, self._heard(self.per)))
+        self.writes.append((at, what, self.sent))
 
     def _pitch(self, period: int, inst: int = 0) -> float:
         """The note Taud must sound for the lane's instrument to be at
@@ -570,11 +1131,17 @@ class ST3Channel:
         told = False                    # the instrument number loaded a volume
         if row.inst:
             self.start = 0
-            if ins is not None and ins.itype in (S3M_TYPE_PCM, S3M_TYPE_ADMEL):
+            if ins is not None and (ins.itype == self.takes if self.takes else
+                                    ins.itype in (S3M_TYPE_PCM, S3M_TYPE_ADMEL)):
                 self.smp, self.rate, self.loaded = row.inst, ins.rate, True
+                if self.patch != row.inst:
+                    self.patch = row.inst
+                    self.writes.append((delay, 'load', row.inst))
                 self.vol, told = min(64, ins.volume), True
-            elif ins is not None and ins.itype > S3M_TYPE_ADMEL:
-                self.smp = 0            # an AdLib drum: silent on a melody channel (cs:4C74)
+                if ins.itype == S3M_TYPE_PCM or not self.rules.st3:
+                    self.vol_set = self.vol     # (cs:492B; the chip's channels have it from the column alone, cs:4D09)
+            elif ins is not None and ins.itype:
+                self.smp = self.patch = 0   # not for this channel: no note sounds until one is (cs:4991, 4C74)
         if not self.smp:
             return False
         adlib = self._is_adlib(self.smp)
@@ -597,19 +1164,30 @@ class ST3Channel:
                 # The key goes up and the envelope is released (cs:4EB7); the
                 # volume can still be changed.
                 cell.note, self.org = NOTE_KEYOFF, 0
+                self.writes.append((delay, 'off', self.sent))       # (its last pitch once more)
             else:
                 cell.note, self.vol, self.loaded = NOTE_CUT, 0, False
             lane.active, lane.target, lane.running = False, None, False
         elif row.note < S3M_NOTE_OFF and row.note & 0xF < 12:
             self.note, self.stopped, self.left = row.note, False, 0
             period = self._period(row.note)
-            glides = cmd == EFF_G or (cmd == EFF_L and not adlib)
+            # (By the letter, cs:49E6: an L with an F in it does nothing, and keeps its note from being struck.)
+            glides = row.effect == EFF_G or (row.effect == EFF_L and not adlib)
             strike = not (glides and self.org and lane.active)
+            if strike and glides and adlib and self.rules.st3:
+                # No G lets an AdLib note be struck (cs:4CB4). With the key up its
+                # pitch waits as any does, and is heard with the key going down.
+                strike, self.late, was = False, True, was or self.smp
+            else:
+                self.late = False
             self.goal = period
             if strike:
+                if not (adlib and self.rules.st3):      # (cs:4C3D, a note on AdLib, does not)
+                    self.phase, self.phase_over = 0, False
                 self.per = self.org = period
                 self.goal_note = self._name(row.note, self.smp)
                 strike = self.loaded
+                self._sends(delay, 'strike')
             else:
                 self.goal_note = self._name(row.note, was)
                 if adlib and self.rules.adlib_glide_waits:
@@ -623,7 +1201,7 @@ class ST3Channel:
                 if self.start and not adlib:
                     self._offset(cell)
         if row.vol >= 0 and row.vol <= 64:
-            self.vol = row.vol
+            self.vol = self.vol_set = row.vol
             cell.vol = self._level()
         elif row.vol >= 128 and not self.rules.st3:
             self.pan = half_up(min(64, row.vol - 128) * 255 / 64)
@@ -668,6 +1246,9 @@ class ST3Channel:
         order (or None)."""
         cell, lane, rules = LaneCell(), self.lane, self.rules
         cmd, raw = row.effect, row.effect_arg
+        self.writes, self.levels, gates = [], [], []
+        if cmd and cmd not in (EFF_D, EFF_I):
+            self.gate, self.gate_left = True, 0     # (cs:3CB1): the next tremor begins shut
         # Any parameter is remembered, one without a command too (cs:3C9B).
         self.info = raw or self.info
         arg = (raw or self.info) if cmd in ST3_SHARED_EFFECTS else raw
@@ -676,6 +1257,8 @@ class ST3Channel:
             # vibrato or the glide it came for (cs:3F98, 3FA6), and nothing
             # slides either.
             cmd = EFF_HELD
+        if cmd and row.effect not in (EFF_D, EFF_H, EFF_U, EFF_K, EFF_R):
+            self.phase_over = True      # (cs:3CCD)
         sub, x = (arg >> 4, arg & 0xF) if cmd == EFF_S else (-1, 0)
         delay = x if cmd == EFF_S and raw >> 4 == 0xD else -1
         strike = False
@@ -702,12 +1285,32 @@ class ST3Channel:
 
         # ── where the channel is as the row begins ──
         slides, struck_at = self._volume_slide(cmd, arg), self.vol
+        writes = cmd == EFF_J or sub == 0x2 and self.org
         if cmd in (0, EFF_D):
+            writes = self.per != self.org
             self.per = self.org     # cs:3CEF, 3D0B: only these two put the pitch back
         elif cmd == EFF_J:
             self.per = self._period(self.note)
+        if (self.late or self.owed) and self.per and self.org and (
+                self.owed or writes or speed > 1 and cmd in (EFF_H, EFF_U, EFF_K) or
+                cmd in (EFF_E, EFF_F) and (speed > 1 if arg < 0xE0 else arg not in (0xE0, 0xF0))):
+            self.strike_now(cell, self._name(self.note, self.smp) if self.per == self.org == self._period(self.note)
+                            else note_pitch(self._pitch(self.org)))
+            strike = True
+            if cell.inst and not row.inst and cell.vol == COL_EMPTY:
+                cell.vol = self._level()
+        elif writes and not strike:
+            self._sends(0)
         moves = cmd in (EFF_H, EFF_U, EFF_K) or (cmd in (EFF_G, EFF_L) and self.org != self.goal)
         astray = not strike and self.per and self._astray(self.org if moves and self.org else self.per)
+
+        if adlib and rules.st3:
+            # Taud is told where a tremolo, a tremor or a Q has left the volume, and
+            # what the first two swing about (a sample's lane: settle_roll_volumes).
+            at = self.vol_set if cmd in (EFF_R, EFF_I) else self.vol
+            if cell.vol == COL_EMPTY and self.stands not in (None, at) and not row.inst:
+                cell.vol = self._after(at)
+            self.stands = at
 
         # ── its ticks ──
         per0, org0, goal0 = self.per, self.org, self.goal
@@ -722,6 +1325,7 @@ class ST3Channel:
                     by = (arg & 0xF if arg <= 0xF0 else (arg & 0xF) << 2) if fine else arg << 2
                     self.per = min(rules.longest, self.per + by) if cmd == EFF_E else max(0, self.per - by)
                     self.org = self.per
+                    self._sends(now)
                     if self.per == 0 and silent is None:
                         silent = now
                 elif (cmd in (EFF_G, EFF_L) and t and self.org and self.goal not in (0, self.org)
@@ -732,15 +1336,26 @@ class ST3Channel:
                     else:
                         self.org = max(self.goal, self.org - by)
                     self.per = self.org
+                    self._sends(now)
                     if self.org == self.goal:
                         arrives = arrives or moved
                 elif cmd == EFF_J:
                     self.per = self._arpeggio(arg, t)
+                    if now:
+                        self._sends(now)
+                elif cmd in (EFF_H, EFF_U, EFF_K) and t and self.org:
+                    self.per = self._swing(cmd == EFF_U)
+                    self._sends(now)
+                elif cmd == EFF_R and t and self.vol_set:
+                    self._tremolo(arg)
+                elif cmd == EFF_I:
+                    gates.append(self._tremor(arg))
                 self.vol = max(0, min(64, self.vol + slides[t > 0]))
                 if cmd == EFF_Q and self._retrigs(arg):
                     hits.append((now, self.vol))
-                if sub == 0xC and x and t == x:
-                    cut = cut or now
+                if sub == 0xC and x and t == x and not (adlib and rules.st3):
+                    cut = cut or now    # (it stops a sample, cs:435A: nothing of the chip's)
+                self.levels.append(self.vol)
                 if t == 0 and rep == 0:
                     vol0 = self.vol
                 if now == min(1, speed - 1):
@@ -780,24 +1395,34 @@ class ST3Channel:
             # cs:417C: 255 × depth ÷ 128 of the 64 to each side, half
             # ProTracker's; R's peak is 127/512 for each of depth.
             dp = min(255, half_up(255 * (arg & 0xF) / 128 * 512 / 127))
-            if sp and dp:
+            if sp and dp and (self.vol_set or not rules.st3):
                 cell.add(TOP_R, (sp << 8) | dp)
+        elif cmd == EFF_I and rules.st3:
+            cell.add(TOP_I, lane.fit_tremor(gates, arg >> 4, arg & 0xF))
         elif sub == 0x8 or cmd in (EFF_X, EFF_P):
             self._panning(cell, cmd, arg, n, reps)
         elif not (cmd == EFF_S and sub in (0x2, 0xD)) and cmd not in (EFF_D, EFF_O, EFF_HELD):
             self._stand_alone(cell, cmd, arg)
         if self.pan_past and cell.pan == COL_EMPTY:
             cell.pan, self.pan_past = pcol_set(self.pan), False
+        worked_out = bool(self.smp and (row.inst or 0 <= row.vol <= 64))
+        self._take_volume(cell, worked_out and delay < 0 or bool(slides[0]),
+                          worked_out and 0 < delay < speed or moved and (bool(slides[1]) or cmd in (EFF_I, EFF_R))
+                          or any(t for t, _ in hits))
         if cut:
             lane.active, lane.target, lane.running = False, None, False
             self.stopped = not adlib
-        self._follow_level(cell, cmd, arg, struck_at if cmd == EFF_Q else vol0, slides, moved, reps, adlib, cut)
+        swings = rules.st3 and cmd in (EFF_R, EFF_I)
+        self._follow_level(cell, cmd, arg, struck_at if cmd == EFF_Q else self.vol_set if swings else vol0,
+                           slides, moved, reps, adlib, cut, swings and self.vol != self.vol_set)
         if cmd in (0, EFF_D):
             self.count = 0
         elif sub in (0xC, 0xD) and rules.st3:
             # The cut and the delay count down in the very byte Q counts up in
             # (cs:434B, 4362, 42BD: [si+2E]).
             self.count = max(0, x - (speed - 1))
+        if adlib and rules.st3 and cmd in (EFF_D, EFF_K, EFF_L):
+            self.stands = self.vol
         if strike and delay < 0 and cmd != EFF_Q:
             self.primed = (cell, speed * (reps + 1))
         return cell
@@ -834,12 +1459,15 @@ class ST3Channel:
     def _finetune(self, cell, x: int, strike: bool) -> None:
         """S2x replaces the sample's rate, until the next instrument number.
         ST3 works the sounding note's period out with the OLD rate, so it stays
-        (cs:43AA). (A vibrato's bend of that moment stays with it, in ST3 alone:
-        not carried.)"""
-        if self._is_adlib(self.smp) or not self.smp:
+        (cs:43AA), and takes it for the note's own: what a vibrato or an arpeggio
+        had made of it (`_swing`) is there until the next note."""
+        if not self.smp or self._is_adlib(self.smp) and not self.rules.st3:
             return
         self.rate = ST3_FINETUNES[x]
-        if self.rules.finetune_waits or not strike:
+        if self.rules.finetune_waits:
+            self.org = self.per
+            return
+        if not strike:
             return
         period = self._period(self.note)
         self.per = self.org = self.goal = period
@@ -896,11 +1524,13 @@ class ST3Channel:
                 cell.add(TOP_D, slide_nibble(later))
 
     def _follow_level(self, cell, cmd: int, arg: int, start: int, slides: tuple, moved: int,
-                      reps: int, adlib: bool, cut: int) -> None:
+                      reps: int, adlib: bool, cut: int, left: bool) -> None:
         """The row as settle_roll_volumes reads it. A cut (SCx) stops ST3's voice
         and leaves its volume alone (ST3.EXE 3.21: the speed goes to 0, avol
         stays), where Taud's takes the volume to 0: the next note without an
-        instrument number has to bring it back, and nothing before it may."""
+        instrument number has to bring it back, and nothing before it may.
+        `left`: a tremolo or a tremor has moved ST3's volume, for good, and Taud's
+        for its row alone."""
         first, later = slides
         x, by = arg >> 4, 4 * (later * moved + first * reps)
         hits = len(self.lane.hits) if cmd == EFF_Q else 0
@@ -916,7 +1546,7 @@ class ST3Channel:
             'said': sets or bool(cell.inst) or adlib or cell.note == NOTE_CUT,
             'free': not self.stopped and (cell.vol != COL_EMPTY and column == SEL_FINE or
                                           cell.vol == COL_EMPTY and (not first or cmd == EFF_D and not (later or reps))),
-            'strays': bool(cut or hits and x not in (0, 8))}
+            'strays': bool(cut or left or hits and x not in (0, 8))}
 
     def _after(self, volume: int) -> tuple:
         now, self.vol = self.vol, volume
@@ -1011,7 +1641,67 @@ class ST3Channel:
             # sine, down first — is not Taud's, and one written once would be
             # missed by playback started later.
             wave_beside(cell, lane, st3_vibrato_s_arg(self.wave), dp)
-        self.per = self.org
+
+    def _lfo(self, wave: int, speed: int):
+        """The table's value for this tick, and the counter moved on (cs:4114, 40A3).
+        None for the random shape, and for as long as it has the counter."""
+        if self.phase_over and not wave & 4:
+            self.phase = 0
+        self.phase_over = False
+        at, self.phase = self.phase, None if self.phase is None or wave & 3 == 3 else (self.phase + speed) % 64
+        return None if self.phase is None else ST3_WAVES[wave & 3][at]
+
+    def _tremolo(self, arg: int) -> None:
+        """One tick of R (cs:417C). ST3's volume IS where the swing has it, and stays
+        there. (Another tracker's goes back.)"""
+        value = self._lfo(self.wave_r, arg >> 4)
+        if value is not None and self.rules.st3:
+            by, about = value * (arg & 0xF) >> 7, min(63, self.vol_set)
+            at = max(0, min(63, about + by))
+            self.vol = 64 if at == 63 else at       # (its 63 is a full 64)
+
+    def _tremor(self, arg: int) -> bool:
+        """One tick of I, the first included (cs:41F4): whether the note is heard.
+        A shut gate is a volume of 0, and that too stays."""
+        if self.gate_left:
+            self.gate_left -= 1
+        else:
+            self.gate = not self.gate
+            self.gate_left = arg >> 4 if self.gate else arg & 0xF
+        if self.rules.st3:
+            self.vol = self.vol_set if self.gate else 0
+        return self.gate
+
+    def strike_now(self, cell, note: float) -> None:
+        """An AdLib note whose key goes down without a note in the pattern."""
+        self.late, self.owed, cell.note = False, False, note
+        cell.inst = self.smp if self.smp != self.lane.inst else cell.inst
+        self.bias = cell.note - self._pitch(self.org)
+        self.lane.strike(cell.note, self.smp)
+        self._sends(0, 'strike')
+
+    def strike_again(self, cell, at: int, note: float, speed: int) -> bool:
+        """The key of a note a drum let go on this row is set again on tick `at`: the
+        cell waits for it, with the command that sets it. False where it cannot."""
+        before = next((arg >> 8 & 0xF for op, arg in cell.fx if op == TOP_S and arg >> 12 == 0xD), 0)
+        if not 0 < at < min(16, speed) or cell.note > NOTE_FASTFADE and before < at - 1:
+            return False
+        swings = any(fx[0] in (TOP_H, TOP_U, TOP_K, TOP_J) for fx in cell.fx)
+        cell.note = note_pitch(self._pitch(self.org) + self.bias) if swings else note
+        cell.fx = [(TOP_S, 0xD000 | at << 8)] + [fx for fx in cell.fx if fx[0] != TOP_S][:1]
+        self.lane.strike(cell.note)
+        return True
+
+    def _swing(self, fine: bool) -> int:
+        """The period a vibrato is at on this tick (cs:4050). ST3 leaves it there
+        till a row without a command, or with D, puts the note's own back, and what
+        comes between starts from it: an E or F slides on, and an S2x makes it the
+        note's own. Another tracker's goes back at the end of the row."""
+        value = self._lfo(self.wave, self.vib >> 4)
+        if value is None or not self.rules.st3:
+            return self.org
+        shift = (7 if fine else 5) - self.rules.old_vibrato
+        return max(1, self.org + (value * (self.vib & 0xF) >> shift))
 
     def _arpeggio(self, arg: int, t: int) -> int:
         """s_arp: from the last NOTE, wherever slides have taken the channel."""
@@ -1105,7 +1795,26 @@ class ST3Channel:
         """The commands that need nothing of the channel."""
         if cmd == EFF_S and arg >> 4 == 0x3:
             self.wave = arg & 0xF
+        elif cmd == EFF_S and arg >> 4 == 0x4:
+            self.wave_r = arg & 0xF
+        elif cmd == EFF_S and arg >> 4 == 0xC and self.rules.st3 and self._is_adlib(self.smp):
+            return
+        elif cmd == EFF_V and self.song.lanes:
+            return                      # each lane says its share itself: _take_volume
         cell.add(*encode_effect(cmd, arg, self.rules))
+
+    def _take_volume(self, cell, first: bool, later: bool) -> None:
+        """ST3's global volume is not the mixer's: a channel takes it in where its own
+        volume is worked out (cs:5A8E), at an instrument number, a volume or a slide
+        of it, and a note that is held does not hear of a V before (recorded on both
+        cards). So a lane's share is its own, M. `first`, `later`: worked out on the
+        row's first tick, on others. An AdLib channel never takes it."""
+        if not self.song.lanes or self.takes != S3M_TYPE_PCM:
+            return
+        if first or later:
+            self.loudness = self.song.volume_next if later else self.song.volume
+        if self.loudness != self.lane_volume and cell.add(TOP_M, vol_from64(self.loudness) << 8):
+            self.lane_volume = self.loudness
 
     def _panning(self, cell, cmd: int, arg: int, moved: int, reps: int) -> None:
         """S8x, X and P, all in the panning column: a channel has one place,
@@ -1147,6 +1856,62 @@ class ST3Channel:
             return
         cell.pan = pcol_set(self.pan)
         self.pan_past = False
+
+
+class ST3Drum(ST3Channel):
+    """An AdLib drum channel (cs:4D2E, 4F64). It knows a strike and nothing else: no
+    volume, no slide, no retrigger and no key-off reach the chip, a G keeps its note
+    from being struck and an L does not, and an instrument number alone is silent.
+    What a strike sounds like is the chip's business (ST3Chip)."""
+
+    def __init__(self, instruments: list, rules: S3MRules, pan: int, song: ST3Song, kind: int):
+        super().__init__(instruments, rules, pan, song, kind)
+        self.drum, self.takes, self.on = ST3_DRUMS.get(kind, (0, -1, 0))
+        self.op = int(self.drum in ST3_DRUMS_THAT_RING)     # the carrier, or the modulator
+        self.numbered = False   # the row has an instrument number
+        self.struck_at = 0
+        self.quiet = False      # Taud's lane is under full volume (ST3Chip._sounds_again)
+        self.ends = 0           # how the next row begins, where a note was to end behind this one
+
+    def row(self, row, speed: int, tick: float, reps: int, after) -> LaneCell:
+        cell, song, cmd, raw = LaneCell(), self.song, row.effect, row.effect_arg
+        cell.level = {'start': VOL_MAX, 'fine': 0, 'play': lambda level: level,
+                      'said': True, 'free': False, 'strays': False}
+        self.writes, self.numbered = [], bool(row.inst)
+        self.info = raw or self.info
+        arg = self.info if cmd in ST3_SHARED_EFFECTS else raw
+        at = arg & 0xF if cmd == EFF_S and raw >> 4 == 0xD else 0
+        plays = at < speed and (at or cmd != EFF_S or raw >> 4 != 0xD)
+        if plays and row.inst:
+            ins = self._inst(row.inst)
+            self.smp = row.inst if ins is not None and ins.itype == self.takes else 0
+            if self.smp and self.patch != self.smp:
+                self.writes.append((at, 'load', self.smp))
+            self.patch = self.smp
+        strikes = plays and self.smp and cmd != EFF_G and row.note < S3M_NOTE_OFF and row.note & 0xF < 12 and song.adlib
+        if strikes:
+            self.rate = self._inst(self.smp).rate
+            self.per = self._period(row.note)
+            cell.note, self.struck_at = self._name(row.note, self.smp), at
+            self._sends(at, 'strike')
+            lets_go = NOTE_KEYOFF if self.op else NOTE_CUT
+            self.ends = lets_go if at + 1 >= speed else 0
+            if at or not self.ends:         # (S $Dx01 the key-off a tick after, S $Dx11 the cut)
+                cell.add(TOP_S, 0xD000 | at << 8 | (0 if self.ends else 0x01 if self.op else 0x11))
+        elif self.ends:
+            cell.note, self.ends = self.ends, 0
+        if plays and row.note == S3M_NOTE_OFF and song.adlib:
+            self.writes.append((at, 'off', self.sent))
+        if cmd in (EFF_A, EFF_B, EFF_C, EFF_T, EFF_V) or cmd == EFF_S and arg >> 4 in (0xB, 0xE):
+            self._stand_alone(cell, cmd, arg)   # the song's own
+        return cell
+
+    def stop(self, cell, at: int) -> None:
+        """A melody has struck the channel of the chip the drum rings on."""
+        if cell.note <= NOTE_FASTFADE:
+            end_note(cell, at, NOTE_CUT)
+        elif self.struck_at < at:
+            self.ends = NOTE_CUT
 
 
 # ── The song, in the order it is played ──────────────────────────────────────
@@ -1224,17 +1989,25 @@ def _out_of_flow(cell, repeats: int, recalled=None):
 
 
 def play_through(grids: list, lengths: list, walk: list, instruments: list,
-                 rules: S3MRules, channels: list, pans: list, speed: int, tempo: int) -> list:
+                 rules: S3MRules, channels: list, pans: list, speed: int, tempo: int,
+                 song: ST3Song, kinds: list, volume: int, by_lane: bool) -> list:
     """Every cell as Taud's: [cue][lane][row] → LaneCell. The rows are played
     in `walk`'s order, the first time through being the one that is written (but
     for its glides: settle_glides); rows the song never reaches are played
-    on their own after it."""
+    on their own after it. `kinds` are the channels' types, `volume` the header's
+    global volume, and `by_lane` says that each lane is given its own share of it."""
+    in_order = sorted(range(len(channels)), key=lambda v: kinds[v] & 0x1F)
     cells = [[[None] * PATTERN_ROWS for _ in channels] for _ in grids]
     begun = (speed, tempo)
     looped, passes = looped_rows(walk), {}
 
     def play(steps, speed, tempo):
-        lanes = [ST3Channel(instruments, rules, pan) for pan in pans]
+        song.begin(volume, by_lane)
+        lanes = [(ST3Drum if rules.st3 and kind > 24 else ST3Channel)(instruments, rules, pan, song, kind)
+                 for pan, kind in zip(pans, kinds)]
+        for column, lane in enumerate(lanes):
+            lane.column = column
+        chip = ST3Chip(song, lanes)
         for i, (cue, row, reps) in enumerate(steps):
             rows = [grids[cue][ch][row] for ch in channels]
             longer = 0
@@ -1246,7 +2019,14 @@ def play_through(grids: list, lengths: list, walk: list, instruments: list,
                 elif _is_s(c, 0x6) and not rules.st3:
                     longer += c.effect_arg & 0xF
             after = steps[i + 1] if i + 1 < len(steps) else None
-            fresh = cells[cue][0][row] is None
+            fresh = song.keeps = cells[cue][0][row] is None
+            song.adlib = song.adlib or any(15 < kinds[v] < 26 and (c.note != S3M_NOTE_EMPTY or c.inst or c.vol >= 0 or c.effect)
+                                           for v, c in enumerate(rows))
+            if speed > 1:               # V has no first tick (cs:3BAF)
+                for v in in_order:
+                    if rows[v].effect == EFF_V and rows[v].effect_arg <= 64:
+                        song.volume_next = rows[v].effect_arg
+            row_cells = []
             for v, lane in enumerate(lanes):
                 pan = lane.pan
                 made = lane.row(rows[v], speed + longer, 2.5 / tempo, reps,
@@ -1261,6 +2041,9 @@ def play_through(grids: list, lengths: list, walk: list, instruments: list,
                     if row == 0 and (made.pan == COL_EMPTY or made.pan[0] != SEL_SET):
                         made.pan = pcol_set(pan if made.pan == COL_EMPTY else lane.pan)
                     cells[cue][v][row] = made
+                row_cells.append(made)
+            chip.row(row_cells, speed, (speed + longer) * (reps + 1), 2.5 / tempo * 49716)
+            song.volume = song.volume_next
 
     if channels:
         play(walk, *begun)
@@ -1479,7 +2262,7 @@ def _per_pattern_bxx_s3m(patterns: list):
 def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
                             positions: list, sample_ratio: dict,
                             instruments: list, rules: S3MRules, active_channels: list,
-                            *, song_label: str = 'song') -> tuple:
+                            song: ST3Song, *, song_label: str = 'song') -> tuple:
     """Build pattern bin + cue sheet + song-entry kwargs for one subsong.
 
     Returns (pat_comp, cue_comp, entry_kwargs). The caller fills in
@@ -1542,10 +2325,21 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     bpm_stored = (tempo - 25) & 0xFF
     vprint(f"  [{song_label}] initial speed={speed}, tempo(BPM)={tempo}")
 
+    # ST3's volume 0…64 for the whole song. At 0 ST3.21 plays any file in
+    # silence (recorded, with files stamped 3.01, 3.03 and 3.20). An old file's
+    # is taken for full here, so that something is heard: our choice.
+    global_vol = min(64, h.global_vol) if h.global_vol or h.cwt_v >= 0x1320 else 64
+
     C = len(active_channels)
     P_used = len(pats)
+    kinds = [h.channel_settings[ch] & 0x7F for ch in active_channels]
+    # Each lane takes ST3's global volume by itself (ST3Channel._take_volume) where
+    # that is not the same as one volume over all of them.
+    by_lane = rules.st3 and (any(c.effect == EFF_V and c.effect_arg <= 64 for g in pats for ch in active_channels for c in g[ch])
+                             or global_vol != 64 and any(kind > 15 for kind in kinds))
     cells = play_through(pats, lengths, walk, instruments, rules, active_channels,
-                         [channel_pan(h, ch) for ch in active_channels], speed, tempo)
+                         [channel_pan(h, ch) for ch in active_channels], speed, tempo,
+                         song, kinds, global_vol, by_lane)
     if jump and C:              # beside the C, or on a lane with room
         cue, row, to = jump
         there = sorted((lane[row] for lane in cells[cue]), key=lambda c: all(op != TOP_C for op, _ in c.fx))
@@ -1592,11 +2386,6 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
     pat_comp = compress_blob(bytes(pat_bin), f"[{song_label}] pattern bin")
     cue_comp = compress_blob(cue_bytes,      f"[{song_label}] cue sheet")
 
-    # ST3's volume 0…64 for the whole song. At 0 ST3.21 plays any file in
-    # silence (recorded, with files stamped 3.01, 3.03 and 3.20). An old file's
-    # is taken for full here, so that something is heard: our choice.
-    global_vol = min(64, h.global_vol) if h.global_vol or h.cwt_v >= 0x1320 else 64
-
     entry_kwargs = dict(
         num_voices=C,
         num_patterns=num_taud_pats,
@@ -1607,7 +2396,7 @@ def _build_song_payload_s3m(h: S3MHeader, patterns_template: list,
         flags_byte=0x01,        # periods: ST3 has no linear slides
         pat_bin_comp_size=len(pat_comp),
         cue_sheet_comp_size=len(cue_comp),
-        global_vol=vol_from64(global_vol),
+        global_vol=vol_from64(64 if by_lane else global_vol),
         mixing_vol=mixing_volume(h, instruments),
         num_cues=num_cues,
     )
@@ -1627,10 +2416,9 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
     vprint("  building sample/instrument bin…")
     sampleinst_raw, _offsets, sample_ratio = build_sample_inst_bin(instruments)
     assert is_image_size(len(sampleinst_raw))
-    compressed = compress_blob(sampleinst_raw, "sample+inst bin")
-    comp_size  = len(compressed)
 
     rules = S3MRules(h)
+    song = ST3Song(instruments)
 
     # ── Detect subsongs ──────────────────────────────────────────────────────
     subsongs = detect_subsongs(h.order_list, _per_pattern_bxx_s3m(patterns),
@@ -1653,7 +2441,13 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
         label = f"song {i}" if n_songs > 1 else "song"
         song_payloads.append(_build_song_payload_s3m(
             h, patterns, ss['positions'], sample_ratio, instruments, rules,
-            active_channels, song_label=label))
+            active_channels, song, song_label=label))
+
+    # Which drums and shared registers there are, the songs have said by now.
+    image = bytearray(sampleinst_raw)
+    others = song.write_slots(image)
+    compressed = compress_blob(bytes(image), "sample+inst bin")
+    comp_size  = len(compressed)
 
     # ── Layout offsets and song table ────────────────────────────────────────
     song_table_off = TAUD_HEADER_SIZE + comp_size
@@ -1678,6 +2472,9 @@ def assemble_taud(h: S3MHeader, instruments: list, patterns: list,
         # INam is slot-indexed (slot 0 empty); SNam is pool-ordered and 0-based.
         inst_names   = [''] + [(inst.name     if inst is not None else '')
                                for inst in instruments[:255]]
+        for slot, smp in sorted(others.items()):
+            inst_names += [''] * (slot + 1 - len(inst_names))
+            inst_names[slot] = instruments[smp - 1].name
         sample_names =        [(inst.filename if inst is not None else '')
                                for inst in instruments[:255]]
         proj_data = build_project_data(

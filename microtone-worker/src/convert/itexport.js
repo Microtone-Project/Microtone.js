@@ -18,13 +18,19 @@
 //   split by volume becomes one IT instrument per volume band the song plays,
 //   the band chosen from the note's volume — while the module has room for
 //   them (Impulse Tracker's 99); otherwise every band plays the loudest one.
+// - RELEASE, Taud's fifth New Note Action: a key-off that jumps to the
+//   envelope's release. IT's plays the rest of the decay first, so a note let
+//   go early fades out instead, for as long as its release lasts.
+// - ZONES WITH ENVELOPES OF THEIR OWN, and that fade-out: IT keeps one volume
+//   envelope and one fade-out per instrument, so an instrument whose notes need
+//   several becomes several, where that can be heard (itshapes.js).
 // - METAINSTRUMENTS (layered, FM, formant) and the OPL and PSG chips are
 //   RENDERED: one held note per octave they are played in, bounced through the
 //   engine (modchip.js) into samples on a keyboard map.
 // - SOUNDFONT PARAMETERS. A SoundFont filter (cents, centibels) becomes IT's
-//   cutoff and resonance by the frequencies they mean; per-zone envelopes,
-//   fadeout and filters, which IT keeps per instrument, come from the zone the
-//   song plays most; an initial attenuation becomes the sample's global volume.
+//   cutoff and resonance by the frequencies they mean; per-zone pan,
+//   pitch and filter envelopes and filters, which IT keeps per instrument, come
+//   from the zone the song plays most; an initial attenuation becomes the sample's global volume.
 //
 // Mixing chains (IMix) and the mastering chain are dropped, with a warning.
 //
@@ -49,6 +55,7 @@ import {
   onTwelveToneGrid, LanePitch, songCommand, loopsIn, settleLoops, takeRest,
 } from "./modexport.js";
 import { laneGlides, GlideDebt } from "./glides.js";
+import { cutIsNearer, goesRound, hasRelease, planShapes } from "./itshapes.js";
 import { inTempo } from "./moduletempo.js";
 import { inPlayOrder, rowsImpulseTracker, walkOf } from "./playorder.js";
 import { bounceImage, referenceSlot, referenceLevel, bounceChipInstrument } from "./modchip.js";
@@ -503,6 +510,9 @@ function effectColumn(cell, st, ctx) {
           // S $D01y, a cut y ticks in with no delay, is IT's own SCy (the
           // import writes SCx so: IT's SCx cuts, Taud's S $Cx mutes).
           if (x === 0 && (lo >>> 4) === 1 && (lo & 0xf) !== 0) return { fx: fx("S"), arg: 0xc0 | (lo & 0xf) };
+          // …and so is a key-off there, where the note is as good as over at it
+          // (`instead`: what the next row says if this one has no room).
+          if (x === 0 && st.cut) return { fx: fx("S"), arg: 0xc0 | (lo & 0xf), instead: NOTE_ENDS[lo >>> 4] };
           // IT's delay takes no follow-up action ($n, $y ticks after it): one
           // that ends the note is said on the next row, where that has room.
           if (lo !== 0) rounded();
@@ -517,6 +527,14 @@ function effectColumn(cell, st, ctx) {
           return null;
       }
     }
+    case OP.OP_CARET:
+      // A key-off some ticks into its row: IT's note-off, delayed.
+      if (cell.note === NOTE_KEYOFF && hi > 0 && hi <= st.steps) {
+        if (hi > 0xf) rounded();
+        return { fx: fx("S"), arg: 0xd0 | Math.min(hi, 0xf), putOff: true };
+      }
+      if (lo !== 0) drop("^");              // (the velocity of a release sound)
+      return null;
     case OP.OP_T: {
       let bpm;
       if (hi >= 0xfc && lo !== 0) bpm = Math.min(0x118 + (0xff - hi) * 0xff + lo, 1048);
@@ -672,7 +690,8 @@ function fillFractions(used) {
 
 // ── instruments ─────────────────────────────────────────────────────────────
 
-function fadeoutOf(inst) {
+function fadeoutOf(inst, zone = null) {
+  if (zone?.hasExtra) return zone.fadeoutStep;
   return (inst.volumeFadeoutLow & 0xff) | ((inst.fadeoutHigh & 0x0f) << 8);
 }
 
@@ -748,6 +767,35 @@ function volumeBands(inst) {
   }
   return bands;
 }
+
+/** The zone that speaks for an IT instrument (null: the record) where IT keeps
+ *  one of a thing and Taud one per zone — envelopes, fadeout, filter: the one
+ *  under most of the keys the song plays on it. */
+function speaker({ inst, bands }, band, { frac, used }) {
+  const keys = new Map();
+  for (const k of [...used.keys()].sort((a, b) => a - b)) {
+    const zone = inst.resolvePatch(clamp(Math.round(keyPitch(k) + frac[k]), 0x20, 0xffff), bands[band].hi);
+    if ((zone ?? inst).sampleLength > 0) keys.set(zone, (keys.get(zone) ?? 0) + 1);
+  }
+  let most = null, best = 0;
+  for (const [zone, n] of keys) if (n > best) { best = n; most = zone; }
+  return most;
+}
+
+/** What a zone says of the things IT keeps per instrument, as one string; its
+ *  volume envelope and fade-out only when `volume` (itshapes.js sees to those). */
+function zoneSettings(inst, zone, volume) {
+  const env = (nodes, loop, sus) => (nodes ? [loop, sus, ...nodes.map((n) => `${n.value}@${n.offset}`)].join() : "");
+  return [
+    volume ? env(zone?.volEnv, zone?.volEnvLoop, zone?.volEnvSustain) + fadeoutOf(inst, zone) : "",
+    env(zone?.panEnv, zone?.panEnvLoop, zone?.panEnvSustain), env(zone?.pitchEnv, zone?.pitchEnvLoop, zone?.pitchEnvSustain),
+    env(zone?.filterEnv, zone?.filterEnvLoop, zone?.filterEnvSustain),
+    zone?.hasExtra ? [zone.filterSfMode, zone.extraCutoff, zone.extraResonance].join() : "",
+  ].join("|");
+}
+
+/** A one-shot plays on through a key-off (engine spec §8.2). */
+const playsOn = (inst, zone) => ((zone ?? inst).loopMode & 3) === 3;
 
 const bandOf = (bands, vol) => {
   const i = bands.findIndex((b) => vol >= b.lo && vol <= b.hi);
@@ -868,6 +916,15 @@ function itEnvelope(nodes, loopWord, susWord, kind, tps, counts) {
   return { bytes: out, on: true };
 }
 
+/** The volume envelope of a zone (null: the record's) as IT's. An 8-bit one
+ *  narrows back to 0…63, exactly where it was widened from that. */
+function itVolumeEnvelope(inst, zone, tps, counts) {
+  const [nodes, loop, sus] = zone?.volEnv ? [zone.volEnv, zone.volEnvLoop, zone.volEnvSustain]
+    : [inst.volEnvelopes, inst.volEnvLoop, inst.volEnvSustainWord];
+  return itEnvelope(inst.volEnv8 ? nodes.map((n) => ({ value: volEnvValue63(n.value, true), offset: n.offset })) : nodes,
+    loop, sus, "vol", tps, counts);
+}
+
 /** Impulse Tracker fades a note let go only from its volume envelope's end,
  *  unless the envelope has a regular loop: then from the key-off, as Taud does
  *  where the instrument's fade-out doesn't wait (engine spec §7.6). So such an
@@ -953,7 +1010,7 @@ export function exportItSong(doc, songIndex) {
  * The song as it stands, at a tempo Impulse Tracker has. `opts`: the `fold` that
  * took, the `bounces` so far, `mend` (playorder.js inPlayOrder, whose `walk` and
  * `forced` the result has too), and what a second time over goes by (`coarser`,
- * the Amiga slides' `scales`).
+ * the Amiga slides' `scales`, and `panless`: slots whose own pan is left out).
  */
 function writeSong(doc, songIndex, opts) {
   // A module is a version-2 world (one effect a row, a 6-bit volume, a front-arc
@@ -1008,6 +1065,13 @@ function writeSong(doc, songIndex, opts) {
   // Second effects that found a place after all, and those that once did not.
   const seconds = { kept: new Set(), lost: new Set() };
   const strays = []; // speeds, tempi, jumps and row delays beside another effect: {c, r, fx, arg}
+  // An instrument's own pan has to be answered at each of its notes, in the very
+  // slot a note's end may need. One that no note is heard at can stay behind.
+  const panless = opts.panless ?? new Set(), panCrowds = new Set(), panHeard = new Set();
+  const ownPanOf = (slot, note, vol) => {
+    const inst = doc.instruments[slot];
+    return inst && !panless.has(slot) && pansItself(inst) ? pansTo(inst, note, vol) : null;
+  };
   const loops = new Map(); // `${order}:${channel}` → its pattern loops, for settleLoops
   let lfoLost = 0;   // waveforms beside an effect that IT had no room for
   const rounded = () => { counts.rounded++; };
@@ -1030,12 +1094,72 @@ function writeSong(doc, songIndex, opts) {
     scale: 1, rest: 0,     // Amiga slides: the sample's tuning, and what rounding a slide left
     hu: { speed: 0, depth: 0, fine: false, wide: false },
     ending: -1, steps: 0,  // the note a row's S $Dxny leaves to be ended on the next, the row's ticks but one
+    struck: null,          // the note that sounds: {it, at (its tick), nna (an S $73…$76's)}
+    cut: null,             // …and its key-off within this row, where a cut says it best: {it, wait, held}
     wave: [0, 0, 0],   // the S3x, S4x and S5x waveforms in force (IT starts at 0)
     panRandom: false,  // whether Taud's panbrello is the random one here
   }));
+  const tpsOf = Math.max(song.bpm, 1) * 2 / 5;
+  const volEnvs = new Map(), sameEnvs = new Map();
+  /** The IT volume envelope of a zone (null: the record's); the same one, the same object. */
+  const volEnvOf = (inst, zone) => {
+    const own = zone?.volEnv ? zone : inst;
+    if (!volEnvs.has(own)) {
+      const env = itVolumeEnvelope(inst, zone, tpsOf, { envelopeLength: 0 }).bytes, key = env.join();
+      if (!sameEnvs.has(key)) sameEnvs.set(key, env);
+      volEnvs.set(own, sameEnvs.get(key));
+    }
+    return volEnvs.get(own);
+  };
+  /** A struck cell that lasts for `hold` ticks, as itshapes.js takes it. */
+  const noteOf = (it, hold, end) => {
+    const inst = doc.instruments[it.slot], zone = inst.resolvePatch(it.taudNote, it.vol), env = volEnvOf(inst, zone);
+    return {
+      it, zone, hold, env, fade: fadeoutOf(inst, zone), waits: inst.fadeWaits,
+      lifts: end === "lift" && hasRelease(env) && !playsOn(inst, zone), over: end === "over" || end === "fade", fades: end === "fade",
+    };
+  };
+  // How a lane's note ends, and how long it lasted: "off" or "lift" (a key-off;
+  // under the New Note Action Release it jumps to the envelope's release),
+  // "fade" (a note fade), "over" (cut, or never let go).
+  const endNote = (st, at, end) => {
+    if (!st.struck) return;
+    const { it, at: from } = st.struck;
+    it.held = at - from;
+    it.end = end === "off" && doc.instruments[it.slot].nnaKeyLift ? "lift" : end;
+    st.struck = null;
+  };
+  const BY_NNA = ["off", "over", "over", "fade", "lift"];
+  /** What a cell does to its lane's note: `from`, the tick its row starts at,
+   *  and `lasts`, how many it has. */
+  const follow = (st, it, cell, from, lasts) => {
+    const commands = [[cell.fx, cell.arg], cell.second ?? [0, 0]].filter(([op]) => op === OP.OP_S).map(([, arg]) => arg);
+    const timed = commands.find((arg) => arg >>> 12 === 0xd) ?? 0;
+    const at = from + (timed === 0 && cell.fx === OP.OP_CARET && cell.arg <= 0x7fff ? cell.arg >>> 8 : (timed >>> 8) & 0xf);
+    if (at >= from + lasts) return;                // a row put off for longer than it lasts
+    if (it.taudNote !== 0 && it.slot !== 0 && !it.porta) {
+      if (st.struck) endNote(st, at, BY_NNA[st.struck.nna ?? doc.instruments[st.struck.it.slot].newNoteAction]);
+      st.struck = { it, at, nna: null };
+    } else if (cell.note === NOTE_KEYOFF) endNote(st, at, "off");
+    else if (cell.note !== 0 && cell.note < 0x20) endNote(st, at, cell.note === NOTE_FADE ? "fade" : "over");
+    if (!st.struck) return;
+    const nna = commands.find((arg) => arg >>> 12 === 7 && ((arg >>> 8) & 0xf) >= 3 && ((arg >>> 8) & 0xf) <= 6);
+    if (nna !== undefined) st.struck.nna = [1, 2, 0, 3][((nna >>> 8) & 0xf) - 3];
+    // S $Dxny's action, which the module has on the next row.
+    const wait = timed & 0xf, end = ["off", "over", null, "fade", "lift"][(timed >>> 4) & 0xf];
+    if (wait === 0 || !end || at + wait >= from + lasts) return;
+    const { it: note, at: struck } = st.struck, inst = doc.instruments[note.slot];
+    endNote(st, from + lasts, end);
+    if (at !== from || (note.end !== "off" && note.end !== "lift") || isRendered(inst)) return;
+    const held = at + wait - struck, as = noteOf(note, held, note.end);
+    if (!playsOn(inst, as.zone) && cutIsNearer(as, lasts - wait)) st.cut = { it: note, wait, held };
+  };
   const grid = [];
+  let now = 0;       // the tick the cue starts at
   for (let c = 0; c < orders; c++) {
     const rowLimit = infos[c].rowLimit;
+    const starts = [];
+    for (let r = 0; r < rowLimit; r++) { starts.push(now); now += glides.ticks[c][r]; }
     const chans = [];
     for (let ch = 0; ch < lanes; ch++) {
       const rows = playedRows(doc, songIndex, song.cues[c][ch], rowLimit);
@@ -1044,7 +1168,12 @@ function writeSong(doc, songIndex, opts) {
       for (let r = 0; r < rowLimit; r++) {
         const it = { note: -1, taudNote: 0, slot: 0, inst: 0, vol: 0, porta: false, vc: -1, fx: 0, arg: 0 };
         out.push(it);
-        const cell = rows?.[r];
+        let cell = rows?.[r];
+        // (A key-off's delay is what a row has the least room to lose.)
+        if (cell?.note === NOTE_KEYOFF && cell.second?.[0] === OP.OP_CARET) {
+          cell = { ...cell, fx: cell.second[0], arg: cell.second[1], second: [cell.fx, cell.arg] };
+        }
+        st.cut = null;
         if (st.ending >= 0 && !(cell?.note || cell?.inst)) it.note = st.ending;
         st.ending = -1;
         st.steps = glides.steps[c][r];
@@ -1110,7 +1239,7 @@ function writeSong(doc, songIndex, opts) {
           st.vol = vol;
           st.v64 = v64;
           // …and moves Taud's axis, beside a number.
-          it.own = !it.porta && inst && pansItself(inst) ? pansTo(inst, cell.note, vol) : null;
+          it.own = it.porta ? null : ownPanOf(st.slot, cell.note, vol);
           if (!it.porta) st.note = cell.note;
           if (!it.porta) st.apart = it.own !== null;
           if (it.own !== null) {
@@ -1125,8 +1254,11 @@ function writeSong(doc, songIndex, opts) {
               triggers.get(st.slot).push({ note: cell.note, vol });
             }
           }
-        } else if (cell.note === NOTE_KEYOFF) it.note = IT_NOTE_OFF;
-        else if (cell.note === NOTE_CUT) it.note = IT_NOTE_CUT;
+        } else if (cell.note === NOTE_KEYOFF) {
+          // (One put off past the row's end never comes.)
+          const late = cell.fx === OP.OP_CARET && cell.arg <= 0x7fff ? cell.arg >>> 8 : 0;
+          if (late < glides.ticks[c][r] || late === 0) it.note = IT_NOTE_OFF;
+        } else if (cell.note === NOTE_CUT) it.note = IT_NOTE_CUT;
         else if (cell.note === NOTE_FADE) it.note = IT_NOTE_FADE;
         else if (cell.note === NOTE_FAST_FADE) { it.note = IT_NOTE_CUT; counts.fastFade++; }
         if (cell.inst !== 0 && cell.note < 0x20) {
@@ -1134,12 +1266,26 @@ function writeSong(doc, songIndex, opts) {
           st.v64 = vol64({ vol: st.vol });
         }
         if (cell.volEff === SEL_SET && cell.note < 0x20) { st.vol = cell.vol; st.v64 = vol64(cell); }
+        if (glides.ticks[c][r] > 0) follow(st, it, cell, starts[r], glides.ticks[c][r]);
 
         for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
           if (s >>> 12 === 3) st.hu.wide = (s & LFO_COMMAND_WIDE) !== 0;
           if (s >>> 12 === 5) st.panRandom = (lfoWaveOfCommand(s).wave & 7) === LFO_WAVE.RANDOM;
         }
         if (!linear && takeRest(cell)) seconds.kept.add(cell.from);
+        // What sets the channel's own pan or volume holds until the note, so
+        // where this row has no room it is said on the one before, unless a note
+        // is struck there.
+        const rowBefore = () => {
+          const b = r > 0 ? out[r - 1] : c > 0 && infos[c - 1].flow === null ? grid[c - 1].chans[ch].at(-1) : null;
+          return b && b.taudNote === 0 ? b : null;
+        };
+        // …in its effect slot, which a key-off's delay gives up: better that a
+        // note ends a little early than that the next one starts so.
+        const slotBefore = () => {
+          const b = rowBefore();
+          return b && (b.fx === 0 || b.putOff) ? b : null;
+        };
         let main = effectColumn(cell, st, ctx);
         const second = cell.second ?? [0, 0];
         if (cell.rest !== undefined) st.mem.ef = second[1];
@@ -1152,6 +1298,11 @@ function writeSong(doc, songIndex, opts) {
           // one's own SCy, where the slot is free).
           const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
           if (beside === null || main === null) { main ??= beside; seconds.kept.add(cell.from); }
+          else if (st.cut && main.fx === fx("M") && rowBefore()?.fx === 0) {
+            Object.assign(rowBefore(), { fx: main.fx, arg: main.arg });
+            main = beside;
+            seconds.kept.add(cell.from);
+          } else if (st.cut) { st.ending = beside.instead; rounded(); seconds.kept.add(cell.from); }
           else if (st.steps >= (second[1] & 0xf)) { st.ending = IT_NOTE_CUT; rounded(); seconds.kept.add(cell.from); }
         }
         if (cell.lfo2 !== undefined) {
@@ -1195,7 +1346,8 @@ function writeSong(doc, songIndex, opts) {
           // strikes at a lone number too. With a slide beside it the column has
           // room for one of the two: where the slide ends.
           const lone = cell.note === 0 && cell.inst !== 0 && st.note !== 0;
-          const own = lone ? pansTo(doc.instruments[cell.inst], st.note, st.vol) : null;
+          const own = lone ? ownPanOf(cell.inst, st.note, st.vol) : null;
+          if (own !== null || ownPan) panHeard.add(st.slot);
           const from = strike ? it.own ?? st.pan : lone ? (own === null ? st.pan : own >> 2) : null;
           const astray = from !== null && st.axis !== null && Math.round(st.axis) !== from;
           if (lone) st.apart = own !== null;
@@ -1209,13 +1361,6 @@ function writeSong(doc, songIndex, opts) {
             pan = panSet(st.pan);
           }
         }
-        // What sets the channel's own pan or volume holds until the note, so
-        // where this row has no room it is said on the one before, unless a note
-        // is struck there.
-        const rowBefore = () => {
-          const b = r > 0 ? out[r - 1] : c > 0 && infos[c - 1].flow === null ? grid[c - 1].chans[ch].at(-1) : null;
-          return b && b.taudNote === 0 ? b : null;
-        };
         if (pan) st.apart = false;
         let vc = -1;
         if (vol) {
@@ -1226,14 +1371,18 @@ function writeSong(doc, songIndex, opts) {
           if (pan.set && vc < 0) vc = pan.vc;
           else if (main === null) main = pan.set ? pan.alt : pan;
           else if (pan.set && rowBefore()?.vc < 0) rowBefore().vc = pan.vc;
-          else if (pan.set && rowBefore()?.fx === 0) Object.assign(rowBefore(), { fx: pan.alt.fx, arg: pan.alt.arg });
+          else if (pan.set && slotBefore()) Object.assign(slotBefore(), { fx: pan.alt.fx, arg: pan.alt.arg, putOff: false });
+          else if (main.instead !== undefined) {
+            st.ending = main.instead; main = pan.set ? pan.alt : pan; rounded();
+            if (ownPan) panCrowds.add(st.slot);
+          }
           else counts.dropped++;
         }
         // A G and another command in the two effect slots, or a glide under way
         // beside anything: IT's volume column glides too.
         // An M beside a note delay goes a row ahead as well, and the delay stays.
-        if (main?.fx === fx("M") && second[0] === OP.OP_S && second[1] >>> 12 === 0xd && second[1] >>> 8 !== 0xd0 && rowBefore()?.fx === 0) {
-          Object.assign(rowBefore(), { fx: main.fx, arg: main.arg });
+        if (main?.fx === fx("M") && second[0] === OP.OP_S && second[1] >>> 12 === 0xd && second[1] >>> 8 !== 0xd0 && slotBefore()) {
+          Object.assign(slotBefore(), { fx: main.fx, arg: main.arg, putOff: false });
           main = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
           seconds.kept.add(cell.from);
         }
@@ -1251,8 +1400,9 @@ function writeSong(doc, songIndex, opts) {
         if (cell.fx === OP.OP_G && main.arg !== 0 && second[0] !== 0 && second[0] !== OP.OP_G) {
           const beside = effectColumn({ ...cell, fx: second[0], arg: second[1] }, st, ctx);
           const placed = beside === null ? { main, vc } : beside.slide ? null : placeGlide(main.arg, beside, vc, st);
-          (placed === null ? seconds.lost : seconds.kept).add(cell.from);
-          if (placed !== null) { ({ main, vc } = placed); stray = false; }
+          // (A key-off has the next row to fall back on.)
+          (placed === null && !st.cut ? seconds.lost : seconds.kept).add(cell.from);
+          if (placed !== null) { ({ main, vc } = placed); stray = false; if (st.cut) st.ending = -1; }
         } else if (cell.fx === OP.OP_L && main.fx === fx("L") && st.mem.g > 0 && st.slide !== motion.porta(st.mem.g)) {
           // IT's L would glide at the E or F since: the G itself, and the slide
           // in the volume column.
@@ -1278,7 +1428,8 @@ function writeSong(doc, songIndex, opts) {
         if (vc > 193 && vc <= 202) st.slide = PORTA_COLUMN[vc - 193];
         if (main !== null && main.arg !== 0 && [fx("E"), fx("F"), fx("G")].includes(main.fx)) st.slide = main.arg;
         it.vc = vc;
-        if (main) { it.fx = main.fx; it.arg = main.arg; }
+        if (main) { it.fx = main.fx; it.arg = main.arg; it.putOff = main.putOff === true; }
+        if (st.cut && it.fx === fx("S") && it.arg === (0xc0 | st.cut.wait)) Object.assign(st.cut.it, { held: st.cut.held, end: "over" });
         if (main && main.fx === fx("S") && (main.arg >>> 4) >= 3 && (main.arg >>> 4) <= 5) {
           st.wave[(main.arg >>> 4) - 3] = main.arg & 0xf;
         }
@@ -1290,6 +1441,10 @@ function writeSong(doc, songIndex, opts) {
     }
     grid.push({ rows: rowLimit, chans });
   }
+  for (const st of state) endNote(st, now, "over");
+
+  const spare = [...panCrowds].filter((slot) => !panHeard.has(slot));
+  if (spare.length > 0) return writeSong(whole, songIndex, { ...opts, panless: new Set([...panless, ...spare]) });
 
   const effect2 = narrowed.lost.effect2 + lfoLost - [...seconds.kept].filter((cell) => cell !== null && !seconds.lost.has(cell)).length;
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
@@ -1331,6 +1486,19 @@ function writeSong(doc, songIndex, opts) {
   const bandSplit = [...plans.values()].filter((p) => p.layout.length > 1).map((p) => hex(p.slot, 2));
   if (bandSplit.length > 0) warnings.add("velocitySplit", { slots: bandSplit.join(", ") });
 
+  /** Where a trigger of `slot` at (note, vol) lands: its band, variant and key. */
+  const placeOf = (slot, note, vol) => {
+    const plan = plans.get(slot);
+    const key = keyOf(note);
+    const f = quant(note - keyPitch(key));
+    const top = plan.layout[plan.layout.length - 1].band;
+    let band = bandOf(plan.bands, vol);
+    if (!plan.layout.some((l) => l.band === band)) band = top;
+    const layout = plan.layout.find((l) => l.band === band);
+    const vi = layout.variants.findIndex((v) => v.used.has(key) && Math.abs(v.used.get(key) - f) <= FRACTION_TOLERANCE);
+    return { plan, band, variant: Math.max(vi, 0), key };
+  };
+
   // IT instruments, numbered as the slots were when each is one instrument
   // and they fit Impulse Tracker's 99 (an imported module comes back as it
   // went in), else packed in slot order.
@@ -1365,6 +1533,62 @@ function writeSong(doc, songIndex, opts) {
     }
   }
   itInsts.forEach((e, i) => { e.number = identity ? e.plan.slot : i + 1; });
+
+  // ── the volume envelope and the fade-out each note needs (itshapes.js) ──
+  const played = new Map();       // IT instrument → its notes, as planShapes takes them
+  for (const { chans } of grid) {
+    for (const it of chans.flat()) {
+      if (it.held === undefined || plans.get(it.slot).rendered) continue;
+      const { plan, band, variant } = placeOf(it.slot, it.taudNote, it.vol);
+      const entry = plan.it.get(`${band}:${variant}`);
+      if (!played.has(entry)) played.set(entry, []);
+      played.get(entry).push(noteOf(it, it.held, it.end));
+    }
+  }
+  const shaped = [];
+  for (const [entry, notes] of played) {
+    const { inst } = entry.plan, zone = speaker(entry.plan, entry.band, entry), env = volEnvOf(inst, zone);
+    entry.zones = new Set(notes.map((n) => n.zone));
+    entry.oneEnvelope = goesRound(env) || notes.some((n) => goesRound(n.env));
+    const found = planShapes({ env, fade: fadeoutOf(inst, zone), waits: inst.fadeWaits }, notes, IT_CLASSIC);
+    if (found !== null) shaped.push({ entry, notes, zone, found, n: 1 });
+  }
+  // Those that gain most from another instrument get one, while Impulse
+  // Tracker's own numbers last. They go after the others, which keep theirs.
+  let last = itInsts.reduce((n, e) => Math.max(n, e.number), 0);
+  for (let free = IT_CLASSIC - last; free > 0; free--) {
+    const next = shaped.filter((e) => e.n < e.found.length).sort((a, b) => b.found[b.n].gain - a.found[a.n].gain)[0];
+    if (!next) break;
+    next.n++;
+  }
+  const several = new Set(), faded = new Set();
+  for (const { entry, notes, zone, found, n } of shaped.sort((a, b) => a.entry.number - b.entry.number)) {
+    const { shapes, of, off } = found[n - 1];
+    const parts = shapes.map((shape, i) => {
+      const its = notes.filter((_, k) => of[k] === i), zones = new Map();
+      // Its zone speaks for the rest of what IT keeps per instrument, too.
+      for (const note of its) if (note.env === shape.env) zones.set(note.zone, (zones.get(note.zone) ?? 0) + 1);
+      const most = [...zones].sort((a, b) => b[1] - a[1])[0]?.[0];
+      const speaks = volEnvOf(entry.plan.inst, zone) === shape.env && !zones.has(zone) ? zone
+        : most !== undefined ? most : notes.find((note) => note.env === shape.env)?.zone ?? zone;
+      return { its, shape: { zone: speaks, out: shape.out, env: shape.env } };
+    }).filter((part) => part.its.length > 0).sort((a, b) => b.its.length - a.its.length);
+    const tags = new Set([""]);
+    parts.forEach(({ its, shape }, i) => {
+      let tag = i === 0 ? "" : shape.env !== parts[0].shape.env ? ` e${i + 1}` : shape.out !== null ? " short" : " long";
+      if (i > 0 && tags.has(tag)) tag = ` e${i + 1}`;
+      tags.add(tag);
+      const part = i === 0 ? entry : { ...entry, number: ++last };
+      Object.assign(part, { shape, tag, zones: new Set(its.map((note) => note.zone)) });
+      for (const { it } of its) it.part = part;
+      if (i > 0) itInsts.push(part);
+    });
+    if (parts.length > 1) several.add(entry.plan.slot);
+    if (off && shapes.some((shape) => shape.out !== null)) faded.add(entry.plan.slot);
+  }
+  const slotList = (set) => [...set].sort((a, b) => a - b).map((s) => hex(s, 2)).join(", ");
+  if (several.size > 0) warnings.add("shapes", { slots: slotList(several) });
+  if (faded.size > 0) warnings.add("release", { slots: slotList(faded) });
   const instCount = itInsts.reduce((n, e) => Math.max(n, e.number), 0);
   // Past the format's numbers with velocity layers split: unify them and try again.
   if (instCount > IT_SLOTS && coarser(opts) !== null) return writeSong(whole, songIndex, coarser(opts));
@@ -1374,19 +1598,10 @@ function writeSong(doc, songIndex, opts) {
   if (errors.size > 0) return { title, errors: errors.list(), warnings: warnings.list(), bytes: null };
 
   // ── notes: the key the pattern shows, the IT instrument that plays it ──
-  const tpsOf = Math.max(song.bpm, 1) * 2 / 5;
-  /** The IT instrument a trigger of `slot` at (note, vol) plays, and its key. */
-  const resolveTrigger = (slot, note, vol) => {
-    const plan = plans.get(slot);
-    const k = keyOf(note);
-    const f = quant(note - keyPitch(k));
-    const top = plan.layout[plan.layout.length - 1].band;
-    let b = bandOf(plan.bands, vol);
-    if (!plan.layout.some((l) => l.band === b)) b = top;
-    const layout = plan.layout.find((l) => l.band === b);
-    let vi = layout.variants.findIndex((v) => v.used.has(k) && Math.abs(v.used.get(k) - f) <= FRACTION_TOLERANCE);
-    if (vi < 0) vi = 0;
-    return { entry: plan.it.get(`${b}:${vi}`), key: k };
+  /** The IT instrument a struck cell plays, and its key. */
+  const resolveTrigger = (it) => {
+    const { plan, band, variant, key } = placeOf(it.slot, it.taudNote, it.vol);
+    return { entry: it.part ?? plan.it.get(`${band}:${variant}`), key };
   };
   for (let ch = 0; ch < lanes; ch++) {
     let held = null;          // the IT instrument the channel holds
@@ -1403,7 +1618,7 @@ function writeSong(doc, songIndex, opts) {
             it.note = k;
             if (it.inst !== 0) it.inst = held.number;
           } else {
-            const { entry, key } = resolveTrigger(it.slot, it.taudNote, it.vol);
+            const { entry, key } = resolveTrigger(it);
             it.note = key;
             it.entry = entry;
             if (it.inst !== 0 || entry !== held) {
@@ -1522,6 +1737,7 @@ function writeSong(doc, songIndex, opts) {
     const key = `${plan.slot}:${index}`;
     if (!sources.has(key)) {
       const src = sampledSource(plan.inst, plan.slot, patch, index);
+      if (src !== null && panless.has(plan.slot)) src.pan = 0xff;
       // The sample's loop list (§9.23), which also says its length and
       // where it starts.
       const list = loopLists.get(key);
@@ -1562,7 +1778,6 @@ function writeSong(doc, songIndex, opts) {
     const { plan } = entry;
     const { inst, slot } = plan;
     const keyboard = entry.keyboard = new Uint8Array(IT_KEYS * 2);
-    const usage = new Map();      // source → keys played with it, for the dominant zone
     const notesHere = entry.used;
     const bandVol = plan.bands[entry.band].hi;
     const baseName = unescapeName(doc.instrumentName(slot));
@@ -1584,18 +1799,11 @@ function writeSong(doc, songIndex, opts) {
       if (notesHere.size > 0 && !notesHere.has(k)) continue;
       const src = keySource[k] = zoneOf(k);
       if (src === null) continue;
-      if (notesHere.has(k)) usage.set(src, (usage.get(src) ?? 0) + 1);
       keyboard[k * 2 + 1] = sampleFor(src, entry.frac[k], slot, baseName);
     }
     if (notesHere.size > 0) unplayed.push({ entry, keyboard, keySource, zoneOf, slot, baseName });
-    // The zone the song plays most speaks for the instrument where IT keeps a
-    // thing per instrument and Taud per zone: envelopes, fadeout, filter.
-    let dominant = null, best = -1;
-    for (const [src, n] of usage) if (n > best) { best = n; dominant = src; }
-    const zone = dominant?.patch ?? null;
-    const patchesDiffer = !plan.rendered && inst.extraPatches !== null &&
-      inst.extraPatches.some((p) => p.volEnv !== null || p.panEnv !== null || p.filterEnv !== null ||
-        p.pitchEnv !== null || p.hasExtra) && new Set(usage.keys()).size > 1;
+    const zone = plan.rendered ? null : entry.shape ? entry.shape.zone : speaker(plan, entry.band, entry);
+    const patchesDiffer = !plan.rendered && new Set([...entry.zones ?? []].map((z) => zoneSettings(inst, z, entry.oneEnvelope))).size > 1;
     if (patchesDiffer) slotWarn(slot, "zoneUnified");
 
     let volEnv, panEnv, pfEnv;
@@ -1609,13 +1817,7 @@ function writeSong(doc, songIndex, opts) {
       fadeout = fadeoutOf(inst) > 0 ? fadeoutOf(inst) : sustains ? RENDERED_FADEOUT : 0;
       filter = { ifc: 0, ifr: 0 };
     } else {
-      // IT's volume envelope is Taud's 0…63 one: an 8-bit envelope narrows
-      // back (exactly, for one that was widened from 0…63).
-      const vol63 = (nodes) => (inst.volEnv8
-        ? nodes.map((n) => ({ value: volEnvValue63(n.value, true), offset: n.offset })) : nodes);
-      volEnv = zone?.volEnv
-        ? itEnvelope(vol63(zone.volEnv), zone.volEnvLoop, zone.volEnvSustain, "vol", tpsOf, counts)
-        : itEnvelope(vol63(inst.volEnvelopes), inst.volEnvLoop, inst.volEnvSustainWord, "vol", tpsOf, counts);
+      volEnv = itVolumeEnvelope(inst, zone, tpsOf, counts);
       panEnv = zone?.panEnv
         ? itEnvelope(zone.panEnv, zone.panEnvLoop, zone.panEnvSustain, "pan", tpsOf, counts)
         : itEnvelope(inst.panEnvelopes, inst.panEnvLoop, inst.panEnvSustainWord, "pan", tpsOf, counts);
@@ -1633,8 +1835,9 @@ function writeSong(doc, songIndex, opts) {
       pfEnv = roles.filter ? itEnvelope(...roles.filter, "filter", tpsOf, counts)
         : roles.pitch ? itEnvelope(...roles.pitch, "pitch", tpsOf, counts)
         : itEnvelope(null, 0, 0, "pitch", tpsOf, counts);
-      fadeout = zone?.hasExtra ? zone.fadeoutStep : fadeoutOf(inst);
-      if (!inst.fadeWaits && fadeout > 0) fadeAtKeyOff(volEnv.bytes);
+      const out = entry.shape?.out ?? null;          // …as long as a release
+      fadeout = out ?? fadeoutOf(inst, zone);
+      if (out !== null || (!inst.fadeWaits && fadeout > 0)) fadeAtKeyOff(volEnv.bytes);
       filter = zone?.hasExtra
         ? itFilter(zone.filterSfMode, zone.extraCutoff, zone.extraResonance)
         : itFilter(inst.filterSfMode, inst.defaultCutoff16, inst.defaultResonance16);
@@ -1645,8 +1848,8 @@ function writeSong(doc, songIndex, opts) {
     let dct = inst.duplicateCheckType, dca = inst.duplicateCheckAction;
     if (dct > 3) { dct = 3; slotWarn(slot, "laneCheck"); } // "lane": the instrument is the nearest IT has
     if (dca > 2) dca = 0;
-    const panP = instrumentPans(inst);
-    const suffix = entry.variant > 0 ? ` v${entry.variant + 1}` : "";
+    const panP = instrumentPans(inst) && !panless.has(slot);
+    const suffix = (entry.variant > 0 ? ` v${entry.variant + 1}` : "") + (entry.tag ?? "");
     const bandSuffix = plan.layout.length > 1 ? ` ${plan.bands[entry.band].lo}-${plan.bands[entry.band].hi}` : "";
     const tag = bandSuffix + suffix;
     instruments[entry.number - 1] = {

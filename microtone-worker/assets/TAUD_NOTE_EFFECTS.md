@@ -467,7 +467,7 @@ Peak at maximum settings: $7F × $FF >> 8 ≈ $7E, about 0.4 semitone — exactl
 
 **Plain.** Rapidly gates the lane on and off. Volume plays normally for `$xx + 1` ticks, then mutes for `$yy + 1` ticks, repeating. Counters persist across rows and only reset on a fresh I row with a new argument.
 
-**Compatibility.** ST3 `Ixy` uses nibbles (`$xy`) with the same semantics; convert each nibble into its own byte: ST3 `I47` → Taud `I $0407`. FastTracker 2 `Txy` and IT `Ixy` under Old Effects convert the same way. IT without Old Effects plays `$x` ticks on and `$y` off (a zero still one tick), so take one off each non-zero nibble: IT `I47` → `I $0306`. FastTracker 2 does not run tremor on a row's first tick, which keeps the gate of the tick before: of a row's six ticks its cycle covers five where Taud's, as IT's and ST3's, covers all six. That difference stays. Memory is private.
+**Compatibility.** ST3 `Ixy` uses nibbles (`$xy`) with the same semantics; convert each nibble into its own byte: ST3 `I47` → Taud `I $0407`. FastTracker 2 `Txy` and IT `Ixy` under Old Effects convert the same way. IT without Old Effects plays `$x` ticks on and `$y` off (a zero still one tick), so take one off each non-zero nibble: IT `I47` → `I $0306`. FastTracker 2 does not run tremor on a row's first tick, which keeps the gate of the tick before: of a row's six ticks its cycle covers five where Taud's, as IT's and ST3's, covers all six. A compiler can close it row by row, with the lengths that open and shut the gate on FastTracker 2's ticks, but for one tick on and one off. Memory is private.
 
 **Implementation.**
 

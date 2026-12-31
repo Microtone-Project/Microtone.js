@@ -23,9 +23,9 @@ export const SINE_PATCH = adlibPatch({ tl: 63 }, { tl: 0 });
 
 /**
  * A whole .s3m. `channels` are ST3 channel-setting bytes (0…7 left PCM, 8…15
- * right, 16…24 the AdLib melody channels A1…A9). `instruments` are
- * {type: 1, data: Uint8Array of unsigned 8-bit, loop?} samples or {type: 2,
- * patch: 12 bytes} AdLib instruments, each with `volume` and `c2spd`.
+ * right, 16…24 the AdLib melody channels A1…A9, 25…29 its drums). `instruments`
+ * are {type: 1, data: Uint8Array of unsigned 8-bit, loop?} samples or {type: 2,
+ * patch: 12 bytes} AdLib instruments (3…7: drums), each with `volume` and `c2spd`.
  * `patterns` are arrays of cells {row, ch, note?, inst?, vol?, cmd?, info?},
  * note being ST3's (octave << 4 | semitone), 254 the ^^^ note-off. `pan` is the
  * header's panning table (nibbles), `loop` a sample's [begin, end] where it is
@@ -62,9 +62,9 @@ export function makeS3m({ title = "S3M FIXTURE", speed = 6, tempo = 125, channel
     const h = new Uint8Array(0x50);
     const hv = new DataView(h.buffer);
     h[0] = inst.type;
-    const name = inst.name ?? (inst.type === 2 ? "ADLIB" : "SAMPLE");
+    const name = inst.name ?? (inst.type >= 2 ? "ADLIB" : "SAMPLE");
     for (let i = 0; i < Math.min(27, name.length); i++) h[0x30 + i] = name.charCodeAt(i);
-    if (inst.type === 2) {
+    if (inst.type >= 2) {
       h.set(inst.patch, 0x10);
       h.set([0x53, 0x43, 0x52, 0x49], 0x4c);                // SCRI
     } else {

@@ -3359,8 +3359,9 @@ your account remains active.
   - **What stops it**: only the surround file format, and the *Linear frequency* tone-slide mode (Impulse Tracker slides in linear pitch or Amiga periods; the Project tab sets which, and the module keeps it).
   - **Microtones** are kept. Impulse Tracker writes every note as a whole semitone, so each note is written as the nearest key, and what is left over goes into a copy of the sample tuned by that much. One instrument can hold a different microtone on every key, so a tuning with twelve notes to the octave needs no extra instruments; only a key the song plays at two different pitches turns the instrument into two. A tuning other than standard pitch tunes every sample to match.
   - **Volume layers**: an instrument whose key map picks a different sample by volume becomes one instrument per layer the song uses, and each note plays the layer its volume chooses — when there is room; otherwise each instrument plays its loudest layer.
+  - **Release and envelopes**: Impulse Tracker does not have the New Note Action **Release**. A note let go while its volume envelope is still on the way to the sustain point fades out there instead, over about the time its release takes here. It also keeps one volume envelope and one fadeout per instrument, so an instrument whose notes need several becomes several. They share their samples, and the added ones say *short*, *long* or *e2* after the name.
   - **Metainstruments** (layered, FM rack and formant instruments) and OPL and PSG instruments are played through the engine and saved as samples: once per octave the song plays them in, once per key for a drum kit, looped where they sustain.
-  - **SoundFont instruments**: their filters are converted to Impulse Tracker's by the frequencies they mean, and where a SoundFont gives each zone its own envelopes, fadeout or filter, the zone the song plays most speaks for the whole instrument.
+  - **SoundFont instruments**: their filters are converted to Impulse Tracker's by the frequencies they mean, and where a SoundFont gives each zone its own pan, pitch or filter envelope or filter, the zone the song plays most speaks for the whole instrument.
   - **Left out**: mixing chains, the mastering chain, sample modifications, bitcrushers, overdrive and the spatial commands. A row with a volume, a pan and an effect keeps two of them; the dialog counts the rest.
   - **Too many samples**: a module numbers its samples and instruments up to 255. A song that needs more first leaves out the instruments it never plays, then plays every volume layer at its loudest, then rounds its microtones in steps, and the dialog says how far.
 - **Send to Music Hub…** — put the open project on the Microtone Music Hub, music.microtone.cc, where anyone can listen to it, download it and open it in Microtone. The Hub shows what the file says about itself, so give the project a title and an author (and, if you like, a message) on the Project tab first. The dialog asks whether the song is your own or a cover (and of what), a genre, and a note for the person who listens to it before it goes up. Two things have to be agreed to: anyone may download, change and remix the song, its samples and instruments included; and once it is up it cannot be changed or taken down, because the Hub keeps nothing about who sent it. A cover can be taken down if the rights holder of the original asks.
@@ -3990,9 +3991,11 @@ MIDI files say so in the same way, and a song that came across whole says nothin
 
 A Scream Tracker `.s3m` may play **AdLib** instruments beside its samples, and
 OpenMPT saves its own OPL instruments into `.it` files; both arrive as
-[OPL instruments](#opl-instruments), at the pitch, level and loudness OpenMPT
-plays them at. (ST3's AdLib drum instruments stay silent, as they do in ST3 and
-OpenMPT.)
+[OPL instruments](#opl-instruments), at the pitch and level the program that
+saved the file plays them at. ST3's AdLib **drums** come too, as ST3 plays them:
+struck for a single tick, whatever the note's length or volume. A snare, a cymbal
+or a bass drum then rings on as a plain tone, which makes it a
+[layered instrument](#building-a-layered-metainstrument) of two parts.
 
 ### AdLib songs
 

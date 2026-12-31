@@ -189,6 +189,8 @@ Taud keeps Impulse Tracker's column.
 
 **In FastTracker 2 a vibrato can be left hanging.** A row without one puts the pitch back only when the row before had a `4 $xy` or `6 $xy`: it asks for the last row's effect and not for its volume column (cs:0633). After a volume-column vibrato alone, the pitch stays where the last tick left it. A tremolo or a tremor leaves its level behind in the same way, until something sets the volume.
 
+**In Scream Tracker 3 it always is, until a row puts it back.** Only a row without a command, or with a `D`, does so (cs:3CEF, 3D0B). On a row with any other command the note stays where the vibrato's last tick had it, and an `E` or an `F` slides on from there: 352 random channels in 3.21, period for period. A tremolo leaves its volume behind as in FastTracker 2, and a `D` goes on from that.
+
 ### 3.3 A row that is played twice
 
 What the first tick of a *repeat* does, under a row delay:
@@ -282,7 +284,8 @@ So nothing is slower than 47.5 BPM on a Gravis, and 128 plays as 127.5. OpenMPT'
 - **An instrument number beside it** is a chapter by itself: [§7.2](#7-2-an-instrument-number-without-a-note).
 - **On an AdLib channel** Scream Tracker 3 (after 3.01) makes a glide heard a row late.
 - **After `^^^` Scream Tracker 3 glides without a note to arrive at.** The cut leaves 65535 as the target, the longest period there is. Once an instrument number alone has brought the sample back, a `G` goes down towards it and does not stop (cs:3FD9; recorded on both cards: eight rows of `G $08` go down ten semitones).
-- **On a Scream Tracker 3 AdLib channel a `G` beside a note does not glide.** The new note becomes the channel's pitch and its target at once (cs:4CE4), and the chip is not told. It is heard with the next row that has no command, or a `D`. An `L` strikes the note.
+- **Scream Tracker 3's `L` with an `F` in it** does nothing (cs:3F98), but still keeps the note beside it from being struck: the note is only the target of the next `G`.
+- **On a Scream Tracker 3 AdLib channel a `G` beside a note does not glide.** The new note becomes the channel's pitch and its target at once (cs:4CE4), and the chip is not told. It is heard with the next row that has no command, or a `D`. With the key up, on a first note say, the key goes down there as well, and an `F` or an `S $2x` that comes sooner loses the note. An `L` strikes the note.
 
 ### 5.4 Arpeggio
 
@@ -329,7 +332,7 @@ Impulse Tracker's rule is not OpenMPT's or Schism Tracker's, which start over at
 - **ProTracker's `E $5x` replaces the sample's finetune**, and is not added to it. Its digit is signed: 8 to 15 are −8 to −1. It lasts until the next sample number.
 - **FastTracker 2 uses a finetune in sixteenths of a semitone, rounded down**: `finetune >> 3`. The −28 that every sample recorded at 44100 Hz gets is played as −32, three cents flat.
 - **FastTracker 2's `E $5x`** counts only beside a note that is struck, and lasts for the glides after it until the next one.
-- **Scream Tracker 3.21 hears an `S $2x` from the next note without an instrument number on**, whatever version the file is marked with. It works the period of the sounding note out with the old rate (cs:43AA), so that note stays where it is; and if a vibrato has it bent at that moment, it stays bent.
+- **Scream Tracker 3.21 hears an `S $2x` from the next note without an instrument number on**, whatever version the file is marked with. It works the period of the sounding note out with the old rate (cs:43AA), so that note stays where it is. That period becomes the note's own, so if a vibrato or an arpeggio has moved it at that moment, it stays there until the next note, blank rows and all. AdLib channels do the same.
 
 ## 6. Volume
 
@@ -368,7 +371,7 @@ What `x` does to the volume, at each strike:
 - **ProTracker's `E $9x`** strikes on every tick it divides, the row's first included unless a note is struck there, and starts its count over in every row.
 - **Scream Tracker 3's `Q`** counts on over notes, stands still on a row with another command and starts again on a row with none, or with `D`. **It shares its counter** (`[si+2E]`) with `S $Cx` and `S $Dx`, which count down in the same byte, so a cut or a delay leaves the count at 0, or at what the row was too short for. OpenMPT and Schism Tracker keep three counters. After `^^^` or `S $Cx` there is nothing to strike until an instrument number or a note comes.
 - **FastTracker 2's `R $xy`** counts up from the last instrument number, and counts the tick the note itself is struck on: `R $82` beside a note strikes on ticks 1, 3 and 5, where Impulse Tracker's `Q $02` strikes on 2 and 4. A note delay and a strike of `E $9x` put the count back to 0 as well.
-- **A row's first tick counts in FastTracker 2 only where the volume column leaves 0 behind.** It asks for the value its handler has left over and not for the byte, so an empty column, a volume of 0 and a pan of 0 are all one to it.
+- **A row's first tick counts in FastTracker 2 only where the volume column leaves 0 behind.** It asks for the value its handler has left over and not for the byte, so an empty column, a volume of 0 and a pan of 0 are all one to it, and so is a fine slide that comes to 0.
 - **FastTracker 2's `R $xy` starts the sample alone again; `E $9x` the whole instrument**, its envelopes and its fade.
 - **Impulse Tracker counts down.** A note loads the count, and that tick is not counted.
 - **A sample that has run out** is started again by ProTracker and FastTracker 2. Impulse Tracker turns the channel off when its sample ends, and strikes nothing. Scream Tracker 3 does as Impulse Tracker on a Sound Blaster and as the others on a Gravis (recorded on both).
@@ -386,6 +389,9 @@ What `x` does to the volume, at each strike:
 - **The depth differs by two.** About `4 × y` of 64 steps to each side in ProTracker and FastTracker 2, `2 × y` in Scream Tracker 3 and Impulse Tracker.
 - **Scream Tracker 3's tremolo is not turned over**, being added to the volume: its sine goes up first, its ramp climbs from the bottom, its square lies above the volume and on it.
 - **Tremor counts one more of each**: `x + 1` ticks on and `y + 1` off, in Scream Tracker 3, in FastTracker 2 and in Impulse Tracker under Old Effects. Without Old Effects Impulse Tracker plays `x` and `y`, a 0 being a 1.
+- **Scream Tracker 3's tremor begins with the off ticks.** Any command but `D` and `I` sets it to “on, and over” (cs:3CB1), so the next `I` starts by shutting. Only on a channel that has had no other command yet does it start open. Rows without a command, and `D`, leave its count standing: `I $21` after an `A`, at speed 6, is 0 0 40 40 40 0.
+- **Scream Tracker 3 leaves the volume where a tremolo or a tremor ends**, for good: `R $38` on a volume of 32 leaves 46, and a tremor shut on its last tick leaves silence. A `D` goes on from there. The next `R` or `I` does not: both go by the volume last set, in the volume column or by an instrument number (cs:41C7, 4216).
+- **FastTracker 2 has two volumes**, and a tremolo and a tremor move only the one that is heard (`outVol`; cs:0D50, 0E55). It stays where their last tick had it, past notes without an instrument number too, until anything sets the volume. A slide does so from the volume itself (`realVol`), and not from what was heard: 32 under `7 $38` ends at 61 and hangs there, and an `A $01` then plays 31, 30, 29. A slide by nothing copies the volume as well. (2580 rows of random channels.)
 - **FastTracker 2's tremor starts over at an instrument number.**
 
 ### 6.5 Two volume commands in one FastTracker 2 cell
@@ -423,6 +429,7 @@ No player of today does this. Songs hold `S $0` seldom, precisely because it do
 
 - **FastTracker 2's `G $xx` reaches the channels to its left late.** Each channel does its row and then its volume before the next one starts, and the mixer is told only of channels marked as changed. A channel to the right hears the new volume at once. One to the left hears it a tick late if it has a volume envelope, and otherwise **not until something else changes its volume**: a channel at 191 stayed there through the next row and went to 93 with the first `A $01`. OpenMPT's wiki has the first case only.
 - **Scream Tracker 3's `V`** acts on the later ticks alone, so at a speed of 1 it does nothing. OpenMPT plays it on the first.
+- **It does not reach a note that is held, either.** `V` only sets a factor (cs:56EF), which a channel takes in when its own volume is worked out (cs:5A8E): at an instrument number, a volume or a slide of it, a tremolo, a tremor, a `Q` that strikes. A note without a number works out nothing. So a fade of `V`s leaves a held note at its level: recorded on both cards, `V $10` under a sine changed nothing for eight rows, and the first `D $01` then took it down 13 dB.
 - **Impulse Tracker's `V $81` to `V $FF`** are out of range, and change nothing.
 - **Scream Tracker 3 takes a global volume of 0 in the header at its word**: the song is silent, whatever version wrote the file (3.21, with files marked 3.01, 3.03 and 3.20). Its AdLib channels know no global volume at all.
 - **On a Gravis, Scream Tracker 3 does not use the header's master volume.** `TECH.DOC` says so, and songs at `$10`, `$30` and `$60` are recorded equally loud.
@@ -501,6 +508,7 @@ It strikes in all of them: the sample plays from its start at the new pitch, and
 - **A key-off on an instrument without a volume envelope** cuts the volume to 0. It comes first in the row: an instrument number, a volume in the volume column and a `C $xx` act after it, and any of them keeps the note sounding.
 - **Its fade takes its first step on the key-off's own tick.** 32767, which MilkyTracker writes for the "cut" at the end of its slider, is over at once.
 - **Impulse Tracker's fade-out starts where the volume envelope *ends***, and not at the key-off, when that envelope has no regular loop. One that ends above 0 starts it with or without a key-off (`UpdateVolumeEnvelope`, and recorded). A note that a New Note Action lets go keeps its whole release for that reason.
+- **A key-off does not move Impulse Tracker's volume envelope.** It goes on from where it stands, and plays all that is left of the decay before it comes to the nodes behind the sustain loop (`UpdateEnvelope`, and recorded in 2.14 patch 3). A note let go by a New Note Action does the same. Only a fade-out makes such a note end sooner.
 - **Impulse Tracker 2.14 patch 3 has no Envelope Carry.** The flag is in the file, and the program puts every envelope back to its start at a note. The released source carries, whenever the note before is of the same instrument and still sounds, let go or not.
 - **An envelope switched off stops where it stands** in Impulse Tracker (`S $77`, `S $79`, `S $7B`). It goes on being heard at that value, and once switched on again it goes on from there.
 
@@ -540,11 +548,23 @@ The two share the handler, the speed digit, the accumulator and the speed table,
 Read in 3.21 at cs:4AF9 to cs:5016, and recorded.
 
 - **It plays the chip flat.** The F-number is `hz × 1024 ÷ 3125`, cut down (cs:4E9A), 11.7 cents under the samples and up to 3 more for what is cut: C-4 is 259.4 Hz.
-- **A C2SPD of 999 or less is 8363** (cs:4C88). Only its low 16 bits count.
+- **A C2SPD of 999 or less is 8363** (cs:4C88). Only its low 16 bits count. A drum's is taken as it is (cs:4D6F).
 - **A volume is a total level**, `63 − (63 − TL) × (v + 1) ÷ 64` on the carrier, and on the modulator too where both are heard (cs:4EEA). So volume 32 is 23 dB down and not 6, and volume 0 is 47 dB down, not silence.
-- **`^^^` lets the key go**, and the envelope's release is heard. **`Q` does not strike again**: it moves a sample's place and changes the volume, and the chip gets the volume alone.
+- **`^^^` lets the key go**, and the envelope's release is heard. **`Q` does not strike again**: it moves a sample's place and changes the volume, and the chip gets the volume alone. **`SCx` does nothing**: it stops a sample (cs:435A).
 - **There is no pan**, the chip having one output, and no global volume.
-- **The drums play, all but one.** Instruments of type 4 to 7 (snare, tom, cymbal, hi-hat) sound on the channels of type 26 to 29. The bass drum, type 3 on channel 25, does not, and no drum sounds on a melody channel.
+- **A note does not start the vibrato over** (cs:4C3D), as a sample's does. **A tremolo swings about the last volume in the volume column**, and does nothing before there was one: an instrument number does not count here (cs:4C99, 419A).
+- **A channel plays its own kind of instrument alone.** A sample on an AdLib channel, or the other way round, strikes nothing, and nor do the notes after it until a number that fits (cs:48FF, 4C74). OpenMPT plays any on any.
+- **The drums play, all but one.** Instruments of type 4 to 7 (snare, tom, cymbal, hi-hat) sound on the channels of type 26 to 29. The bass drum, type 3 on channel 25, does not, and no drum sounds on a melody channel. But channel 25 is served as a melody channel is (cs:4852: `cmp al,19h; ja`), so a **melody** instrument there is played as the bass drum.
+- **A drum's key is down for one tick.** Register `$BD` is cleared on every tick (cs:4E14) and written after that with the drums struck on it (cs:500A), read in the chip's registers. On the next tick rhythm mode is off, and the two operators are a melody channel's again, let go. So a snare and a cymbal are one tick of noise and then a plain tone at half the level, falling at the release rate; the bass drum likewise, with both its operators; a tom and a hi-hat are the modulator of theirs, and gone.
+- **Nothing else reaches a drum**: no volume, slide, `Q`, `SCx` or `^^^`. A `G` beside a note keeps it from being struck, an `L` does not.
+- **The drums are silent until a cell has been played on a channel from 16 to 25**: only that sets the flag by which the chip is driven at all (cs:4C3E, 58F2).
+- **Drums and melodies share channels 6, 7 and 8 of the chip**, and each finds what the other has written (random modules, their registers read row by row). Channel 22 and the bass drum are on 6, channel 23 with the snare (its carrier) and the hi-hat (its modulator) on 7, channel 24 with the cymbal (carrier) and the tom (modulator) on 8.
+  - **The pitch is the channel's.** A hi-hat retunes a snare that still rings, and a tom a cymbal. Of two struck on one tick both sound at the later one's pitch, the hi-hat's or the cymbal's (cs:4F64 goes from the bass drum to the hi-hat).
+  - **A drum writes that pitch without the key bit** (cs:4FD1), so a melody there is let go; and one on its carrier takes the note's sound with it.
+  - **The next command that writes the melody's pitch sets its key again** (cs:4E86): a vibrato, a slide, an arpeggio, or the row that ends one. The note is struck anew.
+  - **The registers stay** until the channel's instrument **number** changes (cs:4C59). A melody after a snare plays with the snare's carrier, all but its level, which is written on every tick.
+  - **A hi-hat's operator is the snare's modulator** as soon as they ring, and a tom's the cymbal's, so they ring on as FM, whichever was struck first: a hi-hat turns a plain ringing snare into a bright one (recorded: from nothing above 1 kHz to 84 % of the sound).
+  - **Every strike turns the rhythm mode on for its tick, for all of them.** A snare or a cymbal that still rings is noise again for that tick, twice as loud as its tail, whatever drum is struck.
 
 ## 8. Panning
 
@@ -599,7 +619,7 @@ Read in 3.21 at cs:4AF9 to cs:5016, and recorded.
 ## 10. Modules that stop the original
 
 - **A pattern of 3 or 4 rows can crash Impulse Tracker.** Its play screen shows the rows round the current one, out of the pattern before and the pattern after as well, up to 23 to a side. It never asks whether a pattern has as many. From one that is shorter it reckons a negative row, decodes some 65,000 rows of whatever lies in memory, and writes past the end of a table into its own program. Whether that kills it depends on what lies there, so one module dies nearly every time and the next one never. Its own editor makes no pattern under 32 rows, and an exporter that keeps to that is safe.
-- **FastTracker 2 hangs on a waveform.** `E $74` to `E $77`, or `E $7C` to `E $7F`, and then a note with an instrument number: the program jumps to itself (cs:03A2; read, not tried).
+- **FastTracker 2 hangs on a waveform.** `E $74` to `E $77`, or `E $7C` to `E $7F`, and then a note with an instrument number: the program jumps to itself (cs:03A2). Run: `E $75` and an instrument number two rows on, and the song stands still for good.
 - **`F $00` in FastTracker 2** does not stop the program, only the song ([§2.5](#2-5-fasttracker-2)).
 
 ## 11. Where the books are wrong

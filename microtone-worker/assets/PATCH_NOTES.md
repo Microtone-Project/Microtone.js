@@ -4,6 +4,35 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 6.0.3 (2027-01-01)
+
+**Notes end when they should in exported Impulse Tracker modules**: in an `.it` made from a song that came from a MIDI file, a soundfont or game music, many notes rang on for far too long.
+
+- Fixed: a note let go while its volume envelope was still falling played the whole fall in the module, for seconds where Microtone is silent at once. Its instrument's New Note Action is **Release**, which Impulse Tracker does not have. Such a note now fades out there, over about the time its release takes here.
+- Fixed: notes that should die away while they are held rang on at full volume, in instruments whose key ranges have volume envelopes of their own. Impulse Tracker keeps one envelope per instrument, and the export often picked one from a range the song hardly plays.
+- An instrument may become several in the module, where its notes need different envelopes or fadeouts. They share their samples, and the added ones have *short*, *long* or *e2* after the name.
+- Fixed: a key-off in the middle of a row (`S $D00y`) waited for the next row. Where the note has no release to hear, it is now cut on the very tick (`SCy`).
+- Fixed: a delayed key-off (`^ $dd00`) came at the start of its row. It is now a note-off with `SDd`.
+- Modules you exported before stay as they are: export the song again.
+
+**Scream Tracker 3's AdLib drums play**, and its global volume and vibratos do what they do there: imported `.s3m` songs are closer to the tracker, checked against Scream Tracker 3.21 itself.
+
+- The snare, tom, cymbal and hi-hat used to be silent. They sound as Scream Tracker plays them, struck for a single tick; a snare and a cymbal then ring on as a plain tone. A melody instrument on the first drum channel is the bass drum.
+- Drums that share a channel of the AdLib chip work on each other as they do there: a hi-hat retunes a ringing snare and brightens it, a ringing cymbal ticks along with every other drum, and a snare cuts the melody on its channel.
+- Fixed: `V` faded AdLib lanes and held notes. In Scream Tracker it never reaches AdLib, and a held note only when its own volume is next set or slid. The song now has an `M` on each sample lane where it had the `V`.
+- Fixed: a pitch slide after a vibrato started from the note, and an `S $2x` put the note back. Scream Tracker goes on from where the vibrato had bent it.
+- Fixed: the volume came back after a tremolo (`R`) or a tremor (`I`). Scream Tracker leaves it where the effect ended, and a tremor starts with its silent ticks.
+- Fixed: a note beside an `L $2F` or the like was struck. In Scream Tracker it is only where the next glide goes.
+- Fixed: `SCx` cut AdLib notes, which Scream Tracker lets ring, and an `S $2x` on an AdLib lane did nothing to the notes after it.
+- An instrument on a channel of the other kind, a sample on an AdLib channel or an AdLib instrument on a sample channel, is now silent, as it is in Scream Tracker.
+- Songs you imported before stay as they are: import the `.s3m` again.
+
+**FastTracker 2's tremolo and tremor leave the volume where they end**, in imported `.xm` songs as in FastTracker 2 itself.
+
+- Fixed: the volume came back after a `7xy` or a `Txy`. In FastTracker 2 it hangs where the effect left it, until something sets the volume, and a tremor that ends shut is silence.
+- Fixed: a tremor drifted off FastTracker 2's ticks, which pauses it on the first tick of every row.
+- Fixed: a retrigger (`Rxy`) beside a slide in the volume column could leave the note at a slightly wrong volume.
+
 ## Version 6.0.2 (2026-12-31)
 
 **The desktop app runs on ARM64 Linux**: Macs with Apple silicon and Asahi Linux, and other 64-bit ARM computers.

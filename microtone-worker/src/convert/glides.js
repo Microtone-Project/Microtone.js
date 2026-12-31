@@ -13,7 +13,8 @@ import { EffectOp as OP } from "../../core/engine/tables.js";
  * For `lanes` over the cues of `infos` ({rowLimit}): `moves[cue][lane index][row]`,
  * how far a tone portamento gets on the row, in note-word units (0: none is under
  * way); `pitches`, likewise, the pitch the row starts at (null where nothing
- * sounds); and `steps[cue][row]`, the ticks a slide moves on. A cue where the
+ * sounds); `steps[cue][row]`, the ticks a slide moves on; and `ticks[cue][row]`,
+ * the ticks the row lasts, 0 where a break leaves it out. A cue where the
  * lane plays no pattern counts: the glide goes on there too. A B or C ends the
  * cue on its row, and a glide goes over into the next one only where the song
  * does. `infos` also say where a cue leads (`flow`). `doc` is the
@@ -23,7 +24,7 @@ import { EffectOp as OP } from "../../core/engine/tables.js";
 export function laneGlides(doc, songIndex, lanes, infos) {
   const song = doc.songs[songIndex], context = bendContext(doc, song);
   const clock = createRowClock(context), sims = lanes.map(() => createBendSim(context));
-  const out = { moves: [], pitches: [], steps: [] };
+  const out = { moves: [], pitches: [], steps: [], ticks: [] };
   let from = 0;
   infos.forEach(({ rowLimit, flow }, c) => {
     const played = new Map();
@@ -45,6 +46,7 @@ export function laneGlides(doc, songIndex, lanes, infos) {
       }
     }
     out.steps.push(ticks.map((t) => (t.ticks - 1) * (t.repeats + 1)));
+    out.ticks.push(ticks.map((t, r) => (r >= from && r < end ? t.ticks * (t.repeats + 1) : 0)));
     out.moves.push([]); out.pitches.push([]);
     lanes.forEach((ch, i) => {
       const glides = new Array(rowLimit).fill(0), pitches = new Array(rowLimit).fill(null);

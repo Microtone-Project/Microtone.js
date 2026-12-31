@@ -247,6 +247,7 @@ PLUMB_AT_LOOP = 0xD111       # Z: from here on the lane's lone instrument number
 PLUMB_TAKE_SAMPLE = 0xD100   # Z: the row's instrument without a strike
 PLUMB_ENVELOPES = 0xDF00     # Z $DFxx: the envelopes at tick xx ($FF: this note keeps them)
 TOP_COLON = 0xBA  # `:` — the paired slot's second argument
+TOP_CARET = 0xDE  # `^` — when the row's key-off comes
 TOP_FILTER_CUTOFF    = 0x05   # 5 $xxyy (TAUD_NOTE_EFFECTS.md §5/6)
 TOP_FILTER_RESONANCE = 0x06   # 6 $xxyy
 
@@ -1123,7 +1124,7 @@ class TaudLane:
       row that carries the command. The row after that one pauses Taud's
       (settle_glides, Z $D000), and a later 3xx goes on with it.
     """
-    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'hits', 'g', 'hu', 'wide', 'glided', 'running')
+    __slots__ = ('pitch', 'target', 'inst', 'active', 'retrig', 'hits', 'g', 'hu', 'wide', 'glided', 'running', 'gate')
 
     def __init__(self):
         self.pitch = 0.0
@@ -1137,6 +1138,7 @@ class TaudLane:
         self.wide = 0           # LFO_S_WIDE while the last S $3x said so
         self.glided = None      # the row's GlidePass
         self.running = False    # the glide goes on over the next row
+        self.gate = (True, 0)   # I's: open or shut, and for how many ticks by now
 
     def strike(self, pitch: float, inst: int = 0) -> None:
         self.pitch, self.target, self.active, self.running = pitch, None, True, False
@@ -1157,6 +1159,30 @@ class TaudLane:
         there = max(1.0, here - step * ticks if up else here + step * ticks)
         self.pitch = note_pitch(amiga_pitch(there))
         return (TOP_F if up else TOP_E, step)
+
+    def fit_tremor(self, gates: list, on: int, off: int) -> int:
+        """I's argument for a row that is heard on the ticks `gates` says, one that a
+        tracker's I with `on` and `off` plays. Taud's gate goes on from where the
+        last I left it, and nothing starts it over; so a row may need other lengths
+        than the tracker's to open and shut where that does."""
+        def run(lengths):
+            (is_open, ticks), wrong = self.gate, 0
+            for want in gates:
+                if ticks >= lengths[not is_open]:
+                    is_open, ticks = not is_open, 0
+                ticks += 1
+                wrong += is_open != want
+            return wrong, (is_open, ticks)
+        best, least = (on + 1, off + 1), run((on + 1, off + 1))[0]
+        some = range(1, min(len(gates), 32) + 2)    # (a tracker's lengths end at 16)
+        for tried in ((a, b) for a in some for b in some if a + b > 2):     # ($0000 is the last one again)
+            if not least:
+                break
+            wrong = run(tried)[0]
+            if wrong < least:
+                best, least = tried, wrong
+        self.gate = run(best)[1]
+        return best[0] - 1 << 8 | best[1] - 1
 
     def slide_rest(self, want: float) -> tuple:
         """What `slide` left of the way to `want`, as a fine slide for the

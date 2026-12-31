@@ -1099,6 +1099,8 @@ export default {
   "itexport.f.silent": "Rendered into silence — no note the song plays made a sound: {names}. Their samples are empty.",
   "itexport.f.c5Speed": "Instruments {slots} are pitched past what a sample can play; their pitch is clamped.",
   "itexport.f.zoneUnified": "Instruments {slots} have zones with their own envelopes, fadeout or filter; Impulse Tracker keeps one set per instrument, so the zone played most speaks for all.",
+  "itexport.f.shapes": "Instruments {slots} become several, as their notes need different volume envelopes or fadeouts: Impulse Tracker keeps one of each per instrument.",
+  "itexport.f.release": "Instruments {slots} have Release as their New Note Action, which Impulse Tracker does not know: a note let go early fades out instead, over about the same time.",
   "itexport.f.pitchAndFilter": "Instruments {slots} have both a pitch and a filter envelope; Impulse Tracker has one of either, so the filter envelope is kept.",
   "itexport.f.soundfont": "Instruments {slots} use SoundFont filter settings, converted to Impulse Tracker's by the frequencies they mean.",
   "itexport.f.imix": "Instruments {slots} lose their mixing chain.",
