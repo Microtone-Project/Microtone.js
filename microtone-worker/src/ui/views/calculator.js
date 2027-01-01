@@ -3,7 +3,7 @@
 // the Patterns view's columns do, and each is any one of six tools:
 //
 //   Calculate  a scientific calculator whose answers are also intervals
-//   Chain      one interval stacked: where its circle closes, and how nearly
+//   Chain      one interval stacked, or two by turns: where the circle closes
 //   Chords     naming a chord, and hearing the library's
 //   Vals       vals against monzos: what an equal tuning tempers out
 //   Temper     a temperament, from its commas or from its tunings (item 530)

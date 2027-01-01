@@ -10,7 +10,7 @@ import { evaluate } from "../../src/calc/expr.js";
 import { basisText, inBasis, monzoText, monzoValue, parseBasis } from "../../src/calc/monzo.js";
 import { COMMAS, commaOf } from "../../src/calc/commas.js";
 import * as V from "../../src/calc/vals.js";
-import { chainNotes, chainScales, circle, inEqualTuning } from "../../src/calc/chain.js";
+import { chainNotes, chainScales, circle, inEqualTuning, linkValue, oneChain, stackedUp, turnsInEqualTuning } from "../../src/calc/chain.js";
 import { asHarmonics, centsOfUnits, degreeAt, degreeUnits, equalSteps, findChords, parseNotes, snapped } from "../../src/calc/chordfind.js";
 import { chordPresetsFor, defaultVoice, applyChordPreset, voiceUnits } from "../../src/doc/chord.js";
 import { finePreset, presetForNotation } from "../../../core/tuning/pitchtables.js";
@@ -288,6 +288,79 @@ test("a chain of fifths", () => {
   assert.equal(twelve.at(-1).count, 12, "and an equal tuning's chain ends where it closes");
   assert.equal(twelve.at(-1).gap, 0);
   assert.deepEqual(chainScales(N.TWO, N.TWO), [], "the period stacked on itself goes nowhere");
+});
+
+test("two intervals by turns: the twelve lü", () => {
+  const gens = [N.frac(3n, 2n), N.frac(3n, 4n)], notes = chainNotes(gens, N.TWO, 12), plain = chainNotes(gens[0], N.TWO, 12);
+  const values = notes.map((n) => linkValue(gens, N.TWO, n.i, n.periods));
+  // Huainanzi, Tianwen: huangzhong is 81, and its great number 177147; each lü
+  // from the one before it, in whole numbers there, a fraction dropped or rounded.
+  const great = N.frac(3n ** 11n), lengths = values.map((v) => N.div(great, v));
+  assert.ok(lengths.every(N.isInteger), "177147 makes all twelve whole");
+  const told = [81, 54, 72, 48, 64, 42, 57, 76, 51, 68, 45, 60];
+  values.forEach((v, i) => assert.ok(Math.abs(81 / N.toNumber(v) - told[i]) < 1, `${i}: ${81 / N.toNumber(v)}`));
+  // Lüshi chunqiu, Yinlü: five are made downward (a third less), the rest up,
+  // ruibin and dalü one after the other.
+  const less = lengths.slice(1).map((l, i) => N.compare(l, lengths[i]) < 0);
+  assert.deepEqual(less, [true, false, true, false, true, false, false, true, false, true, false]);
+  // The built-in notation is these twelve, and its names stand in their places.
+  const lu = finePreset(presetForNotation(10123));
+  const places = [...notes].sort((a, b) => a.cents - b.cents).map((n) => Math.round((n.cents * 65536) / 1200) / 16);
+  assert.deepEqual(places, [...lu.table]);
+  // One chain with the fifths: the same notes, and the same comma.
+  assert.ok(oneChain(gens, N.TWO));
+  notes.forEach((n, i) => near(n.cents, plain[i].cents, 1e-9));
+  const c = circle(gens, N.TWO, 12);
+  assert.deepEqual([c.turns, N.fractionText(c.value)], [1, "531441/524288"]);
+  assert.deepEqual(chainScales(gens, N.TWO), chainScales(gens[0], N.TWO));
+});
+
+test("two intervals by turns that are no one chain", () => {
+  const gens = [N.frac(5n, 4n), N.frac(6n, 5n)], text = (notes) => notes.map((n) => N.fractionText(linkValue(gens, N.TWO, n.i, n.periods))).join(" ");
+  assert.ok(!oneChain(gens, N.TWO));
+  assert.equal(text(chainNotes(gens, N.TWO, 7)), "1 5/4 3/2 15/8 9/8 45/32 27/16");
+  assert.equal(text(chainNotes(gens, N.TWO, 5, -3)), "10/9 4/3 5/3 1 5/4", "before 1/1 the last of the two comes first");
+  const [a, b] = [circle(gens, N.TWO, 3), circle(gens, N.TWO, 3, -1)];
+  assert.deepEqual([N.fractionText(a.value), N.fractionText(b.value)], ["15/16", "9/10"], "and an odd length has its own gap from each start");
+  for (const c of [a, b]) near(c.gap, N.centsOf(c.value), 1e-9);
+  const scales = chainScales(gens, N.TWO), seven = scales.find((s) => s.count === 7);
+  assert.deepEqual(seven.sizes.map((s) => s.count), [3, 2, 2], "the just major scale's three sizes");
+  assert.ok(scales.every((s) => s.sizes.length <= 3) && scales.filter((s) => s.nearest).every((s) => s.count % 2 === 0));
+  const turning = chainScales([evaluate("4\\12"), evaluate("3\\12")], N.TWO, 100);
+  assert.ok(turning.at(-1).count < 24 && turning.every((s) => s.sizes.every((x) => x.cents > 1)), "it stops where a note comes again");
+  assert.deepEqual(chainScales([N.TWO, N.frac(3n, 2n)], N.TWO), []);
+});
+
+test("the one interval stacked upwards that makes the same notes", () => {
+  const up = (list, period = "2") => {
+    const gens = list.map((x) => evaluate(x)), p = evaluate(period), v = stackedUp(gens.length > 1 ? gens : gens[0], p);
+    if (v) { // the same notes it is, link for link
+      const mine = chainNotes(gens, p, 30, -7), its = chainNotes(v, p, 30, -7);
+      mine.forEach((n, i) => near(n.cents, its[i].cents, 1e-6));
+    }
+    return v && (N.fractionText(v) || N.centsOf(v).toFixed(3));
+  };
+  assert.equal(up(["3/2", "3/4"]), "3/2", "a third less, a third more");
+  assert.equal(up(["3/4", "3/2"]), "3/2", "whichever comes first");
+  assert.equal(up(["2/3", "4/3"]), "4/3", "and the spiral the other way");
+  assert.equal(up(["2/3"]), "4/3", "a fifth down is a fourth up");
+  assert.equal(up(["3"]), "3/2", "and a twelfth a fifth");
+  assert.equal(up(["2^(-7/12)"]), "500.000");
+  assert.equal(up(["9/7", "3/7"], "3"), "9/7", "in the tritave too");
+  assert.equal(up(["5/4", "6/5"]), null, "two thirds are no one chain");
+  assert.equal(up(["2"]), null, "and the octave goes nowhere");
+});
+
+test("two intervals by turns in an equal tuning", () => {
+  const reach = (list, n) => {
+    const { moves, reaches } = turnsInEqualTuning(list, n, 1200), seen = new Set();
+    for (let i = 0, at = 0; i < n * list.length * 2; i++) { seen.add(((at % n) + n) % n); at += moves[i % list.length].k; }
+    assert.equal(reaches, seen.size, `${list} in ${n}`);
+    return reaches;
+  };
+  for (let n = 1; n <= 60; n++) for (const list of [[701.955, -498.045], [386.314, 315.641], [400, -400], [1200, 701.955], [200, 300, -100]]) reach(list, n);
+  assert.equal(reach([386.314, 315.641], 15), 10);
+  assert.deepEqual(turnsInEqualTuning([701.955, -498.045], 12, 1200).moves.map((m) => m.k), [7, -5]);
 });
 
 test("the chain in an equal tuning", () => {

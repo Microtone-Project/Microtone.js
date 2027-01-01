@@ -462,7 +462,7 @@ Motif fonts need no agreement**: they are never put under a proprietary licence.
 
 ## Licensing
 
-Copyright (C) 2026 CuriousTorvald
+Copyright (C) 2026-2027 CuriousTorvald
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by

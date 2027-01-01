@@ -5094,6 +5094,9 @@ button.nota-assign { font-size: 0.85rem; }
 .calc-table th:first-child, .calc-table td:first-child { text-align: left; }
 .calc-table tr.on td { color: var(--accent); }
 .calc-table td.calc-exact { white-space: normal; overflow-wrap: anywhere; }
+/* Six columns in a panel's width: a ratio breaks after its stroke, nowhere else. */
+.calc-table.tight th, .calc-table.tight td { padding-inline: 0.2rem; }
+.calc-table.tight td.calc-exact { overflow-wrap: break-word; }
 .calc-braket { width: auto; }
 .calc-braket td { text-align: center; }
 .calc-braket .head td { color: var(--dim); }

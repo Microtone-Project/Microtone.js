@@ -3556,15 +3556,24 @@ Type a sum, or press it on the keypad; the answer is worked out as you type. **E
 
 ### Chain
 
-One interval stacked on itself and brought back into the octave each time: the tuning system that a single interval makes. Type the interval and how many **Notes** the chain has, or pick a known chain at **Start from**. **Period** is what the notes are brought back into, `2` being the octave and `3` the tritave, and **Below 1/1** puts some of the notes before the first.
+One interval stacked on itself and brought back into the octave each time: the tuning system that a single interval makes. Type the interval, choose whether each link goes **Up** or **Down** by it, and say how many **Notes** the chain has; or pick a known chain at **Start from**. **Period** is what the notes are brought back into, `2` being the octave and `3` the tritave, and **Before 1/1** puts some of the notes before the first.
 
-- The first line says how nearly the circle closes, and by what: twelve fifths of 3/2 run over by 23.460 ¢, 531441/524288, the Pythagorean comma.
-- The second is **the equal tuning that closes it**, and what that does to your interval: 12-EDO, 1.955 ¢ flat.
-- The third is **the equal tuning that keeps your interval exact**, which is seldom a whole number: 11.96658-EDO, whose twelve steps make an octave of 1203.351 ¢.
+- **Down** runs the same spiral the other way. The answer then names the single interval that makes the same notes when it is stacked upwards: fifths down are fourths up, so for 3/2 down it says 4/3. An interval typed below 1/1 goes down by itself.
+- The answer says how nearly the circle closes, and by what: twelve fifths of 3/2 run over by 23.460 ¢, 531441/524288, the Pythagorean comma.
+- Below that is **the equal tuning that closes it**, and what that does to your interval: 12-EDO, 1.955 ¢ flat.
+- Last comes **the equal tuning that keeps your interval exact**, which is seldom a whole number: 11.96658-EDO, whose twelve steps make an octave of 1203.351 ¢.
 - The circle shows the notes, 1/1 at the top, with the gap in the accent colour. The marks outside are the tuning system chosen at **Held against**.
 - The table lists the lengths worth stopping at, those with only two sizes of step (the moments of symmetry, 5L 2s among them). `★` marks one that comes nearer to closing than any shorter chain. Press one to take it.
 - **Held against** compares the chain with the song's tuning system or any other, your own notations among them: how many steps the interval is there, how far off, and whether its chain reaches every note or falls into separate rings. In 14-TET the fifths make two rings of seven.
+- **Listen** plays the notes as a scale from 1/1 up, however the list below is ordered.
 - **As a notation…** opens the Notation Maker with the chain's notes in it, to write songs in.
+
+**Two by turns**, at **Stack**, stacks two intervals one after the other, each with its own **Up** and **Down**: `3/2` up **then** `4/3` down is up a fifth, down a fourth, up a fifth again.
+
+- **The twelve lü** at **Start from** are made this way, by the old Chinese method called *sanfen sunyi*: take a third of a string's length away and it sounds 3/2 higher, add a third and it sounds 4/3 lower. The list then follows the chain from 黃 on, with each note under its own name.
+- **Step** is the move that was really made to each note. Where a turn would leave the octave, the note is brought back in, and the step is the other way round: the lü go down twice running, from 應 to 蕤 and on to 大.
+- **String** is the length that sounds each note, when 1/1 is as long as you say at **1/1 is a string of**. From 81 the first five are 81, 54, 72, 48 and 64. Type `3^11`, which is 177147, and all twelve are whole numbers.
+- 3/2 up and 4/3 down reach the same notes, an octave apart, so the twelve lü are also a plain chain of fifths, and the answer says so: a single interval stacked upwards, 3/2. Wherever there is such an interval it is named. Other pairs make tuning systems of their own: **Thirds by turns**, 5/4 and 6/5, gives a just major scale with seven notes. Such a pair closes no single equal tuning, and its table lists the lengths with up to three sizes of step, `L`, `m` and `s`.
 
 ### Chords
 

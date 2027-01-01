@@ -4,6 +4,18 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 6.0.4 (2027-01-02)
+
+**The calculator's Chain tool stacks downwards too, and two intervals by turns**, one up and one down, the way the twelve lü are made.
+
+- Every interval has **Up** and **Down**. The answer names the single interval that makes the same notes when it is stacked upwards: 4/3 for fifths of 3/2 down.
+- **Two by turns**, at **Stack**, takes a second interval: `3/2` up then `4/3` down is up a fifth, down a fourth, and so on. That comes to 3/2 stacked upwards, and the answer says so.
+- **The twelve lü** are at **Start from**, by the old method of taking a third of a string away and adding a third. They are listed in the order they are made in, each under its own name.
+- The list shows the step that led to each note, and how long a string sounds it. Give the first string any length: 81 is the usual one, and `3^11` makes all twelve whole numbers.
+- **Thirds by turns**, 5/4 and 6/5, is there too: seven notes of it are a just major scale.
+- **Listen** always plays the notes as a scale from 1/1 up, even while the list is in the chain's order.
+- **Below 1/1** is now called **Before 1/1**, because in a chain that goes down those notes are above it.
+
 ## Version 6.0.3 (2027-01-01)
 
 **Notes end when they should in exported Impulse Tracker modules**: in an `.it` made from a song that came from a MIDI file, a soundfont or game music, many notes rang on for far too long.
