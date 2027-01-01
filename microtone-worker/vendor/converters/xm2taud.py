@@ -2666,7 +2666,7 @@ def xm_patches(ins: XMInstrument, pins: dict, base: _XMSampleProxy, places: dict
         p, ptr = places[smp]
         rate, octaves = fit_rate(p.c2spd)
         patch = {
-            'pitch_start': start, 'pitch_end': end, 'volume_start': 0, 'volume_end': 63,
+            'pitch_start': start, 'pitch_end': end, 'volume_start': 0, 'volume_end': 255,
             'sample_ptr': ptr, 'sample_length': min(p.length, 65535),
             'loop_start': min(p.loop_begin, 65535), 'loop_end': min(p.loop_end, 65535),
             'sampling_rate': rate, 'sample_detune': octaves, 'loop_mode': xm_loop_mode(p),

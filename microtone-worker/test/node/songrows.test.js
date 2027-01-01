@@ -31,7 +31,7 @@ import { Document, cueInfo } from "../../src/doc/document.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { UndoStack } from "../../src/doc/undo.js";
 import { CUE_EMPTY, MAX_VOICES } from "../../core/format/taud-const.js";
-import { emptyPatternBytes } from "../../src/doc/patterntools.js";
+import { emptyPatternBytes, foldCellBytes, scaleTickArgs } from "../../src/doc/patterntools.js";
 import { INST_JUMP, INST_GOBACK, TaudPlayData } from "../../core/engine/state.js";
 
 const corpusDir = fileURLToPath(new URL("../corpus/", import.meta.url));
@@ -1219,6 +1219,24 @@ test("Shorten's speed, then BPM moves the song's delays and cuts onto the new ti
   assert.equal(out[1].getByteWide(1), 0x54, "the dropped note moved");
   assert.ok(!r1.some((e) => e[0] === 0x1c && (e[2] >>> 4) === 0xc), `no cut: ${JSON.stringify(r1)}`);
   assert.ok(r1.some((e) => e[0] === 0x1c && e[2] === (0xd0 | Math.round(6 * k))), `the note: ${JSON.stringify(r1)}`);
+});
+
+test("a key-off's own delay `^ $ddrr` goes with it, on the tick it named", () => {
+  const cell = (bytes) => { const b = emptyPatternBytes(true).slice(0, 16); for (const [k, v] of Object.entries(bytes)) b[k] = v; return b; };
+  const parts = (b) => [b[0] | (b[1] << 8), [...b.slice(5, 8)], [...b.slice(10, 13)]];
+  const NONE = [0, 0, 0], caret = (dd) => ({ 0: 1, 5: 0xde, 6: 0x20, 7: dd });
+  // A kept row, at half as many ticks.
+  const scaled = (dd, scale, last) => { const b = cell(caret(dd)); scaleTickArgs(b, 0, true, scale, last); return parts(b)[1]; };
+  assert.deepEqual(scaled(4, 0.5, 2), [0xde, 0x20, 2]);
+  assert.deepEqual(scaled(5, 0.5, 2), [0xde, 0x20, 2], "in the row still");
+  assert.equal(scaled(6, 0.5, 2)[2], 3, "past its end still");
+  assert.deepEqual(scaled(0xff, 0.5, 2), [0xde, 0x20, 0xff], "a velocity alone has no ticks");
+  // A row folded into the one above, six old ticks in and at half as many.
+  const timing = { since: 6, scale: 0.5, rowTicks: 6 };
+  const fold = (kept, dropped) => { const b = cell(kept); return [foldCellBytes(b, 0, cell(dropped), 0, true, timing).left, ...parts(b)]; };
+  assert.deepEqual(fold({}, caret(4)), [false, 1, [0xde, 0x20, 5], NONE], "no note delay, which would go before it");
+  assert.deepEqual(fold({ 1: 0x50, 2: 1 }, caret(4)), [false, 0x5000, [0x1c, 0x05, 0xd0], NONE], "the note's action, and nothing beside it");
+  assert.deepEqual(fold({ 0: 1 }, { 5: 0xde, 7: 4 }), [false, 1, NONE, NONE], "without its key-off it is nothing, to another one neither");
 });
 
 test("Shorten song hands a speed or tempo to another lane where a late note's delay would hold it back", () => {

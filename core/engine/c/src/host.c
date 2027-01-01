@@ -27,15 +27,15 @@ static bool meta_sounds_at(const TaudEngine *e, const TaudInst *inst, int note)
         o = &inst->meta->layers[0];
         return inst->meta->hasProgram && o->instIdx >= 1 &&
             te_pitch_in_range(note, o->pitchStart, o->dLo, o->pitchEnd, o->dHi) &&
-            o->volStart <= 0x3f && o->volEnd >= 0x3f;
+            te_vol_in_range(ZONE_VOL_MAX, o->volStart, o->vLo, o->volEnd, o->vHi);
     }
-    n = te_inst_resolve_meta_layers(inst, note, 0x3f, layers);
+    n = te_inst_resolve_meta_layers(inst, note, ZONE_VOL_MAX, layers);
     if (!inst->meta->strict) return n > 0;
     for (k = 0; k < n; k++) {
         /* The pitch the layer SOUNDS — a fixed-pitch layer's own. */
         double nn = te_layer_note(layers[k], note);
         nn = nn < 0x20 ? 0x20 : nn > 0xffff ? 0xffff : nn;
-        if (te_inst_resolve_patch(&e->instruments[layers[k]->instIdx], nn, 0x3f) != NULL) kept++;
+        if (te_inst_resolve_patch(&e->instruments[layers[k]->instIdx], nn, ZONE_VOL_MAX) != NULL) kept++;
     }
     return kept > 0;
 }

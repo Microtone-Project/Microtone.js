@@ -296,7 +296,7 @@ static bool fm_sounds(TaudEngine *e, const TaudMetaLayer *o, double noteVal, int
     return o->instIdx >= 1 && o->instIdx <= 1023 &&
         !inst_is_meta(&e->instruments[o->instIdx]) && !inst_is_high_meta(&e->instruments[o->instIdx]) &&
         te_pitch_in_range(noteVal, o->pitchStart, o->dLo, o->pitchEnd, o->dHi) &&
-        seedVol >= o->volStart && seedVol <= o->volEnd;
+        te_vol_in_range(seedVol, o->volStart, o->vLo, o->volEnd, o->vHi);
 }
 
 /* The syllable a trigger of a LYRIC INSTRUMENT sings on the lane whose
@@ -400,7 +400,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     const TaudInst *inst;
     const TaudMetaLayer *layers[META_MAX_LAYERS];
     const TaudMetaLayer *l0;
-    int nLayers, gateVol, seedVol, k;
+    int nLayers, seedVol, k;
     int chanPan, chanRowPan;
     double chanAzimuth, chanElevation, l0Pan, l0Elevation;
     bool l0HasPan;
@@ -431,8 +431,7 @@ static void trigger_meta_or_note(TaudEngine *e, TaudVoice *voice, int vi, double
     /* The lane has one note volume, whatever its layers: without a number it
      * stays, and picks the layers as a volume written out would. */
     if (bare && rowVolOverride < 0) rowVolOverride = voice->noteVolume;
-    gateVol = e->ts_wideCells ? asr32(rowVolOverride, 2) : rowVolOverride;
-    seedVol = gateVol >= 0 && gateVol <= 0x3f ? gateVol : 0x3f;
+    seedVol = rowVolOverride >= 0 ? te_zone_vol(e, rowVolOverride) : ZONE_VOL_MAX;
     if (inst_is_fm(inst)) {
         trigger_fm_rack(e, voice, vi, noteVal, inst, rowVolOverride, seedVol, bare);
         return;
@@ -635,7 +634,7 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
     const TaudInst *inst;
     const TaudMetaLayer *layers[META_MAX_LAYERS];
     NotePanSeed seed;
-    int nLayers, gateVol, seedVol, k;
+    int nLayers, seedVol, k;
     double basePan, baseElevation, l0Pan = 0, l0Elevation = 0;
     TaudVoice *r;
 
@@ -644,7 +643,7 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
     e->imixTrig[instId] = 1;
     e->releaseCapHold = true;
     if (!inst_is_meta(inst)) {
-        if (!te_mod_sounds(e, vi, instId, noteVal, te_narrow_vol_axis(e, vol), src->relVel)) {
+        if (!te_mod_sounds(e, vi, instId, noteVal, te_zone_vol(e, vol), src->relVel)) {
             e->releaseCapHold = false;
             return;
         }
@@ -653,8 +652,7 @@ void te_trigger_release_note(TaudEngine *e, const TaudVoice *src, int vi, int in
         e->releaseCapHold = false;
         return;
     }
-    gateVol = e->ts_wideCells ? asr32(vol, 2) : vol;
-    seedVol = gateVol >= 0 && gateVol <= 0x3f ? gateVol : 0x3f;
+    seedVol = vol >= 0 ? te_zone_vol(e, vol) : ZONE_VOL_MAX;
     if (inst_is_fm(inst)) {
         r = te_voice_alloc(e);
         if (r != NULL) {
@@ -725,9 +723,13 @@ void te_trigger_struck_layer(TaudEngine *e, const TaudVoice *src, int vi, int sl
     r->layerMixGain = META_MIX_GAIN[l->mixOctet & 0xff];
 }
 
-int te_narrow_vol_axis(const TaudEngine *e, int v)
+/* A note volume on the axis every volume range is read against, a zone's, a
+ * layer's, an operator's and a condition's: 0…255, a wide cell's volume as it
+ * stands. A legacy cell's 0…63 is spread over it, each of the 64 staying inside
+ * the step of four its number names. */
+int te_zone_vol(const TaudEngine *e, int v)
 {
-    return iclamp(e->ts_wideCells ? asr32(v, 2) : v, 0, 0x3f);
+    return e->ts_wideCells ? iclamp(v, 0, 0xff) : (iclamp(v, 0, 0x3f) * 255 + 31) / 63;
 }
 
 void te_trigger_note(TaudEngine *e, TaudVoice *voice, double noteVal, int instId, int volOverride,
@@ -781,9 +783,9 @@ static void trigger_note_seed(TaudEngine *e, TaudVoice *voice, double noteVal, i
 
     if (instId != 0) voice->instrumentId = instId;
     inst = &e->instruments[voice->instrumentId];
-    if (volOverride >= 0) seedVolForLookup = te_narrow_vol_axis(e, volOverride);
-    else if (instId != 0) seedVolForLookup = te_row_volume_from_default(inst, NULL, 0x3f);
-    else seedVolForLookup = te_narrow_vol_axis(e, voice->noteVolume);
+    seedVolForLookup = te_zone_vol(e, volOverride >= 0 ? volOverride :
+                                   instId != 0 ? te_row_volume_from_default(inst, NULL, e->volMax) : voice->noteVolume);
+    voice->struckVol = seedVolForLookup;
     /* The trigger takes its turn among the patches that contain it (§9.11). */
     patch = te_inst_take_patch(e, &e->instruments[voice->instrumentId], noteVal, seedVolForLookup);
     te_apply_active_sample(voice, inst, patch);
@@ -1072,7 +1074,7 @@ void te_apply_duplicate_check(TaudEngine *e, int channel, int instId, double not
     if (instId == 0) return;
     principal_of(e, instId, note, &k.newInstId, &k.newNote);
     newInst = &e->instruments[k.newInstId];
-    newPatch = te_inst_resolve_patch(newInst, k.newNote, 0x3f);
+    newPatch = te_inst_resolve_patch(newInst, k.newNote, ZONE_VOL_MAX);
     k.newSmpPtr = newPatch != NULL ? newPatch->samplePtr : newInst->samplePtr;
     k.newSmpLen = newPatch != NULL ? newPatch->sampleLength : newInst->sampleLength;
 
@@ -1190,6 +1192,7 @@ static TaudVoice *ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     v->panbrelloOffset = src->panbrelloOffset;
     v->noteVal = src->noteVal;
     v->struckNote = src->struckNote;
+    v->struckVol = src->struckVol;
     v->basePitch = src->basePitch;
     v->amigaPeriod = src->amigaPeriod;
     v->linearFreq = src->linearFreq;
@@ -1543,7 +1546,7 @@ static const TaudInst *fx_principal(TaudEngine *e, int instId, double note, doub
     *at = note;
     if (!inst_is_meta(inst)) return inst;
     if (inst_is_fm(inst)) return inst->meta->count > 0 ? &e->instruments[inst->meta->layers[0].instIdx & 0x3ff] : inst;
-    if (inst->meta->type != META_TYPE_LAYERED || te_inst_resolve_meta_layers(inst, note, 0x3f, layers) == 0) return inst;
+    if (inst->meta->type != META_TYPE_LAYERED || te_inst_resolve_meta_layers(inst, note, ZONE_VOL_MAX, layers) == 0) return inst;
     *at = pitch_of(layers[0], note);
     return &e->instruments[layers[0]->instIdx & 0x3ff];
 }
@@ -1567,7 +1570,7 @@ void te_trigger_fx_key(TaudEngine *e, int vi, double note, int instId, int vol, 
     v->displayInst = v->laneInst;
     v->panbrelloOffset = 0;
     inst = fx_principal(e, v->laneInst, note, &at);
-    patch = inst_is_meta(inst) ? NULL : te_inst_resolve_patch(inst, at, 0x3f);
+    patch = inst_is_meta(inst) ? NULL : te_inst_resolve_patch(inst, at, ZONE_VOL_MAX);
     if (vol < 0 && instId != 0) vol = inst_is_meta(inst) ? e->volMax : te_row_volume_from_default(inst, patch, e->volMax);
     if (vol < 0) vol = v->noteVolume;
     v->instrumentId = 0;
@@ -1644,7 +1647,7 @@ void te_trigger_fx_note(TaudEngine *e, int vi, int instId, double noteVal, const
         te_release_arm(e, r, instId, noteVal);
         return;
     }
-    seedVol = te_narrow_vol_axis(e, vol);
+    seedVol = te_zone_vol(e, vol);
     if (inst_is_fm(inst)) {
         r = te_voice_alloc(e);
         if (r == NULL) return;

@@ -13,7 +13,7 @@
 //     SNam rebuilds by sample identity (ptr:len) AFTER apply so the name
 //     order always matches the post-merge sampleList() census.
 
-import { pitchTableOf, splitPitchDelta } from "../../core/format/pitch-ext-section.js";
+import { tableGroupsOf, splitPitchDelta } from "../../core/format/pitch-ext-section.js";
 import { fitOffset } from "./pitchedit.js";
 import { POOL_MAX, FORMANT_POOL_LIMIT, ixmpPatchLen, ixmpChanByteOffset } from "../../core/format/taud-const.js";
 import {
@@ -1682,7 +1682,7 @@ export function planEasyFm(destDoc, metaSlot, model, name = "") {
     }),
     ixmpBlob: null,
     ixmpCount: 0,
-    pitchExt: { table: pitchTableOf(ops) }, // the ratios to the sixteenth (§9.18)
+    pitchExt: tableGroupsOf(ops), // the ratios to the sixteenth (§9.18)
   });
   if (metaSlot === null) names.push([slot, name]);
 
@@ -1848,7 +1848,7 @@ export function planTimbreFm(destDoc, metaSlot, spec) {
       randomPhase: flags.randomPhase,
     }),
     ixmpBlob: null, ixmpCount: 0,
-    pitchExt: { table: pitchTableOf(ops) },
+    pitchExt: tableGroupsOf(ops),
   });
   return {
     insts,
@@ -1949,7 +1949,7 @@ export function planEasyConvert(destDoc, metaSlot) {
         type: META_TYPE_FM, program: wrappedProg, easy: true,
         percussion: flags.percussion, imixId: flags.imixId, randomPhase: flags.randomPhase,
       }),
-      pitchExt: { table: pitchTableOf(wrappedOps) } },
+      pitchExt: tableGroupsOf(wrappedOps) },
   ];
   const opName = destDoc.instrumentName(src);
   return {
@@ -2126,7 +2126,7 @@ export function planOplFm(destDoc, slot) {
       type: META_TYPE_FM, program, easy: true, percussion: (old[14] & 0x10) !== 0, imixId: old[255],
       randomPhase: true, // a new rack (§7.7, item 393)
     }),
-    pitchExt: { table: pitchTableOf(ops) },
+    pitchExt: tableGroupsOf(ops),
   });
   return {
     insts,
@@ -2220,7 +2220,7 @@ export function planAddMetaLayers(destDoc, metaSlot, picks) {
     record: metaRecordOf(meta, [...existing, ...added]),
     ixmpBlob: null,
     ixmpCount: 0,
-    pitchExt: { table: pitchTableOf([...existing, ...added]) },
+    pitchExt: tableGroupsOf([...existing, ...added]),
   });
 
   const names = insts.filter((it) => it.srcSlot >= 0)
@@ -2265,7 +2265,7 @@ export function planUnlinkMetaLayer(destDoc, metaSlot, layerIdx) {
       record: metaRecordOf(meta, repointLayer(layers, layerIdx, child)),
       ixmpBlob: null,
       ixmpCount: 0,
-      pitchExt: { table: pitchTableOf(layers) },
+      pitchExt: tableGroupsOf(layers),
     },
   ];
 
@@ -2539,12 +2539,12 @@ export function applyPlan(doc, plan) {
   }
   // Pitch extensions (§9.18): an instrument a plan copies, or a table it
   // rewrites, brings the groups it carried (`pitchExt`: {base, table,
-  // patches}, a group absent = none). The guard is computed here, against the
+  // patches, volumes}, a group absent = none). The guard is computed here, against the
   // record as it landed. A plan entry without the field leaves the slot's
   // entry to its guard, as any edit does.
   const pit = plan.insts.filter((it) => it.pitchExt !== undefined);
   if (pit.length > 0) {
-    const none = { base: null, table: null, patches: null };
+    const none = { base: null, table: null, patches: null, volumes: null };
     doc.setPitchExtPayload(doc.pitchExtPayloadWith(pit.map((it) => [it.destSlot,
       it.pitchExt === null ? null : { ...none, ...it.pitchExt }, none])));
   }

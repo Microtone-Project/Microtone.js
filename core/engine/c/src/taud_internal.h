@@ -288,6 +288,9 @@ typedef struct {
      * entry adds to the three 16-bit pitch fields, in 4096-TET units; 0
      * without one. dHi is added to the EXCLUSIVE end of the range, pitchEnd + 1. */
     double dLo, dHi, dDetune;
+    /* The volume range below its six bits, as te_vol_in_range reads it: 0 is
+     * the whole of the step the field names (§9.11, the record's `W` flag). */
+    int vLo, vHi;
     uint32_t samplePtr;
     int sampleLength, playStart, loopStart, loopEnd, samplingRate, sampleDetune;
     int loopMode, defaultPan, defaultNoteVolume;
@@ -363,15 +366,18 @@ typedef struct {
     bool fixedPitch;
     int srcIndex;               /* which entry of the record this is (some are dropped) */
     double dLo, dHi, dDetune;   /* the pitch extension, as a patch's (§9.18) */
+    int vLo, vHi;               /* …and the volume range's, from the same entry */
 } TaudMetaLayer;
 
 typedef struct {
     int count;
     TaudMetaLayer layers[META_MAX_LAYERS];
-    /* Every entry the record has, usable or not — its count byte and the six
-     * pitch bytes of each (+2…+7): what an `IPit` guard is computed over. */
+    /* Every entry the record has, usable or not — its count byte, the six
+     * pitch bytes of each (+2…+7) and its volume range (+8, +9, the six bits of
+     * each): what an `IPit` guard is computed over. */
     int rawCount;
     uint8_t rawPitch[META_MAX_LAYERS * 6];
+    uint8_t rawVol[META_MAX_LAYERS * 2];
     uint8_t flags;              /* record byte 0 */
     uint8_t imixId;             /* record byte 255: the IMix block (§9.15) */
     bool strict;
@@ -771,6 +777,8 @@ static inline bool inst_is_formant(const TaudInst *i) { return i->formant != NUL
 /* Byte 14 bit 6: this instrument's volume envelopes — its own and its Ixmp
  * patches' — hold 0…255 rather than 0…63 (file format §7.2). */
 #define INST_VOLENV8 0x40
+/* A patch's byte 23, bit 7 (`W`, §9.11): its volume range is 0…255, not 0…63. */
+#define PATCH_VOL8 0x80
 static inline bool inst_vol_env8(const TaudInst *i) { return (i->loopMode & INST_VOLENV8) != 0; }
 
 /* The metainstrument tiers (inst.js metaTier): types 0…7 are HIGH metas, made
@@ -1107,6 +1115,10 @@ struct TaudVoice {
      * KEY. An instrument number that strikes nothing finds the note's patch by it
      * (row.c rebind_patch), so a bent note keeps its sample. */
     double struckNote;
+    /* …and the note volume it was struck at, 0…255 in a song of either cell:
+     * what its patch was found by, or what Q struck it again at. For the zone
+     * maps alone (snapshot.c): nothing that sounds reads it. */
+    int struckVol;
     double amigaPeriod, linearFreq;
     double renderPitch;
     double pitchModDelta;
@@ -1209,7 +1221,7 @@ struct TaudVoice {
     bool pedalHeld, pedalForce;
     int relVel;
     double ctlNote;
-    int ctlVol;
+    int ctlVol;         /* 0…255, as struckVol */
     bool ctlOn;         /* the instrument has routes: the values below count */
     double ctlPitch, ctlVibrato, ctlVibratoHz, ctlGain, ctlPan;
     int ctlCutoff, ctlResonance;
@@ -1810,7 +1822,7 @@ typedef struct {
     uint8_t a, b, rest;
     int16_t amount;
     uint16_t param, noteLo, noteHi;
-    uint8_t volLo, volHi;
+    uint8_t volLo, volHi, vLo, vHi;     /* as a patch's volume range */
 } TaudModItem;
 /* …and the entry: count 0 = none. */
 typedef struct {
@@ -2182,6 +2194,17 @@ static inline bool te_pitch_in_range(double noteVal, int start, double dLo, int 
 {
     return noteVal >= start + dLo && noteVal < end + 1 + dHi;
 }
+
+/* A volume range's test, on the note volume 0…255 (te_zone_vol): a record's
+ * bounds are steps of four volumes, 0…63, and `vLo` and `vHi`, 0…3, move them
+ * inward by single volumes — from the step's first, and from its last. So 0 is
+ * the whole of each step, the range a record without them has always had. */
+static inline bool te_vol_in_range(int vol, int start, int vLo, int end, int vHi)
+{
+    return vol >= start * 4 + vLo && vol <= end * 4 + 3 - vHi;
+}
+/* …and its loudest volume: what is asked where no volume is known. */
+#define ZONE_VOL_MAX 0xff
 struct TaudPitchExt;
 void te_set_pitch_ext(TaudEngine *e, const uint8_t *section, size_t len);
 uint16_t te_crc16(uint16_t crc, const uint8_t *p, size_t n);
@@ -2542,7 +2565,7 @@ void te_trigger_meta_or_note(TaudEngine *e, TaudVoice *v, int vi, double noteVal
                              bool lyricReset, bool glide);
 void te_trigger_note(TaudEngine *e, TaudVoice *v, double noteVal, int instId, int volOverride,
                      const TaudFormantPatch *lyricPatch);
-int te_narrow_vol_axis(const TaudEngine *e, int v);
+int te_zone_vol(const TaudEngine *e, int v);
 void te_apply_duplicate_check(TaudEngine *e, int channel, int instId, double note);
 void te_maybe_spawn_background_for_nna(TaudEngine *e, TaudVoice *v, int channel, int incomingInst);
 void te_retrig_hand_off(TaudEngine *e, TaudVoice *voice, int vi);

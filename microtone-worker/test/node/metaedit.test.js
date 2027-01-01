@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
-  TaudInst, META_MAX_LAYERS, META_TYPE_FM, buildMetaRecord, makeMetaLayer,
+  TaudInst, META_MAX_LAYERS, META_TYPE_FM, buildMetaRecord, makeMetaLayer, volInRange,
 } from "../../core/engine/inst.js";
 import { setMetaBytesOp, setMetaRecordOp, importBankOp } from "../../src/doc/ops.js";
 import {
@@ -17,8 +17,8 @@ import {
   duplicateLayer, removeLayer, moveLayer, patchLayer, appendLayers, repointLayer,
   stackLayer,
 } from "../../src/doc/metaedit.js";
-import { velShown, velStored, velRangeText } from "../../src/doc/velaxis.js";
-import { narrowVolAxis } from "../../src/doc/columns.js";
+import { layerVel, layerVelFields, patchVel, patchVelFields, velRangeText, velTyped } from "../../src/doc/velaxis.js";
+import { zoneVolAxis } from "../../src/doc/columns.js";
 import {
   planCreateMeta, planAddMetaLayers, planUnlinkMetaLayer,
 } from "../../src/doc/bankmerge.js";
@@ -440,26 +440,27 @@ test("a rack keeps its type and its algorithm when a flag is flipped", () => {
   assert.equal(next.metaLayers.length, 2);
 });
 
-test("a volume gate (layer, operator, Ixmp patch) shows the gate a wide song's volume really meets", () => {
-  // The record keeps 0…63; a format-3 volume is gated by narrowVolAxis. Every
-  // stored step k shows as 4k…4k+3, and exactly the volumes in that span pass.
+test("a volume gate (layer, operator, Ixmp patch) is the volumes it reads, each of them", () => {
+  // What the fields hold, what the panel shows, and which notes get through.
   const wide = { wideCells: true };
-  for (let k = 0; k <= 63; k++) {
-    const lo = velShown(k, false), hi = velShown(k, true);
-    assert.equal(lo, 4 * k);
-    assert.equal(hi, 4 * k + 3);
+  const layer = (lo, hi) => ({ ...makeMetaLayer(1, 159, 0, 0, 0xffff, 0, 63), ...layerVelFields(lo, hi) });
+  for (const [lo, hi] of [[0, 255], [184, 255], [176, 183], [0, 0], [255, 255], [101, 102], [3, 250]]) {
+    const l = layer(lo, hi), p = patchVelFields(lo, hi);
+    assert.deepEqual(layerVel(l), [lo, hi]);
+    assert.deepEqual(patchVel(p), [lo, hi]);
     for (let w = 0; w <= 255; w++) {
-      assert.equal(narrowVolAxis(wide, w) === k, w >= lo && w <= hi, `step ${k}, volume ${w}`);
+      assert.equal(volInRange(zoneVolAxis(wide, w), l.volStart, l.vLo, l.volEnd, l.vHi), w >= lo && w <= hi, `${lo}…${hi}, volume ${w}`);
     }
-    assert.equal(velStored(lo), k, "the low bound reads back as itself");
-    assert.equal(velStored(hi), k, "the high bound reads back as itself");
   }
-  assert.equal(velShown(63, true), 255, "the whole range reads 0…255");
-  assert.equal(velShown(0, false), 0);
-  assert.equal(velRangeText(0, 63), "0‥255", "an Ixmp zone's list row reads the same");
-  // A typed volume settles on the step it falls in, so the layer answers it.
-  assert.equal(velStored(101), 25);
-  assert.equal(velStored(300), 63);
-  assert.equal(velStored(-5), 0);
-  assert.equal(velStored("junk"), 0);
+  // A record of whole steps of four says all it has to in its six bits.
+  const old = layer(128, 255);
+  assert.deepEqual([old.volStart, old.vLo, old.volEnd, old.vHi], [32, 0, 63, 0]);
+  // A legacy song's 64 volumes each stay in the step their number names.
+  for (let v = 0; v <= 63; v++) assert.equal(zoneVolAxis({ wideCells: false }, v) >> 2, v);
+  assert.equal(velRangeText(layerVel(layer(0, 255))), "0‥255");
+  assert.equal(velTyped("101", 7), 101);
+  assert.equal(velTyped("300", 7), 255);
+  assert.equal(velTyped("-5", 7), 0);
+  assert.equal(velTyped("junk", 7), 7);
+  assert.equal(velTyped("", 7), 7);
 });

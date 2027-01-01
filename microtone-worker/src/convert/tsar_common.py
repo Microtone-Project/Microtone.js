@@ -180,7 +180,7 @@ def full_grid():
     """sf2bank.py build's uniform histogram: every key at every volume."""
     global _GRID
     if _GRID is None:
-        _GRID = {(key_to_noteval(k), v6): 1 for k in range(128) for v6 in range(64)}
+        _GRID = {(key_to_noteval(k), vol): 1 for k in range(128) for vol in range(256)}
     return _GRID
 
 
@@ -197,14 +197,14 @@ def fade_at_ref(sec):
 
 def make_imid(zones):
     """The IMid payload of a preset's RAW zones: each key's note-volume axis
-    (midi2taud _preset_vel_axes, VelAxis.fwd8) and the exclusive classes."""
+    (midi2taud _preset_vel_axes, VelAxis.fwd) and the exclusive classes."""
     axes = _preset_vel_axes(zones)
     curves, at, key_curve = [], {}, []
     for ax in axes:
         k = at.get(id(ax))
         if k is None:
             k = at[id(ax)] = len(curves)
-            curves.append(ax.fwd8)
+            curves.append(ax.fwd)
         key_curve.append(k)
     chokes = []
     if any(getattr(z, 'excl_class', 0) for z in zones):

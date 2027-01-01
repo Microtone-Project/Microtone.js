@@ -152,6 +152,12 @@ int te_parse_patches_blob(const uint8_t *bytes, size_t len, TaudPatch **out)
         t.pitchEnd = U16(o + 3);
         t.volumeStart = U8(o + 5);
         t.volumeEnd = U8(o + 6);
+        if ((U8(o + 23) & PATCH_VOL8) != 0) {   /* whole volumes, 0…255, not steps of four */
+            t.vLo = t.volumeStart & 3;
+            t.volumeStart >>= 2;
+            t.vHi = 3 - (t.volumeEnd & 3);
+            t.volumeEnd >>= 2;
+        }
         t.samplePtr = U32(o + 7);
         t.sampleLength = U16(o + 11);
         t.playStart = U16(o + 13);
@@ -159,7 +165,7 @@ int te_parse_patches_blob(const uint8_t *bytes, size_t len, TaudPatch **out)
         t.loopEnd = U16(o + 17);
         t.samplingRate = U16(o + 19);
         { int v = U16(o + 21); t.sampleDetune = v >= 0x8000 ? v - 0x10000 : v; }
-        t.loopMode = U8(o + 23);
+        t.loopMode = U8(o + 23) & ~PATCH_VOL8;
         t.defaultPan = U8(o + 24);
         t.defaultNoteVolume = U8(o + 25);
         t.vibratoSpeed = U8(o + 26);
@@ -189,7 +195,7 @@ done:
 static bool patch_contains(const TaudPatch *p, double noteVal, int rowVolume)
 {
     return te_pitch_in_range(noteVal, p->pitchStart, p->dLo, p->pitchEnd, p->dHi) &&
-        rowVolume >= p->volumeStart && rowVolume <= p->volumeEnd;
+        te_vol_in_range(rowVolume, p->volumeStart, p->vLo, p->volumeEnd, p->vHi);
 }
 
 /* A trigger's ALTERNATIVES (§9.11): the ordinary patches that contain it, in
@@ -282,7 +288,7 @@ int te_inst_resolve_meta_layers(const TaudInst *inst, double noteVal, int rowVol
     for (i = 0; i < inst->meta->count; i++) {
         const TaudMetaLayer *l = &inst->meta->layers[i];
         if (te_pitch_in_range(noteVal, l->pitchStart, l->dLo, l->pitchEnd, l->dHi) &&
-            rowVolume >= l->volStart && rowVolume <= l->volEnd) out[n++] = l;
+            te_vol_in_range(rowVolume, l->volStart, l->vLo, l->volEnd, l->vHi)) out[n++] = l;
     }
     return n;
 }
@@ -558,6 +564,8 @@ static void load_record(TaudInst *inst, const uint8_t *b)
             bool fixedPitch, usable;
             if (o + 10 > 256) break;
             memcpy(m.rawPitch + (size_t)n * 6, b + o + 2, 6);
+            m.rawVol[n * 2] = b[o + 8] & 0x3f;
+            m.rawVol[n * 2 + 1] = b[o + 9] & 0x3f;
             m.rawCount = n + 1;
             instIdx = b[o] | (((b[o + 8] >> 6) & 0x3) << 8);
             mixOctet = b[o + 1];

@@ -199,7 +199,7 @@ export function envGraphSize(canvas) {
  *  border-box, so the picture is squeezed into the box inside the border, and
  *  a point measured from the outer edge against the inner width missed the
  *  drawing by the border and the squeeze: two pixels at the far end. */
-function picturePoint(canvas, e) {
+export function picturePoint(canvas, e) {
   const { x, y } = localPoint(canvas, e);
   const { w, h } = envGraphSize(canvas);
   return {

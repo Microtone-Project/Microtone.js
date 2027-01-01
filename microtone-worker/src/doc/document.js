@@ -567,8 +567,8 @@ export class Document {
 
   /**
    * The `IPit` payload with some slots' entries replaced: `edits` is
-   * [[slot, groups | null, before?], …], `groups` = {base, table, patches}
-   * byte arrays as pitchExtEntry takes them (a group left undefined keeps
+   * [[slot, groups | null, before?], …], `groups` = {base, table, patches,
+   * volumes} byte arrays as pitchExtEntry takes them (a group left undefined keeps
    * `before`'s, by default what the instrument carries now; null clears it),
    * computed against the instruments
    * AS THEY STAND — so call this after the records are what they will be.
@@ -581,10 +581,11 @@ export class Document {
       const s = slot & 0x3ff;
       const inst = insts[s];
       const now = before ?? this.pitchExtGroupsNow(s);
-      const g = groups === null ? { base: null, table: null, patches: null } : {
+      const g = groups === null ? { base: null, table: null, patches: null, volumes: null } : {
         base: groups.base === undefined ? now.base : groups.base,
         table: groups.table === undefined ? now.table : groups.table,
         patches: groups.patches === undefined ? now.patches : groups.patches,
+        volumes: groups.volumes === undefined ? now.volumes : groups.volumes,
       };
       const entry = pitchExtEntry(inst, g);
       if (entry === null) map.delete(s);
@@ -594,13 +595,13 @@ export class Document {
       .map(([id, e]) => ({ ...e, instId: id })));
   }
 
-  /** The extension groups slot `slot` carries now ({base, table, patches},
-   *  pitch-ext-section.js pitchExtGroupsOf) — all null when its entry does
+  /** The extension groups slot `slot` carries now ({base, table, patches,
+   *  volumes}, pitch-ext-section.js pitchExtGroupsOf) — all null when its entry does
    *  not apply. Taken BEFORE an edit, it is what the edit carries over. */
   pitchExtGroupsNow(slot) {
     const inst = this.instruments[slot & 0x3ff];
     return pitchExtApplies(inst, inst.pitchExtEntry) ? pitchExtGroupsOf(inst)
-      : { base: null, table: null, patches: null };
+      : { base: null, table: null, patches: null, volumes: null };
   }
 
   /**
@@ -644,7 +645,7 @@ export class Document {
       if (c.drop) { if (map.delete(s)) changed = true; continue; }
       const now = this.pitchExtGroupsNow(s);
       const g = {};
-      for (const k of ["base", "table", "patches"]) g[k] = c.groups && c.groups[k] !== undefined ? c.groups[k] : now[k];
+      for (const k of ["base", "table", "patches", "volumes"]) g[k] = c.groups && c.groups[k] !== undefined ? c.groups[k] : now[k];
       const inst = new TaudInst(s);
       inst.loadRecord(c.record ?? this.instRecordBytes(s));
       const ps = c.patches === undefined ? this.instruments[s].extraPatches : c.patches;

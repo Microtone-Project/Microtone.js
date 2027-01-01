@@ -6,7 +6,7 @@
       "chunks": 3000,
       "f32": "9fc056313955a48363e42bb4b411be110d51d1da1d397b530b39af5a7c9a8f68",
       "u8": "499d90e5a6d091aa7214a8af43d879f9db60ac023f5e09cc4bf16ebe50ec8c5b",
-      "notes": "9c54ac3f20b46683eed63b9f11f02e1179b572b39794b7574191a1b82566ac28",
+      "notes": "9a74b3bb56f7d56f5320bdc4ca6b912f97f22b6d6c7b2e32045aabb883f3dafb",
       "peak": 0.826
     },
     "play: Troll_Chord": {
@@ -14,7 +14,7 @@
       "chunks": 3000,
       "f32": "1166b260bb4b45d1ae6d7eada12a47295e871fce407f77b9371308e96b2c1950",
       "u8": "d687b8c592881f7ba2e7ace56c1d36e45c5bb74315d7cce0010c8092764acdb1",
-      "notes": "58f5e295aec56f3dd3d5dc3185f4ab960a696f38b18a680ad74d74a7a8a8a1b2",
+      "notes": "d1dde695123e81ccd4330cd171be4aeebc6fe7da8e3772b608464843d530231e",
       "peak": 0.891
     },
     "play: every song of WHEN_AMBI": {
@@ -22,7 +22,7 @@
       "chunks": 2100,
       "f32": "bc5bfb8399415400037bcd06e59c0c77c1a61f9a3fd8ac27cd76b2a5eeab87b1",
       "u8": "81aa3ba7c7ec3e16f262f4b5a6bfbb28cb663d1eed5ec729a3b18680bdc77352",
-      "notes": "9a38ea56dc18d497703d2d83dc6d3c54bc2d1c6c2cf2b32aebe428d95dc2ef81",
+      "notes": "c1cd18d8d46a9dde7e69b333ac4aadc1d5b279123850aabfdb93b39a7d954f73",
       "peak": 0.892
     },
     "jam on a stopped transport": {
@@ -30,7 +30,7 @@
       "chunks": 745,
       "f32": "d937e0c553939d4221c2e3c208a20b1921d1b59be1683067a1aa2202e0ad348b",
       "u8": "358122a0f5035cc31b187b196c5f6cac63c774ec7d88924096aecf797b46dd37",
-      "notes": "ce6fd6fd7ff23597ff649ed798c3bba0fbf452567c50dfe7bd5c43ba13edb497",
+      "notes": "cad3a9aa5d356ba42f8f03cb1d99eb9b5ebfae585186967b792ca9349e860c81",
       "peak": 0.561
     },
     "jam every instrument of 16uba_baion": {
@@ -38,7 +38,7 @@
       "chunks": 560,
       "f32": "38d4534b5f26e7edb0633abcbae5b891c2c6a20e3821b624045fe5c61b265dd9",
       "u8": "404405bc72b3582102024edd3669e509cb501f0c20448c0dffa81e0cfe0407e1",
-      "notes": "fe62d68b0bce51317ba0c2774be553252711d9ef337df914ed525a723cc4a3ee",
+      "notes": "f0f343ea64b541d002c7e232a92a24b18ec7b9fe43508f00bacb6fc908c19851",
       "peak": 0.967
     },
     "jam a lyric instrument": {
@@ -46,7 +46,7 @@
       "chunks": 1380,
       "f32": "0adecbc5dd2beea6ba40697ca99179acb3ba81967bdff14583d72fd8d04f036b",
       "u8": "a0472c0bcaa0d6cb825c4f8f6391f7ea255e9d172d2bd986f8e891b8351b6cda",
-      "notes": "75e1186cc324bdc4656d81e597be318b6ddc73b1ae5288551d6467aec4f29bea",
+      "notes": "1fb96d588fc9ed8f83ce65dadf2c788ddeaf973eef2afbe582b440f00466fcf1",
       "peak": 0.556
     },
     "jam the formant voices of Temjin_speaki": {
@@ -54,7 +54,7 @@
       "chunks": 2120,
       "f32": "9758b6308f83aff1ff5fcf430fa54b3f63b657d21fd359e54d5335d54dbfa63b",
       "u8": "89152a4f8aff9abcb7b684b8dda96039723fcf1308c3d33fcd1a27d6db6b0bee",
-      "notes": "cbe624c433ba406faa796e92bc205771f2f6b5510169e517e79190a5da3f52c7",
+      "notes": "edbff60a38a28808beb5adaa86a6e912ac894cf3735f7721ca365c6d14a3dd98",
       "peak": 0.556
     },
     "jam over playback, stop, play again": {
@@ -62,7 +62,7 @@
       "chunks": 778,
       "f32": "14aea814614552696aa34a2316149ca9ce263095e09a41b76082ac616410addb",
       "u8": "a0aefafb352f80612b321e03d373016bcef3b561f77161afcbd8676206dab655",
-      "notes": "64a083ba8ffdf47f9cf9162e20b3a1617fee25e06f70c338d7d9c29fab01c90d",
+      "notes": "17f888f448a732b61c9578c09eef7da84541136deaac21d376f0b0df01f060d0",
       "peak": 0.585
     },
     "jam a pooled sample, mono and as a pair": {
@@ -70,7 +70,7 @@
       "chunks": 600,
       "f32": "6f5ff7a1313cf582e75d1166c533ba630e048b325960f62ea0bd01932be48dad",
       "u8": "5b8921d129272f5ceaafd96df872ca179b3c4665914f5bbef06eaead5d385861",
-      "notes": "df8c1ecb0e215ebab53b8450a42a1b8a93dd1a1f54e159a9756badd0625f3678",
+      "notes": "7d151ff5d8faf536bdd46eeaf694228e438ffd2b9c0fc0ad965dc2f6e1247b42",
       "peak": 0.909
     },
     "chase to a row": {
@@ -78,7 +78,7 @@
       "chunks": 1320,
       "f32": "f0dc17b31b9636fa96da56da4729f0c7e7c765e5e5a7f32a52be0230f677cc3b",
       "u8": "01ea67ef7cde053c43c36ceb0d198659977af433f73e2416c67b5e44327a354e",
-      "notes": "8c3846eefd0bfc2eb2f2d985c72e0c05f0d947862f90500f3c16a0daf33a90f6",
+      "notes": "e8f6a952486bb86408d5656967bc2e7da4e8f86ca84dfa8c113ed56114c48972",
       "peak": 0.927
     },
     "chase through Zeta_valley and Temjin_speaki": {
@@ -86,7 +86,7 @@
       "chunks": 1820,
       "f32": "4d6dc65918baab6d2b13b6a9561432001070473e73df4fcaa0026eb2720302df",
       "u8": "3b673359b367b43f36bf91d7fb51d80c1a1d97a37e12af682e6f1ba5cd80fc77",
-      "notes": "a0e961765b107d2482c34d301ce46d688710da4023189a8b105c82fe3f7a44bf",
+      "notes": "52eb389a3364b64bfa9e7b8dd84012a6871295d308f914210df53bbab397c599",
       "peak": 0.86
     },
     "start at a row without chasing": {
@@ -94,7 +94,7 @@
       "chunks": 968,
       "f32": "3c53660dbb6fa7fa0d5cc0744c743d743363442d238fa9fa50ffc74349d94fb6",
       "u8": "7eaeb1c0ad9018bb8a8eb46b698b04db169a82bcc4fa49560705d01a3985bf7c",
-      "notes": "2b9ff9259f8cf7604dcb61f9e893a9f27cc28d80c87d0c7a2d13e5f1163fc9b2",
+      "notes": "fefedb37da9e1a861f499ad0239527034f0aa295a3be6b81752c96242e79c4d0",
       "peak": 0.977
     },
     "the desk: faders and mutes under playback": {
@@ -102,7 +102,7 @@
       "chunks": 900,
       "f32": "78c990be51b8e412c3786fb23963dd7fba306b3dee1c9c7ec9b65270ce3f21df",
       "u8": "3bdc3d12c215658c5e4b044044063991504aa91556551e339303a73bca9b66d6",
-      "notes": "5e6eef3aaa6f3820d2ecbd9d8490063e51475d53c7a6c6f4325f25f3f5f76a49",
+      "notes": "f8059717ae7098f30042607cf4d60951432eecba16307ef0d1ff2d49efe1e97f",
       "peak": 0.557
     },
     "the song's parameters moved under playback": {
@@ -110,7 +110,7 @@
       "chunks": 830,
       "f32": "5a56499a0366eb6e07a9845230370a1759f41d7631e1cd99b3cd28c098495d2d",
       "u8": "ed0b8203a5d0892a54bc93f25212706c24b9f640d39b9008c36dedbcfe5d99fd",
-      "notes": "4747a2e7ecd0bb65f0d652fbc0c42a3177956969f273008c8221404907bb2b19",
+      "notes": "290f6478d58dcca596ee72ad2727e83601fa561630ef53b81f47d5124c01c1d7",
       "peak": 0.196
     },
     "an instrument re-uploaded while its notes sound": {
@@ -118,7 +118,7 @@
       "chunks": 836,
       "f32": "2a3cadec98fa872a28ed6f18840a955b573271c6985c0053bbf9c77c557b65fe",
       "u8": "3569a1f8d884d83f65d29e345b4e089a87e00779f0c792ab865bca6b898b86ce",
-      "notes": "08bb238f6b2d3c6de6bc00c851add0ab14c88335e68decc210712713b2f51a3b",
+      "notes": "d9285fb837b8cef6512c299ff71118dfa168ac3a6863af4b0f604cb0c6d9f1c2",
       "peak": 0.732
     },
     "patches and records re-uploaded hundreds of times under playback": {
@@ -126,7 +126,7 @@
       "chunks": 800,
       "f32": "b84b2ae5059954fe127659641489c0f39152958321e8a27a9e3aff178395bfc7",
       "u8": "1c7bd8df92e649f5276af5bd75d2fc98a0850faf6076299bd08277a190666de6",
-      "notes": "0c83d8a0494c3450e97888e48aaa2b90b24bbf2a3934171c2b78c471334ac902",
+      "notes": "8b1a3eff57017390e5765c512bb7c5ac05dc1a0131376eddeb3f12241d1da046",
       "peak": 0.713
     },
     "the master strip and the Mastering view metering a song": {
@@ -134,7 +134,7 @@
       "chunks": 660,
       "f32": "9eeaf08bfa2d744cc9186c9d7e02975eb60fa09926e6a73b6c148d5eff8bc705",
       "u8": "1b41ba12612c9bc6aedc6bf8c1c78c7d941b932dcabc1d3ca7436be1ebf672e6",
-      "notes": "f70be407f93d650e4f28a6a07c47178b29cb592d8467303d6357d401f8127c52",
+      "notes": "0509522ee92e1a28e44fe9a62c0da96b8bc3bbd02a53465171ad0ced0b8e0444",
       "peak": 0.413
     },
     "the master strip metering a surround song, field and speakers": {
@@ -142,7 +142,7 @@
       "chunks": 1140,
       "f32": "1e173883ed3e7a120665942552f02ab93d95d4bed3a03b7e84fde90d0ed15e77",
       "u8": "3166855e7d8a78375cb3ca5b5af65a0b33efab6becf625919ce77cca269d64a1",
-      "notes": "b1b480cdb31c3e3bf9ece6e216fd3ff126b10a46f87a1b58e0a24b13b3d1c292",
+      "notes": "c0979d8ea95101455415ed56f09ea3e342781d78c77fb0cc1092a2c230759891",
       "peak": 0.75
     },
     "the Mixing tab's meters on two instruments' chains": {
@@ -150,7 +150,7 @@
       "chunks": 1140,
       "f32": "1fc55feea23e2ee74a52f11eb78f0bd85d3d601e11e033c25e062ba355a9cc67",
       "u8": "e22b0e140b091fc62c3020c4ed69620a6855a740d7717e5253eec36a5e7af0b8",
-      "notes": "7719d6678c64d69213dcf436bdee382c171ebfac685f85202e9ea6e1d0c8b1c0",
+      "notes": "74e50e702e9f5e98c1059c3feb75cf97878076956ad403a5b162d2313605967e",
       "peak": 0.709
     },
     "chains, mastering and lyrics pushed again under playback": {
@@ -158,7 +158,7 @@
       "chunks": 1300,
       "f32": "ae1ddcfce883674d04495dd33974c45a1b34d12470056dc6a3010e3c11f12ef5",
       "u8": "04e80317b6bb379205a8c751aac2213bf5479ef9c7434e064983eda1341a0133",
-      "notes": "fe15897327cca5e49644a34daae8a2562c519b465538ad38e2cc90c1f05cc5ca",
+      "notes": "fb8f5c34edba2fd6c1fca34a642a71b5ba80d1739fbf027037170bb561985df0",
       "peak": 0.692
     },
     "pitch extensions installed, outdated by an edit, and taken away": {
@@ -166,7 +166,7 @@
       "chunks": 1300,
       "f32": "4ad21774ce6f95ab2c174209a8b7000133c5d5c5b612ed97b84cbfe28cca03c6",
       "u8": "f4243d681512c598daa73696d166649c84cd9598bc51e7cf39b8557880eddc5f",
-      "notes": "8fef1c8f36d6053c4d87183d687a08801d917707b3b60ed3f3d8dcf447af2f82",
+      "notes": "a6bc4fab64d1bb3a13f9ec13cbf580d82faea2abcf8a3e83a45e00069d551897",
       "peak": 0.977
     },
     "FM racks at their own rate: feedback, a filtered modulator, chip operators, ghosts": {
@@ -174,7 +174,7 @@
       "chunks": 2100,
       "f32": "805d6c159baeb19fa9d7c0bc51cf4b6e2cbc9b1de53d7c27adf27616d0139271",
       "u8": "3a822756b189dd367e283f83bb9759860443b5f74e2cf535dcd66cb9ba6f71c3",
-      "notes": "64b030e5e87e97bf7f2dde57089db1334a7888c0ce1119e603383f6b85b8766e",
+      "notes": "e38fc2ff64aff1c6c423c99056bb658a36fc092734793a28ed17f9b13d05fed3",
       "peak": 0.891
     },
     "a full reset and a second file": {
@@ -182,7 +182,7 @@
       "chunks": 503,
       "f32": "092ce748683ef6cb5f6efffc0df6ca6b1f010e982e8a8e3870439931ac86e3fe",
       "u8": "ca8cb4301e9c4fd7a048d4372172995ac2cd4b622c0132580752cb307d153706",
-      "notes": "da131dab748c0a80d98dc1a1128f90fef83d5f2d4c6573f801a0528390dca561",
+      "notes": "9cb92c54ca1335710ba5ad8da83d6d5d1c1135a1da8a063db70a9667e4ce0cfe",
       "peak": 0.692
     },
     "the Mastering view metering a chain that works hard": {
@@ -190,7 +190,7 @@
       "chunks": 760,
       "f32": "38c05f2d243e43ec484cd8e1191a41fc34d217d34c2683ee3791d18baacd5ae8",
       "u8": "4dff494b90832582e9d499c615e6f0e05cd84c7b93792772477edfd25ee85c01",
-      "notes": "eef87eae1d42d643649d910af559d267814df51d85a99e1ae044ae2223e723ff",
+      "notes": "359909e52680ba3d51b4bb448e857307fb59d5c5ea2ce5c6a935c69f13a75646",
       "peak": 0.944
     },
     "device-sized spans: play, jam over it, stop, spin down": {
@@ -198,7 +198,7 @@
       "chunks": 801,
       "f32": "0a14ddf93c09324a04698660ce6b38956a1978cc77228358f23eeba6a98919b2",
       "u8": "7c3cffb82e2bc59c700f5515144adb4fdb4384119ef9981b4b64fe069b66f009",
-      "notes": "fe9d522e85d5f220f744bd558b49db8cff2d3879c678cdaca2f55da5de017ecf",
+      "notes": "19999d673a4871aa08af3a8bd956883153c2830808dccf904d7c7bf0f56c1429",
       "peak": 0.645
     },
     "the polyphony limit: tight, at its largest, lowered under sounding voices": {
@@ -206,7 +206,7 @@
       "chunks": 1900,
       "f32": "3d066c08cf25bb3bf42f9424988d889870fef4400382e48b034e1e350c07a3c9",
       "u8": "1946012affe2ebedd0a9c3c579a3913e93f3bb2faba53e23bc8eac4e88f3f389",
-      "notes": "90ce88d7aba60c8b67ab052ff88bebb2e22268ff55da4c09cd3f240039dd43a9",
+      "notes": "53ea81f8de60bb0b8aeec6539d058707a0583b7d5a5c7404b4add1cf5f994c42",
       "peak": 0.935
     },
     "the lane peak meters: on, drained by every snapshot, off and on again": {
@@ -214,7 +214,7 @@
       "chunks": 180,
       "f32": "0844ce702fc1891b6ee838e263c82ecfcc47c68296f8b29736b7bcf579485b8a",
       "u8": "9285831b3fd567d35ab961619aaad9507303dadacf9b5034fd551f16eece119f",
-      "notes": "38f94c081bc57251e8f277de11b279cf102fb71652831545f77e3e9e77556a0e",
+      "notes": "a65c74525bb35cb428203e112999152ba9667d00c3738c52ebaa222d199cf174",
       "peak": 0.397
     },
     "the tempo scale: set, glided under playback, kept over a restart, clamped": {
@@ -222,7 +222,7 @@
       "chunks": 1100,
       "f32": "98e42df09c4f1d089359bc10ef6d8d8568faa9a742b29dd92598ed9050d15c04",
       "u8": "953b9b105c628dd9cd0b54352a002abae906a8d9ec59d15c535deccd0bc235ab",
-      "notes": "60fd16714de88cea68fe0d541164a153e5c22bf30daf394f81c0100a32565334",
+      "notes": "14453e15070429859fd690540a569312bc2e47124b62c8f415f48c0871dad626",
       "peak": 0.639
     },
     "release triggers: let go by the song, an audition, a stop": {
@@ -230,7 +230,7 @@
       "chunks": 1400,
       "f32": "275208133b0c295d72d0e2217e827c24c8d88513536fa618caffcaab0cfbfaa9",
       "u8": "d7b3de9c520a2b9ef34972a7b58e1e9c4c96c344897c7c2e8e98ff145c07d056",
-      "notes": "dd2f18908da6cb957b9b76d2fffaec4ac3ea8e54d831bd1ecf7ff0b983e02a9b",
+      "notes": "0ab56223bbf03bac1e5cee027426331b33d59bd85858ce40a481bc269a7048c9",
       "peak": 0.977
     },
     "loop lists: held, counted, entered after release, outdated, taken away": {
@@ -238,7 +238,7 @@
       "chunks": 1620,
       "f32": "50c3281641b44991834e8017a899e58825dff9055ec5159fc3afdbd9ccc1aff4",
       "u8": "90a19caa46f323ed53f8e18a6ae7d41d2b9f308f4c4d9c3f9c1a8f0158c60723",
-      "notes": "4a647f8359ec48b49b13d955cde9d6a5e5f3539cc91f32e9880cce3f9404a0b1",
+      "notes": "074fa743945e40c94a706bd68fd1c7ec557fe06d900b5ec495ef1a2730edaba9",
       "peak": 0.957
     },
     "the harmonic filter on sounding notes: edited, bypassed and back, metered": {
@@ -246,7 +246,7 @@
       "chunks": 910,
       "f32": "7a1934fde52336bab9a9139f2de34782699c7bfe06da33b609cf2e5b1f79fe57",
       "u8": "32bf4586110ea36f35a05e870e4d62b3daaa8e0d9ef833e4d50d24b646355717",
-      "notes": "db639b6afdf97c16a44e49d91b1318282f1cc5149c8a61119ccb26472adee66f",
+      "notes": "881dbd6b145379db20a118b16fb01327fb71fe1abe7ed5c555153a1fc5302473",
       "peak": 0.947
     },
     "lane controllers: routes, layers under a pedal, held key-offs, taken away": {
@@ -254,7 +254,7 @@
       "chunks": 1340,
       "f32": "345f47fae82989170e21ffcb67e5ff7279cb0d198b78d70e26c96be0d2866ca6",
       "u8": "05e127fd3ea82cc04afcdb1859a4babaf2eed2c9261ed30f5caf730a31370cb2",
-      "notes": "9aefb46ad1a5327ae661c9dbed49d171ede89c5598b4b273d33d7c2b8060cdf5",
+      "notes": "017774102aee278df73b59911c79b2e9beb00a01129253366577e942d2fe5d49",
       "peak": 0.472
     },
     "effectors: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
@@ -262,7 +262,7 @@
       "chunks": 1820,
       "f32": "d0f21fe05baa03d0e8efdcbd5c849f424b2b56b37e38e5d9f3441c2860a4131f",
       "u8": "b75ca4c1a46a33fbfa6076bd754dbd2178ad9d6e277bd4473153e3306b8cdd72",
-      "notes": "3f0d5a4fa0377f5187b1c377840575e2564062491bbb5acc499e72a569786400",
+      "notes": "01d2d973347490c187c989868b7a203b7d145c17c3abe21d5758e467eff0de49",
       "peak": 0.977
     }
   }

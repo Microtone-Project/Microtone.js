@@ -97,6 +97,7 @@ export function lfoCommandBits(wave, keep = false) {
 export function makeInstPatch(fields) {
   return {
     pitchStart: 0, pitchEnd: 0, volumeStart: 0, volumeEnd: 0,
+    vLo: 0, vHi: 0, // the volume range below its six bits (volInRange)
     // The pitch extension (§9.18, applyPitchExt): what the instrument's `IPit`
     // entry adds to the three 16-bit pitch fields, in 4096-TET units; 0
     // without one. dHi is added to the EXCLUSIVE end of the range, pitchEnd + 1.
@@ -260,8 +261,7 @@ export function parsePatchesBlob(bytes) {
     patches.push(makeInstPatch({
       pitchStart: u16(o + 1),
       pitchEnd: u16(o + 3),
-      volumeStart: u8(o + 5),
-      volumeEnd: u8(o + 6),
+      ...volFields(u8(o + 5), u8(o + 6), (u8(o + 23) & PATCH_VOL8) !== 0),
       samplePtr: u32(o + 7),
       sampleLength: u16(o + 11),
       playStart: u16(o + 13),
@@ -269,7 +269,7 @@ export function parsePatchesBlob(bytes) {
       loopEnd: u16(o + 17),
       samplingRate: u16(o + 19),
       sampleDetune: s16(o + 21),
-      loopMode: u8(o + 23),
+      loopMode: u8(o + 23) & ~PATCH_VOL8,
       defaultPan: u8(o + 24),
       defaultNoteVolume: u8(o + 25),
       vibratoSpeed: u8(o + 26),
@@ -317,11 +317,12 @@ export function writePatchesBlob(patches) {
     if (p.fallback) ver |= 0x40;
     w8(ver);
     w16(p.pitchStart); w16(p.pitchEnd);
-    w8(p.volumeStart); w8(p.volumeEnd);
+    const vol8 = (p.vLo | p.vHi) !== 0; // six bits where they say it all, as every record once did
+    if (vol8) { w8(volLow(p.volumeStart, p.vLo)); w8(volHigh(p.volumeEnd, p.vHi)); } else { w8(p.volumeStart); w8(p.volumeEnd); }
     w32(p.samplePtr);
     w16(p.sampleLength); w16(p.playStart); w16(p.loopStart); w16(p.loopEnd);
     w16(p.samplingRate); w16(p.sampleDetune); // two's complement round-trips
-    w8(p.loopMode); w8(p.defaultPan); w8(p.defaultNoteVolume);
+    w8((p.loopMode & ~PATCH_VOL8) | (vol8 ? PATCH_VOL8 : 0)); w8(p.defaultPan); w8(p.defaultNoteVolume);
     w8(p.vibratoSpeed); w8(p.vibratoSweep); w8(p.vibratoDepth);
     w8(p.vibratoRate); w8(p.vibratoWaveform);
     if (p.hasExtra) {
@@ -360,6 +361,7 @@ export function makeMetaLayer(instIdx, mixOctet, detune, pitchStart, pitchEnd, v
   return {
     instIdx, mixOctet, detune, pitchStart, pitchEnd, volStart, volEnd, fixedPitch,
     dLo: 0, dHi: 0, dDetune: 0, // the pitch extension, as a patch's (§9.18)
+    vLo: 0, vHi: 0, // …and the volume range's below its six bits
   };
 }
 
@@ -384,6 +386,41 @@ export function pitchInRange(noteVal, start, dLo, end, dHi) {
   return noteVal >= start + (dLo || 0) && noteVal < end + 1 + (dHi || 0);
 }
 
+// ── Volume ranges: a zone's, a layer's, an operator's, a condition's ───────
+// A range is read on the note volume 0…255, in a song of either cell. A record
+// keeps its bounds in six bits, steps of four volumes; `vLo` and `vHi`, 0…3,
+// move them inward by single volumes: the low bound up from its step's first,
+// the high one down from its step's last. So 0 is the whole of each step, which
+// is what a record without them says, and has always said. Where they are kept:
+// a patch's own two bytes, its `W` flag set (§9.11); a layer's or an operator's
+// in the `IPit` entry (§9.18), as the record is full; a condition's in its item,
+// flagged as a patch's is (§9.25).
+
+/** The loudest note volume: what is asked where no volume is known. */
+export const ZONE_VOL_MAX = 0xff;
+/** A patch's byte 23, bit 7: its volume range is 0…255, not 0…63. */
+export const PATCH_VOL8 = 0x80;
+
+/** A range's first volume, and its last, 0…255. */
+export const volLow = (start, vLo) => start * 4 + (vLo || 0);
+export const volHigh = (end, vHi) => end * 4 + 3 - (vHi || 0);
+
+/** The test: is note volume `vol`, 0…255, inside? */
+export function volInRange(vol, start, vLo, end, vHi) {
+  return vol >= volLow(start, vLo) && vol <= volHigh(end, vHi);
+}
+
+/** The way back: the fields that hold the range from volume `lo` to `hi`, both
+ *  0…255 and inside it, as [start, vLo, end, vHi]. */
+export const splitVolRange = (lo, hi) => [lo >> 2, lo & 3, hi >> 2, 3 - (hi & 3)];
+
+/** Two stored bytes as a patch's four fields: whole volumes when `vol8`, steps
+ *  of four otherwise. */
+function volFields(lo, hi, vol8) {
+  const [volumeStart, vLo, volumeEnd, vHi] = vol8 ? splitVolRange(lo, hi) : [lo, 0, hi, 0];
+  return { volumeStart, vLo, volumeEnd, vHi };
+}
+
 // ── The pitch extension — the `IPit` section (file format §9.18) ───────────
 // One more byte for a 16-bit pitch field, `oooo ffff`: four more bits of
 // fraction below it (65536 steps to the octave) and four more bits of octave
@@ -397,7 +434,10 @@ export function pitchInRange(noteVal, start, dLo, end, dHi) {
 export const IPIT_BASE = 0x04;
 export const IPIT_TABLE = 0x08;
 export const IPIT_PATCHES = 0x10;
-const IPIT_RESERVED = 0xe0;
+/** …and the last two bits of a layer's or an operator's VOLUME range: a byte an
+ *  entry, bits 0…1 the low bound's (vLo), 2…3 the high one's (vHi). */
+export const IPIT_VOLUMES = 0x20;
+const IPIT_RESERVED = 0xc0;
 
 /** What an extension byte adds to its field, in 4096-TET units… */
 export function pitchExtDelta(x) {
@@ -437,7 +477,7 @@ export function parsePitchExtSection(s) {
     const id = s[o] | ((flags & 0x03) << 8);
     const guard = s[o + 2] | (s[o + 3] << 8);
     let p = o + 4;
-    let base = null, table = null, patches = null;
+    let base = null, table = null, patches = null, volumes = null;
     if ((flags & IPIT_RESERVED) !== 0) break;
     if ((flags & IPIT_BASE) !== 0) {
       if (p + 3 > s.length) break;
@@ -458,7 +498,12 @@ export function parsePitchExtSection(s) {
       patches = Uint8Array.from(s.subarray(p + 2, p + 2 + n * 3));
       p += 2 + n * 3;
     }
-    out.set(id, { flags, guard, base, table, patches });
+    if ((flags & IPIT_VOLUMES) !== 0) {
+      if (p + 1 > s.length || p + 1 + s[p] > s.length) break;
+      volumes = Uint8Array.from(s.subarray(p + 1, p + 1 + s[p]));
+      p += 1 + volumes.length;
+    }
+    out.set(id, { flags, guard, base, table, patches, volumes });
     o = p;
   }
   return out;
@@ -475,13 +520,13 @@ function kindPitchWord(inst) {
 
 /**
  * The guard an entry with these groups would carry for `inst` as it is now:
- * the CRC of the 16-bit fields the entry extends, in the section's order.
- * null when a group cannot be about this instrument (a base group on a table
- * record, a table group on a record without one).
+ * the CRC of the fields the entry extends, in the section's order. null when a
+ * group cannot be about this instrument (a base group on a table record, a
+ * table or volume group on a record without one).
  */
-export function pitchExtGuard(inst, { base = false, table = false, patches = false }) {
+export function pitchExtGuard(inst, { base = false, table = false, patches = false, volumes = false }) {
   const tabled = inst.metaLayers !== null && (inst.metaType === META_TYPE_LAYERED || inst.metaType === META_TYPE_FM);
-  if ((base && tabled) || (table && !tabled)) return null;
+  if ((base && tabled) || ((table || volumes) && !tabled)) return null;
   let crc = 0xffff;
   if (base) {
     crc = crcWord(crc, inst.sampleDetune);
@@ -498,6 +543,10 @@ export function pitchExtGuard(inst, { base = false, table = false, patches = fal
       crc = crcWord(crc, p.pitchEnd);
       crc = crcWord(crc, p.sampleDetune);
     }
+  }
+  if (volumes) {
+    const raw = inst.metaRaw;
+    for (let n = 0; n < inst.metaEntryCount; n++) crc = pitchExtCrc(crc, [raw[4 + n * 10 + 8] & 0x3f, raw[4 + n * 10 + 9] & 0x3f]);
   }
   return crc;
 }
@@ -516,15 +565,17 @@ export function applyPitchExt(inst, entry = inst.pitchExtEntry) {
   const hadRef = inst.formant !== null && (inst.formant.dRefNote || 0) !== 0;
   if (inst.formant !== null) inst.formant.dRefNote = 0;
   if (hadRef && inst.lyric) inst._refreshLyric(); // the syllables carry the record's reference note
-  if (inst.metaLayers !== null) for (const l of inst.metaLayers) { l.dLo = 0; l.dHi = 0; l.dDetune = 0; }
+  if (inst.metaLayers !== null) for (const l of inst.metaLayers) { l.dLo = 0; l.dHi = 0; l.dDetune = 0; l.vLo = 0; l.vHi = 0; }
   if (inst.extraPatches !== null) for (const p of inst.extraPatches) { p.dLo = 0; p.dHi = 0; p.dDetune = 0; }
   if (!entry) return false;
 
   const hasBase = (entry.flags & IPIT_BASE) !== 0;
   const hasTable = (entry.flags & IPIT_TABLE) !== 0;
   const hasPatches = (entry.flags & IPIT_PATCHES) !== 0;
-  const guard = pitchExtGuard(inst, { base: hasBase, table: hasTable, patches: hasPatches });
+  const hasVolumes = (entry.flags & IPIT_VOLUMES) !== 0;
+  const guard = pitchExtGuard(inst, { base: hasBase, table: hasTable, patches: hasPatches, volumes: hasVolumes });
   if (guard === null) return false;
+  if (hasVolumes && entry.volumes.length !== inst.metaEntryCount) return false;
   if (hasTable && entry.table.length !== inst.metaEntryCount * 3) return false;
   if (hasPatches && entry.patches.length !== (inst.extraPatches?.length ?? 0) * 3) return false;
   if (guard !== entry.guard) return false;
@@ -552,6 +603,12 @@ export function applyPitchExt(inst, entry = inst.pitchExtEntry) {
       p.dHi = pitchExtDeltaHigh(entry.patches[i * 3 + 1]);
       p.dDetune = pitchExtDelta(entry.patches[i * 3 + 2]);
     });
+  }
+  if (hasVolumes) {
+    for (const l of inst.metaLayers) {
+      l.vLo = entry.volumes[l.srcIndex] & 3;
+      l.vHi = (entry.volumes[l.srcIndex] >> 2) & 3;
+    }
   }
   return true;
 }
@@ -1275,7 +1332,7 @@ export class TaudInst {
     let fallback = null;
     for (const p of patches) {
       if (!(pitchInRange(noteVal, p.pitchStart, p.dLo, p.pitchEnd, p.dHi) &&
-          rowVolume >= p.volumeStart && rowVolume <= p.volumeEnd)) continue;
+          volInRange(rowVolume, p.volumeStart, p.vLo, p.volumeEnd, p.vHi))) continue;
       if (p.fallback) { fallback ??= p; continue; }
       out.push(p);
       if (this.patchMode === PATCH_MODE_FIRST) break;
@@ -1289,7 +1346,7 @@ export class TaudInst {
     if (layers === null) return [];
     return layers.filter(
       (l) => pitchInRange(noteVal, l.pitchStart, l.dLo, l.pitchEnd, l.dHi) &&
-             rowVolume >= l.volStart && rowVolume <= l.volEnd
+             volInRange(rowVolume, l.volStart, l.vLo, l.volEnd, l.vHi)
     );
   }
 

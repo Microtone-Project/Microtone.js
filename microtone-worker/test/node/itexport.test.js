@@ -397,7 +397,7 @@ test("volume layers become one instrument each, chosen by the note's volume", ()
   assert.equal(sampleAt(it, q, 60).c5, 8000);
   assert.equal(sampleAt(it, l, 60).c5, 16000);
   assert.equal(it.patterns[0][8][0].inst, l, "the default volume (full) plays the loud layer");
-  assert.match(it.instruments[q - 1].name, / 0-31$/);
+  assert.match(it.instruments[q - 1].name, / 0-127$/);
 });
 
 test("the record's fields are IT's, envelopes timed at the song's tempo", () => {
@@ -910,6 +910,20 @@ test("a song over 255 BPM keeps its tempo: its rows are folded, each note on its
   assert.deepEqual([at(0), at(1), at(2), at(3), at(4)], [[60, 0], [61, 0xd2], [255, 0xd2], [62, 0xd1], [63, 0xd2]]);
   assert.ok(it.patterns[0].flat().every((c) => c.fx !== L("S") || c.arg >> 4 !== 0xd || (c.arg & 15) < it.speed), "no delay past its row");
   assert.equal(JSON.stringify(doc.songs[0].patterns[0]), before, "the project itself is not touched");
+});
+
+test("a delayed key-off comes on its tick at another speed too", () => {
+  const CARET = OP.OP_CARET, late = (arg) => ({ effect2: CARET, effectArg2: arg });
+  const spec = (cells, more) => ({ patterns: { 0: cells }, cues: [[0], [0]], instruments: [inst1], ...more });
+  const at = (doc, row) => { const r = exportItSong(doc, 0), c = readIt(r.bytes).patterns[0][row][0]; return [c.note, c.fx === L("S") ? c.arg : 0]; };
+  // 400 BPM at speed 6 is 200 at 3. Left as it was, the `^ $04` never came: the note rang on.
+  const two = wideProject(spec({ 0: { note: C4, inst: 1 }, 2: { note: 1 }, 4: { note: C4, inst: 1 }, 6: { note: 1 } }, { bpm: 400, tick: 6 }), { 2: late(0x0400), 6: late(0x0600) });
+  assert.deepEqual(at(two, 2), [255, 0xd2]);
+  assert.deepEqual(at(two, 6), [-1, 0], "and one past the row's end still never comes");
+  // 404 at 3 is 202 at 3, two rows in one: old ticks 12 + 2 and 15 + 1.
+  const folded = (row, arg) => wideProject(spec({ 0: { note: C4, inst: 1 }, [row]: { note: 1 }, 8: { note: C4, inst: 1 } }, { bpm: 404, tick: 3 }), { [row]: late(arg) });
+  assert.deepEqual(at(folded(4, 0x0200), 2), [255, 0xd1], "on a row that is kept");
+  assert.deepEqual(at(folded(5, 0x0100), 2), [255, 0xd2], "on one folded into it");
 });
 
 test("a fast song whose speed has ticks to spare keeps its rows, at a lower speed and tempo", () => {

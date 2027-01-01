@@ -385,7 +385,7 @@ Every instrument also takes:
 | `gain` | 0 | Its level, in decibels |
 | `detune` | 0 | Its detune, in cents |
 | `notes` | every pitch | The pitches it answers: a range such as `'C3'..'C5'`, or the two ends in a list, `['Snar1', 'Snar2']`, which may be drums or pitches of any notation; one drum alone, `'Kick1'`, is that drum's key — so a kit can be made of any instruments, a layer for each drum |
-| `vols` | every volume | The volumes it answers, in the song's units (0–255; 0–63 in a legacy-format song). The instrument keeps them in steps of four (a legacy-format song's volumes are those steps): each end answers the whole step its volume falls in, so `64..127` answers 64 to 127 and `65..126` the same |
+| `vols` | every volume | The volumes it answers, in the song's units (0–255; 0–63 in a legacy-format song). Both ends are inside, and each is taken as it stands: `65..126` answers 65 to 126. In TML 1 they are in steps of four, and each end answers the whole step its volume falls in |
 | `fixed` | — | A pitch it always plays, whatever note triggers it — a click, a breath, a noise bed (no `detune` then) |
 
 A layer over a layered instrument stands in for all of that instrument's layers (a layer cannot hold a metainstrument): each keeps its own layer, with the two gains and the two detunes added and the two ranges narrowed to where they overlap. So `layers: [{ inst: PIANO }, { inst: STRINGS, gain: -6 }]` stacks two soundfont presets whatever they are made of. A metainstrument holds at most 25 layers.
@@ -1928,3 +1928,4 @@ Changes to what a TML 2 program builds (a TML 1 program builds as it did):
 |---|---|
 | 2026-11-13 | `word()` returns a note's 65536-TET pitch as a whole number (`$50000` is C4), where it returned the note word with the four bits below it as a fraction (a legacy-format song still gets the note word); a pitch may reach `$FFFFF` |
 | 2026-11-13 | An instrument's pitches — a detune, a ratio, a fixed pitch, a range's ends, an OPL partner's pitch, a formant reference, a waveform's tuning, a re-tuned zone — are kept to the nearest 65536th of an octave (TAUD_FILE_FORMAT.md §9.18) rather than the nearest 4096th, and an operator's `ratio` and `detune` together may reach past eight octaves. Re-tuning measures a note at the pitch the song plays it |
+| 2027-01-01 | `vols` of a layer and an operator is taken as it stands, 0…255 (TAUD_FILE_FORMAT.md §9.18), where each end settled on a step of four volumes; the bundled soundfont's velocity zones are cut as finely |

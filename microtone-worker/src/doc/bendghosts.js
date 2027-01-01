@@ -55,7 +55,7 @@ import {
 } from "../../core/engine/tables.js";
 import {
   resolveArg, applyVolColumn, applyPanColumn, applyPanColumnWide, rowVolumeFromDefault,
-  narrowVolAxis,
+  zoneVolAxis,
 } from "./columns.js";
 import {
   SURROUND_STEREO, SURROUND_SPATIAL,
@@ -419,7 +419,7 @@ function reseedNoteVolume(ts, st, v, inst) {
     st.panKnown = false;
     return;
   } else {
-    const patch = inst.resolvePatch(v.struckNote, narrowVolAxis(ts, v.noteVolume));
+    const patch = inst.resolvePatch(v.struckNote, zoneVolAxis(ts, v.noteVolume));
     v.noteVolume = rowVolumeFromDefault(inst, patch, ts.volMax);
   }
   v.rowVolume = v.noteVolume;
@@ -442,7 +442,7 @@ function takeSample(ts, v, inst, note) {
   const was = v.tuning;
   v.inst = inst;
   v.struckNote = note;
-  v.tuning = sampleTuning(inst, note, narrowVolAxis(ts, v.noteVolume));
+  v.tuning = sampleTuning(inst, note, zoneVolAxis(ts, v.noteVolume));
   if (was === null || v.tuning === null || !(was[0] > 0 && v.tuning[0] > 0)) return 0;
   const shift = 4096 * Math.log2(was[0] / v.tuning[0]) + was[1] - v.tuning[1];
   v.noteVal = clamp(v.noteVal + shift, 0x20, 0xffff);
@@ -469,7 +469,7 @@ function takeAtLoop(ts, v, inst, note) {
  */
 function seedFromInstrument(ts, st, v, inst, instId, noteVal, volOverride) {
   if (instId !== 0) v.inst = inst;
-  v.tuning = sampleTuning(v.inst, noteVal, narrowVolAxis(ts, volOverride >= 0 ? volOverride : v.noteVolume));
+  v.tuning = sampleTuning(v.inst, noteVal, zoneVolAxis(ts, volOverride >= 0 ? volOverride : v.noteVolume));
   // A metainstrument is several voices at once, each with its own default
   // volume and its own place: no single number describes the cell.
   if (instId !== 0 && inst !== null && inst.isMeta) {
@@ -478,12 +478,9 @@ function seedFromInstrument(ts, st, v, inst, instId, noteVal, volOverride) {
     st.panKnown = false;
     return;
   }
-  // trigger.c's patch lookup takes the volume the trigger is ABOUT to have,
-  // narrowed to the 6-bit axis an Ixmp zone is keyed on.
+  // trigger.c's patch lookup takes the volume the trigger is ABOUT to have.
   const patch = instId !== 0 && inst !== null
-    ? inst.resolvePatch(noteVal, volOverride >= 0
-      ? narrowVolAxis(ts, volOverride)
-      : rowVolumeFromDefault(inst, null))
+    ? inst.resolvePatch(noteVal, zoneVolAxis(ts, volOverride >= 0 ? volOverride : rowVolumeFromDefault(inst, null, ts.volMax)))
     : null;
 
   if (volOverride >= 0) {
@@ -550,7 +547,7 @@ function applyBendRow(ts, st, v, row, instruments) {
   if (says(0xd111)) v.takesAtLoop = true;
   else if (says(0xd110)) v.takesAtLoop = false;
   const waits = !take && v.takesAtLoop && v.active && v.tuning !== null && row.instrment !== 0 &&
-    sampleTuning(instOf(row.instrment), v.struckNote, narrowVolAxis(ts, v.noteVolume)) !== null;
+    sampleTuning(instOf(row.instrment), v.struckNote, zoneVolAxis(ts, v.noteVolume)) !== null;
   const volOverride = row.volumeEff === 0 ? row.volume : -1;
 
   if (note === 0x0000) {

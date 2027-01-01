@@ -32,9 +32,12 @@ import {
   IMOD_FOURCC, CTL_MODULATION, CTL_BREATH, CTL_AFTERTOUCH, CTL_FOOT, CTL_SUSTAIN,
   MOD_CONDITION, MOD_PITCH, MOD_VIBRATO, MOD_VOLUME, MOD_PAN, MOD_CUTOFF, MOD_RESONANCE, MOD_GAIN,
   CURVE_LINEAR, CURVE_CONCAVE, CURVE_REVERSED, CURVE_BIPOLAR,
-  makeModItem, buildInstModSection, instModGuard,
+  makeModItem, buildInstModSection, instModGuard, volumesOf,
 } from "../../core/format/inst-mod-section.js";
-import { META_MAX_LAYERS } from "../../core/engine/inst.js";
+import {
+  META_MAX_LAYERS, TaudInst, PATCH_VOL8, ZONE_VOL_MAX, volLow, volHigh, splitVolRange, parsePitchExtSection,
+} from "../../core/engine/inst.js";
+import { IPIT_FOURCC, pitchExtEntry, buildPitchExtSection } from "../../core/format/pitch-ext-section.js";
 
 const CC_SOURCE = new Map([[1, CTL_MODULATION], [2, CTL_BREATH], [4, CTL_FOOT], [64, CTL_SUSTAIN]]);
 const FIRST_AUX = 256, SLOTS = 1024;
@@ -159,6 +162,7 @@ export function controllerProgram(prog) {
     sections.push(layer ? { ...s, payload: moved(s, to) } : s);
   }
   for (const [fourcc, payload] of Object.entries(put)) if (payload) sections.push({ fourcc, payload });
+  addLayerVolumes(sections, records);
   return {
     ...prog, sections, lead: layer ? FIRST_AUX : 1, nameRest: layers.length > 0,
     records: [...records].sort((a, b) => a[0] - b[0]).map(([slot, bytes]) => ({ slot, bytes })),
@@ -179,7 +183,27 @@ function metaRecord(percussion) {
   return r;
 }
 
-const WHOLE = [0, 0xffff, 0, 63];
+/** Every pitch, every volume: a range as [low, high] of each, volumes 0…255. */
+const WHOLE = [0, 0xffff, 0, ZONE_VOL_MAX];
+
+/** What the layers this file lays take of `IPit` (§9.18): record → a volume byte
+ *  an entry. */
+const layerVolumes = new WeakMap();
+
+/** …as entries of the program's `IPit` section, beside those it has. */
+function addLayerVolumes(sections, records) {
+  const fine = [...records].filter(([, r]) => layerVolumes.get(r)?.some((v) => v !== 0));
+  if (fine.length === 0) return;
+  const at = sections.findIndex((s) => s.fourcc === IPIT_FOURCC);
+  const entries = [...parsePitchExtSection(sections[at]?.payload)].map(([instId, e]) => ({ ...e, instId }));
+  for (const [slot, r] of fine) {
+    const inst = new TaudInst(slot);
+    inst.loadRecord(r);
+    entries.push(pitchExtEntry(inst, { volumes: layerVolumes.get(r) }));
+  }
+  const section = { fourcc: IPIT_FOURCC, payload: buildPitchExtSection(entries) };
+  if (at < 0) sections.push(section); else sections[at] = section;
+}
 
 /** Instrument `slot` (its record `rec`) as a layer of `meta`, over the pitches
  *  and volumes `rect`, at its own level and pitch — a layered one as its own
@@ -190,12 +214,17 @@ function addLayer(meta, slot, rec, rect = WHOLE) {
   const o = 4 + 10 * meta[1];
   if (isLayered(rec)) meta.set(rec.subarray(4, 4 + 10 * n), o);
   else {
-    meta.set([0, 159, 0, 0, 0, 0, 0, 0, rect[2], rect[3]], o);
+    const [vs, vLo, ve, vHi] = splitVolRange(rect[2], rect[3]);
+    meta.set([0, 159, 0, 0, 0, 0, 0, 0, vs, ve], o);
+    if (!layerVolumes.has(meta)) layerVolumes.set(meta, []);
+    layerVolumes.get(meta)[meta[1]] = vLo | (vHi << 2);
     w16(meta, o + 4, rect[0]);
     w16(meta, o + 6, rect[1]);
     setLayerSlot(meta, o, slot);
   }
   meta[1] += n;
+  const vols = layerVolumes.get(meta);
+  if (vols) for (let k = 0; k < meta[1]; k++) vols[k] ??= 0;
   return true;
 }
 
@@ -222,6 +251,7 @@ function moved({ fourcc, payload }, to) {
       p += 4 + (flags & 0x04 ? 3 : 0);
       if (flags & 0x08) p += 1 + 3 * b[p];
       if (flags & 0x10) p += 2 + 3 * u16(b, p);
+      if (flags & 0x20) p += 1 + b[p];
     }
   }
   return b;
@@ -232,7 +262,8 @@ function moved({ fourcc, payload }, to) {
 const SOURCE_NAME = ["CC 1", "CC 2", "aftertouch", "CC 4", "CC 64"];
 /** ` (CC 64 0…63)`: the conditions a whole instrument has, after its name. */
 function label(items) {
-  const whole = (items ?? []).filter((i) => i.kind === MOD_CONDITION && i.noteLo === 0 && i.noteHi === 0xffff && i.volLo === 0 && i.volHi === 63);
+  const whole = (items ?? []).filter((i) => i.kind === MOD_CONDITION && i.noteLo === 0 && i.noteHi === 0xffff &&
+    volLow(i.volLo, i.vLo) === 0 && volHigh(i.volHi, i.vHi) === ZONE_VOL_MAX);
   return whole.length ? ` (${whole.map((i) => `${SOURCE_NAME[i.source]} ${i.lo}\u2026${i.hi}`).join(", ")})` : "";
 }
 
@@ -249,7 +280,8 @@ function strikeNote(list, patches) {
   return p ? clamp(note, Math.max(0x20, u16(p, 1)), u16(p, 3)) : note;
 }
 
-const rectOf = (p) => [u16(p, 1), u16(p, 3), p[5], p[6]];
+/** A patch record's range (§9.11), its volumes 0…255 whichever way it keeps them. */
+const rectOf = (p) => [u16(p, 1), u16(p, 3), ...((p[23] & PATCH_VOL8) !== 0 ? [p[5], p[6]] : [volLow(p[5]), volHigh(p[6])])];
 /** A patch that sounds only where no other does (§9.10's version byte, bit 6). */
 const isFallback = (p) => (p[0] & 0x40) !== 0;
 
@@ -291,8 +323,8 @@ function scoped(list, patches, read) {
   const out = [];
   for (const g of groups.values()) {
     if (g.items.length === 0) continue;
-    for (const [noteLo, noteHi, volLo, volHi] of joined(g.rects)) {
-      for (const i of g.items) out.push({ ...i, noteLo, noteHi, volLo, volHi });
+    for (const [noteLo, noteHi, lo, hi] of joined(g.rects)) {
+      for (const i of g.items) out.push({ ...i, noteLo, noteHi, ...volumesOf(splitVolRange(lo, hi)) });
     }
   }
   return out;
@@ -303,12 +335,12 @@ function uncovered(rects) {
   const cuts = [...new Set([0, 0x10000, ...rects.flatMap((r) => [r[0], r[1] + 1])])].sort((a, b) => a - b);
   const out = [];
   for (let k = 0; k + 1 < cuts.length; k++) {
-    const free = new Array(64).fill(true);
+    const free = new Array(ZONE_VOL_MAX + 1).fill(true);
     for (const r of rects) if (r[0] <= cuts[k] && r[1] >= cuts[k]) free.fill(false, r[2], r[3] + 1);
-    for (let v = 0; v < 64; v++) {
+    for (let v = 0; v <= ZONE_VOL_MAX; v++) {
       if (!free[v]) continue;
       const lo = v;
-      while (v < 63 && free[v + 1]) v++;
+      while (v < ZONE_VOL_MAX && free[v + 1]) v++;
       out.push([cuts[k], cuts[k + 1] - 1, lo, v]);
     }
   }
@@ -412,11 +444,13 @@ function sfzGates(ops) {
 
 /** Keys lo…hi and velocities, as the converters lay them (midi2taud
  *  _rects_of_zone): half a semitone past each key, and a velocity as loud as
- *  SoundFont's and SFZ's default curve, (v ÷ 127)², has it. */
+ *  SoundFont's and SFZ's default curve, (v ÷ 127)², has it — each up to where
+ *  the next begins, so that velocity layers meet. */
 function keyRange(lo, hi, vlo, vhi) {
   const edge = (k) => clamp(Math.round(0x5000 + ((k - 60) * 4096) / 12), 0, 0xffff);
-  const vol = (v) => Math.round(63 * (v / 127) ** 2);
-  return [lo <= 0 ? 0 : edge(lo - 0.5), hi >= 127 ? 0xffff : edge(hi + 0.5) - 1, vlo <= 1 ? 0 : vol(vlo), vhi >= 127 ? 63 : vol(vhi)];
+  const from = (v) => Math.round(ZONE_VOL_MAX * ((v - 0.5) / 127) ** 2);   // the first volume of velocity v
+  return [lo <= 0 ? 0 : edge(lo - 0.5), hi >= 127 ? 0xffff : edge(hi + 0.5) - 1,
+    vlo <= 1 ? 0 : from(vlo), vhi >= 127 ? ZONE_VOL_MAX : Math.max(from(vhi + 1) - 1, vlo <= 1 ? 0 : from(vlo))];
 }
 
 /** An SFZ key: a number, or a note's name (c4 = 60). */

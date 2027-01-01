@@ -125,14 +125,14 @@
         check("…and the glyph is not blank", in24.split("|")[1].trim().length > 0);
 
         // ── the gating rectangle is editable at last ──
-        // It reads in note volumes (0…255) over the record's 0…63: a typed 66
-        // is in step 16 (64…67), so the record takes 16 and the field 64.
+        // It is in note volumes, 0…255, each of them: 66 is step 16 of the
+        // record's and two volumes more, which the IPit entry holds.
         check("velocity range reads 0…255", nums(0)[4].value === "0" && nums(0)[5].value === "255");
         nums(0)[4].value = "66";             // volStart
         fire(nums(0)[4]);
         await sleep(20);
-        check("velocity floor edits", layers()[0].volStart === 16);
-        check("…and shows its step's first volume", nums(0)[4].value === "64");
+        check("velocity floor edits", layers()[0].volStart === 16 && layers()[0].vLo === 2);
+        check("…and shows what was typed", nums(0)[4].value === "66");
 
         // ── duplicate is LINKED: one more layer on the SAME sub-instrument ──
         const countBefore = layers().length;
@@ -141,7 +141,7 @@
         await sleep(30);
         check("duplicate adds a layer", layers().length === countBefore + 1);
         check("…pointing at the same sub-instrument", layers()[1].instIdx === childBefore);
-        check("…carrying the source's settings", layers()[1].volStart === 16);
+        check("…carrying the source's settings", layers()[1].volStart === 16 && layers()[1].vLo === 2);
         check("…and the row is badged as linked", !!rows()[0].querySelector(".meta-link"));
 
         // ── reorder: a drag handle, where the ▲ ▼ buttons used to be ──

@@ -23,7 +23,7 @@ import { tuningFrom, notationFrom, Drums } from "./tuning.js";
 import { NOTA_SLOTS, buildNotaPayload } from "../doc/notation.js";
 import { mulberry32, keyedRandom } from "./stdlib.js";
 import { chordLine } from "./chordline.js";
-import { FM_MAX_OPERATORS, META_MAX_LAYERS, FM_WORD_OSC, FM_WORD_MOD, FM_WORD_FB, FmOp } from "../../core/engine/inst.js";
+import { FM_MAX_OPERATORS, META_MAX_LAYERS, FM_WORD_OSC, FM_WORD_MOD, FM_WORD_FB, FmOp, volLow, volHigh, ZONE_VOL_MAX } from "../../core/engine/inst.js";
 import { minifloatFromDouble } from "../../core/engine/minifloat.js";
 import { encodeOplPatch, OPL_KIND_OPERATORS } from "../../core/engine/opl.js";
 import { encodePsgPatch } from "../../core/engine/psg.js";
@@ -463,14 +463,15 @@ export class Score {
   }
 
   /**
-   * A volume range → [low, high] in the RECORD's units, 0…63 (instrument data
-   * is format-neutral, file format §5.1). It is written in the song's volume
-   * units: 0…63 in a format-2 song, 0…255 in a format-3 one, where a volume v
-   * is gated as v >> 2 — so each end is the step its volume falls in, as the
-   * Layers tab reads it (doc/velaxis.js).
+   * A volume range → its first and last volume, 0…255, as a layer or an
+   * operator answers them in a song of either cell (inst.js volInRange). It is
+   * written in the song's volume units: 0…255 in a format-3 song, and there
+   * taken as it stands; 0…63 in a format-2 one, each a step of four. TML 1
+   * settles each end on the step it falls in, as it always has — its bytes are
+   * a promise.
    */
   volRange(v, what) {
-    if (v === undefined) return [0, 63];
+    if (v === undefined) return [0, ZONE_VOL_MAX];
     let lo, hi;
     if (v instanceof Range) { lo = v.from; hi = v.inclusive ? v.to : v.to - 1; }
     else {
@@ -480,7 +481,8 @@ export class Score {
     }
     const max = this.volMax;
     if (lo < 0 || hi > max || hi < lo) throw fail(`${what} is a range within 0…${max}`);
-    return this.wide ? [lo >> 2, hi >> 2] : [lo, hi];
+    if (!this.wide) return [volLow(lo), volHigh(hi)];
+    return this.version >= 2 ? [lo, hi] : [volLow(lo >> 2), volHigh(hi >> 2)];
   }
 
   layerOf(v, what) {

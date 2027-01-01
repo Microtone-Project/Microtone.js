@@ -36,6 +36,7 @@
 
 #define MOD_HEADER 8
 #define MOD_ITEM 16
+#define MOD_ITEM_VOL8 0x01      /* an item's byte 5: its volumes are whole ones, 0…255 */
 
 /* ── the section ── */
 
@@ -108,6 +109,13 @@ void te_set_mods(TaudEngine *e, const uint8_t *s, size_t len, const uint8_t *nam
             it->noteHi = (uint16_t)rd16(p + 12);
             it->volLo = p[14];
             it->volHi = p[15];
+            it->vLo = it->vHi = 0;
+            if ((p[5] & MOD_ITEM_VOL8) != 0) {
+                it->vLo = it->volLo & 3;
+                it->volLo >>= 2;
+                it->vHi = 3 - (it->volHi & 3);
+                it->volHi >>= 2;
+            }
             /* An item of a kind this engine does not know is passed over; a
              * condition on a source it does not know never holds (mod_value),
              * and a route from one is no route. */
@@ -148,11 +156,12 @@ static int mod_value(const TaudEngine *e, int vi, const TaudModItem *it, int rel
 
 static bool in_scope(const TaudModItem *it, double note, int vol)
 {
-    return note >= it->noteLo && note < it->noteHi + 1 && vol >= it->volLo && vol <= it->volHi;
+    return note >= it->noteLo && note < it->noteHi + 1 &&
+        te_vol_in_range(vol, it->volLo, it->vLo, it->volHi, it->vHi);
 }
 
 /* Does instrument instId, a layer or a release instrument, sound a note of
- * lane vi at this pitch and volume (0…63)? An instrument with a trigger never
+ * lane vi at this pitch and volume (0…255)? An instrument with a trigger never
  * sounds with a note. */
 bool te_mod_sounds(const TaudEngine *e, int vi, int instId, double note, int vol, int relVel)
 {

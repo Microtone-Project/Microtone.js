@@ -1339,23 +1339,27 @@ mods = M._zone_velocity_atten_mods
 json.dumps({
     "fwd": [d.fwd[v] for v in (127, 100, 64, 32)],
     "gu": [gu.fwd[v] for v in (127, 100, 64, 32)],
-    "repMonotone": all(ax.rep[x] <= ax.rep[x + 1] for ax in (d, gu) for x in range(63)),
+    "repMonotone": all(ax.rep[x] <= ax.rep[x + 1] for ax in (d, gu) for x in range(255)),
     "gaps": gaps(d) + gaps(gu),
+    "own": all((r := ax.vrange(v, v)) is None or r[0] <= ax.fwd[v] <= r[1] for ax in (d, gu) for v in range(9, 128)),
+    "every": [v for v in range(1, 128) if gu.vrange(v, v) is None],
     "none": mods([], [], [], []),
     "inst": mods([], [(*V, 800, 0, 0)], [], []),
     "instThenPreset": mods([], [(*V, 800, 0, 0)], [], [(*V, 100, 0, 0)]),
     "presetOnly": mods([], [], [], [(*V, 100, 0, 0)]),
     "flat": mods([(*V, 0, 0, 0)], [], [], []),
     "shadowed": mods([], [], [(*V, 50, 0, 0)], [(*V, 100, 0, 0)]),
-    "cc": M._gain_to_v6(63 * M._cc_gain(100) * M._cc_gain(127)),
+    "cc": M._gain_to_v8(255 * M._cc_gain(100) * M._cc_gain(127)),
     "boost": META_GAIN[atten_cb_to_octet(-60)],
     "unity": atten_cb_to_octet(0),
 })`));
-  assert.deepEqual(r.fwd, [63, 39, 16, 4],
-    "63 x (vel/127)^2 — the SF2 default 960 cB concave curve; velocity 64 is 12 dB down, not 6");
-  assert.deepEqual(r.gu, [63, 42, 20, 6], "GeneralUser's own 800 cB curve is shallower");
+  assert.deepEqual(r.fwd, [255, 158, 65, 16],
+    "255 x (vel/127)^2 — the SF2 default 960 cB concave curve; velocity 64 is 12 dB down, not 6");
+  assert.deepEqual(r.gu, [255, 171, 81, 26], "GeneralUser's own 800 cB curve is shallower");
   assert.ok(r.repMonotone, "a louder note volume never stands for a softer velocity");
   assert.deepEqual(r.gaps, [], "velocity-adjacent zones meet on the axis without gap or overlap");
+  assert.ok(r.own, "a zone of one velocity holds the volume that velocity is written at");
+  assert.ok(r.every.every((v) => v <= 13), `velocities that share a volume with a louder one: ${r.every}`);
   // SF2 §9.5.1's modulator rules: the instrument replaces the default, the
   // preset adds to whatever the instrument left, and a preset-global modulator
   // identical to a preset-local one is replaced by it.
@@ -1365,7 +1369,7 @@ json.dumps({
   assert.deepEqual(r.presetOnly, [[1060, 0x0502, 0]], "…to the default's, if the instrument left it alone");
   assert.deepEqual(r.flat, [], "amount 0: velocity-insensitive");
   assert.deepEqual(r.shadowed, [[1060, 0x0502, 0]], "a local preset modulator shadows its global twin");
-  assert.equal(r.cc, 39, "CC7 100 is (100/127)^2 through the same curve, not 100/127");
+  assert.equal(r.cc, 158, "CC7 100 is (100/127)^2 through the same curve, not 100/127");
   assert.ok(Math.abs(r.boost - 1.995) < 0.01, `a negative attenuation is a +6 dB boost (${r.boost})`);
   assert.equal(r.unity, 159);
 });
@@ -1381,7 +1385,7 @@ def song(starts):
     s.channels = [M._ChState() for _ in range(16)]
     for ch, start in starts:
         n = M.Note(ch, 60, 100, start, ('m', 0, 0), 0.0)
-        n.end_ft, n.slot, n.vol8, n.vol6 = start + 5, 1, 200, 50
+        n.end_ft, n.slot, n.vol8 = start + 5, 1, 200
         s.notes.append(n)
     s.notes.sort(key=lambda n: n.start_ft)
     s.tempo_ft, s.tempo_bpm = [0, 24], [120.0, 150.0]
@@ -1414,7 +1418,7 @@ out = {}
 for label, ik, key in (("snare", ('d', 0), 40), ("horns", ('m', 0, 60), 54)):
     sf = M.parse_sf2('/gu.sf2')
     nv = M.key_to_noteval(key)
-    layers = M.build_presets(sf, [ik], {ik: {(nv, x): 1 for x in range(64)}}, None, {}, 4)[ik][1]
+    layers = M.build_presets(sf, [ik], {ik: {(nv, x): 1 for x in range(256)}}, None, {}, 4)[ik][1]
     sf.close()
     ref = M.parse_sf2('/gu.sf2')                  # unmerged: build_presets merged its own
     raw = M.resolve_preset(ref, ik, None)[1]
@@ -1422,7 +1426,7 @@ for label, ik, key in (("snare", ('d', 0), 40), ("horns", ('m', 0, 60), 54)):
     zones = [z for z in M.merge_stereo_zones(list(raw)) if z.keylo <= key <= z.keyhi]
     ref.close()
     same, err = 0, []
-    for x in range(1, 64):
+    for x in range(1, 256):
         vel = axis.rep[x]
         want = {z.sample.index: -M._zone_atten_at(z, vel) / 10 for z in zones if z.vello <= vel <= z.velhi}
         got = {}
@@ -1430,18 +1434,18 @@ for label, ik, key in (("snare", ('d', 0), 40), ("horns", ('m', 0, 60), 54)):
             p = next((p for p in ti.patches
                       if p.rect[0] <= nv <= p.rect[1] and p.rect[2] <= x <= p.rect[3]), None)
             if p:
-                got[p.zone.sample.index] = (20 * math.log10(x / 63) + 20 * math.log10(
+                got[p.zone.sample.index] = (20 * math.log10(x / 255) + 20 * math.log10(
                     META_GAIN[atten_cb_to_octet(p.zone.atten_cb)]))
         if sorted(got) == sorted(want):
             same += 1
-            if vel >= 17:                         # below, the 6-bit floor (-36 dB) rules
+            if vel >= 17:                         # below, a band's one correction spans many dB
                 err += [abs(got[s] - want[s]) for s in got]
     out[label] = {"same": same, "mean": sum(err) / len(err), "max": max(err),
                   "layers": len(layers)}
 json.dumps(out)`));
       for (const [label, s] of Object.entries(r)) {
         assert.ok(s.layers > 1, `${label}: premise — the key is layered (${s.layers} layers)`);
-        assert.equal(s.same, 63, `${label}: every note volume sounds the SoundFont's samples`);
+        assert.equal(s.same, 255, `${label}: every note volume sounds the SoundFont's samples`);
         assert.ok(s.mean < 0.3, `${label}: mean level error ${s.mean.toFixed(2)} dB`);
         assert.ok(s.max < 1.5, `${label}: worst level error ${s.max.toFixed(2)} dB`);
       }
@@ -1491,11 +1495,9 @@ test("midi2taud writes the volume the SoundFont plays a velocity at (skips witho
         }
       }
     }
-    // A format-3 note volume is 0…255, kept inside the 6-bit step the zones gate
-    // on (v >> 2: the old 6, 20, 42 and 63): 255 × (vel/127)^(1600/960).
+    // 255 × (vel/127)^(1600/960), to the nearest volume in decibels.
     assert.deepEqual(vols.sort((a, b) => a - b), [26, 81, 171, 255],
-      "255 x (vel/127)^(1600/960), each inside its 6-bit step — not the linear curve");
-    assert.deepEqual(vols.map((v) => v >> 2), [6, 20, 42, 63], "the zones' steps, as before");
+      "255 x (vel/127)^(1600/960) — not the linear curve");
     assert.deepEqual(lane, [158], "CC7 100 is M $9E00 of 255: (100/127)^2, not 100/127");
   });
 

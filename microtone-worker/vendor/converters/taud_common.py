@@ -3122,6 +3122,8 @@ IXMP_VER_F = 0x08            # has filter envelope block
 IXMP_VER_PITCH = 0x10        # has pitch envelope block ('P')
 IXMP_VER_S = 0x20            # has stereo/surround channel block ('s')
 IXMP_VER_FALLBACK = 0x40     # a fallback patch: sounds only where no ordinary one does
+# …and its byte 23's bit 7: the volume range is 0..255, not 0..63 in steps of four.
+IXMP_VOL8 = 0x80
 IXMP_VER_X = 0x80            # has extra-base-info block
 
 # 's' block channel modes (low nibble of the count/mode byte).
@@ -3312,7 +3314,7 @@ def encode_ixmp_patch(p: dict) -> bytes:
 
     Common keys (numeric; defaults applied for missing optionals):
         pitch_start, pitch_end        : Taud 4096-TET noteVal (Uint16)
-        volume_start, volume_end      : 0..63 (Uint8)
+        volume_start, volume_end      : note volumes 0..255, both inside (default: all)
         sample_ptr                    : Uint32 (sample bin offset)
         sample_length                 : Uint16
         play_start, loop_start, loop_end : Uint16
@@ -3341,8 +3343,12 @@ def encode_ixmp_patch(p: dict) -> bytes:
     """
     pitch_start = max(0, min(0xFFFF, int(p['pitch_start'])))
     pitch_end   = max(0, min(0xFFFF, int(p['pitch_end'])))
-    vol_start   = max(0, min(63,     int(p.get('volume_start', 0))))
-    vol_end     = max(0, min(63,     int(p.get('volume_end', 63))))
+    vol_start   = max(0, min(255,    int(p.get('volume_start', 0))))
+    vol_end     = max(0, min(255,    int(p.get('volume_end', 255))))
+    # Steps of four volumes, 0..63, wherever they say it all: what every player reads.
+    vol8        = vol_start & 3 != 0 or vol_end & 3 != 3
+    if not vol8:
+        vol_start, vol_end = vol_start >> 2, vol_end >> 2
     sample_ptr  = int(p['sample_ptr']) & 0xFFFFFFFF
     sample_len  = max(0, min(0xFFFF, int(p['sample_length'])))
     play_start  = max(0, min(0xFFFF, int(p.get('play_start', 0))))
@@ -3379,7 +3385,7 @@ def encode_ixmp_patch(p: dict) -> bytes:
         play_start, loop_start, loop_end,
         rate,
         detune,
-        int(p.get('loop_mode', 0))            & 0x07,
+        (int(p.get('loop_mode', 0)) & 0x07) | (IXMP_VOL8 if vol8 else 0),
         int(p.get('default_pan', IXMP_PAN_NO_OVERRIDE))     & 0xFF,
         int(p.get('default_note_volume', IXMP_DNV_NO_OVERRIDE)) & 0xFF,
         int(p.get('vibrato_speed', 0))        & 0xFF,
@@ -3451,7 +3457,8 @@ def encode_ixmp_payload(patches_by_inst: dict) -> bytes:
 def ixmp_rects(payload: bytes) -> dict:
     """An Ixmp payload's {instrument id: [(pitch start, pitch end, volume start, volume
     end, (default pan, sample pointer, detune)) of each patch]}: which notes each patch
-    answers, where it sits, and what it plays."""
+    answers (the volumes 0..255, whichever way it keeps them), where it sits, and what it
+    plays."""
     env = 54                                     # a 'v'/'p'/'f'/'P' block (_encode_env_block)
     out, pos = {}, 0
     while pos + 4 <= len(payload):
@@ -3460,8 +3467,10 @@ def ixmp_rects(payload: bytes) -> dict:
         count = payload[pos + 1] | payload[pos + 2] << 8
         pos += 4
         for _ in range(count):
-            ver, *rect = struct.unpack_from('<BHHBB', payload, pos)
-            rects.append((*rect, (payload[pos + 24], *struct.unpack_from('<I', payload, pos + 7),
+            ver, p0, p1, v0, v1 = struct.unpack_from('<BHHBB', payload, pos)
+            if not payload[pos + 23] & IXMP_VOL8:
+                v0, v1 = v0 * 4, v1 * 4 + 3
+            rects.append((p0, p1, v0, v1, (payload[pos + 24], *struct.unpack_from('<I', payload, pos + 7),
                                   *struct.unpack_from('<h', payload, pos + 21))))
             pos += 31 + (15 if ver & IXMP_VER_X else 0) + env * sum(
                 bool(ver & f) for f in (IXMP_VER_V, IXMP_VER_P, IXMP_VER_F, IXMP_VER_PITCH))

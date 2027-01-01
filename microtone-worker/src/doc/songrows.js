@@ -64,7 +64,7 @@ import { cueInfo, scaleBeat } from "./document.js";
 import { BPM_HI, rowStates, songRows, tempoArg, tempoOfArg, timeOver } from "./songflow.js";
 import { laneModeBlocker } from "./ops.js";
 import { cueInstructionWords } from "../../core/format/taud-parse.js";
-import { emptyPatternBytes, cellStride, foldRowInto, scaleTickArgs, dropNoteColumn, effectScope } from "./patterntools.js";
+import { emptyPatternBytes, cellStride, foldRowInto, scaleTickArgs, dropNoteColumn, effectScope, keyOffTicksOf } from "./patterntools.js";
 
 const PAT_MASK = 0x7fff;
 /** Rows in a pattern — the hard ceiling on any cue's length. */
@@ -132,7 +132,8 @@ function tempiSetBy(cell, wide) {
 }
 
 /** The tick offsets inside its row a cell's own effects name: a note delay
- *  `S $Dx` (and its action, `S $Dxny`, y ticks after it) and a cut `S $Cx`. */
+ *  `S $Dx` (and its action, `S $Dxny`, y ticks after it), a cut `S $Cx` and a
+ *  key-off's delay `^ $ddrr`. */
 function tickOffsetsOf(cell, wide) {
   const out = [];
   for (const s of wide ? [5, 10] : [5]) {
@@ -144,6 +145,8 @@ function tickOffsetsOf(cell, wide) {
     if (kind === 0xc || kind === 0xd) out.push(x);
     if (kind === 0xd && (lo & 0x0f)) out.push(x + (lo & 0x0f));
   }
+  const keyOff = cell.note === 1 ? keyOffTicksOf(cellBytes(cell, wide), 0, wide) : 0;
+  if (keyOff > 0) out.push(keyOff);
   return out;
 }
 
@@ -941,6 +944,10 @@ function delayTicksOf(b, wide) {
   return 0;
 }
 
+/** The tick of its row that a cell image's note column acts on: the note delay's,
+ *  or the one a key-off names with `^ $ddrr`, which holds nothing else back. */
+const eventTicksOf = (b, wide) => delayTicksOf(b, wide) || keyOffTicksOf(b, 0, wide);
+
 const EFFECT_D = 0x0d, EFFECT_E = 0x0e, EFFECT_F = 0x0f, EFFECT_G = 0x10, EFFECT_L = 0x15;
 /** The slides of a level: the note's volume, and what the lane or the song
  *  keeps — lane volume, lane pan and global volume (`N`, `P`, `W`). */
@@ -1458,7 +1465,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
         for (const c of list) {
           const b = bytesAt(c.abs, ch);
           if (b) {
-            cells.push({ i, r, fold: c.fold, since: c.since, b, t: T + c.since + delayTicksOf(b, wide), g,
+            cells.push({ i, r, fold: c.fold, since: c.since, b, t: T + c.since + eventTicksOf(b, wide), g,
               s: rowSpeed[c.abs] ?? 6 });
           }
         }
@@ -1622,7 +1629,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       }
       const sameLane = n && placed.get(n) === lane;
       if (!action && n && !sameLane && n.c.i === c.i && n.c.r === c.r) {
-        const nx = newTickAt(o, n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
+        const nx = newTickAt(o, n.c.r, n.c.fold, eventTicksOf(n.c.b, wide));
         const act = n.sentinel ? SENTINEL_TO_ACTION[n.sentinel] : (nnaOf(cell.bytes[2]) === 2 ? null : nnaOf(cell.bytes[2]));
         if (act !== null && act !== undefined && nx > x) action = [act, nx - x];
       }
@@ -1634,7 +1641,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
       if (e.before && n) {
         const last = rowAt[n.c.g - 1], lo = out[last.i];
         const len = lo.rowTicks?.[last.r] ?? 16, tick = Math.min(MAX_DELAY, len - 1);
-        const nx = newTickAt(out[n.c.i], n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
+        const nx = newTickAt(out[n.c.i], n.c.r, n.c.fold, eventTicksOf(n.c.b, wide));
         const to = newTickAt(out[e.before.c.i], e.before.c.r, e.before.c.fold, delayTicksOf(e.before.c.b, wide));
         const nna = nnaOf(cell.bytes[2]);
         const inOwn = last.i === c.i && last.r === c.r;
@@ -1663,7 +1670,7 @@ function planShortenLanes(song, out, map, { wide, spill, instruments, laneCount,
           const end = endIn ? shadowCell(endIn.i, lane, P.ch, endIn.r) : shadowCell(n.c.i, lane, P.ch, n.c.r);
           if (!noteColumnBusy(end.bytes)) {
             end.bytes[0] = word; end.bytes[1] = 0; end.bytes[2] = 0;
-            const nx = endIn ? endIn.tick : newTickAt(out[n.c.i], n.c.r, n.c.fold, delayTicksOf(n.c.b, wide));
+            const nx = endIn ? endIn.tick : newTickAt(out[n.c.i], n.c.r, n.c.fold, eventTicksOf(n.c.b, wide));
             if (nx > 0) end.endAt = nx; // written with the rest of the cell (endShadowCell)
           }
         }

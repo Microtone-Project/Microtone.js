@@ -71,17 +71,20 @@ export function layerHighFields(value) {
   return { pitchEnd: field, dHi: delta };
 }
 
-/** An editable copy of a decoded layer, its extension included. */
+/** An editable copy of a decoded layer, its extensions included: the pitches'
+ *  and the volume range's (inst.js volInRange). */
 export function copyLayerPitch(dst, src) {
   dst.dDetune = src.dDetune || 0;
   dst.dLo = src.dLo || 0;
   dst.dHi = src.dHi || 0;
+  dst.vLo = src.vLo || 0;
+  dst.vHi = src.vHi || 0;
   return dst;
 }
 
-/** Does any of `layers` reach past what its sixteen bits hold? */
+/** Does any of `layers` say more than its record's fields hold? */
 export function layersExtended(layers) {
-  return layers.some((l) => (l.dDetune || 0) !== 0 || (l.dLo || 0) !== 0 || (l.dHi || 0) !== 0);
+  return layers.some((l) => [l.dDetune, l.dLo, l.dHi, l.vLo, l.vHi].some((x) => (x || 0) !== 0));
 }
 
 /**

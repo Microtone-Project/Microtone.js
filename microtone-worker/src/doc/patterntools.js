@@ -198,6 +198,16 @@ const effectSlots = (wide) => (wide ? [5, 10] : [5]);
 const effectEmpty = (b, o) => b[o] === 0 && b[o + 1] === 0 && b[o + 2] === 0;
 const isNoteDelay = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xd;
 const isNoteCut = (b, o) => b[o] === EFFECT_S && (b[o + 2] >>> 4) === 0xc;
+const isKeyOffDelay = (b, o) => b[o] === EffectOp.OP_CARET;
+/** How many ticks into its row a cell's key-off comes by its own command,
+ *  `^ $ddrr` (a `$dd` over $7F says nothing): 0 without one, or without a
+ *  key-off. A note delay on the row goes before it. */
+export function keyOffTicksOf(b, o, wide) {
+  let ticks = 0;
+  if (b[o] !== 1 || b[o + 1] !== 0) return ticks;
+  for (const s of effectSlots(wide)) if (isKeyOffDelay(b, o + s) && b[o + s + 2] <= 0x7f) ticks = b[o + s + 2];
+  return ticks;
+}
 /** `G` and `L` glide to the row's note, `O` starts it part-way in: meaningless
  *  without that note (base-36 opcodes). */
 const NOTE_BOUND = new Set([0x10, 0x15, 0x18]);
@@ -212,7 +222,8 @@ const RUNS_ON_NOTE = new Set([0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x
 /**
  * Fold the cell at `src[sOff]` (a row Shorten drops) into the cell at
  * `dst[dOff]` (the row kept above it), filling only what the kept cell leaves
- * empty — the rules above. `timing` ({tick, rowTicks}) times what moves; without
+ * empty — the rules above. A `^ $ddrr` goes with its key-off, on the tick it named,
+ * and nowhere without it. `timing` ({tick, rowTicks}) times what moves; without
  * it nothing is. A timing may instead give `since` and `scale` (Shorten's
  * "speed, then BPM", item 423): the dropped row began `since` OLD ticks into
  * the kept row, and an old tick is `scale` new ones — every tick offset the row
@@ -251,7 +262,8 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   const noteMoves = srcNote && !dstNote && !skipNote && !asAction;
   // The src row's own delay: where in it its note sounded.
   const srcDelay = delaySlot(src, sOff, wide);
-  const srcX = srcDelay >= 0 ? src[sOff + srcDelay + 2] & 0x0f : 0;
+  const keyOffX = keyOffTicksOf(src, sOff, wide);
+  const srcX = (srcDelay >= 0 ? src[sOff + srcDelay + 2] & 0x0f : 0) || keyOffX;
 
   if (noteMoves) {
     if (timing && !srcSentinel && at(srcX) > 0 && delaySlot(dst, dOff, wide) < 0) {
@@ -324,6 +336,7 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
   const repeated = slots.some((s) => repeats(dst, dOff + s));
   const carried = slots
     .filter((s) => !effectEmpty(src, sOff + s) && !(repeated && repeats(src, sOff + s)) &&
+      !(isKeyOffDelay(src, sOff + s) && !(noteMoves && srcSentinel === 1)) &&
       !(noteOut && effectScope(src[sOff + s], src[sOff + s + 2], src[sOff + s + 1]) === "note") &&
       !(noteLost && (isNoteDelay(src, sOff + s) ||
         (!srcSentinel && NOTE_BOUND.has(src[sOff + s])))))
@@ -333,11 +346,14 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
         e[2] = 0xd0 | Math.min(at(srcX), maxTick);          // delayed to its tick
       } else if (timing && isNoteCut(src, sOff + s)) {
         e[2] = 0xc0 | Math.min(at(e[2] & 0x0f), maxTick);   // cut on its tick
+      } else if (timing && isKeyOffDelay(src, sOff + s) && keyOffX > 0 && e[2] <= 0x7f) {
+        e[2] = Math.min(at(e[2]), timing.rowTicks - 1, 0x7f); // let go on its tick
       }
       return e;
     });
   // A moved note without a delay of its own needs one to sound on its tick.
-  const delay = timing && noteMoves && srcDelay < 0 && tick > 0
+  // (A key-off with a `^` has said its own.)
+  const delay = timing && noteMoves && srcDelay < 0 && keyOffX === 0 && tick > 0
     ? [EFFECT_S, 0x00, 0xd0 | Math.min(tick, maxTick)] : null;
   // A delay slot the kept row already has (with nothing to delay) takes the time.
   const dstDelay = noteMoves ? delaySlot(dst, dOff, wide) : -1;
@@ -348,10 +364,10 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
     if (list.length) moved = true;
     return true;
   };
-  if (dstDelay >= 0 && (delay || srcDelay >= 0)) {
+  if (dstDelay >= 0 && (delay || srcDelay >= 0 || keyOffX > 0)) {
     const x = delay ? delay[2] & 0x0f : Math.min(at(srcX), maxTick);
     dst[dOff + dstDelay + 2] = 0xd0 | (timing ? x : srcX);
-    place(carried.filter((e) => !(e[0] === EFFECT_S && (e[2] >>> 4) === 0xd)));
+    place(carried.filter((e) => !(e[0] === EFFECT_S && (e[2] >>> 4) === 0xd) && !isKeyOffDelay(e, 0)));
   } else if (!place(delay ? [...carried, delay] : carried)) {
     // No room for all. A lane volume the kept row sets is over when this row
     // sets another; then what the lane or the song keeps (a volume left out
@@ -363,7 +379,7 @@ export function foldCellBytes(dst, dOff, src, sOff, wide, timing = null) {
       for (let k = 0; k < 3; k++) dst[dOff + s + k] = e[k];
       e.done = moved = true;
     }
-    const isDelay = (e) => e[0] === EFFECT_S && (e[2] >>> 4) === 0xd;
+    const isDelay = (e) => (e[0] === EFFECT_S && (e[2] >>> 4) === 0xd) || isKeyOffDelay(e, 0);
     const rest = all.filter((e) => !e.done);
     if (rest.some((e) => e[0] === EffectOp.OP_COLON)) { place(rest); return { moved, left }; } // an argument and its extension: both or neither
     const rank = (e) => (isDelay(e) ? 1 : effectScope(e[0], e[2], e[1]) === "note" ? 2 : 0);
@@ -409,7 +425,7 @@ export function dropNoteColumn(b, o, wide) {
     b[o + 13] = (b[o + 13] & 0x0f) | (blank[13] & 0xf0);
   }
   for (const s of effectSlots(wide)) {
-    if (isNoteDelay(b, o + s) || NOTE_BOUND.has(b[o + s])) {
+    if (isNoteDelay(b, o + s) || isKeyOffDelay(b, o + s) || NOTE_BOUND.has(b[o + s])) {
       b[o + s] = 0; b[o + s + 1] = 0; b[o + s + 2] = 0;
     }
   }
@@ -419,13 +435,19 @@ export function dropNoteColumn(b, o, wide) {
  * Rescale the tick counts of a KEPT row's own effects when a tick changes
  * length (Shorten's "speed, then BPM", item 423: an old tick is `scale` new
  * ones): a note delay `S $Dx`, its action `S $Dxny` (y counts from the
- * delay, so the action keeps its own place: round((x + y) × scale) − x'), and a
- * cut `S $Cx`. Clamped to `maxTick`, the row's last tick. Mutates `b`.
+ * delay, so the action keeps its own place: round((x + y) × scale) − x'), a
+ * cut `S $Cx`, and a key-off's delay `^ $ddrr`. Clamped to `maxTick`, the row's
+ * last tick, but for a key-off put off past the row's end, which never came and
+ * still does not. Mutates `b`.
  */
 export function scaleTickArgs(b, o, wide, scale, maxTick = 15) {
   if (scale === 1) return;
   const top = Math.max(0, Math.min(15, maxTick));
   for (const s of effectSlots(wide)) {
+    if (isKeyOffDelay(b, o + s) && b[o + s + 2] <= 0x7f) {
+      const t = b[o + s + 2] * scale;
+      b[o + s + 2] = t > maxTick + 1 - 1e-6 ? Math.min(Math.ceil(t - 1e-6), 0x7f) : Math.min(Math.round(t), maxTick);
+    }
     if (b[o + s] !== EFFECT_S) continue;
     const kind = b[o + s + 2] >>> 4;
     if (kind !== 0xd && kind !== 0xc) continue;

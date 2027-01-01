@@ -44,12 +44,14 @@
 import { EffectOp, tuningRatioOf, attenGainOf } from "../../core/engine/tables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
 import { minifloatToDouble } from "../../core/engine/minifloat.js";
-import { patchVibratoInherits, patchIsStereo, envPresent, LFO_WAVE, LFO_COMMAND_WIDE, lfoWaveOfCommand } from "../../core/engine/inst.js";
+import {
+  patchVibratoInherits, patchIsStereo, envPresent, LFO_WAVE, LFO_COMMAND_WIDE, lfoWaveOfCommand, volLow, volHigh, ZONE_VOL_MAX,
+} from "../../core/engine/inst.js";
 import { unescapeName } from "../../core/format/names.js";
 import { isDefaultMastering } from "../../core/format/mastering-section.js";
 import { ILUP_RECORD, LOOP_PINGPONG, PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED } from "../../core/format/loops-section.js";
 import { cueInfo } from "../doc/document.js";
-import { narrowedForExport } from "../doc/upgrade.js";
+import { narrowedForExport, widenVolume } from "../doc/upgrade.js";
 import {
   findings, opChar, hex, playedCues, playedRows, median, latin1, vol64, arpSemitones, arpOffsets,
   onTwelveToneGrid, LanePitch, songCommand, loopsIn, settleLoops, takeRest,
@@ -735,24 +737,24 @@ function isRendered(inst) {
   return inst.isMeta || inst.isOpl || inst.isPsg || inst.isFormant;
 }
 
-/** The note volume a trigger resolves its key-map patch at (trigger.c). */
-function defaultVolume(inst) {
-  const dnv = inst.defaultNoteVolume & 0xff;
-  return dnv === 0 ? 63 : Math.trunc((dnv * 63 + 127) / 255);
-}
+/** The note volume an instrument gives a note without one, 0…255: what its
+ *  key-map patch is found by (trigger.c)… */
+const defaultVolume = (inst) => (inst.defaultNoteVolume & 0xff) || ZONE_VOL_MAX;
+/** …and the IT volume that stands for it. */
+const default64 = (inst) => vol64({ vol: Math.trunc((defaultVolume(inst) * 63 + 127) / 255) });
 
 /**
  * The volume bands of an instrument's key map: the volume axis cut wherever
  * a patch's range starts or ends, adjacent bands that choose the same patch
- * for every key merged again. One band ({0…63}) when nothing is split.
+ * for every key merged again. One band ({0…255}) when nothing is split.
  */
 function volumeBands(inst) {
   const patches = inst.extraPatches;
-  if (patches === null || patches.length === 0) return [{ lo: 0, hi: 63 }];
-  const cuts = new Set([0, 64]);
+  if (patches === null || patches.length === 0) return [{ lo: 0, hi: ZONE_VOL_MAX }];
+  const end = ZONE_VOL_MAX + 1, cuts = new Set([0, end]);
   for (const p of patches) {
-    cuts.add(clamp(p.volumeStart, 0, 64));
-    cuts.add(clamp(p.volumeEnd + 1, 0, 64));
+    cuts.add(clamp(volLow(p.volumeStart, p.vLo), 0, end));
+    cuts.add(clamp(volHigh(p.volumeEnd, p.vHi) + 1, 0, end));
   }
   const edges = [...cuts].sort((a, b) => a - b);
   const bands = [];
@@ -1076,7 +1078,9 @@ function writeSong(doc, songIndex, opts) {
   let lfoLost = 0;   // waveforms beside an effect that IT had no room for
   const rounded = () => { counts.rounded++; };
   const referenced = new Set();
-  const triggers = new Map();      // slot → [{note, vol}]
+  const triggers = new Map();      // slot → [{note, vol}], vol 0…255
+  /** The volume a cell sets, 0…255. */
+  const setVolume = (cell) => cell.vol8 ?? widenVolume(cell.vol);
   const chnPan = new Array(IT_CHANNELS).fill(null), CENTRE = 32;      // …the header's where a lane opens with none
   // `pan` is the pan IT's channel holds (6-bit; null = unknown): IT keeps a
   // channel's pan from note to note, so a pan SET restating it says nothing.
@@ -1088,7 +1092,7 @@ function writeSong(doc, songIndex, opts) {
   // its axis, IT from its channel pan, and IT's pans replace the sounding
   // voice's, offset and all.
   const state = Array.from({ length: lanes }, () => ({
-    slot: 0, vol: 63, pan: CENTRE, axis: CENTRE, apart: false, shift: 0, note: 0, lostOffset: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
+    slot: 0, vol: ZONE_VOL_MAX, pan: CENTRE, axis: CENTRE, apart: false, shift: 0, note: 0, lostOffset: 0, mem: { d: 0, ef: 0, g: 0, k: 0, l: 0 },
     slide: 0,              // IT's memory for E, F and G
     goal: null, debt: new GlideDebt(),     // a glide's note, and what of it had no room
     scale: 1, rest: 0,     // Amiga slides: the sample's tuning, and what rounding a slide left
@@ -1225,11 +1229,11 @@ function writeSong(doc, songIndex, opts) {
         } else if (cell.note === NOTE_CUT) { st.goal = null; st.debt.drop(false); }
         if (cell.note >= 0x20 && !stopsShort) {
           const inst = doc.instruments[st.slot];
-          const vol = cell.volEff === SEL_SET ? cell.vol
+          const vol = cell.volEff === SEL_SET ? setVolume(cell)
             : cell.inst !== 0 ? defaultVolume(inst) : st.vol;
           // The IT volume it stands for, kept from the wide SET where there is one.
           const v64 = cell.volEff === SEL_SET ? vol64(cell)
-            : cell.inst !== 0 ? vol64({ vol: defaultVolume(inst) }) : st.v64;
+            : cell.inst !== 0 ? default64(inst) : st.v64;
           it.taudNote = named;
           it.slot = st.slot;
           it.vol = vol;
@@ -1263,9 +1267,9 @@ function writeSong(doc, songIndex, opts) {
         else if (cell.note === NOTE_FAST_FADE) { it.note = IT_NOTE_CUT; counts.fastFade++; }
         if (cell.inst !== 0 && cell.note < 0x20) {
           st.vol = defaultVolume(doc.instruments[cell.inst]);
-          st.v64 = vol64({ vol: st.vol });
+          st.v64 = default64(doc.instruments[cell.inst]);
         }
-        if (cell.volEff === SEL_SET && cell.note < 0x20) { st.vol = cell.vol; st.v64 = vol64(cell); }
+        if (cell.volEff === SEL_SET && cell.note < 0x20) { st.vol = setVolume(cell); st.v64 = vol64(cell); }
         if (glides.ticks[c][r] > 0) follow(st, it, cell, starts[r], glides.ticks[c][r]);
 
         for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
@@ -1458,7 +1462,7 @@ function writeSong(doc, songIndex, opts) {
   for (const slot of slots) {
     const inst = doc.instruments[slot];
     const rendered = isRendered(inst);
-    const bands = rendered ? [{ lo: 0, hi: 63 }] : volumeBands(inst);
+    const bands = rendered ? [{ lo: 0, hi: ZONE_VOL_MAX }] : volumeBands(inst);
     const evs = triggers.get(slot) ?? [];
     const byBand = bands.map(() => []);
     for (const e of evs) byBand[bandOf(bands, e.vol)].push(e.note);
@@ -1624,7 +1628,7 @@ function writeSong(doc, songIndex, opts) {
             if (it.inst !== 0 || entry !== held) {
               // A new instrument number sets the sample's default volume; a
               // bare note in Taud kept the lane's, so the volume column says so.
-              if (it.inst === 0 && it.vc < 0) it.vc = it.v64 ?? Math.min(64, it.vol >= 63 ? 64 : it.vol);
+              if (it.inst === 0 && it.vc < 0) it.vc = it.v64 ?? vol64({ vol: it.vol >> 2 });
               it.inst = entry.number;
             }
             held = entry;
@@ -1701,7 +1705,7 @@ function writeSong(doc, songIndex, opts) {
         .sort((a, b) => Math.abs(a.note - m) - Math.abs(b.note - m) || b.vol - a.vol)
         .filter((e) => !seen.has(`${e.note}:${e.vol}`) && seen.add(`${e.note}:${e.vol}`))
         .slice(0, 4);
-      if (tries.length === 0) tries.push({ note: Math.round(m), vol: 63 });
+      if (tries.length === 0) tries.push({ note: Math.round(m), vol: ZONE_VOL_MAX });
       let pick = tries[0], b = null;
       for (const t of tries) {
         pick = t;

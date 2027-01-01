@@ -24,7 +24,7 @@ import {
   duplicateLayer, removeLayer, moveLayer, patchLayer,
   linkCount, clampDetune, clampLayerPitch, fixedPitchFields, META_MAX_LAYERS,
 } from "../../doc/metaedit.js";
-import { VEL_SHOWN_MAX, velShown, velStored } from "../../doc/velaxis.js";
+import { layerVel, layerVelFields, velTyped } from "../../doc/velaxis.js";
 import { volEnvMaxOf } from "../../doc/volenv.js";
 import { VIB_FADE_TIME, VIB_FADE_DEPTH, vibFadeMode, vibFadePair, switchVibFade } from "../../doc/autovib.js";
 import {
@@ -44,6 +44,7 @@ import { planDuplicateInstruments } from "../../doc/bankmerge.js";
 import { showNotice, showAlert } from "../components/modal.js";
 import { showModal } from "../components/modal.js";
 import { AdvancedZoneEditor } from "./instadvanced.js";
+import { ZoneLive, paintZoneDots, volumeY, zoneSpan, mapGrip, mapHeight, ZONES_H, zonePrefs, saveZonePrefs } from "../zonemap.js";
 import { TOTAL_VOICES } from "../../../core/engine/constants.js";
 import { Lamp, liveBrightnessByKey } from "../lamp.js";
 import { showImportInstruments, importFromSf2 } from "../popups/importinst.js";
@@ -102,7 +103,7 @@ import {
 import { SURROUND_STEREO, SURROUND_SPATIAL } from "../../../core/engine/spatial.js";
 import { t } from "../i18n.js";
 import { setIconLabel } from "../icons.js";
-import { uiDpr } from "../zoom.js";
+import { uiDpr, toLayout } from "../zoom.js";
 import { INTN_FOURCC } from "../../../core/format/inst-notation-section.js";
 import { IREL_FOURCC, IREL_KEY, IREL_LIVE } from "../../../core/format/release-section.js";
 import { IMOD_FOURCC } from "../../../core/format/inst-mod-section.js";
@@ -209,6 +210,12 @@ export class InstrumentsView {
     this.envAxis = new EnvAxis(); // the envelope graph's log map + zoom (envgraph.js)
     this.advanced = false; // Advanced Edit (Ixmp patch editor, item 49b) active
     this.advEditor = new AdvancedZoneEditor(this);
+    this.zoneLive = new ZoneLive(); // the Zones tab's lit zones and dots
+    // …and its map's height, one for this view and the layers laid open in it
+    const { zonesHeight } = zonePrefs();
+    this.zoneSize = { h: Number.isFinite(zonesHeight) ? zonesHeight : ZONES_H };
+    this.rootView = this;   // what a laid-open layer's editor is drawn in
+    this._flatViews = [];   // the editors laid open in this one (layerEditor)
     this.mixing = new MixingPanel(this); // the Mixing tab (item 217)
     this.lamps = new Map(); // slot -> Lamp (item 169); outlives refresh() rebuilds
     this._lampLastMs = 0;
@@ -780,6 +787,7 @@ export class InstrumentsView {
   drawPanel() {
     const doc = this.store.doc;
     if (!doc) return;
+    this._flatViews = [];
     if (this._empty) {
       this.tabBar.hidden = true;
       this.panel.classList.remove("adv-active");
@@ -1656,7 +1664,8 @@ export class InstrumentsView {
     const live = this._fadeoutLive;
     if (!live || !live.row.isConnected) return;
     const audio = this.store.audio;
-    const playing = !!audio?.isPlaying();
+    // Asked only while it sounds: a dozen layers laid open are a dozen of these.
+    const playing = !!audio?.isPlaying() && audio.getSoundingVoices(live.slot).length > 0;
     if (playing) audio.requestInvertMask(live.slot);
     const states = playing ? audio.getFadeoutState(live.slot) : [];
     const pick = states.find((f) => !f.released) ?? states[0] ?? null;
@@ -2348,24 +2357,32 @@ export class InstrumentsView {
       : t("inst.zonesInfoN", { n: visibleCount });
     this.panel.appendChild(head);
     const canvas = document.createElement("canvas");
-    canvas.className = "wave-canvas";
-    this.panel.appendChild(canvas);
+    canvas.className = "wave-canvas zones-map";
+    const grip = mapGrip(t("adv.mapGripTitle"), {
+      usual: ZONES_H,
+      height: () => parseFloat(canvas.style.height),
+      set: (h) => { this._zoneDragH = mapHeight(h, this.right.clientHeight); this.drawZones(); },
+      done: () => this.keepZoneHeight(grip),
+    });
+    this.panel.append(canvas, grip);
     this.zoneCanvas = { canvas, inst };
+    this._zoneDragH = null;
     this.drawZones();
   }
 
-  /** The zones the selected instrument's sounding voices play, as
-   *  "samplePtr:sampleLength" keys (an Ixmp patch is known by its sample). */
-  zoneLiveKeys() {
-    const audio = this.store.audio;
-    const liveKeys = new Set();
-    if (!audio) return liveKeys;
-    for (let vi = 0; vi < TOTAL_VOICES; vi++) {
-      if (audio.getVoiceActive(vi) && audio.getVoiceInstrument(vi) === this.selected) {
-        liveKeys.add(`${audio.getVoiceSamplePtr(vi)}:${audio.getVoiceSampleLength(vi)}`);
-      }
+  /** The grip came up: the height is every open zone map's from now on. The
+   *  other layers' maps wait for this, as one that grew above the grip would
+   *  carry it off from under the pointer; the pane scrolls by as much. */
+  keepZoneHeight(grip) {
+    if (this._zoneDragH === null) return;
+    this.zoneSize.h = this._zoneDragH;
+    this._zoneDragH = null;
+    saveZonePrefs({ zonesHeight: this.zoneSize.h });
+    const at = grip.getBoundingClientRect().top;
+    for (const v of this.rootView.openViews()) {
+      if (v.zoneCanvas?.canvas.isConnected) v.drawZones();
     }
-    return liveKeys;
+    this.right.scrollTop += toLayout(grip.getBoundingClientRect().top - at);
   }
 
   drawZones() {
@@ -2373,7 +2390,7 @@ export class InstrumentsView {
     const { canvas, inst } = this.zoneCanvas;
     const dpr = uiDpr();
     const w = Math.max(200, this.right.clientWidth - 20);
-    const h = 260;
+    const h = mapHeight(this._zoneDragH ?? this.zoneSize.h, this.right.clientHeight);
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     canvas.style.width = w + "px";
@@ -2386,18 +2403,17 @@ export class InstrumentsView {
     const patches = inst.extraPatches ?? [];
     const shadowIdx = baseStereoPatchIndex(inst);
     const X = (noteVal) => (noteVal / 0xffff) * w;
-    const Y = (vol) => h - (vol / 63) * h;
+    const Y = volumeY(h);
 
-    const liveKeys = this.zoneLiveKeys();
-    this._zoneLiveKey = [...liveKeys].join();
+    const lit = this.zoneLive.read(this.store.audio, this.selected);
+    this._zoneLiveSig = lit.sig;
 
     patches.forEach((p, i) => {
       if (i === shadowIdx) return; // item 180 — not a real zone
       const x = X(patchLow(p)); // values, extension and all (§9.18)
-      const y = Y(p.volumeEnd);
       const pw = Math.max(X(rangeTop(patchHigh(p))) - x, 2);
-      const ph = Math.max(Y(p.volumeStart) - y, 2);
-      const live = liveKeys.has(`${p.samplePtr}:${p.sampleLength}`);
+      const { y, h: ph } = zoneSpan(p, Y);
+      const live = lit.keys.has(`${p.samplePtr}:${p.sampleLength}`);
       ctx.globalAlpha = live ? 0.55 : 0.35;
       ctx.fillStyle = live ? C.playCursor : `hsl(${(i * 47) % 360} 50% 55%)`;
       ctx.fillRect(x, y, pw, ph);
@@ -2414,6 +2430,7 @@ export class InstrumentsView {
         ctx.fillText(`${rangeToStr(...rangeEnds(patchLow(p), patchHigh(p)))}${tag}`, x + 2, y + 11);
       }
     });
+    paintZoneDots(ctx, C.live, lit.dots, X, Y, w, h);
   }
 
   /** Commit a new layer array for metainstrument `slot`. Structural edits
@@ -2508,23 +2525,19 @@ export class InstrumentsView {
 
   /**
    * One bound of a volume gate — a layer's, an operator's or (through the
-   * Advanced tab) an Ixmp patch's — shown in note-volume units (0…255) over
-   * the record's 0…63 (doc/velaxis.js): the low bound reads the first volume
-   * of its step, the high bound the last, and ∓ moves one step (4). A typed
-   * volume settles on the step it falls in, and the field shows that step's
-   * bound at once, whether or not the record changed.
+   * Advanced tab) an Ixmp patch's — in note volumes, 0…255 (doc/velaxis.js).
    */
-  velBoundIn(stored, high, onCommit, title = "", className = "meta-num") {
+  velBoundIn(volume, onCommit, title = "", className = "meta-num") {
     const i = document.createElement("input");
     i.type = "number";
-    i.min = high ? 3 : 0; i.max = high ? VEL_SHOWN_MAX : VEL_SHOWN_MAX - 3; i.step = 4;
-    i.value = velShown(stored, high);
+    i.min = 0; i.max = 255; i.step = 1;
+    i.value = volume;
     if (className) i.className = className;
     if (title) i.title = title;
     i.addEventListener("change", () => {
-      const k = velStored(i.value);
-      i.value = velShown(k, high);
-      onCommit(k);
+      const v = velTyped(i.value, volume);
+      i.value = v;
+      onCommit(v);
     });
     return i;
   }
@@ -2741,10 +2754,10 @@ export class InstrumentsView {
       this.metaPitchIn(layerHigh(entry), (v) => commit(layerHighFields(v)), t("meta.pitchHiTitle"), true),
       rngAnn);
 
-    const velCell = tr.querySelector(".velCell");
+    const velCell = tr.querySelector(".velCell"), [velLo, velHi] = layerVel(entry);
     velCell.append(
-      this.velBoundIn(entry.volStart, false, (v) => commit({ volStart: v }), t("meta.velLoTitle")),
-      this.velBoundIn(entry.volEnd, true, (v) => commit({ volEnd: v }), t("meta.velHiTitle")));
+      this.velBoundIn(velLo, (v) => commit(layerVelFields(v, velHi)), t("meta.velLoTitle")),
+      this.velBoundIn(velHi, (v) => commit(layerVelFields(velLo, v)), t("meta.velHiTitle")));
 
     return { tr, advCell: tr.querySelector(".advCell") };
   }
@@ -2883,6 +2896,7 @@ export class InstrumentsView {
     box.append(head, tabBar, panel);
     this.panel.appendChild(box);
     const view = this.layerEditor(child, tabBar, panel);
+    this._flatViews.push(view);
     view.renderTabs();
     view.drawPanel();
   }
@@ -2897,6 +2911,9 @@ export class InstrumentsView {
       selected: slot, tabBar, panel, advanced: false, selectedNode: 0,
       envAxis: new EnvAxis(), _envSlot: null, _childSelected: null, _childParent: null,
       _fmDraft: null, _gripFocus: null, _gripPending: false,
+      // its own live overlays, never the ones this view last drew
+      _flatViews: [], zoneLive: new ZoneLive(), zoneCanvas: null, envCanvas: null,
+      _psgLive: null, _formantLive: null, _fadeoutLive: null, _lyricsLive: null, _fmVibLive: null,
       // no seat on the meters, and no Mixing tab to draw
       mixing: { render() {}, syncTap() {} },
     });
@@ -3575,33 +3592,41 @@ export class InstrumentsView {
     this.panel.querySelector(".opl-graph")?.replaceWith(oplGraphFrame(f));
   }
 
-  frame() {
-    if (!this.visible) return;
-    if (this.advanced) {
-      this.advEditor.frame();
-    } else {
-      // Every envelope tab, the Pitch/Filter ones included, repaints when its
-      // playheads MOVE — whatever moves them: the song, a note jammed on the
-      // keyboard (the song is not playing then, and the graph used to sit
-      // still until the tab was drawn again), the last voice falling silent.
-      // Nothing sounding, nothing changed, nothing painted.
-      if (this.envCanvas?.canvas.isConnected && envLiveKey(this.envLive()) !== this._envLiveKey) {
-        this.drawEnvGraph();
-      }
-      if (this.tab === "zones" && this.zoneCanvas?.canvas.isConnected &&
-          [...this.zoneLiveKeys()].join() !== this._zoneLiveKey) this.drawZones();
+  /** This view and every editor laid open in it, theirs included. */
+  openViews() {
+    return [this, ...this._flatViews.flatMap((v) => v.openViews())];
+  }
+
+  /** What follows the sound on the open tab. A laid-open layer's editor has a
+   *  tab of its own, so each is asked (frame). */
+  tabFrame() {
+    // Every envelope tab, the Pitch/Filter ones included, repaints when its
+    // playheads MOVE — whatever moves them: the song, a note jammed on the
+    // keyboard (the song is not playing then, and the graph used to sit
+    // still until the tab was drawn again), the last voice falling silent.
+    // Nothing sounding, nothing changed, nothing painted.
+    if (this.envCanvas?.canvas.isConnected && envLiveKey(this.envLive()) !== this._envLiveKey) {
+      this.drawEnvGraph();
     }
+    if (this.tab === "zones" && this.zoneCanvas?.canvas.isConnected &&
+        this.zoneLive.read(this.store.audio, this.selected).sig !== this._zoneLiveSig) this.drawZones();
     // The PSG tab shows the instrument's live overlay while playing, and puts
     // the record's values back once it stops.
-    if (!this.advanced && this.tab === "psg") psgTabFrame(this);
+    if (this.tab === "psg") psgTabFrame(this);
     // The Formant tab likewise shows the vowels S $Afgr gave sounding notes,
     // and the General tab the fadeout Z $Exxx gave them (item 345).
-    if (!this.advanced && this.tab === "formant") formantTabFrame(this);
-    if (!this.advanced && this.tab === "general") this.fadeoutLiveFrame();
+    if (this.tab === "formant") formantTabFrame(this);
+    if (this.tab === "general") this.fadeoutLiveFrame();
     // …and the FM and Easy tabs the operator vibratos S $Apsd gave them.
-    if (!this.advanced && (this.tab === "fm" || this.tab === "fmeasy")) this.fmVibratoLiveFrame();
+    if (this.tab === "fm" || this.tab === "fmeasy") this.fmVibratoLiveFrame();
     // The Lyrics tab marks the syllables being sung (item 280).
-    if (!this.advanced && this.tab === "lyrics") lyricsTabFrame(this);
+    if (this.tab === "lyrics") lyricsTabFrame(this);
+  }
+
+  frame() {
+    if (!this.visible) return;
+    if (this.advanced) this.advEditor.frame();
+    else for (const v of this.openViews()) v.tabFrame();
     if (!this.advanced && this.tab === "mixing") this.mixing.frame();
     else this.mixing.syncTap();
     this.updateLiveDots();

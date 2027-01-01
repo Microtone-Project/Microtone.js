@@ -12,13 +12,15 @@
 // remap must preserve it.
 
 import { CUE_EMPTY, PATTERN_SIZE, TAUD_VERSION, instBinOffset, trimImage } from "../../core/format/taud-const.js";
-import { TaudInst, writePatchesBlob, buildMetaRecord, layerNote } from "../../core/engine/inst.js";
+import {
+  TaudInst, writePatchesBlob, buildMetaRecord, layerNote, volLow, volHigh, ZONE_VOL_MAX,
+} from "../../core/engine/inst.js";
 import { EffectOp } from "../../core/engine/tables.js";
-import { rowVolumeFromDefault, narrowVolAxis } from "./columns.js";
+import { rowVolumeFromDefault, zoneVolAxis } from "./columns.js";
 import { dittoArg } from "./ditto.js";
 import { INST_GOBACK, INST_SKIP, INST_JUMP } from "../../core/engine/state.js";
 import { sampleSpans, BANK_SECTIONS, cueInfo } from "./document.js";
-import { buildPitchExtSection, pitchPatchesOf, pitchTableOf } from "../../core/format/pitch-ext-section.js";
+import { buildPitchExtSection, pitchPatchesOf, tableGroupsOf } from "../../core/format/pitch-ext-section.js";
 import { patchLow, patchHigh, layerLow, layerHigh } from "./pitchedit.js";
 import { buildIxmpSection } from "./bankmerge.js";
 import { regionSpans } from "./sampleregions.js";
@@ -870,9 +872,12 @@ export function planRenumberInstruments(doc, moves, { remapPatterns = false } = 
 const lowOf = (p) => patchLow(p);
 const highOf = (p) => patchHigh(p);
 const SIXTEENTH = 1 / 16;
+// …and its volume range in volumes, 0…255 (inst.js volInRange).
+const softOf = (p) => volLow(p.volumeStart, p.vLo);
+const loudOf = (p) => volHigh(p.volumeEnd, p.vHi);
 
 function patchIsDegenerate(p) {
-  return p.sampleLength <= 0 || highOf(p) < lowOf(p) || p.volumeEnd < p.volumeStart;
+  return p.sampleLength <= 0 || highOf(p) < lowOf(p) || loudOf(p) < softOf(p);
 }
 
 /**
@@ -886,7 +891,7 @@ function patchIsShadowed(p, earlier) {
   const covers = earlier.filter((q) =>
     !patchIsDegenerate(q) &&
     lowOf(q) <= highOf(p) && highOf(q) >= lowOf(p) &&
-    q.volumeStart <= p.volumeEnd && q.volumeEnd >= p.volumeStart);
+    softOf(q) <= loudOf(p) && loudOf(q) >= softOf(p));
   if (covers.length === 0) return false;
   // `step` is the axis's grain: a sixteenth of a unit for pitch, 1 for volume.
   const axis = (lo, hi, starts, ends, step) => {
@@ -896,13 +901,13 @@ function patchIsShadowed(p, earlier) {
     return [...cuts].sort((a, b) => a - b);
   };
   const xs = axis(lowOf(p), highOf(p), covers.map(lowOf), covers.map(highOf), SIXTEENTH);
-  const ys = axis(p.volumeStart, p.volumeEnd, covers.map((q) => q.volumeStart), covers.map((q) => q.volumeEnd), 1);
+  const ys = axis(softOf(p), loudOf(p), covers.map(softOf), covers.map(loudOf), 1);
   for (const x of xs) {
     for (const y of ys) {
       // (x, y) is the lowest corner of a compressed cell: if it is covered, the
       // whole cell is (no rectangle boundary runs through a cell's interior).
       const hit = covers.some((q) =>
-        x >= lowOf(q) && x <= highOf(q) && y >= q.volumeStart && y <= q.volumeEnd);
+        x >= lowOf(q) && x <= highOf(q) && y >= softOf(q) && y <= loudOf(q));
       if (!hit) return false;
     }
   }
@@ -931,22 +936,23 @@ function patchIsShadowed(p, earlier) {
  * The sweep is exact rather than sampled: resolvePatch returns the FIRST patch
  * whose rectangle contains the pair, so the answer is constant inside every
  * cell of the grid the patch boundaries cut, and one probe per cell sees
- * everything. The volume axis is only 6 bits, so it is swept whole.
+ * everything. The volume axis is only 8 bits, so what a layered instrument
+ * hands its layers is swept whole: their own zones cut it elsewhere.
  */
 
 /** Wildcard coordinate: "the lane decides, and we do not know what it had". */
 const WILD = -2;
 /** Every seed volume a wildcard volume can stand for: -1 is "no volume column",
  *  which resolves to the instrument's own Default Note Volume. */
-const VOL_SWEEP = Array.from({ length: 65 }, (_, i) => i - 1);
+const VOL_SWEEP = Array.from({ length: 257 }, (_, i) => i - 1);
 
 // A note is packed in SIXTEENTHS of a 4096-TET unit: a format-3 cell's pitch
 // has four bits below the word (file format §5.1), and packing the bare number
 // let a 31-TET note's fraction spill into the volume, so a trimmed key map kept
 // the zones for the wrong volumes.
-const packPair = (note, vol) => Math.round(note * 16) * 65 + (vol + 1);
-const pairNote = (k) => Math.trunc(k / 65) / 16;
-const pairVol = (k) => (k % 65) - 1;
+const packPair = (note, vol) => Math.round(note * 16) * 257 + (vol + 1);
+const pairNote = (k) => Math.trunc(k / 257) / 16;
+const pairVol = (k) => (k % 257) - 1;
 const clampNote = (n) => Math.min(Math.max(n, 0x20), 0xffff);
 
 /** `ranges`: spans of pitch, any of it and at any volume, as "low high" → [low, high]
@@ -1023,7 +1029,7 @@ export function collectCellDemands(doc) {
       for (const cell of rows) {
         const note = cell.note;
         const slot = cell.instrment & 0xff;
-        const vol = cell.volumeEff === 0 ? narrowVolAxis(ts, cell.volume) : -1;
+        const vol = cell.volumeEff === 0 ? zoneVolAxis(ts, cell.volume) : -1;
         if (note === 0x0000) {
           // No note. An instrument byte either TRIGGERS at the lane's current
           // pitch (row.c's E/F/G branch) or swaps the instrument under the
@@ -1046,7 +1052,7 @@ export function collectCellDemands(doc) {
         addDemand(demands, slot, note, vol);
         // applyDuplicateCheck runs on every fresh trigger and resolves its own
         // patch at full velocity to compare sample pointers.
-        addDemand(demands, slot, note, 0x3f);
+        addDemand(demands, slot, note, ZONE_VOL_MAX);
         if (glides(cell)) {
           // Tone porta: on an ALREADY SOUNDING voice the row re-resolves the
           // lane's note and volume under the new instrument instead of
@@ -1139,7 +1145,7 @@ function expandMetaDemands(doc, demands) {
     if (!inst?.isMeta || !inst.metaLayers) continue;
     const d = demands.get(slot);
     const emit = (note, vol) => {
-      const seedVol = vol >= 0 ? vol : 0x3f;
+      const seedVol = vol >= 0 ? vol : ZONE_VOL_MAX;
       let layers = inst.resolveMetaLayers(note, seedVol);
       if (inst.metaStrict) {
         layers = layers.filter((l) => doc.instruments[l.instIdx & 0x3ff]
@@ -1199,13 +1205,22 @@ function noteProbes(patches) {
   return [...cuts];
 }
 
+/** …and the volumes that do: the instrument's own default (-1), and where each
+ *  patch's range begins and ends. */
+function volProbes(patches) {
+  const cuts = new Set([-1, 0]);
+  for (const p of patches) for (const v of [softOf(p), loudOf(p) + 1]) if (v >= 0 && v <= ZONE_VOL_MAX) cuts.add(v);
+  return [...cuts];
+}
+
 /** The patches `slot` can be triggered on, given everything demanded of it. */
 function resolveDemand(doc, slot, demand) {
   const inst = doc.instruments[slot];
   const patches = inst?.extraPatches ?? [];
   const reachable = new Set();
   if (patches.length === 0 || demand === undefined) return reachable;
-  const dnv = rowVolumeFromDefault(inst, null);
+  const dnv = zoneVolAxis(doc, rowVolumeFromDefault(inst, null, doc.wideCells ? 0xff : 0x3f));
+  const volumes = volProbes(patches);
   // Every alternative a trigger may sound is in use (§9.11): one patch in
   // first-match mode, all that contain it in round robin and random.
   const hit = (note, vol) => {
@@ -1213,7 +1228,7 @@ function resolveDemand(doc, slot, demand) {
   };
   for (const k of demand.pairs) hit(pairNote(k), pairVol(k));
   if (demand.wildVolNotes.size > 0) {
-    for (const note of demand.wildVolNotes) for (const v of VOL_SWEEP) hit(note, v);
+    for (const note of demand.wildVolNotes) for (const v of volumes) hit(note, v);
   }
   if (demand.ranges.size > 0) {
     const spans = [...demand.ranges.values()].sort((a, b) => a[0] - b[0]);
@@ -1221,11 +1236,11 @@ function resolveDemand(doc, slot, demand) {
     // Where each stretch of them begins, and every band the patches cut in it.
     let end = -1;
     const starts = spans.filter(([lo, hi]) => { const first = lo > end; end = Math.max(end, hi); return first; }).map(([lo]) => lo);
-    for (const note of [...starts, ...noteProbes(patches).filter(within)]) for (const v of VOL_SWEEP) hit(note, v);
+    for (const note of [...starts, ...noteProbes(patches).filter(within)]) for (const v of volumes) hit(note, v);
   }
   if (demand.wildNoteVols.size > 0 || demand.wildBoth) {
     const probes = noteProbes(patches);
-    const vols = demand.wildBoth ? VOL_SWEEP : [...demand.wildNoteVols];
+    const vols = demand.wildBoth ? volumes : [...demand.wildNoteVols];
     for (const note of probes) for (const v of vols) hit(note, v);
   }
   return reachable;
@@ -1730,7 +1745,7 @@ export function planDeleteInstruments(doc, slots, { freeSamples = false, reassig
         imixId: oi.imixId,
       });
       image.set(record, recOff(o));
-      pitchChanges.push({ slot: o, record, groups: { table: pitchTableOf(kept) } });
+      pitchChanges.push({ slot: o, record, groups: tableGroupsOf(kept) });
       rewiredMetas.push(o);
     }
   }

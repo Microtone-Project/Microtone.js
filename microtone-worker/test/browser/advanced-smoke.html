@@ -105,23 +105,29 @@ const setLamp = (b, on) => { if (lampOn(b) !== !!on) b.click(); };
   const endNow = iv.panel.querySelector(".adv-main").scrollTop;
   log(`a redraw keeps the scroll at the end (${endWas}→${endNow}): ${endWas > 0 && endNow === endWas ? "ok" : "FAIL"}`);
 
-  // Vel lo/hi read note volumes (0…255) over the record's 0…63: a typed 130
-  // is in step 32 (128…131), so the record takes 32 and the field 128; the
-  // list row reads the same units.
+  // Vel lo/hi are note volumes, 0…255, each of them: a typed 130 is 130, in the
+  // record, the field and the list row, and a whole step again is the record
+  // it was before there were any but those.
   {
     const p = () => doc.instruments[slot].extraPatches[0];
-    const lo0 = p().volumeStart, hi0 = p().volumeEnd;
-    const shown = numInput("Vel lo").value === String(lo0 * 4) &&
-      numInput("Vel hi").value === String(hi0 * 4 + 3);
-    log(`Vel lo/hi read 0…255 (${numInput("Vel lo").value}‥${numInput("Vel hi").value}): ${shown ? "ok" : "FAIL"}`);
+    const blob = () => doc.ixmp.find((e) => (e.instId & 0x3ff) === slot).blob;
+    const shownOf = () => [numInput("Vel lo").value, numInput("Vel hi").value];
+    const [lo0, hi0] = [p().volumeStart * 4 + p().vLo, p().volumeEnd * 4 + 3 - p().vHi];
+    log(`Vel lo/hi read 0…255 (${shownOf().join("‥")}): ${shownOf().join() === `${lo0},${hi0}` ? "ok" : "FAIL"}`);
+    const flag0 = blob()[23] & 0x80;
     const vlo = numInput("Vel lo");
     vlo.value = "130"; fire(vlo, "change");
-    const stored = p().volumeStart === 32 && numInput("Vel lo").value === "128";
-    log(`Vel lo 130 → step 32, field 128 (${p().volumeStart}, ${numInput("Vel lo").value}): ${stored ? "ok" : "FAIL"}`);
-    const listed = rows()[0].querySelector(".adv-range").textContent.endsWith(`128‥${hi0 * 4 + 3}`);
-    log(`list row reads the same units (${rows()[0].querySelector(".adv-range").textContent}): ${listed ? "ok" : "FAIL"}`);
+    const stored = p().volumeStart === 32 && p().vLo === 2 && numInput("Vel lo").value === "130" && blob()[5] === 130 && (blob()[23] & 0x80) !== 0;
+    log(`Vel lo 130 stays 130 (${p().volumeStart}+${p().vLo}, ${numInput("Vel lo").value}): ${stored ? "ok" : "FAIL"}`);
+    const listed = rows()[0].querySelector(".adv-range").textContent.endsWith(`130‥${hi0}`);
+    log(`list row reads the same (${rows()[0].querySelector(".adv-range").textContent}): ${listed ? "ok" : "FAIL"}`);
     store.undo.undo();
-    log(`undo restores Vel lo: ${p().volumeStart === lo0 ? "ok" : "FAIL"}`);
+    const back = numInput("Vel lo").value === String(lo0) && (blob()[23] & 0x80) === flag0;
+    log(`undo restores Vel lo: ${back ? "ok" : "FAIL"}`);
+    const depth = store.undo.undoStack.length, junk = numInput("Vel hi");
+    junk.value = "999"; fire(junk, "change");
+    log(`a volume past the top is the top (${numInput("Vel hi").value}): ${numInput("Vel hi").value === "255" ? "ok" : "FAIL"}`);
+    while (store.undo.undoStack.length > depth) store.undo.undo();
   }
 
   // Add / delete patches (badge follows).
@@ -355,6 +361,131 @@ const setLamp = (b, on) => { if (lampOn(b) !== !!on) b.click(); };
       `${pAfter.times[pIdx + 1].toFixed(4)}): ${t21 ? "ok" : "FAIL"}`);
   store.undo.undo(); store.undo.undo(); store.undo.undo();  // the drag + two appends
   store.undo.undo(); store.undo.undo(); store.undo.undo();  // node edits + the override
+
+  // The list sorts without renumbering: the rows come in another order, each
+  // with its own patch's number, the base row still last, the document as it
+  // was, and the choice is there when the panel is drawn again.
+  const nums = () => rows().map((r) => r.querySelector(".idx").textContent);
+  const ps = () => doc.instruments[slot].extraPatches;
+  const sortBtn = (label) => [...iv.panel.querySelectorAll(".adv-list .mst-seg button")]
+    .find((b) => b.textContent === label);
+  const byNumber = nums();
+  const docWas = doc.toBytes(), depthWas = store.undo.undoStack.length;
+  sortBtn("Velocity").click();
+  const byVel = nums();
+  const vels = byVel.slice(0, -1).map((x) => ps()[parseInt(x, 16)].volumeStart);
+  iv.renderPanel();
+  const t22 = byVel.at(-1) === byNumber.at(-1) && vels.every((v, i) => i === 0 || v >= vels[i - 1]) &&
+    [...byVel].sort().join() === [...byNumber].sort().join() && nums().join() === byVel.join() &&
+    sortBtn("Velocity").getAttribute("aria-pressed") === "true" &&
+    store.undo.undoStack.length === depthWas && doc.toBytes().every((b, i) => b === docWas[i]);
+  log(`sort by velocity (${byNumber.join(" ")} → ${byVel.join(" ")}): ${t22 ? "ok" : "FAIL"}`);
+  // A sorted row still selects its own patch.
+  rows()[1].click();
+  const t23 = adv.selIdx === parseInt(byVel[1], 16) && rows()[1].classList.contains("sel");
+  log(`a sorted row selects patch ${byVel[1]}: ${t23 ? "ok" : "FAIL"}`);
+  sortBtn("Number").click();
+  log(`back to the numbers: ${nums().join() === byNumber.join() ? "ok" : "FAIL"}`);
+
+  // The zone map zooms in pitch about the pointer, a drag scrolls it and picks
+  // nothing, a click picks the zone that is drawn there, a double-click fits.
+  const map = () => adv.mapCanvas;
+  const mapAt = (type, fx, fy, more = {}) => {
+    const r = map().getBoundingClientRect();
+    const init = { clientX: r.left + r.width * fx, clientY: r.top + r.height * fy, bubbles: true,
+                   cancelable: true, pointerId: 9, button: 0, ...more };
+    const Ev = type === "wheel" ? win.WheelEvent : type === "dblclick" ? win.MouseEvent : win.PointerEvent;
+    const ev = new Ev(type, init);
+    map().dispatchEvent(ev);
+    return ev;
+  };
+  const view = () => adv.mapWindow.window(adv.mapRange());
+  const v0 = view();
+  const left = mapAt("wheel", 0.25, 0.5, { deltaY: 100 }).defaultPrevented;
+  mapAt("wheel", 0.25, 0.5, { deltaY: -700 });
+  const v1 = view();
+  const under = (v) => v.lo + 0.25 * (v.hi - v.lo);
+  const t24 = left === false && (v1.hi - v1.lo) < (v0.hi - v0.lo) / 3 &&
+    Math.abs(under(v1) - under(v0)) < (v1.hi - v1.lo) / 50;
+  log(`map wheel zoom (${(v0.hi - v0.lo) | 0}→${(v1.hi - v1.lo) | 0} units): ${t24 ? "ok" : "FAIL"}`);
+  const selWas = adv.selIdx;
+  mapAt("pointerdown", 0.5, 0.5); mapAt("pointermove", 0.4, 0.5); mapAt("pointerup", 0.4, 0.5);
+  const v2 = view();
+  const t25 = adv.selIdx === selWas && Math.abs(v2.lo - v1.lo - 0.1 * (v1.hi - v1.lo)) < (v1.hi - v1.lo) / 50;
+  log(`map drag scrolls (${v1.lo | 0}→${v2.lo | 0}): ${t25 ? "ok" : "FAIL"}`);
+  // The far end's zone is off the map now; its row brings it on, zoom and all.
+  const farthest = ps().reduce((a, p, i) => (i !== adv.shadowIdx && p.pitchStart > ps()[a].pitchStart ? i : a), 0);
+  rows()[byNumber.indexOf(farthest.toString(16).toUpperCase().padStart(2, "0"))].click();
+  const v3 = view(), far = ps()[farthest];
+  const t26 = far.pitchStart < v3.hi && far.pitchEnd >= v3.lo && Math.abs((v3.hi - v3.lo) - (v2.hi - v2.lo)) < 1e-6;
+  log(`picking patch ${farthest} scrolls the map to it (${v3.lo | 0}‥${v3.hi | 0}): ${t26 ? "ok" : "FAIL"}`);
+  rows()[n0].click();
+  {
+    const g = adv.mapGeom(), r = adv.zoneRect(g, far);
+    const fx = (Math.max(r.x, 0) + Math.min(r.x + r.w, g.w)) / 2 / g.w, fy = (r.y + r.h / 2) / g.h;
+    mapAt("pointerdown", fx, fy); mapAt("pointerup", fx, fy);
+    const q = ps()[adv.selIdx];
+    const pitch = g.lo + fx * (g.hi - g.lo);
+    const t27 = q && q.pitchStart <= pitch && q.pitchEnd + 1 >= pitch;
+    log(`a click on the zoomed map selects the zone drawn there (${adv.selIdx}): ${t27 ? "ok" : "FAIL"}`);
+  }
+  mapAt("dblclick", 0.5, 0.5);
+  log(`a double-click fits it again: ${!adv.mapWindow.zoomed && view().lo === v0.lo ? "ok" : "FAIL"}`);
+
+  // The grip under it makes it taller, for the next time too.
+  const gripAt = (type, dy) => {
+    const grip = iv.panel.querySelector(".map-grip");
+    grip.dispatchEvent(new win.PointerEvent(type, { clientX: 5, clientY: 300 + dy, pointerId: 11, button: 0, bubbles: true }));
+  };
+  const h0 = map().getBoundingClientRect().height;
+  gripAt("pointerdown", 0); gripAt("pointermove", 40); gripAt("pointermove", 80); gripAt("pointerup", 80);
+  const h1 = map().getBoundingClientRect().height;
+  iv.renderPanel();
+  const h2 = map().getBoundingClientRect().height;
+  const kept = JSON.parse(win.localStorage.getItem("microtone-zonemap"));
+  const t28 = Math.abs(h1 - h0 - 80) < 1.5 && h2 === h1 && Math.abs(kept.mapHeight - h1) < 1.5;
+  log(`the grip makes the map taller (${h0 | 0}→${h1 | 0}, kept ${kept.mapHeight}): ${t28 ? "ok" : "FAIL"}`);
+  iv.panel.querySelector(".map-grip").dispatchEvent(new win.MouseEvent("dblclick", { bubbles: true }));
+  log(`a double-click puts the height back: ${Math.abs(map().getBoundingClientRect().height - h0) < 1 ? "ok" : "FAIL"}`);
+
+  // Zones that follow each other in velocity touch, on both maps: 176‥183
+  // right under 184‥255 has nothing of the ground between them.
+  {
+    const { setInstPatchesOp } = await win.eval(`import("${new URL("../../src/doc/ops.js", location.href)}")`);
+    const { writePatchesBlob } = await win.eval(`import("${new URL("../../core/engine/inst.js", location.href)}")`);
+    const src = ps().find((p, i) => i !== adv.shadowIdx);
+    const pair = [[46, 63], [44, 45]].map(([volumeStart, volumeEnd]) =>
+      Object.assign(Object.create(Object.getPrototypeOf(src)), src, { pitchStart: 0x20, pitchEnd: 0xffff, volumeStart, volumeEnd }));
+    store.undo.apply(setInstPatchesOp(slot, writePatchesBlob(pair)));
+    iv.renderPanel();
+    // The ground down the middle of a map of `h` px: the pixel rows, from the top
+    // to where 176 begins, in the colour of the empty ground right under it.
+    const gaps = (cv, h) => {
+      const k = cv.height / cv.getBoundingClientRect().height;
+      const d = cv.getContext("2d").getImageData(Math.round(cv.width * 0.53), 0, 1, cv.height).data;
+      const px = (y) => d.slice(y * 4, y * 4 + 3).join();
+      const end = Math.round(h * (1 - 176 / 256) * k), ground = px(end + 4);
+      let n = 0;
+      for (let y = 0; y < end; y++) if (px(y) === ground) n++;
+      return { n, edge: px(end - 1) !== ground && px(end + 1) === ground };
+    };
+    const a = gaps(map(), adv.mapGeom().plotH);
+    log(`176‥183 and 184‥255 touch on the map (${a.n} rows of ground): ${a.n === 0 && a.edge ? "ok" : "FAIL"}`);
+    adv.select(1);
+    const edge = Math.round(adv.mapGeom().plotH * (1 - 184 / 256));
+    const pickRow = (y) => { // the middle of pixel row `y`
+      const fy = (y + 0.5) / adv.mapGeom().h;
+      mapAt("pointerdown", 0.5, fy); mapAt("pointerup", 0.5, fy);
+      return adv.selIdx;
+    };
+    const up = pickRow(edge - 1), down = pickRow(edge);
+    log(`…and a click on either side of the edge picks its own (${up}, ${down}): ${up === 0 && down === 1 ? "ok" : "FAIL"}`);
+    [...iv.panel.querySelectorAll(".adv-head button")].find((b) => b.textContent.includes("Back")).click();
+    iv.tab = "zones"; iv.refresh();
+    const z = gaps(iv.zoneCanvas.canvas, iv.zoneCanvas.canvas.getBoundingClientRect().height);
+    log(`…and on the Zones tab's (${z.n} rows): ${z.n === 0 && z.edge ? "ok" : "FAIL"}`);
+    store.undo.undo();
+  }
 
   const pass = !/: FAIL$/m.test(document.getElementById("out").textContent);
   log(pass ? "RESULT: PASS" : "RESULT: FAIL");

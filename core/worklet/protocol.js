@@ -335,12 +335,14 @@ export const SNAP_EP_PITCH_IDX = 5;
 export const SNAP_EP_PITCH_TIME = 6;
 export const SNAP_EP_FILTER_IDX = 7;
 export const SNAP_EP_FILTER_TIME = 8;
-// …and what the voice is sounding, as the lane block has it for a lane's own
-// voice (SNAP_V_NOTE, SNAP_V_EFF_VOL, SNAP_V_SAMPLE_*): the Advanced tab's
-// zone map, envelope cursor and play-position hairlines find a layer's or an
-// operator's zone by these (item 353).
-export const SNAP_EP_NOTE = 9;
-export const SNAP_EP_EFF_VOL = 10;
+// …where in the map of its patches the note was STRUCK, which stands still while
+// slides, envelopes and fades move what sounds: the pitch its patch was found by
+// and the note volume, 0…255 in a song of either cell. They change when the note
+// is struck again (Q), or an instrument number binds it to a patch anew. And the
+// sample it plays: the zone maps, the Advanced tab's envelope cursor and its
+// play-position hairlines find a layer's or an operator's zone by it (item 353).
+export const SNAP_EP_STRUCK_NOTE = 9;
+export const SNAP_EP_STRUCK_VOL = 10;
 export const SNAP_EP_SAMPLE_PTR = 11;
 export const SNAP_EP_SAMPLE_LEN = 12;
 export const SNAP_EP_SAMPLE_POS = 13;

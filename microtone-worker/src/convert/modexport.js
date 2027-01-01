@@ -29,7 +29,7 @@
 
 import { EffectOp, tuningRatioOf } from "../../core/engine/tables.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
-import { envPresent, LFO_WAVE, LFO_COMMAND_WIDE, lfoWaveOfCommand } from "../../core/engine/inst.js";
+import { envPresent, LFO_WAVE, LFO_COMMAND_WIDE, lfoWaveOfCommand, ZONE_VOL_MAX } from "../../core/engine/inst.js";
 import { CUE_EMPTY } from "../../core/format/taud-const.js";
 import { PT_PERIODS, isPeriodPreset, pitchTablePresets } from "../../core/tuning/pitchtables.js";
 import { unescapeName } from "../../core/format/names.js";
@@ -197,7 +197,8 @@ function hasMusic(cell) {
 }
 
 /** ProTracker's effects, from the one a row misses least. (Not among them: Bxx,
- *  Dxx and Fxx, which nothing displaces; nor E6x and EEx, see `place`.) */
+ *  Dxx and Fxx, which nothing displaces; nor E6x and EEx, and ECx is a Cxx: see
+ *  `place`.) */
 const GIVES_WAY = [0x8, 0xe, 0x7, 0x4, 0x6, 0x0, 0x1, 0x2, 0xa, 0x5, 0x3, 0x9, 0xc];
 
 /** ProTracker hard-pans its channels L R R L — the pans mod2taud writes on row 0. */
@@ -385,6 +386,30 @@ export function takeRest(cell) {
  *  rounded: a glide to there, and to no note. */
 const nearLimit = (period, lane, goal) => atLimit(period) ||
   lane.at > 0 && lane.noteAt(goal) === 0 && (Math.abs(period / PT_RANGE_HIGH - 1) < 0.01 || Math.abs(period / PT_RANGE_LOW - 1) < 0.01);
+
+/**
+ * Takes `^ $ddrr` out of a cell: how many ticks into its row, of `speed`, the
+ * key-off beside it comes, or -1 for one put off past the row's end, which never
+ * does. A note delay says so instead where there is one, and without a key-off
+ * the command is nothing. (Its velocity is a release sound's, which no module
+ * has.) The cell's other effect is then its one; `freed` is called where the
+ * cell had two, and `cell.wasSecond` says that it was the second.
+ */
+function takeKeyOffDelay(cell, speed, freed) {
+  const slots = [[cell.fx, cell.arg], cell.second ?? [0, 0]];
+  if (!slots.some(([op]) => op === OP.OP_CARET)) return 0;
+  const other = slots.find(([op]) => op !== 0 && op !== OP.OP_CARET);
+  let late = 0;
+  if (cell.note === NOTE_KEYOFF && !(other?.[0] === OP.OP_S && other[1] >>> 12 === 0xd && other[1] & 0xf00)) {
+    for (const [op, arg] of slots) if (op === OP.OP_CARET && arg <= 0x7fff) late = arg >>> 8;
+  }
+  if (late >= speed) late = -1;
+  [cell.fx, cell.arg] = other ?? [0, 0];
+  if (cell.second) freed();
+  cell.wasSecond = cell.second !== undefined && other === slots[1];
+  cell.second = undefined;
+  return late;
+}
 
 /**
  * A glide that is at one of ProTracker's limits before its row is over is the
@@ -770,7 +795,7 @@ function sampledSource(doc, inst, notes, warn) {
   };
   const patches = inst.extraPatches;
   if (patches !== null && patches.length > 0) {
-    const patch = inst.resolvePatch(notes.length > 0 ? median(notes) : MIDDLE_C, 63) ??
+    const patch = inst.resolvePatch(notes.length > 0 ? median(notes) : MIDDLE_C, ZONE_VOL_MAX) ??
       (src.len > 0 ? null : patches.find((p) => p.sampleLength > 0) ?? null);
     if (patch !== null) {
       src = {
@@ -1115,14 +1140,17 @@ function writeSong(doc, songIndex, opts) {
   const loops = new Map();    // `${order}:${channel}` → its pattern loops, for settleLoops
   const elsewhere = new Set(); // cells whose second effect found a place after all
   let roundedCount = 0, droppedCount = 0, keyOffCount = 0, lfoLost = 0;
+  let besideEnd = 0;          // effects a note's end took the place of
   const rounded = () => { roundedCount++; };
   let speed = song.tickRate;
   for (let c = 0; c < orders; c++) {
     const rowLimit = infos[c].rowLimit;
-    // The speed each row is played at, its own A included.
+    // The speed each row is played at, its own A included, from either slot.
     const laneRows = lanes.map((ch) => playedRows(doc, songIndex, song.cues[c][ch], rowLimit));
     const speeds = Array.from({ length: 64 }, (_, r) => {
-      for (const rows of laneRows) if (rows?.[r]?.fx === OP.OP_A && rows[r].arg >= 0x100) speed = rows[r].arg >>> 8;
+      for (const cell of laneRows.map((rows) => rows?.[r])) {
+        for (const [op, arg] of cell ? [[cell.fx, cell.arg], cell.second ?? [0, 0]] : []) if (op === OP.OP_A && arg >= 0x100) speed = arg >>> 8;
+      }
       return speed;
     });
     const chans = Array.from({ length: Math.max(MOD_CHANNELS, lanes.length) }, emptyChannel);
@@ -1157,6 +1185,7 @@ function writeSong(doc, songIndex, opts) {
           continue;
         }
         const where = { cue: c, lane: ch, row: r };
+        const late = takeKeyOffDelay(cell, speeds[r], () => elsewhere.add(cell.from));
         for (const l of loopsIn(cell)) {
           const k = `${c}:${channelOf[li]}`;
           (loops.get(k) ?? loops.set(k, []).get(k)).push({ r, ...l, from: cell.from });
@@ -1246,8 +1275,9 @@ function writeSong(doc, songIndex, opts) {
           st.debt.drop(false);
         } else if (cell.note === NOTE_KEYOFF || cell.note === NOTE_FADE || cell.note === NOTE_FAST_FADE) {
           // Key-off and the fades: the end of a note that would otherwise ring.
-          if (st.inst !== 0 && releases(doc.instruments[st.inst])) {
-            cut = { fx: 0xc, arg: 0 };
+          if (late >= 0 && st.inst !== 0 && releases(doc.instruments[st.inst])) {
+            if (late > 0xf) rounded();
+            cut = late > 0 ? { fx: 0xe, arg: 0xc0 | Math.min(late, 0xf) } : { fx: 0xc, arg: 0 };
             keyOffCount++;
           }
         }
@@ -1262,9 +1292,12 @@ function writeSong(doc, songIndex, opts) {
           cell.second = was;
         }
         // A note's end part-way into the row: a delayed key-off, cut or fade, or
-        // the action a note is ended by (`S $D0ny`). ProTracker's ECx is that cut.
-        if (cell.fx === OP.OP_S && cell.arg >>> 12 === 0xd) {
-          const x = (cell.arg >>> 8) & 0xf, y = cell.arg & 0xf, action = (cell.arg >>> 4) & 0xf;
+        // the action a note is ended by (`S $D0ny`), from either slot. ProTracker's
+        // ECx is that cut. (Without its 3xx a glide's note would be struck instead.)
+        const slots = [[cell.fx, cell.arg], cell.second ?? [0, 0]];
+        const delay = slots.findIndex(([op, arg]) => op === OP.OP_S && arg >>> 12 === 0xd);
+        if (delay === 0 || (delay === 1 && !(glides && cell.note >= 0x20))) {
+          const arg = slots[delay][1], x = (arg >>> 8) & 0xf, y = arg & 0xf, action = (arg >>> 4) & 0xf;
           const released = st.inst !== 0 && releases(doc.instruments[st.inst]);
           let at = 0;
           if (cell.note >= NOTE_KEYOFF && cell.note <= NOTE_FAST_FADE) at = cut !== null ? x : 0;
@@ -1272,26 +1305,56 @@ function writeSong(doc, songIndex, opts) {
             at = y;
             if (at > 0 && action !== 1) keyOffCount++;
           }
-          if (at > 0) { cut = { fx: 0xe, arg: 0xc0 | at }; cell.fx = 0; cell.arg = 0; }
+          if (at > 0) {
+            cut = { fx: 0xe, arg: 0xc0 | at };
+            [cell.fx, cell.arg] = slots[1 - delay];
+            if (cell.second) elsewhere.add(cell.from);
+            cell.wasSecond = delay === 0 && cell.second !== undefined;
+            cell.second = undefined;
+            glides = cell.fx === OP.OP_G || cell.fx === OP.OP_L;
+          }
         }
 
         for (const s of [cell.fx === OP.OP_S ? cell.arg : 0, cell.lfo2 ?? 0]) {
           if (s >>> 12 === 3) st.wide = (s & LFO_COMMAND_WIDE) !== 0;
         }
         if (takeRest(cell)) elsewhere.add(cell.from);
-        let main = into ?? effectColumn(cell, st, bad, rounded);
+        const channelAt = st.lane.at, told = roundedCount;
+        // (A second effect ProTracker has no word for never stops the export.)
+        const spare = cut !== null && cell.wasSecond && !songCommand(cell.fx, cell.arg);
+        let main = into ?? effectColumn(cell, st, spare ? () => { besideEnd++; } : bad, rounded), gaveWay = false;
         if (cell.rest !== undefined) st.mem.ef = cell.second[1];
+        // A note's end is the last thing a row has room to lose, for without it the
+        // note rings on. What says where the song goes or how fast does so on
+        // another channel, and any other effect gives way.
+        if (main !== null && cut !== null) {
+          if (main.fx === 0xe && main.arg >>> 4 === 0xc) {
+            // (`S $Cx` ends it too: after a key-off, the release is heard till then.)
+            if (cell.note !== NOTE_CUT && (main.arg & 0xf) < st.speed) cut = main;
+          } else if (main.fx === 0xe && main.arg >>> 4 === 0x6) {
+            // (settleLoops moves it, as one beside another effect.)
+            Object.assign(loops.get(`${c}:${channelOf[li]}`).find((q) => q.r === r), { second: true, from: null });
+          } else if (songCommand(cell.fx, cell.arg)) strays.push({ c, r, ...main });
+          else {
+            gaveWay = true;
+            besideEnd++;
+            roundedCount = told;
+            st.lane.at = channelAt;
+          }
+          main = null;
+        }
         if (cell.lfo2 !== undefined) {
           // A waveform beside the effect (an importer writes one beside every
           // vibrato): nothing to write when ProTracker already plays that
-          // shape there, else E4x/E7x if the effect column is free.
+          // shape there, else E4x/E7x if the effect column is free and no
+          // note ends there.
           const sub2 = (cell.lfo2 >>> 12) & 0xf;
           let exact = sub2 !== 5;   // ProTracker has no panbrello
           const nib = sub2 === 5 ? 0 : ptLfoNibble(cell.lfo2, sub2 === 3, () => { exact = false; });
           const k = sub2 === 3 ? 0 : 1;
           if (sub2 === 5) lfoLost++;
           else if (exact && nib === st.wave[k]) { /* already in force */ }
-          else if (main === null) { main = { fx: 0xe, arg: (k === 0 ? 0x40 : 0x70) | nib }; if (!exact) rounded(); }
+          else if (main === null && cut === null) { main = { fx: 0xe, arg: (k === 0 ? 0x40 : 0x70) | nib }; if (!exact) rounded(); }
           else lfoLost++;
         }
         let vol = volumeColumn(cell, rounded);
@@ -1329,8 +1392,9 @@ function writeSong(doc, songIndex, opts) {
           if (stray !== null) { strays.push({ c, r, ...stray }); elsewhere.add(cell.from); }
         }
         if (cell.second?.[0] === OP.OP_G && cell.second[1] !== 0) st.mem.g = cell.second[1];
-        if (glides) st.debt.pay(reach, moves);
-        else {
+        if (glides) {
+          if (!gaveWay) st.debt.pay(reach, moves);
+        } else {
           const was = st.lane.at, on = goOn();
           if (on !== null && picks.length === 0) picks.push(on);
           else if (on !== null && picks.length === 1 && picks[0].fx === 0xa) picks[0] = { fx: 5, arg: picks[0].arg };
@@ -1377,11 +1441,13 @@ function writeSong(doc, songIndex, opts) {
       put: (ch, r, kind, x) => { at(ch, r).fx = 0xe; at(ch, r).arg = (kind === "loop" ? 0x60 : 0xe0) | x; },
     });
     for (const q of list) if (q.from && q.second && !displaced.includes(q)) elsewhere.add(q.from);
-    if (displaced.includes(start)) { forced = true; droppedCount++; }
+    if (displaced.includes(start)) forced = true;
+    droppedCount += displaced.filter((q) => !q.from).length;
   }
   elsewhere.delete(null);
   const effect2 = narrowed.lost.effect2 + lfoLost - roundAgain.size - elsewhere.size;
   if (effect2 > 0) warnings.add("effect2", { n: effect2 });
+  if (besideEnd > 0) warnings.add("noteEnd", { n: besideEnd });
   const glideCount = state.reduce((n, st) => { st.debt.drop(true); return n + st.debt.unpaid; }, 0);
   if (glideCount > 0) warnings.add("glide", { n: glideCount });
 
@@ -1531,7 +1597,8 @@ function writeSong(doc, songIndex, opts) {
     let to = -1, least = GIVES_WAY.length;
     for (let ch = 0; ch < MOD_CHANNELS; ch++) {
       const pt = chans[ch][row];
-      const rank = pt.fx < 0 ? -1 : pt.fx === 0xe && [0x6, 0xe].includes(pt.arg >>> 4) ? -2 : GIVES_WAY.indexOf(pt.fx);
+      const sub = pt.fx === 0xe ? pt.arg >>> 4 : -1;
+      const rank = pt.fx < 0 ? -1 : sub === 0x6 || sub === 0xe ? -2 : GIVES_WAY.indexOf(sub === 0xc ? 0xc : pt.fx);
       if (rank === -1 ? pt.fx < 0 : rank >= 0 && rank < least) { to = ch; least = rank; }
       if (pt.fx < 0) break;
     }

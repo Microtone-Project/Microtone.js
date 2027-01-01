@@ -16,7 +16,7 @@ import {
   applyPitchExt,
 } from "../../core/engine/inst.js";
 import { TaudPlayData } from "../../core/engine/state.js";
-import { pitchTableOf, pitchPatchesOf } from "../../core/format/pitch-ext-section.js";
+import { tableGroupsOf, pitchPatchesOf } from "../../core/format/pitch-ext-section.js";
 import { imixCarryFolds } from "../../core/format/imix-section.js";
 import { swapLyricsSection } from "./lyricedit.js";
 import { INTN_FOURCC } from "../../core/format/inst-notation-section.js";
@@ -606,12 +606,12 @@ export function setMetaRecordOp(slot, record, gestureId = null) {
 /**
  * Replace a table metainstrument's record with `record`, built from the
  * editable `layers` (metaedit.js metaLayers / metaRecordOf, fmedit, fmeasy),
- * AND give it the table group those layers carry (§9.18): what every add,
- * remove, reorder or pitch edit of a layer or an operator goes through, so the
- * extensions move with their entries. One undo step.
+ * AND give it the groups those layers carry (§9.18): what every add, remove,
+ * reorder or edit of a layer or an operator goes through, so the extensions
+ * move with their entries. One undo step.
  */
 export function setMetaLayersOp(slot, record, layers, gestureId = null) {
-  return withPitchExtOp(setMetaRecordOp(slot, record, gestureId), slot, { table: pitchTableOf(layers) }, gestureId);
+  return withPitchExtOp(setMetaRecordOp(slot, record, gestureId), slot, tableGroupsOf(layers), gestureId);
 }
 
 /** One envelope node on an instrument envelope array (volEnvelopes /

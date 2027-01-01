@@ -46,13 +46,18 @@ static int mixer_fader(const TaudEngine *e, const TaudVoice *v)
     return src != NULL && src->fader > v->fader ? src->fader : v->fader;
 }
 
-/* The pitch a voice sounds, to the sixteenth a wide cell's note has (a binary32
- * holds all twenty bits): cut to its note word, a note standing exactly on a
- * period of the Amiga periods notation read as off it. */
+/* A pitch to the sixteenth a wide cell's note has (a binary32 holds all twenty
+ * bits): cut to its note word, a note standing exactly on a period of the Amiga
+ * periods notation read as off it. */
+static float snap_note(double pitch)
+{
+    return (float)(dclamp(js_round(pitch * 16.0), 0.0, 1048575.0) / 16.0);
+}
+
+/* The pitch a voice sounds. */
 static float voice_note(const TaudVoice *v)
 {
-    double pitch = v->renderPitch > 0 ? v->renderPitch : v->noteVal;
-    return (float)(dclamp(js_round(pitch * 16.0), 0.0, 1048575.0) / 16.0);
+    return snap_note(v->renderPitch > 0 ? v->renderPitch : v->noteVal);
 }
 
 /* The lane a voice sounds for, as a source of its own: a lane's own voice,
@@ -89,8 +94,8 @@ static int put_env_playhead(const TaudEngine *e, float *f, int n, const TaudVoic
     o[SNAP_EP_PITCH_TIME] = (float)v->envPitchTimeSec;
     o[SNAP_EP_FILTER_IDX] = (float)v->envFilterIndex;
     o[SNAP_EP_FILTER_TIME] = (float)v->envFilterTimeSec;
-    o[SNAP_EP_NOTE] = voice_note(v);
-    o[SNAP_EP_EFF_VOL] = voice_eff_volume_at(v, mixer_fader(e, v));
+    o[SNAP_EP_STRUCK_NOTE] = snap_note(v->struckNote);
+    o[SNAP_EP_STRUCK_VOL] = (float)v->struckVol;
     o[SNAP_EP_SAMPLE_PTR] = (float)v->activeSamplePtr;
     o[SNAP_EP_SAMPLE_LEN] = (float)v->activeSampleLength;
     o[SNAP_EP_SAMPLE_POS] = (float)v->samplePos;

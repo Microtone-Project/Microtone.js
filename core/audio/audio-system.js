@@ -40,7 +40,7 @@ import {
   SNAP_IM_COMP_LVL, SNAP_IM_DEQ1_LVL, SNAP_IM_DEQ2_LVL, SNAP_IM_TSH1, SNAP_IM_EXPD_GR, SNAP_IM_EXPD_LVL, SNAP_IM_HARM_ROOT,
   SNAP_EP_COUNT, SNAP_EP_ENTRIES, SNAP_EP_STRIDE, SNAP_EP_MAX, SNAP_EP_INST,
   SNAP_EP_VOL_IDX, SNAP_EP_PAN_IDX, SNAP_EP_PITCH_IDX, SNAP_EP_FILTER_IDX,
-  SNAP_EP_NOTE, SNAP_EP_EFF_VOL, SNAP_EP_SAMPLE_PTR, SNAP_EP_SAMPLE_LEN, SNAP_EP_SAMPLE_POS,
+  SNAP_EP_STRUCK_NOTE, SNAP_EP_STRUCK_VOL, SNAP_EP_SAMPLE_PTR, SNAP_EP_SAMPLE_LEN, SNAP_EP_SAMPLE_POS,
   SNAP_EP_LANE, SNAP_EP_PAN, SNAP_EP_AZIMUTH, SNAP_EP_ELEVATION, SNAP_EP_LOUD,
   SNAP_LS_LANES, SNAP_LS_DATA, SNAP_LS_FRAMES,
   SNAP_LP_LANES, SNAP_LP_DATA,
@@ -867,11 +867,12 @@ export class AudioSystem {
   /**
    * Every voice sounding instrument `slot` ITSELF — the lanes' own, a layered
    * instrument's layers, an FM rack's operators, NNA ghosts — as the Advanced
-   * tab draws them (item 353): `{ key, note, vol, samplePtr, sampleLength,
-   * samplePos, env(role) }`, `env` giving `{ idx, t }` for "vol" | "pan" |
-   * "pitch" | "filter". By the instrument the voice PLAYS, where
-   * getVoiceInstrument answers with the pattern's slot (a meta's). `key` is
-   * the entry's place in this snapshot's list: lanes first, then the others.
+   * tab draws them (item 353): `{ struckNote, struckVol, samplePtr,
+   * sampleLength, samplePos, env(role) }`, `env` giving `{ idx, t }` for "vol" |
+   * "pan" | "pitch" | "filter". `struckNote` and `struckVol` (0…255) are where
+   * the note was struck, and stand still while it slides and fades. By the
+   * instrument the voice PLAYS, where getVoiceInstrument answers with the
+   * pattern's slot (a meta's).
    */
   getSoundingVoices(slot) {
     const f = this.snapshot;
@@ -881,9 +882,8 @@ export class AudioSystem {
       const o = SNAP_EP_ENTRIES + k * SNAP_EP_STRIDE;
       if (f[o + SNAP_EP_INST] !== slot) continue;
       out.push({
-        key: k,
-        note: f[o + SNAP_EP_NOTE],
-        vol: f[o + SNAP_EP_EFF_VOL],
+        struckNote: f[o + SNAP_EP_STRUCK_NOTE],
+        struckVol: f[o + SNAP_EP_STRUCK_VOL],
         samplePtr: f[o + SNAP_EP_SAMPLE_PTR],
         sampleLength: f[o + SNAP_EP_SAMPLE_LEN],
         samplePos: f[o + SNAP_EP_SAMPLE_POS],

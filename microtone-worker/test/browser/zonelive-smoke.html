@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>zone map live smoke</title>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <iframe id="app" src="../../index.html?load=test/corpus/M_E1M1.taud" style="width:1200px;height:900px"></iframe>
+  <script type="module">
+    // The Zones tab's map while notes sound: the zone that plays is lit and a
+    // dot stands at the note, for an instrument picked from the list, for a
+    // layer of a metainstrument opened by itself, and for the layers laid open
+    // in their metainstrument's panel (Settings → "Lay layered instruments
+    // open"), whose other live overlays follow too. It used to ask the lanes
+    // which instrument plays, and a lane says the metainstrument; and the frame
+    // loop never came to the layers laid open. It stays change-driven. And the
+    // grip under it, which every map laid open follows.
+    const out = [];
+    const log = (line) => {
+      out.push(line);
+      console.log("SMOKE: " + line);
+      document.getElementById("out").textContent = out.join("\n");
+    };
+    let failures = 0;
+    const check = (name, ok, detail = "") => {
+      if (!ok) failures++;
+      log(`${name}${detail ? ` (${detail})` : ""}: ${ok ? "ok" : "FAIL"}`);
+    };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (fn, ms = 6000) => {
+      for (let t = 0; t < ms; t += 50) { if (fn()) return true; await sleep(50); }
+      return false;
+    };
+
+    (async () => {
+      try {
+        const frame = document.getElementById("app");
+        const win = await new Promise((resolve) => {
+          const poll = setInterval(() => {
+            const w = frame.contentWindow;
+            if (w && w.__microtone?.store.doc && w.__microtone?.store.undo) { clearInterval(poll); resolve(w); }
+          }, 100);
+        });
+        const { store, instrumentsView: iv } = win.__microtone;
+        const prefs = await win.eval(`import("${new URL("../../src/ui/prefs.js", location.href)}")`);
+        await win.__microtone.ensureAudio?.();
+        const audio = store.audio;
+        if (!audio) { log("audio unavailable"); log("FAILURES: 1"); return; }
+        log("app loaded, audio up");
+        const doc = store.doc;
+
+        // Pixels of the live ink on a map: the dots (a lit zone is the play
+        // cursor's ink over the ground, so it is asked of the view).
+        const ink = win.getComputedStyle(win.document.documentElement).getPropertyValue("--cv-live").trim();
+        const probe = document.createElement("canvas").getContext("2d");
+        probe.fillStyle = ink; probe.fillRect(0, 0, 1, 1);
+        const [R, G, B] = probe.getImageData(0, 0, 1, 1).data;
+        const dotPixels = (cv) => {
+          const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] === R && d[i + 1] === G && d[i + 2] === B) n++;
+          return n;
+        };
+
+        // The layered instrument whose layers have the most zones between them,
+        // and a note some layer of it has a zone for.
+        const kids = (m) => [...new Set(doc.instruments[m].metaLayers.map((l) => l.instIdx & 0x3ff))];
+        const metas = doc.usedInstrumentSlots().filter((s) => doc.instruments[s].isMeta && !doc.instruments[s].isFm);
+        const zonesOf = (s) => doc.instruments[s].extraPatches?.length ?? 0;
+        const meta = metas.reduce((a, b) =>
+          kids(b).reduce((n, k) => n + zonesOf(k), 0) > kids(a).reduce((n, k) => n + zonesOf(k), 0) ? b : a);
+        const lead = kids(meta).reduce((a, b) => (zonesOf(b) > zonesOf(a) ? b : a));
+        const z = doc.instruments[lead].extraPatches[2];
+        const note = Math.round((z.pitchStart + Math.min(z.pitchEnd, 0xf000)) / 2);
+        const sounds = (s) => audio.getSoundingVoices(s).length > 0;
+        const silent = () => kids(meta).every((k) => !sounds(k));
+        log(`metainstrument $${meta.toString(16)}, layers ${kids(meta).join(" ")}, note $${note.toString(16)}`);
+
+        win.document.querySelector('#tabs button[data-view="instruments"]').click();
+        await sleep(200);
+
+        // ── a layer opened by itself ──
+        iv.openChild(lead, meta);
+        iv.tab = "zones";
+        iv.refresh();
+        await sleep(100);
+        const own = () => iv.zoneCanvas.canvas;
+        check("nothing sounding, no dot", dotPixels(own()) === 0);
+        audio.jamNote(0, 0, note, meta, true);
+        check("the layer sounds", await until(() => sounds(lead)));
+        await sleep(100);
+        check("its zone is lit", iv.zoneLive.keys.size > 0, [...iv.zoneLive.keys].join());
+        check("…with a dot at the note", dotPixels(own()) > 8, `${dotPixels(own())} px`);
+        const at = iv.zoneLive.dots[0];
+        const zone = doc.instruments[lead].extraPatches.find((p) => iv.zoneLive.keys.has(`${p.samplePtr}:${p.sampleLength}`)
+          && at.note >= p.pitchStart && at.note < p.pitchEnd + 1 && at.vol >> 2 >= p.volumeStart && at.vol >> 2 <= p.volumeEnd);
+        check("…in the zone that plays", zone !== undefined, `$${at.note.toString(16)} at ${at.vol}`);
+        audio.jamStop(0);
+        check("the note fell silent", await until(silent, 15000));
+        await sleep(100);
+        check("the dot went with it", dotPixels(own()) === 0);
+
+        // ── the dot marks the strike: it stands still while a held note decays ──
+        {
+          const [bass] = metas.filter((m) => m !== meta && kids(m).length === 2);
+          iv.openChild(kids(bass)[0], bass);
+          iv.tab = "zones";
+          iv.refresh();
+          audio.jamNote(0, 0, 0x4000, bass, true);
+          await until(() => sounds(kids(bass)[0]));
+          await sleep(100);
+          const places = new Set(), levels = new Set();
+          for (let i = 0; i < 15; i++) {
+            places.add(iv.zoneLive.dots.map((d) => `$${d.note.toString(16)} at ${d.vol}`).join(", "));
+            levels.add(audio.getVoiceEffectiveVolume(0).toFixed(3));
+            await sleep(40);
+          }
+          check("the dot stands still while the note decays", places.size === 1 && levels.size > 3 && !places.has(""),
+            `${[...places].join(" | ")}; ${[...levels][0]} → ${[...levels].at(-1)}`);
+          audio.jamStop(0);
+          await until(() => kids(bass).every((k) => !sounds(k)), 15000);
+        }
+
+        // ── the layers laid open ──
+        const wasFlat = prefs.pref("interface.flat_layers");
+        prefs.setPref("interface.flat_layers", true);
+        iv.openChild(meta, null);
+        await sleep(100);
+        const boxes = () => [...iv.panel.querySelectorAll(".flat-layer")];
+        const tabOf = (box, label) => [...box.querySelectorAll(".flat-layer-tabs button")].find((b) => b.textContent === label);
+        for (let i = 0; i < boxes().length; i++) tabOf(boxes()[i], "Zones")?.click();
+        await sleep(100);
+        const views = () => iv.openViews().slice(1);
+        const maps = () => views().map((v) => v.zoneCanvas?.canvas);
+        check("every layer shows its map", maps().length === kids(meta).length && maps().every((c) => c?.isConnected),
+          `${maps().length} of ${kids(meta).length}`);
+        audio.jamNote(0, 0, note, meta, true);
+        await until(() => sounds(lead));
+        await sleep(100);
+        const right = views().every((v) => (dotPixels(v.zoneCanvas.canvas) > 0) === sounds(v.selected));
+        check("the layers that sound have their dots, the others none", right && sounds(lead),
+          views().map((v) => `$${v.selected.toString(16)} ${sounds(v.selected) ? "sounds" : "silent"} ${dotPixels(v.zoneCanvas.canvas)} px`).join(", "));
+        const leadView = () => views().find((v) => v.selected === lead);
+        check("…and their zones lit", leadView().zoneLive.keys.size > 0);
+        audio.jamStop(0);
+        await until(silent, 15000);
+        await sleep(100);
+        check("silent, the dots are gone", maps().every((c) => dotPixels(c) === 0));
+        let paints = 0;
+        for (const v of views()) { const draw = v.drawZones; v.drawZones = function () { paints++; draw.call(this); }; }
+        await sleep(400);
+        check("…and nothing is painted", paints === 0, `${paints} paints`);
+
+        // ── the grip: every map laid open follows, the grip stays put ──
+        iv.renderPanel();
+        await sleep(100);
+        const grips = () => [...iv.panel.querySelectorAll(".map-grip")];
+        const last = grips().at(-1);
+        last.scrollIntoView({ block: "center" });
+        await sleep(100);
+        const h0 = maps()[0].getBoundingClientRect().height;
+        const y0 = last.getBoundingClientRect().top + 3;
+        const ptr = (type, dy) => last.dispatchEvent(new win.PointerEvent(type,
+          { clientX: 400, clientY: y0 + dy, pointerId: 5, button: 0, bubbles: true }));
+        ptr("pointerdown", 0); ptr("pointermove", 30); ptr("pointermove", 60);
+        const during = last.getBoundingClientRect().top;
+        ptr("pointerup", 60);
+        const after = last.getBoundingClientRect().top;
+        const hs = maps().map((c) => Math.round(c.getBoundingClientRect().height));
+        check("a drag makes every map taller", hs.every((h) => Math.abs(h - h0 - 60) <= 1), `${Math.round(h0)} → ${hs.join(" ")}`);
+        check("…and leaves the grip under the pointer", Math.abs(during - y0 + 3 - 60) <= 1.5 && Math.abs(after - during) <= 1.5,
+          `${during.toFixed(1)} → ${after.toFixed(1)}`);
+        iv.renderPanel();
+        check("…for the next time too", maps().every((c) => Math.abs(c.getBoundingClientRect().height - h0 - 60) <= 1));
+        last.isConnected || grips()[0].dispatchEvent(new win.MouseEvent("dblclick", { bubbles: true }));
+        check("a double-click puts the usual height back", maps().every((c) => Math.abs(c.getBoundingClientRect().height - h0) <= 1),
+          maps().map((c) => Math.round(c.getBoundingClientRect().height)).join(" "));
+
+        // ── a layer's envelope follows its playhead too ──
+        const leadBox = () => boxes()[views().findIndex((v) => v.selected === lead)];
+        tabOf(leadBox(), "Vol env").click();
+        await sleep(100);
+        audio.jamNote(0, 0, note, meta, true);
+        await until(() => sounds(lead));
+        await sleep(150);
+        check("a laid-open layer's envelope has its playhead", audio.getEnvPlayheads(lead, "vol").length === 0
+          || (typeof leadView()._envLiveKey === "string" && leadView()._envLiveKey !== ""), JSON.stringify(leadView()._envLiveKey));
+        audio.jamStop(0);
+        await until(silent, 15000);
+
+        // ── the song ──
+        tabOf(leadBox(), "Zones").click();
+        audio.play(0);
+        const lit = new Set();
+        await until(() => {
+          for (const v of views()) if (v.zoneCanvas?.canvas.isConnected && dotPixels(v.zoneCanvas.canvas) > 0) lit.add(v.selected);
+          return lit.size > 0;
+        }, 12000);
+        check("the song lights them", lit.size > 0, [...lit].join(" "));
+        audio.stop(0);
+        prefs.setPref("interface.flat_layers", wasFlat);
+        log(`FAILURES: ${failures}`);
+      } catch (err) {
+        log(`ERROR ${err.message}\n${err.stack}`);
+        log("FAILURES: 1");
+      }
+    })();
+  </script>
+</body>
+</html>

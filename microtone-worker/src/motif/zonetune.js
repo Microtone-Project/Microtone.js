@@ -13,16 +13,18 @@ import { widenPattern } from "../doc/upgrade.js";
 
 const hzOf = (word) => 261.6255653 * 2 ** ((word - 0x5000) / 4096);
 
-/** One-pattern song: `word` on instrument `inst` at row 0, held 64 rows.
+/** One-pattern song: `word` on instrument `inst` at row 0, at note volume `vol`
+ *  (0…255), held 64 rows.
  *  `wide`: a format-3 cell, whose note keeps the sixteenths of a unit a
  *  format-3 song plays (§5.5) — the narrow cell would play the unit below. */
 function heldNoteDoc(bank, inst, word, vol, wide = false) {
   let pat = new Uint8Array(512);
   for (let r = 0; r < 64; r++) { pat[r * 8 + 3] = 0xc0; pat[r * 8 + 4] = 0xc0; }
   const unit = Math.floor(word);
-  pat[0] = unit & 0xff; pat[1] = unit >>> 8; pat[2] = inst; pat[3] = vol;
+  pat[0] = unit & 0xff; pat[1] = unit >>> 8; pat[2] = inst; pat[3] = vol >> 2;
   if (wide) {
     pat = widenPattern(pat);
+    pat[3] = vol;
     pat[13] = (pat[13] & 0x0f) | ((Math.round((word - unit) * 16) & 15) << 4); // the fine nibble
   }
   const cue = new Uint16Array(64).fill(0x7fff);
@@ -81,7 +83,7 @@ export function trackPitch(x, a, z, f0) {
 
 /** Cents error of `inst` playing each of `words` (note words), at volume `vol`
  *  (`wide`: in format-3 cells, so a note's sixteenths are played). */
-export function measureWords(bank, inst, words, vol = 50, wide = false) {
+export function measureWords(bank, inst, words, vol = 202, wide = false) {
   return words.map((word) => {
     const x = renderMono(heldNoteDoc(bank, inst, word, vol, wide), 1.6);
     const a = Math.round(0.35 * SAMPLING_RATE), z = Math.round(1.5 * SAMPLING_RATE);

@@ -17,7 +17,7 @@ import { TaudEngine } from "../../core/engine/engine.js";
 import { TRACKER_CHUNK, PATTERN_BYTES_WIDE, CELL_BYTES_WIDE } from "../../core/engine/constants.js";
 import { fillSnapshotInto } from "../../core/worklet/engine-commands.js";
 import {
-  SNAP_FLOATS, SNAP_HEADER_SIZE, SNAP_V_ACTIVE, SNAP_V_NOTE, SNAP_EP_COUNT, SNAP_EP_ENTRIES, SNAP_EP_NOTE,
+  SNAP_FLOATS, SNAP_HEADER_SIZE, SNAP_V_ACTIVE, SNAP_V_NOTE, SNAP_EP_COUNT, SNAP_EP_ENTRIES, SNAP_EP_STRUCK_NOTE,
 } from "../../core/worklet/protocol.js";
 
 const P = finePreset(pitchTablePresets[2]);
@@ -165,7 +165,7 @@ test("a sounding note reaches the page with its sixteenths, so a period reads as
     assert.equal(f[SNAP_HEADER_SIZE + SNAP_V_ACTIVE], 1);
     assert.equal(f[SNAP_HEADER_SIZE + SNAP_V_NOTE], note, `period ${p}, the lane's own voice`);
     assert.ok(f[SNAP_EP_COUNT] >= 1);
-    assert.equal(f[SNAP_EP_ENTRIES + SNAP_EP_NOTE], note, `period ${p}, the list of sounding voices`);
+    assert.equal(f[SNAP_EP_ENTRIES + SNAP_EP_STRUCK_NOTE], note, `period ${p}, the list of sounding voices`);
     assert.deepEqual(noteCellText(f[SNAP_HEADER_SIZE + SNAP_V_NOTE], P),
       { text: "%" + p.toString(16).toUpperCase().padStart(3, "0"), ink: "note" });
   });

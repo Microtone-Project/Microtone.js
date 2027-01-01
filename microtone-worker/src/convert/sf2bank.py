@@ -19,7 +19,7 @@ build → selection.json holds [[bank, program], ...]; emits a .tsii whose
 
 Unlike a MIDI conversion there is no trigger histogram to trim patches with,
 so `build` fabricates a UNIFORM full-range histogram (every MIDI key at every
-vol6 level, count 1): every zone is kept and weighting-sensitive choices
+note volume, count 1): every zone is kept and weighting-sensitive choices
 (canonical zone, mean-pitch fallback) stay neutral.
 
 --stereo (item 90.1) keeps an instrument's SF2 stereo sample pairs as genuine
@@ -73,9 +73,9 @@ def cmd_build(args):
     full_grid = {}
     for key in range(128):
         nv = key_to_noteval(key)
-        for v6 in range(64):
-            full_grid[(nv, v6)] = 1
-    triggers = {ik: dict(full_grid) for ik in slot_keys}
+        for vol in range(256):
+            full_grid[(nv, vol)] = 1
+    triggers = {ik: full_grid for ik in slot_keys}   # (read only)
 
     conv_args = SimpleNamespace(
         no_project_data=False,   # keep INam/SNam/Ixmp — the merge carries names

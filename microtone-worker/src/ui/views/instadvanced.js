@@ -2,9 +2,11 @@
 // view's `div.side-detail`, entered via the Zones subtab's "Advanced Edit…"
 // button (taut_views.mjs openAdvancedInstEdit is the read-only layout
 // reference; the web version adds editing: every patch parameter, add /
-// duplicate / delete / reorder). Layout: patch list (left) + zone map
-// (top-right, live trigger overlay) + selected-patch form + envelope sub-tabs
-// (Vol/Pan/Filter/Pitch with draggable node graphs, + Wave scope).
+// duplicate / delete / reorder). Layout: patch list (left, in the order the
+// reader chooses) + zone map (top-right, live trigger overlay; its pitch zoom,
+// its grip and the list's orders are ui/zonemap.js) + selected-patch form +
+// envelope sub-tabs (Vol/Pan/Filter/Pitch with draggable node graphs, + Wave
+// scope).
 //
 // Every edit clones the decoded patch list, mutates the clone, re-encodes with
 // writePatchesBlob and applies ONE setInstPatchesOp — undo/redo is byte-exact
@@ -27,7 +29,7 @@ import {
   envClip, envPaste,
 } from "../../doc/envedit.js";
 import { noteToStr, rangeToStr, hex4 } from "../notenames.js";
-import { velRangeText } from "../../doc/velaxis.js";
+import { velRangeText, patchVel, patchVelFields } from "../../doc/velaxis.js";
 import { hzSpinnerMap } from "../components/hzspinner.js";
 import { ATTEN_DB_MAP, centsMap, sfResoDbMap, widePitchMap } from "../spinmaps.js";
 import { volEnvMaxOf } from "../../doc/volenv.js";
@@ -41,8 +43,12 @@ import {
 import { enhanceControls, mapSpinner } from "../components/spinner.js";
 import { lampButton } from "../components/lampbutton.js";
 import { t } from "../i18n.js";
-import { uiDpr, localPoint } from "../zoom.js";
-import { EnvAxis, paintEnvGraph, attachEnvGraph, envClipButtons } from "../envgraph.js";
+import { uiDpr, toLayout } from "../zoom.js";
+import { EnvAxis, paintEnvGraph, attachEnvGraph, envClipButtons, envGraphSize } from "../envgraph.js";
+import {
+  PitchWindow, attachZoneMap, mapGrip, mapHeight, MAP_H, noteTicks, patchOrder, PATCH_SORTS,
+  ZoneLive, paintZoneDots, volumeY, zoneSpan, zonePrefs, saveZonePrefs,
+} from "../zonemap.js";
 
 // The four patch envelope blocks. `mbit` is the LOOP-word role marker written
 // when the editor CREATES the block (bit 7: 1 = filter, 0 = pitch — spec Note
@@ -96,7 +102,11 @@ export class AdvancedZoneEditor {
     this.envAxis = new EnvAxis(); // env graph's log map + zoom (envgraph.js)
     this.dragState = null; // env node drag {idx, gestureId}
     this._liveSig = "~";
-    this._voicePeak = [];  // per-voice peak effective volume (map blob Y proxy)
+    this.live = new ZoneLive(); // the map's lit zones and dots
+    this.mapWindow = new PitchWindow(); // the map's zoom, which outlives its canvas
+    const prefs = zonePrefs();
+    this.sortBy = PATCH_SORTS.includes(prefs.sort) ? prefs.sort : PATCH_SORTS[0];
+    this.mapH = Number.isFinite(prefs.mapHeight) ? prefs.mapHeight : MAP_H;
   }
 
   get store() { return this.iv.store; }
@@ -231,8 +241,19 @@ export class AdvancedZoneEditor {
     main.className = "adv-main";
     this.mapCanvas = document.createElement("canvas");
     this.mapCanvas.className = "adv-map";
-    this.mapCanvas.addEventListener("pointerdown", (e) => this.mapClick(e));
-    main.appendChild(this.mapCanvas);
+    this.mapCanvas.title = t("adv.mapTitle");
+    this.mapWindow.bind(doc, this.slot);
+    attachZoneMap(this.mapCanvas, this.mapWindow, {
+      ext: () => this.mapRange(),
+      pick: (x, y) => this.mapPick(x, y),
+      paint: () => this.drawMap(),
+    });
+    main.append(this.mapCanvas, mapGrip(t("adv.mapGripTitle"), {
+      usual: MAP_H,
+      height: () => envGraphSize(this.mapCanvas).h,
+      set: (h) => { this.mapH = mapHeight(h, main.clientHeight); this.drawMap(); },
+      done: () => saveZonePrefs({ mapHeight: this.mapH }),
+    }));
     const detail = document.createElement("div");
     detail.className = "adv-detail";
     if (sel >= 0) this.buildDetail(detail, patches[sel]);
@@ -250,6 +271,25 @@ export class AdvancedZoneEditor {
     list.scrollTop = prevListScroll;
     main.scrollTop = prevMainScroll;
     if (paneEl) paneEl.scrollTop = prevPaneScroll;
+  }
+
+  /** Select list row `i` (patches.length = the base row), and bring the row
+   *  into view: the map picks patches from anywhere in the list. */
+  select(i) {
+    this.selIdx = i;
+    this.selNode = 0;
+    this.render();
+    this.revealRow();
+  }
+
+  /** Scroll the patch list, and nothing around it, to the selected row. */
+  revealRow() {
+    const list = this.iv.panel.querySelector(".adv-list");
+    const row = list?.querySelector(".adv-row.sel");
+    if (!row) return;
+    const box = list.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (r.top < box.top) list.scrollTop -= toLayout(box.top - r.top);
+    else if (r.bottom > box.bottom) list.scrollTop += toLayout(r.bottom - box.bottom);
   }
 
   btn(label, title, onClick, disabled = false) {
@@ -285,45 +325,70 @@ export class AdvancedZoneEditor {
    *  The hidden base stereo patch (item 180) is excluded — it isn't a real
    *  zone, so it can't make a genuine one "overlap". */
   overlapsEarlier(patches, i) {
-    const p = patches[i];
+    const p = patches[i], [softP, loudP] = patchVel(p);
     for (let j = 0; j < i; j++) {
       if (j === this.shadowIdx || patches[j].fallback) continue;
-      const q = patches[j];
+      const q = patches[j], [softQ, loudQ] = patchVel(q);
       // Pitch by value (§9.18): two zones meeting inside a unit do not overlap.
       if (patchLow(p) <= patchHigh(q) && patchLow(q) <= patchHigh(p) &&
-          p.volumeStart <= q.volumeEnd && q.volumeStart <= p.volumeEnd) return true;
+          softP <= loudQ && softQ <= loudP) return true;
     }
     return false;
   }
 
-  buildList(host, patches, inst) {
-    // What overlapping zones do (§9.10): a segmented row, flipped while
-    // listening. The mode lives in the instrument's patch list, so it waits
-    // for a first patch.
-    const mode = inst.patchMode ?? 0;
-    const modeRow = document.createElement("div");
-    modeRow.className = "adv-mode";
-    const modeLabel = document.createElement("div");
-    modeLabel.className = "adv-list-head";
-    modeLabel.textContent = t("adv.modeHead");
+  /** A captioned row of pushbuttons above the list: `items` as [value, label
+   *  key, title key]. Without a patch there is nothing for it to work on. */
+  listChoice(headKey, items, value, onPick) {
+    const row = document.createElement("div");
+    row.className = "adv-mode";
+    const head = document.createElement("div");
+    head.className = "adv-list-head";
+    head.textContent = t(headKey);
     const seg = document.createElement("div");
     seg.className = "mst-seg";
     seg.setAttribute("role", "group");
-    seg.setAttribute("aria-label", t("adv.modeHead"));
-    [["adv.modeFirst", "adv.modeFirstTitle"], ["adv.modeRoundRobin", "adv.modeRoundRobinTitle"],
-      ["adv.modeRandom", "adv.modeRandomTitle"]].forEach(([label, title], m) => {
+    seg.setAttribute("aria-label", t(headKey));
+    for (const [v, label, title] of items) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = t(label);
       b.title = t(title);
-      b.disabled = patches.length === 0;
-      b.classList.toggle("active", m === mode);
-      b.setAttribute("aria-pressed", String(m === mode));
-      b.addEventListener("click", () => this.setPatchMode(m));
+      b.disabled = this.patches().length === 0;
+      b.classList.toggle("active", v === value);
+      b.setAttribute("aria-pressed", String(v === value));
+      b.addEventListener("click", () => onPick(v));
       seg.appendChild(b);
-    });
-    modeRow.append(modeLabel, seg);
-    host.appendChild(modeRow);
+    }
+    row.append(head, seg);
+    return row;
+  }
+
+  /** List the patches by `by` (PATCH_SORTS). The document is not touched: the
+   *  numbers, which are the match order, stay with their patches. */
+  setSort(by) {
+    if (by === this.sortBy) return;
+    this.sortBy = by;
+    saveZonePrefs({ sort: by });
+    this.render();
+    this.revealRow();
+  }
+
+  buildList(host, patches, inst) {
+    // What overlapping zones do (§9.10), flipped while listening. The mode
+    // lives in the instrument's patch list, so it waits for a first patch.
+    const mode = inst.patchMode ?? 0;
+    host.append(
+      this.listChoice("adv.modeHead", [
+        [0, "adv.modeFirst", "adv.modeFirstTitle"],
+        [1, "adv.modeRoundRobin", "adv.modeRoundRobinTitle"],
+        [2, "adv.modeRandom", "adv.modeRandomTitle"],
+      ], mode, (m) => this.setPatchMode(m)),
+      this.listChoice("adv.sortHead", [
+        ["number", "adv.sortNumber", "adv.sortNumberTitle"],
+        ["pitch", "adv.sortPitch", "adv.sortPitchTitle"],
+        ["velocity", "adv.sortVelocity", "adv.sortVelocityTitle"],
+        ["sample", "adv.sortSample", "adv.sortSampleTitle"],
+      ], this.sortBy, (by) => this.setSort(by)));
 
     const head = document.createElement("div");
     head.className = "adv-list-head";
@@ -341,17 +406,23 @@ export class AdvancedZoneEditor {
           : `<span class="adv-alt" title="${escape(t("adv.alternativeMark"))}">⇄</span>`) : "") +
         `<span class="name">${escape(label)}</span>` +
         `<span class="adv-range">${escape(rangeTxt)}</span>`;
-      row.addEventListener("click", () => { this.selIdx = i; this.selNode = 0; this.render(); });
+      row.addEventListener("click", () => {
+        // A zoomed map scrolls to a zone picked here that it does not show.
+        const p = patches[i];
+        if (p) this.mapWindow.reveal(patchLow(p), rangeTop(patchHigh(p)), this.mapRange());
+        this.select(i);
+      });
       host.appendChild(row);
       this.listRows.push({ el: row, idx: i });
     };
-    patches.forEach((p, i) => {
-      if (i === this.shadowIdx) return; // item 180 — not a real zone
+    for (const i of patchOrder(patches, this.sortBy, (p) => this.sampleLabel(p.samplePtr, p.sampleLength))) {
+      if (i === this.shadowIdx) continue; // item 180 — not a real zone
+      const p = patches[i];
       mkRow(i, this.sampleLabel(p.samplePtr, p.sampleLength) +
         (p.hasChanBlock && p.chanCount > 1 ? ` [${t("smp.stereoTag")}]` : ""),
-        `${rangeToStr(...rangeEnds(patchLow(p), patchHigh(p)))} · ${velRangeText(p.volumeStart, p.volumeEnd)}`,
+        `${rangeToStr(...rangeEnds(patchLow(p), patchHigh(p)))} · ${velRangeText(patchVel(p))}`,
         this.overlapsEarlier(patches, i));
-    });
+    }
     mkRow(patches.length,
       inst.sampleLength > 0 ? this.sampleLabel(inst.samplePtr, inst.sampleLength) : t("adv.noSample"),
       t("adv.baseFallback"), false);
@@ -375,24 +446,35 @@ export class AdvancedZoneEditor {
     return { lo, hi };
   }
 
+  /** The map as it is painted, in its own pixels: the window on the pitch
+   *  axis, X unclamped (a zone runs on past the edge), Y the note volume,
+   *  0…255. */
   mapGeom() {
-    const w = this.mapCanvas.clientWidth || 400;
-    const h = this.mapCanvas.clientHeight || 170;
-    const { lo, hi } = this.mapRange();
+    const { w, h } = envGraphSize(this.mapCanvas);
+    const { lo, hi } = this.mapWindow.window(this.mapRange());
     const plotH = h - 14; // bottom strip = pitch labels
     return {
       w, h, lo, hi, plotH,
-      X: (note) => clampN((note - lo) / (hi - lo), 0, 1) * (w - 1),
-      Y: (vol) => plotH - clampN(vol / 63, 0, 1) * (plotH - 1) - 1,
+      X: (note) => ((note - lo) / (hi - lo)) * (w - 1),
+      Y: volumeY(plotH),
     };
+  }
+
+  /** Patch `p`'s rectangle on the map, or null when it is out of the window. */
+  zoneRect(g, p) {
+    const lo = patchLow(p), hi = rangeTop(patchHigh(p)); // values, extension and all (§9.18)
+    if (hi < g.lo || lo > g.hi) return null;
+    const x = g.X(lo);
+    return { x, w: Math.max(g.X(hi) - x, 2), ...zoneSpan(p, g.Y) };
   }
 
   drawMap() {
     const canvas = this.mapCanvas;
     if (!canvas || !canvas.isConnected) return;
     const dpr = uiDpr();
-    const w = Math.max(240, canvas.parentElement.clientWidth - 2);
-    const h = 170;
+    const main = canvas.parentElement;
+    const w = Math.max(240, main.clientWidth - 2);
+    const h = mapHeight(this.mapH, main.clientHeight);
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     canvas.style.width = w + "px";
@@ -411,36 +493,30 @@ export class AdvancedZoneEditor {
     ctx.fillRect(0, 0, w, g.plotH);
     ctx.globalAlpha = 1;
 
-    // live voices of this instrument: light matching patches + note/vel blobs
-    const audio = this.store.audio;
-    const liveKeys = new Set();
-    const blobs = [];
-    if (audio) {
-      // Every voice sounding THIS instrument, a layer's or an operator's
-      // included (item 353): the lanes report a metainstrument's slot.
-      const peaks = [];
-      for (const v of audio.getSoundingVoices(this.slot)) {
-        liveKeys.add(`${v.samplePtr}:${v.sampleLength}`);
-        const eff = v.vol || 0;
-        // pin the blob's Y to the PEAK volume since the note started (taut
-        // voicePeak) so it marks the trigger velocity, not the env decay
-        let pk = this._voicePeak[v.key];
-        if (!pk || pk.note !== v.note) pk = { note: v.note, peak: eff };
-        else if (eff > pk.peak) pk.peak = eff;
-        peaks[v.key] = pk;
-        blobs.push({ x: g.X(v.note), y: g.Y(Math.round(pk.peak * 63)) });
-      }
-      this._voicePeak = peaks;
+    // notes along the pitch axis: a hairline and a name each
+    ctx.font = canvasMonoFont(9);
+    for (const { note, label } of noteTicks(g, w)) {
+      const x = g.X(note);
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = C.border;
+      ctx.fillRect(Math.round(x), 0, 1, h);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.dim;
+      if (x + 3 + ctx.measureText(label).width <= w) ctx.fillText(label, x + 3, h - 3);
     }
+
+    // Every voice sounding THIS instrument, a layer's or an operator's
+    // included (item 353), lights its zone and stands as a dot at its note.
+    const lit = this.live.read(this.store.audio, this.slot);
+    this._liveSig = lit.sig;
 
     patches.forEach((p, i) => {
       if (i === this.shadowIdx) return; // item 180 — not a real zone
-      const x = g.X(patchLow(p)); // values, extension and all (§9.18)
-      const y = g.Y(p.volumeEnd);
-      const pw = Math.max(g.X(rangeTop(patchHigh(p))) - x, 2);
-      const ph = Math.max(g.Y(p.volumeStart) - y, 2);
+      const rect = this.zoneRect(g, p);
+      if (rect === null) return;
+      const { x, y, w: pw, h: ph } = rect;
       const selP = i === this.selIdx;
-      const live = liveKeys.has(`${p.samplePtr}:${p.sampleLength}`);
+      const live = lit.keys.has(`${p.samplePtr}:${p.sampleLength}`);
       ctx.globalAlpha = selP ? 0.7 : live ? 0.55 : 0.35;
       ctx.fillStyle = selP ? C.accent : live ? C.playCursor : `hsl(${(i * 47) % 360} 50% 55%)`;
       ctx.fillRect(x, y, pw, ph);
@@ -450,42 +526,39 @@ export class AdvancedZoneEditor {
       ctx.globalAlpha = 1;
       ctx.fillStyle = selP ? C.fg : C.dim;
       ctx.font = canvasMonoFont(10);
-      if (pw > 14) ctx.fillText(i.toString(16).toUpperCase(), x + 2, y + 10);
+      const left = Math.max(x, 0); // a zone that begins off the map keeps its number
+      const top = Math.max(y, this.mapWindow.zoomed ? 3 : 0); // clear of the zoom's bar
+      if (Math.min(x + pw, w) - left > 14) ctx.fillText(i.toString(16).toUpperCase(), left + 2, top + 10);
     });
 
-    // live blobs on top
-    ctx.fillStyle = C.live;
-    for (const b of blobs) {
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    paintZoneDots(ctx, C.live, lit.dots, g.X, g.Y, w, g.plotH);
 
-    // pitch axis labels
-    ctx.fillStyle = C.dim;
-    ctx.font = canvasMonoFont(9);
-    ctx.textAlign = "left";
-    ctx.fillText(noteToStr(g.lo), 1, h - 3);
-    ctx.textAlign = "right";
-    ctx.fillText(noteToStr(g.hi), w - 1, h - 3);
-    ctx.textAlign = "left";
+    // zoomed: where the window lies along all the zones, as the envelope
+    // graph's bar shows it
+    if (this.mapWindow.zoomed) {
+      const all = this.mapRange();
+      const at = (note) => ((note - all.lo) / (all.hi - all.lo)) * w;
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = C.border;
+      ctx.fillRect(0, 0, w, 3);
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = C.accent;
+      ctx.fillRect(at(g.lo), 0, Math.max(at(g.hi) - at(g.lo), 2), 3);
+      ctx.globalAlpha = 1;
+    }
   }
 
-  mapClick(e) {
+  /** Select the zone under a point of the map; the backdrop is the base row. */
+  mapPick(x, y) {
     const g = this.mapGeom();
-    const { x, y } = localPoint(this.mapCanvas, e);
     const patches = this.patches();
     let hit = patches.length; // base backdrop
     for (let i = 0; i < patches.length; i++) {
       if (i === this.shadowIdx) continue; // item 180 — not a real zone, not clickable
-      const p = patches[i];
-      const px = g.X(patchLow(p));
-      const py = g.Y(p.volumeEnd);
-      const pw = Math.max(g.X(rangeTop(patchHigh(p))) - px, 2);
-      const ph = Math.max(g.Y(p.volumeStart) - py, 2);
-      if (x >= px && x <= px + pw && y >= py && y <= py + ph) { hit = i; break; }
+      const r = this.zoneRect(g, patches[i]);
+      if (r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) { hit = i; break; }
     }
-    if (hit !== this.selIdx) { this.selIdx = hit; this.selNode = 0; this.render(); }
+    if (hit !== this.selIdx) this.select(hit);
   }
 
   // ── detail form ────────────────────────────────────────────────────────────
@@ -535,12 +608,11 @@ export class AdvancedZoneEditor {
   }
 
   /** A volume-gate bound, labelled like num(): the Layers tab's field
-   *  (InstrumentsView.velBoundIn), reading 0…255 over the record's 0…63. */
-  velNum(label, stored, high, onCommit) {
+   *  (InstrumentsView.velBoundIn). */
+  velNum(label, volume, title, onCommit) {
     const l = document.createElement("label");
     l.className = "env-ctl adv-num";
-    l.append(document.createTextNode(label),
-      this.iv.velBoundIn(stored, high, onCommit, t(high ? "adv.volHiTitle" : "adv.volLoTitle"), ""));
+    l.append(document.createTextNode(label), this.iv.velBoundIn(volume, onCommit, title, ""));
     return l;
   }
 
@@ -599,7 +671,7 @@ export class AdvancedZoneEditor {
 
   buildDetail(host, p) {
     // Zone rectangle
-    const zone = this.group(host, t("adv.zoneGroup"));
+    const zone = this.group(host, t("adv.zoneGroup")), [velLo, velHi] = patchVel(p);
     this.row(zone,
       // Values at 65536-TET (§9.18): the high end is the last pitch inside.
       this.num(t("adv.pitchLo"), patchLow(p), 0, 0xffff + 15 / 16, (v) => this._fields(patchLowFields(v)), noteName,
@@ -607,8 +679,8 @@ export class AdvancedZoneEditor {
       this.num(t("adv.pitchHi"), patchHigh(p), 0, 0xffff + 15 / 16, (v) => this._fields(patchHighFields(v)),
         (v) => noteName(Math.floor(v)), "", "", widePitchMap(this.store.pitchPreset, { high: true, min: 0, max: 0xffff + 15 / 16 })));
     this.row(zone,
-      this.velNum(t("adv.volLo"), p.volumeStart, false, (v) => this._field("volumeStart", v)),
-      this.velNum(t("adv.volHi"), p.volumeEnd, true, (v) => this._field("volumeEnd", v)));
+      this.velNum(t("adv.volLo"), velLo, t("adv.volLoTitle"), (v) => this._fields(patchVelFields(v, velHi))),
+      this.velNum(t("adv.volHi"), velHi, t("adv.volHiTitle"), (v) => this._fields(patchVelFields(velLo, v))));
 
     // Sample binding
     const smp = this.group(host, t("adv.sampleGroup"));
@@ -1216,6 +1288,7 @@ export class AdvancedZoneEditor {
     this._edit((ps) => { ps.splice(at, 0, this.freshPatch()); }, { census: true });
     this.selIdx = at;
     this.render();
+    this.revealRow();
   }
 
   duplicatePatch() {
@@ -1224,6 +1297,7 @@ export class AdvancedZoneEditor {
     this._edit((ps) => { ps.splice(i + 1, 0, clonePatch(ps[i])); }, { census: true });
     this.selIdx = i + 1;
     this.render();
+    this.revealRow();
   }
 
   deletePatch() {
@@ -1242,6 +1316,7 @@ export class AdvancedZoneEditor {
     this._edit((ps) => { const [p] = ps.splice(i, 1); ps.splice(j, 0, p); });
     this.selIdx = j;
     this.render();
+    this.revealRow();
   }
 
   // ── live overlay (called from InstrumentsView.frame) ──────────────────────
@@ -1249,19 +1324,12 @@ export class AdvancedZoneEditor {
   frame() {
     const audio = this.store.audio;
     if (!audio || !this.mapCanvas?.isConnected) return;
-    // repaint the map only when the live-voice signature changes; env/wave
-    // cursors repaint while any voice of this instrument sounds (plus one
-    // frame after, to erase the last hairline)
-    let sig = "";
-    let any = false;
-    for (const v of audio.getSoundingVoices(this.slot)) {
-      any = true;
-      sig += `${v.key}:${v.note}:${(v.vol || 0).toFixed(2)};`;
-    }
-    if (sig !== this._liveSig) {
-      this._liveSig = sig;
-      this.drawMap();
-    }
+    // repaint the map only when what is lit on it changes; env/wave cursors
+    // repaint while any voice of this instrument sounds (plus one frame after,
+    // to erase the last hairline)
+    const lit = this.live.read(audio, this.slot);
+    const any = lit.dots.length > 0;
+    if (lit.sig !== this._liveSig) this.drawMap();
     if (any || this._hadLive) this.drawEnvArea();
     this._hadLive = any;
   }

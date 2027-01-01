@@ -25,7 +25,7 @@ import {
 import { imixBlockMap } from "./imix.js";
 import {
   META_TYPE_FM, META_TIER_NONE, META_TIER_LOW, META_TIER_HIGH, INST_VOLENV8, metaTierOf, writePatchesBlob, layerNote,
-  pitchInRange,
+  pitchInRange, volInRange, ZONE_VOL_MAX,
 } from "./inst.js";
 
 const NUM_INST_SLOTS = 1025; // the 1024 bank slots and the audition slot
@@ -250,7 +250,7 @@ class InstView extends viewClass("TaudInst") {
     let fallback = null;
     for (const p of patches) {
       if (pitchInRange(noteVal, p.pitchStart, p.dLo, p.pitchEnd, p.dHi) &&
-          rowVolume >= p.volumeStart && rowVolume <= p.volumeEnd) {
+          volInRange(rowVolume, p.volumeStart, p.vLo, p.volumeEnd, p.vHi)) {
         if (!p.fallback) return p;
         fallback ??= p;
       }
@@ -263,7 +263,7 @@ class InstView extends viewClass("TaudInst") {
     const layers = this.metaLayers;
     if (layers === null) return [];
     return layers.filter((l) => pitchInRange(noteVal, l.pitchStart, l.dLo, l.pitchEnd, l.dHi) &&
-      rowVolume >= l.volStart && rowVolume <= l.volEnd);
+      volInRange(rowVolume, l.volStart, l.vLo, l.volEnd, l.vHi));
   }
 }
 
@@ -399,14 +399,14 @@ export class TaudEngine extends WasmTaudEngine {
     if (inst.isFm) {
       const o = inst.metaLayers[0];
       return inst.fmProgram !== null && o.instIdx >= 1 &&
-        pitchInRange(note, o.pitchStart, o.dLo, o.pitchEnd, o.dHi) && o.volStart <= 0x3f && o.volEnd >= 0x3f;
+        pitchInRange(note, o.pitchStart, o.dLo, o.pitchEnd, o.dHi) && volInRange(ZONE_VOL_MAX, o.volStart, o.vLo, o.volEnd, o.vHi);
     }
-    let layers = inst.resolveMetaLayers(note, 0x3f);
+    let layers = inst.resolveMetaLayers(note, ZONE_VOL_MAX);
     if (inst.metaStrict) {
       layers = layers.filter((l) => {
         let n = layerNote(l, note);
         n = n < 0x20 ? 0x20 : n > 0xffff ? 0xffff : n;
-        return this.instruments[l.instIdx].resolvePatch(n, 0x3f) !== null;
+        return this.instruments[l.instIdx].resolvePatch(n, ZONE_VOL_MAX) !== null;
       });
     }
     return layers.length > 0;

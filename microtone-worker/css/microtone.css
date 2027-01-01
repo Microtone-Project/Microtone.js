@@ -3485,8 +3485,24 @@ button.nota-assign { font-size: 0.85rem; }
 .adv-row .adv-alt { color: var(--accent); }
 .adv-mode { margin-bottom: 0.6rem; }
 .adv-mode .mst-seg { flex-wrap: wrap; }
+.adv-mode .mst-seg button { padding: 0.15rem 0.42rem; } /* either row fits the list's width on one line */
 .adv-main { flex: 1; min-width: 0; }
-.adv-map { display: block; width: 100%; margin-bottom: 0.7rem; border: 1px solid var(--border); }
+.adv-map { display: block; width: 100%; border: 1px solid var(--border); touch-action: pan-y; }
+/* The Zones tab's map: nothing on it takes a touch, so a finger scrolls the
+   panel past it. */
+.wave-canvas.zones-map { display: block; touch-action: auto; }
+/* The grip under a zone map that makes it taller (like the master strip's
+   ms-split). */
+.map-grip {
+  height: 9px;
+  margin-bottom: 0.4rem;
+  cursor: row-resize;
+  background:
+    linear-gradient(var(--dim), var(--dim)) center/28px 1px no-repeat;
+  opacity: 0.65;
+  touch-action: none;
+}
+.map-grip:hover { opacity: 1; }
 .adv-detail { margin-bottom: 0.5rem; }
 .adv-rows { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.7rem; }
 .adv-num input[type="number"] { width: 5.5rem; }

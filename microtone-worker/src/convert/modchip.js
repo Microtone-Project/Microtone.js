@@ -65,9 +65,8 @@ export function referenceSlot(slot) {
  * The song a bounce renders: one note, held. It is a format-3 song (the wide
  * cell, file format §5.1) so the note keeps its sixteenths — a 31-TET song's
  * pitches are rarely whole 4096-TET words, and a key map trimmed to the
- * pitches played answers only at the exact one — and its volume is `volume`
- * (1…63, the 6-bit step a key map or a layer split is gated on) widened the
- * way the engine reads it back: widenVolume(v) >> 2 is v.
+ * pitches played answers only at the exact one — and its volume is `volume`,
+ * 1…255, which a key map or a layer split is gated on.
  */
 function oneNoteSong(song, image, slot, note, ixmp, volume) {
   const pat = new Uint8Array(PATTERN_SIZE_WIDE);
@@ -94,17 +93,15 @@ function oneNoteSong(song, image, slot, note, ixmp, volume) {
   };
 }
 
-/** The wide note volume a bounce at 6-bit `volume` plays at. */
-function bounceVolume(volume) {
-  return widenVolume(Math.max(0, Math.min(63, volume | 0)));
-}
+/** The note volume a bounce at `volume` plays at. */
+const bounceVolume = (volume) => Math.max(0, Math.min(255, volume | 0));
 
 /** Mono (L+R)/2 of one held note, BOUNCE_SECONDS long, at the engine rate.
  *  `ixmp` is the project's key maps (parsed Ixmp entries): a layered
  *  metainstrument's layers, a SoundFont preset's above all, find their
  *  samples there and sound nothing without them. The reference slot's own
  *  entry, if the project has one, is left out — the slot is borrowed. */
-function renderNote(song, image, slot, note, ixmp = [], refSlot = -1, volume = 63) {
+function renderNote(song, image, slot, note, ixmp = [], refSlot = -1, volume = 255) {
   const eng = new TaudEngine();
   const maps = ixmp.filter((e) => (e.instId & 0x3ff) !== refSlot);
   loadIntoEngine(eng, oneNoteSong(song, image, slot, note, maps, volume), 0);
@@ -160,11 +157,11 @@ function findLoopStart(buf, minLen, maxLen, win) {
  * was rendered at, the loop is -1/-1 for a sound that dies away, and `silent`
  * says the note made no sound at all (the pcm is then one frame). `ixmp` and
  * `refSlot` as renderNote's: a metainstrument needs the project's key maps.
- * `volume` (1…63) is the note volume it is played at — a key map or a layer
+ * `volume` (1…255) is the note volume it is played at — a key map or a layer
  * split by volume may sound nothing at full — and the bounce is scaled back
  * up by the inverse of the level it was played at.
  */
-export function bounceChipInstrument(song, image, slot, note, level, ixmp = [], refSlot = -1, volume = 63) {
+export function bounceChipInstrument(song, image, slot, note, level, ixmp = [], refSlot = -1, volume = 255) {
   const rate = SAMPLING_RATE;
   const mono = renderNote(song, image, slot, note, ixmp, refSlot, volume);
   // A note played softer is brought back to full: whoever plays the bounce

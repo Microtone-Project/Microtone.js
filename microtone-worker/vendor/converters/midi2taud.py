@@ -409,7 +409,7 @@ def parse_midi(path: str):
 class Note:
     __slots__ = ('ch', 'key', 'vel', 'start_ft', 'end_ft', 'inst_key',
                  'bend0', 'slot', 'voice', 'drum', 'pedal_ft', 'excl_cut_ft',
-                 'start_tick', 'vol6', 'vol8')
+                 'start_tick', 'vol8')
     def __init__(self, ch, key, vel, start_ft, inst_key, bend0, start_tick=0):
         self.ch       = ch
         self.key      = key
@@ -427,8 +427,7 @@ class Note:
         self.drum     = (inst_key[0] == 'd')
         self.pedal_ft = None     # physical key-up time when only the pedal holds it
         self.excl_cut_ft = None  # ft at which a same-exclusiveClass note chokes this one
-        self.vol6     = None     # the 6-bit step the velocity selects zones at (assign_note_volumes)
-        self.vol8     = None     # the note volume 0..255 a format-3 cell carries (inside vol6's step)
+        self.vol8     = None     # the note volume 0..255 its cell carries, and selects zones at (assign_note_volumes)
 
 
 class _ChState:
@@ -2021,7 +2020,7 @@ def _eval_zone_filter_at(z: 'SFZone', vel: int):
 
 
 # ── SF2 modulators (velocity → attenuation) and the note-volume axis ─────────
-# A Taud note volume is LINEAR amplitude (the mixer applies vol ÷ 63), and the same
+# A Taud note volume is LINEAR amplitude (the mixer applies vol ÷ 255), and the same
 # number is the axis an Ixmp patch's volume range selects on. A SoundFont velocity is
 # neither: it becomes attenuation through the default modulator of §8.4.1 — 960 cB ×
 # the negative concave velocity curve, which is −40·log10(vel/127) dB, amplitude
@@ -2073,8 +2072,10 @@ def _cc_gain(val: int) -> float:
 
 
 def _gain_to_v8(level: float) -> int:
-    """A linear level on the 0..255 note-volume scale → the nearest note volume 1..255
-    in decibels, as _gain_to_v6 does on 0..63 (the lane volume `M` of a format-3 song)."""
+    """A linear level on the 0..255 note-volume scale → the nearest note volume 1..255 IN
+    DECIBELS (the crossover between x and x + 1 is their geometric mean). Never 0: a note
+    the source plays must sound, and the quietest volume (−48 dB) is the nearest one to
+    anything below it. The lane volume `M` is on the same scale."""
     x = int(level)
     if x < 1:
         return 1
@@ -2083,48 +2084,28 @@ def _gain_to_v8(level: float) -> int:
     return x + 1 if level * level >= x * (x + 1) else x
 
 
-def _gain_to_v6(level: float) -> int:
-    """A linear level on the 0..63 note-volume scale → the nearest note volume 1..63 IN
-    DECIBELS (the crossover between x and x + 1 is their geometric mean). Never 0: a
-    note the source plays must sound, and the quietest step (−36 dB) is the nearest one
-    to anything below it."""
-    x = int(level)
-    if x < 1:
-        return 1
-    if x >= 63:
-        return 63
-    return x + 1 if level * level >= x * (x + 1) else x
-
-
 class VelAxis:
     """One velocity → note-volume map, built from a velocity→attenuation curve.
 
     att[vel] is the curve's attenuation (cB) relative to its loudest velocity, and
     fwd[vel] the note volume that velocity plays at: att as linear amplitude on the
-    0..63 scale, rounded in decibels (fwd[0] = 0). rep[x] is the velocity note volume x
+    0..255 scale, rounded in decibels (fwd[0] = 0). rep[x] is the velocity note volume x
     stands for — the median velocity mapping to x, or, for an x nothing maps to, the
     velocity whose level is nearest in decibels; x = 0 goes with the quietest step.
     A zone's volume range is every x whose rep lies in its velocity range (vrange), so
     velocity-adjacent zones meet without gap or overlap, and a note written at
     fwd[vel] selects the zone the SoundFont selects — unless the velocities sharing its x
     straddle a zone boundary and it is on the minority side."""
-    __slots__ = ('att', 'fwd', 'fwd8', 'rep')
+    __slots__ = ('att', 'fwd', 'rep')
 
     def __init__(self, mods):
         att = [_curve_att(mods, v) for v in range(1, 128)]
         top = min(att)
         self.att = [0.0] + [a - top for a in att]
-        lvl = [0.0] + [63.0 * 10.0 ** (-a / 200.0) for a in self.att[1:]]
-        self.fwd = [0] + [_gain_to_v6(lvl[v]) for v in range(1, 128)]
-        # fwd8[vel] is the note volume a format-3 cell carries: the level on 0..255,
-        # kept inside the 6-bit step fwd[vel] selects (the engine gates v >> 2 against
-        # the zones' 0..63 ranges), so every note picks the layer it did and plays at
-        # up to four times the resolution within it.
-        self.fwd8 = [0] + [max(4 * self.fwd[v], min(4 * self.fwd[v] + 3,
-                                                   round(lvl[v] * 255 / 63)))
-                           for v in range(1, 128)]
+        lvl = [0.0] + [255.0 * 10.0 ** (-a / 200.0) for a in self.att[1:]]
+        self.fwd = [0] + [_gain_to_v8(lvl[v]) for v in range(1, 128)]
         rep = []
-        for x in range(64):
+        for x in range(256):
             pre = [v for v in range(1, 128) if self.fwd[v] == x]
             if pre:
                 rep.append(pre[len(pre) // 2])
@@ -2140,8 +2121,8 @@ class VelAxis:
 
     def vrange(self, vlo: int, vhi: int):
         """(vol_lo, vol_hi) standing for the velocity range [vlo, vhi], or None when
-        no note volume does (a sliver of velocities too narrow for the 6-bit axis)."""
-        xs = [x for x in range(64) if vlo <= self.rep[x] <= vhi]
+        no note volume does (a sliver of velocities too quiet for any to stand for)."""
+        xs = [x for x in range(256) if vlo <= self.rep[x] <= vhi]
         return (xs[0], xs[-1]) if xs else None
 
 
@@ -2601,8 +2582,7 @@ def assign_note_volumes(song, sf, perc_force) -> None:
             axes = axes_of[n.inst_key] = _preset_vel_axes(res[1] if res else [])
         ax = axes[max(0, min(127, n.key))]
         v = max(1, min(127, n.vel))
-        n.vol6 = ax.fwd[v]
-        n.vol8 = ax.fwd8[v]
+        n.vol8 = ax.fwd[v]
 
 
 def _key_span(lo: int, hi: int) -> tuple:
@@ -3099,6 +3079,24 @@ def _partition_layers(zones: list, registry: dict, max_layers: int, axes: list):
     return layers, len(remaining), unreachable
 
 
+_STRUCK = [None, None]          # the last histogram asked about, and the answer
+
+
+def _struck(trig: dict) -> tuple:
+    """A trigger histogram by pitch: ({note value: (its volumes, ascending; a count for
+    each)}, every volume in it). Kept for the next question, as each layer of each preset
+    asks it of one histogram (sf2bank's has every key at all 256 volumes)."""
+    if _STRUCK[0] is not trig:
+        at = {}
+        for (nv, vol), cnt in trig.items():
+            at.setdefault(nv, []).append((vol, cnt))
+        for nv, hits in at.items():
+            hits.sort()
+            at[nv] = ([v for v, _ in hits], [c for _, c in hits])
+        _STRUCK[:] = [trig, (at, sorted({v for struck, _ in at.values() for v in struck}))]
+    return _STRUCK[1]
+
+
 def _build_layer_instrument(name: str, items: list, trig: dict, trim: bool = False):
     """One normal TaudInstrument from a layer's disjoint (rect, zone, ms) items.
 
@@ -3112,15 +3110,13 @@ def _build_layer_instrument(name: str, items: list, trig: dict, trim: bool = Fal
     ("Cleanup instrument patches") removes what the user doesn't want."""
     groups = [_key_patches(r, z, ms) for (r, z, ms) in items]
     all_patches = [p for g in groups for p in g]
-    at_pitch = {}               # a note value -> the patches that reach it, in order
-    for (nv, v6), cnt in trig.items():
-        reach = at_pitch.get(nv)
-        if reach is None:
-            reach = at_pitch[nv] = [p for p in all_patches if p.rect[0] <= nv <= p.rect[1]]
-        for p in reach:
-            if p.rect[2] <= v6 <= p.rect[3]:
-                p.hits += cnt
-                break
+    for nv, (struck, counts) in _struck(trig)[0].items():
+        left = counts[:]        # a hit is the first patch's that holds it
+        for p in all_patches:
+            if p.rect[0] <= nv <= p.rect[1]:
+                a, b = bisect.bisect_left(struck, p.rect[2]), bisect.bisect_right(struck, p.rect[3])
+                p.hits += sum(left[a:b])
+                left[a:b] = [0] * (b - a)
     kept = [p for p in all_patches if p.hits > 0] if trim else all_patches
     if not kept:
         return None
@@ -3139,8 +3135,9 @@ def _build_layer_instrument(name: str, items: list, trig: dict, trim: bool = Fal
 # Cap on velocity bands a single zone is split into. Bounds patch growth so a
 # velocity-rich song cannot blow a sustained instrument past the engine's
 # ~192-patch/instrument cap (which would silently drop bands → wrong-sample fallback,
-# the same failure mode as the meta velocity-patch bug). 12 bands ≈ 5-v6 (~550-cent)
-# brightness steps — finer than perceptible on a sustained note.
+# the same failure mode as the meta velocity-patch bug). 12 bands of a whole zone are ~11
+# velocities each, ~200 cents of brightness where a bank's velocity filter spans 2400 —
+# finer than perceptible on a sustained note.
 MAX_VEL_BANDS = 12
 
 # A zone's level error across its own volume range (cB) beyond which it is banded,
@@ -3160,7 +3157,7 @@ def _split_layer_velocity_bands(items: list, trig: dict) -> list:
     on its key's axis that rest is its static attenuation, constant, exactly what the
     patch always carried; a minority layer (a curve other than its key's) gets one that
     varies with velocity, and may be negative — a boost. Either kind of variation splits
-    the item into per-velocity-band copies, each evaluated at its band's representative
+    the item into per-velocity-band copies, each evaluated at its band's middle
     velocity (VelAxis.rep); a level that stays within GAIN_BAND_TOL_CB across the rect is
     applied as one constant instead.
 
@@ -3173,14 +3170,14 @@ def _split_layer_velocity_bands(items: list, trig: dict) -> list:
     vanished at the played velocities and the kit went muffled. Splitting per-layer here
     leaves the partition's coverage/spill decisions on whole zones intact.
 
-    Bands TILE the item's OWN v6 rect (no gaps → no canonical fall-through), grouped at the
-    distinct trigger v6 into at most [MAX_VEL_BANDS] contiguous buckets — over the whole
+    Bands TILE the item's OWN volume range (no gaps → no canonical fall-through), grouped at
+    the distinct trigger volumes into at most [MAX_VEL_BANDS] contiguous buckets — over the whole
     rect when no trigger lands in it (a level correction must hold wherever it is played)."""
-    v6s = sorted({v6 for (_nv, v6) in trig})
+    volumes = _struck(trig)[1]
     out = []
     for (rect, z, ms, ax) in items:
         plo, phi, vlo, vhi = rect
-        played = [v6 for v6 in v6s if vlo <= v6 <= vhi]
+        played = [vol for vol in volumes if vlo <= vol <= vhi]
         xs = played or list(range(vlo, vhi + 1))
         filtered = bool(played) and z.filter_varies
         atten = {x: z.atten_at(ax.rep[x]) - ax.att[ax.rep[x]] for x in xs}
@@ -3191,14 +3188,21 @@ def _split_layer_velocity_bands(items: list, trig: dict) -> list:
                 z.atten_cb = a
             out.append((rect, z, ms))
             continue
-        gsize = max(1, (len(xs) + MAX_VEL_BANDS - 1) // MAX_VEL_BANDS)
-        groups = [xs[i:i + gsize] for i in range(0, len(xs), gsize)]
+        # Equal spans of VELOCITY, which the cutoff goes by and the quiet end is made of
+        # (volumes 0..23 are velocities 1..36); no more of them than the volumes have steps
+        # of four, as a narrow zone is not worth twelve patches.
+        n = min(MAX_VEL_BANDS, len({x >> 2 for x in xs}))
+        v0, span = ax.rep[xs[0]], ax.rep[xs[-1]] - ax.rep[xs[0]] + 1
+        by_band = {}
+        for x in xs:
+            by_band.setdefault((ax.rep[x] - v0) * n // span, []).append(x)
+        groups = [by_band[k] for k in sorted(by_band)]
         for gi, grp in enumerate(groups):
             b_lo = vlo if gi == 0 else grp[0]
             b_hi = vhi if gi == len(groups) - 1 else groups[gi + 1][0] - 1
             if b_lo > b_hi:
                 continue
-            vel = ax.rep[(grp[0] + grp[-1]) // 2]
+            vel = (ax.rep[grp[0]] + ax.rep[grp[-1]]) // 2
             zc = copy.copy(z)                       # __slots__ shallow copy, band-local
             if filtered:
                 zc.filter_fc, zc.me2filt = z.filter_at(vel)
@@ -3961,8 +3965,10 @@ def _instrument_records(sf: SF2, layer_insts: list, meta_records: list,
             struct.pack_into('<h', inst_bin, o + 2, 0)          # sample detune (neutral)
             struct.pack_into('<H', inst_bin, o + 4, plo & 0xFFFF)
             struct.pack_into('<H', inst_bin, o + 6, phi & 0xFFFF)
-            inst_bin[o + 8] = (vlo & 0x3F) | (((layer_slot >> 8) & 0x3) << 6)
-            inst_bin[o + 9] = vhi & 0x3F
+            # …its volumes in steps of four, outwards: the layer is strict, so past its
+            # patches' own volumes it is silent all the same.
+            inst_bin[o + 8] = (vlo >> 2) | (((layer_slot >> 8) & 0x3) << 6)
+            inst_bin[o + 9] = vhi >> 2
             o += 10
 
     return inst_bin
@@ -3995,10 +4001,10 @@ FINE_SLIDE_MAX = 0xFFF        # E/F $Fxxx, in 4096-TET units: an octave less one
 SAME_TUNE = 60                # 4096-TET units, a sixth of a semitone
 
 
-def _sounds_at(layers: list, pitch: float, vol6: int) -> list:
+def _sounds_at(layers: list, pitch: float, vol: int) -> list:
     """What `pitch` strikes, layer by layer: the sounds of its patches, or the base
     record's where a plain instrument has none for it."""
-    return [[r[4] for r in rects if r[0] <= pitch < r[1] + 1 and r[2] <= vol6 <= r[3]]
+    return [[r[4] for r in rects if r[0] <= pitch < r[1] + 1 and r[2] <= vol <= r[3]]
             or ([base] if len(layers) == 1 else []) for rects, base in layers]
 
 
@@ -4008,31 +4014,31 @@ def _alike(a: list, b: list) -> bool:
                for x, y in zip(a, b))
 
 
-def _strike_in_zone(layers: list, key: float, bent: float, vol6: int) -> tuple:
+def _strike_in_zone(layers: list, key: float, bent: float, vol: int) -> tuple:
     """A note's zone is its KEY's, whatever the pitch wheel does (SF2.04 §9.4: the wheel
     is a modulator of the sounding pitch), but Taud finds the patch by the pitch a cell
     strikes. -> (the pitch to strike, a fine slide to add on it): the bent pitch and no
     slide where it strikes the same sound, else the nearest pitch in the key's own."""
     at = key_to_noteval(key)
-    home = _sounds_at(layers, at, vol6)
-    if bent == at or _alike(home, _sounds_at(layers, bent, vol6)):
+    home = _sounds_at(layers, at, vol)
+    if bent == at or _alike(home, _sounds_at(layers, bent, vol)):
         return bent, 0
-    edges = sorted({e for rects, _base in layers for r in rects if r[2] <= vol6 <= r[3] for e in (r[0], r[1] + 1)})
+    edges = sorted({e for rects, _base in layers for r in rects if r[2] <= vol <= r[3] for e in (r[0], r[1] + 1)})
     if bent < at:
-        lo = next(e for e in reversed(edges) if e <= at and not _alike(home, _sounds_at(layers, e - 1, vol6)))
+        lo = next(e for e in reversed(edges) if e <= at and not _alike(home, _sounds_at(layers, e - 1, vol)))
         by = min(FINE_SLIDE_MAX, math.ceil(lo - bent))
         return max(lo, bent + by), -by
-    hi = next(e for e in edges if e > at and not _alike(home, _sounds_at(layers, e, vol6)))
+    hi = next(e for e in edges if e > at and not _alike(home, _sounds_at(layers, e, vol)))
     by = min(FINE_SLIDE_MAX, math.floor(bent - hi) + 1)
     return min(hi - 1 / 16, bent - by), by
 
 
-def _zone_pan(layers: list, pitch: float, vol6: int) -> int:
+def _zone_pan(layers: list, pitch: float, vol: int) -> int:
     """Where the zone a note strikes sits, 128 the centre: the channel's pan is added to
     it (SF2.04 §8.1.2 generator 17, §8.4.4), and a pan column would set it aside. Of a
     layered instrument the first layer's, from which the others keep their distances
     (TAUD_ENGINE_SPEC.md §5.5)."""
-    return next((x[0][0] for x in _sounds_at(layers, pitch, vol6) if x), 128)
+    return next((x[0][0] for x in _sounds_at(layers, pitch, vol) if x), 128)
 
 
 def _note_end_row(n: 'Note', speed: int) -> int:
@@ -4409,7 +4415,7 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         c = _cell(cells, n.voice, row)
         nv = key_to_noteval(n.key + n.bend0)
         if n.bend0:
-            nv, slide = _strike_in_zone(song.zones.get(n.slot, ()), n.key, nv, n.vol8 >> 2)
+            nv, slide = _strike_in_zone(song.zones.get(n.slot, ()), n.key, nv, n.vol8)
             if slide:
                 c['eff']  = (TOP_F if slide > 0 else TOP_E, 0xF000 | abs(slide))
                 c['prio'] = PRIO_DELAY
@@ -4419,7 +4425,7 @@ def emit_cells(song: Song, insts: dict, speed: int, rpb: int,
         c['vol']  = vcol_set(n.vol8)
         st = song.channels[n.ch]
         if st.cc10_ft:
-            side = _zone_pan(song.zones.get(n.slot, ()), nv, n.vol8 >> 2) - 128
+            side = _zone_pan(song.zones.get(n.slot, ()), nv, n.vol8) - 128
             def at(a, b, struck=False):
                 v = _curve_over(st.cc10_ft, st.cc10_val, a + shift_ft, b + shift_ft, struck, 64)
                 return max(0, min(255, (255 if v >= 127 else round(v * 2)) + side))
@@ -5556,7 +5562,7 @@ def load_midi_song(path: str, sf: SF2, args):
 def collect_triggers(song: Song, slot_keys: list, seen_keys: set,
                      triggers: dict) -> None:
     """Append this song's presets (first-use order) to slot_keys and merge its
-    trigger (noteVal-with-initial-bend, vol6) histogram into `triggers`. The keys
+    trigger (noteVal-with-initial-bend, note volume) histogram into `triggers`. The keys
     match exactly what the patterns will carry, so layer trimming sees precisely
     what the engine matches at runtime."""
     for n in song.notes:
@@ -5564,7 +5570,7 @@ def collect_triggers(song: Song, slot_keys: list, seen_keys: set,
             seen_keys.add(n.inst_key)
             slot_keys.append(n.inst_key)
         t = triggers.setdefault(n.inst_key, {})
-        k = (key_to_noteval(n.key + n.bend0), n.vol6)
+        k = (key_to_noteval(n.key + n.bend0), n.vol8)
         t[k] = t.get(k, 0) + 1
 
 
@@ -5691,7 +5697,7 @@ class TsarSoundfont:
             if p.bank != tsar.NO_BANK and p.program != tsar.NO_PROGRAM:
                 self.by_addr.setdefault((p.bank, p.program), p.index)
         self._midi = {}
-        self._default = _vel_axis(_DEFAULT_VEL2ATT_MODS).fwd8
+        self._default = _vel_axis(_DEFAULT_VEL2ATT_MODS).fwd
 
     def resolve(self, inst_key, perc_force):
         """resolve_preset's candidates, over the archive's MIDI addresses.
@@ -5743,7 +5749,6 @@ class TsarSoundfont:
             curves, key_curve, _ = self.midi(idx) if idx is not None else ([self._default], [0] * 128, [])
             curve = curves[key_curve[max(0, min(127, n.key))]]
             n.vol8 = curve[max(1, min(127, n.vel))]
-            n.vol6 = n.vol8 >> 2
 
     def apply_exclusive_class(self, song, perc_force) -> None:
         def excl_of(n):

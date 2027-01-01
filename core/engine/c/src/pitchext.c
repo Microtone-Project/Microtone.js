@@ -1,4 +1,4 @@
-/* The pitch extension — the `IPit` section (file format §9.18).
+/* The pitch and volume extensions — the `IPit` section (file format §9.18).
  *
  * An instrument's pitch fields are sixteen bits each: 4096 steps to the
  * octave over sixteen octaves. `IPit` gives a field one more byte, `oooo
@@ -17,7 +17,12 @@
  * bound covers the whole of the unit it names, and the engine's test is
  * against the exclusive end `pitchEnd + 1 + dHi` (te_pitch_in_range).
  *
- * An entry carries a guard, a CRC-16 of the sixteen-bit fields it extends. An
+ * An entry may also carry the last two bits of a layer's or an operator's
+ * VOLUME range, whose six have no room beside them in the record (a patch's
+ * stands in the patch itself): two bits for each bound, the high one's
+ * complemented, so that there too a zero byte changes nothing.
+ *
+ * An entry carries a guard, a CRC-16 of the fields it extends. An
  * editor that does not know the section keeps it while it rewrites the
  * instruments under it; an entry whose guard no longer matches is ignored
  * whole, and the instrument plays its sixteen-bit values. */
@@ -30,14 +35,16 @@
 #define IPIT_BASE 0x04
 #define IPIT_TABLE 0x08
 #define IPIT_PATCHES 0x10
-#define IPIT_RESERVED 0xe0
+#define IPIT_VOLUMES 0x20
+#define IPIT_RESERVED 0xc0
 
 typedef struct TaudPitchExt {
     uint8_t flags;
     uint16_t guard;
     uint8_t base[3];            /* sample detune, pitch-pan centre, the kind's own field */
-    int tableN, patchN;
-    uint8_t data[];             /* tableN × 3 (detune, low, high), then patchN × 3 (start, end, detune) */
+    int tableN, patchN, volN;
+    uint8_t data[];             /* tableN × 3 (detune, low, high), then patchN × 3 (start, end, detune),
+                                 * then volN (bits 0…1 the low bound's, 2…3 the high one's) */
 } TaudPitchExt;
 
 /* oooo, as sixteen-octave steps in 4096-TET units. */
@@ -97,7 +104,7 @@ void te_pitch_ext_free(TaudEngine *e)
 void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst)
 {
     const TaudPitchExt *x;
-    const uint8_t *table, *patch;
+    const uint8_t *table, *patch, *vol;
     bool tabled = inst->meta != NULL &&
         (inst->meta->type == META_TYPE_LAYERED || inst->meta->type == META_TYPE_FM);
     uint16_t crc = 0xffff;
@@ -115,6 +122,7 @@ void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst)
         for (i = 0; i < inst->meta->count; i++) {
             TaudMetaLayer *l = &inst->meta->layers[i];
             l->dLo = l->dHi = l->dDetune = 0.0;
+            l->vLo = l->vHi = 0;
         }
     }
     for (i = 0; i < inst->patchCount; i++) {
@@ -130,6 +138,7 @@ void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst)
     if ((x->flags & IPIT_BASE) != 0 && tabled) return;
     if ((x->flags & IPIT_TABLE) != 0 && (!tabled || x->tableN != inst->meta->rawCount)) return;
     if ((x->flags & IPIT_PATCHES) != 0 && x->patchN != inst->patchCount) return;
+    if ((x->flags & IPIT_VOLUMES) != 0 && (!tabled || x->volN != inst->meta->rawCount)) return;
 
     if ((x->flags & IPIT_BASE) != 0) {
         crc = crc16_word(crc, inst->sampleDetune);
@@ -145,10 +154,12 @@ void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst)
             crc = crc16_word(crc, p->sampleDetune);
         }
     }
+    if ((x->flags & IPIT_VOLUMES) != 0) crc = te_crc16(crc, inst->meta->rawVol, (size_t)x->volN * 2);
     if (crc != x->guard) return;
 
     table = x->data;
     patch = x->data + (size_t)x->tableN * 3;
+    vol = patch + (size_t)x->patchN * 3;
     if ((x->flags & IPIT_BASE) != 0) {
         inst->dSampleDetune = ext_delta(x->base[0]);
         inst->dPitchPanCentre = ext_delta(x->base[1]);
@@ -177,6 +188,13 @@ void te_apply_pitch_ext(TaudEngine *e, TaudInst *inst)
             p->dDetune = ext_delta(b[2]);
         }
     }
+    if ((x->flags & IPIT_VOLUMES) != 0) {
+        for (i = 0; i < inst->meta->count; i++) {
+            TaudMetaLayer *l = &inst->meta->layers[i];
+            l->vLo = vol[l->srcIndex] & 3;
+            l->vHi = (vol[l->srcIndex] >> 2) & 3;
+        }
+    }
 }
 
 /* Install the whole `IPit` payload (len 0 = none) and apply it. An entry the
@@ -196,8 +214,8 @@ void te_set_pitch_ext(TaudEngine *e, const uint8_t *s, size_t len)
         int flags = s[o + 1];
         int id = s[o] | ((flags & 0x03) << 8);
         int guard = s[o + 2] | (s[o + 3] << 8);
-        int tableN = 0, patchN = 0;
-        const uint8_t *base = NULL, *table = NULL, *patch = NULL;
+        int tableN = 0, patchN = 0, volN = 0;
+        const uint8_t *base = NULL, *table = NULL, *patch = NULL, *vol = NULL;
         TaudPitchExt *x;
         size_t p = o + 4;
         if ((flags & IPIT_RESERVED) != 0) break;
@@ -220,16 +238,25 @@ void te_set_pitch_ext(TaudEngine *e, const uint8_t *s, size_t len)
             patch = s + p + 2;
             p += 2 + (size_t)patchN * 3;
         }
-        x = (TaudPitchExt *)malloc(sizeof *x + ((size_t)tableN + (size_t)patchN) * 3);
+        if ((flags & IPIT_VOLUMES) != 0) {
+            if (p + 1 > len) break;
+            volN = s[p];
+            if (p + 1 + (size_t)volN > len) break;
+            vol = s + p + 1;
+            p += 1 + (size_t)volN;
+        }
+        x = (TaudPitchExt *)malloc(sizeof *x + ((size_t)tableN + (size_t)patchN) * 3 + (size_t)volN);
         if (x == NULL) { e->oom = true; break; }
         x->flags = (uint8_t)flags;
         x->guard = (uint16_t)guard;
         x->tableN = tableN;
         x->patchN = patchN;
+        x->volN = volN;
         memset(x->base, 0, sizeof x->base);
         if (base != NULL) memcpy(x->base, base, 3);
         if (table != NULL) memcpy(x->data, table, (size_t)tableN * 3);
         if (patch != NULL) memcpy(x->data + (size_t)tableN * 3, patch, (size_t)patchN * 3);
+        if (vol != NULL) memcpy(x->data + ((size_t)tableN + (size_t)patchN) * 3, vol, (size_t)volN);
         free(e->pitchExt[id]);
         e->pitchExt[id] = x;
         o = p;

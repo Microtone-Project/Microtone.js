@@ -470,6 +470,85 @@ test("a note's delay stands before its other effect, and its end comes on its ti
   assert.equal(cellOf(r.bytes, 0, 10, 0).sample, 1, "and the note after it says its sample, for its volume");
 });
 
+test("a delayed key-off is a cut on its tick, and no obstacle", () => {
+  const CARET = 0xde, KEYOFF = 1;
+  // Its key-off ends the note (a sustain loop), or does nothing to it.
+  const of = (cell, { ends = true, note: n = KEYOFF, ...more } = {}) => {
+    const doc = wideProject({ patterns: { 0: { 0: { note: C4, inst: 1 }, 4: { note: n }, 8: { note: note(2) } } }, cues: [[0]], instruments: [inst1], ...more }, { 0: { 4: cell } });
+    if (ends) { const rec = doc.instruments[1]; rec.loopMode |= 4; assert.ok(rec.sampleLoopSustain); }
+    const r = exportModSong(doc, 0);
+    assert.deepEqual(r.errors, []);
+    return [rowOf(r.bytes, 4)[0][1], codes(r.warnings), cellOf(r.bytes, 0, 8, 0).sample, r];
+  };
+  const one = (arg, more = {}) => of({ effect: CARET, effectArg: arg }, more).slice(0, 3);
+  assert.deepEqual(one(0x0300), ["ec3", ["keyOff"], 1], "and the next note says its sample, for its volume");
+  assert.deepEqual(of({ effect2: CARET, effectArg2: 0x0340 }).slice(0, 2), ["ec3", ["keyOff"]], "in either slot, whatever its velocity");
+  assert.deepEqual(one(0x0020), ["c00", ["keyOff"], 1], "at once");
+  assert.deepEqual(one(0xff20), ["c00", ["keyOff"], 1], "a velocity alone");
+  assert.deepEqual(one(0x0600), ["000", [], 0], "a row of six ticks has no seventh");
+  assert.deepEqual(one(0x1200, { tick: 24 }), ["ecf", ["keyOff", "rounded"], 1], "ProTracker counts to 15");
+  assert.deepEqual(one(0x0300, { ends: false }), ["000", [], 0], "a key-off that ends nothing");
+  assert.deepEqual(one(0x0300, { note: 0 }), ["000", [], 0], "without a key-off it says nothing");
+  // Beside another effect: the key-off's tick is what the row has the least room to lose…
+  const D = { effect: 0x0d, effectArg: 0x0400 }, late = { effect2: CARET, effectArg2: 0x0300 };
+  assert.deepEqual(of({ ...D, ...late }).slice(0, 2), ["ec3", ["keyOff", "noteEnd"]]);
+  assert.deepEqual(of({ ...D, ...late }, { ends: false }).slice(0, 2), ["a04", []], "…where there is one");
+  assert.deepEqual(of({ ...D, ...late }, { note: 0 }).slice(0, 2), ["a04", []]);
+  // …a tempo goes to another channel, a note delay says when by itself, and a waveform waits.
+  const [fx, warned, , tempo] = of({ effect: 0x1d, effectArg: 0x8000, ...late });
+  assert.deepEqual([fx, warned], ["ec3", ["keyOff"]]);
+  assert.ok(rowOf(tempo.bytes, 4).slice(1).some(([, e]) => e[0] === "f"), "the tempo");
+  assert.equal(of({ effect: S, effectArg: 0xd200, ...late })[0], "ec2");
+  assert.equal(of({ effect: CARET, effectArg: 0x0300, effect2: S, effectArg2: 0x3200 })[0], "ec3");
+});
+
+test("a note's end stands before any other effect of its cell, or the note rings on", () => {
+  const KEYOFF = 1, CUT = 2, FADE = 3, D = 0x0d, G = 0x10, H = 0x11, A = 0x0a, T = 0x1d, V = 0x1f;
+  const slide = { effect: D, effectArg: 0x0400 };
+  const of = (cell, { ends = true, note: n = KEYOFF, lanes = 1, others = {} } = {}) => {
+    const patterns = Object.fromEntries([...Array(lanes).keys()].map((p) => [p, { 0: { note: C4, inst: 1 }, ...(p ? { 4: others } : { 4: { note: n }, 8: { note: note(2) } }) }]));
+    const doc = wideProject({ patterns, cues: [[...Array(lanes).keys()]], instruments: [inst1] }, { 0: { 4: cell } });
+    if (ends) doc.instruments[1].loopMode |= 4;
+    const r = exportModSong(doc, 0);
+    return { ...r, row: r.bytes && rowOf(r.bytes, 4).map(([, e]) => e), codes: codes(r.warnings), next: r.bytes && cellOf(r.bytes, 0, 8, 0).sample };
+  };
+  const one = (cell, more) => { const r = of(cell, more); assert.deepEqual(r.errors, []); return [r.row[0], r.codes]; };
+  for (const [what, n, told] of [["a key-off", KEYOFF, ["keyOff", "noteEnd"]], ["a fade", FADE, ["keyOff", "noteEnd"]], ["a cut", CUT, ["noteEnd"]]]) {
+    assert.deepEqual(one(slide, { note: n }), ["c00", told], `${what} beside a slide`);
+    assert.deepEqual(one({ effect2: H, effectArg2: 0x4040 }, { note: n }), ["c00", told], `${what} beside a vibrato, in the other slot`);
+    assert.deepEqual(one({ effect: G, effectArg: 0x0020 }, { note: n }), ["c00", told], `${what} beside a glide that goes on`);
+    assert.deepEqual(one({ ...slide, effect2: S, effectArg2: 0xd200 }, { note: n }), ["ec2", told], `${what} on its own tick`);
+    assert.equal(of(slide, { note: n }).next, 1, "and the next note says its sample, for its volume");
+  }
+  assert.deepEqual(one(slide, { ends: false }), ["a04", []], "a key-off that ends nothing takes no room");
+  // The end S $D0ny puts to a note, from either slot.
+  const end = [S, 0xd013];
+  assert.deepEqual(one({ ...slide, effect2: end[0], effectArg2: end[1] }, { note: 0 }), ["ec3", ["noteEnd"]]);
+  assert.deepEqual(one({ effect: end[0], effectArg: end[1], effect2: D, effectArg2: 0x0400 }, { note: 0 }), ["ec3", ["noteEnd"]]);
+  assert.deepEqual(one({ effect: G, effectArg: 0x0020, effect2: end[0], effectArg2: end[1] }, { note: note(4) })[0].slice(0, 1), "3", "a glide's note would be struck without it");
+  // S $Cx is an end itself: after a key-off the release sounds till then, after a cut nothing does.
+  assert.deepEqual(one({ effect: S, effectArg: 0xc300 }), ["ec3", ["keyOff"]]);
+  assert.deepEqual(one({ effect: S, effectArg: 0xc900 }), ["c00", ["keyOff"]], "on a tick the row does not have");
+  assert.deepEqual(one({ effect: S, effectArg: 0xc300 }, { note: CUT }), ["c00", []]);
+  // What the song goes by moves to another channel, out of both slots, and loops and all.
+  const moved = (cell, more) => { const r = of(cell, more); assert.deepEqual(r.errors, []); return [r.row[0], r.row.slice(1).filter((e) => e !== "000").sort(), r.codes]; };
+  assert.deepEqual(moved({ effect: T, effectArg: 0x8000 }), ["c00", ["f99"], ["keyOff"]]);
+  assert.deepEqual(moved({ effect: A, effectArg: 0x0400, effect2: T, effectArg2: 0x8000 }), ["c00", ["f04", "f99"], ["keyOff"]]);
+  assert.deepEqual(moved({ effect: S, effectArg: 0xb300 }), ["c00", ["e63"], ["keyOff"]]);
+  assert.deepEqual(moved({ effect: S, effectArg: 0xb000, effect2: S, effectArg2: 0xb300 }), ["c00", ["d00"], ["keyOff", "laidOut"]], "a loop of one row, which strikes its note again each time");
+  // With an effect on every channel, a slide gives way to the tempo before a note's end does.
+  for (const cell of [{ effect: T, effectArg: 0x8000 }, { effect: T, effectArg: 0x8000, effect2: S, effectArg2: 0xd200 }]) {
+    const full = of(cell, { lanes: 4, others: { fx: H, arg: 0x4040 } });
+    assert.match(full.row[0], /^(c00|ec2)$/);
+    assert.equal(full.row.filter((e) => e === "f99").length, 1);
+  }
+  // An effect ProTracker has no word for stops the export from the first slot, and never from the second.
+  assert.deepEqual(of({ effect: V, effectArg: 0x8000 }).errors.map((e) => e.code), ["effect"]);
+  assert.deepEqual(one({ effect: end[0], effectArg: end[1], effect2: V, effectArg2: 0x8000 }, { note: 0 }), ["ec3", ["noteEnd"]]);
+  // A speed in the second slot counts for its row: the key-off on tick 5 never comes at speed 4.
+  assert.deepEqual(one({ effect: 0xde, effectArg: 0x0500, effect2: A, effectArg2: 0x0400 }), ["f04", []]);
+});
+
 test("a 12-tone song takes ProTracker's own periods, a microtonal one raw periods", () => {
   const tune = { 0: { note: note(0), inst: 1 }, 1: { note: note(4) }, 2: { note: note(7) }, 3: { note: note(-12) } };
   const r = exportModSong(project({ patterns: { 0: tune }, cues: [[0]], instruments: [inst1], tuning: [0x5c00, 440] }), 0);

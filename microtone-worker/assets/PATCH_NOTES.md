@@ -13,6 +13,10 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - An instrument may become several in the module, where its notes need different envelopes or fadeouts. They share their samples, and the added ones have *short*, *long* or *e2* after the name.
 - Fixed: a key-off in the middle of a row (`S $D00y`) waited for the next row. Where the note has no release to hear, it is now cut on the very tick (`SCy`).
 - Fixed: a delayed key-off (`^ $dd00`) came at the start of its row. It is now a note-off with `SDd`.
+- Fixed: a single delayed key-off stopped **Export .MOD…** altogether. It is now a cut on its tick (`ECx`), as ProTracker has no key-off.
+- Fixed: a key-off, cut or fade beside another effect, such as a volume slide or a vibrato, was left out of a `.mod`, and the note rang on. ProTracker ends a note with an effect of its own, and has room for one a row, so the note's end now takes it. A speed, tempo or jump beside it goes to another channel.
+- Fixed: **Export .MOD…** missed a speed change (`A`) in the second effect column when it worked out the slides after it.
+- Fixed: **Shorten song…** with **Speed, then BPM** left delayed key-offs at their old tick, so a note could end late, or ring on. They now move with the other delays, and go along when their row is folded into another.
 - Modules you exported before stay as they are: export the song again.
 
 **Scream Tracker 3's AdLib drums play**, and its global volume and vibratos do what they do there: imported `.s3m` songs are closer to the tracker, checked against Scream Tracker 3.21 itself.
@@ -32,6 +36,32 @@ Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone
 - Fixed: the volume came back after a `7xy` or a `Txy`. In FastTracker 2 it hangs where the effect left it, until something sets the volume, and a tremor that ends shut is silence.
 - Fixed: a tremor drifted off FastTracker 2's ticks, which pauses it on the first tick of every row.
 - Fixed: a retrigger (`Rxy`) beside a slide in the volume column could leave the note at a slightly wrong volume.
+
+**Velocity zones are as fine as a note's volume**: each of the 255 volumes, where a zone could only begin and end at every fourth.
+
+- A zone in **Advanced Edit**, a layer on the **Layers** tab and an operator on the **FM** tab keep the very velocity you type: 130 stays 130, where it became 128.
+- **SoundFont, SFZ and EXS24 instruments are cut where their makers cut them.** In the bundled GeneralUser GS, about one key and velocity in two hundred took a neighbouring velocity's sample, in its pianos most often; now none does.
+- **Soft notes of a soundfont are as soft as it plays them.** The softest velocities, 1 to 19 on the standard curve, all played at one level (−36 dB). They go down to −48 dB now, and brightness and level follow the velocity in even steps.
+- An instrument you imported before stays as it is, and so does a converted MIDI: import it again for the finer zones. A soundfont in your library keeps its own until you add it again.
+- A project plays as it did, and is saved as it was unless one of its zones needs the finer volumes. Such a zone is read wrongly by an older Microtone.
+- Fixed: an instrument with a default volume and velocity zones could play the zone below the one that volume belongs to.
+
+**Advanced Edit is easier to read with many zones**: the patch list sorts, and the zone map zooms and grows.
+
+- **Sort by** above the patch list shows the patches by number, pitch, velocity or sample name. Only the list changes: every patch keeps its number, and the instrument plays as before.
+- The zone map **zooms in pitch**, as the envelope graphs do in time: the wheel or a two-finger pinch zooms, Shift+wheel or a drag scrolls, and a double-click shows every zone again. Picking a patch in the list scrolls a zoomed map to it.
+- **Drag the grip under the zone map** to make it taller. The height is remembered, and a double-click on the grip puts the usual one back.
+- The map marks the notes along its lower edge, where it used to name only the two ends.
+- A zone is now selected as the mouse button comes up, since a drag scrolls the map.
+
+**The Zones tab shows what plays**, on the layers of a layered instrument too, and its map can be made taller.
+
+- A dot stands at the pitch and velocity every sounding note was struck at, as in Advanced Edit.
+- **Drag the grip under the map** to make it taller. With **Lay layered instruments open** on, every layer's map follows.
+- Fixed: a layer's Zones tab never lit the zones that played. It looked for notes of the layer, and the song's notes name the layered instrument.
+- Fixed: with **Lay layered instruments open** on, nothing in the laid-open layers followed the sound: not the zones, nor the envelopes' playheads, nor what an effect gives a sounding note. Only the instrument's own tabs were kept up to date.
+- Fixed: both zone maps drew a gap between zones that follow each other in velocity, such as 176–183 and 184–255. Each zone stopped short of its loudest four volumes, and a note's dot could stand below the zone it played.
+- Fixed: in Advanced Edit, a note's dot sank while the note decayed and moved with its slides, as it followed what sounded. It now marks where the note was struck, and moves only when the note is struck again.
 
 ## Version 6.0.2 (2026-12-31)
 

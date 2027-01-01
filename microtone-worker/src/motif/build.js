@@ -30,8 +30,9 @@ import { buildMasteringSection } from "../../core/format/mastering-section.js";
 import { defaultMastering } from "../../core/engine/mastering.js";
 import {
   parsePatchesBlob, writePatchesBlob, buildMetaRecord, makeMetaLayer, META_TYPE_FM, META_MAX_LAYERS,
-  buildOplRecord, buildPsgRecord, buildFormantRecord, DCT_LANE,
+  buildOplRecord, buildPsgRecord, buildFormantRecord, DCT_LANE, volLow, volHigh, splitVolRange, ZONE_VOL_MAX,
 } from "../../core/engine/inst.js";
+import { zoneVolAxis } from "../doc/columns.js";
 import { encodeFormantBlock } from "../../core/engine/formant.js";
 import { FORMANT_RANGE_NONE, FORMANT_DEFAULT_FADEOUT } from "../doc/formantedit.js";
 import { IMIX_FOURCC, buildImixSection, freeImixId } from "../../core/format/imix-section.js";
@@ -59,7 +60,7 @@ import { playsNotes } from "./effector.js";
 import { resolve } from "./phrase.js";
 import { compileScore } from "./compile.js";
 import { retune } from "./retune.js";
-import { pitchTableOf } from "../../core/format/pitch-ext-section.js";
+import { tableGroupsOf } from "../../core/format/pitch-ext-section.js";
 import { releasesToFades } from "../../core/format/minify-envelopes.js";
 import {
   splitOffset, layerDetune, layerLow, layerHigh, layerDetuneFields, layerLowFields, layerHighFields,
@@ -315,7 +316,7 @@ export async function buildProject(source, host) {
         randomPhase: ((inst.metaRaw?.[0] ?? 0) & 0x04) !== 0,
       });
       // The layers kept keep their pitch extensions (§9.18).
-      const ipit = doc.pitchExtPayloadAfter([{ slot: i.slot, record, groups: { table: pitchTableOf(keep) } }]);
+      const ipit = doc.pitchExtPayloadAfter([{ slot: i.slot, record, groups: tableGroupsOf(keep) }]);
       doc.sampleInstImage.set(record, doc.poolSize + i.slot * 256);
       if (ipit !== undefined) doc.setPitchExtPayload(ipit);
     }
@@ -599,7 +600,7 @@ async function assembleBank(score, { sf2Bank, pack, log, fine = false }) {
     work._rebuildInstRegion();
     const { record, entries } = i.kind === "layers" ? layeredRecord(work, i, fine) : rackRecord(work, i, fine);
     i.slot = placeRecord(work, i, record);
-    pitchInto(work, i.slot, { table: pitchTableOf(entries) }); // its entries' pitches beyond the field (§9.18)
+    pitchInto(work, i.slot, tableGroupsOf(entries)); // its entries' pitches beyond the field (§9.18)
   }
   work._rebuildInstRegion();
   // which instruments sing lyrics — the program's, and any a pack brought
@@ -748,7 +749,7 @@ function layeredRecord(work, i, fine = false) {
     strict = strict || ref.metaStrict;
     for (const c of ref.metaLayers) {
       if ((c.instIdx & 0x3ff) === 0) continue;
-      const vs = Math.max(c.volStart, L.volStart), ve = Math.min(c.volEnd, L.volEnd);
+      const vs = Math.max(volLow(c.volStart, c.vLo), L.volStart), ve = Math.min(volHigh(c.volEnd, c.vHi), L.volEnd);
       const gain = octetToDb(c.mixOctet) + L.gain;
       const octet = gain === -Infinity ? 0 : dbOctet(Math.max(-86, Math.min(24, gain)));
       if (fine) {
@@ -768,7 +769,7 @@ function layeredRecord(work, i, fine = false) {
       if (L.fixed !== null) { fixed = true; det = L.fixed; }
       else if (fixed) det = Math.max(0x20, Math.min(0xffff, (c.detune & 0xffff) + L.detune));
       else det = Math.max(-0x8000, Math.min(0x7fff, c.detune + L.detune));
-      out.push(makeMetaLayer(c.instIdx & 0x3ff, octet, det, ps, pe, vs, ve, fixed));
+      out.push(entryOf(c.instIdx & 0x3ff, octet, det, ps, pe, vs, ve, fixed, false));
     }
   }
   if (!out.length) throw new MotifError(`instrument ${i.id}: none of its layers can sound (their ranges miss each other)`);
@@ -783,10 +784,14 @@ function layeredRecord(work, i, fine = false) {
  * fixed pitch exactly, a range from its low pitch through its top — a top on a
  * whole unit takes the whole of it, as a sixteen-bit bound always has, unless
  * `exactTop` (a bound an earlier entry already worked out, last pitch inside).
+ * The volumes `vs`…`ve` are 0…255, split likewise (inst.js volInRange).
  */
 function entryOf(slot, octet, detune, lo, hi, vs, ve, fixed, fine, exactTop = false) {
-  if (!fine) return makeMetaLayer(slot, octet, detune, lo, hi, vs, ve, fixed);
-  const l = makeMetaLayer(slot, octet, 0, 0, 0, vs, ve, fixed);
+  const [volStart, vLo, volEnd, vHi] = splitVolRange(vs, ve);
+  const l = makeMetaLayer(slot, octet, fine ? 0 : detune, fine ? 0 : lo, fine ? 0 : hi, volStart, volEnd, fixed);
+  l.vLo = vLo;
+  l.vHi = vHi;
+  if (!fine) return l;
   return Object.assign(l, layerDetuneFields(l, clampLayerPitch(l, detune)),
     layerLowFields(lo), layerHighFields(exactTop ? hi : highOf(hi)));
 }
@@ -861,13 +866,8 @@ function retuneUses(score) {
     for (const c of lane.ev.values()) {
       if (c.note === undefined || c.note < 0x20 || c.inst === undefined) continue; // glides trigger nothing
       if (!c.inst.retune || c.of?.tuning.drums) continue; // a drum has no pitch to correct
-      let vol = 63;
-      if (c.vol !== undefined) {
-        // The step the engine gates a zone on: a wide volume reads as v >> 2
-        // against the 6-bit rectangles (columns.js narrowVolAxis).
-        const v = Math.round(c.vol * lane.trim);
-        vol = Math.max(0, Math.min(63, wide ? Math.min(255, v) >> 2 : v));
-      }
+      // The volume the engine finds its zone by, 0…255.
+      const vol = c.vol === undefined ? ZONE_VOL_MAX : zoneVolAxis({ wideCells: wide }, Math.round(c.vol * lane.trim));
       if (!uses.has(c.inst.slot)) uses.set(c.inst.slot, []);
       const list = uses.get(c.inst.slot);
       const [by, arg] = [[c.fx2, c.arg2], [c.fx, c.arg]].find(([x]) => x?.fx && playsNotes(x.fx)) ?? [];

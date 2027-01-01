@@ -59,7 +59,7 @@ static const TaudPatch *rebind_patch(TaudEngine *e, const TaudVoice *v, int inst
     if (inst->patchMode != PATCH_MODE_FIRST && v->active && v->instrumentId == instId &&
             (cur = te_patch_at(inst, v->activePatchIndex)) != NULL && !cur->fallback &&
             te_pitch_in_range(v->struckNote, cur->pitchStart, cur->dLo, cur->pitchEnd, cur->dHi) &&
-            vol >= cur->volumeStart && vol <= cur->volumeEnd) {
+            te_vol_in_range(vol, cur->volumeStart, cur->vLo, cur->volumeEnd, cur->vHi)) {
         return cur;
     }
     return te_inst_resolve_patch(inst, v->struckNote, vol);
@@ -84,6 +84,7 @@ static void apply_instrument_change(TaudEngine *e, TaudVoice *v, const TaudInst 
 {
     const TaudInst *formantChip;
     const TaudFormantPatch *tract;
+    v->struckVol = te_zone_vol(e, v->noteVolume);   /* what newPatch was found by */
     te_apply_active_sample(v, newInst, newPatch);
     te_loops_start(v);
     v->invertWritePos = 0;      /* ProTracker's sample number, with a note or without (§8.4) */
@@ -233,7 +234,7 @@ bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over)
 {
     const TaudInst *inst = &e->instruments[v->takeInst];
     const TaudPatch *patch = te_inst_resolve_patch(inst, v->takeNote >= 0.0 ? v->takeNote : v->struckNote,
-                                                   te_narrow_vol_axis(e, v->noteVolume));
+                                                   te_zone_vol(e, v->noteVolume));
     int wasRate = v->activeSamplingRate;
     double wasDetune = v->activeSampleDetune, shift;
     if (over >= 0.0 && !goes_round(v, inst, patch)) return false;
@@ -241,6 +242,7 @@ bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over)
     v->instrumentId = v->takeInst;
     v->takeInst = 0;
     v->layerInst = 0;       /* no longer a layer's note (§12.4 Routing) */
+    v->struckVol = te_zone_vol(e, v->noteVolume);
     te_apply_active_sample(v, inst, patch);
     te_loops_start(v);
     v->funkPos = -1;
@@ -261,7 +263,7 @@ bool te_take_waiting(TaudEngine *e, TaudVoice *v, double over)
 static void wait_for_loop(TaudEngine *e, TaudVoice *v, int instId, double note)
 {
     const TaudInst *inst = &e->instruments[instId];
-    const TaudPatch *patch = te_inst_resolve_patch(inst, note >= 0.0 ? note : v->struckNote, te_narrow_vol_axis(e, v->noteVolume));
+    const TaudPatch *patch = te_inst_resolve_patch(inst, note >= 0.0 ? note : v->struckNote, te_zone_vol(e, v->noteVolume));
     v->takeInst = instId;
     v->takeNote = note;
     v->invertWritePos = 0;
@@ -288,7 +290,7 @@ static void number_beside_sentinel(TaudEngine *e, TaudVoice *v, const TaudInst *
 {
     if (inst_is_meta(inst)) return;     /* it has no one volume */
     v->noteVolume = te_row_volume_from_default(inst,
-        te_inst_resolve_patch(inst, v->struckNote, te_narrow_vol_axis(e, v->noteVolume)), e->volMax);
+        te_inst_resolve_patch(inst, v->struckNote, te_zone_vol(e, v->noteVolume)), e->volMax);
     v->rowVolume = v->noteVolume;
     if (inst->lyric != NULL) v->lyricPos = 0;   /* every number starts the lyrics over */
 }
@@ -345,7 +347,7 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
             const TaudPatch *newPatch;
             int wasRate = voice->activeSamplingRate;
             double wasDetune = voice->activeSampleDetune;
-            newPatch = rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
+            newPatch = rebind_patch(e, voice, row->instrment, te_zone_vol(e, voice->noteVolume));
             voice->instrumentId = row->instrment;
             voice->takeInst = 0;
             voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */
@@ -392,8 +394,8 @@ static void begin_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
                 int wasRate = voice->activeSamplingRate;
                 double wasDetune = voice->activeSampleDetune;
                 newInst = &e->instruments[row->instrment];
-                newPatch = take ? te_inst_resolve_patch(newInst, note, te_narrow_vol_axis(e, voice->noteVolume))
-                                : rebind_patch(e, voice, row->instrment, te_narrow_vol_axis(e, voice->noteVolume));
+                newPatch = take ? te_inst_resolve_patch(newInst, note, te_zone_vol(e, voice->noteVolume))
+                                : rebind_patch(e, voice, row->instrment, te_zone_vol(e, voice->noteVolume));
                 voice->instrumentId = row->instrment;
                 voice->takeInst = 0;
                 voice->layerInst = 0;   /* no longer a layer's note (§12.4 Routing) */

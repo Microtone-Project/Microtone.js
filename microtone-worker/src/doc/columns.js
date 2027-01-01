@@ -3,7 +3,7 @@
 // JavaScript where it has to compute with them (the pitch-bend ghosts,
 // bendghosts.js; Clean Up's reachability walk, cleanup.js). The engine's own
 // are C (core/engine/c/src/trigger.c te_apply_vol_column, te_apply_pan_column,
-// te_apply_pan_column_wide, te_row_volume_from_default, te_narrow_vol_axis;
+// te_apply_pan_column_wide, te_row_volume_from_default, te_zone_vol;
 // effects.c resolve_arg); these are their twins, line for line, and a change
 // to one is a change to both.
 //
@@ -29,14 +29,15 @@ export function rowVolumeFromDefault(inst, patch = null, volMax = 0x3f) {
 }
 
 /**
- * Narrow a note volume onto the Ixmp/meta rectangle's velocity axis. That axis
- * is INSTRUMENT data and stays 6-bit in every format version (file format §5.1),
- * so a wide cell's 8-bit volume must be scaled down for it — 255 → 63. Every
+ * A note volume on the axis every volume range is read against — a zone's, a
+ * layer's, an operator's, a condition's (inst.js volInRange): 0…255, a wide
+ * cell's volume as it stands. A legacy cell's 0…63 is spread over it, each of
+ * the 64 staying inside the step of four its number names. Every
  * resolvePatch/resolveMetaLayers call site goes through here; one that forgets
- * silently misses every patch in a v3 song (item 116).
+ * silently asks a legacy song's zones for the quietest quarter (item 116).
  */
-export function narrowVolAxis(ts, v) {
-  return clamp(ts.wideCells ? v >> 2 : v, 0, 0x3f);
+export function zoneVolAxis(ts, v) {
+  return ts.wideCells ? clamp(v, 0, 0xff) : Math.trunc((clamp(v, 0, 0x3f) * 255 + 31) / 63);
 }
 
 /** Volume column (value = 6-bit field, sel = 2-bit selector). */

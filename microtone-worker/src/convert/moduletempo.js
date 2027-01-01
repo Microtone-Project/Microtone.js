@@ -8,6 +8,7 @@ import { SHORTEN_TEMPO_TOLERANCE, planShortenSong } from "../doc/songrows.js";
 import { songTime, tempoOfArg } from "../doc/songflow.js";
 
 const OP = EffectOp;
+const NOTE_KEYOFF = 1;
 
 const effectsOf = (c) => [[c.effect, c.effectArg], [c.effect2, c.effectArg2]];
 
@@ -51,13 +52,14 @@ function crowding(song, instruments) {
 }
 
 /** How many commands need a row to have more than one tick: the slides and the
- *  oscillators, which rest on its first, a delay and a cut. */
+ *  oscillators, which rest on its first, a delay (a key-off's too) and a cut. */
 function tickCommands(song) {
   const runs = new Set([OP.OP_D, OP.OP_E, OP.OP_F, OP.OP_G, OP.OP_H, OP.OP_J, OP.OP_K, OP.OP_L, OP.OP_Q, OP.OP_R]);
   let n = 0;
   for (const e of song.songMap().entries) for (let r = 0; r < e.rowLimit; r++) for (const w of song.cues[e.cue]) {
     const c = song.patterns[w & 0x7fff]?.[r];
-    if (c) n += effectsOf(c).filter(([op, arg]) => runs.has(op) || (op === OP.OP_S && [0xc, 0xd].includes(arg >>> 12) && arg & 0xf00)).length;
+    if (c) n += effectsOf(c).filter(([op, arg]) => runs.has(op) || (op === OP.OP_S && [0xc, 0xd].includes(arg >>> 12) && arg & 0xf00) ||
+      (op === OP.OP_CARET && c.note === NOTE_KEYOFF && arg >= 0x100 && arg <= 0x7fff)).length;
   }
   return n;
 }

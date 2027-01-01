@@ -265,7 +265,7 @@ The value is a plain byte, 0…255. Note volume, row volume and lane volume are 
 
 A FINE selector with a value of 0 is the **no-op**, and the canonical "this column is empty" encoding: a fine slide by zero is meaningless. An untouched cell therefore has selector byte `$33` — FINE in both columns — with its value, azimuth and elevation bytes zero, so a cell with no volume or pan intent does not disturb running state.
 
-**What stays six bits.** An Ixmp patch's velocity rectangle and a metainstrument entry's volume range live in the *instrument* record, which the cell does not change: a bank is format-neutral, and the same `.tsii` loads into a project of either cell. The engine compares a note's 0…255 volume against them as `volume >> 2`, so a stored *k* answers the volumes 4*k*…4*k*+3. The volume envelope is 0…63 too unless its instrument says otherwise: byte 14's `V` bit makes it 0…255 ([§7.2](#7-2-envelopes)). Effect-column volume slides (`D`, `K`, `L`, `N`, the retrigger volume modifiers) are nibble-packed and keep the legacy cell's arguments; the engine multiplies their per-tick step by 4, so `D $01` moves at the rate it does in a legacy song. Effects that set an absolute volume LEVEL from a byte — lane volume `M` — use the full 0…255 range.
+**An instrument's volume ranges.** An Ixmp patch's velocity rectangle, a metainstrument entry's volume range and a controller item's are on the same axis, 0…255, in a song of either cell: they live in the *instrument*, which the cell does not change, and the same `.tsii` loads into a project of either. Each **MAY** be kept in **steps of four**, six bits to a bound: a low bound *k* is the volume 4*k*, a high bound *k* is 4*k* + 3, so 0…63 is every volume. Where one needs single volumes, a patch flags its two bytes as whole ones ([§9.11](#9-11-ixmp-patch-records)), a metainstrument entry takes two more bits a bound from `IPit` ([§9.18](#the-volume-group)), and a controller item flags its two bytes ([§9.25](#9-25-imod-lane-controllers)); a writer **SHOULD** keep to steps of four wherever they say it all, which every player reads. The volume envelope is 0…63 unless its instrument says otherwise: byte 14's `V` bit makes it 0…255 ([§7.2](#7-2-envelopes)). Effect-column volume slides (`D`, `K`, `L`, `N`, the retrigger volume modifiers) are nibble-packed and keep the legacy cell's arguments; the engine multiplies their per-tick step by 4, so `D $01` moves at the rate it does in a legacy song. Effects that set an absolute volume LEVEL from a byte — lane volume `M` — use the full 0…255 range.
 
 #### Panning column
 
@@ -654,7 +654,7 @@ Each entry — a *layer* in a type-0 record, an *operator* in a type-4 one:
 | +2 | `S16` | Sample detune, in note-word units |
 | +4 | `U16` | Pitch range low (full range = `$0000`) |
 | +6 | `U16` | Pitch range high, inclusive (full range = `$FFFF`) |
-| +8 | `U8` | bits 0…5 = volume range low (0…63); bits 6…7 = entry instrument index bits 8…9 |
+| +8 | `U8` | bits 0…5 = volume range low, in steps of four volumes (0…63; single volumes: [§9.18](#the-volume-group)); bits 6…7 = entry instrument index bits 8…9 |
 | +9 | `U8` | bits 0…5 = volume range high, inclusive; bit 6 = **fixed pitch** (a layer's, [§7.5](#7-5-metainstrument-type-0-layered-instruments); an operator's fixed frequency, [§7.7](#7-7-metainstrument-type-4-fm-operator-racks)); bit 7 **RESERVED** |
 
 The four range fields define a rectangle over the same pitch × volume space as an Ixmp patch, tested by the same rule ([§9.11](#9-11-ixmp-patch-records): the pitch range runs through the whole of its last unit). An entry fires only when the trigger falls inside its rectangle, which is how key- and velocity-conditional layering — and, in a rack, velocity-switched brightness — is expressed.
@@ -1339,7 +1339,7 @@ Nothing in Project Data is required to play a song correctly, with ten exception
 - `sMst`, because it is the chain the song is delivered through ([§9.12](#9-12-smst-song-mastering)).
 - `IMix`, because it is the chains the instruments are mixed through ([§9.15](#9-15-imix-instrument-mixing-chains)).
 - `ILyr`, because it is which syllable a lyric instrument's note sings ([§9.17](#9-17-ilyr-lyric-instruments)).
-- `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is.
+- `IPit`, because it is the rest of an instrument's pitches ([§9.18](#9-18-ipit-pitch-extensions)): a reader without it plays an extended field at its sixteen bits — at most fifteen steps out where only the fraction is extended, and **sixteen octaves or more away** where the octave is — and a layer or an operator answers up to three volumes too many at either end of its range.
 - `IRel`, because it is the sounds a note makes as it is let go ([§9.22](#9-22-irel-release-triggers)).
 - `ILup`, because it is the loops a sample plays ([§9.23](#9-23-ilup-sample-loops)): a reader without it plays the one loop the sixteen-bit fields keep, and a sample longer than 65535 frames cut short.
 - `IMod`, because it is which of an instrument's sounds play under the lane's controllers, and what those controllers move ([§9.25](#9-25-imod-lane-controllers)).
@@ -1431,8 +1431,8 @@ Patch records are **variable length**. Each begins with a version byte that is r
 | 0 | `U8` | Version / feature flags |
 | 1 | `U16` | Pitch range start — a note word |
 | 3 | `U16` | Pitch range end, inclusive |
-| 5 | `U8` | Volume range start, 0…63 |
-| 6 | `U8` | Volume range end, inclusive |
+| 5 | `U8` | Volume range start: 0…63, in steps of four volumes, or 0…255 with byte 23's `W` ([below](#the-volume-range)) |
+| 6 | `U8` | Volume range end, inclusive, the same way |
 | 7 | `U32` | Sample pointer |
 | 11 | `U16` | Sample length |
 | 13 | `U16` | Play start |
@@ -1440,7 +1440,7 @@ Patch records are **variable length**. Each begins with a version byte that is r
 | 17 | `U16` | Loop end |
 | 19 | `U16` | Sampling rate at C4 — same encoding as base record bytes 6…7 |
 | 21 | `S16` | Sample detune, in note-word units (XM finetune; an IT key-map note that is not the key's own) |
-| 23 | `U8` | Loop mode and sustain bit — identical to base record byte 14 |
+| 23 | `U8` | `0b W000 0spp`: loop mode and sustain bit, identical to base record byte 14's bits 0…2; `W` (7) the **volume range flag** ([below](#the-volume-range)); bits 3…6 **RESERVED** (0) |
 | 24 | `U8` | Default pan, 0…255; **`$FF` = no override** |
 | 25 | `U8` | Default note volume, 0…255; **0 = no override** |
 | 26 | `U8` | Auto-vibrato speed |
@@ -1450,6 +1450,10 @@ Patch records are **variable length**. Each begins with a version byte that is r
 | 30 | `U8` | Auto-vibrato waveform, bits 0…2, and bit 3 **half a cycle on** (byte 186's `www` and `H`); bits 4…7 **RESERVED** (0); **`$FF` = no override** |
 
 The first four fields define a rectangle over pitch × volume space. A trigger's **alternatives** are the patches whose rectangles contain it, other than fallback patches, in list order. **The trigger sounds one of its alternatives**: in mode 0 the first, in modes 1 and 2 the one whose turn it is ([below](#round-robin-and-random)). With no alternative it sounds the first fallback patch that contains it, and with none of those either, the base record's sample fields unchanged.
+
+#### The volume range
+
+**A volume range is on the note volume, 0…255**, in a song of either cell. With `W` clear, the two bytes are in **steps of four**: `S`…`E` holds the volumes 4`S`…4`E` + 3, and both are at most 63. With `W` set they are whole volumes, both inside, so that one zone may end at 182 and the next begin at 183. A reader from before the flag compares them with a note's six-bit volume and picks other zones, so a writer **SHOULD** set it only for a range that steps of four cannot say, and **SHOULD NOT** set it for the others: a low bound that is a multiple of four beside a high bound one short of one.
 
 #### Round robin and random
 
@@ -1469,7 +1473,7 @@ A patch whose version byte has bit 6 set is a **fallback**: it sounds only where
 
 **A pitch range runs through the whole of its last unit.** A trigger's pitch may lie between two note words — a cell's note carries four more bits ([§5.1](#note-words)) — so the inclusive end `E` of a range means every pitch below `E + 1`: a trigger at pitch `p` is inside `S`…`E` when `S ≤ p < E + 1`. Two zones written `…$4FFF` and `$5000…` therefore meet, with no pitch between them that belongs to neither. The same holds for a layer's and an operator's range ([§7.4](#7-4-metainstrument-records)), and a range whose bounds are extended ([§9.18](#9-18-ipit-pitch-extensions)) is tested the same way one step finer. The "no override" sentinels let a writer that has no per-sample data for one axis defer to the base record.
 
-The IT and XM formats do not define a velocity axis; their compilers leave the volume range at 0…63. SoundFont does, but its velocity is not an amplitude, and the volume range is: it is a range of **note volume**, which the engine plays as linear amplitude. A SoundFont converter therefore carries a zone's velocity range through the SoundFont's own velocity curve, onto the note volumes that sound at those velocities' loudness ([Conversion Notes §7.4](TAUD_CONVERSION_NOTES.md#7-4-soundfont-presets-to-taud-instruments)). Rounding velocity linearly onto 0…63 instead makes a volume choose the layer the SoundFont plays at a different loudness.
+The IT and XM formats do not define a velocity axis; their compilers leave the volume range open. SoundFont does, but its velocity is not an amplitude, and the volume range is: it is a range of **note volume**, which the engine plays as linear amplitude. A SoundFont converter therefore carries a zone's velocity range through the SoundFont's own velocity curve, onto the note volumes that sound at those velocities' loudness ([Conversion Notes §7.4](TAUD_CONVERSION_NOTES.md#7-4-soundfont-presets-to-taud-instruments)). Rounding velocity linearly onto the volumes instead makes a volume choose the layer the SoundFont plays at a different loudness.
 
 **The sentinels are the only gate.** A `default pan` other than `$FF` is applied at every trigger the patch wins, whether or not the base record's pan envelope carries its `p` bit; likewise a non-zero `default note volume` and an auto-vibrato waveform other than `$FF`. A patch may bring its own pan envelope, whose LOOP word replaces the base record's, so a producer **MUST NOT** rely on `p` to enable or suppress a patch's pan — set `$FF` to defer instead.
 
@@ -1891,19 +1895,25 @@ Instrument-scoped, so a `.tsii` bank carries its instruments' extensions with it
 | Type | Field |
 |---|---|
 | `U8` | Instrument ID, low 8 bits |
-| `U8` | bits 0…1 = instrument ID bits 8…9; bit 2 = a **base group** follows; bit 3 = a **table group**; bit 4 = a **patch group**; bits 5…7 **RESERVED** (0) |
+| `U8` | bits 0…1 = instrument ID bits 8…9; bit 2 = a **base group** follows; bit 3 = a **table group**; bit 4 = a **patch group**; bit 5 = a **volume group**; bits 6…7 **RESERVED** (0) |
 | `U16` | **Guard** (below) |
 | `U8 × 3` | *Base group*, if present: the extension of the sample detune (record bytes 184…185), of the pitch-pan centre (178…179), and of **the kind's own pitch field** — a formant instrument's reference word ([§7.6](#7-6-metainstrument-type-1-formant-instruments); its bits 0…14 are the note, and a note of 0 stays "no vowel" whatever the byte), an OPL instrument's rhythm-partner pitch ([§7.8](#7-8-metainstrument-type-8-opl-instruments)); 0 for a kind with none |
 | `U8`, `U8 × 3n` | *Table group*, if present: `n`, then per entry of a type-0 or type-4 record, in record order — the extension of its detune (a layer's detune, an operator's ratio, or the fixed pitch: [§7.4](#7-4-metainstrument-records)), of its pitch range low, and of its pitch range high |
 | `U16`, `U8 × 3n` | *Patch group*, if present: `n`, then per Ixmp patch of the instrument, in list order ([§9.11](#9-11-ixmp-patch-records)) — the extension of its pitch range start, of its pitch range end, and of its sample detune |
 
-The groups come in that order. A table group's `n` **MUST** be the number of entries a reader reads from the record — its count byte, at most 25, at most 16 in a rack — and a patch group's the number of patches the instrument's `Ixmp` entry holds. A base group belongs to a record that has the base byte map (an ordinary instrument and types 1, 8 and 9), a table group to a type-0 or type-4 record; the other way round is **INVALID**.
+| `U8`, `U8 × n` | *Volume group*, if present: `n`, then per entry of a type-0 or type-4 record, in record order — the rest of its volume range ([below](#the-volume-group)) |
 
-**The guard** is what makes it safe for an editor that does not know this section to carry it along. It is a CRC-16 — polynomial `$1021`, initial value `$FFFF`, most significant bit first, no final XOR (CRC-16/CCITT-FALSE) — over the sixteen-bit fields the entry extends, each as its two bytes stand in the file, in the order above: for a base group, record bytes 184…185, 178…179 and the kind's own field's two bytes (`$00 $00` for a kind with none); for a table group, bytes +2…+7 of each entry; for a patch group, bytes 1…2, 3…4 and 21…22 of each patch. A reader **MUST** compute it from the instrument as it has it, and **MUST** ignore the whole entry — every group of it — when the guard differs, when a group's `n` is not the instrument's, or when a group is one the instrument's kind cannot have: the instrument then plays its sixteen-bit values. An edit that changes any of those fields without rewriting the entry therefore switches the entry off rather than leaving its bytes on fields they were not written for.
+The groups come in that order. A table group's `n`, and a volume group's, **MUST** be the number of entries a reader reads from the record — its count byte, at most 25, at most 16 in a rack — and a patch group's the number of patches the instrument's `Ixmp` entry holds. A base group belongs to a record that has the base byte map (an ordinary instrument and types 1, 8 and 9), a table group and a volume group to a type-0 or type-4 record; the other way round is **INVALID**.
 
-An entry with a reserved flag bit set has a size a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. Two entries naming one instrument are **INVALID**. A writer **SHOULD** omit a group whose bytes are all zero.
+**The guard** is what makes it safe for an editor that does not know this section to carry it along. It is a CRC-16 — polynomial `$1021`, initial value `$FFFF`, most significant bit first, no final XOR (CRC-16/CCITT-FALSE) — over the fields the entry extends, as their bytes stand in the file, in the order above: for a base group, record bytes 184…185, 178…179 and the kind's own field's two bytes (`$00 $00` for a kind with none); for a table group, bytes +2…+7 of each entry; for a patch group, bytes 1…2, 3…4 and 21…22 of each patch; for a volume group, bytes +8 and +9 of each entry with their bits 6…7 cleared. A reader **MUST** compute it from the instrument as it has it, and **MUST** ignore the whole entry — every group of it — when the guard differs, when a group's `n` is not the instrument's, or when a group is one the instrument's kind cannot have: the instrument then plays its sixteen-bit values. An edit that changes any of those fields without rewriting the entry therefore switches the entry off rather than leaving its bytes on fields they were not written for.
+
+An entry with a reserved flag bit set has a size a reader cannot know: it **MUST** stop reading the section there, keeping the entries before it. Bit 5 was reserved before 2027, so a writer **SHOULD** put the entries with a volume group after all the others. Two entries naming one instrument are **INVALID**. A writer **SHOULD** omit a group whose bytes are all zero.
 
 **What an extended pitch may be.** A range bound, the pitch-pan centre and a formant reference note are compared with a trigger's pitch or measured against it, and mean what they say at any value. A detune — and a fixed pitch — is added into the pitch a voice *sounds*, which may then lie outside the sixteen octaves a note value holds; how a player sounds such a pitch is the [Engine Specification's §5.5](TAUD_ENGINE_SPEC.md#5-5-metainstruments). The sentinel space of a pattern cell (`$0000`…`$001F`) has no meaning in an instrument field once it is extended: a fixed pitch whose value falls there is that pitch.
+
+#### The volume group
+
+An entry of a type-0 or type-4 record keeps its volume range in six bits a bound, steps of four volumes ([§7.4](#7-4-metainstrument-records)), and the record has no room for more. A byte of the volume group is `0b 0000 hhll`: the low bound is the volume 4 × `low` + `ll`, and the high bound 4 × `high` + 3 − `hh`, both inside the range — the high one's **complemented**, as a pitch range's fraction is, so that a zero byte leaves the range the record names. Bits 4…7 are **RESERVED** (0). Nothing of it concerns a patch, whose own record holds whole volumes ([§9.11](#the-volume-range)).
 
 ### 9.19 `sLan` — lane settings
 
@@ -2087,13 +2097,13 @@ An item:
 | 2 | `U8` | A condition's lowest value, 0…127; a route's **curve** (below) |
 | 3 | `U8` | A condition's highest value, 0…127; in a route **RESERVED** (0) |
 | 4 | `U8` | **Rest**: the value the source stands at until a command sets it, 0…127 |
-| 5 | `U8` | **RESERVED** (0) |
+| 5 | `U8` | Bit 0: bytes 14 and 15 are whole volumes, 0…255. Bits 1…7 **RESERVED** (0) |
 | 6 | `S16` | A route's **amount**, in its destination's unit; in a condition **RESERVED** (0) |
 | 8 | `U16` | A vibrato route's rate, in 1/256 Hz (0: none of its own); a trigger's pitch, as a note word (0: the lane's note); else **RESERVED** (0) |
 | 10 | `U16` | The lowest pitch the item is for, a note word |
 | 12 | `U16` | The highest, both included |
-| 14 | `U8` | The lowest volume the item is for, 0…63 |
-| 15 | `U8` | The highest, both included |
+| 14 | `U8` | The lowest volume the item is for: 0…63, in steps of four volumes as a patch's ([§9.11](#the-volume-range)), or 0…255 with byte 5's bit 0, which a writer sets as it sets a patch's `W` |
+| 15 | `U8` | The highest, both included, the same way |
 
 A curve is a SoundFont modulator's: bits 0…1 the type (0 linear, 1 concave, 2 convex, 3 switch), bit 2 the direction reversed, bit 3 bipolar; bits 4…7 **RESERVED** (0). The amounts count cents (pitch, vibrato, cutoff), centibels (volume, resonance), thousandths of the whole width with right positive (pan) and thousandths of the level (gain).
 
@@ -2336,11 +2346,11 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - Every `ILyr` entry names a distinct formant instrument, holds at least one syllable and is at least as long as its counts say; every syllable's consonant ids are 0 or defined, and every recipe with a sample lies inside the pool with its offset inside its sample ([§9.17](#9-17-ilyr-lyric-instruments)).
 - Envelopes carrying nodes have `P = 1` in their LOOP word.
 - The two pitch/filter slots of one record do not claim the same role.
-- Every `IPit` entry names a distinct instrument, has no reserved flag bit set and no all-zero group, carries only the groups its instrument's kind has, counts its instrument's entries and patches exactly, and carries the guard of the fields it extends ([§9.18](#9-18-ipit-pitch-extensions)).
+- Every `IPit` entry names a distinct instrument, has no reserved flag bit set and no all-zero group, carries only the groups its instrument's kind has, counts its instrument's entries and patches exactly, has bits 4…7 of every volume byte clear, and carries the guard of the fields it extends ([§9.18](#9-18-ipit-pitch-extensions)).
 - Every `INtn` entry names a distinct instrument and has no reserved bit set ([§9.20](#9-20-intn-instrument-notations)).
 - Every `IRel` entry names a distinct instrument and has no reserved bit set, and no release instrument has a release instrument of its own ([§9.22](#9-22-irel-release-triggers)).
 - Every `ILup` entry names a distinct record or patch, has no reserved bit set, version 0 or a later one, at most 8 loops each ending after its start and within the sample, and carries the guard of the fields it replaces ([§9.23](#9-23-ilup-sample-loops)).
-- Every `IMod` entry names a distinct instrument, has no reserved bit set and is version 0 or a later one; every item's lowest value, pitch and volume is at or below its highest, and no value is above 127 nor a volume above 63 ([§9.25](#9-25-imod-lane-controllers)).
+- Every `IMod` entry names a distinct instrument, has no reserved bit set and is version 0 or a later one; every item's lowest value, pitch and volume is at or below its highest, and no value is above 127 nor a volume above 63, or above 255 where it is in whole volumes ([§9.25](#9-25-imod-lane-controllers)).
 - Every `PEfc` entry has the size of what it holds, version 1 or a later one, no reserved bit set, a letter of its own, `a`…`z`, and no two blocks of one name, each of the size its counts make; its scale's degrees ascend from 0 and stay below its period, which is not 0; no denominator is 0; and every typed row has a place of its own ([§9.26](#9-26-pefc-effectors)).
 - No `nota` definition with an interval system sets the spelled bit ([§9.7](#9-7-nota-custom-notation-definitions)).
 
@@ -2402,3 +2412,4 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-23 | `IMod` — lane controllers ([§9.25](#9-25-imod-lane-controllers), [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers)): the values of a lane's controllers at which a layer or a release sounds, and what the controllers move; the ninth Project-Data section a player must honour. Six effect commands set the controllers, `!`, `#`, `$`, `%`, `@` and `^`, in opcode bytes that were unassigned (`$A1`, `$A3`, `$A4`, `$A5`, `$C0`, `$DE`). A file without the section or the commands is unchanged |
 | 2026-12-28 | `PEfc` — effectors ([§9.26](#9-26-pefc-effectors), [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors)): what the commands `a`…`z` do, a chord, a table of steps, echoes and what an argument moves; the tenth Project-Data section a player must honour. Its commands take the opcode bytes `$E1`…`$FA`, which were unassigned. A file without the section or the commands is unchanged |
 | 2026-12-31 | `sEdt`: a **sub-beat** row highlight ([§9.21](#9-21-sedt-song-editor-state)), the song's in the fixed block's byte 1 and a cue's in a fifth byte of its record, both reserved before. Players are unaffected |
+| 2027-01-01 | Volume ranges of single volumes, 0…255, where they were steps of four ([§5.1](#volume-column)): an `Ixmp` patch's with the `W` flag, byte 23 bit 7 ([§9.11](#the-volume-range)); a metainstrument entry's with `IPit`'s **volume group** ([§9.18](#the-volume-group)); an `IMod` item's with byte 5 bit 0 ([§9.25](#9-25-imod-lane-controllers)). All three were reserved and 0, so every file written before reads as it did, and a range that steps of four can say is still written in them |

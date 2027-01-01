@@ -623,6 +623,13 @@ static void retrigger_note(TaudEngine *e, TaudVoice *voice, int vi)
     }
     voice->noteVolume = te_apply_retrig_vol_mod(voice->noteVolume, voice->retrigVolMod, e->volStep, e->volMax);
     voice->rowVolume = voice->noteVolume;
+    /* Struck again at that volume, every part of the note. */
+    voice->struckVol = te_zone_vol(e, voice->noteVolume);
+    for (i = 0; i < e->bgCount; i++) {
+        TaudVoice *bg = e->bg[i];
+        int vol = bg->fxSerial != 0 ? iclamp((int)js_round(voice->noteVolume * bg->fxVol), 0, e->volMax) : voice->noteVolume;
+        if (te_is_sounding_child(e, bg, vi)) bg->struckVol = te_zone_vol(e, vol);
+    }
 }
 
 /* Q's countdown on lane vi, Impulse Tracker's (IT_M_EFF.INC InitCommandQ,
