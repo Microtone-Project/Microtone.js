@@ -76,6 +76,11 @@
       ok(shown() === "= 1.0125" && sci.state.tape.at(-1).out === "1.0125", "Decimal");
       form("Fraction");
       ok(shown() === "= 81/80", "Fraction");
+      for (const text of ["[-4 4 -1⟩", "[-4 4 -1>", "|-4 4 -1⟩", "|-4 4 -1>"]) {
+        type(sci.input, "");
+        type(sci.input, text);
+        ok(shown() === "= 81/80" && sci.noteEl.textContent === "syntonic comma", `${text} (${shown()})`);
+      }
       type(sci.input, "2^(7/12)");
       const read = Object.fromEntries(Object.entries(sci.reads).map(([k, r]) => [k, r.row.lastChild.textContent]));
       ok(read.cents === "700.000 ¢" && read.monzo === "[7/12⟩" && read.steps === "$09555" && read.hex.startsWith("$1.7F9"), `every reading of a tempered fifth (${JSON.stringify(read)})`);

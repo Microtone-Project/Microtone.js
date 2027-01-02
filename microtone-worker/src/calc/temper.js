@@ -33,11 +33,13 @@ const MOST_EXPONENT = 10n ** 9n;
 export function splitList(text) {
   const s = String(text).trim().replace(/\s*([×÷*^:\\])\s*/g, "$1");
   const out = [];
-  let depth = 0, part = "";
+  const open = [];
+  let part = "";
   for (const ch of s) {
-    if ("[<⟨(".includes(ch)) depth++;
-    if ("]>⟩)".includes(ch)) depth--;
-    if (depth <= 0 && /[\s,;&]/.test(ch)) { if (part) out.push(part); part = ""; continue; }
+    // A "|" opens a monzo, |-4 4 -1>, but within a val it is the bar: <12 19|-1 1>.
+    if ("[<⟨(".includes(ch) || (ch === "|" && (open.length === 0 || open.at(-1) === "("))) open.push(ch);
+    if ("]>⟩)".includes(ch)) open.pop();
+    if (open.length === 0 && /[\s,;&]/.test(ch)) { if (part) out.push(part); part = ""; continue; }
     part += ch;
   }
   if (part) out.push(part);
@@ -48,7 +50,7 @@ export function splitList(text) {
 /** An interval as it is typed: {value, monzo: [[n, d], …] over `basis`}. Bare
  *  exponents are over these very numbers, whatever they are. */
 export function readInterval(text, basis) {
-  const m = /^\s*\[?([^[\]<⟨>⟩|]*)[>⟩]\s*$/.exec(text);
+  const m = /^\s*[[|]?([^[\]<⟨>⟩|]*)[>⟩]\s*$/.exec(text);
   const value = m ? monzoValue(parseExponents(m[1]), basis.map((b) => b.value)) : evaluate(text);
   if (sign(value) <= 0) throw new CalcError("notPositive");
   const monzo = inBasis(value, basis);

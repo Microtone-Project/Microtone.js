@@ -5,7 +5,7 @@
 //   3:2^12            a ratio binds tighter than a power: (3/2)^12
 //   702¢   702c       the interval of so many cents
 //   7\12   7\13<3>    steps of an equal tuning, of the octave or of <…>
-//   [-4 4 -1>         a monzo
+//   [-4 4 -1>         a monzo; |-4 4 -1> is the same
 //   <12 19 28|-4 4 -1>  a val against a monzo: a number of steps
 //   $1F.8             hexadecimal
 //
@@ -26,7 +26,7 @@ import { monzoValue, parseExponents } from "./monzo.js";
 const NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
 const HEX = /^(?:\$|0[xX])([0-9a-fA-F]+)(?:\.([0-9a-fA-F]+))?/;
 const NAME = /^(?:[a-zA-Z]+\d*|[πτφ√])/;
-const BRACKET = /^[[<⟨]([^\]<⟨>⟩|]*)(\]|>|⟩|\|)/;
+const BRACKET = /^[[|<⟨]([^\]<⟨>⟩|]*)(\]|>|⟩|\|)/;
 
 function decimal(text, at) {
   const [, whole, part = "", exp = "0"] = /^(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?$/.exec(text);
@@ -53,17 +53,18 @@ function tokenise(text) {
       push("number", m[0].length, decimal(m[0], at));
     } else if ((m = BRACKET.exec(rest))) {
       const list = () => { try { return parseExponents(m[1]); } catch (e) { throw at(e); } };
-      if (ch === "[" && (m[2] === ">" || m[2] === "⟩")) push("number", m[0].length, monzoValue(list()));
-      else if (ch !== "[" && (m[2] === "|" || m[2] === "]")) {
+      const ket = ch === "[" || ch === "|";
+      if (ket && (m[2] === ">" || m[2] === "⟩")) push("number", m[0].length, monzoValue(list()));
+      else if (!ket && (m[2] === "|" || m[2] === "]")) {
         // A val wants its monzo: |a b c> or [a b c> after it.
         const val = list(), start = m[0].length;
-        const ket = /^\s*\[?([^[\]<⟨>⟩|]*)[>⟩]/.exec(rest.slice(start));
-        if (!ket) throw at(new CalcError("valAlone"));
-        const monzo = parseExponents(ket[1]);
+        const over = /^\s*[[|]?([^[\]<⟨>⟩|]*)[>⟩]/.exec(rest.slice(start));
+        if (!over) throw at(new CalcError("valAlone"));
+        const monzo = parseExponents(over[1]);
         if (monzo.length > val.length) throw at(new CalcError("monzoLong", { n: val.length }));
         const steps = monzo.reduce((s, [a, b], k) => add(s, mul(frac(a, b), frac(val[k][0], val[k][1]))), frac(0n));
-        push("number", start + ket[0].length, steps);
-      } else if (ch !== "[") push("equave", m[0].length, m[1]); // the <3> of 1\13<3>
+        push("number", start + over[0].length, steps);
+      } else if (!ket) push("equave", m[0].length, m[1]); // the <3> of 1\13<3>
       else throw at(new CalcError("badMonzo"));
     } else if ((m = NAME.exec(rest))) {
       // A name nobody knows with figures behind it is a name and a number.

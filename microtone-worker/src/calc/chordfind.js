@@ -79,7 +79,7 @@ export function snapped(notes, preset, at = 0) {
  */
 export function parseNotes(text, preset, at = 0) {
   // Brackets hold spaces of their own.
-  const parts = String(text).trim().match(/[[<⟨][^\]>⟩]*[\]>⟩]|(?:[^\s,;[<⟨]|[<⟨][^\]>⟩]*[>⟩])+/g) ?? [];
+  const parts = String(text).trim().match(/[[|<⟨][^\]>⟩]*[\]>⟩]|(?:[^\s,;[<⟨]|[<⟨][^\]>⟩]*[>⟩])+/g) ?? [];
   const out = [];
   for (const part of parts) {
     if (/^\d+(?:\.\d+)?(?::\d+(?:\.\d+)?)+$/.test(part)) {

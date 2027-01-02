@@ -267,6 +267,8 @@ test("the picture: which ratios are one note", () => {
 
 test("what is typed, and what is wrong with it", () => {
   assert.deepEqual(T.splitList("81/80, [-4 4 -1>;12 & 17[^5, v7] <12 19 28]"), ["81/80", "[-4 4 -1>", "12", "17[^5, v7]", "<12 19 28]"]);
+  assert.deepEqual(T.splitList("|-4 4 -1> 5/4 |-1 1⟩, <12 19|-1 1> <12 19]|-1 1>"), ["|-4 4 -1>", "5/4", "|-1 1⟩", "<12 19|-1 1>", "<12 19]|-1 1>"]);
+  assert.deepEqual(T.splitList("root(|-1 1>, 2) root([-1 1>, 2) (<12 19|-1 1>, 2)"), ["root(|-1 1>, 2)", "root([-1 1>, 2)", "(<12 19|-1 1>, 2)"]);
   assert.deepEqual(T.splitList("3/2 × 5/4, root(5, 4)  7\\13<3>"), ["3/2×5/4", "root(5, 4)", "7\\13<3>"]);
   assert.deepEqual(T.splitList("  "), []);
   const basis = parseBasis("5"), says = (fn, code) => assert.throws(fn, { code });
@@ -279,6 +281,7 @@ test("what is typed, and what is wrong with it", () => {
   assert.equal(commas("", basis).rank, 3, "with no comma, just intonation");
   near(size(commas("", basis), "5/4"), centsOf(evaluate("5/4")), 1e-9);
   assert.deepEqual(T.readRow("[1 0 -2>", parseBasis("2.3.7/5")).row, [1n, 0n, -2n], "bare exponents are over the numbers in use");
+  assert.deepEqual(T.readRow("|1 0 -2⟩", parseBasis("2.3.7/5")).row, [1n, 0n, -2n], "and so they are behind a bar");
   assert.equal(T.rowText([1n, 0n, -2n], parseBasis("2.3.7/5")), "50/49");
 });
 

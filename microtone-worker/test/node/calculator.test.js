@@ -57,6 +57,9 @@ test("tempered intervals stay exact", () => {
   assert.equal(says("[−1 1⟩"), "3/2");
   assert.equal(says("<12 19 28|-4 4 -1>"), "0");
   assert.equal(says("⟨12 19 28][-1 1⟩"), "7");
+  for (const t of ["|-4 4 -1>", "|-4 4 -1⟩", "| −4, 4, −1 ⟩"]) assert.equal(says(t), "81/80", `${t}, a bar for the bracket`);
+  assert.equal(says("3/2 × |-1 1>^2 ÷ [-1 1>"), "9/4");
+  for (const t of ["<12 19 28]|-1 1>", "⟨12 19 28||-1 1⟩", "<12 19 28] |-1 1>"]) assert.equal(says(t), "7", t);
   assert.equal(says("reduce(3^5)"), "243/128");
   assert.equal(says("reduce(1/3, 3)"), "1");
   assert.equal(says("invert(5/4)"), "8/5");
@@ -75,7 +78,7 @@ test("tempered intervals stay exact", () => {
 test("what goes wrong is said, and where", () => {
   for (const [text, want] of [["", ["empty", undefined]], ["1/0", ["divZero", 1]], ["(-8)^(1/3)", ["notReal", 4]], ["2 3", ["badPlace", 2]], ["foo(2)", ["noName", 0]],
     ["1 + ", ["unfinished", 4]], ["2 # 3", ["badChar", 2]], ["ans", ["noAns", 0]], ["gcd(2)", ["arguments", 0]], ["gcd(1/2, 3)", ["notWhole", 0]], ["log(-1)", ["notPositive", 0]],
-    ["[1 x>", ["badMonzo", 0]], ["<12 19]", ["valAlone", 0]], ["<12|1 1>", ["monzoLong", 0]], ["1e9999", ["tooBig", 0]], ["2)", ["badPlace", 1]], ["(3/2)!", ["notWhole", 5]]]) {
+    ["[1 x>", ["badMonzo", 0]], ["|1 x>", ["badMonzo", 0]], ["|1 2]", ["badMonzo", 0]], ["2 |", ["badChar", 2]], ["<12 19]", ["valAlone", 0]], ["<12|1 1>", ["monzoLong", 0]], ["1e9999", ["tooBig", 0]], ["2)", ["badPlace", 1]], ["(3/2)!", ["notWhole", 5]]]) {
     assert.deepEqual(code(text), want, text);
   }
 });
@@ -387,6 +390,7 @@ test("notes, typed", () => {
   assert.deepEqual(c("0 1", pyth, degreeUnits(pyth, 5)).map(Math.round), [0, 90]);
   assert.deepEqual(c("0 1", pyth, degreeUnits(pyth, 6)).map(Math.round), [0, 114]);
   assert.deepEqual(snapped(parseNotes("4:5:6", p12), p12).map((n) => n.text), ["0", "4", "7"]);
+  assert.deepEqual(parseNotes("0 |-2 0 1> |-1 1⟩", p12).map((n) => n.units), parseNotes("0 [-2 0 1> [-1 1⟩", p12).map((n) => n.units), "a monzo with a bar for its bracket");
 });
 
 test("the nearest degree of every kind of tuning", () => {
