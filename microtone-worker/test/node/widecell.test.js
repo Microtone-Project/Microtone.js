@@ -721,7 +721,7 @@ test("the wide panning column edits elevation and a 9-bit azimuth", async () => 
   assert.ok(a.advanceRow, "the last azimuth digit steps to the next row");
 
   // Clearing blanks the whole column, elevation included.
-  const clear = E.interpretEditKey({ code: "Delete", key: "Delete" }, E.SUB_PAN, 4, cell, ctx);
+  const clear = E.interpretEditKey({ command: "cell_clear" }, E.SUB_PAN, 4, cell, ctx);
   assert.deepEqual(clear.fields, { azimuth: 0, elevation: 0, panEff: 3 });
 });
 
@@ -835,9 +835,9 @@ test("typing into the second effect column writes effect2, not effect", async ()
   assert.equal(cell.effectArg, 0x8100);
 
   // Clearing the second opcode clears only the second pair.
-  const clear = E.interpretEditKey({ code: "Delete", key: "Delete" }, E.SUB_FX2_OP, 0, cell, ctx);
+  const clear = E.interpretEditKey({ command: "cell_clear" }, E.SUB_FX2_OP, 0, cell, ctx);
   assert.deepEqual(clear.fields, { effect2: 0, effectArg2: 0 });
-  const clearArg = E.interpretEditKey({ code: "Delete", key: "Delete" }, E.SUB_FX2_ARG, 2, cell, ctx);
+  const clearArg = E.interpretEditKey({ command: "cell_clear" }, E.SUB_FX2_ARG, 2, cell, ctx);
   assert.deepEqual(clearArg.fields, { effectArg2: 0 }, "the opcode survives an argument clear");
 
   // An empty second effect is "nothing to step" for the wheel, exactly as an

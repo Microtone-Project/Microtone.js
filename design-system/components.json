@@ -149,6 +149,16 @@
       "tokens": ["dim", "fg", "panel-2"]
     },
     {
+      "name": "EntryTable",
+      "kind": "js",
+      "module": "microtone-worker/src/ui/components/entrytable.js",
+      "exports": ["entryTable", "entryRow"],
+      "summary": "The table of a metainstrument's entries (layers, FM operators), whose rows wrap to the width of their pane on one shared grid: one line where it is roomy; in the usual pane two, the name over both and a column each for loudness, pitch and the rest, heading and all; in a narrow one a card, each field's name above it. The row stays one <tr>, so a DragGrip moves the whole entry.",
+      "api": "entryTable([[cellClass, heading], …], { className, wraps }) → { box, table, tbody }; put the box in the page. entryRow(columns) → { tr, cells } by cell class. `wraps` is for the long rows (cells .idxCell .nameCell .mixCell .detCell .phaseCell .velCell .rngCell .advCell have their places in the stylesheet; in the name's, .entry-slot is the small line and .entry-name the name); without it a table only takes the narrow form.",
+      "classes": ["entry-list", "entry-table", "entry-wraps", "entry-slot", "entry-name", "meta-table"],
+      "tokens": ["border", "dim", "mono-font", "ui-small-font"]
+    },
+    {
       "name": "Fold",
       "kind": "js",
       "module": "microtone-worker/src/ui/components/fold.js",

@@ -24,7 +24,9 @@ import { fmValidate, fmOperators, fmProgramOf, fmFormula } from "../../src/doc/f
 import { fmTreeGraph } from "../../src/doc/fmlayout.js";
 import { metaFlags, metaRecordWithFlags } from "../../src/doc/metaedit.js";
 import { planEasyFm, planEasyConvert, planCreateFm } from "../../src/doc/bankmerge.js";
-import { importBankOp, setInstBytesOp, setMetaRecordOp, compositeOp } from "../../src/doc/ops.js";
+import {
+  importBankOp, setInstBytesOp, setMetaRecordOp, compositeOp, setEnvArrayOp, setInstFieldOp,
+} from "../../src/doc/ops.js";
 import { Document } from "../../src/doc/document.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
 import { TaudEngine } from "../../core/engine/engine.js";
@@ -312,6 +314,29 @@ test("a rack that ring-modulates can't be converted, and says why", () => {
   inst.loadRecord(buildMetaRecord(fmOperators(inst), { type: META_TYPE_FM, program: [OSC(0), OSC(1), FmOp.MUL] }));
   const cv = planEasyConvert(doc, p.metaSlot);
   assert.equal(cv.reason, "ring");
+});
+
+test("a pan envelope is heard on the principal and never on an operator: the Easy tab shows the principal's", () => {
+  const rack = (pannedEntry) => {
+    const doc = demo();
+    const p = planEasyFm(doc, null, easyNewModel(2), "Panned");
+    importBankOp(p).apply(doc);
+    setMetaRecordOp(p.metaSlot, metaRecordWithFlags(doc.instruments[p.metaSlot], { randomPhase: false })).apply(doc);
+    if (pannedEntry !== null) {
+      const slot = fmOperators(doc.instruments[p.metaSlot])[pannedEntry].instIdx;
+      const nodes = doc.instruments[slot].panEnvelopes.map(() => ({ value: 255, offset: 0 }));
+      setEnvArrayOp(slot, "panEnvelopes", nodes).apply(doc);
+      setInstFieldOp(slot, "panEnvLoop", 0x2000).apply(doc);
+    }
+    return renderNote(doc, p.metaSlot, 12).out.map((b) => [...b]);
+  };
+  const swing = (out) => out.slice(4).flat()
+    .reduce((d, v, i, all) => (i % 2 ? d : Math.max(d, Math.abs(v - all[i + 1]))), 0);
+  const plain = rack(null);
+  assert.ok(swing(plain) <= 3, "the rack sits in the middle, give or take the dither");
+  assert.deepEqual(rack(1), plain, "operator 0's");
+  assert.deepEqual(rack(2), plain, "operator 1's");
+  assert.ok(swing(rack(0)) > 20, "the principal's pans the whole of it");
 });
 
 // ── S $Apsd ─────────────────────────────────────────────────────────────────

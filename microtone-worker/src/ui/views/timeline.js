@@ -12,7 +12,7 @@ import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette, be
 import { paintLaneScope, makeScopeState } from "../lanescope.js";
 import {
   interpretEditKey, capKey, rawNoteView, SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
-  SUB_FX2_OP, SUB_FX2_ARG, COL_FX, COL_FX2, lastSub,
+  SUB_FX2_OP, SUB_FX2_ARG, COL_NOTE, COL_FX, COL_FX2, lastSub,
   subPositions, subCharPos, charToSub, cellChars, cellGeom, PAN_CHARS_WIDE, NOTE_PREFIX_CHARS,
   lookahead, wheelStep, stepNoteCell,
   colsForSubs, subToCol, ALL_COLS, colCharRange, subIsEmpty,
@@ -20,12 +20,13 @@ import {
 } from "../edit.js";
 import { setCellOp, setCellsBytesOp, setCellsEachOp, setCuesOp } from "../../doc/ops.js";
 import { dittoGhosts } from "../../doc/ditto.js";
+import { rowShiftWrites } from "../../doc/rowshift.js";
 import { planNewPatternNumbers } from "../../doc/cleanup.js";
 import { instrumentBefore, noteBefore } from "../../doc/instcontext.js";
 import { createBendSim, createRowClock, bendContext } from "../../doc/bendghosts.js";
 import {
-  makeBlock, blockCell, cellToBytes, emptyCellBytes, overlayCols, filledCols,
-  fxPasteRemap, remapFxBytes,
+  makeBlock, blockCell, cellToBytes, emptyCellBytes, overlayCols, pasteColumns, insertPasteRows,
+  fxPasteRemap, remapFxBytes, EVERY_COL,
 } from "../../doc/clipboard.js";
 import { themeColors } from "../theme.js";
 import { canvasFont, canvasCodeFont } from "../fonts.js";
@@ -36,10 +37,10 @@ import { LongPress, longPressable, paintPerimeterGauge } from "../longpress.js";
 import {
   clipboardItems, channelItems, newPatternItem, insertChannelAt,
   patternSlotItems, isPatternSlotItem, moveSlots, duplicateSlots, deleteSlots,
-  openMenuAtCursor,
+  openMenuAtCursor, lastLaneFrom,
   muteItems, runMuteItem, fx2Items, runFx2Item,
 } from "../gridmenu.js";
-import { blockToolItems, runBlockTool, isBlockTool } from "../blocktools.js";
+import { blockToolItems, runBlockTool, isBlockTool, toolColumn } from "../blocktools.js";
 import { rowBandItems, cueItems, beatItems, songItems, runRowTool, isRowTool, canSplitAt } from "../rowtools.js";
 import { laneVolumeCell, lanePanCell } from "../lanestate.js";
 import {
@@ -898,15 +899,7 @@ export class TimelineView {
 
     const pick = await showContextMenu(e.clientX, e.clientY, [items, second],
       { keyboard: e.fromKeyboard === true });
-    if (isBlockTool(pick)) {
-      const anchor = this.toolAnchor(hit, ch);
-      if (await runBlockTool(pick, { store, cells, cols, lanes: this.toolLanes(hit, ch),
-        ...this.toolLeads(hit, ch), anchor, column: ch, scope: this.toolScope(cells), render: this.renderSpec(),
-        showFx2: (chs) => { for (const c of chs) if (!this.fx2On(c)) store.toggleFx2Chan(c); } })) {
-        this.invalidate();
-      }
-      return;
-    }
+    if (isBlockTool(pick)) { await this._runTool(pick, hit, ch); return; }
     if (isPatternSlotItem(pick)) { this.runSlotItem(pick, slots); return; }
     if (runMuteItem(store, pick, ch)) return;
     if (runFx2Item(store, pick, ch)) return;
@@ -924,12 +917,36 @@ export class TimelineView {
           store.cursor.ch = ch;
           store.emit("cursor");
         }
-        this.paste(pick === "pastePorous");
+        this.paste(pick === "pastePorous" ? "porous" : "");
         break;
       case "insLeft": this.insertChannel(ch); break;
       case "insRight": this.insertChannel(ch + 1); break;
       case "newPat": this.createPattern(loc.entry.cue, ch, hit.row, emptySlots); break;
     }
+  }
+
+  /** Run one of the second row's tools on the block, or the cell at `hit`. */
+  async _runTool(id, hit, ch, cols = this.toolCols(hit)) {
+    const store = this.store;
+    const cells = this.toolCells(hit, ch);
+    if (await runBlockTool(id, { store, cells, cols, lanes: this.toolLanes(hit, ch),
+      ...this.toolLeads(hit, ch), anchor: this.toolAnchor(hit, ch), column: ch, scope: this.toolScope(cells), render: this.renderSpec(),
+      showFx2: (chs) => { for (const c of chs) if (!this.fx2On(c)) store.toggleFx2Chan(c); } })) {
+      this.invalidate();
+    }
+  }
+
+  /** The same from the keyboard, on the block or the cursor's cell, and with
+   *  `col` on that column of it. True when the menu there would offer the tool. */
+  runTool(id, col = null) {
+    const c = this.store.cursor;
+    this.seatCursor();
+    const hit = { row: c.row, ch: c.ch, sub: c.sub, nib: c.nib };
+    const block = this.hasSelection(), cols = toolColumn(this.toolCols(hit), col);
+    if (!this.toolCells(hit, c.ch).length ||
+        !blockToolItems(cols, { wide: this.wide(), block, render: block }).some((i) => i.id === id)) return false;
+    this._runTool(id, hit, c.ch, cols);
+    return true;
   }
 
   /**
@@ -1160,6 +1177,19 @@ export class TimelineView {
     this.store.emit("cursor");
   }
 
+  /** The cursor's lane, in its cue alone; asked for again, or with `all`, every
+   *  lane there (Impulse Tracker's Alt+L, OpenMPT's Ctrl+L). */
+  selectCue(all = false) {
+    const c = this.store.cursor, loc = this.locate(c.row), s = this.sel;
+    if (!loc) return;
+    const aRow = loc.entry.startRow, row = aRow + loc.entry.rowLimit - 1;
+    const again = s?.whole === true && s.aRow === aRow && s.row === row && s.aCh === c.ch && s.ch === c.ch;
+    const [aCh, ch] = all || again ? [0, this.store.doc.channelCount - 1] : [c.ch, c.ch];
+    this.sel = { aRow, aCh, aSub: 0, row, ch, sub: lastSub(this.fx2On(ch)), whole: true };
+    this.invalidate();
+    this.store.emit("cursor");
+  }
+
   /**
    * Ctrl+←/→ — the move Ctrl+A asks for next: widen (or narrow) the block by
    * one whole LANE column.
@@ -1242,7 +1272,19 @@ export class TimelineView {
    *  moves, so Shift+↑/↓ grow the row span and Shift+←/→ the column band. */
   _ensureSel() {
     const c = this.store.cursor;
-    if (!this.sel) this.sel = { aRow: c.row, aCh: c.ch, aSub: c.sub, row: c.row, ch: c.ch, sub: c.sub };
+    if (this.sel) return;
+    const cells = this.cellBlocks();
+    this.sel = { aRow: c.row, aCh: c.ch, aSub: cells ? 0 : c.sub, row: c.row, ch: c.ch, sub: c.sub, cells };
+    this._trackSel();
+  }
+
+  /** Do the keys select whole cells? Impulse Tracker's do (shortcutpresets.js). */
+  cellBlocks() { return this.store.shortcuts?.preset.cells === true; }
+
+  /** The block's far edge goes where the cursor is. */
+  _trackSel() {
+    const c = this.store.cursor, s = this.sel, cells = s.cells === true || (s.whole === true && this.cellBlocks());
+    s.row = c.row; s.ch = c.ch; s.sub = cells ? lastSub(this.fx2On(c.ch)) : c.sub; s.whole = cells;
   }
 
   /** Keyboard block-extend (Shift+↑/↓, Page, Home/End): grow the row span,
@@ -1257,7 +1299,7 @@ export class TimelineView {
     c.ch = clampInt(c.ch + dCh, 0, chans - 1);
     this.clampCursorSub(); // the lane we landed on may show fewer columns
     this.seatCursor();
-    this.sel.row = c.row; this.sel.ch = c.ch; this.sel.sub = c.sub; this.sel.whole = false;
+    this._trackSel();
     this.keepCursorVisible();
     this.store.emit("cursor");
   }
@@ -1271,7 +1313,7 @@ export class TimelineView {
     this._ensureSel();
     const c = this.store.cursor;
     this.stepSubCursor(dir);
-    this.sel.ch = c.ch; this.sel.sub = c.sub; this.sel.row = c.row; this.sel.whole = false;
+    this._trackSel();
     this.keepCursorVisible();
     this.store.emit("cursor");
   }
@@ -1309,6 +1351,12 @@ export class TimelineView {
   copySelection() {
     const b = this.selBounds();
     if (!b) return false;
+    this.store.clipboard = this._blockAt(b, this.selCols());
+    return true;
+  }
+
+  /** The cells of `b` (selBounds), of which a paste will carry the columns `cols`. */
+  _blockAt(b, cols) {
     const rows = b.r1 - b.r0 + 1, chans = b.c1 - b.c0 + 1;
     const block = makeBlock(rows, chans, this.wide());
     for (let r = 0; r < rows; r++) {
@@ -1317,8 +1365,53 @@ export class TimelineView {
         if (t) blockCell(block, r, c).set(cellToBytes(t.cell, this.wide()));
       }
     }
-    block.cols = this.selCols(); // which logical columns the paste will carry
-    this.store.clipboard = block;
+    block.cols = cols;
+    return block;
+  }
+
+  /** Put `block` in at `a`, in its own lanes, and push what is there down. It
+   *  stays inside the cue `a` is in, as Insert does: that cue's patterns are
+   *  what moves, and the block ends where the cue does. Returns the rows that
+   *  went in, 0 for none. */
+  _insertBlock(block, a, cols, remap = null) {
+    const loc = this.locate(a.row);
+    if (!loc) return 0;
+    const wide = this.wide();
+    const writes = this.dedupeWrites((push) => {
+      for (let ch = 0; ch < block.chans; ch++) {
+        const t = this.cellAt(a.row, a.ch + ch);
+        if (!t) continue;
+        const lane = Array.from({ length: block.rows }, (_, r) => remapFxBytes(blockCell(block, r, ch), remap, wide));
+        for (const w of insertPasteRows(this.patternFor(t.pat), t.pat, t.rowInCue, lane, cols, wide)) push(w.pat, w.row, w.bytes);
+      }
+    });
+    if (!writes.length) return 0;
+    this.store.undo.apply(setCellsBytesOp(this.store.songIndex, writes));
+    return Math.min(block.rows, loc.entry.rowLimit - loc.rowInCue);
+  }
+
+  /** A copy of the block straight after it, pushing down what is there. The
+   *  copy is selected then, by the same columns, so the next one goes after it.
+   *  With no block it is the cursor's cell, and the cursor goes to the copy. A
+   *  block that ends with its cue has no room after it: into the next cue it
+   *  would push that one's music off its end. The clipboard is left alone. */
+  duplicateBlock() {
+    const c = this.store.cursor, sel = this.selBounds();
+    if (!sel && !this._loneCell()) return false;
+    const b = sel ?? { r0: c.row, r1: c.row, c0: c.ch, c1: c.ch };
+    const end = this.locate(b.r1), at = b.r1 + 1;
+    if (!end || end.rowInCue + 1 >= end.entry.rowLimit) return false;
+    const cols = sel ? this.selCols() : EVERY_COL;
+    const rows = this._insertBlock(this._blockAt(b, cols), { row: at, ch: b.c0 }, cols);
+    if (!rows) return false;
+    if (sel) {
+      const up = this.sel.row < this.sel.aRow, last = at + rows - 1;
+      this.sel = { ...this.sel, aRow: up ? last : at, row: up ? at : last };
+      c.row = this.sel.row;
+      this.keepCursorVisible();
+      this.store.emit("cursor");
+    } else this.moveCursor(1, 0);
+    this.invalidate();
     return true;
   }
 
@@ -1361,9 +1454,9 @@ export class TimelineView {
     return b ? { row: b.r0, ch: b.c0 } : { row: c.row, ch: c.ch };
   }
 
-  /** `porous` (Shift+Ctrl+V): a column the block left blank is a hole — the
-   *  destination keeps its own there instead of being blanked. */
-  paste(porous = false) {
+  /** `mode`: how it meets what is there already (doc/clipboard.js): "" writes
+   *  over it, "porous", "mix", "fill" and "insert" do not. */
+  paste(mode = "") {
     const block = this.store.clipboard;
     if (!block) return false;
     const wide = this.wide();
@@ -1373,26 +1466,26 @@ export class TimelineView {
     const remap = fxPasteRemap(block.cols, subToCol(this.store.cursor.sub ?? 0), wide);
     const cols = remap ? [remap.to] : (block.cols ?? ALL_COLS);
     const a = this.pasteAnchor();
-    const writes = this.dedupeWrites((push) => {
+    const inserted = mode === "insert" ? this._insertBlock(block, a, cols, remap) : 0;
+    const writes = mode === "insert" ? [] : this.dedupeWrites((push) => {
       for (let r = 0; r < block.rows; r++) {
         for (let ch = 0; ch < block.chans; ch++) {
           const t = this.cellAt(a.row + r, a.ch + ch);
           if (!t) continue;
-          // merge only the block's columns onto the destination cell — and,
-          // porous, only the ones this source cell actually fills
-          const src = remapFxBytes(blockCell(block, r, ch), remap, wide);
-          const use = porous ? filledCols(src, cols) : cols;
-          if (use.length) push(t.pat, t.rowInCue, overlayCols(cellToBytes(t.cell, wide), src, use, wide));
+          // merge only the block's columns onto the destination cell
+          const src = remapFxBytes(blockCell(block, r, ch), remap, wide), dest = cellToBytes(t.cell, wide);
+          const use = pasteColumns(mode, src, dest, cols);
+          if (use.length) push(t.pat, t.rowInCue, overlayCols(dest, src, use, wide));
         }
       }
     });
-    if (!writes.length) return false;
-    this.store.undo.apply(setCellsBytesOp(this.store.songIndex, writes));
+    if (!writes.length && !inserted) return false;
+    if (writes.length) this.store.undo.apply(setCellsBytesOp(this.store.songIndex, writes));
     const map = this.getMap();
     const chans = this.store.doc.channelCount;
     this.sel = {
       aRow: a.row, aCh: a.ch, aSub: 0, sub: lastSub(this.fx2On(a.ch)), whole: true,
-      row: Math.min(a.row + block.rows - 1, map.totalRows - 1),
+      row: Math.min(a.row + (inserted || block.rows) - 1, map.totalRows - 1),
       ch: Math.min(a.ch + block.chans - 1, chans - 1),
     };
     this.invalidate();
@@ -1714,16 +1807,30 @@ export class TimelineView {
     return target ? cellNotation(this.store, ch, this.patternFor(target.pat), target.rowInCue) : this.store.pitchPreset;
   }
 
+  /** Is the note column showing numbers at the cursor, and taking digits? */
+  rawHere() {
+    return rawNoteView(this.store.rawNoteView, this.notationAt(this.cursorCell(), this.store.cursor.ch));
+  }
+
+  /** What a typed key goes into: "note", "value" (any other column, and a note
+   *  column of raw numbers), or null where nothing typed lands. */
+  entryColumn() {
+    // Mini Mode (item 357) is a view: nothing typed lands in a cell nobody can read.
+    if (!this.store.record || this.mini()) return null;
+    this.seatCursor();
+    return this.store.cursor.sub === SUB_NOTE && !this.rawHere() ? "note" : "value";
+  }
+
   /**
    * Record-mode key dispatch. Returns true when consumed. `jam` provides
-   * octave/currentInst context and auditions entered notes.
+   * octave/currentInst context and auditions entered notes. `e` is a key, or
+   * {command} (edit.js interpretEditKey).
    */
   processEditKey(e, jam) {
-    // Mini Mode (item 357) is a view: nothing typed lands in a cell nobody can read.
     if (this.mini()) return false;
     const c = this.store.cursor;
     this.seatCursor(); // narrow: the key goes to the column the slot shows
-    return this.editKey(e, jam, c.sub, c.nib, rawNoteView(this.store.rawNoteView, this.notationAt(this.cursorCell(), c.ch)));
+    return this.editKey(e, jam, c.sub, c.nib, this.rawHere());
   }
 
   /**
@@ -1759,7 +1866,7 @@ export class TimelineView {
     const continues = jam.currentInst > 0 && !!store.doc?.isLyricSlot(jam.currentInst) &&
       lyricContinues(store.doc.songs[store.songIndex].patterns[target.pat] ?? [], target.rowInCue, jam.currentInst);
     const action = interpretEditKey(
-      { code: e.code, key: e.key, repeat: e.repeat, shiftKey: e.shiftKey, noteFor: e.noteFor, volume: e.volume },
+      { code: e.code, key: e.key, repeat: e.repeat, shiftKey: e.shiftKey, command: e.command, noteFor: e.noteFor, volume: e.volume },
       sub, nib, target.cell,
       { octave: jam.octave, transpose: jam.transpose, currentInst: jam.currentInst,
         // The note goes in, in its instrument's or its lane's notation (item 374).
@@ -1787,21 +1894,74 @@ export class TimelineView {
     return true;
   }
 
+  /** What the edits below act on with no block: the cursor's cell, in record
+   *  mode. With one they work in any mode, as Delete and paste do. */
+  _loneCell() { return this.store.record && !this.mini() ? this.cursorCell() : null; }
+
+  /** Insert an empty row at the cursor (`dir` +1) or take one out (−1), in the
+   *  lane's pattern, or with `all` in every pattern of the cue. With a block
+   *  it is as many rows as the block has, from its first, in the block's lanes,
+   *  as far as the cue its first row is in goes. `prev` takes out the row above
+   *  the cursor and goes up to it. True when there was a cell to act on. */
+  shiftRows(dir, all = false, prev = false) {
+    const store = this.store;
+    const b = prev ? null : this.selBounds();
+    if (!b && !this._loneCell()) return false;
+    const c = store.cursor, absRow = b ? b.r0 : c.row, loc = this.locate(absRow);
+    if (!loc) return false;
+    const row = loc.rowInCue - (prev ? 1 : 0);
+    if (row < 0) return true;
+    const n = b ? Math.min(b.r1 - b.r0 + 1, loc.entry.rowLimit - loc.rowInCue) : 1;
+    const [c0, c1] = all ? [0, store.doc.channelCount - 1] : b ? [b.c0, b.c1] : [c.ch, c.ch];
+    const pats = new Set();
+    for (let ch = c0; ch <= c1; ch++) { const at = this.cellAt(absRow, ch); if (at) pats.add(at.pat); }
+    const writes = [...pats].flatMap((pat) => {
+      const cells = store.doc.patternAt(store.songIndex, pat);
+      return cells ? rowShiftWrites(cells, pat, row, dir, this.wide(), n) : [];
+    });
+    if (writes.length) store.undo.apply(setCellsBytesOp(store.songIndex, writes));
+    if (prev) this.moveCursor(-1, 0);
+    this.invalidate();
+    return true;
+  }
+
+  /** Blank the cursor's whole cell, and step down. */
+  wipeCell() {
+    const at = this._loneCell();
+    if (!at) return false;
+    this.store.undo.apply(setCellsBytesOp(this.store.songIndex, [{ pat: at.pat, row: at.rowInCue, bytes: emptyCellBytes(this.wide()) }]));
+    this.moveCursor(this.store.editStep, 0);
+    return true;
+  }
+
+  /** Every instrument number in the block, or the cursor's, becomes `inst`. */
+  setInstrument(inst) {
+    const c = this.store.cursor;
+    const cells = this.hasSelection() ? this.toolCells(null, c.ch)
+      : this._loneCell() ? [{ pat: this.cursorCell().pat, row: this.cursorCell().rowInCue }] : [];
+    const writes = cells.filter(({ pat, row }) => this.store.doc.patternAt(this.store.songIndex, pat)?.[row]?.instrment)
+      .map(({ pat, row }) => ({ pat, row, fields: { instrment: inst } }));
+    if (writes.length) this.store.undo.apply(setCellsEachOp(this.store.songIndex, writes));
+    this.invalidate();
+    return cells.length > 0;
+  }
+
   /**
    * Ctrl+arrows: nudge the block selection, or — with none — the cursor's
    * column. `coarse` is Ctrl+↑/↓ (a note by a period, a number by 16), else
-   * Ctrl+←/→ (a degree, or 1). A selection moves in any mode, as Delete and
+   * Ctrl+←/→ (a degree, or 1). `notes`: the note column alone, wherever the
+   * cursor or the block is. A selection moves in any mode, as Delete and
    * paste do; the lone cursor cell is an edit like typing, so record only.
    * Returns true when consumed.
    */
-  nudge(dir, coarse) {
+  nudge(dir, coarse, notes = false) {
     const store = this.store;
     // Each note steps in its own notation (item 374).
     const ctx = (t, ch) => ({ preset: this.notationAt(t, ch), wide: this.wide(), surround: this.surround() });
     const b = this.selBounds();
     let writes;
     if (b) {
-      const cols = this.selCols();
+      const cols = notes ? [COL_NOTE] : this.selCols();
       const byCell = new Map(); // lanes sharing a pattern name one cell twice
       for (let r = b.r0; r <= b.r1; r++) {
         for (let ch = b.c0; ch <= b.c1; ch++) {
@@ -1822,7 +1982,8 @@ export class TimelineView {
       if (!target) return false;
       this.seatCursor();
       const c = store.cursor;
-      const fields = nudgeCursor(c.sub, c.nib, target.cell, dir, coarse, ctx(target, c.ch));
+      const fields = notes ? nudgeColumns([COL_NOTE], target.cell, dir, coarse, ctx(target, c.ch))
+        : nudgeCursor(c.sub, c.nib, target.cell, dir, coarse, ctx(target, c.ch));
       writes = fields ? [{ pat: target.pat, row: target.rowInCue, fields }] : [];
     }
     if (writes.length) {
@@ -1830,6 +1991,69 @@ export class TimelineView {
       this.invalidate();
     }
     return true;
+  }
+
+  /**
+   * One of the keyboard's movements (shortcuts.js, group "move"); `extend`
+   * grows the block there instead. True when it is one this view has.
+   */
+  move(id, extend = false) {
+    const c = this.store.cursor;
+    const by = (dRow, dCh = 0) => {
+      if (extend) this.extendSelection(dRow, dCh); else this.moveCursor(dRow, dCh);
+      return true;
+    };
+    /** To row `at(entry)` of the cursor's cue. */
+    const inCue = (at) => { const loc = this.locate(c.row); return loc ? by(at(loc.entry) - loc.rowInCue) : true; };
+    const toSub = ([sub, nib]) => { if (extend) this._ensureSel(); c.sub = sub; c.nib = nib; return by(0); };
+    const walk = this.subPosFor(c.ch);
+    switch (id) {
+      case "up": return by(-1);
+      case "down": return by(1);
+      case "left": case "right": {
+        const dir = id === "left" ? -1 : 1;
+        if (extend && this.cellBlocks()) return by(0, dir); // whole cells grow by whole lanes
+        if (extend) this.extendSelectionSub(dir); else this.moveSubCursor(dir);
+        return true;
+      }
+      case "page_up": return by(-16);
+      case "page_down": return by(16);
+      case "prev_lane": case "next_lane":
+        c.sub = SUB_NOTE; c.nib = 0;
+        this.moveCursor(0, id === "prev_lane" ? -1 : 1);
+        return true;
+      case "lane_left": return by(0, -1);
+      case "lane_right": return by(0, 1);
+      case "lanes_left": return by(0, -4);
+      case "lanes_right": return by(0, 4);
+      case "lane_first": return by(0, -c.ch);
+      case "lane_last": return by(0, lastLaneFrom(this.store, c.ch) - c.ch);
+      case "beat_up": this.jumpGrid(-1, false, extend); return true;
+      case "beat_down": this.jumpGrid(1, false, extend); return true;
+      case "cue_up": this.jumpGrid(-1, true, extend); return true;
+      case "cue_down": this.jumpGrid(1, true, extend); return true;
+      case "cue_first": return inCue(() => 0);
+      case "cue_last": return inCue((e) => e.rowLimit - 1);
+      case "song_first": return by(-1e9);
+      case "song_last": return by(1e9);
+      case "step_back": return by(-Math.max(1, this.store.editStep));
+      // Impulse Tracker's Home and End: the cell's edge, then the song's side, then the cue's
+      case "home_steps":
+        if (c.sub !== walk[0][0] || c.nib !== walk[0][1]) return toSub(walk[0]);
+        return c.ch > 0 ? by(0, -c.ch) : inCue(() => 0);
+      case "end_steps": {
+        const [sub, nib] = walk[walk.length - 1];
+        if (c.sub !== sub || c.nib !== nib) return toSub([sub, nib]);
+        const lane = lastLaneFrom(this.store, c.ch);
+        return c.ch < lane ? by(0, lane - c.ch) : inCue((e) => e.rowLimit - 1);
+      }
+      default: {
+        const quarter = /^quarter_(\d)$/.exec(id), lane = /^go_lane_(\d+)$/.exec(id);
+        if (quarter) return inCue((e) => Math.floor((e.rowLimit * (quarter[1] - 1)) / 4));
+        if (lane) return by(0, lane[1] - 1 - c.ch);
+        return false;
+      }
+    }
   }
 
   /** Shift+Ctrl(+Alt)+↑/↓: to the next (dir +1) or previous beat — or, with

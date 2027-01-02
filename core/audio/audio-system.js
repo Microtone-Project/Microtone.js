@@ -544,6 +544,10 @@ export class AudioSystem {
   setTrackerRow(ph, row) { this._post({ t: CMD.SET_TRACKER_ROW, ph, row }); }
   /** Cue + row with the song's state there (item 215) — engine chaseTrackerRow. */
   chaseTrackerRow(ph, cue, row) { this._post({ t: CMD.CHASE_TRACKER_ROW, ph, cue, row }); }
+  /** One row by itself, its notes ringing on after it — engine playRow. */
+  playRow(ph, cue, row, { bpm, tickRate, globalVolume, mixingVolume }, alone = false) {
+    this._post({ t: CMD.PLAY_ROW, ph, cue, row, bpm, tickRate, globalVolume, mixingVolume, alone });
+  }
   setBPM(ph, bpm) { this._post({ t: CMD.SET_BPM, ph, bpm }); }
   setTickRate(ph, rate) { this._post({ t: CMD.SET_TICK_RATE, ph, rate }); }
   setTuning(ph, baseNote, freq) { this._post({ t: CMD.SET_TUNING, ph, baseNote, freq }); }
@@ -769,6 +773,8 @@ export class AudioSystem {
   // ── snapshot-backed synchronous readbacks (audio.*-shaped) ──
 
   isPlaying() { return (this.snapshot[SNAP_FLAGS] & 1) !== 0; }
+  /** Is it one row by itself (playRow) that plays, or rings on after? */
+  isRowAlone() { const f = this.snapshot[SNAP_FLAGS]; return (f & 4) !== 0 && (f & 3) !== 0; }
   /** Is a jam (audition) note sounding? */
   isJamming() { return (this.snapshot[SNAP_FLAGS] & 2) !== 0; }
   getCuePosition() { return this.snapshot[SNAP_CUE_POS]; }

@@ -533,8 +533,10 @@ static void ditto_cell(const TaudEngine *e, TaudCell *out, const TaudCell *raw, 
     }
 }
 
-void te_apply_tracker_row(TaudEngine *e)
+/* The cue's row on every lane; with `over`, an empty one in its place. */
+static void apply_row(TaudEngine *e, bool over)
 {
+    static const TaudCell nothing = { .volumeEff = 3, .panEff = 3 };
     const TaudCue *cue = te_cue_at(e, e->cuePos);
     int channels = te_channel_count(e), vi;
     if (!e->patternDelayActive) e->sexWinningChannel = -1;
@@ -555,10 +557,12 @@ void te_apply_tracker_row(TaudEngine *e)
 
         /* ── Pattern Ditto (effect 7) row-time expansion ── */
         n = e->rowIndex;
-        arm_ditto(voice, ditto_arg(e, rawRow), n, te_cue_row_limit(cue));
+        if (!over) arm_ditto(voice, ditto_arg(e, rawRow), n, te_cue_row_limit(cue));
 
         dittoArmRow = voice->dittoSourceStart + voice->dittoLength;
-        if (voice->dittoActive && n >= dittoArmRow && n <= voice->dittoEndRow) {
+        if (over) {
+            row = &nothing;
+        } else if (voice->dittoActive && n >= dittoArmRow && n <= voice->dittoEndRow) {
             int rel = (n - voice->dittoSourceStart) % voice->dittoLength;
             ditto_cell(e, &dittoRow, rawRow, &rows[voice->dittoSourceStart + rel]);
             row = &dittoRow;
@@ -611,6 +615,19 @@ void te_apply_tracker_row(TaudEngine *e)
             voice->delayedAction = (sArg >> 4) & 0xf;
         }
     }
+}
+
+void te_apply_tracker_row(TaudEngine *e) { apply_row(e, false); }
+
+/* The one row te_play_row asked for is over. What it struck rings on as over
+ * empty rows, with the transport stopped: an audition, to everything that asks.
+ * The position stays, and te_play_row goes on from it. */
+void te_hold_row(TaudEngine *e)
+{
+    apply_row(e, true);
+    e->rowStep = ROW_STEP_HELD;
+    e->isPlaying = false;
+    e->jamActive = e->jamTails = true;
 }
 
 static bool cue_is_halt(const TaudCue *c)

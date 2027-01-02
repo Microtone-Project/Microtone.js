@@ -188,10 +188,11 @@ export class FindBar {
     // The bar is a text field with buttons beside it, and it claims only the
     // keys a text field may claim. Ctrl/Cmd chords are let through untouched —
     // Save works anywhere, any time (item 47.4), and so do undo and the
-    // transport — with Ctrl+F itself the exception, because "search again" is
-    // what pressing it a second time means everywhere else.
+    // transport — with Find's own key (Ctrl+F, unless the shortcuts say
+    // otherwise) the exception, because "search again" is what pressing it a
+    // second time means everywhere else.
     this.host.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "f") {
+      if ((e.ctrlKey || e.metaKey || e.altKey) && this.store.shortcuts?.match(e).some((h) => h.cmd.id === "find")) {
         e.preventDefault();
         e.stopPropagation();
         const box = this.host.querySelector(".fb-val");

@@ -470,7 +470,12 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 e->tickInRow++;
                 if (e->tickInRow >= e->tickRate + e->finePatternDelayExtra) {
                     e->tickInRow = 0;
-                    te_advance_row(e);
+                    if (e->rowStep != ROW_STEP_NONE && e->patternDelayRemaining <= 0) {
+                        te_hold_row(e);
+                        advancing = false;
+                    } else {
+                        te_advance_row(e);
+                    }
                 } else {
                     /* what the row scheduled for the tick now starting (item 232) */
                     te_apply_tick_events(e);
@@ -768,7 +773,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
         bool sounding = false;
         for (vi = 0; vi < TOTAL_VOICES && !sounding; vi++) sounding = e->voices[vi].active;
         for (i = 0; i < e->bgCount && !sounding; i++) sounding = e->bg[i]->active;
-        if (!sounding && !te_fx_waiting(e)) e->jamActive = false;
+        if (!sounding && !te_fx_waiting(e) && !(e->jamTails && te_imix_ringing(e))) e->jamActive = false;
     }
     return true;
 }

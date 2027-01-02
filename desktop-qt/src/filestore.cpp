@@ -234,17 +234,18 @@ void FileStore::handleOldApp(const QHttpServerRequest &request, QHttpServerRespo
   say(responder, Status::MethodNotAllowed, QStringLiteral("not something the store does"));
 }
 
-/** The Settings tab's choices (item 412): one text file at the top of the
- *  user's folder, beside the stores, so it is found, read and backed up with
- *  them. The page reads it once as it starts and writes it whole on every
- *  change (microtone-worker/src/ui/prefs.js); the shell never reads it. */
-void FileStore::handleConfig(const QHttpServerRequest &request, QHttpServerResponder &responder) const {
-  const QString path = root_ + QStringLiteral("/config.toml");
+/** A text file of the page's at the top of the user's folder, beside the
+ *  stores, so it is found, read and backed up with them: the Settings tab's
+ *  choices (item 412, microtone-worker/src/ui/prefs.js) and the keyboard
+ *  shortcuts (shortcutstore.js). The page reads each once as it starts and
+ *  writes it whole on every change; the shell never reads them. */
+void FileStore::handleText(const QString &name, const QHttpServerRequest &request, QHttpServerResponder &responder) const {
+  const QString path = root_ + u'/' + name;
   const auto method = request.method();
   if (method == QHttpServerRequest::Method::Get || method == QHttpServerRequest::Method::Head) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-      say(responder, Status::NotFound, QStringLiteral("no settings yet"));
+      say(responder, Status::NotFound, QStringLiteral("no %1 yet").arg(name));
       return;
     }
     QHttpHeaders h = appHeaders();
@@ -273,6 +274,7 @@ QJsonObject FileStore::describe() const {
       {QStringLiteral("base"), QStringLiteral("/api/files")},
       {QStringLiteral("root"), shown(root_)},
       {QStringLiteral("config"), shown(root_ + QStringLiteral("/config.toml"))},
+      {QStringLiteral("shortcuts"), shown(root_ + QStringLiteral("/shortcuts.toml"))},
       {QStringLiteral("projects"), shown(stores_.value(QStringLiteral("projects")))},
       {QStringLiteral("soundfonts"), shown(stores_.value(QStringLiteral("soundfonts")))},
       {QStringLiteral("keymaps"), shown(stores_.value(QStringLiteral("keymaps")))},
@@ -300,8 +302,8 @@ void FileStore::handle(const QHttpServerRequest &request, QHttpServerResponder &
     handleOldApp(request, responder);
     return;
   }
-  if (storeName == u"config" && slash < 0) {
-    handleConfig(request, responder);
+  if ((storeName == u"config" || storeName == u"shortcuts") && slash < 0) {
+    handleText(storeName + QStringLiteral(".toml"), request, responder);
     return;
   }
   const QString top = stores_.value(storeName);

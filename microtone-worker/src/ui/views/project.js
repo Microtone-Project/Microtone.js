@@ -126,7 +126,6 @@ export class ProjectView {
   stringRow(fourcc, label, placeholder = "") {
     const row = document.createElement("div");
     row.className = "inst-field";
-    row.style.maxWidth = "440px";
     row.append(document.createTextNode(label));
     const input = document.createElement("input");
     input.type = "text";
@@ -146,8 +145,7 @@ export class ProjectView {
   buildMessage() {
     const box = document.createElement("div");
     box.className = "proj-message";
-    const head = document.createElement("h3");
-    head.textContent = t("proj.projectMessageHead");
+    const head = heading(t("proj.projectMessageHead"));
     const area = document.createElement("textarea");
     area.className = "proj-message-text";
     area.dataset.section = "PMsg";
@@ -161,19 +159,15 @@ export class ProjectView {
     area.addEventListener("input", () => this.typeProjectString("PMsg", area.value));
     area.addEventListener("blur", () => this.endTypingBurst());
     const hint = document.createElement("p");
-    hint.className = "dim";
-    hint.style.margin = "0.1rem 0 0.4rem";
-    hint.style.fontSize = "0.8rem";
+    hint.className = "dim proj-note";
     hint.textContent = t("proj.projectMessageHint");
     box.append(head, area, hint);
     return box;
   }
 
+  /** The tuning's fields, for the song's own: preset, base note, frequency,
+   *  and what the two come to. */
   buildTuning(song) {
-    const box = document.createElement("div");
-    const grid = document.createElement("div");
-    grid.className = "inst-grid";
-
     const base = song.tuningBaseNote > 0 ? song.tuningBaseNote : TUNING_DEFAULT_BASE_NOTE;
     const freq = song.tuningFreq > 0 ? song.tuningFreq : TUNING_DEFAULT_FREQ_HZ;
 
@@ -212,9 +206,7 @@ export class ProjectView {
     });
     freqWrap.appendChild(freqInput);
 
-    presetSel.classList.add("tuning-preset");
-    grid.append(presetSel, baseSel, freqWrap);
-    box.appendChild(grid);
+    presetSel.classList.add("proj-wide");
 
     // What the declaration actually SOUNDS like: the difference between a
     // "cosmetic option" and a number the user can trust.
@@ -222,9 +214,7 @@ export class ProjectView {
     const a4 = ratio * TUNING_REF_C4_HZ * 2 ** 0.75;
     const c = 1200 * Math.log2(ratio);
     const ann = document.createElement("p");
-    ann.className = "dim";
-    ann.style.margin = "0.1rem 0 0.4rem";
-    ann.style.fontSize = "0.8rem";
+    ann.className = "dim proj-note proj-wide";
     ann.textContent = t("proj.tuningAnnotation", {
       a4: a4.toFixed(2),
       cents: (c >= 0 ? "+" : "") + c.toFixed(CENTS_DIGITS),
@@ -232,8 +222,7 @@ export class ProjectView {
         ? t("proj.tuningAtConcert")
         : t(c < 0 ? "proj.tuningFlat" : "proj.tuningSharp"),
     });
-    box.appendChild(ann);
-    return box;
+    return [presetSel, baseSel, freqWrap, ann];
   }
 
   refresh() {
@@ -263,6 +252,20 @@ export class ProjectView {
     info.textContent = infoTxt;
     this.root.appendChild(info);
 
+    // What is the project's stands beside what is the song's where the pane has
+    // the width for two (css/microtone.css .proj-cols), and the songs across
+    // the whole of it below.
+    const part = (cls = "") => {
+      const s = document.createElement("section");
+      s.className = `proj-part ${cls}`.trim();
+      return s;
+    };
+    const ofProject = part(), ofSong = part("proj-song"), house = part(), glob = part();
+    const cols = document.createElement("div");
+    cols.className = "proj-cols";
+    cols.append(ofProject, ofSong, house, glob);
+    this.root.appendChild(cols);
+
     // Editable PROJECT strings (§9.2). Song renaming lives on the File tab's
     // song list. TSVM's string reader is ASCII-only, so any non-ASCII character
     // of a NAME is stored as a \uHHHH escape; the inputs show the decoded text
@@ -274,8 +277,7 @@ export class ProjectView {
     // Notation (display-only): changes how notes are drawn WITHOUT moving them.
     const preset = presetForNotation(sm?.notation ?? 120, doc);
     const notationRow = document.createElement("div");
-    notationRow.className = "inst-field";
-    notationRow.style.maxWidth = "440px";
+    notationRow.className = "inst-field proj-wide proj-notation";
     notationRow.append(document.createTextNode(t("proj.notationDisplayOnly")));
     const notSel = document.createElement("select");
     for (const p of Object.values(pitchTablePresets)) {
@@ -304,7 +306,6 @@ export class ProjectView {
     const makerBtn = document.createElement("button");
     makerBtn.textContent = t("nota.openMaker");
     makerBtn.title = t("nota.openMakerTitle");
-    makerBtn.style.marginLeft = "0.4rem";
     makerBtn.addEventListener("click", async () => {
       const { showNotationMaker } = await import("../popups/notationmaker.js");
       await showNotationMaker(this.store, { jam: this.cb.jam ?? null });
@@ -322,15 +323,24 @@ export class ProjectView {
     const beats = this.store.beats();
     const subRow = num(t("rows.beatSub"), beats.sub, 0, 255, (v) => this.setBeats(beats.pri, beats.sec, v));
     subRow.title = t("rows.beatSubTitle");
+    const surroundHint = document.createElement("p");
+    surroundHint.className = "dim proj-note proj-row";
+    surroundHint.textContent = t("proj.surroundHint");
+    surroundHint.hidden = (song.surroundModel ?? 0) === 0;
+
+    const own = document.createElement("div");
+    own.className = "proj-fields";
+    own.append(nameRow, authorRow, copyrightRow, lanesRow);
+    ofProject.append(heading(t("tab.project")), own, this.buildMessage());
+
     const grid = document.createElement("div");
-    grid.className = "inst-grid";
+    grid.className = "proj-fields";
     grid.append(
-      nameRow,
-      authorRow,
-      copyrightRow,
-      lanesRow,
       num(t("proj.bpm"), song.bpm, BPM_MIN, BPM_MAX, (v) => this.op("bpm", v)),
       num(t("proj.speedTicks"), song.tickRate, 1, 127, (v) => this.op("tickRate", v)),
+      sel(t("proj.toneSlideMode"), song.globalFlags & 3, [
+        [0, t("proj.toneLinear")], [1, t("proj.toneAmiga")], [2, t("proj.toneLinearHz")],
+      ], (v) => this.op("globalFlags", (song.globalFlags & ~3) | v)),
       // Row highlighting (item 136.1) — the grids' beat, bar and sub-beat
       // banding. Display only: nothing about playback reads these, which is why
       // they are plain writes rather than song scalars with an op behind them.
@@ -339,9 +349,6 @@ export class ProjectView {
       subRow,
       num(t("proj.globalVolume"), song.globalVolume, 0, 255, (v) => this.op("globalVolume", v)),
       num(t("proj.mixingVolume"), song.mixingVolume, 0, 255, (v) => this.op("mixingVolume", v)),
-      sel(t("proj.toneSlideMode"), song.globalFlags & 3, [
-        [0, t("proj.toneLinear")], [1, t("proj.toneAmiga")], [2, t("proj.toneLinearHz")],
-      ], (v) => this.op("globalFlags", (song.globalFlags & ~3) | v)),
       sel(t("proj.interpolation"), (song.globalFlags >> 2) & 7, [
         [0, t("proj.interpHermite")], [1, t("proj.interpNone")], [2, t("proj.interpAmiga500")],
         [3, t("proj.interpAmiga1200")], [4, t("proj.interpSnes")], [5, t("proj.interpNes")],
@@ -352,28 +359,17 @@ export class ProjectView {
         [0, t("proj.surroundStereo")], [1, t("proj.surroundPlanar")], [2, t("proj.surroundSpatial")],
       ], (v) => this.setSurroundModel(v)),
       notationRow,
+      surroundHint,
+      ...this.buildTuning(song),
     );
-    this.root.appendChild(grid);
+    ofSong.append(heading(t("proj.songHead", { n: this.store.songIndex })), grid);
 
-    const surroundHint = document.createElement("p");
-    surroundHint.className = "dim";
-    surroundHint.style.margin = "0.1rem 0 0.4rem";
-    surroundHint.style.fontSize = "0.8rem";
-    surroundHint.textContent = t("proj.surroundHint");
-    if ((song.surroundModel ?? 0) === 0) surroundHint.hidden = true;
-    this.root.appendChild(surroundHint);
-
-    this.root.appendChild(this.buildMessage());
-
-    this.root.appendChild(this.buildTuning(song));
-
-    const songsTableHead = document.createElement("h3");
-    songsTableHead.className = "files-songs-head";
-    songsTableHead.textContent = t("files.songsHead");
+    const songsTableHead = heading(t("files.songsHead"));
+    songsTableHead.classList.add("files-songs-head");
     this.root.appendChild(songsTableHead);
 
     const songsTable = document.createElement("table");
-    songsTable.className = "files-table";
+    songsTable.className = "files-table proj-songs";
     songsTable.innerHTML = `<thead><tr><th>${t("files.colSong")}</th><th>${t("files.colName")}</th>` +
       `<th>${t("files.colComposer")}</th><th>${t("files.colCopyright")}</th>` +
       `<th>${t("files.colVoices")}</th><th>${t("files.colPatterns")}</th><th>${t("proj.colBpm")}</th>` +
@@ -425,9 +421,7 @@ export class ProjectView {
     this.root.appendChild(songsTable);
 
     const songBar = document.createElement("div");
-    songBar.className = "toolbox-transparent";
-    songBar.style.borderBottom = "none";
-    songBar.style.padding = "0.4rem 0";
+    songBar.className = "proj-bar";
     const addBtn = document.createElement("button");
     addBtn.textContent = t("proj.addSong");
     addBtn.addEventListener("click", () => this.addSong());
@@ -435,14 +429,8 @@ export class ProjectView {
     this.root.appendChild(songBar);
 
     // ── Housekeeping (item 60): compact the project ──
-    const houseHead = document.createElement("h3");
-    houseHead.textContent = t("clean.title");
-    this.root.appendChild(houseHead);
     const houseBar = document.createElement("div");
-    houseBar.className = "toolbox-transparent";
-    houseBar.style.borderBottom = "none";
-    houseBar.style.padding = "0.4rem 0";
-    houseBar.style.flexWrap = "wrap";
+    houseBar.className = "proj-bar";
     const hbtn = (label, title, fn) => {
       const b = document.createElement("button");
       b.textContent = label; b.title = title;
@@ -456,17 +444,11 @@ export class ProjectView {
       hbtn(t("clean.ixmp"), t("clean.ixmpTitle"), () => this.cleanupIxmp()),
       hbtn(t("clean.defrag"), t("clean.defragTitle"), () => this.defragPool()),
     );
-    this.root.appendChild(houseBar);
+    house.append(heading(t("clean.title")), houseBar);
 
-    // ── Global Operations: whole-document note edits ──
-    const globHead = document.createElement("h3");
-    globHead.textContent = t("glob.title");
-    this.root.appendChild(globHead);
+    // ── Global Operations: note edits over the whole song ──
     const globBar = document.createElement("div");
-    globBar.className = "toolbox-transparent";
-    globBar.style.borderBottom = "none";
-    globBar.style.padding = "0.4rem 0";
-    globBar.style.flexWrap = "wrap";
+    globBar.className = "proj-bar";
     globBar.append(
       hbtn(t("glob.transpose"), t("glob.transposeTitle"), () => this.transposeGlobal()),
       hbtn(t("glob.changeInst"), t("glob.changeInstTitle"), () => this.changeInstrumentGlobal()),
@@ -474,12 +456,11 @@ export class ProjectView {
       hbtn(t("ctx.songLengthen"), t("ctx.songLengthenTitle"), () => this.resizeSongGlobal("lengthen")),
       hbtn(t("ctx.songShorten"), t("ctx.songShortenTitle"), () => this.resizeSongGlobal("shorten")),
     );
-    this.root.appendChild(globBar);
     // 85.00: every global operation stops at the current song's edge.
     const globNote = document.createElement("p");
-    globNote.className = "dim";
+    globNote.className = "dim proj-note";
     globNote.textContent = t("glob.songScopeNote", { song: this.store.songIndex });
-    this.root.appendChild(globNote);
+    glob.append(heading(t("glob.title")), globBar, globNote);
 
     this.restoreFieldFocus(keep);
   }
@@ -915,6 +896,14 @@ export class ProjectView {
   }
 
   frame() {}
+}
+
+/** A section's heading, as Settings and the Keymap tab have them. */
+function heading(text) {
+  const h = document.createElement("h3");
+  h.className = "proj-head";
+  h.textContent = text;
+  return h;
 }
 
 function mkBtn(label, onClick) {

@@ -96,7 +96,7 @@ The consequence worth internalising: everything a tick does to a note is done be
 
 **Which effects act on a row's first tick** is where the trackers part, and Taud keeps **Impulse Tracker's** rule for every song, whatever it was converted from: slides, portamenti and the rest of what moves by steps begin on the second tick, while vibrato, tremolo, panbrello, tremor and retrigger run on the first as well. ProTracker, ScreamTracker 3 and FastTracker 2 rest more of them there. An effect that runs on every tick but the first takes `tick_rate − 1` steps a row, and none at a speed of 1.
 
-At the very start of playback the engine runs one row pass and the effects of its first tick before any frames, so row 0 sounds from the first sample. While an audition sounds on a stopped transport there are no rows: each tick runs its clocks and its effects alone.
+At the very start of playback the engine runs one row pass and the effects of its first tick before any frames, so row 0 sounds from the first sample. While an audition sounds on a stopped transport there are no rows: each tick runs its clocks and its effects alone. The audition lasts until no voice sounds **and** every instrument chain is idle ([§12.4](#12-4-instrument-mixing-chains)), so that an echo or a reverb rings out as it does in a song, or until a stop, after which the voices alone are waited for. One that begins out of silence **MUST** find the chains cleared: what they held when the last sound was stopped is no part of it.
 
 ### 2.3 Row advance
 
@@ -2403,6 +2403,16 @@ A play-from-row reset returns every lane to the song's start, which is right for
 Everything else the walk wrote is kept: lane volume and every panning axis, glissando, the bitcrusher and overdrive, the `S $7x` overrides, the effect memory, the lane's instrument and note registers, its controllers, the pattern-loop and Ditto state of the target's cue, the per-instrument runtime state, and the playhead's tempo, tick rate and global volume. What the walk does not hand over is sound. A note sounding at the target row is not carried over — each lane is silent until its next note — and an interrupt the walk passes is dropped, not delivered.
 
 Because nothing is mixed, the walk never sees a sample run out: a note it starts sounds until the song itself ends it — a cut, a fade, a key-off whose fadeout reaches zero, the next note. A tick-pass effect that acts only on a sounding voice, the lane-volume and panning slides among them, can therefore move a lane during the walk where playback would have found that voice already silent. An implementation **MUST** reproduce this rather than correct it: the chase is defined by the walk, not by a render, so that every implementation lands on the same state.
+
+### 15.2 One row by itself
+
+A host may ask for **one row** to be heard: the cursor's, each time a key is pressed. It names the cue and the row and supplies the song's own tempo, tick rate, global volume and mixing volume, as for a chase.
+
+1. **Where it starts.** When the last row played so is over, or still going, and the row that follows it in the song — by the row advance of [§2.3](#2-3-row-advance), jumps and all — is the one asked for, playback goes on from there: every register stands as that row left it, and notes still ringing ring on into the new row. A row cut short so loses its remaining ticks and repetitions. Otherwise the row is **chased** ([§15.1](#15-1-the-chase)). For a cue that is no part of the song — a host's scratch cue, holding a pattern on its own — the walk is that cue's own rows from its first, in order, and nothing before them.
+2. **The row** plays as it does in the song: its event, every tick, and a pattern delay's repetitions.
+3. **After it** the position stays where it is, and the transport stops, but the notes do not. An **empty row** is applied on every lane whose cue slot holds a pattern, which ends what belongs to the row — slides, vibrato, retriggers, an arpeggio — as the next row of a song would, and the voices ring on as an audition does ([§2.2](#2-2-order-of-events)): envelopes, fadeouts and samples run to their end. A note that nothing ends rings until the next row asked for, a play or a stop. Pattern Ditto does not reach into it.
+
+It **MUST** sound, to the sample, as the song does from a chase to that row with every other row empty.
 
 ## 16. Effects
 

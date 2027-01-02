@@ -47,6 +47,17 @@ export function openMenuAtCursor(view) {
   return true;
 }
 
+/** The lane "the last lane" goes to from lane `ch`: the last one the song puts
+ *  a pattern on, and from there or beyond it the very last. */
+export function lastLaneFrom(store, ch) {
+  const last = store.doc.channelCount - 1;
+  let used = 0;
+  for (const words of store.song.cues) {
+    for (let c = last; c > used; c--) if ((words[c] & PAT_MASK) !== CUE_EMPTY) { used = c; break; }
+  }
+  return ch < used ? used : last;
+}
+
 /** Copy / Cut / Paste / Porous paste cells. `hasSelection` gates the first
  *  two, `canPaste` the two pastes; `selAnchored` only picks the tooltips that
  *  tell the truth about where the paste will land. */

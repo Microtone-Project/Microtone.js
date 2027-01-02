@@ -781,6 +781,7 @@ void te_set_cue_position(TaudEngine *e, int pos)
 void te_reset_play_state(TaudEngine *e)
 {
     int i;
+    e->rowStep = ROW_STEP_NONE;
     e->tickInRow = 0;
     e->samplesIntoTick = 0.0;
     e->firstRow = true;
@@ -864,6 +865,20 @@ void te_set_tracker_row(TaudEngine *e, int row)
     te_reconstruct_ditto_state(e, e->rowIndex);
 }
 
+/* A note outside the song: the host renders for it, the transport stopped or
+ * not, until it and its chains have rung out (mixer.c). Out of a silence, the
+ * chains start empty: what they held when the rendering last stopped was some
+ * other sound's. */
+void te_audition_begins(TaudEngine *e)
+{
+    if (!e->isPlaying && !e->jamActive) {
+        te_imix_reset_chains(e);
+        e->rowStep = ROW_STEP_NONE;     /* (a row that had rung out) */
+    }
+    e->jamActive = true;
+    e->jamTails = true;
+}
+
 /* Starting real playback ends any jam audition: leftover jammed voices are
  * dropped so a held audition cannot bleed into the first rows of the song
  * (Playhead's isPlaying setter). */
@@ -876,6 +891,7 @@ void te_play(TaudEngine *e)
         te_fx_silence(e, 0, TOTAL_VOICES - 1);
         e->jamActive = false;
     }
+    e->rowStep = ROW_STEP_NONE;
     e->isPlaying = true;
 }
 
@@ -905,6 +921,8 @@ void te_silence_song_voices(TaudEngine *e, bool ramp)
 void te_stop(TaudEngine *e)
 {
     e->isPlaying = false;
+    e->rowStep = ROW_STEP_NONE;
+    e->jamTails = false;
     te_silence_song_voices(e, e->jamActive);
 }
 

@@ -70,6 +70,7 @@ void te_jam_note(TaudEngine *e, int vi, int note, int instId, bool audition)
     int v = iclamp(vi, 0, TOTAL_VOICES - 1), i;
     TaudVoice *voice = &e->voices[v];
     bool lyric;
+    te_audition_begins(e);
     note &= 0xffff;
     instId &= 0x3ff;
     /* A lyric instrument jammed sings its lyrics on, a syllable a key, over
@@ -95,7 +96,6 @@ void te_jam_note(TaudEngine *e, int vi, int note, int instId, bool audition)
             if (alt >= 0) te_trigger_meta_or_note(e, voice, v, alt, instId, -1, true, false);
         }
     }
-    e->jamActive = true;
 }
 
 /* Preview the EXACT pooled sample the host names on voice `vi`, bypassing all
@@ -108,6 +108,7 @@ void te_jam_sample(TaudEngine *e, int vi, int note, uint32_t ptr, int len, int r
 {
     int v = iclamp(vi, 0, TOTAL_VOICES - 1);
     TaudInst *inst = &e->instruments[AUDITION_SLOT];
+    te_audition_begins(e);
     note &= 0xffff;
     inst->samplePtr = ptr;
     inst->sampleLength = len;
@@ -151,7 +152,6 @@ void te_jam_sample(TaudEngine *e, int vi, int note, uint32_t ptr, int len, int r
         }
     }
     te_trigger_note(e, &e->voices[v], note, AUDITION_SLOT, -1, NULL);
-    e->jamActive = true;
 }
 
 /* Every voice, the song's included (the panic). */
@@ -560,11 +560,9 @@ static void chase_cue_order(TaudEngine *e, int cue, int row)
     }
 }
 
-/* Put the playhead on row `row` of cue `cue` in the state the song itself
- * arrives there with (item 215, TAUD_ENGINE_SPEC.md §15.1), ready for play.
- * Returns false when the song's own path never reaches the row and the cues
- * were walked in order instead. */
-bool te_chase_tracker_row(TaudEngine *e, int cue, int row)
+/* te_chase_tracker_row; `alone`, the cue is no part of the song, and its own
+ * rows before this one are the whole of the way. */
+static bool chase_to(TaudEngine *e, int cue, int row, bool alone)
 {
     int bpm = e->bpm, tickRate = e->tickRate, gvol = e->globalVolume, mvol = e->mixingVolume;
     bool wasPlaying = e->isPlaying, reached;
@@ -580,9 +578,10 @@ bool te_chase_tracker_row(TaudEngine *e, int cue, int row)
     }
     e->isPlaying = true;
     reset_to_song_start(e, bpm, tickRate, gvol, mvol);
-    reached = chase_song_path(e, cue, row);
+    reached = !alone && chase_song_path(e, cue, row);
     if (!reached) {
         reset_to_song_start(e, bpm, tickRate, gvol, mvol);
+        if (alone) e->cuePos = e->position = cue;
         chase_cue_order(e, cue, row);
     }
     e->isPlaying = wasPlaying;
@@ -592,4 +591,48 @@ bool te_chase_tracker_row(TaudEngine *e, int cue, int row)
     te_reset_play_state(e);
     te_fx_reset(e, true);
     return reached;
+}
+
+/* Put the playhead on row `row` of cue `cue` in the state the song itself
+ * arrives there with (item 215, TAUD_ENGINE_SPEC.md §15.1), ready for play.
+ * Returns false when the song's own path never reaches the row and the cues
+ * were walked in order instead. */
+bool te_chase_tracker_row(TaudEngine *e, int cue, int row) { return chase_to(e, cue, row, false); }
+
+/* Play row `row` of cue `cue` and no other (§15.2); its notes ring on when it
+ * is over (te_hold_row). Where the last row played so is the one the song
+ * plays before this one, it goes on from there: notes still ringing ring on,
+ * and true comes back. Anywhere else the row is chased, from the four song
+ * settings given, or from its own cue's first row where that is no part of the
+ * song (`alone`). */
+bool te_play_row(TaudEngine *e, int cue, int row, int bpm, int tickRate, int globalVolume, int mixingVolume, bool alone)
+{
+    bool goesOn = false;
+    cue &= NUM_CUES - 1;
+    row = iclamp(row, 0, 63);
+    if (e->rowStep != ROW_STEP_NONE) {
+        /* (the chase below sets right whatever this moved, if it was for nothing) */
+        bool wasPlaying = e->isPlaying;
+        e->isPlaying = true;
+        e->patternDelayRemaining = 0;   /* a row cut short by the next is over */
+        te_advance_row_position(e);
+        goesOn = e->isPlaying && e->cuePos == cue && e->rowIndex == row;
+        e->isPlaying = wasPlaying;
+    }
+    if (goesOn) {
+        e->tickInRow = 0;
+        e->samplesIntoTick = 0.0;
+        e->psgQuarter = 0;
+        e->firstRow = true;
+        e->isPlaying = true;
+    } else {
+        e->bpm = bpm;
+        e->tickRate = tickRate;
+        e->globalVolume = globalVolume;
+        e->mixingVolume = mixingVolume;
+        chase_to(e, cue, row, alone);
+        te_play(e);
+    }
+    e->rowStep = ROW_STEP_ON;
+    return goesOn;
 }

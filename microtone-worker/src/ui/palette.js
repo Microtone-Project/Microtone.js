@@ -11,7 +11,7 @@ import {
   volPanOp, volPanSelect,
 } from "./edit.js";
 import { t } from "./i18n.js";
-import { DEFAULT_KEYMAP, keymapClaimsZRow } from "./keymap.js";
+import { DEFAULT_KEYMAP } from "./keymap.js";
 import { EffectOp, EXT_CAPABLE_OPS } from "../../core/engine/tables.js";
 import { MOTIF } from "../../core/fonts/motifglyphs.js";
 
@@ -218,15 +218,8 @@ export class CommandPalette {
           this.lastKey = null;
           this.refresh();
         }, intNote >= 0);
-        // The hint describes the KEYBOARD, so it follows the active layout:
-        // its name, and where the interrupt marker went — a layout that takes
-        // the bottom row moves it to Shift+B with the other sentinels.
-        {
-          const km = ctx.keymap ?? DEFAULT_KEYMAP;
-          hint(t("pal.noteHintKeymap", {
-            name: km.name, interrupt: keymapClaimsZRow(km) ? "Shift+B" : "b",
-          }));
-        }
+        // The hint describes the KEYBOARD: the active layout's name, and the keys.
+        hint(t("pal.noteHintKeymap", { name: (ctx.keymap ?? DEFAULT_KEYMAP).name }));
         break;
       case SUB_INST:
         label(t("pal.instrument"));

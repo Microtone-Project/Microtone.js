@@ -100,7 +100,25 @@
         log(`tuning presets: ${names.length}, back to "${was}" ok=${tuning}`);
 
         const pass = added && renamed && !threw && deleted && !delThrew && lanes && tuning;
-        log(pass ? "RESULT: PASS" : "RESULT: FAIL");
+        // The tab is as wide as its pane: two sides where there is room, one
+        // where there is not, and no field or button past its column in either.
+        let wide = true;
+        for (const [px, sides] of [[1900, 2], [1300, 2], [900, 1]]) {
+          frame.style.width = `${px}px`;
+          await sleep(250);
+          projectView.refresh();
+          await sleep(100);
+          const at = (e) => e.getBoundingClientRect(), root = projectView.root;
+          const [own, song, house, glob] = [...root.querySelectorAll(".proj-part")].map(at);
+          const beside = own.top === song.top && song.left > own.right && house.top === glob.top;
+          const filled = root.clientWidth - at(root.querySelector(".proj-songs")).right <= 17 && root.scrollWidth <= root.clientWidth &&
+            (sides === 1 ? own.right : song.right) === at(root.querySelector(".proj-songs")).right;
+          const over = [...root.querySelectorAll(".inst-field > *")].filter((e) => at(e).right > at(e.closest(".proj-part")).right + 1).length;
+          const ok = beside === (sides === 2) && filled && over === 0;
+          log(`${px} px: ${beside ? "two sides" : "one column"}, filled=${filled}, over=${over}: ${ok ? "ok" : "WRONG"}`);
+          wide &&= ok;
+        }
+        log(pass && wide ? "RESULT: PASS" : "RESULT: FAIL");
       } catch (err) {
         log(`RESULT: ERROR ${err.message}\n${err.stack}`);
       }

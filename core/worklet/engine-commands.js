@@ -73,6 +73,7 @@ export function applyAudioCommand(eng, m) {
     case CMD.SET_CUE_POSITION: eng.setCuePosition(m.ph, m.pos); return true;
     case CMD.SET_TRACKER_ROW: eng.setTrackerRow(m.ph, m.row); return true;
     case CMD.CHASE_TRACKER_ROW: eng.chaseTrackerRow(m.ph, m.cue, m.row); return true;
+    case CMD.PLAY_ROW: eng.playRow(m.ph, m.cue, m.row, m, m.alone); return true;
     case CMD.RESET_PARAMS: eng.resetParams(m.ph); return true;
     case CMD.RESET_SAMPLE_FX_STATE: eng.resetSampleFxState(m.ph); return true;
     case CMD.JAM_NOTE: eng.jamNote(m.ph, m.voice, m.note, m.inst, m.audition); return true;
@@ -89,7 +90,9 @@ export function applyAudioCommand(eng, m) {
 }
 
 /** True for the transport commands that reset the play position (worker mode
- *  must flush the audio ring so no stale buffered tail plays after them). */
+ *  must flush the audio ring so no stale buffered tail plays after them).
+ *  PLAY_ROW is none: the notes of the row before may ring on into it, and a
+ *  flush would cut a piece out of them. */
 export function isTransportReset(t) {
   return t === CMD.PLAY || t === CMD.STOP ||
     t === CMD.SET_CUE_POSITION || t === CMD.SET_TRACKER_ROW ||

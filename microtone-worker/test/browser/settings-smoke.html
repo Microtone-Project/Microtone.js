@@ -45,7 +45,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     const sv = M.settingsView;
     check(store.view === "settings", "Ctrl+, opens it", store.view);
     const cats = [...sv.list.querySelectorAll(".side-row .name")].map((e) => e.textContent);
-    check(cats.length === 5, "five categories", cats.join(", "));
+    check(cats.length === 6, "six categories", cats.join(", "));
     const choose = async (i) => { sv.list.querySelectorAll(".side-row")[i].click(); await sleep(80); };
     await choose(0);
     const lamp = (id) => sv.detail.querySelector(`[data-pref="${id}"]`);
@@ -222,6 +222,22 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     const children = new Set(store.doc.instruments[metaSlot].metaLayers.map((l) => l.instIdx & 0x3ff));
     check(boxes.length === children.size && boxes.length > 0, "every layer's editor is laid out below the table", `${boxes.length} of ${children.size}`);
     check(![...iv.panel.querySelectorAll(".meta-table .meta-act")].some((b) => /Edit/.test(b.textContent)), "…and the rows have no Edit…");
+    {
+      // …and the four buttons left stand two by two, on the lines of the fields beside them
+      const was = app.style.width;
+      app.style.width = "1280px";
+      await sleep(150);
+      const row = iv.panel.querySelector(".entry-wraps tbody tr"), at = (e) => e.getBoundingClientRect();
+      const four = [...row.querySelectorAll(".advCell button")].map(at), [dup, chord, unlink, remove] = four;
+      const near = (...v) => Math.max(...v) - Math.min(...v) <= 1;
+      const line = (sel) => at(row.querySelector(sel));
+      check(four.length === 4 && near(dup.left, remove.left) && near(dup.right, remove.right) &&
+        near(chord.left, unlink.left) && near(chord.right, unlink.right) &&
+        near(dup.top, chord.top, line(".detCell .mt-spin").top) && near(remove.top, unlink.top, line(".rngCell .mt-spin").top) &&
+        near(...four.map((r) => r.height)), "…its four buttons two by two", four.map((r) => [r.left, r.top, r.width, r.height].map(Math.round)).join(" | "));
+      app.style.width = was;
+      await sleep(150);
+    }
     check(boxes.every((b) => b.querySelector(".flat-layer-panel .inst-name-row")), "…each with its own panel");
     // a layer's tab is its own, and outlives the rebuild an edit makes
     const tabsOf = (b) => [...b.querySelectorAll(".flat-layer-tabs button")];
@@ -291,7 +307,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     // ── Soundfonts ──
     doc.querySelector('#tabs [data-view="settings"]').click();
     await sleep(50);
-    await choose(4);
+    await choose(5);
     lamp("soundfonts.minify_on_import").click();
     await sleep(50);
     check(prefsIn.pref("soundfonts.minify_on_import") === true, "Soundfonts: minify on import");
@@ -300,10 +316,10 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     // ── Audio, Performance on the website ──
     await M.store.audio ?? win.__microtoneEnsureAudio({ resume: false });
     for (let i = 0; i < 100 && !store.audio; i++) await sleep(50);
-    await choose(1);
+    await choose(2);
     check(/default output/.test(sv.detail.textContent), "Audio: the browser's to choose, said so", sv.detail.textContent.slice(0, 80));
     check(/Hz/.test(sv.detail.textContent), "…with the rate it opened at");
-    await choose(2);
+    await choose(3);
     check(/64/.test(sv.detail.textContent) && !sv.detail.querySelector(".mst-seg"), "Performance: the website plays 64, nothing to choose");
 
     // what the browser keeps

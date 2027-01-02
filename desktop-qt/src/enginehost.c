@@ -57,6 +57,7 @@ void tw_stop(TaudEngine *e);
 void tw_set_cue_position(TaudEngine *e, int pos);
 void tw_set_tracker_row(TaudEngine *e, int row);
 int tw_chase_tracker_row(TaudEngine *e, int cue, int row);
+int tw_play_row(TaudEngine *e, int cue, int row, int bpm, int tickRate, int globalVolume, int mixingVolume, int alone);
 void tw_reset_params(TaudEngine *e);
 void tw_reset_sample_fx_state(TaudEngine *e);
 void tw_jam_note(TaudEngine *e, int vi, int note, int inst, int audition);
@@ -371,6 +372,10 @@ int mt_host_apply(MtHost *h, const MtCommand *c, uint8_t **reply, size_t *replyL
     if (is(c, "SET_CUE_POSITION")) { tw_set_cue_position(e, arg_int(c, 0)); return MT_APPLIED; }
     if (is(c, "SET_TRACKER_ROW")) { tw_set_tracker_row(e, arg_int(c, 0)); return MT_APPLIED; }
     if (is(c, "CHASE_TRACKER_ROW")) { tw_chase_tracker_row(e, arg_int(c, 0), arg_int(c, 1)); return MT_APPLIED; }
+    if (is(c, "PLAY_ROW")) {
+        tw_play_row(e, arg_int(c, 0), arg_int(c, 1), arg_int(c, 2), arg_int(c, 3), arg_int(c, 4), arg_int(c, 5), arg_int(c, 6));
+        return MT_APPLIED;
+    }
     if (is(c, "RESET_PARAMS")) { tw_reset_params(e); reapply_analysis(h); return MT_APPLIED; }
     if (is(c, "RESET_SAMPLE_FX_STATE")) { tw_reset_sample_fx_state(e); return MT_APPLIED; }
 

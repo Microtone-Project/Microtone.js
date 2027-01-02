@@ -1376,6 +1376,7 @@ void te_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int 
     int v = iclamp(vi, 0, TOTAL_VOICES - 1);
     FxPlay *p;
     if (fx == NULL || letter < 0 || letter >= FX_DEFS || !fx->def[letter].used) { te_jam_note(e, v, (int)note, inst, true); return; }
+    te_audition_begins(e);
     p = &fx->play[v];
     p->rowDef[0] = letter;
     p->rowDef[1] = -1;
@@ -1387,7 +1388,6 @@ void te_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int 
     te_fx_commands(e, v);
     /* The key sounds from this moment, not from the next tick. */
     if (p->on) { p->rate = 1.0 / cycle_ticks(e, p); p->pos = -p->rate * dmin(1.0, e->samplesIntoTick * TE_TICK_BPM(e) / (e->rate * 2.5)); p->fresh = false; fx->due = 0.0; }
-    e->jamActive = true;
 }
 
 /* Lanes lo…hi fall silent by something that is not music: nothing more of

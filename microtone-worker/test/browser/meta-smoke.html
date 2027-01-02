@@ -51,7 +51,7 @@
         const pristine = snapshot();
 
         check("layer rows rendered", rows().length === layers().length && rows().length > 0);
-        check("six numeric fields per row (mix, cents, 2 pitch, 2 vel)", nums(0).length === 6);
+        check("six numeric fields per row (mix, cents, 2 vel, 2 pitch)", nums(0).length === 6);
 
         // An icon name that is not in BTN_ICON renders an EMPTY button — icon()
         // returns "" and setIconLabel has nothing to mount. ICON (context menus)
@@ -127,12 +127,13 @@
         // ── the gating rectangle is editable at last ──
         // It is in note volumes, 0…255, each of them: 66 is step 16 of the
         // record's and two volumes more, which the IPit entry holds.
-        check("velocity range reads 0…255", nums(0)[4].value === "0" && nums(0)[5].value === "255");
-        nums(0)[4].value = "66";             // volStart
-        fire(nums(0)[4]);
+        const vels = () => rows()[0].querySelectorAll(".velCell input");
+        check("velocity range reads 0…255", vels()[0].value === "0" && vels()[1].value === "255");
+        vels()[0].value = "66";              // volStart
+        fire(vels()[0]);
         await sleep(20);
         check("velocity floor edits", layers()[0].volStart === 16 && layers()[0].vLo === 2);
-        check("…and shows what was typed", nums(0)[4].value === "66");
+        check("…and shows what was typed", vels()[0].value === "66");
 
         // ── duplicate is LINKED: one more layer on the SAME sub-instrument ──
         const countBefore = layers().length;

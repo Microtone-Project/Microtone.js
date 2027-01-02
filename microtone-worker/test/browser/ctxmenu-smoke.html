@@ -56,6 +56,22 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
   const cell = (dlg, id) => dlg.querySelector(`.ctx-cell[data-id="${id}"]`);
   const dismiss = async (dlg) => { dlg?.dispatchEvent(new win.Event("cancel", { cancelable: true })); await sleep(40); };
 
+  // ── the browser's own menu (src/ui/nativemenu.js): only for text ──
+  {
+    /** Whether the browser would have opened its menu on `node`. */
+    const native = (node) => node.dispatchEvent(new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    const field = doc.createElement("input"), words = doc.createElement("p");
+    words.textContent = "some words";
+    doc.body.append(field, words);
+    check(!native(doc.querySelector(".topbar")) && !native(doc.querySelector("#tabs button")) &&
+      !native(words) && !native(doc.body), "no browser menu on the bars, the tabs and plain text");
+    check(native(field), "…but on a field");
+    win.getSelection().selectAllChildren(words);
+    check(native(words) && !native(doc.querySelector(".topbar")), "…and on selected text, there alone");
+    win.getSelection().removeAllRanges();
+    field.remove(); words.remove();
+  }
+
   const GUTTER = 76;
   const colW = timeline.colWFor(0);
   /** Canvas x at the middle of visible lane column `i`. */

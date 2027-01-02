@@ -61,6 +61,7 @@ import {
   widePitchMap, stepsHex, dbPerSecondMap,
 } from "../spinmaps.js";
 import { dragGrip, focusGrip } from "../components/dragsort.js";
+import { entryTable, entryRow } from "../components/entrytable.js";
 import { lampButton } from "../components/lampbutton.js";
 import { hex2, rangeToStr } from "../notenames.js";
 import { noteGlyph, rangeGlyph } from "../components/noteglyph.js";
@@ -175,6 +176,22 @@ function onePfTabDef(inst) {
   };
 }
 
+/** The envelope tabs an instrument has, [key, label] each: one for pitch and
+ *  filter together where there is one slot for them (hasOnePfSlot). */
+function envTabsOf(inst) {
+  return [["env0", t("inst.tabVolEnv")], ["env1", t("inst.tabPanEnv")],
+    ...(hasOnePfSlot(inst)
+      ? [["pf", t("inst.tabPitchFilter")]]
+      : [["pitch", t("inst.tabPitch")], ["filter", t("inst.tabFilter")]])];
+}
+
+/** Tab `key` as `inst` has it: going between the two kinds of instrument keeps
+ *  the user on the envelope they were looking at. */
+function envTabOn(inst, key) {
+  if (hasOnePfSlot(inst)) return key === "pitch" || key === "filter" ? "pf" : key;
+  return key !== "pf" ? key : inst && ((inst.pfEnvLoop >>> 7) & 1) === 1 ? "filter" : "pitch";
+}
+
 /** An envelope tab's header line — "Vol env: present — …", the state word in
  *  the accent colour only while it is present. */
 function envHeaderHtml(tabDef, present) {
@@ -182,6 +199,20 @@ function envHeaderHtml(tabDef, present) {
   const state = present ? `<b class="env-present">${stateWord}</b>` : `<b>${stateWord}</b>`;
   return t("inst.envHeaderState", { label: t(tabDef.labelKey), state });
 }
+
+/** The columns of a layer table, or (`fm`) of an operator rack's, in the order
+ *  they are read in where a row wraps (.entry-wraps): loudness, pitch and the
+ *  rest along the first line, then the bounds of the same two under them. */
+const entryColumns = (fm) => [
+  ["idxCell", "#"],
+  ["nameCell", t("meta.subInst")],
+  ["mixCell", t(fm ? "fm.level" : "meta.mix")],
+  ["detCell", t(fm ? "fm.ratio" : "meta.detune")],
+  ...(fm ? [["phaseCell", t("fm.phase")]] : []),
+  ["velCell", t("meta.vel")],
+  ["rngCell", t("meta.pitchRange")],
+  ["advCell", ""],
+];
 
 /** "$1F" for a note-addressable slot, "$1F0" for a sub-instrument. */
 function hexSlot(x) {
@@ -240,6 +271,9 @@ export class InstrumentsView {
     this.selecting = false;
     this.picked = new Set();
     this._pickAnchor = null; // the row a Shift+click range runs from
+    // What each FM rack's Easy tab has open: slot → {op, env}, the operator and
+    // the envelope of it. A layer laid open is this view's child and shares it.
+    this.easyShown = new Map();
     this._childSelected = null; // meta-layer child explicitly opened via "Edit…"
     this._childParent = null;   // the metainstrument it was opened from (breadcrumb)
     // Where Advanced Edit's Back goes when a laid-open layer opened it
@@ -255,6 +289,7 @@ export class InstrumentsView {
       this.selected = 1; this.advanced = false;
       this._childSelected = null; this._childParent = null;
       this.selecting = false; this.picked.clear(); this._pickAnchor = null;
+      this.easyShown.clear();
       if (this.visible) this.refresh();
     });
     store.on("edit", (tags) => {
@@ -708,16 +743,9 @@ export class InstrumentsView {
     if (this._empty) return;
     const inst = this.store.doc?.instruments[this.selected];
     const metaTab = inst?.isFm ? ["fm", t("inst.tabFm")] : ["meta", t("inst.tabLayers")];
-    const envTabs = [["env0", t("inst.tabVolEnv")], ["env1", t("inst.tabPanEnv")],
-      ["pitch", t("inst.tabPitch")], ["filter", t("inst.tabFilter")]];
-    // One pitch/filter slot, one tab (see hasOnePfSlot). Moving between the two
-    // kinds of instrument keeps the user on the envelope they were looking at.
-    const oneSlotTabs = [["env0", t("inst.tabVolEnv")], ["env1", t("inst.tabPanEnv")],
-      ["pf", t("inst.tabPitchFilter")]];
-    if (hasOnePfSlot(inst) && (this.tab === "pitch" || this.tab === "filter")) this.tab = "pf";
-    else if (!hasOnePfSlot(inst) && this.tab === "pf") {
-      this.tab = inst && ((inst.pfEnvLoop >>> 7) & 1) === 1 ? "filter" : "pitch";
-    }
+    const envTabs = envTabsOf(inst);
+    const shown = envTabOn(inst, this.tab);
+    if (shown !== this.tab) this.tab = shown;
     // An OPL instrument is an ordinary one around a chip channel: its patch
     // first, then everything an ordinary one has but the keyboard map.
     // A formant instrument likewise: its tract first, then an ordinary
@@ -728,14 +756,14 @@ export class InstrumentsView {
     const tabs = inst?.isMeta
       ? [...easyTab, metaTab, ["metaopts", t("inst.tabMetaOptions")]]
       : inst?.isOpl
-        ? [["opl", t("inst.tabOpl")], ["general", t("inst.tabGeneral")], ...oneSlotTabs]
+        ? [["opl", t("inst.tabOpl")], ["general", t("inst.tabGeneral")], ...envTabs]
         : inst?.isPsg
-        ? [["psg", t("inst.tabPsg")], ["general", t("inst.tabGeneral")], ...oneSlotTabs]
+        ? [["psg", t("inst.tabPsg")], ["general", t("inst.tabGeneral")], ...envTabs]
         // A lyric instrument (item 280) leads with its lyrics: the Formant tab
         // then holds what every syllable shares.
         : inst?.isFormant
           ? [...(inst.isLyric ? [["lyrics", t("inst.tabLyrics")]] : []),
-            ["formant", t("inst.tabFormant")], ["general", t("inst.tabGeneral")], ...oneSlotTabs]
+            ["formant", t("inst.tabFormant")], ["general", t("inst.tabGeneral")], ...envTabs]
           : [["general", t("inst.tabGeneral")], ...envTabs, ["zones", t("inst.tabZones")]];
     // Every kind has a mixing chain (item 217): its last tab, after everything
     // that makes the sound, as the chain comes after the voices in the mix.
@@ -820,10 +848,7 @@ export class InstrumentsView {
     this._envSlot = null;
     if (inst) this.panel.appendChild(this.nameRow());
     if (this.tab === "general") this.renderGeneral(inst);
-    else if (this.tab.startsWith("env")) this.renderEnv(inst, ENV_TABS[parseInt(this.tab.slice(3), 10)]);
-    else if (this.tab === "pitch") this.renderEnv(inst, roleTabDef(inst, false));
-    else if (this.tab === "filter") this.renderEnv(inst, roleTabDef(inst, true));
-    else if (this.tab === "pf") this.renderOnePf(inst);
+    else if (envTabsOf(inst).some(([key]) => key === this.tab)) this.renderEnvTab(inst, this.tab);
     else if (this.tab === "zones") this.renderZones(inst);
     else if (this.tab === "meta") this.renderMeta(inst);
     else if (this.tab === "fm") this.renderFm(inst);
@@ -1970,6 +1995,13 @@ export class InstrumentsView {
     if (flat) this.renderFlatChild(e.release);
   }
 
+  /** Envelope tab `key` (envTabsOf) of `inst`, at the end of the panel. */
+  renderEnvTab(inst, key) {
+    if (key === "pf") this.renderOnePf(inst);
+    else if (key === "pitch" || key === "filter") this.renderEnv(inst, roleTabDef(inst, key === "filter"));
+    else this.renderEnv(inst, ENV_TABS[key === "env1" ? 1 : 0]);
+  }
+
   /**
    * The Pitch/Filter tab of an instrument with ONE pitch/filter slot: a
    * Pitch | Filter switch for the slot's `m` bit first — the role is the
@@ -2500,11 +2532,35 @@ export class InstrumentsView {
     return inp;
   }
 
-  /** The volume envelope editor, at the end of the panel, over another
-   *  instrument than the selected one: an Easy rack's operator. */
-  renderOperatorEnv(slot) {
-    this._envSlot = slot;
-    this.renderEnv(this.store.doc.instruments[slot], ENV_TABS[0]);
+  /**
+   * The envelopes of an Easy rack's operator, at the end of the panel: a small
+   * tab each, over another instrument than the selected one. `slot` is the
+   * operator's own; `principal` the rack's, which Pan shows: operators are
+   * added into one signal and panned after that, so nothing ever reads a pan
+   * envelope of an operator's (engine spec §5.5.1). `shown` is what the Easy tab
+   * has open ({env}), and stays as it is from one operator to the next.
+   */
+  renderOperatorEnvs(slot, principal, shown) {
+    const doc = this.store.doc;
+    const op = doc.instruments[slot];
+    shown.env = envTabOn(op, shown.env);
+    const bar = document.createElement("div");
+    bar.className = "subtabs fm-easy-envtabs";
+    for (const [key, label] of envTabsOf(op)) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.className = key === shown.env ? "active" : "";
+      b.addEventListener("click", () => { shown.env = key; this.selectedNode = 0; this.renderPanel(); });
+      bar.append(b);
+    }
+    this.panel.append(bar);
+    const pan = shown.env === "env1";
+    if (pan) {
+      this.panel.append(Object.assign(document.createElement("p"),
+        { className: "dim fm-easy-hint", textContent: t("easy.envPanNote") }));
+    }
+    this._envSlot = pan ? principal : slot;
+    this.renderEnvTab(doc.instruments[this._envSlot], shown.env);
   }
 
   /** One end of a layer's or operator's pitch range, as `$xxxx` (spinmaps
@@ -2620,17 +2676,13 @@ export class InstrumentsView {
   }) {
     const doc = this.store.doc;
     const preset = this.store.pitchPreset;
-    const tr = document.createElement("tr");
-    tr.innerHTML =
-      `<td class="idxCell"></td><td class="nameCell"></td><td class="mixCell"></td>` +
-      `<td class="detCell"></td>${fm ? `<td class="phaseCell"></td>` : ""}` +
-      `<td class="rngCell"></td><td class="velCell"></td><td class="advCell"></td>`;
+    const { tr, cells } = entryRow(entryColumns(fm));
+    const { idxCell, nameCell, detCell, rngCell, velCell, advCell } = cells;
 
     // Entry 0 leads: for a layer table that is priority (the first layer that
     // COVERS a trigger plays on the lane itself and the rest spawn
     // background voices); for a rack it is the PRINCIPAL operator, whose
     // envelope is the note's own.
-    const idxCell = tr.querySelector(".idxCell");
     idxCell.textContent = String(i);
     if (lead) {
       const star = document.createElement("span");
@@ -2644,11 +2696,12 @@ export class InstrumentsView {
     // A linked entry shares its sub-instrument with its siblings: editing it
     // edits all of them, which is the point of a unison stack and a trap
     // otherwise — so it is badged, and Unlink is right there.
-    const nameCell = tr.querySelector(".nameCell");
-    const nameTxt = document.createElement("span");
-    nameTxt.textContent = `$${(entry.instIdx & 0x3ff).toString(16).toUpperCase().padStart(3, "0")} ` +
-      (unescapeName(doc.instrumentName(entry.instIdx)) || "");
-    nameCell.append(nameTxt);
+    const slotTxt = Object.assign(document.createElement("span"), { className: "entry-slot",
+      textContent: `$${(entry.instIdx & 0x3ff).toString(16).toUpperCase().padStart(3, "0")} ` });
+    const name = unescapeName(doc.instrumentName(entry.instIdx)) || "";
+    const nameTxt = Object.assign(document.createElement("span"),
+      { className: "entry-name", textContent: name, title: name });
+    nameCell.append(slotTxt, nameTxt);
     if (links > 1) {
       const badge = document.createElement("span");
       badge.className = "badge-sm meta-link";
@@ -2669,7 +2722,7 @@ export class InstrumentsView {
     // from a hand-typed decibel figure, and the commit below reads that.
     mapSpinner(mixIn, MIX_DB_MAP, entry.mixOctet);
     mixIn.addEventListener("change", () => commit({ mixOctet: mixIn.rawValue }));
-    tr.querySelector(".mixCell").append(
+    cells.mixCell.append(
       mixIn,
       Object.assign(document.createElement("span"),
         { className: "dim meta-db", textContent: annHex2(entry.mixOctet) }));
@@ -2688,7 +2741,6 @@ export class InstrumentsView {
     // stepping by the same degrees of the same table. Cents would be nonsense
     // there — the entry is not offset from anything.
     const fixed = allowFixed && entry.fixedPitch === true;
-    const detCell = tr.querySelector(".detCell");
     let centsIn;
     //
     // Both are VALUES at 65536-TET (file format §9.18): the field and its
@@ -2716,23 +2768,23 @@ export class InstrumentsView {
     detAnn.append(
       noteGlyph(clampN(fixed ? det : ANCHOR_NOTE + det, 0x20, 0xffff + 15 / 16), preset),
       ` · ${stepsHex(det)}`);
-    detCell.append(centsIn, detAnn);
-    // The flag itself. It lives beside the field it re-reads, because that is
-    // the only thing it changes: the rectangle above still decides which keys
-    // reach this entry.
+    // The flag itself, in front of the field it re-reads, as on the Easy tab:
+    // it decides how the rest of the cell reads, and that is the only thing it
+    // changes. The range still decides which keys reach this entry.
     if (allowFixed) {
       detCell.append(lampButton({
         label: t("meta.fixed"), on: fixed, title: t(fm ? "fm.fixedTitle" : "meta.fixedTitle"), className: "meta-fixed",
         onChange: (on) => commit(fixedPitchFields(entry, on)),
       }).button);
     }
+    detCell.append(centsIn, detAnn);
 
     // An operator's oscillator carries two things the entry does not (items
     // 310, 315): where in its cycle a note starts, and a whole-number harmonic
     // in its sampling rate, which the ratio above does not show — so it is
     // badged, as a link is.
     if (fm) {
-      tr.querySelector(".phaseCell").append(this.phaseControl(entry.instIdx & 0x3ff));
+      cells.phaseCell.append(this.phaseControl(entry.instIdx & 0x3ff));
       const osc = easyOscOf(doc.instruments[entry.instIdx & 0x3ff]);
       const h = osc?.harmonic;
       if (h && (h.k !== 1 || h.octaves !== 0)) {
@@ -2746,7 +2798,6 @@ export class InstrumentsView {
 
     // Gating rectangle. The new-meta hint has always told people to "narrow
     // them on the Layers tab"; until item 113 there was nothing here to narrow.
-    const rngCell = tr.querySelector(".rngCell");
     const rngAnn = Object.assign(document.createElement("span"), { className: "dim meta-rng-ann" });
     rngAnn.append(rangeGlyph(...rangeEnds(layerLow(entry), layerHigh(entry)), preset, t("range.whole")));
     rngCell.append(
@@ -2754,12 +2805,12 @@ export class InstrumentsView {
       this.metaPitchIn(layerHigh(entry), (v) => commit(layerHighFields(v)), t("meta.pitchHiTitle"), true),
       rngAnn);
 
-    const velCell = tr.querySelector(".velCell"), [velLo, velHi] = layerVel(entry);
+    const [velLo, velHi] = layerVel(entry);
     velCell.append(
       this.velBoundIn(velLo, (v) => commit(layerVelFields(v, velHi)), t("meta.velLoTitle")),
       this.velBoundIn(velHi, (v) => commit(layerVelFields(velLo, v)), t("meta.velHiTitle")));
 
-    return { tr, advCell: tr.querySelector(".advCell") };
+    return { tr, advCell };
   }
 
   renderMeta(inst) {
@@ -2787,13 +2838,7 @@ export class InstrumentsView {
     bar.append(addBtn, tally);
     this.panel.appendChild(bar);
 
-    const table = document.createElement("table");
-    table.className = "files-table meta-table";
-    table.innerHTML =
-      `<thead><tr><th>#</th><th>${escape(t("meta.subInst"))}</th><th>${escape(t("meta.mix"))}</th>` +
-      `<th>${escape(t("meta.detune"))}</th><th>${escape(t("meta.pitchRange"))}</th>` +
-      `<th>${escape(t("meta.vel"))}</th><th></th></tr></thead>`;
-    const tbody = document.createElement("tbody");
+    const { box, table, tbody } = entryTable(entryColumns(false), { wraps: true });
 
     layers.forEach((l, i) => {
       const links = linkCount(layers, i);
@@ -2841,8 +2886,7 @@ export class InstrumentsView {
 
       tbody.appendChild(tr);
     });
-    table.appendChild(tbody);
-    this.panel.appendChild(table);
+    this.panel.appendChild(box);
     this.restoreGrip("meta", table);
     if (flatLayers(inst)) this.renderFlatLayers(layers);
   }
@@ -3157,14 +3201,7 @@ export class InstrumentsView {
     }
 
     // ── the rack ──
-    const table = document.createElement("table");
-    table.className = "files-table meta-table";
-    table.innerHTML =
-      `<thead><tr><th>#</th><th>${escape(t("meta.subInst"))}</th><th>${escape(t("fm.level"))}</th>` +
-      `<th>${escape(t("fm.ratio"))}</th><th>${escape(t("fm.phase"))}</th>` +
-      `<th>${escape(t("meta.pitchRange"))}</th>` +
-      `<th>${escape(t("meta.vel"))}</th><th></th></tr></thead>`;
-    const tbody = document.createElement("tbody");
+    const { box, table, tbody } = entryTable(entryColumns(true), { wraps: true });
 
     ops.forEach((o, i) => {
       const links = linkCount(ops, i);
@@ -3225,8 +3262,7 @@ export class InstrumentsView {
           () => this.openChild(o.instIdx & 0x3ff, slot)));
       tbody.appendChild(tr);
     });
-    table.appendChild(tbody);
-    this.panel.appendChild(table);
+    this.panel.appendChild(box);
     this.restoreGrip("fm", table);
 
     // ── the algorithm ──

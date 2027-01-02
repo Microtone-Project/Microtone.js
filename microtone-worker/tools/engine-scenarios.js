@@ -342,6 +342,37 @@ export const SCENARIOS = {
       }
     },
   },
+  "one row at a time: on from the last, elsewhere, rung out, stopped, a cue of no song": {
+    file: DEMO("Zeta_valley"),
+    script(r) {
+      const { eng, doc } = r;
+      const song = doc.songs[0];
+      const step = (cue, row, alone = false) => r.note(eng.playRow(0, cue, row, song, alone) ? 1 : 0);
+      // four rows in time, two cut short by the next, one left to ring
+      for (let row = 8; row < 12; row++) { step(11, row); r.render(14); }
+      step(11, 12); r.render(3);
+      step(11, 13); r.render(3);
+      step(11, 14); r.renderSpans([512, 64, 333, 480, 128], 300);
+      step(11, 15); r.render(40);
+      step(30, 0); r.render(60); // elsewhere
+      eng.jamNote(0, eng.jamVoice(0), 0x5400, 5, true); // an audition over it
+      r.render(40);
+      eng.jamRelease(0, eng.jamVoice(0));
+      step(30, 1); r.render(40);
+      eng.stop(0);
+      r.render(20);
+      step(30, 2); r.render(700); // through the end of the ringing
+      step(30, 3); r.render(40);
+      const alone = new Uint8Array(song.cues[0].length * 2).map((_, i) => (i & 1 ? 0x7f : 0xff));
+      alone[0] = song.cues[11][0] & 0xff; alone[1] = (song.cues[11][0] >>> 8) & 0x7f;
+      eng.uploadCue(8191, alone);
+      step(8191, 9, true); r.render(30);
+      step(8191, 10, true); r.render(30);
+      eng.chaseTrackerRow(0, 30, 0);
+      eng.play(0);
+      r.render(60);
+    },
+  },
   "start at a row without chasing": {
     file: DEMO("16uba_baion"),
     script(r) {

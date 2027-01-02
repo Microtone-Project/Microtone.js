@@ -17,6 +17,7 @@ import { startControlEnhancer } from "../../microtone-worker/src/ui/components/s
 import { hzSpinner } from "../../microtone-worker/src/ui/components/hzspinner.js";
 import { showContextMenu } from "../../microtone-worker/src/ui/components/contextmenu.js";
 import { dragGrip, focusGrip } from "../../microtone-worker/src/ui/components/dragsort.js";
+import { entryTable, entryRow } from "../../microtone-worker/src/ui/components/entrytable.js";
 import { makeFoldable } from "../../microtone-worker/src/ui/components/fold.js";
 import { lampButton } from "../../microtone-worker/src/ui/components/lampbutton.js";
 import { flipSwitch } from "../../microtone-worker/src/ui/components/flipswitch.js";
@@ -446,6 +447,29 @@ const DEMOS = {
       out.textContent = `chose ${id ?? "nothing"}`;
     });
     box.append(open, out);
+  },
+
+  EntryTable(box) {
+    const columns = [["idxCell", "#"], ["nameCell", "sub-inst"], ["mixCell", "mix"], ["detCell", "detune"],
+      ["velCell", "vel"], ["rngCell", "pitch range"], ["advCell", ""]];
+    const field = (value) => Object.assign(el("input", "meta-num"), { type: "number", value });
+    const { box: list, tbody } = entryTable(columns, { wraps: true });
+    ["Piano", "Strings"].forEach((name, i) => {
+      const { tr, cells } = entryRow(columns);
+      cells.idxCell.textContent = String(i);
+      cells.nameCell.append(el("span", "entry-slot", `$10${i} `), el("span", "entry-name", name));
+      cells.mixCell.append(field(-6 * i));
+      cells.detCell.append(field(0));
+      cells.rngCell.append(field(0), field(127));
+      cells.velCell.append(field(0), field(255));
+      cells.advCell.append(el("button", "meta-act", "Edit…"));
+      tbody.append(tr);
+    });
+    // As wide as the pane it is in: pull the corner.
+    const pane = el("div");
+    pane.style.cssText = "resize: horizontal; overflow: auto; width: 100%; max-width: 100%; padding-bottom: 0.6rem";
+    pane.append(list);
+    box.append(pane);
   },
 
   DragGrip(box) {

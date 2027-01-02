@@ -59,7 +59,8 @@ function recorder(ctx) {
   store.undo.apply((await import("../../src/doc/ops.js")).setCellOp(
     store.songIndex, timeline.cursorCell().pat, timeline.cursorCell().rowInCue,
     { volume: 0x2a, volumeEff: 0 }));
-  const press = (code, key) => timeline.processEditKey({ code, key }, jam);
+  // (which keys clear a cell is the shortcuts' to say: keyboard.js)
+  const press = (code, key) => timeline.processEditKey(/^(Delete|Backspace)$/.test(code) ? { command: "cell_clear" } : { code, key }, jam);
 
   store.cursor.nib = 0;
   press("", "^");

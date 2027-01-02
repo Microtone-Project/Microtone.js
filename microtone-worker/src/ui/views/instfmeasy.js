@@ -31,6 +31,7 @@ import { fmGraphSvg } from "../fmgraph.js";
 import { showNotice } from "../components/modal.js";
 import { lampButton } from "../components/lampbutton.js";
 import { noteGlyph } from "../components/noteglyph.js";
+import { entryTable, entryRow } from "../components/entrytable.js";
 import { META_MIX_GAIN } from "../../../core/engine/tables.js";
 import { t } from "../i18n.js";
 import { setIconLabel } from "../icons.js";
@@ -116,9 +117,11 @@ export function renderFmEasyTab(view, inst) {
   const model = decoded.model;
   const commit = (next) => commitModel(view, slot, next);
   const label = (i) => String(model.labels[i] ?? i);
-  // The operator whose envelope is open below, kept across redraws.
-  const sel = Math.min(Math.max(view._easyOp ?? 0, 0), model.ops.length - 1);
-  view._easyOp = sel;
+  // The operator whose envelopes are open below, and which of them: kept
+  // across redraws, a rack each.
+  if (!view.easyShown.has(slot)) view.easyShown.set(slot, { op: 0, env: "env0" });
+  const shown = view.easyShown.get(slot);
+  const sel = shown.op = Math.min(shown.op, model.ops.length - 1);
   // What S $Apsd gives a sounding note's operator shows beside its number
   // (the view's fmVibratoLiveFrame); a row's label IS its $p, entry p + 1.
   view._fmVibLive = { slot, chips: new Map(), shown: null };
@@ -138,17 +141,17 @@ export function renderFmEasyTab(view, inst) {
   view.panel.appendChild(algo);
 
   // ── operators ──
-  view.panel.appendChild(operatorTable(view, slot, model, label, sel, commit));
+  view.panel.appendChild(operatorTable(view, slot, model, label, shown, commit));
   view.panel.appendChild(el("p", "dim fm-easy-hint", t("easy.multHint")));
 
   // ── feedback ──
   view.panel.appendChild(feedbackList(model, label, commit));
 
-  // ── the open operator's envelope ──
+  // ── the open operator's envelopes ──
   const opSlot = model.ops[sel].instIdx & 0x3ff;
   const envHead = el("div", "inst-group-head", t("easy.envHead", { n: label(sel) }));
   view.panel.appendChild(envHead);
-  if (opSlot !== 0) view.renderOperatorEnv(opSlot);
+  if (opSlot !== 0) view.renderOperatorEnvs(opSlot, model.principal.instIdx & 0x3ff, shown);
 }
 
 /** The banner for a rack whose Easy Mode bit is set but which no longer
@@ -385,7 +388,7 @@ function routingGrid(model, label, commit) {
 /** One row per operator: level, multiplier, detune, and what to do with it —
  *  or, for a FIXED operator (item 278, the DX7's FIXED mode), the one note it
  *  sounds whatever the key, in place of the multiplier and the detune. */
-function operatorTable(view, slot, model, label, sel, commit) {
+function operatorTable(view, slot, model, label, shown, commit) {
   const wrap = el("div", "fm-easy-ops");
   const bar = el("div", "meta-bar");
   bar.append(el("h4", "", t("easy.operators")));
@@ -397,27 +400,22 @@ function operatorTable(view, slot, model, label, sel, commit) {
   bar.append(add);
   wrap.append(bar);
 
-  const table = el("table", "files-table meta-table fm-easy-table");
-  const hr = el("tr");
-  for (const k of ["easy.colOp", "fm.level", "easy.colMult", "easy.colDetune", "fm.phase", ""]) {
-    hr.append(el("th", "", k ? t(k) : ""));
-  }
-  const thead = el("thead");
-  thead.append(hr);
-  table.append(thead);
-  const tbody = el("tbody");
+  const columns = [
+    ["idxCell", t("easy.colOp")], ["mixCell", t("fm.level")], ["fm-easy-freq", t("easy.colMult")],
+    ["detCell", t("easy.colDetune")], ["phaseCell", t("fm.phase")], ["advCell", ""],
+  ];
+  const { box, tbody } = entryTable(columns, { className: "fm-easy-table" });
   model.ops.forEach((o, i) => {
-    const tr = el("tr", i === sel ? "fm-easy-sel" : "");
-    const idx = el("td", "idxCell", label(i));
+    const { tr, cells } = entryRow(columns);
+    tr.classList.toggle("fm-easy-sel", i === shown.op);
+    const idx = cells.idxCell;
+    idx.textContent = label(i);
     const chip = fmVibratoChip();
     idx.append(chip);
     view._fmVibLive?.chips.set(model.labels[i] + 1, { chip, p: model.labels[i] });
-    tr.append(idx);
 
-    const lv = el("td");
-    lv.append(view.levelInput(o.mixOctet, (octet) => commit(easyPatchOp(model, i, { mixOctet: octet })),
+    cells.mixCell.append(view.levelInput(o.mixOctet, (octet) => commit(easyPatchOp(model, i, { mixOctet: octet })),
       t("easy.levelTitle")));
-    tr.append(lv);
 
     const fixed = o.fixedPitch === true;
     const oscSlot = o.instIdx & 0x3ff;
@@ -433,8 +431,7 @@ function operatorTable(view, slot, model, label, sel, commit) {
       const next = easyPatchOp(model, i, layerDetuneFields(o, value));
       commitWithOsc(view, slot, model, next, oscSlot, unfold);
     };
-    const mt = el("td", "fm-easy-freq");
-    const dt = el("td");
+    const mt = cells["fm-easy-freq"], dt = cells.detCell;
     // The switch leads the frequency, since it decides how the rest of it
     // reads; flipping it keeps the pitch the row was showing (fixedPitchFields
     // reads a ratio against middle C, as the glyph beside a layer's does), the
@@ -465,25 +462,20 @@ function operatorTable(view, slot, model, label, sel, commit) {
       dt.append(view.detuneInput(fine, OFFSET_EXT_MIN - u, OFFSET_EXT_MAX - u, (v) => writeRatio(u + v),
         t("easy.detuneTitle")));
     }
-    const ph = el("td");
-    ph.append(view.phaseControl(oscSlot));
-    tr.append(mt, dt, ph);
+    cells.phaseCell.append(view.phaseControl(oscSlot));
 
-    const act = el("td", "advCell");
     const envBtn = el("button", "toggle", t("easy.env"));
-    envBtn.setAttribute("aria-pressed", i === sel ? "true" : "false");
+    envBtn.setAttribute("aria-pressed", i === shown.op ? "true" : "false");
     envBtn.title = t("easy.envTitle");
-    envBtn.addEventListener("click", () => { view._easyOp = i; view.renderPanel(); });
-    act.append(envBtn,
+    envBtn.addEventListener("click", () => { shown.op = i; view.selectedNode = 0; view.renderPanel(); });
+    cells.advCell.append(envBtn,
       view.metaIconBtn(null, t("meta.edit"), t("easy.editTitle"),
         () => view.openChild(o.instIdx & 0x3ff, slot), (o.instIdx & 0x3ff) === 0),
       view.metaIconBtn("close", "", easyCanRemoveOperator(model, i) ? t("easy.removeTitle") : t("easy.removeBlocked"),
         () => commit(easyRemoveOperator(model, i)), !easyCanRemoveOperator(model, i)));
-    tr.append(act);
     tbody.append(tr);
   });
-  table.append(tbody);
-  wrap.append(table);
+  wrap.append(box);
   return wrap;
 }
 

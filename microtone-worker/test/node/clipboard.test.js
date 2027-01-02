@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
-  emptyCellBytes, cellToBytes, makeBlock, blockCell, overlayCols, filledCols,
+  emptyCellBytes, cellToBytes, makeBlock, blockCell, overlayCols, filledCols, pasteColumns, insertPasteRows,
 } from "../../src/doc/clipboard.js";
 import {
   COL_NOTE, COL_INST, COL_VOL, COL_PAN, COL_FX, COL_FX2, ALL_COLS, subToCol, colsForSubs,
@@ -190,4 +190,49 @@ test("copy → paste block: bytes land verbatim at the destination", () => {
   for (let r = 0; r < 3; r++) {
     assert.deepEqual([...cellToBytes(pat[20 + r])], [...cellToBytes(pat[r])], `row ${r} pasted`);
   }
+});
+
+// ── the other ways to paste ──
+
+/** A wide cell's bytes: note, instrument, volume (SET), effect, second effect. */
+function wideCell({ note = 0, inst = 0, vol = null, fx = 0, fx2 = 0 } = {}) {
+  const c = new TaudPlayData();
+  Object.assign(c, { note, instrment: inst, effect: fx, effect2: fx2, panEff: 3, azimuth: 0, elevation: 0 });
+  Object.assign(c, vol === null ? { volume: 0, volumeEff: 3 } : { volume: vol, volumeEff: 0 });
+  return c;
+}
+const wideBytes = (o) => cellToBytes(wideCell(o), true);
+
+test("pasteColumns: what each way of pasting writes over a cell", () => {
+  const block = wideBytes({ note: 0x5000, vol: 64 });
+  const nothing = wideBytes({}), vol = wideBytes({ vol: 10 }), full = wideBytes({ note: 0x6000, inst: 1, vol: 10 });
+  const hidden = wideBytes({ fx2: 5 });
+  const cols = (mode, dest, of = ALL_COLS) => pasteColumns(mode, block, dest, of);
+  assert.deepEqual(cols("", full), ALL_COLS, "over it, blanks and all");
+  assert.deepEqual(cols("porous", full), [COL_NOTE, COL_VOL], "what the block has");
+  assert.deepEqual(cols("mix", nothing), [COL_NOTE, COL_VOL]);
+  assert.deepEqual(cols("mix", vol), [], "a cell with anything in it is left alone");
+  assert.deepEqual(cols("mix", hidden, [COL_NOTE]), [], "…in a column the block does not have, too");
+  assert.deepEqual(cols("fill", vol), [COL_NOTE], "the volume there stays");
+  assert.deepEqual(cols("fill", full), []);
+  assert.deepEqual(cols("fill", nothing, [COL_VOL]), [COL_VOL]);
+});
+
+test("insertPasteRows: the rows go in and what was there moves down", () => {
+  const cells = Array.from({ length: 64 }, (_, r) => wideCell({ note: 0x5000 + r, vol: r, fx2: r }));
+  const block = [wideBytes({ note: 0x7000 }), wideBytes({ note: 0x7001, vol: 9 })];
+  const at = (writes, r) => { const c = new TaudPlayData(); writes.find((w) => w.row === r).bytes.forEach((b, i) => c.setByteWide(i, b)); return c; };
+  // whole cells, whose hidden second effect is not in the block: it goes along
+  const whole = insertPasteRows(cells, 3, 10, block, [0, 1, 2, 3, 4], true);
+  assert.deepEqual(whole.map((w) => w.row), Array.from({ length: 54 }, (_, i) => 10 + i));
+  assert.ok(whole.every((w) => w.pat === 3));
+  assert.deepEqual([at(whole, 10).note, at(whole, 10).volumeEff, at(whole, 10).effect2], [0x7000, 3, 0], "the block's row, and nothing of the old one");
+  assert.deepEqual([at(whole, 11).note, at(whole, 11).volume], [0x7001, 9]);
+  for (const r of [12, 40, 63]) assert.deepEqual([at(whole, r).note, at(whole, r).volume, at(whole, r).effect2], [0x5000 + r - 2, r - 2, r - 2]);
+  // volumes alone make room for volumes alone
+  const vols = insertPasteRows(cells, 3, 10, block, [COL_VOL], true);
+  assert.deepEqual([at(vols, 11).note, at(vols, 11).volume, at(vols, 11).effect2], [0x500b, 9, 11]);
+  assert.deepEqual([at(vols, 12).note, at(vols, 12).volume], [0x500c, 10]);
+  // a block longer than what is left ends with the pattern
+  assert.equal(insertPasteRows(cells, 3, 63, block, ALL_COLS, true).length, 1);
 });

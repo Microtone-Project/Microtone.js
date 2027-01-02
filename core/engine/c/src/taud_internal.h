@@ -1863,6 +1863,11 @@ typedef struct TaudEngine {
     /* An audition is sounding with the transport stopped: the host keeps
      * rendering for it, and the mixer clears this once it has rung out. */
     bool jamActive;
+    /* …its instruments' chains and all: an echo outlasts the note. Stop ends
+     * them with the notes. */
+    bool jamTails;
+    /* ROW_STEP_*: playing one row by itself (te_play_row, §15.2). */
+    int rowStep;
     /* A lyric instrument jammed sings its lyrics on over the whole jam bank,
      * so the place is the playhead's, kept per instrument (item 280). */
     int jamLyricInst, jamLyricPos;
@@ -2097,10 +2102,13 @@ void te_set_lyrics(TaudEngine *e, const TaudLyricEntry *entries, int count);
 void te_sync_imix_routes(TaudEngine *e);
 void te_imix_free_routes(TaudEngine *e);
 void te_imix_reset_chains(TaudEngine *e);
+bool te_imix_ringing(const TaudEngine *e);
 void te_imix_clear_struck(TaudEngine *e);
 void te_set_cue_position(TaudEngine *e, int pos);
 void te_reset_play_state(TaudEngine *e);
 void te_set_tracker_row(TaudEngine *e, int row);
+/* rowStep: not stepping; the one row is playing; it is over, and what it struck rings on. */
+enum { ROW_STEP_NONE = 0, ROW_STEP_ON, ROW_STEP_HELD };
 void te_play(TaudEngine *e);
 void te_stop(TaudEngine *e);
 void te_silence_song_voices(TaudEngine *e, bool ramp);
@@ -2592,6 +2600,8 @@ int te_apply_retrig_vol_mod(int vol, int x, int step, int max);
 void te_apply_tracker_row(TaudEngine *e);
 void te_begin_delayed_cell(TaudEngine *e, int vi);
 void te_advance_row(TaudEngine *e);
+void te_hold_row(TaudEngine *e);
+void te_audition_begins(TaudEngine *e);
 void te_advance_row_position(TaudEngine *e);
 void te_reconstruct_ditto_state(TaudEngine *e, int startRow);
 
@@ -2607,6 +2617,7 @@ void te_set_voice_fader(TaudEngine *e, int vi, int fader);
 int te_get_voice_fader(const TaudEngine *e, int vi);
 void te_reset_params(TaudEngine *e);
 bool te_chase_tracker_row(TaudEngine *e, int cue, int row);
+bool te_play_row(TaudEngine *e, int cue, int row, int bpm, int tickRate, int globalVolume, int mixingVolume, bool alone);
 int te_cue_row_limit(const TaudCue *c);
 void te_reset_pattern_loop_state(TaudEngine *e);
 

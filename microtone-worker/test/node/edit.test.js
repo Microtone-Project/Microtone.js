@@ -2,13 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  interpretEditKey, capKey, nudgeColumn, nudgeColumns, nudgeCursor, gridStepRow, lookahead, rawNoteView, semiToNote, semiToNoteInTable,
+  capKey, nudgeColumn, nudgeColumns, nudgeCursor, gridStepRow, lookahead, rawNoteView, semiToNote, semiToNoteInTable,
   subIsEmpty, subCharPos, charToSub, subToCol, SUB_POSITIONS, SUB_NIBBLES, stepNoteCell,
   volPanOp, volPanArg, volPanStep, fineSigned, fineValue,
   SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
   COL_NOTE, COL_INST, COL_VOL, COL_PAN, COL_FX,
   cellGeom as geomOf, colCharRange as rangesOf, subPositions as walkOf, ARG_NARROW, narrowArguments, setNarrowArguments,
 } from "../../src/ui/edit.js";
+import { typeKey } from "../fixtures/typed-key.js";
 import { volToStr, panToStr, rangeToStr, noteCentsOff } from "../../src/ui/notenames.js";
 import { TaudPlayData } from "../../core/engine/state.js";
 import { MIDDLE_C } from "../../core/engine/constants.js";
@@ -139,11 +140,11 @@ test("semiToNoteInTable: absolute (ProTracker) survives the extended region", ()
 test("note column: the new keys enter notes, ` z x c v still don't", () => {
   const cell = new TaudPlayData();
   for (const code of ["KeyQ", "KeyR", "KeyI", "KeyO", "KeyP", "KeyL", "Semicolon"]) {
-    const a = interpretEditKey({ code, key: code.slice(-1).toLowerCase() }, SUB_NOTE, 0, cell, ctx);
+    const a = typeKey({ code, key: code.slice(-1).toLowerCase() }, SUB_NOTE, 0, cell, ctx);
     assert.equal(a.fields.note, semiToNote(4, TWO_ROW_SEMIS[code]), code);
     assert.equal(a.jamNote, a.fields.note, `${code} auditions what it writes`);
   }
-  const z = interpretEditKey({ code: "KeyZ", key: "z" }, SUB_NOTE, 0, cell, ctx);
+  const z = typeKey({ code: "KeyZ", key: "z" }, SUB_NOTE, 0, cell, ctx);
   assert.equal(z.fields.note, 0x0001, "z is still key-off");
 });
 
@@ -151,14 +152,14 @@ test("note column: entry follows the active notation preset", () => {
   const cell = new TaudPlayData();
   const p24 = pitchTablePresets[240];
   // No keymap in the context = the default, Double-Deck Piano 12.
-  const a = interpretEditKey({ code: "KeyD", key: "d" }, SUB_NOTE, 0, cell,
+  const a = typeKey({ code: "KeyD", key: "d" }, SUB_NOTE, 0, cell,
     { octave: 4, currentInst: 0, preset: p24 });
   assert.equal(a.fields.note, semiToNoteInTable(4, 3, p24)); // KeyD = semitone 3
 });
 
 test("note column: piano key writes note + adopts current inst + jams", () => {
   const cell = new TaudPlayData();
-  const a = interpretEditKey({ code: "KeyA", key: "a" }, SUB_NOTE, 0, cell, ctx);
+  const a = typeKey({ code: "KeyA", key: "a" }, SUB_NOTE, 0, cell, ctx);
   assert.equal(a.fields.note, MIDDLE_C);
   assert.equal(a.fields.instrment, 0x12);
   assert.equal(a.jamNote, MIDDLE_C);
@@ -167,13 +168,13 @@ test("note column: piano key writes note + adopts current inst + jams", () => {
 
 test("note column: autorepeat on a held piano key is swallowed", () => {
   const cell = new TaudPlayData();
-  const rep = interpretEditKey({ code: "KeyA", key: "a", repeat: true }, SUB_NOTE, 0, cell, ctx);
+  const rep = typeKey({ code: "KeyA", key: "a", repeat: true }, SUB_NOTE, 0, cell, ctx);
   assert.ok(rep, "consumed (nothing else may see the key)");
   assert.equal(rep.fields, undefined, "no cell write");
   assert.equal(rep.jamNote, undefined, "no retrigger");
   assert.ok(!rep.advanceRow, "no row advance");
   // Raw-hex entry is typing, not a piano: repeats still shift digits in.
-  const raw = interpretEditKey({ code: "KeyA", key: "a", repeat: true }, SUB_NOTE, 0, cell,
+  const raw = typeKey({ code: "KeyA", key: "a", repeat: true }, SUB_NOTE, 0, cell,
     { ...ctx, rawHex: true });
   assert.equal(raw.fields.note, 0x000a);
 });
@@ -181,12 +182,12 @@ test("note column: autorepeat on a held piano key is swallowed", () => {
 test("note column specials: keyoff/clear (Digit1/2/3 removed, item 47.3)", () => {
   const cell = new TaudPlayData();
   // The backtick is selection mode now (app.js), not key-off: the interpreter leaves it alone.
-  assert.equal(interpretEditKey({ code: "Backquote", key: "`" }, SUB_NOTE, 0, cell, ctx), null);
+  assert.equal(typeKey({ code: "Backquote", key: "`" }, SUB_NOTE, 0, cell, ctx), null);
   // Digit 1/2/3 no longer insert sentinels on the note column.
-  assert.equal(interpretEditKey({ code: "Digit1", key: "1" }, SUB_NOTE, 0, cell, ctx), null);
-  assert.equal(interpretEditKey({ code: "Digit2", key: "2" }, SUB_NOTE, 0, cell, ctx), null);
-  assert.equal(interpretEditKey({ code: "Digit3", key: "3" }, SUB_NOTE, 0, cell, ctx), null);
-  const clr = interpretEditKey({ code: "Delete", key: "Delete" }, SUB_NOTE, 0, cell, ctx);
+  assert.equal(typeKey({ code: "Digit1", key: "1" }, SUB_NOTE, 0, cell, ctx), null);
+  assert.equal(typeKey({ code: "Digit2", key: "2" }, SUB_NOTE, 0, cell, ctx), null);
+  assert.equal(typeKey({ code: "Digit3", key: "3" }, SUB_NOTE, 0, cell, ctx), null);
+  const clr = typeKey({ code: "Delete", key: "Delete" }, SUB_NOTE, 0, cell, ctx);
   assert.deepEqual(clr.fields, { note: 0, instrment: 0 });
 });
 
@@ -195,18 +196,18 @@ test("note column: the default layout is Double-Deck Piano 12, sentinels on Shif
   const dctx = { octave: 4, currentInst: 0x12 };   // no keymap: the default
   assert.equal(DEFAULT_KEYMAP.name, "Double-Deck Piano 12");
   // z is C of the lower deck, q C of the upper one, an octave up.
-  const z = interpretEditKey({ code: "KeyZ", key: "z" }, SUB_NOTE, 0, cell, dctx);
+  const z = typeKey({ code: "KeyZ", key: "z" }, SUB_NOTE, 0, cell, dctx);
   assert.equal(z.fields.note, MIDDLE_C);
   assert.equal(z.jamNote, MIDDLE_C);
-  const q = interpretEditKey({ code: "KeyQ", key: "q" }, SUB_NOTE, 0, cell, dctx);
+  const q = typeKey({ code: "KeyQ", key: "q" }, SUB_NOTE, 0, cell, dctx);
   assert.equal(q.fields.note, semiToNote(5, 0));
   // a, f and k are the gaps between the black keys: they play nothing.
   for (const code of ["KeyA", "KeyF", "KeyK"]) {
-    assert.equal(interpretEditKey({ code, key: code.slice(3).toLowerCase() }, SUB_NOTE, 0, cell, dctx), null, code);
+    assert.equal(typeKey({ code, key: code.slice(3).toLowerCase() }, SUB_NOTE, 0, cell, dctx), null, code);
   }
   // The sentinels answer to Shift.
   for (const [code, note] of [["KeyZ", 1], ["KeyX", 2], ["KeyC", 3], ["KeyV", 4], ["KeyB", 0x10]]) {
-    const a = interpretEditKey({ code, key: code.slice(3), shiftKey: true }, SUB_NOTE, 0, cell, dctx);
+    const a = typeKey({ code, key: code.slice(3), shiftKey: true }, SUB_NOTE, 0, cell, dctx);
     assert.equal(a.fields.note, note, `Shift+${code}`);
   }
 });
@@ -214,7 +215,7 @@ test("note column: the default layout is Double-Deck Piano 12, sentinels on Shif
 test("note column: taut z/x/c/v sentinels, inserted not auditioned", () => {
   const cell = new TaudPlayData();
   for (const [code, note] of [["KeyZ", 1], ["KeyX", 2], ["KeyC", 3], ["KeyV", 4]]) {
-    const a = interpretEditKey({ code, key: code.slice(3).toLowerCase() }, SUB_NOTE, 0, cell, ctx);
+    const a = typeKey({ code, key: code.slice(3).toLowerCase() }, SUB_NOTE, 0, cell, ctx);
     assert.equal(a.fields.note, note, `${code} → 0x000${note}`);
     assert.ok(a.advanceRow, `${code} advances the row`);
     assert.equal(a.jamNote, undefined, `${code} is not auditioned`);
@@ -223,7 +224,7 @@ test("note column: taut z/x/c/v sentinels, inserted not auditioned", () => {
 
 test("note column: `b` places an interrupt marker, and does NOT advance the row", () => {
   const cell = new TaudPlayData();
-  const a = interpretEditKey({ code: "KeyB", key: "b" }, SUB_NOTE, 0, cell, ctx);
+  const a = typeKey({ code: "KeyB", key: "b" }, SUB_NOTE, 0, cell, ctx);
   assert.deepEqual(a.fields, { note: 0x0010 }, "Int0");
   assert.ok(!a.advanceRow, "the number is the next thing the hand wants, not the next row");
   assert.equal(a.jamNote, undefined, "nothing to audition — it makes no sound");
@@ -234,7 +235,7 @@ test("note column: `b` places an interrupt marker, and does NOT advance the row"
 
 test("raw hex entry still wins over `b` on the note column", () => {
   const cell = new TaudPlayData();
-  const raw = interpretEditKey({ code: "KeyB", key: "b" }, SUB_NOTE, 0, cell,
+  const raw = typeKey({ code: "KeyB", key: "b" }, SUB_NOTE, 0, cell,
     { ...ctx, rawHex: true });
   assert.equal(raw.fields.note, 0x000b, "raw hex reads `b` as the digit $B, not a marker");
 });
@@ -264,11 +265,11 @@ test("stepNoteCell: markers walk, other sentinels hold still, notes step by a de
 
 test("inst column: two-nibble hex entry", () => {
   const cell = new TaudPlayData();
-  const hi = interpretEditKey({ code: "Digit2", key: "2" }, SUB_INST, 0, cell, ctx);
+  const hi = typeKey({ code: "Digit2", key: "2" }, SUB_INST, 0, cell, ctx);
   assert.equal(hi.fields.instrment, 0x20);
   assert.ok(hi.advanceNib);
   cell.instrment = 0x20;
-  const lo = interpretEditKey({ code: "KeyA", key: "a" }, SUB_INST, 1, cell, ctx);
+  const lo = typeKey({ code: "KeyA", key: "a" }, SUB_INST, 1, cell, ctx);
   assert.equal(lo.fields.instrment, 0x2a);
   assert.ok(lo.advanceRow);
 });
@@ -276,7 +277,7 @@ test("inst column: two-nibble hex entry", () => {
 test("vol column: hex entry promotes the no-op sentinel to SET", () => {
   const cell = new TaudPlayData(); // volume 0, volumeEff 0 by default
   cell.volumeEff = 3; cell.volume = 0; // explicit no-op sentinel
-  const hi = interpretEditKey({ code: "Digit3", key: "3" }, SUB_VOL, 0, cell, ctx);
+  const hi = typeKey({ code: "Digit3", key: "3" }, SUB_VOL, 0, cell, ctx);
   assert.equal(hi.fields.volume, 0x30);
   assert.equal(hi.fields.volumeEff, 0); // SET
 });
@@ -326,13 +327,13 @@ test("subIsEmpty: a wheel over a dotted sub-column only scrolls (no edit)", () =
 
 test("fx column: base-36 opcode then 4 arg nibbles", () => {
   const cell = new TaudPlayData();
-  const op = interpretEditKey({ code: "KeyT", key: "t" }, SUB_FX_OP, 0, cell, ctx);
+  const op = typeKey({ code: "KeyT", key: "t" }, SUB_FX_OP, 0, cell, ctx);
   assert.equal(op.fields.effect, 29); // 't' = OP_T
   assert.ok(op.advanceNib);
-  const n0 = interpretEditKey({ code: "Digit7", key: "7" }, SUB_FX_ARG, 0, cell, ctx);
+  const n0 = typeKey({ code: "Digit7", key: "7" }, SUB_FX_ARG, 0, cell, ctx);
   assert.equal(n0.fields.effectArg, 0x7000);
   cell.effectArg = 0x7000;
-  const n3 = interpretEditKey({ code: "KeyF", key: "f" }, SUB_FX_ARG, 3, cell, ctx);
+  const n3 = typeKey({ code: "KeyF", key: "f" }, SUB_FX_ARG, 3, cell, ctx);
   assert.equal(n3.fields.effectArg, 0x700f);
   assert.ok(n3.advanceRow);
 });
@@ -349,30 +350,30 @@ test("raw-hex note entry shifts in + overrides jam/sentinels", () => {
   const cell = new TaudPlayData();
   // hex digits shift into the 16-bit word, left-to-right
   cell.note = 0;
-  assert.equal(interpretEditKey({ code: "Digit5", key: "5" }, SUB_NOTE, 0, cell, rctx).fields.note, 0x0005);
+  assert.equal(typeKey({ code: "Digit5", key: "5" }, SUB_NOTE, 0, cell, rctx).fields.note, 0x0005);
   cell.note = 0x0567;
-  const a = interpretEditKey({ code: "KeyA", key: "a" }, SUB_NOTE, 0, cell, rctx); // 'a' = hex A, NOT jam C
+  const a = typeKey({ code: "KeyA", key: "a" }, SUB_NOTE, 0, cell, rctx); // 'a' = hex A, NOT jam C
   assert.equal(a.fields.note, 0x567a);
   assert.equal(a.jamNote, undefined, "no audition on raw hex entry");
   // 'c' is hex 0xC — shifts in, does NOT insert the fade sentinel
   cell.note = 0x0012;
-  assert.equal(interpretEditKey({ code: "KeyC", key: "c" }, SUB_NOTE, 0, cell, rctx).fields.note, 0x012c);
+  assert.equal(typeKey({ code: "KeyC", key: "c" }, SUB_NOTE, 0, cell, rctx).fields.note, 0x012c);
   // non-hex keys (jam 's', sentinel 'z', backquote) are swallowed: consumed, no edit, no jam
   for (const [code, key] of [["KeyS", "s"], ["KeyZ", "z"], ["Backquote", "`"]]) {
-    const r = interpretEditKey({ code, key }, SUB_NOTE, 0, cell, rctx);
+    const r = typeKey({ code, key }, SUB_NOTE, 0, cell, rctx);
     assert.ok(r && !r.fields && r.jamNote === undefined, `${key} swallowed (no jam/sentinel)`);
   }
   // Delete clears the note + instrument
   assert.deepEqual(
-    interpretEditKey({ code: "Delete", key: "Delete" }, SUB_NOTE, 0, cell, rctx).fields,
+    typeKey({ code: "Delete", key: "Delete" }, SUB_NOTE, 0, cell, rctx).fields,
     { note: 0, instrment: 0 });
 });
 
 test("non-edit keys pass through", () => {
   const cell = new TaudPlayData();
-  assert.equal(interpretEditKey({ code: "KeyG", key: "g" }, SUB_INST, 0, cell, ctx), null);
+  assert.equal(typeKey({ code: "KeyG", key: "g" }, SUB_INST, 0, cell, ctx), null);
   // KeyN is off both jam rows (item 133 took ; and the rest of the top row).
-  assert.equal(interpretEditKey({ code: "KeyN", key: "n" }, SUB_NOTE, 0, cell, ctx), null);
+  assert.equal(typeKey({ code: "KeyN", key: "n" }, SUB_NOTE, 0, cell, ctx), null);
 });
 
 // ── Ctrl+arrows: nudge a column ──
@@ -461,14 +462,14 @@ test("Backspace clears every column, exactly as Delete does", () => {
   for (const [sub, nib] of [[SUB_NOTE, 0], [SUB_INST, 0], [SUB_INST, 1],
                             [SUB_VOL, 1], [SUB_VOL, 2], [SUB_PAN, 1], [SUB_PAN, 2],
                             [SUB_FX_OP, 0], [SUB_FX_ARG, 0], [SUB_FX_ARG, 3]]) {
-    const del = interpretEditKey({ code: "Delete", key: "Delete" }, sub, nib, mk(), rctx);
-    const bsp = interpretEditKey({ code: "Backspace", key: "Backspace" }, sub, nib, mk(), rctx);
+    const del = typeKey({ code: "Delete", key: "Delete" }, sub, nib, mk(), rctx);
+    const bsp = typeKey({ code: "Backspace", key: "Backspace" }, sub, nib, mk(), rctx);
     assert.deepEqual(bsp, del, `sub ${sub} nib ${nib}`);
   }
   // …including in raw-hex note mode.
   const raw = { ...rctx, rawHex: true };
   assert.deepEqual(
-    interpretEditKey({ code: "Backspace", key: "Backspace" }, SUB_NOTE, 0, mk(), raw).fields,
+    typeKey({ code: "Backspace", key: "Backspace" }, SUB_NOTE, 0, mk(), raw).fields,
     { note: 0, instrment: 0 });
 });
 
@@ -513,8 +514,8 @@ test("symbol cell keys: vol ^u/vd/+=/−, pan >r/<l/+=/−, '.' set", () => {
   cell.volume = 0x2a; cell.volumeEff = 0;   // set volume $2A
   cell.pan = 0x2a; cell.panEff = 0;
   const key = (k, code = "") => ({ code, key: k });
-  const volOf = (k, code) => interpretEditKey(key(k, code), SUB_VOL, 0, cell, ctx);
-  const panOf = (k, code) => interpretEditKey(key(k, code), SUB_PAN, 0, cell, ctx);
+  const volOf = (k, code) => typeKey(key(k, code), SUB_VOL, 0, cell, ctx);
+  const panOf = (k, code) => typeKey(key(k, code), SUB_PAN, 0, cell, ctx);
 
   // Slides keep the argument the user can see and only swap the operation.
   for (const k of ["^", "u"]) assert.deepEqual(volOf(k).fields, { volume: 0x2a, volumeEff: 1 }, k);
@@ -535,7 +536,7 @@ test("symbol cell keys: vol ^u/vd/+=/−, pan >r/<l/+=/−, '.' set", () => {
   // '.' / Delete / Backspace select "set" (they do NOT blank the column here).
   cell.volumeEff = 1;
   for (const [k, code] of [[".", "Period"], ["Delete", "Delete"], ["Backspace", "Backspace"]]) {
-    assert.deepEqual(interpretEditKey(key(k, code), SUB_VOL, 0, cell, ctx).fields,
+    assert.deepEqual(typeKey(key(k, code), SUB_VOL, 0, cell, ctx).fields,
       { volume: 0x2a, volumeEff: 0 }, code);
   }
   // Every symbol key steps onto the argument's first digit.
@@ -547,13 +548,13 @@ test("symbol cell: a fine slide never carries a zero argument", () => {
   const cell = new TaudPlayData();
   cell.volume = 0; cell.volumeEff = 3;      // the $C0 empty cell
   // Selecting fine on a blank argument seeds a magnitude of 1…
-  assert.deepEqual(interpretEditKey({ code: "", key: "+" }, SUB_VOL, 0, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "", key: "+" }, SUB_VOL, 0, cell, ctx).fields,
     { volume: 0x21, volumeEff: 3 }, "fine up by 1");
-  assert.deepEqual(interpretEditKey({ code: "", key: "-" }, SUB_VOL, 0, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "", key: "-" }, SUB_VOL, 0, cell, ctx).fields,
     { volume: 0x01, volumeEff: 3 }, "fine down by 1");
   // …and "set" on an empty cell stays empty: Delete must never conjure a
   // "set volume 00" (which would silence the note) out of a blank column.
-  const set = interpretEditKey({ code: "Delete", key: "Delete" }, SUB_VOL, 0, cell, ctx);
+  const set = typeKey({ code: "Delete", key: "Delete" }, SUB_VOL, 0, cell, ctx);
   assert.ok(set && !set.fields, "consumed, no edit");
 });
 
@@ -561,24 +562,24 @@ test("argument digits: fine magnitude is 00..1F and zero clears the cell", () =>
   const cell = new TaudPlayData();
   cell.volume = 0x20 | 0x1f; cell.volumeEff = 3;  // fine up by $1F
   // high digit carries bit 4 only — 2..F all read as 1, keeping 00..1F
-  assert.deepEqual(interpretEditKey({ code: "Digit0", key: "0" }, SUB_VOL, 1, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "Digit0", key: "0" }, SUB_VOL, 1, cell, ctx).fields,
     { volume: 0x20 | 0x0f, volumeEff: 3 });
-  assert.deepEqual(interpretEditKey({ code: "KeyF", key: "f" }, SUB_VOL, 1, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "KeyF", key: "f" }, SUB_VOL, 1, cell, ctx).fields,
     { volume: 0x20 | 0x1f, volumeEff: 3 }, "clamped to 1");
   // low digit
-  assert.deepEqual(interpretEditKey({ code: "Digit3", key: "3" }, SUB_VOL, 2, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "Digit3", key: "3" }, SUB_VOL, 2, cell, ctx).fields,
     { volume: 0x20 | 0x13, volumeEff: 3 });
   // …the direction bit survives every digit edit
   cell.volume = 0x0f; // fine DOWN by $F
-  assert.deepEqual(interpretEditKey({ code: "Digit2", key: "2" }, SUB_VOL, 2, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "Digit2", key: "2" }, SUB_VOL, 2, cell, ctx).fields,
     { volume: 0x02, volumeEff: 3 }, "still a fine down");
   // typing the magnitude down to zero clears the cell like $C0 would
   cell.volume = 0x20 | 0x10;
-  assert.deepEqual(interpretEditKey({ code: "Digit0", key: "0" }, SUB_VOL, 1, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "Digit0", key: "0" }, SUB_VOL, 1, cell, ctx).fields,
     { volume: 0, volumeEff: 3 }, "fine slide of zero = the no-op sentinel");
   // a set/slide argument keeps its full 6-bit range
   cell.volume = 0x00; cell.volumeEff = 0;
-  assert.deepEqual(interpretEditKey({ code: "Digit3", key: "3" }, SUB_VOL, 1, cell, ctx).fields,
+  assert.deepEqual(typeKey({ code: "Digit3", key: "3" }, SUB_VOL, 1, cell, ctx).fields,
     { volume: 0x30, volumeEff: 0 });
 });
 
@@ -634,18 +635,18 @@ test("note column: a three-row keymap leaves every sentinel where it was", () =>
   const cell = new TaudPlayData();
   const threeRow = { ...ctx, keymap: normaliseKeymap({ rows: ["N", "Q", "A"], x: 1, y: 10 }) };
   for (const [code, note] of [["KeyZ", 1], ["KeyX", 2], ["KeyC", 3], ["KeyV", 4], ["KeyB", 0x10]]) {
-    const a = interpretEditKey({ code, key: code.slice(-1).toLowerCase() }, SUB_NOTE, 0, cell, threeRow);
+    const a = typeKey({ code, key: code.slice(-1).toLowerCase() }, SUB_NOTE, 0, cell, threeRow);
     assert.equal(a.fields.note, note, code);
     assert.equal(a.jamNote, undefined, `${code} is inserted, not auditioned`);
   }
-  assert.equal(interpretEditKey({ code: "Period", key: "." }, SUB_NOTE, 0, cell, threeRow).fields.note, 0);
+  assert.equal(typeKey({ code: "Period", key: "." }, SUB_NOTE, 0, cell, threeRow).fields.note, 0);
 });
 
 test("note column: a Z-row keymap turns the sentinel keys into notes", () => {
   const cell = new TaudPlayData();
   const c = { ...ctx, keymap: zRowMap };
   for (const code of ["KeyZ", "KeyX", "KeyC", "KeyV", "KeyB", "Period"]) {
-    const a = interpretEditKey({ code, key: "x" }, SUB_NOTE, 0, cell, c);
+    const a = typeKey({ code, key: "x" }, SUB_NOTE, 0, cell, c);
     assert.ok(a.fields.note >= 0x20, `${code} plays a pitch, not a sentinel`);
     assert.equal(a.jamNote, a.fields.note, `${code} auditions what it writes`);
   }
@@ -655,23 +656,23 @@ test("note column: a Z-row keymap moves the sentinels onto Shift", () => {
   const cell = new TaudPlayData();
   const c = { ...ctx, keymap: zRowMap };
   for (const [code, note] of [["KeyZ", 1], ["KeyX", 2], ["KeyC", 3], ["KeyV", 4], ["KeyB", 0x10]]) {
-    const a = interpretEditKey({ code, key: "x", shiftKey: true }, SUB_NOTE, 0, cell, c);
+    const a = typeKey({ code, key: "x", shiftKey: true }, SUB_NOTE, 0, cell, c);
     assert.equal(a.fields.note, note, `Shift+${code}`);
     assert.equal(a.jamNote, undefined, "still inserted, not auditioned");
   }
   // The interrupt keeps its "don't advance" rule wherever it is reached from.
-  assert.ok(!interpretEditKey({ code: "KeyB", key: "b", shiftKey: true }, SUB_NOTE, 0, cell, c).advanceRow);
+  assert.ok(!typeKey({ code: "KeyB", key: "b", shiftKey: true }, SUB_NOTE, 0, cell, c).advanceRow);
   // Shift on a three-row map changes nothing — the keys never moved.
-  const plain = interpretEditKey({ code: "KeyX", key: "x", shiftKey: true }, SUB_NOTE, 0, cell, ctx);
+  const plain = typeKey({ code: "KeyX", key: "x", shiftKey: true }, SUB_NOTE, 0, cell, ctx);
   assert.equal(plain.fields.note, 2);
 });
 
 test("note column: Delete is never relocated, and the backtick is never a note", () => {
   const cell = new TaudPlayData();
   for (const c of [ctx, { ...ctx, keymap: zRowMap }]) {
-    assert.equal(interpretEditKey({ code: "Backquote", key: "`" }, SUB_NOTE, 0, cell, c), null);
+    assert.equal(typeKey({ code: "Backquote", key: "`" }, SUB_NOTE, 0, cell, c), null);
     assert.deepEqual(
-      interpretEditKey({ code: "Delete", key: "Delete" }, SUB_NOTE, 0, cell, c).fields,
+      typeKey({ code: "Delete", key: "Delete" }, SUB_NOTE, 0, cell, c).fields,
       { note: 0, instrment: 0 },
     );
   }
@@ -680,7 +681,7 @@ test("note column: Delete is never relocated, and the backtick is never a note",
 test("note column: the Quote key writes whatever it is configured to", () => {
   const cell = new TaudPlayData();
   const press = (quoteKey) =>
-    interpretEditKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, quoteKey });
+    typeKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, quoteKey });
   assert.equal(press("off").fields.note, 0x0001);
   assert.equal(press("cut").fields.note, 0x0002);
   assert.equal(press("fade").fields.note, 0x0003);
@@ -690,9 +691,9 @@ test("note column: the Quote key writes whatever it is configured to", () => {
   assert.ok(press("cut").advanceRow, "it behaves like the sentinel it writes");
   assert.equal(press("cut").jamNote, undefined, "inserted, not auditioned");
   // The default applies when nothing was configured, under any keymap.
-  assert.equal(interpretEditKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, ctx).fields.note, 0x0002);
+  assert.equal(typeKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, ctx).fields.note, 0x0002);
   assert.equal(
-    interpretEditKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap }).fields.note,
+    typeKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap }).fields.note,
     0x0002,
     "no keymap can claim Quote, which is the point of it",
   );
@@ -700,13 +701,13 @@ test("note column: the Quote key writes whatever it is configured to", () => {
 
 test("note column: Shift+Quote is a slot of its own (item 425)", () => {
   const cell = new TaudPlayData();
-  const shift = (c) => interpretEditKey({ code: "Quote", key: '"', shiftKey: true }, SUB_NOTE, 0, cell, c);
+  const shift = (c) => typeKey({ code: "Quote", key: '"', shiftKey: true }, SUB_NOTE, 0, cell, c);
   assert.equal(shift(ctx).fields.note, 0x0001, "key-off out of the box");
   assert.equal(shift({ ...ctx, keymap: zRowMap }).fields.note, 0x0001, "under a Z-row keymap as well");
   assert.equal(shift({ ...ctx, quoteKey: "fade", shiftQuoteKey: "fastfade" }).fields.note, 0x0004);
   assert.equal(shift({ ...ctx, shiftQuoteKey: "none" }), null);
   assert.equal(
-    interpretEditKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, shiftQuoteKey: "fade" }).fields.note,
+    typeKey({ code: "Quote", key: "'" }, SUB_NOTE, 0, cell, { ...ctx, shiftQuoteKey: "fade" }).fields.note,
     0x0002, "the unshifted key keeps its own setting",
   );
 });
@@ -721,7 +722,7 @@ test("note column: a deg keymap enters the tuning's own degrees", () => {
   // Ten adjacent keys, ten ADJACENT degrees of 41 — the thing the old
   // semitone-snapping keyboard could not do.
   const notes = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon"]
-    .map((code) => interpretEditKey({ code, key: "a" }, SUB_NOTE, 0, cell, c).fields.note);
+    .map((code) => typeKey({ code, key: "a" }, SUB_NOTE, 0, cell, c).fields.note);
   assert.deepEqual(notes, p41.table.slice(0, 10).map((off) => MIDDLE_C + off));
 });
 
@@ -731,14 +732,14 @@ test("a strip cap is the cap's own piano key, whatever the Z row is doing", () =
   const cell = new TaudPlayData();
   // Under a four-row map X is a note (its cut sentinel moved to Shift+X), and
   // the cap must reach the note — the strip never sends Shift.
-  const a = interpretEditKey(capKey("KeyX"), SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap });
+  const a = typeKey(capKey("KeyX"), SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap });
   assert.ok(a.fields.note >= 0x20, "a pitch, not the cut sentinel");
   assert.equal(a.jamNote, a.fields.note, "auditions what it writes");
   assert.equal(a.fields.instrment, ctx.currentInst, "stamps the current instrument");
   assert.ok(a.advanceRow, "and steps like a key");
   // The grids send a cap with raw hex OFF whatever the column shows, so D is
   // the note it plays, not the digit $D shifted into the note word.
-  const d = interpretEditKey(capKey("KeyD"), SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap, rawHex: false });
+  const d = typeKey(capKey("KeyD"), SUB_NOTE, 0, cell, { ...ctx, keymap: zRowMap, rawHex: false });
   assert.ok(d.fields.note >= 0x20, "D is a note");
   assert.equal(capKey("KeyA").repeat, false, "never an autorepeat, which the piano swallows");
 });
@@ -795,8 +796,8 @@ test("the effect column takes the controller commands' symbols (item 422)", () =
   const cell = { note: 0, instrment: 0, volume: 0, volumeEff: 3, pan: 0, panEff: 3, effect: 0, effectArg: 0, effect2: 0, effectArg2: 0 };
   const ctx = { octave: 4, inst: 1, noteFor: () => 0 };
   for (const [key, op] of [["!", 0xa1], ["#", 0xa3], ["$", 0xa4], ["%", 0xa5], [":", 0xba], ["@", 0xc0], ["^", 0xde], ["/", 0xaf]]) {
-    assert.deepEqual(interpretEditKey({ code: "Digit1", key }, SUB_FX_OP, 0, cell, ctx),
+    assert.deepEqual(typeKey({ code: "Digit1", key }, SUB_FX_OP, 0, cell, ctx),
       { fields: { effect: op }, advanceNib: true }, key);
   }
-  assert.equal(interpretEditKey({ code: "Digit7", key: "&" }, SUB_FX_OP, 0, cell, ctx), null);
+  assert.equal(typeKey({ code: "Digit7", key: "&" }, SUB_FX_OP, 0, cell, ctx), null);
 });

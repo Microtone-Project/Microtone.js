@@ -201,6 +201,67 @@
         log(`reorder handles: ${grips} on operators, ${wordGrips} on words: ` +
           ok(grips === 4 && wordGrips === iv.panel.querySelectorAll(".fm-word").length));
 
+        // ── a row wraps to the pane's width (components/entrytable.js) ──
+        win.document.querySelector('#tabs button[data-view="instruments"]').click(); // measured, so on screen
+        const widthWas = frame.style.width;
+        const near = (a, b) => Math.abs(a - b) <= 2;
+        const box = (e) => e.getBoundingClientRect();
+        const laid = async (px) => {
+          frame.style.width = `${px}px`;
+          await new Promise((r) => setTimeout(r, 200));
+          const table = iv.panel.querySelector(".entry-table");
+          const ths = [...table.querySelectorAll("th")], trs = [...rackRows()];
+          return {
+            rowH: Math.round(box(trs[0]).height), head: box(ths[1]).height > 0,
+            // each field under its heading, the last column having none
+            under: ths.slice(0, -1).every((h, k) => trs.every((r) => near(box(h).left, box(r.children[k]).left))),
+            same: trs.every((r) => [...r.children].every((c, k) => near(box(c).left, box(trs[0].children[k]).left))),
+            fits: trs.every((r) => [...r.children].every((c) => box(c).right <= box(table).right + 1)),
+            // the grid: a column's two fields on one edge, the name as tall as both lines
+            columns: [[".mixCell", ".velCell"], [".detCell", ".rngCell"]].every(([a, b]) => trs.every((r) =>
+              near(box(r.querySelector(a)).left, box(r.querySelector(b)).left))),
+            // Fixed before its field, and the two as wide as the range's two ends
+            pitch: trs.every((r) => box(r.querySelector(".meta-fixed")).right <= box(r.querySelector(".detCell .mt-spin")).left &&
+              near(box(r.querySelector(".meta-det-ann")).left, box(r.querySelector(".meta-rng-ann")).left)),
+            nameMiddle: trs.every((r) => { const n = box(r.querySelector(".nameCell")), l = box(r);
+              return near(n.top + n.height / 2, l.top + l.height / 2); }),
+            // the hairline inside an entry: between its two lines, and from the fields on
+            hairline: trs.every((r) => {
+              const line = win.getComputedStyle(r, "::after"), y = box(r.querySelector(".mixCell")).bottom;
+              return line.content !== "none" && parseFloat(line.borderTopWidth) === 1 &&
+                line.borderTopColor !== win.getComputedStyle(r).borderBottomColor && y < box(r.querySelector(".velCell")).top;
+            }),
+            clipped: [...table.querySelectorAll("input:not([type=range])")].filter((i) => i.scrollWidth > i.clientWidth).length,
+            captions: trs[0].querySelectorAll("td[data-label]").length,
+          };
+        };
+        const roomy = await laid(2400), usual = await laid(1280), narrow = await laid(1000), sliver = await laid(640);
+        log(`a roomy pane: one line under the heading ${JSON.stringify(roomy)}: ` +
+          ok(roomy.head && roomy.under && roomy.fits && roomy.rowH < 45));
+        log(`the usual one: two on a grid, each field still under its heading ${JSON.stringify(usual)}: ` +
+          ok(usual.head && usual.under && usual.same && usual.fits && usual.columns && usual.pitch && usual.hairline && usual.nameMiddle &&
+             !usual.clipped && usual.rowH > 60 && usual.rowH < 90));
+        log(`a narrow one: captions for the heading ${JSON.stringify(narrow)}: ` +
+          ok(!narrow.head && narrow.same && narrow.fits && narrow.columns && narrow.pitch && narrow.hairline && !narrow.clipped && narrow.captions === 5));
+        log(`and a sliver: one field a line, none cut ${JSON.stringify(sliver)}: ` + ok(sliver.same && sliver.fits && !sliver.clipped));
+        // …and a drag goes by a row's height, though the grip is on its first line
+        {
+          const gripY = (r) => { const b = box(rackRows()[r].querySelector(".drag-grip")); return b.top + b.height / 2; };
+          const order = () => doc.instruments[slot].metaLayers.map((l) => l.mixOctet * 4096 + l.instIdx).join();
+          const was = order().split(","), from = gripY(0), to = gripY(2) + 2;
+          const ptr = (type, y, on) => on.dispatchEvent(new win.PointerEvent(type, {
+            bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, clientX: 10, clientY: y }));
+          ptr("pointerdown", from, rackRows()[0].querySelector(".drag-grip"));
+          for (let k = 1; k <= 8; k++) ptr("pointermove", from + (to - from) * k / 8, win.document.body);
+          ptr("pointerup", to, win.document.body);
+          was.splice(2, 0, ...was.splice(0, 1));
+          log(`a wrapped row let go beside row 2's handle is row 2: ${ok(order() === was.join())}`);
+          store.undo.undo();
+          iv.renderPanel();
+        }
+        frame.style.width = widthWas;
+        await new Promise((r) => setTimeout(r, 200));
+
         // ── a fixed-frequency operator (the DX7's FIXED mode) ──
         const fixedBtn = (r) => rackRows()[r].querySelector(".detCell button.meta-fixed");
         const detIn = (r) => rackRows()[r].querySelector(".detCell input");

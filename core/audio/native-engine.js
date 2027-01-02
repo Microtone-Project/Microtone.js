@@ -118,6 +118,8 @@ export function lowerCommand(m) {
     case CMD.SET_CUE_POSITION: return low([m.pos | 0]);
     case CMD.SET_TRACKER_ROW: return low([m.row | 0]);
     case CMD.CHASE_TRACKER_ROW: return low([m.cue | 0, m.row | 0]);
+    case CMD.PLAY_ROW:
+      return low([m.cue | 0, m.row | 0, m.bpm | 0, m.tickRate | 0, m.globalVolume | 0, m.mixingVolume | 0, m.alone ? 1 : 0]);
     case CMD.JAM_NOTE: return low([m.voice | 0, m.note | 0, m.inst | 0, m.audition ? 1 : 0]);
     case CMD.JAM_EFFECTOR: return low([m.voice | 0, m.inst | 0, m.vol ?? -1, m.letter | 0, m.arg | 0], [m.note]);
     case CMD.JAM_SAMPLE: return low([m.voice | 0, m.note | 0], [], [bytesOf(engineJamSampleSpec(m.spec))]);

@@ -7,8 +7,15 @@
 // (SEL_FINE-0 no-ops), everything else zero — NOT all-zero (that is a real
 // "set volume 0" command). Overwrite-paste of an empty source cell therefore
 // blanks the destination, which is the standard tracker paste semantic.
-// Porous paste (Shift+Ctrl+V) is the other one: a source column still holding
-// exactly those blank bytes is a hole, and the destination shows through it.
+// The other ways to paste (`mode`, pasteColumns below):
+//   "porous"  a source column still holding exactly those blank bytes is a
+//             hole, and the destination shows through it
+//   "mix"     only into cells with nothing in them at all
+//   "fill"    only into columns with nothing in them, whatever else the cell has
+//   "insert"  what is there is pushed down first, to make room (insertPasteRows)
+// "mix" and then "fill" is Impulse Tracker's Alt+M pressed once and again,
+// "fill" OpenMPT's mix paste, "insert" the one's Alt+P and the other's
+// Ctrl+Alt+V. The Cues view has the same four over its cue words.
 
 /** Bytes per cell for a block: format version 3's cell is twice as wide. */
 export function cellSize(wide) { return wide ? 16 : 8; }
@@ -181,4 +188,44 @@ export function filledCols(src, cols) {
   const empty = emptyCellBytes(wide);
   return cols.filter((col) =>
     (table[col] ?? []).some(([b, mask]) => (src[b] & mask) !== (empty[b] & mask)));
+}
+
+export const EVERY_COL = [0, 1, 2, 3, 4, 5];
+
+/** Which of the block's columns `cols` a paste writes over the cell `dest`
+ *  from `src` (both raw bytes): none where the cell is left alone. */
+export function pasteColumns(mode, src, dest, cols) {
+  switch (mode) {
+    case "porous": return filledCols(src, cols);
+    case "mix": return filledCols(dest, EVERY_COL).length ? [] : filledCols(src, cols);
+    case "fill": {
+      const taken = filledCols(dest, cols);
+      return filledCols(src, cols).filter((c) => !taken.includes(c));
+    }
+    default: return cols;
+  }
+}
+
+/**
+ * One lane of an inserting paste, as the writes setCellsBytesOp takes: `rows`
+ * (the block's, as bytes) go in at `row` of pattern `pat`, and the music under
+ * them moves down by as many. `cells` is the pattern; what is pushed past its
+ * 64th row is lost, as Insert's is (rowshift.js).
+ *
+ * A block of some columns pushes those alone: volumes make room for volumes,
+ * and the notes beside them stay. One of whole cells pushes whole cells, a
+ * second effect that is hidden and so not in the block included, or it would
+ * stay behind beside other music.
+ */
+export function insertPasteRows(cells, pat, row, rows, cols, wide) {
+  const bytes = cells.map((c) => cellToBytes(c, wide));
+  const empty = emptyCellBytes(wide);
+  const push = [0, 1, 2, 3, 4].every((c) => cols.includes(c)) ? EVERY_COL : cols;
+  const writes = [];
+  for (let r = row; r < cells.length; r++) {
+    const at = r - row;
+    const out = overlayCols(Uint8Array.from(bytes[r]), at < rows.length ? empty : bytes[r - rows.length], push, wide);
+    writes.push({ pat, row: r, bytes: at < rows.length ? overlayCols(out, rows[at], cols, wide) : out });
+  }
+  return writes;
 }

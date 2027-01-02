@@ -37,7 +37,7 @@ import { MasterStrip } from "./views/masterstrip.js";
 import { SplitView, VIEWS, MAX_PANES } from "./splitview.js";
 import { JamKeyboard } from "./jam.js";
 import { InstLookup } from "./instlookup.js";
-import { SUB_NOTE, gridStepRow } from "./edit.js";
+import { gridStepRow } from "./edit.js";
 import { CELL_MODES, CELLS_MINI } from "./narrowcell.js";
 import { CommandPalette } from "./palette.js";
 import { FindBar } from "./findbar.js";
@@ -45,6 +45,9 @@ import { setCellOp } from "../doc/ops.js";
 import { emptyPatternBytes } from "../doc/patterntools.js";
 import { hex2 } from "./notenames.js";
 import { showHelp } from "./popups/help.js";
+import { createKeyboard } from "./keyboard.js";
+import { shortcutStore, setShortcutNames } from "./shortcutstore.js";
+import { commandName, groupName, keyText } from "./shortcutnames.js";
 import { showAbout } from "./popups/about.js";
 import { showAgreement } from "./popups/agreement.js";
 import { AGREEMENTS, checkAgreement, cookieRecord, fileRecord } from "../../core/docs/agreement.js";
@@ -69,13 +72,13 @@ import { setShowInstrumentLibrary } from "./instlibrary.js";
 import { resolveBanks, rememberBank } from "./adlibbank.js";
 import { decodeHandoff, handoffArmed } from "./handoff.js";
 import { presetForNotation } from "../../core/tuning/pitchtables.js";
-import { keymapClaimsZRow } from "./keymap.js";
 import { KeymapLibrary } from "./keymaplib.js";
 import { KeymapBar } from "./keymapbar.js";
 import { followWindowFocus } from "./windowfocus.js";
+import { holdNativeMenu } from "./nativemenu.js";
 import { initTheme, applyTheme, onThemeChange, currentTheme, isThemeName, WARMTH } from "./theme.js";
 import { initZoom, onZoomChange, setUiZoom, holdBrowserZoom } from "./zoom.js";
-import { initI18n, applyDom, t, changeLang, onLangChange } from "./i18n.js";
+import { initI18n, applyDom, t, changeLang, onLangChange, setKeyNamer } from "./i18n.js";
 import { startTopbar, writeText, audioBadge } from "./topbar.js";
 import { escapeNonAscii, unescapeName } from "../../core/format/names.js";
 import { ZSTD_LEVEL_SAVE, ZSTD_LEVEL_AUTOSAVE } from "../../core/format/zstd.js";
@@ -96,6 +99,9 @@ initTheme(); // before any canvas paints (saved choice ?? OS preference)
 followWindowFocus();
 initZoom();  // …and before anything measures itself: the factor scales the layout
 holdBrowserZoom(); // the browser's own touch zoom stays off: the UI scale in Settings is the zoom
+holdNativeMenu();  // …and its right-click menu, but for text
+let pianoLayout = () => null; // …once there is a store to ask
+setKeyNamer((id) => keyText(shortcutStore.current, id, pianoLayout())); // "{key:undo}" in a string
 await initI18n(); // strings before any UI is built
 applyDom(); // translate the static index.html chrome
 const refitTopbar = startTopbar(document.getElementById("topbar")); // one line or two
@@ -630,23 +636,14 @@ function refreshInstName() {
 
 /** Contextual status-bar hint (item 78): text follows the active view — and,
  *  on the grid views, the record mode. No doc → a "get started" prompt. */
-/** "status.hint.<view>Rec", or its Shift-sentinel variant under a Z-row map. */
-function recHintKey(view) {
-  return keymapClaimsZRow(store.keymap)
-    ? `status.hint.${view}RecZ`
-    : `status.hint.${view}Rec`;
-}
-
 function updateHint() {
   const el = $("stHint");
   if (!el) return;
   let key = "status.hint"; // generic / no-doc prompt
   if (store.doc || store.view === "files" || store.view === "motif" || store.view === "settings") {
     switch (store.view) {
-      // A layout that has claimed the bottom row moves the sentinels onto
-      // Shift, so the hint that names them has to say the same thing.
-      case "timeline": key = store.record ? recHintKey("timeline") : "status.hint.timeline"; break;
-      case "pattern":  key = store.record ? recHintKey("pattern") : "status.hint.pattern"; break;
+      case "timeline": key = store.record ? "status.hint.timelineRec" : "status.hint.timeline"; break;
+      case "pattern":  key = store.record ? "status.hint.patternRec" : "status.hint.pattern"; break;
       case "cues": key = "status.hint.cues"; break;
       case "samples": key = "status.hint.samples"; break;
       case "instruments": key = "status.hint.instruments"; break;
@@ -1111,7 +1108,7 @@ const WELCOME_HOOKS = {
   importMidi: () => importMidiInteractive(),
   openRecent: async (path) => loadPath(path, await opfs.read(path)),
   browseFiles: () => showView("files"),
-  help: () => showHelp(),
+  help: () => showHelp(store.keymap),
   openDemo: (entry) => loadDemo(entry),
 };
 
@@ -1511,6 +1508,22 @@ async function playFrom(cue, row) {
   store.audio.play(0);
 }
 
+/** Hear one row by itself, its notes ringing on after it (engine spec §15.2).
+ *  `scratch`: the bytes of a cue that is no part of the song, put at `cue`. */
+async function playRow({ cue, row, scratch = null }) {
+  if (!store.doc) return;
+  scrubbing = false;
+  await ensureAudio();
+  const audio = store.audio, song = store.song;
+  store.sync.flushPatterns();
+  // (the song's own playing first, with what of it is already on its way out)
+  if (audio.isPlaying() && !audio.isRowAlone()) audio.stop(0);
+  if (scratch) audio.uploadCue(cue, scratch);
+  audio.playRow(0, cue, row, {
+    bpm: song.bpm, tickRate: song.tickRate > 0 ? song.tickRate : 6, globalVolume: song.globalVolume, mixingVolume: song.mixingVolume,
+  }, scratch !== null);
+}
+
 /** Where a "play from cue"/"play from cursor" starts, honouring the active
  *  view. The Cues view drives its OWN row cursor (item 39) — the Timeline
  *  cursor doesn't move while you navigate cues, so playing from the Timeline
@@ -1581,7 +1594,7 @@ $("reloadBtn").addEventListener("click", async () => {
 });
 
 // ── on-screen help (mirrors the '?' key; works regardless of view/doc) ──
-$("helpBtn").addEventListener("click", () => showHelp());
+$("helpBtn").addEventListener("click", () => showHelp(store.keymap));
 
 // ── UI scale (items 198.4, 510: chosen in Settings) ──
 // The browser's own Ctrl+± cannot be driven from a page, so this is the app
@@ -1619,6 +1632,24 @@ onLangChange(() => {
   updateStatus();
   refitTopbar();
 });
+
+// ── the keyboard shortcuts (chosen in Settings) ──
+// Every string that names a key is written again; the Settings tab, which the
+// change came from, draws its own.
+pianoLayout = () => store.keymap;
+setShortcutNames(() => ({ nameOf: commandName, groupOf: groupName }));
+function relabelKeys() {
+  applyDom();
+  split.refresh();
+  refreshToolbox();
+  eachView("pattern", (v) => v.buildBar());
+  palette.refresh();
+  eachOpenView("instruments", (v) => v.refresh());
+  updateStatus();
+  refitTopbar();
+}
+shortcutStore.onChange((s) => { store.shortcuts = s; relabelKeys(); });
+store.on("keymap", updateHint); // a layout that plays M as a note leaves Shift+M to mute
 
 // ── the theme (chosen in Settings) ──
 // The Warmth edition announces itself every time it is switched on, the way
@@ -2010,10 +2041,7 @@ function scrubFrame() {
   if (performance.now() > scrubUntil) endScrub();
 }
 $("scrubLamp").addEventListener("click", () => setScrub(!store.scrub));
-const NAV_CODES = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-  "PageUp", "PageDown", "Home", "End"]);
-
-// Shift+Alt+↑/↓ walks the layouts in the Keymap tab's order and wraps round.
+// Two keys walk the layouts in the Keymap tab's order and wrap round.
 // Remembering where the walk stood matters because a saved layout may share
 // its name with a built-in it shadows, and looking the name up would land on
 // the built-in every time and never get past it.
@@ -2028,76 +2056,6 @@ function stepKeymap(dir) {
   keymapLib.setActive(list[i].spec);
 }
 
-/**
- * The modified arrow keys. Four families, one modifier each:
- *   Alt          the keyboard: ←/→ instrument, ↑/↓ octave
- *   Shift+Alt    the keyboard, finer: ←/→ transpose by a step, ↑/↓ layout
- *   Ctrl         the music: nudge the selection or the cursor's column —
- *                ←/→ by a degree (1 for a number), ↑/↓ by a period (16)
- *   Shift+Ctrl   navigation: ←/→ a lane, ↑/↓ a beat; with Alt as well,
- *                four lanes and a whole cue (a pattern, in Patterns)
- * Shift alone is the block selection and belongs to the views. Returns true
- * when the chord did something.
- */
-function arrowChord(e) {
-  const mod = e.ctrlKey || e.metaKey, alt = e.altKey, shift = e.shiftKey;
-  const horiz = e.code === "ArrowLeft" || e.code === "ArrowRight";
-  // A value or a pitch goes UP to the right and upward…
-  const up = e.code === "ArrowRight" || e.code === "ArrowUp" ? 1 : -1;
-  // …while the cursor goes FORWARD to the right and downward.
-  const fwd = e.code === "ArrowRight" || e.code === "ArrowDown" ? 1 : -1;
-  if (!mod) {
-    if (!alt) return false;
-    if (!shift) {
-      if (horiz) stepCurrentInst(up);
-      else { jam.octaveDelta(up); store.emit("octave"); }
-    } else if (horiz) {
-      jam.transposeDelta(up);
-      store.emit("octave");
-    } else {
-      stepKeymap(fwd);
-    }
-    return true;
-  }
-  const view = store.view;
-  if (!shift) {
-    if (alt) return false;
-    if (view === "timeline" || view === "pattern") {
-      viewNamed(view).nudge(up, !horiz);
-      return true;
-    }
-    // Cues holds pattern numbers, not music, so its Ctrl+←/→ keeps widening a
-    // column selection by one lane — to the other command word on a Cmd column.
-    if (view === "cues" && horiz) {
-      viewNamed("cues").extendColumn(fwd);
-      return true;
-    }
-    return false;
-  }
-  const lanes = fwd * (alt ? 4 : 1);
-  const extend = store.selMode; // selection mode: every jump grows the block
-  if (view === "timeline") {
-    const tl = viewNamed("timeline");
-    if (horiz) extend ? tl.extendSelection(0, lanes) : tl.moveCursor(0, lanes);
-    else tl.jumpGrid(fwd, alt, extend);
-    return true;
-  }
-  if (view === "pattern") {
-    const pat = viewNamed("pattern");
-    // A block cannot span two columns (each is its own pattern), so the
-    // column step has nothing to extend into and stays put.
-    if (horiz) { if (!extend) pat.stepPane(lanes); }
-    else if (alt) pat.jumpPattern(fwd, extend);
-    else pat.jumpBeat(fwd, extend);
-    return true;
-  }
-  if (view === "cues" && horiz) {
-    const cues = viewNamed("cues");
-    extend ? cues.extendSelection(0, lanes) : cues.moveCursor(0, lanes);
-    return true;
-  }
-  return false;
-}
 // Live tempo and speed tweaks (device only — a T or an A effect can still
 // override them, and the next play sets out from the song's own).
 onWheelCtl("bpmCtl", (dir) => {
@@ -2249,7 +2207,7 @@ const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform ?? navig
 /** The key belongs to a dialog: typed inside one, or typed while a modal one is
  *  up. The second case matters because focus can fall out of a dialog onto
  *  <body> (an element moved in the DOM loses it), and a key aimed at <body>
- *  would otherwise reach the grids and the piano — and the Escape branch below
+ *  would otherwise reach the grids and the piano — and the Escape shortcut
  *  calls preventDefault, which stops the dialog closing. Everything outside a
  *  modal dialog is inert, so nothing else can want those keys. */
 function inDialog(e) {
@@ -2261,405 +2219,28 @@ function isTypingTarget(el) {
     el?.isContentEditable === true;
 }
 
-/** Every key the app takes — and a control surface's arrows and chords, which
- *  arrive here as stand-ins (surfaceKey). */
-function onKeyDown(e) {
-  // Alt+←/→ are the keyboard's instrument keys, and the browser's Back and
-  // Forward — which would throw the whole session away mid-edit. Refused up
-  // front, before any guard below can return early, so not even an open
-  // dialog or an empty workspace lets one through. The exception is a text
-  // field on a Mac, where Option+←/→ is the word jump (and not navigation).
-  if (e.altKey && !e.ctrlKey && !e.metaKey &&
-      (e.code === "ArrowLeft" || e.code === "ArrowRight") &&
-      !(IS_MAC && isTypingTarget(e.target))) {
-    e.preventDefault();
-  }
-  // Save works anywhere, any time (item 47.4): before the input/dialog and
-  // no-doc guards below, so a focused field or open modal can't swallow it.
-  if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-    e.preventDefault();
-    if (store.doc) viewNamed("files").save();
-    return;
-  }
-  // Firefox binds "/" to Quick Find and "'" to Quick Find (links only), and
-  // both fire the moment the key is pressed — so a stray "/" while editing puts
-  // a search box over the tracker and swallows everything typed after it. They
-  // are the app's keys: "'" is the user-definable sentinel (item 187) and "/"
-  // is a piano key under any layout that claims the bottom row. Suppressed
-  // unconditionally rather than only when a layout happens to claim them,
-  // because a key that steals focus on some layouts and not others is worse
-  // than one that never works. Tested on e.key (what the browser acts on) as
-  // well as e.code (what a keymap binds), and left alone under a modifier so
-  // the browser's own Ctrl chords still work.
-  //
-  // NOT returning: the key still has to reach the handlers below — Shift+/ is
-  // the "?" help popup, and "/" is a note on a Z-row layout.
-  if ((e.key === "/" || e.key === "'" || e.code === "Slash" || e.code === "Quote") &&
-      !e.ctrlKey && !e.metaKey && !e.altKey &&
-      !isTypingTarget(e.target) && !inDialog(e)) {
-    e.preventDefault();
-  }
-  if (!store.doc) {
-    // The welcome screen (F1) and the File tab (F9) stay reachable before
-    // anything is loaded — and so does the way back (item 104.1). So does the
-    // Motif tab (Shift+F7): a program is how a song can begin. The Calculator
-    // (Shift+F6) needs no song at all.
-    if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target) || inDialog(e)) return;
-    const tab = { F1: "timeline", F9: "files" }[e.code] ?? (e.shiftKey ? { F6: "calculator", F7: "motif" }[e.code] : undefined);
-    if (tab) { e.preventDefault(); showTab(tab); }
-    else if (store.view === "calculator" && viewNamed("calculator").processKey(e)) e.preventDefault();
-    return;
-  }
-  if (isTypingTarget(e.target) || inDialog(e)) return;
-
-  // global chords
-  if ((e.ctrlKey || e.metaKey) && e.key === "z") {
-    e.preventDefault();
-    if (e.shiftKey) store.undo.redo();
-    else store.undo.undo();
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key === "y") {
-    e.preventDefault();
-    store.undo.redo();
-    return;
-  }
-  // Ctrl/Cmd+Enter — play from the cue under the cursor / stop (item 47.1).
-  // Plain Enter (below) keeps playing from the cursor ROW.
-  if ((e.ctrlKey || e.metaKey) && e.code === "Enter") {
-    e.preventDefault();
-    if (store.audio?.isPlaying()) store.audio.stop(0);
-    else playFrom(playCursor().cue, 0);
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key === "g") {
-    e.preventDefault();
-    openGoto();
-    return;
-  }
-  // Ctrl/Cmd+B sets the song's marker on the cursor's row, or clears it there;
-  // Ctrl/Cmd+J goes to it — a control surface's Marker and Nudge, for whoever
-  // has no surface (item 388). Before the grids' own keys, like Goto.
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyB" || e.code === "KeyJ")) {
-    e.preventDefault();
-    if (e.code === "KeyB") toggleMarker();
-    else gotoMarker();
+// The keys themselves, and which of them does what: keyboard.js, shortcuts.js.
+store.shortcuts = shortcutStore.current;
+const keyboard = createKeyboard({
+  store, jam, split, mac: IS_MAC,
+  view: viewNamed, shortcuts: () => store.shortcuts, typing: isTypingTarget, inDialog,
+  viewEnabled, showTab, playFrom, playRow, playCursor, setRecord, setSelMode, setScrub, scrubRow,
+  save: () => viewNamed("files").save(),
+  // on the File tab, whose open folder it goes into
+  saveAs() { showTab("files"); viewNamed("files").saveAs(); },
+  open: openFilePicker, goto: openGoto, find: () => findBar.show(), help: () => showHelp(store.keymap),
+  toggleMarker, gotoMarker, updateStatus, stepInst: stepCurrentInst, stepLayout: stepKeymap, stepEditStep,
+  setEditStep(n) { store.editStep = n; updateStatus(); },
+  cursorCell: () => cursorCellTarget()?.cell ?? null,
+  /** An instrument picked up from a cell becomes the one in hand. */
+  instChosen(inst) {
+    if (!inst) return;
+    jam.currentInst = inst;
     updateStatus();
-    return;
-  }
-  // Ctrl/Cmd+F — the find bar (item 177). Only the two grids have somewhere to
-  // go, so elsewhere the key is left to the browser's own find, which is the
-  // right tool for a DOM view's text.
-  if ((e.ctrlKey || e.metaKey) && e.key === "f") {
-    if (store.view === "timeline" || store.view === "pattern" || store.view === "cues") {
-      e.preventDefault();
-      findBar.show();
-      return;
-    }
-  }
-  // Ctrl/Cmd+A — block-select the whole column (Timeline / Cues: the cursor's
-  // single lane; Patterns: the active pane's pattern). Item 47.5.
-  if ((e.ctrlKey || e.metaKey) && e.key === "a") {
-    const v = selView();
-    if (v?.selectColumn) {
-      e.preventDefault();
-      v.selectColumn();
-      updateStatus();
-      return;
-    }
-  }
-  // Ctrl / Alt / Shift+Ctrl / Shift+Alt with an arrow — see arrowChord.
-  if (e.code?.startsWith("Arrow") && (e.ctrlKey || e.metaKey || e.altKey)) {
-    if (arrowChord(e)) { e.preventDefault(); updateStatus(); }
-    return;
-  }
-  // Shift+Ctrl+V — porous paste: the block's empty cells are holes, so the
-  // target keeps whatever is under them. Shift makes the key "V", so it cannot
-  // reach the plain paste below; both spellings are taken for Caps Lock's sake.
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "V" || e.key === "v")) {
-    const v = selView();
-    if (v) {
-      e.preventDefault();
-      v.paste(true);
-      updateStatus();
-      return;
-    }
-  }
-  // Block clipboard (Timeline / Patterns / Cues): copy / cut / paste.
-  if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "x" || e.key === "v")) {
-    const v = selView();
-    if (v) {
-      e.preventDefault();
-      if (e.key === "c") v.copySelection();
-      else if (e.key === "x") v.cutSelection();
-      else v.paste();
-      updateStatus();
-      return;
-    }
-  }
-  // Envelope clipboard (item 300): Ctrl+C / Ctrl+V on the Instruments view
-  // copy and paste the envelope on screen, as its Copy and Paste buttons do.
-  // Text selected on the page is still the browser's to copy.
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "c" || e.key === "v") &&
-      store.view === "instruments" && !(e.key === "c" && !(window.getSelection()?.isCollapsed ?? true))) {
-    if (viewNamed("instruments")?.envClipboardKey(e.key === "c" ? "copy" : "paste")) {
-      e.preventDefault();
-      return;
-    }
-  }
-  // ` — selection mode on / off (see setSelMode). The key has no other job
-  // on the grids: it used to be key-off, which z (Shift+Z under a layout that
-  // takes the bottom row) and the ' key still cover.
-  if (e.code === "Backquote" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && selView()) {
-    e.preventDefault();
-    setSelMode(!store.selMode);
-    return;
-  }
-  // Ctrl+` — scrub mode on / off (item 389).
-  if (e.code === "Backquote" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-    e.preventDefault();
-    setScrub(!store.scrub);
-    return;
-  }
-  // Escape clears a block selection and ends selection mode; Delete/Backspace
-  // blanks a selected block.
-  if (e.code === "Escape") {
-    const v = selView();
-    const wasSelecting = store.selMode;
-    setSelMode(false);
-    if (v?.hasSelection()) { v.clearSelection(); e.preventDefault(); return; }
-    if (wasSelecting) { e.preventDefault(); return; }
-  }
-  if (e.code === "Delete" || e.code === "Backspace") {
-    const v = selView();
-    if (v?.hasSelection()) { e.preventDefault(); v.deleteSelection(); updateStatus(); return; }
-  }
-  if (e.key === "?" && store.view !== "files") {
-    e.preventDefault();
-    showHelp();
-    return;
-  }
-  // Ctrl+, — the Settings tab (items 336, 412): the key desktop programs
-  // keep for their preferences.
-  if (e.code === "Comma" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && SETTINGS_TAB) {
-    e.preventDefault();
-    showTab("settings");
-    return;
-  }
-  // \ — the context menu at the cursor (item 190). The three grids' menus have
-  // only ever been reachable with the second mouse button, which a touch screen
-  // does not have and a keyboard player should not have to reach for; this is
-  // the same menu, over the cell the cursor is on, and its cells are walked
-  // with the arrows. ContextMenu is the dedicated key some boards carry, and
-  // Shift+F10 the convention everywhere else — all three mean the same thing.
-  if ((e.code === "Backslash" || e.code === "ContextMenu" ||
-       (e.code === "F10" && e.shiftKey)) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const v = selView();
-    if (v?.openMenuAtCursor?.()) { e.preventDefault(); return; }
-  }
-  // Ctrl+Shift+F8 — split the pane the keyboard is in across its half (item
-  // 335); plain F8 below splits a lone pane and closes a split one.
-  if (e.code === "F8" && e.shiftKey && (e.ctrlKey || e.metaKey) && !e.altKey) {
-    e.preventDefault();
-    split.split(split.focus);
-    return;
-  }
-  // (Windows reports AltGr as Ctrl+Alt, and many layouts keep the effect
-  // symbols @ # $ ^ under it: that is typing, not a chord.)
-  const symbol = e.getModifierState?.("AltGraph") && "!#$%@^:".includes(e.key);
-  if ((e.ctrlKey || e.metaKey || e.altKey) && !symbol) return;
-
-  // Selection mode: the plain navigation keys go to the views as their Shift
-  // variants. A stand-in event, because a real one's shiftKey is read-only.
-  if (store.selMode && NAV_CODES.has(e.code) && selView()) {
-    e.preventDefault();
-    const shifted = { code: e.code, key: e.key, repeat: e.repeat, shiftKey: true,
-      ctrlKey: false, metaKey: false, altKey: false };
-    if (store.view === "timeline") timelineNavKey(viewNamed("timeline"), shifted);
-    else if (store.view === "pattern") viewNamed("pattern").processKey(shifted);
-    else if (e.code !== "Home" && e.code !== "End") viewNamed("cues").processKey(shifted);
-    updateStatus();
-    return;
-  }
-
-  // The Calculator takes digits, signs, Enter and Backspace while no field has
-  // the focus: they go to its line.
-  if (store.view === "calculator" && viewNamed("calculator").processKey(e)) { e.preventDefault(); return; }
-
-  switch (e.code) {
-    // Enter — play from the cursor ROW / stop (item 47.1: the keyboard shortcut
-    // deliberately plays from the cursor, not the cue; Ctrl+Enter plays the cue).
-    // Shift+Enter — play from the start / stop. (Ctrl+Enter handled as a chord above.)
-    case "Enter": {
-      e.preventDefault();
-      if (store.audio?.isPlaying()) store.audio.stop(0);
-      else if (e.shiftKey) playFrom(0, 0);
-      else { const p = playCursor(); playFrom(p.cue, p.row); }
-      return;
-    }
-    /* double action: stop playing, or toggle record mode (not both) */
-    // Claimed like Enter: a focused button (tabbed to, or left in the other
-    // pane) must not ALSO be pressed by it on the release (item 337).
-    case "Space": {
-      e.preventDefault();
-      if (store.audio?.isPlaying())
-        store.audio.stop(0);
-      else if (store.view === "cues" && viewNamed("cues").cmdEditable()) {
-        // Space on a Cmd column opens the command popup — over a command block
-        // it fills every word in it. The record toggle is meaningless on the
-        // command words, which hold no digits to type.
-        viewNamed("cues").openCmdEditor();
-      } else
-        setRecord(!store.record);
-      return;
-    }
-    // [ ] — the input step down / up. { } do nothing, deliberately: they are
-    // swallowed rather than left to the jam so a layout can never claim them.
-    case "BracketLeft": case "BracketRight":
-      e.preventDefault();
-      if (!e.shiftKey) stepEditStep(e.code === "BracketLeft" ? -1 : 1);
-      return;
-    // Fn goes to the nth TAB, which is the rule the strip has always followed —
-    // so the Mastering tab (item 178) taking the sixth place moved Project to
-    // F7 and pushed the File tab off the run entirely. It lands on F9 rather
-    // than displacing the split binding below.
-    case "F1": case "F2": case "F3": case "F4": case "F5": case "F6": case "F7": {
-      e.preventDefault();
-      // Shift+F7 is the Motif tab, beside Project: both are about the whole project
-      if (e.code === "F7" && e.shiftKey) showTab("motif");
-      else if (e.code === "F5" && e.shiftKey) showTab("effectors"); // beside the Instruments
-      else if (e.code === "F6" && e.shiftKey) showTab("calculator");
-      else showTab(VIEWS[parseInt(e.code.slice(1), 10) - 1]);
-      return;
-    }
-    // F8 — split the view area in two / close the pane the keyboard is in
-    // (item 148). Shift+F8 walks the keyboard round the panes (Ctrl+Shift+F8,
-    // splitting a half across, is above with the other chords).
-    case "F8": {
-      e.preventDefault();
-      if (e.shiftKey) split.focusNext();
-      else if (split.isSplit) split.close(split.focus);
-      else split.split();
-      return;
-    }
-    // F9 is the File tab (bumped off the Fn run when Mastering took sixth
-    // place); the Keymap tab is the tenth and has no number left, so it sits
-    // on Shift+F9 beside the other tab that configures rather than composes.
-    case "F9": {
-      e.preventDefault();
-      showTab(e.shiftKey ? "keymap" : "files");
-      return;
-    }
-  }
-
-  if (store.view === "cues") {
-    if (viewNamed("cues").processKey(e)) { e.preventDefault(); return; }
-    return;
-  }
-
-  if (store.view === "pattern") {
-    const pat = viewNamed("pattern");
-    if (pat.processKey(e)) { e.preventDefault(); updateStatus(); return; }
-    // jam-only fallback on the note column / when record is off
-    if (!store.record || pat.cursor.sub === SUB_NOTE) {
-      if (jam.down(e.code, e.repeat)) { e.preventDefault(); return; }
-    }
-    return;
-  }
-
-  if (store.view === "calculator") { // its Chords tool names the keys held
-    if (viewNamed("calculator").playsKeys && jam.down(e.code, e.repeat)) e.preventDefault();
-    return;
-  }
-
-  if (store.view === "samples" || store.view === "instruments" || store.view === "effectors") {
-    // Instrument/sample/effector DOM views audition through the piano keys.
-    if (jam.down(e.code, e.repeat)) { e.preventDefault(); return; }
-    return;
-  }
-
-  // The Keymap tab is the one non-grid view that MUST take the piano keys:
-  // pressing a key has to sound it and light its cap. Its own editor keys go
-  // first, then everything the active layout claims falls through to the jam.
-  if (store.view === "keymap") {
-    const km = viewNamed("keymap");
-    if (km.processKey(e)) { e.preventDefault(); return; }
-    if (jam.down(e.code, e.repeat)) {
-      km.onJamKey(e.code);
-      e.preventDefault();
-      return;
-    }
-    return;
-  }
-  // Cues / Mastering / Project / File never jam — piano keys are inert there
-  // (item 24). (Cues returns above; the rest fall through to no-op.)
-  if (store.view === "mastering" || store.view === "project" || store.view === "files") return;
-
-  if (store.view === "timeline") {
-    const timeline = viewNamed("timeline"); // the focused pane's copy
-    if (timelineNavKey(timeline, e)) { e.preventDefault(); return; }
-    switch (e.code) {
-      case "Tab":
-        e.preventDefault();
-        store.cursor.sub = SUB_NOTE;
-        store.cursor.nib = 0;
-        timeline.moveCursor(0, e.shiftKey ? -1 : 1);
-        return;
-      case "Enter": { // pick up the cell's instrument as current
-        e.preventDefault();
-        const target = timeline.cursorCell();
-        if (target && target.cell.instrment !== 0) {
-          jam.currentInst = target.cell.instrment;
-          updateStatus();
-          store.emit("instsel");
-        }
-        return;
-      }
-      // Mute/solo on the cursor lane — navigate mode only, like taut
-      // (in record mode M and N stay piano keys). A keymap that claims the Z
-      // row makes them piano keys in navigate mode too, so they move to Shift
-      // there, the same relocation the note-column sentinels get.
-      case "KeyM":
-      case "KeyN": {
-        if (store.record) break;
-        if (keymapClaimsZRow(store.keymap) && !e.shiftKey) break;
-        e.preventDefault();
-        if (e.code === "KeyM") store.toggleMute(store.cursor.ch);
-        else store.toggleSolo(store.cursor.ch);
-        return;
-      }
-    }
-    if (store.record && timeline.processEditKey(e, jam)) {
-      e.preventDefault();
-      updateStatus();
-      return;
-    }
-    // jam-only fallback: piano keys audition without recording
-    if (!store.record || store.cursor.sub === SUB_NOTE) {
-      if (jam.down(e.code, e.repeat)) { e.preventDefault(); return; }
-    }
-  }
-}
-window.addEventListener("keydown", onKeyDown);
-
-/** The Timeline's navigation keys — arrows, Page, Home/End, with Shift the
- *  block-extending variants. Shared by the dispatch below and selection mode,
- *  which hands it a Shift stand-in. True when the key was one of them. */
-function timelineNavKey(timeline, e) {
-  const ext = e.shiftKey;
-  switch (e.code) {
-    // in scrub mode (item 389) a row the cursor moves onto is heard
-    case "ArrowUp": ext ? timeline.extendSelection(-1, 0) : timeline.moveCursor(-1, 0); if (!ext) scrubRow(store.cursor.row); return true;
-    case "ArrowDown": ext ? timeline.extendSelection(1, 0) : timeline.moveCursor(1, 0); if (!ext) scrubRow(store.cursor.row); return true;
-    case "ArrowLeft": ext ? timeline.extendSelectionSub(-1) : timeline.moveSubCursor(-1); return true;
-    case "ArrowRight": ext ? timeline.extendSelectionSub(1) : timeline.moveSubCursor(1); return true;
-    case "PageUp": ext ? timeline.extendSelection(-16, 0) : timeline.moveCursor(-16, 0); return true;
-    case "PageDown": ext ? timeline.extendSelection(16, 0) : timeline.moveCursor(16, 0); return true;
-    case "Home": ext ? timeline.extendSelection(-1e9, 0) : timeline.moveCursor(-1e9, 0); return true;
-    case "End": ext ? timeline.extendSelection(1e9, 0) : timeline.moveCursor(1e9, 0); return true;
-    default: return false;
-  }
-}
+    store.emit("instsel");
+  },
+});
+keyboard.listen(window);
 
 window.addEventListener("keyup", (e) => {
   // Mirror the keydown guards (chords, focused inputs/dialogs) so a keyup
@@ -2840,14 +2421,15 @@ function linkCues() {
 // ── control surface (item 379) ──
 // A Mackie Control surface (surface.js) drives the app through this host:
 // every strip acts on the lane the cursor is in, the arrows and the jog wheel
-// are the keyboard's own keys and chords (onKeyDown), and the knob and the
+// are the keyboard's own keys and chords (keyboard.js), and the knob and the
 // fader write at the cursor in record mode.
 
-/** Hand onKeyDown a key as though it had been pressed. A modal dialog still
+/** Hand the keyboard a key as though it had been pressed, in the meaning
+ *  Microtone's own shortcuts give it. A modal dialog still
  *  stops it; a focused text field does not, since nobody is typing on the
  *  surface. */
 function surfaceKey(code, { shift = false, ctrl = false, alt = false } = {}) {
-  onKeyDown({
+  keyboard.standIn({
     code, key: code, repeat: false, shiftKey: shift, ctrlKey: ctrl, altKey: alt, metaKey: false,
     target: document.body, preventDefault() {}, stopPropagation() {},
   });

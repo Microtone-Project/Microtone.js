@@ -179,6 +179,13 @@ export function blockToolItems(cols, { wide = false, block = false, render = fal
   return items;
 }
 
+/** The columns a tool asked for by key works on: `col` whatever `cols` are in
+ *  hand (null: those), and of the two effects the second where only it is. */
+export function toolColumn(cols, col) {
+  if (col === null) return cols;
+  return [col === COL_FX && cols.includes(COL_FX2) && !cols.includes(COL_FX) ? COL_FX2 : col];
+}
+
 /** True when `id` is one of the second row's actions. */
 export function isBlockTool(id) {
   return typeof id === "string" &&

@@ -9,7 +9,10 @@
 // Usage: t("files.save")            → looked up in the active language
 //        t("files.deleteAsk", {n})  → "{n}" placeholders substituted
 // A set of forms, "{name}{을/를}", keeps the one that fits the word beside it
-// (core/lang/forms.js).
+// (core/lang/forms.js). "{key:undo}" is the key of a command (shortcuts.js), as
+// the person has it: never write a key a shortcut can change into a string.
+// "{key:stop|stop_or_record}" is that of the first which has one; an aside in
+// brackets whose commands have none, "Stop ({key:stop})", goes with them.
 // Static DOM (index.html) is translated by applyDom(): data-i18n sets
 // textContent, data-i18n-title sets the title attribute.
 //
@@ -138,9 +141,22 @@ export async function changeLang(code) {
   return true;
 }
 
+let keyNamer = null;
+/** `fn(id)` answers the key of a command as the screen shows it, or "". */
+export function setKeyNamer(fn) { keyNamer = fn; }
+
+const KEY = /\{key:([\w|]+)\}/g;
+const ASIDE = /\s*\(([^()]*\{key:[^()]*)\)/g;
+function fillKeys(s) {
+  if (!s.includes("{key:")) return s;
+  const of = (ids) => ids.split("|").reduce((got, id) => got || (keyNamer?.(id) ?? ""), "");
+  const asides = s.replace(ASIDE, (whole, inside) => ([...inside.matchAll(KEY)].some((m) => of(m[1])) ? whole : ""));
+  return asides.replace(KEY, (_, ids) => of(ids) || active["keys.none"] || en["keys.none"]);
+}
+
 /** Translate a key; "{name}" placeholders are substituted from params, and a set of forms by the one that fits. */
 export function t(key, params = null) {
-  let s = chooseForms(active[key] ?? en[key] ?? key, params, activeCode);
+  let s = chooseForms(fillKeys(active[key] ?? en[key] ?? key), params, activeCode);
   if (params) {
     for (const [k, v] of Object.entries(params)) s = s.replaceAll(`{${k}}`, String(v));
   }

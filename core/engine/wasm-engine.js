@@ -821,6 +821,14 @@ export class WasmTaudEngine {
     return this._x.tw_chase_tracker_row(this._e, cue, row) !== 0;
   }
 
+  /** Play one row by itself; its notes ring on after it (engine spec §15.2).
+   *  `start` is the song's own {bpm, tickRate, globalVolume, mixingVolume};
+   *  `alone`, the cue is no part of the song. True when it went on from the
+   *  row played so before it. */
+  playRow(ph, cue, row, start, alone = false) {
+    return this._x.tw_play_row(this._e, cue, row, start.bpm, start.tickRate, start.globalVolume, start.mixingVolume, alone ? 1 : 0) !== 0;
+  }
+
   getFreePlayhead(fallback) { return this.isPlaying(0) ? fallback : 0; }
 
   // ── jam / audition ──

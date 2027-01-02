@@ -402,7 +402,7 @@ export class ControlSurface {
       // Click walks the panes, one way round.
       case "click": h.paneStep(1); return;
       case "transportSolo": h.splitToggle(); return;
-      // navigation: the keyboard's own chords (app.js arrowChord)
+      // navigation: the keyboard's own chords (shortcuts.js, Microtone's own)
       case "channelLeft": case "channelRight":
         h.key(ev.name === "channelLeft" ? "ArrowLeft" : "ArrowRight", { shift: true, ctrl: true });
         return;

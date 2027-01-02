@@ -163,7 +163,7 @@
         await sleep(150);
         const opSlot = decode(slot).model.ops[2].instIdx;
         const heads = [...iv.panel.querySelectorAll(".inst-group-head")].map((h) => h.textContent);
-        check(`Envelope opens operator 2's volume envelope [${heads.join(" | ")}] (envSlot $${iv.envSlot?.toString(16)})`,
+        check(`Envelope opens operator 2's envelopes, the volume first [${heads.join(" | ")}] (envSlot $${iv.envSlot?.toString(16)})`,
           iv.envSlot === opSlot && iv.panel.querySelector(".wave-canvas") !== null &&
           heads.some((h) => /operator 2/.test(h)));
         // An envelope edit lands on the OPERATOR's instrument, not the rack.
@@ -173,6 +173,30 @@
         check("an envelope edit goes to the operator's instrument",
           (store.doc.instruments[opSlot].volEnvLoop & 0x2000) !== 0 && opBefore !== store.doc.instruments[opSlot].volEnvLoop &&
           store.doc.instruments[slot].isFm);
+
+        // ── the four envelopes, a small tab each ──
+        const envTabs = () => [...iv.panel.querySelectorAll(".fm-easy-envtabs button")];
+        const envOn = () => envTabs().find((b) => b.classList.contains("active"))?.textContent;
+        check(`small tabs for the envelopes [${envTabs().map((b) => b.textContent).join(" | ")}]`,
+          envTabs().map((b) => b.textContent).join() === "Vol env,Pan env,Pitch,Filter" && envOn() === "Vol env");
+        envTabs()[3].click();
+        check("Filter shows the operator's filter envelope", envOn() === "Filter" && iv.envSlot === opSlot &&
+          iv.envCanvas.canvas.isConnected && iv.envCanvas.tabDef.role === "filter");
+        [...iv.panel.querySelectorAll(".env-controls button")].find((b) => b.textContent === "Envelope present").click();
+        await sleep(100);
+        const filterOf = (s) => { const i = store.doc.instruments[s];
+          return [i.pfEnvLoop, i.pf2EnvLoop].some((w) => (w & 0x2080) === 0x2080); };
+        check("…which an edit there writes, and the tab stays open", filterOf(opSlot) && envOn() === "Filter");
+        iv.panel.querySelectorAll(".fm-easy-table tbody tr")[1].querySelector("button.toggle").click();
+        check("another operator opens on the same tab", envOn() === "Filter" &&
+          iv.envSlot === decode(slot).model.ops[1].instIdx && !filterOf(iv.envSlot));
+        envTabs()[2].click();
+        check("Pitch likewise", iv.envCanvas.tabDef.role === "pitch" && iv.envSlot === decode(slot).model.ops[1].instIdx);
+        envTabs()[1].click();
+        const principal = decode(slot).model.principal.instIdx;
+        check("Pan is the whole instrument's, and says so", iv.envSlot === principal &&
+          iv.envCanvas.tabDef.key === "panEnvelopes" && !!iv.panel.querySelector(".fm-easy-envtabs + p"));
+        envTabs()[0].click();
 
         // ── switching preset on the fly ──
         const preset = iv.panel.querySelector(".fm-easy-bar select");

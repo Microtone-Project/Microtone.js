@@ -1,0 +1,535 @@
+<!doctype html><meta charset="utf-8"><title>Settings, Shortcuts: presets, keys, the file</title>
+<pre id="out">running…</pre>
+<img src="/hang" hidden>
+<iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1400px;height:800px"></iframe>
+<script type="module">
+// Drives the REAL app: a preset changes what the keys do, a key given to a
+// command does it and is taken from the one that had it, the strings that
+// name keys follow, and the text that is kept reads back.
+const out = document.getElementById("out");
+const log = (s) => { out.textContent += "\n" + s; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" : "FAIL"} ${name}${extra !== "" ? " — " + extra : ""}`); };
+
+(async () => {
+  try {
+    const app = document.getElementById("app");
+    let win = null;
+    for (let i = 0; i < 300; i++) { win = app.contentWindow; if (win?.__microtone?.store.doc) break; await sleep(50); }
+    const M = win.__microtone, doc = win.document, { store, jam, timeline } = M;
+    const key = (code, opts = {}) => {
+      const ev = new win.KeyboardEvent("keydown", { code, key: opts.key ?? code, bubbles: true, cancelable: true, ...opts });
+      (opts.at ?? doc.body).dispatchEvent(ev);
+      (opts.at ?? doc.body).dispatchEvent(new win.KeyboardEvent("keyup", { code, key: opts.key ?? code, bubbles: true, ...opts }));
+      return ev;
+    };
+    const title = (id) => doc.getElementById(id).title;
+    check(title("undoBtn") === "Undo (Ctrl+Z)", "a title names the key in force", title("undoBtn"));
+    check(title("stopBtn") === "Stop (Space)", "…and the first command that has one", title("stopBtn"));
+
+    // ── redo by Ctrl+Shift+Z ──
+    store.record = true;
+    store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
+    timeline.moveCursor(0, 0);
+    const at = timeline.cursorCell();
+    const note = () => store.song.patterns[at.pat][at.rowInCue].note;
+    const n0 = note();
+    key("KeyQ", { key: "q" });
+    const n1 = note();
+    check(n1 !== n0, "a piano key enters a note");
+    key("KeyZ", { key: "z", ctrlKey: true });
+    check(note() === n0, "Ctrl+Z undoes it");
+    key("KeyZ", { key: "Z", ctrlKey: true, shiftKey: true });
+    check(note() === n1, "Shift+Ctrl+Z redoes it");
+    key("KeyZ", { key: "z", ctrlKey: true });
+
+    // ── the two pastes that write over nothing ──
+    {
+    store.record = false;
+    timeline.clearSelection?.();
+    const song = store.song, lane = at.pat;
+    const KEYS = ["note", "instrment", "volume", "volumeEff", "azimuth", "elevation", "panEff", "effect", "effectArg", "effect2", "effectArg2"];
+    const row = (p, r) => KEYS.map((k) => song.patterns[p][r][k]).join();
+    const all = (p) => Array.from({ length: 64 }, (_, r) => row(p, r));
+    const BLANK = { note: 0, instrment: 0, volume: 0, volumeEff: 3, azimuth: 0, elevation: 0, panEff: 3, effect: 0, effectArg: 0, effect2: 0, effectArg2: 0 };
+    const put = (p, r, o) => Object.assign(song.patterns[p][r], BLANK, o);
+    for (let r = 0; r < 64; r++) put(lane, r, r % 4 === 3 ? {} : { note: 0x5000 + r, instrment: 1 });
+    put(lane, 9, { volume: 20, volumeEff: 0 });
+    const copyRows = (a, b) => { timeline.sel = { aRow: a, aCh: 0, aSub: 0, row: b, ch: 0, sub: 5, whole: true }; key("KeyC", { key: "c", ctrlKey: true }); timeline.clearSelection(); };
+    const go = (r) => { store.cursor = { row: r, ch: 0, sub: 0, nib: 0 }; timeline.moveCursor(0, 0); };
+    copyRows(0, 1);
+    const was0 = all(lane);
+    go(8);
+    const printed = key("KeyP", { key: "p", ctrlKey: true });
+    check(all(lane).join("|") === [...was0.slice(0, 8), was0[0], was0[1], ...was0.slice(8, 62)].join("|"), "Ctrl+P pastes and pushes the rows down");
+    check(printed.defaultPrevented, "…and the browser does not print");
+    check(timeline.selBounds()?.r0 === 8 && timeline.selBounds()?.r1 === 9, "…and what was pasted is selected");
+    key("KeyZ", { key: "z", ctrlKey: true });
+    check(all(lane).join("|") === was0.join("|"), "…one undo step");
+    // row 7 is empty, 8 holds a note, 9 a volume alone
+    copyRows(0, 2);
+    go(7);
+    key("KeyM", { key: "m", ctrlKey: true });
+    check(row(lane, 7) === was0[0] && row(lane, 8) === was0[8] && row(lane, 9) === was0[9], "Ctrl+M fills the empty cell and leaves the others");
+    key("KeyM", { key: "m", ctrlKey: true });
+    const nine = song.patterns[lane][9];
+    check(row(lane, 8) === was0[8] && nine.note === 0x5002 && nine.instrment === 1 && nine.volume === 20, "…pressed again it fills the empty columns, and the volume there stays", row(lane, 9));
+    key("KeyZ", { key: "z", ctrlKey: true }); key("KeyZ", { key: "z", ctrlKey: true });
+    check(all(lane).join("|") === was0.join("|"), "…each press one undo step");
+
+    // ── Duplicate ──
+    {
+      const dup = () => key("KeyD", { key: "d", ctrlKey: true }), undo = () => key("KeyZ", { key: "z", ctrlKey: true });
+      const block = (aRow, r, sub = 5) => { timeline.sel = { aRow, aCh: 0, aSub: 0, row: r, ch: 0, sub, whole: sub === 5 }; };
+      const bounds = () => { const b = timeline.selBounds(); return b && `${b.r0}-${b.r1}`; };
+      const is = (want) => all(lane).join("|") === want.slice(0, 64).join("|");
+      const clip = store.clipboard;
+      block(4, 6);
+      check(dup().defaultPrevented, "Ctrl+D is not the browser's bookmark");
+      const once = [...was0.slice(0, 7), ...was0.slice(4, 7), ...was0.slice(7)];
+      check(is(once), "Ctrl+D puts a copy of the block straight after it and pushes the rest down");
+      check(bounds() === "7-9" && store.cursor.row === 9, "…selects the copy, the cursor with it", `${bounds()} ${store.cursor.row}`);
+      dup();
+      check(is([...once.slice(0, 10), ...was0.slice(4, 7), ...once.slice(10)]) && bounds() === "10-12", "…so that the next goes after it");
+      check(store.clipboard === clip, "…and the clipboard is left alone");
+      undo(); undo();
+      check(is(was0), "…each one undo step");
+      block(6, 4);
+      dup();
+      check(is(once) && timeline.sel.aRow === 9 && timeline.sel.row === 7 && store.cursor.row === 7, "a block drawn upwards stays so");
+      undo();
+      // the note column alone: the volume of row 9 stays where it is
+      block(8, 8, 0);
+      dup();
+      const cells = song.patterns[lane];
+      check(cells[9].note === 0x5008 && cells[9].volume === 20 && cells[9].instrment === 0 && cells[10].note === 0 && cells[11].note === 0x500a && cells[11].instrment === 0 && cells[10].instrment === 1, "a block of notes duplicates notes, and pushes notes alone", row(lane, 9));
+      check(timeline.selCols().join() === "0", "…and the copy is selected by the same column", timeline.selCols().join());
+      undo();
+      // into the last rows, and past them
+      block(60, 61);
+      dup();
+      check(is([...was0.slice(0, 62), was0[60], was0[61]]), "the copy may reach the cue's last row");
+      undo();
+      block(58, 61);
+      dup();
+      check(is([...was0.slice(0, 62), was0[58], was0[59]]) && bounds() === "62-63", "…and ends there", bounds());
+      undo();
+      const everything = () => JSON.stringify(song.patterns);
+      const before = everything();
+      block(0, 63);
+      dup();
+      check(everything() === before && bounds() === "0-63", "a block that ends with its cue has no room after it: nothing is pushed out of the next cue");
+      // no block
+      timeline.clearSelection();
+      go(1);
+      dup();
+      check(is(was0), "with no block and no record mode it does nothing");
+      store.record = true;
+      dup();
+      check(is([...was0.slice(0, 2), was0[1], ...was0.slice(2)]) && store.cursor.row === 2 && !timeline.sel, "in record mode, the cursor's cell");
+      undo();
+      store.record = false;
+      check(is(was0), "…one undo step");
+    }
+    // Patterns
+    key("F3");
+    await sleep(150);
+    const pv = M.pattern ?? M.patternView;
+    if (pv) {
+      pv.active.setPattern(lane);
+      pv.active.sel = null;
+      pv.active.cursor.row = 20; pv.active.cursor.sub = 0; pv.active.cursor.nib = 0;
+      key("KeyP", { key: "p", ctrlKey: true });
+      check(row(lane, 20) === was0[0] && row(lane, 22) === was0[2] && row(lane, 23) === was0[20] && row(lane, 63) === was0[60], "Ctrl+P in Patterns too");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      pv.active.sel = { aRow: 0, row: 1, aSub: 0, sub: 5 };
+      key("KeyD", { key: "d", ctrlKey: true });
+      key("KeyD", { key: "d", ctrlKey: true });
+      check(all(lane).join("|") === [was0[0], was0[1], was0[0], was0[1], was0[0], was0[1], ...was0.slice(2, 60)].join("|") && pv.active.sel.aRow === 4 && pv.active.cursor.row === 5, "Ctrl+D in Patterns, twice");
+      key("KeyZ", { key: "z", ctrlKey: true }); key("KeyZ", { key: "z", ctrlKey: true });
+      pv.active.sel = { aRow: 60, row: 63, aSub: 0, sub: 5 };
+      key("KeyD", { key: "d", ctrlKey: true });
+      check(all(lane).join("|") === was0.join("|"), "…and nothing after the last row");
+      pv.active.sel = null;
+    }
+    // Cues: the lane's patterns move down the cue sheet
+    key("F2");
+    await sleep(150);
+    const cv = M.cues ?? M.cuesView;
+    if (cv) {
+      const words = (ch) => song.cues.map((c) => c[ch] & 0x7fff);
+      const n = song.cues.length, l0 = words(0), l1 = words(1), bits = song.cues.map((c) => c[0] & 0x8000);
+      cv.cursor = { cue: 0, col: 2, nib: 0 };
+      key("ArrowDown", { shiftKey: true });
+      key("KeyC", { key: "c", ctrlKey: true });
+      cv.clearSelection();
+      cv.cursor = { cue: 2, col: 2, nib: 0 };
+      key("KeyP", { key: "p", ctrlKey: true });
+      check(words(0).slice(0, n).join() === [...l0.slice(0, 2), l0[0], l0[1], ...l0.slice(2, n - 2)].join(), "Ctrl+P on Cues pushes the lane's patterns down", words(0).slice(0, 8).join());
+      check(words(1).slice(0, n).join() === l1.join() && song.cues.slice(0, n).every((c, i) => (c[0] & 0x8000) === bits[i]), "…and not the next lane's, nor the cues' commands");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      check(song.cues.length === n && words(0).join() === l0.join(), "…one undo step", `${song.cues.length} of ${n}`);
+      cv.sel = { aCue: 0, aCh: 0, cue: 1, ch: 0, cmd: false };
+      key("KeyD", { key: "d", ctrlKey: true });
+      check(words(0).slice(0, n).join() === [l0[0], l0[1], l0[0], l0[1], ...l0.slice(2, n - 2)].join() && words(1).slice(0, n).join() === l1.join(), "Ctrl+D on Cues, in its own lane");
+      check(cv.sel.aCue === 2 && cv.sel.cue === 3 && cv.cursor.cue === 3, "…and the copy is selected");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      // a whole lane, blank rows past the end and all: the copy starts at the end of the song
+      cv.sel = { aCue: 0, aCh: 0, cue: n + 20, ch: 0, cmd: false };
+      key("KeyD", { key: "d", ctrlKey: true });
+      check(song.cues.length === 2 * n && words(0).join() === [...l0, ...l0].join(), "…a whole lane goes after the last cue", `${song.cues.length} of ${2 * n}`);
+      key("KeyZ", { key: "z", ctrlKey: true });
+      // the command words
+      const insts = () => song.cues.map((_, i) => cv.instWordsAt(i)[0]);
+      const i0 = insts(), pats0 = words(0).join();
+      cv.sel = { aCue: n - 1, aCh: 0, cue: n - 1, ch: 0, cmd: true };
+      cv.cursor = { cue: n - 1, col: 0, nib: 0 };
+      cv.pasteCmd({ rows: 1, chans: 1, cmd: true, words: [0x1234] }, "", { cue: 1, ch: 0 });
+      cv.sel = { aCue: 1, aCh: 0, cue: 1, ch: 0, cmd: true };
+      key("KeyD", { key: "d", ctrlKey: true });
+      check(insts().slice(0, n).join() === [i0[0], 0x1234, 0x1234, ...i0.slice(2, n - 1)].join() && words(0).slice(0, n).join() === pats0, "…a command goes down by itself, the patterns stay", insts().slice(0, 5).join());
+      key("KeyZ", { key: "z", ctrlKey: true }); key("KeyZ", { key: "z", ctrlKey: true });
+      check(song.cues.length === n && insts().join() === i0.join() && words(0).join() === l0.join(), "…each one undo step");
+      cv.clearSelection();
+      cv.cursor = { cue: 2, col: 2, nib: 0 };
+      const words0 = song.cues.map((c) => c[0]);
+      song.cues[3][0] = (song.cues[3][0] & 0x8000) | 0x7fff;
+      key("KeyM", { key: "m", ctrlKey: true });
+      check((song.cues[3][0] & 0x7fff) === l0[1] && (song.cues[2][0] & 0x7fff) === l0[2], "Ctrl+M there fills the empty slots alone");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      song.cues.forEach((c, i) => { c[0] = words0[i]; });
+    }
+    key("F1");
+    await sleep(100);
+    store.record = true;
+    }
+
+    // ── the panel ──
+    key("Comma", { key: ",", ctrlKey: true });
+    await sleep(150);
+    const sv = M.settingsView;
+    [...sv.list.querySelectorAll(".side-row")].find((r) => r.textContent === "Shortcuts").click();
+    await sleep(100);
+    const panel = () => sv.detail.querySelector(".sc-panel");
+    const row = (id) => panel().querySelector(`[data-command="${id}"]`);
+    const keysOf = (id) => [...row(id).querySelectorAll(".sc-key")].map((b) => b.dataset.chord).join(" ");
+    check(!!panel(), "Settings has a Shortcuts category");
+    const sel = () => panel().querySelector("select.sc-preset");
+    const presets = [...sel().options].map((o) => o.textContent);
+    check(presets.join("|") === "Microtone Default|Impulse Tracker|FastTracker II|OpenMPT|MilkyTracker|Renoise|Cubase|Logic Pro|Studio One", "nine presets", presets.join(", "));
+    check([...sel().querySelectorAll("optgroup")].map((g) => `${g.label} ${g.children.length}`).join() === "Trackers 5,Workstations 3", "…the trackers and the workstations apart");
+    const steps = () => [...sel().parentElement.querySelectorAll("button")];
+    check(steps().length === 2, "…in a dropdown with a button at either side", sel().parentElement.className);
+    check(win.localStorage.getItem("microtone-shortcuts") === null, "nothing is kept until something is chosen");
+
+    // give Ctrl+B, the marker's, to Mute
+    row("mute").querySelector(".sc-add").click();
+    check(/Press/.test(row("mute").textContent), "Add waits for a key");
+    const ev = key("KeyB", { key: "b", ctrlKey: true });
+    await sleep(30);
+    check(ev.defaultPrevented && keysOf("mute") === "M Shift+M Ctrl+B", "the key pressed is the command's", keysOf("mute"));
+    check(keysOf("set_marker") === "", "…and no longer the marker's", keysOf("set_marker"));
+    check(/marker/i.test(row("mute").querySelector(".sc-said")?.textContent ?? ""), "…which the panel says", row("mute").querySelector(".sc-said")?.textContent);
+    check(store.view === "settings", "the key pressed while waiting did nothing else");
+    const kept = win.localStorage.getItem("microtone-shortcuts");
+    check(/^mute = "M Shift\+M Ctrl\+B"/m.test(kept) && /^set_marker = ""/m.test(kept) && /^# undo = "Ctrl\+Z"/m.test(kept),
+      "the text has what changed, and the rest as comments");
+
+    // change a key to Esc, which counts as a key like any other; then remove it
+    row("stop").querySelector(".sc-add").click();
+    key("Escape", { key: "Escape" });
+    await sleep(30);
+    check(keysOf("stop") === "Esc", "Esc can be a key", keysOf("stop"));
+    check(title("stopBtn") === "Stop (Esc)", "…and the Stop button's title says so at once", title("stopBtn"));
+    row("stop").querySelector(".sc-key").click();
+    row("stop").querySelector(".sc-remove").click();
+    await sleep(30);
+    check(keysOf("stop") === "" && title("stopBtn") === "Stop (Space)", "Remove takes it away again");
+    row("stop").querySelector(".sc-add").click();
+    row("stop").querySelector(".sc-cancel").click();
+    check(!row("stop").querySelector(".sc-waiting"), "Cancel stops waiting");
+    // restore
+    row("set_marker").querySelector(".sc-reset").click();
+    await sleep(30);
+    check(keysOf("set_marker") === "Ctrl+B" && keysOf("mute") === "M Shift+M", "Restore gives the preset's key back to it", `${keysOf("set_marker")} / ${keysOf("mute")}`);
+
+    // find
+    const find = panel().querySelector(".sc-find");
+    find.value = "porous"; find.dispatchEvent(new win.Event("input"));
+    check([...panel().querySelectorAll(".sc-row")].map((r) => r.dataset.command).join() === "paste_porous", "the search finds a command by its name");
+    find.value = "ctrl+g"; find.dispatchEvent(new win.Event("input"));
+    check([...panel().querySelectorAll(".sc-row")].map((r) => r.dataset.command).join() === "goto", "…and by its key");
+    find.value = ""; find.dispatchEvent(new win.Event("input"));
+
+    // ── a preset ──
+    const pick = async (name) => {
+      sel().value = [...sel().options].find((o) => o.textContent === name).value;
+      sel().dispatchEvent(new win.Event("change", { bubbles: true }));
+      await sleep(60);
+    };
+    // ► goes to the next, and the dropdown outlives the redrawing of the panel
+    {
+      const was = sel(), press = async (b) => {
+        for (const type of ["pointerdown", "pointerup"]) b.dispatchEvent(new win.PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, pointerType: "mouse" }));
+        b.click();
+        await sleep(60);
+      };
+      const left = () => Math.round(steps()[1].getBoundingClientRect().left), x0 = left();
+      await press(steps()[1]);
+      check(store.shortcuts.preset.id === "impulse_tracker" && sel() === was, "► is the next preset", store.shortcuts.preset.id);
+      await press(steps()[1]); await press(steps()[1]);
+      check(store.shortcuts.preset.id === "openmpt" && left() === x0, "…and ► stays where it is, whatever the name", `${left()} ${x0}`);
+      await press(steps()[0]); await press(steps()[0]);
+      await press(steps()[0]);
+      check(store.shortcuts.preset.id === "microtone" && sel() === was, "◄ is the one before", store.shortcuts.preset.id);
+      // with something changed it asks, once
+      check(!panel().querySelector(".sc-reset-all"), "nothing to restore yet");
+      row("mute").querySelector(".sc-add").click();
+      key("KeyB", { key: "b", ctrlKey: true });
+      await sleep(30);
+      const ask = () => [...doc.querySelectorAll(".modal")].filter((m) => m.querySelector(".proceed"));
+      pick("Cubase"); pick("OpenMPT");
+      await sleep(80);
+      check(ask().length === 1, "a preset over changes of one's own asks, and once", ask().length);
+      ask()[0]?.querySelector(".act-cancel").click();
+      await sleep(80);
+      check(store.shortcuts.preset.id === "microtone" && sel().value === "microtone" && keysOf("mute") === "M Shift+M Ctrl+B", "Cancel leaves everything, the dropdown included", sel().value);
+      panel().querySelector(".sc-reset-all").click();
+      await sleep(80);
+      ask()[0]?.querySelector(".proceed").click();
+      await sleep(80);
+      check(keysOf("mute") === "M Shift+M" && keysOf("set_marker") === "Ctrl+B" && !panel().querySelector(".sc-reset-all"), "Restore all puts back the preset's");
+    }
+    await pick("FastTracker II");
+    check(title("undoBtn") === "Undo (Ctrl+Z)" && store.shortcuts.preset.id === "fasttracker_2", "FastTracker II is chosen");
+    key("KeyX", { key: "x", ctrlKey: true });
+    await sleep(100);
+    check(store.view === "timeline", "Ctrl+X is its main screen, the Timeline", store.view);
+    key("F4");
+    check(jam.octave === 3, "F4 is its fourth octave, where Z is C-3", jam.octave);
+    store.cursor = { row: 4, ch: 1, sub: 0, nib: 0 };
+    timeline.moveCursor(0, 0);
+    key("ArrowDown", { altKey: true }); key("ArrowDown", { altKey: true });
+    check(timeline.selBounds()?.r0 === 4 && timeline.selBounds()?.r1 === 6, "Alt+↓ marks a block", JSON.stringify(timeline.selBounds()));
+    key("ArrowDown", { shiftKey: true });
+    check(store.cursor.row === 6, "…and Shift+↓ is the next instrument, not a movement");
+    key("F10");
+    check(store.cursor.row === 16, "F10 is a quarter down the pattern", store.cursor.row);
+    key("KeyR", { key: "r", altKey: true });
+    check(store.cursor.ch === 3, "Alt+R goes to the fourth lane", store.cursor.ch);
+    // insert and delete rows
+    store.cursor = { row: 0, ch: at ? 0 : 0, sub: 0, nib: 0 };
+    timeline.moveCursor(0, 0);
+    const cell = () => timeline.cursorCell();
+    const column = () => store.song.patterns[cell().pat].map((c) => c.note).join();
+    const was = column();
+    key("Insert");
+    check(column() === [0, ...was.split(",").slice(0, 63)].join(), "Insert pushes the lane's rows down");
+    key("ArrowDown");
+    key("Backspace");
+    check(store.cursor.row === 0 && column() === [...was.split(",").slice(0, 63), 0].join(), "Backspace pulls them up over the row above", store.cursor.row);
+    key("CapsLock");
+    check(store.song.patterns[cell().pat][0].note === 1 && store.cursor.row === 1, "Caps Lock writes a key-off", store.song.patterns[cell().pat][0].note);
+    for (let i = 0; i < 3; i++) store.undo.undo();
+    check(column() === was, "…each one undo step");
+    // a tapped modifier plays; as half of a chord it does not
+    let played = 0;
+    const play = store.audio; // (no sound in this page: the call is what counts)
+    const real = M.jam; void real; void play;
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { code: "ControlRight", key: "Control", ctrlKey: true }));
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { code: "ArrowRight", key: "ArrowRight", ctrlKey: true }));
+    win.dispatchEvent(new win.KeyboardEvent("keyup", { code: "ControlRight", key: "Control" }));
+    await sleep(300);
+    played = store.audio?.isPlaying() ? 1 : 0;
+    check(played === 0, "the right Ctrl with an arrow does not play");
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { code: "ControlRight", key: "Control", ctrlKey: true }));
+    win.dispatchEvent(new win.KeyboardEvent("keyup", { code: "ControlRight", key: "Control" }));
+    for (let i = 0; i < 40 && !store.audio?.isPlaying(); i++) await sleep(50);
+    check(store.audio?.isPlaying() === true, "…tapped alone it plays");
+    key("Space", { key: " " });
+    await sleep(200);
+
+    // ── Impulse Tracker ──
+    key("KeyC", { key: "c", ctrlKey: true }); // FastTracker II's Config
+    await sleep(150);
+    check(store.view === "settings", "Ctrl+C is FastTracker II's Config, the Settings tab", store.view);
+    await pick("Impulse Tracker");
+    key("F2");
+    await sleep(100);
+    store.record = true;
+    store.cursor = { row: 2, ch: 2, sub: 4, nib: 0 };
+    timeline.moveCursor(0, 0);
+    key("Home"); check(store.cursor.sub === 0 && store.cursor.ch === 2, "Home: the start of the cell");
+    key("Home"); check(store.cursor.ch === 0 && store.cursor.row === 2, "…again: the first lane");
+    key("Home"); check(store.cursor.row === 0, "…and again: the first row");
+    key("Digit3", { key: "3", altKey: true });
+    check(store.editStep === 3, "Alt+3 is the skip value", store.editStep);
+    store.editStep = 1;
+    store.cursor = { row: 0, ch: 0, sub: 2, nib: 1 };
+    timeline.moveCursor(0, 0);
+    const v0 = store.song.patterns[cell().pat][0].volume;
+    key("Digit1", { key: "1" });
+    check(store.song.patterns[cell().pat][0].volume !== v0 || v0 >> 4 === 1, "1 is still a digit in the volume column");
+    store.undo.undo();
+    store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
+    timeline.moveCursor(0, 0);
+    key("Digit1", { key: "1" });
+    check(store.song.patterns[cell().pat][0].note === 2, "…and a note cut in the note column", store.song.patterns[cell().pat][0].note);
+    store.undo.undo();
+    key("KeyB", { key: "b", altKey: true });
+    key("ArrowDown"); key("ArrowDown");
+    key("KeyE", { key: "e", altKey: true });
+    check(!store.selMode && timeline.selBounds()?.r1 === 2 + timeline.selBounds()?.r0, "Alt+B, moves, Alt+E mark a block", JSON.stringify(timeline.selBounds()));
+    check(timeline.selBounds().colLo === 0 && timeline.selBounds().colHi >= 4, "…of whole cells, as its blocks are, with the cursor in the note column");
+    key("ArrowRight", { shiftKey: true });
+    check(timeline.selBounds().c1 === timeline.selBounds().c0 + 1 && timeline.selBounds().colHi >= 4, "Shift+→ takes the next lane, whole", JSON.stringify(timeline.selBounds()));
+    // from here a new block starts, whatever is selected
+    store.cursor = { ...store.cursor, row: 20 };
+    key("KeyB", { key: "b", altKey: true });
+    key("ArrowDown");
+    key("KeyE", { key: "e", altKey: true });
+    key("KeyE", { key: "e", altKey: true });
+    check(!store.selMode && timeline.selBounds()?.r0 === 20 && timeline.selBounds()?.r1 === 21, "Alt+B begins a new block, and Alt+E only ever ends one", JSON.stringify(timeline.selBounds()));
+    // the lane in this cue, then every lane
+    const cueRows = timeline.locate(store.cursor.row).entry;
+    key("KeyL", { key: "l", altKey: true });
+    const one = timeline.selBounds();
+    check(one.r0 === cueRows.startRow && one.r1 === cueRows.startRow + cueRows.rowLimit - 1 && one.c0 === one.c1, "Alt+L takes the lane in this cue alone", JSON.stringify(one));
+    key("KeyL", { key: "l", altKey: true });
+    check(timeline.selBounds().c0 === 0 && timeline.selBounds().c1 === store.doc.channelCount - 1 && timeline.selBounds().r1 === one.r1, "…and again, every lane of it");
+    // Alt+K: the volumes, though the block is in the note column
+    store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
+    timeline.moveCursor(0, 0);
+    const pat0 = cell().pat;
+    const vols = () => [0, 1, 2, 3, 4].map((r) => store.song.patterns[pat0][r].volume).join();
+    const notes0 = column();
+    for (const [r, v] of [[0, 0], [4, 64]]) Object.assign(store.song.patterns[pat0][r], { volume: v, volumeEff: 0 });
+    for (const r of [1, 2, 3]) Object.assign(store.song.patterns[pat0][r], { volume: 0, volumeEff: 3 });
+    key("KeyB", { key: "b", altKey: true });
+    for (let i = 0; i < 4; i++) key("ArrowDown");
+    key("KeyE", { key: "e", altKey: true });
+    key("KeyK", { key: "k", altKey: true });
+    await sleep(300);
+    doc.querySelector("dialog .proceed")?.click();
+    await sleep(200);
+    check(vols() === "0,16,32,48,64" && column() === notes0, "Alt+K slides the volumes of a block in the note column, and leaves the notes", vols());
+    store.undo.undo();
+    // F10 is the save screen: it asks, and writes nothing
+    const before = store.fileName;
+    key("F10");
+    await sleep(300);
+    const ask = doc.querySelector("dialog:modal");
+    check(store.view === "files" && !!ask?.querySelector("input"), "F10 opens the File tab and asks for a name", `${store.view}, ${ask?.querySelector("h3")?.textContent}`);
+    ask?.querySelector(".act-cancel")?.click();
+    await sleep(100);
+    check(store.fileName === before && !doc.querySelector("dialog:modal"), "…and Cancel leaves everything as it was");
+    key("F2");
+    await sleep(100);
+    store.cursor = { row: 1, ch: 0, sub: 0, nib: 0 };
+    key("KeyB", { key: "b", altKey: true }); key("ArrowDown"); key("KeyE", { key: "e", altKey: true });
+    key("KeyU", { key: "u", altKey: true });
+    check(!timeline.hasSelection(), "Alt+U unmarks it");
+
+    // ── the control surface keeps its own meaning ──
+    store.cursor = { row: 5, ch: 1, sub: 0, nib: 0 };
+    timeline.moveCursor(0, 0);
+    M.surface?.press?.({ name: "channelRight", strip: 7 });
+    check(!M.surface || store.cursor.ch === 2, "a control surface's arrows are arrows whatever is chosen", store.cursor.ch);
+
+    // ── Cubase ──
+    key("F5", { shiftKey: true });
+    await sleep(60);
+    key("Comma", { key: ",", ctrlKey: true });
+    await sleep(150);
+    await pick("Cubase");
+    check(sel().value === "cubase", "the dropdown names the preset");
+    key("F1");
+    await sleep(100);
+    {
+      const p0 = timeline.locate(0) && store.song.cues[0][0] & 0x7fff;
+      const notes = () => store.song.patterns[p0].map((c) => c.note).join();
+      const was = notes().split(",");
+      store.record = false;
+      timeline.sel = { aRow: 4, aCh: 0, aSub: 0, row: 7, ch: 0, sub: 5, whole: true };
+      key("Backspace", { shiftKey: true });
+      check(notes() === [...was.slice(0, 4), ...was.slice(8), 0, 0, 0, 0].join(), "Shift+Backspace, Delete Time, takes out the rows selected");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      check(notes() === was.join(), "…in one undo step");
+      timeline.sel = { aRow: 4, aCh: 0, aSub: 0, row: 5, ch: 0, sub: 5, whole: true };
+      key("KeyC", { key: "c", ctrlKey: true });
+      timeline.clearSelection();
+      store.cursor = { row: 10, ch: 0, sub: 0, nib: 0 };
+      key("KeyV", { key: "V", ctrlKey: true, shiftKey: true });
+      check(notes() === [...was.slice(0, 10), was[4], was[5], ...was.slice(10, 62)].join(), "Shift+Ctrl+V, Paste Time, makes room");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      timeline.sel = { aRow: 4, aCh: 0, aSub: 0, row: 5, ch: 0, sub: 5, whole: true };
+      key("KeyD", { key: "d", ctrlKey: true });
+      check(notes() === [...was.slice(0, 6), was[4], was[5], ...was.slice(6, 62)].join(), "Ctrl+D duplicates what is selected");
+      key("KeyZ", { key: "z", ctrlKey: true });
+      for (let i = 0; i < 40 && store.audio?.isPlaying(); i++) await sleep(50);
+      key("Space", { key: " " });
+      for (let i = 0; i < 40 && !store.audio?.isPlaying(); i++) await sleep(50);
+      check(store.audio?.isPlaying() === true && !store.record, "Space plays");
+      key("Space", { key: " " });
+      for (let i = 0; i < 40 && store.audio?.isPlaying(); i++) await sleep(50);
+      check(!store.audio?.isPlaying() && !store.record, "…and stops, and never records");
+    }
+
+    // ── back ──
+    key("F5", { shiftKey: true });
+    await sleep(100);
+    key("Comma", { key: ",", ctrlKey: true });
+    await sleep(150);
+    await pick("Microtone Default");
+
+    // ── one row by itself ──
+    {
+      const audio = () => store.audio, until = async (f) => { for (let i = 0; i < 60 && !f(); i++) await sleep(25); return f(); };
+      if (audio()?.isPlaying()) audio().stop(0);
+      key("F1");
+      await sleep(80);
+      store.record = false;
+      timeline.clearSelection();
+      store.cursor = { row: 0, ch: 0, sub: 0, nib: 0 };
+      const step = () => key("Enter", { key: "Enter", altKey: true });
+      check(store.shortcuts.keysOf("play_line").join() === "Alt+Enter", "Alt+Enter plays one row");
+      step();
+      check(store.cursor.row === 1, "the cursor goes down at once");
+      check(await until(() => audio()?.isRowAlone()), "a row plays");
+      check(await until(() => !audio().isPlaying()), "…and is over by itself");
+      check(audio().getCuePosition() === 0 && audio().getTrackerRow() === 0, "…the playhead staying on it", `${audio().getCuePosition()}:${audio().getTrackerRow()}`);
+      step(); step();
+      check(store.cursor.row === 3, "twice more", store.cursor.row);
+      check(await until(() => !audio().isPlaying() && audio().getTrackerRow() === 2), "the last one asked for is where it ends", audio().getTrackerRow());
+      audio().stop(0);
+      check(await until(() => !audio().isPlaying() && !audio().isJamming()), "Stop silences it");
+      // in Patterns, the pattern by itself
+      key("F3");
+      await sleep(120);
+      const pv = M.pattern ?? M.patternView;
+      pv.active.sel = null;
+      pv.active.cursor.row = 5;
+      step();
+      check(pv.active.cursor.row === 6, "in Patterns the cursor goes down too", pv.active.cursor.row);
+      check(await until(() => audio().getCuePosition() === 8191 && audio().getTrackerRow() === 5), "…and the row of that pattern alone plays", `${audio().getCuePosition()}:${audio().getTrackerRow()}`);
+      check(await until(() => !audio().isPlaying()), "…and ends");
+      audio().stop(0);
+      key("F1");
+      await sleep(80);
+    }
+    key("Comma", { key: ",", ctrlKey: true });
+    await sleep(150);
+
+    check(store.shortcuts.preset.id === "microtone" && !store.shortcuts.changed, "Microtone's own again");
+
+    // the help popup lists what is in force
+    key("Slash", { key: "?", shiftKey: true });
+    await sleep(100);
+    const help = doc.querySelector("dialog.help-modal");
+    check(!!help && /Ctrl\+Z · Ctrl\+Y/.test(help.textContent), "the ? popup lists them");
+    help?.close(); help?.remove();
+  } catch (err) { fails++; log("THREW: " + (err?.stack ?? err)); }
+  log(`FAILURES: ${fails}`);
+})();
+</script>

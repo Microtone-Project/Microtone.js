@@ -3,7 +3,7 @@
 // verbatim, and a weighted word diff.
 
 /** `{name}` placeholders, filled in at run time — a translation must keep every one. */
-export const PLACEHOLDER = /\{[A-Za-z_][\w.]*\}/g;
+export const PLACEHOLDER = /\{[A-Za-z_][\w.]*(?::[\w|]+)?\}/g;
 
 /** `{을/를}`: forms to choose from (core/lang/forms.js), which are no words of the text either. */
 const FORMS = /\{[^{}]*\/[^{}]*\}/g;

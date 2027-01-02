@@ -117,7 +117,7 @@ void te_fill_snapshot(TaudEngine *e, float *f)
     f[SNAP_TICK_IN_ROW] = (float)e->tickInRow;
     f[SNAP_BPM] = (float)e->bpm;
     f[SNAP_TICK_RATE] = (float)e->tickRate;
-    f[SNAP_FLAGS] = (float)((e->isPlaying ? 1 : 0) | (e->jamActive ? 2 : 0));
+    f[SNAP_FLAGS] = (float)((e->isPlaying ? 1 : 0) | (e->jamActive ? 2 : 0) | (e->rowStep != ROW_STEP_NONE ? 4 : 0));
     f[SNAP_CHANNEL_COUNT] = (float)te_channel_count(e);
     f[SNAP_GLOBAL_VOLUME] = (float)e->globalVolume;
     for (vi = 0; vi < SNAP_MAX_VOICES; vi++) {

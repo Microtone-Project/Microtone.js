@@ -46,7 +46,7 @@
       "chunks": 1380,
       "f32": "0adecbc5dd2beea6ba40697ca99179acb3ba81967bdff14583d72fd8d04f036b",
       "u8": "a0472c0bcaa0d6cb825c4f8f6391f7ea255e9d172d2bd986f8e891b8351b6cda",
-      "notes": "1fb96d588fc9ed8f83ce65dadf2c788ddeaf973eef2afbe582b440f00466fcf1",
+      "notes": "11054741db49d0b494376378ae2c71d3934fbeb387572cdee2b9e3c2e2fbe0b7",
       "peak": 0.556
     },
     "jam the formant voices of Temjin_speaki": {
@@ -264,6 +264,14 @@
       "u8": "b75ca4c1a46a33fbfa6076bd754dbd2178ad9d6e277bd4473153e3306b8cdd72",
       "notes": "01d2d973347490c187c989868b7a203b7d145c17c3abe21d5758e467eff0de49",
       "peak": 0.977
+    },
+    "one row at a time: on from the last, elsewhere, rung out, stopped, a cue of no song": {
+      "file": "assets/demo_projects/Zeta_valley.taud",
+      "chunks": 1422,
+      "f32": "20e0d3ce61c614a31e60fabba50976c456ef5dc0123e8ac0601c31b84465f661",
+      "u8": "80747f729a2f32e1be47265dbd634928507e524e728d922705f39b5d8b26733b",
+      "notes": "20f4ec0aedde737e193acd1adfb66dc2f1eea6b61e6a110536e03722cdba5be9",
+      "peak": 0.615
     }
   }
 }

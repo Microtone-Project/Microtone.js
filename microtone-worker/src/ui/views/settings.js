@@ -16,6 +16,7 @@
 //                   what a project opens with (second effect, wavescopes, the
 //                   Cues view's picture or text); the Sample Lab in the Samples
 //                   view; a layered instrument's layers laid open (item 412)
+//   Shortcuts    the keys: a preset, and every command's own (shortcutpanel.js)
 //   Audio        the audio system (API), the device, WASAPI's mode, the sample
 //                rate, the buffer (ASIO: the driver's own size, and its
 //                settings window; JACK: the server's rate and size, shown);
@@ -35,6 +36,8 @@ import { nativeApiName } from "../../../core/audio/native-engine.js";
 import { POLYPHONY_CHOICES } from "../../../core/engine/constants.js";
 import { polyphonySetting, choosePolyphony, polyphonyChoosable } from "../polyphony.js";
 import { buildMidiPanel } from "../midipanel.js";
+import { buildShortcutPanel } from "../shortcutpanel.js";
+import { shortcutStore } from "../shortcutstore.js";
 import { pref, setPref, onPrefChange, prefsWhere } from "../prefs.js";
 import { lampButton } from "../components/lampbutton.js";
 import { cellGeom } from "../edit.js";
@@ -52,6 +55,7 @@ const RATES = [44100, 48000, 88200, 96000, 176400, 192000];
 
 const CATEGORIES = [
   { key: "interface", label: "settings.cat.interface" },
+  { key: "shortcuts", label: "settings.cat.shortcuts" },
   { key: "audio", label: "settings.cat.audio" },
   { key: "performance", label: "settings.cat.performance" },
   { key: "midi", label: "settings.cat.midi" },
@@ -109,7 +113,7 @@ export class SettingsView {
     this._perf = null;       // the Performance category's readouts
     this._dropouts = 0;      // xruns since this page opened (or Count again)
     this._lastReport = null;
-    this._midiPanel = null;  // the MIDI category's panel, while it is shown
+    this._panel = null;      // the MIDI or the Shortcuts category's panel, while it is shown
 
     this._preview = null;    // the narrow arguments' preview canvas, while shown
     this._scale = null;      // the UI scale's dropdown, while shown
@@ -158,12 +162,12 @@ export class SettingsView {
   hide() {
     this.visible = false;
     this._setProfiling(false);
-    this._dropMidi();
+    this._dropPanel();
   }
 
-  _dropMidi() {
-    this._midiPanel?.dispose();
-    this._midiPanel = null;
+  _dropPanel() {
+    this._panel?.dispose();
+    this._panel = null;
   }
 
   refresh() {
@@ -208,7 +212,7 @@ export class SettingsView {
     this._link = this.link;
     this._status = this._link?.hello ?? null;
     this._perf = null;
-    this._dropMidi();
+    this._dropPanel();
     this._preview = null;
     this._scale = null;
     this.detail.replaceChildren();
@@ -216,6 +220,11 @@ export class SettingsView {
     // The person's own choices: no audio needed.
     if (this.category === "interface") { this._renderInterface(); return; }
     if (this.category === "soundfonts") { this._renderSoundfonts(); return; }
+    if (this.category === "shortcuts") {
+      this._panel = buildShortcutPanel(shortcutStore, { row: (label, control) => this._row(label, control) });
+      this.detail.append(this._panel.root);
+      return;
+    }
     // MIDI is the page's (the shell only opens the ports), so it needs no
     // audio at all.
     if (this.category === "midi") {
@@ -638,7 +647,7 @@ export class SettingsView {
       return;
     }
     const panel = buildMidiPanel(link);
-    this._midiPanel = panel;
+    this._panel = panel;
     this.detail.append(panel.root);
     // The desktop asks nobody: the ports are opened here if nothing has yet.
     if (!link.ports) {

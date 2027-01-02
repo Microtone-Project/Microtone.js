@@ -2825,6 +2825,14 @@ void te_imix_reset_chains(TaudEngine *e)
     te_imix_clear_struck(e);
 }
 
+/* Is some chain still sounding, or about to: an echo, a reverb's tail? */
+bool te_imix_ringing(const TaudEngine *e)
+{
+    int i;
+    for (i = 0; i < e->imixCount; i++) if (!te_imx_chain_idle(e->imixList[i]->chain)) return true;
+    return false;
+}
+
 /* ── readings for the Mixing tab's meters ── */
 
 void te_imx_chain_set_probes(TaudImxChain *c, struct TaudImixTap *a, struct TaudImixTap *b)

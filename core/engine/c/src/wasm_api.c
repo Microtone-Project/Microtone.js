@@ -394,6 +394,13 @@ void tw_reset_params(TaudEngine *e) { te_reset_params(e); }
 TW_EXPORT(tw_chase_tracker_row)
 int tw_chase_tracker_row(TaudEngine *e, int cue, int row) { return te_chase_tracker_row(e, cue, row) ? 1 : 0; }
 
+TW_EXPORT(tw_play_row)
+int tw_play_row(TaudEngine *e, int cue, int row, int bpm, int tickRate, int globalVolume, int mixingVolume, int alone)
+{
+    return te_play_row(e, cue, row, iclamp(bpm, BPM_MIN, BPM_MAX), tickRate & 255, globalVolume & 255,
+                       mixingVolume & 255, alone != 0) ? 1 : 0;
+}
+
 /* ── jam / audition ── */
 
 TW_EXPORT(tw_jam_note)

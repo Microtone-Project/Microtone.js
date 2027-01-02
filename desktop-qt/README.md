@@ -294,7 +294,8 @@ any other (`src/filestore.cpp`):
     ~/Microtone/Keymaps      jam layouts (*.taudkey)
     ~/Microtone/Effectors    effectors (*.taudfx)
     ~/Microtone/Instruments  exported instrument packs (*.tsii), index.json (their notes)
-    ~/Microtone/config.toml  the person's settings (the Settings tab; `src/ui/prefs.js`)
+    ~/Microtone/config.toml     the person's settings (the Settings tab; `src/ui/prefs.js`)
+    ~/Microtone/shortcuts.toml  their keyboard shortcuts (Settings, Shortcuts; `src/ui/shortcutstore.js`)
 
 On Windows it is `%USERPROFILE%\Microtone`. The autosave copies stay private,
 in the app's data folder.
@@ -308,6 +309,11 @@ top, is no setting: it is the hash of the licence agreement the person accepted
 agreement up again. Until the file has
 a setting, the page's own remembered choice (its localStorage) stands, so the
 theme, the cues view and the polyphony carry over from before the file.
+
+`shortcuts.toml` is read and written in the same way, at `/api/files/shortcuts`,
+and is not there until a shortcut or a preset has been chosen. It is the very
+text that Export… writes and Import… reads, so a copy of it is a copy of the
+shortcuts.
 
 - **The page does not change.** `src/storage/opfs.js` is a dispatcher: in a
   browser it uses `opfs-browser.js` (OPFS, as before), and where the shell

@@ -12,7 +12,7 @@ import { paintNoteCell, paintVolPanCell, paintFxCell, paintArgs, monoPalette, be
 import { transposePatternNotes, transposeUnitKeys } from "../../../core/tuning/pitchtables.js";
 import {
   interpretEditKey, capKey, rawNoteView, SUB_NOTE, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX_ARG,
-  SUB_FX2_OP, SUB_FX2_ARG, COL_FX, COL_FX2, lastSub,
+  SUB_FX2_OP, SUB_FX2_ARG, COL_NOTE, COL_FX, COL_FX2, lastSub,
   subCharPos, charToSub, cellChars, cellGeom, lookahead, wheelStep, stepNoteCell,
   colsForSubs, subToCol, ALL_COLS, colCharRange, subIsEmpty, volPanStep, elevationStep,
   subPositions, nudgeColumns, nudgeCursor, gridStepRow,
@@ -20,14 +20,15 @@ import {
 import { setCellOp, setPatternBytesOp, appendPatternOp, bulkNotesOp, setCellsBytesOp, setCellsEachOp, setSectionOp, changeInstrumentOp } from "../../doc/ops.js";
 import { escapeNonAscii, unescapeName } from "../../../core/format/names.js";
 import {
-  makeBlock, blockCell, cellToBytes, emptyCellBytes, overlayCols, filledCols,
-  fxPasteRemap, remapFxBytes,
+  makeBlock, blockCell, cellToBytes, emptyCellBytes, overlayCols, pasteColumns, insertPasteRows,
+  fxPasteRemap, remapFxBytes, EVERY_COL,
 } from "../../doc/clipboard.js";
 import {
   expandPatternBytes, shrinkPatternBytes,
   scaleVolumeBytes, transformPanBytes, changeInstrumentBytes,
 } from "../../doc/patterntools.js";
 import { dittoGhosts } from "../../doc/ditto.js";
+import { rowShiftWrites } from "../../doc/rowshift.js";
 import { bendGhosts, bendContext } from "../../doc/bendghosts.js";
 import { patternInstrumentsBefore, patternNoteBefore } from "../../doc/instcontext.js";
 import { CUE_EMPTY } from "../../../core/format/taud-const.js";
@@ -39,7 +40,7 @@ import { showContextMenu } from "../components/contextmenu.js";
 import { LongPress, longPressable, paintPerimeterGauge } from "../longpress.js";
 import { clipboardItems, openMenuAtCursor } from "../gridmenu.js";
 import {
-  blockToolItems, runBlockTool, isBlockTool,
+  blockToolItems, runBlockTool, isBlockTool, toolColumn,
   volumeDialog, panDialog, transposeDialog, instrumentDialog, transposePresetFor,
   applyHarmonicTranspose,
 } from "../blocktools.js";
@@ -317,22 +318,7 @@ class PatternPane {
 
     const pick = await showContextMenu(e.clientX, e.clientY, [items, tools],
       { keyboard: e.fromKeyboard === true });
-    if (isBlockTool(pick)) {
-      const anchor = {
-        pat: this.patIdx, row: cells[0].row,
-        channel: this.cursor.ch ?? 0, rowLabel: String(cells[0].row),
-      };
-      if (await runBlockTool(pick, { store, cells, cols, lanes: [cells], anchor,
-        laneChs: [patternLane(store, this.patIdx)],
-        leadInsts: [patternInstrumentsBefore(store.song, this.patIdx, cells[0].row)],
-        leadNotes: [patternNoteBefore(store.song, this.patIdx, cells[0].row)],
-        showFx2: () => { if (!this.fx2()) store.toggleFx2Pane(this.fx2Slot()); },
-        scope: this.toolScope(), render: this.renderSpec() })) {
-        this.refreshHeader();
-        this.invalidate();
-      }
-      return;
-    }
+    if (isBlockTool(pick)) { await this._runTool(pick, cells, cols); return; }
     switch (pick) {
       case "copy": this.copySelection(); break;
       case "cut": this.cutSelection(); break;
@@ -344,9 +330,38 @@ class PatternPane {
           this.cursor.row = hit.row;
           this.store.emit("cursor");
         }
-        this.paste(pick === "pastePorous");
+        this.paste(pick === "pastePorous" ? "porous" : "");
         break;
     }
+  }
+
+  /** Run one of the second row's tools on `cells`. */
+  async _runTool(id, cells, cols) {
+    const store = this.store;
+    const anchor = {
+      pat: this.patIdx, row: cells[0].row,
+      channel: this.cursor.ch ?? 0, rowLabel: String(cells[0].row),
+    };
+    if (await runBlockTool(id, { store, cells, cols, lanes: [cells], anchor,
+      laneChs: [patternLane(store, this.patIdx)],
+      leadInsts: [patternInstrumentsBefore(store.song, this.patIdx, cells[0].row)],
+      leadNotes: [patternNoteBefore(store.song, this.patIdx, cells[0].row)],
+      showFx2: () => { if (!this.fx2()) store.toggleFx2Pane(this.fx2Slot()); },
+      scope: this.toolScope(), render: this.renderSpec() })) {
+      this.refreshHeader();
+      this.invalidate();
+    }
+  }
+
+  /** The same from the keyboard, on the block or the cursor's cell, and with
+   *  `col` on that column of it. True when the menu there would offer the tool. */
+  runTool(id, col = null) {
+    const block = this.hasSelection();
+    const cols = toolColumn(block ? this.selCols() : [subToCol(this.cursor.sub)], col);
+    if (!this.pattern() ||
+        !blockToolItems(cols, { wide: this.wide(), block, render: true }).some((i) => i.id === id)) return false;
+    this._runTool(id, this.toolCells(this.cursor), cols);
+    return true;
   }
 
   // ── press-and-hold + the \ key (item 190) ──
@@ -433,16 +448,25 @@ class PatternPane {
    *  mouse drag: it anchors on the cursor's sub and tracks it as the cursor
    *  moves, so Shift+↑/↓ grow the row span and Shift+←/→ the column band. */
   _ensureSel() {
-    if (!this.sel) {
-      this.sel = { aRow: this.cursor.row, row: this.cursor.row, aSub: this.cursor.sub, sub: this.cursor.sub };
-    }
+    if (this.sel) return;
+    const c = this.cursor, cells = this.cellBlocks();
+    this.sel = { aRow: c.row, row: c.row, aSub: cells ? 0 : c.sub, sub: c.sub, cells };
+    this._trackSel();
+  }
+
+  /** Do the keys select whole cells? (Timeline.cellBlocks) */
+  cellBlocks() { return this.store.shortcuts?.preset.cells === true; }
+
+  /** The block's far edge goes where the cursor is. */
+  _trackSel() {
+    this.sel.row = this.cursor.row;
+    this.sel.sub = this.sel.cells ? lastSub(this.fx2()) : this.cursor.sub;
   }
 
   extendSelection(dRow) {
     this._ensureSel();
     this.cursor.row = clampInt(this.cursor.row + dRow, 0, 63);
-    this.sel.row = this.cursor.row;
-    this.sel.sub = this.cursor.sub; // track the cursor's column band
+    this._trackSel();
     this._followCursor();
     this.invalidate();
     this.store.emit("cursor");
@@ -456,8 +480,7 @@ class PatternPane {
     let idx = this.subPos().findIndex(([s, n]) => s === c.sub && n === c.nib);
     idx = clampInt(idx + dir, 0, this.subPos().length - 1);
     [c.sub, c.nib] = this.subPos()[idx];
-    this.sel.row = c.row;
-    this.sel.sub = c.sub;
+    this._trackSel();
     this.invalidate();
     this.store.emit("cursor");
   }
@@ -471,6 +494,28 @@ class PatternPane {
     for (let r = 0; r < rows; r++) blockCell(block, r, 0).set(cellToBytes(pattern[b.r0 + r], this.wide()));
     block.cols = this.selCols();
     this.store.clipboard = block;
+    return true;
+  }
+
+  /** A copy of the block, or of the cursor's cell, straight after it, pushing
+   *  the rest of the pattern down (Timeline.duplicateBlock). */
+  duplicateBlock() {
+    const pattern = this.pattern(), sel = this.selRowBounds();
+    if (!pattern || (!sel && !this.store.record)) return false;
+    const r0 = sel ? sel.r0 : this.cursor.row, at = (sel ? sel.r1 : r0) + 1;
+    if (at > 63) return false;
+    const wide = this.wide();
+    const rows = pattern.slice(r0, at).map((c) => cellToBytes(c, wide));
+    this.store.undo.apply(setCellsBytesOp(this.store.songIndex,
+      insertPasteRows(pattern, this.patIdx, at, rows, sel ? this.selCols() : EVERY_COL, wide)));
+    if (sel) {
+      const up = this.sel.row < this.sel.aRow, last = Math.min(at + rows.length - 1, 63);
+      this.sel = { ...this.sel, aRow: up ? last : at, row: up ? at : last };
+      this.cursor.row = this.sel.row;
+      this._followCursor();
+      this.store.emit("cursor");
+    } else this.moveCursor(1);
+    this.invalidate();
     return true;
   }
 
@@ -498,9 +543,9 @@ class PatternPane {
     this.invalidate();
   }
 
-  /** `porous` (Shift+Ctrl+V): a column the block left blank is a hole — the
-   *  destination keeps its own there instead of being blanked. */
-  paste(porous = false) {
+  /** `mode`: how it meets what is there already (doc/clipboard.js,
+   *  Timeline.paste). */
+  paste(mode = "") {
     const block = this.store.clipboard;
     const pattern = this.pattern();
     if (!block || !pattern) return false;
@@ -513,14 +558,15 @@ class PatternPane {
     // A block selection is the target: paste lands on its FIRST row, not on the
     // cursor (which sits wherever the drag ended).
     const start = this.selRowBounds()?.r0 ?? this.cursor.row;
-    const writes = [];
-    for (let r = 0; r < block.rows; r++) {
+    const rows = Array.from({ length: block.rows }, (_, r) => remapFxBytes(blockCell(block, r, 0), remap, wide));
+    const writes = mode === "insert" ? insertPasteRows(pattern, this.patIdx, start, rows, cols, wide) : [];
+    for (let r = 0; r < block.rows && mode !== "insert"; r++) {
       const row = start + r;
       if (row > 63) break;
-      const src = remapFxBytes(blockCell(block, r, 0), remap, wide);
-      const use = porous ? filledCols(src, cols) : cols;
-      if (!use.length) continue; // nothing but holes: leave the row alone
-      writes.push({ pat: this.patIdx, row, bytes: overlayCols(cellToBytes(pattern[row], wide), src, use, wide) });
+      const dest = cellToBytes(pattern[row], wide);
+      const use = pasteColumns(mode, rows[r], dest, cols);
+      if (!use.length) continue; // nothing of it goes here: leave the row alone
+      writes.push({ pat: this.patIdx, row, bytes: overlayCols(dest, rows[r], use, wide) });
     }
     if (!writes.length) return false;
     this.store.undo.apply(setCellsBytesOp(this.store.songIndex, writes));
@@ -602,21 +648,33 @@ class PatternPane {
     store.audio.stop(0);
     store.audio.setBPM(0, song.bpm);
     store.audio.setTickRate(0, song.tickRate > 0 ? song.tickRate : 6);
-    // Preview cue: lane 0 = this pattern, all other lanes CUE_EMPTY (0x7FFF),
-    // plus a HALT so it ends after one pass (lane 8 sign bit → word0 = HALT).
-    const chans = store.doc.channelCount;
-    const bytes = new Uint8Array(chans * 2);
-    for (let i = 0; i < bytes.length; i += 2) { bytes[i] = 0xff; bytes[i + 1] = 0x7f; }
-    bytes[0] = this.patIdx & 0xff;          // lane 0 ← this pattern
-    bytes[1] = (this.patIdx >>> 8) & 0x7f;
-    bytes[17] |= 0x80;                      // ch8 sign bit → word0 bit 8 = HALT
-    store.audio.uploadCue(PREVIEW_CUE, bytes);
+    store.audio.uploadCue(PREVIEW_CUE, this.previewCue());
     store.audio.resetSampleFxState(0);
     store.audio.setCuePosition(0, PREVIEW_CUE);
     store.audio.setTrackerRow(0, 0);
     store.audio.play(0);
     this.previewing = true;
     this.previewStarted = false; // do NOT auto-stop until the worklet confirms play
+  }
+
+  /** The preview cue: lane 0 = this pattern, all other lanes CUE_EMPTY
+   *  (0x7FFF), plus a HALT so it ends after one pass (lane 8 sign bit →
+   *  word0 = HALT). */
+  previewCue() {
+    const chans = this.store.doc.channelCount;
+    const bytes = new Uint8Array(chans * 2);
+    for (let i = 0; i < bytes.length; i += 2) { bytes[i] = 0xff; bytes[i + 1] = 0x7f; }
+    bytes[0] = this.patIdx & 0xff;          // lane 0 ← this pattern
+    bytes[1] = (this.patIdx >>> 8) & 0x7f;
+    bytes[17] |= 0x80;                      // ch8 sign bit → word0 bit 8 = HALT
+    return bytes;
+  }
+
+  /** The cursor's row of this pattern and nothing beside it, for app.js
+   *  playRow. A preview ends here, or its end would stop the row too. */
+  rowAlone() {
+    if (this.previewing) this.stopPreview();
+    return { cue: PREVIEW_CUE, row: this.cursor.row, scratch: this.previewCue() };
   }
 
   stopPreview() {
@@ -825,21 +883,90 @@ class PatternPane {
     this.store.emit("cursor");
   }
 
-  /** View-specific keys; true when consumed. Called from the container (which
-   *  has already routed here as the active pane). */
-  processKey(e) {
-    switch (e.code) {
-      case "ArrowUp": e.shiftKey ? this.extendSelection(-1) : this.moveCursor(-1); return true;
-      case "ArrowDown": e.shiftKey ? this.extendSelection(1) : this.moveCursor(1); return true;
-      case "ArrowLeft": e.shiftKey ? this.extendSelectionSub(-1) : this.moveSubCursor(-1); return true;
-      case "ArrowRight": e.shiftKey ? this.extendSelectionSub(1) : this.moveSubCursor(1); return true;
-      case "PageUp": e.shiftKey ? this.extendSelection(-16) : this.moveCursor(-16); return true;
-      case "PageDown": e.shiftKey ? this.extendSelection(16) : this.moveCursor(16); return true;
-      case "Home": e.shiftKey ? this.extendSelection(-64) : this.moveCursor(-64); return true;
-      case "End": e.shiftKey ? this.extendSelection(64) : this.moveCursor(64); return true;
+  /** One of the keyboard's movements along this pattern (Timeline.move). */
+  move(id, extend = false) {
+    const c = this.cursor;
+    const by = (dRow) => { if (extend) this.extendSelection(dRow); else this.moveCursor(dRow); return true; };
+    const toSub = ([sub, nib]) => { if (extend) this._ensureSel(); c.sub = sub; c.nib = nib; return by(0); };
+    const walk = this.subPos();
+    switch (id) {
+      case "up": return by(-1);
+      case "down": return by(1);
+      case "left": case "right": {
+        const dir = id === "left" ? -1 : 1;
+        if (extend && this.cellBlocks()) return by(0); // whole cells, and a pattern is one lane
+        if (extend) this.extendSelectionSub(dir); else this.moveSubCursor(dir);
+        return true;
+      }
+      case "page_up": return by(-16);
+      case "page_down": return by(16);
+      case "beat_up": this.jumpBeat(-1, extend); return true;
+      case "beat_down": this.jumpBeat(1, extend); return true;
+      case "cue_up": this.jumpPattern(-1, extend); return true;
+      case "cue_down": this.jumpPattern(1, extend); return true;
+      case "cue_first": case "song_first": return by(-64);
+      case "cue_last": case "song_last": return by(64);
+      case "step_back": return by(-Math.max(1, this.store.editStep));
+      case "home_steps": return c.sub !== walk[0][0] || c.nib !== walk[0][1] ? toSub(walk[0]) : by(-64);
+      case "end_steps": {
+        const [sub, nib] = walk[walk.length - 1];
+        return c.sub !== sub || c.nib !== nib ? toSub([sub, nib]) : by(64);
+      }
+      default: {
+        const quarter = /^quarter_(\d)$/.exec(id);
+        return quarter ? by((quarter[1] - 1) * 16 - c.row) : false;
+      }
     }
-    return this.editKey(e, this.cursor.sub, this.cursor.nib,
-      rawNoteView(this.store.rawNoteView, this.rowNotation(this.cursor.row)));
+  }
+
+  /** Is the note column showing numbers at the cursor, and taking digits? */
+  rawHere() { return rawNoteView(this.store.rawNoteView, this.rowNotation(this.cursor.row)); }
+
+  /** What a typed key goes into (Timeline.entryColumn). */
+  entryColumn() {
+    if (!this.store.record || !this.pattern()) return null;
+    return this.cursor.sub === SUB_NOTE && !this.rawHere() ? "note" : "value";
+  }
+
+  /** A key typed into the cursor's row, or {command}; true when consumed.
+   *  Called from the container (which has already routed here as the active
+   *  pane). */
+  processKey(e) { return this.editKey(e, this.cursor.sub, this.cursor.nib, this.rawHere()); }
+
+  /** Insert an empty row at the cursor, or take one out (Timeline.shiftRows;
+   *  a pattern is one lane, so there is no wider form of it). */
+  shiftRows(dir, all = false, prev = false) {
+    const store = this.store;
+    const b = prev ? null : this.selRowBounds();
+    if (!this.pattern() || (!b && !store.record)) return false;
+    const row = b ? b.r0 : this.cursor.row - (prev ? 1 : 0), n = b ? b.r1 - b.r0 + 1 : 1;
+    if (row < 0) return true;
+    const cells = store.doc.patternAt(store.songIndex, this.patIdx);
+    const writes = cells ? rowShiftWrites(cells, this.patIdx, row, dir, this.wide(), n) : [];
+    if (writes.length) store.undo.apply(setCellsBytesOp(store.songIndex, writes));
+    if (prev) this.moveCursor(-1);
+    this.invalidate();
+    return true;
+  }
+
+  /** Blank the cursor's whole cell, and step down. */
+  wipeCell() {
+    const store = this.store;
+    if (!store.record || !this.pattern()) return false;
+    store.undo.apply(setCellsBytesOp(store.songIndex, [{ pat: this.patIdx, row: this.cursor.row, bytes: emptyCellBytes(this.wide()) }]));
+    this.moveCursor(store.editStep);
+    return true;
+  }
+
+  /** Every instrument number in the block, or the cursor's, becomes `inst`. */
+  setInstrument(inst) {
+    const store = this.store, pattern = this.pattern();
+    if (!pattern || (!this.hasSelection() && !store.record)) return false;
+    const writes = this.toolCells(this.cursor).filter(({ row }) => pattern[row].instrment !== 0)
+      .map(({ pat, row }) => ({ pat, row, fields: { instrment: inst } }));
+    if (writes.length) store.undo.apply(setCellsEachOp(store.songIndex, writes));
+    this.invalidate();
+    return true;
   }
 
   /** A cap clicked on the keymap strip — Timeline.enterCapNote, for one
@@ -865,7 +992,7 @@ class PatternPane {
     const continues = this.jam.currentInst > 0 && !!this.store.doc?.isLyricSlot(this.jam.currentInst) &&
       lyricContinues(pattern, c.row, this.jam.currentInst);
     const action = interpretEditKey(
-      { code: e.code, key: e.key, repeat: e.repeat, shiftKey: e.shiftKey, noteFor: e.noteFor, volume: e.volume },
+      { code: e.code, key: e.key, repeat: e.repeat, shiftKey: e.shiftKey, command: e.command, noteFor: e.noteFor, volume: e.volume },
       sub, nib, cell,
       { octave: this.jam.octave, transpose: this.jam.transpose, currentInst: this.jam.currentInst,
         preset: entryNotation(this.store, patternLane(this.store, this.patIdx), pattern, c.row,
@@ -890,7 +1017,7 @@ class PatternPane {
 
   /** Ctrl+arrows: nudge the selected rows' column band, or the cursor's
    *  column (record mode only) — Timeline.nudge, for one pattern. */
-  nudge(dir, coarse) {
+  nudge(dir, coarse, notes = false) {
     const store = this.store;
     const pattern = this.pattern();
     if (!pattern) return false;
@@ -899,7 +1026,7 @@ class PatternPane {
     const b = this.selRowBounds();
     const writes = [];
     if (b) {
-      const cols = this.fx2() ? this.selCols() : this.selCols().filter((c) => c !== COL_FX2);
+      const cols = notes ? [COL_NOTE] : this.fx2() ? this.selCols() : this.selCols().filter((c) => c !== COL_FX2);
       for (let r = b.r0; r <= b.r1; r++) {
         const fields = nudgeColumns(cols, pattern[r], dir, coarse, ctx(r));
         if (fields) writes.push({ pat: this.patIdx, row: r, fields });
@@ -907,7 +1034,8 @@ class PatternPane {
     } else {
       if (!store.record) return false;
       const c = this.cursor;
-      const fields = nudgeCursor(c.sub, c.nib, pattern[c.row], dir, coarse, ctx(c.row));
+      const fields = notes ? nudgeColumns([COL_NOTE], pattern[c.row], dir, coarse, ctx(c.row))
+        : nudgeCursor(c.sub, c.nib, pattern[c.row], dir, coarse, ctx(c.row));
       if (fields) writes.push({ pat: this.patIdx, row: c.row, fields });
     }
     if (writes.length) {
@@ -1326,7 +1454,31 @@ export class PatternView {
   clearSelection() { return this.active.clearSelection(); }
   renderSpec() { return this.active.renderSpec(); }
   selectColumn() { return this.active.selectColumn(); }
-  nudge(dir, coarse) { return this.active.nudge(dir, coarse); }
+  nudge(dir, coarse, notes) { return this.active.nudge(dir, coarse, notes); }
+  entryColumn() { return this.active.entryColumn(); }
+  shiftRows(dir, all, prev) { return this.active.shiftRows(dir, all, prev); }
+  wipeCell() { return this.active.wipeCell(); }
+  setInstrument(inst) { return this.active.setInstrument(inst); }
+  runTool(id, col) { return this.active.runTool(id, col); }
+  selectCue() { return this.active.selectColumn(); }
+
+  /** One of the keyboard's movements: sideways it goes through the columns,
+   *  the rest is the active one's. A block cannot span two columns (each is
+   *  its own pattern), so extending has nowhere to go sideways and stays put. */
+  move(id, extend = false) {
+    const side = { lane_left: -1, lane_right: 1, lanes_left: -4, lanes_right: 4,
+      lane_first: -this.panes.length, lane_last: this.panes.length }[id];
+    if (side) { if (!extend) this.stepPane(side); return true; }
+    if (id === "prev_lane" || id === "next_lane") { // round and round
+      const n = this.panes.length;
+      this.setActiveIdx((this.activeIdx + (id === "prev_lane" ? n - 1 : 1)) % n);
+      return true;
+    }
+    const lane = /^go_lane_(\d+)$/.exec(id);
+    if (lane) { this.setActiveIdx(lane[1] - 1); return true; }
+    return this.active.move(id, extend);
+  }
+
   jumpBeat(dir, extend) { return this.active.jumpBeat(dir, extend); }
   jumpPattern(dir, extend) { return this.active.jumpPattern(dir, extend); }
   /** Shift+Ctrl(+Alt)+←/→: a pattern is one lane, so the next lane over is
@@ -1337,7 +1489,8 @@ export class PatternView {
   copySelection() { return this.active.copySelection(); }
   cutSelection() { return this.active.cutSelection(); }
   deleteSelection() { return this.active.deleteSelection(); }
-  paste(porous = false) { return this.active.paste(porous); }
+  paste(mode) { return this.active.paste(mode); }
+  duplicateBlock() { return this.active.duplicateBlock(); }
 
   show() {
     this.visible = true;
@@ -1381,6 +1534,12 @@ export class PatternView {
     this.bar.append(this.previewBtn, trBtn, lenBtn, shortBtn, volBtn, panBtn, instBtn,
       findBtn, dupBtn);
     this.syncPreviewBtn();
+  }
+
+  rowAlone() {
+    const at = this.active.rowAlone();
+    this.syncPreviewBtn();
+    return at;
   }
 
   togglePreview() {
@@ -1488,16 +1647,8 @@ export class PatternView {
 
   refreshAllHeaders() { for (const p of this.panes) p.refreshHeader(); }
 
-  /** Tab / Shift+Tab cycles the active column; everything else routes to the
-   *  active pane. */
-  processKey(e) {
-    if (e.code === "Tab") {
-      const dir = e.shiftKey ? -1 : 1;
-      this.setActiveIdx((this.activeIdx + dir + this.panes.length) % this.panes.length);
-      return true;
-    }
-    return this.active.processKey(e);
-  }
+  /** A key typed into the active column, or {command}. */
+  processKey(e) { return this.active.processKey(e); }
 
   /** A keymap strip cap, in record mode: entered into the active column. */
   enterCapNote(code) { return this.active.enterCapNote(code); }

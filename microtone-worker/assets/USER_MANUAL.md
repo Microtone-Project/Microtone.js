@@ -126,6 +126,7 @@ The app warns before discarding unsaved changes, and autosaves your work — see
 | **Enter** | Play from the cursor row / stop |
 | **Shift+Enter** | Play from the start |
 | **Ctrl+Enter** | Play from the cue under the cursor / stop |
+| **Alt+Enter** | Play the cursor's row alone and go to the next ([more](#one-row-at-a-time)) |
 | **◀** button, against a bar | Take the cursor to the start of the song; while the song plays, it plays on from there |
 | **■** button | Stop |
 | **▼** button, under a bar | Play from the start of the cue under the cursor |
@@ -206,10 +207,117 @@ only while Microtone is closed.
   - **Cues view at the start** — whether the [Cues view](#cues-f2) shows the picture of the song or text (pattern numbers) when Microtone starts and each time a project opens. It leaves the sheet on screen as it is. The switch in the view's header corner still changes it for the project in hand, and leaves this setting alone.
   - **Sample Lab in the Samples view** — the selected sample is shown in the whole [Sample Lab](#the-sample-lab) instead of a waveform, ready to edit, and **Edit…** goes. While it is on, the waveform does not show the live play cursors, or what the invert loop, funk repeat and the other sample modification effects are doing to the sample.
   - **Lay layered instruments open** — a layered instrument's **Layers** tab shows every layer's own editor below the layer list, instead of an **Edit…** button on each row; an instrument's release instrument is laid open below its **Release** group the same way.
+- **Shortcuts** — which key does what: a preset, your own changes to it, and a file to carry them in. See [Keyboard shortcuts](#keyboard-shortcuts).
 - **Audio** — the desktop app chooses its output here (see below). In a browser, the browser plays through the system's default output: the tab shows the rate and latency it opened, and how the engine reaches it.
 - **Performance** — how the audio thread keeps up; on the desktop, the polyphony limit too (see below). The website plays 64.
 - **MIDI** — the keyboards and the control surface, as the top bar's **MIDI** badge opens them.
 - **Soundfonts** — **Minify every soundfont added**: every soundfont added to the [library](#soundfonts) from then on is minified as it comes in, exactly as **Minify…** would. That cannot be undone, so switch it off before adding a soundfont you want whole.
+
+### Keyboard shortcuts
+
+**Settings → Shortcuts** lists every command with its keys, and every key there can be changed. The keys named in this manual are those of the preset **Microtone Default**; the help popup (**?**), the tooltips and the status bar name the ones you have.
+
+- **Preset** — the set to start from: Microtone's own, the keys of a tracker (Impulse Tracker, FastTracker II, OpenMPT, MilkyTracker or Renoise) or those of a workstation (Cubase, Logic Pro or Studio One). Each has that program's keys for everything it has a key for and Microtone can do. What it has no key for keeps Microtone's, unless the program uses that key for something else here. Its keys that would do nothing here, or something else, are left out. Impulse Tracker's and Renoise's also select as those trackers do, whole cells and never a single column of them, when you select with the keys. A tracker that goes round and round one pattern plays on from it here. In the workstations' presets the arrow keys are Microtone's own, as time runs down here and not to the right, and the single letters they use for **Mute**, **Solo** and **Record** (and for **Follow** in Cubase's and Studio One's) work with **Shift** too, because the letter alone is a note or a digit in most places. On a Mac, **Control** and **Command** are one key here, so the keys Logic Pro has on **Control** are mostly left out. Tabs whose F key the program needs are on the same F key with **Shift+Ctrl**.
+- **Change a key** by pressing its button and then the new key, or several at once; **Add** gives the command another. Every key counts, **Esc** included, so click elsewhere, or **Cancel**, to leave it as it was. **Remove** takes the key away.
+- **A key does one thing at a time.** If the new one belonged to another command, it is taken from that one, and the line under the command says so. Keys for different views, or for a block and for the cell, can be the same.
+- **Restore**, beside a command you have changed, gives it the preset's keys back. **Restore all**, beside **Export…** once something has changed, does that for every command, after asking.
+- **Hold to select** — **Shift** or **Alt** (FastTracker II's): held with a key that moves the cursor, it selects.
+- **Find** narrows the list to the commands with that word in their name, or with that key: type `Ctrl+G` to see what it does.
+- **Export…** saves the shortcuts as a file, and **Import…** reads one, for another computer or another person. It is plain text, and can be written by hand.
+
+The website keeps your shortcuts in the browser. The desktop app keeps them in a file of their own, `shortcuts.toml`, beside `config.toml` in your Microtone folder; it is there once you have chosen something, and it is the same file that **Export…** writes. Every command is in it: take the `#` away from a line, write the keys you want with a space between them, and start Microtone again. Edit it only while Microtone is closed.
+
+**Letters, digits and signs by themselves** type into the cells while you record, and the piano has its keys everywhere else. A command given such a key works where it does neither. The notes are not shortcuts: the [Keymap](#keymap-shift-f9) tab lays them out, and no preset changes them.
+
+**Some keys never reach Microtone.** Browsers keep **Ctrl+T**, **Ctrl+N**, **Ctrl+W**, **Ctrl+Tab** and **Ctrl+PageUp** / **Ctrl+PageDown** for their tabs, and the list says so when you choose one; the desktop app gets them. Your system may keep a few more, such as **Alt+F4** or **Alt+F2**, so **Alt+F4**, which copies a block in FastTracker II and Renoise, is left out.
+
+A few commands have no key until you give them one, or choose a preset that does: inserting a row and taking one out, in the cursor's lane or in every lane, or as many rows as are selected; clearing the whole cell; moving only the notes of a block up or down; the first and last row of the cue; an octave, an input step or a lane by its number; the instrument in the cell taken in hand, or the one in hand given to a block; the cursor's lane, or every lane, selected in this cue alone; opening a file, and saving under another name; and the tools of the [right-click menu](#the-right-click-menu).
+
+| | Microtone Default | Impulse Tracker | FastTracker II | OpenMPT | MilkyTracker | Renoise |
+|---|---|---|---|---|---|---|
+| Play from the cursor | Enter | F7, Ctrl+F6 | Enter | F5, Ctrl+F6 | Shift+Enter | Shift+Space |
+| Play from the start of the cue | Ctrl+Enter | F6, Ctrl+Enter | RightCtrl, RightAlt | F7 | Enter, Ctrl+Enter | Space, RightCtrl |
+| Play from the start of the song | Shift+Enter | F5, Ctrl+F5 | Shift+Enter | F6, Shift+Enter | — | Shift+Enter |
+| Stop | Space | F8, Space | Space | Esc, F8 | Esc | Space |
+| Record mode | Space | Space | Space | Ctrl+Space, Space | Space | Esc |
+| Play one row | Alt+Enter | 8 | Alt+Enter | Ctrl+Enter | Shift+Space | Enter |
+| Timeline tab | F1 | F2 | Ctrl+X | Alt+P | Ctrl+Alt+X | F1 |
+| Patterns tab | F3 | Shift+Ctrl+F3 | Ctrl+P | F3 | Shift+Ctrl+F3 | F3 |
+| Cues tab | F2 | F11 | Shift+Ctrl+F2 | F2 | Shift+Ctrl+F2 | F2 |
+| Samples tab | F4 | F3 | Ctrl+S | Alt+S, F4 | Ctrl+Alt+S | F4 |
+| Instruments tab | F5 | F4 | Ctrl+I | Alt+N | Ctrl+Alt+I | F5 |
+| File tab | F9 | F9, Ctrl+L | Ctrl+D | F9 | Ctrl+Alt+D | Shift+Ctrl+F9 |
+| Open a file | — | — | — | Ctrl+O | Ctrl+O | — |
+| Save | Ctrl+S | Ctrl+S | Shift+Ctrl+S | Ctrl+S | Ctrl+S | Ctrl+S |
+| Save under another name | — | F10 | — | Shift+Ctrl+S | Shift+Ctrl+S | — |
+| Undo | Ctrl+Z | Ctrl+Backspace, Ctrl+Z | Ctrl+Z | Ctrl+Z | Ctrl+Z | Ctrl+Z |
+| First / last row of the cue | — | Ctrl+PageUp / Ctrl+PageDown | Home / End | Ctrl+Home / Ctrl+End | Home / End | Home / End |
+| Next cue or pattern | Shift+Ctrl+Alt+↓ | Num+, Ctrl+Num+ | Shift+→, Shift+Ctrl+Alt+↓ | Ctrl+→, Num+ | Alt+↓ | Ctrl+↓, Shift+Ctrl+Alt+↓ |
+| Next lane | Shift+Ctrl+→ | Alt+→, Shift+Ctrl+→ | Shift+Ctrl+→ | Shift+Ctrl+→ | Ctrl+→ | Shift+Ctrl+→ |
+| Select | Shift+movement | Shift+movement | Alt+movement | Shift+movement | Shift+movement | Shift+movement |
+| Select the lane in this cue | — | Alt+L | — | Ctrl+L | — | — |
+| Copy | Ctrl+C | Alt+C, Ctrl+C | Shift+Ctrl+C | Ctrl+C | Ctrl+C | Ctrl+C |
+| Cut | Ctrl+X | Alt+Z, Ctrl+X | Alt+F3, Shift+Ctrl+X | Ctrl+X | Ctrl+X | Ctrl+X, Alt+F3 |
+| Paste | Ctrl+V | Alt+O, Ctrl+V | Alt+F5, Ctrl+V | Ctrl+V, Shift+Insert | Ctrl+V | Ctrl+V, Alt+F5 |
+| Porous paste | Shift+Ctrl+V | Shift+Ctrl+V | Shift+Ctrl+V | — | Shift+Ctrl+V | Shift+Ctrl+V |
+| Paste, pushing the rows down | Ctrl+P | Alt+P, Ctrl+P | — | Ctrl+Alt+V, Ctrl+P | Ctrl+P | Ctrl+P |
+| Paste into what is empty | Ctrl+M | Alt+M, Ctrl+M | Ctrl+M | Shift+Ctrl+V | — | Ctrl+M |
+| Duplicate the selection | Ctrl+D | Ctrl+D | — | — | Ctrl+D | — |
+| Key-off | Shift+Z | Backtick, Shift+Backtick | CapsLock | = | 1, Backtick | CapsLock, A |
+| Note cut | Shift+X | 1 | Shift+X | Backtick | Shift+X | Shift+X |
+| Clear the column | Delete, Backspace | . | Delete | Delete, Shift+. | Delete | Delete |
+| Insert a row / take one out | — | Insert / Delete | Insert / Backspace | Insert / Backspace | Insert / Backspace | Insert / Backspace |
+| Notes one degree up / down | — | Alt+Q / Alt+A | Alt+F2 / Alt+F1 | Ctrl+Q / Ctrl+A | Alt+F2 / Alt+F1 | Alt+F2 / Alt+F1 |
+| Previous / next instrument | Alt+← / Alt+→ | Ctrl+↑ / Ctrl+↓ | Shift+↑ / Shift+↓ | Ctrl+↑ / Ctrl+↓ | Ctrl+↑ / Ctrl+↓ | Num- / Num+ |
+| Octave up / down | Alt+↑ / Alt+↓ | Num* / Num/ | Num* / Num/ | Num* / Num/ | Num* / Num/ | Num* / Num/ |
+| Octave by number | — | — | F1…F7 (0…6) | Num0…Num9 (0…9) | F1…F8 (0…7) | — |
+| Input step up / down | ] / [ | ] / [ | Backtick / Shift+Backtick | ] / [ | Ctrl+= / Ctrl+- | Ctrl+= / Ctrl+- |
+| Mute / solo the lane | Shift+M / Shift+N | Alt+F9 / Alt+F10 | Shift+M / Shift+N | F10 / Ctrl+F10 | Shift+M / Shift+N | Shift+M / Shift+N |
+| Insert rows in every lane / take them out | — | Alt+Insert / Alt+Delete | Shift+Insert / — | Ctrl+Insert / Ctrl+Backspace | Shift+Insert / — | — |
+| Set the marker / go to it | Ctrl+B / Ctrl+J | Ctrl+B / Ctrl+J | Ctrl+B / Ctrl+J | Ctrl+B / Shift+Ctrl+B | Ctrl+B / Ctrl+J | — / Ctrl+J |
+| Follow | — | ScrollLock | — | F11, ScrollLock | Ctrl+F | ScrollLock |
+| Unmute all | — | Alt+Backslash | — | — | Shift+U | — |
+| Mastering tab | F6 | Shift+Ctrl+F6 | Shift+Ctrl+F6 | Shift+Ctrl+F6 | Shift+Ctrl+F6 | F6 |
+| Project tab | F7 | F12 | Shift+Ctrl+F7 | Alt+G | Shift+Ctrl+F7 | F7 |
+| Settings tab | Ctrl+, | Ctrl+, | Ctrl+C, Ctrl+, | Ctrl+F1, Ctrl+, | Ctrl+Alt+C, Ctrl+, | Ctrl+, |
+
+The workstations, where **Space** both plays and stops:
+
+| | Microtone Default | Cubase | Logic Pro | Studio One |
+|---|---|---|---|---|
+| Play from the cursor | Enter | Space, NumEnter | Space, NumEnter | Space, Enter |
+| Stop | Space | Num0 | Num0 | Num0 |
+| Record mode | Space | Num*, Shift+R | Shift+R, Num* | Num*, Shift+R |
+| Play one row | Alt+Enter | Alt+Enter | — | Alt+Enter |
+| Timeline tab | F1 | F1 | Ctrl+1, F1 | Shift+Ctrl+F1 |
+| Patterns tab | F3 | Shift+Ctrl+F3 | Ctrl+4, F3 | F2 |
+| Cues tab | F2 | F2 | F2 | Shift+Ctrl+F2 |
+| Samples tab | F4 | Ctrl+P | Ctrl+8, F4 | F10, F4 |
+| Instruments tab | F5 | F11 | F5 | F6 |
+| File tab | F9 | F5, F9 | F9 | F5, F9 |
+| Open a file | — | Ctrl+O | Ctrl+O | Ctrl+O |
+| Save under another name | — | Shift+Ctrl+S | Shift+Ctrl+S | Ctrl+Alt+S |
+| Next cue or pattern | Shift+Ctrl+Alt+↓ | Shift+Ctrl+Alt+↓ | Shift+., Shift+Ctrl+Alt+↓ | Shift+Ctrl+Alt+↓ |
+| Next lane | Shift+Ctrl+→ | Shift+Ctrl+→ | Shift+Ctrl+→ | ], Shift+Ctrl+→ |
+| Paste | Ctrl+V | Ctrl+V | Ctrl+V, Shift+Ctrl+V | Ctrl+V |
+| Porous paste | Shift+Ctrl+V | — | — | Shift+Ctrl+V |
+| Paste, pushing the rows down | Ctrl+P | Shift+Ctrl+V | Ctrl+P | Ctrl+P |
+| Duplicate the selection | Ctrl+D | Ctrl+D | Ctrl+R | Alt+D |
+| Notes one degree up / down | — | — | Alt+↑ / Alt+↓ | — |
+| Previous / next instrument | Alt+← / Alt+→ | Alt+← / Alt+→ | [ / ] | Alt+← / Alt+→ |
+| Octave up / down | Alt+↑ / Alt+↓ | Alt+↑ / Alt+↓ | Num+ / Num- | Alt+↑ / Alt+↓ |
+| Input step up / down | ] / [ | ] / [ | Shift+] / Shift+[ | Ctrl+] / Ctrl+[ |
+| Mute / solo the lane | Shift+M / Shift+N | Shift+M / Shift+S | Shift+M / Shift+S | Shift+M / Shift+S |
+| Insert rows in every lane / take them out | — | Shift+Ctrl+E / Shift+Backspace | — | Ctrl+Alt+I / Ctrl+Alt+D |
+| Set the marker / go to it | Ctrl+B / Ctrl+J | Insert / Shift+N | Alt+' / Num1 | Insert / Shift+N |
+| Go to a cue and row | Ctrl+G | Shift+P, Ctrl+G | Ctrl+G | Ctrl+G, Ctrl+T |
+| Follow | — | F, Shift+F | Backtick | F, Shift+F |
+| Unmute all | — | — | Shift+Ctrl+M | Shift+Ctrl+M |
+| Mastering tab | F6 | F3, F6 | Ctrl+2, F6 | F3 |
+| Project tab | F7 | F7 | Alt+P, F7 | F7 |
+| Settings tab | Ctrl+, | F4, Ctrl+, | Ctrl+, | Ctrl+, |
+
+**Num** is a key of the numeric keypad. In FastTracker II's and Renoise's presets the right **Ctrl** key, pressed and let go by itself, plays from the start of the cue, as does the right **Alt**, which on Patterns previews the pattern. **Duplicate** in Cubase and **Repeat** in Logic Pro leave what was there where it is, under the copy. A cell holds one thing, so here it is pushed down.
 
 ### The desktop app
 
@@ -224,7 +332,7 @@ A few things differ from the browser:
 - **Closing the window asks first** when the open project has unsaved changes, as closing a browser tab does.
 - **It updates itself.** A few seconds after it starts, a note in the corner says when a new version is out. **Download** fetches it; then **Restart now** installs it at once, and **When I quit** leaves it until you close Microtone.
 - **The manual opens beside it** in a window of its own, and links to websites open in your browser.
-- **Audio and settings.** Settings → **Audio** chooses the output: the audio system, the device, the sample rate and the buffer. The rest of the [Settings](#settings) are the website's, kept in `config.toml` in your Microtone folder.
+- **Audio and settings.** Settings → **Audio** chooses the output: the audio system, the device, the sample rate and the buffer. The rest of the [Settings](#settings) are the website's, kept in `config.toml` in your Microtone folder, and the [keyboard shortcuts](#keyboard-shortcuts) in `shortcuts.toml` beside it.
 - **It converts much faster.** Importing a module or a MIDI file, and adding soundfonts and folders of SFZ or EXS24 instruments to the [library](#soundfonts), run in native code instead of the web page's: a soundfont of 150 MB is ready in about two seconds, and one too large for a browser works too.
 - **It can sound more at once.** Settings → Performance → **Polyphony** sets how many voices may sound besides each lane's own — the notes a New Note Action leaves ringing, a layered instrument's further layers (an FM rack counts as one, however many operators it has): 64 to 2048, starting at 256 (the website plays 64). Past the limit the oldest is faded out. Exports from the app use the same limit.
 - **Online projects sign in through your browser.** **Sign in with SceneID** on the File tab opens your usual browser at microtone.cc; sign in there (if you already are, there is nothing to do) and it hands you back to Microtone — the browser may ask whether to open it. The app then stays signed in until you sign out, separately from the browser.
@@ -437,7 +545,7 @@ into a cell. Step **Cells** on to a wider cell to edit there.
 | **← → ↑ ↓** | Move the cursor (left/right walks the sub-columns) |
 | **Tab / Shift+Tab** | Next / previous lane (jumps to the note column) |
 | **PageUp / PageDown** | ±16 rows |
-| **Home / End** | Start / end of the song |
+| **Home / End** | First / last row of the song (on Cues, its first / last cue) |
 | **Ctrl+G** | Go to a `cue:row` (cue in hex) |
 | **Ctrl+B** / **Ctrl+J** | Set or clear the marker on the cursor's row / go to it ([below](#the-marker)) |
 | **Ctrl+`** | Scrub mode: the rows ↑ ↓ move onto are played ([below](#scrub-mode)) |
@@ -460,6 +568,9 @@ palette of icon buttons. The mouse is not the only way in: **`\`** opens the
 same menu over the cell the **cursor** is on, and on a touch screen **pressing
 and holding** opens it under your finger. See
 [Opening it without a right button](#opening-it-without-a-right-button).
+
+Where Microtone has no menu to show, a right click does nothing. Text boxes and
+selected text have the usual one, with Copy and Paste.
 
 | Item | Action |
 |---|---|
@@ -720,6 +831,19 @@ keys move the Timeline's cursor onto is played: hold the key and the song plays
 past under the cursor, a row at a time, and stops when the cursor stops. On a
 control surface, **Scrub** switches the mode and the **jog wheel** scrubs. A song
 already playing is left alone.
+
+### One row at a time
+
+**Alt+Enter** plays the cursor's row and no other, and moves the cursor down to
+the next. Every lane is heard, at the volume, the position and the tempo the song
+has there, and the row's notes ring on after it, echoes and reverb included, until
+the next row takes their lanes or they have died away. Press it again and again to go
+through a passage by ear, a chord at a time, or hold it down. **Space** silences
+what is still ringing. In Patterns it plays the row of that pattern alone.
+
+Impulse Tracker has it on **8**, OpenMPT on **Ctrl+Enter**, MilkyTracker on
+**Shift+Space** and Renoise on **Enter**, and their
+[presets](#keyboard-shortcuts) do too.
 
 ### Picking up an instrument
 
@@ -1294,6 +1418,9 @@ Timeline and Patterns support rectangular selections:
 - **Ctrl+A** selects a whole column — on the Timeline and in Cues the cursor's single lane, top to bottom (in Cues, with the cursor on **Cmd1** or **Cmd2**, that command word all the way down instead); in Patterns the pattern you are looking at. In Cues, **Ctrl+←** and **Ctrl+→** then widen that selection a whole lane at a time (on a command column there is only the other command word to reach). The lane you started on stays put and the far edge walks, so a **Ctrl+←** after a **Ctrl+→** takes the last column off again. With nothing selected they start from the cursor's column, so **Ctrl+→** on its own selects this lane and the next. On the Timeline and in Patterns, **Ctrl+arrows** [nudge](#nudging-with-ctrl-arrows) the selection instead.
 - **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste. A paste lands on the **start of the selection** when there is one — the corner you began the drag from, not the cursor, which sits wherever the drag ended — and on the cursor when there is not. Pasting across views clips to what fits; a column-limited block overwrites only its columns.
 - **Shift+Ctrl+V** is **porous paste**: the same paste, except that whatever the copied block left **empty** is a hole, and the destination shows through it instead of being blanked. It goes column by column, so a copied note with no instrument, volume or effect lands its note and keeps the destination's instrument, volume and effect; a row that is empty all the way across changes nothing. Only a truly empty column counts — a key-off, a note cut or a volume *set* to 0 is a command and is pasted like any other. Use it to lay a line of effects over existing notes, or to merge two half-written parts into one lane.
+- **Ctrl+P** pastes and makes room first: what is at the paste and below it moves down by as many rows as the block has, in the lanes the block goes into and no others, and nothing is written over. It works inside one cue, as the cue's patterns are what moves: rows pushed past the 64th row are lost, and a block longer than the rest of the cue ends where the cue does. A block of some columns moves only those, so volumes can be slipped in beside notes that stay where they are.
+- **Ctrl+M** pastes only where there is nothing: into the cells that are empty altogether. Press it again straight away and it goes on to the empty columns of the others, so that a copied melody takes its place beside the effects already written there. It is the reverse of a porous paste: there the block wins wherever it has something, here what was there first does. Each press is one undo step.
+- **Ctrl+D** duplicates the selection: a copy of it goes in straight after it, in its own lanes and its own columns, and what follows moves down as it does for **Ctrl+P**. The copy is selected then, so pressing it again adds another. With nothing selected it copies the cursor's cell, in record mode. The clipboard keeps what it had. The copy stays in the cue the selection ends in, so a selection that reaches the cue's last row has no room after it, and nothing happens: to repeat a whole cue, duplicate it on the Cues view.
 - **Right-click** for the same as buttons: *Copy* and *Cut* while a block is selected, *Paste* and *Porous paste* on any cell that can take one. See [the right-click menu](#the-right-click-menu); the Cues view carries the same clipboard cells over its cue words.
 - **Delete / Backspace** blanks the selection, **Esc** clears it.
 - **The clipboard is shared between browser tabs.** Copy in one tab of Microtone and paste in another, so two songs open side by side can pass material between them; the copy outlives the tab that made it. The cue clipboard travels the same way.
@@ -1377,7 +1504,11 @@ block of lanes onto other lanes, onto other cues, or onto the blank row
 to grow the order list. Only the pattern numbers move — each destination cell
 keeps its own flow command. **Shift+Ctrl+V** is the porous paste here too: an
 empty slot in the copied block leaves the slot it lands on alone, and over the
-command columns a blank command word does the same. (The Cues clipboard is separate from the
+command columns a blank command word does the same. **Ctrl+P** pushes what the
+block's lanes hold down the sheet to make room, **Ctrl+M** fills only the
+slots that are empty, and **Ctrl+D** puts a copy of the block straight after it
+and pushes the rest of its lanes down. The copies are the same patterns, not new
+ones. (The Cues clipboard is separate from the
 Timeline/Patterns cell clipboard.)
 
 **The Cmd1/Cmd2 columns are a block space of their own**, with the same drag,
@@ -1667,8 +1798,8 @@ block was — ProTracker's pattern-to-sample trick. Four lanes of drums become
 one lane, and the three it frees are yours again.
 
 **What it takes.** On the Timeline, the selected block: rows by lanes, across
-as many patterns as it crosses. **Ctrl+A** selects the cursor's whole lane and
-**Ctrl+→** the lane beside it as well. In the Patterns editor, the selected rows
+as many patterns as it crosses. **Ctrl+A** selects the cursor's whole lane.
+In the Patterns editor, the selected rows
 of the pattern, or the whole pattern when nothing is selected. With nothing
 selected on the Timeline it asks you to select a block first.
 
@@ -2137,7 +2268,7 @@ you change on one is there on the other.
 
 - **Preset** rewires the rack to one of the forty: two of two operators, six of four, and the thirty-two six-operator algorithms. It can be changed at any time; the operators keep their levels, frequencies and envelopes, extra ones are dropped and missing ones are added.
 - **Routing** draws the wiring and lets you change it by hand. Drag an operator onto another to make it modulate that one, onto itself for feedback, or onto **OUT** to hear it; drag the same way again to undo it. A connection that would close a loop becomes a feedback loop. The grid under the picture says the same thing — a row per operator, a column per place its output can go — and pressing a cell connects or disconnects it.
-- Each **operator** has a **level**, a **multiplier**, a **detune** and a **phase**. The multiplier is the operator's frequency as a multiple of the key's: ×2 is an octave up, ×3 an octave and a fifth, ×1/2 an octave down. Every whole number from ×1 to ×31 is there, as on the DX7, and octaves reach from ×1/256 to ×256. Each one is within 0.002 cent of exact, so a ×3 modulator does not audibly drift against its carrier, and every kind of operator takes every multiplier, an OPL or PSG one included. The detune is a finer shift on top of it, of any size: one that reaches past halfway to the next multiplier is shown from that multiplier instead (×1 and 1000 cents reads as ×2 less 200 cents, which is the same pitch). **Fixed**, in front of the multiplier, is the DX7's fixed-frequency mode: the operator plays one note whatever the key, typed in place of the multiplier, and the FM tab's **Fixed** is the same switch. **Envelope** shows the operator's own volume envelope below the table, in the same editor as an instrument's.
+- Each **operator** has a **level**, a **multiplier**, a **detune** and a **phase**. The multiplier is the operator's frequency as a multiple of the key's: ×2 is an octave up, ×3 an octave and a fifth, ×1/2 an octave down. Every whole number from ×1 to ×31 is there, as on the DX7, and octaves reach from ×1/256 to ×256. Each one is within 0.002 cent of exact, so a ×3 modulator does not audibly drift against its carrier, and every kind of operator takes every multiplier, an OPL or PSG one included. The detune is a finer shift on top of it, of any size: one that reaches past halfway to the next multiplier is shown from that multiplier instead (×1 and 1000 cents reads as ×2 less 200 cents, which is the same pitch). **Fixed**, in front of the multiplier, is the DX7's fixed-frequency mode: the operator plays one note whatever the key, typed in place of the multiplier, and the FM tab's **Fixed** is the same switch. **Envelope** shows the operator's envelopes below the table, in the same editor as an instrument's, on a small tab each: volume, pan, pitch and filter. (An OPL or PSG operator has one envelope for pitch or filter, and one tab for it.) **Pan env** is the whole instrument's, whichever operator is open: the operators are mixed into one sound before it is panned, so an operator has no panning of its own.
 - **Phase** is where in its cycle the operator starts every note, from 0 to just under 100 %. It is heard where operators meet: a modulator that starts at the top of its wave bends the attack differently from one that starts at zero, and two carriers at the same pitch add up at 0 % and cancel at 50 %. The FM tab has the same slider for every operator that is a looped single cycle.
 - **Feedback** is counted as on those synths: 0 is none, then 1…7 doubles each step from π/16 up to 4π.
 - **Output** is the whole instrument's level, and **Shared DSP…** opens the *principal* — the one part of the rack that is not an oscillator. Its volume and pan envelopes, filter, fadeout and New Note Action are the instrument's own, applied to the finished sound of all the operators together.
@@ -2739,10 +2870,10 @@ Each of the three is one undo step, however many instruments it moves.
   - One group per **oscillator**: a small window drawing its **Waveform**, the envelope sketched below it, then the waveform picker, **Attack**, **Decay**, **Sustain level**, **Release**, **Level**, **Key scale level** and **Multiple**, the **Sustain** and **Key scale rate** switches — every one the OPL operator's, with the same meaning — and the PSG's own: **Invert**, **Reset on trigger**, **Tremolo** (off, 1 dB or 4.8 dB), **Vibrato** (off, 7 or 14 cents), **Auto-advance** (in quarter ticks) and its **Pattern**.
   - The **Mixer** group: **Mix**, *Additive* or *Multiplicative*, and **Mute A** and **Mute B**.
   - During playback, what `S $Axxx` and the auto-advance have changed is shown in the accent colour — the level, auto-advance and mute fields, and the waveform window — and put back when playback stops. Edits work as on the OPL tab: one undo step per gesture, heard at once.
-- **Layers** (the Layered kind) — a Layered metainstrument plays several sub-instruments at once, and this table is the whole editor for that stack. Each row carries an editable **mix** (0–255, 159 = 0 dB, live dB readout), a **detune** in cents with ◂ ▸ buttons that step a whole degree of the song's own notation, and the **pitch** and **velocity** bounds that decide when the layer sounds at all, both ends included (velocity is the note's volume, 0–255). The ▸ beside row 0 marks the foreground layer: the first layer covering a trigger plays on the lane itself and the rest spawn background voices, so the order here is priority — **drag a row by the handle in its # column** to change it. The handle is a button as well as a grip: focus it and ↑ ↓ move the row without a pointer.
+- **Layers** (the Layered kind) — a Layered metainstrument plays several sub-instruments at once, and this table is the whole editor for that stack. Each row carries an editable **mix** (0–255, 159 = 0 dB, live dB readout), a **detune** in cents with ◂ ▸ buttons that step a whole degree of the song's own notation, and the **pitch** and **velocity** bounds that decide when the layer sounds at all, both ends included (velocity is the note's volume, 0–255). The ▸ beside row 0 marks the foreground layer: the first layer covering a trigger plays on the lane itself and the rest spawn background voices, so the order here is priority — **drag a row by the handle in its # column** to change it. The handle is a button as well as a grip: focus it and ↑ ↓ move the row without a pointer. Where the pane is too narrow for a row in one line, it goes on two, with the name over both, **mix** above **velocity** and **detune** above **pitch range**; in a narrow pane each field has its name above it.
   - **Add layers…** brings in more instruments (the same picker, counts and all), **Duplicate** makes another voice of the layer's own sub-instrument ready to detune, and **Chord…** does a whole chord or unison spread in one action, using the same just intervals, chords and inversions as the [chord maker](#the-chord-maker). **Preview** there sounds the stack before you commit to it — the layer's own instrument at every pitch the panel lists — and stops on a second press, after a couple of seconds, or as soon as you pick a different chord. The layer you start from is the voice nearest unison and stays where it is, so an inversion decides which note of the chord that layer plays and the rest are placed around it.
   - Duplicated layers are **linked**: they share one sub-instrument, badged *linked ×n*, so editing it moves every voice of the stack together. When one voice needs to differ, **Unlink** gives that layer its own copy.
-  - **Fixed** beside the detune makes the layer **non-melodic**: it sounds one note whatever key is played, and the field beside the button stops being a detune and becomes that note — an absolute pitch, typed as a word (`$5000`) or a name (`C-4`), with ◂ ▸ still stepping degrees of the song's notation. This is how a layer that is a *sound* rather than a *pitch* is written: the click of a hammer, a breath, a bar of noise under the low keys. The pitch bounds still decide which keys reach the layer — the flag only fixes what it plays when one does — and everything else about it, mix and velocity bounds included, works as before. Switching it on or off keeps the note the row was showing, so nothing jumps.
+  - **Fixed**, in front of the detune, makes the layer **non-melodic**: it sounds one note whatever key is played, and the field beside the button stops being a detune and becomes that note — an absolute pitch, typed as a word (`$5000`) or a name (`C-4`), with ◂ ▸ still stepping degrees of the song's notation. This is how a layer that is a *sound* rather than a *pitch* is written: the click of a hammer, a breath, a bar of noise under the low keys. The pitch bounds still decide which keys reach the layer — the flag only fixes what it plays when one does — and everything else about it, mix and velocity bounds included, works as before. Switching it on or off keeps the note the row was showing, so nothing jumps.
   - Each row's **Edit…** button opens that layer instrument in its own editor, with the same General / envelope / Zones tabs any instrument gets (its Advanced Edit lives on the Zones tab, as usual) — this is how you reach the sub-instruments of MIDI-imported instruments, whose layers are not listed on the left. A breadcrumb above the name walks back to the metainstrument that owns it.
   - The last layer cannot be removed (a metainstrument with no entries in its table is not one); delete the whole instrument instead.
 - **FM** (the FM Rack kind) — the operator table above, the algorithm below. It is the same table as the Layers tab's, because a rack is the same record read another way, with two columns renamed for what they mean here: **level** is the operator's output level, which doubles as its modulation index when it modulates something, and **ratio** is its detune from the played note — an octave up is a 2:1 modulator, a twelfth is the inharmonic one that makes bells. The pitch and velocity bounds still gate: an operator whose bounds exclude the note falls silent for it, which is how a patch gets brighter as you play harder.
@@ -2757,7 +2888,7 @@ Each of the three is one undo step, however many instruments it moves.
   - A rack **already in the song** whose algorithm does not verify — a file from an older build, or from another tool — plays nothing, and says so under the same banner. Its operators are listed as usual; only the algorithm has to be written again.
   - Each word says what it does and what it does it to. **read** sounds an operator on its own; **read ×FM** sounds it modulated by whatever the words before it produced; **feedback** taps what an operator produced one sample ago, which is how a rack modulates itself; **combine** adds, ring-modulates, inverts, duplicates or swaps what is on the stack. The **≡** figure beside each row is how many values are stacked up after it — a finished algorithm ends on exactly one, and that value is the sound.
   - An operator no word names is badged *unwired*: it costs its bytes and makes no sound. That is also the only kind that can be removed — an operator the algorithm still names is guarded, because deleting it would leave words pointing at nothing.
-  - **Fixed** beside the ratio makes a **fixed-frequency** operator, the *FIXED* mode of a Yamaha DX7: it sounds one note whatever key is played, and the field beside the button stops being a ratio and becomes that note — a word (`$5000`) or a name (`C-4`), with ◂ ▸ stepping degrees of the song's notation. A fixed modulator puts the same formant, resonance or noise band on every key, which is what makes a struck metal plate or a vocal-sounding patch stay put while the melody moves under it. The pitch bounds still decide which keys reach the operator. Switching it on or off keeps the note the row was showing, so nothing jumps. A fixed operator 0 makes the whole rack one pitch, like a drum.
+  - **Fixed**, in front of the ratio, makes a **fixed-frequency** operator, the *FIXED* mode of a Yamaha DX7: it sounds one note whatever key is played, and the field beside the button stops being a ratio and becomes that note — a word (`$5000`) or a name (`C-4`), with ◂ ▸ stepping degrees of the song's notation. A fixed modulator puts the same formant, resonance or noise band on every key, which is what makes a struck metal plate or a vocal-sounding patch stay put while the melody moves under it. The pitch bounds still decide which keys reach the operator. Switching it on or off keeps the note the row was showing, so nothing jumps. A fixed operator 0 makes the whole rack one pitch, like a drum.
   - **Duplicate** on an operator's row puts a copy right below it, **linked** to the same sub-instrument (badged *linked ×n*, and **Unlink** separates them, as on the Layers tab), at the same level and ratio. The algorithm is renumbered around it, so the patch sounds unchanged; the copy starts *unwired*, ready for you to give it words. It greys out when the rack has no room left for another operator.
   - If the algorithm does not add up, the expression line says why and the offending row is highlighted. A rack whose algorithm does not verify is silent rather than unpredictable.
 
@@ -3023,7 +3154,12 @@ Stems are per-lane and by definition pre-master — and pre-chain: a stem holds 
 
 ## Project (F7)
 
-The tab opens with the **project's** own three strings — **Project name**,
+In a wide pane the tab has two sides: what belongs to the **project** on the
+left, and what belongs to the **song** you are on, whose number heads it, on the
+right. The songs are listed across the foot. In a narrow pane one follows the
+other.
+
+The project's side opens with its own three strings — **Project name**,
 **Author** and **Copyright** — followed by a **Message** box for whatever the
 project wants to say to whoever opens it: liner notes, greetings, a track list.
 The message travels with the file, and importing an ImpulseTracker module brings
@@ -3039,7 +3175,7 @@ Ctrl+Z changes it back. Going to 64 adds 32 empty lanes and moves nothing; a
 4096 has to be shortened first. Going back to 32 needs lanes 33–64 empty in
 every song, and the tab says which of the two is in the way.
 
-Then the per-song properties, applied live to playback:
+The song's side has the per-song properties, applied live to playback:
 
 - **BPM** (25–1048) and **Speed** (ticks per row, 1–127).
 - **Rows per beat**, **Rows per bar** and **Rows per sub-beat** — the row highlighting the grids are banded with (display only). Also on the Timeline trough's right-click menu, see [The row trough](#the-row-trough).
@@ -4496,6 +4632,7 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 
 ## Keyboard reference
 
+The keys of the preset **Microtone Default**. **Settings → Shortcuts** changes them, or has you start from another tracker's: see [Keyboard shortcuts](#keyboard-shortcuts). The help popup (**?**) lists the ones you have.
 
 ### Global and navigation
 
@@ -4519,12 +4656,16 @@ A one-fader surface such as the X-Touch One steps through the eight strips by it
 | Ctrl+G | Go to cue:row |
 | Ctrl+B · Ctrl+J | Set or clear the marker on the cursor's row · go to the marker |
 | Ctrl+` | Scrub mode on / off |
+| Alt+Enter | Play this row alone, and go to the next |
 | Ctrl+A | Select the whole column (Timeline / Cues: one lane, or one command word; Patterns: the pattern) |
 | Ctrl+← / Ctrl+→ | Cues: widen (or narrow) that column selection by one lane — on a command column, to the other command word |
 | Shift+arrows · drag | Extend a block selection |
 | ` | Selection mode on / off — the arrows and Shift+Ctrl(+Alt)+arrows extend the block |
 | Ctrl+C / X / V | Copy / cut / paste the block |
 | Shift+Ctrl+V | Porous paste — the block's empty cells leave what is under them alone |
+| Ctrl+P | Paste, and push what is there down to make room |
+| Ctrl+M | Paste into empty cells only; again, into empty columns |
+| Ctrl+D | Duplicate the selection straight after itself, and push what follows down |
 | Esc · Delete / Backspace | Clear the selection · blank the block |
 | `\` · menu key · Shift+F10 | Context menu at the cursor — arrows walk it, Enter picks ([more](#opening-it-without-a-right-button)) |
 | ? | Keyboard help popup |

@@ -50,6 +50,7 @@ export const CMD = Object.freeze({
   SET_CUE_POSITION: "setCuePosition",              // {ph, pos}
   SET_TRACKER_ROW: "setTrackerRow",                // {ph, row}
   CHASE_TRACKER_ROW: "chaseTrackerRow",            // {ph, cue, row} — play-from-row with the song's state (item 215)
+  PLAY_ROW: "playRow",                             // {ph, cue, row, bpm, tickRate, globalVolume, mixingVolume, alone} — one row by itself (§15.2)
   RESET_PARAMS: "resetParams",                     // {ph}
   RESET_SAMPLE_FX_STATE: "resetSampleFxState",     // {ph} — invert masks, funk windows, notefx 2/3
   JAM_NOTE: "jamNote",                             // {ph, voice, note, inst}
@@ -106,7 +107,7 @@ export const SNAP_ROW_INDEX = 1;
 export const SNAP_TICK_IN_ROW = 2;
 export const SNAP_BPM = 3;
 export const SNAP_TICK_RATE = 4;
-export const SNAP_FLAGS = 5;          // bit0 isPlaying, bit1 jamActive
+export const SNAP_FLAGS = 5;          // bit0 isPlaying, bit1 jamActive, bit2 one row by itself (spec §15.2)
 export const SNAP_INTERRUPT_MASK = 6; // drained latch (edge-triggered)
 export const SNAP_CHANNEL_COUNT = 7;
 // Song global volume (0..255). Effects V and W move it DURING playback, which

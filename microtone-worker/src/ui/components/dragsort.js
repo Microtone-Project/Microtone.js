@@ -43,13 +43,16 @@ function siblings(row, rowSel) {
   return [...(row.parentElement?.children ?? [])].filter((r) => r.matches(rowSel));
 }
 
-/** Put the dragged row where clientY `y` says it belongs. */
+/** Put the dragged row where clientY `y` says it belongs. It goes by where the
+ *  row's MIDDLE would be (`lift`, from where it was taken hold of): a row that
+ *  wraps has its grip on its first line, and a row's height of travel has to
+ *  be one place, up as well as down. */
 function place(y) {
-  const { row, rowSel } = active;
+  const { row, rowSel, lift } = active;
   const before = siblings(row, rowSel).find((r) => {
     if (r === row) return false;
     const b = r.getBoundingClientRect();
-    return y < b.top + b.height / 2;
+    return y + lift < b.top + b.height / 2;
   });
   // Re-inserting a node that is already in place is a DOM no-op that still
   // detaches it — which would blink the row and drop the focus — so only move
@@ -147,8 +150,10 @@ export function dragGrip({ index, count, rowSel = "tr", title = "", onMove }) {
     const row = grip.closest(rowSel);
     if (!row?.parentElement) return;
     e.preventDefault();
+    const r = row.getBoundingClientRect();
     active = {
       id: e.pointerId, row, rowSel, onMove, from: index, y: e.clientY,
+      lift: r.top + r.height / 2 - e.clientY,
       home: row.nextElementSibling, scroller: scrollerOf(row), raf: 0,
     };
     row.classList.add("dragging");

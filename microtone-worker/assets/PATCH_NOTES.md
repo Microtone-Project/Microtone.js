@@ -4,6 +4,72 @@ Every entry below is one version of Microtone, newest first, with the date it wa
 
 Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
 
+## Version 6.1.0 (2027-01-02)
+
+**Every keyboard shortcut can be changed, and the keys of five other trackers and three workstations are there to start from**: Settings has a new category, **Shortcuts**.
+
+- **Presets** for Impulse Tracker, FastTracker II, OpenMPT, MilkyTracker and Renoise, and for Cubase, Logic Pro and Studio One, beside Microtone's own. Each has that program's keys for everything Microtone can do too; what it has no key for keeps Microtone's.
+- Press a command's key and then the new one to change it, or **Add** to give it another. A key that belonged to another command is taken from it, and the list says from which.
+- **Export…** and **Import…** carry your shortcuts to another computer or another person, as a text file.
+- The desktop app keeps them in a file of their own, `shortcuts.toml`, in your Microtone folder. Every command is in it, for anyone who would rather edit it by hand.
+- The **?** popup, the tooltips and the hints in the status bar name the keys you have.
+- The piano keys are not touched by any of this: they are on the **Keymap** tab, as before.
+- The manual has tables of the presets side by side.
+
+**Two more ways to paste, which write over nothing**, on the Timeline, in Patterns and on the cue sheet.
+
+- **Ctrl+P** pastes and pushes what is there down to make room, in the block's own lanes. Impulse Tracker has it on Alt+P.
+- **Ctrl+M** pastes into empty cells only. Pressed again straight away, it goes on to the empty columns of the rest, and keeps what they hold. It is Impulse Tracker's Alt+M.
+- Ctrl+P no longer opens the browser's print dialog there.
+
+**Ctrl+D duplicates what is selected**: a copy goes in straight after it, and what follows moves down to make room.
+
+- The copy is selected then, so pressing it again adds another. What you had copied before is still there to paste.
+- It works by lanes and by columns, on the Timeline, in Patterns and on the cue sheet. With nothing selected it copies the cursor's cell, in record mode.
+- It is on Cubase's Ctrl+D, Logic Pro's ⌘R and Studio One's Alt+D in their presets.
+
+**Alt+Enter plays one row and goes to the next**, so you can step through a song by ear, a chord at a time.
+
+- Every lane is heard as the song has it there, and the notes ring on, echoes and reverb included, until the next row takes their lanes. Hold the key to go on.
+- In Patterns it plays the row of that pattern alone.
+- The presets have it where the trackers do: **8** in Impulse Tracker's, **Ctrl+Enter** in OpenMPT's, **Shift+Space** in MilkyTracker's, **Enter** in Renoise's.
+- Fixed: a short note played on the piano lost the echo or reverb of its instrument's mixing chain, as the sound stopped with the note.
+- Fixed: after Stop, the next note on the piano could bring back what was left of the last sound's echo.
+
+**New commands for the keyboard**, most of them used by the presets. In Microtone's own they have no key until you give them one.
+
+- Insert an empty row at the cursor, or take a row out and pull the rest up, in one lane or in every lane. With a block selected it is as many rows as the block has.
+- Stop; record mode by itself; and play from the cursor, the cue or the start even while the song plays.
+- Open a file, and save under another name.
+- Select the cursor's lane, or every lane, in this cue alone.
+- Interpolate the volumes of a block, or its effect arguments, whichever column the block is in.
+- Go to the first or last row of the cue, a quarter of it, the first or last lane, or a lane by its number.
+- Choose an octave or an input step by its number.
+- Move only the notes of a block up or down, give a block the instrument in hand, and take the instrument of the cell under the cursor.
+- Open the tools of the right-click menu, Transpose and Interpolate among them, on the block or the cell.
+- **Home** and **End** work on the Cues view: its first and last cue.
+- The Settings tab, the Keymap tab and the list of shortcuts can be opened by their keys before a song is.
+- Fixed: **Ctrl+Shift+Z** did nothing, though the manual has always called it Redo.
+- Fixed: the **?** popup had the two kinds of Ctrl+arrow the wrong way round. **Ctrl+↑ ↓** moves notes a whole period and numbers by 16, **Ctrl+← →** a degree and 1.
+
+**Layers and FM operators fit the pane they are in**: a row too long for it goes on two lines, where you had to scroll sideways for the rest of its fields.
+
+- The name stands over both lines, and what belongs together is in one column: the mix above the velocity, the detune above the pitch range. **Fixed** stands in front of the field it changes, as on the Easy tab.
+- In a narrow pane, such as half of a split view, every field has its name above it. The **Easy** tab's operators do the same.
+- A row still moves as one, by its handle.
+
+**The Easy tab of an FM Rack shows all of an operator's envelopes**, on small tabs below the table: volume, pitch and filter, where there was the volume alone.
+
+- **Pan env** is there too. Operators are mixed into one sound before it is panned, so that one is the whole instrument's, whichever operator is open.
+
+**The Project tab uses the whole width of its pane**, where it kept to a strip at the left.
+
+- What belongs to the project stands beside what belongs to the song you are on, and the songs are listed across the foot. The song's side says which song it is.
+- In a narrow pane everything is in one column.
+- Fixed: the **Notation Maker…** button and the longer settings were cut off.
+
+**On the website, a right click no longer opens the browser's menu** where Microtone has none of its own, a little beside a lane or a button for instance. Text boxes and selected text keep it, for Copy and Paste.
+
 ## Version 6.0.4 (2027-01-02)
 
 **The calculator's Chain tool stacks downwards too, and two intervals by turns**, one up and one down, the way the twelve lü are made.

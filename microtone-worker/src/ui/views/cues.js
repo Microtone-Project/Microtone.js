@@ -11,7 +11,7 @@ import { setCuesOp } from "../../doc/ops.js";
 import { beatItems, cueBeatsDialog } from "../rowtools.js";
 import { planNewPatternNumbers } from "../../doc/cleanup.js";
 import {
-  lookahead, subIsEmpty, isClearKey, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX2_OP,
+  lookahead, subIsEmpty, SUB_INST, SUB_VOL, SUB_PAN, SUB_FX_OP, SUB_FX2_OP,
 } from "../edit.js";
 import { dittoGhosts } from "../../doc/ditto.js";
 import { makeCueBlock, cueBlockIndex, mergeCueWord } from "../../doc/clipboard.js";
@@ -22,7 +22,7 @@ import { LongPress, longPressable, paintPerimeterGauge } from "../longpress.js";
 import {
   clipboardItems, channelItems, newPatternItem, insertChannelAt,
   patternSlotItems, isPatternSlotItem, moveSlots, duplicateSlots, deleteSlots,
-  openMenuAtCursor,
+  openMenuAtCursor, lastLaneFrom,
 } from "../gridmenu.js";
 import { themeColors, isDarkTheme } from "../theme.js";
 import { hexToOklch, oklabToOklch, oklchToHex } from "../oklch.js";
@@ -640,6 +640,11 @@ export class CuesView {
   copySelection() {
     const b = this.selBounds();
     if (!b) return false;
+    this.store.cueClipboard = this._blockAt(b);
+    return true;
+  }
+
+  _blockAt(b) {
     const rows = b.r1 - b.r0 + 1, cols = b.c1 - b.c0 + 1;
     const block = makeCueBlock(rows, cols, b.cmd);
     for (let r = 0; r < rows; r++) {
@@ -652,7 +657,29 @@ export class CuesView {
           : this.wordAt(b.r0 + r, b.c0 + c) & 0x7fff;
       }
     }
-    this.store.cueClipboard = block;
+    return block;
+  }
+
+  /** A copy of the block, or of the cursor's slot, straight after it, pushing
+   *  its lanes (or its commands) down the sheet (Timeline.duplicateBlock). The blank
+   *  rows past the last cue are no part of it: they would only make the song
+   *  longer. */
+  duplicateBlock() {
+    const c = this.cursor, sel = this.selBounds(), cmd = c.col < 2;
+    if (!sel && !this.store.record) return false;
+    const ch = cmd ? c.col : c.col - 2;
+    const b = sel ?? { r0: c.cue, r1: c.cue, c0: ch, c1: ch, cmd };
+    b.r1 = Math.min(b.r1, this.numCues() - 1);
+    if (b.r1 < b.r0 || b.r1 + 1 >= this.cueLimit()) return false;
+    const a = { cue: b.r1 + 1, ch: b.c0 }, block = this._blockAt(b);
+    if (!(b.cmd ? this.pasteCmd(block, "insert", a) : this.pastePatterns(block, "insert", a))) return false;
+    if (sel) {
+      c.cue = this.sel.cue;
+      this.keepCursorVisible();
+    } else {
+      this.sel = null;
+      this.moveCursor(1, 0);
+    }
     return true;
   }
 
@@ -709,17 +736,26 @@ export class CuesView {
   }
 
   /** Paste the cue clipboard, into whichever space the block came from — the
-   *  two are never interchangeable. `porous` (Shift+Ctrl+V) skips the block's
-   *  blank words — an empty slot, a NOP — so the destination's own show
-   *  through instead of being blanked. */
-  paste(porous = false) {
+   *  two are never interchangeable. `mode` is how it meets what is there
+   *  (doc/clipboard.js), a blank word being an empty slot or a NOP: "porous"
+   *  skips the block's blank words, "mix" and "fill" (a word has no columns, so
+   *  they are one) every slot that holds something, and "insert" pushes the
+   *  block's own lanes down, cue by cue, to make room. */
+  paste(mode = "") {
     const block = this.store.cueClipboard;
     if (!block) return false;
-    return block.cmd ? this.pasteCmd(block, porous) : this.pastePatterns(block, porous);
+    return block.cmd ? this.pasteCmd(block, mode) : this.pastePatterns(block, mode);
   }
 
-  pastePatterns(block, porous = false) {
-    const a = this.pasteAnchor(false);
+  /** What an inserting paste moves down: [cue, where its word comes from], for
+   *  every cue of the list from the block's end on, and past the list's end
+   *  for what it pushes out there. */
+  _pushed(from, rows) {
+    const end = Math.min(Math.max(this.numCues(), from) + rows, this.cueLimit());
+    return Array.from({ length: Math.max(0, end - from - rows) }, (_, i) => [from + rows + i, from + i]);
+  }
+
+  pastePatterns(block, mode = "", a = this.pasteAnchor(false)) {
     const chans = this.store.doc.channelCount;
     const limit = this.cueLimit();
     const writes = [];
@@ -730,8 +766,19 @@ export class CuesView {
         const dch = a.ch + ch;
         if (dch >= chans) break; // clip past the last lane
         const src = block.words[cueBlockIndex(block, r, ch)];
-        if (porous && (src & 0x7fff) === CUE_EMPTY) continue;
+        if (mode === "porous" && (src & 0x7fff) === CUE_EMPTY) continue;
+        if ((mode === "mix" || mode === "fill") && (this.wordAt(cue, dch) & 0x7fff) !== CUE_EMPTY) continue;
         writes.push({ cue, ch: dch, value: mergeCueWord(this.wordAt(cue, dch), src) });
+      }
+    }
+    if (mode === "insert") {
+      for (const [cue, from] of this._pushed(a.cue, block.rows)) {
+        for (let dch = a.ch; dch < Math.min(a.ch + block.chans, chans); dch++) {
+          const src = this.wordAt(from, dch);
+          // (an empty slot past the end of the list would only make the song longer)
+          if (cue >= this.numCues() && (src & 0x7fff) === CUE_EMPTY) continue;
+          writes.push({ cue, ch: dch, value: mergeCueWord(this.wordAt(cue, dch), src) });
+        }
       }
     }
     if (!writes.length) return false;
@@ -750,8 +797,7 @@ export class CuesView {
    *  list is materialised, as typing a command there would — except by a NOP,
    *  which is already what an absent cue says, so pasting blank commands past
    *  the end grows nothing. */
-  pasteCmd(block, porous = false) {
-    const a = this.pasteAnchor(true);
+  pasteCmd(block, mode = "", a = this.pasteAnchor(true)) {
     const limit = this.cueLimit();
     const nCues = this.numCues();
     const writes = [];
@@ -762,8 +808,17 @@ export class CuesView {
         const slot = a.ch + c;
         if (slot > 1) break; // clip past Cmd2
         const w = block.words[cueBlockIndex(block, r, c)];
-        if (w === 0 && (porous || cue >= nCues)) continue;
+        if (w === 0 && (mode === "porous" || cue >= nCues)) continue;
+        if ((mode === "mix" || mode === "fill") && this.instWordsAt(cue)[slot] !== 0) continue;
         writes.push(...this.cmdWrites(cue, slot, w));
+      }
+    }
+    if (mode === "insert") {
+      for (const [cue, from] of this._pushed(a.cue, block.rows)) {
+        for (let slot = a.ch; slot < Math.min(a.ch + block.chans, 2); slot++) {
+          const w = this.instWordsAt(from)[slot];
+          if (w !== 0 || cue < nCues) writes.push(...this.cmdWrites(cue, slot, w));
+        }
       }
     }
     if (!writes.length) return false;
@@ -843,7 +898,7 @@ export class CuesView {
         // No block for it to anchor on: paste where the menu was opened, not
         // wherever the cursor happens to be sitting.
         if (!hasSel) { this.cursor = { cue, col, nib: 0 }; }
-        this.paste(pick === "pastePorous");
+        this.paste(pick === "pastePorous" ? "porous" : "");
         break;
       case "insLeft": this.insertChannel(ch); break;
       case "insRight": this.insertChannel(ch + 1); break;
@@ -915,7 +970,7 @@ export class CuesView {
       case "copy": this.copySelection(); break;
       case "cut": this.cutSelection(); break;
       case "paste": this.paste(); break;
-      case "pastePorous": this.paste(true); break;
+      case "pastePorous": this.paste("porous"); break;
       case "cmdFill": this.openCmdEditor(); break;
       case "cueBeats": {
         const lo = hasSel ? Math.min(this.sel.aCue, this.sel.cue) : cue;
@@ -989,42 +1044,62 @@ export class CuesView {
     this.invalidate();
   }
 
-  /** Cue-view key handling. Returns true when consumed. */
+  /** One of the keyboard's movements (Timeline.move). */
+  move(id, extend = false) {
+    const c = this.cursor;
+    const by = (dCue, dCol = 0) => {
+      if (extend) this.extendSelection(dCue, dCol); else this.moveCursor(dCue, dCol);
+      return true;
+    };
+    // Sixteen lines of text; a visual sheet's page is the blocks on screen.
+    const page = this.visualMode ? Math.max(1, this.visibleRows() - 1) : 16;
+    const lane = c.col - 2;
+    switch (id) {
+      case "up": return by(-1);
+      case "down": return by(1);
+      case "left": case "lane_left": return by(0, -1);
+      case "right": case "lane_right": return by(0, 1);
+      case "lanes_left": return by(0, -4);
+      case "lanes_right": return by(0, 4);
+      case "page_up": return by(-page);
+      case "page_down": return by(page);
+      case "song_first": return by(-c.cue);
+      case "song_last": return by(this.lastCue() - c.cue);
+      case "lane_first": return by(0, -lane);
+      case "lane_last": return by(0, lastLaneFrom(this.store, lane) - lane);
+      default: {
+        const go = /^go_lane_(\d+)$/.exec(id);
+        return go ? by(0, go[1] - 1 - lane) : false;
+      }
+    }
+  }
+
+  /** Clear the cursor's cell and step down, in record mode, as on the pattern
+   *  grids. The digit position goes back to the first, too: a slot cleared
+   *  halfway through typing its number left the next row's entry starting
+   *  mid-word. True when it is one this view takes. */
+  clearCell() {
+    const store = this.store;
+    const c = this.cursor;
+    if (!store.record) return false;
+    if (c.cue < this.numCues()) { // nothing to clear on the phantom row
+      // A Cmd word holds no digits to type, so clearing is the one edit it
+      // takes from the keyboard; a lane slot keeps its command bit.
+      const ch = c.col - 2;
+      store.undo.apply(setCuesOp(store.songIndex, c.col < 2
+        ? this.cmdWrites(c.cue, c.col, 0)
+        : [{ cue: c.cue, ch, value: (this.wordAt(c.cue, ch) & 0x8000) | CUE_EMPTY }]));
+    }
+    c.nib = 0;
+    this.moveCursor(1, 0);
+    return true;
+  }
+
+  /** A pattern number's digit, typed in record mode. True when consumed. */
   processKey(e) {
     const store = this.store;
     const c = this.cursor;
-    switch (e.code) {
-      case "ArrowUp": e.shiftKey ? this.extendSelection(-1, 0) : this.moveCursor(-1, 0); return true;
-      case "ArrowDown": e.shiftKey ? this.extendSelection(1, 0) : this.moveCursor(1, 0); return true;
-      case "ArrowLeft": e.shiftKey ? this.extendSelection(0, -1) : this.moveCursor(0, -1); return true;
-      case "ArrowRight": e.shiftKey ? this.extendSelection(0, 1) : this.moveCursor(0, 1); return true;
-      case "PageUp": case "PageDown": {
-        // Sixteen lines of text; a visual sheet's page is the blocks on screen.
-        const page = (e.code === "PageUp" ? -1 : 1) *
-          (this.visualMode ? Math.max(1, this.visibleRows() - 1) : 16);
-        e.shiftKey ? this.extendSelection(page, 0) : this.moveCursor(page, 0);
-        return true;
-      }
-      case "Enter": this.openCmdEditor(); return true;
-    }
     if (!store.record) return false;
-    // Delete, Backspace and '.' clear the cell and step down, as on the pattern
-    // grids (edit.js isClearKey). Backspace used to do nothing here at all. The
-    // digit position goes back to the first, too: a slot cleared halfway
-    // through typing its number left the next row's entry starting mid-word.
-    if (isClearKey(e.code)) {
-      if (c.cue < this.numCues()) { // nothing to clear on the phantom row
-        // A Cmd word holds no digits to type, so clearing is the one edit it
-        // takes from the keyboard; a lane slot keeps its command bit.
-        const ch = c.col - 2;
-        store.undo.apply(setCuesOp(store.songIndex, c.col < 2
-          ? this.cmdWrites(c.cue, c.col, 0)
-          : [{ cue: c.cue, ch, value: (this.wordAt(c.cue, ch) & 0x8000) | CUE_EMPTY }]));
-      }
-      c.nib = 0;
-      this.moveCursor(1, 0);
-      return true;
-    }
     if (c.col < 2) return false;
     const ch = c.col - 2;
     const d = parseInt(e.key, 16);

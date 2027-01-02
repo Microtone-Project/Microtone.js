@@ -20,7 +20,7 @@ import {
   stepNoteInTable, semiToNote, semiToNoteInTable, isPeriodPreset, amigaPeriodOf, noteOfAmigaPeriod, AMIGA_PERIOD_MAX,
 } from "../../core/tuning/pitchtables.js";
 import {
-  DEFAULT_KEYMAP, keymapHas, keymapNote, keymapClaimsZRow,
+  DEFAULT_KEYMAP, keymapHas, keymapNote,
   quoteKeyFields, QUOTE_DEFAULT, SHIFT_QUOTE_DEFAULT,
 } from "./keymap.js";
 
@@ -502,11 +502,10 @@ export function elevationStep(cell, dir) {
  *   vol: '^'/'u' slide up · 'v'/'d' slide down · '+'/'=' fine up · '-' fine down
  *   pan: '>'/'r' slide right · '<'/'l' slide left · '+'/'=' fine right (up) ·
  *        '-' fine left (down)
- *   both: '.' / Delete / Backspace → plain set
  * Checked on e.key, so the printed key is the one that acts (Shift+6 = '^',
- * Shift+, = '<'), and BEFORE the Delete/Period codes — Shift+Period is '>'.
+ * Shift+, = '<'). Clearing (the command, whatever its keys) is plain set here.
  */
-export function volPanSymbolKey(isPan, code, key) {
+export function volPanSymbolKey(isPan, key) {
   const k = key.length === 1 ? key.toLowerCase() : key;
   if (k === "+" || k === "=") return "fineUp";
   if (k === "-") return "fineDown";
@@ -517,7 +516,6 @@ export function volPanSymbolKey(isPan, code, key) {
     if (k === "^" || k === "u") return "up";
     if (k === "v" || k === "d") return "down";
   }
-  if (code === "Delete" || code === "Backspace" || code === "Period") return "set";
   return null;
 }
 
@@ -706,30 +704,27 @@ function hexDigit(key) {
   return -1;
 }
 
-/** Keys that blank a cell column: Delete, '.', and (item 86) Backspace — one
- *  key for "erase" on the grids, whichever one the hand reaches for. The Cues
- *  grid asks the same question, so the three keys mean the same thing there. */
-export function isClearKey(code) {
-  return code === "Delete" || code === "Backspace" || code === "Period";
-}
-
 /**
- * The note-column sentinels that live on the Z row — taut's z/x/c/v plus the
- * interrupt marker — as an edit action, or null for any other key.
+ * What a command of the note column writes (shortcuts.js, group "note"), as an
+ * edit action, or null for any other.
  *
- * They are reached two ways: on their own keys while no keymap claims the Z
- * row, and on Shift+<same letter> once one does (interpretEditKey). The
- * interrupt is the odd one out and does NOT advance the row (item 181): it
+ * The interrupt is the odd one out and does NOT advance the row (item 181): it
  * usually shares a row with the note above it, and stepping its number with
- * Ctrl+←/→ is the next thing the hand wants to do.
+ * the nudge keys is the next thing the hand wants to do. quote_1 and quote_2
+ * write what the Keymap tab says they do (items 187, 425).
  */
-function zRowSentinel(code) {
-  switch (code) {
-    case "KeyZ": return { fields: { note: 0x0001 }, advanceRow: true }; // key-off
-    case "KeyX": return { fields: { note: 0x0002 }, advanceRow: true }; // note cut
-    case "KeyC": return { fields: { note: 0x0003 }, advanceRow: true }; // note fade
-    case "KeyV": return { fields: { note: 0x0004 }, advanceRow: true }; // fast fade
-    case "KeyB": return { fields: { note: 0x0010 } };                   // interrupt Int0
+function noteCommand(command, ctx) {
+  switch (command) {
+    case "key_off": return { fields: { note: 0x0001 }, advanceRow: true };
+    case "note_cut": return { fields: { note: 0x0002 }, advanceRow: true };
+    case "note_fade": return { fields: { note: 0x0003 }, advanceRow: true };
+    case "fast_fade": return { fields: { note: 0x0004 }, advanceRow: true };
+    case "interrupt": return { fields: { note: 0x0010 } }; // Int0
+    case "quote_1": case "quote_2": {
+      const fields = quoteKeyFields(command === "quote_2"
+        ? ctx.shiftQuoteKey ?? SHIFT_QUOTE_DEFAULT : ctx.quoteKey ?? QUOTE_DEFAULT);
+      return fields ? { fields, advanceRow: true } : null;
+    }
     default: return null;
   }
 }
@@ -744,9 +739,8 @@ function base36Digit(key) {
 
 /**
  * The keydown a click on a keymap strip cap stands for (item 207). Never an
- * autorepeat and never Shift, so interpretEditKey's piano branch answers it
- * whatever the Z row is doing. Only a cap the keymap claims may be sent: an
- * unclaimed one would reach the note column's sentinel keys instead.
+ * autorepeat, and a key rather than a command, so interpretEditKey's piano
+ * branch answers it whatever the shortcuts are.
  */
 export function capKey(code) {
   return { code, key: "", repeat: false, shiftKey: false };
@@ -755,8 +749,11 @@ export function capKey(code) {
 /**
  * Interpret an edit-mode keydown against a cell column.
  * @param ev   {code, key, repeat} from the KeyboardEvent (repeat = autorepeat,
- *             which the piano keys ignore); or a MIDI key's {code: its id,
- *             noteFor(preset), volume?} (item 379), read on the note column
+ *             which the piano keys ignore); or {command}, what a shortcut of
+ *             the cell's asked for (shortcuts.js, groups "note" and
+ *             "cell_clear": which key that is, is keyboard.js's to know); or a
+ *             MIDI key's {code: its id, noteFor(preset), volume?} (item 379),
+ *             read on the note column
  * @param sub  cursor sub-column, nib nibble index within it
  * @param cell current TaudPlayData (read-only here)
  * @param ctx  {octave, transpose, currentInst, preset, wideCells, lyricContinues,
@@ -769,7 +766,8 @@ export function capKey(code) {
  *   advanceNib moves within the field.
  */
 export function interpretEditKey(ev, sub, nib, cell, ctx) {
-  const { code, key } = ev;
+  const { code, key = "", command = null } = ev;
+  const clear = command === "cell_clear";
 
   const wide = ctx.wideCells === true;
 
@@ -785,14 +783,13 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
       if (ev.volume !== undefined) { fields.volume = ev.volume; fields.volumeEff = 0; } // SET
       return { fields, jamNote: note, advanceRow: true };
     }
+    // Clearing takes the instrument with the note.
+    if (clear) return { fields: { note: 0, instrment: 0 }, advanceRow: true };
     // Raw hex note entry — active whenever the note column shows raw hex words
     // (Raw toggle on, or a Raw notation preset). Hex digits shift into the
     // 16-bit note word (left-to-right), OVERRIDING the piano jam, the sentinels
     // and any other note-column key; non-hex keys are swallowed so nothing jams.
     if (ctx.rawHex) {
-      if (isClearKey(code)) {
-        return { fields: { note: 0, instrment: 0 }, advanceRow: true };
-      }
       const d = hexDigit(key);
       if (d < 0) return { consumed: true }; // swallow (no jam / no sentinel), no edit
       // Amiga periods (item 359): the digit shifts into the cell's three-digit
@@ -809,17 +806,8 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
       if (wide) return { fields: { note: (((wideNotePitch(cell.note) << 4) | d) & 0xfffff) / 16 } };
       return { fields: { note: ((cell.note << 4) | d) & 0xffff } };
     }
+    if (command) return noteCommand(command, ctx);
     const keymap = ctx.keymap ?? DEFAULT_KEYMAP;
-    const zRow = keymapClaimsZRow(keymap);
-
-    // While a keymap holds the Z row, z/x/c/v/b are piano keys and the
-    // sentinels that live there answer to Shift instead. This has to be tested
-    // BEFORE the piano branch, or the keymap would swallow Shift+X as a note.
-    if (zRow && ev.shiftKey) {
-      const relocated = zRowSentinel(code);
-      if (relocated) return relocated;
-    }
-
     if (keymapHas(keymap, code)) {
       // Hardware autorepeat is not a new keypress: a held piano key is ONE
       // note, like a piano. Swallowed (no retrigger, no cell write, no row
@@ -835,33 +823,13 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
       return { fields, jamNote: note, advanceRow: true };
     }
 
-    // The Quote key: one user-definable sentinel, app configuration rather than
-    // part of the keymap. It sits one key past where the A row ends, so no map
-    // can claim it — which is the point, since a map that claims the Z row
-    // takes the sentinels below with it.
-    // Shift+Quote is a second slot of its own (item 425).
-    if (code === "Quote") {
-      const fields = quoteKeyFields(ev.shiftKey
-        ? ctx.shiftQuoteKey ?? SHIFT_QUOTE_DEFAULT : ctx.quoteKey ?? QUOTE_DEFAULT);
-      return fields ? { fields, advanceRow: true } : null;
-    }
-
-    // The sentinels on their own keys, while the Z row is nobody's. (Under a
-    // Z-row keymap the keys above already answered as notes, and the sentinels
-    // were reached through Shift at the top of this branch.)
-    if (!zRow) {
-      const plain = zRowSentinel(code);
-      if (plain) return plain;
-    }
-    switch (code) {
-      case "Delete": case "Backspace": case "Period":
-        return { fields: { note: 0, instrment: 0 }, advanceRow: true };
-    }
     return null;
   }
 
+  if (command && !clear) return null; // the other columns have no command but that
+
   if (sub === SUB_INST) {
-    if (isClearKey(code)) {
+    if (clear) {
       return { fields: { instrment: 0 }, advanceRow: true };
     }
     const d = hexDigit(key);
@@ -886,7 +854,7 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
 
     // nib 0 — the symbol cell: pick the operation, then step onto its argument.
     if (nib === 0) {
-      const op = volPanSymbolKey(isPan, code, key);
+      const op = clear ? "set" : volPanSymbolKey(isPan, key);
       if (op === null) {
         // Hex digits fall through to the argument's first digit, so landing on
         // the symbol and typing a value just works. ('d' on the vol column is
@@ -906,7 +874,7 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
 
     // Clear anywhere in the argument: the FINE-0 no-op sentinel, plus the
     // elevation in a wide cell — the whole column goes back to saying nothing.
-    if (isClearKey(code)) {
+    if (clear) {
       const fields = isPan
         ? (wide ? { azimuth: 0, elevation: 0, panEff: 3 } : { pan: 0, panEff: 3 })
         : { volume: 0, volumeEff: 3 };
@@ -927,7 +895,7 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
     const second = sub === SUB_FX2_OP;
     const opKey = second ? "effect2" : "effect";
     const argKey = second ? "effectArg2" : "effectArg";
-    if (isClearKey(code)) {
+    if (clear) {
       return { fields: { [opKey]: 0, [argKey]: 0 }, advanceRow: true };
     }
     // Argument extension (item 162): ':' is outside the base-36 opcode space
@@ -951,7 +919,7 @@ export function interpretEditKey(ev, sub, nib, cell, ctx) {
   if (sub === SUB_FX_ARG || sub === SUB_FX2_ARG) {
     const second = sub === SUB_FX2_ARG;
     const argKey = second ? "effectArg2" : "effectArg";
-    if (isClearKey(code)) {
+    if (clear) {
       return { fields: { [argKey]: 0 }, advanceRow: true };
     }
     const d = hexDigit(key);
