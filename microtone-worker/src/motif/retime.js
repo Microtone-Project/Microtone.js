@@ -260,7 +260,7 @@ function reverseLane(score, lane, cells, from, to, T, ramps) {
   return out;
 }
 
-/** Is an argument of 0 the one before over again? An effector's is 0. */
+/** Is an argument of 0 the one before over again? An articulation's is 0. */
 const recalls = (it) => typeof it.op === "number";
 
 /** Effects as runs: rows in a row with one effect, stated on the first and

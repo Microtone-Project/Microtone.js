@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import {
   PREFS, createPrefs, browserBackend, nativeBackend, parseToml, serialiseToml,
 } from "../../src/ui/prefs.js";
-import { HIDDEN_THEMES } from "../../src/ui/themenames.js";
+import { DEFAULT_THEME, FANCY_THEMES, HIDDEN_THEMES } from "../../src/ui/themenames.js";
 
 /** A localStorage stand-in. */
 function memoryStorage(init = {}) {
@@ -73,7 +73,7 @@ test("browser: defaults until chosen; a choice is kept, one that does not fit is
   const ls = memoryStorage();
   const prefs = createPrefs(browserBackend(ls));
   assert.equal(prefs.get("interface.narrow_arguments"), false);
-  assert.equal(prefs.get("interface.theme"), "dim");
+  assert.equal(prefs.get("interface.theme"), DEFAULT_THEME);
   const heard = [];
   prefs.onChange((id, v) => heard.push([id, v]));
   assert.equal(prefs.set("interface.narrow_arguments", true), true);
@@ -98,7 +98,7 @@ test("browser: the older choices stay in their own keys, read and written there"
   assert.equal(ls.getItem("microtone-cuesheet"), null);    // the default stores nothing, as before
   assert.equal(ls.getItem("microtone-settings"), null);
   ls.setItem("microtone-theme", "chartreuse");
-  assert.equal(prefs.get("interface.theme"), "dim", "a value that does not fit reads as the default");
+  assert.equal(prefs.get("interface.theme"), DEFAULT_THEME, "a value that does not fit reads as the default");
 });
 
 test("desktop: config.toml is read as the page starts and written whole a moment after a change", async () => {
@@ -139,25 +139,43 @@ test("desktop: until the file has a setting, the choice this page remembered sta
 test("desktop: a file that cannot be read is never written over", () => {
   const srv = fileServer("[interface]\ntheme = \"light\"\n", 500);
   const prefs = createPrefs(nativeBackend(FILES, { ls: memoryStorage(), fetchFn: srv.fetchFn, XHR: srv.XHR }));
-  assert.equal(prefs.get("interface.theme"), "dim");
+  assert.equal(prefs.get("interface.theme"), DEFAULT_THEME);
   assert.equal(prefs.set("interface.theme", "dark"), true);
   assert.equal(prefs.get("interface.theme"), "dark", "it lasts the session");
   prefs.flush();
   assert.equal(srv.puts.length, 0);
 });
 
-test("airy, chosen in Settings, is saved like the ordinary themes", () => {
+test("a fancy theme, chosen in Settings, is saved like the ordinary ones", () => {
+  for (const name of FANCY_THEMES) savedLikeTheRest(name);
+});
+
+function savedLikeTheRest(name) {
   const ls = memoryStorage();
   const web = createPrefs(browserBackend(ls));
-  assert.equal(web.set("interface.theme", "airy"), true);
-  assert.equal(web.get("interface.theme"), "airy");
-  assert.equal(ls.getItem("microtone-theme"), "airy");   // the pages paint from it
+  assert.equal(web.set("interface.theme", name), true);
+  assert.equal(web.get("interface.theme"), name);
+  assert.equal(ls.getItem("microtone-theme"), name);   // the pages paint from it
   const srv = fileServer(null), mirror = memoryStorage();
   const desk = createPrefs(nativeBackend(FILES, { ls: mirror, fetchFn: srv.fetchFn, XHR: srv.XHR }));
-  assert.equal(desk.set("interface.theme", "airy"), true);
+  assert.equal(desk.set("interface.theme", name), true);
   desk.flush();
-  assert.equal(parseToml(srv.puts.at(-1)).interface.theme, "airy");
-  assert.equal(mirror.getItem("microtone-theme"), "airy");
+  assert.equal(parseToml(srv.puts.at(-1)).interface.theme, name);
+  assert.equal(mirror.getItem("microtone-theme"), name);
+}
+
+test("the default is written down at the first start, so a later default moves nobody", () => {
+  // As theme.js does it: read the theme in force, apply it, and choose it.
+  const ls = memoryStorage(), prefs = createPrefs(browserBackend(ls));
+  prefs.set("interface.theme", prefs.get("interface.theme"));
+  assert.equal(ls.getItem("microtone-theme"), DEFAULT_THEME);
+  const srv = fileServer(null);
+  const desk = createPrefs(nativeBackend(FILES, { ls: memoryStorage(), fetchFn: srv.fetchFn, XHR: srv.XHR }));
+  desk.set("interface.theme", desk.get("interface.theme"));
+  desk.flush();
+  assert.equal(parseToml(srv.puts.at(-1)).interface.theme, DEFAULT_THEME);
+  // Whoever started before 6.1.1 has "dim" there, and keeps it.
+  assert.equal(createPrefs(browserBackend(memoryStorage({ "microtone-theme": "dim" }))).get("interface.theme"), "dim");
 });
 
 test("the hidden theme counts in the desktop's file, where a hand wrote it, and nowhere else", () => {
@@ -184,12 +202,12 @@ test("the hidden theme counts in the desktop's file, where a hand wrote it, and 
 
     // the line deleted by hand: the mirror does not bring the theme back
     const left = memoryStorage({ "microtone-theme": name });
-    assert.equal(start("[interface]\nsecond_effect = true\n", left).prefs.get("interface.theme"), "dim");
+    assert.equal(start("[interface]\nsecond_effect = true\n", left).prefs.get("interface.theme"), DEFAULT_THEME);
     assert.equal(left.getItem("microtone-theme"), null);
 
     // a browser's storage never makes one the saved theme
     const web = createPrefs(browserBackend(memoryStorage({ "microtone-theme": name })));
-    assert.equal(web.get("interface.theme"), "dim");
+    assert.equal(web.get("interface.theme"), DEFAULT_THEME);
   }
   // an ordinary theme edited by hand reaches the mirror too
   const ls = memoryStorage({ "microtone-theme": "dim" });

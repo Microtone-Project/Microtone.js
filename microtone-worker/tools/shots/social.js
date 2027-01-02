@@ -10,7 +10,7 @@
 // Neither is as small as its site allows. Under about 1366 px the top bar takes
 // a second line, and at 3:1 a window under 600 px tall is mostly bars, with no
 // room for the strip's scope. GitHub refuses a file of 1 MB or more; these come
-// to about a fifth of that.
+// to under half of that, most of it the grain.
 
 import { fileURLToPath } from "node:url";
 import tracker from "./tracker.js";
@@ -21,7 +21,7 @@ const OUT = "../../../social/";
  *  the second lane slides through quarter-tones. The wait stops short of the
  *  row wanted, $31, as the tracker's do. */
 const scene = {
-  url: "index.html?load=test/corpus/town.taud&theme=dim",
+  url: "index.html?load=test/corpus/town.taud&theme=ember",
   async stage() {
     await __shot.play(6, 0x10);
     await __shot.until(() => __shot.reached(6, 0x2c), 10000, "0006:2C");

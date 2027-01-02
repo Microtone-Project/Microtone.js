@@ -98,9 +98,17 @@ export function buildShortcutPanel(store, { row }) {
       el("p", "set-note set-indent", s.preset === PRESETS[0] ? t("keys.presetNote.microtone") : t("keys.presetNote.tracker", { name: s.preset.name })),
       ...(s.preset.daw ? [el("p", "set-note set-indent", t("keys.presetNote.daw", { name: s.preset.name }))] : []),
       row("", files),
-      row(t("keys.selectWith"), segments(SELECT_KEYS.map((k) => [k, k]), s.select, (k) => store.set(now().withSelect(k)))),
+      row(t("keys.selectWith"), segments(SELECT_KEYS.map((k) => [k, k]), s.select, selectWith)),
       el("p", "set-note set-indent", t("keys.selectWithNote")),
       el("p", "set-note set-indent", t("keys.piano")));
+  }
+
+  /** The key held to select. Keys change with it, those the last change spoke of perhaps. */
+  function selectWith(key) {
+    const before = said?.id;
+    said = null;
+    if (before) redraw(before);
+    store.set(now().withSelect(key));
   }
 
   /** A preset, whole. The one in force puts back what was changed of it. */

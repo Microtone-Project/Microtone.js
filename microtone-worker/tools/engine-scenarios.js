@@ -34,7 +34,7 @@ import {
   MOD_RESONANCE, MOD_GAIN, CTL_MODULATION, CTL_BREATH, CTL_AFTERTOUCH, CTL_FOOT, CTL_SUSTAIN, CURVE_CONCAVE, CURVE_CONVEX,
   CURVE_SWITCH, CURVE_REVERSED, CURVE_BIPOLAR,
 } from "../core/format/inst-mod-section.js";
-import { buildEffectorSection, makeEffector, makeLayer, makeArg, makeFxNote, TIE, ALL, ORDER, OWN } from "../core/format/effector-section.js";
+import { buildArticulationSection, makeArticulation, makeLayer, makeArg, makeFxNote, TIE, ALL, ORDER, OWN } from "../core/format/articulation-section.js";
 import {
   buildLoopsSection, loopsGuard, ILUP_RECORD, LOOP_FORWARD, LOOP_PINGPONG,
   PHASE_ALWAYS, PHASE_HELD, PHASE_RELEASED,
@@ -611,6 +611,61 @@ export const SCENARIOS = {
       r.render(60);
     },
   },
+  // Oversampled equalisers, feedback compressors, a unison whose centre moves
+  // and a reverb in bands, in the chains and on the master; then, while it
+  // sounds, other rates, other band counts and the dampings in and out.
+  "an effect rack oversampled, fed back and in bands, edited while it sounds": {
+    file: DEMO("Huygens_clock"),
+    script(r) {
+      const { eng } = r;
+      r.taps = true;
+      const used = r.usedInstruments();
+      const blocks = goldenImixBlocks();
+      const [a, b] = blocks.map((x) => x.equipment);
+      const lfo = (wave, rate, depth, more = {}) => ({ wave, retrigger: false, sync: false, rate, depth, ...more });
+      const bands = (...times) => times.map((time) => ({ time }));
+      Object.assign(a.equ1, { over: 1 }); Object.assign(a.equ2, { over: 3 }); Object.assign(a.deq1, { over: 2 });
+      Object.assign(a.deq1.bands[3], { threshDb: -55, gainDb: 3 });   // low enough to work all the time
+      a.comp.feedback = true;
+      a.unis.detuneOriginLfo = lfo(0, 65536 * 3, 0.7);
+      a.unis.widthOriginLfo = lfo(6, 24 * 65536, 1, { sync: true, retrigger: true });
+      Object.assign(a.verb, { dampOn: false, crossovers: [400, 2500, 9000], bands: bands(0.4, 1, 1.6, 0.3) });
+      Object.assign(b.deq2, { over: 1 });
+      b.comp.feedback = true;
+      b.comp.detector = 1;
+      Object.assign(b.verb, { lowDampOn: true, lowDamping: 180, crossovers: [900], bands: bands(2, 0.5) });
+      const master = (over) => normaliseMastering({
+        on: true, trimDb: 3, eqOn: true, eqOver: 2, compOn: true, compFeedback: true, compThreshDb: -20, compRatio: 4,
+        eq: [
+          { on: true, type: 0, freq: 120, gainDb: 3, q: 0.7 }, { on: true, type: 1, freq: 700, gainDb: -2, q: 1 },
+          { on: true, type: 1, freq: 6000, gainDb: 2, q: 1 }, { on: true, type: 2, freq: 12000, gainDb: 6, q: 0.7 },
+        ],
+        ...over,
+      });
+      eng.setImix(blocks);
+      for (const slot of used) eng.setInstrumentImixId(slot, (slot & 1) + 1);
+      eng.setMastering(0, master({}));
+      eng.setImixMeter(0, used[0], 0);
+      eng.setImixMeter(0, used[used.length - 1], 1);
+      eng.setMasterMeter(0, true, false, 16, 0);
+      playFromTop(r);
+      r.render(300);
+      a.equ2.over = 0; a.deq1.over = 3;
+      a.comp.feedback = false;
+      Object.assign(a.verb, { crossovers: [1500], bands: bands(1, 0.5), dampOn: true });
+      Object.assign(b.verb, { lowDampOn: false, crossovers: [200, 800, 5000], bands: bands(0.2, 1, 3, 0.5) });
+      eng.setImix(blocks);
+      eng.setMastering(0, master({ eqOver: 3, compFeedback: false }));
+      r.render(200);
+      Object.assign(a.verb, { crossovers: [], bands: bands(1) });
+      a.unis.detuneOriginLfo.depth = 0;
+      eng.setImix(blocks);
+      eng.setMastering(0, master({ eqOver: 0, compFeedback: true, compDetector: 1 }));
+      r.render(200);
+      eng.stop(0);
+      r.render(150);
+    },
+  },
   "chains, mastering and lyrics pushed again under playback": {
     file: DEMO("Daisy_bell"),
     script(r) {
@@ -807,7 +862,7 @@ export const SCENARIOS = {
   // aftertouch and pedals move sounding notes, the sustain pedal holds
   // key-offs and lets them go, and a layer is struck by the pedal itself; then
   // the section replaced and taken away under sounding notes.
-  "effectors: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
+  "articulations: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
     file: DEMO("Huygens_clock"),
     script(r) {
       const { eng, doc } = r;
@@ -816,14 +871,14 @@ export const SCENARIOS = {
       const chord = (...notes) => ({ on: true, list: [{ scope: "every", degree: 0, pitch: 0, notes }] });
       const scale = { period: 65536, degrees: Array.from({ length: 31 }, (_, i) => Math.round((i * 65536) / 31)) };
       const triad = chord(n(1, 1), n(5, 4), n(3, 2, { vol: 180 })), arg = (target, o) => makeArg({ target, ...o });
-      const set = (order) => buildEffectorSection([
-        makeEffector({ symbol: "a", scale, chord: triad, steps: { on: true, order, octaves: 2, gate: 70, even: { swing: 0.6 }, cells: { 2: { deg: 3, vol: 90 }, 4: { note: ALL } } } }),
-        makeEffector({ symbol: "b", scale, chord: { ...triad, strum: 1 }, echo: { on: true, level: 60, repeats: 3, num: 2, pingpong: true, pitch: 386 } }),
-        makeEffector({ symbol: "c", scale, chord: triad, steps: { on: true, gate: 60, bend: 30, poly: { on: true, num: 5,
+      const set = (order) => buildArticulationSection([
+        makeArticulation({ symbol: "a", scale, chord: triad, steps: { on: true, order, octaves: 2, gate: 70, even: { swing: 0.6 }, cells: { 2: { deg: 3, vol: 90 }, 4: { note: ALL } } } }),
+        makeArticulation({ symbol: "b", scale, chord: { ...triad, strum: 1 }, echo: { on: true, level: 60, repeats: 3, num: 2, pingpong: true, pitch: 386 } }),
+        makeArticulation({ symbol: "c", scale, chord: triad, steps: { on: true, gate: 60, bend: 30, poly: { on: true, num: 5,
           layers: [makeLayer({ beats: 5, plays: ORDER, drift: 9 }), makeLayer({ beats: 3, plays: OWN, oct: -1, pan: 40 }), makeLayer({ beats: 8, hits: 3, plays: ALL, late: 11 })] } },
           dice: { on: true, chance: 85, by: { deg: 2, vol: 60, pan: 50, late: 9 } } }),
-        makeEffector({ symbol: "d", scale, chord: triad, steps: { on: true, order: "held", volShape: "alt", panShape: "sweep", cells: { 5: { note: TIE, vol: 20 } } } }),
-        makeEffector({ symbol: "p", args: { alloc: "AABB", list: [arg(1, { to: -2400, hold: 3, over: 9, df: 2, dg: 2 }), arg(4, { start: 0.25, end: 0.75, to: -4800, f: 3 })] } }),
+        makeArticulation({ symbol: "d", scale, chord: triad, steps: { on: true, order: "held", volShape: "alt", panShape: "sweep", cells: { 5: { note: TIE, vol: 20 } } } }),
+        makeArticulation({ symbol: "p", args: { alloc: "AABB", list: [arg(1, { to: -2400, hold: 3, over: 9, df: 2, dg: 2 }), arg(4, { start: 0.25, end: 0.75, to: -4800, f: 3 })] } }),
       ]);
       // The letters, where the song leaves its second effect empty beside a note.
       doc.songs[0].patterns.forEach((pat, p) => {
@@ -836,10 +891,10 @@ export const SCENARIOS = {
         }
         eng.uploadPattern(p, bytes);
       });
-      eng.setEffectors(set("up"));
+      eng.setArticulations(set("up"));
       playFromTop(r);
       r.render(700);
-      eng.setEffectors(set("random"));
+      eng.setArticulations(set("random"));
       r.render(300);
       eng.stop(0);
       r.render(40);
@@ -848,12 +903,12 @@ export const SCENARIOS = {
       r.render(250);
       eng.stop(0);
       slots.slice(0, 5).forEach((slot, i) => {
-        eng.jamEffector(0, eng.jamVoice(i), 0x5000 + 0x155 * i, slot, [0, 1, 2, 3, 15][i], 0x40ff, i === 2 ? 128 : -1);
+        eng.jamArticulation(0, eng.jamVoice(i), 0x5000 + 0x155 * i, slot, [0, 1, 2, 3, 15][i], 0x40ff, i === 2 ? 128 : -1);
         r.render(40);
       });
       for (let i = 0; i < 5; i++) { eng.jamRelease(0, eng.jamVoice(i)); r.render(20); }
       r.render(80);
-      eng.setEffectors(null);
+      eng.setArticulations(null);
       playFromTop(r);
       r.render(150);
     },

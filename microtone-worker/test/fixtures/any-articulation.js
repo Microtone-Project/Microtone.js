@@ -1,17 +1,17 @@
-// Random effectors (item 512): everything one can hold, anyhow, for the tests
+// Random articulations (item 512): everything one can hold, anyhow, for the tests
 // that hold two readings of them to each other — the engine and the editor's
-// twin (effector.test.js), a Motif program and the effector it was written from
-// (motif-effectors.test.js).
+// twin (articulation.test.js), a Motif program and the articulation it was written from
+// (motif-articulations.test.js).
 
-import * as S from "../../core/format/effector-section.js";
+import * as S from "../../core/format/articulation-section.js";
 
 export const equal = (n, period = 65536) => ({ period, degrees: Array.from({ length: n }, (_, i) => Math.round((i * period) / n)) });
 export const SCALES = [equal(12), equal(31), equal(5), equal(13, 103872), { period: 65536, degrees: [0, 7000, 11136, 18000, 27200, 38336, 49000, 60000] }, { period: 65536, degrees: [] }];
 
 export function rng(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 2 ** 32; }; }
 
-/** An effector with everything in it anyhow. `fades`: controls that decay too. */
-export function anyEffector(r, symbol = "a", { fades = false } = {}) {
+/** An articulation with everything in it anyhow. `fades`: controls that decay too. */
+export function anyArticulation(r, symbol = "a", { fades = false } = {}) {
   const n = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1)), one = (a) => a[n(0, a.length - 1)], yes = (p = 0.5) => r() < p;
   const note = () => {
     const mode = one(S.NOTE_MODES);
@@ -41,7 +41,7 @@ export function anyEffector(r, symbol = "a", { fades = false } = {}) {
   even.num = even.unit === "ms" ? n(20, 300) : n(1, 5); even.den = n(1, 4);
   whole.num = whole.unit === "ms" ? n(300, 2000) : whole.unit === "ticks" ? n(8, 90) : n(2, 12); whole.den = n(1, 2);
   throws.num = throws.unit === "ms" ? n(60, 500) : n(1, 9); throws.den = n(1, 3);
-  const fx = S.makeEffector({
+  const fx = S.makeArticulation({
     symbol, name: `Nº ${n(0, 99)} — é`, scale: one(SCALES),
     chord: { on: yes(0.75), keep: yes(), strum: yes(0.3) ? n(1, 4) : 0, list: [chord("every"), ...(yes() ? [chord("degree")] : []), ...(yes(0.3) ? [chord("note")] : [])] },
     steps: {
@@ -60,7 +60,7 @@ export function anyEffector(r, symbol = "a", { fades = false } = {}) {
   });
   // Some parts never touched, so not in the file: the engine and the editor must
   // then take them for the same thing.
-  const plain = S.makeEffector();
+  const plain = S.makeArticulation();
   for (const k of ["chord", "dice", "echo", "args", "scale"]) if (yes(0.15)) fx[k] = plain[k];
   if (yes(0.15)) fx.steps.poly = plain.steps.poly;
   if (yes(0.05)) fx.steps = { ...plain.steps, poly: fx.steps.poly };

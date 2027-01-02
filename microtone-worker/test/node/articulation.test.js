@@ -1,8 +1,8 @@
-// Effectors (item 512): the commands a … z and the `PEfc` section
+// Articulations (item 512): the commands a … z and the `PEfc` section
 // (TAUD_FILE_FORMAT.md §9.26, engine spec §5.12). The section keeps what it is
-// given; the engine strikes what the editor's twin (core/engine/effector.js)
-// lists, over random effectors; what is typed stays put whatever the knobs and
-// the dice do; and the notes an effector strikes are the lane's: its slides,
+// given; the engine strikes what the editor's twin (core/engine/articulation.js)
+// lists, over random articulations; what is typed stays put whatever the knobs and
+// the dice do; and the notes an articulation strikes are the lane's: its slides,
 // volume, key-off, cut and next note reach them.
 
 import { test } from "node:test";
@@ -11,14 +11,14 @@ import assert from "node:assert/strict";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { TRACKER_CHUNK, setSamplingRate } from "../../core/engine/constants.js";
 import { buildMetaRecord, makeMetaLayer } from "../../core/engine/inst.js";
-import * as S from "../../core/format/effector-section.js";
-import * as T from "../../core/engine/effector.js";
+import * as S from "../../core/format/articulation-section.js";
+import * as T from "../../core/engine/articulation.js";
 import { displayPanByte } from "../../core/engine/spatial.js";
 import { fillSnapshotInto } from "../../core/worklet/engine-commands.js";
 import { SNAP_FLOATS, SNAP_HEADER_SIZE, SNAP_V_EFF_VOL, SNAP_V_EFF_PAN } from "../../core/worklet/protocol.js";
 import { engineParts } from "../fixtures/engine-parts.js";
-import { equal, SCALES, rng, anyEffector } from "../fixtures/any-effector.js";
-import { strikeReach } from "../../src/doc/effectors.js";
+import { equal, SCALES, rng, anyArticulation } from "../fixtures/any-articulation.js";
+import { strikeReach } from "../../src/doc/articulations.js";
 
 setSamplingRate(32000);
 const TICK = 640; // 125 BPM at 32 kHz
@@ -37,13 +37,13 @@ function record({ nna = 0, fade = 0x40, vol = 0, pan = null } = {}) {
 }
 
 /** rows: [[row, {note, inst, vol, pan, fx: [op, arg], fx2}]] on lane 0. */
-function song(effectors, rows, { inst = record(), meta = null } = {}) {
+function song(articulations, rows, { inst = record(), meta = null } = {}) {
   const eng = new TaudEngine();
   for (let i = 0; i < 4096; i++) eng.sampleBin[i] = 0x80 + (i & 32 ? 50 : -50);
   eng.uploadInstrument(1, inst);
   eng.uploadInstrument(3, record());
   if (meta) eng.uploadInstrument(2, meta);
-  eng.setEffectors(S.buildEffectorSection(effectors));
+  eng.setArticulations(S.buildArticulationSection(articulations));
   const pat = new Uint8Array(1024);
   for (let r = 0; r < 64; r++) pat[r * 16 + 8] = 0x33;
   for (const [row, c] of rows) {
@@ -74,7 +74,7 @@ function song(effectors, rows, { inst = record(), meta = null } = {}) {
     },
     get log() { return log; },
     get tick() { return Math.floor(frames / TICK); },
-    /** The notes sounding for lane 0's effector: background voices with a number. */
+    /** The notes sounding for lane 0's articulation: background voices with a number. */
     voices: () => eng.playheads[0].trackerState.backgroundVoices.filter((v) => v.active && v.fxSerial !== 0),
     lane: () => eng.playheads[0].trackerState.voices[0],
   };
@@ -83,32 +83,32 @@ function song(effectors, rows, { inst = record(), meta = null } = {}) {
 const cell = (letter, arg = 0, more = {}) => ({ note: C4, inst: 1, fx: [op(letter), arg], ...more });
 
 test("the section keeps what it is given", () => {
-  const r = rng(1), list = Array.from({ length: 26 }, (_, i) => anyEffector(r, String.fromCharCode(97 + i), { fades: true }));
-  const payload = S.buildEffectorSection(list), back = S.parseEffectorSection(payload);
+  const r = rng(1), list = Array.from({ length: 26 }, (_, i) => anyArticulation(r, String.fromCharCode(97 + i), { fades: true }));
+  const payload = S.buildArticulationSection(list), back = S.parseArticulationSection(payload);
   assert.equal(back.size, 26);
-  assert.deepEqual(S.buildEffectorSection([...back.values()]), payload);
+  assert.deepEqual(S.buildArticulationSection([...back.values()]), payload);
   const f = back.get("c"), g = list[2];
   assert.equal(f.name, g.name);
   assert.deepEqual(f.steps.cells, g.steps.cells);
   assert.deepEqual(f.scale, g.scale);
   assert.deepEqual(f.chord.list, g.chord.list);
   // A second one for a letter is ignored, and a version nobody knows passed over.
-  const later = S.buildEffector(list[0]); later[4] = 9;
-  const both = new Uint8Array([...later, ...S.buildEffector(list[1]), ...S.buildEffector({ ...list[2], symbol: "b", name: "second" })]);
-  const map = S.parseEffectorSection(both);
+  const later = S.buildArticulation(list[0]); later[4] = 9;
+  const both = new Uint8Array([...later, ...S.buildArticulation(list[1]), ...S.buildArticulation({ ...list[2], symbol: "b", name: "second" })]);
+  const map = S.parseArticulationSection(both);
   assert.deepEqual([...map.keys()], ["b"]);
   assert.notEqual(map.get("b").name, "second");
-  assert.equal(S.splitEffectors(both).length, 3);
+  assert.equal(S.splitArticulations(both).length, 3);
 });
 
 test("a section cut short, or full of anything, is survived", () => {
-  const r = rng(5), whole = S.buildEffectorSection([anyEffector(r), anyEffector(r, "b")]), eng = new TaudEngine();
+  const r = rng(5), whole = S.buildArticulationSection([anyArticulation(r), anyArticulation(r, "b")]), eng = new TaudEngine();
   for (let i = 0; i < 400; i++) {
     const b = whole.slice(0, i % 4 ? whole.length : Math.floor(r() * whole.length));
     for (let k = 0; k < 6; k++) b[Math.floor(r() * b.length)] = Math.floor(r() * 256);
-    eng.setEffectors(b);
-    assert.deepEqual(engineParts(eng).fxUsed(), [...S.parseEffectorSection(b).keys()], `the engine and the editor read the same letters, ${i}`);
-    eng.jamEffector(0, eng.jamVoice(0), C4, 1, i % 2, 0x1234);
+    eng.setArticulations(b);
+    assert.deepEqual(engineParts(eng).fxUsed(), [...S.parseArticulationSection(b).keys()], `the engine and the editor read the same letters, ${i}`);
+    eng.jamArticulation(0, eng.jamVoice(0), C4, 1, i % 2, 0x1234);
     eng.renderChunk(0, new Uint8Array(TRACKER_CHUNK * 2));
   }
 });
@@ -119,48 +119,48 @@ function block(name, version, must, ...held) {
   return [...name].map((c) => c.charCodeAt(0)).concat(n & 255, n >> 8, 0, 0, version, must, 0, 0, held);
 }
 const withBlocks = (fx, ...blocks) => {
-  const out = S.joined([S.buildEffector(fx), ...blocks.map((b) => Uint8Array.from(b))]);
+  const out = S.joined([S.buildArticulation(fx), ...blocks.map((b) => Uint8Array.from(b))]);
   new DataView(out.buffer).setUint32(0, out.length, true);
   return out;
 };
 
 test("a block of a later version is kept, or its letter plays plain, as it asks", () => {
-  const fx = S.makeEffector({ name: "x", chord: triad }), eng = new TaudEngine(), P = engineParts(eng);
+  const fx = S.makeArticulation({ name: "x", chord: triad }), eng = new TaudEngine(), P = engineParts(eng);
   const reads = (b, how) => {
-    const back = S.parseEffector(b);
-    eng.setEffectors(b);
+    const back = S.parseArticulation(b);
+    eng.setArticulations(b);
     assert.deepEqual(P.fxUsed(), back ? ["a"] : [], how);
     return back;
   };
   const news = block("wild", 0, 0, 1, 2, 3), later = block("echo", 1, 0, 9);
   const back = reads(withBlocks(fx, news, later), "may be passed over");
   assert.deepEqual(back.extra.map((b) => [...b]), [news, later]);
-  assert.deepEqual(S.parseEffector(S.buildEffector({ ...back, name: "changed" })).extra, back.extra); // through an edit
+  assert.deepEqual(S.parseArticulation(S.buildArticulation({ ...back, name: "changed" })).extra, back.extra); // through an edit
   // What is now written here takes the place of the later version's.
-  const both = S.parseEffector(S.buildEffector({ ...back, echo: { ...back.echo, on: true } }));
+  const both = S.parseArticulation(S.buildArticulation({ ...back, echo: { ...back.echo, on: true } }));
   assert.deepEqual([both.echo.on, both.extra.map((b) => [...b])], [true, [news]]);
   assert.equal(reads(withBlocks(fx, block("wild", 0, 1)), "must be understood"), null);
   assert.equal(reads(withBlocks(fx, block("echo", 1, 1)), "a later version, that must be"), null);
   assert.equal(reads(withBlocks(fx, block("name", 0, 0, 65)), "two of one name"), null);
   assert.equal(reads(withBlocks(fx, [1, 2, 3]), "a tail that is no block"), null);
-  for (const at of [4, 6, 7]) { const b = S.buildEffector(fx); b[at] ^= 2; assert.equal(reads(b, `the header's byte ${at}`), null); }
+  for (const at of [4, 6, 7]) { const b = S.buildArticulation(fx); b[at] ^= 2; assert.equal(reads(b, `the header's byte ${at}`), null); }
 });
 
-test("an effector holds what it uses, and no reserved bit is let by", () => {
-  assert.equal(S.buildEffector(S.makeEffector()).length, 8);
+test("an articulation holds what it uses, and no reserved bit is let by", () => {
+  assert.equal(S.buildArticulation(S.makeArticulation()).length, 8);
   // Every bit of an entry with all of it in turned over: the engine and the editor
   // take the same ones, and what they take says all it is.
-  const fx = S.makeEffector({
+  const fx = S.makeArticulation({
     name: "all", scale: SCALES[2], chord: { ...triad, strum: 2 }, steps: { on: true, cells: { 1: { vol: 9, throw: 50 } }, poly: { on: true, cells: { "1.1": { pan: 3 } } } },
     dice: { on: true }, echo: { on: true, level: 40 }, args: { alloc: "AABB", list: [{ target: 1, to: 700 }] },
   });
-  const whole = S.buildEffector(fx), eng = new TaudEngine(), P = engineParts(eng);
+  const whole = S.buildArticulation(fx), eng = new TaudEngine(), P = engineParts(eng);
   let taken = 0;
   for (let i = 8; i < whole.length; i++) for (let k = 0; k < 8; k++) {
     const b = whole.slice();
     b[i] ^= 1 << k;
-    const back = S.parseEffector(b);
-    eng.setEffectors(b);
+    const back = S.parseArticulation(b);
+    eng.setArticulations(b);
     assert.deepEqual(P.fxUsed(), back ? ["a"] : [], `byte ${i}, bit ${k}`);
     if (back) taken++;
   }
@@ -171,7 +171,7 @@ test("the engine plays what the editor lists", () => {
   const r = rng(Number(process.env.FX_SEED) || 77);
   const seen = { note: 0, set: 0, end: 0, echo: 0 };
   for (let n = 0; n < (Number(process.env.FX_RUNS) || 120); n++) {
-    const fx = S.parseEffector(S.buildEffector(anyEffector(r))), arg = Math.floor(r() * 65536), key = C4 + Math.floor(r() * 2400) - 1200, ticks = 150;
+    const fx = S.parseArticulation(S.buildArticulation(anyArticulation(r))), arg = Math.floor(r() * 65536), key = C4 + Math.floor(r() * 2400) - 1200, ticks = 150;
     const s = song([fx], [[0, cell("a", arg, { note: key })]]);
     s.to(ticks + 4);
     if (!fx.chord.on && !fx.steps.on) { assert.equal(s.log.length, 0); continue; }
@@ -198,7 +198,7 @@ test("the engine plays what the editor lists", () => {
 test("typed cells hold still, whatever the knobs, the dice and the argument do", () => {
   const r = rng(9), typed = { note: 1, oct: 1, deg: 2, cents: 7, vol: 99, pan: 30, gate: 55, late: 10, chance: 100, throw: 3 };
   for (let n = 0; n < 200; n++) {
-    const fx = anyEffector(r);
+    const fx = anyArticulation(r);
     fx.steps.on = true; fx.steps.poly.on = false; fx.steps.len = 6; fx.steps.cells = { 2: typed }; fx.dice.on = true;
     const P = T.fxPlay(fx, C4, { arg: Math.floor(r() * 65536), nth: n }), row = T.fxPhrase(P, n % 7).rows[2];
     for (const c of S.COLS) assert.equal(row[c], typed[c]);
@@ -207,7 +207,7 @@ test("typed cells hold still, whatever the knobs, the dice and the argument do",
 });
 
 test("a polyrhythm falls between the ticks, and on them if it is told to", () => {
-  const fx = S.makeEffector({ chord: triad, steps: { on: true, poly: { on: true, num: 4, layers: [S.makeLayer({ beats: 5, plays: 0 }), S.makeLayer({ beats: 4, plays: 1 })] } } });
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true, poly: { on: true, num: 4, layers: [S.makeLayer({ beats: 5, plays: 0 }), S.makeLayer({ beats: 4, plays: 1 })] } } });
   const at = (f) => { const s = song([f], [[0, cell("a")]]); s.to(26); return s.log.filter((e) => e.kind === "note" && e.t < 25).map((e) => +(e.t - 1).toFixed(2)).sort((a, b) => a - b); };
   assert.deepEqual(at(fx).map((t) => Math.round(t * 10) / 10), [0, 0, 4.8, 6, 9.6, 12, 14.4, 18, 19.2]);
   fx.steps.toTicks = true;
@@ -215,7 +215,7 @@ test("a polyrhythm falls between the ticks, and on them if it is told to", () =>
 });
 
 test("the notes are the lane's: its slide, its volume and its pan reach them", () => {
-  const fx = S.makeEffector({ chord: triad });
+  const fx = S.makeArticulation({ chord: triad });
   const s = song([fx], [[0, cell("a")], [1, { fx: [0x0f, 0x0040] }], [2, { vol: 0x40 }]]);
   s.to(5);
   const before = s.voices().map((v) => v.noteVal).sort((a, b) => a - b);
@@ -228,7 +228,7 @@ test("the notes are the lane's: its slide, its volume and its pan reach them", (
 });
 
 test("a key-off lets them go, a cut cuts them, a plain note takes over from them", () => {
-  const fx = S.makeEffector({ chord: triad, steps: { on: true, loop: true } });
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true, loop: true } });
   const struck = (rows, from) => { const s = song([fx], rows); s.to(from); const n = s.log.filter((e) => e.kind === "note").length; s.to(from + 40); return [n, s.log.filter((e) => e.kind === "note").length - n, s]; };
   let [n, more, s] = struck([[0, cell("a")], [2, { note: KEY_OFF }]], 13);
   assert(n === 4 && more === 0, `${n} ${more}`);
@@ -247,7 +247,7 @@ test("a key-off lets them go, a cut cuts them, a plain note takes over from them
 
 test("a held step writes the volume and the pan and strikes nothing", () => {
   const cells = { 0: { note: S.ALL }, 1: { note: S.TIE, vol: 0x20, pan: 0 }, 2: { note: S.TIE }, 3: { note: S.REST } };
-  const fx = S.makeEffector({ chord: triad, steps: { on: true, len: 4, loop: false, cells } });
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true, len: 4, loop: false, cells } });
   const s = song([fx], [[0, cell("a")]]);
   s.to(2); assert.deepEqual(s.voices().map((v) => [v.noteVolume, v.notePan]), Array(3).fill([255, 0]));
   s.to(5); assert.deepEqual(s.voices().map((v) => [v.noteVolume, v.notePan]), Array(3).fill([0x20, -128]));
@@ -257,7 +257,7 @@ test("a held step writes the volume and the pan and strikes nothing", () => {
 });
 
 test("an echo rings on after its key, and falls", () => {
-  const fx = S.makeEffector({ chord: triad, steps: { on: true, loop: false, len: 1, cells: { 0: { throw: 80 } } }, echo: { on: true, level: 0, repeats: 3, fall: 50, num: 2, pingpong: true } });
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true, loop: false, len: 1, cells: { 0: { throw: 80 } } }, echo: { on: true, level: 0, repeats: 3, fall: 50, num: 2, pingpong: true } });
   const s = song([fx], [[0, cell("a")], [1, { note: KEY_OFF }]]);
   s.to(60);
   const echo = s.log.filter((e) => e.kind === "echo");
@@ -271,7 +271,7 @@ test("an echo rings on after its key, and falls", () => {
 test("an argument moves the note, along its curve, and fades back", () => {
   const at = (id, to, from, more = {}) => S.makeArg({ target: id, from, to, ...more });
   // No chord, no steps: the note sounds as it always did, and is moved.
-  const drop = S.makeEffector({ args: { alloc: "AABB", list: [at(1, 1200, 0, { over: 4 }), at(2, 100, 0)] } });
+  const drop = S.makeArticulation({ args: { alloc: "AABB", list: [at(1, 1200, 0, { over: 4 }), at(2, 100, 0)] } });
   const s = song([drop], [[0, cell("a", 0xff80)]]);
   const heard = [];
   for (let t = 0.5; t < 6; t++) { s.to(t); heard.push([s.tick, Math.round(((s.lane().renderPitch - C4) * 1200) / 4096)]); }
@@ -281,7 +281,7 @@ test("an argument moves the note, along its curve, and fades back", () => {
   assert.equal(s.lane().rowVolume, Math.round((255 * 128) / 255));
   assert.equal(s.lane().noteVolume, 255);
   // Four digits, four controls; one turned round; and a curve.
-  const fx = S.makeEffector({ args: { alloc: "ABCD", list: [at(1, 100, 0), at(1, 100, 0, { inverse: true }), at(2, 1, 0, { f: 2, g: 2 }), at(0, 0, 0)] } });
+  const fx = S.makeArticulation({ args: { alloc: "ABCD", list: [at(1, 100, 0), at(1, 100, 0, { inverse: true }), at(2, 1, 0, { f: 2, g: 2 }), at(0, 0, 0)] } });
   assert.deepEqual(T.fxDigits(fx.args, 0xf05a), [1, 1, 5 / 15, 10 / 15]);
   assert.equal(T.fxMoved(fx, 0x000f, "volume", 100), 0);
   // The digits it runs between, and what it holds before it wears off.
@@ -293,8 +293,8 @@ test("an argument moves the note, along its curve, and fades back", () => {
     [[0x1234 / 65535], [0x123 / 4095, 4 / 15], [0x12 / 255, 0x34 / 255], [0x12 / 255, 3 / 15, 4 / 15]]);
 });
 
-test("one effector plays and another moves it, from the two effect columns", () => {
-  const plays = S.makeEffector({ symbol: "a", chord: triad }), bends = S.makeEffector({ symbol: "p", args: { list: [S.makeArg({ target: 1, to: 1200 })] } });
+test("one articulation plays and another moves it, from the two effect columns", () => {
+  const plays = S.makeArticulation({ symbol: "a", chord: triad }), bends = S.makeArticulation({ symbol: "p", args: { list: [S.makeArg({ target: 1, to: 1200 })] } });
   const s = song([plays, bends], [[0, cell("a", 0, { fx2: [op("p"), 0xffff] })]]);
   s.to(3);
   assert.deepEqual(s.voices().map((v) => Math.round(((v.renderPitch - C4) * 1200) / 4096)).sort((a, b) => a - b), [1200, 1586, 1902]);
@@ -302,21 +302,21 @@ test("one effector plays and another moves it, from the two effect columns", () 
 
 test("a layered instrument sounds all its layers at every strike", () => {
   const whole = (instIdx, detune) => makeMetaLayer(instIdx, 159, detune, 0, 0xffff, 0, 63);
-  const s = song([S.makeEffector({ chord: triad })], [[0, cell("a", 0, { inst: 2 })]], { meta: buildMetaRecord([whole(1, 0), whole(3, 0x1000)]) });
+  const s = song([S.makeArticulation({ chord: triad })], [[0, cell("a", 0, { inst: 2 })]], { meta: buildMetaRecord([whole(1, 0), whole(3, 0x1000)]) });
   s.to(3);
   assert.deepEqual(s.voices().map((v) => Math.round(((v.noteVal - C4) * 1200) / 4096)).sort((a, b) => a - b), [0, 386, 702, 1200, 1586, 1902]);
 });
 
-test("an effector can be changed under the note it plays, and taken away", () => {
-  const fx = S.makeEffector({ chord: triad, steps: { on: true } }), s = song([fx], [[0, cell("a")]]);
+test("an articulation can be changed under the note it plays, and taken away", () => {
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true } }), s = song([fx], [[0, cell("a")]]);
   s.to(20);
   const n = s.log.filter((e) => e.kind === "note").length;
-  s.eng.setEffectors(S.buildEffectorSection([{ ...fx, steps: { ...fx.steps, order: "down" } }]));
+  s.eng.setArticulations(S.buildArticulationSection([{ ...fx, steps: { ...fx.steps, order: "down" } }]));
   s.to(40);
   const on = s.log.filter((e) => e.kind === "note");
   assert.equal(on.length, Math.floor(40 / 3) + 1); // not a step lost or doubled
   assert(on.length > n);
-  s.eng.setEffectors(null);
+  s.eng.setArticulations(null);
   s.to(45);
   assert(s.voices().every((v) => v.keyOff));
   s.to(90);
@@ -325,7 +325,7 @@ test("an effector can be changed under the note it plays, and taken away", () =>
 });
 
 test("a chase arrives where the song would, throws and all", () => {
-  const fx = S.makeEffector({ chord: triad, steps: { on: true, len: 5 }, dice: { on: true, by: { deg: 5, vol: 90 } } });
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true, len: 5 }, dice: { on: true, by: { deg: 5, vol: 90 } } });
   const rows = [[0, cell("a")], [4, cell("a")], [8, cell("a", 0, { note: C4 + 0x1000 })]];
   const through = song([fx], rows); through.to(80);
   const jumped = song([fx], rows);
@@ -338,7 +338,7 @@ test("a chase arrives where the song would, throws and all", () => {
 test("a strummed note is struck before a step that comes a part of a frame later", () => {
   // Swung so that every second step falls 0.0004 ticks early: its third note is due that
   // much before the next step, in one frame with it.
-  const fx = S.parseEffector(S.buildEffector(S.makeEffector({ chord: { ...triad, strum: 1 }, steps: { on: true, order: "all", gate: 71, even: { unit: "ticks", num: 3, den: 1, swing: 0.6666 } } })));
+  const fx = S.parseArticulation(S.buildArticulation(S.makeArticulation({ chord: { ...triad, strum: 1 }, steps: { on: true, order: "all", gate: 71, even: { unit: "ticks", num: 3, den: 1, swing: 0.6666 } } })));
   const s = song([fx], [[0, cell("a")]]), notes = s.to(26).filter((e) => e.kind === "note" && e.t < 25);
   const due = T.fxSchedule(T.fxPlay(fx, C4), 24).filter((e) => e.kind === "note");
   assert.deepEqual([notes.length, due.length], [24, 24]);
@@ -346,7 +346,7 @@ test("a strummed note is struck before a step that comes a part of a frame later
 
 test("the lane's meters read the notes, not the silent key", () => {
   // Short notes on one side, then nothing till the next: the meter falls between them.
-  const fx = S.makeEffector({ chord: triad, steps: { on: true, gate: 30, even: { num: 5, den: 1 }, cells: { 0: { pan: 0 }, 1: { pan: 0 }, 2: { pan: 0 } } } });
+  const fx = S.makeArticulation({ chord: triad, steps: { on: true, gate: 30, even: { num: 5, den: 1 }, cells: { 0: { pan: 0 }, 1: { pan: 0 }, 2: { pan: 0 } } } });
   const s = song([fx], [[0, cell("a")]]), snap = new Float32Array(SNAP_FLOATS), heard = [];
   for (let t = 1; t <= 75; t++) {
     s.to(t);
@@ -361,20 +361,20 @@ test("the lane's meters read the notes, not the silent key", () => {
   assert(Math.max(...heard) > 0.9 && Math.min(...heard) < 0.05, heard.join(" "));
 });
 
-test("a project without effectors holds nothing for them", () => {
-  const s = song([S.makeEffector({ chord: triad })], [[0, cell("b")]]); // a letter that is none
+test("a project without articulations holds nothing for them", () => {
+  const s = song([S.makeArticulation({ chord: triad })], [[0, cell("b")]]); // a letter that is none
   s.to(3);
   assert(s.lane().active && !s.lane().fxKey);
-  s.eng.setEffectors(null);
+  s.eng.setArticulations(null);
   const eng = new TaudEngine();
   assert.equal(engineParts(eng).fxLog().length, 0);
 });
 
-test("no effector strikes further from its key than strikeReach says, echoes included", () => {
+test("no articulation strikes further from its key than strikeReach says, echoes included", () => {
   const r = rng(515);
   let struck = 0, tight = 0;
   for (let i = 0; i < 1500; i++) {
-    const fx = anyEffector(r), { lo, hi } = strikeReach(fx), key = 0x3000 + Math.floor(r() * 0x4000) + Math.floor(r() * 16) / 16;
+    const fx = anyArticulation(r), { lo, hi } = strikeReach(fx), key = 0x3000 + Math.floor(r() * 0x4000) + Math.floor(r() * 16) / 16;
     let low = Infinity, high = -Infinity;
     for (const arg of [null, 0, 0xffff, Math.floor(r() * 65536)]) {
       for (const e of T.fxSchedule(T.fxPlay(fx, key, { arg, nth: i % 3 }), 60)) if (e.note !== undefined) { low = Math.min(low, e.note - key); high = Math.max(high, e.note - key); struck++; }
@@ -384,6 +384,6 @@ test("no effector strikes further from its key than strikeReach says, echoes inc
   }
   assert(struck > 20000 && tight > 100, `${struck} ${tight}`);
   // A plain one's reach is what it plays, and nothing more.
-  const plain = strikeReach(S.makeEffector({ scale: equal(12), chord: { ...triad, keep: false }, steps: { on: true, octaves: 2 } }));
+  const plain = strikeReach(S.makeArticulation({ scale: equal(12), chord: { ...triad, keep: false }, steps: { on: true, octaves: 2 } }));
   assert.deepEqual([plain.lo, Math.round(plain.hi * 16)], [0, major[2].value + 65536]);
 });

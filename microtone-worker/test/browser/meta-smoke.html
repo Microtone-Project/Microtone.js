@@ -158,6 +158,15 @@
         // The drag reads row midpoints, so a table with no geometry would make
         // the legs below pass without meaning anything.
         check("the table is really laid out", rows()[0].getBoundingClientRect().height > 4);
+        {
+          const { store, jam } = win.__microtone, was = store.shortcuts, oct = jam.octave;
+          store.shortcuts = was.withSelect("Alt");
+          const up = () => grip(1).dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowUp", code: "ArrowUp", shiftKey: true, bubbles: true, cancelable: true }));
+          up();
+          check("Shift+↑ on a handle is a shortcut's, and moves no row", jam.octave === oct + 1 && layers().map((l) => `${l.instIdx}:${l.detune}`).join() === ids.join());
+          jam.octave = oct;
+          store.shortcuts = was;
+        }
 
         // Drag the LAST row to the top, in two moves. Only the pointerdown is
         // aimed at the grip: moving a row re-inserts it in the DOM, which drops
@@ -257,7 +266,7 @@
         check("a metainstrument has three sub-tabs", tabBtns().length === 3);
         check("…Layers first", tabBtns()[0].textContent === "Layers");
         check("…then Options", tabBtns()[1].textContent === "Options");
-        check("…then Mixing, as every instrument has", tabBtns()[2].textContent === "Mixing");
+        check("…then Effect rack, as every instrument has", tabBtns()[2].textContent === "Effect rack");
         tabBtns()[1].click();
         await sleep(40);
         const boxes = () => [...panel().querySelectorAll(".slider-row.check button.lamp-btn")];

@@ -295,7 +295,7 @@ export const BTN_ICON = {
   redo: line('<path d="M14.5 8.5H10a4.75 4.75 0 0 0 0 9.5h6.5"/><path d="M12 5l3.5 3.5L12 12"/>'),
   /** Reload the app (↻). */
   reload: line('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.5v4.2h-4.2"/>'),
-  /** Cycle the theme (◐) — a disc lit on one side. */
+  /** The theme (◐) — a disc lit on one side. */
   theme: line('<circle cx="12" cy="12" r="8"/>' +
     '<path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/>'),
   /** A MIDI port: the DIN socket face on, its five pins and its key. */

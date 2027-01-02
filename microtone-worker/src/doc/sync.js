@@ -38,7 +38,7 @@ export class DocSync {
         loops: this.doc.loops(),
         releases: this.doc.releasesForEngine(),
         instMods: this.doc.instModsForEngine(),
-        effectors: this.doc.effectorsPayload(),
+        articulations: this.doc.articulationsPayload(),
       },
       this.songIndex,
     );
@@ -104,8 +104,8 @@ export class DocSync {
           if (tag.fourcc === "IRel" || tag.fourcc === "INam") this.audio.setReleases(this.doc.releasesForEngine());
           // What the instruments make of the lanes' controllers (§9.25), guarded likewise.
           if (tag.fourcc === "IMod" || tag.fourcc === "INam") this.audio.setInstMods(this.doc.instModsForEngine());
-          // The project's effectors (§9.26).
-          if (tag.fourcc === "PEfc") this.audio.setEffectors(this.doc.effectorsPayload());
+          // The project's articulations (§9.26).
+          if (tag.fourcc === "PEfc") this.audio.setArticulations(this.doc.articulationsPayload());
           // The samples' loop lists (§9.23): the engine checks every entry.
           if (tag.fourcc === "ILup") this.audio.setLoops(this.doc.loops());
           break;

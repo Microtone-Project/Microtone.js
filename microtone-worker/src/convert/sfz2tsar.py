@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sfz2tsar.py — SFZ instruments → Taud Sound Archive (.tsar) (Microtone.js).
+"""sfz2tsar.py — SFZ instruments → Taud Sound Archive (.tsar) (Microtone).
 
 The SFZ boundary. sfz.py reads a folder of SFZ instruments (or one .sfz) in
 SFZ's own words — regions, their opcodes, the turns, the release regions —

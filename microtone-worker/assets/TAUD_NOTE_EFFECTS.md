@@ -196,7 +196,7 @@ Every other memory-carrying effect (D, I, J, K, L, N, O, P, Q, and others) has a
 
 Opcodes are single base-36 digits (0-9, then A-Z); arguments are 16-bit hexadecimal values prefixed with `$`. A cell is notated `OPCODE $HHLL` where HH is the high byte and LL is the low byte. Where an effect partitions its argument into sub-fields (for instance, H's speed and depth), the split is spelled out in the command description.
 
-The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after it filled lives in a second, ASCII-symbol space instead: on-disk opcode bytes `$A0`…`$FE` decode as `opcode − $80`, the effect's own ASCII character — the controller commands `!`, `#`, `$`, `%`, `@` and `^` are `$A1`, `$A3`, `$A4`, `$A5`, `$C0` and `$DE`; the envelope position `/` is `$AF`; `:` is `$3A`, so its on-disk opcode is `$BA`; and the lower-case letters `a`…`z` (`$E1`…`$FA`) are the [effectors](#a-xxxx-z-xxxx-play-the-note-through-effector-a-z) a project makes for itself. An editor renders such an opcode as that character, exactly as it renders a base-36 opcode as its digit or letter; nothing else about the format changes.
+The base-36 space (`$00`…`$23`) is fully assigned. An effect introduced after it filled lives in a second, ASCII-symbol space instead: on-disk opcode bytes `$A0`…`$FE` decode as `opcode − $80`, the effect's own ASCII character — the controller commands `!`, `#`, `$`, `%`, `@` and `^` are `$A1`, `$A3`, `$A4`, `$A5`, `$C0` and `$DE`; the envelope position `/` is `$AF`; `:` is `$3A`, so its on-disk opcode is `$BA`; and the lower-case letters `a`…`z` (`$E1`…`$FA`) are the [articulations](#a-xxxx-z-xxxx-play-the-note-through-articulation-a-z) a project makes for itself. An editor renders such an opcode as that character, exactly as it renders a base-36 opcode as its digit or letter; nothing else about the format changes.
 
 # The effects
 
@@ -1428,20 +1428,20 @@ The release velocity is the volume of the instrument's release sound where it ha
 
 `^` is not remembered by the next row. A `$dd` of the row's length or more never acts, as a note delay past the row's end does not. On a row that also has a note delay (`S $Dxny`), the note delay's tick is the one that counts.
 
-## a $xxxx … z $xxxx — Play the note through effector a … z
+## a $xxxx … z $xxxx — Play the note through articulation a … z
 
-**Plain.** A lower-case letter is a command the **project** defines: an [effector](TAUD_FILE_FORMAT.md#9-26-pefc-effectors), made on the Effectors tab and saved in the file. One turns its note into a chord, an arpeggio, a phrase of its own, two rhythms against each other or a run of echoes; another bends the note's pitch, volume, pan or filter. What the four digits do is the effector's to say: it shares them out among up to four controls (`$AAAA`, `$AAAB`, `$AABB`, `$AABC` or `$ABCD`), and each control moves one thing, from one value to another.
+**Plain.** A lower-case letter is a command the **project** defines: an [articulation](TAUD_FILE_FORMAT.md#9-26-pefc-articulations), made on the Articulations tab and saved in the file. One turns its note into a chord, an arpeggio, a phrase of its own, two rhythms against each other or a run of echoes; another bends the note's pitch, volume, pan or filter. What the four digits do is the articulation's to say: it shares them out among up to four controls (`$AAAA`, `$AAAB`, `$AABB`, `$AABC` or `$ABCD`), and each control moves one thing, from one value to another.
 
-- **Beside a note**, the note is played through the effector, for as long as the note lasts. A note without the letter plays as any other: there is nothing to switch off.
-- **Without a note**, the command gives the note that is sounding a new argument. If that note is not being played through the effector yet, the effector takes it over from there.
+- **Beside a note**, the note is played through the articulation, for as long as the note lasts. A note without the letter plays as any other: there is nothing to switch off.
+- **Without a note**, the command gives the note that is sounding a new argument. If that note is not being played through the articulation yet, the articulation takes it over from there.
 - **Both effect slots count.** `a $0000` and `p $C000` in one cell play the note through both: one may play the notes while the other bends them. Where both play notes, the second slot's does.
 - **The lane's other effects reach every note it plays**: slides, vibrato, tremolo, the volume and panning columns, `S $Cx`, `Q`. A key-off lets them all go; a new note on the lane ends them as the instrument's New Note Action says. Echoes already thrown ring on.
 - There is no recall: `$0000` is the argument 0, with every control at its beginning.
-- A letter the project has no effector for does nothing, and its note plays plain.
+- A letter the project has no articulation for does nothing, and its note plays plain.
 
 **Compatibility.** Unique to Taud. An export to MOD or IT leaves these commands out and says so, and their notes play plain there.
 
-**Implementation.** `te_fx_cell`, `te_fx_strike` and `te_fx_commands` (`core/engine/c/src/effector.c`), called by the row pass around its note event; [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors). The opcodes are the letter's ASCII code plus `$80`.
+**Implementation.** `te_fx_cell`, `te_fx_strike` and `te_fx_commands` (`core/engine/c/src/articulation.c`), called by the row pass around its note event; [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-articulations). The opcodes are the letter's ASCII code plus `$80`.
 
 # The S subcommand family
 

@@ -22,16 +22,16 @@
 // wet/dry amount on a piece that has none, crossovers out of order — is INVALID
 // and dropped whole (its instruments then sound dry); a value outside its range
 // is clamped, as sMst's are. Equipment this reader does not know (an unknown
-// FourCC, or a payload version above 0) is kept verbatim, skipped by playback,
+// FourCC, or a payload version above the one it knows) is kept verbatim, skipped by playback,
 // written back unchanged, and reported so the host can say so once.
 
 import {
-  IMX_EQUIPMENT, IMX_WET_APPLICABLE, IMX_KNOWN_VERSION, IMX_MAX_ID,
+  IMX_EQUIPMENT, IMX_WET_APPLICABLE, imixKnownVersion, IMX_MAX_ID,
   IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_EQU2, IMX_COMP, IMX_DEQ1, IMX_DEQ2, IMX_TSH1, IMX_SATU,
   IMX_UNIS, IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_HARM_MAX,
   IMX_EQ_MAX_BANDS, IMX_EQ_SHAPES, IMX_SLOPES, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS, IMX_DEQ_BANDS,
-  IMX_SAT_CURVES, IMX_UNIS_MIN_VOICES, IMX_UNIS_MAX_VOICES, IMX_LFO_WAVES,
-  isCutShape, normaliseImixBlock, normaliseEquipment,
+  IMX_SAT_CURVES, IMX_UNIS_MIN_VOICES, IMX_UNIS_MAX_VOICES, IMX_LFO_WAVES, IMX_VERB_MAX_BANDS,
+  isCutShape, normaliseImixBlock, normaliseEquipment, defaultEquipment, defaultImixLfo,
 } from "../engine/imix.js";
 
 export const IMIX_FOURCC = "IMix";
@@ -122,13 +122,14 @@ function readCrossovers(f32, n, id) {
   return crossovers;
 }
 
-/** Decode one known, version-0 payload into a parameter record (not yet
- *  clamped). Throws Invalid on a contradiction. */
+/** Decode one known payload into a parameter record (not yet clamped). Throws
+ *  Invalid on a contradiction. */
 function decodeEquipment(id, p) {
+  const version = p[0] & 0x0f;
   const dv = new DataView(p.buffer, p.byteOffset, p.byteLength);
   const f32 = (o) => dv.getFloat32(o, true);
   const fixed = FIXED_SIZE[id];
-  if (fixed !== undefined && p.length !== fixed) fail(`${id} payload is ${p.length} bytes, not ${fixed}`);
+  if (version === 0 && fixed !== undefined && p.length !== fixed) fail(`${id} payload is ${p.length} bytes, not ${fixed}`);
   const common = { bypass: (p[0] & 0x80) !== 0, folded: (p[0] & 0x40) !== 0, dry: p[1] };
   if (!IMX_WET_APPLICABLE.has(id) && p[1] !== 0) fail(`${id} has no wet/dry, yet carries ${p[1]}`);
   switch (id) {
@@ -157,7 +158,7 @@ function decodeEquipment(id, p) {
         if (!isCutShape(shape) && p[o + 2] !== 0) fail(`${id} band ${i} gives a slope to a shape that has none`);
         bands.push({ on: (p[o] & 1) !== 0, shape, slope: p[o + 2], freq: f32(o + 4), gainDb: f32(o + 8), q: f32(o + 12) });
       }
-      return { ...common, bands };
+      return { ...common, over: p[5], bands };
     }
     case IMX_COMP: {
       if (p.length < 8) fail("comp payload is too short");
@@ -175,7 +176,7 @@ function decodeEquipment(id, p) {
           releaseMs: f32(o + 16), kneeDb: f32(o + 20), makeupDb: f32(o + 24),
         });
       }
-      return { ...common, detector: p[5], crossovers, bands };
+      return { ...common, detector: p[5], feedback: (p[6] & 1) !== 0, crossovers, bands };
     }
     case IMX_TSH1: {
       if (p.length < 8) fail(`${id} payload is too short`);
@@ -213,21 +214,36 @@ function decodeEquipment(id, p) {
         }
         bands.push(b);
       }
-      return { ...common, bands };
+      return { ...common, over: p[4], bands };
     }
     case IMX_SATU:
       if (p[4] >= IMX_SAT_CURVES) fail(`satu curve ${p[4]} is undefined`);
       return { ...common, curve: p[4], driveDb: f32(8), inDb: f32(12), outDb: f32(16), bias: f32(20) };
     case IMX_UNIS:
+      if (version === 1 && p.length !== 20 + 4 * LFO_BYTES) fail(`unis payload is ${p.length} bytes, not ${20 + 4 * LFO_BYTES}`);
       if (p[4] < IMX_UNIS_MIN_VOICES || p[4] > IMX_UNIS_MAX_VOICES) {
         fail(`unis declares ${p[4]} voices; ${IMX_UNIS_MIN_VOICES}…${IMX_UNIS_MAX_VOICES}`);
       }
       return {
         ...common, voices: p[4], detune: f32(8), width: f32(12), spacing: f32(16),
         detuneLfo: readLfo(dv, 20), widthLfo: readLfo(dv, 20 + LFO_BYTES),
+        ...(version === 1 ? { detuneOriginLfo: readLfo(dv, 20 + 2 * LFO_BYTES), widthOriginLfo: readLfo(dv, 20 + 3 * LFO_BYTES) } : {}),
       };
-    case IMX_VERB:
-      return { ...common, size: f32(8), decay: f32(12), damping: f32(16), preDelay: dv.getUint32(20, true) };
+    case IMX_VERB: {
+      if (version === 1 && p.length < 32) fail("verb payload is too short");
+      const e = { ...common, size: f32(8), decay: f32(12), damping: f32(16), preDelay: dv.getUint32(20, true) };
+      if (version === 0) return e;
+      const n = p[5];
+      if (n < 1 || n > IMX_VERB_MAX_BANDS) fail(`verb declares ${n} bands; 1…${IMX_VERB_MAX_BANDS}`);
+      if (p.length !== 24 + 8 * n) fail(`verb payload size disagrees with its ${n} bands`);
+      const crossovers = [], bands = [];
+      for (let i = 0; i < n - 1; i++) {
+        crossovers.push(f32(28 + 4 * i));
+        if (i > 0 && !(crossovers[i] > crossovers[i - 1])) fail("verb crossovers are not strictly ascending");
+      }
+      for (let i = 0; i < n; i++) bands.push({ time: f32(28 + 4 * (n - 1) + 4 * i) });
+      return { ...e, dampOn: (p[4] & 1) !== 0, lowDampOn: (p[4] & 2) !== 0, lowDamping: f32(24), crossovers, bands };
+    }
     case IMX_DLAY:
       return {
         ...common, sync: (p[4] & 1) !== 0, pingPong: (p[4] & 2) !== 0, pingRight: (p[4] & 6) === 6,
@@ -296,7 +312,7 @@ function decodeBlock(b, o) {
     if (seen.includes(fc)) fail(`${fc} appears twice`);
     seen.push(fc);
     const version = payload[0] & 0x0f;
-    if (!KNOWN.has(fc) || version > IMX_KNOWN_VERSION) {
+    if (!KNOWN.has(fc) || version > imixKnownVersion(fc)) {
       block.unknown.push({ fourcc: fc, bytes: Uint8Array.from(payload) });
       unknownIds.push(KNOWN.has(fc) ? `${fc} v${version}` : fc);
       continue;
@@ -383,11 +399,26 @@ class Out {
   bytes() { return Uint8Array.from(this.a); }
 }
 
-/** Encode one normalised piece as its version-0 payload. */
+/** The payload version a piece is written at: the lowest that says all of it, so
+ *  a reader from before a version still plays everything that does without. */
+function payloadVersion(id, e) {
+  const same = (keys, d) => keys.every((k) => JSON.stringify(e[k]) === JSON.stringify(d[k]));
+  if (id === IMX_UNIS) {
+    const rest = normaliseEquipment(id, { detuneOriginLfo: defaultImixLfo(), widthOriginLfo: defaultImixLfo() });
+    return same(["detuneOriginLfo", "widthOriginLfo"], rest) ? 0 : 1;
+  }
+  if (id === IMX_VERB) {
+    return same(["dampOn", "lowDampOn", "lowDamping", "crossovers", "bands"], normaliseEquipment(id, defaultEquipment(id))) ? 0 : 1;
+  }
+  return 0;
+}
+
+/** Encode one normalised piece as its payload. */
 export function encodeEquipment(id, eIn) {
   const e = normaliseEquipment(id, eIn);
   const w = new Out();
-  w.u8((e.bypass ? 0x80 : 0) | (e.folded ? 0x40 : 0));
+  const version = payloadVersion(id, e);
+  w.u8((e.bypass ? 0x80 : 0) | (e.folded ? 0x40 : 0) | version);
   w.u8(IMX_WET_APPLICABLE.has(id) ? e.dry : 0);
   w.zeros(2);
   switch (id) {
@@ -399,14 +430,14 @@ export function encodeEquipment(id, eIn) {
       break;
     case IMX_EQU1:
     case IMX_EQU2:
-      w.u8(e.bands.length); w.zeros(3);
+      w.u8(e.bands.length); w.u8(e.over); w.zeros(2);
       for (const b of e.bands) {
         w.u8(b.on ? 1 : 0); w.u8(b.shape); w.u8(b.slope); w.u8(0);
         w.f32(b.freq); w.f32(b.gainDb); w.f32(b.q);
       }
       break;
     case IMX_COMP:
-      w.u8(e.bands.length); w.u8(e.detector); w.zeros(2);
+      w.u8(e.bands.length); w.u8(e.detector); w.u8(e.feedback ? 1 : 0); w.zeros(1);
       for (const x of e.crossovers) w.f32(x);
       for (const b of e.bands) {
         w.u8(b.on ? 1 : 0); w.zeros(3);
@@ -424,7 +455,7 @@ export function encodeEquipment(id, eIn) {
       break;
     case IMX_DEQ1:
     case IMX_DEQ2:
-      w.zeros(4);
+      w.u8(e.over); w.zeros(3);
       for (const b of e.bands) {
         w.u8((b.on ? 1 : 0) | (b.unlinked ? 2 : 0) | (b.boost ? 4 : 0)); w.zeros(3);
         w.f32(b.freq); w.f32(b.q); w.f32(b.gainDb); w.f32(b.senseFreq); w.f32(b.senseQ);
@@ -440,9 +471,16 @@ export function encodeEquipment(id, eIn) {
       w.u8(e.voices); w.zeros(3);
       w.f32(e.detune); w.f32(e.width); w.f32(e.spacing);
       w.lfo(e.detuneLfo); w.lfo(e.widthLfo);
+      if (version === 1) { w.lfo(e.detuneOriginLfo); w.lfo(e.widthOriginLfo); }
       break;
     case IMX_VERB:
-      w.zeros(4); w.f32(e.size); w.f32(e.decay); w.f32(e.damping); w.u32(e.preDelay);
+      if (version === 1) { w.u8((e.dampOn ? 1 : 0) | (e.lowDampOn ? 2 : 0)); w.u8(e.bands.length); w.zeros(2); } else w.zeros(4);
+      w.f32(e.size); w.f32(e.decay); w.f32(e.damping); w.u32(e.preDelay);
+      if (version === 1) {
+        w.f32(e.lowDamping);
+        for (const x of e.crossovers) w.f32(x);
+        for (const b of e.bands) w.f32(b.time);
+      }
       break;
     case IMX_DLAY:
       w.u8((e.sync ? 1 : 0) | (e.pingPong ? (e.pingRight ? 6 : 2) : 0)); w.zeros(3);

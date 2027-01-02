@@ -100,7 +100,7 @@ test("nothing new is nothing to say; a failed download says why; When I quit", a
 });
 
 test("a copy that does not update itself is told, and Get it opens the release's page", async () => {
-  const page = "https://github.com/Microtone-Project/Microtone.js/releases/tag/desktop-preview";
+  const page = "https://github.com/Microtone-Project/Microtone/releases/tag/desktop-preview";
   const shell = fakeShell((q, s) => {
     const portable = { ...s, updatable: false };
     if (q === "check") return { ...portable, state: "checking" };

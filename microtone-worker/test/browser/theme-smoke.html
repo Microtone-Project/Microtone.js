@@ -13,8 +13,8 @@
     // DEFAULT_THEME, not the OS preference.
     //
     // Then the fourth one, `warmth` (src/ui/warmth.js): out of season it is
-    // reachable only by ?theme= and stays off the roster; in season it boots
-    // over the saved choice and joins the roster; either way it is NEVER
+    // reachable only by ?theme= and stays off the ◐ list; in season it boots
+    // over the saved choice and joins the list; either way it is NEVER
     // written to localStorage, and switching to it opens the pitch. The clock
     // is PINNED for all of this — including the legs above, which would
     // otherwise fail for one day a year on a real April 1st.
@@ -76,7 +76,7 @@
         // OS asks for — the headless host reports prefers-color-scheme: light
         win.localStorage.removeItem("microtone-theme");
         theme.initTheme();
-        const defaultOk = root.dataset.theme === theme.DEFAULT_THEME && theme.DEFAULT_THEME === "dim";
+        const defaultOk = root.dataset.theme === theme.DEFAULT_THEME && theme.DEFAULT_THEME === "ember";
         log(`no saved theme boots the default: ${defaultOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
 
         win.localStorage.setItem("microtone-theme", "chartreuse");
@@ -85,12 +85,13 @@
         log(`unknown saved theme falls back: ${fallbackOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
 
         // ── the Analogue Warmth Edition ──
-        // Out of season: not on the roster, not a boot theme, but ?theme= (which
+        // Out of season: not on the list, not a boot theme, but ?theme= (which
         // is what applyTheme does under it) still reaches it.
         win.localStorage.setItem("microtone-theme", "light");
         theme.initTheme();
-        const offBootOk = warmth.themeRoster().length === 3 && root.dataset.theme === "light";
-        log(`out of season: off the roster, boots the saved theme: ${offBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, roster ${warmth.themeRoster().join("/")})`);
+        const listed = () => warmth.themeGroups().flat();
+        const offBootOk = listed().join(",") === "dark,dim,light,ember,airy" && root.dataset.theme === "light";
+        log(`out of season: off the list, boots the saved theme: ${offBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, list ${listed().join("/")})`);
 
         theme.applyTheme("warmth");
         await sleep(50);
@@ -116,36 +117,36 @@
         log(`Settings leaves an out-of-season warmth, by the saved theme too: ${escapeOk ? "ok" : "FAIL"} (${root.dataset.theme})`);
 
         // In season: boots over the saved choice without touching it, and the
-        // roster grows by exactly one.
+        // list grows by exactly one.
         warmth.setWarmthClock(APRIL1);
         win.localStorage.setItem("microtone-theme", "light");
         theme.initTheme();
         await sleep(20);
         const onBootOk = root.dataset.theme === "warmth" &&
           win.localStorage.getItem("microtone-theme") === "light" &&
-          warmth.themeRoster().join(",") === "dark,dim,light,warmth";
-        log(`April 1st boots it over an untouched config: ${onBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")}, roster ${warmth.themeRoster().join("/")})`);
+          listed().join(",") === "dark,dim,light,ember,airy,warmth";
+        log(`April 1st boots it over an untouched config: ${onBootOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")}, list ${listed().join("/")})`);
 
         await press("dark");
         const wrapOk = root.dataset.theme === "dark" &&
           win.localStorage.getItem("microtone-theme") === "dark";
         log(`…Settings leaves it on the day itself, and THAT persists: ${wrapOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
 
-        // ── airy, the fancy one ── never on the roster, on any day; no pitch
+        // ── airy, the fancy one ── on the list, on any day; no pitch
         // of its own; saved like the three; and both ways out of it work.
         const prefs = await win.eval('import("/src/ui/prefs.js")');
-        const offAlways = [APRIL1, ORDINARY].every((day) => {
+        const onAlways = [APRIL1, ORDINARY].every((day) => {
           warmth.setWarmthClock(day);
-          return !warmth.themeRoster().includes("airy");
+          return listed().includes("airy") && listed().includes("ember");
         });
         doc.querySelector("dialog.warmth-splash")?.remove();
         theme.applyTheme("light");
         theme.applyTheme("airy");
         await sleep(20);
-        const airyOk = offAlways && root.dataset.theme === "airy" && !theme.isDarkTheme() &&
+        const airyOk = onAlways && root.dataset.theme === "airy" && !theme.isDarkTheme() &&
           theme.currentTheme() === "airy" && theme.themeColors().cvBg !== "" && !grounds.has(theme.themeColors().cvBg) &&
           win.localStorage.getItem("microtone-theme") === "airy" && !doc.querySelector("dialog[open]");
-        log(`airy paints a light-ground theme, off the roster and saved: ${airyOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
+        log(`airy paints a light-ground theme, listed and saved: ${airyOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
         // Its light: gold on the one sheet that is active, pale sky on the rest
         // and on everything while the person is in another window.
         const { showModal } = await win.eval('import("/src/ui/components/modal.js")');
@@ -186,13 +187,38 @@
         const airyLeaveOk = airyOut === "dark" && root.dataset.theme === "dim";
         log(`a press and the setting both leave airy: ${airyLeaveOk ? "ok" : "FAIL"} (${airyOut}, ${root.dataset.theme})`);
 
+        // ── ember, the other ── warmth's case in black: a DARK ground,
+        // saved; and what is on is lit, what is off is not.
+        theme.applyTheme("ember");
+        await sleep(200);
+        const emberOk = root.dataset.theme === "ember" && theme.isDarkTheme() &&
+          theme.themeColors().cvBg !== "" && !grounds.has(theme.themeColors().cvBg) &&
+          win.localStorage.getItem("microtone-theme") === "ember" && !doc.querySelector("dialog[open]");
+        log(`ember paints a dark-ground theme, and is saved: ${emberOk ? "ok" : "FAIL"} (${root.dataset.theme}, saved ${win.localStorage.getItem("microtone-theme")})`);
+        const set = doc.querySelector('[data-pref="interface.theme"]');
+        const look = (el) => win.getComputedStyle(el);
+        const on = set.querySelector("button.active"), off = set.querySelector("button:not(.active)");
+        const tabs = [...doc.querySelectorAll("#tabs button")];
+        const bulbs = [true, false].map((lit) => {
+          const lamp = doc.createElement("span");
+          lamp.className = lit ? "seg-lamp lit" : "seg-lamp";
+          set.append(lamp);
+          const shadow = look(lamp).boxShadow;
+          lamp.remove();
+          return shadow;
+        });
+        const lampOk = look(on).textShadow !== "none" && look(off).textShadow === "none" &&
+          bulbs[0] !== "none" && bulbs[1] === "none" &&
+          tabs.every((b) => (look(b).textShadow !== "none") === b.classList.contains("active"));
+        log(`ember lights what is on, and nothing else: ${lampOk ? "ok" : "FAIL"} (${look(on).textShadow} | ${look(off).textShadow} | ${bulbs.join(" | ")})`);
+
         // leave the tree as we found it
         warmth.setWarmthClock();
         doc.querySelector("dialog.warmth-splash")?.remove();
         theme.applyTheme("dark");
 
         const pass = urlOk && cycleOk && cacheOk && metaOk && defaultOk && fallbackOk &&
-          offBootOk && paintOk && keepsOk && pitchOk && closeOk && escapeOk && onBootOk && wrapOk && airyOk && airyBootOk && lightOk && airyLeaveOk;
+          offBootOk && paintOk && keepsOk && pitchOk && closeOk && escapeOk && onBootOk && wrapOk && airyOk && airyBootOk && lightOk && airyLeaveOk && emberOk && lampOk;
         log(pass ? "RESULT: PASS" : "RESULT: FAIL");
       } catch (err) {
         log(`RESULT: ERROR ${err.message}\n${err.stack}`);

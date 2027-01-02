@@ -16,7 +16,13 @@ import { lex, MotifError, SourceMap } from "./lexer.js";
 /** The language versions this parser reads. */
 export const TML_VERSIONS = [1, 2];
 /** The declarations that bind a name. */
-export const NAMED_DECLS = new Set(["instrument", "lane", "chain", "effector"]);
+export const NAMED_DECLS = new Set(["instrument", "lane", "chain", "articulation"]);
+/** The kind of declaration a word begins, or null. `effector` is what 6.0.0
+ *  called an `articulation`, and programs written then still build. */
+export function declKind(word) {
+  const kind = word === "effector" ? "articulation" : word;
+  return NAMED_DECLS.has(kind) ? kind : null;
+}
 
 const MAX_DEPTH = 200;
 
@@ -229,17 +235,18 @@ export class Parser {
     }
   }
 
-  /** song {…} · master {…} · chain NAME {…} · effector NAME {…} · instrument NAME {…} · lane NAME {…} · section "name" bars */
+  /** song {…} · master {…} · chain NAME {…} · articulation NAME {…} · instrument NAME {…} · lane NAME {…} · section "name" bars */
   declaration(t) {
     const name = t.v;
     if ((name === "song" || name === "master") && this.isOp("{", 1)) {
       this.next();
       return { k: "decl", kind: name, name: null, value: this.expression(), pos: t.pos };
     }
-    if (NAMED_DECLS.has(name) && this.peek(1).t === "ident" && this.isOp("{", 2)) {
+    const kind = declKind(name);
+    if (kind && this.peek(1).t === "ident" && this.isOp("{", 2)) {
       this.next();
       const id = this.next();
-      return { k: "decl", kind: name, name: id.v, namePos: id.pos, value: this.expression(), pos: t.pos };
+      return { k: "decl", kind, name: id.v, namePos: id.pos, value: this.expression(), pos: t.pos };
     }
     if (name === "section" && this.peek(1).t === "str") {
       this.next();

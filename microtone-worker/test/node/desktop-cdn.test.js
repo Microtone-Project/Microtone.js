@@ -343,13 +343,13 @@ test("the mirror: what the CDN keeps, checked; an archive of everything; nothing
 test("the GitHub manifest (the bridge) is what it was", () => {
   const d = dist("5.4.1");
   const r = spawnSync(process.execPath, [join(tools, "release-manifest.js"), d, "5.4.1", "v5.4.1", "notes"], {
-    encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "Microtone-Project/Microtone.js" },
+    encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "Microtone-Project/Microtone" },
   });
   assert.equal(r.status, 0, r.stderr);
   const m = json(d, "desktop.json");
-  assert.equal(m.page, "https://github.com/Microtone-Project/Microtone.js/releases/tag/v5.4.1");
+  assert.equal(m.page, "https://github.com/Microtone-Project/Microtone/releases/tag/v5.4.1");
   assert.deepEqual(m.platforms["linux-x86_64-rpm"], {
-    url: "https://github.com/Microtone-Project/Microtone.js/releases/download/v5.4.1/Microtone-5.4.1-linux-x86_64.rpm",
+    url: "https://github.com/Microtone-Project/Microtone/releases/download/v5.4.1/Microtone-5.4.1-linux-x86_64.rpm",
     signature: "sig of Microtone-5.4.1-linux-x86_64.rpm",
   });
   assert.equal(Object.keys(m.platforms).length, 15);

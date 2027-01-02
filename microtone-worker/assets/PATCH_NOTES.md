@@ -2,7 +2,53 @@
 
 Every entry below is one version of Microtone, newest first, with the date it was released; the website follows the newest one, and the desktop app picks each version up in its own updates. Entries from before version 2.0.0 are dated batches of work, as the versions were not yet numbered then. Not every version has an entry: one that changed nothing a user sees is left out, and the versions released on one day share the entry of the day's last.
 
-Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-project/Microtone.js).
+Bug reports and suggestions are welcome on [GitHub](https://github.com/Microtone-Project/Microtone).
+
+## Version 6.1.1 (2027-01-03)
+
+**The Mixing tab is the Effect rack now, and its reverb rings for a time of its own in every band**: let the highs fade first, or the lows, or only the middle.
+
+- The reverb's decay is split into up to four bands, each with a multiplier from ×0.2 to ×5 and a crossover you can move. There is a low damping beside the high one, and both can be switched off.
+- **Its graph is the tail itself**: frequency across, time upwards, and the stronger the colour, the louder. Drag a band up or down to set how long it rings, and a crossover sideways to move it.
+- What was called a mixing chain is an **effect rack** everywhere. Your projects open and sound as they did, and a Motif program still calls it `chain`.
+- The **unison** has two more LFOs, which move the centre its copies sit either side of: one takes the whole set sharp and flat, the other takes it from side to side.
+- The **expander / gate** no longer hides its floor, hysteresis and key filter while they are off: they are greyed. So is a dynamic EQ's sidechain, which was called a sensor; **Use sidechain** switches it on.
+
+**Every equaliser can be oversampled, 2×, 4× or 8×**, in the effect rack, its dynamic EQs and the Mastering tab, so that a bell or a shelf at the top of the range keeps the shape you set.
+
+- The graph shows the curve you get at the rate you picked. Without oversampling a boost at 14 kHz comes out narrower than it is set, and you can see it.
+- It is off until you switch it on, as it takes more computing power the higher it is.
+
+**The compressors can work in feedback**, where the detector listens to what comes out rather than what goes in, as many early hardware compressors did. It is the **Mode** of the one in the rack and of the one in Mastering.
+
+- It settles on the same curve as feed-forward, and answers faster the higher the ratio.
+
+**The Mastering tab's compressor shows what it is doing**, as the one in the rack does: the spectrum going in and coming out, the level against the threshold, which you can drag, and the gain reduction.
+
+- Both **Input trims** have a meter of the level before them and after them.
+- Fixed: the Mastering tab's gain reduction could miss a short dip, as it read only the last moment before each picture.
+- An older Microtone plays a project that uses these, but for two pieces: it leaves out a unison whose centre moves and a reverb in bands, and keeps them in the file.
+
+**Microtone has a new look, Ember**: black stage gear, where whatever is switched on is lit like a neon lamp. It is the theme Microtone starts in from now on.
+
+- **If you have used Microtone before, nothing changes until you ask for it**: you keep the theme you had. Ember is in Settings → User interface → **Theme** → **Fancy**, beside Airy. The manual and the player follow it.
+- **The theme button of the manual opens a list of all five themes**, where it used to go round Dark, Dim and Light. So does the translation workbench's.
+- The panels are grainy charcoal with cream lettering, and the position display glows like a row of Nixie tubes. Lamps, chosen buttons and the open tab give off light, so what is on can be told from what is off at a glance.
+- Instruments are still blue in the grids, volumes green and panning violet. The effect letters are rose, which keeps them apart from the orange.
+
+**With Alt as the key held to select, every arrow key selects**: the shortcuts that were on **Alt** and an arrow make room for it.
+
+- Choose **Alt** at **Hold to select** in Settings → Shortcuts, and the octave goes to **Shift+↑ ↓** and the instrument to **Shift+← →**. Before, they kept **Alt**, and only the other movement keys selected.
+- The list of shortcuts shows the keys as they are then, and so do the **?** popup, the tooltips and the status bar.
+- It goes for every preset and for the shortcuts you have set yourself, and back again with **Shift**: FastTracker II's **Shift+↑ ↓** for the instrument becomes **Alt+↑ ↓**.
+- **Shift+Alt** and an arrow, and **Shift** with a letter, such as the key-off on **Shift+Z**, stay where they are.
+
+**Effectors are called articulations now**, so that they are not taken for the effects of mixing and mastering. Only the name is new: the commands `a` to `z` play as they did, and your projects open as they were.
+
+- The **Articulations** tab is where the Effectors tab was, still on **Shift+F5**.
+- **In Motif** you declare one with `articulation ARP { … }`. Programs that say `effector` still build.
+- What you have kept in the library is still there, and a shortcut you gave the tab stays with it. In the desktop app, the folder **Effectors** in your Microtone folder becomes **Articulations** the next time the app starts.
+- Fixed: in a narrower window long tab names such as **Instruments** lost their last letter, and **Settings** ran off the end. The tabs are as narrow as their names now where there is no room for more.
 
 ## Version 6.1.0 (2027-01-02)
 
@@ -2183,7 +2229,7 @@ The welcome screen links to the desktop app.
 
 Microtone now comes as a desktop application for Linux, Windows and macOS, and keeps itself up to date.
 
-- **Download it from the [releases page](https://github.com/Microtone-Project/Microtone.js/releases)**: an AppImage, a .deb or an .rpm for Linux, an installer for Windows, a disk image for macOS. It is this same tracker in a window of its own, and it works without a connection.
+- **Download it from the [releases page](https://github.com/Microtone-Project/Microtone/releases)**: an AppImage, a .deb or an .rpm for Linux, an installer for Windows, a disk image for macOS. It is this same tracker in a window of its own, and it works without a connection.
 - **It updates itself.** When a new version is out, a note in the corner offers to download it; then restart straight away, or let it install when you quit — it never restarts on its own.
 - **Exports go through your system's Save dialog**, and closing the window asks first when the open project has unsaved changes.
 - **Online projects work in the app too.** **Sign in with SceneID** on the File tab opens your usual browser; sign in there — or do nothing, if you already are — and the browser hands you back to Microtone, which stays signed in until you sign out.

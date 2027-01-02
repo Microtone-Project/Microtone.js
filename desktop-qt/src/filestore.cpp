@@ -156,6 +156,19 @@ QString FileStore::pathFor(const QString &store, const QString &path) const {
   return top + u'/' + path;
 }
 
+/** A folder of the user's under its new name: what `was` holds goes to `now`,
+ *  and nothing there is written over. What cannot be moved stays where it is,
+ *  for the next start to try again. */
+static void renameFolder(const QString &was, const QString &now) {
+  if (!QFileInfo(was).isDir()) return;
+  if (!QFileInfo::exists(now) && QDir().rename(was, now)) return;
+  QDir().mkpath(now);
+  for (const QString &name : QDir(was).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+    if (!QFileInfo::exists(now + u'/' + name) && !QDir().rename(was + u'/' + name, now + u'/' + name))
+      qWarning("files: %s stays in %s", qUtf8Printable(name), qUtf8Printable(QDir::toNativeSeparators(was)));
+  QDir().rmdir(was);  // (only an empty folder goes)
+}
+
 FileStore::FileStore(const QString &dataDir) {
   root_ = qEnvironmentVariable("MICROTONE_FILES_ROOT");
   if (root_.isEmpty()) root_ = QDir::homePath() + QStringLiteral("/Microtone");
@@ -164,13 +177,14 @@ FileStore::FileStore(const QString &dataDir) {
   stores_.insert(QStringLiteral("soundfonts"), root_ + QStringLiteral("/Soundfonts"));
   stores_.insert(QStringLiteral("keymaps"), root_ + QStringLiteral("/Keymaps"));
   stores_.insert(QStringLiteral("instruments"), root_ + QStringLiteral("/Instruments"));
-  stores_.insert(QStringLiteral("effectors"), root_ + QStringLiteral("/Effectors"));
+  stores_.insert(QStringLiteral("articulations"), root_ + QStringLiteral("/Articulations"));
   stores_.insert(QStringLiteral("autosave"), dataDir + QStringLiteral("/autosave"));
   oldAppRecord_ = dataDir + QStringLiteral("/oldapp-copy.json");
   oldAppStatus_ = QJsonObject{{QStringLiteral("state"), QStringLiteral("done")}, {QStringLiteral("found"), false}};
+  renameFolder(root_ + QStringLiteral("/Effectors"), stores_.value(QStringLiteral("articulations")));
   // Made now, so the person finds the folder where the app says it is.
   for (const QString &s : {QStringLiteral("projects"), QStringLiteral("soundfonts"), QStringLiteral("keymaps"),
-                           QStringLiteral("instruments"), QStringLiteral("effectors")})
+                           QStringLiteral("instruments"), QStringLiteral("articulations")})
     QDir().mkpath(stores_.value(s));
   qInfo("files: projects in %s", qUtf8Printable(QDir::toNativeSeparators(stores_.value(QStringLiteral("projects")))));
 }
@@ -279,7 +293,7 @@ QJsonObject FileStore::describe() const {
       {QStringLiteral("soundfonts"), shown(stores_.value(QStringLiteral("soundfonts")))},
       {QStringLiteral("keymaps"), shown(stores_.value(QStringLiteral("keymaps")))},
       {QStringLiteral("instruments"), shown(stores_.value(QStringLiteral("instruments")))},
-      {QStringLiteral("effectors"), shown(stores_.value(QStringLiteral("effectors")))},
+      {QStringLiteral("articulations"), shown(stores_.value(QStringLiteral("articulations")))},
   };
 }
 

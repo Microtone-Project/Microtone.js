@@ -1,19 +1,19 @@
 // The tracker's nine promo shots — README.md's Screenshot1..9.png, in the
-// order its "A look around" walks through them (the ninth, the Mixing tab,
+// order its "A look around" walks through them (the ninth, the Effect rack,
 // sits after the fifth there) — and the copies of them the About page shows,
 // about/shot-N.webp (screenshots.test.js holds the two together). Run by
 // make-screenshots.js; every function below runs IN THE PAGE (it is sent over
 // CDP as source), so it can reach nothing here but its own argument.
 //
 // The songs are corpus songs (test/corpus/, local-only) bar the ninth's demo
-// project. All nine are the dim theme at 1440×900: a window the top bar fits
-// on one line (it needs about 1366). The pages that show them state the size;
-// screenshots.test.js holds them to it.
+// project. All nine are in ember, the theme Microtone starts in, at 1440×900:
+// a window the top bar fits on one line (it needs about 1366). The pages that
+// show them state the size; screenshots.test.js holds them to it.
 
 import { fileURLToPath } from "node:url";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
-const song = (name) => `index.html?load=test/corpus/${encodeURIComponent(name)}&theme=dim`;
+const song = (name) => `index.html?load=test/corpus/${encodeURIComponent(name)}&theme=ember`;
 
 /** The song is in and the editor is drawn; then the helpers every scene
  *  uses, as `__shot`. */
@@ -172,13 +172,13 @@ export default {
         await __shot.frames();
       },
     },
-    // 9 — the Mixing tab of the instrument editor: a chain of its own on the
+    // 9 — the Effect rack of the instrument editor: a rack of its own on the
     // Marimba of the Huygens' Clock demo, six pieces in circuit (the
     // compressor open, the rest folded to their titlebars), the song playing
     // so the monitors move.
     {
       out: [at("../../../Screenshot9.png"), at("../../about/shot-9.webp")],
-      url: "index.html?load=assets/demo_projects/Huygens_clock.taud&theme=dim",
+      url: "index.html?load=assets/demo_projects/Huygens_clock.taud&theme=ember",
       async stage() {
         __shot.tab("instruments");
         const iv = __shot.m.instrumentsView;

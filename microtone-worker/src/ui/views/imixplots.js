@@ -1,8 +1,9 @@
-// Drawing helpers for the Mixing tab's spectra (item 217): the ground every
-// spectrum sits on (frequency and dB rules), the per-column ballistics, the
-// band-inked fill, and the hairline cursor that reads the AXES under the
-// pointer — the frequency and level where it points, not the value the graph
-// happens to draw there.
+// Drawing helpers the Effect rack tab (item 217) and the Mastering tab share:
+// the ground every spectrum sits on (frequency and dB rules), the per-column
+// ballistics, the band-inked fill, and the hairline cursor that reads the AXES
+// under the pointer — the frequency and level where it points, not the value
+// the graph happens to draw there; then the dynamics' pictures, the threshold
+// strips and the gain-reduction bars, and the input trims' level meters.
 //
 // The frequency axis is logarithmic, 20 Hz … 20 kHz, column x of `cols`.
 
@@ -216,4 +217,216 @@ export function drawCursor(ctx, w, h, C, cur, { lo, hi, curveDb = 0 }) {
   ctx.fillStyle = C.fg;
   ctx.textAlign = "left";
   ctx.fillText(text, bx + 4, by + 11);
+}
+
+// ── the input trims' meters ─────────────────────────────────────────────────
+
+const LEVEL_MIN_DB = -60;
+const LEVEL_MAX_DB = 6;
+const TRIM_BAR_H = 7;
+const TRIM_TOP = 14;
+/** Two stages of two bars, under their scale. */
+export const TRIM_METER_H = TRIM_TOP + 2 * (2 * TRIM_BAR_H + 1) + 6;
+
+/**
+ * An input trim's meter: the pair's level on both sides of it, L over R, on one
+ * scale. A trim is a plain gain, so what leaves it is what reached it and the
+ * gain, in step to the sample: `stages` is [[label, gain in dB]], `ms` the
+ * pair's mean square and `peakDb` its held peak, both before the trim. What is
+ * over full scale is in the error ink.
+ */
+export function drawTrimMeter(ctx, C, w, stages, ms, peakDb) {
+  const x0 = 34, span = w - x0 - 62;
+  const xOf = (db) => x0 + clamp((db - LEVEL_MIN_DB) / (LEVEL_MAX_DB - LEVEL_MIN_DB), 0, 1) * span;
+  ctx.font = canvasMonoFont(9);
+  ctx.fillStyle = C.dim;
+  ctx.textAlign = "center";
+  for (let db = LEVEL_MIN_DB; db <= 0; db += 12) {
+    ctx.fillRect(Math.round(xOf(db)), TRIM_TOP - 3, 1, 3);
+    ctx.fillText(fmtDb(db, 0), clamp(xOf(db), x0 + 8, x0 + span), TRIM_TOP - 4);
+  }
+  const zero = xOf(0);
+  stages.forEach(([label, gain], s) => {
+    const top = TRIM_TOP + s * (2 * TRIM_BAR_H + 5);
+    ctx.textAlign = "left";
+    ctx.font = canvasMonoFont(10);
+    ctx.fillStyle = C.dim;
+    ctx.fillText(label, 2, top + TRIM_BAR_H + 4);
+    let held = -Infinity;
+    for (let c = 0; c < 2; c++) {
+      const y = top + c * (TRIM_BAR_H + 1);
+      const rms = ms[c] > 0 ? 10 * Math.log10(ms[c]) + gain : -Infinity;
+      const peak = peakDb[c] + gain;
+      held = Math.max(held, peak);
+      ctx.fillStyle = C.meterBg;
+      ctx.fillRect(x0, y, span, TRIM_BAR_H);
+      ctx.fillStyle = C.meter;
+      ctx.fillRect(x0, y, Math.min(xOf(rms), zero) - x0, TRIM_BAR_H);
+      if (rms > 0) { ctx.fillStyle = C.errFg; ctx.fillRect(zero, y, xOf(rms) - zero, TRIM_BAR_H); }
+      drawBarRules(ctx, C, LEVEL_MIN_DB, LEVEL_MAX_DB, xOf, y, TRIM_BAR_H);
+      if (peak > LEVEL_MIN_DB) { ctx.fillStyle = peak >= 0 ? C.errFg : C.accent2; ctx.fillRect(xOf(peak) - 1, y, 2, TRIM_BAR_H); }
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = held >= 0 ? C.errFg : C.fg;
+    ctx.fillText(held > -100 ? `${fmtDb(held)} dB` : "—", w - 2, top + TRIM_BAR_H + 4);
+  });
+  ctx.fillStyle = C.border;
+  ctx.fillRect(Math.round(zero), TRIM_TOP, 1, 4 * TRIM_BAR_H + 7);
+  ctx.textAlign = "left";
+}
+
+// ── gain reduction ──────────────────────────────────────────────────────────
+
+/** The span of a gain-reduction bar, dB. */
+export const GR_MAX_DB = 24;
+
+/** One bar of gain reduction between columns x0 and x0 + span: it grows right to
+ *  left, so 6 dB of it is 6 dB in from the right; a `signed` one (a dynamic EQ's,
+ *  a transient shaper's) goes either way from the middle. */
+export function drawGrBar(ctx, C, x0, span, y, h, gr, signed = false) {
+  ctx.fillStyle = C.meterBg;
+  ctx.fillRect(x0, y, span, h);
+  if (signed) {
+    const mid = x0 + span / 2;
+    const f = clamp(Math.abs(gr) / GR_MAX_DB, 0, 1) * (span / 2);
+    ctx.fillStyle = gr >= 0 ? C.meter : C.accent;
+    ctx.fillRect(gr >= 0 ? mid : mid - f, y, f, h);
+    drawBarRules(ctx, C, -GR_MAX_DB, GR_MAX_DB, (db) => mid + (db / GR_MAX_DB) * (span / 2), y, h);
+    ctx.fillStyle = C.border;
+    ctx.fillRect(mid, y, 1, h);
+  } else {
+    const f = clamp(-gr / GR_MAX_DB, 0, 1);
+    ctx.fillStyle = C.accent;
+    ctx.fillRect(x0 + span * (1 - f), y, span * f, h);
+    drawBarRules(ctx, C, 0, GR_MAX_DB, (db) => x0 + span * (1 - db / GR_MAX_DB), y, h);
+  }
+}
+
+// ── threshold strips ────────────────────────────────────────────────────────
+
+/** A strip's rows, one per band, under its axis. */
+export const THR_ROW_H = 18;
+export const THR_TOP = 14;
+const THR_LABEL_W = 30;
+const THR_VALUE_W = 62;
+/** How fast a strip's level falls back, like a peak meter's. */
+export const THR_FALL_DB_S = 30;
+
+/** Where a strip `w` wide puts a level of its scale `lo` … `hi` dB. */
+export function thresholdGeom(w, [lo, hi]) {
+  const x0 = THR_LABEL_W, span = w - THR_LABEL_W - THR_VALUE_W;
+  return { w, lo, hi, x0, span, xOf: (db) => x0 + clamp((db - lo) / (hi - lo), 0, 1) * span };
+}
+
+/** The row and the level (to a tenth of a dB) under a pointer event. */
+export function thresholdAt(canvas, ev, range) {
+  const p = localPoint(canvas, ev);
+  const { lo, hi, x0, span } = thresholdGeom(canvas.clientWidth, range);
+  const db = lo + clamp((p.x - x0) / span, 0, 1) * (hi - lo);
+  return { row: Math.floor((p.y - THR_TOP) / THR_ROW_H), db: Math.round(db * 10) / 10 };
+}
+
+export function drawThresholdAxis(ctx, C, g) {
+  ctx.font = canvasMonoFont(9);
+  ctx.fillStyle = C.dim;
+  ctx.textAlign = "center";
+  for (let db = g.hi; db >= g.lo; db -= 12) {
+    const x = g.xOf(db);
+    ctx.fillRect(Math.round(x), THR_TOP - 3, 1, 3);
+    ctx.fillText(fmtDb(db, 0), clamp(x, g.x0 + 8, g.x0 + g.span - 6), THR_TOP - 4);
+  }
+  ctx.textAlign = "left";
+}
+
+/**
+ * One row of a strip: the detector's level as a bar against the threshold, a
+ * marker with a tab above it. Above the threshold — below it with `below`, an
+ * expander's — the bar is in the accent: that is what the piece acts on. `b`:
+ *   threshDb; kneeDb, shaded; fullDb, dotted: where the piece has moved all it
+ *   will; floorDb, a second marker with the shut region under it shaded;
+ *   level, dB; on, the band is; live, the piece is in circuit.
+ */
+export function drawThresholdRow(ctx, C, g, row, label, b) {
+  const { lo, hi, x0, span, xOf, w } = g;
+  const y = THR_TOP + row * THR_ROW_H;
+  const yb = y + 3, hb = THR_ROW_H - 6;
+  ctx.fillStyle = b.on ? C.fg : C.dim;
+  ctx.font = canvasMonoFont(10);
+  ctx.textAlign = "left";
+  ctx.fillText(label, 2, y + 13);
+  ctx.fillStyle = C.meterBg;
+  ctx.fillRect(x0, yb, span, hb);
+  const xt = xOf(b.threshDb);
+  const shade = (from, to) => {
+    ctx.fillStyle = C.accent;
+    ctx.globalAlpha = 0.18;
+    ctx.fillRect(from, yb, to - from, hb);
+    ctx.globalAlpha = 1;
+  };
+  // The knee: the band starts to act half a knee below the threshold.
+  if (b.kneeDb > 0) shade(xOf(b.threshDb - b.kneeDb / 2), xOf(b.threshDb + b.kneeDb / 2));
+  const xl = xOf(b.level);
+  if (b.level > lo && b.below) {
+    ctx.fillStyle = xl < xt ? C.accent : C.meter;
+    ctx.fillRect(x0, yb + 3, xl - x0, hb - 6);
+  } else if (b.level > lo && b.on) {
+    ctx.fillStyle = C.meter;
+    ctx.fillRect(x0, yb + 3, Math.min(xl, xt) - x0, hb - 6);
+    if (xl > xt) { ctx.fillStyle = C.accent; ctx.fillRect(xt, yb + 3, xl - xt, hb - 6); }
+  }
+  drawBarRules(ctx, C, lo, hi, xOf, yb, hb);
+  if (b.floorDb > -Infinity) {
+    // Shut under the floor: the region shaded, the floor a tab at the foot.
+    const xf = xOf(b.floorDb);
+    shade(x0, xf);
+    ctx.fillStyle = b.live ? C.fg : C.dim;
+    ctx.fillRect(Math.round(xf) - 1, y + 1, 2, THR_ROW_H - 2);
+    ctx.beginPath();
+    ctx.moveTo(xf - 3, y + THR_ROW_H);
+    ctx.lineTo(xf + 3, y + THR_ROW_H);
+    ctx.lineTo(xf, y + THR_ROW_H - 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (b.fullDb != null && b.fullDb < hi && b.fullDb > lo) {
+    ctx.strokeStyle = C.dim;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 2]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(xOf(b.fullDb)) + 0.5, yb);
+    ctx.lineTo(Math.round(xOf(b.fullDb)) + 0.5, yb + hb);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.fillStyle = b.live && b.on ? C.fg : C.dim;
+  ctx.fillRect(Math.round(xt) - 1, y + 1, 2, THR_ROW_H - 2);
+  ctx.beginPath();
+  ctx.moveTo(xt - 3, y);
+  ctx.lineTo(xt + 3, y);
+  ctx.lineTo(xt, y + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.font = canvasMonoFont(10);
+  ctx.textAlign = "right";
+  ctx.fillStyle = b.on ? C.fg : C.dim;
+  ctx.fillText(`${fmtDb(b.threshDb)} dB`, w - 2, y + 13);
+  ctx.textAlign = "left";
+}
+
+/** Shade what the dynamics do to a response — from where it rests (`rest`, a
+ *  dashed line too) to where it is this moment (`now`), dB per column. */
+export function shadeDynamics(ctx, rest, now, yOf, C) {
+  const n = rest.length;
+  ctx.fillStyle = C.accent;
+  ctx.globalAlpha = 0.22;
+  ctx.beginPath();
+  ctx.moveTo(0, yOf(rest[0]));
+  for (let x = 1; x < n; x++) ctx.lineTo(x, yOf(rest[x]));
+  for (let x = n - 1; x >= 0; x--) ctx.lineTo(x, yOf(now[x]));
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([3, 3]);
+  strokeColumns(ctx, rest, yOf, C.dim, 1);
+  ctx.setLineDash([]);
 }

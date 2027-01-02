@@ -1535,7 +1535,7 @@ TaudVoice *te_ghost_voice(TaudEngine *e, const TaudVoice *src, int channel)
     return ghost_voice(e, src, channel);
 }
 
-/* ── an effector's notes (effector.c) ── */
+/* ── an articulation's notes (articulation.c) ── */
 
 /* What sounds a note's own voice: the instrument itself, or the first layer or
  * operator of a table that takes it. */
@@ -1598,7 +1598,7 @@ void te_trigger_fx_key(TaudEngine *e, int vi, double note, int instId, int vol, 
     *seedElevation = v->noteElevation;
 }
 
-/* Voice r, just struck for an effector: a child of lane vi's key at its place
+/* Voice r, just struck for an articulation: a child of lane vi's key at its place
  * against it, or for an echo a ghost where the lane stands now. */
 static void fx_tag(TaudEngine *e, int vi, TaudVoice *r, const TaudFxNote *t, const NotePanSeed *seed, double detune,
                    bool fixed, int slot)
@@ -1622,7 +1622,7 @@ static void fx_tag(TaudEngine *e, int vi, TaudVoice *r, const TaudFxNote *t, con
     r->layerPitchMod = key->pitchModDelta;
 }
 
-/* Strike `noteVal` with instrument instId for lane vi's effector: one voice, a
+/* Strike `noteVal` with instrument instId for lane vi's articulation: one voice, a
  * voice a layer, or a rack, in the background pool. A plain instrument's lyrics
  * go on by a syllable a strike. */
 void te_trigger_fx_note(TaudEngine *e, int vi, int instId, double noteVal, const TaudFxNote *t)
@@ -1686,7 +1686,7 @@ void te_trigger_fx_note(TaudEngine *e, int vi, int instId, double noteVal, const
     }
 }
 
-/* What line `line` of lane vi's effector still sounds (-1: all its lines) gives
+/* What line `line` of lane vi's articulation still sounds (-1: all its lines) gives
  * way to its next note, by the instrument's New Note Action or the lane's. */
 void te_fx_displace(TaudEngine *e, int vi, int line)
 {

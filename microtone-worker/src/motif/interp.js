@@ -192,12 +192,12 @@ export class Interp {
   }
 
   /** The top's declarations: lanes and instruments are numbered in the order
-   *  written, whatever order their names are first needed in, and effectors
+   *  written, whatever order their names are first needed in, and articulations
    *  take their letters so. (A chain is numbered by the instruments, so it
    *  needs no index of its own.) */
   declareAll(body, scope) {
-    const rank = { song: 0, master: 1, chain: 2, effector: 3, instrument: 4, lane: 5 };
-    const decls = [], count = { instrument: 0, lane: 0, effector: 0, chain: 0 };
+    const rank = { song: 0, master: 1, chain: 2, articulation: 3, instrument: 4, lane: 5 };
+    const decls = [], count = { instrument: 0, lane: 0, articulation: 0, chain: 0 };
     for (const st of body) {
       if (st.k === "section") { decls.push([st, null, 6]); continue; }
       if (st.k !== "decl") continue;
@@ -620,7 +620,7 @@ export class Interp {
     for (let i = 0; i < n; i++) out[i] = i < args.length ? args[i] : undefined;
     if (named) {
       for (const [k, v, p] of named) {
-        const i = f.params.findIndex((q) => q.name === k);
+        const i = f.params.findIndex((q) => q.name === k || q.was === k);
         if (i < 0) throw new MotifError(`${f.name}() has no parameter "${k}"`, p);
         if (i < args.length) throw new MotifError(`${f.name}(): "${k}" is given twice`, p);
         out[i] = v;

@@ -2,14 +2,14 @@
 // a yellowed-ABS palette with moulded, semi-skeuomorphic chrome, plus a splash
 // that parodies the marketing of a certain kind of plugin.
 //
-// It is NOT an ordinary fourth entry in the theme cycle. It is IN SEASON only
+// It is NOT an ordinary entry in the list of themes. It is IN SEASON only
 // when this module says so, and there are exactly two ways for that to happen:
 //
 //   * It is April 1st in the VIEWER's timezone. Then it boots over whatever
 //     theme the reader saved — and never writes itself back (applyTheme
 //     refuses to persist it), so their saved choice is still there, untouched,
-//     on April 2nd. It also joins the roster of the documentation pages' ◐
-//     button for the day; in the app a theme pressed in Settings is the way out.
+//     on April 2nd. It is also in the list of the documentation pages' ◐
+//     button (the translation workbench's too) for the day; in the app a theme pressed in Settings is the way out.
 //   * PUBLISHED below is flipped. That is the "whenever I feel like it" switch:
 //     the edition is meant to go out whenever some snake-oil plugin gets called
 //     out in public and the joke is topical — that is the moment it travels,
@@ -25,12 +25,12 @@
 // Out of season the theme still EXISTS — `?theme=warmth` reaches it, for a
 // screenshot or a demo, and so does `theme = "warmth"` written by hand in the
 // desktop's config.toml (src/ui/themenames.js) — it is just not in the ◐
-// roster and never boots on its own. The app itself never saves it.
+// list and never boots on its own. The app itself never saves it.
 //
 // Deliberately DOM-free, with the theme names its one dependency: theme.js,
 // docs.js, the translation workbench and the Node tests all read it.
 
-import { THEMES, WARMTH } from "./themenames.js";
+import { THEMES, FANCY_THEMES, WARMTH } from "./themenames.js";
 
 /** The "publish it now" switch — see the header. */
 const PUBLISHED = false;
@@ -45,11 +45,13 @@ export function isAprilFools(d = _now()) {
   return d.getMonth() === 3 && d.getDate() === 1; // getMonth() is 0-based
 }
 
-/** True while the edition boots on its own and joins the ◐ roster. */
+/** True while the edition boots on its own and joins the ◐ list. */
 export function warmthInSeason() { return PUBLISHED || isAprilFools(); }
 
-/** What a ◐ button cycles through TODAY. Always a fresh array: THEMES is a
- *  list a caller must not be able to grow. */
-export function themeRoster() {
-  return warmthInSeason() ? [...THEMES, WARMTH] : [...THEMES];
+/** What a ◐ button offers TODAY, in the list's two groups (thememenu.js): the
+ *  ordinary themes, and the fancy ones with the edition behind them while it is
+ *  in season. Always fresh arrays: the names' own are lists a caller must not be
+ *  able to grow. */
+export function themeGroups() {
+  return [[...THEMES], warmthInSeason() ? [...FANCY_THEMES, WARMTH] : [...FANCY_THEMES]];
 }

@@ -330,7 +330,7 @@ void tw_part_imix_chain_read_gr(const TaudImxChain *c, TaudImxGr *out) { te_imx_
 TW_EXPORT(tw_part_imix_chain_unison_now)
 int tw_part_imix_chain_unison_now(const TaudImxChain *c, double *out)
 {
-    return te_imx_chain_unison_now(c, &out[0], &out[1]);
+    return te_imx_chain_unison_now(c, out);
 }
 
 /* An LFO's phase increment per sample (a double: it fits in 32 bits). */
@@ -556,6 +556,9 @@ double tw_part_master_chain_lim_gr(const TaudMasterChain *c) { return te_master_
 TW_EXPORT(tw_part_master_chain_latency)
 int tw_part_master_chain_latency(const TaudMasterChain *c) { return te_master_chain_latency(c); }
 
+TW_EXPORT(tw_part_master_chain_comp_lvl)
+double tw_part_master_chain_comp_lvl(const TaudMasterChain *c) { return te_master_chain_comp_lvl(c); }
+
 /* ── the meters (meters.c) ── */
 
 /* The strip's tap for `target` on a song of `model`, with — unless the song
@@ -703,9 +706,9 @@ double tw_part_ap_run(const double *c, double *state, double x)
 TW_EXPORT(tw_part_bit_usage)
 void tw_part_bit_usage(const double *hist, int depth, double *out) { te_bit_usage(hist, depth, out); }
 
-/** The effectors' last events (effector.c te_fx_log): nine numbers each. */
+/** The articulations' last events (articulation.c te_fx_log): nine numbers each. */
 TW_EXPORT(tw_part_fx_log)
 int tw_part_fx_log(TaudEngine *e, double *out, int max) { return te_fx_log(e, out, max); }
-/** Has letter `k` (0…25) an effector the engine could read? */
+/** Has letter `k` (0…25) an articulation the engine could read? */
 TW_EXPORT(tw_part_fx_used)
 int tw_part_fx_used(TaudEngine *e, int k) { return te_fx_used(e, k); }

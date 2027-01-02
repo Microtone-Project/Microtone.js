@@ -30,7 +30,7 @@ import { emptyPatternBytes } from "./patterntools.js";
 import { cellToBytes, emptyCellBytes } from "./clipboard.js";
 import { bankLoopsPayload } from "./loops.js";
 import { MOD_CONDITION } from "../../core/format/inst-mod-section.js";
-import { opOfLetter, strikeReach } from "./effectors.js";
+import { opOfLetter, strikeReach } from "./articulations.js";
 
 const PAT_MASK = 0x7fff;
 
@@ -956,7 +956,7 @@ const pairVol = (k) => (k % 257) - 1;
 const clampNote = (n) => Math.min(Math.max(n, 0x20), 0xffff);
 
 /** `ranges`: spans of pitch, any of it and at any volume, as "low high" → [low, high]
- *  (what an effector may strike round a note). */
+ *  (what an articulation may strike round a note). */
 function newDemand() {
   return { pairs: new Set(), wildVolNotes: new Set(), wildNoteVols: new Set(), wildBoth: false, ranges: new Map(), anyRelease: false };
 }
@@ -1063,20 +1063,20 @@ export function collectCellDemands(doc) {
       }
     }
   }
-  addEffectorDemands(doc, demands, latchable);
+  addArticulationDemands(doc, demands, latchable);
   if (anyRelease) for (const d of demands.values()) d.anyRelease = true;
   return demands;
 }
 
 /**
- * What the project's effectors strike (§9.26, engine spec §5.12): a note an
- * effector plays is a key, and the notes sound round it, as far as the effector
+ * What the project's articulations strike (§9.26, engine spec §5.12): a note an
+ * articulation plays is a key, and the notes sound round it, as far as the articulation
  * reaches. A command on a row of its own takes over the note that sounds, if
- * the effector is not playing it already: whichever the lane has.
+ * the articulation is not playing it already: whichever the lane has.
  */
-function addEffectorDemands(doc, demands, latchable) {
+function addArticulationDemands(doc, demands, latchable) {
   const reach = new Map();
-  for (const [letter, fx] of doc.effectors()) if (fx.chord.on || fx.steps.on) reach.set(opOfLetter(letter), strikeReach(fx));
+  for (const [letter, fx] of doc.articulations()) if (fx.chord.on || fx.steps.on) reach.set(opOfLetter(letter), strikeReach(fx));
   if (reach.size === 0) return;
   /** Can this row leave the lane at a pitch no cell says? */
   const moves = (c) => [[c.effect, c.effectArg], [c.effect2, c.effectArg2]].some(([op, arg]) => op === EffectOp.OP_E || op === EffectOp.OP_F

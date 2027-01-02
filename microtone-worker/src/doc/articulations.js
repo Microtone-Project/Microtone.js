@@ -1,34 +1,34 @@
-// Effectors (item 512) as the editor works on them: which letters a project has,
+// Articulations (item 512) as the editor works on them: which letters a project has,
 // the tuning one is written in, a chord from the library or typed in, the
 // starting points New… offers, and the file one is kept in.
 //
-// The effector itself — its fields and its bytes — is
-// core/format/effector-section.js; what it plays is core/engine/effector.js.
+// The articulation itself — its fields and its bytes — is
+// core/format/articulation-section.js; what it plays is core/engine/articulation.js.
 // Pure: no DOM, no store.
 
 import {
-  splitEffectors, joined, buildEffector, parseEffector, makeEffector, makeFxNote, makeLayer, makeArg, targetByKey, MAX_NOTES,
+  splitArticulations, joined, buildArticulation, parseArticulation, makeArticulation, makeFxNote, makeLayer, makeArg, targetByKey, MAX_NOTES,
   ALL, TIE, REST, ORDER, OWN,
-} from "../../core/format/effector-section.js";
-import { degreeNote } from "../../core/engine/effector.js";
+} from "../../core/format/articulation-section.js";
+import { degreeNote } from "../../core/engine/articulation.js";
 import { isAbsolute, isPeriodPreset, pitchTablePresets, finePreset } from "../../core/tuning/pitchtables.js";
 import { applyChordPreset, chordPresetsFor, jiById, maxInversion } from "./chord.js";
 
 export const LETTERS = Object.freeze([..."abcdefghijklmnopqrstuvwxyz"]);
-/** A letter's opcode in a cell, and back (null: no effector's). */
+/** A letter's opcode in a cell, and back (null: no articulation's). */
 export const opOfLetter = (letter) => letter.charCodeAt(0) + 0x80;
 export const letterOfOp = (op) => (op >= 0xe1 && op <= 0xfa ? String.fromCharCode(op - 0x80) : null);
 
-/** The `PEfc` payload with `letter`'s effector replaced (null: taken out). What
+/** The `PEfc` payload with `letter`'s articulation replaced (null: taken out). What
  *  this build cannot read is written back as it came. */
-export function effectorsWith(payload, letter, fx) {
-  const parts = splitEffectors(payload).filter((e) => e.symbol !== letter || parseEffector(e.bytes) === null);
-  if (fx) parts.push({ symbol: letter, bytes: buildEffector({ ...fx, symbol: letter }) });
+export function articulationsWith(payload, letter, fx) {
+  const parts = splitArticulations(payload).filter((e) => e.symbol !== letter || parseArticulation(e.bytes) === null);
+  if (fx) parts.push({ symbol: letter, bytes: buildArticulation({ ...fx, symbol: letter }) });
   parts.sort((a, b) => (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0));
   return parts.length > 0 ? joined(parts.map((p) => p.bytes)) : null;
 }
 
-/** A notation as an effector's scale. One with no lattice of degrees (Raw, the
+/** A notation as an articulation's scale. One with no lattice of degrees (Raw, the
  *  Amiga periods) has none: a degree is then a 65536-TET step; and a finite
  *  table of notes is taken for the twelve it is made of. */
 export function scaleOf(preset) {
@@ -42,7 +42,7 @@ export const sameScale = (a, b) => a.period === b.period && a.degrees.length ===
 
 const octaves = (r) => Math.round(65536 * Math.log2(r));
 
-/** A library chord as an effector's notes. */
+/** A library chord as an articulation's notes. */
 export function chordNotes(id, inversion, preset) {
   const notes = applyChordPreset(id, inversion, preset).map((v) => {
     if (v.mode === "key") return makeFxNote({ on: v.on, mode: "key", value: v.step, oct: v.oct });
@@ -140,7 +140,7 @@ export function bendTo(f, half) {
 /* ── how far it strikes ── */
 
 /**
- * How far below and above its key an effector may strike a note, in note-word
+ * How far below and above its key an articulation may strike a note, in note-word
  * units: every argument, every fade and every throw of the dice taken in. A
  * bound and no list, so that the zones an instrument needs for it can be told
  * (cleanup.js); the engine strikes from the key as it was written, whatever
@@ -204,33 +204,33 @@ export function template(kind, preset) {
   const scale = scaleOf(preset), target = (key, o) => makeArg({ target: targetByKey(key).id, ...o });
   const poly = (num, layers) => ({ on: true, poly: { on: true, num, den: 1, layers: layers.map(makeLayer) } });
   switch (kind) {
-    case "chord": return makeEffector({
+    case "chord": return makeArticulation({
       scale, chord: { ...chord("maj7"), strum: 1 }, args: { alloc: "AABB", list: [target("inversion", { to: 5 }), target("strum", { to: 8 })] },
     });
-    case "stabs": return makeEffector({
+    case "stabs": return makeArticulation({
       scale, chord: chord("min7"),
       steps: { on: true, len: 8, gate: 60, cells: { 0: { note: 0, oct: -1, gate: 100 }, 3: { note: ALL }, 4: { note: REST }, 6: { note: ALL, vol: 0xa0 } } },
     });
-    case "poly": return makeEffector({ scale, chord: chord("major"), steps: { ...poly(8, [{ beats: 3, plays: 1 }, { beats: 2, plays: 0, oct: -1 }]), gate: 70 } });
-    case "phasing": return makeEffector({
+    case "poly": return makeArticulation({ scale, chord: chord("major"), steps: { ...poly(8, [{ beats: 3, plays: 1 }, { beats: 2, plays: 0, oct: -1 }]), gate: 70 } });
+    case "phasing": return makeArticulation({
       scale, chord: chord("min7"), steps: { ...poly(8, [{ beats: 8, plays: OWN, pan: 0x30 }, { beats: 8, plays: OWN, pan: 0xd0, drift: 6 }]), octaves: 2, gate: 60 },
     });
-    case "gate": return makeEffector({
+    case "gate": return makeArticulation({
       scale, chord: chord("maj7", 1), steps: { on: true, order: "held", len: 16, volShape: "alt", volDepth: 85, panShape: "sweep" },
       args: { alloc: "AABB", list: [target("volDepth", { to: 100 }), target("panWidth", { to: 100 })] },
     });
-    case "delay": return makeEffector({
+    case "delay": return makeArticulation({
       scale, chord: chord("major"), steps: { on: true, len: 8, gate: 60, cells: { 7: { throw: 70 } } },
       echo: { on: true, level: 0, repeats: 5, fall: 65, pingpong: true, num: 3 }, args: { list: [target("fall", { from: 30, to: 90 })] },
     });
-    case "thrown": return makeEffector({
+    case "thrown": return makeArticulation({
       scale, chord: chord("min7"), steps: { on: true, len: 8, octaves: 2, gate: 70, cells: { 0: { note: 0, oct: -1, vol: 255 } } },
       dice: { on: true, chance: 80, by: { note: 2, vol: 70, pan: 70, gate: 25, late: 12 } },
       args: { alloc: "AABB", list: [target("dice", { to: 200 }), target("chance", { to: 100 })] },
     });
     // No chord and no steps: the note as it is, bent from high to its own pitch.
-    case "drop": return makeEffector({ scale, args: { alloc: "AABB", list: [target("pitch", { to: 4800, over: 12, df: 1, dg: 0.02 }), target("volume", { to: 100 })] } });
-    default: return makeEffector({
+    case "drop": return makeArticulation({ scale, args: { alloc: "AABB", list: [target("pitch", { to: 4800, over: 12, df: 1, dg: 0.02 }), target("volume", { to: 100 })] } });
+    default: return makeArticulation({
       scale, chord: chord("major"), steps: { on: true, octaves: 2 },
     });
   }
@@ -242,17 +242,17 @@ export const TEMPLATE_ARG = Object.freeze({ chord: 0x0020, gate: 0xd8cc, delay: 
 /* ── the file ── */
 
 const MAGIC = Uint8Array.from([0x1f, 0x54, 0x61, 0x75, 0x64, 0x46, 0x58, 0x31]); // \x1F "TaudFX1"
-export const EFFECTOR_EXT = ".taudfx";
+export const ARTICULATION_EXT = ".taudfx";
 
-/** An effector as a file: the signature, then its entry. */
-export function buildEffectorFile(fx) {
-  return joined([MAGIC, buildEffector(fx)]);
+/** An articulation as a file: the signature, then its entry. */
+export function buildArticulationFile(fx) {
+  return joined([MAGIC, buildArticulation(fx)]);
 }
 /** …and back, or null for a file that is not one. */
-export function parseEffectorFile(bytes) {
+export function parseArticulationFile(bytes) {
   if (!bytes || bytes.length < MAGIC.length || MAGIC.some((b, i) => bytes[i] !== b)) return null;
-  const [entry] = splitEffectors(bytes.subarray(MAGIC.length));
-  return entry ? parseEffector(entry.bytes) : null;
+  const [entry] = splitArticulations(bytes.subarray(MAGIC.length));
+  return entry ? parseArticulation(entry.bytes) : null;
 }
 
 export { ALL, TIE, REST, ORDER, OWN };

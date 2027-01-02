@@ -26,7 +26,7 @@ import {
   SNAP_METER_BASE, SNAP_METER_STRIDE,
   SNAP_M_PEAK, SNAP_M_TRUE_PEAK, SNAP_M_MEAN_SQUARE, SNAP_M_CLIP,
   SNAP_SCOPE_BASE,
-  SNAP_MM_FRAMES, SNAP_MM_COMP_GR, SNAP_MM_LIM_GR, SNAP_MM_HIST_TOTAL,
+  SNAP_MM_FRAMES, SNAP_MM_COMP_GR, SNAP_MM_LIM_GR, SNAP_MM_COMP_LVL, SNAP_MM_HIST_TOTAL,
   SNAP_MM_BASE, SNAP_MM_SUM_Z, SNAP_MM_CH, SNAP_MM_C_PEAK, SNAP_MM_C_TRUE_PEAK,
   SNAP_MM_C_MEAN_SQUARE, SNAP_MM_C_CLIP, SNAP_MM_C_STRIDE, SNAP_MM_STAGE_STRIDE,
   SNAP_MM_AP_PEAK, SNAP_MM_AP_SUM_SQ,
@@ -35,7 +35,7 @@ import {
   SNAP_MM_HIST_DEPTH, SNAP_MM_HIST_USED, SNAP_MM_HIST_MIN, SNAP_MM_HIST_MAX,
   SNAP_MM_HIST_ENTROPY,
   SNAP_IM_BASE, SNAP_IM_STRIDE, SNAP_IM_SEATS, SNAP_IM_FRAMES, SNAP_IM_SLOT, SNAP_IM_RING_WRITE, SNAP_IM_LIM_GR,
-  SNAP_IM_COMP_GR, SNAP_IM_DEQ1, SNAP_IM_DEQ2, SNAP_IM_LEVELS, SNAP_IM_RING, SNAP_IM_RING_PRE,
+  SNAP_IM_COMP_GR, SNAP_IM_UNIS_ORIGINS, SNAP_IM_DEQ1, SNAP_IM_DEQ2, SNAP_IM_LEVELS, SNAP_IM_RING, SNAP_IM_RING_PRE,
   SNAP_IM_RING_FRAMES, SNAP_IM_UNIS_CENTS, SNAP_IM_UNIS_WIDTH, SNAP_IM_STAGE_WRITE, SNAP_IM_STAGE_RINGS,
   SNAP_IM_COMP_LVL, SNAP_IM_DEQ1_LVL, SNAP_IM_DEQ2_LVL, SNAP_IM_TSH1, SNAP_IM_EXPD_GR, SNAP_IM_EXPD_LVL, SNAP_IM_HARM_ROOT,
   SNAP_EP_COUNT, SNAP_EP_ENTRIES, SNAP_EP_STRIDE, SNAP_EP_MAX, SNAP_EP_INST,
@@ -527,8 +527,8 @@ export class AudioSystem {
     this.setReleases(doc.releases ?? null);
     // What the instruments make of their lanes' controllers (§9.25) — likewise.
     this.setInstMods(doc.instMods ?? null);
-    // The project's effectors (§9.26) — likewise.
-    this.setEffectors(doc.effectors ?? null);
+    // The project's articulations (§9.26) — likewise.
+    this.setArticulations(doc.articulations ?? null);
 
     for (const entry of doc.ixmp) {
       const bytes = entry.blob.slice().buffer;
@@ -671,10 +671,10 @@ export class AudioSystem {
     const copy = (b) => (b && b.length > 0 ? Uint8Array.from(b).buffer : null);
     this._post({ t: CMD.SET_INST_MODS, bytes: copy(mods?.bytes), names: copy(mods?.names) });
   }
-  /** The project's effectors, the commands a … z (file format §9.26): the
+  /** The project's articulations, the commands a … z (file format §9.26): the
    *  `PEfc` payload, or null. A note one is playing goes on under the new one. */
-  setEffectors(bytes) {
-    this._post({ t: CMD.SET_EFFECTORS, bytes: bytes && bytes.length > 0 ? Uint8Array.from(bytes).buffer : null });
+  setArticulations(bytes) {
+    this._post({ t: CMD.SET_ARTICULATIONS, bytes: bytes && bytes.length > 0 ? Uint8Array.from(bytes).buffer : null });
   }
   /** Item 217: meter one instrument's bus for the Mixing tab (slot < 0 = off),
    *  in `seat` — one per split pane, so each pane's copy of the tab meters its
@@ -687,9 +687,9 @@ export class AudioSystem {
   resetParams(ph = 0) { this._post({ t: CMD.RESET_PARAMS, ph }); }
   resetSampleFxState(ph = 0) { this._post({ t: CMD.RESET_SAMPLE_FX_STATE, ph }); }
   jamNote(ph, voice, note, inst, audition = false) { this._post({ t: CMD.JAM_NOTE, ph, voice, note, inst, audition }); }
-  /** Audition a note through effector `letter` (0…25) with an argument, until its
-   *  key is lifted (jamRelease): the Effectors view's piano. */
-  jamEffector(ph, voice, note, inst, letter, arg = 0, vol = -1) { this._post({ t: CMD.JAM_EFFECTOR, ph, voice, note, inst, vol, letter, arg }); }
+  /** Audition a note through articulation `letter` (0…25) with an argument, until its
+   *  key is lifted (jamRelease): the Articulations view's piano. */
+  jamArticulation(ph, voice, note, inst, letter, arg = 0, vol = -1) { this._post({ t: CMD.JAM_ARTICULATION, ph, voice, note, inst, vol, letter, arg }); }
   /** Preview the exact pooled sample `spec` (ptr/len/rate/loop), no zone lookup (bug #65). */
   jamSample(ph, voice, note, spec) { this._post({ t: CMD.JAM_SAMPLE, ph, voice, note, spec }); }
   jamStop(ph = 0) { this._post({ t: CMD.JAM_STOP, ph }); }
@@ -995,6 +995,7 @@ export class AudioSystem {
     out.frames = f[SNAP_MM_FRAMES];
     out.compGrDb = f[SNAP_MM_COMP_GR];
     out.limGrDb = f[SNAP_MM_LIM_GR];
+    out.compLvlDb = f[SNAP_MM_COMP_LVL];
     out.histTotal = f[SNAP_MM_HIST_TOTAL];
     out.specWrite = f[SNAP_MM_SPEC_WRITE] | 0;
     out.histDepth = f[SNAP_MM_HIST_DEPTH] | 0;
@@ -1074,6 +1075,8 @@ export class AudioSystem {
     out.ringPre = f.subarray(b + SNAP_IM_RING_PRE, b + SNAP_IM_RING_PRE + SNAP_IM_RING_FRAMES);
     out.unisCents = f[b + SNAP_IM_UNIS_CENTS];
     out.unisWidth = f[b + SNAP_IM_UNIS_WIDTH];
+    out.unisOrigin[0] = f[b + SNAP_IM_UNIS_ORIGINS];
+    out.unisOrigin[1] = f[b + SNAP_IM_UNIS_ORIGINS + 1];
     for (let i = 0; i < out.compLvl.length; i++) out.compLvl[i] = f[b + SNAP_IM_COMP_LVL + i];
     for (let i = 0; i < out.tsh1.length; i++) out.tsh1[i] = f[b + SNAP_IM_TSH1 + i];
     out.expd = f[b + SNAP_IM_EXPD_GR];

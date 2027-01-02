@@ -110,11 +110,35 @@
         const target = doc.getElementById(firstLink.dataset.slug);
         const anchorOk = !!target;
 
-        // theme toggle flips data-theme
-        const before = doc.documentElement.dataset.theme;
-        doc.getElementById("themeBtn").click();
-        const themeOk = doc.documentElement.dataset.theme !== before;
-        log(`anchor target + theme toggle: anchor=${anchorOk} theme=${themeOk}`);
+        // the theme button drops a list: the three, a rule, the two; the tick is
+        // at the one in force, a choice is the app's too, and the keys work
+        const btn = doc.getElementById("themeBtn"), root = doc.documentElement;
+        const menu = () => doc.querySelector("dialog.theme-menu[open]");
+        const ticked = () => [...menu().querySelectorAll('[aria-checked="true"]')].map((c) => c.dataset.value).join();
+        const lit = () => [...menu().querySelectorAll(".here")].map((c) => c.dataset.value).join();
+        const key = (k) => doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+        const pick = (name) => { btn.click(); menu().querySelector(`[data-value="${name}"]`).click(); };
+        pick("dim");
+        btn.click();
+        const groups = [...menu().querySelectorAll('[role="group"]')].map((g) => [...g.children].map((c) => c.textContent).join(" ")).join(" | ");
+        const at = menu().getBoundingClientRect(), under = btn.getBoundingClientRect();
+        let themeOk = groups === "Dark Dim Light | Ember Airy" && ticked() === "dim" && lit() === "dim" &&
+          btn.getAttribute("aria-expanded") === "true" && at.top >= under.bottom && at.right <= win.innerWidth && at.left >= 0;
+        log(`theme list under its button (${groups}; ticked ${ticked()}): ${themeOk}`);
+        const walk = ["ArrowDown", "ArrowDown", "End", "ArrowDown", "ArrowUp", "Home"].map((k) => { key(k); return lit(); }).join(" ");
+        const walkOk = walk === "light ember airy dark airy dark";
+        key("Escape"); // the browser's own cancel: a made-up key does not reach it
+        menu()?.dispatchEvent(new win.Event("cancel", { cancelable: true }));
+        const leftOk = !menu() && root.dataset.theme === "dim" && btn.getAttribute("aria-expanded") === "false";
+        const chosen = ["dark", "dim", "light", "ember", "airy"].map((name) => {
+          pick(name);
+          return !menu() && root.dataset.theme === name && win.localStorage.getItem("microtone-theme") === name;
+        });
+        btn.click(); menu().click(); // beside the list
+        themeOk = themeOk && walkOk && leftOk && chosen.every(Boolean) && !menu() && root.dataset.theme === "airy";
+        log(`…keys walk it (${walk}), Escape leaves it ${leftOk}, each is applied and kept ${chosen.join(" ")}: ${themeOk}`);
+        win.localStorage.removeItem("microtone-theme");
+        log(`anchor target: ${anchorOk}`);
 
         // phone width: the sidebar folds into a drawer behind the ☰ button.
         // A heading puts it away, a document switch leaves it open (the new

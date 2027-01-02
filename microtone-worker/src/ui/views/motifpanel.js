@@ -31,7 +31,7 @@ const GROUPS = [
   ["song", ["song", "master"]],
   ["sections", ["section"]],
   ["chains", ["chain"]],
-  ["effectors", ["effector"]],
+  ["articulations", ["articulation"]],
   ["instruments", ["instrument"]],
   ["lanes", ["lane"]],
   ["functions", ["function"]],

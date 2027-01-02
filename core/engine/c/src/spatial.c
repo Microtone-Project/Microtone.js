@@ -474,13 +474,13 @@ bool te_is_parked(const TaudEngine *e, const TaudVoice *bg)
 
 static double display_weight(const TaudVoice *v)
 {
-    if (v->fxKey) return 0.0;       /* an effector's key: its notes sound for it */
+    if (v->fxKey) return 0.0;       /* an articulation's key: its notes sound for it */
     double env = v->hasVolEnv ? v->envVolMix : 1.0;
     return env * v->fadeoutMix * v->currentMixVolume * v->layerMixGain * ((255 - v->fader) / 255.0);
 }
 
 /* The voice that speaks for lane vi's loudness: its own, or, where that is an
- * effector's silent key, the loudest of the notes it plays — NULL when none of
+ * articulation's silent key, the loudest of the notes it plays — NULL when none of
  * them sounds (spatial.js displayVoice). */
 const TaudVoice *te_display_voice(const TaudEngine *e, int vi, const TaudVoice *v)
 {

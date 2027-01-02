@@ -1122,7 +1122,7 @@ void te_engine_free(TaudEngine *e)
     te_pitch_ext_free(e);
     te_loops_free(e);
     te_mods_free(e);
-    te_effectors_free(e);
+    te_articulations_free(e);
     te_lyrics_free(e->ownLyrics, e->ownLyricCount);
     free(e);
 }

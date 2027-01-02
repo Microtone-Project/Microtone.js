@@ -56,7 +56,7 @@
 // Mixing tab draws, and the shape of its meter readout.
 
 import { SAMPLING_RATE } from "./constants.js";
-import { Biquad, biquadDb, dbToGain, COMP_PEAK, COMP_RMS } from "./mastering.js";
+import { Biquad, biquadDb, dbToGain, eqOver, COMP_PEAK, COMP_RMS } from "./mastering.js";
 
 // ── Identifiers ─────────────────────────────────────────────────────────────
 
@@ -99,8 +99,9 @@ export const IMX_WET_APPLICABLE = Object.freeze(new Set([
   IMX_EXPD, IMX_TSH1, IMX_COMP, IMX_UNIS, IMX_SATU, IMX_DLAY, IMX_VERB, IMX_HARM,
 ]));
 
-/** Highest equipment payload version this reader understands (all are 0). */
-export const IMX_KNOWN_VERSION = 0;
+/** The highest payload version this reader understands of a piece: 1 for the
+ *  unison (its origin LFOs) and the reverb (its bands), 0 for the rest. */
+export const imixKnownVersion = (id) => (id === IMX_UNIS || id === IMX_VERB ? 1 : 0);
 
 /** IMix ids are a byte, and 0 means "no chain". */
 export const IMX_MAX_ID = 255;
@@ -130,6 +131,9 @@ export const IMX_COMP_MAX_BANDS = 6;
 /** Transient-shaper bands: 1 is the whole signal, up to 6 split like the
  *  compressor's. */
 export const IMX_TSH_MAX_BANDS = 6;
+
+/** The bands a reverb's decay can be split into. */
+export const IMX_VERB_MAX_BANDS = 4;
 
 /** A dynamic equaliser's six bands, by index. */
 export const IMX_DEQ_BANDS = 6;
@@ -204,6 +208,8 @@ export const IMX_RANGE = Object.freeze({
   verbSize: [0, 1],
   verbDecay: [0.1, 30],
   verbDamping: [1000, 20000],
+  verbLowDamping: [20, 2000],
+  verbTime: [0.2, 5],
   verbPreDelay: [0, IMX_PREDELAY_MAX_SEC * FX16], // 16.16 seconds
   dlaySec: [66, IMX_DELAY_MAX_SEC * FX16],        // 16.16 seconds: 1 ms…4 s
   dlayQt: [FX16 / 4, 1024 * FX16],                // 16.16 quarter ticks
@@ -291,7 +297,8 @@ export const IMX_XOVER_GAP = 1.01;
  * place, WITHOUT moving a crossover it already has. Fewer bands drops the top
  * ones and the crossovers above them. Each band added splits one, at the
  * geometric middle of its range: the top band while there is room above the
- * last crossover, else the widest band; the new band (from `makeBand`) takes
+ * last crossover, else the widest band; the new band (from `makeBand`, given
+ * the band it is split off) takes
  * the upper half, and every other band keeps its range. A piece of one band
  * has no crossovers to keep, and starts from defaultCrossovers.
  */
@@ -303,7 +310,7 @@ export function resizeSplit(e, n, makeBand) {
     return e;
   }
   if (e.bands.length === 1) {
-    while (e.bands.length < n) e.bands.push(makeBand());
+    while (e.bands.length < n) e.bands.push(makeBand(e.bands[0]));
     e.crossovers = defaultCrossovers(n).map(Math.fround);
     return e;
   }
@@ -320,9 +327,14 @@ export function resizeSplit(e, n, makeBand) {
       if (!fits(k)) break; // nowhere left to split
     }
     xs.splice(k, 0, Math.fround(Math.sqrt(edge(k - 1) * edge(k))));
-    e.bands.splice(k + 1, 0, makeBand());
+    e.bands.splice(k + 1, 0, makeBand(e.bands[k]));
   }
   return e;
+}
+
+/** A reverb band's: the decay as it is set. */
+export function defaultVerbBand() {
+  return { time: 1 };
 }
 
 /** A transient-shaper band's resting values: neither the attack nor the
@@ -356,6 +368,10 @@ const DEFAULT_DRY = { [IMX_DLAY]: 179, [IMX_VERB]: 191 };
  * possible — changing nothing until a control moves (an EQ flat at 0 dB, a
  * dynamic EQ with every band off). A saturator, a unison, a delay and a reverb
  * cannot be inserted silently; they are the sound you asked for.
+ *
+ * This is also what a field nobody has written means, so it never changes: the
+ * reverb here is the one of the first payload, a damping and no bands. What the
+ * editor inserts is insertedEquipment's.
  */
 export function defaultEquipment(id) {
   const base = { bypass: false, dry: DEFAULT_DRY[id] ?? 0 };
@@ -367,17 +383,22 @@ export function defaultEquipment(id) {
       keyFilter: false, keyLowCut: 80, keyHighCut: 12000,
     };
     case IMX_EQU1:
-    case IMX_EQU2: return { ...base, bands: defaultEqBands() };
-    case IMX_COMP: return { ...base, detector: COMP_PEAK, crossovers: [], bands: [defaultCompBand()] };
+    case IMX_EQU2: return { ...base, over: 0, bands: defaultEqBands() };
+    case IMX_COMP: return { ...base, detector: COMP_PEAK, feedback: false, crossovers: [], bands: [defaultCompBand()] };
     case IMX_TSH1: return { ...base, crossovers: [], bands: [defaultTshBand()] };
     case IMX_DEQ1:
-    case IMX_DEQ2: return { ...base, bands: defaultDeqBands() };
+    case IMX_DEQ2: return { ...base, over: 0, bands: defaultDeqBands() };
     case IMX_SATU: return { ...base, curve: IMX_SAT_TAPE, driveDb: 6, inDb: 0, outDb: 0, bias: 0 };
     case IMX_UNIS: return {
       ...base, voices: 4, detune: 15, width: 0.8, spacing: 0,
       detuneLfo: defaultImixLfo(), widthLfo: defaultImixLfo(),
+      detuneOriginLfo: defaultImixLfo(), widthOriginLfo: defaultImixLfo(),
     };
-    case IMX_VERB: return { ...base, size: 0.5, decay: 1.8, damping: 8000, preDelay: 1311 };
+    case IMX_VERB: return {
+      ...base, size: 0.5, decay: 1.8, preDelay: 1311,
+      dampOn: true, damping: 8000, lowDampOn: false, lowDamping: 100,
+      crossovers: [], bands: [defaultVerbBand()],
+    };
     case IMX_DLAY: return {
       ...base, sync: true, pingPong: false, pingRight: false, time: 48 * FX16, feedback: 0.35,
       highCut: 6000, lowCut: 120, wow: 0.2, driveDb: 3,
@@ -388,6 +409,19 @@ export function defaultEquipment(id) {
     case IMX_HARM: return { ...base, gains: [], width: 1, stretch: 0, cents: 0, recipe: "" };
     default: throw new Error(`imix: unknown equipment ${id}`);
   }
+}
+
+/** A piece as the editor inserts it: its defaults — but for the reverb, which
+ *  comes with its decay in four bands and no damping, set to fade as the
+ *  damped one does (its top goes in a quarter of the time). */
+export function insertedEquipment(id) {
+  const e = defaultEquipment(id);
+  if (id === IMX_VERB) {
+    e.dampOn = false;
+    e.crossovers = [500, 2000, 8000];
+    e.bands = [1, 1, 0.6, 0.25].map((time) => ({ time }));
+  }
+  return e;
 }
 
 /** A new, empty, enabled block in separate mode — no equipment until
@@ -454,6 +488,7 @@ export function normaliseEquipment(id, e) {
     case IMX_EQU1:
     case IMX_EQU2: {
       const src = Array.isArray(e.bands) ? e.bands.slice(0, IMX_EQ_MAX_BANDS) : d.bands;
+      out.over = eqOver(e.over);
       out.bands = src.map((b) => ({
         on: !!b.on,
         shape: imxByte(b.shape, 0, IMX_EQ_SHAPES - 1, IMX_EQ_BELL),
@@ -468,6 +503,7 @@ export function normaliseEquipment(id, e) {
       const src = Array.isArray(e.bands) && e.bands.length > 0
         ? e.bands.slice(0, IMX_COMP_MAX_BANDS) : d.bands;
       out.detector = e.detector === COMP_RMS ? COMP_RMS : COMP_PEAK;
+      out.feedback = !!e.feedback;
       out.bands = src.map((b) => {
         const db = defaultCompBand();
         return {
@@ -503,6 +539,7 @@ export function normaliseEquipment(id, e) {
     case IMX_DEQ1:
     case IMX_DEQ2: {
       const dbands = defaultDeqBands();
+      out.over = eqOver(e.over);
       out.bands = dbands.map((db, i) => {
         const b = Array.isArray(e.bands) && e.bands[i] ? e.bands[i] : db;
         const freq = imxClamp(+b.freq, "eqFreq", db.freq);
@@ -539,12 +576,24 @@ export function normaliseEquipment(id, e) {
       out.spacing = imxClamp(+e.spacing, "unisSpacing", 0);
       out.detuneLfo = normLfo(e.detuneLfo);
       out.widthLfo = normLfo(e.widthLfo);
+      // Where the centres of the two go: the copies sit either side of them.
+      out.detuneOriginLfo = normLfo(e.detuneOriginLfo);
+      out.widthOriginLfo = normLfo(e.widthOriginLfo);
       break;
     case IMX_VERB:
       out.size = imxClamp(+e.size, "verbSize", d.size);
       out.decay = imxClamp(+e.decay, "verbDecay", d.decay);
       out.damping = imxClamp(+e.damping, "verbDamping", d.damping);
       out.preDelay = imxClampFx(e.preDelay, "verbPreDelay", d.preDelay);
+      out.dampOn = e.dampOn === undefined ? true : !!e.dampOn;
+      out.lowDampOn = !!e.lowDampOn;
+      out.lowDamping = imxClamp(+e.lowDamping, "verbLowDamping", d.lowDamping);
+      {
+        const src = Array.isArray(e.bands) && e.bands.length > 0 ? e.bands.slice(0, IMX_VERB_MAX_BANDS) : d.bands;
+        // One band is the whole decay: it has nothing to multiply against.
+        out.bands = src.map((b) => ({ time: src.length === 1 ? 1 : imxClamp(+b.time, "verbTime", 1) }));
+        out.crossovers = normCrossovers(e.crossovers, out.bands.length);
+      }
       break;
     case IMX_DLAY:
       out.sync = !!e.sync;
@@ -683,8 +732,13 @@ class ImxEq {
   constructor() {
     this.bands = [];   // per band: Biquad[] (allocated on demand)
     this.live = [];    // the sections of the bands that are on, in order
+    this.rate = SAMPLING_RATE;
   }
+  /** The sections run at the oversampled rate, and the oversampler has no
+   *  response of its own (engine spec §12.1), so this is the whole curve. */
   configure(p, rate) {
+    rate *= 2 ** p.over;
+    this.rate = rate;
     this.live = [];
     for (let i = 0; i < p.bands.length; i++) {
       const b = p.bands[i];
@@ -713,9 +767,9 @@ class ImxEq {
     }
   }
   /** Magnitude response at `freq` (dB). */
-  responseDb(freq, rate) {
+  responseDb(freq) {
     let db = 0;
-    for (const s of this.live) db += biquadDb(s, freq, rate);
+    for (const s of this.live) db += biquadDb(s, freq, this.rate);
     return db;
   }
 }
@@ -738,7 +792,7 @@ class ImxDeq {
   }
   configure(p, rate) {
     this.p = p;
-    this.rate = rate;
+    this.rate = rate * 2 ** p.over;
     this.live = [];
     for (let i = 0; i < IMX_DEQ_BANDS; i++) {
       const b = p.bands[i];
@@ -757,9 +811,9 @@ class ImxDeq {
     else s.peaking(b.freq, g, b.q, this.rate);
   }
   /** Every live band at its static gain plus the dynamic gain showGains gave it. */
-  responseDb(freq, rate) {
+  responseDb(freq) {
     let db = 0;
-    for (const i of this.live) db += biquadDb(this.act[i], freq, rate);
+    for (const i of this.live) db += biquadDb(this.act[i], freq, this.rate);
     return db;
   }
   /** Put the bands' dynamic gains (dB per band, as the meter reads them; null
@@ -905,6 +959,68 @@ export function unisonPositions(n, spacing) {
 }
 
 
+/** The reverb's delay lines, in samples at 48 kHz and full size. */
+const VERB_LINES = [2473, 2767, 3217, 3557, 3907, 4127, 4639, 4999];
+/** Where the engine's check of a line's tone starts, Hz (a sixth-octave grid). */
+const VERB_GRID_LOW = 0.25;
+
+/**
+ * How long the reverb rings at each frequency: what each of its lines loses a
+ * pass — the decay, the shelves that turn it from band to band, the dampings —
+ * over the time a pass takes. The lines are mixed at every pass, so the whole
+ * fades at their mean.
+ */
+export class ReverbDecay {
+  constructor(p, rate = SAMPLING_RATE) {
+    this.p = p;
+    this.rate = rate;
+    const scale = (0.15 + 0.85 * p.size) * (rate / 48000);
+    this.total = 0;
+    /** Per line: its loss in band 0 (dB a pass) and the shelves after it. */
+    this.lines = VERB_LINES.map((n) => {
+      const len = Math.max(16, Math.round(n * scale));
+      this.total += len;
+      const bands = p.bands.map((b) => (-60 * len) / (p.decay * rate) / b.time);
+      const shelves = p.crossovers.map((f, k) => {
+        const s = new Biquad();
+        s.highShelf(f, bands[k + 1] - bands[k], Math.SQRT1_2, rate);
+        return s;
+      });
+      // Shelves whose crossovers nearly touch can add up to more than any
+      // band asks for; the line is turned down by as much (the engine's
+      // verb_tone), or a pass could gain and never end.
+      const most = Math.max(...bands);
+      let over = 0;
+      for (let f = VERB_GRID_LOW, j = 0; shelves.length > 0 && f < 0.49 * rate; f = VERB_GRID_LOW * 2 ** (++j / 6)) {
+        over = Math.max(over, shelves.reduce((db, s) => db + biquadDb(s, f, rate), bands[0] - most));
+      }
+      return { db: bands[0] - over, shelves };
+    });
+  }
+
+  /** A damping one-pole's loss at `freq`, dB: the low-pass z += (v − z)·a at
+   *  the top; at the bottom, v less that low-pass. */
+  _pole(corner, freq, low) {
+    const r = Math.exp((-2 * Math.PI * corner) / this.rate);
+    const c = Math.cos((2 * Math.PI * freq) / this.rate);
+    const num = low ? r * r * (2 - 2 * c) : (1 - r) ** 2;
+    return 10 * Math.log10(Math.max(num / (1 - 2 * r * c + r * r), 1e-30));
+  }
+
+  /** The time the tail takes to fall 60 dB at `freq`, in seconds. */
+  rt60(freq) {
+    const p = this.p;
+    let db = 0;
+    for (const l of this.lines) {
+      db += l.db;
+      for (const s of l.shelves) db += biquadDb(s, freq, this.rate);
+    }
+    if (p.dampOn) db += 8 * this._pole(p.damping, freq, false);
+    if (p.lowDampOn) db += 8 * this._pole(p.lowDamping, freq, true);
+    return (-60 * this.total) / (db * this.rate);
+  }
+}
+
 /** The pieces the display has a curve for; null for the rest. */
 function makeDisplayStage(id) {
   switch (id) {
@@ -1025,6 +1141,8 @@ export function makeImixMeterReadout() {
     ring: null, ringPre: null,
     // The unison's live detune (cents; −1 = it did not run) and width.
     unisCents: -1, unisWidth: 0,
+    // …and where its LFOs have the centres of the two (see SNAP_IM_UNIS_ORIGINS).
+    unisOrigin: new Float64Array(2),
     // The harmonic filter: the root of the newest note on the bus (Hz; 0 =
     // none). Its input, the voices dry, is its IMX_TAP_STAGES ring.
     harmRoot: 0,

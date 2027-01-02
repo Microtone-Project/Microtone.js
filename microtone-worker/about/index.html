@@ -22,9 +22,9 @@
     // translation workbench do (`microtone-theme`, shared with the tracker).
     try {
       const t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("microtone-theme");
-      const names = ["dark", "dim", "light", "airy"]; // THEME_CHOICES (src/ui/themenames.js)
-      document.documentElement.dataset.theme = names.includes(t) ? t : "dim";
-    } catch { document.documentElement.dataset.theme = "dim"; }
+      const names = ["dark", "dim", "light", "ember", "airy"]; // THEME_CHOICES (src/ui/themenames.js)
+      document.documentElement.dataset.theme = names.includes(t) ? t : "ember"; // DEFAULT_THEME
+    } catch { document.documentElement.dataset.theme = "ember"; }
   </script>
   <script type="module" src="about.js"></script>
 </head>
@@ -80,7 +80,7 @@
         try { localStorage.setItem("microtone-about:industry", String(i)); } catch (e) {}
       })();
     </script>
-    <p class="ab-lead">A music tracker in the Impulse Tracker tradition: patterns, samples, instruments and an effect column, with a mixing chain on every instrument and a mastering chain on the lot. It runs in a browser tab, and that is the entire install.</p>
+    <p class="ab-lead">A music tracker in the Impulse Tracker tradition: patterns, samples, instruments and an effect column, with an effect rack on every instrument and a mastering chain on the lot. It runs in a browser tab, and that is the entire install.</p>
     <div class="ab-actions">
       <a class="ab-btn ab-btn-buy" href="#plans">Buy now</a>
       <a class="ab-btn ab-btn-quiet" href="../">Start free trial</a>
@@ -140,7 +140,7 @@
     <li class="ab-app">
       <span class="ab-app-icon ab-ink-brand" aria-hidden="true">Mt</span>
       <h3>Microtone</h3>
-      <p>The tracker. Patterns and cues, samples and instruments, a mixing chain on each and a mastering chain on the lot, in a browser tab.</p>
+      <p>The tracker. Patterns and cues, samples and instruments, an effect rack on each and a mastering chain on the lot, in a browser tab.</p>
       <a href="../">Open</a>
     </li>
     <li class="ab-app">
@@ -224,11 +224,11 @@
     <h2 class="ab-h2">Studio-grade mixing.<a class="ab-ref" href="#fine-3">3</a></h2>
   </header>
   <div class="ab-feature-copy">
-    <p class="ab-lead">Every instrument gets a chain of its own — equaliser, dynamic EQ, compressor, saturator, unison, delay, reverb — ahead of the master bus, with meters on its own signal. Instruments that name one chain share it.</p>
+    <p class="ab-lead">Every instrument gets a rack of its own — equaliser, dynamic EQ, compressor, saturator, unison, delay, reverb — ahead of the master bus, with meters on its own signal. Instruments on one rack share it.</p>
     <p>Envelopes, filters, panning and note-stealing per instrument, and a key map that gives every note its own sample if it wants one.</p>
   </div>
   <figure class="ab-shot ab-feature-shot">
-    <img src="shot-9.webp" width="1440" height="900" loading="lazy" alt="An instrument's Mixing tab: a chain of input trim, equaliser, dynamic EQ and compressor, with level, gain-reduction and spectrum meters beside it.">
+    <img src="shot-9.webp" width="1440" height="900" loading="lazy" alt="An instrument's effect rack: input trim, equaliser, dynamic EQ and compressor, with level, gain-reduction and spectrum meters beside it.">
     <figcaption>Fig. 4 — A marimba with a compressor on it, for reasons.</figcaption>
   </figure>
 </section>
@@ -243,7 +243,7 @@
   </div>
   <figure class="ab-shot ab-feature-shot">
     <img src="shot-6.webp" width="1440" height="900" loading="lazy" alt="The Mastering tab metering a song: the delivery chain down the left, loudness, levels and gain reduction on the right.">
-    <figcaption>Fig. 5 — −11.7 LUFS integrated. Broadcast-ready, should anyone ever broadcast it.</figcaption>
+    <figcaption>Fig. 5 — −11.6 LUFS integrated. Broadcast-ready, should anyone ever broadcast it.</figcaption>
   </figure>
 </section>
 
@@ -426,7 +426,7 @@
     <p><b>If you contribute to Microtone on GitHub, or sponsor it there</b>, the app stays free for you. Write to <a href="mailto:microtone@curioustorvald.com?subject=Microtone%20Desktop">microtone@curioustorvald.com</a> and ask for it.</p>
     <div class="ab-actions">
       <a class="ab-btn ab-btn-buy" href="https://curioustorvald.itch.io/microtone">Buy on itch.io for US$9.90</a>
-      <a class="ab-btn ab-btn-quiet" href="https://github.com/Microtone-Project/Microtone.js/releases/latest">Free build on GitHub</a>
+      <a class="ab-btn ab-btn-quiet" href="https://github.com/Microtone-Project/Microtone/releases/latest">Free build on GitHub</a>
     </div>
   </div>
   <dl class="ab-spec">
@@ -511,7 +511,7 @@
         <tr><th scope="row">Updates</th><td>Included</td></tr>
         <tr><th scope="row">Projects</th><td>Kept on your own device; online projects if you sign in</td></tr>
         <tr><th scope="row">Source code</th><td>Available under the GPL</td></tr>
-        <tr><th scope="row">Support</th><td><a href="../docs/manual/">User manual</a>, <a href="https://github.com/Microtone-Project/Microtone.js/issues">issue tracker</a></td></tr>
+        <tr><th scope="row">Support</th><td><a href="../docs/manual/">User manual</a>, <a href="https://github.com/Microtone-Project/Microtone/issues">issue tracker</a></td></tr>
       </tbody>
     </table>
   </div>
@@ -530,7 +530,7 @@
     <details open><summary>Can I play it from a MIDI keyboard?</summary>
       <p>Yes, from as many as you can plug in, in any tuning the song is in, and from a Mackie Control surface besides. Its motorised fader will write volume commands into the effect column for you. Our position on piano rolls is unchanged.</p></details>
     <details open><summary>Does Microtone support modern audio effects?</summary>
-      <p>Yes. You can build mixing chains, tweak your instruments, and route audio in all sorts of interesting ways. We even support ambisonics, in case you want your music to be weird in three dimensions.</p></details>
+      <p>Yes. You can build effect racks, tweak your instruments, and route audio in all sorts of interesting ways. We even support ambisonics, in case you want your music to be weird in three dimensions.</p></details>
     <details open><summary>Can I import my existing tracker modules?</summary>
       <p>Probably. We support several familiar module formats, namely IT, S3M, MOD and XM, down to minute details. If your module uses an obscure feature from an obscure tracker released by three people in 1997, please consider preserving that tracker as a virtual machine. Invert Loop (PT 1.2+) and Funk Repeat (~PT 1.1), however, work identically to <i>ProTracker</i>, so there’s that. For the modules we hold ourselves to, see the <a href="#stories">customer stories</a>.</p></details>
     <details open><summary>Can I make chiptune with it?</summary>
@@ -546,7 +546,7 @@
     <details open><summary>Will you switch my copy off one day?</summary>
       <p>No. It asks nobody’s permission to start, so there is nothing to switch off. You get updates for as long as it is technically feasible to make them; should that ever end, the copy you have goes on working.</p></details>
     <details open><summary>Can I build the desktop app myself?</summary>
-      <p>Yes. Its source is in the repository with everything else, under the GPL. You will have to work some of it out, though: it depends on your system, its compilers and its copy of Qt, so no step-by-step guide of ours could be right for all of them. <a href="https://github.com/Microtone-Project/Microtone.js/blob/master/desktop-qt/README.md">Our own build notes</a> are the place to start.</p></details>
+      <p>Yes. Its source is in the repository with everything else, under the GPL. You will have to work some of it out, though: it depends on your system, its compilers and its copy of Qt, so no step-by-step guide of ours could be right for all of them. <a href="https://github.com/Microtone-Project/Microtone/blob/master/desktop-qt/README.md">Our own build notes</a> are the place to start.</p></details>
     <details open><summary>Does Microtone require an account?</summary>
       <p>No.</p></details>
     <details open><summary>Does it collect telemetry?</summary>
@@ -560,7 +560,7 @@
     <details open><summary>Can I put Microtone in a closed-source product?</summary>
       <p>Yes, under a proprietary licence: write to <a href="mailto:microtone@curioustorvald.com?subject=Microtone%20proprietary%20licence">microtone@curioustorvald.com</a>. It covers the code and its English text. Translations and demo songs are not ours to sell, so they are not included, whatever you pay; the fonts are free to ship anyway. If you only want to play songs in a game, taudplay’s LGPL may already be enough.</p></details>
     <details open><summary>Can I contribute?</summary>
-      <p>Yes. Agree to our <a href="https://github.com/Microtone-Project/Microtone.js/blob/master/CLA.md">Contributor Licence Agreement</a> once, by leaving one sentence in your pull request. You keep your copyright, your work stays free for everyone, and we — only we — may also offer it under the proprietary licence, as part of Microtone and never on its own. Translations, songs and font changes need no agreement at all.</p></details>
+      <p>Yes. Agree to our <a href="https://github.com/Microtone-Project/Microtone/blob/master/CLA.md">Contributor Licence Agreement</a> once, by leaving one sentence in your pull request. You keep your copyright, your work stays free for everyone, and we — only we — may also offer it under the proprietary licence, as part of Microtone and never on its own. Translations, songs and font changes need no agreement at all.</p></details>
     <details open><summary>Is Microtone revolutionary?</summary>
       <p>Absolutely not. We combined a workflow from the 1990s, a browser, some modern audio technology, a few sound chips and an unreasonable interest in tuning systems. Then we spent a frankly disproportionate amount of time making the whole thing work.</p></details>
     <details open><summary>Who is Microtone for, then?</summary>
@@ -605,7 +605,7 @@
     <nav aria-label="Learn"><h2 class="ab-label">Learn</h2>
       <a href="../docs/manual/">User manual</a><a href="../docs/effects/">Note effects</a><a href="../docs/engine/">Engine specification</a><a href="../docs/patchnotes/">Patch notes</a><a href="../design-system/">Design system</a></nav>
     <nav aria-label="Support"><h2 class="ab-label">Support</h2>
-      <a href="https://ko-fi.com/curioustorvald">Donate</a><a href="https://github.com/sponsors/curioustorvald">Sponsor</a><a href="https://github.com/curioustorvald/Microtone.js/issues">Report a problem</a><a href="https://github.com/curioustorvald/Microtone.js">Source code</a><a href="https://github.com/Microtone-Project/Microtone.js/blob/master/CLA.md">Contributing</a></nav>
+      <a href="https://ko-fi.com/curioustorvald">Donate</a><a href="https://github.com/sponsors/curioustorvald">Sponsor</a><a href="https://github.com/Microtone-Project/Microtone/issues">Report a problem</a><a href="https://github.com/Microtone-Project/Microtone">Source code</a><a href="https://github.com/Microtone-Project/Microtone/blob/master/CLA.md">Contributing</a></nav>
     <div><h2 class="ab-label">Company</h2>
       <dl class="ab-company">
         <dt>About us</dt><dd>One person</dd>

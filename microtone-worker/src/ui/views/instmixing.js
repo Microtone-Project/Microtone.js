@@ -1,4 +1,5 @@
-// The Instruments view's MIXING tab (item 217): the instrument's IMix chain —
+// The Instruments view's EFFECT RACK tab (item 217; "Mixing" until item 549, and
+// still `mixing` in the code): the instrument's IMix chain —
 // which block it uses, the fourteen pieces of equipment in their fixed order,
 // and four monitors on the instrument's own bus.
 //
@@ -38,19 +39,20 @@ import {
   IMX_VERB, IMX_DLAY, IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_VOICE_STAGE, IMX_HARM_MAX,
   IMX_EQ_SHAPES, IMX_EQ_MAX_BANDS, IMX_EQ_BELL, IMX_SLOPES, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS,
   IMX_DEQ_BANDS, IMX_SAT_CURVES, IMX_UNIS_MIN_VOICES, IMX_UNIS_MAX_VOICES,
-  IMX_LFO_WAVES, IMX_RING_FRAMES, IMX_TAP_STAGES,
+  IMX_LFO_WAVES, IMX_RING_FRAMES, IMX_TAP_STAGES, IMX_VERB_MAX_BANDS,
   IMX_DEQ_LOW_SHELF_BAND, IMX_DEQ_HIGH_SHELF_BAND,
-  defaultEquipment, defaultImixBlock, defaultCompBand, defaultTshBand, resizeSplit, IMX_XOVER_GAP,
+  insertedEquipment, defaultImixBlock, defaultCompBand, defaultTshBand, resizeSplit, IMX_XOVER_GAP,
   normaliseImixBlock, normaliseEquipment, imixBlockEqual, isCutShape, InstrumentChain,
-  makeImixMeterReadout, imxSatTransfer, unisonPositions, IMX_METER_SEATS,
+  makeImixMeterReadout, imxSatTransfer, unisonPositions, IMX_METER_SEATS, ReverbDecay,
 } from "../../../core/engine/imix.js";
-import { COMP_PEAK, COMP_RMS } from "../../../core/engine/mastering.js";
+import { COMP_PEAK, COMP_RMS, EQ_OVER_MAX } from "../../../core/engine/mastering.js";
 import { SAMPLING_RATE } from "../../../core/engine/constants.js";
 import { SURROUND_STEREO } from "../../../core/engine/spatial.js";
 import { Fft, hannWindow, spectrumDb, tiltDbAt } from "../../audio/fft.js";
 import {
-  freqAt, colOfFreq, fmtDb, stepColumns, drawSpecGround, fillBands, strokeColumns,
-  trackCursor, drawCursor, drawBarRules,
+  freqAt, colOfFreq, fmtDb, fmtHz, stepColumns, drawSpecGround, fillBands, strokeColumns, shadeDynamics,
+  trackCursor, drawCursor, drawBarRules, drawGrBar, drawTrimMeter, TRIM_METER_H,
+  thresholdGeom, thresholdAt, drawThresholdAxis, drawThresholdRow, THR_TOP, THR_ROW_H, THR_FALL_DB_S,
 } from "./imixplots.js";
 import { setImixOp, setInstFieldOp, setSectionOp, compositeOp } from "../../doc/ops.js";
 import {
@@ -60,7 +62,7 @@ import {
 import { IMCN_FOURCC } from "../../../core/format/imix-section.js";
 import { unescapeName, escapeNonAscii } from "../../../core/format/names.js";
 import { MOTIF } from "../../../core/fonts/motifglyphs.js";
-import { SCOPE_GAIN_MAX } from "../crtscope.js";
+import { SCOPE_GAIN_MAX, parseInk } from "../crtscope.js";
 import { showNotice } from "../components/modal.js";
 import { makeFoldable } from "../components/fold.js";
 import { lampButton } from "../components/lampbutton.js";
@@ -75,7 +77,6 @@ const hex3 = (s) => "$" + s.toString(16).toUpperCase().padStart(3, "0");
 
 const METER_MIN_DB = -60;
 const METER_MAX_DB = 6;
-const GR_MAX_DB = 24;
 const PEAK_HOLD_MS = 1500;
 const PEAK_FALL_DB_S = 20;
 
@@ -101,12 +102,6 @@ const SPEC_HOLD_FALL_DB_S = 8;
 const CURVE_DB = 24;          // the EQ curve's ± axis
 const MONITOR_SPEC_H = 220;
 const UNIT_SPEC_H = 120;
-/** The threshold strips: a row per band on the threshold's own scale. */
-const THR_ROW_H = 18;
-const THR_TOP = 14;          // the axis labels above the rows
-const THR_LABEL_W = 30;
-const THR_VALUE_W = 62;
-const THR_FALL_DB_S = 30;
 /** How long the monitors keep painting after the bus last ran, so the
  *  ballistics come to rest instead of freezing mid-fall. */
 const REST_MS = 2000;
@@ -131,6 +126,21 @@ const octavesOfQ = (q) => (2 * Math.asinh(1 / (2 * q))) / Math.LN2;
  *  each, as the vibrato's buttons show them). */
 const LFO_GLYPH = [MOTIF.WAVE_SINE, MOTIF.WAVE_TRIANGLE, MOTIF.WAVE_SQUARE,
   MOTIF.WAVE_RAMP_UP, MOTIF.WAVE_RAMP_DOWN, MOTIF.WAVE_RANDOM, MOTIF.WAVE_SMOOTH_RANDOM];
+
+/** The unison's LFOs, as its unit lists them: each amount's own, then the one
+ *  that moves the centre its copies sit either side of. */
+const UNIS_LFOS = [["detuneLfo", "imix.detuneLfo"], ["detuneOriginLfo", "imix.detuneOriginLfo"],
+  ["widthLfo", "imix.widthLfo"], ["widthOriginLfo", "imix.widthOriginLfo"]];
+
+/** The reverb's picture: its height, and how near a pointer takes a crossover. */
+const VERB_PLOT_H = 170;
+const VERB_GRAB_PX = 6;
+/** The round number at or above `v`, out of `steps` to the decade: the top of a
+ *  time axis, or the step of its rules. */
+const roundUp = (v, steps) => {
+  const p = 10 ** Math.floor(Math.log10(v));
+  return p * (steps.find((m) => m * p >= v * 0.999999) ?? 10);
+};
 
 /** The unit each equipment's name is looked up under. */
 const NAME_KEY = {
@@ -226,7 +236,7 @@ export class MixingPanel {
   eqp(id) {
     const e = this.block?.equipment[id];
     if (e) return e;
-    if (!this._ghosts.has(id)) this._ghosts.set(id, normaliseEquipment(id, defaultEquipment(id)));
+    if (!this._ghosts.has(id)) this._ghosts.set(id, normaliseEquipment(id, insertedEquipment(id)));
     return this._ghosts.get(id);
   }
 
@@ -245,7 +255,7 @@ export class MixingPanel {
 
   /** A piece being inserted, folded as its unit is shown. */
   inserted(id, extra = {}) {
-    return { ...defaultEquipment(id), ...extra, folded: !this.unitOpen(id) };
+    return { ...insertedEquipment(id), ...extra, folded: !this.unitOpen(id) };
   }
 
   /** Is the piece in the block and not bypassed? */
@@ -261,9 +271,8 @@ export class MixingPanel {
     const parts = [b.id, b.order, b.bus];
     for (const id of IMX_PIPELINES[0]) {
       const e = this.eqp(id);
-      parts.push(`${id}:${e.bands?.length ?? 0}:${e.sync ?? ""}:${e.floorDb === -Infinity ? "x" : e.floorDb === undefined ? "" : "f"}${e.keyFilter ?? ""}:` +
-        `${e.detuneLfo?.sync ?? ""}${e.widthLfo?.sync ?? ""}:` +
-        `${(e.bands ?? []).map((x) => `${x.shape ?? ""}${x.unlinked ? "u" : ""}`).join("")}`);
+      parts.push(`${id}:${e.bands?.length ?? 0}:${e.sync ?? ""}:` +
+        `${UNIS_LFOS.map(([key]) => e[key]?.sync ?? "").join("")}:${(e.bands ?? []).map((x) => x.shape ?? "").join("")}`);
     }
     return parts.join("|");
   }
@@ -542,7 +551,7 @@ export class MixingPanel {
       },
     });
     switch (id) {
-      case IMX_ITRM: body.append(this.num(id, "imix.gain", "gainDb", "trimDb", { unit: "dB", digits: 1 })); break;
+      case IMX_ITRM: this.bodyTrim(body); break;
       case IMX_EXPD: this.bodyExpd(body); break;
       case IMX_EQU1:
       case IMX_EQU2: this.bodyEq(id, body); break;
@@ -602,8 +611,36 @@ export class MixingPanel {
 
   // ── equipment bodies ──
 
+  /** The input trim, and the level on both sides of it. */
+  bodyTrim(body) {
+    const cv = document.createElement("canvas");
+    cv.className = "mst-canvas imx-trim";
+    cv.title = t("imix.trimMeterTitle");
+    this.plots.push({ canvas: cv, paint: (C) => this.drawTrim(cv, C) });
+    body.append(cv, this.num(IMX_ITRM, "imix.gain", "gainDb", "trimDb", { unit: "dB", digits: 1 }));
+  }
+
+  /** The trim is the first thing on the bus, so what goes into it is what goes
+   *  into the rack, which the tap already measures. */
+  drawTrim(cv, C) {
+    const box = this.ctxFor(cv, TRIM_METER_H);
+    if (!box) return;
+    const gain = this.inCircuit(IMX_ITRM) ? this.eqp(IMX_ITRM).gainDb : 0;
+    drawTrimMeter(box.ctx, C, box.w, [[t("imix.pre"), 0], [t("imix.post"), gain]], this._ms ?? [0, 0], this.peakHold);
+  }
+
+  /** The rate an equaliser runs at, against the song's. */
+  overRow(id) {
+    const rates = [[0, t("common.off")]];
+    for (let n = 1; n <= EQ_OVER_MAX; n++) rates.push([n, `${2 ** n}×`]);
+    const row = this.segRow("imix.oversampling", rates, () => this.eqp(id).over ?? 0,
+      (v) => this.editEquipment(id, (x) => { x.over = v; }));
+    row.title = t("imix.oversamplingTitle");
+    return row;
+  }
+
   bodyEq(id, body) {
-    body.appendChild(this.unitPlot(id));
+    body.append(this.unitPlot(id), this.overRow(id));
     const e = this.eqp(id);
     e.bands.forEach((_, i) => body.appendChild(this.eqBand(id, i)));
     if (e.bands.length < IMX_EQ_MAX_BANDS) {
@@ -665,6 +702,7 @@ export class MixingPanel {
     body.append(
       this.choiceRow("imix.detector", [[COMP_PEAK, t("imix.peak")], [COMP_RMS, t("imix.rms")]],
         () => e()?.detector ?? 0, (v) => this.editEquipment(id, (x) => { x.detector = v; })),
+      this.topologyRow(id),
     );
     const rows = this.splitRows(id, body, IMX_COMP_MAX_BANDS, defaultCompBand);
     const boxes = e().bands.map((_, i) => {
@@ -687,6 +725,13 @@ export class MixingPanel {
     body.append(this.bandBar(id, rows, boxes), ...boxes);
   }
 
+  /** What the detector listens to: what goes in, or what comes out. */
+  topologyRow(id) {
+    return this.segRow("imix.compMode", [
+      [false, t("imix.feedForward"), t("imix.feedForwardTitle")], [true, t("imix.feedbackComp"), t("imix.feedbackCompTitle")],
+    ], () => this.eqp(id).feedback ?? false, (v) => this.editEquipment(id, (x) => { x.feedback = v; }));
+  }
+
   /**
    * A multiband piece's split — the band count (one band is the whole signal;
    * more split the bands it has) and a row per crossover — appended to
@@ -702,16 +747,20 @@ export class MixingPanel {
     const cur = e();
     for (let k = 0; k < cur.crossovers.length; k++) {
       body.appendChild(this.numRow("imix.xover", "xover", () => e()?.crossovers[k] ?? 1000,
-        (v) => this.editEquipment(id, (x) => {
-          // Keep the order: a crossover cannot pass its neighbours.
-          const lo = k > 0 ? x.crossovers[k - 1] * IMX_XOVER_GAP : 20;
-          const hi = k < x.crossovers.length - 1 ? x.crossovers[k + 1] / IMX_XOVER_GAP : 20000;
-          x.crossovers[k] = clamp(v, lo, hi);
-        }, `x${k}`), { unit: "Hz", digits: 0, log: true, args: { n: k + 1 } }));
+        (v) => this.setCrossover(id, k, v), { unit: "Hz", digits: 0, log: true, args: { n: k + 1 } }));
     }
     return cur.bands.map((_, i) => [i,
       cur.bands.length === 1 ? t("imix.allShort") : String(i + 1),
       cur.bands.length === 1 ? t("imix.allBands") : t("imix.band", { n: i + 1 })]);
+  }
+
+  /** Move crossover `k`, as far as its neighbours: it cannot pass them. */
+  setCrossover(id, k, v) {
+    this.editEquipment(id, (x) => {
+      const lo = k > 0 ? x.crossovers[k - 1] * IMX_XOVER_GAP : 20;
+      const hi = k < x.crossovers.length - 1 ? x.crossovers[k + 1] / IMX_XOVER_GAP : 20000;
+      x.crossovers[k] = clamp(v, lo, hi);
+    }, `x${k}`);
   }
 
   /** The expander, and the gate under its floor: a threshold strip to see and
@@ -723,7 +772,9 @@ export class MixingPanel {
     const hint = document.createElement("p");
     hint.className = "mst-hint";
     hint.textContent = t("imix.expdHint");
-    const [lo] = IMX_RANGE.expdThreshDb;
+    const floorStart = (x) => Math.max(IMX_RANGE.expdThreshDb[0], x.threshDb - EXPD_FLOOR_GAP_DB);
+    const floorOn = () => e().floorDb > -Infinity;
+    const keyOn = () => e().keyFilter;
     body.append(
       hint,
       this.thresholdStrip(id),
@@ -736,26 +787,19 @@ export class MixingPanel {
       this.num(id, "imix.attack", "attackMs", "compAttackMs", { unit: "ms", digits: 1, log: true }),
       this.num(id, "imix.hold", "holdMs", "expdHoldMs", { unit: "ms", digits: 0 }),
       this.num(id, "imix.release", "releaseMs", "compReleaseMs", { unit: "ms", digits: 0, log: true }),
-      this.checkRow("imix.floorOn", "imix.floorOnTitle", () => e()?.floorDb > -Infinity,
+      this.checkRow("imix.floorOn", "imix.floorOnTitle", floorOn,
         (on) => this.editEquipment(id, (x) => {
-          x.floorDb = on ? Math.max(lo, x.threshDb - EXPD_FLOOR_GAP_DB) : -Infinity;
+          x.floorDb = on ? floorStart(x) : -Infinity;
         })),
+      // What is off is greyed, never hidden: the floor at where it would start.
+      this.numRow("imix.floor", "expdThreshDb", () => (floorOn() ? e().floorDb : floorStart(e())),
+        (v) => this.editEquipment(id, (x) => expdFloor(x, v), "floorDb"), { unit: "dB", digits: 1, enabled: floorOn }),
+      this.num(id, "imix.hysteresis", "hysteresisDb", "expdHysteresisDb", { unit: "dB", digits: 1, enabled: floorOn }),
+      this.checkRow("imix.keyFilter", "imix.keyFilterTitle", keyOn,
+        (on) => this.editEquipment(id, (x) => { x.keyFilter = on; })),
+      this.num(id, "imix.keyLowCut", "keyLowCut", "keyLowCut", { unit: "Hz", digits: 0, log: true, enabled: keyOn }),
+      this.num(id, "imix.keyHighCut", "keyHighCut", "keyHighCut", { unit: "Hz", digits: 0, log: true, enabled: keyOn }),
     );
-    if (e().floorDb > -Infinity) {
-      body.append(
-        this.numRow("imix.floor", "expdThreshDb", () => (e().floorDb > -Infinity ? e().floorDb : lo),
-          (v) => this.editEquipment(id, (x) => expdFloor(x, v), "floorDb"), { unit: "dB", digits: 1 }),
-        this.num(id, "imix.hysteresis", "hysteresisDb", "expdHysteresisDb", { unit: "dB", digits: 1 }),
-      );
-    }
-    body.append(this.checkRow("imix.keyFilter", "imix.keyFilterTitle", () => e()?.keyFilter ?? false,
-      (on) => this.editEquipment(id, (x) => { x.keyFilter = on; })));
-    if (e().keyFilter) {
-      body.append(
-        this.num(id, "imix.keyLowCut", "keyLowCut", "keyLowCut", { unit: "Hz", digits: 0, log: true }),
-        this.num(id, "imix.keyHighCut", "keyHighCut", "keyHighCut", { unit: "Hz", digits: 0, log: true }),
-      );
-    }
   }
 
   /** The transient shaper: like the compressor, one band or several split at
@@ -789,7 +833,7 @@ export class MixingPanel {
   }
 
   bodyDeq(id, body) {
-    body.append(this.unitPlot(id), this.thresholdStrip(id));
+    body.append(this.unitPlot(id), this.thresholdStrip(id), this.overRow(id));
     const e = () => this.eqp(id);
     const rows = DEQ_ORDER.map((i) => [i, deqShort(i),
       i === IMX_DEQ_LOW_SHELF_BAND ? t("imix.lowShelf") : i === IMX_DEQ_HIGH_SHELF_BAND ? t("imix.highShelf") : t("imix.bell", { n: i - 1 })]);
@@ -801,7 +845,7 @@ export class MixingPanel {
       const row = (lab, key, range, opts) => this.numRow(lab, range, () => b()?.[key] ?? 0,
         (v) => this.editEquipment(id, (x) => {
           x.bands[i][key] = v;
-          // A linked band's sensor listens where its actor acts.
+          // A linked band's sidechain listens where its actor acts.
           if (!x.bands[i].unlinked) { x.bands[i].senseFreq = x.bands[i].freq; x.bands[i].senseQ = x.bands[i].q; }
         }, `b${i}${key}`), opts);
       box.append(
@@ -821,13 +865,9 @@ export class MixingPanel {
             x.bands[i].unlinked = on;
             if (!on) { x.bands[i].senseFreq = x.bands[i].freq; x.bands[i].senseQ = x.bands[i].q; }
           })),
+        row("imix.senseFreq", "senseFreq", "eqFreq", { unit: "Hz", digits: 0, log: true, enabled: () => b()?.unlinked }),
+        row("imix.senseQ", "senseQ", "eqQ", { digits: 2, log: true, enabled: () => b()?.unlinked }),
       );
-      if (b().unlinked) {
-        box.append(
-          row("imix.senseFreq", "senseFreq", "eqFreq", { unit: "Hz", digits: 0, log: true }),
-          row("imix.senseQ", "senseQ", "eqQ", { digits: 2, log: true }),
-        );
-      }
       return box;
     });
     body.append(this.bandBar(id, rows, boxes), ...boxes);
@@ -985,8 +1025,7 @@ export class MixingPanel {
       this.num(id, "imix.detune", "detune", "unisDetune", { unit: "¢", digits: 1 }),
       this.num(id, "imix.width", "width", "unisWidth", { unit: "%", digits: 0, scale: 100 }),
       this.num(id, "imix.spacing", "spacing", "unisSpacing", { unit: "%", digits: 0, scale: 100 }),
-      this.lfoBox(id, "detuneLfo", "imix.detuneLfo"),
-      this.lfoBox(id, "widthLfo", "imix.widthLfo"),
+      ...UNIS_LFOS.map(([key, title]) => this.lfoBox(id, key, title)),
     );
   }
 
@@ -998,6 +1037,7 @@ export class MixingPanel {
     const name = document.createElement("span");
     name.textContent = t(titleKey);
     head.appendChild(name);
+    box.title = t(`${titleKey}Title`);
     box.appendChild(head);
     const l = () => this.eqp(id)[key];
     // The waveforms as pushbuttons drawing their shapes, like the vibrato's.
@@ -1028,16 +1068,187 @@ export class MixingPanel {
     return box;
   }
 
+  /** The reverb: how long it rings at each frequency, as a picture to drag the
+   *  times and the crossovers by; the decay and its multiplier in each band;
+   *  and the two dampings. */
   bodyVerb(body) {
     const id = IMX_VERB;
-    body.append(
+    const e = () => this.eqp(id);
+    const hint = document.createElement("p");
+    hint.className = "mst-hint";
+    hint.textContent = t("imix.verbHint");
+    body.append(hint, this.verbPlot(),
       this.num(id, "imix.size", "size", "verbSize", { unit: "%", digits: 0, scale: 100 }),
-      this.num(id, "imix.decay", "decay", "verbDecay", { unit: "s", digits: 2, log: true }),
-      this.num(id, "imix.damping", "damping", "verbDamping", { unit: "Hz", digits: 0, log: true }),
-      this.numRow("imix.preDelay", "verbPreDelay", () => this.eqp(id).preDelay ?? 0,
+      this.numRow("imix.preDelay", "verbPreDelay", () => e().preDelay ?? 0,
         (v) => this.editEquipment(id, (x) => { x.preDelay = v; }, "pre"),
         { unit: "ms", digits: 1, fx: true, scale: 1000 }),
-    );
+      this.num(id, "imix.decay", "decay", "verbDecay", { unit: "s", digits: 2, log: true }));
+    // A band split off another starts at that one's time.
+    this.splitRows(id, body, IMX_VERB_MAX_BANDS, (from) => ({ ...from }));
+    const n = e().bands.length;
+    for (let k = 0; n > 1 && k < n; k++) {
+      body.appendChild(this.numRow("imix.verbTime", "verbTime", () => e().bands[k]?.time ?? 1,
+        (v) => this.editEquipment(id, (x) => { x.bands[k].time = v; }, `t${k}`),
+        { suffix: "×", digits: 2, log: true, args: { n: k + 1 } }));
+    }
+    for (const [on, key, range, label] of [["dampOn", "damping", "verbDamping", "imix.damping"],
+      ["lowDampOn", "lowDamping", "verbLowDamping", "imix.lowDamping"]]) {
+      body.append(
+        this.checkRow(label, `${label}Title`, () => e()[on], (v) => this.editEquipment(id, (x) => { x[on] = v; })),
+        this.num(id, "imix.freq", key, range, { unit: "Hz", digits: 0, log: true, enabled: () => e()[on] }),
+      );
+    }
+  }
+
+  /** How the picture of the reverb is laid out: where a time and a frequency are. */
+  verbGeom(plot, w) {
+    const e = this.eqp(IMX_VERB);
+    const pre = e.preDelay / FX16;
+    const longest = pre + e.decay * Math.max(...e.bands.map((b) => b.time));
+    // The scale stands still under a drag, or the pointer would chase it.
+    if (!plot.drag || !plot.top) plot.top = roundUp(longest * 1.08, [1, 1.5, 2, 3, 4, 6, 8]);
+    const y0 = VERB_PLOT_H - 14, plotH = y0 - 8;
+    return {
+      e, pre, y0, top: plot.top,
+      yOf: (sec) => y0 - clamp(sec / plot.top, 0, 1) * plotH,
+      // A drag may leave the picture at the top, for a longer time than it has.
+      secOf: (y) => Math.max(0, (y0 - y) / plotH) * plot.top,
+      edges: [0, ...e.crossovers.map((f) => colOfFreq(f, w)), w],
+    };
+  }
+
+  /** The reverb's tail in time and frequency: across, the frequency; up, the
+   *  time; and how dark it is, the level there — from full at the foot to
+   *  nothing where it has fallen 60 dB. */
+  verbPlot() {
+    const id = IMX_VERB;
+    const cv = document.createElement("canvas");
+    cv.className = "mst-canvas imx-verb";
+    cv.title = t("imix.verbPlotTitle");
+    const plot = { canvas: cv, key: "", drag: null, top: 0, paint: (C) => this.drawVerb(plot, C) };
+    plot.cursor = trackCursor(cv, () => { plot.key = ""; this._cursorDirty = true; });
+    this.plots.push(plot);
+    const set = (ev) => {
+      const p = localPoint(cv, ev), g = this.verbGeom(plot, cv.clientWidth);
+      const { xover, band } = plot.drag;
+      if (xover >= 0) { this.setCrossover(id, xover, Math.round(freqAt(clamp(p.x, 0, cv.clientWidth - 1), cv.clientWidth))); return; }
+      const sec = Math.max(0, g.secOf(p.y) - g.pre);
+      if (g.e.bands.length === 1) this.editEquipment(id, (x) => { x.decay = Math.round(sec * 100) / 100; }, "decay");
+      else this.editEquipment(id, (x) => { x.bands[band].time = Math.round((sec / x.decay) * 100) / 100; }, `t${band}`);
+    };
+    cv.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const p = localPoint(cv, ev), { edges } = this.verbGeom(plot, cv.clientWidth);
+      const near = edges.slice(1, -1).map((x) => Math.abs(x - p.x));
+      const at = near.indexOf(Math.min(...near));
+      plot.drag = {
+        xover: at >= 0 && near[at] <= VERB_GRAB_PX ? at : -1,
+        band: Math.max(0, edges.findLastIndex((x, k) => k < edges.length - 1 && x <= p.x)),
+      };
+      try { cv.setPointerCapture(ev.pointerId); } catch { /* a synthetic pointer */ }
+      this.beginGesture();
+      set(ev);
+      ev.preventDefault();
+    });
+    cv.addEventListener("pointermove", (ev) => {
+      if (plot.drag) { set(ev); return; }
+      const x = localPoint(cv, ev).x;
+      const over = this.eqp(id).crossovers.some((f) => Math.abs(colOfFreq(f, cv.clientWidth) - x) <= VERB_GRAB_PX);
+      const want = over ? "ew-resize" : "ns-resize";
+      if (cv.style.cursor !== want) cv.style.cursor = want;
+    });
+    const end = () => { if (plot.drag) { plot.drag = null; plot.key = ""; this.endGesture(); this.paintPlots(false, 0); } };
+    cv.addEventListener("pointerup", end);
+    cv.addEventListener("pointercancel", end);
+    return cv;
+  }
+
+  drawVerb(plot, C) {
+    const w0 = plot.canvas.clientWidth;
+    const e = this.eqp(IMX_VERB), on = this.inCircuit(IMX_VERB);
+    // A still picture: painted when what it shows changes, not while it plays.
+    const key = `${w0}:${uiDpr()}:${on}:${C.meterBg}:${C.accent}:${JSON.stringify(e)}`;
+    if (!w0 || key === plot.key) return;
+    plot.key = key;
+    const box = this.ctxFor(plot.canvas, VERB_PLOT_H);
+    const { ctx, w, h } = box;
+    const g = this.verbGeom(plot, w);
+    const ink = on ? C.accent : C.dim;
+    ctx.fillStyle = C.meterBg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.font = canvasMonoFont(9);
+    ctx.fillStyle = C.border;
+    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) ctx.fillRect(Math.round(colOfFreq(f, w)), 0, 1, g.y0);
+    const step = roundUp(g.top / 5, [1, 2, 5]);
+    for (let s = step; s < g.top * 0.999; s += step) ctx.fillRect(0, Math.round(g.yOf(s)), w, 1);
+
+    // The tail, a column at a time: level in dB is straight in time, so each
+    // column is one ramp from the foot to where it has fallen 60 dB.
+    const model = new ReverbDecay(e);
+    const [r, gr, b] = parseInk(ink);
+    const line = new Float64Array(w);
+    const foot = g.yOf(g.pre);
+    for (let x = 0; x < w; x += 2) {
+      const rt = model.rt60(freqAt(x, w));
+      const y = line[x] = g.yOf(g.pre + rt);
+      if (x + 1 < w) line[x + 1] = y;
+      // Cut off by the top of the picture, the ramp is cut with it.
+      const seen = clamp((g.top - g.pre) / rt, 0, 1);
+      const ramp = ctx.createLinearGradient(0, foot, 0, y);
+      ramp.addColorStop(0, `rgba(${r},${gr},${b},0.85)`);
+      ramp.addColorStop(1, `rgba(${r},${gr},${b},${0.85 * (1 - seen)})`);
+      ctx.fillStyle = ramp;
+      ctx.fillRect(x, y, Math.min(2, w - x), foot - y);
+    }
+    strokeColumns(ctx, line, (y) => y, ink, 1.5);
+
+    // The bands: what each is asked for, and the crossovers between them.
+    const n = e.bands.length;
+    ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = C.fg;
+    ctx.lineWidth = 1;
+    for (let k = 1; k < n; k++) {
+      ctx.beginPath();
+      ctx.moveTo(Math.round(g.edges[k]) + 0.5, 0);
+      ctx.lineTo(Math.round(g.edges[k]) + 0.5, g.y0);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.textAlign = "center";
+    for (let k = 0; k < n; k++) {
+      const x = (g.edges[k] + g.edges[k + 1]) / 2, y = g.yOf(g.pre + e.decay * e.bands[k].time);
+      ctx.fillStyle = C.fg;
+      ctx.fillRect(Math.max(g.edges[k] + 2, x - 14), Math.round(y), Math.min(28, g.edges[k + 1] - g.edges[k] - 4), 1);
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.bg;
+      ctx.fillText(String(k + 1), x, y + 3);
+    }
+    ctx.textAlign = "left";
+    ctx.fillStyle = C.fg;
+    const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+    for (let s = step; s < g.top * 0.999; s += step) ctx.fillText(`${s.toFixed(digits)} s`, 2, Math.round(g.yOf(s)) - 2);
+    ctx.fillStyle = C.dim;
+    for (const [f, s] of [[100, "100"], [1000, "1k"], [10000, "10k"]]) ctx.fillText(s, Math.round(colOfFreq(f, w)) + 2, h - 3);
+
+    // The pointer reads the picture: the frequency, and how long it rings there.
+    const cur = plot.cursor;
+    if (cur?.on) {
+      const x = clamp(Math.round(cur.x), 0, w - 1), f = freqAt(x, w);
+      const text = `${fmtHz(f)} · ${model.rt60(f).toFixed(2)} s`;
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = C.fg;
+      ctx.fillRect(x, 0, 1, g.y0);
+      ctx.globalAlpha = 0.88;
+      const tw = ctx.measureText(text).width + 8;
+      const bx = x + 8 + tw <= w ? x + 8 : Math.max(0, x - 8 - tw);
+      ctx.fillStyle = C.panel;
+      ctx.fillRect(bx, 4, tw, 14);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.fg;
+      ctx.fillText(text, bx + 4, 14);
+    }
   }
 
   bodyDelay(body) {
@@ -1449,7 +1660,8 @@ export class MixingPanel {
   /**
    * Label · number · unit · slider, the Mastering tab's row. `fx` marks a 16.16
    * field: the range and the stored value are fixed-point integers, shown in
-   * their units (÷ 65536, then × `scale`).
+   * their units (÷ 65536, then × `scale`). `enabled()` false greys the row: it
+   * shows its value and cannot be moved.
    */
   numRow(labelKey, rangeKey, get, set, opts = {}) {
     const [rlo, rhi] = IMX_RANGE[rangeKey];
@@ -1484,6 +1696,8 @@ export class MixingPanel {
     const fromPos = (p) => (opts.log ? logLo * (hi / logLo) ** (p / 1000) : lo + (p / 1000) * (hi - lo));
     const round = (v) => clamp(Math.round(v * scale * 10 ** digits) / 10 ** digits / scale, lo, hi);
     const paint = () => {
+      const off = opts.enabled ? !opts.enabled() : false;
+      if (num.disabled !== off) { num.disabled = range.disabled = off; row.classList.toggle("mst-row-off", off); }
       const v = read();
       const s = (v * scale).toFixed(digits);
       if (document.activeElement !== num && num.value !== s) num.value = s;
@@ -1813,24 +2027,7 @@ export class MixingPanel {
       ctx.fillStyle = C.dim;
       ctx.textAlign = "left";
       ctx.fillText(name, 2, y + 11);
-      ctx.fillStyle = C.meterBg;
-      ctx.fillRect(x0, y + 2, span, 10);
-      if (signed) {
-        // A dynamic EQ moves either way: centre out, boost right, cut left.
-        const mid = x0 + span / 2;
-        const f = clamp(Math.abs(gr) / GR_MAX_DB, 0, 1) * (span / 2);
-        ctx.fillStyle = gr >= 0 ? C.meter : C.accent;
-        ctx.fillRect(gr >= 0 ? mid : mid - f, y + 2, f, 10);
-        drawBarRules(ctx, C, -GR_MAX_DB, GR_MAX_DB, (db) => mid + (db / GR_MAX_DB) * (span / 2), y + 2, 10);
-        ctx.fillStyle = C.border;
-        ctx.fillRect(mid, y + 2, 1, 10);
-      } else {
-        const f = clamp(-gr / GR_MAX_DB, 0, 1);
-        ctx.fillStyle = C.accent;
-        ctx.fillRect(x0 + span * (1 - f), y + 2, span * f, 10);
-        // Reduction grows right to left, so 6 dB of it is 6 dB in from the right.
-        drawBarRules(ctx, C, 0, GR_MAX_DB, (db) => x0 + span * (1 - db / GR_MAX_DB), y + 2, 10);
-      }
+      drawGrBar(ctx, C, x0, span, y + 2, 10, gr, signed);
       ctx.fillStyle = C.fg;
       ctx.textAlign = "right";
       ctx.fillText(`${gr >= 0 && signed ? "+" : ""}${gr.toFixed(1)} dB`, w - 2, y + 11);
@@ -2033,19 +2230,7 @@ export class MixingPanel {
     const e = this.eqp(id);
     if (id === IMX_COMP || id === IMX_TSH1) this.drawCompBands(ctx, w, h, C, e, gains);
     if (dynamic) {
-      // The dynamics: from the resting response to the live one.
-      ctx.fillStyle = C.accent;
-      ctx.globalAlpha = 0.22;
-      ctx.beginPath();
-      ctx.moveTo(0, yCurve(st.rest[0]));
-      for (let x = 1; x < cols; x++) ctx.lineTo(x, yCurve(st.rest[x]));
-      for (let x = cols - 1; x >= 0; x--) ctx.lineTo(x, yCurve(st.resp[x]));
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.setLineDash([3, 3]);
-      strokeColumns(ctx, st.rest, yCurve, C.dim, 1);
-      ctx.setLineDash([]);
+      shadeDynamics(ctx, st.rest, st.resp, yCurve, C);
     }
     strokeColumns(ctx, st.resp, yCurve, this.inCircuit(id) ? C.accent : C.dim, 1.5);
     if (id === IMX_DEQ1 || id === IMX_DEQ2) this.drawDeqMarks(ctx, w, h, C, e, st.resp, yCurve);
@@ -2087,15 +2272,8 @@ export class MixingPanel {
     cv.title = t("imix.threshTitle");
     const plot = { canvas: cv, paint: (C, live, dt) => this.drawThresholds(id, cv, C, live, dt) };
     this.plots.push(plot);
-    const [lo, hi] = thresholdRange(id);
     let drag = null;
-    const at = (ev) => {
-      const p = localPoint(cv, ev);
-      const w = cv.clientWidth;
-      const x0 = THR_LABEL_W, span = w - THR_LABEL_W - THR_VALUE_W;
-      const db = lo + clamp((p.x - x0) / span, 0, 1) * (hi - lo);
-      return { row: Math.floor((p.y - THR_TOP) / THR_ROW_H), db: Math.round(db * 10) / 10 };
-    };
+    const at = (ev) => thresholdAt(cv, ev, thresholdRange(id));
     // The expander's strip carries two markers: a drag takes the nearer one.
     let field = "threshDb";
     const set = id === IMX_EXPD
@@ -2133,9 +2311,7 @@ export class MixingPanel {
     const { ctx, w } = box;
     const e = this.eqp(id);
     const expd = id === IMX_EXPD;
-    const [lo, hi] = thresholdRange(id);
-    const x0 = THR_LABEL_W, span = w - THR_LABEL_W - THR_VALUE_W;
-    const xOf = (db) => x0 + clamp((db - lo) / (hi - lo), 0, 1) * span;
+    const g = thresholdGeom(w, thresholdRange(id));
     // Each band's level: up at once, down at THR_FALL_DB_S, like a peak meter.
     let lv = this._thrLvl?.get(id);
     if (!lv) { lv = new Float64Array(IMX_DEQ_BANDS).fill(-120); (this._thrLvl ??= new Map()).set(id, lv); }
@@ -2148,102 +2324,24 @@ export class MixingPanel {
       const tgt = src && i < src.length ? src[i] : -120;
       lv[i] = tgt > lv[i] ? tgt : Math.max(tgt, lv[i] - fall);
     }
-    ctx.font = canvasMonoFont(9);
-    ctx.fillStyle = C.dim;
-    ctx.textAlign = "center";
-    for (let db = hi; db >= lo; db -= 12) {
-      const x = xOf(db);
-      ctx.fillRect(Math.round(x), THR_TOP - 3, 1, 3);
-      ctx.fillText(fmtDb(db, 0), clamp(x, x0 + 8, x0 + span - 6), THR_TOP - 4);
-    }
-    ctx.textAlign = "left";
+    drawThresholdAxis(ctx, C, g);
     if (rows.length === 0) {
-      ctx.fillText(t("imix.threshNone"), x0, THR_TOP + 12);
+      ctx.fillText(t("imix.threshNone"), g.x0, THR_TOP + 12);
       return;
     }
-    const on = this.inCircuit(id);
-    rows.forEach(([i, label], r) => {
+    const inUse = this.inCircuit(id);
+    rows.forEach(([i, label], row) => {
       const b = expd ? { ...e, on: true } : e.bands[i];
-      const y = THR_TOP + r * THR_ROW_H;
-      const yb = y + 3, hb = THR_ROW_H - 6;
-      ctx.fillStyle = b.on ? C.fg : C.dim;
-      ctx.font = canvasMonoFont(10);
-      ctx.fillText(label, 2, y + 13);
-      ctx.fillStyle = C.meterBg;
-      ctx.fillRect(x0, yb, span, hb);
-      const xt = xOf(b.threshDb);
-      if (id === IMX_COMP && b.kneeDb > 0) {
-        // The knee: the band starts to act half a knee below the threshold.
-        ctx.fillStyle = C.accent;
-        ctx.globalAlpha = 0.18;
-        const k0 = xOf(b.threshDb - b.kneeDb / 2), k1 = xOf(b.threshDb + b.kneeDb / 2);
-        ctx.fillRect(k0, yb, k1 - k0, hb);
-        ctx.globalAlpha = 1;
-      }
-      const xl = xOf(lv[i]);
-      if (expd) {
-        if (lv[i] > lo) {
-          ctx.fillStyle = xl < xt ? C.accent : C.meter;
-          ctx.fillRect(x0, yb + 3, xl - x0, hb - 6);
-        }
-      } else if (lv[i] > lo && b.on) {
-        ctx.fillStyle = C.meter;
-        ctx.fillRect(x0, yb + 3, Math.min(xl, xt) - x0, hb - 6);
-        if (xl > xt) {
-          ctx.fillStyle = C.accent;
-          ctx.fillRect(xt, yb + 3, xl - xt, hb - 6);
-        }
-      }
-      drawBarRules(ctx, C, lo, hi, xOf, yb, hb);
-      // Where the band has moved its full range and stops — or a gate closes.
-      let full = null;
+      // Where the band has moved its full range and stops.
+      let fullDb = null;
       if (expd) {
         const reach = b.ratio > 1 ? b.threshDb - b.rangeDb / (b.ratio - 1) : null;
-        full = reach !== null && reach > b.floorDb ? reach : null;
-        if (b.floorDb > -Infinity) {
-          // Shut under the floor: the region shaded, the floor a tab at the foot.
-          const xf = xOf(b.floorDb);
-          ctx.fillStyle = C.accent;
-          ctx.globalAlpha = 0.18;
-          ctx.fillRect(x0, yb, xf - x0, hb);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = on ? C.fg : C.dim;
-          ctx.fillRect(Math.round(xf) - 1, y + 1, 2, THR_ROW_H - 2);
-          ctx.beginPath();
-          ctx.moveTo(xf - 3, y + THR_ROW_H);
-          ctx.lineTo(xf + 3, y + THR_ROW_H);
-          ctx.lineTo(xf, y + THR_ROW_H - 4);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-      else if (id !== IMX_COMP && b.ratio > 1) full = b.threshDb + b.rangeDb / (1 - 1 / b.ratio);
-      if (full !== null) {
-        if (full < hi && full > lo) {
-          ctx.strokeStyle = C.dim;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([2, 2]);
-          ctx.beginPath();
-          ctx.moveTo(Math.round(xOf(full)) + 0.5, yb);
-          ctx.lineTo(Math.round(xOf(full)) + 0.5, yb + hb);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-      }
-      // The threshold itself: a bar across the row and a tab above it.
-      ctx.fillStyle = on && b.on ? C.fg : C.dim;
-      ctx.fillRect(Math.round(xt) - 1, y + 1, 2, THR_ROW_H - 2);
-      ctx.beginPath();
-      ctx.moveTo(xt - 3, y);
-      ctx.lineTo(xt + 3, y);
-      ctx.lineTo(xt, y + 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.font = canvasMonoFont(10);
-      ctx.textAlign = "right";
-      ctx.fillStyle = b.on ? C.fg : C.dim;
-      ctx.fillText(`${fmtDb(b.threshDb)} dB`, w - 2, y + 13);
-      ctx.textAlign = "left";
+        if (reach !== null && reach > b.floorDb) fullDb = reach;
+      } else if (id !== IMX_COMP && b.ratio > 1) fullDb = b.threshDb + b.rangeDb / (1 - 1 / b.ratio);
+      drawThresholdRow(ctx, C, g, row, label, {
+        on: b.on, live: inUse, threshDb: b.threshDb, kneeDb: id === IMX_COMP ? b.kneeDb : 0, level: lv[i],
+        below: expd, floorDb: expd ? b.floorDb : -Infinity, fullDb,
+      });
     });
   }
 
@@ -2374,13 +2472,14 @@ export class MixingPanel {
     const now = live && this.inCircuit(IMX_UNIS) && r.unisCents >= 0;
     const cents = now ? r.unisCents : p.detune;
     const width = now ? r.unisWidth : p.width;
+    const [detuneAt, widthAt] = now ? r.unisOrigin : [0, 0];
     // The detune axis spans what the LFO can reach, so a sweep is visible.
-    const span = clamp(Math.max(1, p.detune * (1 + p.detuneLfo.depth)), 1, 100);
+    const span = clamp(Math.max(1, p.detune * (1 + p.detuneLfo.depth)), 1, 100) * (1 + p.detuneOriginLfo.depth);
     const pos = unisonPositions(p.voices, p.spacing);
     const pad = 22;
     const span0 = w - pad * 2;
     ctx.font = canvasMonoFont(9);
-    const row = (y, label, lo, hi, val) => {
+    const row = (y, label, lo, hi, val, origin) => {
       ctx.fillStyle = C.meterBg;
       ctx.fillRect(pad, y, span0, 18);
       ctx.fillStyle = C.border;
@@ -2395,11 +2494,16 @@ export class MixingPanel {
         const x = pad + ((clamp(val(pos[k]), -1, 1) + 1) / 2) * span0;
         ctx.fillRect(Math.round(x) - 1, y + 3, 3, 12);
       }
+      // The centre they sit either side of, while an LFO moves it.
+      if (origin) {
+        ctx.fillStyle = C.fg;
+        ctx.fillRect(Math.round(pad + ((clamp(val(0), -1, 1) + 1) / 2) * span0), y, 1, 18);
+      }
       ctx.fillStyle = C.dim;
       ctx.fillText(label, pad + 3, y - 3);
     };
-    row(14, t("imix.unisPan"), "L", "R", (q) => q * width);
-    row(50, t("imix.unisDetune", { c: span.toFixed(span < 10 ? 1 : 0) }), "−", "+", (q) => (q * cents) / span);
+    row(14, t("imix.unisPan"), "L", "R", (q) => (q + widthAt) * width, p.widthOriginLfo.depth > 0);
+    row(50, t("imix.unisDetune", { c: span.toFixed(span < 10 ? 1 : 0) }), "−", "+", (q) => ((q + detuneAt) * cents) / span, p.detuneOriginLfo.depth > 0);
     ctx.textAlign = "right";
     ctx.fillStyle = now ? C.fg : C.dim;
     ctx.fillText(`${Math.round(width * 100)}% · ±${cents.toFixed(1)} ¢`, w - pad, 11);

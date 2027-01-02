@@ -51,7 +51,7 @@ function painted(cv) {
     iv.tab = "mixing";
     iv.refresh();
     await sleep(100);
-    const newBtn = [...hosts[p].querySelectorAll(".imx-head button")].find((b) => b.textContent === "New chain");
+    const newBtn = [...hosts[p].querySelectorAll(".imx-head button")].find((b) => b.textContent === "New rack");
     newBtn?.click();
     await sleep(80);
     hosts[p].querySelector('.imx-unit[data-equipment="comp"] .mst-unit-head button.flip-switch')?.click();

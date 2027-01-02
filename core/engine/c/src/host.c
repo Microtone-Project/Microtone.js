@@ -210,7 +210,7 @@ static bool formant_ends_on_key_off(const TaudFormantState *st)
 void te_jam_release(TaudEngine *e, int vi)
 {
     TaudVoice *voice = &e->voices[iclamp(vi, 0, TOTAL_VOICES - 1)];
-    /* An effector's key: its notes end as their gates end them, its echoes ring on. */
+    /* An articulation's key: its notes end as their gates end them, its echoes ring on. */
     if (voice->fxKey) { te_jam_key_off(e, vi); return; }
     if (voice->active && !voice->keyOff && voice->formant != NULL && formant_ends_on_key_off(voice->formant)) {
         te_jam_key_off(e, vi);

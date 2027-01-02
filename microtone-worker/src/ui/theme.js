@@ -5,10 +5,10 @@
 // reads).
 //
 // The names are src/ui/themenames.js's. THEMES are the ordinary three;
-// THEME_CHOICES adds the fancy ones (AIRY), is what Settings offers, and is
+// THEME_CHOICES adds the fancy ones (EMBER, AIRY), is what Settings offers, and is
 // the whitelist for the SAVED value: nothing outside it is ever written down.
-// `dim` is the DEFAULT and a light-ink theme like
-// `dark`, which is what isDarkTheme() answers for anything that shades against
+// `ember` is the DEFAULT and a light-ink theme like
+// `dark` and `dim`, which is what isDarkTheme() answers for anything that shades against
 // the ground.
 //
 // WARMTH is hidden and lives in neither list: ?theme= reaches it on any day, a
@@ -19,9 +19,9 @@
 
 import { warmthInSeason } from "./warmth.js";
 import { pref, setPref } from "./prefs.js";
-import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, AIRY, isThemeName } from "./themenames.js";
+import { THEMES, THEME_CHOICES, DEFAULT_THEME, WARMTH, AIRY, EMBER, isThemeName } from "./themenames.js";
 
-export { THEMES, DEFAULT_THEME, WARMTH, AIRY, isThemeName };
+export { THEMES, DEFAULT_THEME, WARMTH, AIRY, EMBER, isThemeName };
 
 const VAR_KEYS = {
   // DOM palette (also used by canvas for text/accents)
@@ -117,7 +117,7 @@ export function currentTheme() {
   return isThemeName(name) ? name : "dark";
 }
 
-/** True for the light-ink themes (dark and dim) — see the header note. */
+/** True for the light-ink themes (dark, dim and ember) — see the header note. */
 const LIGHT_GROUND = new Set(["light", WARMTH, AIRY]);
 export function isDarkTheme() {
   return !LIGHT_GROUND.has(currentTheme());
@@ -146,7 +146,7 @@ export function applyTheme(name) {
 
 /**
  * Boot-time theme: the saved choice, else DEFAULT_THEME. The OS preference is
- * deliberately not consulted — dim is the app's look, and every visitor should
+ * deliberately not consulted — ember is the app's look, and every visitor should
  * see the same one until they pick otherwise (2026-08-03).
  *
  * While the Warmth edition is in season it boots INSTEAD, over the saved

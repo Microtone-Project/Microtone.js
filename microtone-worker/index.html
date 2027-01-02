@@ -49,7 +49,7 @@
   <link rel="apple-touch-icon" type="image/png" href="icon-192.png"> <!-- Apple favicon -->
   <title>Microtone</title>
   <link rel="canonical" href="https://microtone.cc/">
-  <meta name="theme-color" content="#2f3134">
+  <meta name="theme-color" content="#1b1613">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Microtone">
   <meta property="og:url" content="https://microtone.cc/">
@@ -96,13 +96,13 @@
   <script>
   (function () {
     "use strict";
-    // Early theme — the saved choice, else "dim" (the same rule as theme.js
+    // Early theme — the saved choice, else "ember" (the same rule as theme.js
     // initTheme, which re-applies the same value once the app boots), so
     // neither the splash nor the first app paint flashes the wrong palette.
     // The names are src/ui/themenames.js's THEME_CHOICES. The hidden theme
     // counts here only in the desktop app, whose config.toml may name it:
     // prefs.js mirrors it into this key.
-    var theme = null, names = ["dark", "dim", "light", "airy"], hidden = ["warmth"];
+    var theme = null, names = ["dark", "dim", "light", "ember", "airy"], hidden = ["warmth"];
     try { theme = localStorage.getItem("microtone-theme"); } catch (e) { /* private mode */ }
     if (window.__MICROTONE_NATIVE__) names = names.concat(hidden);
     if (names.indexOf(theme) < 0) theme = null;
@@ -118,7 +118,7 @@
     if (WARMTH_PUBLISHED || (now.getMonth() === 3 && now.getDate() === 1)) theme = "warmth";
     var asked = /[?&]theme=(\w+)(&|$)/.exec(location.search);
     if (asked && names.concat(hidden).indexOf(asked[1]) >= 0) theme = asked[1];
-    document.documentElement.dataset.theme = theme || "dim"; // DEFAULT_THEME
+    document.documentElement.dataset.theme = theme || "ember"; // DEFAULT_THEME
 
     var el = document.getElementById("splash");
     var grid = document.getElementById("splashGrid");
@@ -306,7 +306,7 @@
             <button data-view="project" data-i18n="tab.project">Project</button>
             <button data-view="files" data-i18n="tab.files">File</button>
             <button data-view="keymap" data-i18n="tab.keymap">Keymap</button>
-            <button data-view="effectors" data-i18n="tab.effectors">Effectors</button>
+            <button data-view="articulations" data-i18n="tab.articulations">Articulations</button>
             <button data-view="calculator" data-i18n="tab.calculator">Calculator</button>
             <button data-view="motif" data-i18n="tab.motif">Motif</button>
             <!-- The desktop app's (item 336): shown by app.js where the shell
@@ -328,7 +328,7 @@
             <div id="masteringHost" class="view-dom" hidden></div>
             <div id="projectHost" class="view-dom" hidden></div>
             <div id="filesHost" class="files-host" hidden></div>
-            <div id="effectorsHost" class="view-dom" hidden></div>
+            <div id="articulationsHost" class="view-dom" hidden></div>
             <div id="calculatorHost" class="view-dom" hidden></div>
             <div id="keymapHost" class="view-dom" hidden></div>
             <div id="motifHost" class="view-dom" hidden></div>

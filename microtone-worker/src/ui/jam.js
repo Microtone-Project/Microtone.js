@@ -34,19 +34,19 @@ export class JamKeyboard {
     /** Round-robin cursor into the bank, so a re-struck key takes a fresh
      *  voice instead of the one still ramping out under it. */
     this._nextSlot = 0;
-    /** While the Effectors view is shown: () → {letter, arg} the keys play
+    /** While the Articulations view is shown: () → {letter, arg} the keys play
      *  through, or null; and who is told of a key struck and lifted. */
-    this.effector = null;
+    this.articulation = null;
     this.onStrike = this.onLift = null;
     /** Whoever else follows the keys, {strike(id, note), lift(id)} each: the
      *  Calculator's Chords tool names what is held (item 513). */
     this.ears = new Set();
   }
 
-  /** A key's note on the bank: plain, or through the effector being worked on. */
+  /** A key's note on the bank: plain, or through the articulation being worked on. */
   _sound(id, voice, note, audition) {
-    const fx = this.effector?.();
-    if (fx) this.store.audio?.jamEffector(0, voice, note, this.currentInst, fx.letter, fx.arg);
+    const fx = this.articulation?.();
+    if (fx) this.store.audio?.jamArticulation(0, voice, note, this.currentInst, fx.letter, fx.arg);
     else this.store.audio?.jamNote(0, voice, note, this.currentInst, audition);
     this.onStrike?.(id, note);
     for (const ear of this.ears) ear.strike(id, note);
@@ -61,7 +61,7 @@ export class JamKeyboard {
    */
   get chording() {
     const view = this.store.view;
-    if (view === "samples" || view === "instruments" || view === "effectors" || view === "calculator") return true;
+    if (view === "samples" || view === "instruments" || view === "articulations" || view === "calculator") return true;
     return !this.store.record;
   }
 

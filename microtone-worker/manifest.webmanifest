@@ -8,8 +8,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "landscape",
-  "background_color": "#16181d",
-  "theme_color": "#16181d",
+  "background_color": "#1b1613",
+  "theme_color": "#1b1613",
   "categories": ["music", "entertainment", "utilities"],
   "icons": [
     { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },

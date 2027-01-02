@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tsar_common.py — the Taud Sound Archive builder every soundfont reader
-shares (Microtone.js).
+shares (Microtone).
 
 A reader turns its format into a soundfont MODEL — midi2taud's SF2: presets
 of zones, sample headers, and the frames they point into — and this module

@@ -1,18 +1,18 @@
-// An effector written in TML (item 515): an `effector NAME { … }` declaration,
-// read into the plain object the Effectors tab edits and the `PEfc` section
-// keeps (core/format/effector-section.js; TAUD_FILE_FORMAT.md §9.26, engine
+// An articulation written in TML (item 515): an `articulation NAME { … }` declaration,
+// read into the plain object the Articulations tab edits and the `PEfc` section
+// keeps (core/format/articulation-section.js; TAUD_FILE_FORMAT.md §9.26, engine
 // spec §5.12). Every option takes the tab's own words, snake_case, and starts
 // where the tab starts. A part written is switched on; one left out is off.
 //
 // A value outside its range is an error, not clamped as a file's is.
 
 import {
-  makeEffector, makeFxNote, makeLayer, makeArg, targetByKey, ALL, TIE, REST, ORDER, OWN,
+  makeArticulation, makeFxNote, makeLayer, makeArg, targetByKey, ALL, TIE, REST, ORDER, OWN,
   MAX_NOTES, MAX_LAYERS, MAX_BEATS, MAX_STEPS, CURVES,
-} from "../../core/format/effector-section.js";
+} from "../../core/format/articulation-section.js";
 import { finePreset } from "../../core/tuning/pitchtables.js";
 import { CHORD_PRESETS, maxInversion } from "../doc/chord.js";
-import { scaleOf, chordNotes, parseInterval, parseRhythm, bendTo } from "../doc/effectors.js";
+import { scaleOf, chordNotes, parseInterval, parseRhythm, bendTo } from "../doc/articulations.js";
 import { Rec, Pitch, asInt, asList, asNumber, fail } from "./values.js";
 import { str, bool, int, num, oneOf, any, suggest, readOptions } from "./options.js";
 
@@ -22,7 +22,7 @@ const PERCENT = int(0, 100);
  *  the nearest fraction of whole numbers up to 65535. */
 const TIME = { rows: any, ticks: any, ms: any };
 
-const EFFECTOR = {
+const ARTICULATION = {
   name: str,
   letter: (v, what) => {
     if (typeof v === "string" && /^[a-z]$/.test(v)) return v;
@@ -62,7 +62,7 @@ const DICE = {
   note: int(0, 24), octave: int(0, 4), degrees: int(0, 127), cents: int(0, 1200), vol: int(0, 255), pan: int(0, 128),
   gate: PERCENT, late: int(0, 95),
 };
-/** The columns' names, a program's → the effector's. */
+/** The columns' names, a program's → the articulation's. */
 const COLUMN = { octave: "oct", degrees: "deg" };
 const ECHO = { on: bool, ...TIME, throw: PERCENT, repeats: int(0, 32), fall: PERCENT, pitch: int(-1200, 1200), ping_pong: bool };
 
@@ -75,8 +75,8 @@ const ARGUMENT = {
   },
   a: any, b: any, c: any, d: any,
 };
-/** What a control can move, by the name a program gives it → the effector's
- *  target (effector-section.js TARGETS). */
+/** What a control can move, by the name a program gives it → the articulation's
+ *  target (articulation-section.js TARGETS). */
 const MOVES = {
   pitch: "pitch", volume: "volume", pan: "pan", cutoff: "cutoff", resonance: "resonance", degrees: "degrees", octave: "octave",
   inversion: "inversion", strum: "strum", order: "order", octaves: "octaves", speed: "speed", gate: "gate", swing: "swing",
@@ -158,7 +158,7 @@ const pairs = (v, what) => (v instanceof Rec ? [...v.m] : asList(v, what).map((p
   return xy;
 }));
 
-/** Whose degrees and keys the chords are given for: the effector's notation. */
+/** Whose degrees and keys the chords are given for: the articulation's notation. */
 function chordOf(v, { tuning, preset, score }, what) {
   const o = v instanceof Rec ? readOptions(v, CHORD, what) : { notes: v };
   // Without notes of its own, every other key plays itself.
@@ -241,7 +241,7 @@ function layerOf(v, i, what) {
 }
 
 function stepsOf(v, what) {
-  const o = readOptions(v, STEPS, what), base = makeEffector().steps;
+  const o = readOptions(v, STEPS, what), base = makeArticulation().steps;
   const steps = {
     on: o.on ?? true, loop: o.loop ?? true, toTicks: o.whole_ticks ?? false, order: o.order ?? "up", octaves: o.octaves ?? 1,
     gate: o.gate ?? base.gate, bend: o.bend ?? 0, volShape: o.volume_shape ?? "flat", volDepth: o.volume_depth ?? base.volDepth,
@@ -341,7 +341,7 @@ function argumentOf(v, { plays, echoes }, what) {
     const letter = k.toUpperCase(), w = `${what}'s ${k}`, digits = alloc.split(letter).length - 1;
     if (digits === 0) throw fail(`${w} has no digit in "$${alloc}"`);
     const { control, target, name } = controlOf(o[k], digits, w);
-    if (target.id >= 28 && !echoes) throw fail(`${w} moves ${name}, which is an echo's, and the effector has no echo`);
+    if (target.id >= 28 && !echoes) throw fail(`${w} moves ${name}, which is an echo's, and the articulation has no echo`);
     if (target.player && !plays) throw fail(`${w} moves ${name}, which needs a chord or steps to move`);
     list["abcd".indexOf(k)] = control;
   }
@@ -349,14 +349,14 @@ function argumentOf(v, { plays, echoes }, what) {
 }
 
 /**
- * An effector's record → {letter (null: the build gives it one), fx: the
- * effector, its symbol still to be set}. `fallbackName` is what it is called
+ * An articulation's record → {letter (null: the build gives it one), fx: the
+ * articulation, its symbol still to be set}. `fallbackName` is what it is called
  * when the record does not say.
  */
-export function effectorOf(value, what, score, fallbackName) {
-  const o = readOptions(value, EFFECTOR, what);
+export function articulationOf(value, what, score, fallbackName) {
+  const o = readOptions(value, ARTICULATION, what);
   const tuning = score.notationOf(o.notation ?? null, `${what}'s notation`);
-  if (tuning.drums) throw fail(`${what}: ${tuning.name} has drums, not degrees, so an effector's degrees cannot be counted in it`);
+  if (tuning.drums) throw fail(`${what}: ${tuning.name} has drums, not degrees, so an articulation's degrees cannot be counted in it`);
   const preset = tuning.def ? { name: tuning.name, table: tuning.table, interval: tuning.interval } : finePreset(tuning.preset);
   if (["chord", "steps", "echo", "argument"].every((k) => o[k] === undefined)) {
     throw fail(`${what} does nothing: give it a chord, steps, an echo or an argument that moves something`);
@@ -366,7 +366,7 @@ export function effectorOf(value, what, score, fallbackName) {
   const steps = o.steps === undefined ? undefined : stepsOf(o.steps, `${what}'s steps`);
   const throwsItself = Object.values({ ...steps?.cells, ...steps?.poly?.cells }).some((c) => c.throw !== undefined);
   const echo = o.echo === undefined ? undefined : echoOf(o.echo, throwsItself, `${what}'s echo`);
-  const fx = makeEffector({
+  const fx = makeArticulation({
     name: o.name ?? fallbackName, scale: scaleOf(preset),
     // An echo is of something struck: with neither chord nor steps, the note itself.
     chord: chord ?? { on: echo !== undefined && steps === undefined },

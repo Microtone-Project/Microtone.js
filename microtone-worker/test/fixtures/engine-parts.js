@@ -95,8 +95,8 @@ export function engineParts(eng = new TaudEngine()) {
       return p;
     },
 
-    // ── effector.c ──
-    /** What the effectors struck since the last call, oldest first (at most 256
+    // ── articulation.c ──
+    /** What the articulations struck since the last call, oldest first (at most 256
      *  events are kept): {t, vi, kind, line, row, loop, note, vol, pan}, `t` in
      *  ticks since the start, vol 0…255. */
     fxLog() {
@@ -110,7 +110,7 @@ export function engineParts(eng = new TaudEngine()) {
       return out;
     },
 
-    /** The letters the engine has an effector for. */
+    /** The letters the engine has an articulation for. */
     fxUsed: () => [..."abcdefghijklmnopqrstuvwxyz"].filter((_, k) => x.tw_part_fx_used(e, k)),
 
     // ── envelope.c ──
@@ -267,7 +267,7 @@ export function engineParts(eng = new TaudEngine()) {
      *  noteOn, idle, unisonNow() → { curCents, curWidth } or null. */
     imixChain(block, rate = SAMPLING_RATE, nch = 2, stereo = true, ambisonic = false) {
       const withBytes = (b, fn) => {
-        const bytes = buildImixSection([{ ...b, id: b.id || 1 }]);
+        const bytes = b instanceof Uint8Array ? b : buildImixSection([{ ...b, id: b.id || 1 }]);
         const q = x.malloc(bytes.length) >>> 0;
         new Uint8Array(x.memory.buffer, q, bytes.length).set(bytes);
         try { return fn(q, bytes.length); } finally { x.free(q); }
@@ -307,8 +307,9 @@ export function engineParts(eng = new TaudEngine()) {
         noteOn() { x.tw_part_imix_chain_note_on(c); },
         get idle() { return x.tw_part_imix_chain_idle(c) !== 0; },
         unisonNow() {
-          if (!x.tw_part_imix_chain_unison_now(c, scratch(2))) return null;
-          return { curCents: mem.dv.getFloat64(scratchPtr, true), curWidth: mem.dv.getFloat64(scratchPtr + 8, true) };
+          if (!x.tw_part_imix_chain_unison_now(c, scratch(4))) return null;
+          const [curCents, curWidth, detuneOrigin, widthOrigin] = [0, 8, 16, 24].map((o) => mem.dv.getFloat64(scratchPtr + o, true));
+          return { curCents, curWidth, detuneOrigin, widthOrigin };
         },
         free() { x.tw_part_imix_chain_free(c); x.free(buf); x.free(grPtr); },
       };
@@ -383,6 +384,8 @@ export function engineParts(eng = new TaudEngine()) {
         get compGrDb() { return x.tw_part_master_chain_comp_gr(c); },
         get limGrDb() { return x.tw_part_master_chain_lim_gr(c); },
         get latency() { return x.tw_part_master_chain_latency(c); },
+        /** The last call's loudest detector level, dB. */
+        get compLvlDb() { return x.tw_part_master_chain_comp_lvl(c); },
         free() { x.tw_part_master_chain_free(c); },
       };
     },

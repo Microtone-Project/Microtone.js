@@ -71,9 +71,9 @@ export function syncTaudplayC(outDir, { log = console.log } = {}) {
 
   const readmePath = join(outDir, "README.md");
   const readme = readFileSync(readmePath, "utf8");
-  const line = `In step with taudplay ${version} (Microtone.js ${version}, engine ${digest}).`;
-  const stampedReadme = readme.replace(/In step with taudplay [^\n]*?\(Microtone\.js [^)]*\)\./, line);
-  if (!stampedReadme.includes(line)) throw new Error('README.md has no "In step with taudplay … (Microtone.js …)." line to stamp');
+  const line = `In step with taudplay ${version} (Microtone ${version}, engine ${digest}).`;
+  const stampedReadme = readme.replace(/In step with taudplay [^\n]*?\(Microtone(?:\.js)? [^)]*\)\./, line);
+  if (!stampedReadme.includes(line)) throw new Error('README.md has no "In step with taudplay … (Microtone …)." line to stamp');
   if (stampedReadme !== readme) { writeFileSync(readmePath, stampedReadme); written++; log("  wrote README.md (the version line)"); }
 
   // The build files must compile what the library is made of.

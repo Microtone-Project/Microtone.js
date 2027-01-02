@@ -1,4 +1,4 @@
-// Effectors view (item 512) — what the commands a … z do: a chord, a phrase of
+// Articulations view (item 512) — what the commands a … z do: a chord, a phrase of
 // steps, echoes, chance, and what the command's argument moves.
 //
 // One table of steps is the whole of it. The knobs write every cell, dim; a cell
@@ -6,10 +6,10 @@
 // it; Delete gives it back. So with nothing typed it is an arpeggiator, with all
 // of it typed a tracker inside the tracker, and there is no line between them.
 //
-// The effector on screen is the document's own: every change is one undoable
-// step that writes the `PEfc` section (doc/effectors.js), and the engine takes it
+// The articulation on screen is the document's own: every change is one undoable
+// step that writes the `PEfc` section (doc/articulations.js), and the engine takes it
 // under the note it is playing. What the table and the pictures show comes from
-// the engine's twin (core/engine/effector.js), so they cannot promise what is
+// the engine's twin (core/engine/articulation.js), so they cannot promise what is
 // not played.
 
 import { t } from "../i18n.js";
@@ -26,18 +26,18 @@ import { pickFile, download } from "../../storage/import-export.js";
 import { setSectionOp } from "../../doc/ops.js";
 import { CHORD_GROUPS, chordLimitLabel, chordPresetById, chordPresetLabel, chordPresetTitle, chordPresetsFor, maxInversion } from "../../doc/chord.js";
 import {
-  LETTERS, TEMPLATES, TEMPLATE_ARG, SWINGS, EFFECTOR_EXT, template, effectorsWith, scaleOf, sameScale, chordNotes, chordOf,
-  halfOf, bendTo, intervalText, parseInterval, parseFraction, fractionText, parseRhythm, rhythmText, buildEffectorFile, parseEffectorFile,
+  LETTERS, TEMPLATES, TEMPLATE_ARG, SWINGS, ARTICULATION_EXT, template, articulationsWith, scaleOf, sameScale, chordNotes, chordOf,
+  halfOf, bendTo, intervalText, parseInterval, parseFraction, fractionText, parseRhythm, rhythmText, buildArticulationFile, parseArticulationFile,
   ALL, TIE, REST, ORDER, OWN,
-} from "../../doc/effectors.js";
+} from "../../doc/articulations.js";
 import {
   PEFC_FOURCC, COLS, DICE_COLS, ORDERS, UNITS, VOL_SHAPES, PAN_SHAPES, ALLOCATIONS, CURVES, TARGETS, MAX_LAYERS, targetById, targetByKey, makeLayer,
-} from "../../../core/format/effector-section.js";
+} from "../../../core/format/articulation-section.js";
 import {
   fxPlay, fxPhrase, fxStepNotes, fxSchedule, fxDigits, fxReach, fxBend, struck, chordFor, degreeOf, degreeNote,
-} from "../../../core/engine/effector.js";
-import { effectorFileName } from "../effectorlib.js";
-import { curveGraph, fadeGraph } from "../effectorgraph.js";
+} from "../../../core/engine/articulation.js";
+import { articulationFileName } from "../articulationlib.js";
+import { curveGraph, fadeGraph } from "../articulationgraph.js";
 
 const C4 = 0x5000;
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -64,8 +64,8 @@ function button(label, onClick, title = "", cls = "") {
 /** What the columns' pictures run over: lowest, highest, and where a bar starts. */
 const STRIPS = { vol: [0, 255, 0], pan: [0, 255, 128], gate: [0, 100, 0], late: [-90, 90, 0], cents: [-100, 100, 0], chance: [0, 100, 0], throw: [0, 100, 0] };
 
-export class EffectorsView {
-  /** @param lib EffectorLibrary, the ones kept outside the project */
+export class ArticulationsView {
+  /** @param lib ArticulationLibrary, the ones kept outside the project */
   constructor(store, host, jam, lib) {
     this.store = store;
     this.host = host;
@@ -98,7 +98,7 @@ export class EffectorsView {
   show() {
     this.visible = true;
     this.host.hidden = false;
-    this.jam.effector = () => (this.fx ? { letter: this.letter.charCodeAt(0) - 97, arg: this.arg } : null);
+    this.jam.articulation = () => (this.fx ? { letter: this.letter.charCodeAt(0) - 97, arg: this.arg } : null);
     this.jam.onStrike = (id, note) => this._struck(id, note);
     this.jam.onLift = (id) => { if (this.playing?.id === id) this._stopped(); };
     this.refresh();
@@ -106,7 +106,7 @@ export class EffectorsView {
 
   hide() {
     this.visible = false;
-    this.jam.effector = this.jam.onStrike = this.jam.onLift = null;
+    this.jam.articulation = this.jam.onStrike = this.jam.onLift = null;
     this.playing = null;
   }
 
@@ -126,7 +126,7 @@ export class EffectorsView {
 
   // ── editing ──
 
-  /** Change the effector: `fn` is given a copy to change. Edits of one gesture
+  /** Change the articulation: `fn` is given a copy to change. Edits of one gesture
    *  (a field being typed in, a drag) are one step of undo. */
   edit(fn, gesture = null) {
     const fx = structuredClone(this.fx);
@@ -135,7 +135,7 @@ export class EffectorsView {
   }
 
   _write(letter, fx, gesture = null) {
-    this.store.undo.apply(setSectionOp(PEFC_FOURCC, effectorsWith(this.doc.effectorsPayload(), letter, fx), gesture));
+    this.store.undo.apply(setSectionOp(PEFC_FOURCC, articulationsWith(this.doc.articulationsPayload(), letter, fx), gesture));
   }
 
   // ── the skeleton ──
@@ -160,7 +160,7 @@ export class EffectorsView {
     this.cmdEl = el("span", "fx-cmd");
     this.argEl = this._text(() => hex4(this.arg), (s) => {
       const v = parseInt(s, 16);
-      if (v >= 0) { this.arg = v & 0xffff; this.jam.effectorMoved?.(); this.refresh(); }
+      if (v >= 0) { this.arg = v & 0xffff; this.jam.articulationMoved?.(); this.refresh(); }
     }, { width: 3.4, title: t("fx.argTitle"), bump: (d) => { this.arg = clamp(this.arg + d * 0x0100, 0, 0xffff); this.refresh(); } });
     this.tuneEl = el("span", "fx-tune");
     bar.append(this.nameEl, this.holdBtn, el("span", "dim", t("fx.command")), this.cmdEl, this.argEl, this.tuneEl);
@@ -588,7 +588,7 @@ export class EffectorsView {
   }
 
   _tableKey(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key.startsWith("Arrow"))) return; // (a shortcut's)
     const rows = this._rows(), cols = this._columns(), r = rows[this.cursor.row], col = cols[this.cursor.col], k = e.key;
     if (!r) return;
     const go = (dr, dc) => { this.cursor = { row: mod(this.cursor.row + dr, rows.length), col: clamp(this.cursor.col + dc, 0, cols.length - 1) }; const c = cols[this.cursor.col]; if (STRIPS[c]) this.strip = c; this.refresh(); };
@@ -851,7 +851,7 @@ export class EffectorsView {
   // ── the rail: the project's, then the library's ──
 
   _renderRail() {
-    const have = this.doc?.effectors() ?? new Map();
+    const have = this.doc?.articulations() ?? new Map();
     const item = (name, tag, active, onClick) => {
       const li = el("li", "keymap-item" + (active ? " active" : ""));
       li.tabIndex = 0;
@@ -866,13 +866,13 @@ export class EffectorsView {
     acts.append(act("new", () => this._new(), !this.doc || have.size >= 26, true), act("duplicate", () => this._add(this.fx), !this.fx || have.size >= 26), act("letter", () => this._reletter(), !this.fx), act("delete", () => this._delete(), !this.fx));
     for (const [file, fx] of this.lib.entries()) kept.append(item(fx.name || file, "", file === this.libFile, () => { this.libFile = file === this.libFile ? null : file; this._renderRail(); }));
     libActs.append(act("keepIt", () => this._keep(), !this.fx), act("use", () => this._add(this.lib.items.get(this.libFile)), !this.doc || !this.lib.items.has(this.libFile ?? "")), act("forget", () => this._forget(), !this.lib.items.has(this.libFile ?? "")),
-      act("import", () => this._import(), !this.doc), act("export", () => download(buildEffectorFile(this.fx), effectorFileName(this.fx.name || this.letter)), !this.fx));
+      act("import", () => this._import(), !this.doc), act("export", () => download(buildArticulationFile(this.fx), articulationFileName(this.fx.name || this.letter)), !this.fx));
     this.rail.replaceChildren(el("div", "keymap-head", t("fx.inProject")), mine, acts, el("div", "keymap-head fx-libhead", t("fx.library")), ...(this.lib.items.size ? [kept] : [el("p", "mst-hint", t("fx.libraryEmpty"))]), libActs);
   }
 
-  _free() { const have = this.doc.effectors(); return LETTERS.find((l) => !have.has(l)) ?? null; }
+  _free() { const have = this.doc.articulations(); return LETTERS.find((l) => !have.has(l)) ?? null; }
 
-  /** Put an effector into the project under the first free letter. */
+  /** Put an articulation into the project under the first free letter. */
   _add(fx) {
     const letter = fx && this._free();
     if (!letter) return;
@@ -882,7 +882,7 @@ export class EffectorsView {
   }
 
   async _new() {
-    const have = this.doc.effectors(), v = await showModal({
+    const have = this.doc.articulations(), v = await showModal({
       title: t("fx.newTitle"), okLabel: t("fx.create"),
       fields: [
         { name: "kind", label: t("fx.startFrom"), type: "select", value: TEMPLATES[0], options: TEMPLATES.map((k) => ({ value: k, label: t(`fx.template.${k}`) })) },
@@ -896,17 +896,17 @@ export class EffectorsView {
     this._write(v.letter, { ...template(v.kind, this.preset), name: t(`fx.template.${v.kind}`) });
   }
 
-  /** Give the effector another letter; the one that had it takes this one's. */
+  /** Give the articulation another letter; the one that had it takes this one's. */
   async _reletter() {
-    const have = this.doc.effectors(), from = this.letter, v = await showModal({
+    const have = this.doc.articulations(), from = this.letter, v = await showModal({
       title: t("fx.letterTitle"), body: t("fx.letterBody"), okLabel: t("fx.change"),
       fields: [{ name: "letter", label: t("fx.letterLabel"), type: "select", value: from, options: LETTERS.map((l) => ({ value: l, label: have.has(l) && l !== from ? `${l} — ${have.get(l).name}` : l })) }],
     });
     if (!v || v.letter === from) return;
     const other = have.get(v.letter) ?? null;
-    let payload = effectorsWith(this.doc.effectorsPayload(), from, null);
-    payload = effectorsWith(payload, v.letter, this.fx);
-    if (other) payload = effectorsWith(payload, from, other);
+    let payload = articulationsWith(this.doc.articulationsPayload(), from, null);
+    payload = articulationsWith(payload, v.letter, this.fx);
+    if (other) payload = articulationsWith(payload, from, other);
     this.letter = v.letter;
     this.store.undo.apply(setSectionOp(PEFC_FOURCC, payload));
   }
@@ -932,9 +932,9 @@ export class EffectorsView {
     this._renderRail();
   }
   async _import() {
-    const file = await pickFile(EFFECTOR_EXT);
+    const file = await pickFile(ARTICULATION_EXT);
     if (!file) return;
-    const fx = parseEffectorFile(new Uint8Array(await file.arrayBuffer()));
+    const fx = parseArticulationFile(new Uint8Array(await file.arrayBuffer()));
     if (!fx) { await showAlert(t("fx.importFailed")); return; }
     this._add(fx);
   }
@@ -943,7 +943,7 @@ export class EffectorsView {
 
   refresh() {
     if (this._built !== t("fx.steps")) this._build(); // another language
-    const have = this.doc?.effectors() ?? new Map();
+    const have = this.doc?.articulations() ?? new Map();
     if (!have.has(this.letter)) this.letter = have.keys().next().value ?? null;
     this.fx = this.letter === null ? null : have.get(this.letter);
     this._renderRail();

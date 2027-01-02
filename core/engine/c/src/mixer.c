@@ -490,7 +490,7 @@ bool te_generate_tracker_audio(TaudEngine *e, int frames)
                 te_apply_tick_effects(e);
             }
         }
-        /* An effector's steps fall where they fall, on a tick or between two. */
+        /* An articulation's steps fall where they fall, on a tick or between two. */
         if (e->fx != NULL) te_fx_frame(e, spt);
         /* PSG quarter ticks (§5.5.4): the tick pass ran the first; each later
          * quarter runs at the first frame inside it, while a PSG pair sounds.

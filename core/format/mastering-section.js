@@ -64,9 +64,11 @@ export function parseMasteringBlock(b) {
     hpSlope: (b[8] & 2) !== 0 ? HP_SLOPE_24 : HP_SLOPE_12,
     hpFreq: f32(12),
     eqOn: (b[16] & 1) !== 0,
+    eqOver: b[17],
     eq,
     compOn: (b[COMP_BASE] & 1) !== 0,
     compDetector: (b[COMP_BASE] & 2) !== 0 ? COMP_RMS : COMP_PEAK,
+    compFeedback: (b[COMP_BASE] & 4) !== 0,
     compThreshDb: f32(COMP_BASE + 4),
     compRatio: f32(COMP_BASE + 8),
     compAttackMs: f32(COMP_BASE + 12),
@@ -96,6 +98,7 @@ export function buildMasteringBlock(params) {
   b[8] = (p.hpOn ? 1 : 0) | (p.hpSlope === HP_SLOPE_24 ? 2 : 0);
   f32(12, p.hpFreq);
   b[16] = p.eqOn ? 1 : 0;
+  b[17] = p.eqOver;
   for (let i = 0; i < EQ_BANDS; i++) {
     const o = EQ_BASE + i * EQ_STRIDE;
     const band = p.eq[i];
@@ -105,7 +108,7 @@ export function buildMasteringBlock(params) {
     f32(o + 8, band.gainDb);
     f32(o + 12, band.q);
   }
-  b[COMP_BASE] = (p.compOn ? 1 : 0) | (p.compDetector === COMP_RMS ? 2 : 0);
+  b[COMP_BASE] = (p.compOn ? 1 : 0) | (p.compDetector === COMP_RMS ? 2 : 0) | (p.compFeedback ? 4 : 0);
   f32(COMP_BASE + 4, p.compThreshDb);
   f32(COMP_BASE + 8, p.compRatio);
   f32(COMP_BASE + 12, p.compAttackMs);

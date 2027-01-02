@@ -51,7 +51,7 @@ const ROOM = `chain ROOM { name: "Room bus", mode: "bus", order: "reverb_delay",
 
 const piece = (id, over) => ({ ...defaultEquipment(id), ...over });
 
-test("chains are saved as the Mixing tab saves them", async () => {
+test("chains are saved as the Effect rack tab saves them", async () => {
   for (const version of [1, 2]) {
     const { doc, score } = await buildProject(SONG(version, ROOM), {});
     const back = new Document(parseTaud(await doc.toSaveBytes(3)));
@@ -95,6 +95,39 @@ test("chains are saved as the Mixing tab saves them", async () => {
     same(saw, IMX_MXTL, piece(IMX_MXTL, { width: 1.5, removeDc: true, invL: true }), "SAW");
     same(back.imixBlock(3), IMX_VERB, piece(IMX_VERB, { preDelay: Math.round(0.02 * FX16) }), "TRI");
   }
+});
+
+test("the rack's later settings, in the tab's words; a sidechain by its old name too", async () => {
+  const src = (sense) => `tml 2
+song { bars: 1 }
+master { eq_on: true, eq_oversampling: 4, comp_on: true, comp_mode: "feedback" }
+instrument S { wave: "sine", chain: {
+  equaliser_1: { oversampling: 8, bands: [{ shape: "bell", freq: 9000, gain: 6 }] },
+  dynamic_eq_2: { oversampling: 2, low_shelf: { ${sense}_freq: 4000, ${sense}_q: 2 } },
+  compressor: { mode: "feedback", threshold: -30 },
+  unison: { detune_centre_lfo: { rate: 2, depth: 0.5 }, width_centre_lfo: { waveform: "smooth_random", period_ticks: 24, depth: 1 } },
+  reverb: { decay: 2, band_times: [0.5, 1, 2], crossovers: [300, 3000], low_damping: 120 },
+} }
+lane a { inst: S }
+hit(a, 0, 'C4', 50)
+`;
+  const { doc } = await buildProject(src("sidechain"), {});
+  const e = new Document(parseTaud(await doc.toSaveBytes(3))).imixBlock(1).equipment;
+  assert.equal(e.equ1.over, 3);
+  assert.equal(e.deq2.over, 1);
+  assert.deepEqual([e.deq2.bands[0].unlinked, e.deq2.bands[0].senseFreq, e.deq2.bands[0].senseQ], [true, 4000, 2]);
+  assert.equal(e.comp.feedback, true);
+  assert.deepEqual(e.unis.detuneOriginLfo, { wave: 0, retrigger: false, sync: false, rate: 2 * FX16, depth: 0.5 });
+  assert.deepEqual(e.unis.widthOriginLfo, { wave: 6, retrigger: false, sync: true, rate: 96 * FX16, depth: 1 });
+  // Given bands, the reverb is damped only where the program says so.
+  assert.deepEqual(e.verb.bands, [{ time: 0.5 }, { time: 1 }, { time: 2 }]);
+  assert.deepEqual([e.verb.crossovers, e.verb.dampOn, e.verb.lowDampOn, e.verb.lowDamping], [[300, 3000], false, true, 120]);
+  const m = doc.mastering(0);
+  assert.deepEqual([m.eqOver, m.compFeedback], [2, true]);
+
+  // A program from when it was a sensor builds the same rack.
+  const old = await buildProject(src("sensor"), {});
+  assert.deepEqual(new Document(parseTaud(await old.doc.toSaveBytes(3))).imixBlock(1).equipment, e);
 });
 
 test("a chain is heard", async () => {
@@ -145,6 +178,12 @@ test("chain declarations say what is wrong with them", () => {
   assert.match(c(`compressor: { threshold: -10, bands: [{}] }`), /with bands, give threshold to each band/);
   assert.match(c(`dynamic_eq_1: { bell_5: {} }`), /no option "bell_5"/);
   assert.match(c(`limiter: { mix: 0.5 }`), /no option "mix"/);
+  assert.match(c(`equaliser_2: { oversampling: 3 }`), /oversampling is 1, 2, 4 or 8/);
+  assert.match(c(`compressor: { mode: "opto" }`), /mode must be one of "feed_forward", "feedback"/);
+  assert.match(c(`reverb: { band_times: [1] }`), /has 2…4 band_times, not 1/);
+  assert.match(c(`reverb: { band_times: [1, 9] }`), /band time 2 must be 0\.2…5×, not 9×/);
+  assert.match(c(`reverb: { band_times: [1, 2], crossovers: [100, 200] }`), /2 bands take 1 crossover, not 2/);
+  assert.match(c(`reverb: { crossovers: [100] }`), /give it band_times/);
   assert.match(c(`unison: { voices: 9 }`), /voices must be 2…8/);
   assert.match(c(`unison: { detune_lfo: { rate: 1, period_ticks: 4 } }`), /rate \(Hz\) or its period in ticks, not both/);
   assert.match(c(`unison: { detune_lfo: { waveform: "smooth" } }`), /"random", "smooth_random"/);

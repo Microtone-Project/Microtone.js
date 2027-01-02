@@ -218,7 +218,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     const sel = () => panel().querySelector("select.sc-preset");
     const presets = [...sel().options].map((o) => o.textContent);
     check(presets.join("|") === "Microtone Default|Impulse Tracker|FastTracker II|OpenMPT|MilkyTracker|Renoise|Cubase|Logic Pro|Studio One", "nine presets", presets.join(", "));
-    check([...sel().querySelectorAll("optgroup")].map((g) => `${g.label} ${g.children.length}`).join() === "Trackers 5,Workstations 3", "…the trackers and the workstations apart");
+    check([...sel().querySelectorAll("optgroup")].map((g) => `${g.label} ${g.children.length}`).join() === "Trackers 5,DAW 3", "…the trackers and the workstations apart");
     const steps = () => [...sel().parentElement.querySelectorAll("button")];
     check(steps().length === 2, "…in a dropdown with a button at either side", sel().parentElement.className);
     check(win.localStorage.getItem("microtone-shortcuts") === null, "nothing is kept until something is chosen");
@@ -300,6 +300,39 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
       ask()[0]?.querySelector(".proceed").click();
       await sleep(80);
       check(keysOf("mute") === "M Shift+M" && keysOf("set_marker") === "Ctrl+B" && !panel().querySelector(".sc-reset-all"), "Restore all puts back the preset's");
+    }
+    // ── Alt held to select: the arrows' shortcuts go to Shift, and the list shows it ──
+    {
+      const seg = (k) => panel().querySelector(`.mst-seg button[data-value="${k}"]`);
+      const shown = (id) => [...row(id).querySelectorAll(".sc-key")].map((b) => b.textContent).join(" ");
+      const other = row("undo");
+      seg("Alt").click();
+      await sleep(60);
+      check(shown("octave_up") === "Shift+↑" && shown("octave_down") === "Shift+↓" && shown("inst_prev") === "Shift+←" && shown("inst_next") === "Shift+→",
+        "Alt to select: the octave and the instrument are shown on Shift and the arrows", ["octave_up", "octave_down", "inst_prev", "inst_next"].map(shown).join());
+      check(seg("Alt").classList.contains("active") && shown("key_off") === "Z Shift+Z" && shown("layout_prev") === "Shift+Alt+↑" && shown("play_line") === "Alt+Enter" && row("undo") === other,
+        "…and every other key stays", ["key_off", "layout_prev", "play_line"].map(shown).join());
+      check(!row("octave_up").querySelector(".sc-reset"), "…as the preset's own, with nothing to restore");
+      check(/Alt/.test(win.localStorage.getItem("microtone-shortcuts")?.match(/^select_with.*$/m)?.[0] ?? ""), "…and it is kept");
+      const oct = jam.octave, rec = store.record;
+      key("F1");
+      await sleep(100);
+      store.record = false;
+      store.cursor = { row: 4, ch: 1, sub: 0, nib: 0 };
+      timeline.moveCursor(0, 0);
+      timeline.clearSelection();
+      key("ArrowUp", { shiftKey: true });
+      check(jam.octave === oct + 1 && store.cursor.row === 4 && !timeline.hasSelection(), "Shift+↑ is the octave", jam.octave);
+      key("ArrowDown", { shiftKey: true });
+      for (let i = 0; i < 2; i++) { key("ArrowDown", { altKey: true }); key("ArrowRight", { altKey: true }); }
+      check(jam.octave === oct && timeline.selBounds()?.r0 === 4 && timeline.selBounds()?.r1 === 6, "Alt and an arrow selects", JSON.stringify(timeline.selBounds()));
+      timeline.clearSelection();
+      store.record = rec;
+      key("Comma", { key: ",", ctrlKey: true });
+      await sleep(150);
+      seg("Shift").click();
+      await sleep(60);
+      check(shown("octave_up") === "Alt+↑" && shown("inst_next") === "Alt+→" && !store.shortcuts.changed, "Shift again puts them back", shown("octave_up"));
     }
     await pick("FastTracker II");
     check(title("undoBtn") === "Undo (Ctrl+Z)" && store.shortcuts.preset.id === "fasttracker_2", "FastTracker II is chosen");

@@ -14,11 +14,11 @@
     // pre-rendered page, whose text is on screen before any module has run.
     try {
       const t = localStorage.getItem("microtone-theme");
-      const names = ["dark", "dim", "light", "airy"]; // THEME_CHOICES (src/ui/themenames.js)
+      const names = ["dark", "dim", "light", "ember", "airy"]; // THEME_CHOICES (src/ui/themenames.js)
       // the hidden one, where config.toml may name it
       if (window.__MICROTONE_NATIVE__) names.push("warmth");
-      document.documentElement.dataset.theme = names.includes(t) ? t : "dim";
-    } catch { document.documentElement.dataset.theme = "dim"; }
+      document.documentElement.dataset.theme = names.includes(t) ? t : "ember"; // DEFAULT_THEME
+    } catch { document.documentElement.dataset.theme = "ember"; }
   </script>
   <style>
     html, body { height: 100%; margin: 0; }
@@ -162,7 +162,7 @@
     <span class="docs-sub">Documentation</span>
     <div class="grow"></div>
     <a class="back" href="index.html">← <span class="back-full">Back to the app</span><span class="back-short">App</span></a>
-    <button id="themeBtn" data-icon="theme" title="Cycle theme: dark → dim → light"></button>
+    <button id="themeBtn" data-icon="theme" title="Theme" aria-label="Theme"></button>
   </header>
   <div class="docs-main">
     <nav class="docs-toc" id="toc"></nav>

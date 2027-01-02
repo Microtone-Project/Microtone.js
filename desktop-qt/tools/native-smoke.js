@@ -13,7 +13,8 @@
 //
 // Checked: the page loads from the shell's server, cross-origin isolated
 // (SharedArrayBuffer), with OPFS; the file store (~/Microtone, here a
-// folder of the test's own) takes a 40 MB project and gives it back; the
+// folder of the test's own) takes a 40 MB project and gives it back, and the
+// folder 6.0 called Effectors is Articulations with what was in it; the
 // shell's Zstandard packs a sample pool that the page's own decoder unpacks
 // and it unpacks itself, and refuses a damaged one; the app's own Python makes
 // a folder of instruments (WAV and FLAC) into the archive the page's Pyodide
@@ -34,7 +35,7 @@
 // `env -u WAYLAND_DISPLAY QT_QPA_PLATFORM=xcb DISPLAY=:N` and a null sink
 // (desktop-qt/README.md, "Running").
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, createWriteStream } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeSfzLibrary } from "../../microtone-worker/test/fixtures/sfz.js";
@@ -73,6 +74,9 @@ writeFileSync(join(oldStore, "FileSystem", "projects", "Album", "Old song.taud")
 writeFileSync(join(oldStore, "FileSystem", "keymaps", "Old.taudkey"), "an earlier app's keymap");
 
 await agreeInFolder(join(work, "Microtone"));
+// The articulations kept by 6.0, which called them effectors (src/filestore.cpp).
+mkdirSync(join(work, "Microtone", "Effectors"));
+writeFileSync(join(work, "Microtone", "Effectors", "Kept.taudfx"), "one kept by 6.0");
 
 // ── the app ──
 const app = spawn(exe, ["--open", `index.html?load=assets/demo_projects/${song}&autoplay`], {
@@ -182,6 +186,11 @@ if (!target) {
   })()`);
   report.checks.files = report.files?.same && report.files.listed && report.files.gone
     ? "ok" : `the file store failed: ${JSON.stringify(report.files)}`;
+
+  // The folder 6.0 called Effectors, under its new name with what was in it.
+  const kept = await ev(`import("/src/storage/opfs.js").then(async (o) => new TextDecoder().decode(await o.readArticulation((await o.listArticulations())[0])), String)`);
+  const folders = readdirSync(join(work, "Microtone")).filter((n) => /^(effectors|articulations)$/i.test(n)).join();
+  report.checks.articulations = kept === "one kept by 6.0" && folders === "Articulations" ? "ok" : `${folders}: ${JSON.stringify(kept)}`;
 
   // The shell's Zstandard (codec.h) against the page's own decoder, over an
   // image big enough for several threads; one flipped bit refused.

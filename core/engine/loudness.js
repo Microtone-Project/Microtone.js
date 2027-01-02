@@ -333,7 +333,7 @@ export const SPEC_FRAMES = 2048;
  *  (AudioSystem.readMasterMeter, the engine's WasmMasterMeter.drain). */
 export function makeMasterMeterReadout() {
   return {
-    frames: 0, compGrDb: 0, limGrDb: 0, histTotal: 0,
+    frames: 0, compGrDb: 0, limGrDb: 0, compLvlDb: -120, histTotal: 0,
     buckets: null, bits: null, bitDepth: DEFAULT_BIT_DEPTH, histSpan: HIST_SPAN_ALL,
     spec: null, pair: null, specWrite: 0,
     sumZ: new Float64Array(TAP_STAGES),

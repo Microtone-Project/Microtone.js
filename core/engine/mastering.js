@@ -42,6 +42,14 @@ export const COMP_RMS = 1;
 export const HP_SLOPE_12 = 0;
 export const HP_SLOPE_24 = 1;
 
+/** An equaliser's oversampling, here and in the mixing chains, is stored as a
+ *  power of two: 0 is the song's own rate, 3 eight times it. A digital bell or
+ *  shelf is squeezed as it nears half the rate it runs at, so the higher the
+ *  rate the closer the top octave comes to the analogue shape. */
+export const EQ_OVER_MAX = 3;
+/** A stored power, clamped; anything that is not a number is none. */
+export const eqOver = (v) => (Number.isFinite(v) ? Math.min(EQ_OVER_MAX, Math.max(0, Math.round(v))) : 0);
+
 /** Parameter ranges, as the UI and the codec both clamp them. */
 export const RANGE = Object.freeze({
   trimDb: [-24, 24],
@@ -96,7 +104,7 @@ export function defaultMastering() {
     on: false,
     trimDb: 0,
     hpOn: false, hpFreq: 20, hpSlope: HP_SLOPE_12,
-    eqOn: false,
+    eqOn: false, eqOver: 0,
     // The four bands start ENGAGED. At 0 dB an RBJ section is the identity
     // (A = 1 makes its numerator and denominator the same three numbers), so a
     // live band that nobody has moved changes nothing — and switching the
@@ -110,7 +118,7 @@ export function defaultMastering() {
       { on: true, type: EQ_PEAKING, freq: 2500, gainDb: 0, q: 1.0 },
       { on: true, type: EQ_HIGH_SHELF, freq: 8000, gainDb: 0, q: 0.707 },
     ],
-    compOn: false, compDetector: COMP_PEAK,
+    compOn: false, compDetector: COMP_PEAK, compFeedback: false,
     compThreshDb: -18, compRatio: 2, compAttackMs: 20, compReleaseMs: 200,
     compKneeDb: 6, compMakeupDb: 0,
     widthOn: false, width: 1,
@@ -158,9 +166,12 @@ export function normaliseMastering(p) {
     hpFreq: clampRange(+p.hpFreq, "hpFreq", d.hpFreq),
     hpSlope: p.hpSlope === HP_SLOPE_24 ? HP_SLOPE_24 : HP_SLOPE_12,
     eqOn: !!p.eqOn,
+    eqOver: eqOver(p.eqOver),
     eq,
     compOn: !!p.compOn,
     compDetector: p.compDetector === COMP_RMS ? COMP_RMS : COMP_PEAK,
+    // Feedback: the detector reads the compressor's output, not its input.
+    compFeedback: !!p.compFeedback,
     compThreshDb: clampRange(+p.compThreshDb, "compThreshDb", d.compThreshDb),
     compRatio: clampRange(+p.compRatio, "compRatio", d.compRatio),
     compAttackMs: clampRange(+p.compAttackMs, "compAttackMs", d.compAttackMs),
@@ -303,6 +314,9 @@ export class Biquad {
 export class MasterCurve {
   constructor(params = null, rate = SAMPLING_RATE) {
     this.rate = rate;
+    /** What the equaliser runs at: the curve is its sections' response there,
+     *  and its oversampler has none of its own (engine spec §12.1). */
+    this.eqRate = rate;
     this.hp1 = new Biquad(); this.hp2 = new Biquad(); this.hpTwo = false;
     this.eq = [];
     for (let i = 0; i < EQ_BANDS; i++) this.eq.push(new Biquad());
@@ -324,16 +338,21 @@ export class MasterCurve {
       }
     }
     if (p.eqOn) {
+      const rate = this.eqRate = this.rate * 2 ** p.eqOver;
       for (let i = 0; i < EQ_BANDS; i++) {
         const b = p.eq[i];
         if (!b.on) continue;
         const s = this.eq[i];
-        if (b.type === EQ_LOW_SHELF) s.lowShelf(b.freq, b.gainDb, b.q, this.rate);
-        else if (b.type === EQ_HIGH_SHELF) s.highShelf(b.freq, b.gainDb, b.q, this.rate);
-        else s.peaking(b.freq, b.gainDb, b.q, this.rate);
+        if (b.type === EQ_LOW_SHELF) s.lowShelf(b.freq, b.gainDb, b.q, rate);
+        else if (b.type === EQ_HIGH_SHELF) s.highShelf(b.freq, b.gainDb, b.q, rate);
+        else s.peaking(b.freq, b.gainDb, b.q, rate);
       }
     }
   }
+
+  /** What the chain has made of the mix by the time it reaches the compressor:
+   *  the trim, the high-pass and the equaliser, dB at `freq`. */
+  compInputDb(freq) { return this.params.on ? this.responseDb(freq) - this.params.outGainDb : 0; }
 
   /** The static stages' magnitude response at `freq`, in dB. */
   responseDb(freq) {
@@ -345,7 +364,7 @@ export class MasterCurve {
       if (this.hpTwo) db += biquadDb(this.hp2, freq, this.rate);
     }
     if (p.eqOn) {
-      for (let i = 0; i < EQ_BANDS; i++) if (p.eq[i].on) db += biquadDb(this.eq[i], freq, this.rate);
+      for (let i = 0; i < EQ_BANDS; i++) if (p.eq[i].on) db += biquadDb(this.eq[i], freq, this.eqRate);
     }
     return db;
   }

@@ -152,13 +152,32 @@ static void default_crossovers(int n, float *out)
 
 static const double DEQ_DEFAULT_FREQS[IMX_DEQ_BANDS] = { 100, 8000, 250, 1000, 3000, 6000 };
 
-/* Decode one known, version-0 payload, normalised (decodeEquipment +
+/* The highest payload version this reader knows of each kind (§9.15): the
+ * unison's 1 has the two origin LFOs, the reverb's 1 its bands. */
+static int known_version(int k) { return k == IMX_UNIS || k == IMX_VERB ? 1 : 0; }
+
+static int clamp_over(int v) { return v > TE_OS_MAX ? TE_OS_MAX : v; }
+
+/* The reverb as a version-0 payload has it: one decay for every frequency,
+ * the high damping always in. */
+static void verb_classic(TaudImxEquipment *e)
+{
+    int i;
+    e->u.verb.dampOn = true;
+    e->u.verb.lowDampOn = false;
+    e->u.verb.lowDamping = 20;
+    e->u.verb.n = 1;
+    for (i = 0; i < IMX_VERB_MAX_BANDS; i++) e->u.verb.time[i] = 1;
+}
+
+/* Decode one known payload, normalised (decodeEquipment +
  * normaliseEquipment); false on a contradiction. */
 static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipment *e)
 {
+    int version = p[0] & 0x0f;
     static const size_t FIXED[IMX_KINDS] = { 8, 48, 0, 296, 0, 0, 0, 296, 44, 24, 32, 24, 20, 16, 0 };
     int i;
-    if (FIXED[k] != 0 && len != FIXED[k]) return false;
+    if (version == 0 && FIXED[k] != 0 && len != FIXED[k]) return false;
     if (!wet_applicable(k) && p[1] != 0) return false;
     memset(e, 0, sizeof *e);
     e->present = true;
@@ -233,6 +252,7 @@ static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipme
         if (n > IMX_EQ_MAX_BANDS) return false;
         if (len != (size_t)(8 + n * 16)) return false;
         e->u.eq.n = n;
+        e->u.eq.over = clamp_over(p[5]);
         for (i = 0; i < n; i++) {
             const uint8_t *o = p + 8 + i * 16;
             TaudImxEqBand *b = &e->u.eq.b[i];
@@ -263,6 +283,7 @@ static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipme
             prev = x;
         }
         e->u.comp.detector = p[5] == COMP_RMS ? COMP_RMS : COMP_PEAK;
+        e->u.comp.feedback = (p[6] & 1) != 0;
         e->u.comp.n = n;
         for (i = 0; i < n; i++) {
             const uint8_t *o = p + 8 + 4 * (n - 1) + i * 28;
@@ -285,6 +306,7 @@ static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipme
     }
     case IMX_DEQ1:
     case IMX_DEQ2:
+        e->u.deq.over = clamp_over(p[4]);
         for (i = 0; i < IMX_DEQ_BANDS; i++) {
             const uint8_t *o = p + 8 + i * 48;
             TaudImxDeqBand *b = &e->u.deq.b[i];
@@ -318,18 +340,44 @@ static bool decode_equipment(int k, const uint8_t *p, size_t len, TaudImxEquipme
         e->u.sat.bias = clampf(rd_f32(p + 20), -1, 1, 0);
         return true;
     case IMX_UNIS:
+        if (version == 1 && len != 68) return false;
         if (p[4] < 2 || p[4] > IMX_UNIS_MAX_VOICES) return false;
         e->u.unis.voices = p[4];
         e->u.unis.detune = clampf(rd_f32(p + 8), 0, 100, 15);
         e->u.unis.width = clampf(rd_f32(p + 12), 0, 1, 0.8);
         e->u.unis.spacing = clampf(rd_f32(p + 16), 0, 1, 0);
-        return read_lfo(p + 20, &e->u.unis.detuneLfo) && read_lfo(p + 32, &e->u.unis.widthLfo);
-    case IMX_VERB:
+        e->u.unis.detuneOriginLfo.rate = e->u.unis.widthOriginLfo.rate = FX16 / 2;
+        return read_lfo(p + 20, &e->u.unis.detuneLfo) && read_lfo(p + 32, &e->u.unis.widthLfo)
+            && (version == 0 || (read_lfo(p + 44, &e->u.unis.detuneOriginLfo) && read_lfo(p + 56, &e->u.unis.widthOriginLfo)));
+    case IMX_VERB: {
+        bool ok = true;
+        double prev = 0;
+        int n;
+        if (version == 1 && len < 32) return false;
         e->u.verb.size = clampf(rd_f32(p + 8), 0, 1, 0.5);
         e->u.verb.decay = clampf(rd_f32(p + 12), 0.1, 30, 1.8);
         e->u.verb.damping = clampf(rd_f32(p + 16), 1000, 20000, 8000);
         e->u.verb.preDelay = clampfx(rd_u32(p + 20), 0, (uint32_t)(IMX_PREDELAY_MAX_SEC * FX16));
+        verb_classic(e);
+        if (version == 0) return true;
+        n = p[5];
+        if (n < 1 || n > IMX_VERB_MAX_BANDS || len != (size_t)(24 + 8 * n)) return false;
+        e->u.verb.n = n;
+        e->u.verb.dampOn = (p[4] & 1) != 0;
+        e->u.verb.lowDampOn = (p[4] & 2) != 0;
+        e->u.verb.lowDamping = clampf(rd_f32(p + 24), 20, 2000, 100);
+        for (i = 0; i < n - 1; i++) {
+            double x = rd_f32(p + 28 + 4 * i);
+            if (i > 0 && !(x > prev)) return false;
+            prev = x;
+            e->u.verb.xover[i] = clampf(x, 20, 20000, 1000);
+            if (i > 0 && !(e->u.verb.xover[i] > e->u.verb.xover[i - 1])) ok = false;
+        }
+        if (!ok) default_crossovers(n, e->u.verb.xover);
+        /* One band is the whole decay: it has nothing to multiply against. */
+        for (i = 0; i < n; i++) e->u.verb.time[i] = n == 1 ? 1 : clampf(rd_f32(p + 28 + 4 * (n - 1) + 4 * i), 0.2, 5, 1);
         return true;
+    }
     case IMX_DLAY:
         e->u.dlay.sync = (p[4] & 1) != 0;
         e->u.dlay.pingPong = (p[4] & 2) != 0;
@@ -423,9 +471,9 @@ static size_t decode_block(const uint8_t *b, size_t len, size_t o, TaudImixBlock
         if (!listed) return 0;
         k = fourcc_kind(fc);
         /* Equipment this reader does not know — an unknown FourCC, or a
-         * payload version above 0 — is kept verbatim by the reference and
-         * skipped by playback. */
-        if (k < 0 || (payload[0] & 0x0f) > 0) continue;
+         * payload version above the one it knows — is kept verbatim by the
+         * reference and skipped by playback. */
+        if (k < 0 || (payload[0] & 0x0f) > known_version(k)) continue;
         if (!decode_equipment(k, payload, size, &blk->eq[k])) return 0;
     }
     return p;
@@ -523,15 +571,16 @@ typedef struct {
     int kSync, kBpm, kFs;
     int64_t kRate;
     double held, from;
-    uint32_t rng;
+    uint32_t rng, seed;
 } ImxLfo;
 
-static void lfo_init(ImxLfo *l)
+/* `seed` starts its random stream: an LFO of its own draws values of its own. */
+static void lfo_init(ImxLfo *l, uint32_t seed)
 {
     memset(l, 0, sizeof *l);
     l->p.rate = FX16 / 2;
     l->kSync = -1; l->kRate = -1; l->kBpm = -1; l->kFs = -1;
-    l->rng = 0x9e3779b9u;
+    l->rng = l->seed = seed;
 }
 
 static void lfo_draw(ImxLfo *l);
@@ -552,7 +601,7 @@ static void lfo_configure(ImxLfo *l, const TaudImxLfoParams *p)
  * 0 for its first cycle, as it always did. */
 static void lfo_reset(ImxLfo *l)
 {
-    l->phase = 0; l->held = 0; l->from = 0; l->rng = 0x9e3779b9u;
+    l->phase = 0; l->held = 0; l->from = 0; l->rng = l->seed;
     if (l->p.wave == LFO_SMOOTH_RANDOM) lfo_draw(l);
 }
 
@@ -865,6 +914,7 @@ typedef struct {
     TaudBiquad secs[IMX_EQ_MAX_BANDS][4];
     TaudBiquad *live[IMX_EQ_MAX_BANDS * 4];
     int nLive;
+    TaudOversampler os;
 } ImxEq;
 
 static void eq_init(ImxEq *s)
@@ -872,11 +922,22 @@ static void eq_init(ImxEq *s)
     int i, j;
     for (i = 0; i < IMX_EQ_MAX_BANDS; i++) for (j = 0; j < 4; j++) te_bq_init(&s->secs[i][j]);
     s->nLive = 0;
+    memset(&s->os, 0, sizeof s->os);
+}
+
+static void eq_reset(ImxEq *s)
+{
+    int i, j;
+    for (i = 0; i < IMX_EQ_MAX_BANDS; i++) for (j = 0; j < 4; j++) te_bq_reset(&s->secs[i][j]);
+    te_os_reset(&s->os);
 }
 
 static void eq_configure(ImxEq *s, const TaudImxEquipment *p, double rate)
 {
     int i, j;
+    /* Another rate is another clock: what the sections hold is no use there. */
+    if (te_os_set(&s->os, p->u.eq.over)) eq_reset(s);
+    rate *= 1 << p->u.eq.over;
     s->nLive = 0;
     for (i = 0; i < p->u.eq.n; i++) {
         const TaudImxEqBand *b = &p->u.eq.b[i];
@@ -908,16 +969,23 @@ static void eq_configure(ImxEq *s, const TaudImxEquipment *p, double rate)
     }
 }
 
-static void eq_reset(ImxEq *s)
-{
-    int i, j;
-    for (i = 0; i < IMX_EQ_MAX_BANDS; i++) for (j = 0; j < 4; j++) te_bq_reset(&s->secs[i][j]);
-}
-
 static void eq_process(ImxEq *s, double *data, int stride, int n0, int n1, const ImxCtx *ctx)
 {
     int c, n, i, nl = s->nLive;
     if (nl == 0) return;
+    if (s->os.log2 > 0) {
+        int j, m = 1 << s->os.log2;
+        double v[TE_OS_RATIO];
+        for (c = 0; c < ctx->nch; c++) {
+            int o = c * stride;
+            for (n = n0; n < n1; n++) {
+                te_os_up(&s->os, c, data[o + n], v);
+                for (j = 0; j < m; j++) for (i = 0; i < nl; i++) v[j] = te_bq_run(s->live[i], c, v[j]);
+                data[o + n] = te_os_down(&s->os, c, v);
+            }
+        }
+        return;
+    }
     for (c = 0; c < ctx->nch; c++) {
         int o = c * stride;
         for (n = n0; n < n1; n++) {
@@ -931,7 +999,9 @@ static void eq_process(ImxEq *s, double *data, int stride, int n0, int n1, const
 /* — dynamic equaliser: each band a SENSOR (low-pass for the low shelf,
  *   high-pass for the high one, band-pass for the bells) and an ACTOR whose
  *   gain is the static gain plus a dynamic part, its coefficients following
- *   that gain every IMX_CONTROL_PERIOD samples — */
+ *   that gain every IMX_CONTROL_PERIOD samples. Oversampled, the actors run
+ *   at the higher rate; a sensor hears the first of each frame's samples, which
+ *   is the signal at the rate itself, as nothing above it was ever in there — */
 
 typedef struct {
     TaudImxEquipment p;
@@ -941,6 +1011,7 @@ typedef struct {
     double env[IMX_DEQ_BANDS], actor[IMX_DEQ_BANDS], atk[IMX_DEQ_BANDS], rel[IMX_DEQ_BANDS];
     int live[IMX_DEQ_BANDS], nLive;
     int ctl;
+    TaudOversampler os;
     /* Readings for the meter, per band: the dynamic gain the actor applied
      * (signed, the span's extreme) and the loudest sense level, dB. */
     double gr[IMX_DEQ_BANDS], lvl[IMX_DEQ_BANDS];
@@ -971,9 +1042,13 @@ static void deq_set_act(ImxDeq *s, int i)
 static void deq_configure(ImxDeq *s, const TaudImxEquipment *p, double rate)
 {
     int i;
+    if (te_os_set(&s->os, p->u.deq.over)) {
+        for (i = 0; i < IMX_DEQ_BANDS; i++) te_bq_reset(&s->act[i]);
+        s->ctl = 0;
+    }
     s->p = *p;
     s->hasP = true;
-    s->rate = rate;
+    s->rate = rate * (1 << p->u.deq.over);      /* the actors' */
     s->nLive = 0;
     for (i = 0; i < IMX_DEQ_BANDS; i++) {
         const TaudImxDeqBand *b = &p->u.deq.b[i];
@@ -997,49 +1072,58 @@ static void deq_reset(ImxDeq *s)
         te_bq_reset(&s->sense[i]);
         s->env[i] = 0;
     }
+    te_os_reset(&s->os);
     s->ctl = 0;
     memset(s->gr, 0, sizeof s->gr);
     if (s->hasP) for (i = 0; i < s->nLive; i++) deq_set_act(s, s->live[i]);
 }
 
+/* One frame: `m` samples a channel, x[c * stride + j], at m times the rate. */
+static void deq_frame(ImxDeq *s, double *x, int stride, int m, int nch)
+{
+    int k, c, j;
+    if (s->ctl == 0) for (k = 0; k < s->nLive; k++) deq_set_act(s, s->live[k]);
+    s->ctl = s->ctl + 1 == IMX_CONTROL_PERIOD ? 0 : s->ctl + 1;
+    for (k = 0; k < s->nLive; k++) {
+        int i = s->live[k];
+        const TaudImxDeqBand *b = &s->p.u.deq.b[i];
+        double level = 0, levelDb, over, amt, target, cur;
+        bool away;
+        /* Sense on the band's INPUT: the bands run in series. */
+        for (c = 0; c < nch; c++) {
+            double sv = te_bq_run(&s->sense[i], c, x[c * stride]);
+            double a = sv < 0 ? -sv : sv;
+            if (a > level) level = a;
+        }
+        levelDb = level > 1e-6 ? 20 * js_log10(level) : -120;
+        if (levelDb > s->lvl[i]) s->lvl[i] = levelDb;
+        over = levelDb - b->threshDb;
+        amt = over > 0 ? over * (1 - 1 / (double)b->ratio) : 0;
+        if (amt > b->rangeDb) amt = b->rangeDb;
+        target = b->boost ? amt : -amt;
+        cur = s->env[i];
+        away = (target < 0 ? -target : target) > (cur < 0 ? -cur : cur);
+        s->env[i] = cur + (target - cur) * (away ? s->atk[i] : s->rel[i]);
+        {
+            /* The meter reads what the actor applies. */
+            double ev = s->env[i] * s->actor[i];
+            if ((ev < 0 ? -ev : ev) > (s->gr[i] < 0 ? -s->gr[i] : s->gr[i])) s->gr[i] = ev;
+        }
+        for (c = 0; c < nch; c++) for (j = 0; j < m; j++) x[c * stride + j] = te_bq_run(&s->act[i], c, x[c * stride + j]);
+    }
+}
+
 static void deq_process(ImxDeq *s, double *data, int stride, int n0, int n1, const ImxCtx *ctx)
 {
-    int nch = ctx->nch, n, k, c;
+    int nch = ctx->nch, n, k, c, m = 1 << s->os.log2;
+    double v[TE_MAX_BUS_CH * TE_OS_RATIO];
     if (s->nLive == 0) return;
     for (k = 0; k < IMX_DEQ_BANDS; k++) { s->gr[k] = 0; s->lvl[k] = -120; }
     for (n = n0; n < n1; n++) {
-        if (s->ctl == 0) for (k = 0; k < s->nLive; k++) deq_set_act(s, s->live[k]);
-        s->ctl = s->ctl + 1 == IMX_CONTROL_PERIOD ? 0 : s->ctl + 1;
-        for (k = 0; k < s->nLive; k++) {
-            int i = s->live[k];
-            const TaudImxDeqBand *b = &s->p.u.deq.b[i];
-            double level = 0, levelDb, over, amt, target, cur;
-            bool away;
-            /* Sense on the band's INPUT: the bands run in series. */
-            for (c = 0; c < nch; c++) {
-                double sv = te_bq_run(&s->sense[i], c, data[c * stride + n]);
-                double a = sv < 0 ? -sv : sv;
-                if (a > level) level = a;
-            }
-            levelDb = level > 1e-6 ? 20 * js_log10(level) : -120;
-            if (levelDb > s->lvl[i]) s->lvl[i] = levelDb;
-            over = levelDb - b->threshDb;
-            amt = over > 0 ? over * (1 - 1 / (double)b->ratio) : 0;
-            if (amt > b->rangeDb) amt = b->rangeDb;
-            target = b->boost ? amt : -amt;
-            cur = s->env[i];
-            away = (target < 0 ? -target : target) > (cur < 0 ? -cur : cur);
-            s->env[i] = cur + (target - cur) * (away ? s->atk[i] : s->rel[i]);
-            {
-                /* The meter reads what the actor applies. */
-                double ev = s->env[i] * s->actor[i];
-                if ((ev < 0 ? -ev : ev) > (s->gr[i] < 0 ? -s->gr[i] : s->gr[i])) s->gr[i] = ev;
-            }
-            for (c = 0; c < nch; c++) {
-                int j = c * stride + n;
-                data[j] = te_bq_run(&s->act[i], c, data[j]);
-            }
-        }
+        if (m == 1) { deq_frame(s, data + n, stride, 1, nch); continue; }
+        for (c = 0; c < nch; c++) te_os_up(&s->os, c, data[c * stride + n], v + c * TE_OS_RATIO);
+        deq_frame(s, v, TE_OS_RATIO, m, nch);
+        for (c = 0; c < nch; c++) data[c * stride + n] = te_os_down(&s->os, c, v + c * TE_OS_RATIO);
     }
 }
 
@@ -1176,7 +1260,7 @@ static void comp_configure(ImxComp *s, const TaudImxEquipment *p, double rate)
     split_configure(&s->xo, p->u.comp.xover, rate);
     for (k = 0; k < n; k++) {
         const TaudImxCompBand *b = &p->u.comp.b[k];
-        te_comp_configure(&s->comps[k], p->u.comp.detector, b->threshDb, b->ratio, b->attackMs,
+        te_comp_configure(&s->comps[k], p->u.comp.detector, p->u.comp.feedback, b->threshDb, b->ratio, b->attackMs,
                           b->releaseMs, b->kneeDb, b->makeupDb, rate);
     }
 }
@@ -1472,9 +1556,12 @@ typedef struct {
     int64_t phase[IMX_UNIS_MAX_VOICES], inc[IMX_UNIS_MAX_VOICES];
     double pan[IMX_UNIS_MAX_VOICES], pos[IMX_UNIS_MAX_VOICES];
     ImxLfo lfoD, lfoW;
+    ImxLfo lfoOD, lfoOW;        /* …of the centres the copies sit either side of */
     double xfade[4097];         /* sin²(π·i/4096) */
     bool oom;
-    double curCents, curWidth;  /* what the last control period set, for the meter */
+    /* What the last control period set, for the meter: detune (cents), width,
+     * and the two centres against the copies' positions. */
+    double cur[4];
 } ImxUnison;
 
 static void unis_init(ImxUnison *s, int nch, int rate)
@@ -1483,8 +1570,10 @@ static void unis_init(ImxUnison *s, int nch, int rate)
     memset(s, 0, sizeof *s);
     s->nch = nch;
     s->rate = rate;
-    lfo_init(&s->lfoD);
-    lfo_init(&s->lfoW);
+    lfo_init(&s->lfoD, 0x9e3779b9u);
+    lfo_init(&s->lfoW, 0x9e3779b9u);
+    lfo_init(&s->lfoOD, 0x7f4a7c15u);
+    lfo_init(&s->lfoOW, 0x3c6ef372u);
     for (i = 0; i <= 4096; i++) { double sn = js_sin((PI * i) / 4096); s->xfade[i] = sn * sn; }
 }
 
@@ -1532,6 +1621,8 @@ static void unis_configure(ImxUnison *s, const TaudImxEquipment *p, double rate)
     unison_positions(p->u.unis.voices, p->u.unis.spacing, s->pos);
     lfo_configure(&s->lfoD, &p->u.unis.detuneLfo);
     lfo_configure(&s->lfoW, &p->u.unis.widthLfo);
+    lfo_configure(&s->lfoOD, &p->u.unis.detuneOriginLfo);
+    lfo_configure(&s->lfoOW, &p->u.unis.widthOriginLfo);
     s->ctl = 0;
 }
 
@@ -1544,6 +1635,8 @@ static void unis_reset(ImxUnison *s)
     for (k = 0; k < IMX_UNIS_MAX_VOICES; k++) s->phase[k] = (int64_t)floor((k * TWO32) / IMX_UNIS_MAX_VOICES);
     lfo_reset(&s->lfoD);
     lfo_reset(&s->lfoW);
+    lfo_reset(&s->lfoOD);
+    lfo_reset(&s->lfoOW);
     s->ctl = 0;
 }
 
@@ -1551,12 +1644,21 @@ static void unis_retrigger(ImxUnison *s)
 {
     if (s->p.u.unis.detuneLfo.retrigger) lfo_retrigger(&s->lfoD);
     if (s->p.u.unis.widthLfo.retrigger) lfo_retrigger(&s->lfoW);
+    if (s->p.u.unis.detuneOriginLfo.retrigger) lfo_retrigger(&s->lfoOD);
+    if (s->p.u.unis.widthOriginLfo.retrigger) lfo_retrigger(&s->lfoOW);
+}
+
+static void unis_tempo(ImxUnison *s, int bpm)
+{
+    lfo_tempo(&s->lfoD, bpm, s->rate); lfo_tempo(&s->lfoW, bpm, s->rate);
+    lfo_tempo(&s->lfoOD, bpm, s->rate); lfo_tempo(&s->lfoOW, bpm, s->rate);
 }
 
 static void unis_skip(ImxUnison *s, int frames, const ImxCtx *ctx)
 {
-    lfo_tempo(&s->lfoD, ctx->bpm, s->rate); lfo_tempo(&s->lfoW, ctx->bpm, s->rate);
+    unis_tempo(s, ctx->bpm);
     lfo_skip(&s->lfoD, frames); lfo_skip(&s->lfoW, frames);
+    lfo_skip(&s->lfoOD, frames); lfo_skip(&s->lfoOW, frames);
 }
 
 static void unis_control(ImxUnison *s)
@@ -1565,17 +1667,20 @@ static void unis_control(ImxUnison *s)
     int nv = p->u.unis.voices, k;
     double dl = lfo_value(&s->lfoD) * p->u.unis.detuneLfo.depth;
     double wl = lfo_value(&s->lfoW) * p->u.unis.widthLfo.depth;
+    /* The centre each set of copies sits either side of, against their
+     * positions: 1 is where the outermost copy rests. */
+    double od = lfo_value(&s->lfoOD) * p->u.unis.detuneOriginLfo.depth;
+    double ow = lfo_value(&s->lfoOW) * p->u.unis.widthOriginLfo.depth;
     double cents = p->u.unis.detune * (1 + dl);
     double width = p->u.unis.width * (1 + wl);
     cents = cents < 0 ? 0 : cents > 100 ? 100 : cents;
     width = width < 0 ? 0 : width > 1 ? 1 : width;
-    s->curCents = cents;
-    s->curWidth = width;
+    s->cur[0] = cents; s->cur[1] = width; s->cur[2] = od; s->cur[3] = ow;
     for (k = 0; k < nv; k++) {
-        double r = js_pow(2, (s->pos[k] * cents) / 1200);
+        double r = js_pow(2, ((s->pos[k] + od) * cents) / 1200), pan = (s->pos[k] + ow) * width;
         /* (1 − r) samples per sample across a window of `win`, as a U32 phase. */
         s->inc[k] = (int64_t)js_round(((1 - r) * TWO32) / s->win);
-        s->pan[k] = s->pos[k] * width;
+        s->pan[k] = pan < -1 ? -1 : pan > 1 ? 1 : pan;      /* no further than the side */
     }
 }
 
@@ -1594,8 +1699,7 @@ static void unis_process(ImxUnison *s, double *data, int stride, int n0, int n1,
     double norm = 1 / sqrt((double)nv);
     bool stereo = ctx->stereo && nch == 2;
     if (ctx->dry > 0) copy_span(data, ctx->dryBuf, nch, stride, n0, n1);
-    lfo_tempo(&s->lfoD, ctx->bpm, s->rate);
-    lfo_tempo(&s->lfoW, ctx->bpm, s->rate);
+    unis_tempo(s, ctx->bpm);
     if (s->oom) return;
     for (n = n0; n < n1; n++) {
         int w;
@@ -1603,6 +1707,8 @@ static void unis_process(ImxUnison *s, double *data, int stride, int n0, int n1,
         s->ctl = s->ctl + 1 == IMX_CONTROL_PERIOD ? 0 : s->ctl + 1;
         lfo_step(&s->lfoD);
         lfo_step(&s->lfoW);
+        lfo_step(&s->lfoOD);
+        lfo_step(&s->lfoOW);
         w = s->w;
         for (c = 0; c < nch; c++) buf[c * len + w] = data[c * stride + n];
         if (stereo) {
@@ -1642,9 +1748,13 @@ static void unis_process(ImxUnison *s, double *data, int stride, int n0, int n1,
     mix_dry(data, ctx->dryBuf, nch, stride, n0, n1, ctx->dry);
 }
 
-/* — reverb: an eight-line feedback delay network, Householder matrix, a
- *   damping one-pole in every line, four Schroeder all-passes of input
- *   diffusion and a pre-delay — */
+/* — reverb: an eight-line feedback delay network, Householder matrix, four
+ *   Schroeder all-passes of input diffusion and a pre-delay. What each line
+ *   loses a pass is the decay: one gain for its length and — the decay split
+ *   into bands — a high shelf at each crossover that turns it into the next
+ *   band's, so every line fades every band at the band's own rate; then the
+ *   dampings, a one-pole at the top and one at the bottom, the same in every
+ *   line whatever its length — */
 
 static const int VERB_LINES[8] = { 2473, 2767, 3217, 3557, 3907, 4127, 4639, 4999 };
 static const int VERB_DIFFUSERS[4] = { 245, 371, 479, 605 };
@@ -1656,6 +1766,10 @@ typedef struct {
     double *lines[8];
     int lineLen[8], lens[8], pos[8];
     double g[8], z[8], damp;
+    bool dampOn, lowOn;
+    double zl[8], lowDamp;
+    int nTone;                  /* crossovers in use */
+    TaudBiquad tone[8][IMX_VERB_MAX_BANDS - 1];
     double *diff[2][4];
     int diffLen[2][4], dpos[2][4];
     double *pre;
@@ -1672,10 +1786,55 @@ static void verb_free(ImxVerb *s)
     s->pre = NULL;
 }
 
+/* A line's gain in band 0 and its shelves, for `len` samples a pass. Shelves
+ * of very different heights whose crossovers nearly touch can add up, between
+ * the bands, to more than any band asks for — and a pass that gains never
+ * ends. So the line is turned down by what it exceeds its slowest band by, over
+ * a sixth-octave grid (`grid`, the warped frequencies): nothing at all for
+ * bands that leave each other room. */
+#define VERB_GRID_LOW 0.25      /* Hz: crossovers go down to 20, their skirts far below */
+#define VERB_GRID_MAX 128
+static int verb_grid(double *grid, double rate)
+{
+    int j;
+    for (j = 0; j < VERB_GRID_MAX; j++) {
+        double f = VERB_GRID_LOW * js_pow(2, j / 6.0);
+        if (f >= 0.49 * rate) break;
+        grid[j] = js_tan((PI * f) / rate);
+    }
+    return j;
+}
+
+static void verb_tone(ImxVerb *s, int i, int len, const TaudImxEquipment *p, double rate, const double *grid, int nGrid)
+{
+    int n = p->u.verb.n, c, j;
+    double db = (-60.0 * len) / (p->u.verb.decay * rate);
+    double first = db / p->u.verb.time[0], most = first, over = 1;
+    double r[IMX_VERB_MAX_BANDS - 1], corner[IMX_VERB_MAX_BANDS - 1];
+    for (c = 0; c < n - 1; c++) {
+        double here = db / p->u.verb.time[c], next = db / p->u.verb.time[c + 1];
+        if (c >= s->nTone) te_bq_reset(&s->tone[i][c]);
+        te_bq_high_shelf(&s->tone[i][c], p->u.verb.xover[c], next - here, SQRT1_2, rate);
+        r[c] = te_db_to_gain(next - here);
+        corner[c] = js_tan((PI * p->u.verb.xover[c]) / rate);
+        if (next > most) most = next;
+    }
+    for (j = 0; j < nGrid; j++) {
+        double t = grid[j], g2 = te_db_to_gain(2 * (first - most));
+        for (c = 0; c < n - 1; c++) {
+            /* |shelf|² = r(1 + r·x²)/(r + x²), x the warped frequency squared. */
+            double x = (t / corner[c]) * (t / corner[c]);
+            g2 *= (r[c] * (1 + r[c] * x * x)) / (r[c] + x * x);
+        }
+        if (g2 > over) over = g2;
+    }
+    s->g[i] = te_db_to_gain(first) / sqrt(over);
+}
+
 static void verb_configure(ImxVerb *s, const TaudImxEquipment *p, double rate)
 {
-    int i, c;
-    double scale;
+    int i, c, nGrid = 0;
+    double scale, grid[VERB_GRID_MAX];
     s->ins = s->nch == 2 ? 2 : 1;
     if ((int)rate != s->rate || !s->allocated) {
         verb_free(s);
@@ -1700,14 +1859,22 @@ static void verb_configure(ImxVerb *s, const TaudImxEquipment *p, double rate)
         if (s->pre == NULL) s->oom = true;
     }
     scale = (0.15 + 0.85 * p->u.verb.size) * (rate / 48000);
+    if (p->u.verb.n > 1) nGrid = verb_grid(grid, rate);
     for (i = 0; i < 8; i++) {
         int len = (int)js_round(VERB_LINES[i] * scale);
         if (len > s->lineLen[i] - 1) len = s->lineLen[i] - 1;
         if (len < 16) len = 16;
         s->lens[i] = len;
-        s->g[i] = js_pow(10, (-3 * len) / (p->u.verb.decay * rate));
+        if (p->u.verb.n == 1) s->g[i] = js_pow(10, (-3 * len) / (p->u.verb.decay * rate));
+        else verb_tone(s, i, len, p, rate, grid, nGrid);
         if (s->pos[i] >= s->lineLen[i]) s->pos[i] = 0;
     }
+    s->nTone = p->u.verb.n - 1;
+    if (p->u.verb.dampOn && !s->dampOn) memset(s->z, 0, sizeof s->z);
+    if (p->u.verb.lowDampOn && !s->lowOn) memset(s->zl, 0, sizeof s->zl);
+    s->dampOn = p->u.verb.dampOn;
+    s->lowOn = p->u.verb.lowDampOn;
+    s->lowDamp = 1 - js_exp((-2 * PI * p->u.verb.lowDamping) / rate);
     s->damp = 1 - js_exp((-2 * PI * p->u.verb.damping) / rate);
     /* Pre-delay in whole samples, from 16.16 seconds: floor(P·fs / 2^16). */
     s->preD = (int)floor(((double)p->u.verb.preDelay * rate) / FX16);
@@ -1726,7 +1893,8 @@ static void verb_reset(ImxVerb *s)
 {
     int i, c;
     if (!s->allocated || s->oom) return;
-    for (i = 0; i < 8; i++) { memset(s->lines[i], 0, sizeof(double) * (size_t)s->lineLen[i]); s->pos[i] = 0; s->z[i] = 0; }
+    for (i = 0; i < 8; i++) { memset(s->lines[i], 0, sizeof(double) * (size_t)s->lineLen[i]); s->pos[i] = 0; s->z[i] = s->zl[i] = 0; }
+    for (i = 0; i < 8; i++) for (c = 0; c < IMX_VERB_MAX_BANDS - 1; c++) te_bq_reset(&s->tone[i][c]);
     for (c = 0; c < s->ins; c++) {
         for (i = 0; i < 4; i++) {
             memset(s->diff[c][i], 0, sizeof(double) * (size_t)s->diffLen[c][i]);
@@ -1755,7 +1923,7 @@ static double verb_diffuse(ImxVerb *s, int c, double x)
 static void verb_process(ImxVerb *s, double *data, int stride, int n0, int n1, const ImxCtx *ctx)
 {
     int nch = ctx->nch, n, i, c;
-    bool stereo = s->ins == 2;
+    bool stereo = s->ins == 2, classic = s->dampOn && !s->lowOn && s->nTone == 0;
     int preLen = s->preLen, preD = s->preD;
     double damp = s->damp;
     if (ctx->dry > 0) copy_span(data, ctx->dryBuf, nch, stride, n0, n1);
@@ -1784,8 +1952,16 @@ static void verb_process(ImxVerb *s, double *data, int stride, int n0, int n1, c
             if (r < 0) r += s->lineLen[i];
             v = line[r];
             s->o[i] = v;
-            s->z[i] += (v - s->z[i]) * damp;
-            s->f[i] = s->z[i] * s->g[i];
+            if (classic) {
+                s->z[i] += (v - s->z[i]) * damp;
+                s->f[i] = s->z[i] * s->g[i];
+            } else {
+                if (s->dampOn) { s->z[i] += (v - s->z[i]) * damp; v = s->z[i]; }
+                if (s->lowOn) { s->zl[i] += (v - s->zl[i]) * s->lowDamp; v -= s->zl[i]; }
+                v *= s->g[i];
+                for (c = 0; c < s->nTone; c++) v = te_bq_run(&s->tone[i][c], 0, v);
+                s->f[i] = v;
+            }
             sum += s->f[i];
         }
         /* Householder (I − (2/8)·11ᵀ), written back with the input. */
@@ -2879,15 +3055,15 @@ void te_imx_chain_read_gr(const TaudImxChain *c, TaudImxGr *out)
     }
 }
 
-/* The unison's live detune (cents) and width while it is in the chain. */
-bool te_imx_chain_unison_now(const TaudImxChain *c, double *cents, double *width)
+/* The unison as its LFOs have it while it is in the chain: detune (cents),
+ * width, and the two centres. */
+bool te_imx_chain_unison_now(const TaudImxChain *c, double out[4])
 {
     int i;
     for (i = 0; i < c->nActive; i++) {
         if (c->active[i] == IMX_UNIS && c->stage[IMX_UNIS] != NULL) {
             const ImxUnison *s = (const ImxUnison *)c->stage[IMX_UNIS];
-            *cents = s->curCents;
-            *width = s->curWidth;
+            memcpy(out, s->cur, sizeof s->cur);
             return true;
         }
     }

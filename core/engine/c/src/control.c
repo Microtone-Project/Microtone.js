@@ -371,7 +371,7 @@ void te_mod_update(TaudEngine *e, TaudVoice *v)
     const TaudInstMod *m = &e->instMod[v->instrumentId & 0x3ff];
     double pitch = 0, vib = 0, hz = 0, cB = 0, lin = 0, pan = 0, cut = 0, res = 0;
     int vi, k;
-    bool fx = te_fx_voice(e, v), routes = m->routes && is_sampler(v);   /* an effector's own part, for any voice */
+    bool fx = te_fx_voice(e, v), routes = m->routes && is_sampler(v);   /* an articulation's own part, for any voice */
     if (!routes && !fx) { if (v->ctlOn) clear_routes(v); return; }
     vi = lane_of(e, v);
     for (k = 0; routes && k < m->count; k++) {

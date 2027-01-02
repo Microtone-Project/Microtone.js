@@ -401,7 +401,7 @@ export function mirrorPanByte(az) {
 /**
  * Effective azimuth of a voice: its own angle plus the note-pan offset, the pan
  * envelope's offset, the instrument's random pan swing and pitch-pan offset,
- * the panbrello LFO and what the lane's controllers and effectors make of it —
+ * the panbrello LFO and what the lane's controllers and articulations make of it —
  * the surround twin of the stereo path's pan sum, wrapping where that one
  * clamps. So a Y that sweeps a stereo song across the front arc sweeps a
  * surround song along the same arc, and keeps turning past its ends.
@@ -420,7 +420,7 @@ export function voiceAzimuth(voice) {
 /**
  * Effective STEREO pan of a voice: the lane and note axes, the pan
  * envelope's offset, the instrument's random pan swing and pitch-pan offset,
- * the panbrello LFO and what the lane's controllers and effectors make of it,
+ * the panbrello LFO and what the lane's controllers and articulations make of it,
  * clamped to the byte the equal-energy law takes. The twin of voiceAzimuth
  * above, and the ONE place that sum is written — the meters used to keep their
  * own copy of it and quietly lost the pan swing (item 155).
@@ -454,7 +454,7 @@ export function voiceElevation(voice) {
 
 /** A voice's share of the lane's output, as the mixer weights it. */
 function displayWeight(v) {
-  if (v.fxKey) return 0.0; // an effector's key: its notes sound for it
+  if (v.fxKey) return 0.0; // an articulation's key: its notes sound for it
   const env = v.hasVolEnv ? v.envVolMix : 1.0;
   return env * v.fadeoutMix * v.currentMixVolume * v.layerMixGain *
     ((255 - v.fader) / 255.0);
@@ -482,7 +482,7 @@ function forEachSoundingLayer(ts, vi, voice, fn) {
 }
 
 /** The voice that speaks for lane `vi`'s loudness: its own, or, where that is an
- *  effector's silent key, the loudest of the notes it plays — null when none of
+ *  articulation's silent key, the loudest of the notes it plays — null when none of
  *  them sounds. The engine's own is te_display_voice. */
 export function displayVoice(ts, vi, voice) {
   if (!voice.fxKey) return voice;

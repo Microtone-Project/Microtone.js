@@ -165,7 +165,7 @@ export function dragGrip({ index, count, rowSel = "tr", title = "", onMove }) {
   // The keyboard half: ↑ ↓ on the focused grip are what the ▲ ▼ buttons were.
   grip.addEventListener("keydown", (e) => {
     const dir = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-    if (!dir || active || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!dir || active || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     const to = index + dir;
     if (to >= 0 && to < count) onMove(index, to, "key");

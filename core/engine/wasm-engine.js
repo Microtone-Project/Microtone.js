@@ -47,7 +47,7 @@ const WASM_NO_BYTES = new Uint8Array(0);
 // AN_READOUT of taud_internal.h): flat arrays of doubles.
 const MM_R_FRAMES = 0, MM_R_COMP_GR = 1, MM_R_LIM_GR = 2, MM_R_SUM_Z = 3, MM_R_PEAK = 5;
 const MM_R_TRUE_PEAK = 9, MM_R_MEAN_SQUARE = 13, MM_R_CLIP = 17, MM_R_AP_PEAK = 21, MM_R_AP_SUM_SQ = 23;
-const MM_R_BIT_DEPTH = 25, MM_R_HIST_SPAN = 26, MM_R_SPEC_WRITE = 27, MM_R_BITS = 28, MM_R_BUCKETS = 36;
+const MM_R_BIT_DEPTH = 25, MM_R_HIST_SPAN = 26, MM_R_SPEC_WRITE = 27, MM_R_BITS = 28, MM_R_COMP_LVL = 36, MM_R_BUCKETS = 37;
 const MM_READOUT = MM_R_BUCKETS + HIST_BUCKETS;
 const AN_READOUT = 7 + 4 * ANALYSIS_MAX_METERS;
 
@@ -88,6 +88,7 @@ export function readMasterMeterReadout(buf, p, rings, pairs, out) {
   out.frames = r[MM_R_FRAMES];
   out.compGrDb = r[MM_R_COMP_GR];
   out.limGrDb = r[MM_R_LIM_GR];
+  out.compLvlDb = r[MM_R_COMP_LVL];
   for (let s = 0; s < TAP_STAGES; s++) {
     out.sumZ[s] = r[MM_R_SUM_Z + s];
     out.apPeak[s] = r[MM_R_AP_PEAK + s];
@@ -649,11 +650,11 @@ export class WasmTaudEngine {
     if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
   }
 
-  /** The project's effectors, the commands a … z: the whole `PEfc` payload (file
+  /** The project's articulations, the commands a … z: the whole `PEfc` payload (file
    *  format §9.26), or null / empty for none. */
-  setEffectors(bytes) {
+  setArticulations(bytes) {
     const n = bytes ? bytes.length : 0;
-    this._x.tw_set_effectors(this._e, n > 0 ? this._put(bytes) : 0, n);
+    this._x.tw_set_articulations(this._e, n > 0 ? this._put(bytes) : 0, n);
     if (this._x.tw_oom(this._e)) throw new Error("taud engine: out of memory");
   }
 
@@ -840,10 +841,10 @@ export class WasmTaudEngine {
     this._x.tw_jam_note(this._e, vi, note, inst, audition ? 1 : 0);
   }
 
-  /** An audition through effector `letter` (0…25), with an argument; `vol` −1 is
+  /** An audition through articulation `letter` (0…25), with an argument; `vol` −1 is
    *  the instrument's own volume. A letter that is none plays the note plain. */
-  jamEffector(ph, vi, note, inst, letter, arg = 0, vol = -1) {
-    this._x.tw_jam_effector(this._e, vi, note, inst, vol, letter, arg);
+  jamArticulation(ph, vi, note, inst, letter, arg = 0, vol = -1) {
+    this._x.tw_jam_articulation(this._e, vi, note, inst, vol, letter, arg);
   }
 
   /** Preview the EXACT pooled sample `spec` names on voice `vi`:

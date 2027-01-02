@@ -330,7 +330,7 @@ struct TaudMasterMeter {
     float pair[MM_STAGES][MM_SPEC_FRAMES * 2];
     int specWrite;
     int frames;
-    double compGrDb, limGrDb;
+    double compGrDb, limGrDb, compLvlDb;
 };
 
 static int codes_for(double sec, double rate)
@@ -364,6 +364,7 @@ void te_master_meter_reset_all(TaudMasterMeter *t)
     t->frames = 0;
     t->compGrDb = 0;
     t->limGrDb = 0;
+    t->compLvlDb = -120;
 }
 
 void te_master_meter_free(TaudMasterMeter *t)
@@ -580,6 +581,7 @@ void te_master_meter_drain(TaudMasterMeter *t, double *out)
     out[MM_R_FRAMES] = t->frames;
     out[MM_R_COMP_GR] = t->compGrDb;
     out[MM_R_LIM_GR] = t->limGrDb;
+    out[MM_R_COMP_LVL] = t->compLvlDb;
     for (s = 0; s < MM_STAGES; s++) {
         out[MM_R_SUM_Z + s] = t->sumZ[s];
         for (c = 0; c < 2; c++) {
@@ -608,6 +610,7 @@ void te_master_meter_drain(TaudMasterMeter *t, double *out)
     t->frames = 0;
     t->compGrDb = 0;
     t->limGrDb = 0;
+    t->compLvlDb = -120;
 }
 
 void te_master_meter_set_span(TaudMasterMeter *t, int span)
@@ -633,9 +636,13 @@ void te_meters_after_render(TaudEngine *e)
                            e->mixLeft, e->mixRight, frames);
     }
     if (mm != NULL) {
+        /* The extremes of the interval, which holds several spans. */
+        double comp = te_master_chain_comp_gr(e->mastering), lim = te_master_chain_lim_gr(e->mastering);
+        double lvl = te_master_chain_comp_lvl(e->mastering);
         te_master_meter_push(mm, MM_TAP_POST, e->mixLeft, e->mixRight, frames);
-        mm->compGrDb = te_master_chain_comp_gr(e->mastering);
-        mm->limGrDb = te_master_chain_lim_gr(e->mastering);
+        if (comp < mm->compGrDb) mm->compGrDb = comp;
+        if (lim < mm->limGrDb) mm->limGrDb = lim;
+        if (lvl > mm->compLvlDb) mm->compLvlDb = lvl;
     }
 }
 
@@ -674,6 +681,7 @@ void te_fill_meters(TaudEngine *e, float *f)
         f[SNAP_MM_FRAMES] = 0;
         f[SNAP_MM_COMP_GR] = 0;
         f[SNAP_MM_LIM_GR] = 0;
+        f[SNAP_MM_COMP_LVL] = -120;
         f[SNAP_MM_HIST_TOTAL] = 0;
         f[SNAP_MM_SPEC_WRITE] = 0;
         f[SNAP_MM_HIST_DEPTH] = 0;
@@ -688,6 +696,7 @@ void te_fill_meters(TaudEngine *e, float *f)
         f[SNAP_MM_FRAMES] = (float)r[MM_R_FRAMES];
         f[SNAP_MM_COMP_GR] = (float)r[MM_R_COMP_GR];
         f[SNAP_MM_LIM_GR] = (float)r[MM_R_LIM_GR];
+        f[SNAP_MM_COMP_LVL] = (float)r[MM_R_COMP_LVL];
         for (s = 0; s < MM_STAGES; s++) {
             float *o = f + SNAP_MM_BASE + s * SNAP_MM_STAGE_STRIDE;
             o[SNAP_MM_SUM_Z] = (float)r[MM_R_SUM_Z + s];

@@ -60,7 +60,7 @@ export function showAbout() {
       <a href="docs.html#patchnotes" target="_blank" rel="noopener">${esc(t("about.patchNotes"))}</a> ·
       <a href="${ABOUT_PAGE}" target="_blank" rel="noopener">${esc(t("about.why"))}</a> ·
       <a data-touch>Microtone Touch</a> ·
-      <a href="https://github.com/curioustorvald/Microtone.js" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/Microtone-Project/Microtone" target="_blank" rel="noopener">GitHub</a> ·
       <a href="https://bsky.app/profile/did:plc:3enk4wk6acr23segkntcdzzc" target="_blank" rel="noopener">Bluesky</a>
     </p>
     <h4>${esc(t(desktop ? "about.supportHeadDesktop" : "about.supportHead"))}</h4>

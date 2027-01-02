@@ -28,7 +28,7 @@ import { BTN_ICON, ICON, icon } from "../../microtone-worker/src/ui/icons.js";
 import { renderMarkdown } from "../../microtone-worker/core/docs/markdown.js";
 import { pitchTablePresets, ANCHOR_NOTE } from "../../microtone-worker/core/tuning/pitchtables.js";
 
-const THEMES = ["dark", "dim", "light", "warmth", "airy"];
+const THEMES = ["dark", "dim", "light", "warmth", "airy", "ember"];
 const $ = (sel, root = document) => root.querySelector(sel);
 
 /** An element with a class and text — the page's one DOM helper. */
@@ -834,7 +834,7 @@ async function main() {
   for (const b of document.querySelectorAll("[data-theme-pick]")) {
     b.addEventListener("click", () => setTheme(b.dataset.themePick));
   }
-  setTheme(THEMES.includes(theme()) ? theme() : "dim");
+  setTheme(THEMES.includes(theme()) ? theme() : "ember");
 
   // The contents follow the reading position.
   const links = new Map([...document.querySelectorAll(".ds-nav > a")].map((a) => [a.hash.slice(1), a]));

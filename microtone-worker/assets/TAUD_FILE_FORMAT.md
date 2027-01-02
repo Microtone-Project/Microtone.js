@@ -1343,7 +1343,7 @@ Nothing in Project Data is required to play a song correctly, with ten exception
 - `IRel`, because it is the sounds a note makes as it is let go ([§9.22](#9-22-irel-release-triggers)).
 - `ILup`, because it is the loops a sample plays ([§9.23](#9-23-ilup-sample-loops)): a reader without it plays the one loop the sixteen-bit fields keep, and a sample longer than 65535 frames cut short.
 - `IMod`, because it is which of an instrument's sounds play under the lane's controllers, and what those controllers move ([§9.25](#9-25-imod-lane-controllers)).
-- `PEfc`, because it is what the commands `a`…`z` play ([§9.26](#9-26-pefc-effectors)).
+- `PEfc`, because it is what the commands `a`…`z` play ([§9.26](#9-26-pefc-articulations)).
 
 Everything else is naming, display and editor state — including `INtn` ([§9.20](#9-20-intn-instrument-notations)) and `sLan` ([§9.19](#9-19-slan-lane-settings)), which only change how notes are shown and typed, `sEdt` ([§9.21](#9-21-sedt-song-editor-state)), the editor's marker, transport reading and per-cue row highlights, `PKey` ([§9.13](#9-13-pkey-project-keymap)), which decides which key on a typing keyboard sounds which degree and so cannot reach playback at all, and `PMtf` ([§9.14](#9-14-pmtf-motif-source)), the program a project was built from.
 
@@ -1559,9 +1559,10 @@ A song whose chain is the untouched default **SHOULD** contribute no entry, and 
 | 9 | `Byte[3]` | **RESERVED** |
 | 12 | `F32` | High-pass corner, Hz — 10…500 |
 | 16 | `U8` | Equaliser flags: bit 0 = enabled |
-| 17 | `Byte[3]` | **RESERVED** |
+| 17 | `U8` | Equaliser **oversampling**, 0…3: it runs at 2^*n* times the sample rate (0, its own). A reader that does not know the field runs it at its own, and differs in the top octave alone |
+| 18 | `Byte[2]` | **RESERVED** |
 | 20 | `Band × 4` | Four 16-byte band records, below |
-| 84 | `U8` | Compressor flags: bit 0 = enabled, bit 1 = RMS detector (clear = peak) |
+| 84 | `U8` | Compressor flags: bit 0 = enabled, bit 1 = RMS detector (clear = peak), bit 2 = **feedback** (the detector reads the output; clear = feed-forward). A reader that does not know bit 2 settles on the same curve, later |
 | 85 | `Byte[3]` | **RESERVED** |
 | 88 | `F32` | Threshold, dBFS — −60…0 |
 | 92 | `F32` | Ratio — 1…20 |
@@ -1614,7 +1615,7 @@ A file **SHOULD** hold at most one `PMtf`. An editor that does not build Motif p
 
 ### 9.15 `IMix` — instrument mixing chains
 
-The **mixing chains** an instrument's voices pass through before they join the master: a harmonic filter, equalisers, dynamics, an expander or gate, a transient shaper, a saturator, a unison, a tape delay, a reverb, a limiter and a mix tool, in a fixed order. Their behaviour is specified in full in the **Engine Specification** §12.4; this section is the byte layout.
+The **mixing chains** — *effect racks* in Microtone's own windows — an instrument's voices pass through before they join the master: a harmonic filter, equalisers, dynamics, an expander or gate, a transient shaper, a saturator, a unison, a tape delay, a reverb, a limiter and a mix tool, in a fixed order. Their behaviour is specified in full in the **Engine Specification** §12.4; this section is the byte layout.
 
 Instrument-scoped (the `I` prefix), so a `.tsii` bank carries the chains of its instruments. An instrument names its chain in **byte 255** of its record ([§7.1](#7-1-byte-map)); 0 there means it has none. Two or more instruments **MAY** name the same block: they then share its **settings**, and the block's **mode** says whether they share its **bus**. In **separate** mode each runs its **own** instance of the chain; in **bus** mode their voices sum into **one** bus and the chain runs once over the sum (Engine Specification §12.4). Like `sMst`, this section is one a conforming *player* **MUST** honour ([§9.8](#9-8-reading-project-data-on-a-device-that-ignores-it)). The blocks' names, which a player never needs, are `IMcn`'s ([§9.16](#9-16-imcn-mixing-chain-names)).
 
@@ -1633,7 +1634,7 @@ Every payload begins with four **common bytes**:
 
 | Offset | Type | Field |
 |---|---|---|
-| +0 | `U8` | `0b bf00 vvvv` — `b` the equipment is **bypassed**, `f` its panel is **folded** in an editor (below), `vvvv` the payload version (0 for every payload defined here) |
+| +0 | `U8` | `0b bf00 vvvv` — `b` the equipment is **bypassed**, `f` its panel is **folded** in an editor (below), `vvvv` the payload version: 0, but for the unison and the reverb, which have a version 1 too (below) |
 | +1 | `U8` | **Dry amount**, 0…255: 0 is all wet, 255 all dry. **MUST** be 0 for equipment that has no wet/dry (below) |
 | +2 | `U16` | **RESERVED** |
 
@@ -1696,7 +1697,8 @@ The recipe is how an editor wrote the gains, so that it can show them again as t
 | Offset | Type | Field |
 |---|---|---|
 | +4 | `U8` | Band count *k*, 0…8 |
-| +5 | `Byte[3]` | **RESERVED** |
+| +5 | `U8` | **Oversampling**, 0…3: the equaliser runs at 2^*n* times the sample rate |
+| +6 | `Byte[2]` | **RESERVED** |
 | +8 | `Band × k` | 16 bytes each: `U8` flags (bit 0 = enabled), `U8` shape, `U8` slope, `U8` **RESERVED**, `F32` frequency (Hz, 20…20000), `F32` gain (dB, −24…+24), `F32` Q (0.1…18) |
 
 Shapes: 0 high-pass (low cut), 1 low shelf, 2 bell, 3 high shelf, 4 low-pass (high cut), 5 notch. The slope is the cut shapes' alone — *s* gives (*s* + 1) × 12 dB per octave, *s* = 0…3 — and **MUST** be 0 on every other shape.
@@ -1707,7 +1709,8 @@ Shapes: 0 high-pass (low cut), 1 low shelf, 2 bell, 3 high shelf, 4 low-pass (hi
 |---|---|---|
 | +4 | `U8` | Band count *k*, 1…6 — one band is an ordinary compressor |
 | +5 | `U8` | Detector — 0 peak, 1 RMS |
-| +6 | `U16` | **RESERVED** |
+| +6 | `U8` | Flags: bit 0 **feedback** (every band's detector reads that band's output; clear, feed-forward, its input) |
+| +7 | `U8` | **RESERVED** |
 | +8 | `F32 × (k − 1)` | Crossover frequencies, Hz, 20…20000, **strictly ascending** |
 | … | `Band × k` | 28 bytes each: `U8` flags (bit 0 = enabled), `Byte[3]` **RESERVED**, `F32` threshold (dBFS, −60…0), `F32` ratio (1…20), `F32` attack (ms, 0.1…300), `F32` release (ms, 5…3000), `F32` knee (dB, 0…24), `F32` make-up (dB, −12…+24) |
 
@@ -1724,10 +1727,11 @@ Shapes: 0 high-pass (low cut), 1 low shelf, 2 bell, 3 high shelf, 4 low-pass (hi
 
 | Offset | Type | Field |
 |---|---|---|
-| +4 | `Byte[4]` | **RESERVED** |
+| +4 | `U8` | **Oversampling**, 0…3, as the equalisers' |
+| +5 | `Byte[3]` | **RESERVED** |
 | +8 | `Band × 6` | 48 bytes each, below |
 
-Band 0 is a low shelf, band 1 a high shelf, bands 2…5 bells. Each band is a **sensor**, which hears the level, and an **actor**, the filter that moves ([Engine Spec §12.4](TAUD_ENGINE_SPEC.md)). Each band: `U8` flags — bit 0 enabled, bit 1 **unlinked** (the sensor listens to a range of its own), bit 2 **boost** (it rises above the threshold; clear, it cuts) — `Byte[3]` **RESERVED**, then `F32` × 11: actor frequency (Hz, 20…20000), actor Q (0.1…18), static gain (dB, −24…+24), sensor frequency, sensor Q, threshold (dBFS, −60…0), ratio (1…20), attack (ms, 0.1…300), release (ms, 5…3000), range (dB, 0…24), **actor gain** (dB, −24…+24: the actor applies the dynamic gain × 10^(actor gain ÷ 20); 0 = as computed). A band that is **not** unlinked **MUST** carry its actor frequency and Q in the sensor fields.
+Band 0 is a low shelf, band 1 a high shelf, bands 2…5 bells. Each band is a **sidechain**, which hears the level, and an **actor**, the filter that moves ([Engine Spec §12.4](TAUD_ENGINE_SPEC.md)). Each band: `U8` flags — bit 0 enabled, bit 1 **unlinked** (the sidechain listens to a range of its own), bit 2 **boost** (it rises above the threshold; clear, it cuts) — `Byte[3]` **RESERVED**, then `F32` × 11: actor frequency (Hz, 20…20000), actor Q (0.1…18), static gain (dB, −24…+24), sidechain frequency, sidechain Q, threshold (dBFS, −60…0), ratio (1…20), attack (ms, 0.1…300), release (ms, 5…3000), range (dB, 0…24), **actor gain** (dB, −24…+24: the actor applies the dynamic gain × 10^(actor gain ÷ 20); 0 = as computed). A band that is **not** unlinked **MUST** carry its actor frequency and Q in the sidechain fields.
 
 **`satu` — saturator** (24 bytes; wet/dry)
 
@@ -1740,7 +1744,7 @@ Band 0 is a low shelf, band 1 a high shelf, bands 2…5 bells. Each band is a **
 | +16 | `F32` | Output trim, dB — −24…+24 |
 | +20 | `F32` | Bias — −1…+1 |
 
-**`unis` — unison** (44 bytes; wet/dry)
+**`unis` — unison** (44 bytes, or 68 at version 1; wet/dry)
 
 | Offset | Type | Field |
 |---|---|---|
@@ -1751,18 +1755,29 @@ Band 0 is a low shelf, band 1 a high shelf, bands 2…5 bells. Each band is a **
 | +16 | `F32` | Voice spacing — 0 uniform … 1 bell; meaningless below four voices |
 | +20 | `LFO` | The detune's LFO, 12 bytes |
 | +32 | `LFO` | The width's LFO, 12 bytes |
+| +44 | `LFO` | Version 1: the LFO of the detune's **origin**, the pitch the copies sit either side of, 12 bytes |
+| +56 | `LFO` | Version 1: the LFO of the width's origin, 12 bytes |
+
+At version 0 both origins stand still in the middle. A writer **SHOULD** write version 0 while both origin LFOs are as an editor first makes them (a sine of 0.5 Hz at depth 0), so that a reader from before them plays the unison too.
 
 An **LFO** record: `U8` waveform (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down, 5 random sample-and-hold, 6 smooth random — the same random values glided between), `U8` flags (bit 0 **trigger on note**: every note of the instrument restarts the cycle; bit 1 **sync**: the rate is a period in quarter ticks), `U16` **RESERVED**, `U32` rate — 16.16 **hertz** (0.01…40) when not synced, a 16.16 period in **quarter ticks** (1…4096; a tick is four) when synced — and `F32` depth, 0…1.
 
-**`verb` — reverb** (24 bytes; wet/dry)
+**`verb` — reverb** (24 bytes, or 24 + 8 × *k* at version 1; wet/dry)
 
 | Offset | Type | Field |
 |---|---|---|
-| +4 | `Byte[4]` | **RESERVED** |
+| +4 | `U8` | Version 1: flags — bit 0 the **high damping** is in, bit 1 the **low damping** is |
+| +5 | `U8` | Version 1: band count *k*, 1…4 |
+| +6 | `U16` | **RESERVED** (at version 0, +4…+7) |
 | +8 | `F32` | Size — 0…1 |
 | +12 | `F32` | Decay (RT60), seconds — 0.1…30 |
-| +16 | `F32` | Damping, Hz — 1000…20000 |
+| +16 | `F32` | High damping, Hz — 1000…20000 |
 | +20 | `U32` | Pre-delay, 16.16 seconds — 0…0.5 |
+| +24 | `F32` | Version 1: low damping, Hz — 20…2000 |
+| +28 | `F32 × (k − 1)` | Version 1: crossover frequencies, Hz, 20…20000, **strictly ascending** |
+| … | `F32 × k` | Version 1: what the decay is multiplied by in each band, low to high — 0.2…5. A single band has nothing to be multiplied against, and is read as 1 |
+
+At version 0 the reverb is one band, its high damping in and its low damping out. A writer **SHOULD** write version 0 for a reverb that is that, so that a reader from before the bands plays it.
 
 **`dlay` — tape delay** (32 bytes; wet/dry)
 
@@ -1798,7 +1813,7 @@ An **LFO** record: `U8` waveform (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw 
 
 #### Reading a block
 
-Any **contradictory** configuration makes a block **INVALID**: an id of 0; two blocks under one id; an undefined pipeline order; an equipment list that names a piece twice or disagrees with the records that follow it; a known payload of the wrong size for its version and counts; a dry amount on equipment that has no wet/dry; an undefined shape, slope, curve, detector (the compressor's or the expander's) or waveform; a slope on a shape that has none; an equaliser of more than 8 bands, a compressor or a transient shaper of 0 or more than 6, a unison of fewer than 2 voices or more than 8, a harmonic filter of more than 128 harmonics; crossovers that are not strictly ascending; a linked dynamic-EQ band whose sense fields differ from its act fields; an expander's floor above its threshold. A reader **MUST NOT** play an invalid block: the instruments that name it play as if they had none, and a reader **SHOULD** say so. A block that cannot even be delimited ends the walk.
+Any **contradictory** configuration makes a block **INVALID**: an id of 0; two blocks under one id; an undefined pipeline order; an equipment list that names a piece twice or disagrees with the records that follow it; a known payload of the wrong size for its version and counts; a dry amount on equipment that has no wet/dry; an undefined shape, slope, curve, detector (the compressor's or the expander's) or waveform; a slope on a shape that has none; an equaliser of more than 8 bands, a compressor or a transient shaper of 0 or more than 6, a unison of fewer than 2 voices or more than 8, a reverb of 0 bands or more than 4, a harmonic filter of more than 128 harmonics; crossovers that are not strictly ascending; a linked dynamic-EQ band whose sense fields differ from its act fields; an expander's floor above its threshold. A reader **MUST NOT** play an invalid block: the instruments that name it play as if they had none, and a reader **SHOULD** say so. A block that cannot even be delimited ends the walk.
 
 Equipment a reader does not know — an unknown identifier, or a known one at a payload version above the one it understands — **MUST** be skipped by playback, **SHOULD** be reported once when the file is opened, and **MUST** be written back unchanged by an editor that saves the block. A block holding nothing but unknown or bypassed equipment changes nothing.
 
@@ -2115,9 +2130,9 @@ A curve is a SoundFont modulator's: bits 0…1 the type (0 linear, 1 concave, 2 
 
 An entry of a version a reader does not know, or with a reserved bit set in its header, has a meaning it cannot know: it **MUST** stop reading the section there, keeping the entries before it. An item of a kind it does not know, it **MUST** pass over; a condition on a source it does not know never holds, and a route from one does nothing. Two entries naming one instrument are **INVALID**, and the first stands.
 
-### 9.26 `PEfc` — effectors
+### 9.26 `PEfc` — articulations
 
-What the commands `a`…`z` do ([Note Effects](TAUD_NOTE_EFFECTS.md#a-xxxx-z-xxxx-play-the-note-through-effector-a-z)): the project's **effectors**, each a chord, a table of steps, echoes, and what the command's argument moves. How one is played is [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors); this is where it is kept. Project-scoped: the patterns name them, so a `.tpif` carries the section and a `.tsii` does not.
+What the commands `a`…`z` do ([Note Effects](TAUD_NOTE_EFFECTS.md#a-xxxx-z-xxxx-play-the-note-through-articulation-a-z)): the project's **articulations**, each a chord, a table of steps, echoes, and what the command's argument moves. How one is played is [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-articulations); this is where it is kept. Project-scoped: the patterns name them, so a `.tpif` carries the section and a `.tsii` does not. (The FourCC is from their first name, *effectors*.)
 
 Entries follow one another, each opening with its own whole size:
 
@@ -2151,13 +2166,13 @@ Every payload begins with four **common bytes**:
 
 A block that is not there is one **switched off**: no chord, no steps, no dice, no echo, controls that move nothing, and a scale without degrees. The seed is then 1, for the shuffled order draws on it whether or not the dice are thrown. A writer **MUST** write every block that is switched on, and `dice` where the seed is another, and **MAY** leave out the rest. The order of the blocks does not matter; two of one name in an entry are **INVALID**.
 
-**What a reader does not know.** The bit *must be understood* says what an effector is without the block. A writer **MUST** set it where the effector would sound otherwise, and so on every block here but `name`.
+**What a reader does not know.** The bit *must be understood* says what an articulation is without the block. A writer **MUST** set it where the articulation would sound otherwise, and so on every block here but `name`.
 
 - A block of an unknown name or version whose bit is **clear** is passed over by its size. An editor **MUST** write it back as it came.
 - A block of an unknown name or version whose bit is **set** makes the whole entry one that cannot be read.
 - So do an unknown entry version, a set **RESERVED** bit or field, a number that a list below does not have (but for what a control moves), a size other than what the block's counts make, and an **INVALID** entry.
 
-A reader **MUST** pass over an entry it cannot read by its size, and play its letter as one without an effector; an editor **SHOULD** write such an entry back as it came. Quantities outside their range are clamped. Two entries for one letter are **INVALID**, and a reader takes the first it can read.
+A reader **MUST** pass over an entry it cannot read by its size, and play its letter as one without an articulation; an editor **SHOULD** write such an entry back as it came. Quantities outside their range are clamped. Two entries for one letter are **INVALID**, and a reader takes the first it can read.
 
 Offsets below are within the payload, so +0…+3 are the common bytes.
 
@@ -2172,7 +2187,7 @@ Offsets below are within the payload, so +0…+3 are the common bytes.
 | +10 | `U16` | **RESERVED** (0) |
 | +12 | `U32 × n` | The degrees |
 
-The scale is the notation the effector was written in. A degree is its distance from the period's beginning in 65536-TET steps, ascending from 0, laid from C4 (`$50000`) both ways. It is the effector's own, so that one keeps its meaning in another song. With *n* 0 a degree is one 65536-TET step.
+The scale is the notation the articulation was written in. A degree is its distance from the period's beginning in 65536-TET steps, ascending from 0, laid from C4 (`$50000`) both ways. It is the articulation's own, so that one keeps its meaning in another song. With *n* 0 a degree is one 65536-TET step.
 
 **`args`** (8 + 40 × *n* bytes)
 
@@ -2183,7 +2198,7 @@ The scale is the notation the effector was written in. A degree is its distance 
 | +6 | `U16` | **RESERVED** (0) |
 | +8 | `Byte[40] × n` | The controls |
 
-A **control** is 40 bytes. Its numbers past the first eight bytes are fixed-point, sixteen bits of fraction; the formula is [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors)'s:
+A **control** is 40 bytes. Its numbers past the first eight bytes are fixed-point, sixteen bits of fraction; the formula is [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-articulations)'s:
 
 | Type | Field |
 |---|---|
@@ -2351,7 +2366,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 - Every `IRel` entry names a distinct instrument and has no reserved bit set, and no release instrument has a release instrument of its own ([§9.22](#9-22-irel-release-triggers)).
 - Every `ILup` entry names a distinct record or patch, has no reserved bit set, version 0 or a later one, at most 8 loops each ending after its start and within the sample, and carries the guard of the fields it replaces ([§9.23](#9-23-ilup-sample-loops)).
 - Every `IMod` entry names a distinct instrument, has no reserved bit set and is version 0 or a later one; every item's lowest value, pitch and volume is at or below its highest, and no value is above 127 nor a volume above 63, or above 255 where it is in whole volumes ([§9.25](#9-25-imod-lane-controllers)).
-- Every `PEfc` entry has the size of what it holds, version 1 or a later one, no reserved bit set, a letter of its own, `a`…`z`, and no two blocks of one name, each of the size its counts make; its scale's degrees ascend from 0 and stay below its period, which is not 0; no denominator is 0; and every typed row has a place of its own ([§9.26](#9-26-pefc-effectors)).
+- Every `PEfc` entry has the size of what it holds, version 1 or a later one, no reserved bit set, a letter of its own, `a`…`z`, and no two blocks of one name, each of the size its counts make; its scale's degrees ascend from 0 and stay below its period, which is not 0; no denominator is 0; and every typed row has a place of its own ([§9.26](#9-26-pefc-articulations)).
 - No `nota` definition with an interval system sets the spelled bit ([§9.7](#9-7-nota-custom-notation-definitions)).
 
 ## 11. Version history
@@ -2410,6 +2425,7 @@ A writer producing a file that any conforming reader will accept must satisfy al
 | 2026-12-17 | `IMix` LFO waveform 6, **smooth random** ([§9.15](#9-15-imix-instrument-mixing-chains), [Engine Spec §12.4](TAUD_ENGINE_SPEC.md#12-4-instrument-mixing-chains)). A reader that predates it finds the waveform undefined and drops the block as invalid, so the instruments play dry there |
 | 2026-12-22 | `xVer` — the application that last saved the file, and its version ([§9.24](#9-24-xver-saving-application)), so that a reader that fails on a file can say it comes from a later version. Nothing a player reads changed |
 | 2026-12-23 | `IMod` — lane controllers ([§9.25](#9-25-imod-lane-controllers), [Engine Spec §5.11](TAUD_ENGINE_SPEC.md#5-11-lane-controllers)): the values of a lane's controllers at which a layer or a release sounds, and what the controllers move; the ninth Project-Data section a player must honour. Six effect commands set the controllers, `!`, `#`, `$`, `%`, `@` and `^`, in opcode bytes that were unassigned (`$A1`, `$A3`, `$A4`, `$A5`, `$C0`, `$DE`). A file without the section or the commands is unchanged |
-| 2026-12-28 | `PEfc` — effectors ([§9.26](#9-26-pefc-effectors), [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-effectors)): what the commands `a`…`z` do, a chord, a table of steps, echoes and what an argument moves; the tenth Project-Data section a player must honour. Its commands take the opcode bytes `$E1`…`$FA`, which were unassigned. A file without the section or the commands is unchanged |
+| 2026-12-28 | `PEfc` — articulations ([§9.26](#9-26-pefc-articulations), [Engine Spec §5.12](TAUD_ENGINE_SPEC.md#5-12-articulations)): what the commands `a`…`z` do, a chord, a table of steps, echoes and what an argument moves; the tenth Project-Data section a player must honour. Its commands take the opcode bytes `$E1`…`$FA`, which were unassigned. A file without the section or the commands is unchanged |
 | 2026-12-31 | `sEdt`: a **sub-beat** row highlight ([§9.21](#9-21-sedt-song-editor-state)), the song's in the fixed block's byte 1 and a cue's in a fifth byte of its record, both reserved before. Players are unaffected |
 | 2027-01-01 | Volume ranges of single volumes, 0…255, where they were steps of four ([§5.1](#volume-column)): an `Ixmp` patch's with the `W` flag, byte 23 bit 7 ([§9.11](#the-volume-range)); a metainstrument entry's with `IPit`'s **volume group** ([§9.18](#the-volume-group)); an `IMod` item's with byte 5 bit 0 ([§9.25](#9-25-imod-lane-controllers)). All three were reserved and 0, so every file written before reads as it did, and a range that steps of four can say is still written in them |
+| 2027-01-02 | **Oversampling** of the equalisers, in `sMst` (byte 17) and in `IMix` `equ1`, `equ2`, `deq1` and `deq2`, and the **feedback** compressor, in `sMst` (byte 84 bit 2) and `comp` (+6), all in bytes reserved before ([§9.12](#9-12-smst-song-mastering), [§9.15](#9-15-imix-instrument-mixing-chains), [Engine Spec §12.1](TAUD_ENGINE_SPEC.md#12-1-the-mastering-chain)). Payload version 1 of `unis`, with an LFO for the centre of the detune and one for the width's, and of `verb`, whose decay has a multiplier in each of up to four bands, and a low damping. A reader that predates these finds them at a version it does not know: it keeps the piece and leaves it out of the sound |

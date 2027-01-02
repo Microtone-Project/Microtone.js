@@ -140,7 +140,7 @@ enum {
     OP_SLASH = 0xaf, /* …the envelope position… */
     OP_COLON = 0xba, /* …and the argument extension */
     OP_AT = 0xc0, OP_CARET = 0xde,
-    /* …and the project's own effectors, a … z (effector.c) */
+    /* …and the project's own articulations, a … z (articulation.c) */
     OP_FX_A = 0xe1, OP_FX_Z = 0xfa
 };
 
@@ -960,9 +960,9 @@ struct TaudVoice {
     double layerRelPan, layerRelElevation;
     double layerMixGain;
     double layerPitchMod;
-    /* An effector's (effector.c): the lane's voice as the silent key it plays
+    /* An articulation's (articulation.c): the lane's voice as the silent key it plays
      * (never mixed); a note struck against the key, by its number (0: none) and
-     * line, its volume as a part of the key's; what the effector's controls add
+     * line, its volume as a part of the key's; what the articulation's controls add
      * to the pan and the filter. */
     bool fxKey;
     int fxLine, fxCut, fxRes;
@@ -1359,9 +1359,9 @@ typedef struct {
     bool on;
     float trimDb;
     bool hpOn; float hpFreq; int hpSlope;
-    bool eqOn;
+    bool eqOn; int eqOver;      /* the equaliser runs at 2^eqOver × the rate */
     TaudEqBand eq[EQ_BANDS];
-    bool compOn; int compDetector;
+    bool compOn; int compDetector; bool compFeedback;
     float compThreshDb, compRatio, compAttackMs, compReleaseMs, compKneeDb, compMakeupDb;
     bool widthOn; float width;
     bool limOn, limTruePeak; float limCeilingDb, limReleaseMs;
@@ -1403,12 +1403,29 @@ void te_bq_high_shelf(TaudBiquad *s, double freq, double gainDb, double q, doubl
 double te_db_to_gain(double db);
 double te_one_pole(double ms, double rate);
 
+/* An equaliser's oversampler (engine spec §12.1): 2^log2 × the rate, a cascade
+ * of polyphase half-band all-pass pairs up and the same down. What goes up and
+ * straight down again comes out at unity as far as 20 kHz, its phase turned. */
+#define TE_OS_MAX 3             /* 8 × */
+#define TE_OS_RATIO 8
+#define TE_OS_COEFS 7
+typedef struct {
+    int log2;
+    double st[TE_MAX_BUS_CH][2][TE_OS_MAX][TE_OS_COEFS][2];
+} TaudOversampler;
+
+void te_os_reset(TaudOversampler *o);
+bool te_os_set(TaudOversampler *o, int log2);
+void te_os_up(TaudOversampler *o, int c, double x, double *out);
+double te_os_down(TaudOversampler *o, int c, double *in);
+
 typedef struct {
     double grDb, levelDb, rms, rmsCoef, attackCoef, releaseCoef, thresh, ratio, knee, makeup;
     bool peakMode;
+    bool feedback;              /* the detector reads the output, not the input */
 } TaudCompressor;
 
-void te_comp_configure(TaudCompressor *c, int detector, double threshDb, double ratio, double attackMs,
+void te_comp_configure(TaudCompressor *c, int detector, bool feedback, double threshDb, double ratio, double attackMs,
                        double releaseMs, double kneeDb, double makeupDb, double rate);
 void te_comp_reset(TaudCompressor *c);
 double te_comp_step_planar(TaudCompressor *c, const double *data, int n, int stride, int nch);
@@ -1468,6 +1485,8 @@ void te_master_chain_process(TaudMasterChain *c, float *left, float *right, int 
 /** The last chunk's deepest gain reduction, dB (≤ 0); 0 with no chain. */
 double te_master_chain_comp_gr(const TaudMasterChain *c);
 double te_master_chain_lim_gr(const TaudMasterChain *c);
+/** …and the compressor's loudest detector level, dB; −120 while it is out. */
+double te_master_chain_comp_lvl(const TaudMasterChain *c);
 
 /* ── instrument mixing chains (imix.js, imix-section.js) ───────────────── */
 
@@ -1487,6 +1506,7 @@ enum {
 #define IMX_TSH_MAX_BANDS 6
 #define IMX_DEQ_BANDS 6
 #define IMX_UNIS_MAX_VOICES 8
+#define IMX_VERB_MAX_BANDS 4
 
 typedef struct { int wave; bool retrigger, sync; uint32_t rate; float depth; } TaudImxLfoParams;
 typedef struct { bool on; int shape, slope; float freq, gainDb, q; } TaudImxEqBand;
@@ -1510,12 +1530,20 @@ typedef struct {
             float threshDb, floorDb, ratio, rangeDb, attackMs, holdMs, releaseMs, hysteresisDb, keyLowCut, keyHighCut;
         } expd;
         struct { int n; float xover[IMX_TSH_MAX_BANDS - 1]; TaudImxTshBand b[IMX_TSH_MAX_BANDS]; } tsh;
-        struct { int n; TaudImxEqBand b[IMX_EQ_MAX_BANDS]; } eq;
-        struct { int detector, n; float xover[IMX_COMP_MAX_BANDS - 1]; TaudImxCompBand b[IMX_COMP_MAX_BANDS]; } comp;
-        struct { TaudImxDeqBand b[IMX_DEQ_BANDS]; } deq;
+        struct { int n, over; TaudImxEqBand b[IMX_EQ_MAX_BANDS]; } eq;
+        struct { int detector, n; bool feedback; float xover[IMX_COMP_MAX_BANDS - 1]; TaudImxCompBand b[IMX_COMP_MAX_BANDS]; } comp;
+        struct { int over; TaudImxDeqBand b[IMX_DEQ_BANDS]; } deq;
         struct { int curve; float driveDb, inDb, outDb, bias; } sat;
-        struct { int voices; float detune, width, spacing; TaudImxLfoParams detuneLfo, widthLfo; } unis;
-        struct { float size, decay, damping; uint32_t preDelay; } verb;
+        struct {
+            int voices; float detune, width, spacing;
+            TaudImxLfoParams detuneLfo, widthLfo, detuneOriginLfo, widthOriginLfo;
+        } unis;
+        /* `time[k]` multiplies the decay in band k of n, split at `xover`. */
+        struct {
+            float size, decay, damping; uint32_t preDelay;
+            bool dampOn, lowDampOn; float lowDamping;
+            int n; float xover[IMX_VERB_MAX_BANDS - 1], time[IMX_VERB_MAX_BANDS];
+        } verb;
         struct { bool sync, pingPong, pingRight; uint32_t time; float feedback, highCut, lowCut, wow, driveDb; } dlay;
         struct { bool truePeak; float ceilingDb, releaseMs, gainDb; } lim;
         struct { bool swap, invL, invR, removeDc; float gainDb, width; } mx;
@@ -1643,7 +1671,7 @@ bool te_imx_chain_idle(const TaudImxChain *c);
 void te_imx_chain_process(TaudImxChain *c, double *data, int stride, int n0, int n1, int bpm, bool fed);
 void te_imx_chain_set_probes(TaudImxChain *c, struct TaudImixTap *a, struct TaudImixTap *b);
 void te_imx_chain_read_gr(const TaudImxChain *c, TaudImxGr *out);
-bool te_imx_chain_unison_now(const TaudImxChain *c, double *cents, double *width);
+bool te_imx_chain_unison_now(const TaudImxChain *c, double out[4]);
 const TaudHarmCfg *te_imx_chain_harm(TaudImxChain *c, bool *fresh);
 void te_harm_configure(TaudHarmCfg *h, const TaudImxEquipment *e, int fs);
 double te_harm_root(const TaudHarmCfg *h, TaudHarmVoice *hv, double rate, int fs, int samplingRate, double detune);
@@ -1669,7 +1697,7 @@ typedef struct TaudImixTap {
     int stageWrite[IMX_TAP_STAGE_COUNT];
     const TaudImixBus *bus;
     bool unisLive;
-    double unisCents, unisWidth;
+    double unis[4];             /* its detune (cents) and width, then where the LFOs have their centres */
     double harmRoot;            /* the root of the newest note on the bus, Hz; 0 = none */
 } TaudImixTap;
 
@@ -1719,7 +1747,8 @@ double te_tp_push(TaudTruePeakProbe *pr, const double *coef, double v);
 #define MM_R_HIST_SPAN 26
 #define MM_R_SPEC_WRITE 27
 #define MM_R_BITS 28            /* te_bit_usage's eight */
-#define MM_R_BUCKETS 36         /* MM_HIST_BUCKETS raw counts */
+#define MM_R_COMP_LVL 36
+#define MM_R_BUCKETS 37         /* MM_HIST_BUCKETS raw counts */
 #define MM_READOUT (MM_R_BUCKETS + MM_HIST_BUCKETS)
 
 typedef struct TaudAnalysisTap TaudAnalysisTap;
@@ -2055,8 +2084,8 @@ typedef struct TaudEngine {
     /* A release starts inside the voice loops (te_release_fire): the
      * polyphony cap it would run is put off to the next tick. */
     bool releaseCapHold, releaseCapDue;
-    /* The effectors (§9.26) and the lanes they play on: NULL while the project
-     * has none, and every hook is that one test (effector.c). */
+    /* The articulations (§9.26) and the lanes they play on: NULL while the project
+     * has none, and every hook is that one test (articulation.c). */
     struct TaudFx *fx;
 } TaudEngine;
 
@@ -2246,7 +2275,7 @@ int te_ctl_volume(const TaudEngine *e, int vel);
 bool te_mod_sounds(const TaudEngine *e, int vi, int instId, double note, int vol, int relVel);
 void te_mod_update(TaudEngine *e, TaudVoice *v);
 void te_mod_filter(const TaudVoice *v, int *cut, int *res);
-/* Effectors and `PEfc` (effector.c; file format §9.26, engine spec §5.12). */
+/* Articulations and `PEfc` (articulation.c; file format §9.26, engine spec §5.12). */
 typedef struct TaudFx TaudFx;
 typedef struct {
     int line;
@@ -2255,8 +2284,8 @@ typedef struct {
     double seedPan, seedElevation;
     bool bare, echo;
 } TaudFxNote;
-void te_set_effectors(TaudEngine *e, const uint8_t *section, size_t len);
-void te_effectors_free(TaudEngine *e);
+void te_set_articulations(TaudEngine *e, const uint8_t *section, size_t len);
+void te_articulations_free(TaudEngine *e);
 void te_fx_tick(TaudEngine *e);
 void te_fx_frame(TaudEngine *e, double spt);
 void te_fx_run(TaudEngine *e, double part);
@@ -2273,7 +2302,7 @@ double te_fx_gain(const TaudEngine *e, int vi);
 bool te_fx_voice(const TaudEngine *e, TaudVoice *v);
 int te_fx_log(TaudEngine *e, double *out, int max);
 bool te_fx_used(const TaudEngine *e, int k);
-void te_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg);
+void te_jam_articulation(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg);
 void te_trigger_fx_key(TaudEngine *e, int vi, double note, int instId, int vol, double *seedPan, double *seedElevation);
 void te_trigger_fx_note(TaudEngine *e, int vi, int instId, double noteVal, const TaudFxNote *t);
 void te_fx_displace(TaudEngine *e, int vi, int line);
@@ -2682,7 +2711,7 @@ typedef struct {
      * against, inside projData; a length 0 = none. */
     size_t releaseOff, releaseLen, inamOff, inamLen;
     size_t modsOff, modsLen;
-    size_t effectorsOff, effectorsLen;
+    size_t articulationsOff, articulationsLen;
     /* The `ILup` payload (§9.23), inside projData; loopsLen 0 = none. */
     size_t loopsOff, loopsLen;
     TaudLyricEntry *lyrics;     /* the ILyr section's valid entries, owned */

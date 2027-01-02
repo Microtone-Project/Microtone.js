@@ -22,6 +22,13 @@ export const oneOf = (map) => (v, what) => {
   throw fail(`${what} must be one of ${Object.keys(map).map((k) => `"${k}"`).join(", ")}`);
 };
 export const any = (v) => v;
+/** An equaliser's rate against the song's: 1 (its own), 2, 4 or 8 times. */
+export const oversampling = (v, what) => {
+  if (v === 1 || v === 2 || v === 4 || v === 8) return Math.log2(v);
+  throw fail(`${what} is 1, 2, 4 or 8 (times the sample rate)`);
+};
+/** What a compressor's detector listens to: what goes in, or what comes out. */
+export const compMode = oneOf({ feed_forward: false, feedback: true });
 
 /** "did you mean …?" for a misspelt option. */
 export function suggest(word, options) {

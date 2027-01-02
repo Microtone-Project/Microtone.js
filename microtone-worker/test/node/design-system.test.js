@@ -16,7 +16,7 @@
 //   - the proceed-style rule: Proceed's label at least 200 heavier than every
 //     other button's, its ink readable on its fill in every theme.
 //
-// The real-DOM half (geometry, computed weight and colour in all four themes)
+// The real-DOM half (geometry, computed weight and colour in every theme)
 // is test/browser/actions-smoke.html.
 
 import { test } from "node:test";
@@ -45,7 +45,7 @@ test("tokens.json is what tools/design-tokens.js makes of the stylesheets", () =
 
 test("every colour token has a usage note and a value in every theme", () => {
   const themes = TOKENS.color.themes.map((t) => t.id);
-  assert.deepEqual(themes, ["dark", "dim", "light", "warmth", "airy"]);
+  assert.deepEqual(themes, ["dark", "dim", "light", "warmth", "airy", "ember"]);
   for (const tok of TOKENS.color.tokens) {
     assert.ok(tok.usage, `${tok.name} has no note: add one to design-system/notes.json`);
     assert.deepEqual(Object.keys(tok.value), themes, `${tok.name} is not declared in every theme`);

@@ -2,7 +2,7 @@
 // the app's design language: a left TOC (document switcher + the current
 // document's headings) and centred content (max-width 960px). The theme
 // matches the main app — shared `microtone-theme` localStorage + data-theme,
-// and the same default — and its ◐ button cycles the three ordinary ones.
+// and the same default — and its ◐ button drops a list of them (thememenu.js).
 //
 // The documents are listed in src/ui/doclist.js (DOCS): the User Manual, the
 // Note Effects reference, the three Taud reference specifications (item 997 —
@@ -28,7 +28,8 @@
 import { renderMarkdown, extractToc } from "../../core/docs/markdown.js";
 import { DOCS, DEFAULT_DOC, docById, docTarget, docNavHtml, headingsHtml } from "./doclist.js";
 import { applyIcons } from "./icons.js";
-import { warmthInSeason, themeRoster } from "./warmth.js";
+import { warmthInSeason } from "./warmth.js";
+import { themeMenu } from "./thememenu.js";
 import { pref, setPref } from "./prefs.js";
 import { THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES, isThemeName } from "./themenames.js";
 import { followWindowFocus } from "./windowfocus.js";
@@ -37,9 +38,8 @@ import { followWindowFocus } from "./windowfocus.js";
 // The date rule for the Warmth edition is NOT mirrored — it is imported, so the
 // app and the docs cannot disagree about what day it is; so are the names. The
 // rest follows theme.js: THEME_CHOICES is the saved-value whitelist, and a
-// hidden theme is never written down. The roster is what this page's button
-// cycles. The choice is the app's setting (prefs.js "interface.theme", item
-// 412), so the two keep one.
+// hidden theme is never written down. The choice is the app's setting
+// (prefs.js "interface.theme", item 412), so the two keep one.
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
   if (THEME_CHOICES.includes(name)) setPref("interface.theme", name);
@@ -55,12 +55,6 @@ function initTheme() {
   const saved = pref("interface.theme");
   applyTheme(isThemeName(saved) ? saved : DEFAULT_THEME);
 }
-function cycleTheme() {
-  const list = themeRoster();
-  const i = list.indexOf(document.documentElement.dataset.theme);
-  applyTheme(list[(i + 1) % list.length]);
-}
-
 async function loadDoc(doc) {
   const resp = await fetch(`assets/${doc.file}`);
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -141,7 +135,7 @@ function fromHash() {
 initTheme();
 followWindowFocus();
 applyIcons(document); // the theme button's ◐ is a vector now (item 107)
-document.getElementById("themeBtn").addEventListener("click", cycleTheme);
+themeMenu(document.getElementById("themeBtn"), { current: () => document.documentElement.dataset.theme, choose: applyTheme });
 tocBtn.addEventListener("click", () => setTocOpen(!tocOpen()));
 document.getElementById("tocScrim").addEventListener("click", () => setTocOpen(false));
 document.addEventListener("keydown", (ev) => {

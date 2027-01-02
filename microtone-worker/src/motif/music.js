@@ -34,10 +34,10 @@ import {
   cellList, stepOf, mergeCells, fittedPart, vibratoRows, volRampRows,
 } from "./phrase.js";
 import { reversePhrase, stretchPhrase } from "./retime.js";
-import { str, bool, int, num, oneOf, any, suggest, readOptions } from "./options.js";
+import { str, bool, int, num, oneOf, any, suggest, readOptions, oversampling, compMode } from "./options.js";
 import { chainOf } from "./chain.js";
-import { effectorOf } from "./effector.js";
-import { LETTERS, opOfLetter } from "../doc/effectors.js";
+import { articulationOf } from "./articulation.js";
+import { LETTERS, opOfLetter } from "../doc/articulations.js";
 import { readIpaSyllable, xsampaToIpa, consonantId, vowelOf } from "./syllable.js";
 import { FormantPatch, SEMIVOWELS, CONSONANTS, FORMANT_DEFAULT_REF } from "../../core/engine/formant.js";
 import { readLyrics, timingByteOf } from "../doc/lyrics.js";
@@ -66,8 +66,8 @@ export function opByte(op) {
 export function opName(b) {
   return b < 36 ? B36[b] : String.fromCharCode(b - 0x80);
 }
-/** The opcode byte of a cell's effect: an effector of the program's is kept as
- *  itself until every one has its letter (Score.letterEffectors). */
+/** The opcode byte of a cell's effect: an articulation of the program's is kept as
+ *  itself until every one has its letter (Score.letterArticulations). */
 export const opOfCell = (x) => (typeof x === "number" ? x : x.op);
 
 // ── option schemas ──
@@ -174,7 +174,7 @@ const LANE = { inst: any, pan: int(0, 511), label: str, trim: num(0, 1000), jitt
 const MASTER = {
   on: bool, trim_db: num(-48, 48), hp_on: bool, hp_freq: num(5, 1000),
   hp_slope: (v, what) => { if (v === 12) return 0; if (v === 24) return 1; throw fail(`${what} is 12 or 24 (dB per octave)`); },
-  eq_on: bool, eq: any, comp_on: bool,
+  eq_on: bool, eq_oversampling: oversampling, eq: any, comp_on: bool, comp_mode: compMode,
   comp_detector: oneOf({ peak: 0, rms: 1 }), comp_thresh_db: num(-80, 0), comp_ratio: num(1, 100),
   comp_attack_ms: num(0, 1000), comp_release_ms: num(1, 5000), comp_knee_db: num(0, 48), comp_makeup_db: num(-48, 48),
   width_on: bool, width: num(0, 4), lim_on: bool, lim_true_peak: bool, lim_ceiling_db: num(-48, 0),
@@ -184,6 +184,8 @@ const EQ_BAND = {
   on: bool, type: oneOf({ low_shelf: 0, peak: 1, high_shelf: 2 }), freq: num(10, 24000),
   gain_db: num(-48, 48), q: num(0.05, 30),
 };
+/** …and the two whose names in the record say it another way. */
+const MASTER_FIELD = { eq_oversampling: "eqOver", comp_mode: "compFeedback" };
 const camel = (k) => k.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 
 /** dB → the decibel octet (TAUD_FILE_FORMAT.md §7.10): $9F is unity. */
@@ -214,7 +216,7 @@ export class Score {
     this.tuning = null;
     this.instruments = [];
     this.lanes = [];
-    this.effectors = [];
+    this.articulations = [];
     this.sections = [];
     this.master = null;
     /** General MIDI's drums, whose names are pitches in any tuning. */
@@ -793,26 +795,26 @@ export class Score {
     throw fail(`${what} is a chain (declared with chain NAME { … }) or a record of the pieces it holds, not ${typeName(v)}`);
   }
 
-  /** `effector NAME { … }`: an effect command of the program's own (TML 2).
+  /** `articulation NAME { … }`: an effect command of the program's own (TML 2).
    *  Notes name it as they name an effect; its letter is the grid's. */
-  declareEffector(name, value, index) {
-    const what = `effector ${name}`;
-    this.needSong("an effector");
-    if (this.version < 2) throw fail(`${what}: effectors are for tml 2`);
-    if (index >= LETTERS.length) throw fail(`a project has at most ${LETTERS.length} effectors, a to z`);
-    const e = { id: name, index, op: null, ...effectorOf(value, what, this, name) };
-    const rival = e.letter !== null && this.effectors.find((x) => x?.letter === e.letter);
-    if (rival) throw fail(`${what}: the letter "${e.letter}" is effector ${rival.id}'s`);
-    e.handle = new Handle("effector", { name, label: e.fx.name });
-    e.handle.effector = e;
-    this.effectors[index] = e;
+  declareArticulation(name, value, index) {
+    const what = `articulation ${name}`;
+    this.needSong("an articulation");
+    if (this.version < 2) throw fail(`${what}: articulations are for tml 2`);
+    if (index >= LETTERS.length) throw fail(`a project has at most ${LETTERS.length} articulations, a to z`);
+    const e = { id: name, index, op: null, ...articulationOf(value, what, this, name) };
+    const rival = e.letter !== null && this.articulations.find((x) => x?.letter === e.letter);
+    if (rival) throw fail(`${what}: the letter "${e.letter}" is articulation ${rival.id}'s`);
+    e.handle = new Handle("articulation", { name, label: e.fx.name });
+    e.handle.articulation = e;
+    this.articulations[index] = e;
     return e.handle;
   }
 
-  /** Give every effector its letter: the one it asks for, else the first that
+  /** Give every articulation its letter: the one it asks for, else the first that
    *  is free, in the order they are written. */
-  letterEffectors() {
-    const all = this.effectors.filter(Boolean), by = new Map(all.filter((e) => e.letter !== null).map((e) => [e.letter, e]));
+  letterArticulations() {
+    const all = this.articulations.filter(Boolean), by = new Map(all.filter((e) => e.letter !== null).map((e) => [e.letter, e]));
     for (const e of all) if (e.letter === null) by.set(LETTERS.find((l) => !by.has(l)), e);
     for (const [letter, e] of by) {
       e.op = opOfLetter(letter);
@@ -822,13 +824,13 @@ export class Score {
   }
 
   /** An effect as a program names one → what a cell keeps: an opcode byte, or an
-   *  effector. A small letter is the note effect's, as it always was — so one
-   *  that an effector has here is asked about, not guessed at. */
+   *  articulation. A small letter is the note effect's, as it always was — so one
+   *  that an articulation has here is asked about, not guessed at. */
   effect(op) {
-    if (op instanceof Handle && op.kind === "effector") return op.effector;
-    if (typeof op === "string" && /^[a-z]$/.test(op) && this.effectors.length > 0) {
-      const e = this.letterEffectors().get(op);
-      if (e) throw fail(`"${op}" could be the note effect "${op.toUpperCase()}" or effector ${e.id}, whose letter it is: write "${op.toUpperCase()}" for the one, ${e.id} (no quotes) for the other`);
+    if (op instanceof Handle && op.kind === "articulation") return op.articulation;
+    if (typeof op === "string" && /^[a-z]$/.test(op) && this.articulations.length > 0) {
+      const e = this.letterArticulations().get(op);
+      if (e) throw fail(`"${op}" could be the note effect "${op.toUpperCase()}" or articulation ${e.id}, whose letter it is: write "${op.toUpperCase()}" for the one, ${e.id} (no quotes) for the other`);
     }
     return opByte(op);
   }
@@ -887,7 +889,7 @@ export class Score {
     const m = { on: true };
     for (const [k, v] of Object.entries(o)) {
       if (k === "eq") continue;
-      m[camel(k)] = v;
+      m[MASTER_FIELD[k] ?? camel(k)] = v;
     }
     if (o.eq !== undefined) {
       const bands = asList(o.eq, "master's eq");
@@ -1617,11 +1619,11 @@ export function musicBuiltins(score, { version = 1, base = null } = {}) {
       return mapCells(score, p, (c) => (c.vol === undefined ? c
         : { ...c, vol: vol(ip.call(f, [c.vol], null, null), "what map_vols()'s function returns") }), null, true);
     }),
-    // every note played through an effector: its command in the effect column
+    // every note played through an articulation: its command in the effect column
     // that is free (a glide strikes nothing, and keeps its G)
-    new Builtin("through", "effector, music, arg=0", (ip, e, x, a) => {
-      if (!(e instanceof Handle && e.kind === "effector")) throw fail(`through()'s effector is one declared with effector NAME { … }, not ${typeName(e)}`);
-      const p = music(x, "through()'s music"), fx = e.effector;
+    new Builtin("through", "articulation|effector, music, arg=0", (ip, e, x, a) => {
+      if (!(e instanceof Handle && e.kind === "articulation")) throw fail(`through()'s articulation is one declared with articulation NAME { … }, not ${typeName(e)}`);
+      const p = music(x, "through()'s music"), fx = e.articulation;
       const asked = a instanceof Closure || a instanceof Builtin, every = asked ? 0 : arg16(a, "through()'s arg");
       return mapCells(score, p, (c, lane, r) => {
         if (!(c.note >= 0x20) || c.fx === FX_G) return c;
@@ -1825,7 +1827,7 @@ export function musicHooks(score) {
           if (index === null) interp.declare(scope, st.name, h, st.namePos);
           return h;
         }
-        case "effector": return score.declareEffector(st.name, value, index);
+        case "articulation": return score.declareArticulation(st.name, value, index);
         default: throw new MotifError(`internal error: declaration ${st.kind}`, st.pos);
       }
     },

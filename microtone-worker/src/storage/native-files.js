@@ -1,6 +1,6 @@
 // The desktop app's store (desktop-qt/src/filestore.cpp): projects,
 // soundfonts, keymaps and instrument packs as ordinary files in a folder of
-// the person's own — ~/Microtone/{Projects,Soundfonts,Keymaps,Instruments,Effectors},
+// the person's own — ~/Microtone/{Projects,Soundfonts,Keymaps,Instruments,Articulations},
 // %USERPROFILE%\Microtone on Windows — and the autosave copies in the app's
 // data. The same functions as
 // opfs-browser.js, over /api/files on the app's own server; opfs.js picks
@@ -127,23 +127,23 @@ export async function removeKeymap(name) {
   try { await removePath("keymaps", name); } catch { /* absent is fine */ }
 }
 
-// ── effectors ──
+// ── articulations ──
 
-export async function writeEffector(name, bytes) { await writeBytes("effectors", name, bytes); }
+export async function writeArticulation(name, bytes) { await writeBytes("articulations", name, bytes); }
 
-export async function listEffectors() {
+export async function listArticulations() {
   try {
-    const { files } = await listStore("effectors");
+    const { files } = await listStore("articulations");
     return files.map((f) => f.name).filter((n) => !n.includes("/")).sort((a, b) => a.localeCompare(b));
   } catch {
     return [];
   }
 }
 
-export async function readEffector(name) { return readBytes("effectors", name); }
+export async function readArticulation(name) { return readBytes("articulations", name); }
 
-export async function removeEffector(name) {
-  try { await removePath("effectors", name); } catch { /* absent is fine */ }
+export async function removeArticulation(name) {
+  try { await removePath("articulations", name); } catch { /* absent is fine */ }
 }
 
 // ── soundfonts ──

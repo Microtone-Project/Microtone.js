@@ -43,7 +43,7 @@ export const CMD = Object.freeze({
   SET_LOOPS: "setLoops",                           // {bytes} — the samples' ILup payload (§9.23), or null
   SET_RELEASES: "setReleases",                     // {bytes, names} — the IRel payload (§9.22) + the INam it is guarded by, or null
   SET_INST_MODS: "setInstMods",                    // {bytes, names} — the IMod payload (§9.25) + the INam it is guarded by, or null
-  SET_EFFECTORS: "setEffectors",                   // {bytes} — the project's effectors, the PEfc payload (§9.26), or null
+  SET_ARTICULATIONS: "setArticulations",           // {bytes} — the project's articulations, the PEfc payload (§9.26), or null
   SET_LYRICS: "setLyrics",                         // {entries} — item 280, the lyric instruments' ILyr entries
   PLAY: "play",                                    // {ph}
   STOP: "stop",                                    // {ph}
@@ -54,7 +54,7 @@ export const CMD = Object.freeze({
   RESET_PARAMS: "resetParams",                     // {ph}
   RESET_SAMPLE_FX_STATE: "resetSampleFxState",     // {ph} — invert masks, funk windows, notefx 2/3
   JAM_NOTE: "jamNote",                             // {ph, voice, note, inst}
-  JAM_EFFECTOR: "jamEffector",                     // {ph, voice, note, inst, vol, letter, arg} — an audition through effector `letter` (0…25)
+  JAM_ARTICULATION: "jamArticulation",             // {ph, voice, note, inst, vol, letter, arg} — an audition through articulation `letter` (0…25)
   JAM_SAMPLE: "jamSample",                         // {ph, voice, note, spec} — raw pooled-sample preview
   JAM_STOP: "jamStop",                             // {ph} — every voice (panic)
   JAM_STOP_VOICE: "jamStopVoice",                  // {ph, voice} — one audition voice; voice < 0 = the whole jam bank
@@ -141,11 +141,12 @@ export const SNAP_MM_HIST_USED = 22;    // codes that occur at all
 export const SNAP_MM_HIST_MIN = 23;     // lowest and highest code seen
 export const SNAP_MM_HIST_MAX = 24;
 export const SNAP_MM_HIST_ENTROPY = 25; // Shannon entropy of the distribution, bits
+export const SNAP_MM_COMP_LVL = 26;     // the compressor's loudest detector level, dB (−120 = none)
 // ── Interrupt arguments (item 181) ──
 // 16 words, one per Int0..IntF, carrying the `:` argument the marker row named.
 // Only the entries whose SNAP_INTERRUPT_MASK bit is set mean anything. Written
 // on the postMessage path only; the SAB path carries them in its Int32 tail.
-export const SNAP_INTERRUPT_ARGS = 26;
+export const SNAP_INTERRUPT_ARGS = 27;
 export const SNAP_HEADER_SIZE = SNAP_INTERRUPT_ARGS + NUM_INTERRUPTS;
 
 // Per-voice block, stride SNAP_VOICE_STRIDE, SNAP_MAX_VOICES blocks.
@@ -312,7 +313,10 @@ export const SNAP_IM_EXPD_LVL = SNAP_IM_EXPD_GR + 1;
 // The harmonic filter (item 411): the root of the newest note on the bus, Hz
 // (0 = none). Its input — the voices, dry — is the IMX_HARM stage ring.
 export const SNAP_IM_HARM_ROOT = SNAP_IM_EXPD_LVL + 1;
-export const SNAP_IM_STRIDE = SNAP_IM_HARM_ROOT + 1;
+// Where the unison's two origin LFOs have the centres of its detune and its
+// width, against the copies' positions (1 = where the outermost copy rests).
+export const SNAP_IM_UNIS_ORIGINS = SNAP_IM_HARM_ROOT + 1;
+export const SNAP_IM_STRIDE = SNAP_IM_UNIS_ORIGINS + 2;
 export const SNAP_IM_SEATS = IMX_METER_SEATS;
 
 // ── Envelope playheads (and what each voice sounds), after the Mixing-tab blocks ──

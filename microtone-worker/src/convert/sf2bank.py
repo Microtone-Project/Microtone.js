@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""sf2bank.py — SoundFont → Taud instrument bank driver (Microtone.js).
+"""sf2bank.py — SoundFont → Taud instrument bank driver (Microtone).
 
 A thin wrapper around midi2taud's canonical SF2→Taud machinery (parse_sf2,
 build_presets, allocate_slots, assemble_tsii — vendor/converters/midi2taud.py)
 so the web app can import instruments from an .sf2 WITHOUT a MIDI file. This
-file is Microtone.js code (not vendored); it only ORCHESTRATES the canonical
+file is Microtone code (not vendored); it only ORCHESTRATES the canonical
 functions so there is still exactly one SF2→Taud mapping implementation.
 
     sf2bank.py list  <in.sf2> <out.json>

@@ -38,7 +38,7 @@ const QString kCurrent = QStringLiteral(MICROTONE_VERSION);
 
 /** Where a person downloads a release, when the manifest does not say. */
 QString defaultPage(const QString &channel) {
-  const QString releases = QStringLiteral("https://github.com/Microtone-Project/Microtone.js/releases");
+  const QString releases = QStringLiteral("https://github.com/Microtone-Project/Microtone/releases");
   return channel == u"preview" ? releases + QStringLiteral("/tag/desktop-preview") : releases + QStringLiteral("/latest");
 }
 

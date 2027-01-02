@@ -197,7 +197,7 @@ Version 1.0, 2026-12-28 · [한국어로 읽기](#microtone-개인정보-처리�
 
 **16.1.** The top of this page says which version this is and from when it applies. If a change matters to you, we announce it on microtone.cc at least seven days beforehand, unless the law makes us act sooner.
 
-**16.2.** Earlier versions stay readable in the [history of the source code](https://github.com/Microtone-Project/Microtone.js/commits/master/microtone-worker/assets/PRIVACY_POLICY.md).
+**16.2.** Earlier versions stay readable in the [history of the source code](https://github.com/Microtone-Project/Microtone/commits/master/microtone-worker/assets/PRIVACY_POLICY.md).
 
 **16.3.** The English and the Korean text are both the policy. Where they differ, the reading that is better for you counts.
 
@@ -400,6 +400,6 @@ Version 1.0, 2026-12-28 · [한국어로 읽기](#microtone-개인정보-처리�
 
 **16.1.** 이 페이지의 맨 위에 버전과 시행일이 있습니다. 이용자에게 중요한 변경은 법률 때문에 더 서둘러야 하는 경우가 아니면 적어도 7일 전에 microtone.cc에 알립니다.
 
-**16.2.** 이전 버전은 [소스 코드의 변경 기록](https://github.com/Microtone-Project/Microtone.js/commits/master/microtone-worker/assets/PRIVACY_POLICY.md)에서 볼 수 있습니다.
+**16.2.** 이전 버전은 [소스 코드의 변경 기록](https://github.com/Microtone-Project/Microtone/commits/master/microtone-worker/assets/PRIVACY_POLICY.md)에서 볼 수 있습니다.
 
 **16.3.** 영어본과 한국어본은 모두 이 처리방침의 정본입니다. 둘이 다를 때에는 이용자에게 유리한 쪽으로 해석합니다.

@@ -278,7 +278,8 @@ test("the meter reads the expander's deepest gain and its detector level; the sn
   assert.ok(f[P.SNAP_IM_BASE + P.SNAP_IM_EXPD_GR] < 0, `the expander's gain (${f[P.SNAP_IM_BASE + P.SNAP_IM_EXPD_GR]})`);
   assert.ok(f[P.SNAP_IM_BASE + P.SNAP_IM_EXPD_LVL] > -120, "…and its level");
   assert.equal(P.SNAP_IM_HARM_ROOT, P.SNAP_IM_EXPD_LVL + 1, "the harmonic filter's root follows them");
-  assert.equal(P.SNAP_IM_STRIDE, P.SNAP_IM_HARM_ROOT + 1, "…and ends the Mixing-tab block");
+  assert.equal(P.SNAP_IM_UNIS_ORIGINS, P.SNAP_IM_HARM_ROOT + 1, "…then the unison's two centres");
+  assert.equal(P.SNAP_IM_STRIDE, P.SNAP_IM_UNIS_ORIGINS + 2, "…which end the Mixing-tab block");
   assert.equal(P.SNAP_EP_BASE, P.SNAP_IM_BASE + P.SNAP_IM_SEATS * P.SNAP_IM_STRIDE, "…which repeats once per seat");
 });
 

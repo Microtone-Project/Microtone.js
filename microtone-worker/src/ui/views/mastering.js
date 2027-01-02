@@ -39,7 +39,7 @@ import {
   defaultMastering, normaliseMastering, cloneMastering, masteringEqual,
   responseCurve, MasterCurve, RANGE, EQ_BANDS,
   EQ_LOW_SHELF, EQ_PEAKING, EQ_HIGH_SHELF, COMP_PEAK, COMP_RMS,
-  HP_SLOPE_12, HP_SLOPE_24,
+  HP_SLOPE_12, HP_SLOPE_24, EQ_OVER_MAX,
 } from "../../../core/engine/mastering.js";
 import {
   LoudnessIntegrator, makeMasterMeterReadout, TAP_PRE, TAP_POST, SPEC_FRAMES,
@@ -51,7 +51,12 @@ import {
   SPECTRUM_TILT_DB_PER_OCT,
 } from "../../audio/fft.js";
 import { RAD_BANDS } from "../radiation.js";
-import { drawSpecGround, drawCursor, trackCursor, drawBarRules } from "./imixplots.js";
+import {
+  drawSpecGround, drawCursor, trackCursor, drawBarRules, drawGrBar, drawTrimMeter, TRIM_METER_H, GR_MAX_DB,
+  freqAt, fmtDb as signedDb, stepColumns, fillBands, strokeColumns, shadeDynamics,
+  thresholdGeom, thresholdAt, drawThresholdAxis, drawThresholdRow, THR_TOP, THR_ROW_H, THR_FALL_DB_S,
+} from "./imixplots.js";
+import { canvasMonoFont } from "../fonts.js";
 import { SAMPLING_RATE } from "../../../core/engine/constants.js";
 import { SURROUND_STEREO } from "../../../core/engine/spatial.js";
 import {
@@ -72,8 +77,6 @@ const METER_MAX_DB = 6;
 /** …and for the loudness bar, in LUFS. */
 const LUFS_MIN = -40;
 const LUFS_MAX = 0;
-/** Gain-reduction meter span, in dB. */
-const GR_MAX_DB = 24;
 /**
  * How one level bar is divided between its two RMS readings.
  *
@@ -145,6 +148,7 @@ const EQ_GRAPH_H = 120;
 /** Under the goniometer's square: a gap, the correlation bar and its caption. */
 const GONIO_CORR_H = 26;
 const EQ_GRAPH_DB = 18;   // the response curve's ± axis
+const COMP_GRAPH_DB = 24; // …and the compressor's, whose reduction is GR_MAX_DB
 /** Per-column ballistics for it: snap up, fall away. A spectrum that strobes is
  *  unreadable, and one that only ever rises is a peak-hold, not an analyser. */
 const SPEC_ATTACK = 0.55;
@@ -390,6 +394,11 @@ export class MasteringView {
     this.clipLatched = [false, false, false, false];
     this.grComp = 0;
     this.grLim = 0;
+    /** The compressor's detector level as its strip shows it: up at once, down
+     *  like a peak meter; and the columns of the spectrum going into it. */
+    this.compLvl = -120;
+    this.compCols = null;
+    this.compOut = null;
     this._wasPlaying = false;
     /** The last offline analysis, and the state of a running one. */
     this.analysis = null;
@@ -634,7 +643,10 @@ export class MasteringView {
 
   unitTrim() {
     const u = this.unit("mst.trim", { hint: "mst.trimHint" });
-    u.body.append(this.dbRow("mst.trimAmount", "trimDb", "trimDb"));
+    this.trimCanvas = document.createElement("canvas");
+    this.trimCanvas.className = "mst-canvas mst-trim";
+    this.trimCanvas.title = t("imix.trimMeterTitle");
+    u.body.append(this.trimCanvas, this.dbRow("mst.trimAmount", "trimDb", "trimDb"));
     return u;
   }
 
@@ -662,7 +674,12 @@ export class MasteringView {
     this.eqCanvas = document.createElement("canvas");
     this.eqCanvas.className = "mst-eq-curve mst-eq-graph";
     this.eqCursor = trackCursor(this.eqCanvas, () => {}); // the frame loop repaints it anyway
-    u.body.appendChild(this.eqCanvas);
+    const rates = [[0, t("common.off")]];
+    for (let n = 1; n <= EQ_OVER_MAX; n++) rates.push([n, `${2 ** n}×`]);
+    const over = this.choiceRow("imix.oversampling", rates, () => this.params.eqOver,
+      (v) => this.edit((p) => { p.eqOver = v; }, "eqOver"));
+    over.title = t("imix.oversamplingTitle");
+    u.body.append(this.eqCanvas, over);
     for (let i = 0; i < EQ_BANDS; i++) u.body.appendChild(this.eqBand(i));
     return u;
   }
@@ -712,11 +729,21 @@ export class MasteringView {
       power: { get: () => this.params.compOn, set: (on) => this.edit((p) => { p.compOn = on; }) },
       hint: "mst.compHint",
     });
+    this.compCanvas = document.createElement("canvas");
+    this.compCanvas.className = "mst-eq-curve mst-comp-graph";
+    this.compCanvas.title = t("mst.compGraphTitle");
+    this.compCursor = trackCursor(this.compCanvas, () => {}); // the frame loop repaints it anyway
+    const topology = this.choiceRow("imix.compMode", [
+      [0, t("imix.feedForward")], [1, t("imix.feedbackComp")],
+    ], () => (this.params.compFeedback ? 1 : 0), (v) => this.edit((p) => { p.compFeedback = v === 1; }, "compFeedback"));
+    topology.title = `${t("imix.feedForward")}: ${t("imix.feedForwardTitle")}\n${t("imix.feedbackComp")}: ${t("imix.feedbackCompTitle")}`;
+    u.body.append(this.compCanvas, this.compStrip());
     u.body.append(
       this.choiceRow("mst.detector", [
         [COMP_PEAK, t("mst.peak")], [COMP_RMS, t("mst.rms")],
       ], () => this.params.compDetector,
         (v) => this.edit((p) => { p.compDetector = v; }, "compDet")),
+      topology,
       this.numRow("mst.threshold", "compThreshDb", "compThresh", { unit: "dB", digits: 1 }),
       this.numRow("mst.ratio", "compRatio", "compRatio", { digits: 2, suffix: ":1", log: true }),
       this.numRow("mst.attack", "compAttackMs", "compAttack", { unit: "ms", digits: 1, log: true }),
@@ -725,6 +752,32 @@ export class MasteringView {
       this.numRow("mst.makeup", "compMakeupDb", "compMakeup", { unit: "dB", digits: 1, signed: true }),
     );
     return u;
+  }
+
+  /** The detector's level against the threshold, which drags along the row, and
+   *  under it what the compressor takes off. */
+  compStrip() {
+    const cv = this.thrCanvas = document.createElement("canvas");
+    cv.className = "mst-canvas mst-thresh";
+    cv.title = t("mst.threshTitle");
+    let dragging = false;
+    const set = (ev) => {
+      const { db } = thresholdAt(cv, ev, RANGE.compThreshDb);
+      this.edit((p) => { p.compThreshDb = db; }, "compThresh");
+    };
+    cv.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || thresholdAt(cv, ev, RANGE.compThreshDb).row !== 0) return;
+      dragging = true;
+      try { cv.setPointerCapture(ev.pointerId); } catch { /* a synthetic pointer */ }
+      this.beginGesture();
+      set(ev);
+      ev.preventDefault();
+    });
+    cv.addEventListener("pointermove", (ev) => { if (dragging) set(ev); });
+    const end = () => { if (dragging) { dragging = false; this.endGesture(); } };
+    cv.addEventListener("pointerup", end);
+    cv.addEventListener("pointercancel", end);
+    return cv;
   }
 
   unitWidth() {
@@ -1456,6 +1509,8 @@ export class MasteringView {
         this.grComp = r.compGrDb;
         this.grLim = r.limGrDb;
       }
+      const fallen = this.compLvl - (THR_FALL_DB_S * dt) / 1000;
+      this.compLvl = Math.max(r.frames > 0 ? r.compLvlDb : -120, fallen, -120);
       // The slow RMS follows the strip's rule exactly (masterstrip.js): take
       // the reading when one arrived, fall away towards silence once the
       // transport has stopped, and HOLD when playing but nothing rendered —
@@ -1483,6 +1538,8 @@ export class MasteringView {
     this.drawHistogram(C);
     this.drawGonio(C, dt);
     this.drawEqCurve(C, dt);
+    this.drawTrim(C);
+    this.drawCompressor(C, dt);
     // The offline plot only changes when the analysis, the series or the
     // canvas width does — redrawing a five-minute polyline sixty times a
     // second would be the most expensive thing on this screen for no reason.
@@ -1772,15 +1829,7 @@ export class MasteringView {
       ctx.fillText(name, 2, y + 12);
       const x0 = 62;
       const span = w - x0 - 42;
-      ctx.fillStyle = C.meterBg;
-      ctx.fillRect(x0, y + 2, span, 12);
-      if (on) {
-        // Reduction grows RIGHT to LEFT: the bar eats into the signal.
-        const frac = clamp(gr / GR_MAX_DB, 0, 1);
-        ctx.fillStyle = C.accent;
-        ctx.fillRect(x0 + span * (1 - frac), y + 2, span * frac, 12);
-      }
-      drawBarRules(ctx, C, 0, GR_MAX_DB, (db) => x0 + span * (1 - db / GR_MAX_DB), y + 2, 12);
+      drawGrBar(ctx, C, x0, span, y + 2, 12, on ? -gr : 0);
       ctx.fillStyle = on ? C.fg : C.dim;
       ctx.textAlign = "right";
       ctx.fillText(on ? `−${gr.toFixed(1)} dB` : t("mst.bypassed"), w - 2, y + 12);
@@ -1984,6 +2033,80 @@ export class MasteringView {
     }
     ctx.stroke();
     drawCursor(ctx, w, h, C, this.eqCursor, axes);
+  }
+
+  /** The input trim's meter: the mix before it — the tap's own pre side — and
+   *  after it, a plain gain away. */
+  drawTrim(C) {
+    const box = this.trimCanvas && this.ctxFor(this.trimCanvas, TRIM_METER_H);
+    if (!box) return;
+    const gain = this.params.on ? this.params.trimDb : 0;
+    drawTrimMeter(box.ctx, C, box.w, [[t("mst.pre"), 0], [t("mst.post"), gain]], this.rmsSlow, this.peakHoldDb);
+  }
+
+  /**
+   * The compressor as the Effect rack tab draws its own: the spectrum going in
+   * (a line: the mix through the trim, the high-pass and the equaliser) and
+   * coming out (band-inked), and its gain on a ±24 dB axis, at rest and as it
+   * stands this moment, the difference shaded. Under it the strip: the
+   * detector's level against the threshold, and the reduction.
+   */
+  drawCompressor(C, dt) {
+    const audio = this.store.audio;
+    const box = this.compCanvas && this.ctxFor(this.compCanvas, EQ_GRAPH_H);
+    if (!box || !audio) return;
+    const { ctx, w, h } = box;
+    const p = this.params, on = p.on && p.compOn;
+    const cols = Math.max(2, Math.round(w));
+    if (this.compCols?.length !== cols) {
+      this.compCols = new Float64Array(cols).fill(SPEC_MIN_DB);
+      this.compOut = new Float64Array(cols);
+      this.compRest = new Float64Array(cols);
+      this.compNow = new Float64Array(cols);
+    }
+    const live = this.readout.frames > 0 || audio.isPlaying();
+    if (live) {
+      spectrumDb(this.fft, this.specWin, this.specNorm, audio.masterSpectrumRing(TAP_PRE), this.readout.specWrite | 0,
+        this.specBins, SPEC_MIN_DB - 24);
+      for (let k = 1; k < this.specBins.length; k++) {
+        this.specBins[k] += this.specTiltDb[k] + this.curveChain.compInputDb((k * SAMPLING_RATE) / SPEC_FRAMES);
+      }
+    }
+    stepColumns(this.compCols, live ? this.specBins : null, SPEC_FRAMES, SPEC_MIN_DB, SPEC_ATTACK, (SPEC_RELEASE_DB_S * dt) / 1000);
+    const gr = on ? this.grComp : 0;
+    this.compRest.fill(p.compMakeupDb);
+    this.compNow.fill(p.compMakeupDb + gr);
+    const gain = on ? p.compMakeupDb + gr : 0;
+    for (let x = 0; x < cols; x++) this.compOut[x] = this.compCols[x] > SPEC_MIN_DB ? this.compCols[x] + gain : SPEC_MIN_DB;
+    const axes = { lo: SPEC_MIN_DB, hi: SPEC_MAX_DB, curveDb: COMP_GRAPH_DB, ground: C.cvBg };
+    drawSpecGround(ctx, w, h, C, axes);
+    const yOf = (db) => h - clamp((db - SPEC_MIN_DB) / (SPEC_MAX_DB - SPEC_MIN_DB), 0, 1) * h;
+    const yGain = (db) => h / 2 - clamp(db / COMP_GRAPH_DB, -1, 1) * (h / 2 - 4);
+    fillBands(ctx, this.compOut, yOf, h, C, 0.45);
+    strokeColumns(ctx, this.compCols, yOf, C.dim, 1);
+    shadeDynamics(ctx, this.compRest, this.compNow, yGain, C);
+    strokeColumns(ctx, this.compNow, yGain, on ? C.accent : C.dim, 1.5);
+    ctx.font = canvasMonoFont(10);
+    ctx.textAlign = "center";
+    ctx.fillStyle = on ? C.fg : C.dim;
+    ctx.fillText(on ? `${signedDb(gr)} dB` : t("mst.bypassed"), w / 2, 12);
+    ctx.textAlign = "left";
+    drawCursor(ctx, w, h, C, this.compCursor, axes);
+
+    const strip = this.ctxFor(this.thrCanvas, THR_TOP + 2 * THR_ROW_H + 2);
+    if (!strip) return;
+    const g = thresholdGeom(strip.w, RANGE.compThreshDb);
+    drawThresholdAxis(strip.ctx, C, g);
+    drawThresholdRow(strip.ctx, C, g, 0, t(p.compFeedback ? "mst.detOut" : "mst.detIn"), {
+      on: true, live: on, threshDb: p.compThreshDb, kneeDb: p.compKneeDb, level: on ? this.compLvl : -120, floorDb: -Infinity,
+    });
+    const y = THR_TOP + THR_ROW_H;
+    drawGrBar(strip.ctx, C, g.x0, g.span, y + 3, THR_ROW_H - 6, gr);
+    strip.ctx.fillStyle = on ? C.fg : C.dim;
+    strip.ctx.fillText(t("mst.grShort"), 2, y + 13);
+    strip.ctx.textAlign = "right";
+    strip.ctx.fillText(`${signedDb(gr)} dB`, strip.w - 2, y + 13);
+    strip.ctx.textAlign = "left";
   }
 
   /**

@@ -949,7 +949,7 @@ test("controllers: `:` runs with its ! or @, never on a row that has neither", (
   assert.equal(planInterpolate({ lanes: [alone.lane], readCell: alone.readCell, kinds: ["fx2"], wide: true }).writes.length, 0);
 });
 
-test("an effector's argument runs as its digits are shared out, one curve a control", () => {
+test("an articulation's argument runs as its digits are shared out, one curve a control", () => {
   const a = 0xe1, second = 0xe2;
   const run = (alloc, from, to, more = () => {}, kinds = ["fx"]) => {
     const b = bench(5, true), two = kinds[0] === "fx2";
@@ -961,7 +961,7 @@ test("an effector's argument runs as its digits are shared out, one curve a cont
   };
   const at = (...args) => args.map((arg) => ({ op: a, arg }));
   assert.deepEqual(run("AAAA", 0x0000, 0x0400).args, at(0x0100, 0x0200, 0x0300)); // $0000 is a value, no recall
-  assert.deepEqual(run(null, 0x0000, 0x0400).args, at(0x0100, 0x0200, 0x0300)); // a letter with no effector yet
+  assert.deepEqual(run(null, 0x0000, 0x0400).args, at(0x0100, 0x0200, 0x0300)); // a letter with no articulation yet
   assert.deepEqual(run("AABB", 0x00ff, 0x40bf).args, at(0x10ef, 0x20df, 0x30cf));
   assert.deepEqual(run("AAAB", 0x0004, 0x0400).args, at(0x0103, 0x0202, 0x0301));
   assert.deepEqual(run("AABC", 0x1008, 0x1480).args, at(0x1126, 0x1244, 0x1362));

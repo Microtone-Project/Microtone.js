@@ -15,7 +15,8 @@
 // tool for people who read the English they translate.
 
 import { applyIcons } from "../ui/icons.js";
-import { warmthInSeason, themeRoster } from "../ui/warmth.js";
+import { warmthInSeason } from "../ui/warmth.js";
+import { themeMenu } from "../ui/thememenu.js";
 import { THEME_CHOICES, DEFAULT_THEME, WARMTH, HIDDEN_THEMES } from "../ui/themenames.js";
 import { followWindowFocus } from "../ui/windowfocus.js";
 import { showModal, showNotice } from "../ui/components/modal.js";
@@ -43,11 +44,6 @@ function initTheme() {
   let saved = null;
   try { saved = localStorage.getItem("microtone-theme"); } catch { /* private mode */ }
   applyTheme(THEME_CHOICES.includes(saved) ? saved : DEFAULT_THEME);
-}
-function cycleTheme() {
-  const list = themeRoster();
-  const i = list.indexOf(document.documentElement.dataset.theme);
-  applyTheme(list[(i + 1) % list.length]);
 }
 
 // ── the viewer's own settings ──
@@ -361,7 +357,7 @@ document.addEventListener("keydown", (e) => {
   if (ui.view === "segments") strings.onKey(e);
 });
 
-document.getElementById("themeBtn").addEventListener("click", cycleTheme);
+themeMenu(document.getElementById("themeBtn"), { current: () => document.documentElement.dataset.theme, choose: applyTheme });
 initTheme();
 followWindowFocus();
 applyIcons(document);

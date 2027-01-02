@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""exs2tsar.py — Logic's EXS24 instruments → Taud Sound Archive (Microtone.js).
+"""exs2tsar.py — Logic's EXS24 instruments → Taud Sound Archive (Microtone).
 
 The EXS24 boundary. exs24.py reads each .exs into its own model — zones,
 groups, samples, the instrument's parameters — and says what Logic's numbers

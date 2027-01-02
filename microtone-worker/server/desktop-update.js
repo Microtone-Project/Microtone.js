@@ -35,8 +35,13 @@
 // latest release for latest.json instead, and the bridge release carries one
 // that brings them to 5.0.6. A Tauri copy never says `feed=cdn`: it follows
 // the old feed, and the bridge it reaches knows the new one.
+//
+// The repository was called `Microtone.js` until 2027-01-02, and that is the
+// address compiled into those copies. GitHub redirects it, and the API's asset
+// links in latest.json, only while nobody takes the name again: never create a
+// repository `Microtone-Project/Microtone.js`.
 
-const RELEASES = "https://github.com/Microtone-Project/Microtone.js/releases";
+const RELEASES = "https://github.com/Microtone-Project/Microtone/releases";
 const CDN = "https://cdn.microtone.cc/desktop";
 
 /** The old feed: GitHub's releases, for copies before the bridge. */

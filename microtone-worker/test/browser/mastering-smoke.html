@@ -40,7 +40,7 @@ function painted(cv) {
 
   // ── 1. the tab is there, in front of Project ─────────────────────────────
   const tabs = [...doc.querySelectorAll("#tabs button")].map((b) => b.dataset.view);
-  check(tabs.join() === "timeline,cues,pattern,samples,instruments,mastering,project,files,keymap,motif,settings",
+  check(tabs.indexOf("mastering") > tabs.indexOf("instruments") && tabs.indexOf("project") === tabs.indexOf("mastering") + 1,
     "the Mastering tab sits before Project", tabs.join());
 
   doc.querySelector('[data-view="mastering"]').click();
@@ -337,6 +337,29 @@ function painted(cv) {
   await sleep(300);
   check(!view.clipLatched[0] || view.readout.clip[0] > 0,
     "a new take starts the latch again");
+  // Item 549: the compressor's graph and strip, its mode, the equaliser's oversampling, the trim's meter.
+  {
+    view.edit((p) => { p.on = true; p.compOn = true; p.compThreshDb = -40; p.compRatio = 6; });
+    await sleep(600);
+    check(painted(doc.querySelector("canvas.mst-comp-graph")) && painted(doc.querySelector("canvas.mst-trim")), "the compressor's graph and the trim's meter painted");
+    check(view.readout.compLvlDb > -120 && view.compLvl > -120, "the snapshot carries the detector's level", String(view.readout.compLvlDb));
+    const pick = (label) => [...doc.querySelectorAll(".mst-row-choice")].find((r) => r.querySelector(".mst-lab")?.textContent === label)?.querySelector("select");
+    const set = (sel, v) => { sel.value = v; sel.dispatchEvent(new win.Event("change", { bubbles: true })); };
+    set(pick("Mode"), "1"); set(pick("Oversampling"), "2");
+    await sleep(80);
+    check(view.params.compFeedback === true && view.params.eqOver === 2, "the mode and the oversampling are the song's", JSON.stringify([view.params.compFeedback, view.params.eqOver]));
+    const thr = doc.querySelector("canvas.mst-thresh");
+    thr.scrollIntoView({ block: "center" });
+    await sleep(60);
+    const rr = thr.getBoundingClientRect(), z = rr.width / thr.clientWidth;
+    const xAt = (fr) => rr.left + (30 + fr * (thr.clientWidth - 92)) * z, y = rr.top + 23 * z;
+    const undoAt = store.undo.undoStack.length;
+    const pe = (type, x) => thr.dispatchEvent(new win.PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 5, button: 0 }));
+    pe("pointerdown", xAt(0.4)); pe("pointermove", xAt(0.5)); pe("pointermove", xAt(0.75)); pe("pointerup", xAt(0.75));
+    await sleep(60);
+    check(Math.abs(view.params.compThreshDb - -15) < 0.6, "dragging along the strip sets the threshold", String(view.params.compThreshDb));
+    check(store.undo.undoStack.length === undoAt + 1, "…as one undo step", `${undoAt} → ${store.undo.undoStack.length}`);
+  }
   doc.getElementById("stopBtn")?.click();
 
   log(fails === 0 ? "\nALL PASS" : `\n${fails} FAILURE(S)`);

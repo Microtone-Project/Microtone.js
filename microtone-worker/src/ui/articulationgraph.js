@@ -1,6 +1,6 @@
-// The two graphs of an effector's control (item 512, views/effectors.js): what
+// The two graphs of an articulation's control (item 512, views/articulations.js): what
 // its digits make of it, and how it wears off. Both are drawn from the engine's
-// twin (core/engine/effector.js) and drawn ON: a point is a setting.
+// twin (core/engine/articulation.js) and drawn ON: a point is a setting.
 //
 //   curve  across, the digits, 0 to F…F as they are typed; up, the control's
 //          value in its own unit. The end points slide sideways (the digits it
@@ -15,7 +15,7 @@
 
 import { themeColors } from "./theme.js";
 import { uiDpr, toLayout, localPoint } from "./zoom.js";
-import { fxReach, fxFaded, fxCurve } from "../../core/engine/effector.js";
+import { fxReach, fxFaded, fxCurve } from "../../core/engine/articulation.js";
 
 const PAD = { l: 48, r: 10, t: 10, b: 17 };
 const GRAB = 14;              // how near a press has to be to take a point

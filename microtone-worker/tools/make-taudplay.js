@@ -3,7 +3,7 @@
 //
 //   node tools/make-taudplay.js [outDir]    (default ../../../microtone-taudplay)
 //
-// Microtone.js is the source of truth for the ENGINE — the port rules say never
+// Microtone is the source of truth for the ENGINE — the port rules say never
 // to reimplement tracker behaviour, and two hand-maintained copies of an engine
 // is exactly the reimplementation those rules forbid. So taudplay is generated:
 // its engine is a byte-for-byte copy of this one, its player is the authored
@@ -378,9 +378,9 @@ licence: write to <microtone@curioustorvald.com>. It is offered beside the
 LGPL, never instead of it.
 
 Contributions are welcome once their author has agreed to the
-[Microtone Contributor Licence Agreement](https://github.com/Microtone-Project/Microtone.js/blob/master/CLA.md):
+[Microtone Contributor Licence Agreement](https://github.com/Microtone-Project/Microtone/blob/master/CLA.md):
 you keep your copyright, and what is merged stays LGPL. Changes to the engine
-itself go to [Microtone.js](https://github.com/Microtone-Project/Microtone.js),
+itself go to [Microtone](https://github.com/Microtone-Project/Microtone),
 where it is authored; this repository is generated from there.
 
 The vendored decompressors keep their own (MIT) licences:
@@ -390,7 +390,7 @@ The vendored decompressors keep their own (MIT) licences:
 
 ---
 
-Generated from Microtone.js ${version} (engine ${engineHash}) by
+Generated from Microtone ${version} (engine ${engineHash}) by
 \`tools/make-taudplay.js\`. Do not edit the engine here — edit it there and
 regenerate, or the library and the tracker stop agreeing about what a song
 sounds like.

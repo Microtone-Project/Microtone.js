@@ -98,7 +98,7 @@
     (async () => {
       try {
         await Promise.race([document.fonts.ready, sleep(2000)]);
-        for (const theme of ["dark", "dim", "light", "warmth", "airy"]) await rowsIn(theme);
+        for (const theme of ["dark", "dim", "light", "warmth", "airy", "ember"]) await rowsIn(theme);
         document.documentElement.dataset.theme = "dim";
 
         // ── showModal: Enter proceeds with the values ──

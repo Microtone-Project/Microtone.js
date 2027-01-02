@@ -38,7 +38,8 @@ export class Closure {
   }
 }
 export class Builtin {
-  /** `spec` lists the parameters: "lane, row, vol=none, ...rest". */
+  /** `spec` lists the parameters: "lane, row, vol=none, ...rest". "new|old" is
+   *  one that had another name, which a program may still give it by. */
   constructor(name, spec, fn) {
     this.name = name;
     this.fn = fn;
@@ -47,7 +48,7 @@ export class Builtin {
     for (const raw of spec.split(",").map((s) => s.trim()).filter(Boolean)) {
       if (raw.startsWith("...")) { this.rest = raw.slice(3); continue; }
       const eq = raw.indexOf("=");
-      if (eq < 0) this.params.push({ name: raw, required: true });
+      if (eq < 0) { const [name, was] = raw.split("|"); this.params.push({ name, was, required: true }); }
       else this.params.push({ name: raw.slice(0, eq), required: false, def: parseDefault(raw.slice(eq + 1)) });
     }
   }

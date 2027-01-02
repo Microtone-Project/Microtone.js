@@ -587,7 +587,7 @@ static bool follow_parent(TaudEngine *e, TaudVoice *bg)
     bg->channelPanSet = parent->channelPanSet;
     bg->noteVolume = parent->noteVolume;
     bg->rowVolume = parent->rowVolume;
-    if (bg->fxSerial != 0) {        /* an effector's note: its part of the key's volume */
+    if (bg->fxSerial != 0) {        /* an articulation's note: its part of the key's volume */
         bg->noteVolume = iclamp((int)js_round(parent->noteVolume * bg->fxVol), 0, e->volMax);
         bg->rowVolume = iclamp((int)js_round(parent->rowVolume * bg->fxVol), 0, e->volMax);
     }
@@ -859,7 +859,7 @@ void te_apply_tick_effects(TaudEngine *e)
 
         if (!restarted) retrigger_tick(e, voice, vi);
 
-        if (e->fx != NULL) {        /* what an effector's controls make of the note */
+        if (e->fx != NULL) {        /* what an articulation's controls make of the note */
             double gain = te_fx_gain(e, vi);
             pitchToMixer = dclamp(pitchToMixer + te_fx_pitch(e, vi), 0x20, 0xffff);
             if (gain != 1.0) {

@@ -5,7 +5,7 @@
 // way the Patterns view previews a pattern. The project is not touched: the
 // patterns are the engine's alone, and are cleared again when the preview ends.
 //
-// The program's own effectors are the exception: they come with the capture and
+// The program's own articulations are the exception: they come with the capture and
 // stand in for the project's while it plays, so one can be written by ear.
 //
 // It plays through the OPEN project's instruments, so it needs to know which
@@ -82,7 +82,7 @@ export async function playCapture(store, cap, slotOf) {
 
   store.sync?.flushPatterns();
   audio.stop(0);
-  if (cap.effectors) audio.setEffectors(cap.effectors);
+  if (cap.articulations) audio.setArticulations(cap.articulations);
   audio.setBPM(0, cap.song.tempo);
   audio.setTickRate(0, cap.song.speed);
   const firstCue = PREVIEW_LAST_CUE - pages + 1;
@@ -98,7 +98,7 @@ export async function playCapture(store, cap, slotOf) {
     done = true;
     clearInterval(poll);
     for (const s of slots) audio.clearPattern(s);
-    if (cap.effectors) audio.setEffectors(store.doc?.effectorsPayload() ?? null);
+    if (cap.articulations) audio.setArticulations(store.doc?.articulationsPayload() ?? null);
   };
   // the engine stops itself at the HALT; tidy up once it has
   const poll = setInterval(() => {

@@ -1,15 +1,15 @@
-// Effectors as the editor works on them (item 512, src/doc/effectors.js): a
-// letter's effector goes into the section and comes out without touching the
+// Articulations as the editor works on them (item 512, src/doc/articulations.js): a
+// letter's articulation goes into the section and comes out without touching the
 // others', one this build cannot read included; what a person types — an
 // interval, a fraction, a rhythm — is read and written back alike; a library
-// chord is known again; and a project keeps its effectors through a save.
+// chord is known again; and a project keeps its articulations through a save.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import * as D from "../../src/doc/effectors.js";
-import { buildEffector, parseEffectorSection, splitEffectors, makeEffector, TARGETS, ALLOCATIONS } from "../../../core/format/effector-section.js";
-import { fxPlay, fxPhrase, fxSchedule, fxCurve } from "../../../core/engine/effector.js";
+import * as D from "../../src/doc/articulations.js";
+import { buildArticulation, parseArticulationSection, splitArticulations, makeArticulation, TARGETS, ALLOCATIONS } from "../../../core/format/articulation-section.js";
+import { fxPlay, fxPhrase, fxSchedule, fxCurve } from "../../../core/engine/articulation.js";
 import { presetForNotation, finePreset, pitchTablePresets } from "../../../core/tuning/pitchtables.js";
 import { interpretEditKey, SUB_FX_OP } from "../../src/ui/edit.js";
 import { fxArgHint } from "../../src/ui/palette.js";
@@ -19,16 +19,16 @@ import en from "../../src/ui/lang/en.js";
 
 const fine = (n) => finePreset(presetForNotation(n));
 
-test("one letter's effector is written, and the others are left as they are", () => {
-  const strange = buildEffector(makeEffector({ symbol: "m", name: "from later" }));
+test("one letter's articulation is written, and the others are left as they are", () => {
+  const strange = buildArticulation(makeArticulation({ symbol: "m", name: "from later" }));
   strange[4] = 7; // a version nobody knows
-  let p = D.effectorsWith(strange, "c", makeEffector({ name: "third" }));
-  p = D.effectorsWith(p, "a", makeEffector({ name: "first" }));
-  assert.deepEqual([...parseEffectorSection(p)].map(([l, f]) => l + f.name), ["afirst", "cthird"]);
-  assert.deepEqual(Buffer.from(splitEffectors(p).find((e) => e.symbol === "m").bytes), Buffer.from(strange));
-  p = D.effectorsWith(p, "c", null);
-  assert.deepEqual([...parseEffectorSection(p).keys()], ["a"]);
-  assert.equal(D.effectorsWith(D.effectorsWith(null, "a", makeEffector()), "a", null), null);
+  let p = D.articulationsWith(strange, "c", makeArticulation({ name: "third" }));
+  p = D.articulationsWith(p, "a", makeArticulation({ name: "first" }));
+  assert.deepEqual([...parseArticulationSection(p)].map(([l, f]) => l + f.name), ["afirst", "cthird"]);
+  assert.deepEqual(Buffer.from(splitArticulations(p).find((e) => e.symbol === "m").bytes), Buffer.from(strange));
+  p = D.articulationsWith(p, "c", null);
+  assert.deepEqual([...parseArticulationSection(p).keys()], ["a"]);
+  assert.equal(D.articulationsWith(D.articulationsWith(null, "a", makeArticulation()), "a", null), null);
 });
 
 test("what is typed reads back as it was meant", () => {
@@ -64,13 +64,13 @@ test("a curve is bent by its middle, and a control keeps what was typed", () => 
   assert.equal(D.bendTo(0, 0.25).f, 1); // a straight one becomes an exponential
   // …and is still bent so far once it has been through the file, at either end.
   for (const h of [0.01, 0.3, 0.5, 0.99]) {
-    const m = parseEffectorSection(D.effectorsWith(null, "a", makeEffector({ args: { list: [{ target: 1, ...D.bendTo(0, h) }] } }))).get("a").args.list[0];
+    const m = parseArticulationSection(D.articulationsWith(null, "a", makeArticulation({ args: { list: [{ target: 1, ...D.bendTo(0, h) }] } }))).get("a").args.list[0];
     assert(Math.abs(D.halfOf(m.f, m.g) - h) < 0.0005, `${h}: ${D.halfOf(m.f, m.g)}`);
   }
   // Whole ticks and digits come back whole, however long or fine.
   for (const over of [1, 7, 48, 300, 1000, 9999]) for (const digit of [0, 0x20, 0xc7, 0xffff]) {
-    const fx = makeEffector({ args: { list: [{ target: 1, start: digit / 0xffff, hold: over + 1, over }] } });
-    const m = parseEffectorSection(D.effectorsWith(null, "a", fx)).get("a").args.list[0];
+    const fx = makeArticulation({ args: { list: [{ target: 1, start: digit / 0xffff, hold: over + 1, over }] } });
+    const m = parseArticulationSection(D.articulationsWith(null, "a", fx)).get("a").args.list[0];
     assert.deepEqual([m.over, m.hold, Math.round(m.start * 0xffff)], [over, over + 1, digit]);
   }
 });
@@ -80,15 +80,15 @@ test("every starting point plays, in every tuning", () => {
     const fx = D.template(kind, finePreset(p)), arg = D.TEMPLATE_ARG[kind] ?? 0;
     const ev = fxSchedule(fxPlay(fx, 0x5000, { arg }), 96).filter((e) => e.kind === "note");
     assert(ev.length > 0 && ev.every((e) => Number.isFinite(e.note) && e.vol >= 0 && e.vol <= 1), `${p.name} ${kind}`);
-    assert.deepEqual(fxPhrase(fxPlay(D.parseEffectorFile(D.buildEffectorFile(fx)), 0x5000, { arg })).rows, fxPhrase(fxPlay(fx, 0x5000, { arg })).rows);
+    assert.deepEqual(fxPhrase(fxPlay(D.parseArticulationFile(D.buildArticulationFile(fx)), 0x5000, { arg })).rows, fxPhrase(fxPlay(fx, 0x5000, { arg })).rows);
     assert(en[`fx.template.${kind}`]);
   }
-  assert.equal(D.parseEffectorFile(new Uint8Array(400)), null);
+  assert.equal(D.parseArticulationFile(new Uint8Array(400)), null);
   assert(TARGETS.every((x) => en[`fx.target.${x.key}`] && (x.unit === "" || en[`fx.unitname.${x.unit}`])));
   assert.equal(ALLOCATIONS.length, 5);
 });
 
-test("Shift and a letter types an effector; the letter alone its effect", () => {
+test("Shift and a letter types an articulation; the letter alone its effect", () => {
   const at = (key, shiftKey) => interpretEditKey({ code: `Key${key.toUpperCase()}`, key, shiftKey }, SUB_FX_OP, 0, {}, {})?.fields.effect;
   assert.equal(at("D", true), 0xe4);
   assert.equal(at("d", false), 0x0d);

@@ -5,8 +5,8 @@
 //   ~/Microtone/Projects     the File view's projects, folders and all
 //   ~/Microtone/Soundfonts   sound archives (*.tsar; older *.taud.sf2.gz), index.json
 //   ~/Microtone/Keymaps      jam layouts (*.taudkey)
-//   ~/Microtone/Effectors    effectors (*.taudfx)
 //   ~/Microtone/Instruments  exported instrument packs (*.tsii), index.json
+//   ~/Microtone/Articulations  articulations (*.taudfx); Effectors, in 6.0.0
 //
 // (Windows: %USERPROFILE%\Microtone) — and, private to the app, its autosave
 // copies in <app data>/autosave. In a browser the same stores are OPFS

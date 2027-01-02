@@ -1,5 +1,5 @@
-// `PEfc` — the project's EFFECTORS (item 512, TAUD_FILE_FORMAT.md §9.26, engine
-// spec §5.12): what the commands a … z do. An effector plays the note it stands
+// `PEfc` — the project's ARTICULATIONS (item 512, TAUD_FILE_FORMAT.md §9.26, engine
+// spec §5.12): what the commands a … z do. An articulation plays the note it stands
 // beside — as a chord, as steps, as both — and its argument's digits move what
 // it names.
 //
@@ -7,10 +7,10 @@
 // entry is a header and named blocks (BLOCKS below, laid out in §9.26), each with
 // its size and a bit that says whether a reader may pass over it unknown. So a
 // new kind of effect is a new block. What this build cannot read is null, and
-// its bytes are kept (doc/effectors.js effectorsWith); a block it may pass over
-// is kept in the effector itself, as `extra`.
+// its bytes are kept (doc/articulations.js articulationsWith); a block it may pass over
+// is kept in the articulation itself, as `extra`.
 //
-// An effector here is a plain object, everything said:
+// An articulation here is a plain object, everything said:
 //
 //   symbol "a"…"z", name
 //   chord  {on, keep, strum, list: [{scope: "every"|"degree"|"note", degree, pitch,
@@ -34,7 +34,7 @@
 export const PEFC_FOURCC = "PEfc";
 export const FX_VERSION = 1;
 const HEAD = 8; // an entry's header, and a block's: its name and its size
-export const MAX_EFFECTORS = 26, MAX_LAYERS = 6, MAX_NOTES = 6, MAX_BEATS = 32, MAX_STEPS = 64;
+export const MAX_ARTICULATIONS = 26, MAX_LAYERS = 6, MAX_NOTES = 6, MAX_BEATS = 32, MAX_STEPS = 64;
 
 /** A table's columns, in the order of a cell's bits and of the dice. */
 export const COLS = ["note", "oct", "deg", "cents", "vol", "pan", "gate", "late", "chance", "throw"];
@@ -103,8 +103,8 @@ export const makeLayer = (o = {}) => ({
 });
 export const makeArg = (o = {}) => ({ target: 0, inverse: false, start: 0, end: 1, from: 0, to: 0, f: 0, g: 1, hold: 0, over: 0, df: 0, dg: 1, ...o });
 
-/** An effector that does nothing yet: a chord of the key alone, no steps. */
-export function makeEffector(o = {}) {
+/** An articulation that does nothing yet: a chord of the key alone, no steps. */
+export function makeArticulation(o = {}) {
   const steps = o.steps ?? {};
   return {
     symbol: "a", name: "", ...o,
@@ -128,13 +128,13 @@ export function makeEffector(o = {}) {
 
 /* ── the blocks ──
  *
- * Each is written from an effector and read into one, by its payload: the four
+ * Each is written from an articulation and read into one, by its payload: the four
  * common bytes (a version, 0; bit 0 of the next, "must be understood"; and its
  * own sixteen flags), then what §9.26 lays out. A reader throws where something
  * is not known to it, and a DataView where the bytes run out: either way the
- * entry cannot be read. The engine's own are effector.c read_…. */
+ * entry cannot be read. The engine's own are articulation.c read_…. */
 
-const need = (ok) => { if (!ok) throw new RangeError("an effector of a later version, or damaged"); };
+const need = (ok) => { if (!ok) throw new RangeError("an articulation of a later version, or damaged"); };
 const pick = (list, i) => { need(i < list.length); return list[i]; };
 const index = (list, x) => Math.max(0, list.indexOf(x));
 const bits = (...on) => on.reduce((b, x, i) => b | (x ? 1 << i : 0), 0);
@@ -393,11 +393,11 @@ function blockBytes(name, fx) {
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const nameOf = (b) => String.fromCharCode(...b.subarray(0, 4));
 
-/** One effector → its entry. A block that says what a new effector would is left
+/** One articulation → its entry. A block that says what a new articulation would is left
  *  out: everything a new one has is switched off. */
 let untouched = null;
-export function buildEffector(fx) {
-  untouched ??= Object.fromEntries(Object.keys(BLOCKS).map((k) => [k, blockBytes(k, makeEffector())]));
+export function buildArticulation(fx) {
+  untouched ??= Object.fromEntries(Object.keys(BLOCKS).map((k) => [k, blockBytes(k, makeArticulation())]));
   const own = Object.keys(BLOCKS).map((k) => [k, blockBytes(k, fx)]).filter(([k, b]) => !same(b, untouched[k]));
   const extra = (fx.extra ?? []).filter((b) => !own.some(([k]) => k === nameOf(b)));
   const out = joined([new Uint8Array(HEAD), ...own.map(([, b]) => b), ...extra]), dv = new DataView(out.buffer);
@@ -406,10 +406,10 @@ export function buildEffector(fx) {
   return out;
 }
 
-/** An entry's bytes → the effector, or null for what cannot be read. */
-export function parseEffector(b) {
+/** An entry's bytes → the articulation, or null for what cannot be read. */
+export function parseArticulation(b) {
   if (!b || b.length < HEAD || b[4] !== FX_VERSION || b[6] !== 0 || b[7] !== 0) return null;
-  const all = new DataView(b.buffer, b.byteOffset, b.byteLength), fx = makeEffector({ symbol: String.fromCharCode(b[5]) }), seen = new Set();
+  const all = new DataView(b.buffer, b.byteOffset, b.byteLength), fx = makeArticulation({ symbol: String.fromCharCode(b[5]) }), seen = new Set();
   try {
     for (let o = HEAD, n; o < b.length; o += HEAD + n) {
       n = all.getUint32(o + 4, true);
@@ -435,7 +435,7 @@ export function parseEffector(b) {
 
 /** The payload cut at its entries: [{symbol, bytes}], every one of them, one this
  *  build cannot read included (it is written back as it came). */
-export function splitEffectors(payload) {
+export function splitArticulations(payload) {
   const out = [];
   if (!payload) return out;
   const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -448,19 +448,19 @@ export function splitEffectors(payload) {
   return out;
 }
 
-/** The payload → Map(symbol → effector), by letter; the first of a letter stands. */
-export function parseEffectorSection(payload) {
+/** The payload → Map(symbol → articulation), by letter; the first of a letter stands. */
+export function parseArticulationSection(payload) {
   const map = new Map();
-  for (const { symbol, bytes } of splitEffectors(payload)) {
+  for (const { symbol, bytes } of splitArticulations(payload)) {
     if (symbol < "a" || symbol > "z" || map.has(symbol)) continue;
-    const fx = parseEffector(bytes);
+    const fx = parseArticulation(bytes);
     if (fx) map.set(symbol, fx);
   }
   return new Map([...map].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-/** Effectors → the payload, or null for none. */
-export function buildEffectorSection(effectors) {
-  const parts = [...effectors].map(buildEffector);
+/** Articulations → the payload, or null for none. */
+export function buildArticulationSection(articulations) {
+  const parts = [...articulations].map(buildArticulation);
   return parts.length === 0 ? null : joined(parts);
 }

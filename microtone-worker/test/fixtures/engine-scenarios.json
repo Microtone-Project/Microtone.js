@@ -134,7 +134,7 @@
       "chunks": 660,
       "f32": "9eeaf08bfa2d744cc9186c9d7e02975eb60fa09926e6a73b6c148d5eff8bc705",
       "u8": "1b41ba12612c9bc6aedc6bf8c1c78c7d941b932dcabc1d3ca7436be1ebf672e6",
-      "notes": "0509522ee92e1a28e44fe9a62c0da96b8bc3bbd02a53465171ad0ced0b8e0444",
+      "notes": "acddcfd54a81b1b80789249301953578982479cf98ae45b0f1e37d792b0539cd",
       "peak": 0.413
     },
     "the master strip metering a surround song, field and speakers": {
@@ -142,7 +142,7 @@
       "chunks": 1140,
       "f32": "1e173883ed3e7a120665942552f02ab93d95d4bed3a03b7e84fde90d0ed15e77",
       "u8": "3166855e7d8a78375cb3ca5b5af65a0b33efab6becf625919ce77cca269d64a1",
-      "notes": "c0979d8ea95101455415ed56f09ea3e342781d78c77fb0cc1092a2c230759891",
+      "notes": "6f60fda4629aa03a0a84b70094d49d3dfe7b1de292422313d4517824c607f268",
       "peak": 0.75
     },
     "the Mixing tab's meters on two instruments' chains": {
@@ -150,7 +150,7 @@
       "chunks": 1140,
       "f32": "1fc55feea23e2ee74a52f11eb78f0bd85d3d601e11e033c25e062ba355a9cc67",
       "u8": "e22b0e140b091fc62c3020c4ed69620a6855a740d7717e5253eec36a5e7af0b8",
-      "notes": "74e50e702e9f5e98c1059c3feb75cf97878076956ad403a5b162d2313605967e",
+      "notes": "98777e32939ae94bd0bc5ec9a8db5d2486ff2a2f4df6f7a51c87e43f070a6ff3",
       "peak": 0.709
     },
     "chains, mastering and lyrics pushed again under playback": {
@@ -190,7 +190,7 @@
       "chunks": 760,
       "f32": "38c05f2d243e43ec484cd8e1191a41fc34d217d34c2683ee3791d18baacd5ae8",
       "u8": "4dff494b90832582e9d499c615e6f0e05cd84c7b93792772477edfd25ee85c01",
-      "notes": "359909e52680ba3d51b4bb448e857307fb59d5c5ea2ce5c6a935c69f13a75646",
+      "notes": "7a44561267e44d883dbeec72ed33db0db05bfc27c68224eb6591255fa509311e",
       "peak": 0.944
     },
     "device-sized spans: play, jam over it, stop, spin down": {
@@ -246,7 +246,7 @@
       "chunks": 910,
       "f32": "7a1934fde52336bab9a9139f2de34782699c7bfe06da33b609cf2e5b1f79fe57",
       "u8": "32bf4586110ea36f35a05e870e4d62b3daaa8e0d9ef833e4d50d24b646355717",
-      "notes": "881dbd6b145379db20a118b16fb01327fb71fe1abe7ed5c555153a1fc5302473",
+      "notes": "44a47d270d3796eb9bcef4fd0035f953b3f9d27aa1cdd66cd0c1c9aeb4bb7c35",
       "peak": 0.947
     },
     "lane controllers: routes, layers under a pedal, held key-offs, taken away": {
@@ -257,7 +257,7 @@
       "notes": "017774102aee278df73b59911c79b2e9beb00a01129253366577e942d2fe5d49",
       "peak": 0.472
     },
-    "effectors: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
+    "articulations: chords, steps, a polyrhythm, echoes, changed under their notes, auditioned": {
       "file": "assets/demo_projects/Huygens_clock.taud",
       "chunks": 1820,
       "f32": "d0f21fe05baa03d0e8efdcbd5c849f424b2b56b37e38e5d9f3441c2860a4131f",
@@ -272,6 +272,14 @@
       "u8": "80747f729a2f32e1be47265dbd634928507e524e728d922705f39b5d8b26733b",
       "notes": "20f4ec0aedde737e193acd1adfb66dc2f1eea6b61e6a110536e03722cdba5be9",
       "peak": 0.615
+    },
+    "an effect rack oversampled, fed back and in bands, edited while it sounds": {
+      "file": "assets/demo_projects/Huygens_clock.taud",
+      "chunks": 850,
+      "f32": "74e7123ac490dbcdd1ab06456bd8d93c2f4ad278550542b5a9ac2267eb7885b6",
+      "u8": "738818d116410de9b9715caa24a471d6abfbcc0e1a6418f90741b899be0194d2",
+      "notes": "6d88869590d943a4f92d0fd484c29e3dbfb1737279e53412766ddfa9a76e4c9a",
+      "peak": 0.424
     }
   }
 }

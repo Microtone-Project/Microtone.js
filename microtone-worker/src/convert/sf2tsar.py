@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sf2tsar.py — SoundFont 2 → Taud Sound Archive (.tsar) (Microtone.js).
+"""sf2tsar.py — SoundFont 2 → Taud Sound Archive (.tsar) (Microtone).
 
 Reads the .sf2 (midi2taud.parse_sf2: its zones, sample headers, and its
 smpl chunk read where it lies) and hands every preset to tsar_common.py,

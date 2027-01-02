@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""exs24.py — Logic's EXS24 / Sampler instruments (.exs) read (Microtone.js).
+"""exs24.py — Logic's EXS24 / Sampler instruments (.exs) read (Microtone).
 
 The EXS24 boundary's READER: read_exs() turns an .exs file into its own
 model — zones, groups, samples and the instrument's parameters, as the file

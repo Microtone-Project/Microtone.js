@@ -35,7 +35,7 @@ export class LatticePicture {
     });
     this.svg.addEventListener("keydown", (e) => {
       const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] ?? [];
-      if (dx === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (dx === undefined || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       e.preventDefault();
       e.stopPropagation(); // they are the song cursor's elsewhere
       const { x, y } = this.at ?? { x: 0, y: 0 }, cell = this._cell(x + dx, y + dy);

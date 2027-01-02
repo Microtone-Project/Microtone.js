@@ -11,7 +11,7 @@ import { displayPanByte, displayAngles } from "../../core/engine/spatial.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { fillSnapshotInto } from "../../core/worklet/engine-commands.js";
 import { SNAP_FLOATS, SNAP_HEADER_SIZE, SNAP_V_EFF_VOL, SNAP_V_EFF_PAN, SNAP_V_AZIMUTH } from "../../core/worklet/protocol.js";
-import * as S from "../../core/format/effector-section.js";
+import * as S from "../../core/format/articulation-section.js";
 import * as M from "../../core/format/inst-mod-section.js";
 import { laneLevel, writtenLevel } from "../../src/taudplay/level.js";
 
@@ -21,7 +21,7 @@ const { OP_D, OP_S, OP_PERCENT } = EffectOp;
 const op = (letter) => letter.charCodeAt(0) + 0x80;
 
 /** Lane 0 plays `rows`, [[row, {note, inst, fx: [op, arg]}]], for `ticks`, `each(engine, snapshot, tick)` after every one. */
-function play(rows, { ticks = 24, effectors = [], imod = null, falling = false, surround = 0 }, each) {
+function play(rows, { ticks = 24, articulations = [], imod = null, falling = false, surround = 0 }, each) {
   const eng = new TaudEngine(), rec = new Uint8Array(256), w16 = (b, o, v) => { b[o] = v & 0xff; b[o + 1] = v >> 8; };
   for (let i = 0; i < 4096; i++) eng.sampleBin[i] = 0x80 + (i & 32 ? 50 : -50);
   w16(rec, 4, 2000); w16(rec, 6, 32000); w16(rec, 12, 2000);
@@ -29,7 +29,7 @@ function play(rows, { ticks = 24, effectors = [], imod = null, falling = false, 
   if (falling) { w16(rec, 15, 0x2000); rec[22] = 60; } // from full to nothing at its second node
   eng.uploadInstrument(1, rec);
   if (imod) eng.setInstMods(M.buildInstModSection(new Map([[1, { guard: M.instModGuard("i"), items: [M.makeModItem(imod)] }]])), new TextEncoder().encode("\x1ei"));
-  if (effectors.length) eng.setEffectors(S.buildEffectorSection(effectors));
+  if (articulations.length) eng.setArticulations(S.buildArticulationSection(articulations));
   const pat = new Uint8Array(1024), cue = new Uint8Array(64).fill(0xff);
   for (let r = 0; r < 64; r++) pat[r * 16 + 8] = 0x33;
   for (const [row, c] of rows) {
@@ -76,21 +76,21 @@ test("a pan that a controller's route moves is the pan that is shown", () => {
   });
 });
 
-test("so is one that an effector's control moves, on a note it plays and on one it does not", () => {
+test("so is one that an articulation's control moves, on a note it plays and on one it does not", () => {
   const control = { alloc: "AAAA", list: [0, 1, 2, 3].map((i) => S.makeArg(i ? {} : { target: 3, start: 0, end: 1, from: 0, to: -90 })) };
   const chord = { on: true, list: [{ scope: "every", degree: 0, pitch: 0, notes: [S.makeFxNote({ on: true, value: 0 })] }] };
-  for (const fx of [S.makeEffector({ args: control }), S.makeEffector({ args: control, chord })]) {
+  for (const fx of [S.makeArticulation({ args: control }), S.makeArticulation({ args: control, chord })]) {
     let last;
-    play([[0, note([op("a"), 0])], [1, { fx: [op("a"), 0xffff] }]], { ticks: 12, effectors: [fx] }, (eng, snap, t) => { last = agrees(eng, snap, `tick ${t}`); });
+    play([[0, note([op("a"), 0])], [1, { fx: [op("a"), 0xffff] }]], { ticks: 12, articulations: [fx] }, (eng, snap, t) => { last = agrees(eng, snap, `tick ${t}`); });
     assert.equal(last.pan, 38);
     assert.ok(last.level > 0.9);
   }
 });
 
-test("a lane an effector plays is as loud as its notes, and quiet between them", () => {
+test("a lane an articulation plays is as loud as its notes, and quiet between them", () => {
   const steps = { on: true, gate: 30, even: { num: 5, den: 1 } }, chord = { on: true, list: [{ scope: "every", degree: 0, pitch: 0, notes: [S.makeFxNote({ on: true, value: 0 })] }] };
   const levels = [];
-  play([[0, note([op("a"), 0])]], { ticks: 60, effectors: [S.makeEffector({ chord, steps })] }, (eng, snap, t) => levels.push(agrees(eng, snap, `tick ${t}`).level));
+  play([[0, note([op("a"), 0])]], { ticks: 60, articulations: [S.makeArticulation({ chord, steps })] }, (eng, snap, t) => levels.push(agrees(eng, snap, `tick ${t}`).level));
   assert.ok(Math.max(...levels) > 0.9 && Math.min(...levels) < 0.05, levels.map((x) => x.toFixed(2)).join(" "));
 });
 
@@ -100,15 +100,15 @@ test("an envelope S $77 stops holds its level, and that is the level shown", () 
   const held = levels.at(-1);
   assert.ok(held > 0.02 && held < 0.95 && levels.slice(-5).every((x) => x === held), levels.map((x) => x.toFixed(3)).join(" "));
 });
-test("a fade the lane writes is written for the notes an effector plays, too", () => {
+test("a fade the lane writes is written for the notes an articulation plays, too", () => {
   const chord = { on: true, list: [{ scope: "every", degree: 0, pitch: 0, notes: [S.makeFxNote({ on: true, value: 0 })] }] };
   const fade = (letter) => {
     const out = [];
-    play([[0, note([op(letter), 0])], ...[1, 2, 3, 4, 5, 6].map((r) => [r, { fx: [OP_D, 0x0200] }])], { ticks: 46, effectors: [S.makeEffector({ chord })] },
+    play([[0, note([op(letter), 0])], ...[1, 2, 3, 4, 5, 6].map((r) => [r, { fx: [OP_D, 0x0200] }])], { ticks: 46, articulations: [S.makeArticulation({ chord })] },
       (eng) => out.push(writtenLevel(eng)));
     return out;
   };
-  const played = fade("a"), plain = fade("b"); // b is no effector: the note alone
+  const played = fade("a"), plain = fade("b"); // b is no articulation: the note alone
   assert.ok(plain[0] > 0.99 && plain.at(-1) < 0.4, plain.map((x) => x.toFixed(2)).join(" "));
   // (A step of the slide apart at the most: the plain note glides to each over two milliseconds.)
   played.forEach((x, i) => assert.ok(Math.abs(x - plain[i]) < 9 / 255, `tick ${i + 1}: ${x} for ${plain[i]}`));

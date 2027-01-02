@@ -9,7 +9,7 @@
   <!-- REAL time: the transport needs the audio thread playing. Run with
          node tools/browser-smoke.js test/browser/topbar-smoke.html 60 -->
   <img src="/hang" hidden>
-  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1600px;height:700px"></iframe>
+  <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud&theme=dim" style="width:1600px;height:700px"></iframe>
   <script type="module">
     const out = [];
     let failures = 0;
@@ -97,7 +97,13 @@
 
       // ── nothing is cut off at any width, and it comes back ──
       const bad = [];
-      for (let px = 760; px <= 1700; px += 47) { await width(px); if (!fits() || bar.offsetHeight > 90) bad.push(px); }
+      const tabs = [...doc.querySelectorAll("#tabs button")], cut = new Set();
+      for (let px = 760; px <= 1700; px += 47) {
+        await width(px);
+        if (!fits() || bar.offsetHeight > 90) bad.push(px);
+        for (const b of tabs) if (b.scrollWidth > b.clientWidth) cut.add(`${b.textContent} at ${px}`);
+      }
+      check(cut.size === 0, `no tab's name is cut${cut.size ? `, but ${[...cut].join(", ")}` : ""}`);
       check(bad.length === 0, `every width from 760 to 1700 fits${bad.length ? `, but ${bad}` : ""}`);
       await width(1600);
       check(bar.dataset.rows === "1", "back to one line");

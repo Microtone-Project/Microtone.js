@@ -1,4 +1,4 @@
-"""storefile.py — a file in the desktop shell's store, written from a worker (Microtone.js).
+"""storefile.py — a file in the desktop shell's store, written from a worker (Microtone).
 
 In the Qt desktop build the converters run as they do in a browser: under
 Pyodide, in a Web Worker of the page. A sound archive of gigabytes cannot sit

@@ -43,7 +43,7 @@ test("each channel of the old feed goes to its manifest, stable by default", asy
     assert.equal(res.headers.get("location"), to);
     assert.equal(res.headers.get("cache-control"), "no-store");
   }
-  assert.match(CHANNELS.stable, /^https:\/\/github\.com\/Microtone-Project\/Microtone\.js\/releases\/latest\/download\/desktop\.json$/);
+  assert.match(CHANNELS.stable, /^https:\/\/github\.com\/Microtone-Project\/Microtone\/releases\/latest\/download\/desktop\.json$/);
   assert.match(CHANNELS.preview, /\/releases\/download\/desktop-preview\/desktop\.json$/);
 });
 

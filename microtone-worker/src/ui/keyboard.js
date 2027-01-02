@@ -13,7 +13,7 @@ import { DEFAULT_SHORTCUTS } from "./shortcutstore.js";
 
 const GRIDS = ["timeline", "pattern", "cues"];
 /** The views whose keys are piano keys, while nothing is being recorded in them. */
-const PIANO_VIEWS = ["timeline", "pattern", "samples", "instruments", "effectors", "calculator", "keymap"];
+const PIANO_VIEWS = ["timeline", "pattern", "samples", "instruments", "articulations", "calculator", "keymap"];
 
 /** Where each scope works, as views (shortcuts.js PLACES). */
 const SCOPE_VIEWS = {
@@ -277,7 +277,7 @@ export function createKeyboard(app) {
         return (!store.record || sub === 0) && play(); // (0: edit.js SUB_NOTE)
       }
       case "calculator": return !!view().playsKeys && play(); // its Chords tool names the keys held
-      case "samples": case "instruments": case "effectors": return play();
+      case "samples": case "instruments": case "articulations": return play();
       // The Keymap tab MUST take the piano keys: pressing one has to sound it
       // and light its cap.
       case "keymap":

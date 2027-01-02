@@ -66,7 +66,7 @@ export function applyAudioCommand(eng, m) {
     case CMD.SET_INST_MODS:
       eng.setInstMods(m.bytes ? new Uint8Array(m.bytes) : null, m.names ? new Uint8Array(m.names) : null);
       return true;
-    case CMD.SET_EFFECTORS: eng.setEffectors(m.bytes ? new Uint8Array(m.bytes) : null); return true;
+    case CMD.SET_ARTICULATIONS: eng.setArticulations(m.bytes ? new Uint8Array(m.bytes) : null); return true;
     case CMD.SET_IMIX_METER: eng.setImixMeter(m.ph, m.slot, m.seat ?? 0); return true;
     case CMD.PLAY: eng.play(m.ph); return true;
     case CMD.STOP: eng.stop(m.ph); return true;
@@ -77,7 +77,7 @@ export function applyAudioCommand(eng, m) {
     case CMD.RESET_PARAMS: eng.resetParams(m.ph); return true;
     case CMD.RESET_SAMPLE_FX_STATE: eng.resetSampleFxState(m.ph); return true;
     case CMD.JAM_NOTE: eng.jamNote(m.ph, m.voice, m.note, m.inst, m.audition); return true;
-    case CMD.JAM_EFFECTOR: eng.jamEffector(m.ph, m.voice, m.note, m.inst, m.letter, m.arg, m.vol); return true;
+    case CMD.JAM_ARTICULATION: eng.jamArticulation(m.ph, m.voice, m.note, m.inst, m.letter, m.arg, m.vol); return true;
     case CMD.JAM_SAMPLE: eng.jamSample(m.ph, m.voice, m.note, m.spec); return true;
     case CMD.JAM_STOP: eng.jamStop(m.ph); return true;
     case CMD.JAM_STOP_VOICE: eng.jamStopVoice(m.ph, m.voice); return true;

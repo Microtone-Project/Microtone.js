@@ -16,7 +16,7 @@
       var q = new URLSearchParams(location.search), d = document.documentElement;
       var t = q.get("theme");
       try { t = t || localStorage.getItem("microtone-theme"); } catch (e) {}
-      d.dataset.theme = ["dark", "dim", "light", "airy"].indexOf(t) >= 0 ? t : "dim"; // THEME_CHOICES (src/ui/themenames.js)
+      d.dataset.theme = ["dark", "dim", "light", "ember", "airy"].indexOf(t) >= 0 ? t : "ember"; // THEME_CHOICES, DEFAULT_THEME (src/ui/themenames.js)
       if (q.get("embed") === "1") {
         d.classList.add("pl-embedded");
         d.dataset.layout = q.get("layout") === "bar" ? "bar" : "full";

@@ -41,7 +41,7 @@ void te_mastering_default(TaudMastering *p)
     p->eq[1].on = true; p->eq[1].type = EQ_PEAKING;    p->eq[1].freq = 400;  p->eq[1].gainDb = 0; p->eq[1].q = 1.0f;
     p->eq[2].on = true; p->eq[2].type = EQ_PEAKING;    p->eq[2].freq = 2500; p->eq[2].gainDb = 0; p->eq[2].q = 1.0f;
     p->eq[3].on = true; p->eq[3].type = EQ_HIGH_SHELF; p->eq[3].freq = 8000; p->eq[3].gainDb = 0; p->eq[3].q = 0.707f;
-    p->compOn = false; p->compDetector = COMP_PEAK;
+    p->compOn = false; p->compDetector = COMP_PEAK; p->compFeedback = false;
     p->compThreshDb = -18; p->compRatio = 2; p->compAttackMs = 20; p->compReleaseMs = 200;
     p->compKneeDb = 6; p->compMakeupDb = 0;
     p->widthOn = false; p->width = 1;
@@ -95,8 +95,10 @@ bool te_mastering_parse_block(const uint8_t *b, size_t len, TaudMastering *p)
     p->hpSlope = (b[8] & 2) != 0 ? HP_SLOPE_24 : HP_SLOPE_12;
     p->hpFreq = clamp_range(rd_f32(b + 12), 10, 500, d.hpFreq);
     p->eqOn = (b[16] & 1) != 0;
+    p->eqOver = b[17] > TE_OS_MAX ? TE_OS_MAX : b[17];
     p->compOn = (b[COMP_BASE] & 1) != 0;
     p->compDetector = (b[COMP_BASE] & 2) != 0 ? COMP_RMS : COMP_PEAK;
+    p->compFeedback = (b[COMP_BASE] & 4) != 0;
     p->compThreshDb = clamp_range(rd_f32(b + COMP_BASE + 4), -60, 0, d.compThreshDb);
     p->compRatio = clamp_range(rd_f32(b + COMP_BASE + 8), 1, 20, d.compRatio);
     p->compAttackMs = clamp_range(rd_f32(b + COMP_BASE + 12), 0.1, 300, d.compAttackMs);
@@ -211,6 +213,79 @@ void te_bq_high_shelf(TaudBiquad *s, double freq, double gainDb, double q, doubl
               (A + 1) - (A - 1) * cw - tsa);
 }
 
+/* ── oversampling (engine spec §12.1) ──
+ * A half-band low-pass as two branches of first-order all-passes at the LOWER
+ * rate, A0 and A1: going up, a sample gives A0's output and then A1's; coming
+ * down, the pair (even, odd) gives ½(A0(odd) + A1(even)). With nothing between
+ * the two that is the all-pass A0·A1: the resampling has no response of its
+ * own, at any frequency at 2 × and up to 20 kHz (at 48 kHz) above that. The coefficients are the elliptic designs of Valenzuela and
+ * Constantinides (1983), for a pass-band to 20 kHz at 48 kHz in the first
+ * stage and to 24 kHz in the other two; each stops its images by 110 dB. */
+
+static const int OS_N[TE_OS_MAX] = { 7, 4, 3 };
+static const double OS_A[TE_OS_MAX][TE_OS_COEFS] = {
+    { 0.033397507751962825, 0.12629293897816382, 0.2605829484567784, 0.41588588562225604,
+      0.5773502691896255, 0.7397073783559771, 0.9084031537541755 },
+    { 0.04245470986526752, 0.17073985049749862, 0.39331989319032623, 0.7457135887202139 },
+    { 0.05590735369653117, 0.2435296328043717, 0.6471531142902082 },
+};
+
+void te_os_reset(TaudOversampler *o) { memset(o->st, 0, sizeof o->st); }
+
+/* Run at 2^log2 times the rate from now on; true when that is a change, which
+ * clears it. */
+bool te_os_set(TaudOversampler *o, int log2)
+{
+    if (log2 == o->log2) return false;
+    o->log2 = log2;
+    te_os_reset(o);
+    return true;
+}
+
+/* `x` through branch `b` (0 or 1): every other coefficient, from the b-th. */
+static inline double os_branch(double (*st)[2], const double *a, int n, int b, double x)
+{
+    for (; b < n; b += 2) {
+        double y = st[b][0] + a[b] * (x - st[b][1]);
+        st[b][0] = x;
+        st[b][1] = y;
+        x = y;
+    }
+    return x;
+}
+
+/* One sample of channel `c` as 2^log2 samples, in time order. */
+void te_os_up(TaudOversampler *o, int c, double x, double *out)
+{
+    double t[TE_OS_RATIO];
+    int s, i, n = 1;
+    out[0] = x;
+    for (s = 0; s < o->log2; s++) {
+        double (*st)[2] = o->st[c][0][s];
+        for (i = 0; i < n; i++) t[i] = out[i];
+        for (i = 0; i < n; i++) {
+            out[2 * i] = os_branch(st, OS_A[s], OS_N[s], 0, t[i]);
+            out[2 * i + 1] = os_branch(st, OS_A[s], OS_N[s], 1, t[i]);
+        }
+        n *= 2;
+    }
+}
+
+/* …and back (`in` is scratch). */
+double te_os_down(TaudOversampler *o, int c, double *in)
+{
+    int s, i;
+    for (s = o->log2 - 1; s >= 0; s--) {
+        double (*st)[2] = o->st[c][1][s];
+        int n = 1 << s;
+        for (i = 0; i < n; i++) {
+            double even = in[2 * i], odd = in[2 * i + 1];
+            in[i] = 0.5 * (os_branch(st, OS_A[s], OS_N[s], 0, odd) + os_branch(st, OS_A[s], OS_N[s], 1, even));
+        }
+    }
+    return in[0];
+}
+
 /* ── sliding-window minimum (monotonic deque) ── */
 
 #define SLIDING_REBASE 0x20000000
@@ -297,10 +372,11 @@ double te_one_pole(double ms, double rate)
 }
 #define one_pole te_one_pole
 
-void te_comp_configure(TaudCompressor *c, int detector, double threshDb, double ratio, double attackMs,
+void te_comp_configure(TaudCompressor *c, int detector, bool feedback, double threshDb, double ratio, double attackMs,
                        double releaseMs, double kneeDb, double makeupDb, double rate)
 {
     c->peakMode = detector != COMP_RMS;
+    c->feedback = feedback;
     c->thresh = threshDb;
     c->ratio = ratio;
     c->knee = kneeDb;
@@ -314,8 +390,37 @@ void te_comp_reset(TaudCompressor *c) { c->grDb = 0; c->rms = 0; c->levelDb = -1
 
 static void comp_configure(TaudCompressor *c, const TaudMastering *p, double rate)
 {
-    te_comp_configure(c, p->compDetector, p->compThreshDb, p->compRatio, p->compAttackMs,
+    te_comp_configure(c, p->compDetector, p->compFeedback, p->compThreshDb, p->compRatio, p->compAttackMs,
                       p->compReleaseMs, p->compKneeDb, p->compMakeupDb, rate);
+}
+
+/* The feedback compressor's step, `x` dB into it. The detector reads the
+ * OUTPUT, x + gr, and its gain computer is the static curve turned round to
+ * that side: it asks for G(u), u being the input the curve G takes to that
+ * output (u + G(u) = x + gr), so a steady level settles on exactly the curve
+ * the feed-forward one does. What differs is the way there: the gain falling
+ * lowers what the detector reads, so the loop answers `ratio` times faster
+ * above the threshold than its times say, and lets go at the release time
+ * once under it.
+ *
+ * The step gr ← (1 − coef)·gr + coef·G(u) has the new gr on both sides. It is
+ * solved here, never run a sample late, which at a high ratio and a short
+ * attack would oscillate: with k = 1 − coef, u + k·G(u) = x + k·gr, a straight
+ * line past the knee and a quadratic inside it. */
+static double comp_feedback(TaudCompressor *c, double x, double coef)
+{
+    double k = 1 - coef, s = 1 - 1 / c->ratio, half = c->knee * 0.5;
+    double q = x + k * c->grDb - c->thresh, g;     /* (u − threshold) + k·G(u) */
+    if (c->knee > 0 && q > -half && q < half - k * s * half) {
+        double b = s / (2 * c->knee);
+        double t = 2 * (q + half) / (1 + sqrt(1 - 4 * k * b * (q + half)));
+        g = -b * t * t;
+    } else if (q > 0) {
+        g = -s * (q / (1 - k * s));
+    } else {
+        g = 0;
+    }
+    return k * c->grDb + coef * g;
 }
 
 static double comp_advance(TaudCompressor *c, double level)
@@ -334,6 +439,11 @@ static double comp_advance(TaudCompressor *c, double level)
         targetDb = 0;
     }
     coef = targetDb < c->grDb ? c->attackCoef : c->releaseCoef;
+    if (c->feedback) {
+        c->grDb = comp_feedback(c, levelDb, coef);
+        c->levelDb = levelDb + c->grDb;     /* what this detector hears: the output */
+        return db_to_gain(c->grDb) * c->makeup;
+    }
     c->grDb += (targetDb - c->grDb) * coef;
     return db_to_gain(c->grDb) * c->makeup;
 }
@@ -482,6 +592,7 @@ struct TaudMasterChain {
     TaudBiquad hp1, hp2;
     bool hpTwo;
     TaudBiquad eq[EQ_BANDS];
+    TaudOversampler os;         /* the equaliser's */
     int eqLive[EQ_BANDS];
     int eqLiveCount;
     TaudCompressor comp;
@@ -490,6 +601,7 @@ struct TaudMasterChain {
     bool engaged;
     /* The chunk's deepest gain reduction, dB (≤ 0), for the Mastering view. */
     double compGrDb, limGrDb;
+    double compLvlDb;           /* …and the compressor's loudest detector level */
 };
 
 TaudMasterChain *te_master_chain_new_planar(const TaudMastering *p, int rate, int nch, bool ambisonic)
@@ -547,13 +659,16 @@ void te_master_chain_set_params(TaudMasterChain *c, const TaudMastering *pp)
     }
     if (p.eqOn) {
         int i;
+        double rate = c->rate * (1 << p.eqOver);
+        /* Another rate is another clock: what the sections hold is no use there. */
+        if (te_os_set(&c->os, p.eqOver)) for (i = 0; i < EQ_BANDS; i++) te_bq_reset(&c->eq[i]);
         c->eqLiveCount = 0;
         for (i = 0; i < EQ_BANDS; i++) {
             const TaudEqBand *b = &p.eq[i];
             if (!b->on) continue;
-            if (b->type == EQ_LOW_SHELF) te_bq_low_shelf(&c->eq[i], b->freq, b->gainDb, b->q, c->rate);
-            else if (b->type == EQ_HIGH_SHELF) te_bq_high_shelf(&c->eq[i], b->freq, b->gainDb, b->q, c->rate);
-            else te_bq_peaking(&c->eq[i], b->freq, b->gainDb, b->q, c->rate);
+            if (b->type == EQ_LOW_SHELF) te_bq_low_shelf(&c->eq[i], b->freq, b->gainDb, b->q, rate);
+            else if (b->type == EQ_HIGH_SHELF) te_bq_high_shelf(&c->eq[i], b->freq, b->gainDb, b->q, rate);
+            else te_bq_peaking(&c->eq[i], b->freq, b->gainDb, b->q, rate);
             c->eqLive[c->eqLiveCount++] = i;
         }
     }
@@ -568,10 +683,27 @@ void te_master_chain_reset(TaudMasterChain *c)
     te_bq_reset(&c->hp1);
     te_bq_reset(&c->hp2);
     for (i = 0; i < EQ_BANDS; i++) te_bq_reset(&c->eq[i]);
+    te_os_reset(&c->os);
     te_comp_reset(&c->comp);
     te_lim_reset(&c->lim);
     c->compGrDb = 0;
     c->limGrDb = 0;
+    c->compLvlDb = -120;
+}
+
+/* One sample of channel `ch` through the equaliser. */
+static inline double master_eq(TaudMasterChain *c, int ch, double x)
+{
+    double v[TE_OS_RATIO];
+    int i, j, n;
+    if (c->os.log2 == 0) {
+        for (i = 0; i < c->eqLiveCount; i++) x = te_bq_run(&c->eq[c->eqLive[i]], ch, x);
+        return x;
+    }
+    n = 1 << c->os.log2;
+    te_os_up(&c->os, ch, x, v);
+    for (j = 0; j < n; j++) for (i = 0; i < c->eqLiveCount; i++) v[j] = te_bq_run(&c->eq[c->eqLive[i]], ch, v[j]);
+    return te_os_down(&c->os, ch, v);
 }
 
 void te_master_chain_process(TaudMasterChain *c, float *left, float *right, int frames)
@@ -579,7 +711,8 @@ void te_master_chain_process(TaudMasterChain *c, float *left, float *right, int 
     const TaudMastering *p = &c->params;
     double trim, out, w;
     bool doHp, doEq, doComp, doWidth, doLim;
-    int n, i;
+    int n;
+    c->compLvlDb = -120;
     if (!c->engaged) return;
     trim = c->trimGain;
     out = c->outGain;
@@ -600,13 +733,14 @@ void te_master_chain_process(TaudMasterChain *c, float *left, float *right, int 
             if (c->hpTwo) r = te_bq_run(&c->hp2, 1, r);
         }
         if (doEq) {
-            for (i = 0; i < c->eqLiveCount; i++) l = te_bq_run(&c->eq[c->eqLive[i]], 0, l);
-            for (i = 0; i < c->eqLiveCount; i++) r = te_bq_run(&c->eq[c->eqLive[i]], 1, r);
+            l = master_eq(c, 0, l);
+            r = master_eq(c, 1, r);
         }
         if (doComp) {
             double g = comp_step(&c->comp, l, r);
             l *= g; r *= g;
             if (c->comp.grDb < c->compGrDb) c->compGrDb = c->comp.grDb;
+            if (c->comp.levelDb > c->compLvlDb) c->compLvlDb = c->comp.levelDb;
         }
         if (doWidth) {
             double m = (l + r) * 0.5;
@@ -639,9 +773,10 @@ void te_master_chain_process(TaudMasterChain *c, float *left, float *right, int 
 void te_master_chain_process_planar(TaudMasterChain *c, double *data, int frames, int stride)
 {
     const TaudMastering *p = &c->params;
-    int nch = c->nch, n, ch, i;
+    int nch = c->nch, n, ch;
     double trim, out, w;
     bool doHp, doEq, doComp, doWidth, doLim;
+    c->compLvlDb = -120;
     if (!c->engaged) return;
     trim = c->trimGain;
     out = c->outGain;
@@ -658,13 +793,14 @@ void te_master_chain_process_planar(TaudMasterChain *c, double *data, int frames
                 x = te_bq_run(&c->hp1, ch, x);
                 if (c->hpTwo) x = te_bq_run(&c->hp2, ch, x);
             }
-            if (doEq) for (i = 0; i < c->eqLiveCount; i++) x = te_bq_run(&c->eq[c->eqLive[i]], ch, x);
+            if (doEq) x = master_eq(c, ch, x);
             data[k] = x;
         }
         if (doComp) {
             double g = te_comp_step_planar(&c->comp, data, n, stride, nch);
             for (ch = 0; ch < nch; ch++) data[ch * stride + n] *= g;
             if (c->comp.grDb < c->compGrDb) c->compGrDb = c->comp.grDb;
+            if (c->comp.levelDb > c->compLvlDb) c->compLvlDb = c->comp.levelDb;
         }
         if (doWidth) for (ch = 1; ch < nch; ch++) data[ch * stride + n] *= w;
         if (doLim) te_lim_step_planar(&c->lim, data, n, stride);
@@ -675,3 +811,4 @@ void te_master_chain_process_planar(TaudMasterChain *c, double *data, int frames
 
 double te_master_chain_comp_gr(const TaudMasterChain *c) { return c != NULL ? c->compGrDb : 0.0; }
 double te_master_chain_lim_gr(const TaudMasterChain *c) { return c != NULL ? c->limGrDb : 0.0; }
+double te_master_chain_comp_lvl(const TaudMasterChain *c) { return c != NULL ? c->compLvlDb : -120.0; }

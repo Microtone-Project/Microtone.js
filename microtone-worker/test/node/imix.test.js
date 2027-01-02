@@ -166,14 +166,14 @@ test("unknown equipment is kept verbatim, written back, skipped by playback, and
   const b = M.defaultImixBlock(9);
   b.equipment.itrm = M.defaultEquipment("itrm");
   b.unknown = [{ fourcc: "fuzz", bytes: Uint8Array.of(0, 0, 0, 0, 1, 2, 3) },
-    { fourcc: "verb", bytes: Uint8Array.of(1, 0, 0, 0, 9, 9) }]; // a known id at version 1
+    { fourcc: "verb", bytes: Uint8Array.of(2, 0, 0, 0, 9, 9) }]; // a known id at a version yet to come
   // build lists known first, then unknown in order
   const bytes = buildImixSection([b]);
   const { blocks, problems } = parseImixSection(bytes);
-  assert.deepEqual(problems.map((p) => [p.kind, p.id, p.detail]), [["unknown", 9, ["fuzz", "verb v1"]]]);
+  assert.deepEqual(problems.map((p) => [p.kind, p.id, p.detail]), [["unknown", 9, ["fuzz", "verb v2"]]]);
   const back = blocks.get(9);
   assert.equal(back.unknown.length, 2);
-  assert.ok(!back.equipment.verb, "a version-1 reverb is not read as a version-0 one");
+  assert.ok(!back.equipment.verb, "a version-2 reverb is not read as one of the versions known");
   assert.deepEqual(buildImixSection([back]), bytes);
   assert.equal(M.imixBlockEngaged({ ...back, equipment: {} }), false, "unknown equipment alone makes no bus");
 });

@@ -49,8 +49,8 @@ void tw_set_pitch_ext(TaudEngine *e, const uint8_t *section, uint32_t len);
 void tw_set_loops(TaudEngine *e, const uint8_t *section, uint32_t len);
 void tw_set_releases(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen);
 void tw_set_mods(TaudEngine *e, const uint8_t *section, uint32_t len, const uint8_t *names, uint32_t namesLen);
-void tw_set_effectors(TaudEngine *e, const uint8_t *section, uint32_t len);
-void tw_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg);
+void tw_set_articulations(TaudEngine *e, const uint8_t *section, uint32_t len);
+void tw_jam_articulation(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg);
 void tw_set_imix_meter(TaudEngine *e, int slot, int seat);
 void tw_play(TaudEngine *e);
 void tw_stop(TaudEngine *e);
@@ -363,7 +363,7 @@ int mt_host_apply(MtHost *h, const MtCommand *c, uint8_t **reply, size_t *replyL
         tw_set_mods(e, l0 ? b0 : NULL, l0, b1, l1);
         return MT_APPLIED;
     }
-    if (is(c, "SET_EFFECTORS")) { tw_set_effectors(e, l0 ? b0 : NULL, l0); return MT_APPLIED; }
+    if (is(c, "SET_ARTICULATIONS")) { tw_set_articulations(e, l0 ? b0 : NULL, l0); return MT_APPLIED; }
     if (is(c, "SET_IMIX_METER")) { tw_set_imix_meter(e, arg_int(c, 0), arg_int(c, 1)); return MT_APPLIED; }
 
     /* transport */
@@ -384,8 +384,8 @@ int mt_host_apply(MtHost *h, const MtCommand *c, uint8_t **reply, size_t *replyL
         tw_jam_note(e, arg_int(c, 0), arg_int(c, 1), arg_int(c, 2), arg_int(c, 3));
         return MT_APPLIED;
     }
-    if (is(c, "JAM_EFFECTOR")) {
-        tw_jam_effector(e, arg_int(c, 0), arg_double(c, 0), arg_int(c, 1), arg_int(c, 2), arg_int(c, 3), arg_int(c, 4));
+    if (is(c, "JAM_ARTICULATION")) {
+        tw_jam_articulation(e, arg_int(c, 0), arg_double(c, 0), arg_int(c, 1), arg_int(c, 2), arg_int(c, 3), arg_int(c, 4));
         return MT_APPLIED;
     }
     if (is(c, "JAM_SAMPLE")) {

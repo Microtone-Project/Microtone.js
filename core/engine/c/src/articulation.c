@@ -1,13 +1,13 @@
-/* Effectors — the commands a … z, and the `PEfc` section that says what each
+/* Articulations — the commands a … z, and the `PEfc` section that says what each
  * of them is (file format §9.26, engine spec §5.12).
  *
- * An effector belongs to the NOTE it stands beside: a cell's `a $xxxx` strikes
- * its note through effector a, and later rows' `a` give it a new argument. The
- * argument's digits, shared out among four CONTROLS, move what the effector
+ * An articulation belongs to the NOTE it stands beside: a cell's `a $xxxx` strikes
+ * its note through articulation a, and later rows' `a` give it a new argument. The
+ * argument's digits, shared out among four CONTROLS, move what the articulation
  * names (pitch, volume, a knob of the player below), along a curve and, if it
  * says so, fading back over time.
  *
- * With a chord or steps, the effector PLAYS the note: the lane's own voice
+ * With a chord or steps, the articulation PLAYS the note: the lane's own voice
  * becomes a silent KEY (voice.fxKey), and what sounds are notes struck against
  * it, each a layer child of the key — so the lane's slides, vibrato, columns,
  * cut, fade and retrigger, and the next note's New Note Action, reach them as
@@ -20,8 +20,8 @@
  * from the strike, so a change of speed moves no step that has been; it is read
  * at every frame, not every tick (5 against 4 falls between the ticks).
  *
- * core/engine/effector.js is this file's TWIN: what it lists for the editor is
- * what this plays (test/node/effector.test.js holds them together).
+ * core/engine/articulation.js is this file's TWIN: what it lists for the editor is
+ * what this plays (test/node/articulation.test.js holds them together).
  */
 
 #include <math.h>
@@ -90,7 +90,7 @@ typedef struct {
     int lastTyped;                      /* the even table's last typed row, plus one */
 } FxDef;
 
-/* A command in force on a note: its effector, the controls' values 0…1, and the
+/* A command in force on a note: its articulation, the controls' values 0…1, and the
  * ticks since it was given. */
 typedef struct { int def; double v[4], age; } FxAct;
 
@@ -198,7 +198,7 @@ static double fx_bend(double bend, double x)
     return (js_exp((bend / 40.0) * x) - 1.0) / (js_exp(bend / 40.0) - 1.0);
 }
 
-/* ── the scale an effector was written in ── */
+/* ── the scale an articulation was written in ── */
 
 static int fx_degree_of(const FxDef *d, double note)
 {
@@ -451,7 +451,7 @@ static const struct { char name[5]; int flag[FX_FLAGS]; size_t least; bool (*rea
 };
 
 /* One entry, `len` bytes whole. False leaves `d` empty: its letter then plays
- * as one without an effector. A block that is not there is one switched off. */
+ * as one without an articulation. A block that is not there is one switched off. */
 static bool def_read(FxDef *d, const uint8_t *s, size_t len)
 {
     size_t o, n;
@@ -491,12 +491,12 @@ bad:
     return false;
 }
 
-/* Has letter `k` (0…25) an effector? For a test. */
+/* Has letter `k` (0…25) an articulation? For a test. */
 bool te_fx_used(const TaudEngine *e, int k) { return e->fx != NULL && k >= 0 && k < FX_DEFS && e->fx->def[k].used; }
 
 static void play_stop(FxPlay *p) { p->on = false; p->drain = false; p->nAct = 0; }
 
-void te_effectors_free(TaudEngine *e)
+void te_articulations_free(TaudEngine *e)
 {
     int i;
     if (e->fx == NULL) return;
@@ -510,9 +510,9 @@ static void build(TaudEngine *e, FxPlay *p, bool restart, bool edited);
 
 /* Install the whole `PEfc` payload (len 0 = none). An entry with anything in it
  * this engine must know and does not is passed over by its size; a second one
- * for a letter is ignored. A note an effector is playing goes on, under what its
+ * for a letter is ignored. A note an articulation is playing goes on, under what its
  * letter means now: it is how one is edited while it sounds. */
-void te_set_effectors(TaudEngine *e, const uint8_t *s, size_t len)
+void te_set_articulations(TaudEngine *e, const uint8_t *s, size_t len)
 {
     TaudFx *fx = e->fx;
     size_t o;
@@ -542,7 +542,7 @@ void te_set_effectors(TaudEngine *e, const uint8_t *s, size_t len)
     }
     if (n == 0) {
         for (i = 0; i < TOTAL_VOICES; i++) if (e->voices[i].fxKey) return;  /* a key to see out */
-        if (fx->nPend == 0) te_effectors_free(e);
+        if (fx->nPend == 0) te_articulations_free(e);
     }
 }
 
@@ -954,7 +954,7 @@ static bool of_line(const TaudVoice *b, int vi, int line)
     return b->fxSerial != 0 && b->isLayerChild && !b->fmOperator && b->sourceChannel == vi && (line < 0 || b->fxLine == line);
 }
 
-/* An effector's note ends by its gate or with its key: a key-off — and where a
+/* An articulation's note ends by its gate or with its key: a key-off — and where a
  * key-off would change nothing (a sample with no volume envelope and no
  * fade-out), a cut, or a gate would not be heard. */
 static void end_voice(TaudEngine *e, TaudVoice *b)
@@ -1273,7 +1273,7 @@ void te_fx_tick(TaudEngine *e)
 
 /* ── the lane ── */
 
-/* A row's effector commands, read before its note (row.c). */
+/* A row's articulation commands, read before its note (row.c). */
 void te_fx_cell(TaudEngine *e, int vi, const TaudCell *row, bool again)
 {
     FxPlay *p = &e->fx->play[vi];
@@ -1299,7 +1299,7 @@ static void command(TaudFx *fx, FxPlay *p, int def, int arg)
     fx_digits(&fx->def[def], arg, p->act[i].v);
 }
 
-/* A new note on lane vi, whoever plays it: the last one's effectors are over,
+/* A new note on lane vi, whoever plays it: the last one's articulations are over,
  * its notes taking the New Note Action of their instrument. */
 void te_fx_restruck(TaudEngine *e, int vi)
 {
@@ -1313,7 +1313,7 @@ void te_fx_restruck(TaudEngine *e, int vi)
     play_stop(p);
 }
 
-/* The note of this row, if an effector of the row plays notes: true when it has
+/* The note of this row, if an articulation of the row plays notes: true when it has
  * been taken as a key. */
 static void key_down(TaudEngine *e, int vi, int def, double note, int inst, int vol)
 {
@@ -1369,8 +1369,8 @@ void te_fx_commands(TaudEngine *e, int vi)
     move_note(fx, p);
 }
 
-/* An audition through effector `letter` (0…25): the piano on the Effectors view. */
-void te_jam_effector(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg)
+/* An audition through articulation `letter` (0…25): the piano on the Articulations view. */
+void te_jam_articulation(TaudEngine *e, int vi, double note, int inst, int vol, int letter, int arg)
 {
     TaudFx *fx = e->fx;
     int v = iclamp(vi, 0, TOTAL_VOICES - 1);

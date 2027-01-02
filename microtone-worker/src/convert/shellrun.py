@@ -1,4 +1,4 @@
-"""shellrun.py — a converter run by the desktop app's own Python (Microtone.js).
+"""shellrun.py — a converter run by the desktop app's own Python (Microtone).
 
     python -I shellrun.py SCRIPT [ARGUMENT …]
 

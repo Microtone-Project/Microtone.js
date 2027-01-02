@@ -1,6 +1,6 @@
-// Motif (item 515): effectors written in TML — `effector NAME { … }`, named in
-// music as an effect is, and saved as the `PEfc` section the Effectors tab
-// edits. Whatever an effector can do can be written: random ones, written out as
+// Motif (item 515): articulations written in TML — `articulation NAME { … }`, named in
+// music as an effect is, and saved as the `PEfc` section the Articulations tab
+// edits. Whatever an articulation can do can be written: random ones, written out as
 // programs, play the same when they are read back.
 
 import { test } from "node:test";
@@ -8,25 +8,25 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
-import { buildProject, captureCall, interpret } from "../../src/motif/build.js";
+import { MOTIF_FOURCC, buildProject, captureCall, interpret } from "../../src/motif/build.js";
 import { MotifError } from "../../src/motif/lexer.js";
-import { fractionOf } from "../../src/motif/effector.js";
+import { fractionOf } from "../../src/motif/articulation.js";
 import { analyze } from "../../src/motif/analysis.js";
 import { highlightTML } from "../../src/motif/highlight.js";
 import { Document } from "../../src/doc/document.js";
 import { planIxmpCleanup } from "../../src/doc/cleanup.js";
-import { TEMPLATES, TEMPLATE_ARG, template } from "../../src/doc/effectors.js";
+import { TEMPLATES, TEMPLATE_ARG, template } from "../../src/doc/articulations.js";
 import { tsarBank, tsarSelection } from "../../src/doc/tsarbank.js";
 import { openTsar } from "../../core/format/tsar.js";
 import { parseTaud } from "../../core/format/taud-parse.js";
-import * as S from "../../core/format/effector-section.js";
-import { fxPlay, fxSchedule } from "../../core/engine/effector.js";
+import * as S from "../../core/format/articulation-section.js";
+import { fxPlay, fxSchedule } from "../../core/engine/articulation.js";
 import { finePreset, presetForNotation } from "../../core/tuning/pitchtables.js";
 import { TaudEngine } from "../../core/engine/engine.js";
 import { TRACKER_CHUNK } from "../../core/engine/constants.js";
 import { loadIntoEngine } from "../../core/audio/offline-render.js";
 import { engineParts } from "../fixtures/engine-parts.js";
-import { rng, anyEffector } from "../fixtures/any-effector.js";
+import { rng, anyArticulation } from "../fixtures/any-articulation.js";
 
 const HEAD = (more = "") => `tml 2
 song { bars: 2, bar_rows: 16${more} }
@@ -35,10 +35,10 @@ lane a { inst: SAW }
 lane b { inst: SAW }
 `;
 const score = (body, more) => interpret(HEAD(more) + body);
-/** The effector a record makes, as the file gives it back. */
+/** The articulation a record makes, as the file gives it back. */
 const made = (record, more) => {
-  const [e] = score(`effector X { ${record} }`, more).effectors;
-  return S.parseEffector(S.buildEffector(e.fx));
+  const [e] = score(`articulation X { ${record} }`, more).articulations;
+  return S.parseArticulation(S.buildArticulation(e.fx));
 };
 const build = async (src, host = {}) => {
   const { doc, score: sc } = await buildProject(src, host);
@@ -46,7 +46,7 @@ const build = async (src, host = {}) => {
 };
 const cellsOf = (doc, lane = 0) => [...doc.songs[0].patterns[doc.songs[0].cues[0][lane] & 0x7fff]].map((c) => [c.effect, c.effectArg, c.effect2, c.effectArg2]);
 
-test("what New… offers in the tab, written as a program, is the same effector", () => {
+test("what New… offers in the tab, written as a program, is the same articulation", () => {
   const written = {
     arpeggio: `chord: "major", steps: { octaves: 2 }`,
     chord: `chord: { notes: "maj7", strum: 1 }, argument: { a: { moves: "inversion", to: 5 }, b: { moves: "strum", to: 8 } }`,
@@ -63,7 +63,7 @@ test("what New… offers in the tab, written as a program, is the same effector"
   };
   assert.deepEqual(Object.keys(written).sort(), [...TEMPLATES].sort());
   for (const n of [120, 310]) for (const kind of TEMPLATES) {
-    const want = S.parseEffector(S.buildEffector({ ...template(kind, finePreset(presetForNotation(n))), symbol: "a", name: "X" }));
+    const want = S.parseArticulation(S.buildArticulation({ ...template(kind, finePreset(presetForNotation(n))), symbol: "a", name: "X" }));
     const got = made(written[kind], `, tuning: "${n / 10}-TET"`);
     // Its fall is bent by a number (0.02), where a program says how much is left at its middle.
     if (kind === "drop") Object.assign(want.args.list[0], { over: 0, df: 0, dg: 1 });
@@ -73,7 +73,7 @@ test("what New… offers in the tab, written as a program, is the same effector"
   assert.deepEqual([drop.args.list[0].df, drop.args.list[0].over, drop.args.list[0].dg.toFixed(4)], [1, 12, "0.0200"]);
 });
 
-/* ── any effector, as a program ── */
+/* ── any articulation, as a program ── */
 
 const TARGET = { volDepth: "volume_depth", panWidth: "pan_width", echoPitch: "echo_pitch" };
 const ORDER_NAMES = { updown: "up_and_down", listed: "as_written", random: "shuffled", all: "all_at_once" };
@@ -128,11 +128,11 @@ function asProgram(fx) {
   return out.join(",\n  ");
 }
 
-test("any effector can be written as a program, and plays the same", () => {
+test("any articulation can be written as a program, and plays the same", () => {
   const r = rng(77);
   let notes = 0;
   for (let i = 0; i < 400; i++) {
-    const n = [120, 310, 220][i % 3], fx = anyEffector(r, "a", { fades: true });
+    const n = [120, 310, 220][i % 3], fx = anyArticulation(r, "a", { fades: true });
     fx.scale = template("arpeggio", finePreset(presetForNotation(n))).scale;
     if (fx.scale.degrees.length <= 12) for (const c of fx.chord.list) c.degree %= 12;
     for (const c of fx.chord.list) { // an interval as it is typed is as far as it says; a chord has a note at least
@@ -140,11 +140,11 @@ test("any effector can be written as a program, and plays the same", () => {
       if (!c.notes.some((x) => x.on)) c.notes[0].on = true;
     }
     if (!fx.chord.on && !fx.steps.on && !fx.echo.on) continue;
-    if (!fx.chord.on && !fx.steps.on) fx.chord = { ...fx.chord, on: true, list: S.makeEffector().chord.list }; // an echo of the key alone
+    if (!fx.chord.on && !fx.steps.on) fx.chord = { ...fx.chord, on: true, list: S.makeArticulation().chord.list }; // an echo of the key alone
     if (Object.keys(fx.steps.cells).some((k) => +k >= (fx.steps.len || 64))) for (const k of Object.keys(fx.steps.cells)) if (+k >= fx.steps.len) delete fx.steps.cells[k];
     // A control starts and ends on digits.
     fx.args.list.forEach((m, k) => { const top = 16 ** (fx.args.alloc.split("ABCD"[k]).length - 1) - 1; if (top > 0) { m.start = Math.round(m.start * top) / top; m.end = Math.round(m.end * top) / top; } });
-    const text = asProgram(fx), want = S.parseEffector(S.buildEffector(fx)), got = made(text, `, tuning: "${n / 10}-TET"`);
+    const text = asProgram(fx), want = S.parseArticulation(S.buildArticulation(fx)), got = made(text, `, tuning: "${n / 10}-TET"`);
     for (const [arg, nth] of [[0, 0], [0xffff, 1], [Math.floor(r() * 65536), 2]]) {
       const play = (x) => fxSchedule(fxPlay(x, 0x5000, { arg, nth }), 60);
       const p = play(want), q = play(got);
@@ -159,28 +159,49 @@ test("any effector can be written as a program, and plays the same", () => {
 
 /* ── in the music ── */
 
+test("a program in the words of 6.0, `effector` and through(effector: …), builds the same bytes", async () => {
+  const src = (word) => HEAD() + `
+${word} ARP { chord: "min7", steps: { octaves: 2 } }
+through(${word}: ARP, music: melody(a, 0, "C4:4 G4:4"), arg: $0100)
+hit(b, 0, 'C4', 200, fx: ARP)
+`;
+  const [was, now] = await Promise.all(["effector", "articulation"].map((w) => buildProject(src(w), {})));
+  // (but for the program itself, which a project keeps)
+  for (const { doc } of [was, now]) doc.setSection(MOTIF_FOURCC, new Uint8Array(1));
+  assert.deepEqual(Buffer.from(await was.doc.toSaveBytes(3)), Buffer.from(await now.doc.toSaveBytes(3)));
+  // …and the editor knows it: its colours, its use, its place in Structure.
+  const seen = (word) => {
+    const a = analyze(src(word));
+    return [highlightTML(src(word), a).replaceAll(word, "WORD"), a.symbols.map((s) => `${s.kind} ${s.name}`)];
+  };
+  assert.deepEqual(seen("effector"), seen("articulation"));
+  assert.ok(seen("effector")[1].includes("articulation ARP"));
+  // The word is a declaration's only where it stands as one.
+  assert.equal(score("let effector = 3\nlet articulation = effector + 1\nassert(articulation == 4)").articulations.length, 0);
+});
+
 test("letters: the one asked for, else the first that is free, in the order written", async () => {
   const src = HEAD() + `
 hit(a, 0, 'C4', 200, fx: LAST, arg: $1234)
 hit(a, 4, 'C4', 200, "S", $7300)
 fx2(a, 4, FIRST, $00FF)
 fx(a, 6, MINE)
-effector FIRST { chord: "major" }
-effector MINE  { letter: "b", name: "My own", chord: "minor" }
-effector LAST  { steps: { octaves: 2 } }
+articulation FIRST { chord: "major" }
+articulation MINE  { letter: "b", name: "My own", chord: "minor" }
+articulation LAST  { steps: { octaves: 2 } }
 `;
   const { doc } = await build(src);
-  assert.deepEqual([...doc.effectors()].map(([l, f]) => `${l} ${f.name}`), ["a FIRST", "b My own", "c LAST"]);
+  assert.deepEqual([...doc.articulations()].map(([l, f]) => `${l} ${f.name}`), ["a FIRST", "b My own", "c LAST"]);
   const c = cellsOf(doc);
   assert.deepEqual([c[0], c[4], c[6]], [[0xe3, 0x1234, 0, 0], [28, 0x7300, 0xe1, 0xff], [0xe2, 0, 0, 0]]);
   // Written in another order, the same but for the letters they are given.
-  const all = Array.from({ length: 26 }, (_, i) => `effector E${i} { chord: "major" }`).join("\n");
-  assert.equal(score(all).letterEffectors().size, 26);
-  assert.throws(() => score(`${all}\neffector E26 { chord: "major" }`), /at most 26 effectors/);
+  const all = Array.from({ length: 26 }, (_, i) => `articulation E${i} { chord: "major" }`).join("\n");
+  assert.equal(score(all).letterArticulations().size, 26);
+  assert.throws(() => score(`${all}\narticulation E26 { chord: "major" }`), /at most 26 articulations/);
 });
 
-test("a small letter in quotes is the note effect's, and one an effector has is asked about", () => {
-  const E = `effector WAH { letter: "s", chord: "major" }\n`;
+test("a small letter in quotes is the note effect's, and one an articulation has is asked about", () => {
+  const E = `articulation WAH { letter: "s", chord: "major" }\n`;
   assert.equal([...score(E + `fx(a, 0, "t", $7800)`).lanes[0].ev.values()][0].fx, 29);
   assert.throws(() => score(E + `fx(a, 0, "s", $7300)`), (e) => e instanceof MotifError && /write "S" for the one, WAH \(no quotes\)/.test(e.message));
   assert.equal([...score(E + `fx(a, 0, "S", $7300)`).lanes[0].ev.values()][0].fx, 28);
@@ -188,7 +209,7 @@ test("a small letter in quotes is the note effect's, and one an effector has is 
 
 test("through() plays every note of a phrase through one, wherever a column is free", () => {
   const cells = (body, more) => {
-    const sc = score(`effector E { chord: "major" }\n${body}`, more);
+    const sc = score(`articulation E { chord: "major" }\n${body}`, more);
     return [...sc.lanes[0].ev].sort((p, q) => p[0] - q[0]).map(([r, c]) => [r, c.fx?.id ?? c.fx ?? null, c.arg ?? null, c.fx2?.id ?? c.fx2 ?? null, c.arg2 ?? null]);
   };
   const line = `stack(melody(a, 0, "C4:4 ~E4:2 r:2 G4:4", vol: 60), fx(a, 8, "S", $7300))`;
@@ -201,14 +222,14 @@ test("through() plays every note of a phrase through one, wherever a column is f
   // A vibrato fitted later steps round it.
   assert.deepEqual(cells(`through(E, melody(a, 0, "C4:6v"))`).slice(0, 3), [[0, "E", 0, null, null], [2, 17, 0x7d14, null, null], [3, 17, 0, null, null]]);
   assert.throws(() => cells(`through(E, ${line})`, ", format: 2"), /no effect column free for E on row 8/);
-  assert.throws(() => cells(`through("E", ${line})`), /declared with effector NAME/);
+  assert.throws(() => cells(`through("E", ${line})`), /declared with articulation NAME/);
 });
 
-test("read back, a cell's effector is the effector; reversed and stretched, each keeps its argument", () => {
-  const src = `effector E { chord: "major", argument: { a: { moves: "gate", to: 100 } } }
+test("read back, a cell's articulation is the articulation; reversed and stretched, each keeps its argument", () => {
+  const src = `articulation E { chord: "major", argument: { a: { moves: "gate", to: 100 } } }
 let M = stack(hit(a, 0, 'C4', 200, E, $1000), fx(a, 1, E, $2000), fx(a, 2, E, 0), fx(a, 3, E, $4000))
 let H = cells(M)[0]
-assert(H.fx == E and H.arg == $1000 and "\${H.fx}" == "effector E" and type(H.fx) == "effector")
+assert(H.fx == E and H.arg == $1000 and "\${H.fx}" == "articulation E" and type(H.fx) == "articulation")
 `;
   const args = (x) => [...score(src + x).lanes[0].ev].sort((p, q) => p[0] - q[0]).map(([r, c]) => [r, c.arg]);
   assert.deepEqual(args("M"), [[0, 0x1000], [1, 0x2000], [2, 0], [3, 0x4000]]);
@@ -217,32 +238,32 @@ assert(H.fx == E and H.arg == $1000 and "\${H.fx}" == "effector E" and type(H.fx
   assert.deepEqual(args("stretch(M, 2)"), [[0, 0x1000], [2, 0x2000], [3, 0x2000], [4, 0], [5, 0], [6, 0x4000], [7, 0x4000]]);
 });
 
-test("a lane's pan takes the second column where an effector has the first", async () => {
-  const src = (more = "", extra = "") => HEAD(more).replace("lane a { inst: SAW }", "lane a { inst: SAW, pan: $60 }") + `effector E { chord: "major" }\nhit(a, 0, 'C4', 60, E)\n${extra}`;
+test("a lane's pan takes the second column where an articulation has the first", async () => {
+  const src = (more = "", extra = "") => HEAD(more).replace("lane a { inst: SAW }", "lane a { inst: SAW, pan: $60 }") + `articulation E { chord: "major" }\nhit(a, 0, 'C4', 60, E)\n${extra}`;
   assert.deepEqual(cellsOf((await build(src())).doc)[0], [0xe1, 0, 28, 0x8060]);
   await assert.rejects(build(src("", `fx2(a, 0, "T", $7800)`)), /two different effects/);
   await assert.rejects(build(src(", format: 2")), /two different effects/);
 });
 
-test("degrees and keys are counted in the effector's own notation", () => {
+test("degrees and keys are counted in the articulation's own notation", () => {
   const PELOG = `let PELOG = { name: "Pelog", cents: [0, 120, 270, 540, 670, 785, 950], names: ["C", "D", "E", "F", "G", "A", "B"] }
 instrument GONG { wave: "triangle", notation: PELOG }
 `;
-  const of = (body) => score(PELOG + body, `, tuning: "31-TET"`).effectors[0].fx;
-  const own = of(`effector X { notation: GONG, chord: { notes: [0, 2, 4], degrees: { D: [0, 3] }, keys: { "E4": "major" } } }`);
+  const of = (body) => score(PELOG + body, `, tuning: "31-TET"`).articulations[0].fx;
+  const own = of(`articulation X { notation: GONG, chord: { notes: [0, 2, 4], degrees: { D: [0, 3] }, keys: { "E4": "major" } } }`);
   assert.deepEqual([own.scale.period, own.scale.degrees[2]], [65536, Math.round((270 * 65536) / 1200)]);
   assert.deepEqual(own.chord.list.map((c) => [c.scope, c.degree, c.pitch]), [["every", 0, 0], ["degree", 1, 0], ["note", 0, 0x50000 + 14746]]);
-  const song = of(`effector X { chord: { keys: [['E4', "minor"], [note("E4", GONG), "major"]], degrees: [["Dp", "dim"], [30, "aug"]] } }`);
+  const song = of(`articulation X { chord: { keys: [['E4', "minor"], [note("E4", GONG), "major"]], degrees: [["Dp", "dim"], [30, "aug"]] } }`);
   assert.equal(song.scale.degrees.length, 31);
   assert.deepEqual(song.chord.list.slice(1).map((c) => [c.scope, c.degree, c.pitch]), [["degree", 4, 0], ["degree", 30, 0], ["note", 0, 0x50000 + Math.round((10 * 65536) / 31)], ["note", 0, 0x50000 + 14746]]);
-  assert.throws(() => of(`effector X { notation: "General MIDI drums", chord: "major" }`), /has drums, not degrees/);
+  assert.throws(() => of(`articulation X { notation: "General MIDI drums", chord: "major" }`), /has drums, not degrees/);
 });
 
-test("the program's effectors are what the engine plays, in either format", async () => {
+test("the program's articulations are what the engine plays, in either format", async () => {
   for (const format of [3, 2]) {
     const { doc, score: sc } = await build(`tml 2
 song { bars: 1, format: ${format} }
-effector ARP { chord: "min7", steps: { order: "up_and_down", rows: 2/3, gate: 50 }, argument: { a: { moves: "octave", to: 2 } } }
+articulation ARP { chord: "min7", steps: { order: "up_and_down", rows: 2/3, gate: 50 }, argument: { a: { moves: "octave", to: 2 } } }
 instrument SAW { wave: "saw" }
 lane a { inst: SAW }
 hit(a, 0, 'D4', ${format === 3 ? 200 : 50}, ARP, $FFFF)`);
@@ -253,13 +274,13 @@ hit(a, 0, 'D4', ${format === 3 ? 200 : 50}, ARP, $FFFF)`);
     const P = engineParts(eng), buf = new Uint8Array(TRACKER_CHUNK * 2), log = [];
     for (let n = 0; n < 96000; n += TRACKER_CHUNK) { eng.renderChunk(0, buf); log.push(...P.fxLog()); }
     const struck = log.filter((e) => e.kind === "note").map((e) => e.note), key = sc.tuning.word(sc.tuning.parse("D4"));
-    const want = fxSchedule(fxPlay(sc.effectors[0].fx, key, { arg: 0xffff }), 60).filter((e) => e.kind === "note").map((e) => e.note);
+    const want = fxSchedule(fxPlay(sc.articulations[0].fx, key, { arg: 0xffff }), 60).filter((e) => e.kind === "note").map((e) => e.note);
     assert(struck.length >= want.length && want.length > 10, `${struck.length} ${want.length}`);
     struck.slice(0, want.length).forEach((x, i) => assert(Math.abs(x - want[i]) < 1e-6, `format ${format}, strike ${i}: ${x} ${want[i]}`));
   }
 });
 
-test("a build keeps, and re-tunes, the zones an effector strikes", async () => {
+test("a build keeps, and re-tunes, the zones an articulation strikes", async () => {
   const arc = await openTsar(new Uint8Array(gunzipSync(readFileSync(new URL("../../assets/GeneralUser-GS.tsar.gz", import.meta.url)))));
   let bank = null;
   const host = { sf2Bank: async (selection, { bpm }) => {
@@ -269,7 +290,7 @@ test("a build keeps, and re-tunes, the zones an effector strikes", async () => {
   } };
   const song = (fx) => `tml 2
 song { bars: 2, retune: ${fx !== ""} }
-effector ARP { chord: { notes: "min7", keep_to_tuning: false }, steps: { octaves: 3, rows: 1/2 }, dice: { octave: 1, cents: 20 } }
+articulation ARP { chord: { notes: "min7", keep_to_tuning: false }, steps: { octaves: 3, rows: 1/2 }, dice: { octave: 1, cents: 20 } }
 instrument EP { bank: 0, program: 0 }
 lane a { inst: EP }
 hit(a, 0, 'C4', 200${fx})
@@ -284,7 +305,7 @@ ${fx === "" ? "" : "fx(a, 8, ARP, $8000)"}`;
   };
   const slot = sc.instruments[0].slot;
   let n = 0;
-  for (let nth = 0; nth < 4; nth++) for (const e of fxSchedule(fxPlay(sc.effectors[0].fx, 0x5000, { arg: 0, nth }), 192)) {
+  for (let nth = 0; nth < 4; nth++) for (const e of fxSchedule(fxPlay(sc.articulations[0].fx, 0x5000, { arg: 0, nth }), 192)) {
     if (e.kind !== "note") continue;
     for (const vol of [10, 31, 50, 63]) { assert.equal(key(doc, slot, e.note, vol), key(bank, 1, e.note, vol)); n++; }
   }
@@ -292,23 +313,23 @@ ${fx === "" ? "" : "fx(a, 8, ARP, $8000)"}`;
   assert(planIxmpCleanup(doc).noop, "Housekeeping has nothing to take out after it");
 });
 
-test("a preview takes the program's effectors with it, and its cells say their letters", () => {
-  const src = HEAD() + `effector E { letter: "k", chord: "major" }\nhit(a, 0, 'C4', 200, E, 7)\n`;
+test("a preview takes the program's articulations with it, and its cells say their letters", () => {
+  const src = HEAD() + `articulation E { letter: "k", chord: "major" }\nhit(a, 0, 'C4', 200, E, 7)\n`;
   const cap = captureCall(src, src.indexOf("hit(a"));
   assert.deepEqual([cap.lanes[0].cells[0][1].fx, cap.lanes[0].cells[0][1].arg], [0xeb, 7]);
-  assert.deepEqual([...S.parseEffectorSection(cap.effectors).keys()], ["k"]);
+  assert.deepEqual([...S.parseArticulationSection(cap.articulations).keys()], ["k"]);
   assert.doesNotThrow(() => structuredClone(cap));
-  assert.equal(captureCall(HEAD() + `hit(a, 0, 'C4')`, HEAD().length).effectors, null);
+  assert.equal(captureCall(HEAD() + `hit(a, 0, 'C4')`, HEAD().length).articulations, null);
 });
 
 test("the editor knows the declaration, its name and its uses", () => {
-  const src = HEAD() + `effector WAH { name: "Wah wah", chord: "major" }\nhit(a, 0, 'C4', 200, WAH)\nfn effector(x) => x\n`;
+  const src = HEAD() + `articulation WAH { name: "Wah wah", chord: "major" }\nhit(a, 0, 'C4', 200, WAH)\nfn articulation(x) => x\n`;
   const an = analyze(src);
   assert(an.ok);
-  assert.deepEqual(an.structure.filter((i) => i.kind === "effector").map((i) => [i.name, i.detail]), [["WAH", "Wah wah"]]);
-  assert.equal(an.occ.filter((o) => o.sym.kind === "effector").length, 2);
+  assert.deepEqual(an.structure.filter((i) => i.kind === "articulation").map((i) => [i.name, i.detail]), [["WAH", "Wah wah"]]);
+  assert.equal(an.occ.filter((o) => o.sym.kind === "articulation").length, 2);
   assert.equal((highlightTML(src, an).match(/<span class="t-name">WAH<\/span>/g) ?? []).length, 2);
-  assert.match(highlightTML(src, an), /<span class="t-decl">effector<\/span>/);
+  assert.match(highlightTML(src, an), /<span class="t-decl">articulation<\/span>/);
 });
 
 test("a time is kept as the fraction it was written as", () => {
@@ -320,7 +341,7 @@ test("a time is kept as the fraction it was written as", () => {
   for (const v of [0, -1, 65536, 1e-9, Infinity]) assert.throws(() => fractionOf(v, "it"), /above 0 and at most 65535/, String(v));
 });
 
-test("an effector says what is wrong with it", () => {
+test("an articulation says what is wrong with it", () => {
   const err = (record, more) => { try { made(record, more); } catch (e) { if (e instanceof MotifError) return e.message; throw e; } assert.fail(`${record} is no error`); };
   for (const [record, says] of [
     [`name: "x"`, /does nothing/],
@@ -356,6 +377,6 @@ test("an effector says what is wrong with it", () => {
     [`argument: { a: { moves: "volume", to: 50 }, b: { moves: "pitch", to: 1, between: [0, $100] } }`, /0…255, not 256/],
     [`argument: { a: { moves: "volume", to: 50, fade: { hold: 3 } } }`, /needs over/],
   ]) assert.match(err(record), says, record);
-  assert.throws(() => score(`effector X { letter: "q", chord: "major" }\neffector Y { letter: "q", chord: "major" }`), /Y: the letter "q" is effector X's/);
-  assert.throws(() => interpret(`tml 1\nsong { bars: 1 }\neffector X { chord: "major" }`), /for tml 2/);
+  assert.throws(() => score(`articulation X { letter: "q", chord: "major" }\narticulation Y { letter: "q", chord: "major" }`), /Y: the letter "q" is articulation X's/);
+  assert.throws(() => interpret(`tml 1\nsong { bars: 1 }\narticulation X { chord: "major" }`), /for tml 2/);
 });

@@ -1,9 +1,9 @@
-<!doctype html><meta charset="utf-8"><title>instrument mixing chains (items 217, 247, 261, 411)</title>
+<!doctype html><meta charset="utf-8"><title>effect racks: the instruments' mixing chains (items 217, 247, 261, 411, 549)</title>
 <pre id="out">running… (needs a real audio-capable browser; ~12s)</pre>
 <img src="/hang" hidden>
-<iframe id="app" src="../../index.html?load=assets/demo_projects/Huygens_clock.taud" style="width:1500px;height:1100px"></iframe>
+<iframe id="app" src="../../index.html?load=assets/demo_projects/Huygens_clock.taud&theme=dim" style="width:1500px;height:1100px"></iframe>
 <script type="module">
-// Drives the REAL app: the Instruments view's Mixing tab giving an instrument
+// Drives the REAL app: the Instruments view's Effect rack tab giving an instrument
 // a chain (byte 255 + the IMix section, one undo step), inserting equipment
 // through the titlebar switches, the engine picking the chain up, the meter
 // tap living and dying with the tab, the four monitors painting while the song
@@ -46,13 +46,13 @@ function painted(cv) {
   const slot = slots[0], other = slots[1];
   iv.selected = slot; iv.refresh();
   await sleep(50);
-  const tabBtn = [...doc.querySelectorAll(".subtabs button")].find((b) => b.textContent === "Mixing");
-  check(!!tabBtn, "every instrument has a Mixing tab");
+  const tabBtn = [...doc.querySelectorAll(".subtabs button")].find((b) => b.textContent === "Effect rack");
+  check(!!tabBtn, "every instrument has an Effect rack tab");
   tabBtn.click();
   await sleep(100);
   check(iv.tab === "mixing", "the tab opens");
   check(store.doc.instruments[slot].imixId === 0, "the demo's instruments start with no chain");
-  const newBtn = [...doc.querySelectorAll(".imx-head button")].find((b) => b.textContent === "New chain");
+  const newBtn = [...doc.querySelectorAll(".imx-head button")].find((b) => b.textContent === "New rack");
   check(!!newBtn, "a chainless instrument offers a new chain");
 
   // ── 2. a new chain: section + byte 255, one undo step ─────────────────────
@@ -64,9 +64,9 @@ function painted(cv) {
   check(!!store.doc.imixBlock(1), "…and writes its block");
   check(store.undo.undoStack.length === undoBefore + 1, "one undo step",
     `${undoBefore} → ${store.undo.undoStack.length}`);
-  check(doc.querySelectorAll(".imx-unit").length === 15, "fifteen pieces of equipment",
-    String(doc.querySelectorAll(".imx-unit").length));
-  check([...doc.querySelectorAll(".imx-unit")].every((u) => u.classList.contains("mst-off")),
+  check(doc.querySelectorAll(".imx-rack .imx-unit").length === 15, "fifteen pieces of equipment",
+    String(doc.querySelectorAll(".imx-rack .imx-unit").length));
+  check([...doc.querySelectorAll(".imx-rack .imx-unit")].every((u) => u.classList.contains("mst-off")),
     "…none of them in the chain yet");
   store.undo.undo();
   await sleep(80);
@@ -77,7 +77,7 @@ function painted(cv) {
 
   // ── 2b. folding, and the settings of a piece not yet inserted ─────────────
   const unitEl = (eq) => doc.querySelector(`.imx-unit[data-equipment="${eq}"]`);
-  check([...doc.querySelectorAll(".imx-unit")].every((u) => u.classList.contains("folded")),
+  check([...doc.querySelectorAll(".imx-rack .imx-unit")].every((u) => u.classList.contains("folded")),
     "an untouched unit that is not in the chain starts folded");
   check(!!unitEl("verb").querySelector(".imx-mix"), "a reverb's Mix slider is in its titlebar even before it is inserted");
   check(!unitEl("limi").querySelector(".imx-mix"), "a limiter has no Mix slider");
@@ -176,7 +176,7 @@ function painted(cv) {
   check(!!sw("verb") && sw("verb").getAttribute("role") === "switch" && sw("verb").getAttribute("aria-checked") === "false"
     && sw("verb").getAttribute("aria-label") === "Reverb",
     "a piece's titlebar ends in a flip switch, named for the piece and off", sw("verb")?.getAttribute("aria-label"));
-  check(!doc.querySelector(".mixing-tab input[type=checkbox], .imx-tab input[type=checkbox]"), "the Mixing tab has no checkboxes");
+  check(!doc.querySelector(".mixing-tab input[type=checkbox], .imx-tab input[type=checkbox]"), "the tab has no checkboxes");
   sw("verb").click();
   await sleep(80);
   check(!!store.doc.imixBlock(1).equipment.verb && sw("verb").getAttribute("aria-checked") === "true",
@@ -212,7 +212,7 @@ function painted(cv) {
 
   // ── 3b. item 247: the LFO's waveform pushbuttons and the mix tool's DC ──
   const waveBtns = [...unitEl("unis").querySelectorAll(".mst-seg button.wave-btn")];
-  check(waveBtns.length === 14, "the unison's two LFOs have seven waveform pushbuttons each", String(waveBtns.length));
+  check(waveBtns.length === 28, "the unison's four LFOs have seven waveform pushbuttons each", String(waveBtns.length));
   check(waveBtns[6].title === "Smooth random" && waveBtns[6].textContent === "\uF04C\uF04C",
     "…the seventh is smooth random, in its own glyph", waveBtns[6].title);
   check(waveBtns[1].title === "Triangle" && waveBtns[1].textContent === "\uF045\uF045",
@@ -225,6 +225,9 @@ function painted(cv) {
   check(store.doc.imixBlock(1).equipment.unis?.bypass === true, "…inserting the unison switched off");
   const waveNow = [...unitEl("unis").querySelectorAll(".mst-seg button.wave-btn")];
   check(waveNow[1].classList.contains("active") && !waveNow[0].classList.contains("active"), "…and the button is the pressed one");
+  waveNow[7 + 2].click();
+  await sleep(80);
+  check(store.doc.imixBlock(1).equipment.unis?.detuneOriginLfo.wave === 2, "the second LFO is the detune's centre");
   const lampRow = unitEl("mxtl").querySelector(".mst-row-lamps");
   const lamps = lampRow ? [...lampRow.querySelectorAll("button.lamp-btn")] : [];
   check(lamps.length === 4, "the mix tool's four options share one row");
@@ -243,19 +246,21 @@ function painted(cv) {
   {
     if (unitEl("expd").classList.contains("folded")) unitEl("expd").querySelector(".fold-toggle").click();
     await sleep(60);
-    const labels = () => [...unitEl("expd").querySelectorAll(".mst-lab")].map((x) => x.textContent);
     const ex = () => store.doc.imixBlock(1).equipment.expd;
     const numOf = (label) => [...unitEl("expd").querySelectorAll(".mst-row")]
       .find((r) => r.querySelector(".mst-lab")?.textContent === label)?.querySelector("input.mst-num");
     const type = async (label, v) => { const n = numOf(label); n.value = String(v); n.dispatchEvent(new Event("change")); await sleep(80); };
-    check(labels().includes("Ratio 1:") && !labels().includes("Floor") && !labels().includes("Hysteresis"),
-      "with no floor it is an expander: a ratio, no floor or hysteresis");
+    const greyed = (...names) => names.every((l) => numOf(l)?.disabled && numOf(l).closest(".mst-row").classList.contains("mst-row-off"));
+    const ready = (...names) => names.every((l) => numOf(l) && !numOf(l).disabled && !numOf(l).closest(".mst-row").classList.contains("mst-row-off"));
+    check(ready("Ratio 1:") && greyed("Floor", "Hysteresis", "Key low cut", "Key high cut"),
+      "with no floor it is an expander: the floor, its hysteresis and the key's cuts are there, greyed");
+    check(numOf("Floor")?.value === "-62.0", "…the floor at where it would start", numOf("Floor")?.value);
     const lamp = (text) => [...unitEl("expd").querySelectorAll("button.lamp-btn")].find((x) => x.textContent.includes(text));
     lamp("Gate below floor").click();
     await sleep(80);
     check(ex()?.floorDb === -62 && ex().bypass === true, "Gate below floor sets a floor 12 dB under the threshold, inserted switched off",
       String(ex()?.floorDb));
-    check(labels().includes("Floor") && labels().includes("Hysteresis"), "…and shows the floor and its hysteresis");
+    check(ready("Floor", "Hysteresis") && greyed("Key low cut"), "…and lights the floor and its hysteresis, in place");
     await type("Threshold", -70);
     check(ex().threshDb === -70 && ex().floorDb === -70, "a threshold put under the floor brings the floor with it",
       `${ex().threshDb} / ${ex().floorDb}`);
@@ -265,8 +270,7 @@ function painted(cv) {
     await type("Floor", -60);
     lamp("Key filter").click();
     await sleep(80);
-    check(ex().keyFilter === true && labels().includes("Key low cut") && labels().includes("Key high cut"),
-      "Key filter switches the key on and shows its two cuts");
+    check(ex().keyFilter === true && ready("Key low cut", "Key high cut"), "Key filter switches the key on and lights its two cuts");
     const thr = unitEl("expd").querySelector('canvas.imx-thresh[data-thresh="expd"]');
     const rr = thr.getBoundingClientRect();
     const zoom = rr.width / thr.clientWidth;
@@ -373,7 +377,7 @@ function painted(cv) {
   await sleep(80);
   const sel = [...doc.querySelectorAll(".imx-head select")].find((s) => s.options[0]?.value === "" && s.options.length > 1);
   check(!!sel, "another instrument can pick the chain up");
-  check([...sel.options].some((o) => o.value === "1" && o.textContent.startsWith("Chain 1")), "the picker lists chains by number");
+  check([...sel.options].some((o) => o.value === "1" && o.textContent.startsWith("Rack 1")), "the picker lists racks by number");
   sel.value = "1";
   sel.dispatchEvent(new Event("change"));
   await sleep(80);
@@ -385,7 +389,7 @@ function painted(cv) {
 
   // ── 4b. item 247: the chain's name and its two modes ──────────────────────
   const nameIn = doc.querySelector(".imx-head .imx-name");
-  check(!!nameIn && nameIn.placeholder === "Chain 1" && nameIn.value === "", "an unnamed chain reads Chain 1", nameIn?.placeholder);
+  check(!!nameIn && nameIn.placeholder === "Rack 1" && nameIn.value === "", "an unnamed rack reads Rack 1", nameIn?.placeholder);
   nameIn.value = "Drums";
   nameIn.dispatchEvent(new Event("change"));
   await sleep(80);
@@ -427,7 +431,7 @@ function painted(cv) {
   };
   const opt1 = [...doc.querySelectorAll(".imx-head select")].find((x) => x.options[0]?.value === "")
     ?.querySelector('option[value="1"]');
-  check(!!opt1 && opt1.textContent.startsWith("Chain 1 · Drums — "), "the picker lists a named chain by number and name", opt1?.textContent);
+  check(!!opt1 && opt1.textContent.startsWith("Rack 1 · Drums — "), "the picker lists a named chain by number and name", opt1?.textContent);
   check(pick("1"), "chain 1 is in the picker");
   await sleep(80);
   check(store.doc.instruments[other].imixId === 1, "…and the instrument goes back to it");
@@ -438,7 +442,7 @@ function painted(cv) {
   await sleep(80);
   check(store.doc.instruments[other].imixId === 2, "…putting the instrument back on it");
   // A chain nobody uses survives the session, and is retired by the save.
-  [...doc.querySelectorAll(".imx-head button")].find((x) => x.textContent === "Remove chain").click();
+  [...doc.querySelectorAll(".imx-head button")].find((x) => x.textContent === "Remove rack").click();
   await sleep(80);
   check(!!store.doc.imixBlock(2), "removing the instrument from block 2 keeps the block in memory");
   const saved = parseTaud(store.doc.toBytes());
@@ -583,6 +587,74 @@ function painted(cv) {
     check(whichSel.value === "drawn" && whichIn.value === "", "the rows say the levels are drawn by hand",
       `${whichSel.value} | ${whichIn.value}`);
     check(parseTaud(store.doc.toBytes()).imix.find((b) => b.id === 1)?.equipment.harm?.gains[1] === -Infinity, "a save carries the gains");
+  }
+
+  // ── 5d. item 549: the trim's meter, oversampling, feedback, the sidechain, the reverb's bands ──
+  {
+    const eq = (id) => store.doc.imixBlock(1).equipment[id];
+    const open = async (id) => { if (unitEl(id).classList.contains("folded")) unitEl(id).querySelector(".fold-toggle").click(); await sleep(80); };
+    const btn = (id, text) => [...unitEl(id).querySelectorAll(".mst-seg button")].find((x) => x.textContent === text);
+    const numIn = (id, label, k = 0) => [...unitEl(id).querySelectorAll(".mst-row")]
+      .filter((r) => r.querySelector(".mst-lab")?.textContent === label)[k]?.querySelector("input.mst-num");
+    await open("itrm");
+    await sleep(200);
+    check(painted(doc.querySelector("canvas.imx-trim")), "the input trim's meter painted");
+
+    await open("equ1");
+    const before = iv.mixing.unitChain("equ1").stageResponseDb("equ1", 15000);
+    btn("equ1", "8×").click();
+    await sleep(80);
+    check(eq("equ1").over === 3 && btn("equ1", "8×").classList.contains("active"), "an equaliser's oversampling is picked", String(eq("equ1")?.over));
+    numIn("equ1", "Gain", 3).value = "9"; numIn("equ1", "Gain", 3).dispatchEvent(new Event("change"));
+    await sleep(80);
+    const at8 = iv.mixing.unitChain("equ1").stageResponseDb("equ1", 15000);
+    btn("equ1", "Off").click();
+    await sleep(80);
+    const at1 = iv.mixing.unitChain("equ1").stageResponseDb("equ1", 15000);
+    check(Math.abs(at8 - at1) > 0.05 && before !== at8, "…and the curve is the one that rate gives", `${at1} at 1×, ${at8} at 8×`);
+
+    await open("comp");
+    btn("comp", "Feedback").click();
+    await sleep(80);
+    check(eq("comp").feedback === true && btn("comp", "Feedback").getAttribute("aria-pressed") === "true", "the compressor works in feedback");
+
+    await open("deq1");
+    const deqBox = [...unitEl("deq1").querySelectorAll(".mst-band")].find((x) => !x.hidden);
+    const side = [...deqBox.querySelectorAll("button.lamp-btn")].find((x) => x.textContent.includes("Use sidechain"));
+    const sideNum = () => [...deqBox.querySelectorAll(".mst-row")].find((r) => r.querySelector(".mst-lab")?.textContent === "Sidechain freq.")?.querySelector("input.mst-num");
+    check(!!side && sideNum()?.disabled === true, "a dynamic EQ's sidechain range is shown, greyed");
+    side.click();
+    await sleep(80);
+    check(sideNum().disabled === false && unitEl("deq1").contains(deqBox), "…and lit in place by Use sidechain");
+
+    // The reverb was inserted by its switch: four bands, no damping.
+    await open("verb");
+    check(eq("verb").bands.length === 4 && eq("verb").dampOn === false, "a reverb is inserted with four bands and no damping");
+    const cv = unitEl("verb").querySelector("canvas.imx-verb");
+    check(painted(cv), "its tail painted");
+    cv.scrollIntoView({ block: "center" });
+    await sleep(60);
+    const rr = cv.getBoundingClientRect(), z = rr.width / cv.clientWidth;
+    const xOf = (f) => rr.left + (Math.log(f / 20) / Math.log(1000)) * (cv.clientWidth - 1) * z;
+    const pe = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 11, button: 0 }));
+    const undoAt = store.undo.undoStack.length;
+    const was = eq("verb").bands.map((b) => b.time);
+    pe("pointerdown", xOf(100), rr.top + 120 * z); pe("pointermove", xOf(100), rr.top + 130 * z); pe("pointermove", xOf(100), rr.top + 140 * z); pe("pointerup", xOf(100), rr.top + 140 * z);
+    await sleep(80);
+    const now = eq("verb").bands.map((b) => b.time);
+    check(now[0] < was[0] && now.slice(1).join() === was.slice(1).join(), "dragging a band down shortens it alone", `${was} → ${now}`);
+    check(store.undo.undoStack.length === undoAt + 1, "…as one undo step", `${undoAt} → ${store.undo.undoStack.length}`);
+    pe("pointerdown", xOf(500), rr.top + 20 * z); pe("pointermove", xOf(700), rr.top + 20 * z); pe("pointerup", xOf(700), rr.top + 20 * z);
+    await sleep(80);
+    check(Math.abs(eq("verb").crossovers[0] - 700) < 15 && eq("verb").bands.map((b) => b.time).join() === now.join(),
+      "dragging a crossover moves it and no time", eq("verb").crossovers.join());
+    const damp = [...unitEl("verb").querySelectorAll("button.lamp-btn")].find((x) => x.textContent.includes("Low damping"));
+    check(numIn("verb", "Frequency", 1)?.disabled === true, "the dampings are greyed while they are off");
+    damp.click();
+    await sleep(80);
+    check(eq("verb").lowDampOn === true && numIn("verb", "Frequency", 1).disabled === false, "…and lit by their switch");
+    const saved = parseTaud(store.doc.toBytes()).imix.find((x) => x.id === 1).equipment;
+    check(saved.verb.bands.length === 4 && saved.verb.lowDampOn && saved.comp.feedback && saved.unis.detuneOriginLfo.wave === 2, "a save carries all of it");
   }
 
   doc.getElementById("stopBtn")?.click();

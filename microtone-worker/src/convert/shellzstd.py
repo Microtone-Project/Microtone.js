@@ -1,4 +1,4 @@
-"""shellzstd.py — a conversion's sections packed by the desktop shell (Microtone.js).
+"""shellzstd.py — a conversion's sections packed by the desktop shell (Microtone).
 
 A converter gzips its sample image at level 9, which for a pool of 256 MiB takes
 21 s even in native Python — and in the app the page unpacks it again at

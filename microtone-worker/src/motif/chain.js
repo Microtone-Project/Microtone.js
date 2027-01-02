@@ -1,6 +1,6 @@
-// A mixing chain written in TML (item 260): a `chain NAME { … }` declaration,
-// or a record given straight to an instrument's `chain`, read into the block
-// the Instruments view's Mixing tab edits (TAUD_FILE_FORMAT.md §9.15; the
+// An effect rack written in TML (item 260), where it is called a `chain`: a
+// `chain NAME { … }` declaration, or a record given straight to an instrument's
+// `chain`, read into the block the Instruments view's Effect rack tab edits (TAUD_FILE_FORMAT.md §9.15; the
 // engine's imix.js). Every piece takes the tab's own words, snake_case; a
 // piece named is inserted, one left out is not in the chain at all.
 //
@@ -12,10 +12,10 @@ import {
   IMX_ITRM, IMX_EXPD, IMX_EQU1, IMX_EQU2, IMX_COMP, IMX_DEQ1, IMX_DEQ2, IMX_TSH1, IMX_SATU, IMX_UNIS, IMX_VERB, IMX_DLAY,
   IMX_LIMI, IMX_MXTL, IMX_HARM, IMX_HARM_MAX, IMX_RANGE, IMX_EQ_MAX_BANDS, IMX_COMP_MAX_BANDS, IMX_TSH_MAX_BANDS, IMX_UNIS_MIN_VOICES,
   IMX_UNIS_MAX_VOICES, IMX_WET_APPLICABLE, FX16, defaultEquipment, defaultCompBand, defaultTshBand,
-  defaultCrossovers, normaliseEquipment, isCutShape,
+  defaultCrossovers, normaliseEquipment, isCutShape, insertedEquipment, IMX_VERB_MAX_BANDS,
 } from "../../core/engine/imix.js";
 import { asList, fail } from "./values.js";
-import { str, bool, int, num, oneOf, any, readOptions } from "./options.js";
+import { str, bool, int, num, oneOf, any, oversampling, compMode, readOptions } from "./options.js";
 import { evaluateRecipe, joinRecipe, HARM_DEFAULT_COUNT } from "../doc/harmrecipe.js";
 
 /** The pieces by the name a program gives them, in the chain's own order. */
@@ -75,7 +75,9 @@ const DEQ_BAND = {
   on: bool, freq: ranged("eqFreq"), q: ranged("eqQ"), gain: ranged("eqGainDb"),
   threshold: ranged("compThreshDb"), ratio: ranged("compRatio"), attack: ranged("compAttackMs"),
   release: ranged("compReleaseMs"), range: ranged("deqRangeDb"), actor_gain: ranged("deqActorDb"),
-  above: oneOf({ cut: false, boost: true }), sensor_freq: ranged("eqFreq"), sensor_q: ranged("eqQ"),
+  above: oneOf({ cut: false, boost: true }), sidechain_freq: ranged("eqFreq"), sidechain_q: ranged("eqQ"),
+  // What a sidechain was called until 6.1.1: programs that say so still build.
+  sensor_freq: ranged("eqFreq"), sensor_q: ranged("eqQ"),
 };
 /** A dynamic EQ's six bands, by the names its band buttons carry (LS B1…B4
  *  HS), and where each sits in the piece's fixed band list. */
@@ -93,13 +95,14 @@ const PIECE = {
     attack: ranged("compAttackMs"), hold: ranged("expdHoldMs"), release: ranged("compReleaseMs"),
     hysteresis: ranged("expdHysteresisDb"), key_low_cut: ranged("keyLowCut"), key_high_cut: ranged("keyHighCut"),
   },
-  [IMX_EQU1]: { on: bool, bands: any },
-  [IMX_COMP]: { ...COMP_BAND, on: bool, mix, detector: oneOf({ peak: 0, rms: 1 }), crossovers: any, bands: any },
+  [IMX_EQU1]: { on: bool, oversampling, bands: any },
+  [IMX_COMP]: { ...COMP_BAND, on: bool, mix, detector: oneOf({ peak: 0, rms: 1 }), mode: compMode, crossovers: any, bands: any },
   [IMX_TSH1]: { ...TSH_BAND, on: bool, mix, crossovers: any, bands: any },
-  [IMX_DEQ1]: { on: bool, ...Object.fromEntries(Object.keys(DEQ_BANDS).map((k) => [k, any])) },
+  [IMX_DEQ1]: { on: bool, oversampling, ...Object.fromEntries(Object.keys(DEQ_BANDS).map((k) => [k, any])) },
   [IMX_UNIS]: {
     on: bool, mix, voices: int(IMX_UNIS_MIN_VOICES, IMX_UNIS_MAX_VOICES), detune: ranged("unisDetune"),
     width: ranged("unisWidth"), spacing: ranged("unisSpacing"), detune_lfo: any, width_lfo: any,
+    detune_centre_lfo: any, width_centre_lfo: any,
   },
   [IMX_SATU]: {
     on: bool, mix, curve: oneOf({ tape: 0, soft_clip: 1, hard_clip: 2, tube: 3, wavefolder: 4 }),
@@ -112,7 +115,7 @@ const PIECE = {
   },
   [IMX_VERB]: {
     on: bool, mix, size: ranged("verbSize"), decay: ranged("verbDecay"), damping: ranged("verbDamping"),
-    pre_delay: ranged("verbPreDelay", MS_FX, " ms"),
+    low_damping: ranged("verbLowDamping"), pre_delay: ranged("verbPreDelay", MS_FX, " ms"), crossovers: any, band_times: any,
   },
   [IMX_LIMI]: { on: bool, ceiling: ranged("limCeilingDb"), release: ranged("limReleaseMs"), gain: ranged("limGainDb"), true_peak: bool },
   [IMX_MXTL]: {
@@ -159,6 +162,7 @@ function pieceOf(id, v, what) {
       if (o.floor === undefined && o.hysteresis !== undefined) throw fail(`${what}: a hysteresis is the floor's — give it a floor`);
       break;
     case IMX_EQU1: case IMX_EQU2:
+      e.over = o.oversampling ?? 0;
       if (o.bands !== undefined) {
         const list = asList(o.bands, `${what}'s bands`);
         if (list.length > IMX_EQ_MAX_BANDS) throw fail(`${what} has at most ${IMX_EQ_MAX_BANDS} bands, not ${list.length}`);
@@ -177,12 +181,14 @@ function pieceOf(id, v, what) {
       break;
     case IMX_COMP:
       if (o.detector !== undefined) e.detector = o.detector;
+      if (o.mode !== undefined) e.feedback = o.mode;
       multiband(e, o, what, COMP_BAND, COMP_FIELDS, IMX_COMP_MAX_BANDS, defaultCompBand);
       break;
     case IMX_TSH1:
       multiband(e, o, what, TSH_BAND, TSH_FIELDS, IMX_TSH_MAX_BANDS, defaultTshBand);
       break;
     case IMX_DEQ1: case IMX_DEQ2:
+      e.over = o.oversampling ?? 0;
       for (const [name, at] of Object.entries(DEQ_BANDS)) {
         if (o[name] === undefined) continue;
         const w = `${what}'s ${name}`;
@@ -195,17 +201,18 @@ function pieceOf(id, v, what) {
         for (const [k, to] of [["threshold", "threshDb"], ["ratio", "ratio"], ["attack", "attackMs"],
           ["release", "releaseMs"], ["range", "rangeDb"], ["actor_gain", "actorDb"]]) if (f[k] !== undefined) b[to] = f[k];
         if (f.above !== undefined) b.boost = f.above;
-        b.unlinked = f.sensor_freq !== undefined || f.sensor_q !== undefined;
-        b.senseFreq = f.sensor_freq ?? b.freq;
-        b.senseQ = f.sensor_q ?? b.q;
+        const senseFreq = f.sidechain_freq ?? f.sensor_freq, senseQ = f.sidechain_q ?? f.sensor_q;
+        b.unlinked = senseFreq !== undefined || senseQ !== undefined;
+        b.senseFreq = senseFreq ?? b.freq;
+        b.senseQ = senseQ ?? b.q;
       }
       break;
     case IMX_UNIS:
       for (const [k, to] of [["voices", "voices"], ["detune", "detune"], ["width", "width"], ["spacing", "spacing"]]) {
         if (o[k] !== undefined) e[to] = o[k];
       }
-      if (o.detune_lfo !== undefined) e.detuneLfo = lfoOf(o.detune_lfo, `${what}'s detune_lfo`);
-      if (o.width_lfo !== undefined) e.widthLfo = lfoOf(o.width_lfo, `${what}'s width_lfo`);
+      for (const [k, to] of [["detune_lfo", "detuneLfo"], ["width_lfo", "widthLfo"], ["detune_centre_lfo", "detuneOriginLfo"],
+        ["width_centre_lfo", "widthOriginLfo"]]) if (o[k] !== undefined) e[to] = lfoOf(o[k], `${what}'s ${k}`);
       break;
     case IMX_SATU:
       for (const [k, to] of [["curve", "curve"], ["drive", "driveDb"], ["input", "inDb"], ["output", "outDb"], ["bias", "bias"]]) {
@@ -223,6 +230,8 @@ function pieceOf(id, v, what) {
     case IMX_VERB:
       for (const [k, to] of [["size", "size"], ["decay", "decay"], ["damping", "damping"]]) if (o[k] !== undefined) e[to] = o[k];
       if (o.pre_delay !== undefined) e.preDelay = Math.round(o.pre_delay);
+      if (o.low_damping !== undefined) { e.lowDampOn = true; e.lowDamping = o.low_damping; }
+      verbBands(e, o, what);
       break;
     case IMX_LIMI:
       for (const [k, to] of [["ceiling", "ceilingDb"], ["release", "releaseMs"], ["gain", "gainDb"], ["true_peak", "truePeak"]]) {
@@ -240,6 +249,31 @@ function pieceOf(id, v, what) {
   }
   if (!IMX_WET_APPLICABLE.has(id)) e.dry = 0;
   return normaliseEquipment(id, e);
+}
+
+/** A reverb's bands: a multiplier of the decay for each, low to high, and where
+ *  they part. A reverb given bands is damped only where the program says so;
+ *  one without them is the one with the damping it always was. */
+function verbBands(e, o, what) {
+  if (o.band_times === undefined) {
+    if (o.crossovers !== undefined) throw fail(`${what}: crossovers part its bands — give it band_times`);
+    return;
+  }
+  const times = asList(o.band_times, `${what}'s band_times`).map((x, i) => ranged("verbTime", 1, "×")(x, `${what}'s band time ${i + 1}`));
+  const n = times.length;
+  if (n < 2 || n > IMX_VERB_MAX_BANDS) throw fail(`${what} has 2…${IMX_VERB_MAX_BANDS} band_times, not ${n}`);
+  e.bands = times.map((time) => ({ time }));
+  e.dampOn = o.damping !== undefined;
+  const as = insertedEquipment(IMX_VERB).crossovers;
+  e.crossovers = o.crossovers !== undefined ? crossoverList(o.crossovers, n, what) : as.length === n - 1 ? as : defaultCrossovers(n);
+}
+
+/** `n` bands' crossovers, as a program lists them. */
+function crossoverList(list, n, what) {
+  const xs = asList(list, `${what}'s crossovers`).map((x, i) => ranged("xover")(x, `${what}'s crossover ${i + 1}`));
+  if (xs.length !== n - 1) throw fail(`${what}: ${n} band${n === 1 ? "" : "s"} take${n === 1 ? "s" : ""} ${n - 1} crossover${n === 2 ? "" : "s"}, not ${xs.length}`);
+  for (let i = 1; i < xs.length; i++) if (!(xs[i] > xs[i - 1])) throw fail(`${what}'s crossovers must rise`);
+  return xs;
 }
 
 /** A harmonic's level written in a list of gains: dB, or none (removed). */
@@ -311,12 +345,7 @@ function multiband(e, o, what, bandSpec, fields, max, defaultBand) {
     e.bands = list.map((b, i) => band(readOptions(b, bandSpec, `${what}'s band ${i + 1}`)));
   } else e.bands = [band({ ...o, on: undefined })]; // one band: its `on` is the piece's
   const n = e.bands.length;
-  if (o.crossovers !== undefined) {
-    const xs = asList(o.crossovers, `${what}'s crossovers`).map((x, i) => ranged("xover")(x, `${what}'s crossover ${i + 1}`));
-    if (xs.length !== n - 1) throw fail(`${what}: ${n} band${n === 1 ? "" : "s"} take${n === 1 ? "s" : ""} ${n - 1} crossover${n === 2 ? "" : "s"}, not ${xs.length}`);
-    for (let i = 1; i < xs.length; i++) if (!(xs[i] > xs[i - 1])) throw fail(`${what}'s crossovers must rise`);
-    e.crossovers = xs;
-  } else e.crossovers = defaultCrossovers(n);
+  e.crossovers = o.crossovers !== undefined ? crossoverList(o.crossovers, n, what) : defaultCrossovers(n);
 }
 
 /**

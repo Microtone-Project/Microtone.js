@@ -196,7 +196,7 @@ export class WelcomeView {
     setIconLabel(docs, "book", t("welcome.docs"));
     const keys = linkButton(t("welcome.shortcuts"), () => this.cb.help?.());
     const gh = document.createElement("a");
-    gh.href = "https://github.com/curioustorvald/Microtone.js";
+    gh.href = "https://github.com/Microtone-Project/Microtone";
     gh.target = "_blank";
     gh.rel = "noopener";
     gh.textContent = "GitHub";

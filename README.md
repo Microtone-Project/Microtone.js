@@ -5,7 +5,7 @@
 **Microtone** is a tracker workstation for any sound, in any tuning. Write a
 song in patterns, the way Impulse Tracker taught a generation to; record, chop
 and draw samples, or build instruments from FM, sound chips and SoundFonts; give
-every instrument a mixing chain and the song a mastering chain. Twelve-tone is
+every instrument an effect rack and the song a mastering chain. Twelve-tone is
 where a song starts, and 19-TET, 31-TET, Bohlen–Pierce or a temperament you drew
 yourself are a setting away. Sources can be placed anywhere on the sphere and
 delivered as ambisonic B-format as readily as stereo. It runs in a browser tab,
@@ -40,7 +40,7 @@ working offline and keeping itself up to date.
 - **To get it before then**, buy it on
   [itch.io](https://curioustorvald.itch.io/microtone) for US$9.90, before the
   price goes up, or take the free build from the
-  [releases page](https://github.com/Microtone-Project/Microtone.js/releases/latest)
+  [releases page](https://github.com/Microtone-Project/Microtone/releases/latest)
   while it is still there. The one here is version 5.4.1, which updates itself to
   the newest.
 - **If you have it already**, start it before 1 February and let it update.
@@ -180,10 +180,10 @@ SoundFont patch and the number of pitch × velocity zones it brought with it.
 
 ![](Screenshot9.png)
 
-The instrument's **mixing tab** gives it a chain of equipment of its own —
+The instrument's **effect rack** gives it equipment of its own —
 equaliser, compressor, saturator, unison, delay and reverb here — ahead of the
-master bus, with monitors on the instrument's own signal. Instruments that name
-one chain share its settings.
+master bus, with monitors on the instrument's own signal. Instruments on
+one rack share its settings.
 
 ![](Screenshot6.png)
 
@@ -446,7 +446,7 @@ unless an import asks for it.
 ## Contributing
 
 Bug reports and suggestions are welcome on the
-[issue tracker](https://github.com/Microtone-Project/Microtone.js/issues).
+[issue tracker](https://github.com/Microtone-Project/Microtone/issues).
 
 Code and documentation can be merged only once their author has agreed to the
 [Contributor Licence Agreement](CLA.md) — once, for every contribution after,

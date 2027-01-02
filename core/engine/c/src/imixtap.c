@@ -180,7 +180,6 @@ void te_imix_tap_push_post(TaudImixTap *t, const TaudImixBus *bus, int n0, int n
 {
     TaudImxGr g;
     TaudImxGr *gr = &t->gr;
-    double cents, width;
     int i;
     tap_stage(t, TAP_POST, bus, n0, n1);
     t->frames += n1 - n0;
@@ -199,11 +198,7 @@ void te_imix_tap_push_post(TaudImixTap *t, const TaudImixBus *bus, int n0, int n
         if (g.deq1Lvl[i] > gr->deq1Lvl[i]) gr->deq1Lvl[i] = g.deq1Lvl[i];
         if (g.deq2Lvl[i] > gr->deq2Lvl[i]) gr->deq2Lvl[i] = g.deq2Lvl[i];
     }
-    if (te_imx_chain_unison_now(bus->chain, &cents, &width)) {
-        t->unisLive = true;
-        t->unisCents = cents;
-        t->unisWidth = width;
-    }
+    if (te_imx_chain_unison_now(bus->chain, t->unis)) t->unisLive = true;
 }
 
 /* One seat's block at `b` (fillImixSeatInto): the interval's figures, then the
@@ -235,8 +230,10 @@ static void fill_seat(TaudImixTap *t, float *b)
     }
     memcpy(b + SNAP_IM_RING, t->ring, sizeof t->ring);
     memcpy(b + SNAP_IM_RING_PRE, t->ringPre, sizeof t->ringPre);
-    b[SNAP_IM_UNIS_CENTS] = (float)(t->unisLive ? t->unisCents : -1);
-    b[SNAP_IM_UNIS_WIDTH] = (float)t->unisWidth;
+    b[SNAP_IM_UNIS_CENTS] = (float)(t->unisLive ? t->unis[0] : -1);
+    b[SNAP_IM_UNIS_WIDTH] = (float)t->unis[1];
+    b[SNAP_IM_UNIS_ORIGINS] = (float)t->unis[2];
+    b[SNAP_IM_UNIS_ORIGINS + 1] = (float)t->unis[3];
     for (i = 0; i < IMX_COMP_MAX_BANDS; i++) b[SNAP_IM_COMP_LVL + i] = (float)t->gr.compLvl[i];
     for (i = 0; i < IMX_DEQ_BANDS; i++) {
         b[SNAP_IM_DEQ1_LVL + i] = (float)t->gr.deq1Lvl[i];

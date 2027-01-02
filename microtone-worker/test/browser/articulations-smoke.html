@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8" /><title>effectors tab smoke</title></head>
+<head><meta charset="utf-8" /><title>articulations tab smoke</title></head>
 <body>
   <pre id="out">running…</pre>
   <img src="/hang" hidden>
   <iframe id="app" src="../../index.html?load=test/corpus/WHEN.taud" style="width:1400px;height:1500px"></iframe>
   <script type="module">
-    // Item 512: the Effectors tab in the real app — made, typed in, drawn on,
+    // Item 512: the Articulations tab in the real app — made, typed in, drawn on,
     // undone, played by the piano, called from the grid, saved and read back.
     const out = [];
     const log = (l) => { out.push(l); document.getElementById("out").textContent = out.join("\n"); };
@@ -24,9 +24,9 @@
 
       key("F5", { code: "F5", shiftKey: true });
       await sleep(300);
-      ok(store.view === "effectors", "Shift+F5 opens the tab");
-      const v = M.effectorsView;
-      ok(!v.empty.hidden && v.main.hidden, "a project without effectors says so");
+      ok(store.view === "articulations", "Shift+F5 opens the tab");
+      const v = M.articulationsView;
+      ok(!v.empty.hidden && v.main.hidden, "a project without articulations says so");
 
       const make = async (kind) => {
         [...doc.querySelectorAll(".fx-view button")].find((b) => b.offsetParent && b.textContent === "New…").click();
@@ -37,7 +37,7 @@
         await sleep(150);
       };
       await make("arpeggio");
-      ok([...store.doc.effectors().keys()].join("") === "a", "New… makes effector a");
+      ok([...store.doc.articulations().keys()].join("") === "a", "New… makes articulation a");
       ok(v.rowEls.length === 6, `the arpeggio fits its chord (${v.rowEls.length} rows)`);
       ok(v.roll.width > 200 && v.stripEl.width > 200, "the pictures painted");
 
@@ -46,7 +46,17 @@
       cell(1, "note").dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true }));
       v.table.focus();
       key("-", {}, v.table); key("3", {}, v.table);
-      const steps = () => store.doc.effectors().get("a").steps;
+      {
+        // Alt held to select puts the octave on Shift and the arrows, here too
+        const at = JSON.stringify(v.cursor), oct = jam.octave, was = store.shortcuts;
+        store.shortcuts = was.withSelect("Alt");
+        key("ArrowUp", { code: "ArrowUp", shiftKey: true }, v.table);
+        ok(jam.octave === oct + 1 && JSON.stringify(v.cursor) === at, "Shift+↑ over the table is the shortcut's");
+        store.shortcuts = was;
+        key("ArrowDown", { code: "ArrowDown", altKey: true }, v.table);
+        ok(jam.octave === oct && JSON.stringify(v.cursor) === at, "…as Alt+↓ is where Shift selects");
+      }
+      const steps = () => store.doc.articulations().get("a").steps;
       ok(steps().cells[1].note === -1 && steps().cells[2].note === 2, "a rest and a note are typed");
       ok(cell(1, "note").classList.contains("typed") && !cell(0, "note").classList.contains("typed"), "…and shown as typed");
       [...doc.querySelectorAll(".fx-view .mst-seg button")].find((b) => b.textContent === "Down").click();
@@ -66,10 +76,10 @@
 
       // The piano plays through it; the rows light as they come.
       await win.__microtoneEnsureAudio?.();
-      const calls = [], real = store.audio.jamEffector.bind(store.audio);
-      store.audio.jamEffector = (...a) => { calls.push(a); real(...a); };
+      const calls = [], real = store.audio.jamArticulation.bind(store.audio);
+      store.audio.jamArticulation = (...a) => { calls.push(a); real(...a); };
       key("z", { code: "KeyZ" });
-      ok(calls.length === 1 && calls[0][4] === 0, "a piano key plays effector a");
+      ok(calls.length === 1 && calls[0][4] === 0, "a piano key plays articulation a");
       const lit = new Set();
       for (let i = 0; i < 30; i++) { await sleep(30); lit.add([...v.rowEls].findIndex((x) => x.classList.contains("play"))); }
       ok(lit.size > 3, `its rows light in turn (${[...lit].join(" ")})`);
@@ -78,12 +88,12 @@
 
       // Every starting point opens, in every panel.
       for (const kind of ["chord", "stabs", "poly", "phasing", "gate", "delay", "thrown", "drop"]) await make(kind);
-      ok(store.doc.effectors().size === 9, "nine starting points, nine letters");
+      ok(store.doc.articulations().size === 9, "nine starting points, nine letters");
       v.letter = "d"; v.refresh();
       ok(doc.querySelectorAll(".fx-beat.hit").length === 5, "three against two is five beats");
       const ratio = v.polyEl.querySelector(".fx-text");
       ratio.value = "5:4:3"; ratio.dispatchEvent(new win.Event("change"));
-      ok(store.doc.effectors().get("d").steps.poly.layers.length === 3 && v.rowEls.length === 12, "a typed ratio makes its layers");
+      ok(store.doc.articulations().get("d").steps.poly.layers.length === 3 && v.rowEls.length === 12, "a typed ratio makes its layers");
 
       // The argument: never drawn as switched off; its graphs are drawn on.
       const unit = v.argRows[0].box.closest(".mst-unit");
@@ -93,7 +103,7 @@
       for (const b of unit.querySelectorAll(".fold-toggle")) if (b.offsetParent && b.getAttribute("aria-expanded") === "false") b.click();
       for (const b of unit.querySelectorAll(".fx-arg .fold-toggle")) if (b.offsetParent && b.getAttribute("aria-expanded") === "false") b.click();
       await sleep(150);
-      const { curve, fade } = v.argRows[0], arg = () => store.doc.effectors().get("i").args.list[0];
+      const { curve, fade } = v.argRows[0], arg = () => store.doc.articulations().get("i").args.list[0];
       ok(win.getComputedStyle(unit.querySelector(".mst-unit-body")).opacity === "1", "…nor faded");
       ok(curve.at.length === 3 && fade.at.length === 3, "each graph has its three points");
       const pull = (g, name, x, y) => { // a point, taken and put down elsewhere
@@ -133,7 +143,7 @@
       ok([...doc.querySelectorAll("#cmdPalette button")].some((b) => b.textContent === "d"), "the palette offers the letters");
       key("D", { code: "KeyD", shiftKey: true });
       const at = M.timeline.cursorCell();
-      ok(at.cell.effect === 0xe4, `Shift+D writes effector d ($${at.cell.effect.toString(16)})`);
+      ok(at.cell.effect === 0xe4, `Shift+D writes articulation d ($${at.cell.effect.toString(16)})`);
       store.cursor.sub = SUB_FX_OP; store.cursor.nib = 0;
       key("d", { code: "KeyD" });
       ok(M.timeline.cursorCell().cell.effect === 0x0d, "a plain D is still the volume slide");
@@ -142,31 +152,31 @@
       // this tab, and previewed as they are written, whatever the build had.
       const until = async (f, ms = 20000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(50)) if (f()) return true; return false; };
       const tml = 'tml 2\nsong { title: "Fx", bars: 2, tuning: "31-TET" }\ninstrument S { wave: "saw" }\nlane a { inst: S, pan: $60 }\n' +
-        'effector ARP { name: "Rolling", chord: "min7", steps: { octaves: 2 } }\nthrough(ARP, melody(a, 0, "D4:8 A4:8"), $1234)\n';
+        'articulation ARP { name: "Rolling", chord: "min7", steps: { octaves: 2 } }\nthrough(ARP, melody(a, 0, "D4:8 A4:8"), $1234)\n';
       M.split.reveal("motif"); await sleep(200);
       const motif = M.motifView;
       store.doc.dirty = false;
       motif.setText(tml, "draft");
       await motif.runBuild();
       ok(await until(() => store.fileName === "Fx.taud" && motif.job === null && motif.origin === "doc"), `the program builds (${motif.msgs.textContent.slice(0, 80)})`);
-      const made = store.doc.effectors().get("a"), song = store.doc.songs[0], first = song.patterns[song.cues[0][0] & 0x7fff][0];
-      ok(made?.name === "Rolling" && made.steps.octaves === 2, "its effector is the project's a");
+      const made = store.doc.articulations().get("a"), song = store.doc.songs[0], first = song.patterns[song.cues[0][0] & 0x7fff][0];
+      ok(made?.name === "Rolling" && made.steps.octaves === 2, "its articulation is the project's a");
       ok(first.effect === 0xe1 && first.effectArg === 0x1234 && first.effectArg2 === 0x8060, "the first note plays through it, the lane's pan beside it");
       const heads = [...doc.querySelectorAll(".motif-structure .motif-st-group h4")].map((h) => h.textContent);
-      ok(heads.includes("Effectors"), `Structure lists it (${heads.join(", ")})`);
-      const tmlEdited = tml.replace("octaves: 2", "octaves: 3, gate: 40"), { parseEffectorSection } = await import("../../core/format/effector-section.js");
-      const audio = store.audio, given = audio.setEffectors, sent = [];
-      audio.setEffectors = function (b) { sent.push(b && [...parseEffectorSection(b).values()].map((f) => `${f.symbol}${f.steps.octaves}`).join()); return given.call(this, b); };
+      ok(heads.includes("Articulations"), `Structure lists it (${heads.join(", ")})`);
+      const tmlEdited = tml.replace("octaves: 2", "octaves: 3, gate: 40"), { parseArticulationSection } = await import("../../core/format/articulation-section.js");
+      const audio = store.audio, given = audio.setArticulations, sent = [];
+      audio.setArticulations = function (b) { sent.push(b && [...parseArticulationSection(b).values()].map((f) => `${f.symbol}${f.steps.octaves}`).join()); return given.call(this, b); };
       motif.setText(tmlEdited, "draft"); motif.analyseNow();
       await motif.previewCall(motif.current().callAt(tmlEdited.indexOf("through(") + 2));
       const plays = await until(() => audio.isPlaying(), 10000);
       await sleep(600);
       const row = doc.querySelectorAll(".motif-preview-table tr")[1]?.children[4].textContent.trim();
-      ok(plays && audio.isPlaying() && sent.join("|") === "a3" && row === "a $1234", `Preview plays the effector as it is now (${sent.join("|")}; ${row})`);
+      ok(plays && audio.isPlaying() && sent.join("|") === "a3" && row === "a $1234", `Preview plays the articulation as it is now (${sent.join("|")}; ${row})`);
       motif.stopPreview();
-      audio.setEffectors = given;
+      audio.setArticulations = given;
       ok(sent.join("|") === "a3|a2", `and gives the project its own back (${sent.join("|")})`);
-      M.split.reveal("effectors"); await sleep(300);
+      M.split.reveal("articulations"); await sleep(300);
       ok(doc.querySelector(".fx-view").textContent.includes("Rolling") && v.letter === "a" && v.tuneEl.children.length === 0, "the tab shows it, in the song's own tuning");
       ok(v.rowEls.length === 8, `its table is laid out (${v.rowEls.length} rows)`);
 

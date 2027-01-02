@@ -1,6 +1,6 @@
 // The browser's own right-click menu, kept to where it is of use.
 //
-// A right click is an edit here (a grid's menu, the cells button, an effector's
+// A right click is an edit here (a grid's menu, the cells button, an articulation's
 // graph), so one that lands a few pixels beside its target must not answer with
 // Back, Reload and Save as… . The browser's menu stays where the app has none
 // to give and it does something for the person: a field they type in (paste,

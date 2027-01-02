@@ -1,9 +1,9 @@
-/* Microtone.js — shared styling.
+/* Microtone — shared styling.
  *
  * ══════════════════════════════════════════════════════════════════════
  *  THEMES — every colour in the app (DOM *and* canvas) is defined here.
  *  The canvas views read these variables through src/ui/theme.js, so a
- *  change below is the only edit needed. Toggle: the ◐ button / data-theme
+ *  change below is the only edit needed. Chosen by the data-theme
  *  attribute on <html>.
  * ══════════════════════════════════════════════════════════════════════ */
 
@@ -75,7 +75,7 @@
   font-weight: 100 900; font-style: normal; font-display: swap;
 }
 
-/* ── THEME: DARK (default) — taut.js-inspired slate + amber ───────────── */
+/* ── THEME: DARK (what a bare :root is) — taut.js-inspired slate + amber ───────────── */
 :root,
 :root[data-theme="dark"] {
   /* chrome */
@@ -552,17 +552,43 @@
   --brand2: #3b3524;
 
   /* ── the plastic itself ────────────────────────────────────────────
-   * Four tokens the PLASTIC LAYER at the bottom of the file composes from,
-   * kept here so the whole edition is one edit: the fine grain moulded into
-   * the case, the highlight/shade pair that makes an edge look bevelled,
-   * and the two states of a membrane keycap. */
+   * What the PLASTIC LAYER at the bottom of the file composes from, kept here
+   * so the whole edition is one edit (and Ember's block has the same set): the
+   * fine grain moulded into the case, the highlight/shade pair that makes an
+   * edge look bevelled, a membrane keycap in each of its states, the wells and
+   * the scrollbar's rail. */
   --abs-grain:
     url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='3.6' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.24'/%3E%3C/svg%3E");
   --abs-bevel:
     inset 0 1px 0 rgba(255, 252, 236, 0.55),
     inset 0 -1px 0 rgba(92, 73, 33, 0.20);
+  --abs-edge: #9d8c62;
+  --abs-edge-go: #6a2306;
+  --abs-edge-window: #a5946a;
   --abs-cap: linear-gradient(180deg, #ece2c6 0%, #e0d5b4 52%, #cec095 100%);
+  --abs-cap-hot: linear-gradient(180deg, #f1e8ce 0%, #e5dbba 52%, #d3c69b 100%);
   --abs-cap-down: linear-gradient(180deg, #cdbf94 0%, #ded3b1 100%);
+  --abs-cap-dead: linear-gradient(180deg, #ded4b6, #d3c8a5);
+  --abs-cap-open: linear-gradient(180deg, #f2ead4 0%, #e7ddc2 100%);
+  --abs-cap-rec: linear-gradient(180deg, #eecab8 0%, #e3bda9 52%, #d5aa93 100%);
+  --abs-cap-play: linear-gradient(180deg, #d3e3ae 0%, #c3d69c 52%, #b0c587 100%);
+  --abs-cap-go: linear-gradient(180deg, #ad4a1c 0%, var(--proceed-bg) 55%, #7e2b08 100%);
+  --abs-cap-go-hot: linear-gradient(180deg, #9a3f17 0%, var(--proceed-hover) 55%, #6a2306 100%);
+  --abs-cap-go-down: linear-gradient(180deg, #6a2306, var(--proceed-hover));
+  --abs-cap-on: linear-gradient(180deg, var(--accent), #7e2b08);
+  --abs-cast: 0 1px 1.5px rgba(74, 58, 24, 0.32);
+  --abs-press: inset 0 2px 3px rgba(74, 58, 24, 0.34);
+  --abs-dead: inset 0 -1px 0 rgba(92, 73, 33, 0.14);
+  --abs-open: inset 0 1px 0 rgba(255, 252, 236, 0.75);
+  --abs-drop: 0 8px 18px rgba(63, 49, 18, 0.35);
+  --abs-well-bg: #efe8d0;
+  --abs-well: inset 0 1px 2.5px rgba(80, 62, 26, 0.30);
+  --abs-shade: rgba(80, 62, 26, 0.35);
+  --abs-step: linear-gradient(180deg, #e7ddbe, #d8cca8);
+  --abs-step-hot: linear-gradient(180deg, #f1e8cc, #e2d7b4);
+  --abs-step-down: #cdc09a;
+  --abs-rail: #c9bb92;
+  --abs-thumb-hot: linear-gradient(180deg, #f1e8ce, #d3c69b);
 
   /* the Motif editor — the Syntello scheme */
   --code-bg: #fdfdfd;  --code-fg: #1f2124;  --code-caret-row: #eef4fc;
@@ -576,7 +602,7 @@
 }
 
 /* ── THEME: AIRY — glass, sky and gel, about 2001 to 2007 ───────────────
- * The fancy theme (Settings offers it; the ◐ button never comes to it):
+ * The fancy theme (Settings offers it, and the documentation pages' ◐ button):
  * a fond send-up of the years when every surface on a computer was wet.
  * Aqua's gel, Aero's glass, a wallpaper of folded light behind the lot.
  * The glass itself is the GLASS LAYER at the very bottom of this file.
@@ -782,6 +808,179 @@
   --code-com: #707070;  --code-fn: #00559b;  --code-fn-decl: #00559b;
   --code-field: #871094;  --code-param: #800000;  --code-op: #00559b;
   --code-name: #871094;  --code-err: #f50000;
+}
+
+/* ── THEME: EMBER — stage gear, and the lamps left on in it ─────────────
+ * The theme Microtone starts in: Warmth's case moulded in black. Powder-coated
+ * steel and hard rubber under the same grain, browned rather than blue, with
+ * cream silkscreen — and everything that is ON is a neon indicator: orange
+ * gas round two wires, brightest at the wire and nearly out at the glass.
+ * The plastic is the PLASTIC LAYER (shared with `warmth`) and the light the
+ * LAMP LAYER, both near the bottom of this file.
+ *
+ * A DARK-ground theme like `dark` and `dim`: light ink, light accents, and
+ * isDarkTheme() answers true. Orange is kept for what is lit, so the effect
+ * column's opcode, salmon elsewhere, is a dusty rose here; and the cursor and
+ * the selection are slate, the one cold thing on the panel, which is what
+ * makes them findable (the same trick as `warmth`). */
+:root[data-theme="ember"] {
+  color-scheme: dark;       /* for what the browser draws by itself: an empty
+                               checkbox is a dark one */
+  /* chrome — the panel */
+  --bg: #1b1613;            /* charcoal: the inside of the case */
+  --panel: #26211d;         /* powder coat: bars, panels, dialogs */
+  --panel-2: #37302b;       /* hard rubber: what fingers touch */
+  --fg: #eee5d6;            /* cream silkscreen */
+  --fg2: #c0ad9a;
+  --dim: #9e9083;
+  --accent: #ff914d;        /* neon, at the wire */
+  --accent-2: #87c3d1;      /* the cold work light */
+  --meter: #a5cc45;         /* an old green LED, the yellowish sort */
+  --meter-bg: #332b25;
+  --cv-gonio: #ffb066;
+  --border: #594d46;
+
+  /* status colours */
+  --ok-bg: #2b4222;   --ok-fg: #b4e495;
+  --err-bg: #632a26;  --err-fg: #f7bcb5;
+  --rec-fg: #ff5a66;  --rec-border: #86383d;  --rec-bg: #452125;
+  --proceed-bg: #ff914d;  --proceed-fg: #1f0f06;  --proceed-hover: #ffb27d;
+
+  /* the display is a row of Nixie tubes */
+  --lcd-bg: #140b06;  --lcd-border: #57402f;  --lcd-ink: #ff9d57;  --lcd-dim: #94603e;
+  --lcd-glow: rgba(255, 106, 32, 0.65);
+
+  /* canvas: pattern grids */
+  --cv-bg: #231d19;
+  --cv-row-sub: #231c18;
+  --cv-row-beat: #28211c;
+  --cv-row-bar: #332a24;
+  --cv-playhead: #4a2b15;   /* a coal with air on it */
+  --cv-cursor: #32424e;
+  --cv-caret: #7d4519;
+  --cv-caret-nav: #3b5c71;
+  --cv-cue-line: #6a5a4e;
+  --cv-col-pan: #cf9be8;
+  --cv-sel: #41545f;
+  --cv-ditto: #7c6d61;
+  --cv-fx-op: #ee86a0;
+  --cv-fx-a1: #facf4e;
+  --cv-fx-a2: #a5cc45;
+  --cv-fx-a3: #87c3d1;
+  --cv-fx-ext: #ff4038;     /* item 162: a `:` cell and the one it pairs with */
+
+  /* Absolute-pitch plot (item 198.5) — see the DARK block for the ramp: the
+   * ground is as dark as that one's, so the stops are its own. */
+  --cv-oct-red: #ec1c15;      /* register ramp, low to high: the bottom of the keyboard */
+  --cv-oct-yellow: #f4ce23;   /* …low-middle */
+  --cv-oct-green: #1cee65;    /* …high-middle */
+  --cv-oct-blue: #0f79fd;     /* …and the top */
+  --cv-pitch-pole: #dd7fbd;   /* the pitch ticks and the line joining them */
+  --cv-pitch-axis: #3d3530;   /* the band's centre rule, behind them */
+
+  /* canvas: samples / instruments */
+  --cv-wave: #8fc062;
+  --cv-wave-loop: #2f3b43;
+  --cv-wave-mid: #5f5248;
+  --cv-wave-invert: #ffb347;
+  --cv-wave-funk: #3fb8a8;
+  --cv-play-cursor: #ffae42;
+  --cv-wave-cursor: #ff5ec4;
+  --cv-env-line: #6fb0d8;
+  --cv-env-node: #ffae42;
+  --cv-env-sus: #303b28;
+  --cv-env-loop: #4d425a44;
+  --cv-live: #8fc062;
+
+  /* sample-memory panel */
+  --cv-pool-used: #4f82a6;
+  --cv-pool-shared: #cf9be8;
+  --cv-pool-free: #332b25;
+  --cv-pool-stale: #7d4a32;
+  --cv-pool-region: #5f8f57;
+  --cv-pool-c0: #4f82a6;
+  --cv-pool-c1: #b3566a;
+  --cv-pool-c2: #33909a;
+  --cv-pool-c3: #8a63bd;
+  --cv-pool-c4: #cdc0b0;
+
+  --key-natural: #dacfbe;
+  --key-natural-ink: #1f1813;
+  --key-natural-off: #8c3a08;
+  --key-accidental: #2b2420;
+  --key-accidental-ink: #dacfbe;
+  --key-accidental-off: #ff914d;
+  --key-edge: #0f0b09;
+
+  --brand: #ff4b33;
+  --brand2: #eee5d6;
+
+  /* ── the plastic (see WARMTH: the same set) ──────────────────────────
+   * The same grain, and the same noise to the pixel, but brought down to the
+   * case's own tone first: laid on as it is there, it would turn charcoal
+   * into grey. */
+  --abs-grain:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='3.6' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.95 .2 .05 0 -.42 .15 .9 .05 0 -.41 .15 .2 .7 0 -.40 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.17'/%3E%3C/svg%3E");
+  --abs-bevel:
+    inset 0 1px 0 rgba(255, 226, 190, 0.13),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.38);
+  --abs-edge: #120d0a;
+  --abs-edge-go: #7a3410;
+  --abs-edge-window: #120d0a;
+  --abs-cap: linear-gradient(180deg, #483e37 0%, #3b332d 52%, #2e2722 100%);
+  --abs-cap-hot: linear-gradient(180deg, #55483f 0%, #473b33 52%, #392e27 100%);
+  --abs-cap-down: linear-gradient(180deg, #231d19 0%, #302924 100%);
+  --abs-cap-dead: linear-gradient(180deg, #332c27, #2b2521);
+  --abs-cap-open: linear-gradient(180deg, #33261d 0%, var(--bg) 100%);
+  --abs-cap-rec: linear-gradient(180deg, #6b2a2e 0%, #542226 52%, #3f191c 100%);
+  --abs-cap-play: linear-gradient(180deg, #47663a 0%, #35502a 52%, #283e1f 100%);
+  --abs-cap-go: linear-gradient(180deg, #ffbd8a 0%, var(--proceed-bg) 55%, #e87632 100%);
+  --abs-cap-go-hot: linear-gradient(180deg, #ffd3ad 0%, var(--proceed-hover) 55%, #ff9a58 100%);
+  --abs-cap-go-down: linear-gradient(180deg, #e87632, var(--proceed-bg));
+  --abs-cap-on: linear-gradient(180deg, #ffb27d, #ee7c38);
+  --abs-cast: 0 1px 2px rgba(0, 0, 0, 0.50);
+  --abs-press: inset 0 2px 4px rgba(0, 0, 0, 0.60);
+  --abs-dead: inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  --abs-open: inset 0 1px 0 rgba(255, 226, 190, 0.16);
+  --abs-drop: 0 10px 28px rgba(0, 0, 0, 0.60);
+  --abs-well-bg: #16110e;
+  --abs-well: inset 0 1px 3px rgba(0, 0, 0, 0.75), 0 1px 0 rgba(255, 226, 190, 0.07);
+  --abs-shade: rgba(0, 0, 0, 0.65);
+  --abs-step: linear-gradient(180deg, #342c27, #28211d);
+  --abs-step-hot: linear-gradient(180deg, #44392f, #342a23);
+  --abs-step-down: #1c1613;
+  --abs-rail: #15100d;
+  --abs-thumb-hot: linear-gradient(180deg, #6a5647, #4a3b30);
+
+  /* ── the light ───────────────────────────────────────────────────────
+   * What the LAMP LAYER composes from. `wire` is the bulb: two electrodes in
+   * their gas. The rest is that light falling on things — on the cap in front
+   * of it, on the lettering, on the panel round it, and across the floor. */
+  --lamp-wire:
+    radial-gradient(ellipse 11% 34% at 30% 50%, #fff4de 0%, #ffd09a 55%, rgba(255, 176, 104, 0) 100%),
+    radial-gradient(ellipse 11% 34% at 70% 50%, #fff4de 0%, #ffd09a 55%, rgba(255, 176, 104, 0) 100%),
+    radial-gradient(circle, #ff8b3d 0%, #f2601c 55%, #a83a0a 100%);
+  --lamp-out: radial-gradient(circle at 50% 30%, #54443a 0%, #241b16 70%);
+  --lamp-halo: 0 0 4px rgba(255, 120, 46, 0.75), 0 0 10px rgba(255, 96, 28, 0.40);
+  --lamp-cap:
+    radial-gradient(ellipse 75% 90% at 50% 100%, rgba(255, 112, 40, 0.34) 0%, rgba(255, 96, 28, 0.10) 60%, rgba(255, 96, 28, 0) 100%),
+    linear-gradient(180deg, #3d2c22 0%, #38261b 52%, #352014 100%);
+  --lamp-edge: #b25a26;
+  --lamp-spill: 0 0 7px rgba(255, 106, 32, 0.28);
+  --lamp-ink: 0 0 7px rgba(255, 112, 40, 0.60);
+  --lamp-strip: inset 0 2px 0 #ff914d, inset 0 3px 1px rgba(255, 130, 60, 0.45), inset 0 12px 12px -8px rgba(255, 106, 32, 0.45);
+  --lamp-hearth:
+    radial-gradient(ellipse 70% 42% at 50% 104%, rgba(255, 104, 34, 0.20) 0%, rgba(214, 72, 18, 0.09) 48%, rgba(190, 60, 14, 0) 100%);
+
+  /* the Motif editor — the Dimtello scheme: a grey page, whatever the chrome */
+  --code-bg: #bcbcbc;  --code-fg: #0c0a0a;  --code-caret-row: #cccccc;
+  --code-sel: #a6d2ff;  --code-occ-read: #c5d407;  --code-occ-write: #c5d407;
+  --code-gutter-bg: #a4a4a4;  --code-gutter-fg: #363636;  --code-gutter-here: #363636;
+  --code-kw: #006077;  --code-decl: #74118c;  --code-num: #b75100;
+  --code-str: #ac0202;  --code-esc: #0037a6;  --code-pitch: #8f009e;
+  --code-com: #707070;  --code-fn: #00559b;  --code-fn-decl: #005bab;
+  --code-field: #8f009e;  --code-param: #800000;  --code-op: #174ad4;
+  --code-name: #8f009e;  --code-err: #ef2424;
 }
 
 /* ── FONT STACKS ───────────────────────────────────────────────────────
@@ -1419,14 +1618,18 @@ button.icon-btn:disabled:hover { border-color: var(--border); }
 .tabs button {
   border-radius: var(--radius-md) var(--radius-md) 0 0;
   border-bottom: none;
-  padding: 0.3rem 0.9rem;
+  padding: 0.3rem 0.45rem;
   background: var(--panel-2);
   color: var(--dim);
   font-size: 0.80rem;
   font-weight: 600;
   font-family: var(--ui-full-font) !important;
   text-transform: uppercase;
-  min-width: 72pt;
+  /* One width for all while there is room, then as narrow as the names:
+     a name is never cut. */
+  flex: 0 1 72pt;
+  min-width: min-content;
+  white-space: nowrap;
 }
 .tabs button.active {
   background: var(--bg);
@@ -2632,6 +2835,23 @@ body.dragsorting { cursor: grabbing; user-select: none; }
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
 }
 .ctxmenu::backdrop { background: transparent; }
+
+/* The list of themes under a page's ◐ button (src/ui/thememenu.js): the same menu,
+   one name to a line, the tick of the dropdowns at the one in force. */
+.theme-menu .ctx-row { flex-direction: column; gap: 0; }
+.theme-menu .ctx-cell {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  width: auto;
+  min-width: 8rem;
+  padding: 0.4rem 0.9rem 0.4rem 0.5rem;
+  font-size: 0.9rem;
+  text-align: start;
+  box-shadow: none;
+}
+.theme-menu .btn-ico { margin: 0; color: var(--accent); }
+.theme-menu [aria-checked="false"] .btn-ico { visibility: hidden; }
 
 /* Banners (components/banner.js): a notice at the bottom-right for something
    that finished in the background — the desktop app's update notice, drawn by
@@ -4926,7 +5146,7 @@ button.nota-assign { font-size: 0.85rem; }
 .nota-tools button:not(:last-child),
 .wave-shapes button:not(:last-child) { margin-right: 3px; }
 
-/* ── the Effectors view (item 512) ──
+/* ── the Articulations view (item 512) ──
    The rail is the Keymap view's; the panels are the Mixing tab's units. */
 .fx-view {
   position: absolute;
@@ -5301,12 +5521,15 @@ button.nota-assign { font-size: 0.85rem; }
 .calc-library .calc-field .mt-pick { flex: 1 1 auto; }
 
 /* ══════════════════════════════════════════════════════════════════════
- *  PLASTIC LAYER — "Microtone: Analogue Warmth Edition"
+ *  PLASTIC LAYER — `warmth` and `ember`
  *
- *  The semi-skeuomorphic half of the warmth theme; its colours are the
- *  THEME: WARMTH block near the top of this file, and src/ui/warmth.js
- *  decides when either is on. Nothing here exists in the other three
- *  themes, so it all hangs off [data-theme="warmth"] and lives at the END
+ *  The semi-skeuomorphic half of two themes that are one case in two
+ *  mouldings: "Microtone: Analogue Warmth Edition", ABS that has yellowed
+ *  (src/ui/warmth.js decides when that one is on), and Ember, the black gear
+ *  on a stage. Their colours, and every --abs-* piece used here, are in the
+ *  THEME: WARMTH and THEME: EMBER blocks near the top of this file; what Ember
+ *  has lit inside it is the LAMP LAYER further down. None of this exists in
+ *  the other themes, so it all hangs off the two names and lives near the END
  *  of the stylesheet, where it can restate a rule the app set earlier
  *  without a specificity contest.
  *
@@ -5320,163 +5543,159 @@ button.nota-assign { font-size: 0.85rem; }
 /* ── keycaps ────────────────────────────────────────────────────────────
  * Every ordinary button becomes a moulded cap. The exclusions are the
  * buttons that are deliberately NOT objects: context-menu cells and drag
- * grips (chromeless by design, and they say so with `background: none`),
- * the step buttons of a spinner group (segments of one well — see below),
- * the pane's own close/split affordance and the display's lamps. */
-[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare) {
+ * grips (chromeless by design, and they say so with `background: none`), the
+ * step buttons of a spinner group (segments of one well — see below), the
+ * pane's own close/split affordance, the display's lamps, and the rows and
+ * words that are buttons only to the keyboard. */
+:is([data-theme="warmth"], [data-theme="ember"]) button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare,
+    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .pl-where, .cat-link, :where(.lab-chunk button)) {
   background: var(--abs-cap);
-  border-color: #9d8c62;
+  border-color: var(--abs-edge);
   border-radius: 5px;
-  box-shadow: var(--abs-bevel), 0 1px 1.5px rgba(74, 58, 24, 0.32);
+  box-shadow: var(--abs-bevel), var(--abs-cast);
   /* The mushy part: this is the RELEASE, and :active below overrides it with
    * something almost instant. Down like a switch, up like a rubber dome. */
   transition: transform 150ms cubic-bezier(0.22, 0.9, 0.28, 1),
               box-shadow 150ms cubic-bezier(0.22, 0.9, 0.28, 1),
               background 150ms ease-out;
 }
-[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare):hover {
-  background: linear-gradient(180deg, #f1e8ce 0%, #e5dbba 52%, #d3c69b 100%);
+:is([data-theme="warmth"], [data-theme="ember"]) button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare,
+    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .pl-where, .cat-link, :where(.lab-chunk button)):hover {
+  background: var(--abs-cap-hot);
 }
-[data-theme="warmth"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare):active:not(:disabled) {
+:is([data-theme="warmth"], [data-theme="ember"]) button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare,
+    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .pl-where, .cat-link, :where(.lab-chunk button)):active:not(:disabled) {
   transform: translateY(1px);
   background: var(--abs-cap-down);
-  box-shadow: inset 0 2px 3px rgba(74, 58, 24, 0.34);
+  box-shadow: var(--abs-press);
   transition-duration: 15ms;
 }
 /* A segmented row is ONE cap cut into keys: only its two ends are round. The
  * ends' own rules (.mst-seg) weigh what the cap's does and come later, so they
  * win; the flat middle's is lighter and loses, so it is said again here. */
-[data-theme="warmth"] .mst-seg button:not(:first-child, :last-child) { border-radius: 0; }
+:is([data-theme="warmth"], [data-theme="ember"]) .mst-seg button:not(:first-child, :last-child) { border-radius: 0; }
 /* A dead key still looks moulded — it just has no dome left in it. */
-[data-theme="warmth"] button:disabled {
-  box-shadow: inset 0 -1px 0 rgba(92, 73, 33, 0.14);
-  background: linear-gradient(180deg, #ded4b6, #d3c8a5);
+:is([data-theme="warmth"], [data-theme="ember"]) button:disabled {
+  box-shadow: var(--abs-dead);
+  background: var(--abs-cap-dead);
 }
 /* Record ARMED keeps its red cap (the blanket rule above would have painted
- * the alarm beige). */
-[data-theme="warmth"] .rec.on {
-  background: linear-gradient(180deg, #eecab8 0%, #e3bda9 52%, #d5aa93 100%);
-}
-[data-theme="warmth"] .play.on {
-  background: linear-gradient(180deg, #d3e3ae 0%, #c3d69c 52%, #b0c587 100%);
-}
-/* …and so does Proceed: a burnt-orange cap, the one coloured key on the
- * dialog, moulded like the rest. */
-[data-theme="warmth"] :is(button.proceed, .wc-buy) {
-  background: linear-gradient(180deg, #ad4a1c 0%, var(--proceed-bg) 55%, #7e2b08 100%);
-  border-color: #6a2306;
+ * the alarm the colour of the case), and ▶ its green one. */
+:is([data-theme="warmth"], [data-theme="ember"]) .rec.on { background: var(--abs-cap-rec); }
+:is([data-theme="warmth"], [data-theme="ember"]) .play.on { background: var(--abs-cap-play); }
+/* …and so does Proceed: the one coloured key on the dialog, moulded like the
+ * rest. */
+:is([data-theme="warmth"], [data-theme="ember"]) :is(button.proceed, .wc-buy) {
+  background: var(--abs-cap-go);
+  border-color: var(--abs-edge-go);
   color: var(--proceed-fg);
 }
-[data-theme="warmth"] :is(button.proceed, .wc-buy):hover:not(:disabled) {
-  background: linear-gradient(180deg, #9a3f17 0%, var(--proceed-hover) 55%, #6a2306 100%);
+:is([data-theme="warmth"], [data-theme="ember"]) :is(button.proceed, .wc-buy):hover:not(:disabled) {
+  background: var(--abs-cap-go-hot);
 }
-[data-theme="warmth"] :is(button.proceed, .wc-buy):active:not(:disabled) {
-  background: linear-gradient(180deg, #6a2306, var(--proceed-hover));
+:is([data-theme="warmth"], [data-theme="ember"]) :is(button.proceed, .wc-buy):active:not(:disabled) {
+  background: var(--abs-cap-go-down);
 }
 
 /* The buttons a component fills with the accent (a chosen chip, a pad that was
- * hit) keep that colour: their ink is the ground's, and on a beige cap it
- * could not be read. */
-[data-theme="warmth"] button:is(.np-tap.hit, .np-chip.sel, .nota-chip.sel, .smp-pool.on, .pw-play.on, .pw-bar .on, .lab-chop.on) {
-  background: linear-gradient(180deg, var(--accent), #7e2b08);
-  border-color: #6a2306;
+ * hit) keep that colour: their ink is the ground's, and on a cap the colour of
+ * the case it could not be read. */
+:is([data-theme="warmth"], [data-theme="ember"]) button:is(.np-tap.hit, .np-chip.sel, .nota-chip.sel, .smp-pool.on, .pw-play.on, .pw-bar .on, .lab-chop.on) {
+  background: var(--abs-cap-on);
+  border-color: var(--abs-edge-go);
 }
 
 /* Tabs are caps too, but a SELECTED tab is not a pressed one — it is the
  * panel's own surface come forward, so it loses the drop shadow and keeps
  * only the top highlight. */
-[data-theme="warmth"] .tabs button.active {
-  background: linear-gradient(180deg, #f2ead4 0%, #e7ddc2 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 252, 236, 0.75);
+:is([data-theme="warmth"], [data-theme="ember"]) .tabs button.active {
+  background: var(--abs-cap-open);
+  box-shadow: var(--abs-open);
 }
 
 /* ── moulded surfaces ───────────────────────────────────────────────────
  * Bars, panels and dialogs: the case grain, then the panel colour under
  * it, plus a lit top edge. The grain is a gradient rather than an image —
  * no request, no extra compositor layer over the canvases. */
-[data-theme="warmth"] .topbar,
-[data-theme="warmth"] .statusbar,
-[data-theme="warmth"] .toolbox,
-[data-theme="warmth"] .pane-head,
-[data-theme="warmth"] .tabs,
-[data-theme="warmth"] .master-strip .ms-head,
-[data-theme="warmth"] .wc-panel,
-[data-theme="warmth"] .inst-lookup,
-[data-theme="warmth"] .modal,
-[data-theme="warmth"] .ctxmenu {
+:is([data-theme="warmth"], [data-theme="ember"]) :is(.topbar, .statusbar, .toolbox, .pane-head, .tabs, .wc-panel, .inst-lookup, .modal, .ctxmenu),
+:is([data-theme="warmth"], [data-theme="ember"]) .master-strip .ms-head {
   background-image: var(--abs-grain);
   background-color: var(--panel);
   box-shadow: var(--abs-bevel);
 }
-[data-theme="warmth"] .modal,
-[data-theme="warmth"] .ctxmenu {
+:is([data-theme="warmth"], [data-theme="ember"]) .modal,
+:is([data-theme="warmth"], [data-theme="ember"]) .ctxmenu {
   /* Something lifted OFF the case, so it keeps a cast shadow as well. */
-  box-shadow: var(--abs-bevel), 0 8px 18px rgba(63, 49, 18, 0.35);
+  box-shadow: var(--abs-bevel), var(--abs-drop);
 }
-[data-theme="warmth"] .app-page {
+:is([data-theme="warmth"], [data-theme="ember"]) .app-page {
   background-image: var(--abs-grain);
 }
 
 /* ── wells ──────────────────────────────────────────────────────────────
- * Anything you type into or drag inside is a recess in the case: paler
- * ground, shadow along the TOP edge (light comes from above, so a hole is
- * dark where a cap is bright) and no bevel of its own. */
-[data-theme="warmth"] select,
-[data-theme="warmth"] input[type="text"],
-[data-theme="warmth"] input[type="number"],
-[data-theme="warmth"] input[type="search"],
-[data-theme="warmth"] .modal-field input,
-[data-theme="warmth"] .mt-spin,
-[data-theme="warmth"] .mt-pick {
-  background: #efe8d0;
-  border-color: #9d8c62;
-  box-shadow: inset 0 1px 2.5px rgba(80, 62, 26, 0.30);
+ * Anything you type into or drag inside is a recess in the case: a ground of
+ * its own, shadow along the TOP edge (light comes from above, so a hole is
+ * dark where a cap is bright) and no bevel. */
+:is([data-theme="warmth"], [data-theme="ember"]) select,
+:is([data-theme="warmth"], [data-theme="ember"]) input[type="text"],
+:is([data-theme="warmth"], [data-theme="ember"]) input[type="number"],
+:is([data-theme="warmth"], [data-theme="ember"]) input[type="search"],
+:is([data-theme="warmth"], [data-theme="ember"]) .modal-field input,
+:is([data-theme="warmth"], [data-theme="ember"]) .mt-spin,
+:is([data-theme="warmth"], [data-theme="ember"]) .mt-pick {
+  background: var(--abs-well-bg);
+  border-color: var(--abs-edge);
+  box-shadow: var(--abs-well);
 }
 /* The spinner group IS the well, so its two step buttons are ledges cut
    into the rim rather than caps sitting on it. */
-[data-theme="warmth"] .mt-step {
-  background: linear-gradient(180deg, #e7ddbe, #d8cca8);
+:is([data-theme="warmth"], [data-theme="ember"]) .mt-step {
+  background: var(--abs-step);
   color: var(--dim);
 }
-[data-theme="warmth"] .mt-step:hover { background: linear-gradient(180deg, #f1e8cc, #e2d7b4); }
-[data-theme="warmth"] .mt-step:active { background: #cdc09a; box-shadow: inset 0 2px 3px rgba(74, 58, 24, 0.30); }
-[data-theme="warmth"] input[type="range"] {
+:is([data-theme="warmth"], [data-theme="ember"]) .mt-step:hover { background: var(--abs-step-hot); }
+:is([data-theme="warmth"], [data-theme="ember"]) .mt-step:active { background: var(--abs-step-down); box-shadow: var(--abs-press); }
+:is([data-theme="warmth"], [data-theme="ember"]) input[type="range"] {
   background: transparent;
   border: none;
   box-shadow: none;
 }
-[data-theme="warmth"] #meters,
-[data-theme="warmth"] .master-strip .ms-canvaswrap,
-[data-theme="warmth"] .fm-graph-frame {
-  box-shadow: inset 0 1px 3px rgba(80, 62, 26, 0.35);
+:is([data-theme="warmth"], [data-theme="ember"]) #meters,
+:is([data-theme="warmth"], [data-theme="ember"]) .master-strip .ms-canvaswrap,
+:is([data-theme="warmth"], [data-theme="ember"]) .fm-graph-frame {
+  box-shadow: inset 0 1px 3px var(--abs-shade);
 }
 
 /* ── indicators ─────────────────────────────────────────────────────────
  * The audio badge is a window in the case with something lit behind it. */
-[data-theme="warmth"] .badge {
-  box-shadow: inset 0 1px 2px rgba(80, 62, 26, 0.35);
-  border: 1px solid #a5946a;
+:is([data-theme="warmth"], [data-theme="ember"]) .badge {
+  box-shadow: inset 0 1px 2px var(--abs-shade);
+  border: 1px solid var(--abs-edge-window);
 }
-[data-theme="warmth"] .badge.on { text-shadow: 0 0 5px rgba(44, 111, 31, 0.45); }
+:is([data-theme="warmth"], [data-theme="ember"]) .badge.on { text-shadow: 0 0 5px color-mix(in srgb, var(--meter) 45%, transparent); }
 
 /* ── scrollbars ─────────────────────────────────────────────────────────
  * A moulded rail with a cap running in it — the one place a scrollbar has
  * ever wanted to be skeuomorphic. Chromium draws `::-webkit-scrollbar` only
  * where no `scrollbar-color` applies, so the app-wide one (NATIVE FORM
- * CONTROLS) is lifted here; the rail is a classic, never an overlay. */
-:root[data-theme="warmth"] { scrollbar-color: auto; }
-[data-theme="warmth"] ::-webkit-scrollbar { width: 13px; height: 13px; }
-[data-theme="warmth"] ::-webkit-scrollbar-track {
-  background: #c9bb92;
-  box-shadow: inset 0 0 3px rgba(80, 62, 26, 0.35);
+ * CONTROLS) is lifted here — but not in Firefox, which says it knows the
+ * selector, draws no rail, and would be left with the system's white bars. The
+ * rail is a classic, never an overlay. */
+@supports selector(::-webkit-scrollbar) and (not (-moz-appearance: none)) {
+  :root:is([data-theme="warmth"], [data-theme="ember"]) { scrollbar-color: auto; }
 }
-[data-theme="warmth"] ::-webkit-scrollbar-thumb {
+:is([data-theme="warmth"], [data-theme="ember"]) ::-webkit-scrollbar { width: 13px; height: 13px; }
+:is([data-theme="warmth"], [data-theme="ember"]) ::-webkit-scrollbar-track {
+  background: var(--abs-rail);
+  box-shadow: inset 0 0 3px var(--abs-shade);
+}
+:is([data-theme="warmth"], [data-theme="ember"]) ::-webkit-scrollbar-thumb {
   background: var(--abs-cap);
-  border: 1px solid #9d8c62;
+  border: 1px solid var(--abs-edge);
   border-radius: var(--radius-sm);
 }
-[data-theme="warmth"] ::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, #f1e8ce, #d3c69b); }
-[data-theme="warmth"] ::-webkit-scrollbar-corner { background: #c9bb92; }
+:is([data-theme="warmth"], [data-theme="ember"]) ::-webkit-scrollbar-thumb:hover { background: var(--abs-thumb-hot); }
+:is([data-theme="warmth"], [data-theme="ember"]) ::-webkit-scrollbar-corner { background: var(--abs-rail); }
 
 /* ── the pitch (src/ui/popups/warmth.js) ────────────────────────────────
  * A plugin splash: an oversized wordmark, a wall of claims nobody reads,
@@ -5675,6 +5894,9 @@ button.nota-assign { font-size: 0.85rem; }
   gap: 0.25rem;
 }
 .mst-unit.mst-off .mst-unit-body { opacity: 0.42; }
+/* A setting that does nothing while its option is off: shown, and greyed. */
+.mst-row-off { opacity: 0.42; }
+.mst-unit.mst-off .mst-row-off { opacity: 0.7; }
 .mst-hint {
   margin: 0 0 0.15rem;
   color: var(--dim);
@@ -5995,6 +6217,10 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 .imx-spectrum { cursor: crosshair; }
 .imx-transfer { height: 150px; }
 .imx-unison { height: 74px; }
+.imx-trim, .mst-trim { margin-bottom: 0.2rem; }
+.mst-comp-graph { cursor: crosshair; }
+/* The reverb's tail: times and crossovers are dragged on it. */
+.imx-verb { height: 170px; cursor: ns-resize; touch-action: none; margin-bottom: 0.2rem; }
 /* The harmonic filter's levels are drawn with the pointer: the canvas owns
    the gesture. */
 .imx-harm { height: 150px; cursor: crosshair; touch-action: none; }
@@ -6016,7 +6242,7 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 .imx-harm-status.imx-harm-error { color: var(--err-fg); }
 /* A threshold strip is dragged sideways, on a finger too: the canvas owns the
    gesture, as a drag grip does. */
-.imx-thresh { cursor: ew-resize; touch-action: none; margin-bottom: 0.2rem; }
+.imx-thresh, .mst-thresh { cursor: ew-resize; touch-action: none; margin-bottom: 0.2rem; }
 /* The band picker: which band the controls below edit, and its on/off. */
 .imx-bandbar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.15rem; }
 .imx-bandbar .mst-seg { flex-wrap: wrap; }
@@ -6268,6 +6494,112 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 .kmaker-board { display: block; cursor: pointer; }
 .kmaker-modal .kmaker-notes, .kmaker-modal .kmaker-notation { margin: 0.3rem 0 0.1rem; }
 .kmaker-modal .kmaker-reach { font-size: 0.85rem; margin: 0 0 0.5rem; }
+
+/* ══════════════════════════════════════════════════════════════════════
+ *  LAMP LAYER — the `ember` theme
+ *
+ *  Ember's case is the PLASTIC LAYER's, shared with `warmth`; this is what is
+ *  lit in it. Its pieces are the --lamp-* ones of the THEME: EMBER block.
+ *
+ *  One rule: light means ON. A cap that is in is lit from behind, a lamp that
+ *  is lit is a neon bulb, the open tab has the filament along its top edge,
+ *  and the field being typed into glows at its rim. Nothing else does, and
+ *  nothing pulses: a lamp on a rack is steady, and a glow that moved would be
+ *  painted again on every frame.
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/* ── caps with a lamp behind them ───────────────────────────────────────*/
+[data-theme="ember"] button:not(.ctx-cell, .drag-grip, .mt-step, .pane-btn, .flip-switch, .tb-lamp, .calc-bare,
+    .wc-linkbtn, .wc-file, .files-name, .files-sceneid, .meta-pick-hit, .motif-tree-row, .motif-twisty, .pl-where, .cat-link, :where(.lab-chunk button)):hover:not(:disabled) {
+  border-color: var(--lamp-edge);
+}
+[data-theme="ember"] :is(.toolbox, .cmd-palette, .mst-seg, .subtabs, .sl-buttons, .pattern-pane-hd) button.active,
+[data-theme="ember"] button.toggle[aria-pressed="true"] {
+  background: var(--lamp-cap);
+  border-color: var(--lamp-edge);
+  box-shadow: var(--abs-bevel), var(--lamp-spill);
+  text-shadow: var(--lamp-ink);
+}
+/* Record and ▶ are lit in their own colours. */
+[data-theme="ember"] .rec.on {
+  border-color: var(--rec-border);
+  box-shadow: var(--abs-bevel), 0 0 8px color-mix(in srgb, var(--rec-fg) 45%, transparent);
+}
+[data-theme="ember"] .play.on {
+  border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--ok-bg));
+  box-shadow: var(--abs-bevel), 0 0 8px color-mix(in srgb, var(--meter) 35%, transparent);
+}
+[data-theme="ember"] :is(button.proceed, .wc-buy):not(:disabled) {
+  box-shadow: inset 0 1px 0 rgba(255, 240, 220, 0.55), var(--abs-cast), 0 0 10px rgba(255, 106, 32, 0.38);
+}
+
+/* The open tab: the filament runs along its top, in the pane the keyboard is
+ * talking to; the other pane's is out. */
+[data-theme="ember"] .tabs button.active {
+  box-shadow: var(--lamp-strip);
+  text-shadow: var(--lamp-ink);
+}
+[data-theme="ember"] .split-host.is-split .pane:not(.focused) .tabs button.active {
+  box-shadow: var(--abs-open);
+  text-shadow: none;
+}
+
+/* ── faceplates ─────────────────────────────────────────────────────────
+ * Every unit of a rack is a plate of the same powder-coated steel. */
+[data-theme="ember"] .mst-unit-head {
+  background-image: var(--abs-grain);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 190, 0.13);
+}
+
+/* ── the bulbs ──────────────────────────────────────────────────────────*/
+[data-theme="ember"] .seg-lamp { background: var(--lamp-out); border-color: var(--abs-edge); }
+[data-theme="ember"] .seg-lamp.lit {
+  background: var(--lamp-wire);
+  border-color: transparent;
+  box-shadow: var(--lamp-halo);
+}
+/* The switch: a slot, and the lamp is the slot. */
+[data-theme="ember"] button.flip-switch {
+  background: var(--abs-well-bg);
+  border-color: var(--border);
+  box-shadow: var(--abs-well);
+}
+[data-theme="ember"] button.flip-switch[aria-checked="true"] {
+  background: linear-gradient(180deg, #e06a28 0%, var(--accent) 60%, #ffae78 100%);
+  border-color: var(--abs-edge-go);
+  box-shadow: inset 0 1px 3px rgba(80, 20, 0, 0.55), var(--lamp-halo);
+}
+/* The display: gas glowing round the figures, behind smoked glass. */
+[data-theme="ember"] .topbar .tb-lcd { box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 226, 190, 0.09); }
+[data-theme="ember"] .topbar .tb-lcd b { text-shadow: 0 0 8px var(--lcd-glow); }
+[data-theme="ember"] .tb-lcd button.tb-lamp.lit { box-shadow: 0 0 6px var(--lcd-glow); }
+
+/* ── wells ──────────────────────────────────────────────────────────────
+ * Against black rubber a text area left at the caps' colour stands out as a
+ * slab, so it is sunk like the rest (not the Motif editor's, which is clear
+ * glass over its highlighted text). The one being typed into is lit. */
+[data-theme="ember"] textarea:not(.motif-text) {
+  background: var(--abs-well-bg);
+  border-color: var(--abs-edge);
+  box-shadow: var(--abs-well);
+}
+[data-theme="ember"] :is(.mt-spin, .mt-pick):focus-within,
+[data-theme="ember"] :is(select, input[type="text"], input[type="number"], input[type="search"]):focus {
+  border-color: var(--accent);
+  box-shadow: var(--abs-well), var(--lamp-spill);
+}
+[data-theme="ember"] :is(.mt-spin, .mt-pick) > :is(input, select):focus { box-shadow: none; }
+
+/* ── the welcome screen ─────────────────────────────────────────────────
+ * The house lights are down, the coals are at the foot of the page, and the
+ * name is a neon sign. */
+[data-theme="ember"] .welcome-view,
+[data-theme="ember"] .splash {
+  background: var(--abs-grain), var(--lamp-hearth), var(--bg);
+}
+[data-theme="ember"] :is(.wc-brand, .splash-brand) .brand-red {
+  text-shadow: 0 0 2px rgba(255, 150, 110, 0.55), 0 0 14px rgba(255, 70, 30, 0.55), 0 0 34px rgba(255, 70, 30, 0.30);
+}
 
 /* ══════════════════════════════════════════════════════════════════════
  *  GLASS LAYER — the `airy` theme
@@ -6623,7 +6955,7 @@ button.flip-switch:disabled { opacity: 0.45; cursor: default; }
 /* ── scrollbars ─────────────────────────────────────────────────────────
  * A column of blue gel in a white groove: lifted off the app-wide
  * `scrollbar-color` as the plastic one is, where the browser draws these. */
-@supports selector(::-webkit-scrollbar) {
+@supports selector(::-webkit-scrollbar) and (not (-moz-appearance: none)) {
   :root[data-theme="airy"] { scrollbar-color: auto; }
 }
 [data-theme="airy"] ::-webkit-scrollbar { width: 14px; height: 14px; }

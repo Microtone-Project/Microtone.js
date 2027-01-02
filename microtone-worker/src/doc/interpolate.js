@@ -41,7 +41,7 @@ import {
   readVol, writeVol, writeVolSel, readPan, writePan, writePanSel,
   readElev, writeElev,
 } from "./patterntools.js";
-import { letterOfOp } from "./effectors.js";
+import { letterOfOp } from "./articulations.js";
 import { EffectOp } from "../../core/engine/tables.js";
 import { directionFromAngles, anglesFromDirection } from "../../core/engine/spatial.js";
 
@@ -264,7 +264,7 @@ export const FX_INTERP = {
 };
 
 // The project's own commands `a`…`z` ($E1…$FA) mean what their
-// effector's Argument panel says: its allocation ("AABC") shares the digits out
+// articulation's Argument panel says: its allocation ("AABC") shares the digits out
 // among its controls, and each control is a field. They are not in the table
 // because the project decides them. `$0000` is a value of theirs like any other,
 // and a letter on a row without a note gives the sounding note its new argument,
@@ -674,7 +674,7 @@ function dedupeLanes(lanes) {
  * an instrument changes the kind; without `instKind` every row is null and
  * `S $Axxx` is read as three plain digits.
  *
- * `allocOf(op)` gives the allocation ("AABC") of the effector behind a letter's
+ * `allocOf(op)` gives the allocation ("AABC") of the articulation behind a letter's
  * opcode, null for a letter that has none: its digits are then one number.
  *
  * Returns `{ writes, usable, stairs, points }`: `writes` is the

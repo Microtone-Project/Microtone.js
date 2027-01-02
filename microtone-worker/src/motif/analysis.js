@@ -305,7 +305,7 @@ class Analyzer {
           : field(v, "fm") !== undefined ? "fm" : field(v, "opl") !== undefined ? "opl"
           : field(v, "psg") !== undefined ? "psg" : field(v, "formant") !== undefined ? "formant" : "";
         out.push(item("instrument", st.name, src2, st.namePos.offset));
-      } else if (st.k === "decl" && (st.kind === "chain" || st.kind === "effector")) {
+      } else if (st.k === "decl" && (st.kind === "chain" || st.kind === "articulation")) {
         out.push(item(st.kind, st.name, str(field(st.value, "name")) ?? "", st.namePos.offset));
       } else if (st.k === "decl" && st.kind === "lane") {
         const inst = field(st.value, "inst");

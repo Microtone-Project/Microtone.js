@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""bnkbank.py — AdLib .BNK → Taud instrument bank driver (Microtone.js).
+"""bnkbank.py — AdLib .BNK → Taud instrument bank driver (Microtone).
 
 A thin wrapper around opl2taud's canonical BNK→Taud machinery (parse_bnk,
 build_bank, assemble_tsii — vendor/converters/opl2taud.py) so the web app can
 import instruments straight from a raw .BNK, WITHOUT an .ims/.rol song
-alongside it. This file is Microtone.js code (not vendored); it only
+alongside it. This file is Microtone code (not vendored); it only
 ORCHESTRATES the canonical functions so there is still exactly one BNK→Taud
 mapping implementation.
 

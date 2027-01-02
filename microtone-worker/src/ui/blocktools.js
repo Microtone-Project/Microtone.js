@@ -35,7 +35,7 @@ import {
 } from "../../core/tuning/pitchtables.js";
 import { FX_INFO, fxChoices, fxName, fxArg } from "./palette.js";
 import { BPM_HI, BPM_SET_LO, tempoArg, tempoOfArg } from "../doc/songflow.js";
-import { letterOfOp } from "../doc/effectors.js";
+import { letterOfOp } from "../doc/articulations.js";
 import { planInterpolate, INTERP_SHAPES, PITCH_MODES } from "../doc/interpolate.js";
 import { soundControlKind, agreedKind } from "../doc/instcontext.js";
 import { harmoniseSongNotes } from "../doc/harmonise.js";
@@ -318,8 +318,8 @@ async function interpolateTool(ctx) {
     lanes, readCell, kinds, wide,
     instKind: (slot) => soundControlKind(instruments, slot),
     leadKinds: lanes.map((_, k) => agreedKind(instruments, ctx.leadInsts?.[k] ?? [])),
-    // …and a letter's digits are what its effector shares out.
-    allocOf: (op) => store.doc.effectors().get(letterOfOp(op))?.args.alloc ?? null,
+    // …and a letter's digits are what its articulation shares out.
+    allocOf: (op) => store.doc.articulations().get(letterOfOp(op))?.args.alloc ?? null,
   };
   const probe = planInterpolate(base);
   if (probe.usable === 0) { showAlert(t("interp.needTwo")); return false; }
@@ -600,7 +600,7 @@ async function fxFillTool(ctx) {
   const slot = fxSlot(ctx);
   if (!slot) return false;
   const seed = anchorFx(ctx, slot);
-  const ops = fxChoices(ctx.store.doc.effectors(), seed.op);
+  const ops = fxChoices(ctx.store.doc.articulations(), seed.op);
   const seedOp = ops.some((o) => o.op === seed.op) ? seed.op : 0;
   const seedArg = seedOp ? seed.lo | (seed.hi << 8) : 0;
   const result = await showModal({

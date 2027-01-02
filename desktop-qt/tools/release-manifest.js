@@ -77,7 +77,7 @@ function main() {
     console.error("usage: release-manifest.js <dist> <version> <tag> [notes]");
     process.exit(2);
   }
-  const repo = process.env.GITHUB_REPOSITORY || "Microtone-Project/Microtone.js";
+  const repo = process.env.GITHUB_REPOSITORY || "Microtone-Project/Microtone";
   const releases = `https://github.com/${repo}/releases`;
   const manifest = releaseManifest(dist, version, {
     notes,

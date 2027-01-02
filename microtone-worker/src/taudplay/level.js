@@ -18,7 +18,7 @@ import { displayVoice } from "../../core/engine/spatial.js";
 
 /** How loud lane `vi` sounds now, 0…1, its fader included: `ts` an engine's
  *  tracker state. An envelope S $77 has stopped holds its level, and a lane an
- *  effector plays is as loud as the loudest of its notes (taudplay-c player.c,
+ *  articulation plays is as loud as the loudest of its notes (taudplay-c player.c,
  *  taud_get_voice_volume). */
 export function laneLevel(ts, vi) {
   const lane = ts.voices[vi];
@@ -37,7 +37,7 @@ export function writtenLevel(engine) {
   for (let vi = 0; vi < lanes; vi++) {
     const v = voices[vi];
     if (!v.active) continue;
-    // An effector's silent key is never mixed: what the lane writes for it.
+    // An articulation's silent key is never mixed: what the lane writes for it.
     const level = v.fxKey ? (v.rowVolume * v.channelVolume) / (ts.volMax * ts.volMax) : v.currentMixVolume;
     if (level > loudest) loudest = level;
   }

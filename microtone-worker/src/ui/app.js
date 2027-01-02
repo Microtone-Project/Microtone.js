@@ -1,4 +1,4 @@
-// Microtone.js application shell (M6): document open/save (OPFS + import/
+// Microtone application shell (M6): document open/save (OPFS + import/
 // export), editing dispatch (record mode, jam keyboard, undo/redo), Timeline
 // + Cues + Files views. Samples/Instruments/Project views come with M7.
 
@@ -22,8 +22,8 @@ import { CuesView } from "./views/cues.js";
 import { PatternView, FX2_BASE_STEP } from "./views/pattern.js";
 import { FilesView } from "./views/files.js";
 import { KeymapView } from "./views/keymap.js";
-import { EffectorsView } from "./views/effectors.js";
-import { EffectorLibrary } from "./effectorlib.js";
+import { ArticulationsView } from "./views/articulations.js";
+import { ArticulationLibrary } from "./articulationlib.js";
 import { CalculatorView } from "./views/calculator.js";
 import { soundingAt } from "../doc/instcontext.js";
 import { SamplesView } from "./views/samples.js";
@@ -118,7 +118,7 @@ const agreement = checkAgreement({
     : cookieRecord(document, location.protocol === "https:"),
 });
 {
-  // ?theme=dark|dim|light|airy overrides for this load (and persists like the
+  // ?theme=dark|dim|light|airy|ember overrides for this load (and persists like the
   // toggle). The hidden one (themenames.js) is accepted too — on the web it is
   // the only way to it, out of season — but applyTheme declines to persist it.
   const t = new URLSearchParams(location.search).get("theme");
@@ -1132,8 +1132,8 @@ async function makeNotation(add) {
   await showNotationMaker(store, { jam, add });
 }
 
-/** The effectors a person keeps for every project (item 512). */
-const effectorLib = new EffectorLibrary();
+/** The articulations a person keeps for every project (item 512). */
+const articulationLib = new ArticulationLibrary();
 
 /**
  * How each view is built: the host element it draws into — `id` names the one
@@ -1189,9 +1189,9 @@ const VIEW_SPEC = {
       showInstruments: (slot) => adoptNewInstrument(slot),
     }),
   },
-  effectors: {
-    host: { id: "effectorsHost" },
-    make: (el) => new EffectorsView(store, el, jam, effectorLib),
+  articulations: {
+    host: { id: "articulationsHost" },
+    make: (el) => new ArticulationsView(store, el, jam, articulationLib),
   },
   calculator: {
     host: { id: "calculatorHost" },
@@ -1623,7 +1623,7 @@ onLangChange(() => {
   eachView("pattern", (v) => v.buildBar());
   palette.refresh();
   instLookup.render();
-  for (const name of ["samples", "instruments", "project", "files", "effectors", "calculator", "keymap", "settings"]) {
+  for (const name of ["samples", "instruments", "project", "files", "articulations", "calculator", "keymap", "settings"]) {
     eachOpenView(name, (v) => v.refresh());
   }
   // The Mastering view's labels are all built at rebuild time (item 178).
@@ -2114,7 +2114,7 @@ function editContext() {
   const ctx = cursorCellTarget();
   // The note column's hint names actual keys, so the palette needs to know
   // which layout those keys are following (item 187).
-  return ctx ? { ...ctx, keymap: store.keymap, effectors: store.doc.effectors() } : null;
+  return ctx ? { ...ctx, keymap: store.keymap, articulations: store.doc.articulations() } : null;
 }
 const palette = new CommandPalette($("cmdPalette"), editContext);
 for (const topic of ["cursor", "edit", "view", "doc", "keymap"]) {
@@ -2387,7 +2387,7 @@ window.__microtone = {
   get projectView() { return viewNamed("project"); },
   get filesView() { return viewNamed("files"); },
   get keymapView() { return viewNamed("keymap"); },
-  get effectorsView() { return viewNamed("effectors"); },
+  get articulationsView() { return viewNamed("articulations"); },
   get calculatorView() { return viewNamed("calculator"); },
   get motifView() { return viewNamed("motif"); },
   get settingsView() { return viewNamed("settings"); },

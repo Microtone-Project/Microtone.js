@@ -17,7 +17,7 @@
 //                Housekeeping does (and every instrument nothing plays, when
 //                `keep_layers` left some behind)
 //   tweak        minimum fadeouts, layer gains
-//                (the effectors, into PEfc, are there from the assembly on:
+//                (the articulations, into PEfc, are there from the assembly on:
 //                the cleanup keeps the zones they strike)
 //   chains       every mixing chain, into IMix (and its name into IMcn), each
 //                instrument's record naming its block
@@ -36,8 +36,8 @@ import { zoneVolAxis } from "../doc/columns.js";
 import { encodeFormantBlock } from "../../core/engine/formant.js";
 import { FORMANT_RANGE_NONE, FORMANT_DEFAULT_FADEOUT } from "../doc/formantedit.js";
 import { IMIX_FOURCC, buildImixSection, freeImixId } from "../../core/format/imix-section.js";
-import { PEFC_FOURCC, ALL, buildEffectorSection } from "../../core/format/effector-section.js";
-import { fxPlay, fxPhrase, fxStepNotes } from "../../core/engine/effector.js";
+import { PEFC_FOURCC, ALL, buildArticulationSection } from "../../core/format/articulation-section.js";
+import { fxPlay, fxPhrase, fxStepNotes } from "../../core/engine/articulation.js";
 import { escapeNonAscii } from "../../core/format/names.js";
 import { LINEAR_FREQ_C4_HZ } from "../../core/engine/constants.js";
 import { SAMPLEINST_SIZE, CAPTURE_SIGNATURE, FORMANT_POOL_LIMIT } from "../../core/format/taud-const.js";
@@ -56,7 +56,7 @@ import { parse } from "./parser.js";
 import { Interp } from "./interp.js";
 import { stdlib, stdlib2 } from "./stdlib.js";
 import { Score, musicBuiltins, musicHooks, dbOctet, opOfCell } from "./music.js";
-import { playsNotes } from "./effector.js";
+import { playsNotes } from "./articulation.js";
 import { resolve } from "./phrase.js";
 import { compileScore } from "./compile.js";
 import { retune } from "./retune.js";
@@ -122,7 +122,7 @@ function interpret2(ast, { steps, depth, log, capture }) {
     score.capture = { lanes: new Map(), test: () => interp.capturing > 0 };
   }
   interp.run(ast);
-  score.letterEffectors();
+  score.letterArticulations();
   if (score.song) {
     let cells;
     try {
@@ -140,9 +140,9 @@ function interpret2(ast, { steps, depth, log, capture }) {
  * your own: the program runs as for a build, and every cell the call at
  * `offset` writes (each time it runs) is kept. Plain data, ready to post:
  * {song, lanes: [{index, id, label, trim, jitter, cells: [[row, fields]]}],
- *  instruments: [{id, kind, slot}], first, last, effectors}. Cells name their
+ *  instruments: [{id, kind, slot}], first, last, articulations}. Cells name their
  * instrument by id (`instId`); slots are the provisional ones (§7.3).
- * `effectors` is the program's `PEfc` payload, or null.
+ * `articulations` is the program's `PEfc` payload, or null.
  */
 export function captureCall(source, offset, opts = {}) {
   const score = interpret(source, { ...opts, capture: offset });
@@ -174,7 +174,7 @@ export function captureCall(source, offset, opts = {}) {
       .map(([, c]) => [c.note, score.tuning.nameOfWord(c.note) ?? `$${c.note.toString(16).toUpperCase()}`])),
     lanes,
     instruments: score.instruments.map((i) => ({ id: i.id, kind: i.kind, slot: i.slot })),
-    effectors: effectorSection(score),
+    articulations: articulationSection(score),
     first: lanes.length ? first : null, last: lanes.length ? last : null,
   };
 }
@@ -185,8 +185,8 @@ export function bankSelection(score) {
   return score.instruments.filter((i) => i.kind === "sf2").map((i) => [i.bank, i.program]);
 }
 
-/** The program's effectors as the project's `PEfc` payload, by letter; null for none. */
-const effectorSection = (score) => buildEffectorSection(score.effectors.map((e) => e.fx).sort((a, b) => (a.symbol < b.symbol ? -1 : 1)));
+/** The program's articulations as the project's `PEfc` payload, by letter; null for none. */
+const articulationSection = (score) => buildArticulationSection(score.articulations.map((e) => e.fx).sort((a, b) => (a.symbol < b.symbol ? -1 : 1)));
 
 const enc = new TextEncoder();
 const utf8 = (t) => enc.encode(t);
@@ -266,7 +266,7 @@ export async function buildProject(source, host) {
   // The instruments' pitches beyond sixteen bits (§9.18) — a TML 2 build's.
   add("IPit", sectionOf(bank, "IPit"));
   if (master) add("sMst", buildMasteringSection({ 0: master }));
-  add(PEFC_FOURCC, effectorSection(score));
+  add(PEFC_FOURCC, articulationSection(score));
 
   const doc = new Document({
     kind: "taud",
@@ -845,7 +845,7 @@ function onlyDrums(score, inst) {
   return drums;
 }
 
-/** What an effector strikes for the note word `note`, as its first times round
+/** What an articulation strikes for the note word `note`, as its first times round
  *  have it: [{note, vol: the part of the note's volume}]. */
 function struckFor(fx, note, arg, song) {
   const P = fxPlay(fx, note, { arg, clock: { bpm: song.tempo, speed: song.speed } });
@@ -856,8 +856,8 @@ function struckFor(fx, note, arg, song) {
 /**
  * Every (note word, volume) each re-tuned instrument is triggered with, by
  * slot, in the order the song first writes them — the order retune() groups
- * and averages in, which a repeatable build depends on. A note an effector
- * plays is not struck itself: what the effector strikes for it is.
+ * and averages in, which a repeatable build depends on. A note an articulation
+ * plays is not struck itself: what the articulation strikes for it is.
  */
 function retuneUses(score) {
   const uses = new Map(), struck = new Map();

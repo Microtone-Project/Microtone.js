@@ -292,8 +292,8 @@ any other (`src/filestore.cpp`):
     ~/Microtone/Projects     the File view's projects, folders and all
     ~/Microtone/Soundfonts   converted soundfonts (*.taud.sf2.gz), index.json (their notes)
     ~/Microtone/Keymaps      jam layouts (*.taudkey)
-    ~/Microtone/Effectors    effectors (*.taudfx)
     ~/Microtone/Instruments  exported instrument packs (*.tsii), index.json (their notes)
+    ~/Microtone/Articulations  articulations (*.taudfx); a folder Effectors, its name in 6.0.0, becomes it at the start
     ~/Microtone/config.toml     the person's settings (the Settings tab; `src/ui/prefs.js`)
     ~/Microtone/shortcuts.toml  their keyboard shortcuts (Settings, Shortcuts; `src/ui/shortcutstore.js`)
 

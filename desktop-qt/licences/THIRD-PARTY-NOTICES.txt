@@ -3,7 +3,7 @@ MICROTONE DESKTOP @VERSION@ — THIRD-PARTY NOTICES
 
 Microtone is free software under the GNU General Public License, version 3 or
 later: LICENSE.txt, beside this file. Its source code is at
-https://github.com/Microtone-Project/Microtone.js
+https://github.com/Microtone-Project/Microtone
 
 The app is made with the components below. They are not Microtone's: each
 comes under a licence of its own, named here and given in full in the

@@ -202,7 +202,7 @@ function openQueryDialog(store, {
         `${esc(t(`${prefix}.${o.id}`))}</option>`).join("");
     // Effect opcodes as the grid spells them: the base-36 letter, its name and
     // its argument format, so picking one needs no second window.
-    const fxOptions = (selected) => fxChoices(store.doc.effectors(), Number(selected))
+    const fxOptions = (selected) => fxChoices(store.doc.articulations(), Number(selected))
       .map((o) => `<option value="${o.op}"${o.op === Number(selected) ? " selected" : ""} ` +
         `title="${esc(o.hint)}">${esc(o.label)}</option>`).join("");
     // The five column operations are the same five in both columns, but a

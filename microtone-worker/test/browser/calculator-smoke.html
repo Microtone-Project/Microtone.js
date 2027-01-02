@@ -309,6 +309,14 @@
       const cursor = store.cursor.row;
       key("ArrowUp", { code: "ArrowUp" }, pic.svg);
       ok(temper.intervalEl.value === "40/27" && store.cursor.row === cursor, `the arrow keys go on from it (${temper.intervalEl.value})`);
+      {
+        const was = store.shortcuts, oct = jam.octave;
+        store.shortcuts = was.withSelect("Alt");
+        key("ArrowUp", { code: "ArrowUp", shiftKey: true }, pic.svg);
+        ok(temper.intervalEl.value === "40/27" && jam.octave === oct + 1, "…but not with Shift, which may be a shortcut's");
+        key("ArrowDown", { code: "ArrowDown", shiftKey: true }, pic.svg);
+        store.shortcuts = was;
+      }
       v.listener.stop();
       ok(pic.svg.firstChild === built, "and nothing is drawn again for it");
       [...temper.ups.box.children][1].click();

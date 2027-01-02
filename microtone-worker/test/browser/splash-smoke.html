@@ -41,7 +41,8 @@
         // removed the element by the first poll; __splash.shown is the proof.
         log(`splash element present during boot: ${!!doc.getElementById("splash")}`);
         const theme = doc.documentElement.dataset.theme;
-        const themed = ["dark", "dim", "light"].includes(theme);
+        const { DEFAULT_THEME } = await import("../../src/ui/themenames.js");
+        const themed = theme === DEFAULT_THEME; // nothing is saved yet
         log(`early theme applied: ${themed} (${theme})`);
 
         await new Promise((resolve) => {

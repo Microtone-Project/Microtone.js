@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sfz.py — SFZ instruments read, in SFZ's own words (Microtone.js).
+"""sfz.py — SFZ instruments read, in SFZ's own words (Microtone).
 
 The SFZ boundary's READER: collect() reads one .sfz, or every .sfz under a
 folder, into instruments — the #define/#include text, the <control>

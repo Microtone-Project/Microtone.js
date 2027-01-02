@@ -231,6 +231,54 @@ test("the chord itself, else a movement with the selecting key, else without a s
   assert.deepEqual(s.match(press("ShiftRight", "Shift", "S")), [], "a modifier going down runs nothing");
 });
 
+test("the other selecting key: Shift and Alt change places with an arrow, and with nothing else", () => {
+  const s = DEFAULT_SHORTCUTS.withSelect("Alt");
+  const keys = (x, ...ids) => ids.map((id) => x.keysOf(id).join(" ")).join(", ");
+  assert.equal(keys(s, "octave_up", "octave_down", "inst_prev", "inst_next"), "Shift+Up, Shift+Down, Shift+Left, Shift+Right");
+  assert.equal(s.label("octave_up"), "Shift+↑", "as the list shows it");
+  assert.equal(asked(s, press("ArrowUp", "ArrowUp", "A")), "up+");
+  assert.equal(asked(s, press("ArrowLeft", "ArrowLeft", "S")), "inst_prev");
+  const moved = COMMANDS.filter((c) => keys(s, c.id) !== keys(DEFAULT_SHORTCUTS, c.id)).map((c) => c.id);
+  assert.deepEqual(moved, ["inst_prev", "inst_next", "octave_up", "octave_down"], "Shift+Alt+arrows, Shift+Z and Alt+Enter stay");
+  assert.equal(s.changes.size, 0, "they are the preset's still: nothing of them to restore");
+  const ft = preset("fasttracker_2").withSelect("Shift");
+  assert.equal(keys(ft, "inst_prev", "cue_down", "cell_wipe", "note_up"), "Alt+Up, Alt+Right Shift+Ctrl+Alt+Down, Shift+Delete, Alt+F2", "the other way round");
+  for (const p of PRESETS) for (const select of ["Shift", "Alt"]) {
+    const t = new Shortcuts(p).withSelect(select), mod = select === "Alt" ? "A" : "S";
+    for (const d of ["Up", "Down", "Left", "Right"]) assert.equal(asked(t, press(`Arrow${d}`, `Arrow${d}`, mod)), `${d.toLowerCase()}+`, `${p.id} ${select}+${d}`);
+    const back = t.withSelect(p.select ?? "Shift");
+    assert.equal(back.changed, false);
+    for (const c of COMMANDS) {
+      assert.equal(keys(back, c.id), keys(new Shortcuts(p), c.id), `${p.id} ${c.id}: and back`);
+      for (const k of t.keysOf(c.id)) assert.equal(normaliseChord(k), k);
+      // what is free of clashes stays so
+      for (const k of t.keysOf(c.id)) assert.equal(t.takenBy(k, c.id).length, new Shortcuts(p).takenBy(new Shortcuts(p).keysOf(c.id)[t.keysOf(c.id).indexOf(k)], c.id).length);
+    }
+  }
+});
+
+test("…the person's own shortcuts with them, and the text that is kept", () => {
+  const own = DEFAULT_SHORTCUTS.withChord("goto", "Alt+Up").withChord("find", "Shift+Alt+F").withChord("menu", "Alt+PageUp");
+  assert.deepEqual(own.keysOf("octave_up"), [], "taken");
+  const s = own.withSelect("Alt");
+  assert.deepEqual(s.keysOf("goto"), ["Ctrl+G", "Shift+Up"]);
+  assert.deepEqual([s.keysOf("octave_up"), s.keysOf("find"), s.keysOf("menu").at(-1)], [[], ["Ctrl+F", "Shift+Alt+F"], "Alt+PageUp"]);
+  assert.deepEqual(s.presetKeysOf("octave_up"), ["Shift+Up"], "what Restore gives back");
+  assert.equal(s.withSelect("Alt"), s, "chosen again, nothing happens");
+  assert.deepEqual([...s.withSelect("Shift").changes], [...own.changes]);
+  // given afterwards, a key is what was pressed
+  assert.deepEqual(s.withChord("redo", "Alt+Down").keysOf("redo").at(-1), "Alt+Down");
+  const text = serialiseShortcuts(s);
+  assert.match(text, /^# inst_prev = "Shift\+Left"$/m);
+  assert.match(text, /^goto = "Ctrl\+G Shift\+Up"$/m);
+  const read = parseShortcuts(text, PRESETS).shortcuts;
+  assert.deepEqual([...read.changes].sort(), [...s.changes].sort());
+  for (const c of COMMANDS) assert.deepEqual(read.keysOf(c.id), s.keysOf(c.id), c.id);
+  // a file of 6.1.0: Alt chosen, and the preset's keys in it as they were then, comments all
+  const old = parseShortcuts('format = 1\npreset = "microtone"\nselect_with = "Alt"\n[keys]\n# inst_prev = "Alt+Left"\n', PRESETS).shortcuts;
+  assert.deepEqual(old.keysOf("inst_prev"), ["Shift+Left"]);
+});
+
 test("a key that types is the cell's or the piano's before it commands", () => {
   const first = (id, chord, e, where) => typesFirst({ cmd: commandOf(id), chord }, e, { piano: true, keymap: DEFAULT_KEYMAP, ...where });
   const m = press("KeyM", "m"), M = press("KeyM", "M", "S");
@@ -305,6 +353,14 @@ test("a hand-edited text: other spellings, what is no key, and a newer version's
   assert.match(serialiseShortcuts(s.withChord("redo", "F14")), /^from_the_future = "F3"$/m, "kept as it was");
   assert.throws(() => parseShortcuts("taudkey 1\nname Piano\n", PRESETS));
   assert.throws(() => parseShortcuts("", PRESETS));
+});
+
+test("a key given to a command that has another name now stays with it", () => {
+  const { shortcuts: s, skipped } = parseShortcuts('format = 1\npreset = "microtone"\n[keys]\ntab_effectors = "F14"\n', PRESETS);
+  assert.deepEqual([s.keysOf("tab_articulations"), skipped, s.unknown], [["F14"], [], {}]);
+  const text = serialiseShortcuts(s);
+  assert.match(text, /^tab_articulations = "F14"/m);
+  assert.doesNotMatch(text, /effector/);
 });
 
 // ── where it is kept ──

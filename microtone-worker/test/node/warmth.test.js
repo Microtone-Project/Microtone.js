@@ -1,20 +1,20 @@
 // The Analogue Warmth Edition's calendar rule (src/ui/warmth.js) and the two
 // lists it feeds in theme.js. Everything here is DOM-free on purpose: the date
-// arithmetic and the roster are the parts that must not drift, and a browser
+// arithmetic and the list of themes are the parts that must not drift, and a browser
 // smoke test cannot run them on a day of its choosing.
 //
 // The behaviour under test, in one sentence: the edition arrives on its own for
 // exactly one local day a year (or whenever PUBLISHED is flipped), joins the ◐
-// button's roster while it is here, and can never end up in the saved-theme
-// whitelist — so it never outlives its day. (And `airy`, the fancy theme: a
-// saved choice Settings offers, on the button's roster never.)
+// button's list while it is here, and can never end up in the saved-theme
+// whitelist — so it never outlives its day. (And `airy` and `ember`, the fancy
+// themes: saved choices like the ordinary three, listed every day.)
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { isAprilFools, warmthInSeason, setWarmthClock, themeRoster } from "../../src/ui/warmth.js";
-import { THEMES, WARMTH, AIRY, isThemeName } from "../../src/ui/theme.js";
-import { FANCY_THEMES, HIDDEN_THEMES, THEME_CHOICES } from "../../src/ui/themenames.js";
+import { isAprilFools, warmthInSeason, setWarmthClock, themeGroups } from "../../src/ui/warmth.js";
+import { THEMES, WARMTH, AIRY, EMBER, isThemeName } from "../../src/ui/theme.js";
+import { DEFAULT_THEME, FANCY_THEMES, HIDDEN_THEMES, THEME_CHOICES } from "../../src/ui/themenames.js";
 import { readFileSync } from "node:fs";
 
 const day = (y, m, d, h = 12) => new Date(y, m - 1, d, h); // 1-based month
@@ -43,22 +43,32 @@ test("in season on the day, out of it either side", () => {
   try {
     setWarmthClock(() => day(2027, 4, 1));
     assert.equal(warmthInSeason(), true);
-    assert.deepEqual(themeRoster(), ["dark", "dim", "light", WARMTH]);
 
     setWarmthClock(() => day(2027, 4, 2));
     assert.equal(warmthInSeason(), false);
-    assert.deepEqual(themeRoster(), ["dark", "dim", "light"]);
   } finally {
     setWarmthClock();
   }
 });
 
-test("the roster is a copy — a caller cannot grow THEMES", () => {
+test("a ◐ button's list: three, two, and the edition on its day alone", () => {
+  try {
+    setWarmthClock(() => day(2027, 4, 2));
+    assert.deepEqual(themeGroups(), [["dark", "dim", "light"], [EMBER, AIRY]]);
+    setWarmthClock(() => day(2027, 4, 1));
+    assert.deepEqual(themeGroups(), [["dark", "dim", "light"], [EMBER, AIRY, WARMTH]]);
+  } finally {
+    setWarmthClock();
+  }
+});
+
+test("the list is a copy — a caller cannot grow the names", () => {
   try {
     for (const d of [day(2027, 4, 1), day(2027, 4, 2)]) { // in season and out
       setWarmthClock(() => d);
-      themeRoster().push("chartreuse");
+      for (const group of themeGroups()) group.push("chartreuse");
       assert.deepEqual(THEMES, ["dark", "dim", "light"]);
+      assert.deepEqual(FANCY_THEMES, [EMBER, AIRY]);
     }
   } finally {
     setWarmthClock();
@@ -76,18 +86,11 @@ test("warmth is a theme NAME but never a saved value", () => {
   for (const name of THEME_CHOICES) assert.equal(isThemeName(name), true);
 });
 
-test("airy is a choice like the three, and joins the roster on no day at all", () => {
-  assert.deepEqual(FANCY_THEMES, [AIRY]);
-  assert.deepEqual(THEME_CHOICES, [...THEMES, AIRY]);
-  assert.equal(isThemeName(AIRY), true);
-  try {
-    for (const d of [day(2027, 4, 1), day(2027, 4, 2)]) {
-      setWarmthClock(() => d);
-      assert.equal(themeRoster().includes(AIRY), false);
-    }
-  } finally {
-    setWarmthClock();
-  }
+test("the fancy themes are choices like the three", () => {
+  assert.deepEqual(FANCY_THEMES, [EMBER, AIRY]);
+  assert.deepEqual(THEME_CHOICES, [...THEMES, EMBER, AIRY]);
+  assert.equal(FANCY_THEMES[0], DEFAULT_THEME, "Settings' Fancy is the way back to the default");
+  for (const name of FANCY_THEMES) assert.equal(isThemeName(name), true);
 });
 
 test("the pages that paint before their modules load know every choice, and the hidden theme on the desktop alone", () => {
@@ -96,6 +99,8 @@ test("the pages that paint before their modules load know every choice, and the 
   for (const page of ["index.html", "docs.html", "translation/index.html", "player.html", "about/index.html"]) {
     const html = readFileSync(new URL(`../../${page}`, import.meta.url), "utf8");
     assert.ok(html.includes(`[${quoted(THEME_CHOICES)}]`), `${page} does not list ${quoted(THEME_CHOICES)}`);
+    const falls = [...html.matchAll(/dataset\.theme = (?:[^;]*(?:: |\|\| ))?"(\w+)";/g)].map((m) => m[1]);
+    assert.ok(falls.length > 0 && falls.every((n) => n === DEFAULT_THEME), `${page} falls back to ${falls}`);
     if (page !== "index.html" && page !== "docs.html") continue;
     assert.ok(html.includes(quoted(HIDDEN_THEMES)), `${page} does not name ${quoted(HIDDEN_THEMES)}`);
     assert.match(html, /if \(window\.__MICROTONE_NATIVE__\) names/, page);
@@ -129,6 +134,33 @@ test("airy's sun and shade are the same set of tokens, and its corners are squar
   assert.ok(layer.length > 1000 && layer.length < css.length);
   for (const [rule, value] of layer.matchAll(/border-radius:\s*([^;]+);/g)) assert.equal(value, "0", rule);
   for (const r of ["sm", "md", "lg"]) assert.match(layer, new RegExp(`--radius-${r}: 0px;`));
+});
+
+test("warmth and ember are one case in two mouldings: the same pieces, and every one the layers use", () => {
+  const css = readFileSync(new URL("../../css/microtone.css", import.meta.url), "utf8");
+  const block = (name) => {
+    const at = css.indexOf(`:root[data-theme="${name}"] {`);
+    return css.slice(at, css.indexOf("\n}", at));
+  };
+  const names = (text, kind) => [...text.matchAll(new RegExp(`^  --(${kind}-[\\w-]+):`, "gm"))].map((m) => m[1]).sort();
+  const pieces = names(block("warmth"), "abs");
+  assert.ok(pieces.length > 20, `${pieces.length} pieces`);
+  assert.deepEqual(names(block("ember"), "abs"), pieces);
+  // The grain is the same noise: only ember's toning of it differs.
+  const noise = (name) => /<?%3CfeTurbulence[^>]*?%3E/.exec(block(name))[0];
+  assert.equal(noise("ember"), noise("warmth"));
+
+  const from = css.indexOf(" *  PLASTIC LAYER"), lamps = css.indexOf(" *  LAMP LAYER"), glass = css.indexOf(" *  GLASS LAYER");
+  assert.ok(from > 0 && from < lamps && lamps < glass, "the layers have moved");
+  const used = (text, kind) => new Set([...text.matchAll(new RegExp(`var\\(--(${kind}-[\\w-]+)\\)`, "g"))].map((m) => m[1]));
+  for (const name of used(css.slice(from, glass), "abs")) assert.ok(pieces.includes(name), `--${name} is used and never declared`);
+  // Ember's light is ember's alone, all of it used, and by rules that name the theme.
+  const light = names(block("ember"), "lamp");
+  assert.deepEqual([...used(css.slice(lamps, glass), "lamp")].sort(), light);
+  assert.deepEqual(names(css, "lamp"), light);
+  for (const [, rule] of css.slice(css.indexOf("*/", lamps) + 2, css.lastIndexOf("/*", glass)).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+    assert.match(rule.trim(), /^\[data-theme="ember"\]/, rule);
+  }
 });
 
 test("followWindowFocus marks the page while its window is not the one in use", async () => {

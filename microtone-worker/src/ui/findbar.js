@@ -337,7 +337,7 @@ export class FindBar {
     if (field.kind === "fxop" || field.kind === "vpop") {
       const sel = el("select", "fb-val");
       const entries = field.kind === "fxop"
-        ? fxChoices(this.store.doc?.effectors(), Number(term[key])).map((o) => [String(o.op), o.label, o.hint])
+        ? fxChoices(this.store.doc?.articulations(), Number(term[key])).map((o) => [String(o.op), o.label, o.hint])
         : ["set", "up", "down", "fineUp", "fineDown", "none"].map((op, i) =>
           [String(i), t(`find.${field.id === "panop" ? "vpan" : "vp"}.${op}`), ""]);
       const cur = Number(term[key]);

@@ -8,16 +8,16 @@
 //   t-kw keyword · t-decl declaration word · t-num number · t-str string ·
 //   t-esc escape and ${ } · t-pitch 'D5' · t-com comment · t-fn call ·
 //   t-bi call of a builtin · t-fnd function being declared · t-par parameter ·
-//   t-fld field or named argument · t-name declared lane/instrument/chain/effector · t-op operator ·
+//   t-fld field or named argument · t-name declared lane/instrument/chain/articulation · t-op operator ·
 //   t-loc local variable (alongside any of the others)
 //
 // Given an analysis of the program (analysis.js), a name is drawn by what it
 // refers to rather than only where it stands: every use of a parameter is a
-// parameter, every use of a lane, an instrument, a chain or an effector a t-name, and a variable a
+// parameter, every use of a lane, an instrument, a chain or an articulation a t-name, and a variable a
 // block, a loop or a function declares is local wherever it is named.
 
 import { KEYWORDS } from "./lexer.js";
-import { NAMED_DECLS } from "./parser.js";
+import { NAMED_DECLS, declKind } from "./parser.js";
 import { stdlib, stdlib2 } from "./stdlib.js";
 import { Score, musicBuiltins } from "./music.js";
 
@@ -274,7 +274,7 @@ function highlight(src, names, base) {
       continue;
     }
     if (startsStatement && DECL_BLOCK.has(w) && next?.s === "{") { cls[ti] = "t-decl"; continue; }
-    if (startsStatement && NAMED_DECLS.has(w) && next?.k === "id" && next2?.s === "{") {
+    if (startsStatement && declKind(w) && next?.k === "id" && next2?.s === "{") {
       cls[ti] = "t-decl";
       cls[sig[si + 1]] = "t-name";
       si++;

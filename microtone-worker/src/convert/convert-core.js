@@ -44,7 +44,7 @@ export const CONVERTER_SOURCES = [
   "sop2taud.py",
 ];
 
-/** Microtone.js's own SF2→bank driver (src/convert/sf2bank.py) — installed
+/** Microtone's own SF2→bank driver (src/convert/sf2bank.py) — installed
  *  alongside the vendored converters; imports midi2taud from the same dir. */
 export const SF2BANK_SOURCE = "sf2bank.py";
 
@@ -54,7 +54,7 @@ export const SF2BANK_SOURCE = "sf2bank.py";
  *  loaded only for this job. */
 export const SF2TAUDIFY_SOURCE = "sf2taudify.py";
 
-/** Microtone.js's own SF2 → Taud Sound Archive driver (src/convert/sf2tsar.py):
+/** Microtone's own SF2 → Taud Sound Archive driver (src/convert/sf2tsar.py):
  *  every preset built by midi2taud's machinery into a program of one .tsar,
  *  its samples kept whole (TAUD_SOUND_ARCHIVE.md §10) — what the soundfont
  *  library keeps. Installed with the taudify job's files. */
@@ -176,7 +176,7 @@ export function warningsOf(line) {
   }
 }
 
-/** Microtone.js's own BNK→bank driver (src/convert/bnkbank.py) — installed
+/** Microtone's own BNK→bank driver (src/convert/bnkbank.py) — installed
  *  alongside the vendored converters; imports opl2taud from the same dir. */
 export const BNKBANK_SOURCE = "bnkbank.py";
 

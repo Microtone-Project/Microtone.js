@@ -76,16 +76,21 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     // the fourth button: the fancy themes
     const themeRows = () => [...sv.detail.querySelectorAll('[data-pref="interface.theme"]')]
       .map((s) => [...s.children].map((b) => b.dataset.value + (b.classList.contains("active") ? "*" : "")).join(" ")).join(" | ");
-    check(themeRows() === "dark* dim light airy", "a fourth button, and no fancy row yet", themeRows());
+    check(themeRows() === "dark* dim light ember", "a fourth button, and no fancy row yet", themeRows());
+    seg("interface.theme", "ember").click();
+    await sleep(80);
+    check(doc.documentElement.dataset.theme === "ember" && prefsIn.pref("interface.theme") === "ember", "Fancy applies Ember, the default, and chooses it", prefsIn.pref("interface.theme"));
+    check(win.localStorage.getItem("microtone-theme") === "ember", "…kept where the pages read it");
+    check(themeRows() === "dark dim light ember* | ember* airy", "…and a row under it says which fancy theme", themeRows());
+    check(ground() === "same", "…the preview repainted", ground());
     seg("interface.theme", "airy").click();
     await sleep(80);
-    check(doc.documentElement.dataset.theme === "airy" && prefsIn.pref("interface.theme") === "airy", "Fancy applies Airy and chooses it", prefsIn.pref("interface.theme"));
-    check(win.localStorage.getItem("microtone-theme") === "airy", "…kept where the pages read it");
-    check(themeRows() === "dark dim light airy* | airy*", "…and a row under it says which fancy theme", themeRows());
-    check(ground() === "same", "…the preview repainted", ground());
+    check(doc.documentElement.dataset.theme === "airy" && prefsIn.pref("interface.theme") === "airy", "Airy is the other, and is chosen there", prefsIn.pref("interface.theme"));
+    check(themeRows() === "dark dim light airy* | ember airy*", "…and Fancy stands for it now", themeRows());
+    check(ground() === "same", "…the preview repainted in it", ground());
     seg("interface.theme", "dark").click();
     await sleep(50);
-    check(doc.documentElement.dataset.theme === "dark" && themeRows() === "dark* dim light airy", "Dark leaves it, and the fancy row is gone", themeRows());
+    check(doc.documentElement.dataset.theme === "dark" && themeRows() === "dark* dim light ember", "Dark leaves it, and the fancy row is gone", themeRows());
     seg("interface.theme", "dim").click();
     await sleep(50);
 
@@ -247,7 +252,7 @@ const check = (ok, name, extra = "") => { if (!ok) fails++; log(`${ok ? "PASS" :
     await sleep(50);
     const again = iv.panel.querySelector(".flat-layer");
     check(tabsOf(again)[1]?.classList.contains("active"), "a layer keeps the tab it was on through a rebuild");
-    check(!tabsOf(again).some((b) => /Mixing/.test(b.textContent)), "…and has no Mixing tab of its own");
+    check(!tabsOf(again).some((b) => /Effect rack/.test(b.textContent)), "…and has no Effect rack tab of its own");
     check(iv.selected === metaSlot, "…while the layered instrument stays selected");
     // …and the panel where it was scrolled to: through an edit in a layer
     // while another shows a graph, its undo, and a change of a layer's tab

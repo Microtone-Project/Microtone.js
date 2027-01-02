@@ -1,12 +1,12 @@
-// What an effector plays, listed — the editor's TWIN of core/engine/c/src/effector.c
+// What an articulation plays, listed — the editor's TWIN of core/engine/c/src/articulation.c
 // (item 512, engine spec §5.12): the table's rows, and every strike a held key
-// makes. The engine plays from its own; test/node/effector.test.js holds the two
+// makes. The engine plays from its own; test/node/articulation.test.js holds the two
 // together, so a change to one is a change to both.
 //
-// Pure: an effector (core/format/effector-section.js) and a key in, plain lists
+// Pure: an articulation (core/format/articulation-section.js) and a key in, plain lists
 // out. A pitch here is what a voice's is: a note word carrying its sixteenths.
 
-import { COLS, DICE_COLS, REST, TIE, ALL, ORDER, OWN, MAX_BEATS, MAX_STEPS, ORDERS, targetByKey } from "../format/effector-section.js";
+import { COLS, DICE_COLS, REST, TIE, ALL, ORDER, OWN, MAX_BEATS, MAX_STEPS, ORDERS, targetByKey } from "../format/articulation-section.js";
 
 const ANCHOR = 0x5000, EPS = 1e-9;
 const mod = (a, n) => a - Math.floor(a / n) * n; // the engine's js_mod, to the last bit
@@ -121,7 +121,7 @@ const LIMITS = { vol: [0, 255], pan: [0, 255], gate: [1, 100], late: [-90, 95] }
 /** Is beat `i` of a layer struck: as it was marked, else an even spread. */
 export const struck = (l, i) => l.marks[i] ?? mod((i - l.turn) * l.hits, l.beats) < l.hits;
 
-/** A place to ask from: an effector, the key it is held on, an argument, which
+/** A place to ask from: an articulation, the key it is held on, an argument, which
  *  key of its lane this is, and the song's clock. */
 export function fxPlay(fx, key, { arg = null, nth = 0, clock = DEFAULT_CLOCK } = {}) {
   const k = (name, base) => fxMoved(fx, arg, name, base), whole = (name, base, lo, hi) => clamp(Math.round(k(name, base)), lo, hi);

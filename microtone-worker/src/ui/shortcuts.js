@@ -181,7 +181,7 @@ add("play", "notes", [["play_line", "Alt+Enter"]]); // (held, it goes on down th
 add("views", "app", [
   ["tab_timeline", "F1", TAB], ["tab_cues", "F2", TAB], ["tab_pattern", "F3", TAB], ["tab_samples", "F4", TAB],
   ["tab_instruments", "F5", TAB], ["tab_mastering", "F6", TAB], ["tab_project", "F7", TAB], ["tab_files", "F9", TAB],
-  ["tab_effectors", "Shift+F5", TAB], ["tab_calculator", "Shift+F6", TAB], ["tab_motif", "Shift+F7", TAB],
+  ["tab_articulations", "Shift+F5", TAB], ["tab_calculator", "Shift+F6", TAB], ["tab_motif", "Shift+F7", TAB],
   ["tab_keymap", "Shift+F9", TAB], ["tab_settings", "Ctrl+,", TAB],
   ["split", "F8", ONCE], ["split_next", "Shift+F8", ONCE], ["split_half", "Shift+Ctrl+F8", ONCE],
   ["help", "?", { once: true, noDoc: true }],
@@ -278,6 +278,8 @@ add("golane", "grid", range(16, (i) => [`go_lane_${i + 1}`, "", { once: true, n:
 /** Every command: {id, group, scope, keys (Microtone's own), once?, move?, yields?, noDoc?, …}. */
 export const COMMANDS = Object.freeze(list);
 const BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
+/** Commands whose name in a file was another once → what it is now. */
+const RENAMED = new Map([["tab_effectors", "tab_articulations"]]);
 /** A command by its id, or undefined. */
 export const commandOf = (id) => BY_ID.get(id);
 
@@ -291,6 +293,18 @@ export function clash(a, b) {
 
 /** What may be held to select with the movement keys. */
 export const SELECT_KEYS = Object.freeze(["Shift", "Alt"]);
+/** …and which of them a preset was written for. */
+const selectOf = (preset) => preset.select ?? "Shift";
+
+/**
+ * A chord where the other key selects. Shift or Alt with an arrow is what
+ * selecting wants for itself, so the two change places there: Alt+Up, the
+ * octave, is Shift+Up once Alt selects. Both together (Shift+Alt+Up), and
+ * either with any other key (Shift+Z, Alt+Enter), stay what they are. It is
+ * its own way back, and no two chords become one.
+ */
+const swapSelecting = (chord) => chord.replace(/^(Shift|Alt)(?=\+(?:Up|Down|Left|Right)$)/, (k) => (k === "Alt" ? "Shift" : "Alt"));
+const swapAll = (keys) => new Map([...keys].map(([id, chords]) => [id, chords.map(swapSelecting)]));
 
 /**
  * A preset's keys, whole: Microtone's own, with the preset's in place of them.
@@ -310,10 +324,11 @@ function resolvePreset(preset) {
   return keys;
 }
 const resolved = new WeakMap();
-const presetKeys = (preset) => {
-  let k = resolved.get(preset);
-  if (!k) resolved.set(preset, k = resolvePreset(preset));
-  return k;
+/** …with `select` held to select. */
+const presetKeys = (preset, select) => {
+  let by = resolved.get(preset);
+  if (!by) resolved.set(preset, by = { [selectOf(preset)]: resolvePreset(preset) });
+  return by[select] ??= swapAll(by[selectOf(preset)]);
 };
 
 /**
@@ -322,26 +337,27 @@ const presetKeys = (preset) => {
  */
 export class Shortcuts {
   /** `preset`: {id, name, select?, keys}. `changes`: Map id → chords, only what
-   *  differs. `select`: the person's own selecting key, or null for the
-   *  preset's. `unknown`: entries of a newer version's file, kept as they were. */
+   *  differs, as the keys are with `select`. `select`: the person's own
+   *  selecting key, or null for the preset's. `unknown`: entries of a newer
+   *  version's file, kept as they were. */
   constructor(preset, changes = new Map(), select = null, unknown = {}) {
     this.preset = preset;
-    const base = presetKeys(preset);
-    this.changes = new Map([...changes].filter(([id, chords]) => BY_ID.has(id) && chords.join(" ") !== base.get(id).join(" ")));
-    this.ownSelect = select !== null && select !== (preset.select ?? "Shift") ? select : null;
+    this.ownSelect = select !== null && select !== selectOf(preset) ? select : null;
+    this._base = presetKeys(preset, this.select);
+    this.changes = new Map([...changes].filter(([id, chords]) => BY_ID.has(id) && chords.join(" ") !== this._base.get(id).join(" ")));
     this.unknown = unknown;
     this._index = null;
   }
 
   /** The key that, held, makes the movement keys select. */
-  get select() { return this.ownSelect ?? this.preset.select ?? "Shift"; }
+  get select() { return this.ownSelect ?? selectOf(this.preset); }
   /** Has the person changed anything of the preset? */
   get changed() { return this.changes.size > 0 || this.ownSelect !== null; }
 
   /** The chords of a command, as a list. */
-  keysOf(id) { return this.changes.get(id) ?? presetKeys(this.preset).get(id) ?? []; }
-  /** …as the preset has them. */
-  presetKeysOf(id) { return presetKeys(this.preset).get(id) ?? []; }
+  keysOf(id) { return this.changes.get(id) ?? this.presetKeysOf(id); }
+  /** …as the preset has them, with this selecting key. */
+  presetKeysOf(id) { return this._base.get(id) ?? []; }
   /** …for the screen: the first, or all with `all`; "" where there is none. */
   label(id, all = false) {
     const keys = this.keysOf(id).map(showChord);
@@ -354,7 +370,10 @@ export class Shortcuts {
   withKeys(id, chords) { return this._with(new Map(this.changes).set(id, [...new Set(chords)])); }
   /** `id` as the preset has it. What others hold is theirs still (see takenBy). */
   withoutChange(id) { const m = new Map(this.changes); m.delete(id); return this._with(m); }
-  withSelect(key) { return new Shortcuts(this.preset, this.changes, key, this.unknown); }
+  /** `key` held to select: the arrows' shortcuts make room, the person's own too. */
+  withSelect(key) {
+    return key === this.select ? this : new Shortcuts(this.preset, swapAll(this.changes), key, this.unknown);
+  }
 
   /** The commands that would lose `chord` if `id` took it. */
   takenBy(chord, id) {
@@ -456,6 +475,10 @@ export function serialiseShortcuts(s, { nameOf = null, groupOf = null } = {}) {
     "# A command may have several keys, with a space between them, or none (\"\").",
     "# The lines with a # in front are as the preset has them: take the # away",
     "# and change the keys.",
+    "#",
+    "# select_with is the key held to select, Shift or Alt. With the one that is not",
+    "# the preset's, Shift and Alt change places in the preset's shortcuts of one of",
+    "# them and an arrow. Your own lines, without the #, are taken as they stand.",
     "",
     `format = ${FORMAT}`,
     `preset = ${tomlString(s.preset.id)}`,
@@ -490,7 +513,8 @@ export function parseShortcuts(text, presets) {
   if (typeof top.preset !== "string" && !data.keys) throw new Error("no shortcuts in it");
   const preset = presets.find((p) => p.id === top.preset) ?? presets[0];
   const changes = new Map(), unknown = {}, skipped = [];
-  for (const [id, value] of Object.entries(data.keys ?? {})) {
+  for (const [name, value] of Object.entries(data.keys ?? {})) {
+    const id = RENAMED.get(name) ?? name;
     if (typeof value !== "string") { skipped.push(id); continue; }
     if (!BY_ID.has(id)) { unknown[id] = value; continue; }
     const chords = [];

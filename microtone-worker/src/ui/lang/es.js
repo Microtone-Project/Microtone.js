@@ -537,11 +537,11 @@ export default {
   "inst.tabLayers": "Capas",
   "inst.tabFm": "FM",
   "inst.tabMetaOptions": "Opciones",
-  "imix.useChain": "Usar cadena…",
+  "imix.useChain": "Usar rack…",
   // ── Mixing tab (item 217): an instrument's IMix chain ──
   "imix.mode": "Modo",
   "imix.modeSeparate": "Modo separado",
-  "imix.modeSeparateTitle": "Modo separado: cada instrumento en esta cadena corre su propia copia, tal que ninguno comprime ni retrasa a los otros",
+  "imix.modeSeparateTitle": "Modo separado: cada instrumento en este rack corre su propia copia, tal que ninguno comprime ni retrasa a los otros",
   "imix.equ1": "Equalizador 1",
   "imix.deq1": "EQ dinámico 1",
   "imix.comp": "Compresor",

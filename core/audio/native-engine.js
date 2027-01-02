@@ -106,7 +106,7 @@ export function lowerCommand(m) {
     case CMD.SET_LYRICS: return low([], [], [engineLyricsSection(m.entries)]);
     case CMD.SET_PITCH_EXT: return low([], [], [bytesOf(m.bytes)]);
     case CMD.SET_LOOPS:
-    case CMD.SET_EFFECTORS: return low([], [], [bytesOf(m.bytes)]);
+    case CMD.SET_ARTICULATIONS: return low([], [], [bytesOf(m.bytes)]);
     case CMD.SET_RELEASES:
     case CMD.SET_INST_MODS: return low([], [], [bytesOf(m.bytes), bytesOf(m.names)]);
     case CMD.SET_IMIX_METER: return low([m.slot | 0, (m.seat ?? 0) | 0]);
@@ -121,7 +121,7 @@ export function lowerCommand(m) {
     case CMD.PLAY_ROW:
       return low([m.cue | 0, m.row | 0, m.bpm | 0, m.tickRate | 0, m.globalVolume | 0, m.mixingVolume | 0, m.alone ? 1 : 0]);
     case CMD.JAM_NOTE: return low([m.voice | 0, m.note | 0, m.inst | 0, m.audition ? 1 : 0]);
-    case CMD.JAM_EFFECTOR: return low([m.voice | 0, m.inst | 0, m.vol ?? -1, m.letter | 0, m.arg | 0], [m.note]);
+    case CMD.JAM_ARTICULATION: return low([m.voice | 0, m.inst | 0, m.vol ?? -1, m.letter | 0, m.arg | 0], [m.note]);
     case CMD.JAM_SAMPLE: return low([m.voice | 0, m.note | 0], [], [bytesOf(engineJamSampleSpec(m.spec))]);
     case CMD.JAM_STOP_VOICE:
     case CMD.JAM_KEY_OFF:

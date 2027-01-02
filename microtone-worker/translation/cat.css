@@ -49,7 +49,7 @@ body.cat-body {
 .cat-filters .mst-seg .cat-n { margin-left: 0.3rem; font-family: var(--mono-font); color: var(--dim); font-size: 0.9em; }
 .cat-searchrow input[type="search"] { flex: 1 1 12rem; min-width: 0; }
 
-input[type="search"], input[type="text"].cat-input, textarea.cat-target {
+input[type="search"], input.cat-input, textarea.cat-target {
   background: var(--panel-2); color: var(--fg);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   padding: 0.25rem 0.45rem; font: inherit;
